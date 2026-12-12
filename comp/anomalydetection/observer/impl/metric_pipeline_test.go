@@ -342,12 +342,13 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 		ref        observer.SeriesRef
 	}{
 		{kind: observer.LINEAR, metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
+		{kind: observer.LINEAR, metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
 		{kind: observer.LINEAR, metricType: metrics.CountType, wantAgg: observer.AggregateSum},
 		{kind: observer.LINEAR, metricType: metrics.CounterType, wantAgg: observer.AggregateSum},
 		{kind: observer.LINEAR, metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
 		{kind: observer.STABLE, metricType: metrics.GaugeType},
 		{kind: observer.UNKNOWN, metricType: metrics.GaugeType},
-		{kind: observer.LINEAR, metricType: metrics.RateType},
+		{kind: observer.LINEAR, metricType: metrics.HistogramType},
 	}
 	emittedByRef := make(map[observer.SeriesRef][]observer.Anomaly)
 	for ts := int64(1); ts <= 240; ts++ {
@@ -370,7 +371,7 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 			}
 		}
 	}
-	require.Len(t, holt.series, 4, "Holt must retain only routable linear series with their configured aggregate")
+	require.Len(t, holt.series, 5, "Holt must retain only routable linear series with their configured aggregate")
 	for _, entry := range series {
 		if entry.wantAgg == observer.AggregateNone {
 			require.Empty(t, emittedByRef[entry.ref])
@@ -417,6 +418,7 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 		wantAgg    observer.Aggregate
 	}{
 		{name: "gauge", metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
+		{name: "rate", metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
 		{name: "monotonic_count", metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
 	}
 	for _, tc := range cases {
@@ -426,7 +428,7 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 			s := newTimeSeriesStorage()
 			e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
 			total := 1e6
-			if tc.metricType == metrics.MonotonicCountType {
+			if tc.metricType == metrics.MonotonicCountType || tc.metricType == metrics.RateType {
 				ingestCounter(e, tc.metricType, 1, total, 1)
 			}
 			var emitted []observer.Anomaly
@@ -435,7 +437,7 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 				if ts >= 170 {
 					value += 1000
 				}
-				if tc.metricType == metrics.MonotonicCountType {
+				if tc.metricType == metrics.MonotonicCountType || tc.metricType == metrics.RateType {
 					total += value
 					ingestCounter(e, tc.metricType, 1, total, ts)
 				} else {
@@ -459,6 +461,37 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 			e.Reset()
 			require.Empty(t, linearPipelineInnerHolt(p).series)
 		})
+	}
+}
+
+func TestEngineMetricPipelineDetectsStableRateWithVariableDt(t *testing.T) {
+	p, err := newDefaultMetricPipeline(nil, nil, true)
+	require.NoError(t, err)
+	s := newDetectorTestStorage()
+	e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
+	total := 1000.0
+	ts := int64(10)
+	ingestCounter(e, metrics.RateType, 1, total, ts)
+	var anomalies []observer.Anomaly
+	for step := 1; step <= 160; step++ {
+		dt := int64(10)
+		if step%2 == 0 {
+			dt = 15
+		}
+		rate := 100.0 + float64(step%3)
+		if step > 100 {
+			rate += 100.0
+		}
+		total += rate * float64(dt)
+		ts += dt
+		ingestCounter(e, metrics.RateType, 1, total, ts)
+		anomalies = append(anomalies, e.Advance(ts-1).anomalies...)
+	}
+	anomalies = append(anomalies, e.Advance(ts).anomalies...)
+	require.NotEmpty(t, anomalies)
+	for _, anomaly := range anomalies {
+		require.Equal(t, observer.STABLE, anomaly.MetricKind)
+		require.Equal(t, observer.AggregateAverage, anomaly.SourceRef.Aggregate)
 	}
 }
 

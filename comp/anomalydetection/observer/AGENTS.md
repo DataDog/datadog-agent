@@ -279,17 +279,19 @@ The default pipeline routes `STABLE` series to the configured stable pipeline.
 (`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
 overrides (`warmup_points`, `residual_window`).
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
-`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
+`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
 
-With the pipeline enabled, storage converts `MonotonicCount` to increments before
-bucketing. First readings and resets seed a baseline without a point; unchanged
-totals emit zero. Conversion state belongs to the series, survives analysis resets,
-and is removed on eviction. Older readings cannot rewind it. Unequal reporting
-intervals and DogStatsD sampling probabilities are not corrected.
+With the pipeline enabled, storage converts `MonotonicCount` to increments and
+`Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before
+bucketing. First readings, resets, and same-second `Rate` readings (`dt == 0`)
+seed or update the reference without a point; unchanged totals emit zero.
+Conversion state belongs to the series, survives analysis resets, and is removed
+on eviction. Older readings cannot rewind it. Unequal reporting intervals for
+non-`Rate` counters and DogStatsD sampling probabilities are not corrected.
 
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default

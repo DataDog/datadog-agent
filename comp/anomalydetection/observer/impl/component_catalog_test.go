@@ -122,6 +122,7 @@ func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
 		"legacy enablement and testbench overrides must not configure the linear route")
 	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
 		metrics.GaugeType:          observerdef.AggregateAverage,
+		metrics.RateType:           observerdef.AggregateAverage,
 		metrics.CountType:          observerdef.AggregateSum,
 		metrics.CounterType:        observerdef.AggregateSum,
 		metrics.MonotonicCountType: observerdef.AggregateSum,
