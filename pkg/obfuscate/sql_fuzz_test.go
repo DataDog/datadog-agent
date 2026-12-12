@@ -34,7 +34,7 @@ type FuzzSQLConfig struct {
 
 func fuzzConfigToSQLConfig(fc FuzzSQLConfig) SQLConfig {
 	// Map DBMS values to valid strings
-	dbmsValues := []string{"", "mysql", "postgresql", "sqlserver", "oracle", "sqlite", "other"}
+	dbmsValues := []string{"", DBMSMySQL, DBMSPostgres, DBMSSQLServer, DBMSOracle, "sqlite", "other"}
 	dbms := dbmsValues[int(fc.DBMS)%len(dbmsValues)]
 
 	// Map ObfuscationMode values
