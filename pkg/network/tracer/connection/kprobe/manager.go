@@ -24,6 +24,7 @@ var mainProbes = []probes.ProbeFuncName{
 	probes.ProtocolClassifierTLSClientSocketFilter,
 	probes.ProtocolClassifierTLSServerSocketFilter,
 	probes.ProtocolClassifierTLSHelloContinuationSocketFilter,
+	probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter,
 	probes.ProtocolClassifierQueuesSocketFilter,
 	probes.ProtocolClassifierDBsSocketFilter,
 	probes.ProtocolClassifierGRPCSocketFilter,

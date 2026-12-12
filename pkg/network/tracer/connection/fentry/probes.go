@@ -107,14 +107,15 @@ const (
 	inet6BindRet = "inet6_bind_exit"
 
 	// Protocol classification socket filters
-	protocolClassifierEntry                = "socket__classifier_entry"
-	protocolClassifierTLSClient            = "socket__classifier_tls_handshake_client"
-	protocolClassifierTLSServer            = "socket__classifier_tls_handshake_server"
-	protocolClassifierTLSHelloContinuation = "socket__classifier_tls_hello_continuation"
-	protocolClassifierQueues               = "socket__classifier_queues"
-	protocolClassifierDBs                  = "socket__classifier_dbs"
-	protocolClassifierGRPC                 = "socket__classifier_grpc"
-	protocolClassifierQUIC                 = "socket__classifier_quic"
+	protocolClassifierEntry                      = "socket__classifier_entry"
+	protocolClassifierTLSClient                  = "socket__classifier_tls_handshake_client"
+	protocolClassifierTLSServer                  = "socket__classifier_tls_handshake_server"
+	protocolClassifierTLSHelloContinuation       = "socket__classifier_tls_hello_continuation"
+	protocolClassifierTLSServerHelloContinuation = "socket__classifier_tls_server_hello_continuation"
+	protocolClassifierQueues                     = "socket__classifier_queues"
+	protocolClassifierDBs                        = "socket__classifier_dbs"
+	protocolClassifierGRPC                       = "socket__classifier_grpc"
+	protocolClassifierQUIC                       = "socket__classifier_quic"
 
 	// net_dev_queue raw tracepoint for protocol classification (fentry requires 5.8+ so raw tracepoints are always available)
 	netDevQueueRawTracepoint = "raw_tracepoint__net__net_dev_queue"
@@ -174,14 +175,15 @@ var programs = map[string]struct{}{
 	udpRecvMsgPre5190Return:    {},
 	udpv6RecvMsgPre5190Return:  {},
 	// Protocol classification
-	protocolClassifierEntry:                {},
-	protocolClassifierTLSClient:            {},
-	protocolClassifierTLSServer:            {},
-	protocolClassifierTLSHelloContinuation: {},
-	protocolClassifierQueues:               {},
-	protocolClassifierDBs:                  {},
-	protocolClassifierGRPC:                 {},
-	protocolClassifierQUIC:                 {},
+	protocolClassifierEntry:                      {},
+	protocolClassifierTLSClient:                  {},
+	protocolClassifierTLSServer:                  {},
+	protocolClassifierTLSHelloContinuation:       {},
+	protocolClassifierTLSServerHelloContinuation: {},
+	protocolClassifierQueues:                     {},
+	protocolClassifierDBs:                        {},
+	protocolClassifierGRPC:                       {},
+	protocolClassifierQUIC:                       {},
 	// Note: netDevQueueRawTracepoint and netDevQueueTPBTF are NOT in this map — they're added separately
 	// in manager.go, and enabled directly in enabledPrograms() to avoid duplicate probe registration.
 }
@@ -256,6 +258,7 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, protocolClassifierTLSClient)
 			enableProgram(enabled, protocolClassifierTLSServer)
 			enableProgram(enabled, protocolClassifierTLSHelloContinuation)
+			enableProgram(enabled, protocolClassifierTLSServerHelloContinuation)
 			enableProgram(enabled, protocolClassifierQueues)
 			enableProgram(enabled, protocolClassifierDBs)
 			enableProgram(enabled, protocolClassifierGRPC)
