@@ -90,6 +90,9 @@ WHERE con_id > 2 AND open_mode = 'READ WRITE' AND restricted = 'NO' ORDER BY con
 			}
 			var event schemaEvent
 			require.NoError(t, json.Unmarshal(call.Arguments.Get(0).([]byte), &event))
+			if event.Kind != "oracle_databases" && event.Kind != "oracle_views" {
+				continue
+			}
 			events = append(events, event)
 		}
 		return events
@@ -114,6 +117,17 @@ WHERE con_id > 2 AND open_mode = 'READ WRITE' AND restricted = 'NO' ORDER BY con
 	}
 
 	require.True(t, t.Run("visible", assertCollected))
+	t.Run("services_hidden_at_discovery", func(t *testing.T) {
+		exec(t, "ALTER USER "+username+" SET CONTAINER_DATA=(CDB$ROOT) FOR SYS.CDB_SERVICES CONTAINER=CURRENT")
+		t.Cleanup(func() {
+			exec(t, "ALTER USER "+username+" SET CONTAINER_DATA=ALL FOR SYS.CDB_SERVICES CONTAINER=CURRENT")
+		})
+		containers, err := c.containerNames(ctx)
+		require.NoError(t, err)
+		require.Contains(t, containers, conID)
+		err = c.sendSchemaServicesMetadata(ctx, containers, func([]byte) { t.Fatal("emitted hidden service inventory") })
+		require.ErrorContains(t, err, "CDB_SERVICES returned no rows for open PDB")
+	})
 	setUsersVisible(t, false)
 	t.Run("hidden_at_discovery", func(t *testing.T) {
 		var count int

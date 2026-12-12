@@ -14,6 +14,8 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
+	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
@@ -38,17 +40,21 @@ func waitSubscribe(t *testing.T, rc *rcmock.Component) func(map[string]state.Raw
 	}
 }
 
-// newStreamComponent builds a minimal component wired for Stream() tests.
-func newStreamComponent(t *testing.T, postgresConfigs []integration.Config) (*component, *rcmock.Component) {
+func newStreamComponent(t *testing.T, configs []integration.Config) (*component, *rcmock.Component) {
 	t.Helper()
 	rc := newMockRCClient()
-	c := &component{
-		log:           logmock.New(t),
-		ac:            newMockAutodiscovery(t, postgresConfigs),
-		rcclient:      rc,
-		activeConfigs: make(map[string]activeConfigEntry),
-		managedBases:  make(map[string]*managedBaseEntry),
-	}
+	lifecycle := compdef.NewTestLifecycle(t)
+	provided, err := NewComponent(Requires{
+		Lc:       lifecycle,
+		Log:      logmock.New(t),
+		Ac:       newMockAutodiscovery(t, configs),
+		RcClient: rc,
+	})
+	require.NoError(t, err)
+	c, ok := provided.Comp.(*component)
+	require.True(t, ok)
+	t.Cleanup(func() { require.NoError(t, lifecycle.Stop(context.Background())) })
+	c.oracle.Schedule(configs)
 	return c, rc
 }
 
@@ -76,6 +82,7 @@ func TestHasSupportedIntegration(t *testing.T) {
 		{name: "MySQL", integrationName: "mysql", want: true},
 		{name: "SAP HANA", integrationName: "sap_hana", want: true},
 		{name: "SQL Server", integrationName: "sqlserver", want: true},
+		{name: "Oracle", integrationName: "oracle", want: true},
 		{name: "unsupported integration", integrationName: "redisdb", want: false},
 	}
 
@@ -326,4 +333,284 @@ func TestStream_NoPanicAfterContextCancel(t *testing.T) {
 			func(string, state.ApplyStatus) {},
 		)
 	})
+}
+
+func TestOracleStreamFollowsScheduledConfig(t *testing.T) {
+	base := oracleTestConfig()
+	reloaded := base
+	reloaded.Instances = []integration.Data{
+		integration.Data(string(base.Instances[0]) + "after_reload: true\n"),
+		base.Instances[1],
+	}
+	c, rc := newStreamComponent(t, []integration.Config{base})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := c.Stream(ctx)
+	<-out
+	trigger := waitSubscribe(t, rc)
+
+	target := "db:1521/sales"
+	configID := "manual-oracle"
+	valid := oracleTestQuery("orcl.SALES")
+	apply := func(payload []byte, want state.ApplyState) state.ApplyStatus {
+		t.Helper()
+		var result state.ApplyStatus
+		called := false
+		trigger(map[string]state.RawConfig{
+			"path": {Config: payload, Metadata: state.Metadata{ID: "remote-id"}},
+		}, func(path string, status state.ApplyStatus) {
+			called = true
+			assert.Equal(t, "path", path)
+			assert.Equal(t, want, status.State, status.Error)
+			result = status
+		})
+		require.True(t, called)
+		require.Empty(t, out, "Oracle must never schedule config replacements")
+		return result
+	}
+	lookup := func(cfg integration.Config, index int) []string {
+		t.Helper()
+		plans := c.oracle.lookup(cfg.FastDigest(), identifyInstanceConfig(cfg.Instances[index]))
+		var ids []string
+		for _, plan := range plans {
+			var queries []map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(plan.QueriesYAML), &queries))
+			require.Len(t, queries, 1)
+			require.Equal(t, valid.Query, queries[0]["query"])
+			ids = append(ids, plan.ConfigID)
+		}
+		return ids
+	}
+
+	apply(buildPayloadJSON(t, configID, target, []QuerySpec{valid}), state.ApplyStateAcknowledged)
+	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+	require.Empty(t, lookup(base, 1))
+	basePlan := c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))[0]
+	apply(buildPayloadJSON(t, configID, target, []QuerySpec{valid}), state.ApplyStateAcknowledged)
+	require.Same(t, basePlan.Context, c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))[0].Context)
+	require.NoError(t, basePlan.Context.Err())
+
+	for _, tc := range []struct {
+		field  string
+		change func(*QuerySpec)
+	}{
+		{"dbname", func(q *QuerySpec) { q.DBName = " " }},
+		{"query", func(q *QuerySpec) { q.Query = "\n" }},
+		{"timeout_seconds", func(q *QuerySpec) { q.TimeoutSeconds = 0 }},
+		{"schedule", func(q *QuerySpec) { q.Schedule = "@daily" }},
+	} {
+		invalid := valid
+		tc.change(&invalid)
+		status := apply(buildPayloadJSON(t, configID, target, []QuerySpec{valid, invalid}), state.ApplyStateError)
+		require.Contains(t, status.Error, tc.field)
+		require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+		plans := c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))
+		require.Same(t, basePlan.Context, plans[0].Context)
+		require.NoError(t, basePlan.Context.Err())
+	}
+
+	// Keep the established target when another integration starts matching the manual ID.
+	postgres := integration.Config{Name: "postgres", Instances: []integration.Data{
+		integration.Data("host: db:1521/sales\ndata_observability:\n  enabled: true\n"),
+	}}
+	c.ac.(*mockAutodiscovery).configs = []integration.Config{postgres, base}
+	apply(buildPayloadJSON(t, configID, target, []QuerySpec{valid}), state.ApplyStateAcknowledged)
+	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+
+	clusterOnly := reloaded
+	clusterOnly.ClusterCheck = true
+	clusterBase := base
+	clusterBase.ClusterCheck = true
+	require.Equal(t, base.FastDigest(), clusterBase.FastDigest())
+	c.oracle.Schedule([]integration.Config{base, clusterOnly, clusterBase})
+	require.Empty(t, lookup(clusterOnly, 0))
+	require.Equal(t, base, c.oracle.configs[base.FastDigest()])
+	c.oracle.Unschedule([]integration.Config{clusterBase})
+	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+	require.NoError(t, basePlan.Context.Err())
+
+	excluded := reloaded
+	excluded.MetricsExcluded = true
+	c.oracle.Schedule([]integration.Config{excluded})
+	require.Equal(t, []string{"remote-id"}, lookup(base, 0))
+	require.NoError(t, basePlan.Context.Err())
+
+	c.oracle.Schedule([]integration.Config{reloaded})
+	require.ErrorIs(t, basePlan.Context.Err(), context.Canceled)
+	require.Empty(t, lookup(base, 0), "ambiguity must clear the old plan")
+	require.Empty(t, lookup(reloaded, 0))
+
+	c.oracle.Unschedule([]integration.Config{base})
+	require.Empty(t, lookup(base, 0))
+	require.Equal(t, []string{"remote-id"}, lookup(reloaded, 0))
+	require.Empty(t, lookup(reloaded, 1))
+
+	reloadedPlan := c.oracle.lookup(reloaded.FastDigest(), identifyInstanceConfig(reloaded.Instances[0]))[0]
+	apply(buildPayloadJSON(t, configID, target, nil), state.ApplyStateAcknowledged)
+	require.ErrorIs(t, reloadedPlan.Context.Err(), context.Canceled)
+	require.Empty(t, lookup(reloaded, 0))
+
+	apply(buildPayloadJSON(t, "do-oracle-test", target, []QuerySpec{valid}), state.ApplyStateAcknowledged)
+	require.Equal(t, []string{"remote-id"}, lookup(reloaded, 0))
+	c.oracle.Stop()
+	require.Empty(t, lookup(reloaded, 0))
+}
+
+func TestOracleStreamMatchingScopeAndOptIn(t *testing.T) {
+	base := oracleTestConfig()
+	disabled := base
+	disabled.Instances = []integration.Data{
+		integration.Data("server: db\nservice_name: sales\ndata_observability:\n  enabled: false\n"),
+	}
+	postgres := integration.Config{Name: "postgres", Instances: []integration.Data{
+		integration.Data("host: db:1521/sales\ndata_observability:\n  enabled: true\n"),
+	}}
+	for _, tc := range []struct {
+		name     string
+		configID string
+		configs  []integration.Config
+		want     string
+	}{
+		{"disabled Oracle", "do-oracle-sales", []integration.Config{postgres, disabled}, ""},
+		{"scoped Oracle", "do-oracle-sales", []integration.Config{postgres, disabled, base}, "oracle"},
+		{"scoped Postgres", "do-sales", []integration.Config{base, postgres}, "postgres"},
+		{"manual Oracle first", "manual-sales", []integration.Config{base, postgres}, "oracle"},
+		{"manual Postgres first", "manual-sales", []integration.Config{postgres, base}, "postgres"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rc := newStreamComponent(t, tc.configs)
+			out := c.Stream(t.Context())
+			require.Equal(t, integration.ConfigChanges{}, <-out)
+			trigger := waitSubscribe(t, rc)
+			statuses := map[string]state.ApplyStatus{}
+			trigger(map[string]state.RawConfig{
+				"sales": {Config: buildPayloadJSON(t, tc.configID, "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
+			}, func(path string, status state.ApplyStatus) { statuses[path] = status })
+			require.Contains(t, statuses, "sales")
+			status := statuses["sales"]
+			plans := c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))
+			assert.Empty(t, c.oracle.lookup(disabled.FastDigest(), identifyInstanceConfig(disabled.Instances[0])))
+			switch tc.want {
+			case "":
+				assert.Equal(t, state.ApplyStateError, status.State)
+				assert.Empty(t, plans)
+				assert.Empty(t, out)
+			case "oracle":
+				assert.Equal(t, state.ApplyStateAcknowledged, status.State, status.Error)
+				require.Len(t, plans, 1)
+				assert.Equal(t, tc.configID, plans[0].ConfigID)
+				assert.Empty(t, out)
+			case "postgres":
+				assert.Equal(t, state.ApplyStateAcknowledged, status.State, status.Error)
+				assert.Empty(t, plans)
+				require.Len(t, out, 1)
+				changes := <-out
+				require.Len(t, changes.Schedule, 1)
+				assert.Equal(t, "postgres", changes.Schedule[0].Name)
+				assert.Equal(t, []integration.Config{postgres}, changes.Unschedule)
+			}
+		})
+	}
+}
+
+func TestOracleStreamRejectsAmbiguousEndpoint(t *testing.T) {
+	base := oracleTestConfig()
+	second := base
+	second.Source = "file:reporting.yaml"
+	second.Instances = []integration.Data{integration.Data("server: db\nservice_name: sales\nusername: reporting\ndata_observability:\n  enabled: true\n")}
+	combined := base
+	combined.Instances = append([]integration.Data{base.Instances[0], base.Instances[1]}, second.Instances...)
+	for name, configs := range map[string][]integration.Config{
+		"same file":      {combined},
+		"separate files": {base, second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rc := newStreamComponent(t, configs)
+			out := c.Stream(t.Context())
+			require.Equal(t, integration.ConfigChanges{}, <-out)
+			trigger := waitSubscribe(t, rc)
+			statuses := map[string]state.ApplyStatus{}
+			trigger(map[string]state.RawConfig{
+				"sales": {Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})},
+			}, func(path string, status state.ApplyStatus) { statuses[path] = status })
+			require.Equal(t, state.ApplyStateError, statuses["sales"].State)
+			assert.Contains(t, statuses["sales"].Error, "ambiguous Oracle instance match")
+			for _, cfg := range configs {
+				for _, instance := range cfg.Instances {
+					assert.Empty(t, c.oracle.lookup(cfg.FastDigest(), identifyInstanceConfig(instance)))
+				}
+			}
+			assert.Empty(t, out)
+		})
+	}
+}
+
+func TestOracleStreamMultipleTargets(t *testing.T) {
+	base := oracleTestConfig()
+	c, rc := newStreamComponent(t, []integration.Config{base})
+	out := c.Stream(t.Context())
+	require.Equal(t, integration.ConfigChanges{}, <-out)
+	trigger := waitSubscribe(t, rc)
+	apply := func(updates map[string]state.RawConfig) {
+		t.Helper()
+		statuses := map[string]state.ApplyStatus{}
+		trigger(updates, func(path string, status state.ApplyStatus) { statuses[path] = status })
+		require.Len(t, statuses, len(updates))
+		for path := range updates {
+			require.Equal(t, state.ApplyStateAcknowledged, statuses[path].State, statuses[path].Error)
+		}
+		require.Empty(t, out, "Oracle must never schedule config replacements")
+	}
+	sales := oracleTestQuery("orcl.SALES")
+	sales.MonitorID = 123
+	sales.TimeoutSeconds = 5
+	sales.Entity = EntityMetadata{Platform: "oracle", Account: "custom"}
+	sales.CustomSQLSelectFields = &CustomSQLSelectFields{MetricConfigID: 42, EntityID: "entity"}
+	updates := map[string]state.RawConfig{
+		"sales": {Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{sales}), Metadata: state.Metadata{ID: "rc-sales"}},
+		"hr":    {Config: buildPayloadJSON(t, "do-oracle-hr", "db:1521/hr", []QuerySpec{oracleTestQuery("orcl.HR")})},
+	}
+	lookup := func(index int) []doqueryactions.OracleQueryPlan {
+		return c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[index]))
+	}
+
+	apply(updates)
+	require.Len(t, lookup(0), 1)
+	require.Len(t, lookup(1), 1)
+	salesPlan, hrPlan := lookup(0)[0], lookup(1)[0]
+	assert.Equal(t, "rc-sales", salesPlan.ConfigID)
+	assert.Equal(t, "do-oracle-hr", hrPlan.ConfigID)
+	var queries []map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(salesPlan.QueriesYAML), &queries))
+	require.Len(t, queries, 1)
+	assert.Equal(t, "orcl.SALES", queries[0]["dbname"])
+	assert.Equal(t, 123, queries[0]["monitor_id"])
+	assert.Equal(t, 5000, queries[0]["query_timeout"])
+	assert.Equal(t, map[string]any{"metric_config_id": 42, "entity_id": "entity"}, queries[0]["custom_sql_select_fields"])
+
+	sales.Query = "SELECT 2 FROM dual"
+	updates["sales"] = state.RawConfig{
+		Config: buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{sales}), Metadata: state.Metadata{ID: "rc-sales"},
+	}
+	apply(updates)
+	assert.ErrorIs(t, salesPlan.Context.Err(), context.Canceled)
+	require.Len(t, lookup(0), 1)
+	replacement := lookup(0)[0]
+	require.NoError(t, yaml.Unmarshal([]byte(replacement.QueriesYAML), &queries))
+	require.Len(t, queries, 1)
+	assert.Equal(t, sales.Query, queries[0]["query"])
+	require.Len(t, lookup(1), 1)
+	assert.Same(t, hrPlan.Context, lookup(1)[0].Context)
+	assert.NoError(t, hrPlan.Context.Err())
+
+	delete(updates, "sales")
+	apply(updates)
+	assert.Empty(t, lookup(0))
+	assert.ErrorIs(t, replacement.Context.Err(), context.Canceled)
+	require.Len(t, lookup(1), 1)
+	assert.Same(t, hrPlan.Context, lookup(1)[0].Context)
+
+	apply(nil)
+	assert.Empty(t, lookup(1))
+	assert.ErrorIs(t, hrPlan.Context.Err(), context.Canceled)
 }

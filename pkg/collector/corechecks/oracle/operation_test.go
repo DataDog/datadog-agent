@@ -291,7 +291,7 @@ func TestSocketTimeoutIsTwiceOperationDeadline(t *testing.T) {
 	c, _ := operationCheck(t)
 	for _, configured := range []int{0, -1, 1, 20, int(^uint(0) >> 1)} {
 		c.config.QueryTimeout = configured
-		options, err := goora.ParseConfig(buildGoOraURL(c))
+		options, err := goora.ParseConfig(buildGoOraURL(c, c.config.SocketTimeoutString()))
 		require.NoError(t, err)
 		require.Equal(t, 2*c.config.QueryTimeoutDuration(), options.Timeout)
 	}
@@ -346,9 +346,9 @@ func TestSetupStatementsHaveIndependentDeadlines(t *testing.T) {
 			require.NoError(t, ctx.Err())
 			return driver.RowsAffected(1), nil
 		}})
-		err := execWithDeadline(c, db, "first setup statement")
+		err := execWithDeadline(context.Background(), c, db, "first setup statement")
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorIs(t, err, failure)
-		require.NoError(t, execWithDeadline(c, db, "later setup statement"))
+		require.NoError(t, execWithDeadline(context.Background(), c, db, "later setup statement"))
 	})
 }

@@ -135,7 +135,7 @@ func (c *Check) runCustomQuery(q config.CustomQuery) (_ []metricRow, retErr erro
 		if pdb == "" {
 			pdb = "CDB$ROOT"
 		}
-		err := execWithDeadline(c, c.dbCustomQueries, fmt.Sprintf(`alter session set container = "%s"`, strings.ReplaceAll(pdb, `"`, `""`)))
+		err := execWithDeadline(context.Background(), c, c.dbCustomQueries, fmt.Sprintf(`alter session set container = "%s"`, strings.ReplaceAll(pdb, `"`, `""`)))
 		if err != nil {
 			return nil, fmt.Errorf("failed to set container %s: %w", pdb, handleError(c, &c.dbCustomQueries, err))
 		}

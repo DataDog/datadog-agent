@@ -6,18 +6,25 @@
 package queryactionsimpl
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/robfig/cron/v3"
 	"go.yaml.in/yaml/v3"
@@ -30,6 +37,7 @@ const (
 	mysqlConfigIDPrefix    = "do-mysql-"
 	mssqlConfigIDPrefix    = "do-mssql-"
 	sapHANAConfigIDPrefix  = "do-hana-"
+	oracleConfigIDPrefix   = "do-oracle-"
 
 	mysqlPortFallback    = "0"
 	postgresPortFallback = "5432"
@@ -68,7 +76,7 @@ type managedBaseEntry struct {
 
 // isSupportedIntegration reports whether name is a supported DB integration.
 func isSupportedIntegration(name string) bool {
-	return name == "mysql" || name == "postgres" || name == "sap_hana" || name == "sqlserver"
+	return name == "mysql" || name == "postgres" || name == "sap_hana" || name == "sqlserver" || name == "oracle"
 }
 
 // integrationForConfigID maps the platform-specific prefixes assigned by the DO RC reconciler to
@@ -82,6 +90,8 @@ func integrationForConfigID(configID string) (string, bool) {
 		return "sqlserver", true
 	case strings.HasPrefix(configID, sapHANAConfigIDPrefix):
 		return "sap_hana", true
+	case strings.HasPrefix(configID, oracleConfigIDPrefix):
+		return "oracle", true
 	case strings.HasPrefix(configID, postgresConfigIDPrefix):
 		return "postgres", true
 	default:
@@ -123,30 +133,45 @@ func instanceHasDOEnabled(instance map[string]any) bool {
 	return enabled
 }
 
-// onRCUpdate handles DO_QUERY_ACTIONS RC product updates with a declarative config model.
-// The full updates map is treated as a snapshot: configs absent from the current update are
-// unscheduled. An empty queries list signals removal of all queries for that config.
-// All schedule/unschedule changes are collected into a single returned ConfigChanges.
-// The caller is responsible for delivering changes to autodiscovery.
-func (c *component) onRCUpdate(updates map[string]state.RawConfig, applyStatus func(string, state.ApplyStatus)) integration.ConfigChanges {
+type rcUpdate struct {
+	payload        DOQueryPayload
+	remoteConfigID string
+	queriesYAML    string
+	err            error
+}
+
+func (c *component) decodeRCUpdates(updates map[string]state.RawConfig) map[string]rcUpdate {
+	decoded := make(map[string]rcUpdate, len(updates))
+	for path, rawConfig := range updates {
+		var update rcUpdate
+		update.err = json.Unmarshal(rawConfig.Config, &update.payload)
+		switch {
+		case update.err != nil:
+			c.log.Warnf("Failed to unmarshal DO_QUERY_ACTIONS config %s: %v", path, update.err)
+		case update.payload.ConfigID == "":
+			c.log.Errorf("DO query action config %s has empty config_id, skipping", path)
+			update.err = errors.New("empty config_id")
+		}
+		update.remoteConfigID = rawConfig.Metadata.ID
+		if update.remoteConfigID == "" {
+			update.remoteConfigID = update.payload.ConfigID
+		}
+		decoded[path] = update
+	}
+	return decoded
+}
+
+func (c *component) applyLegacyRCUpdate(updates map[string]rcUpdate, applyStatus func(string, state.ApplyStatus)) integration.ConfigChanges {
 	changes := integration.ConfigChanges{}
 	seenConfigIDs := make(map[string]bool, len(updates))
 
-	for path, rawConfig := range updates {
-		var payload DOQueryPayload
-		if err := json.Unmarshal(rawConfig.Config, &payload); err != nil {
-			c.log.Warnf("Failed to unmarshal DO_QUERY_ACTIONS config %s: %v", path, err)
-			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
+	for path, update := range updates {
+		if update.err != nil {
+			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: update.err.Error()})
 			continue
 		}
-
+		payload := &update.payload
 		configID := payload.ConfigID
-		if configID == "" {
-			c.log.Errorf("DO query action config %s has empty config_id, skipping", path)
-			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: "empty config_id"})
-			continue
-		}
-
 		seenConfigIDs[configID] = true
 		c.log.Debugf("Received DO query action config: %s (config_id: %s, queries: %d)", path, configID, len(payload.Queries))
 
@@ -159,16 +184,9 @@ func (c *component) onRCUpdate(updates map[string]state.RawConfig, applyStatus f
 
 		// Validate each query spec before paying the cost of finding the integration config.
 		// On the first invalid query, reject the entire config — no partial scheduling.
-		var validationErr error
-		for _, q := range payload.Queries {
-			if err := validateQuerySpec(q); err != nil {
-				validationErr = err
-				break
-			}
-		}
-		if validationErr != nil {
-			c.log.Warnf("Invalid DO query spec in config %s: %v", configID, validationErr)
-			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: validationErr.Error()})
+		if err := validateQuerySpecs(payload.Queries); err != nil {
+			c.log.Warnf("Invalid DO query spec in config %s: %v", configID, err)
+			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
 			continue
 		}
 
@@ -180,12 +198,7 @@ func (c *component) onRCUpdate(updates map[string]state.RawConfig, applyStatus f
 			continue
 		}
 
-		remoteConfigID := rawConfig.Metadata.ID
-		if remoteConfigID == "" {
-			remoteConfigID = configID
-		}
-
-		checkConfig, err := c.buildCheckConfig(&payload, baseCfg, instance, remoteConfigID)
+		checkConfig, err := c.buildCheckConfig(payload, baseCfg, instance, update.remoteConfigID)
 		if err != nil {
 			c.log.Errorf("Failed to build check config for %s: %v", configID, err)
 			applyStatus(path, state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()})
@@ -228,6 +241,330 @@ func (c *component) onRCUpdate(updates map[string]state.RawConfig, applyStatus f
 	c.reconcileBases(&changes)
 
 	return changes
+}
+
+type oracleUpdate struct {
+	intents  map[string]rcUpdate
+	legacy   map[string]rcUpdate
+	statuses map[string]state.ApplyStatus
+}
+
+type oracleInstanceKey struct {
+	configDigest   uint64
+	instanceDigest instanceConfigIdentity
+}
+
+type oraclePlanKey struct {
+	instance    oracleInstanceKey
+	configID    string
+	queriesYAML string
+}
+
+type oraclePlanLifetime struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// oracleQueryActions observes the same resolved configs the check loader sees.
+// Its scheduler callbacks must not call back into Autodiscovery.
+type oracleQueryActions struct {
+	component *component
+	mu        sync.Mutex
+	stopped   bool
+	configs   map[uint64]integration.Config
+	intents   map[string]rcUpdate
+	plans     atomic.Pointer[map[oracleInstanceKey][]doqueryactions.OracleQueryPlan]
+	lifetimes map[oraclePlanKey]oraclePlanLifetime
+}
+
+func (o *oracleQueryActions) Schedule(configs []integration.Config) {
+	o.changeConfigs(configs, true)
+}
+
+func (o *oracleQueryActions) Unschedule(configs []integration.Config) {
+	o.changeConfigs(configs, false)
+}
+
+func (o *oracleQueryActions) Stop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stopped = true
+	o.configs = nil
+	o.intents = nil
+	o.publish(nil)
+}
+
+func (o *oracleQueryActions) lookup(configDigest uint64, instanceDigest [32]byte) []doqueryactions.OracleQueryPlan {
+	if plans := o.plans.Load(); plans != nil {
+		return (*plans)[oracleInstanceKey{configDigest: configDigest, instanceDigest: instanceDigest}]
+	}
+	return nil
+}
+
+func (o *oracleQueryActions) publish(plans map[oracleInstanceKey][]doqueryactions.OracleQueryPlan) {
+	lifetimes := make(map[oraclePlanKey]oraclePlanLifetime)
+	for instance, entries := range plans {
+		unique := entries[:0]
+		for _, plan := range entries {
+			key := oraclePlanKey{instance: instance, configID: plan.ConfigID, queriesYAML: plan.QueriesYAML}
+			if _, duplicate := lifetimes[key]; duplicate {
+				continue
+			}
+			lifetime, found := o.lifetimes[key]
+			if !found {
+				lifetime.ctx, lifetime.cancel = context.WithCancel(context.Background())
+			}
+			lifetimes[key] = lifetime
+			plan.Context = lifetime.ctx
+			unique = append(unique, plan)
+		}
+		clear(entries[len(unique):])
+		plans[instance] = unique
+	}
+	for key, lifetime := range o.lifetimes {
+		if _, kept := lifetimes[key]; !kept {
+			lifetime.cancel()
+		}
+	}
+	o.lifetimes = lifetimes
+	o.plans.Store(&plans)
+}
+
+func (o *oracleQueryActions) changeConfigs(configs []integration.Config, schedule bool) {
+	isOracleCheck := func(cfg integration.Config) bool { return cfg.Name == "oracle" && cfg.IsCheckConfig() }
+	if !slices.ContainsFunc(configs, isOracleCheck) {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.stopped {
+		return
+	}
+	for _, cfg := range configs {
+		if !isOracleCheck(cfg) {
+			continue
+		}
+		if schedule && !cfg.MetricsExcluded {
+			o.configs[cfg.FastDigest()] = cfg
+		} else {
+			delete(o.configs, cfg.FastDigest())
+		}
+	}
+	if len(o.intents) != 0 {
+		candidates := oracleCandidates(o.configs)
+		plans := o.component.oraclePlans(candidates, o.intents, nil)
+		o.publish(plans)
+	}
+}
+
+func (o *oracleQueryActions) hasEnabledConfig() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, cfg := range o.configs {
+		for _, raw := range cfg.Instances {
+			var instance map[string]any
+			if yaml.Unmarshal(raw, &instance) == nil && instanceHasDOEnabled(instance) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (o *oracleQueryActions) update(updates map[string]rcUpdate, legacyMatches map[string]unscopedLegacyMatch) oracleUpdate {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.stopped {
+		return oracleUpdate{}
+	}
+	result, plans := o.component.prepareOracleRCUpdate(oracleCandidates(o.configs), o.intents, updates, legacyMatches)
+	o.intents = result.intents
+	o.publish(plans)
+	return result
+}
+
+func retainedOracleIntents(previous, updates map[string]rcUpdate) map[string]rcUpdate {
+	intents := make(map[string]rcUpdate, len(previous))
+	for path, accepted := range previous {
+		update, present := updates[path]
+		if present && update.err == nil && update.payload.ConfigID == accepted.payload.ConfigID && len(update.payload.Queries) != 0 {
+			intents[path] = accepted
+		}
+	}
+	return intents
+}
+
+func (c *component) prepareOracleRCUpdate(candidates []baseCandidate, previous, updates map[string]rcUpdate, legacyMatches map[string]unscopedLegacyMatch) (oracleUpdate, map[oracleInstanceKey][]doqueryactions.OracleQueryPlan) {
+	result := oracleUpdate{
+		intents:  retainedOracleIntents(previous, updates),
+		legacy:   make(map[string]rcUpdate),
+		statuses: make(map[string]state.ApplyStatus),
+	}
+	matches := make(map[string]oraclePlanMatch, len(result.intents))
+	previousIDs := make(map[string]rcUpdate, len(previous))
+	for _, accepted := range previous {
+		previousIDs[accepted.payload.ConfigID] = accepted
+	}
+	idCounts := make(map[string]int)
+	for _, update := range updates {
+		if update.err == nil {
+			idCounts[update.payload.ConfigID]++
+		}
+	}
+
+	for path, update := range updates {
+		configID := update.payload.ConfigID
+		expected, scoped := integrationForConfigID(configID)
+		_, previousPath := previous[path]
+		prior, previouslyOracle := previousIDs[configID]
+		sameTarget := previouslyOracle && update.payload.DBIdentifier.Host == prior.payload.DBIdentifier.Host
+		oracle := (update.err != nil && previousPath) || expected == "oracle" || sameTarget
+		if !oracle && !scoped && update.err == nil {
+			if len(update.payload.Queries) == 0 {
+				oracle = previouslyOracle
+			} else {
+				oracle = c.unscopedTargetsOracle(update, candidates, legacyMatches[path], previouslyOracle)
+			}
+		}
+		if !oracle {
+			delete(result.intents, path)
+			result.legacy[path] = update
+			continue
+		}
+
+		err := update.err
+		switch {
+		case err != nil:
+		case idCounts[configID] > 1:
+			err = fmt.Errorf("duplicate Oracle query action config_id %q", configID)
+		case len(update.payload.Queries) == 0:
+			delete(result.intents, path)
+		default:
+			update.queriesYAML, err = encodeOracleQueries(update.payload.Queries)
+			if err == nil {
+				result.intents[path] = update
+				match, matchErr := c.prepareOraclePlan(candidates, update)
+				err = matchErr
+				if expected == "oracle" && len(candidates) == 0 && update.payload.DBIdentifier.Host != "" {
+					// A valid intent can arrive before Autodiscovery schedules Oracle.
+					err = nil
+				}
+				matches[path] = match
+			}
+		}
+		status := state.ApplyStatus{State: state.ApplyStateAcknowledged}
+		if err != nil {
+			status = state.ApplyStatus{State: state.ApplyStateError, Error: err.Error()}
+		}
+		result.statuses[path] = status
+	}
+
+	return result, c.oraclePlans(candidates, result.intents, matches)
+}
+
+func oracleCandidates(configs map[uint64]integration.Config) []baseCandidate {
+	candidates := make([]baseCandidate, 0, len(configs))
+	for _, cfg := range configs {
+		candidates = append(candidates, baseCandidate{config: cfg})
+	}
+	return candidates
+}
+
+type unscopedLegacyMatch struct {
+	beforeOracle bool
+	afterOracle  bool
+}
+
+func (c *component) matchUnscopedLegacy(update rcUpdate) unscopedLegacyMatch {
+	payload := &update.payload
+	if validateQuerySpecs(payload.Queries) != nil {
+		return unscopedLegacyMatch{}
+	}
+	var beforeOracle, afterOracle []baseCandidate
+	seenOracle := false
+	for _, cfg := range c.baseConfigs(payload.ConfigID) {
+		switch {
+		case cfg.Name == "oracle":
+			seenOracle = true
+		case seenOracle:
+			afterOracle = append(afterOracle, baseCandidate{config: cfg})
+		default:
+			beforeOracle = append(beforeOracle, baseCandidate{config: cfg})
+		}
+	}
+	matches := func(candidates []baseCandidate) bool {
+		match, _, _, err := c.matchBaseConfigs(candidates, "", &payload.DBIdentifier, payload.Queries)
+		return match != nil || errors.Is(err, errAmbiguousSQLServerInstanceMatch)
+	}
+	if matches(beforeOracle) {
+		return unscopedLegacyMatch{beforeOracle: true}
+	}
+	return unscopedLegacyMatch{afterOracle: matches(afterOracle)}
+}
+
+func (c *component) unscopedTargetsOracle(update rcUpdate, oracleBases []baseCandidate, legacy unscopedLegacyMatch, previouslyOracle bool) bool {
+	payload := &update.payload
+	if validateQuerySpecs(payload.Queries) != nil {
+		return previouslyOracle
+	}
+	match, _, _, err := c.matchBaseConfigs(oracleBases, "oracle", &payload.DBIdentifier, payload.Queries)
+	oracleMatches := match != nil || errors.Is(err, errAmbiguousOracleInstanceMatch)
+	if oracleMatches && previouslyOracle {
+		return true
+	}
+	if legacy.beforeOracle {
+		return false
+	}
+	return oracleMatches || (previouslyOracle && !legacy.afterOracle)
+}
+
+func encodeOracleQueries(queries []QuerySpec) (string, error) {
+	if err := validateQuerySpecs(queries); err != nil {
+		return "", err
+	}
+	if err := validateOracleQueries(queries); err != nil {
+		return "", err
+	}
+	encoded, err := yaml.Marshal(queryFields(queries))
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal Oracle queries: %w", err)
+	}
+	return string(encoded), nil
+}
+
+type oraclePlanMatch struct {
+	key  oracleInstanceKey
+	plan doqueryactions.OracleQueryPlan
+}
+
+func (c *component) prepareOraclePlan(bases []baseCandidate, update rcUpdate) (oraclePlanMatch, error) {
+	payload := &update.payload
+	base, _, identity, err := c.matchBaseConfigs(bases, "oracle", &payload.DBIdentifier, payload.Queries)
+	if err != nil {
+		return oraclePlanMatch{}, err
+	}
+	return oraclePlanMatch{
+		key:  oracleInstanceKey{configDigest: base.config.FastDigest(), instanceDigest: identity},
+		plan: doqueryactions.OracleQueryPlan{ConfigID: update.remoteConfigID, QueriesYAML: update.queriesYAML},
+	}, nil
+}
+
+func (c *component) oraclePlans(candidates []baseCandidate, intents map[string]rcUpdate, matches map[string]oraclePlanMatch) map[oracleInstanceKey][]doqueryactions.OracleQueryPlan {
+	plans := make(map[oracleInstanceKey][]doqueryactions.OracleQueryPlan)
+	for _, path := range slices.Sorted(maps.Keys(intents)) {
+		selected, matched := matches[path]
+		if !matched {
+			var err error
+			selected, err = c.prepareOraclePlan(candidates, intents[path])
+			if err != nil {
+				continue
+			}
+		}
+		if selected.plan.ConfigID != "" {
+			plans[selected.key] = append(plans[selected.key], selected.plan)
+		}
+	}
+	return plans
 }
 
 // removeActiveConfig removes a DO config from activeConfigs and adds its check config to
@@ -356,23 +693,11 @@ func sameConfig(a, b *integration.Config) bool {
 
 var (
 	errAmbiguousSQLServerInstanceMatch = errors.New("ambiguous SQL Server instance match")
+	errAmbiguousOracleInstanceMatch    = errors.New("ambiguous Oracle instance match")
 	errEmptyIdentifierHost             = errors.New("empty db_identifier.host")
 )
 
-// resolveBaseConfig returns the base config a DO check for configID should be derived from.
-//
-// If configID is already active, its previously-resolved base is reused as-is rather than
-// re-derived from the current active set. Once reconcileBases unschedules a base config's
-// targeted instance in favor of a DO check, that instance is no longer present in
-// GetUnresolvedConfigs() (autodiscovery only reports currently-scheduled configs) — so a fresh
-// findMatchingConfig search would instead match the DO component's own previously-scheduled check
-// output, which also satisfies matchesIdentifier and instanceHasDOEnabled. Adopting that as the
-// new "base" corrupts the digest reconcileBases uses to track the true original, causing it to be
-// wrongly restored on this update. Reusing the stored base avoids re-deriving it from a set that
-// may no longer contain it.
-//
-// Falls back to a fresh search if the stored base no longer has an instance matching dbID (e.g.
-// its host genuinely changed between updates).
+// Prefer the previous base when an RC update still targets the same instance.
 func (c *component) resolveBaseConfig(configID string, dbID *DBIdentifier, queries []QuerySpec) (*integration.Config, map[string]any, instanceConfigIdentity, error) {
 	if dbID.Host == "" {
 		return nil, nil, instanceConfigIdentity{}, errEmptyIdentifierHost
@@ -398,36 +723,100 @@ func (c *component) resolveBaseConfig(configID string, dbID *DBIdentifier, queri
 	return c.findMatchingConfig(configID, dbID, queries)
 }
 
+// Autodiscovery replaces a managed original with its injected checks and remainder.
+// Match new RC targets against the same full original as earlier targets.
+func (c *component) baseConfigs(configID string) []integration.Config {
+	configs := c.ac.GetUnresolvedConfigs()
+	c.activeConfigsMu.Lock()
+	defer c.activeConfigsMu.Unlock()
+	bases := make([]integration.Config, 0, len(configs))
+	replaced := make(map[string]bool)
+	var previousDigest string
+	if existing, ok := c.activeConfigs[configID]; ok {
+		previousDigest = existing.baseCfg.Digest()
+		bases = append(bases, *existing.baseCfg)
+		replaced[previousDigest] = true
+	}
+	for digest, managed := range c.managedBases {
+		if digest != previousDigest {
+			bases = append(bases, managed.original)
+		}
+		replaced[digest] = true
+		if managed.remainder != nil {
+			replaced[managed.remainder.Digest()] = true
+		}
+	}
+	for _, cfg := range configs {
+		if !isSupportedIntegration(cfg.Name) || cfg.Source == c.String() {
+			continue
+		}
+		if len(replaced) == 0 || !replaced[cfg.Digest()] {
+			bases = append(bases, cfg)
+		}
+	}
+	return bases
+}
+
 // findMatchingConfig finds an enabled supported integration instance matching the identifier and
 // queries. Production DO config IDs scope the search to their database integration; unscoped IDs
 // retain the legacy search behavior for compatibility with manually constructed payloads.
 func (c *component) findMatchingConfig(configID string, dbID *DBIdentifier, queries []QuerySpec) (*integration.Config, map[string]any, instanceConfigIdentity, error) {
+	expectedIntegration, _ := integrationForConfigID(configID)
+	bases := c.baseConfigs(configID)
+	candidates := make([]baseCandidate, 0, len(bases))
+	for _, cfg := range bases {
+		if cfg.Name == "oracle" {
+			continue
+		}
+		candidates = append(candidates, baseCandidate{config: cfg})
+	}
+	match, instance, identity, err := c.matchBaseConfigs(candidates, expectedIntegration, dbID, queries)
+	if err != nil {
+		return nil, nil, instanceConfigIdentity{}, err
+	}
+	return &match.config, instance, identity, nil
+}
+
+type baseCandidate struct {
+	config integration.Config
+}
+
+func (c *component) matchBaseConfigs(candidates []baseCandidate, expectedIntegration string, dbID *DBIdentifier, queries []QuerySpec) (*baseCandidate, map[string]any, instanceConfigIdentity, error) {
 	if dbID.Host == "" {
 		return nil, nil, instanceConfigIdentity{}, errEmptyIdentifierHost
 	}
 
-	cfgs := c.ac.GetUnresolvedConfigs()
 	var lastParseErr error
-	expectedIntegration, scopedByConfigID := integrationForConfigID(configID)
+	var matchedBase *baseCandidate
+	var matchedInstance map[string]any
+	var matchedIdentity instanceConfigIdentity
 
-	for cfgIdx := range cfgs {
-		cfg := &cfgs[cfgIdx]
-		if !isSupportedIntegration(cfg.Name) {
-			continue
-		}
-		if scopedByConfigID && cfg.Name != expectedIntegration {
+	for i := range candidates {
+		candidate := &candidates[i]
+		cfg := &candidate.config
+		if expectedIntegration != "" && cfg.Name != expectedIntegration {
 			continue
 		}
 		instance, identity, err := c.findMatchingInstance(cfg, dbID, queries)
-		if errors.Is(err, errAmbiguousSQLServerInstanceMatch) {
+		if errors.Is(err, errAmbiguousSQLServerInstanceMatch) || errors.Is(err, errAmbiguousOracleInstanceMatch) {
 			return nil, nil, instanceConfigIdentity{}, err
 		}
 		if err != nil {
 			lastParseErr = err
 		}
 		if instance != nil {
-			return cfg, instance, identity, nil
+			if cfg.Name != "oracle" {
+				return candidate, instance, identity, nil
+			}
+			if matchedBase != nil {
+				return nil, nil, instanceConfigIdentity{}, fmt.Errorf("%w for identifier: type=%s, host=%s", errAmbiguousOracleInstanceMatch, dbID.Type, dbID.Host)
+			}
+			matchedBase, matchedInstance, matchedIdentity = candidate, instance, identity
+			expectedIntegration = cfg.Name
 		}
+	}
+	if matchedBase != nil {
+		return matchedBase, matchedInstance, matchedIdentity, nil
 	}
 	if lastParseErr != nil {
 		return nil, nil, instanceConfigIdentity{}, fmt.Errorf("no supported integration config found for identifier: type=%s, host=%s; at least one instance had a YAML parse error: %w", dbID.Type, dbID.Host, lastParseErr)
@@ -435,9 +824,7 @@ func (c *component) findMatchingConfig(configID string, dbID *DBIdentifier, quer
 	return nil, nil, instanceConfigIdentity{}, fmt.Errorf("no supported integration config found for identifier: type=%s, host=%s", dbID.Type, dbID.Host)
 }
 
-// findMatchingInstance returns the first enabled match for PostgreSQL and SAP HANA. It rejects
-// multiple SQL Server matches because a host-only identifier could otherwise select an arbitrary
-// local SQL Server instance.
+// findMatchingInstance rejects ambiguous SQL Server and Oracle endpoints.
 func (c *component) findMatchingInstance(cfg *integration.Config, dbID *DBIdentifier, queries []QuerySpec) (map[string]any, instanceConfigIdentity, error) {
 	var lastParseErr error
 	var matchedInstance map[string]any
@@ -464,11 +851,15 @@ func (c *component) findMatchingInstance(cfg *integration.Config, dbID *DBIdenti
 		if !match.matched || !instanceHasDOEnabled(instance) {
 			continue
 		}
-		if cfg.Name != "sqlserver" {
+		if cfg.Name != "sqlserver" && cfg.Name != "oracle" {
 			return instance, identifyInstanceConfig(instanceData), nil
 		}
 		if matchedInstance != nil {
-			return nil, instanceConfigIdentity{}, fmt.Errorf("%w for identifier: type=%s, host=%s", errAmbiguousSQLServerInstanceMatch, dbID.Type, dbID.Host)
+			matchErr := errAmbiguousSQLServerInstanceMatch
+			if cfg.Name == "oracle" {
+				matchErr = errAmbiguousOracleInstanceMatch
+			}
+			return nil, instanceConfigIdentity{}, fmt.Errorf("%w for identifier: type=%s, host=%s", matchErr, dbID.Type, dbID.Host)
 		}
 		matchedInstance = instance
 		matchedIdentity = identifyInstanceConfig(instanceData)
@@ -508,6 +899,8 @@ func evaluateInstanceIdentifier(instance map[string]any, identifier DBIdentifier
 		return evaluateSapHanaIdentifier(instance, identifier.Host)
 	case "sqlserver":
 		return evaluateSQLServerIdentifier(instance, identifier.Host, queries)
+	case "oracle":
+		return evaluateOracleIdentifier(instance, identifier.Host)
 	default:
 		return identifierMatchEvaluation{strategy: "unsupported_integration"}
 	}
@@ -576,6 +969,50 @@ func evaluateSapHanaIdentifier(instance map[string]any, targetHost string) ident
 		match.strategy = "sap_hana_endpoint"
 	}
 	return match
+}
+
+func evaluateOracleIdentifier(instance map[string]any, targetHost string) identifierMatchEvaluation {
+	connectionHost, ok := oracleConnectionHost(instance)
+	return identifierMatchEvaluation{matched: ok && connectionHost == targetHost, strategy: "oracle_connection_host"}
+}
+
+// Match the connection_host emitted by Oracle's config.GetConnectData after NewCheckConfig
+// normalizes server and port. That package requires the oracle build tag; this component does not.
+func oracleConnectionHost(instance map[string]any) (string, bool) {
+	if alias, _ := instance["tns_alias"].(string); alias != "" {
+		return alias, true
+	}
+	server, _ := instance["server"].(string)
+	parts := strings.Split(server, ":")
+	server = parts[0]
+	if server == "" {
+		return "", false
+	}
+	port, ok := instancePort(instance)
+	if !ok && instance["port"] != nil {
+		return "", false
+	}
+	if port == 0 {
+		port = 1521
+		if len(parts) > 1 {
+			var err error
+			port, err = strconv.Atoi(parts[1])
+			if err != nil {
+				return "", false
+			}
+		}
+	}
+	if reportedHostname, _ := instance["reported_hostname"].(string); reportedHostname != "" {
+		server = fmt.Sprintf("%s[%s]", server, reportedHostname)
+	}
+	connectionHost := server
+	if port != 0 {
+		connectionHost = fmt.Sprintf("%s:%d", server, port)
+	}
+	if service, _ := instance["service_name"].(string); service != "" {
+		connectionHost += "/" + service
+	}
+	return connectionHost, true
 }
 
 // evaluateEndpointIdentifier contains only the host/port mechanics shared by database-specific
@@ -788,8 +1225,32 @@ func instancePort(instance map[string]any) (int, bool) {
 // It clones the full matched instance and adds the data_observability section.
 // Returns an error if YAML serialization fails; callers must report ApplyStateError to RC.
 func (c *component) buildCheckConfig(payload *DOQueryPayload, baseCfg *integration.Config, instance map[string]any, remoteConfigID string) (integration.Config, error) {
-	queries := make([]map[string]any, 0, len(payload.Queries))
-	for _, q := range payload.Queries {
+	instanceFields := maps.Clone(instance)
+	instanceFields["data_observability"] = map[string]any{
+		"enabled":             true,
+		"collection_interval": 10,
+		"config_id":           remoteConfigID,
+		"queries":             queryFields(payload.Queries),
+	}
+
+	instanceYAML, err := yaml.Marshal(instanceFields)
+	if err != nil {
+		return integration.Config{}, fmt.Errorf("failed to marshal check instance: %w", err)
+	}
+
+	return integration.Config{
+		Name:       baseCfg.Name,
+		Source:     c.String(),
+		Provider:   baseCfg.Provider,
+		NodeName:   baseCfg.NodeName,
+		InitConfig: baseCfg.InitConfig,
+		Instances:  []integration.Data{instanceYAML},
+	}, nil
+}
+
+func queryFields(specs []QuerySpec) []map[string]any {
+	queries := make([]map[string]any, 0, len(specs))
+	for _, q := range specs {
 		// Force the query string to be emitted as a double-quoted scalar.
 		// yaml.v3's default style selection picks a `|N` block scalar for multi-line
 		// strings, which is unparseable when the source string mixes indentation
@@ -802,7 +1263,7 @@ func (c *component) buildCheckConfig(payload *DOQueryPayload, baseCfg *integrati
 			"monitor_id":    q.MonitorID,
 			"type":          q.Type,
 			"query":         queryNode,
-			"query_timeout": q.TimeoutSeconds * 1000,
+			"query_timeout": int64(q.TimeoutSeconds) * 1000,
 			"entity": map[string]any{
 				"platform": q.Entity.Platform,
 				"account":  q.Entity.Account,
@@ -826,26 +1287,16 @@ func (c *component) buildCheckConfig(payload *DOQueryPayload, baseCfg *integrati
 		queries = append(queries, qm)
 	}
 
-	instanceFields := maps.Clone(instance)
-	instanceFields["data_observability"] = map[string]any{
-		"enabled":             true,
-		"collection_interval": 10,
-		"config_id":           remoteConfigID,
-		"queries":             queries,
-	}
+	return queries
+}
 
-	instanceYAML, err := yaml.Marshal(instanceFields)
-	if err != nil {
-		return integration.Config{}, fmt.Errorf("failed to marshal check instance: %w", err)
+func validateQuerySpecs(queries []QuerySpec) error {
+	for _, query := range queries {
+		if err := validateQuerySpec(query); err != nil {
+			return err
+		}
 	}
-
-	return integration.Config{
-		Name:      baseCfg.Name,
-		Source:    c.String(),
-		Provider:  baseCfg.Provider,
-		NodeName:  baseCfg.NodeName,
-		Instances: []integration.Data{instanceYAML},
-	}, nil
+	return nil
 }
 
 // validateQuerySpec validates a QuerySpec before scheduling.
@@ -857,9 +1308,6 @@ func (c *component) buildCheckConfig(payload *DOQueryPayload, baseCfg *integrati
 // schedule takes precedence downstream; the query is still accepted here as valid.
 func validateQuerySpec(q QuerySpec) error {
 	if q.Schedule != "" {
-		// Validate the cron expression using the same ParseStandard parser as
-		// pkg/collector/corechecks/cluster/ksm/customresources/cronjob.go:382
-		// to guarantee identical semantics between Go validation and Python scheduling.
 		if _, err := cron.ParseStandard(q.Schedule); err != nil {
 			return fmt.Errorf("monitor_id %d: invalid cron schedule %q: %w", q.MonitorID, q.Schedule, err)
 		}
@@ -867,6 +1315,25 @@ func validateQuerySpec(q QuerySpec) error {
 	}
 	if q.IntervalSeconds <= 0 {
 		return fmt.Errorf("monitor_id %d: interval_seconds must be > 0 when schedule is unset", q.MonitorID)
+	}
+	return nil
+}
+
+func validateOracleQueries(queries []QuerySpec) error {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	for _, q := range queries {
+		switch {
+		case strings.TrimSpace(q.DBName) == "":
+			return fmt.Errorf("monitor_id %d: dbname is required", q.MonitorID)
+		case strings.TrimSpace(q.Query) == "":
+			return fmt.Errorf("monitor_id %d: query is required", q.MonitorID)
+		case q.TimeoutSeconds <= 0 || int64(q.TimeoutSeconds) > maxSeconds:
+			return fmt.Errorf("monitor_id %d: timeout_seconds must be a positive duration", q.MonitorID)
+		case q.Schedule != "" && len(strings.Fields(q.Schedule)) != 5:
+			return fmt.Errorf("monitor_id %d: schedule must be a five-field cron expression", q.MonitorID)
+		case q.Schedule == "" && int64(q.IntervalSeconds) > maxSeconds:
+			return fmt.Errorf("monitor_id %d: interval_seconds exceeds the maximum duration", q.MonitorID)
+		}
 	}
 	return nil
 }

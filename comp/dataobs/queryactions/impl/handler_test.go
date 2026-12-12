@@ -8,8 +8,10 @@ package queryactionsimpl
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
@@ -54,7 +56,7 @@ func newTestComponentWithAC(t *testing.T, configs []integration.Config) *compone
 }
 
 func TestIsSupportedIntegration(t *testing.T) {
-	for _, integrationName := range []string{"mysql", defaultTestIntegration, "sap_hana", "sqlserver"} {
+	for _, integrationName := range []string{"mysql", defaultTestIntegration, "sap_hana", "sqlserver", "oracle"} {
 		t.Run(integrationName, func(t *testing.T) {
 			assert.True(t, isSupportedIntegration(integrationName))
 		})
@@ -77,6 +79,7 @@ func TestIntegrationForConfigID(t *testing.T) {
 		{configID: "do-mysql-0123456789abcdef", integration: "mysql", matched: true},
 		{configID: "do-mssql-0123456789abcdef", integration: "sqlserver", matched: true},
 		{configID: "do-hana-0123456789abcdef", integration: "sap_hana", matched: true},
+		{configID: "do-oracle-0123456789abcdef", integration: "oracle", matched: true},
 		{configID: "manual-config", matched: false},
 	}
 
@@ -565,10 +568,10 @@ func newTestComponent(t *testing.T) *component {
 	}
 }
 
-// collectStatuses calls onRCUpdate and returns the apply statuses and the resulting ConfigChanges.
+// collectStatuses applies a legacy RC update and returns the apply statuses and the resulting ConfigChanges.
 func collectStatuses(c *component, updates map[string]state.RawConfig) (map[string]state.ApplyStatus, integration.ConfigChanges) {
 	statuses := map[string]state.ApplyStatus{}
-	changes := c.onRCUpdate(updates, func(path string, s state.ApplyStatus) {
+	changes := c.applyLegacyRCUpdate(c.decodeRCUpdates(updates), func(path string, s state.ApplyStatus) {
 		statuses[path] = s
 	})
 	return statuses, changes
@@ -2046,4 +2049,94 @@ func TestOnRCUpdate_SQLServer_DisableRestoresOriginalConfig(t *testing.T) {
 	require.Len(t, changes.Schedule, 1, "should re-schedule the original base sqlserver config")
 	assert.Equal(t, sqlserverCfg, changes.Schedule[0])
 	assert.Equal(t, "sqlserver", changes.Schedule[0].Name)
+}
+
+var oracleConnectionCases = []struct {
+	name     string
+	instance string
+	target   string
+}{
+	{"default port", "server: db", "db:1521"},
+	{"null port", "server: db\nport: null", "db:1521"},
+	{"zero port", "server: db\nport: 0", "db:1521"},
+	{"embedded zero port", "server: db:0", "db"},
+	{"service", "server: db\nservice_name: sales", "db:1521/sales"},
+	{"explicit port", "server: db\nport: 1522\nservice_name: sales", "db:1522/sales"},
+	{"embedded port", "server: db:1522\nservice_name: sales", "db:1522/sales"},
+	{"embedded port with null port", "server: db:1522\nport: null", "db:1522"},
+	{"port override", "server: db:1522\nport: 1523", "db:1523"},
+	{"reported hostname", "server: db\nreported_hostname: production\nservice_name: sales", "db[production]:1521/sales"},
+	{"TNS alias", "tns_alias: SALES", "SALES"},
+	{"TNS precedence", "tns_alias: SALES\nserver: db\nport: 1522\nservice_name: sales\nreported_hostname: production", "SALES"},
+	{"custom identity", "server: db\ndatabase_identifier:\n  template: '$resolved_hostname/$cdb_name'", "db:1521"},
+	{"uses server", "server: db\nhost: other", "db:1521"},
+}
+
+func TestOracleConnectionHost(t *testing.T) {
+	for _, tt := range oracleConnectionCases {
+		t.Run(tt.name, func(t *testing.T) {
+			var instance map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(tt.instance), &instance))
+			assert.True(t, instanceMatchesIdentifier(instance, DBIdentifier{Host: tt.target}, "oracle"))
+			assert.False(t, instanceMatchesIdentifier(instance, DBIdentifier{Host: tt.target + "-other"}, "oracle"))
+		})
+	}
+	for _, tt := range []struct {
+		name, instance, target string
+	}{
+		{"bare host", "server: db\nservice_name: sales", "db"},
+		{"missing service", "server: db\nservice_name: sales", "db:1521"},
+		{"different service", "server: db\nservice_name: sales", "db:1521/hr"},
+		{"different port", "server: db\nport: 1522", "db:1521"},
+		{"empty host", "server: db", ""},
+		{"missing server", "port: 1521", ":1521"},
+		{"invalid port", "server: db\nport: invalid", "db:1521"},
+		{"invalid embedded port", "server: db:invalid", "db:1521"},
+		{"custom identifier is not the selector", "server: db\ndatabase_identifier:\n  template: custom", "custom"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var instance map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(tt.instance), &instance))
+			assert.False(t, instanceMatchesIdentifier(instance, DBIdentifier{Host: tt.target}, "oracle"))
+		})
+	}
+}
+
+func oracleTestConfig() integration.Config {
+	return integration.Config{
+		Name: "oracle", Provider: "file", Source: "file:oracle.yaml", NodeName: "node1",
+		InitConfig: integration.Data(`use_instant_client: true
+propagate_agent_tags: true
+global_custom_queries:
+  - query: SELECT 1 FROM dual
+    columns: [{name: one, type: gauge}]
+`),
+		Instances: []integration.Data{
+			integration.Data("server: db\nservice_name: sales\nusername: datadog\npassword: local-secret\n" +
+				"dbm: false\noracle_client: true\ntags: [env:test]\ndatabase_identifier:\n  template: '$resolved_hostname/$cdb_name'\n" +
+				"data_observability:\n  enabled: true\n"),
+			integration.Data("server: db\nservice_name: hr\nusername: datadog\ndata_observability:\n  enabled: true\n"),
+		},
+	}
+}
+
+func oracleTestQuery(dbname string) QuerySpec {
+	return QuerySpec{DBName: dbname, Query: "SELECT 1 FROM dual", IntervalSeconds: 60, TimeoutSeconds: 10}
+}
+
+func TestOracleQueryDurationBounds(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("all positive int32 seconds fit in a duration")
+	}
+	maxSeconds := math.MaxInt64 / int64(time.Second)
+	q := oracleTestQuery("orcl.SALES")
+	q.IntervalSeconds = int(maxSeconds)
+	q.TimeoutSeconds = int(maxSeconds)
+	require.NoError(t, validateOracleQueries([]QuerySpec{q}))
+	q.IntervalSeconds++
+	require.ErrorContains(t, validateOracleQueries([]QuerySpec{q}), "interval_seconds")
+	q.Schedule = "0 1 * * *"
+	require.NoError(t, validateOracleQueries([]QuerySpec{q}))
+	q.TimeoutSeconds++
+	require.ErrorContains(t, validateOracleQueries([]QuerySpec{q}), "timeout_seconds")
 }

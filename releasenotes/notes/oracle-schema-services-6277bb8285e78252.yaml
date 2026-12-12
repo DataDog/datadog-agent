@@ -1,0 +1,11 @@
+---
+features:
+  - |
+    The Oracle check can run Data Observability monitoring queries delivered
+    through Remote Configuration. Set ``data_observability.enabled: true``
+    on the Oracle instance to enable them.
+enhancements:
+  - |
+    Oracle schema collection now reports the complete service inventory for
+    monitored database containers in one event, together with the Agent's
+    connection endpoint.
