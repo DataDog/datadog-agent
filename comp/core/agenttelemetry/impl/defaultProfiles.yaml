@@ -36,6 +36,9 @@ profiles:
         preserve_tags:
           - check_name
           - state
+      - name: checks.skipped_already_running
+        preserve_tags:
+          - check_name
       - name: checks.metadata_message_oversized
         preserve_tags:
           - check_name
