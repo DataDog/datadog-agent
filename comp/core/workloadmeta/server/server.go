@@ -95,6 +95,7 @@ func (s *Server) StreamEntities(in *pb.WorkloadmetaStreamRequest, out pb.AgentSe
 // receiveEvents drains events from the workloadmeta subscription, converts them
 // to protobuf, and enqueues them into sendQueue.
 func (s *Server) receiveEvents(ctx context.Context, eventsCh chan workloadmeta.EventBundle, sendQueue chan<- []*pb.WorkloadmetaEvent) error {
+	initialSnapshot := true
 	for {
 		select {
 		case <-ctx.Done():
@@ -120,12 +121,15 @@ func (s *Server) receiveEvents(ctx context.Context, eventsCh chan workloadmeta.E
 				}
 			}
 
-			if len(protobufEvents) == 0 {
+			// Preserve the first bundle even if it has no events so the sender can
+			// signal snapshot completion before any live updates.
+			if len(protobufEvents) == 0 && !initialSnapshot {
 				continue
 			}
 
 			select {
 			case sendQueue <- protobufEvents:
+				initialSnapshot = false
 			case <-time.After(s.sendQueueTimeout):
 				return fmt.Errorf("send queue full for %s, disconnecting client", s.sendQueueTimeout)
 			case <-ctx.Done():

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -263,6 +264,33 @@ func TestStreamEntities(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("StreamEntities did not return after send queue timeout")
 		}
+	})
+
+	t.Run("signals snapshot completion when no entity matches", func(t *testing.T) {
+		store := newWorkloadmetaMock(t)
+		s := newTestServer(store)
+
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.TODO())
+			defer cancel()
+			stream := &mockStream{ctx: ctx}
+			go func() { _ = s.StreamEntities(&pb.WorkloadmetaStreamRequest{}, stream) }()
+
+			synctest.Wait()
+			sent := stream.getSent()
+			require.Len(t, sent, 1)
+			assert.True(t, sent[0].GetInitialSnapshotComplete())
+
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "container-1"},
+			})
+
+			synctest.Wait()
+			sent = stream.getSent()
+			require.Len(t, sent, 2)
+			assert.False(t, sent[1].GetInitialSnapshotComplete())
+			assert.Len(t, sent[1].GetEvents(), 1)
+		})
 	})
 }
 
