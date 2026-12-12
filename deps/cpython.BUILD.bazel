@@ -11,10 +11,10 @@ load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@cpython_versions//:constants.bzl", "PYTHON_MAJOR_MINOR", "PYTHON_MAJOR_MINOR_FLAT", "PYTHON_SOURCE_URL", "PYTHON_VERSION")
 load("@openssl_constants//:constants.bzl", OPENSSL_VERSION = "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@pythons_hub//:versions.bzl", "DEFAULT_PYTHON_VERSION")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files", "pkg_mklink", "strip_prefix")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -39,12 +39,12 @@ package_metadata(
 license(
     name = "license",
     # 2.0 is the version of the python license, not the python code version.
-    license_kinds = ["@rules_license//licenses/spdx:Python-2.0"],
+    kind = "@package_metadata//licenses/spdx:Python-2.0",
     # Instead of the LICENSE file upstream, we use the license text previously approved
     # and locally cached at https://dd-agent-omnibus.s3.amazonaws.com/licenses/Python-2.0"
     # Switching to the upstream one would add historical notes that point to obsolete
     # license terms, making the actual license obligations less clear and costing 4K of disk space.
-    license_text = "@@//third_party/licenses:text/Python-2.0",
+    text = "@@//third_party/licenses:text/Python-2.0",
     visibility = ["//visibility:public"],
 )
 

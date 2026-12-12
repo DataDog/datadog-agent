@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix Fleet Automation installs and rollbacks on Windows failing when stale
+    Windows Installer registration for an older Agent makes it appear installed.
+    These leftover entries can also make Windows report multiple Agent
+    installations. During an update, Fleet backs up and removes attributable
+    stale registration before installing the replacement Agent.

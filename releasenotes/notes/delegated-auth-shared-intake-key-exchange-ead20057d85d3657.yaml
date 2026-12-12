@@ -1,0 +1,13 @@
+---
+enhancements:
+  - |
+    Agent Cloud Authentication (delegated authentication) now performs a single
+    intake-key exchange for all ``DELA[...]`` directives that resolve to the same
+    organization, site and cloud provider configuration, instead of one exchange
+    per directive. An Agent dual-shipping several pipelines to the same
+    organization previously refreshed each directive independently, which
+    multiplied requests to the intake-key endpoint by the number of configured
+    pipelines. Each endpoint still receives its key in its own configuration
+    slot, and the refresh interval is unchanged. Directives using the custom
+    OIDC provider continue to exchange individually, so that a rotated token
+    file is still picked up at the next refresh.

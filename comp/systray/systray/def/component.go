@@ -12,10 +12,7 @@ package systray
 
 // Params for ddtray component
 type Params struct {
-	LaunchGuiFlag bool
-	// LaunchGuiSource says what launched the GUI with LaunchGuiFlag (e.g. the installer or the
-	// Start menu shortcut), and is reported in the agent's API telemetry.
-	LaunchGuiSource    string
+	LaunchGuiFlag      bool
 	LaunchElevatedFlag bool
 	LaunchCommand      string
 }

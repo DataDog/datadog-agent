@@ -969,29 +969,6 @@ func TestMandatoryEmitterPreserveTagsRemainUserFilters(t *testing.T) {
 	require.Equal(t, map[string]string{"emitter": "source-a", "region": "east"}, metricLabels(result.metrics[0]))
 }
 
-// A preserved tag with an empty value is unset in Prometheus terms: it is not emitted, and the
-// timeseries aggregates with those that do not define the tag.
-func TestPreservedTagsWithEmptyValueAreDropped(t *testing.T) {
-	profile, _ := compileTestMetric(t, []string{"path", "source"}, false)
-
-	result := (&atel{}).transformMetricFamily(profile, testMetricFamily(dto.MetricType_GAUGE,
-		testGaugeMetric(1, testLabel("path", "/gui/intent"), testLabel("source", "tray-icon")),
-		testGaugeMetric(2, testLabel("path", "/gui/intent"), testLabel("source", "")),
-		testGaugeMetric(4, testLabel("path", "/gui/intent")),
-		testGaugeMetric(8, testLabel("path", "/status"), testLabel("source", "")),
-		testGaugeMetric(16, testLabel("path", ""), testLabel("source", "")),
-	))
-
-	require.NotNil(t, result)
-	byLabels := makeStableMetricMap(result.metrics)
-	require.Len(t, byLabels, 4)
-	// All preserved tags empty: still sent, tagged with the (default, omitted here) emitter alone.
-	require.Equal(t, float64(16), byLabels[""].Gauge.GetValue())
-	require.Equal(t, float64(1), byLabels["path:/gui/intent:source:tray-icon:"].Gauge.GetValue())
-	require.Equal(t, float64(6), byLabels["path:/gui/intent:"].Gauge.GetValue())
-	require.Equal(t, float64(8), byLabels["path:/status:"].Gauge.GetValue())
-}
-
 func TestMandatoryEmitterTotalsArePerEmitter(t *testing.T) {
 	_, metricConfig := compileTestMetric(t, []string{"emitter", "region"}, true)
 	metrics := (&atel{}).aggregateMetricTags(metricConfig, dto.MetricType_GAUGE, []*dto.Metric{
@@ -3311,7 +3288,6 @@ func TestDataPlanePreflightModeProfile(t *testing.T) {
 // default profile and the exporter, rather than only reading the allowlist. Two config keys
 // logged from the same site, and a supervisor finding, must reach the payload as separate
 // timeseries with their tags intact, alongside a spawn_failed finding carrying its spawn labels.
-// The tags a finding leaves empty are not sent.
 func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	tel := makeTelMock(t)
 	finding := tel.NewCounter("data_plane", "preflight_mode_finding",
@@ -3341,18 +3317,10 @@ func TestDataPlanePreflightModeFindingExport(t *testing.T) {
 	metrics := makeStableMetricMap(sent)
 	require.Len(t, metrics, 4, "each config key, worker and spawn failure must be its own timeseries")
 
-	// Tags with an empty value are unset, and are not sent.
 	key := func(f, file, line, configKey, workerName, stage, class string) string {
-		var k strings.Builder
-		for _, tag := range [][2]string{
-			{"config_key", configKey}, {"finding", f}, {"source_file", file}, {"source_line", line},
-			{"spawn_error", class}, {"spawn_stage", stage}, {"worker_name", workerName},
-		} {
-			if tag[1] != "" {
-				k.WriteString(tag[0] + ":" + tag[1] + ":")
-			}
-		}
-		return k.String()
+		return "config_key:" + configKey + ":finding:" + f + ":source_file:" + file +
+			":source_line:" + line + ":spawn_error:" + class + ":spawn_stage:" + stage +
+			":worker_name:" + workerName + ":"
 	}
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "heroku_dyno", "", "", ""))
 	assert.Contains(t, metrics, key("errors_in_log", compat, "59", "otlp_config.receiver.protocols.http.tls.cert_pem", "", "", ""))

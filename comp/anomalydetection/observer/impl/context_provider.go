@@ -25,11 +25,20 @@ func validateUniqueExtractorNames(extractors []observer.LogMetricsExtractor) err
 	return nil
 }
 
-// truncate shortens s to maxLen, appending "..." if truncated.
+// truncate shortens s to maxLen runes, appending "..." if truncated.
 func truncate(s string, maxLen int) string {
-	runes := []rune(s)
-	if len(runes) <= maxLen {
+	if maxLen < 0 {
+		maxLen = 0
+	}
+	if len(s) <= maxLen {
 		return s
 	}
-	return string(runes[:maxLen]) + "..."
+	count := 0
+	for i := range s {
+		if count == maxLen {
+			return s[:i] + "..."
+		}
+		count++
+	}
+	return s
 }
