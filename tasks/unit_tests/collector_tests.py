@@ -1,10 +1,11 @@
+import os
 import shutil
 import tempfile
 import unittest
 
 import yaml
 
-from tasks.collector import YAMLValidationError, strip_invalid_components, validate_manifest
+from tasks.collector import YAMLValidationError, strip_invalid_components, update_go_mod_file, validate_manifest
 
 # Unit tests to check collector tasks for converged agent
 
@@ -112,3 +113,57 @@ class TestValidateYAML(unittest.TestCase):
         with open("./tasks/unit_tests/testdata/collector/awscontainerinsightreceiver_manifest.yaml") as mock_file:
             mock_manifest = yaml.safe_load(mock_file)
             self.assertEqual(validate_manifest(mock_manifest), ["awscontainerinsightreceiver"])
+
+
+class TestUpdateGoModFile(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.go_mod = os.path.join(self.tmpdir, "go.mod")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+
+    def _update(self, content, module_versions):
+        with open(self.go_mod, "w") as f:
+            f.write(content)
+        update_go_mod_file(self.go_mod, module_versions)
+        with open(self.go_mod) as f:
+            return f.read()
+
+    def test_keeps_indentation_and_indirect_comment(self):
+        content = (
+            "module example.com/m\n\n"
+            "go 1.25\n\n"
+            "require go.opentelemetry.io/collector/component v1.72.0\n\n"
+            "require (\n"
+            "\tgo.opentelemetry.io/collector/confmap v1.72.0\n"
+            "\tgo.opentelemetry.io/collector/filter v0.166.0 // indirect\n"
+            "\tgo.opentelemetry.io/collector/filterx v0.166.0 // indirect\n"
+            "\tgithub.com/stretchr/testify v1.11.1\n"
+            ")\n"
+        )
+        updated = self._update(
+            content,
+            {
+                "go.opentelemetry.io/collector/component": "v1.73.0",
+                "go.opentelemetry.io/collector/confmap": "v1.73.0",
+                "go.opentelemetry.io/collector/filter": "v0.167.0",
+            },
+        )
+        self.assertEqual(
+            updated,
+            "module example.com/m\n\n"
+            "go 1.25\n\n"
+            "require go.opentelemetry.io/collector/component v1.73.0\n\n"
+            "require (\n"
+            "\tgo.opentelemetry.io/collector/confmap v1.73.0\n"
+            "\tgo.opentelemetry.io/collector/filter v0.167.0 // indirect\n"
+            "\tgo.opentelemetry.io/collector/filterx v0.166.0 // indirect\n"
+            "\tgithub.com/stretchr/testify v1.11.1\n"
+            ")\n",
+        )
+
+    def test_no_change_leaves_file_untouched(self):
+        content = "module example.com/m\n\nrequire (\n\tgo.opentelemetry.io/collector/filter v0.167.0 // indirect\n)\n"
+        updated = self._update(content, {"go.opentelemetry.io/collector/filter": "v0.167.0"})
+        self.assertEqual(updated, content)
