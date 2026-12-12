@@ -222,6 +222,7 @@ dd_agent_go_test(
         "process_cache_test.go",
         "tracer_darwin_test.go",
         "tracer_dump_conntrack_test.go",
+        "tracer_ebpfless_tls_linux_test.go",
         "tracer_linux_test.go",
         "tracer_net_dev_queue_linux_test.go",
         "tracer_quic_linux_test.go",

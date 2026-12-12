@@ -38,3 +38,14 @@ func TestAdjustConnectionRollup(t *testing.T) {
 		})
 	}
 }
+
+func TestAdjustNetworkEbpfless(t *testing.T) {
+	cfg := mock.NewSystemProbe(t)
+	cfg.Set(netNS("enable_ebpfless"), true, model.SourceUnknown)
+	cfg.Set(evNS("network_process", "enabled"), true, model.SourceUnknown)
+	Adjust(cfg)
+
+	// eBPF-less mode classifies TLS from the handshake packets it captures
+	assert.True(t, cfg.GetBool(netNS("enable_protocol_classification")))
+	assert.False(t, cfg.GetBool(evNS("network_process", "enabled")))
+}

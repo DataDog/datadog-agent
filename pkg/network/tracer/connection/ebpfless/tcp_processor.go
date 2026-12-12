@@ -62,6 +62,9 @@ type connectionState struct {
 
 	// connDirection has the direction of the connection, if we saw the SYN packet
 	connDirection network.ConnectionDirection
+
+	// tls is what the inspection of the TLS handshake found
+	tls tlsResult
 }
 
 func (st *connectionState) hasMissedHandshake() bool {
@@ -78,6 +81,12 @@ type TCPProcessor struct {
 	// recentlyClosed is analogous to the TIME_WAIT state after a connection closes. we use this to
 	// suppress "pre-existing connection" logic on retransmits after a connection closes
 	recentlyClosed *expirable.LRU[PCAPTuple, struct{}]
+	// tlsInspectors holds the connections whose TLS handshake is being inspected
+	tlsInspectors map[PCAPTuple]*tlsInspector
+	// maxTLSInspections is the number of handshakes inspected at once
+	maxTLSInspections int
+	// tlsCleanupNs is the time of the last sweep of the expired inspections
+	tlsCleanupNs uint64
 }
 
 // TODO make this into a config value
@@ -91,10 +100,12 @@ const recentlyClosedTimeout = 1 * time.Minute
 // NewTCPProcessor constructs an empty TCPProcessor
 func NewTCPProcessor(cfg *config.Config) *TCPProcessor {
 	return &TCPProcessor{
-		cfg:              cfg,
-		pendingConns:     make(map[PCAPTuple]*connectionState, maxPendingConns),
-		establishedConns: make(map[PCAPTuple]*connectionState, cfg.MaxTrackedConnections),
-		recentlyClosed:   expirable.NewLRU[PCAPTuple, struct{}](int(cfg.MaxTrackedConnections), nil, recentlyClosedTimeout),
+		cfg:               cfg,
+		pendingConns:      make(map[PCAPTuple]*connectionState, maxPendingConns),
+		establishedConns:  make(map[PCAPTuple]*connectionState, cfg.MaxTrackedConnections),
+		recentlyClosed:    expirable.NewLRU[PCAPTuple, struct{}](int(cfg.MaxTrackedConnections), nil, recentlyClosedTimeout),
+		tlsInspectors:     make(map[PCAPTuple]*tlsInspector),
+		maxTLSInspections: maxTLSInspections,
 	}
 }
 
@@ -249,6 +260,8 @@ func (t *TCPProcessor) updateFinFlag(conn *network.ConnectionStats, st *connecti
 	if st.tcpState == connStatEstablished && localFinIsAcked && remoteFinIsAcked {
 		*st = connectionState{
 			tcpState: connStatClosed,
+			// the closed connection is reported with its TLS tags
+			tls: st.tls,
 		}
 		conn.Monotonic.TCPClosed++
 		updateConnStatsForClose(conn)
@@ -275,6 +288,8 @@ func (t *TCPProcessor) updateRstFlag(conn *network.ConnectionStats, st *connecti
 	}
 	*st = connectionState{
 		tcpState: connStatClosed,
+		// the closed connection is reported with its TLS tags
+		tls: st.tls,
 	}
 	updateConnStatsForClose(conn)
 }
@@ -335,6 +350,11 @@ func (t *TCPProcessor) Process(conn *network.ConnectionStats, timestampNs uint64
 		}
 	}
 
+	if t.cfg.ProtocolClassificationEnabled && st.tcpState != connStatClosed {
+		t.inspectTLS(&st.tls, tuple, pktType, tcp, payloadLen, timestampNs)
+	}
+	st.tls.apply(conn)
+
 	// if direction is still unknown after processing, don't persist this
 	// connection (it's preexisting and we can't determine direction)
 	if conn.Direction == network.UNKNOWN {
@@ -365,6 +385,11 @@ func (t *TCPProcessor) getConn(tuple PCAPTuple) (*connectionState, bool) {
 
 // RemoveConn clears a ConnectionTuple from its internal state.
 func (t *TCPProcessor) RemoveConn(tuple PCAPTuple) {
+	t.removeState(tuple)
+	delete(t.tlsInspectors, tuple)
+}
+
+func (t *TCPProcessor) removeState(tuple PCAPTuple) {
 	delete(t.pendingConns, tuple)
 	delete(t.establishedConns, tuple)
 }
@@ -375,15 +400,17 @@ var establishedConnFullLimiter = log.NewLogLimit(20, 10*time.Minute)
 // moveConn moves a connection to the correct map based on its tcpState.
 // If it had to drop the connection because the target map was full, it returns false.
 func (t *TCPProcessor) moveConn(tuple PCAPTuple, st *connectionState) bool {
-	t.RemoveConn(tuple)
+	t.removeState(tuple)
 
 	switch st.tcpState {
 	// For this case, simply let closed connections disappear. Process() will return
 	// ProcessResultCloseConn letting the ebpfless tracer know the connection has closed.
 	case connStatClosed:
+		delete(t.tlsInspectors, tuple)
 	case connStatAttempted:
 		ok := WriteMapWithSizeLimit(t.pendingConns, tuple, st, maxPendingConns)
 		if !ok {
+			delete(t.tlsInspectors, tuple)
 			statsTelemetry.droppedPendingConns.Inc()
 			if pendingConnFullLimiter.ShouldLog() {
 				log.Warnf("pending connections buffer filled to %d, connection droped", maxPendingConns)
@@ -394,6 +421,7 @@ func (t *TCPProcessor) moveConn(tuple PCAPTuple, st *connectionState) bool {
 		maxTrackedConns := int(t.cfg.MaxTrackedConnections)
 		ok := WriteMapWithSizeLimit(t.establishedConns, tuple, st, maxTrackedConns)
 		if !ok {
+			delete(t.tlsInspectors, tuple)
 			statsTelemetry.droppedEstablishedConns.Inc()
 			if establishedConnFullLimiter.ShouldLog() {
 				log.Warnf("established connections buffer filled to %d, connection droped", maxTrackedConns)
@@ -415,10 +443,12 @@ func (t *TCPProcessor) CleanupExpiredPendingConns(timestampNs uint64) {
 
 		if timeoutTime <= timestampNs {
 			delete(t.pendingConns, tuple)
+			delete(t.tlsInspectors, tuple)
 
 			statsTelemetry.expiredPendingConns.Inc()
 		}
 	}
+	t.cleanupTLSInspectors(timestampNs)
 }
 
 // MakeEbpflessTuple converts a network.ConnectionTuple to a PCAPTuple.

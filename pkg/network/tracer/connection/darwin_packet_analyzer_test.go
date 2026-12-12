@@ -20,6 +20,14 @@ import (
 	tlstags "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
+const (
+	tlsHandshakeRecord  = 22
+	tlsClientHello      = 1
+	tlsServerHello      = 2
+	tlsSupportedVersion = 43
+	tlsKeyShare         = 51
+)
+
 func TestDarwinPacketAnalyzerDerivesOnlyPacketEvidence(t *testing.T) {
 	analyzer := newDarwinPacketAnalyzer(10)
 	syn := &layers.TCP{Seq: 100, SYN: true}
@@ -51,48 +59,6 @@ func TestDarwinPacketAnalyzerReportsResetWithoutHandshake(t *testing.T) {
 
 	require.True(t, analysis.reset)
 	require.False(t, analysis.handshakeSeen)
-}
-
-func TestDarwinPrefixAssemblerReordersAndMergesOverlap(t *testing.T) {
-	var assembler darwinPrefixAssembler
-	assembler.add(105, []byte(" world"))
-	assembler.add(100, []byte("hello"))
-	assembler.add(103, []byte("lo world!"))
-
-	require.Equal(t, "hello world!", string(assembler.bytes()))
-}
-
-func TestDarwinPrefixAssemblerReplacementRespectsLimit(t *testing.T) {
-	const half = darwinPrefixLimit / 2
-	storedBytes := func(assembler *darwinPrefixAssembler) int {
-		total := 0
-		for _, segment := range assembler.segments {
-			total += len(segment.data)
-		}
-		return total
-	}
-
-	t.Run("clamped", func(t *testing.T) {
-		var assembler darwinPrefixAssembler
-		require.True(t, assembler.add(0, make([]byte, half/2)))
-		require.True(t, assembler.add(half, make([]byte, half)))
-
-		require.True(t, assembler.add(0, make([]byte, half+half/2)))
-		require.Equal(t, darwinPrefixLimit, storedBytes(&assembler))
-		require.Len(t, assembler.segments[0].data, half)
-		require.True(t, assembler.truncated)
-	})
-
-	t.Run("full", func(t *testing.T) {
-		var assembler darwinPrefixAssembler
-		require.True(t, assembler.add(0, make([]byte, half)))
-		require.True(t, assembler.add(half, make([]byte, half)))
-
-		require.False(t, assembler.add(0, make([]byte, half+half/2)))
-		require.Equal(t, darwinPrefixLimit, storedBytes(&assembler))
-		require.Len(t, assembler.segments[0].data, half)
-		require.True(t, assembler.truncated)
-	})
 }
 
 // TestDarwinPacketAnalyzerClassifiesOnlyWhenPrefixGrows skips classify on ACKs
@@ -343,14 +309,14 @@ func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {
 	alert := []byte{21, 3, 3, 0, 2, 2, 70}
 
 	var rejected darwinPacketFlowState
-	rejected.outgoingPrefix.add(100, testDarwinClientHello())
-	rejected.incomingPrefix.add(500, alert)
+	rejected.outgoingPrefix.Add(100, testDarwinClientHello())
+	rejected.incomingPrefix.Add(500, alert)
 	rejected.classify()
 	require.Equal(t, protocols.TLS, rejected.protocolStack.Encryption)
 	require.Equal(t, uint8(70), rejected.tlsTags.AlertDescription)
 
 	var plain darwinPacketFlowState
-	plain.incomingPrefix.add(500, alert)
+	plain.incomingPrefix.Add(500, alert)
 	plain.classify()
 	require.Zero(t, plain.tlsTags.AlertDescription)
 }

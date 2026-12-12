@@ -9,9 +9,6 @@ package connection
 
 import (
 	"bytes"
-	"crypto/tls"
-	"encoding/binary"
-	"sort"
 	"sync"
 
 	"github.com/google/gopacket/layers"
@@ -20,18 +17,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	tlstags "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ebpfless"
-)
-
-const (
-	darwinPrefixLimit   = 8192
-	darwinSegmentLimit  = 32
-	tlsAlertRecord      = 21
-	tlsHandshakeRecord  = 22
-	tlsAlertLevelFatal  = 2
-	tlsClientHello      = 1
-	tlsServerHello      = 2
-	tlsSupportedVersion = 43
-	tlsKeyShare         = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -54,8 +39,8 @@ type darwinPacketFlowState struct {
 	retransmits      uint32
 	captureTruncated bool
 
-	outgoingPrefix darwinPrefixAssembler
-	incomingPrefix darwinPrefixAssembler
+	outgoingPrefix ebpfless.PrefixAssembler
+	incomingPrefix ebpfless.PrefixAssembler
 	protocolStack  protocols.Stack
 	tlsTags        tlstags.Tags
 	classifyCount  int
@@ -109,9 +94,9 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 		if _, _, retransmit := state.sentSeq.Observe(tcp.Seq, nextSeq); retransmit {
 			state.retransmits++
 		}
-		accepted = state.outgoingPrefix.add(tcp.Seq, tcp.Payload)
+		accepted = state.outgoingPrefix.Add(tcp.Seq, tcp.Payload)
 	} else {
-		accepted = state.incomingPrefix.add(tcp.Seq, tcp.Payload)
+		accepted = state.incomingPrefix.Add(tcp.Seq, tcp.Payload)
 	}
 
 	var reset bool
@@ -130,7 +115,7 @@ func (a *darwinPacketAnalyzer) process(cookie uint64, outgoing bool, captureTrun
 		handshakeSeen:  state.established,
 		protocolStack:  state.protocolStack,
 		tlsTags:        state.tlsTags,
-		prefixTruncate: state.captureTruncated || state.outgoingPrefix.truncated || state.incomingPrefix.truncated,
+		prefixTruncate: state.captureTruncated || state.outgoingPrefix.Truncated() || state.incomingPrefix.Truncated(),
 	}
 }
 
@@ -142,7 +127,7 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 
 func (s *darwinPacketFlowState) classify() {
 	s.classifyCount++
-	for _, prefix := range [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()} {
+	for _, prefix := range [][]byte{s.outgoingPrefix.Bytes(), s.incomingPrefix.Bytes()} {
 		stack, tags := classifyDarwinPrefix(prefix)
 		s.protocolStack.MergeWith(stack)
 		s.tlsTags.MergeWith(tags)
@@ -153,88 +138,6 @@ func (s *darwinPacketFlowState) classify() {
 	}
 }
 
-type darwinPrefixSegment struct {
-	seq  uint32
-	data []byte
-}
-
-type darwinPrefixAssembler struct {
-	segments  []darwinPrefixSegment
-	truncated bool
-}
-
-func (a *darwinPrefixAssembler) add(seq uint32, payload []byte) bool {
-	if len(payload) == 0 || a.truncated {
-		return false
-	}
-	stored := 0
-	for _, segment := range a.segments {
-		stored += len(segment.data)
-	}
-	for index := range a.segments {
-		if a.segments[index].seq == seq {
-			existing := len(a.segments[index].data)
-			if len(payload) <= existing {
-				return false
-			}
-			if remaining := darwinPrefixLimit - (stored - existing); len(payload) > remaining {
-				a.truncated = true
-				if remaining <= existing {
-					return false
-				}
-				payload = payload[:remaining]
-			}
-			a.segments[index].data = append(a.segments[index].data[:0], payload...)
-			return true
-		}
-	}
-	if len(a.segments) >= darwinSegmentLimit {
-		a.truncated = true
-		return false
-	}
-	total := stored + len(payload)
-	if total > darwinPrefixLimit {
-		remaining := darwinPrefixLimit - (total - len(payload))
-		if remaining <= 0 {
-			a.truncated = true
-			return false
-		}
-		payload = payload[:remaining]
-		a.truncated = true
-	}
-	a.segments = append(a.segments, darwinPrefixSegment{
-		seq:  seq,
-		data: append([]byte(nil), payload...),
-	})
-	return true
-}
-
-func (a *darwinPrefixAssembler) bytes() []byte {
-	if len(a.segments) == 0 {
-		return nil
-	}
-	segments := append([]darwinPrefixSegment(nil), a.segments...)
-	sort.Slice(segments, func(i, j int) bool {
-		return ebpfless.IsSeqBefore(segments[i].seq, segments[j].seq)
-	})
-	result := append([]byte(nil), segments[0].data...)
-	next := segments[0].seq + uint32(len(segments[0].data))
-	for _, segment := range segments[1:] {
-		if ebpfless.IsSeqBefore(next, segment.seq) {
-			break
-		}
-		overlap := uint32(0)
-		if ebpfless.IsSeqBefore(segment.seq, next) {
-			overlap = next - segment.seq
-		}
-		if overlap < uint32(len(segment.data)) {
-			result = append(result, segment.data[overlap:]...)
-			next = segment.seq + uint32(len(segment.data))
-		}
-	}
-	return result
-}
-
 func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 	var stack protocols.Stack
 	var tags tlstags.Tags
@@ -242,11 +145,14 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		return stack, tags
 	}
 
-	if parsed, ok := parseDarwinTLSHandshake(prefix); ok {
+	if parsed, ok := tlstags.ParseHello(prefix); ok {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
 	}
-	tags.AlertDescription = parseDarwinTLSAlert(prefix)
+	// as the first record from that side, an alert precedes any ServerHello
+	if description, ok := tlstags.ParseAlert(prefix); ok {
+		tags.AlertDescription = description
+	}
 
 	upper := bytes.ToUpper(prefix)
 	if bytes.HasPrefix(prefix, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")) ||
@@ -269,162 +175,4 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 		}
 	}
 	return false
-}
-
-// parseDarwinTLSAlert returns the description of a fatal plaintext alert that opens a direction's prefix, or 0. As
-// the first record from that side, it precedes any ServerHello. An encrypted alert is longer than two bytes.
-func parseDarwinTLSAlert(data []byte) uint8 {
-	if len(data) < 7 || data[0] != tlsAlertRecord || data[1] != 3 || binary.BigEndian.Uint16(data[3:5]) != 2 {
-		return 0
-	}
-	if data[5] != tlsAlertLevelFatal {
-		return 0
-	}
-	return data[6]
-}
-
-func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
-	if len(data) < 9 || data[0] != tlsHandshakeRecord {
-		return tlstags.Tags{}, false
-	}
-	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
-	if recordLength < 4 || recordLength+5 > len(data) {
-		return tlstags.Tags{}, false
-	}
-	handshakeType := data[5]
-	handshakeLength := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
-	if handshakeLength+4 > recordLength || handshakeLength+9 > len(data) {
-		return tlstags.Tags{}, false
-	}
-	body := data[9 : 9+handshakeLength]
-	switch handshakeType {
-	case tlsClientHello:
-		tags, ok := parseDarwinClientHello(body)
-		return tags, ok
-	case tlsServerHello:
-		tags, ok := parseDarwinServerHello(body)
-		return tags, ok
-	default:
-		return tlstags.Tags{}, false
-	}
-}
-
-func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
-	if len(body) < 35 {
-		return tlstags.Tags{}, false
-	}
-	legacyVersion := binary.BigEndian.Uint16(body[:2])
-	offset := 34
-	sessionLength := int(body[offset])
-	offset++
-	if offset+sessionLength+2 > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += sessionLength
-	cipherLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if cipherLength%2 != 0 || offset+cipherLength+1 > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += cipherLength
-	compressionLength := int(body[offset])
-	offset++
-	if offset+compressionLength > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += compressionLength
-
-	// The legacy version is an offer only without supported_versions (RFC 8446 Section 4.2.1): TLS 1.3 clients set it
-	// to TLS 1.2 whatever they offer.
-	tags := tlstags.Tags{OfferedVersions: offeredDarwinTLSVersion(legacyVersion)}
-	extensions, ok := darwinTLSExtensions(body, offset)
-	if !ok {
-		return tags, true
-	}
-	if supported, found := extensions[tlsSupportedVersion]; found {
-		tags.OfferedVersions = 0
-		if len(supported) >= 1 {
-			length := int(supported[0])
-			if length <= len(supported)-1 && length%2 == 0 {
-				for pos := 1; pos < 1+length; pos += 2 {
-					tags.OfferedVersions |= offeredDarwinTLSVersion(binary.BigEndian.Uint16(supported[pos : pos+2]))
-				}
-			}
-		}
-	}
-	return tags, true
-}
-
-func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
-	if len(body) < 38 {
-		return tlstags.Tags{}, false
-	}
-	chosenVersion := binary.BigEndian.Uint16(body[:2])
-	offset := 34
-	sessionLength := int(body[offset])
-	offset++
-	if offset+sessionLength+3 > len(body) {
-		return tlstags.Tags{}, false
-	}
-	offset += sessionLength
-	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
-	offset += 3 // cipher suite plus compression method
-	var keyExchangeGroup uint16
-	if extensions, ok := darwinTLSExtensions(body, offset); ok {
-		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
-			chosenVersion = binary.BigEndian.Uint16(supported)
-		}
-		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
-		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
-			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
-		}
-	}
-	return tlstags.Tags{
-		ChosenVersion:    chosenVersion,
-		CipherSuite:      cipherSuite,
-		KeyExchangeGroup: keyExchangeGroup,
-	}, true
-}
-
-func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
-	if offset == len(body) {
-		return nil, false
-	}
-	if offset+2 > len(body) {
-		return nil, false
-	}
-	length := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if offset+length > len(body) {
-		return nil, false
-	}
-	extensions := make(map[uint16][]byte)
-	for end := offset + length; offset+4 <= end; {
-		typ := binary.BigEndian.Uint16(body[offset : offset+2])
-		extensionLength := int(binary.BigEndian.Uint16(body[offset+2 : offset+4]))
-		offset += 4
-		if offset+extensionLength > end {
-			return nil, false
-		}
-		extensions[typ] = body[offset : offset+extensionLength]
-		offset += extensionLength
-	}
-	return extensions, true
-}
-
-func offeredDarwinTLSVersion(version uint16) uint8 {
-	switch version {
-	case tlstags.VersionSSL30:
-		return tlstags.OfferedSSLVersion30
-	case tls.VersionTLS10:
-		return tlstags.OfferedTLSVersion10
-	case tls.VersionTLS11:
-		return tlstags.OfferedTLSVersion11
-	case tls.VersionTLS12:
-		return tlstags.OfferedTLSVersion12
-	case tls.VersionTLS13:
-		return tlstags.OfferedTLSVersion13
-	default:
-		return 0
-	}
 }
