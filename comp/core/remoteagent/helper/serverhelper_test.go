@@ -435,6 +435,33 @@ func TestServerLifecycle(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// TestProcessSessionIDFollowsTheServerLifecycle checks the session other clients in the process reuse:
+// none before the server starts, the registered one once it has registered, and none after it stops.
+func TestProcessSessionIDFollowsTheServerLifecycle(t *testing.T) {
+	lc := compdef.NewTestLifecycle(t)
+	ipcComp := ipcmock.New(t)
+	mockCoreAgent := newMockCoreAgentServer(t, ipcComp, func(_ context.Context, _ *pbcore.RegisterRemoteAgentRequest) (*pbcore.RegisterRemoteAgentResponse, error) {
+		return &pbcore.RegisterRemoteAgentResponse{SessionId: "shared-session-id", RecommendedRefreshIntervalSecs: 60}, nil
+	}, nil)
+	defer mockCoreAgent.stop()
+
+	server, err := NewUnimplementedRemoteAgentServer(ipcComp, logmock.New(t), configmock.New(t), lc, mockCoreAgent.address, "test-agent", "Test Agent")
+	require.NoError(t, err)
+	_, ok := ProcessSessionID()
+	require.False(t, ok, "no server has started yet")
+
+	server.Start()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		sessionID, ok := ProcessSessionID()
+		assert.True(c, ok)
+		assert.Equal(c, "shared-session-id", sessionID)
+	}, 5*time.Second, 50*time.Millisecond)
+
+	require.NoError(t, lc.Stop(context.Background()))
+	_, ok = ProcessSessionID()
+	require.False(t, ok, "a stopped server's session must not be reused")
+}
+
 // TestRegisteredServicesReported tests that services registered with the gRPC
 // server are properly reported during registration with the core agent
 type streamingCommandProvider struct {

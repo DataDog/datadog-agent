@@ -17,18 +17,38 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
-const enabledEnvVar = "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED"
+const (
+	enabledEnvVar       = "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED"
+	shadowEnabledEnvVar = "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_SHADOW_ENABLED"
+)
 
-// Mirrors the remote_agent.configstream.consumer.enabled schema default; bootstrap runs before
-// schema-backed defaults are loaded, so the two have to be kept in sync by hand.
-const defaultEnabled = false
+// Mirror the remote_agent.configstream.consumer.{enabled,shadow.enabled} schema defaults; bootstrap
+// runs before schema-backed defaults are loaded, so the two have to be kept in sync by hand.
+const (
+	defaultEnabled       = false
+	defaultShadowEnabled = true
+)
 
-// isEnabled reports whether the consumer should run, from env or datadog.yaml.
-func isEnabled(cliConfigPath string) bool {
-	if v, ok := os.LookupEnv(enabledEnvVar); ok {
-		if enabled, err := strconv.ParseBool(v); err == nil {
-			return enabled
-		}
+type consumerYAML struct {
+	Enabled *bool `yaml:"enabled"`
+	Shadow  struct {
+		Enabled *bool `yaml:"enabled"`
+	} `yaml:"shadow"`
+}
+
+// consumerModes reads remote_agent.configstream.consumer.enabled and .shadow.enabled from env, then from the first
+// readable datadog.yaml candidate, which it only parses when an env var leaves one unset.
+func consumerModes(cliConfigPath string) (enabled, shadow bool) {
+	enabled, enabledSet := envBool(enabledEnvVar)
+	shadow, shadowSet := envBool(shadowEnabledEnvVar)
+	if enabledSet && shadowSet {
+		return enabled, shadow
+	}
+	if !enabledSet {
+		enabled = defaultEnabled
+	}
+	if !shadowSet {
+		shadow = defaultShadowEnabled
 	}
 	for _, path := range yamlCandidates(cliConfigPath) {
 		data, err := os.ReadFile(path)
@@ -38,19 +58,29 @@ func isEnabled(cliConfigPath string) bool {
 		var cfg struct {
 			RemoteAgent struct {
 				ConfigStream struct {
-					Consumer struct {
-						Enabled *bool `yaml:"enabled"`
-					} `yaml:"consumer"`
+					Consumer consumerYAML `yaml:"consumer"`
 				} `yaml:"configstream"`
 			} `yaml:"remote_agent"`
 		}
 		_ = yaml.Unmarshal(data, &cfg)
-		if enabled := cfg.RemoteAgent.ConfigStream.Consumer.Enabled; enabled != nil {
-			return *enabled
+		if v := cfg.RemoteAgent.ConfigStream.Consumer.Enabled; v != nil && !enabledSet {
+			enabled = *v
 		}
-		return defaultEnabled
+		if v := cfg.RemoteAgent.ConfigStream.Consumer.Shadow.Enabled; v != nil && !shadowSet {
+			shadow = *v
+		}
+		break
 	}
-	return defaultEnabled
+	return enabled, shadow
+}
+
+func envBool(envVar string) (value, ok bool) {
+	raw, set := os.LookupEnv(envVar)
+	if !set {
+		return false, false
+	}
+	value, err := strconv.ParseBool(raw)
+	return value, err == nil
 }
 
 // readSettings overlays values from datadog.yaml onto a subset of the global config (defaults+env).

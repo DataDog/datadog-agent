@@ -21,6 +21,17 @@ import (
 // (see api_server.request_duration_seconds in comp/core/agenttelemetry).
 const APIServerRequestDurationMetric = "api_server__request_duration_seconds"
 
+// ConfigStreamConsumerMetrics are the configstreamconsumer gauges remote agents forward to the core Agent.
+var ConfigStreamConsumerMetrics = []string{
+	"configstream_consumer__ignored_env_vars",
+	"configstream_consumer__shadow_config_diffs",
+}
+
+// DefaultForwardedMetrics returns the metrics every remote agent forwards to the core Agent.
+func DefaultForwardedMetrics() []string {
+	return append([]string{APIServerRequestDurationMetric}, ConfigStreamConsumerMetrics...)
+}
+
 // TelemetryProviderServer implements the Remote Agent TelemetryProvider gRPC service by
 // forwarding a filtered subset of the process's prometheus metrics to the core agent.
 // The core agent's remote agent registry re-exposes forwarded metrics in its own

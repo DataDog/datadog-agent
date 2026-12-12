@@ -35,6 +35,7 @@ var sources = []model.Source{
 	model.SourceUnknown,
 	model.SourceInfraMode,
 	model.SourceFile,
+	model.SourceAdditionalConfigFile,
 	model.SourceEnvVar,
 	model.SourceFleetPolicies,
 	model.SourceConfigPostInit,
@@ -101,6 +102,8 @@ type ntmConfig struct {
 	remoteConfig *nodeImpl
 	// fleetPolicies contains the settings pulled from fleetPolicies.
 	fleetPolicies *nodeImpl
+	// additionalConfigFiles contains the settings merged from additional configuration files (MergeConfig).
+	additionalConfigFiles *nodeImpl
 	// cli contains the settings set by users at runtime through the CLI.
 	cli *nodeImpl
 
@@ -201,6 +204,8 @@ func (c *ntmConfig) getTreeBySource(source model.Source) (*nodeImpl, error) {
 		return c.infraMode, nil
 	case model.SourceFile:
 		return c.file, nil
+	case model.SourceAdditionalConfigFile:
+		return c.additionalConfigFiles, nil
 	case model.SourceEnvVar:
 		return c.envs, nil
 	case model.SourceConfigPostInit:
@@ -730,6 +735,7 @@ func (c *ntmConfig) layerList() []*nodeImpl {
 		c.unknown,
 		c.infraMode,
 		c.file,
+		c.additionalConfigFiles,
 		c.envs,
 		c.fleetPolicies,
 		c.configPostInit,
@@ -1104,7 +1110,7 @@ func (c *ntmConfig) bindEnv(key string, envvars []string) {
 	registerKnownEnvVars(envvars...)
 }
 
-// MergeConfig merges in another config
+// MergeConfig merges in another config, at SourceAdditionalConfigFile, above datadog.yaml
 func (c *ntmConfig) MergeConfig(in io.Reader) error {
 	c.Lock()
 	defer c.Unlock()
@@ -1118,17 +1124,11 @@ func (c *ntmConfig) MergeConfig(in io.Reader) error {
 		return err
 	}
 
-	other := newInnerNode(nil)
-	if err = c.readConfigurationContent(other, model.SourceFile, content, ""); err != nil {
+	// A layer of its own, unlike a merge into root, survives later rebuilds of root such as DirectBulkSet's.
+	if err = c.readConfigurationContent(c.additionalConfigFiles, model.SourceAdditionalConfigFile, content, ""); err != nil {
 		return err
 	}
-
-	merged, err := c.root.Merge(other)
-	if err != nil {
-		return err
-	}
-	c.root = merged
-	return nil
+	return c.mergeAllLayers()
 }
 
 // MergeFleetPolicy merges the configuration from the reader given with an existing config
@@ -1235,18 +1235,19 @@ func (c *ntmConfig) AllSettingsBySource() map[model.Source]interface{} {
 	}
 
 	return map[model.Source]interface{}{
-		model.SourceDefault:            c.defaults.dumpSettings(true),
-		model.SourceUnknown:            c.unknown.dumpSettings(true),
-		model.SourceInfraMode:          c.infraMode.dumpSettings(true),
-		model.SourceFile:               c.file.dumpSettings(true),
-		model.SourceEnvVar:             c.envs.dumpSettings(true),
-		model.SourceFleetPolicies:      c.fleetPolicies.dumpSettings(true),
-		model.SourceConfigPostInit:     c.configPostInit.dumpSettings(true),
-		model.SourceLocalConfigProcess: c.localConfigProcess.dumpSettings(true),
-		model.SourceAgentRuntime:       c.runtime.dumpSettings(true),
-		model.SourceRC:                 c.remoteConfig.dumpSettings(true),
-		model.SourceCLI:                c.cli.dumpSettings(true),
-		model.SourceProvided:           providedWithoutSecrets.dumpSettings(false),
+		model.SourceDefault:              c.defaults.dumpSettings(true),
+		model.SourceUnknown:              c.unknown.dumpSettings(true),
+		model.SourceInfraMode:            c.infraMode.dumpSettings(true),
+		model.SourceFile:                 c.file.dumpSettings(true),
+		model.SourceAdditionalConfigFile: c.additionalConfigFiles.dumpSettings(true),
+		model.SourceEnvVar:               c.envs.dumpSettings(true),
+		model.SourceFleetPolicies:        c.fleetPolicies.dumpSettings(true),
+		model.SourceConfigPostInit:       c.configPostInit.dumpSettings(true),
+		model.SourceLocalConfigProcess:   c.localConfigProcess.dumpSettings(true),
+		model.SourceAgentRuntime:         c.runtime.dumpSettings(true),
+		model.SourceRC:                   c.remoteConfig.dumpSettings(true),
+		model.SourceCLI:                  c.cli.dumpSettings(true),
+		model.SourceProvided:             providedWithoutSecrets.dumpSettings(false),
 	}
 }
 
@@ -1417,34 +1418,35 @@ func (c *ntmConfig) Object() model.Reader {
 // NewNodeTreeConfig returns a new Config object.
 func NewNodeTreeConfig(name string, schemaType model.SchemaID) model.BuildableConfig {
 	return &ntmConfig{
-		ready:              atomic.NewBool(false),
-		allowDynamicSchema: atomic.NewBool(false),
-		sequenceID:         0,
-		configEnvVars:      map[string][]string{},
-		knownKeys:          map[string]bool{},
-		sensitiveKeys:      map[string]struct{}{},
-		setWarnings:        map[string]bool{},
-		setTypeWarnings:    map[string]bool{},
-		defaults:           newInnerNode(nil),
-		file:               newInnerNode(nil),
-		unknown:            newInnerNode(nil),
-		infraMode:          newInnerNode(nil),
-		envs:               newInnerNode(nil),
-		configPostInit:     newInnerNode(nil),
-		secrets:            newInnerNode(nil),
-		localConfigProcess: newInnerNode(nil),
-		runtime:            newInnerNode(nil),
-		remoteConfig:       newInnerNode(nil),
-		fleetPolicies:      newInnerNode(nil),
-		cli:                newInnerNode(nil),
-		root:               newInnerNode(nil),
-		deprecations:       map[string]deprecation{},
-		deprecatedNames:    map[string]string{},
-		envTransform:       make(map[string]func(string) interface{}),
-		envPrefix:          "DD",
-		configName:         name,
-		startTime:          time.Now(),
-		schemaID:           schemaType,
+		ready:                 atomic.NewBool(false),
+		allowDynamicSchema:    atomic.NewBool(false),
+		sequenceID:            0,
+		configEnvVars:         map[string][]string{},
+		knownKeys:             map[string]bool{},
+		sensitiveKeys:         map[string]struct{}{},
+		setWarnings:           map[string]bool{},
+		setTypeWarnings:       map[string]bool{},
+		defaults:              newInnerNode(nil),
+		file:                  newInnerNode(nil),
+		unknown:               newInnerNode(nil),
+		infraMode:             newInnerNode(nil),
+		envs:                  newInnerNode(nil),
+		configPostInit:        newInnerNode(nil),
+		secrets:               newInnerNode(nil),
+		localConfigProcess:    newInnerNode(nil),
+		runtime:               newInnerNode(nil),
+		remoteConfig:          newInnerNode(nil),
+		fleetPolicies:         newInnerNode(nil),
+		additionalConfigFiles: newInnerNode(nil),
+		cli:                   newInnerNode(nil),
+		root:                  newInnerNode(nil),
+		deprecations:          map[string]deprecation{},
+		deprecatedNames:       map[string]string{},
+		envTransform:          make(map[string]func(string) interface{}),
+		envPrefix:             "DD",
+		configName:            name,
+		startTime:             time.Now(),
+		schemaID:              schemaType,
 	}
 }
 

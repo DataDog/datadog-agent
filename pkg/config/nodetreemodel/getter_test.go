@@ -315,6 +315,7 @@ func TestGetAllSources(t *testing.T) {
 	cfg.Set("a", 1, model.SourceUnknown)
 	cfg.Set("a", 2, model.SourceInfraMode)
 	cfg.Set("a", 3, model.SourceFile)
+	cfg.Set("a", 33, model.SourceAdditionalConfigFile)
 	cfg.Set("a", 5, model.SourceFleetPolicies)
 	cfg.Set("a", 6, model.SourceConfigPostInit)
 	cfg.Set("a", 7, model.SourceSecret)
@@ -330,6 +331,7 @@ func TestGetAllSources(t *testing.T) {
 			{Source: model.SourceUnknown, Value: 1},
 			{Source: model.SourceInfraMode, Value: 2},
 			{Source: model.SourceFile, Value: 3},
+			{Source: model.SourceAdditionalConfigFile, Value: 33},
 			{Source: model.SourceEnvVar, Value: 4},
 			{Source: model.SourceFleetPolicies, Value: 5},
 			{Source: model.SourceConfigPostInit, Value: 6},
