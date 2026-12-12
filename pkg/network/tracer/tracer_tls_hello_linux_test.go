@@ -175,6 +175,46 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			return portOf(t, addr)
 		}
 	}
+	// afterHandshake sends a TLS 1.3 ServerHello and then each of payloads, each in its own segment, on one
+	// connection. Once the server has read them all, so the socket filter has seen them, it checks that the
+	// connection's TLS tags entry still holds the handshake's version and cipher suite. The connection's reported tags
+	// keep the first value of each field whatever later hellos do, so only this entry tells whether a later hello
+	// replaced them.
+	afterHandshake := func(payloads ...[]byte) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			all := append([][]byte{serverHelloRecord(false)}, payloads...)
+			lens := make([]int, len(all))
+			for i, payload := range all {
+				lens[i] = len(payload)
+			}
+			addr, read := startRecordServer(t, lens)
+			serverAddr, err := net.ResolveTCPAddr("tcp", addr)
+			require.NoError(t, err)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer tracertestutil.GracefulCloseTCP(conn)
+			for _, payload := range all {
+				_, err = conn.Write(payload)
+				require.NoError(t, err)
+			}
+			for range all {
+				select {
+				case <-read:
+				case <-time.After(3 * time.Second):
+					require.FailNow(t, "the server didn't read every payload")
+				}
+			}
+
+			tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
+			require.NoError(t, err)
+			key := normalizedClassificationKey(conn.LocalAddr(), serverAddr)
+			var view netebpf.TLSTagsWrapper
+			require.NoError(t, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+			require.Equal(t, uint16(tls.VersionTLS13), view.Info.Chosen_version)
+			require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite)
+			return portOf(t, addr)
+		}
+	}
 	rawClientHello := func(payload []byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
 			addr := startSinkServer(t)
@@ -526,7 +566,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		{
 			// Data that looks like a ServerHello later in the connection must not replace the handshake's tags.
 			name:     "ServerHello-Selecting-Invalid-Version-After-Handshake",
-			run:      rawHellos(serverHelloRecord(false), serverHelloWithVersions(tls.VersionTLS12, bogusVersion, bogusVersion)),
+			run:      afterHandshake(serverHelloWithVersions(tls.VersionTLS12, bogusVersion, bogusVersion)),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
 		},
@@ -539,13 +579,13 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		},
 		{
 			name:     "ServerHello-Longer-Than-Packet-After-Handshake",
-			run:      rawHellos(serverHelloRecord(false), truncatedServerHello),
+			run:      afterHandshake(truncatedServerHello),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloTruncatedCounter},
 		},
 		{
 			name:     "Version-0200-ServerHello-After-Handshake",
-			run:      rawHellos(serverHelloRecord(false), serverHelloWithVersions(version0200, 0, bogusVersion)),
+			run:      afterHandshake(serverHelloWithVersions(version0200, 0, bogusVersion)),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
 		},
 	}

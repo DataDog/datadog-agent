@@ -357,26 +357,32 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	offset += sessionLength
 	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
 	offset += 3 // cipher suite plus compression method
-	var keyExchangeGroup uint16
-	if extensions, ok := darwinTLSExtensions(body, offset); ok {
-		if supported, found := extensions[tlsSupportedVersion]; found {
-			// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1). Like the socket filter, read the
-			// first two bytes of a longer extension.
-			if len(supported) < 2 || binary.BigEndian.Uint16(supported) != tls.VersionTLS13 {
-				return tlstags.Tags{}, false
-			}
-			chosenVersion = tls.VersionTLS13
-		}
-		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
-		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
-			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
-		}
+	tags := tlstags.Tags{ChosenVersion: chosenVersion, CipherSuite: cipherSuite}
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version in the extensions, and a ServerHello
+	// whose extensions don't parse publishes nothing.
+	if chosenVersion != tls.VersionTLS12 || offset == len(body) {
+		return tags, true
 	}
-	return tlstags.Tags{
-		ChosenVersion:    chosenVersion,
-		CipherSuite:      cipherSuite,
-		KeyExchangeGroup: keyExchangeGroup,
-	}, true
+	extensions, ok := darwinTLSExtensions(body, offset)
+	if !ok {
+		return tlstags.Tags{}, false
+	}
+	if supported, found := extensions[tlsSupportedVersion]; found {
+		// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1). Like the socket filter, read the first
+		// two bytes of a longer extension.
+		if len(supported) < 2 || binary.BigEndian.Uint16(supported) != tls.VersionTLS13 {
+			return tlstags.Tags{}, false
+		}
+		tags.ChosenVersion = tls.VersionTLS13
+	}
+	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
+	if keyShare, found := extensions[tlsKeyShare]; found {
+		if len(keyShare) < 2 {
+			return tlstags.Tags{}, false
+		}
+		tags.KeyExchangeGroup = binary.BigEndian.Uint16(keyShare)
+	}
+	return tags, true
 }
 
 func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
@@ -392,7 +398,8 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		return nil, false
 	}
 	extensions := make(map[uint16][]byte)
-	for end := offset + length; offset+4 <= end; {
+	end := offset + length
+	for offset+4 <= end {
 		typ := binary.BigEndian.Uint16(body[offset : offset+2])
 		extensionLength := int(binary.BigEndian.Uint16(body[offset+2 : offset+4]))
 		offset += 4
@@ -401,6 +408,10 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		}
 		extensions[typ] = body[offset : offset+extensionLength]
 		offset += extensionLength
+	}
+	// Bytes left over that can't hold an extension header
+	if offset != end {
+		return nil, false
 	}
 	return extensions, true
 }
