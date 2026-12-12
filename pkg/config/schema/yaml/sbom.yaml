@@ -42,6 +42,7 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
         visibility: public
@@ -99,6 +100,7 @@ properties:
         type: array
         default:
         - os
+        - languages
         items:
           type: string
         visibility: public
