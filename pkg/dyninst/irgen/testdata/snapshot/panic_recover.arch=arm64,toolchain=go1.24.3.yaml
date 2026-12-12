@@ -2429,10 +2429,10 @@ Types:
 MaxTypeID: 172
 Issues: []
 GoModuledataInfo:
-    FirstModuledataAddr: "0x1711c0"
+    FirstModuledataAddr: "0x181140"
     TypesOffset: 296
     ETypesOffset: 304
-GoMapHashInfo: {UseAeshashAddr: "0x1a0689", AeskeyschedAddr: "0x1a0d20"}
+GoMapHashInfo: {UseAeshashAddr: "0x1b05e9", AeskeyschedAddr: "0x1b0c80"}
 CommonTypes:
     G: 24 StructureType runtime.g
     M: 31 StructureType runtime.m

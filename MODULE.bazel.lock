@@ -893,6 +893,100 @@
         ]
       }
     },
+    "//deps/dyninst_go_sdks:extension.bzl%dyninst_go_sdks": {
+      "sdks": {
+        "go1.23.11": {
+          "darwin_amd64": [
+            "go1.23.11.darwin-amd64.tar.gz",
+            "804538b068ebf449789e060d221c7be94d92d5f3e86842071cc70148d677f84d"
+          ],
+          "darwin_arm64": [
+            "go1.23.11.darwin-arm64.tar.gz",
+            "d3c2c69a79eb3e2a06e5d8bbca692c9166b27421f7251ccbafcada0ba35a05ee"
+          ],
+          "linux_amd64": [
+            "go1.23.11.linux-amd64.tar.gz",
+            "80899df77459e0b551d2eb8800ad6eb47023b99cccbf8129e7b5786770b948c5"
+          ],
+          "linux_arm64": [
+            "go1.23.11.linux-arm64.tar.gz",
+            "1085c6ff805ec1f4893fa92013d16e58f74aeac830b1b9919b6908f3ed1a85c5"
+          ]
+        },
+        "go1.24.3": {
+          "darwin_amd64": [
+            "go1.24.3.darwin-amd64.tar.gz",
+            "13e6fe3fcf65689d77d40e633de1e31c6febbdbcb846eb05fc2434ed2213e92b"
+          ],
+          "darwin_arm64": [
+            "go1.24.3.darwin-arm64.tar.gz",
+            "64a3fa22142f627e78fac3018ce3d4aeace68b743eff0afda8aae0411df5e4fb"
+          ],
+          "linux_amd64": [
+            "go1.24.3.linux-amd64.tar.gz",
+            "3333f6ea53afa971e9078895eaa4ac7204a8c6b5c68c10e6bc9a33e8e391bdd8"
+          ],
+          "linux_arm64": [
+            "go1.24.3.linux-arm64.tar.gz",
+            "a463cb59382bd7ae7d8f4c68846e73c4d589f223c589ac76871b66811ded7836"
+          ]
+        },
+        "go1.25.0": {
+          "darwin_amd64": [
+            "go1.25.0.darwin-amd64.tar.gz",
+            "5bd60e823037062c2307c71e8111809865116714d6f6b410597cf5075dfd80ef"
+          ],
+          "darwin_arm64": [
+            "go1.25.0.darwin-arm64.tar.gz",
+            "544932844156d8172f7a28f77f2ac9c15a23046698b6243f633b0a0b00c0749c"
+          ],
+          "linux_amd64": [
+            "go1.25.0.linux-amd64.tar.gz",
+            "2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613"
+          ],
+          "linux_arm64": [
+            "go1.25.0.linux-arm64.tar.gz",
+            "05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae"
+          ]
+        },
+        "go1.26rc1": {
+          "darwin_amd64": [
+            "go1.26rc1.darwin-amd64.tar.gz",
+            "c76b80ef28866b653f94525c79425e8dd19b9afbca54fffa7e02ecb1c49d465b"
+          ],
+          "darwin_arm64": [
+            "go1.26rc1.darwin-arm64.tar.gz",
+            "f5b40648e5a1a6d1b078628d63f1feb928b76d8f43b78166532c03f53715ff4d"
+          ],
+          "linux_amd64": [
+            "go1.26rc1.linux-amd64.tar.gz",
+            "b395b5d51d45cf2a19e61855edd7bafaa2dfeaafaf8d9649cb3262fd8b81a96a"
+          ],
+          "linux_arm64": [
+            "go1.26rc1.linux-arm64.tar.gz",
+            "b254925e2bc55467595e9d9b15a4f61a9102d763a92a972c853e471f0e8365a9"
+          ]
+        },
+        "go1.27.3": {
+          "darwin_amd64": [
+            "go1.27.3.darwin-amd64.tar.gz",
+            "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"
+          ],
+          "darwin_arm64": [
+            "go1.27.3.darwin-arm64.tar.gz",
+            "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
+          ],
+          "linux_amd64": [
+            "go1.27.3.linux-amd64.tar.gz",
+            "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
+          ],
+          "linux_arm64": [
+            "go1.27.3.linux-arm64.tar.gz",
+            "a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"
+          ]
+        }
+      }
+    },
     "//deps/pulumi:extension.bzl%pulumi": {
       "https://github.com/pulumi/pulumi-aws/releases/download/v7.55.0/pulumi-aws_7.55.0_checksums.txt": {
         "pulumi-resource-aws-v7.55.0-darwin-amd64.tar.gz": "sha1-Gs2pYXprlQ1Zp6H/wzbbGONNfug=",
@@ -1267,496 +1361,6 @@
           "5fcd0671a49cecf39b41021621ee1b6e7aa1370f37122b72e80d4fd4185833b6"
         ]
       },
-      "1.23.11": {
-        "aix_ppc64": [
-          "go1.23.11.aix-ppc64.tar.gz",
-          "cabf933f78628c020d8719286dd75fd85a9cc8a9b1ec2f91aed2429bccd11e4c"
-        ],
-        "darwin_amd64": [
-          "go1.23.11.darwin-amd64.tar.gz",
-          "804538b068ebf449789e060d221c7be94d92d5f3e86842071cc70148d677f84d"
-        ],
-        "darwin_arm64": [
-          "go1.23.11.darwin-arm64.tar.gz",
-          "d3c2c69a79eb3e2a06e5d8bbca692c9166b27421f7251ccbafcada0ba35a05ee"
-        ],
-        "dragonfly_amd64": [
-          "go1.23.11.dragonfly-amd64.tar.gz",
-          "8c8c217d68574574ff3bf22f29106ef21721e81d2bd5e7e3e281a390cc610188"
-        ],
-        "freebsd_386": [
-          "go1.23.11.freebsd-386.tar.gz",
-          "e471e9ef084b111d9c6d25a97e99fb750ceb68572ba664e1bcaabbb5387347ea"
-        ],
-        "freebsd_amd64": [
-          "go1.23.11.freebsd-amd64.tar.gz",
-          "76a6fcfd9a50e7fcc069b2c7d56845f2defac1d3bd3f62f9130b9bbb413c002e"
-        ],
-        "freebsd_arm": [
-          "go1.23.11.freebsd-arm.tar.gz",
-          "8281f55a42b7090d76292a38055d93a2392dabc02b9c307445a42911de1543ac"
-        ],
-        "freebsd_arm64": [
-          "go1.23.11.freebsd-arm64.tar.gz",
-          "f8ebb47879bd354d694b01709cf735380f37f9e426ff273845e3e24e20aadc87"
-        ],
-        "freebsd_riscv64": [
-          "go1.23.11.freebsd-riscv64.tar.gz",
-          "0151d2b3389c3a263d95725585bb3d35c6ec747e9a8be67e3ab35dff8de43001"
-        ],
-        "illumos_amd64": [
-          "go1.23.11.illumos-amd64.tar.gz",
-          "5f58694892a648e6abf7eca75cac5d0e1ac878971e40b48f66efc7444ed6111b"
-        ],
-        "linux_386": [
-          "go1.23.11.linux-386.tar.gz",
-          "3d3ed184a639e71b91450d24d1a2dab050e7cf0c8ed4c83f6a2daba8cd5fe1be"
-        ],
-        "linux_amd64": [
-          "go1.23.11.linux-amd64.tar.gz",
-          "80899df77459e0b551d2eb8800ad6eb47023b99cccbf8129e7b5786770b948c5"
-        ],
-        "linux_arm64": [
-          "go1.23.11.linux-arm64.tar.gz",
-          "1085c6ff805ec1f4893fa92013d16e58f74aeac830b1b9919b6908f3ed1a85c5"
-        ],
-        "linux_armv6l": [
-          "go1.23.11.linux-armv6l.tar.gz",
-          "a41980a86860b2def6c7a2f1f2cbed14018d08319b7191615ebb82827fb8b5c4"
-        ],
-        "linux_loong64": [
-          "go1.23.11.linux-loong64.tar.gz",
-          "a23b8d274fc562705e79a04cd57799080c9adc50be01d7feb58687e6398b9267"
-        ],
-        "linux_mips": [
-          "go1.23.11.linux-mips.tar.gz",
-          "0d857323a695b179d7997b3126057dbeb277ec8452a13470e6d186cde7fa4c7c"
-        ],
-        "linux_mips64": [
-          "go1.23.11.linux-mips64.tar.gz",
-          "f934372d3e3937713e7fcae81bc80cc321e9762778a35bbdb8ac01d5cfed719c"
-        ],
-        "linux_mips64le": [
-          "go1.23.11.linux-mips64le.tar.gz",
-          "c31e8ec071b57ec181712ce0d8a8e7a928c3bd52aab23aa0d9b3666b4c9ff338"
-        ],
-        "linux_mipsle": [
-          "go1.23.11.linux-mipsle.tar.gz",
-          "ba9886677a78ce415389ff0d4b508db81a2bc0764ddc073ed682306fcdf5cef8"
-        ],
-        "linux_ppc64": [
-          "go1.23.11.linux-ppc64.tar.gz",
-          "739ff2ed9247512313ac31c691feaab2d945fdeca67b53ad53a9e151ca34fdf9"
-        ],
-        "linux_ppc64le": [
-          "go1.23.11.linux-ppc64le.tar.gz",
-          "0e2fcb735fae945aa141833ad0e50abadb970b827aeb55553d649ae1d9142ba8"
-        ],
-        "linux_riscv64": [
-          "go1.23.11.linux-riscv64.tar.gz",
-          "63784043011a343c323c1b39c0263d415d19c8702cd03f1689ca35bf65132e6a"
-        ],
-        "linux_s390x": [
-          "go1.23.11.linux-s390x.tar.gz",
-          "aba0dc8cc4e4de32a5850149d8c366aa2c48b4ba0e8162f1f3e88aab0556c42a"
-        ],
-        "netbsd_386": [
-          "go1.23.11.netbsd-386.tar.gz",
-          "8f44539f35a540a6dbb0cc03e058860b38c24ac3997dd87e8d0274ab2d0635bf"
-        ],
-        "netbsd_amd64": [
-          "go1.23.11.netbsd-amd64.tar.gz",
-          "1ed2eb5c97eefc15286f00201688a491f293c29e013b8d095837201995e152ed"
-        ],
-        "netbsd_arm": [
-          "go1.23.11.netbsd-arm.tar.gz",
-          "c2c87180ca3aebaff55bb8132de6030f664b2cadcead9c65916220da50bb5e68"
-        ],
-        "netbsd_arm64": [
-          "go1.23.11.netbsd-arm64.tar.gz",
-          "25b1d3892b94a01ced40138e720b18404820c6bfc9cbfcf6feac6079bafff0a3"
-        ],
-        "openbsd_386": [
-          "go1.23.11.openbsd-386.tar.gz",
-          "2feee4e5f071de9b72e938cb96650a15a3c903d55b5d4b2650f269cb6bf3c8e0"
-        ],
-        "openbsd_amd64": [
-          "go1.23.11.openbsd-amd64.tar.gz",
-          "1442bdda57357b31f0ec4d54d6c4ffd61564c4d60bac978e7638367f4e18bdb1"
-        ],
-        "openbsd_arm": [
-          "go1.23.11.openbsd-arm.tar.gz",
-          "fe6e5f43ecce09e62e49f7dbc9a6d9f48f7a585a5db0d534a7ac9542d568514d"
-        ],
-        "openbsd_arm64": [
-          "go1.23.11.openbsd-arm64.tar.gz",
-          "28a44d2a20f9f6ef52cfee71fdb4df6e1c096a9727aca7bb0040b275e59f244d"
-        ],
-        "openbsd_ppc64": [
-          "go1.23.11.openbsd-ppc64.tar.gz",
-          "3c263a787dc2200a4e50d320013eef7743d372571b99378a1cf3eefb9525bd14"
-        ],
-        "openbsd_riscv64": [
-          "go1.23.11.openbsd-riscv64.tar.gz",
-          "aa9ff4f2214dc5f03cb4dc122abb5f4c5335fdbec2438159c7beaa2932fce988"
-        ],
-        "plan9_386": [
-          "go1.23.11.plan9-386.tar.gz",
-          "201f0184641cc957d5ba7a1b80766b8a80c9198bc990124bb5d061d48b977ad0"
-        ],
-        "plan9_amd64": [
-          "go1.23.11.plan9-amd64.tar.gz",
-          "37e882db8351875d743b7d6bcd8074b09a2c7126dc7f78edf0799fff15a1d02a"
-        ],
-        "plan9_arm": [
-          "go1.23.11.plan9-arm.tar.gz",
-          "bae8bfd476d33e7db521efdb1dbe741ef7fb3e56cb739cbd35947cf1a08cdbb7"
-        ],
-        "solaris_amd64": [
-          "go1.23.11.solaris-amd64.tar.gz",
-          "2f718aae7fd48661636a787ec8f787f7761dd7baf874284607454fa268963f92"
-        ],
-        "windows_386": [
-          "go1.23.11.windows-386.zip",
-          "64abdd62ad1c9cf49b41fe457be3481537366a81295ed35ca4d1d08784b35188"
-        ],
-        "windows_amd64": [
-          "go1.23.11.windows-amd64.zip",
-          "1dbcf0b4183066550964b22890fe119b0b867b51f12c1eea4445c71494d98cbb"
-        ],
-        "windows_arm": [
-          "go1.23.11.windows-arm.zip",
-          "4afb97797815b263a2cd74ae7cc381f32a4d268a5b83505c3ab9a9c06ffdb6df"
-        ],
-        "windows_arm64": [
-          "go1.23.11.windows-arm64.zip",
-          "83b81a03b51b92a26e711cf28d0633266c82d503d1c0d4f8fcaecf096b9df42d"
-        ]
-      },
-      "1.24.3": {
-        "aix_ppc64": [
-          "go1.24.3.aix-ppc64.tar.gz",
-          "6f6901497547db3b77c14f7f953fbcef9fa5fb84199ee2ee14a5686e66bed5a6"
-        ],
-        "darwin_amd64": [
-          "go1.24.3.darwin-amd64.tar.gz",
-          "13e6fe3fcf65689d77d40e633de1e31c6febbdbcb846eb05fc2434ed2213e92b"
-        ],
-        "darwin_arm64": [
-          "go1.24.3.darwin-arm64.tar.gz",
-          "64a3fa22142f627e78fac3018ce3d4aeace68b743eff0afda8aae0411df5e4fb"
-        ],
-        "dragonfly_amd64": [
-          "go1.24.3.dragonfly-amd64.tar.gz",
-          "32de3fd44d5055973978436a7f1f0ffbaae85c1b603ec6105e5c38d8a674c721"
-        ],
-        "freebsd_386": [
-          "go1.24.3.freebsd-386.tar.gz",
-          "9fe6101b3797919bd7337ee5ce591954f85d59db7ae88983904db29fd64c3dd1"
-        ],
-        "freebsd_amd64": [
-          "go1.24.3.freebsd-amd64.tar.gz",
-          "6ccf4cca287e90cc28cd7954b6172f5d177a17e20b072b65f7f39636c325e2fb"
-        ],
-        "freebsd_arm": [
-          "go1.24.3.freebsd-arm.tar.gz",
-          "ce45ebf389066f82a7b056b66dd650efb51fde6f8bf92a2a3ab6990f02788ebf"
-        ],
-        "freebsd_arm64": [
-          "go1.24.3.freebsd-arm64.tar.gz",
-          "8f6494a12a874d0ea57c67987829359e016960ce3ba0673273609d6ac2af589a"
-        ],
-        "freebsd_riscv64": [
-          "go1.24.3.freebsd-riscv64.tar.gz",
-          "f9db392560cf0851f0bc8f2190e1978e01b4603038c27fecfc8658a695b71616"
-        ],
-        "illumos_amd64": [
-          "go1.24.3.illumos-amd64.tar.gz",
-          "01717fff64c5d98457272002fa825d0a15e307bf6e189f2b0c23817fa033b61c"
-        ],
-        "linux_386": [
-          "go1.24.3.linux-386.tar.gz",
-          "41b1051063e68cbd2b919bf12326764fe33937cf1d32b5c529dd1a4f43dce578"
-        ],
-        "linux_amd64": [
-          "go1.24.3.linux-amd64.tar.gz",
-          "3333f6ea53afa971e9078895eaa4ac7204a8c6b5c68c10e6bc9a33e8e391bdd8"
-        ],
-        "linux_arm64": [
-          "go1.24.3.linux-arm64.tar.gz",
-          "a463cb59382bd7ae7d8f4c68846e73c4d589f223c589ac76871b66811ded7836"
-        ],
-        "linux_armv6l": [
-          "go1.24.3.linux-armv6l.tar.gz",
-          "17a392d7e826625dd12a32099df0b00b85c32d8132ed86fe917183ee5c3f88ed"
-        ],
-        "linux_loong64": [
-          "go1.24.3.linux-loong64.tar.gz",
-          "e4b003c04c902edc140153d279b42167f1ad7c229f48f1f729bbef5e65e88d1f"
-        ],
-        "linux_mips": [
-          "go1.24.3.linux-mips.tar.gz",
-          "1c79d89edf835edf9d4336ccea7cb89bc5c0ca82b12b36b218d599a5400d60fe"
-        ],
-        "linux_mips64": [
-          "go1.24.3.linux-mips64.tar.gz",
-          "0b64fe147d69f4d681d8e8a035c760477531432f83d831f18d37cb9bf3652488"
-        ],
-        "linux_mips64le": [
-          "go1.24.3.linux-mips64le.tar.gz",
-          "396b784c255b64512dc00c302c053e43a3cbfc77518664c6ac5569aafad4d1e6"
-        ],
-        "linux_mipsle": [
-          "go1.24.3.linux-mipsle.tar.gz",
-          "93898313887f14e8efbe9d7386d5da4792b2d6c492bee562993fd4c9daa75c6d"
-        ],
-        "linux_ppc64": [
-          "go1.24.3.linux-ppc64.tar.gz",
-          "873ae3a6a6655a7b6f820e095d9965507e8dfd3cf76bc92d75c564ecbca385f6"
-        ],
-        "linux_ppc64le": [
-          "go1.24.3.linux-ppc64le.tar.gz",
-          "341a749d168f47b1d4dad25e32cae70849b7ceed7c290823b853c9e6b0df0856"
-        ],
-        "linux_riscv64": [
-          "go1.24.3.linux-riscv64.tar.gz",
-          "fa482f53ccb4ba280316b8c5751ea67291507280d9166f2a38fe4d9b5d5fb64b"
-        ],
-        "linux_s390x": [
-          "go1.24.3.linux-s390x.tar.gz",
-          "a87b0c2a079a0bece1620fb29a00e02b4dba17507850f837e754af7d57cda282"
-        ],
-        "netbsd_386": [
-          "go1.24.3.netbsd-386.tar.gz",
-          "63155382308db1306200aff7821aa26bf2a2dda23537dd637a9704b485b6ddf0"
-        ],
-        "netbsd_amd64": [
-          "go1.24.3.netbsd-amd64.tar.gz",
-          "fe2c5c79482958b867c08a4fc2a10a998de9c0206b08d5b3ebcb2232e8d2777c"
-        ],
-        "netbsd_arm": [
-          "go1.24.3.netbsd-arm.tar.gz",
-          "e8ff77aef21521b5dd94e44282a3243309b80717414cf12f72835a45886a049f"
-        ],
-        "netbsd_arm64": [
-          "go1.24.3.netbsd-arm64.tar.gz",
-          "b337fbaf82822685940ffaa76fbcf4be5d2f0258bc819cd80bc408b491f45c04"
-        ],
-        "openbsd_386": [
-          "go1.24.3.openbsd-386.tar.gz",
-          "c1bb9dd8418480aa7f65452b08de3759da3bf89702be71b5a9fc084836b24ad5"
-        ],
-        "openbsd_amd64": [
-          "go1.24.3.openbsd-amd64.tar.gz",
-          "531218de748b0caaf6d1ad18921206fc12baaa89bf483a0a5e60a571c206fe6f"
-        ],
-        "openbsd_arm": [
-          "go1.24.3.openbsd-arm.tar.gz",
-          "bcd0dc959986fc346969b5d4111c3c8031882d8bf8d87a2c2ecf1328962a91f2"
-        ],
-        "openbsd_arm64": [
-          "go1.24.3.openbsd-arm64.tar.gz",
-          "00ee6f8f1c41fd2e28ad386bd7e39acce7cab84af6de835855b29d1c597335c4"
-        ],
-        "openbsd_ppc64": [
-          "go1.24.3.openbsd-ppc64.tar.gz",
-          "9f4ec0a9203ed3c54ce1a2a390ad3d45838cdb7efd85baeff857e37dfde04edd"
-        ],
-        "openbsd_riscv64": [
-          "go1.24.3.openbsd-riscv64.tar.gz",
-          "da4d6f80e2373250d8c31c32dcd1e08775c327c0d610923604660cc0e07e8cba"
-        ],
-        "plan9_386": [
-          "go1.24.3.plan9-386.tar.gz",
-          "f5d02149132eedda6c2d46b360d7da462b8a5f9e3f8567db100c2d7bff0ddcd7"
-        ],
-        "plan9_amd64": [
-          "go1.24.3.plan9-amd64.tar.gz",
-          "175f3d79f4762a3c545d2c6393bf6b8bac24e838026869dafab06b930735c94f"
-        ],
-        "plan9_arm": [
-          "go1.24.3.plan9-arm.tar.gz",
-          "d1e4ac15095da1611659261c2228c2058756cf87d61d9fad262f76755ef26849"
-        ],
-        "solaris_amd64": [
-          "go1.24.3.solaris-amd64.tar.gz",
-          "e644220a6ced3c07a7acc1364193cb709a97737dd8b6792a07a8ec6d9996713e"
-        ],
-        "windows_386": [
-          "go1.24.3.windows-386.zip",
-          "c27c463a61ab849266baa0c17a6c5c4256a574ab642f609ba25c96ec965dc184"
-        ],
-        "windows_amd64": [
-          "go1.24.3.windows-amd64.zip",
-          "be9787cb08998b1860fe3513e48a5fe5b96302d358a321b58e651184fa9638b3"
-        ],
-        "windows_arm64": [
-          "go1.24.3.windows-arm64.zip",
-          "eec9fa736056b54dd88ecb669db2bfad39b0c48f6f9080f036dfa1ca42dc4bb5"
-        ]
-      },
-      "1.25.0": {
-        "aix_ppc64": [
-          "go1.25.0.aix-ppc64.tar.gz",
-          "e5234a7dac67bc86c528fe9752fc9d63557918627707a733ab4cac1a6faed2d4"
-        ],
-        "darwin_amd64": [
-          "go1.25.0.darwin-amd64.tar.gz",
-          "5bd60e823037062c2307c71e8111809865116714d6f6b410597cf5075dfd80ef"
-        ],
-        "darwin_arm64": [
-          "go1.25.0.darwin-arm64.tar.gz",
-          "544932844156d8172f7a28f77f2ac9c15a23046698b6243f633b0a0b00c0749c"
-        ],
-        "dragonfly_amd64": [
-          "go1.25.0.dragonfly-amd64.tar.gz",
-          "5ed3cf9a810a1483822538674f1336c06b51aa1b94d6d545a1a0319a48177120"
-        ],
-        "freebsd_386": [
-          "go1.25.0.freebsd-386.tar.gz",
-          "abea5d5c6697e6b5c224731f2158fe87c602996a2a233ac0c4730cd57bf8374e"
-        ],
-        "freebsd_amd64": [
-          "go1.25.0.freebsd-amd64.tar.gz",
-          "86e6fe0a29698d7601c4442052dac48bd58d532c51cccb8f1917df648138730b"
-        ],
-        "freebsd_arm": [
-          "go1.25.0.freebsd-arm.tar.gz",
-          "d90b78e41921f72f30e8bbc81d9dec2cff7ff384a33d8d8debb24053e4336bfe"
-        ],
-        "freebsd_arm64": [
-          "go1.25.0.freebsd-arm64.tar.gz",
-          "451d0da1affd886bfb291b7c63a6018527b269505db21ce6e14724f22ab0662e"
-        ],
-        "freebsd_riscv64": [
-          "go1.25.0.freebsd-riscv64.tar.gz",
-          "7b565f76bd8bda46549eeaaefe0e53b251e644c230577290c0f66b1ecdb3cdbe"
-        ],
-        "illumos_amd64": [
-          "go1.25.0.illumos-amd64.tar.gz",
-          "b1e1fdaab1ad25aa1c08d7a36c97d45d74b98b89c3f78c6d2145f77face54a2c"
-        ],
-        "linux_386": [
-          "go1.25.0.linux-386.tar.gz",
-          "8c602dd9d99bc9453b3995d20ce4baf382cc50855900a0ece5de9929df4a993a"
-        ],
-        "linux_amd64": [
-          "go1.25.0.linux-amd64.tar.gz",
-          "2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613"
-        ],
-        "linux_arm64": [
-          "go1.25.0.linux-arm64.tar.gz",
-          "05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae"
-        ],
-        "linux_armv6l": [
-          "go1.25.0.linux-armv6l.tar.gz",
-          "a5a8f8198fcf00e1e485b8ecef9ee020778bf32a408a4e8873371bfce458cd09"
-        ],
-        "linux_loong64": [
-          "go1.25.0.linux-loong64.tar.gz",
-          "cab86b1cf761b1cb3bac86a8877cfc92e7b036fc0d3084123d77013d61432afc"
-        ],
-        "linux_mips": [
-          "go1.25.0.linux-mips.tar.gz",
-          "d66b6fb74c3d91b9829dc95ec10ca1f047ef5e89332152f92e136cf0e2da5be1"
-        ],
-        "linux_mips64": [
-          "go1.25.0.linux-mips64.tar.gz",
-          "4082e4381a8661bc2a839ff94ba3daf4f6cde20f8fb771b5b3d4762dc84198a2"
-        ],
-        "linux_mips64le": [
-          "go1.25.0.linux-mips64le.tar.gz",
-          "70002c299ec7f7175ac2ef673b1b347eecfa54ae11f34416a6053c17f855afcc"
-        ],
-        "linux_mipsle": [
-          "go1.25.0.linux-mipsle.tar.gz",
-          "b00a3a39eff099f6df9f1c7355bf28e4589d0586f42d7d4a394efb763d145a73"
-        ],
-        "linux_ppc64": [
-          "go1.25.0.linux-ppc64.tar.gz",
-          "df166f33bd98160662560a72ff0b4ba731f969a80f088922bddcf566a88c1ec1"
-        ],
-        "linux_ppc64le": [
-          "go1.25.0.linux-ppc64le.tar.gz",
-          "0f18a89e7576cf2c5fa0b487a1635d9bcbf843df5f110e9982c64df52a983ad0"
-        ],
-        "linux_riscv64": [
-          "go1.25.0.linux-riscv64.tar.gz",
-          "c018ff74a2c48d55c8ca9b07c8e24163558ffec8bea08b326d6336905d956b67"
-        ],
-        "linux_s390x": [
-          "go1.25.0.linux-s390x.tar.gz",
-          "34e5a2e19f2292fbaf8783e3a241e6e49689276aef6510a8060ea5ef54eee408"
-        ],
-        "netbsd_386": [
-          "go1.25.0.netbsd-386.tar.gz",
-          "f8586cdb7aa855657609a5c5f6dbf523efa00c2bbd7c76d3936bec80aa6c0aba"
-        ],
-        "netbsd_amd64": [
-          "go1.25.0.netbsd-amd64.tar.gz",
-          "ae8dc1469385b86a157a423bb56304ba45730de8a897615874f57dd096db2c2a"
-        ],
-        "netbsd_arm": [
-          "go1.25.0.netbsd-arm.tar.gz",
-          "1ff7e4cc764425fc9dd6825eaee79d02b3c7cafffbb3691687c8d672ade76cb7"
-        ],
-        "netbsd_arm64": [
-          "go1.25.0.netbsd-arm64.tar.gz",
-          "e1b310739f26724216aa6d7d7208c4031f9ff54c9b5b9a796ddc8bebcb4a5f16"
-        ],
-        "openbsd_386": [
-          "go1.25.0.openbsd-386.tar.gz",
-          "4802a9b20e533da91adb84aab42e94aa56cfe3e5475d0550bed3385b182e69d8"
-        ],
-        "openbsd_amd64": [
-          "go1.25.0.openbsd-amd64.tar.gz",
-          "c016cd984bebe317b19a4f297c4f50def120dc9788490540c89f28e42f1dabe1"
-        ],
-        "openbsd_arm": [
-          "go1.25.0.openbsd-arm.tar.gz",
-          "a1e31d0bf22172ddde42edf5ec811ef81be43433df0948ece52fecb247ccfd8d"
-        ],
-        "openbsd_arm64": [
-          "go1.25.0.openbsd-arm64.tar.gz",
-          "343ea8edd8c218196e15a859c6072d0dd3246fbbb168481ab665eb4c4140458d"
-        ],
-        "openbsd_ppc64": [
-          "go1.25.0.openbsd-ppc64.tar.gz",
-          "694c14da1bcaeb5e3332d49bdc2b6d155067648f8fe1540c5de8f3cf8e157154"
-        ],
-        "openbsd_riscv64": [
-          "go1.25.0.openbsd-riscv64.tar.gz",
-          "aa510ad25cf54c06cd9c70b6d80ded69cb20188ac6e1735655eef29ff7e7885f"
-        ],
-        "plan9_386": [
-          "go1.25.0.plan9-386.tar.gz",
-          "46f8cef02086cf04bf186c5912776b56535178d4cb319cd19c9fdbdd29231986"
-        ],
-        "plan9_amd64": [
-          "go1.25.0.plan9-amd64.tar.gz",
-          "29b34391d84095e44608a228f63f2f88113a37b74a79781353ec043dfbcb427b"
-        ],
-        "plan9_arm": [
-          "go1.25.0.plan9-arm.tar.gz",
-          "0a047107d13ebe7943aaa6d54b1d7bbd2e45e68ce449b52915a818da715799c2"
-        ],
-        "solaris_amd64": [
-          "go1.25.0.solaris-amd64.tar.gz",
-          "9977f9e4351984364a3b2b78f8b88bfd1d339812356d5237678514594b7d3611"
-        ],
-        "windows_386": [
-          "go1.25.0.windows-386.zip",
-          "df9f39db82a803af0db639e3613a36681ab7a42866b1384b3f3a1045663961a7"
-        ],
-        "windows_amd64": [
-          "go1.25.0.windows-amd64.zip",
-          "89efb4f9b30812eee083cc1770fdd2913c14d301064f6454851428f9707d190b"
-        ],
-        "windows_arm64": [
-          "go1.25.0.windows-arm64.zip",
-          "27bab004c72b3d7bd05a69b6ec0fc54a309b4b78cc569dd963d8b3ec28bfdb8c"
-        ]
-      },
       "1.26.11": {
         "aix_ppc64": [
           "go1.26.11.aix-ppc64.tar.gz",
@@ -2071,322 +1675,6 @@
         "windows_arm64": [
           "go1.26.7.windows-arm64.zip",
           "6f1b08de9e2dd94f69c52e524ab6834737275253291e8fd7f1c12ed4eceeda89"
-        ]
-      },
-      "1.26rc1": {
-        "aix_ppc64": [
-          "go1.26rc1.aix-ppc64.tar.gz",
-          "4f5b811e2ae0aa097f3361ee17a2ae3f6b3c49c41e38c8af72faba5eb59f3d92"
-        ],
-        "darwin_amd64": [
-          "go1.26rc1.darwin-amd64.tar.gz",
-          "c76b80ef28866b653f94525c79425e8dd19b9afbca54fffa7e02ecb1c49d465b"
-        ],
-        "darwin_arm64": [
-          "go1.26rc1.darwin-arm64.tar.gz",
-          "f5b40648e5a1a6d1b078628d63f1feb928b76d8f43b78166532c03f53715ff4d"
-        ],
-        "dragonfly_amd64": [
-          "go1.26rc1.dragonfly-amd64.tar.gz",
-          "7718ef3b7f95fbc66b842eb49363a88d28ba1050c7357891e923b340a4cd0541"
-        ],
-        "freebsd_386": [
-          "go1.26rc1.freebsd-386.tar.gz",
-          "323061a2250b8e66ffbcc8fddae50011bb5fd9d104ffe96dd81ddf9616a5b94e"
-        ],
-        "freebsd_amd64": [
-          "go1.26rc1.freebsd-amd64.tar.gz",
-          "6603e1af32f322ee4804bfe969bae186800064783a2c2de134454b23c4157a94"
-        ],
-        "freebsd_arm": [
-          "go1.26rc1.freebsd-arm.tar.gz",
-          "e40eb4d7bc5a975b1c354f8c0d8827288c0c0795339202b07f15be4e0fa44152"
-        ],
-        "freebsd_arm64": [
-          "go1.26rc1.freebsd-arm64.tar.gz",
-          "d89825004e3a2319799d7df897d1184a0fd4bba9bcd6bd0ea49805057d9e8a29"
-        ],
-        "illumos_amd64": [
-          "go1.26rc1.illumos-amd64.tar.gz",
-          "fab13bfe278ec4b055a69c49a20d4eec57cc57e2c6053508757126b7097578bb"
-        ],
-        "linux_386": [
-          "go1.26rc1.linux-386.tar.gz",
-          "88766dabe34bf9b8a422e5a0788b695a27f0c45b4ce3c1c293ec948d72577f34"
-        ],
-        "linux_amd64": [
-          "go1.26rc1.linux-amd64.tar.gz",
-          "b395b5d51d45cf2a19e61855edd7bafaa2dfeaafaf8d9649cb3262fd8b81a96a"
-        ],
-        "linux_arm64": [
-          "go1.26rc1.linux-arm64.tar.gz",
-          "b254925e2bc55467595e9d9b15a4f61a9102d763a92a972c853e471f0e8365a9"
-        ],
-        "linux_armv6l": [
-          "go1.26rc1.linux-armv6l.tar.gz",
-          "53cb2acc73ae9fe6ca1c94c6798abcdf3ed879202f9bd968f6e1ab0aa23b8212"
-        ],
-        "linux_loong64": [
-          "go1.26rc1.linux-loong64.tar.gz",
-          "7449ed873f5b8a04bc8f9e9a121ac7731925f8246c6b24e2fab6d6e9bad428fe"
-        ],
-        "linux_mips": [
-          "go1.26rc1.linux-mips.tar.gz",
-          "d0c6f3e2ced43c73e0867df68d631537f407a9a3bed0f74b078431b2b22a203c"
-        ],
-        "linux_mips64": [
-          "go1.26rc1.linux-mips64.tar.gz",
-          "f1d1da2714b347b95607187c75efc7b07c1545c14847cdb7700a49e233d03f53"
-        ],
-        "linux_mips64le": [
-          "go1.26rc1.linux-mips64le.tar.gz",
-          "6a554f2c60e67dec8d0ee2fa7b3ecded4773113599e06ca126fb2de87438ea27"
-        ],
-        "linux_mipsle": [
-          "go1.26rc1.linux-mipsle.tar.gz",
-          "8c2eff812a9d46c24f571fbaa5f68e1bbdadb9e9dccb1707e021184efbf00de2"
-        ],
-        "linux_ppc64": [
-          "go1.26rc1.linux-ppc64.tar.gz",
-          "4ff875138be10eab1558ee9d28e2da0c79a4bc601a25c6c25e637ce870528386"
-        ],
-        "linux_ppc64le": [
-          "go1.26rc1.linux-ppc64le.tar.gz",
-          "56ea825c6f3ded35af6109108daa14935f31ef7abbf8f410a8a0a428bc6e6de2"
-        ],
-        "linux_riscv64": [
-          "go1.26rc1.linux-riscv64.tar.gz",
-          "00ce26401dd50045ca398128a9de1d91fbafbb38cb7706d9c64c13619c6439b3"
-        ],
-        "linux_s390x": [
-          "go1.26rc1.linux-s390x.tar.gz",
-          "a34cd098dea5c1f53b366a1c6070ab42000437a618696d293e2023a5f91c3df8"
-        ],
-        "netbsd_386": [
-          "go1.26rc1.netbsd-386.tar.gz",
-          "390b6a18e9bbb572420fe4a62a193ddd97910881ca51289780f26af770461c46"
-        ],
-        "netbsd_amd64": [
-          "go1.26rc1.netbsd-amd64.tar.gz",
-          "e43ed673ef4ca55ea15a4fed7176ec80d11f72e17d8779ac7616515cb0da9f13"
-        ],
-        "netbsd_arm": [
-          "go1.26rc1.netbsd-arm.tar.gz",
-          "8bb20bf5dc3fb67fae2aff4231734ca78c0779537e88f3b4d260ddf123bcd088"
-        ],
-        "netbsd_arm64": [
-          "go1.26rc1.netbsd-arm64.tar.gz",
-          "7dad8a44812c97623582eae0649b6c173ab7aa4839ef78c3048e7a9a28d27edc"
-        ],
-        "openbsd_386": [
-          "go1.26rc1.openbsd-386.tar.gz",
-          "fab18229a2f0040c6af5fe0347f4d0890597048225a47dc63149e79f5073df97"
-        ],
-        "openbsd_amd64": [
-          "go1.26rc1.openbsd-amd64.tar.gz",
-          "5a1d36411a98c0a455fb8dab602f873610117f3b7a75db2f91b592013875e726"
-        ],
-        "openbsd_arm": [
-          "go1.26rc1.openbsd-arm.tar.gz",
-          "202dffaca18995227f04e0cec1118774b3d093cc5f8235f8eac5c064017fdd2a"
-        ],
-        "openbsd_arm64": [
-          "go1.26rc1.openbsd-arm64.tar.gz",
-          "54b345063234d1c0ad29675546fc9fe68b712f76bede882904582348da6e17ec"
-        ],
-        "openbsd_ppc64": [
-          "go1.26rc1.openbsd-ppc64.tar.gz",
-          "126429c53828e2a20d9aaf1f93a27a7f8968db2aff1eda44de750a75327caf82"
-        ],
-        "openbsd_riscv64": [
-          "go1.26rc1.openbsd-riscv64.tar.gz",
-          "16850003f8e1dd947f637eb6f5d0b3981d0c24d5e71acf09c699970413b113fc"
-        ],
-        "plan9_386": [
-          "go1.26rc1.plan9-386.tar.gz",
-          "b9a74ce8828381e1596b7598e4200e219383891504109a02c34c326bc7a87eaa"
-        ],
-        "plan9_amd64": [
-          "go1.26rc1.plan9-amd64.tar.gz",
-          "186624e809429e7510d284cd9ccc6c3dfbaf8d016d3d0d862cbbde918a73dbaa"
-        ],
-        "plan9_arm": [
-          "go1.26rc1.plan9-arm.tar.gz",
-          "be1d1760aed02b176393e8cf0f3ea4a9c7031b415daad13bbdb39aceec2c0b3c"
-        ],
-        "solaris_amd64": [
-          "go1.26rc1.solaris-amd64.tar.gz",
-          "41dac4db0da39a41ae97d64d3b50789ba18b5c2addccbb3506f40aa9ad6b07d6"
-        ],
-        "windows_386": [
-          "go1.26rc1.windows-386.zip",
-          "c159db658e377933e98fd113543698364c3927829fa20b1dd9e8322959a262bb"
-        ],
-        "windows_amd64": [
-          "go1.26rc1.windows-amd64.zip",
-          "9ed44ba3588e41c3f54dd6c5e1554a34b2fee35b811358edd29fefaad74e96bc"
-        ],
-        "windows_arm64": [
-          "go1.26rc1.windows-arm64.zip",
-          "f1bb0566ac618b58900e61f1a7f8183d0663dee15b2c1c8aa204c0c824c838a3"
-        ]
-      },
-      "1.27.3": {
-        "aix_ppc64": [
-          "go1.27.3.aix-ppc64.tar.gz",
-          "4c8a6bf25678e2b5706185951c3b39782c490ee4f56f19be03c447a0fde551fc"
-        ],
-        "darwin_amd64": [
-          "go1.27.3.darwin-amd64.tar.gz",
-          "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"
-        ],
-        "darwin_arm64": [
-          "go1.27.3.darwin-arm64.tar.gz",
-          "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
-        ],
-        "dragonfly_amd64": [
-          "go1.27.3.dragonfly-amd64.tar.gz",
-          "d95229fa3c8237c08378d794cc8a1597e10b3ae23a5eded0abb824997693249f"
-        ],
-        "freebsd_386": [
-          "go1.27.3.freebsd-386.tar.gz",
-          "5d68e67f5b763b920e830584211694b2ffe662ccb82299415953c25aecfb0d0d"
-        ],
-        "freebsd_amd64": [
-          "go1.27.3.freebsd-amd64.tar.gz",
-          "c15c88d07d6b2d2db5df7b65d9b9c73d631ac4e787da04e2bef2a5b6952c2cbb"
-        ],
-        "freebsd_arm": [
-          "go1.27.3.freebsd-arm.tar.gz",
-          "e41994e6583a1200181d8d354ae17d570b12adc985ac2149fbaa4f93e99f3292"
-        ],
-        "freebsd_arm64": [
-          "go1.27.3.freebsd-arm64.tar.gz",
-          "cca2dd0aa1cf6df18df55762ee9fe6ee31c77ebcfc51e8c635d333e14aa9e2c1"
-        ],
-        "illumos_amd64": [
-          "go1.27.3.illumos-amd64.tar.gz",
-          "bf0e5d0dd8d74a4b0aa1d62e382107aaad8b62e6939c9b7527a9c219bfffed46"
-        ],
-        "linux_386": [
-          "go1.27.3.linux-386.tar.gz",
-          "cfc243057c03dd131413b91269d16b5061f87f312059c1ed78681cbb95d6afbf"
-        ],
-        "linux_amd64": [
-          "go1.27.3.linux-amd64.tar.gz",
-          "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40"
-        ],
-        "linux_arm64": [
-          "go1.27.3.linux-arm64.tar.gz",
-          "a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49"
-        ],
-        "linux_armv6l": [
-          "go1.27.3.linux-armv6l.tar.gz",
-          "d6f4e11dd7157030d7ac11c51c8f73201a2db932d593c3106b1da11cc32bfdf8"
-        ],
-        "linux_loong64": [
-          "go1.27.3.linux-loong64.tar.gz",
-          "90f4013bad9f641147dbaf847d57560a4f8df67b752d0bcda6309cb9f4d80282"
-        ],
-        "linux_mips": [
-          "go1.27.3.linux-mips.tar.gz",
-          "8bee079147bc2e83ee07dce0d02a0466cb2a7c2a4883f3c5eacb212dac91fcc7"
-        ],
-        "linux_mips64": [
-          "go1.27.3.linux-mips64.tar.gz",
-          "4e3ba81c7dac07296a7f47e887809518e835e14aad4bb00176ba3ba4e8339d1c"
-        ],
-        "linux_mips64le": [
-          "go1.27.3.linux-mips64le.tar.gz",
-          "fc8df513958948d0635846a0b90932b0fb130b9a3b9a79592a913f9c488abe45"
-        ],
-        "linux_mipsle": [
-          "go1.27.3.linux-mipsle.tar.gz",
-          "1a716e60998aff61d3d2c45665ba2127c6714fc09449c4e6cc57fd2d7ef5593e"
-        ],
-        "linux_ppc64": [
-          "go1.27.3.linux-ppc64.tar.gz",
-          "0bc0e5288b343d9580115592512ed1677c58fcf86ffb37e88ff80a466ddcab19"
-        ],
-        "linux_ppc64le": [
-          "go1.27.3.linux-ppc64le.tar.gz",
-          "f180f01943865b7942ab3b4acbab6da6f0f669b61da999d004d16c537a49f7b5"
-        ],
-        "linux_riscv64": [
-          "go1.27.3.linux-riscv64.tar.gz",
-          "41fe171fb7fcf5574cba7d874c2732dca9161ce2dba631d754371951df9ea310"
-        ],
-        "linux_s390x": [
-          "go1.27.3.linux-s390x.tar.gz",
-          "62e109a6280a073c9025e1b51ea298ec1d3575d3ce62238721311f5ff2c854e6"
-        ],
-        "netbsd_386": [
-          "go1.27.3.netbsd-386.tar.gz",
-          "a9747a1c1923069784558b6972687d3986b08ab1fc043a7f1fa1721016c580b9"
-        ],
-        "netbsd_amd64": [
-          "go1.27.3.netbsd-amd64.tar.gz",
-          "7d302f3871dda5749c1d9ea39428c7e962be9b2affd70c7dde1868d2bfcc5ce7"
-        ],
-        "netbsd_arm": [
-          "go1.27.3.netbsd-arm.tar.gz",
-          "d17200942b4a3de4ecbe7a9dbaba1ae17f0f45c8c298fd644ea3ca8cb42663c8"
-        ],
-        "netbsd_arm64": [
-          "go1.27.3.netbsd-arm64.tar.gz",
-          "801f07170ede2564a79ed41fcafb33d3a9d7f8fea789e9826edb3b2ddebea92b"
-        ],
-        "openbsd_386": [
-          "go1.27.3.openbsd-386.tar.gz",
-          "c50e9233121b63a4f4b386153e39e41aa3601e6cd413105006a673df635519f9"
-        ],
-        "openbsd_amd64": [
-          "go1.27.3.openbsd-amd64.tar.gz",
-          "8b16704326759ee5bc8aded3852bbcbf6ea96daa93033e696d6e4dc63f041644"
-        ],
-        "openbsd_arm": [
-          "go1.27.3.openbsd-arm.tar.gz",
-          "9dd37f0bf4d9eb960dae072439e298b7048c10871627e3e23d35325aab0d7bce"
-        ],
-        "openbsd_arm64": [
-          "go1.27.3.openbsd-arm64.tar.gz",
-          "9efb4b26089e23f39ecaf8763c6b35ab306924e8c93d56bd8f8289f92a4471a9"
-        ],
-        "openbsd_ppc64": [
-          "go1.27.3.openbsd-ppc64.tar.gz",
-          "7e8205cfceeb1ea8b50702a22a6e4bab21d7ad9eb8c2acd14cec3861bb4375b7"
-        ],
-        "openbsd_riscv64": [
-          "go1.27.3.openbsd-riscv64.tar.gz",
-          "2d07277920e79bef1b019785e49b138520d84b0bf248829d91d53b93dccb056f"
-        ],
-        "plan9_386": [
-          "go1.27.3.plan9-386.tar.gz",
-          "52a968ce13b9a6890c7d67467e5894a14dc4d7c96c50b6574c17bdc6a7f96f05"
-        ],
-        "plan9_amd64": [
-          "go1.27.3.plan9-amd64.tar.gz",
-          "0afac02dcc0215b57b15511f9abb1b40ff355d2d3a393189b85a678309204228"
-        ],
-        "plan9_arm": [
-          "go1.27.3.plan9-arm.tar.gz",
-          "f0d4df3d219cc1dff9f84128e9863d86a251088948c2df10052050ca678bdae9"
-        ],
-        "solaris_amd64": [
-          "go1.27.3.solaris-amd64.tar.gz",
-          "6b58ac7cdcd5e9d4776db223324d6f07666e9fe6e0b9d99be26d699cb5f8740f"
-        ],
-        "windows_386": [
-          "go1.27.3.windows-386.zip",
-          "fa6fa87202fdd0421bf1f0daab5192d244840f0728398ee35a56f231d54363be"
-        ],
-        "windows_amd64": [
-          "go1.27.3.windows-amd64.zip",
-          "f26081f438319757f8a1b46d7d0b2c5ec7583d4038e485e0aa725cfde7885fff"
-        ],
-        "windows_arm64": [
-          "go1.27.3.windows-arm64.zip",
-          "c507872ff21f8a7cd3c1c217b059c6f7271a4a9d8e692810ef9dd3e1f601197c"
         ]
       }
     },

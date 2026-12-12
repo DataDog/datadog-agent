@@ -1,23 +1,18 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
 
+package(default_package_metadata = ["//pkg/dyninst/testprogs/progs:package_metadata"])
+
 go_library(
     name = "simple_lib",
     srcs = ["main.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/simple",
+    tags = ["manual"],
     visibility = ["//visibility:private"],
 )
 
 go_binary(
     name = "simple",
     embed = [":simple_lib"],
+    tags = ["manual"],
     visibility = ["//visibility:public"],
-)
-
-filegroup(
-    name = "srcs",
-    srcs = glob(
-        ["*.go"],
-        exclude = ["*_test.go"],
-    ),
-    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
 )

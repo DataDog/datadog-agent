@@ -1,30 +1,39 @@
+# Keep Gazelle's native fixture targets on the applications' own module graph.
+# gazelle:resolve go github.com/DataDog/dd-trace-go/contrib/net/http/v2 @dyninst_com_github_datadog_dd_trace_go_contrib_net_http_v2//:http
+# gazelle:resolve go github.com/DataDog/dd-trace-go/v2/ddtrace/tracer @dyninst_com_github_datadog_dd_trace_go_v2//ddtrace/tracer
+# gazelle:resolve go gopkg.in/DataDog/dd-trace-go.v1/contrib/net/http @dyninst_in_gopkg_datadog_dd_trace_go_v1//contrib/net/http
+# gazelle:resolve go gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer @dyninst_in_gopkg_datadog_dd_trace_go_v1//ddtrace/tracer
+
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load(":testprogs.bzl", "dyninst_testprogs_binaries")
+load(":testprogs_test.bzl", "dyninst_fixture_test_suite")
 
 exports_files([
     "go.mod",
     "go.sum",
 ])
 
+dyninst_fixture_test_suite(
+    name = "fixture_test",
+    fixtures = "testprogs_binaries",
+)
+
+package_metadata(
+    name = "package_metadata",
+    purl = "pkg:golang/github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs",
+    visibility = ["//pkg/dyninst/testprogs/progs:__subpackages__"],
+)
+
 dyninst_testprogs_binaries(
     name = "testprogs_binaries",
-    gomodcache_progs = [
-        "rc_tester",
-        "rc_tester_v1",
-        "sample",
-    ],
     progs = {
-        "busyloop": ["//pkg/dyninst/testprogs/progs/busyloop:srcs"],
-        "drop_tester": ["//pkg/dyninst/testprogs/progs/drop_tester:srcs"],
-        "fault": ["//pkg/dyninst/testprogs/progs/fault:srcs"],
-        "panic_recover": ["//pkg/dyninst/testprogs/progs/panic_recover:srcs"],
-        "rc_tester": ["//pkg/dyninst/testprogs/progs/rc_tester:srcs"],
-        "rc_tester_v1": ["//pkg/dyninst/testprogs/progs/rc_tester_v1:srcs"],
-        "sample": [
-            "//pkg/dyninst/testprogs/progs/sample:srcs",
-            "//pkg/dyninst/testprogs/progs/sample/lib:srcs",
-            "//pkg/dyninst/testprogs/progs/sample/lib.v2:srcs",
-            "//pkg/dyninst/testprogs/progs/sample/lib2:srcs",
-        ],
-        "simple": ["//pkg/dyninst/testprogs/progs/simple:srcs"],
+        "busyloop": "//pkg/dyninst/testprogs/progs/busyloop",
+        "drop_tester": "//pkg/dyninst/testprogs/progs/drop_tester",
+        "fault": "//pkg/dyninst/testprogs/progs/fault",
+        "panic_recover": "//pkg/dyninst/testprogs/progs/panic_recover",
+        "rc_tester": "//pkg/dyninst/testprogs/progs/rc_tester",
+        "rc_tester_v1": "//pkg/dyninst/testprogs/progs/rc_tester_v1",
+        "sample": "//pkg/dyninst/testprogs/progs/sample",
+        "simple": "//pkg/dyninst/testprogs/progs/simple",
     },
 )

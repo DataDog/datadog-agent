@@ -1,0 +1,9 @@
+[
+  {"version": "go1.23.11", "default": true, "module_metadata": "optional"},
+  {"version": "go1.24.3", "default": true, "module_metadata": ""},
+  {"version": "go1.25.0", "default": true, "module_metadata": ""},
+  {"version": "go1.26rc1", "default": true, "module_metadata": ""},
+  {"version": "go1.26.10", "default": false, "module_metadata": "optional"},
+  {"version": "go1.27.2", "default": false, "module_metadata": "optional"},
+  {"version": "go1.27.3", "default": true, "module_metadata": "required"}
+]

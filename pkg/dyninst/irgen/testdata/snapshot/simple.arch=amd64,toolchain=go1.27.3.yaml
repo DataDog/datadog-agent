@@ -30533,10 +30533,10 @@ Issues:
         Kind: 3
         Message: probe kind ProbeKindSpan is not supported
 GoModuledataInfo:
-    FirstModuledataAddr: "0x5a3380"
+    FirstModuledataAddr: "0x5a4200"
     TypesOffset: 296
     ETypesOffset: 312
-GoMapHashInfo: {UseAeshashAddr: "0x5cd723", AeskeyschedAddr: "0x5cddc0"}
+GoMapHashInfo: {UseAeshashAddr: "0x5ce5a3", AeskeyschedAddr: "0x5cec40"}
 CommonTypes:
     G: 22 StructureType runtime.g
     M: 29 StructureType runtime.m
