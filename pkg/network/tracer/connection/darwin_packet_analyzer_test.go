@@ -507,6 +507,27 @@ func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
 // TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments sends 8 KB per direction in small segments, as interactive
 // protocols do, and checks how often each prefix is classified: a TLS hello a few times, and other data at most
 // darwinSegmentLimit times, while the tags still come out right.
+// TestDarwinPacketAnalyzerClassifyBoundedForWindowMoves sends ClientHellos at ever lower sequence numbers on a flow
+// without a SYN. Each one moves the window down and starts its classification over, so only the lifetime limit of
+// 2*darwinSegmentLimit runs per direction bounds them.
+func TestDarwinPacketAnalyzerClassifyBoundedForWindowMoves(t *testing.T) {
+	hello := testDarwinClientHello()
+	analyzer := newDarwinPacketAnalyzer(10)
+	const moves = 4 * darwinSegmentLimit
+	var analysis darwinPacketAnalysis
+	for index := 0; index < moves; index++ {
+		seq := uint32(1_000_000 - index*len(hello))
+		analysis = analyzer.process(13, true, false, &layers.TCP{Seq: seq, ACK: true, BaseLayer: layers.BaseLayer{Payload: hello}})
+	}
+	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+	analyzer.mu.Lock()
+	defer analyzer.mu.Unlock()
+	state := analyzer.flows[13]
+	// Every move was taken, so the window starts at the last hello.
+	require.Equal(t, uint32(1_000_000-(moves-1)*len(hello)), state.outgoingPrefix.start)
+	require.Equal(t, 2*darwinSegmentLimit, state.classifyCount)
+}
+
 func TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments(t *testing.T) {
 	sendAll := func(analyzer *darwinPacketAnalyzer, cookie uint64, outgoing bool, data []byte, size int) darwinPacketAnalysis {
 		var analysis darwinPacketAnalysis
