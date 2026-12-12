@@ -478,6 +478,14 @@
     "replace_policy_id": {
       "type": "string"
     },
+    "override_specificity": {
+      "type": "integer",
+      "description": "OverrideSpecificity defines override precedence (0 = untargeted, 100 + min tag count = tag-targeted, 1000 = explicit host target)"
+    },
+    "updated_at": {
+      "type": "integer",
+      "description": "UpdatedAt is the Unix timestamp in seconds of the last update to the policy"
+    },
     "macros": {
       "items": {
         "$ref": "#/$defs/MacroDefinition"
