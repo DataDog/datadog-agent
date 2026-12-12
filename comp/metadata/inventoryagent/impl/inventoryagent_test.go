@@ -41,6 +41,7 @@ import (
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	sysprobeconfigmock "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/mock"
 	"github.com/DataDog/datadog-agent/comp/metadata/internal/agentmetadata"
+	"github.com/DataDog/datadog-agent/pkg/config/create"
 	configFetcher "github.com/DataDog/datadog-agent/pkg/config/fetcher"
 	sysprobeConfigFetcher "github.com/DataDog/datadog-agent/pkg/config/fetcher/sysprobe"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -137,19 +138,22 @@ func TestGetPayload(t *testing.T) {
 }
 
 func TestDefaultFeatureFlags(t *testing.T) {
-	originalSecurity, originalProcess := fetchSecurityConfig, fetchProcessConfig
-	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeConfig
+	originalSecurity, originalProcess := fetchSecuritySetting, fetchProcessSetting
+	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeSetting
 	t.Cleanup(func() {
-		fetchSecurityConfig, fetchProcessConfig = originalSecurity, originalProcess
-		fetchTraceConfig, fetchSystemProbeConfig = originalTrace, originalSystemProbe
+		fetchSecuritySetting, fetchProcessSetting = originalSecurity, originalProcess
+		fetchTraceConfig, fetchSystemProbeSetting = originalTrace, originalSystemProbe
 	})
 	fetchConfig := func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
 		return "", errors.New("unreachable")
 	}
-	fetchSecurityConfig = fetchConfig
-	fetchProcessConfig = fetchConfig
+	fetchSetting := func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient, _ string) (interface{}, error) {
+		return nil, errors.New("unreachable")
+	}
+	fetchSecuritySetting = fetchSetting
+	fetchProcessSetting = fetchSetting
 	fetchTraceConfig = fetchConfig
-	fetchSystemProbeConfig = fetchConfig
+	fetchSystemProbeSetting = fetchSetting
 
 	ia := getTestInventoryPayload(t, nil, nil)
 	ia.refreshMetadata()
@@ -183,11 +187,11 @@ func TestDefaultFeatureFlags(t *testing.T) {
 }
 
 func TestFullAgentMetadataRefresh(t *testing.T) {
-	originalSecurity, originalProcess := fetchSecurityConfig, fetchProcessConfig
-	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeConfig
+	originalSecurity, originalProcess := fetchSecuritySetting, fetchProcessSetting
+	originalTrace, originalSystemProbe := fetchTraceConfig, fetchSystemProbeSetting
 	t.Cleanup(func() {
-		fetchSecurityConfig, fetchProcessConfig = originalSecurity, originalProcess
-		fetchTraceConfig, fetchSystemProbeConfig = originalTrace, originalSystemProbe
+		fetchSecuritySetting, fetchProcessSetting = originalSecurity, originalProcess
+		fetchTraceConfig, fetchSystemProbeSetting = originalTrace, originalSystemProbe
 	})
 	fetches := map[string]int{}
 	fetcher := func(name, remoteConfig string) func(pkgconfigmodel.Reader, ipc.HTTPClient) (string, error) {
@@ -196,10 +200,19 @@ func TestFullAgentMetadataRefresh(t *testing.T) {
 			return remoteConfig, nil
 		}
 	}
-	fetchSecurityConfig = fetcher("security", "compliance_config:\n  enabled: true")
-	fetchProcessConfig = fetcher("process", "process_config:\n  process_collection:\n    enabled: true")
+	settingFetcher := func(name, key string) func(pkgconfigmodel.Reader, ipc.HTTPClient, string) (interface{}, error) {
+		return func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient, requested string) (interface{}, error) {
+			if requested != key {
+				return nil, nil
+			}
+			fetches[name]++
+			return true, nil
+		}
+	}
+	fetchSecuritySetting = settingFetcher("security", "compliance_config.enabled")
+	fetchProcessSetting = settingFetcher("process", "process_config.process_collection.enabled")
 	fetchTraceConfig = fetcher("trace", "apm_config:\n  enabled: true")
-	fetchSystemProbeConfig = fetcher("system-probe", "network_config:\n  enabled: true")
+	fetchSystemProbeSetting = settingFetcher("system-probe", "network_config.enabled")
 
 	p := getProvides(t, map[string]any{"inventories_configuration_enabled": true}, nil)
 	ia := p.Comp.(*inventoryagent)
@@ -227,6 +240,7 @@ func TestFullAgentMetadataRefresh(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		fetchedBefore := maps.Clone(fetches)
 		payload := ia.getPayload().(*agentmetadata.Payload)
 
 		assert.Equal(t, version.AgentVersion, payload.Metadata["agent_version"])
@@ -246,7 +260,7 @@ func TestFullAgentMetadataRefresh(t *testing.T) {
 			"trace":        "feature_apm_enabled",
 			"system-probe": "feature_networks_enabled",
 		} {
-			assert.Equal(t, index+1, fetches[name], name)
+			assert.Greater(t, fetches[name], fetchedBefore[name], name)
 			assert.Equal(t, true, payload.Metadata[field], field)
 		}
 		for field, expected := range map[string]any{
@@ -508,10 +522,10 @@ func TestStatusHeaderProvider(t *testing.T) {
 
 func TestFetchSecurityAgent(t *testing.T) {
 	defer func() {
-		fetchSecurityConfig = configFetcher.SecurityAgentConfig
+		fetchSecuritySetting = configFetcher.SecurityAgentSetting
 	}()
 
-	fetchSecurityConfig = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+	fetchSecuritySetting = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient, _ string) (interface{}, error) {
 		// test that the agent config was passed and not the system-probe config.
 		assert.False(
 			t,
@@ -524,7 +538,7 @@ func TestFetchSecurityAgent(t *testing.T) {
 			"wrong configuration received for security-agent fetcher",
 		)
 
-		return "", errors.New("some error")
+		return nil, errors.New("some error")
 	}
 
 	ia := getTestInventoryPayload(t, nil, nil)
@@ -533,13 +547,11 @@ func TestFetchSecurityAgent(t *testing.T) {
 	assert.False(t, ia.Get()["feature_cspm_enabled"].(bool))
 	assert.False(t, ia.Get()["feature_cspm_host_benchmarks_enabled"].(bool))
 
-	fetchSecurityConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
-		return `compliance_config:
+	fetchSecuritySetting = remoteSettingsFromYAML(t, `compliance_config:
   enabled: true
   host_benchmarks:
     enabled: true
-`, nil
-	}
+`)
 
 	ia.fetchSecurityAgentMetadata()
 
@@ -548,11 +560,11 @@ func TestFetchSecurityAgent(t *testing.T) {
 }
 
 func TestFetchProcessAgent(t *testing.T) {
-	defer func(original func(cfg pkgconfigmodel.Reader, client ipc.HTTPClient) (string, error)) {
-		fetchProcessConfig = original
-	}(fetchProcessConfig)
+	defer func(original func(cfg pkgconfigmodel.Reader, client ipc.HTTPClient, key string) (interface{}, error)) {
+		fetchProcessSetting = original
+	}(fetchProcessSetting)
 
-	fetchProcessConfig = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+	fetchProcessSetting = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient, _ string) (interface{}, error) {
 		// test that the agent config was passed and not the system-probe config.
 		assert.False(
 			t,
@@ -565,7 +577,7 @@ func TestFetchProcessAgent(t *testing.T) {
 			"wrong configuration received for security-agent fetcher",
 		)
 
-		return "", errors.New("some error")
+		return nil, errors.New("some error")
 	}
 
 	ia := getTestInventoryPayload(t, nil, nil)
@@ -576,8 +588,7 @@ func TestFetchProcessAgent(t *testing.T) {
 	// default to true in the process agent configuration
 	assert.True(t, ia.Get()["feature_processes_container_enabled"].(bool))
 
-	fetchProcessConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
-		return `
+	fetchProcessSetting = remoteSettingsFromYAML(t, `
 process_config:
   process_collection:
     enabled: true
@@ -585,8 +596,7 @@ process_config:
     enabled: true
 language_detection:
   enabled: true
-`, nil
-	}
+`)
 
 	ia.fetchProcessAgentMetadata()
 
@@ -640,9 +650,9 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 	}
 
 	defer func() {
-		fetchSystemProbeConfig = sysprobeConfigFetcher.SystemProbeConfig
+		fetchSystemProbeSetting = sysprobeConfigFetcher.SystemProbeSetting
 	}()
-	fetchSystemProbeConfig = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
+	fetchSystemProbeSetting = func(config pkgconfigmodel.Reader, _ ipc.HTTPClient, _ string) (interface{}, error) {
 		// test that the system-probe config was passed and not the agent config
 		assert.True(
 			t,
@@ -655,7 +665,7 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 			"wrong configuration received for security-agent fetcher",
 		)
 
-		return "", errors.New("some error")
+		return nil, errors.New("some error")
 	}
 
 	isPrebuiltDeprecated := prebuilt.IsDeprecated()
@@ -757,8 +767,7 @@ func TestFetchSystemProbeAgent(t *testing.T) {
 	assert.False(t, ia.Get()["feature_dynamic_instrumentation_enabled"].(bool))
 
 	// Testing an inventoryagent where we can contact the system-probe process
-	fetchSystemProbeConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
-		return `
+	fetchSystemProbeSetting = remoteSettingsFromYAML(t, `
 runtime_security_config:
   enabled: true
   activity_dump:
@@ -827,8 +836,7 @@ dynamic_instrumentation:
 
 gpu_monitoring:
   enabled: true
-`, nil
-	}
+`)
 
 	ia = getTestInventoryPayload(t, nil, nil)
 	ia.fetchSystemProbeMetadata()
@@ -870,11 +878,9 @@ gpu_monitoring:
 }
 
 func TestFeatureGPUMonitoringEnabledFromCoreConfig(t *testing.T) {
-	original := fetchSystemProbeConfig
-	t.Cleanup(func() { fetchSystemProbeConfig = original })
-	fetchSystemProbeConfig = func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient) (string, error) {
-		return "gpu_monitoring:\n  enabled: false\n", nil
-	}
+	original := fetchSystemProbeSetting
+	t.Cleanup(func() { fetchSystemProbeSetting = original })
+	fetchSystemProbeSetting = remoteSettingsFromYAML(t, "gpu_monitoring:\n  enabled: false\n")
 
 	ia := getTestInventoryPayload(t, map[string]any{"gpu.enabled": true}, nil)
 	ia.fetchSystemProbeMetadata()
@@ -1392,3 +1398,69 @@ func TestSubmittedPayloadFullConfiguration(t *testing.T) {
 }
 
 func pointer[T any](v T) *T { return &v }
+
+// remoteSettingsFromYAML mimics another agent process serving the settings set in the given YAML. Values go through
+// JSON, like they do in the settings API.
+func remoteSettingsFromYAML(t *testing.T, yamlConfig string) func(pkgconfigmodel.Reader, ipc.HTTPClient, string) (interface{}, error) {
+	remote := create.NewConfig("remote")
+	remote.SetTestOnlyDynamicSchema(true)
+	remote.SetConfigType("yaml")
+	remote.BuildSchema()
+	require.NoError(t, remote.ReadConfig(strings.NewReader(yamlConfig)))
+	return func(_ pkgconfigmodel.Reader, _ ipc.HTTPClient, key string) (interface{}, error) {
+		if !remote.IsConfigured(key) {
+			return nil, nil
+		}
+		raw, err := json.Marshal(remote.Get(key))
+		if err != nil {
+			return nil, err
+		}
+		var value interface{}
+		err = json.Unmarshal(raw, &value)
+		return value, err
+	}
+}
+
+func TestRemoteSettingsFallback(t *testing.T) {
+	local := configmock.New(t)
+	local.Set("logs_enabled", true, pkgconfigmodel.SourceFile)
+	local.Set("server_timeout", 7, pkgconfigmodel.SourceFile)
+
+	t.Run("unreachable process costs a single request", func(t *testing.T) {
+		requests := 0
+		r := &remoteSettings{local: local, fetch: func(string) (interface{}, error) {
+			requests++
+			return nil, errors.New("connection refused")
+		}}
+		assert.True(t, r.GetBool("logs_enabled"))
+		assert.Equal(t, 7, r.GetInt("server_timeout"))
+		assert.True(t, r.GetBool("logs_enabled"))
+		assert.Equal(t, 1, requests)
+	})
+
+	t.Run("a setting the process doesn't serve only falls back for that setting", func(t *testing.T) {
+		requests := 0
+		r := &remoteSettings{local: local, fetch: func(key string) (interface{}, error) {
+			requests++
+			switch key {
+			case "remote_bool":
+				return false, nil
+			case "remote_int":
+				return float64(42), nil
+			}
+			return nil, errors.New("setting not found")
+		}}
+		assert.False(t, r.GetBool("remote_bool"))
+		assert.True(t, r.GetBool("logs_enabled"))
+		assert.Equal(t, 42, r.GetInt("remote_int"))
+		assert.Equal(t, 3, requests)
+	})
+
+	t.Run("strings are always read locally", func(t *testing.T) {
+		r := &remoteSettings{local: local, fetch: func(string) (interface{}, error) {
+			t.Fatal("strings must not be requested")
+			return nil, nil
+		}}
+		assert.Equal(t, local.GetString("site"), r.GetString("site"))
+	})
+}
