@@ -83,6 +83,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
 }
 type PortBinding struct {
@@ -109,10 +110,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -122,10 +124,11 @@ type TLSTags struct {
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Encrypted_sides uint8
+	Pad_cgo_0       [3]byte
 }
 type QUICFlowBudget struct {
 	Updated        uint64

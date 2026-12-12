@@ -10,12 +10,18 @@ package tracer
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"net"
 	"slices"
 	"strconv"
@@ -38,22 +44,27 @@ import (
 )
 
 const (
-	tlsRecordHeaderLen          = 5
-	tlsHandshakeHeaderLen       = 4
-	tlsContentHandshake         = 0x16
-	tlsContentApplicationData   = 0x17
-	tlsContentAlert             = 0x15
-	tlsAlertLevelWarning        = 1
-	tlsAlertLevelFatal          = 2
-	tlsAlertHandshakeFailure    = 40
-	tlsAlertProtocolVersion     = 70
-	tlsHandshakeClientHello     = 1
-	tlsHandshakeServerHello     = 2
-	tlsHandshakeServerHelloDone = 14
-	tlsExtSupportedVersions     = 0x002b
-	tlsExtKeyShare              = 0x0033
-	tlsExtPadding               = 0x0015
-	tlsVersionGrease            = 0x3a3a
+	tlsRecordHeaderLen         = 5
+	tlsHandshakeHeaderLen      = 4
+	tlsContentHandshake        = 0x16
+	tlsContentApplicationData  = 0x17
+	tlsContentAlert            = 0x15
+	tlsContentChangeCipherSpec = 0x14
+	tlsAlertLevelWarning       = 1
+	tlsAlertLevelFatal         = 2
+	tlsAlertHandshakeFailure   = 40
+	tlsAlertProtocolVersion    = 70
+	tlsAlertBadCertificate     = 42
+	tlsAlertUnknownCA          = 48
+	// no_application_protocol (RFC 7301 Section 3.2)
+	tlsAlertNoApplicationProtocol = 120
+	tlsHandshakeClientHello       = 1
+	tlsHandshakeServerHello       = 2
+	tlsHandshakeServerHelloDone   = 14
+	tlsExtSupportedVersions       = 0x002b
+	tlsExtKeyShare                = 0x0033
+	tlsExtPadding                 = 0x0015
+	tlsVersionGrease              = 0x3a3a
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
 )
@@ -79,14 +90,15 @@ type tlsTelemetryCounter struct {
 }
 
 var (
-	helloParsedCounter        = tlsTelemetryCounter{"tls_hello_parsed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_parsed }}
-	helloMultiMessageCounter  = tlsTelemetryCounter{"tls_hello_multi_message", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_multi_message }}
-	helloLongerThanSkbCounter = tlsTelemetryCounter{"tls_hello_record_longer_than_skb", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_record_longer_than_skb }}
-	helloTruncatedCounter     = tlsTelemetryCounter{"tls_hello_truncated", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_truncated }}
-	helloExtLimitCounter      = tlsTelemetryCounter{"tls_hello_extension_limit", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_extension_limit }}
-	helloMalformedCounter     = tlsTelemetryCounter{"tls_hello_malformed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_malformed }}
-	alertCounter              = tlsTelemetryCounter{"tls_alert_before_server_hello", func(tm netebpf.Telemetry) uint64 { return tm.Tls_alert_before_server_hello }}
-	helloContinuedCounter     = tlsTelemetryCounter{"tls_hello_continued", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_continued }}
+	helloParsedCounter           = tlsTelemetryCounter{"tls_hello_parsed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_parsed }}
+	helloMultiMessageCounter     = tlsTelemetryCounter{"tls_hello_multi_message", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_multi_message }}
+	helloLongerThanSkbCounter    = tlsTelemetryCounter{"tls_hello_record_longer_than_skb", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_record_longer_than_skb }}
+	helloTruncatedCounter        = tlsTelemetryCounter{"tls_hello_truncated", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_truncated }}
+	helloExtLimitCounter         = tlsTelemetryCounter{"tls_hello_extension_limit", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_extension_limit }}
+	helloMalformedCounter        = tlsTelemetryCounter{"tls_hello_malformed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_malformed }}
+	alertCounter                 = tlsTelemetryCounter{"tls_alert_before_server_hello", func(tm netebpf.Telemetry) uint64 { return tm.Tls_alert_before_server_hello }}
+	alertAfterServerHelloCounter = tlsTelemetryCounter{"tls_alert_after_server_hello", func(tm netebpf.Telemetry) uint64 { return tm.Tls_alert_after_server_hello }}
+	helloContinuedCounter        = tlsTelemetryCounter{"tls_hello_continued", func(tm netebpf.Telemetry) uint64 { return tm.Tls_hello_continued }}
 )
 
 // TestTLSHelloRecordShapes checks that the socket filter extracts TLS tags from hellos that are not alone in a
@@ -782,8 +794,8 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 	}
 }
 
-// TestTLSHandshakeAlert checks that the socket filter tags a handshake the server rejected with a fatal alert before
-// any ServerHello, and ignores alerts that aren't such a rejection.
+// TestTLSHandshakeAlert checks that the socket filter tags a handshake that a peer rejected with a plaintext fatal
+// alert, before or after the ServerHello, and ignores alerts that aren't such a rejection.
 func (s *TracerSuite) TestTLSHandshakeAlert() {
 	t := s.T()
 	cfg := testConfig()
@@ -794,13 +806,14 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 
 	tr := setupTracer(t, cfg)
 
+	crtPath, keyPath, err := usmtestutil.GetCertsPaths()
+	require.NoError(t, err)
+	cert, err := tls.LoadX509KeyPair(crtPath, keyPath)
+	require.NoError(t, err)
+
 	// rejected runs a handshake that the server must refuse and returns the port the client connected to.
 	rejected := func(serverCfg, clientCfg *tls.Config) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
-			crtPath, keyPath, err := usmtestutil.GetCertsPaths()
-			require.NoError(t, err)
-			cert, err := tls.LoadX509KeyPair(crtPath, keyPath)
-			require.NoError(t, err)
 			serverCfg.Certificates = []tls.Certificate{cert}
 			addr := serveTLS(t, serverCfg, nil)
 
@@ -813,38 +826,46 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			return portOf(t, addr)
 		}
 	}
-	// records sends each record in its own TCP segment, as the socket filter reads only a segment's first record.
-	// It waits for the server to read a record before writing the next, so the two can't share a segment.
-	records := func(recs ...[]byte) func(t *testing.T) uint16 {
+	// exchange sends each record in its own TCP segment, as the socket filter reads only a segment's first record,
+	// from the client or from the server. Each side waits for the other to read a record before going on, so two
+	// records can't share a segment.
+	exchange := func(recs ...tlsTestRecord) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
-			lens := make([]int, len(recs))
-			for i, rec := range recs {
-				lens[i] = len(rec)
-			}
-			addr, read := startRecordServer(t, lens)
+			addr, done := startExchangeServer(t, recs)
 			conn, err := tracertestutil.DialTCP("tcp", addr)
 			require.NoError(t, err)
 			defer tracertestutil.GracefulCloseTCP(conn)
 			tracertestutil.SetTestDeadline(conn)
-			for _, rec := range recs {
-				_, err = conn.Write(rec)
-				require.NoError(t, err)
-				select {
-				case <-read:
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "server didn't read the record")
-				}
+			require.NoError(t, runExchangeSide(conn, recs, false))
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "server didn't finish the exchange")
 			}
 			return portOf(t, addr)
 		}
 	}
+	fromClient := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec} }
+	fromServer := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec, fromServer: true} }
 	alertRecord := func(level, description byte) []byte {
 		return []byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x02, level, description}
 	}
+	fatalAlert := func(description byte) []byte { return alertRecord(tlsAlertLevelFatal, description) }
+	changeCipherSpec := []byte{tlsContentChangeCipherSpec, 0x03, 0x03, 0x00, 0x01, 0x01}
 	// An alert encrypted after ChangeCipherSpec in TLS 1.2 is longer than two bytes. Its body starts like a fatal
 	// handshake_failure, so only the record length keeps it from being read as a rejection.
 	encryptedAlert := append([]byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x1a, tlsAlertLevelFatal, tlsAlertHandshakeFailure}, make([]byte, 0x1a-2)...)
 	tls12Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS12})
+	tls13Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS13})
+	// A ServerHello without supported_versions chooses TLS 1.2
+	tls12ServerHello := serverHelloWithExtensions(false)
+	helloRetryRequest := serverHelloWithExtensions(true,
+		tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)),
+		tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256))))
+	applicationData := []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb}
+	// Two ClientHellos with different randoms start different handshakes.
+	helloA := withClientRandom(tls12Hello, 0xa1)
+	helloB := withClientRandom(tls12Hello, 0xb2)
 	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
 
 	// expectAlert checks that the connection is classified as TLS with the alert tag for description, or with no
@@ -872,12 +893,22 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		}
 	}
 
+	// TLS 1.2 servers that ask for a client certificate. The client offers only TLS 1.2: a TLS 1.3 server encrypts
+	// the alert.
+	tls12Client := func(certs ...tls.Certificate) *tls.Config {
+		return &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, Certificates: certs}
+	}
+	requireClientCert := func(auth tls.ClientAuthType, verify func([][]byte, [][]*x509.Certificate) error) *tls.Config {
+		return &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, ClientAuth: auth, VerifyPeerCertificate: verify}
+	}
+	refuse := func([][]byte, [][]*x509.Certificate) error { return errors.New("refused") }
+
 	tests := []struct {
 		name     string
 		run      func(t *testing.T) uint16
 		validate func(t *testing.T, port uint16)
-		// alerted is set when the alert counter must grow, and clear when it must not
-		alerted bool
+		// counter is the alert counter that must grow, or nil if neither must
+		counter *tlsTelemetryCounter
 	}{
 		{
 			name: "Protocol-Version",
@@ -886,7 +917,7 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 				&tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12},
 			),
 			validate: expectAlert(tlsAlertProtocolVersion),
-			alerted:  true,
+			counter:  &alertCounter,
 		},
 		{
 			name: "Handshake-Failure-No-Shared-Cipher",
@@ -895,37 +926,147 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 				&tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384}},
 			),
 			validate: expectAlert(tlsAlertHandshakeFailure),
-			alerted:  true,
+			counter:  &alertCounter,
+		},
+		{
+			// The client sends an empty Certificate, then its ChangeCipherSpec. The server hasn't sent its own, so its
+			// alert is plaintext.
+			name:     "TLS12-Missing-Client-Certificate",
+			run:      rejected(requireClientCert(tls.RequireAnyClientCert, nil), tls12Client()),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			name:     "TLS12-Bad-Client-Certificate",
+			run:      rejected(requireClientCert(tls.RequireAnyClientCert, refuse), tls12Client(cert)),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// A fresh self-signed certificate: valid, but not signed by a CA the server trusts.
+			name:     "TLS12-Untrusted-Client-Certificate",
+			run:      rejected(requireClientCert(tls.RequireAndVerifyClientCert, nil), tls12Client(selfSignedCert(t))),
+			validate: expectAlert(tlsAlertUnknownCA),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The client sends X25519 key shares only, so the server asks for a P-256 one, and sends a ChangeCipherSpec
+			// for middlebox compatibility. It rejects the second ClientHello for its ALPN, in plaintext.
+			name: "TLS13-Rejected-After-HelloRetryRequest",
+			run: rejected(
+				&tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.CurveP256}, NextProtos: []string{"h2"}},
+				&tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}, NextProtos: []string{"dd-test"}},
+			),
+			validate: expectAlert(tlsAlertNoApplicationProtocol),
+			counter:  &alertAfterServerHelloCounter,
 		},
 		{
 			name:     "Fatal-Alert-After-ClientHello",
-			run:      records(tls12Hello, alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
+			run:      exchange(fromClient(tls12Hello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
 			validate: expectAlert(tlsAlertHandshakeFailure),
-			alerted:  true,
+			counter:  &alertCounter,
 		},
 		{
 			name:     "Warning-Alert",
-			run:      records(tls12Hello, alertRecord(tlsAlertLevelWarning, tlsAlertHandshakeFailure)),
+			run:      exchange(fromClient(tls12Hello), fromServer(alertRecord(tlsAlertLevelWarning, tlsAlertHandshakeFailure))),
 			validate: expectAlert(0),
 		},
 		{
 			name:     "Close-Notify",
-			run:      records(tls12Hello, alertRecord(tlsAlertLevelFatal, 0)),
+			run:      exchange(fromClient(tls12Hello), fromServer(fatalAlert(0))),
 			validate: expectAlert(0),
 		},
 		{
 			name:     "Encrypted-Alert",
-			run:      records(tls12Hello, encryptedAlert),
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromServer(encryptedAlert)),
 			validate: expectAlert(0),
 		},
 		{
-			name:     "Alert-After-ServerHello",
-			run:      records(tls12Hello, serverHelloRecord(false), alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
+			name:     "TLS12-Alert-After-ServerHello",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The client's ChangeCipherSpec doesn't encrypt what the server sends.
+			name:     "TLS12-Server-Alert-After-Client-ChangeCipherSpec",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(changeCipherSpec), fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// Not a real TLS 1.2 alert after ChangeCipherSpec, which would be encrypted: shows the sender's
+			// ChangeCipherSpec ends the alerts it can tag.
+			name:     "TLS12-Alert-After-Server-ChangeCipherSpec",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromServer(changeCipherSpec), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
 			validate: expectAlert(0),
 		},
 		{
-			name:     "Completed-Handshake",
+			name:     "TLS12-Client-Alert-After-Its-ChangeCipherSpec",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(changeCipherSpec), fromClient(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.2 client rejecting the server certificate before its ChangeCipherSpec
+			name:     "TLS12-Client-Alert-After-ServerHello",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
+			name:     "Alert-After-Sender-Application-Data",
+			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.2 client sending application data before the server's Finished (False Start) doesn't encrypt
+			// what the server sends.
+			name:     "Server-Alert-After-Client-Application-Data",
+			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(applicationData), fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The encrypted hint is per side: the client's application data must not keep the server's first one from
+			// closing the server's alert window.
+			name: "Server-Alert-After-Client-Then-Server-Application-Data",
+			run: exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromClient(applicationData),
+				fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A ClientHello with a new random starts a new handshake, whose alerts are plaintext again.
+			name: "New-Handshake-After-ChangeCipherSpec",
+			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloB), fromServer(tls12ServerHello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The control for the case above: a retransmitted ClientHello continues the same handshake.
+			name: "Same-Handshake-After-ChangeCipherSpec",
+			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloA), fromServer(tls12ServerHello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.3 ChangeCipherSpec is for middlebox compatibility, and the alert after it is still plaintext.
+			name: "TLS13-Alert-After-HelloRetryRequest",
+			run: exchange(fromClient(tls13Hello), fromServer(helloRetryRequest), fromServer(changeCipherSpec),
+				fromClient(changeCipherSpec), fromClient(tls13Hello), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			name:     "Completed-Handshake-TLS13",
 			run:      handshakeTLS13,
+			validate: expectAlert(0),
+		},
+		{
+			// The client and the server each end with an encrypted close_notify.
+			name:     "Completed-Handshake-TLS12",
+			run:      handshakeTLS12,
 			validate: expectAlert(0),
 		},
 	}
@@ -943,10 +1084,12 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			port := tt.run(t)
 			after := readTracerTelemetry(t, tr)
 			require.NoError(t, tr.Pause(), "disable probes - after traffic")
-			if tt.alerted {
-				assert.Greater(t, alertCounter.get(after), alertCounter.get(before), "telemetry counter %s did not grow", alertCounter.name)
-			} else {
-				assert.Equal(t, alertCounter.get(before), alertCounter.get(after), "telemetry counter %s grew", alertCounter.name)
+			for _, counter := range []*tlsTelemetryCounter{&alertCounter, &alertAfterServerHelloCounter} {
+				if counter == tt.counter {
+					assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
+				} else {
+					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
+				}
 			}
 			tt.validate(t, port)
 		})
@@ -955,13 +1098,23 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 
 // handshakeTLS13 completes a TLS 1.3 handshake and returns the port the client connected to.
 func handshakeTLS13(t *testing.T) uint16 {
-	addr := startTLSServer(t, tls.VersionTLS13, nil)
+	return completeHandshake(t, tls.VersionTLS13)
+}
+
+// handshakeTLS12 completes a TLS 1.2 handshake, closes it, and returns the port the client connected to.
+func handshakeTLS12(t *testing.T) uint16 {
+	return completeHandshake(t, tls.VersionTLS12)
+}
+
+func completeHandshake(t *testing.T, version uint16) uint16 {
+	addr := startTLSServer(t, version, nil)
 	conn, err := tracertestutil.DialTCP("tcp", addr)
 	require.NoError(t, err)
 	defer conn.Close()
 	tracertestutil.SetTestDeadline(conn)
-	tlsConn := tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true})
+	tlsConn := tls.Client(conn, &tls.Config{MinVersion: version, MaxVersion: version, InsecureSkipVerify: true})
 	require.NoError(t, tlsConn.Handshake())
+	require.NoError(t, tlsConn.Close())
 	return portOf(t, addr)
 }
 
@@ -1090,28 +1243,86 @@ func startSinkServer(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// startRecordServer accepts one connection, reads records of the given lengths, and signals read after each.
-func startRecordServer(t *testing.T, lens []int) (string, <-chan struct{}) {
+// withClientRandom returns a copy of a ClientHello record built by clientHelloRecord with every byte of its random set
+// to b.
+func withClientRandom(record []byte, b byte) []byte {
+	out := slices.Clone(record)
+	const randomStart = tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 // after legacy_version
+	for i := randomStart; i < randomStart+32; i++ {
+		out[i] = b
+	}
+	return out
+}
+
+// selfSignedCert returns a currently valid client certificate signed by its own new key, which no trust store holds.
+func selfSignedCert(t *testing.T) tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "client"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// tlsTestRecord is a record that the client or the server of an exchange sends.
+type tlsTestRecord struct {
+	data       []byte
+	fromServer bool
+}
+
+// startExchangeServer accepts one connection and plays the server's side of recs (see runExchangeSide). done is closed
+// once it has, and the server then reads until the client closes.
+func startExchangeServer(t *testing.T, recs []tlsTestRecord) (string, <-chan struct{}) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { ln.Close() })
-	read := make(chan struct{}, len(lens))
+	done := make(chan struct{})
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
+			close(done)
 			return
 		}
 		tracertestutil.SetTestDeadline(conn)
 		defer tracertestutil.GracefulCloseTCP(conn)
-		for _, n := range lens {
-			if _, err := io.ReadFull(conn, make([]byte, n)); err != nil {
-				return
-			}
-			read <- struct{}{}
+		err = runExchangeSide(conn, recs, true)
+		close(done)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, conn)
 		}
-		_, _ = io.Copy(io.Discard, conn)
 	}()
-	return ln.Addr().String(), read
+	return ln.Addr().String(), done
+}
+
+// runExchangeSide plays one side of recs on conn: it writes its own records and reads the peer's. After each write,
+// the peer sends one byte once it has read the record, so the next record leaves in a segment of its own.
+func runExchangeSide(conn net.Conn, recs []tlsTestRecord, server bool) error {
+	ack := make([]byte, 1)
+	for _, rec := range recs {
+		if rec.fromServer == server {
+			if _, err := conn.Write(rec.data); err != nil {
+				return err
+			}
+			if _, err := io.ReadFull(conn, ack); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := io.ReadFull(conn, make([]byte, len(rec.data))); err != nil {
+			return err
+		}
+		if _, err := conn.Write(ack); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // sendRawSegments sends payload on a new connection to addr in one write per piece, split at the given offsets. Go's

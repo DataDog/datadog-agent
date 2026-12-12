@@ -23,15 +23,18 @@ import (
 )
 
 const (
-	darwinPrefixLimit   = 8192
-	darwinSegmentLimit  = 32
-	tlsAlertRecord      = 21
-	tlsHandshakeRecord  = 22
-	tlsAlertLevelFatal  = 2
-	tlsClientHello      = 1
-	tlsServerHello      = 2
-	tlsSupportedVersion = 43
-	tlsKeyShare         = 51
+	darwinPrefixLimit         = 8192
+	darwinSegmentLimit        = 32
+	tlsChangeCipherSpecRecord = 20
+	tlsAlertRecord            = 21
+	tlsHandshakeRecord        = 22
+	tlsRecordHeaderLength     = 5
+	tlsAlertLength            = 2
+	tlsAlertLevelFatal        = 2
+	tlsClientHello            = 1
+	tlsServerHello            = 2
+	tlsSupportedVersion       = 43
+	tlsKeyShare               = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -142,15 +145,59 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 
 func (s *darwinPacketFlowState) classify() {
 	s.classifyCount++
-	for _, prefix := range [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()} {
+	prefixes := [][]byte{s.outgoingPrefix.bytes(), s.incomingPrefix.bytes()}
+	for _, prefix := range prefixes {
 		stack, tags := classifyDarwinPrefix(prefix)
 		s.protocolStack.MergeWith(stack)
 		s.tlsTags.MergeWith(tags)
 	}
-	// An alert counts only on a TLS flow: the other side's prefix must hold a ClientHello.
-	if s.protocolStack.Encryption != protocols.TLS {
-		s.tlsTags.AlertDescription = 0
+	// The alert walk needs the version the server chose, which is in the other direction's prefix.
+	if s.protocolStack.Encryption != protocols.TLS || s.tlsTags.AlertDescription != 0 {
+		return
 	}
+	for _, prefix := range prefixes {
+		if alert := darwinTLSAlert(prefix, s.tlsTags.ChosenVersion); alert != 0 {
+			s.tlsTags.AlertDescription = alert
+			return
+		}
+	}
+}
+
+// darwinTLSAlert returns the description of the first plaintext fatal alert in the records one side sent, or 0 if
+// there is none. A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec,
+// making them longer, and TLS 1.3 sends them as application data. The walk stops at the first record that isn't a
+// handshake, alert, or ChangeCipherSpec, such as application data, and at a ChangeCipherSpec unless chosenVersion is
+// TLS 1.3, where it is only for middlebox compatibility (RFC 8446 Appendix D.4) and a fatal alert can follow in
+// plaintext, as after a HelloRetryRequest. records is the side's reassembled prefix (darwinPrefixLimit), so an alert
+// after a larger handshake flight, such as a long certificate chain and a large CertificateRequest CA list, isn't seen.
+func darwinTLSAlert(records []byte, chosenVersion uint16) uint8 {
+	for offset := 0; offset+tlsRecordHeaderLength <= len(records); {
+		header := records[offset : offset+tlsRecordHeaderLength]
+		if header[1] != 3 || header[2] > 4 {
+			return 0
+		}
+		body := offset + tlsRecordHeaderLength
+		length := int(binary.BigEndian.Uint16(header[3:5]))
+		if body+length > len(records) {
+			return 0
+		}
+		switch header[0] {
+		case tlsAlertRecord:
+			// close_notify (0) isn't a rejection, and 0 means "no alert" in the tags
+			if length == tlsAlertLength && records[body] == tlsAlertLevelFatal && records[body+1] != 0 {
+				return records[body+1]
+			}
+		case tlsChangeCipherSpecRecord:
+			if chosenVersion != tls.VersionTLS13 {
+				return 0
+			}
+		case tlsHandshakeRecord:
+		default:
+			return 0
+		}
+		offset = body + length
+	}
+	return 0
 }
 
 type darwinPrefixSegment struct {
@@ -246,7 +293,6 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
 	}
-	tags.AlertDescription = parseDarwinTLSAlert(prefix)
 
 	upper := bytes.ToUpper(prefix)
 	if bytes.HasPrefix(prefix, []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")) ||
@@ -269,18 +315,6 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 		}
 	}
 	return false
-}
-
-// parseDarwinTLSAlert returns the description of a fatal plaintext alert that opens a direction's prefix, or 0. As
-// the first record from that side, it precedes any ServerHello. An encrypted alert is longer than two bytes.
-func parseDarwinTLSAlert(data []byte) uint8 {
-	if len(data) < 7 || data[0] != tlsAlertRecord || data[1] != 3 || binary.BigEndian.Uint16(data[3:5]) != 2 {
-		return 0
-	}
-	if data[5] != tlsAlertLevelFatal {
-		return 0
-	}
-	return data[6]
 }
 
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
