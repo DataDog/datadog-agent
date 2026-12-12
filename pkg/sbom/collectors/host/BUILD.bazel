@@ -89,7 +89,11 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//comp/core/flare/helpers",
+        "//comp/core/workloadmeta/def",
         "//pkg/sbom",
+        "//pkg/sbom/collectors",
+        "//pkg/sbom/scanner",
+        "//pkg/util/option",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//require",
     ],
