@@ -10,10 +10,13 @@ go_library(
     name = "trivy",
     srcs = [
         "containerd.go",
+        "containerd_opaque_linux.go",
+        "containerd_opaque_other.go",
         "crio.go",
         "docker.go",
         "image.go",
         "init.go",
+        "opaque.go",
         "overlayfs.go",
         "report.go",
         "scan_image.go",
@@ -73,17 +76,27 @@ go_library(
         "@com_github_opencontainers_image_spec//identity",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_samber_lo//:lo",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 dd_agent_go_test(
     name = "trivy_test",
     srcs = [
+        "containerd_opaque_linux_test.go",
         "docker_client_test.go",
         "image_test.go",
         "layers_containerd_test.go",
         "layers_crio_test.go",
         "layers_docker_test.go",
+        "opaque_test.go",
         "overlayfs_test.go",
         "trivy_test.go",
         "usage_test.go",
@@ -109,6 +122,7 @@ dd_agent_go_test(
         "//pkg/sbom/usage",
         "//pkg/util/crio",
         "//pkg/util/log",
+        "@com_github_aquasecurity_trivy//pkg/cache",
         "@com_github_aquasecurity_trivy//pkg/fanal/artifact",
         "@com_github_aquasecurity_trivy//pkg/fanal/types",
         "@com_github_aquasecurity_trivy//pkg/sbom/cyclonedx",
@@ -127,5 +141,13 @@ dd_agent_go_test(
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "@org_golang_x_sys//unix",
+        ],
+        "@rules_go//go/platform:linux": [
+            "@org_golang_x_sys//unix",
+        ],
+        "//conditions:default": [],
+    }),
 )

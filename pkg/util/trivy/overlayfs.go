@@ -108,17 +108,26 @@ func checkLayers(layers []string) error {
 }
 
 // scanOverlayFS scans the image of ctr, whose layer directories are layers,
-// the bottom one first.
-func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*Report, error) {
+// the bottom one first. opaque reads the directories that each layer marks
+// opaque. The scan uses those it read, even when it could not read them all.
+func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions, opaque opaqueDirsFunc) (*Report, error) {
 	log.Debugf("Generating SBOM for image %s using overlayfs %+v", imgMeta.ID, layers)
 
 	if err := checkLayers(layers); err != nil {
 		return nil, err
 	}
 
+	dirs, err := opaque(ctx, ctr.Layers())
+	if err != nil {
+		log.Debugf("Unable to read the opaque directories of image %s: %v", imgMeta.ID, err)
+		c.warnOpaqueDirs.Do(func() {
+			log.Warnf("SBOMs of images scanned in place can list packages from directories that a later image layer replaced: %v", err)
+		})
+	}
+
 	start := time.Now()
 	trivyReport, fb, err := scanWithOSFallback(ctx, imgMeta.ID, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
-		return ddtrivy.ScanOverlays(ctx, artifactOption, trivycache.NewMemoryCache(), ctr)
+		return ddtrivy.ScanOverlays(ctx, artifactOption, opaqueCache{Cache: trivycache.NewMemoryCache(), dirs: dirs}, ctr)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("unable to scan overlayfs image, err: %w", err)
