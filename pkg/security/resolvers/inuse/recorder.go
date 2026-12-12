@@ -1052,7 +1052,8 @@ func (r *Recorder) replaced(file *model.FileEvent) bool {
 
 // holdsHostCode reports whether the host file of an open holds code, as its
 // name tells or its start as an ELF file or a script does. Some packages give
-// data files the mode of an executable. On a read error, the mode decides.
+// data files the mode of an executable. For a file other than a regular one,
+// and on a read error, the mode decides.
 func (r *Recorder) holdsHostCode(file *model.FileEvent) bool {
 	if CodeName(path.Base(file.PathnameStr)) {
 		return true
@@ -1062,6 +1063,11 @@ func (r *Recorder) holdsHostCode(file *model.FileEvent) bool {
 		return true
 	}
 	defer f.Close()
+	// A read of a FIFO, a socket or a device waits for data in the runtime
+	// poller, whatever O_NONBLOCK says.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	head := make([]byte, 4)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {

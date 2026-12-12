@@ -1,0 +1,6 @@
+---
+fixes:
+  - |
+    Fix the runtime usage enrichment of the host SBOM, which stopped
+    recording the host files that processes open once one of those files
+    was a FIFO, a socket or a device with no data to read.
