@@ -14,6 +14,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"math/big"
 	"net"
 	"sync"
@@ -439,6 +440,54 @@ func TestTLSInspectorPlaintextPreamble(t *testing.T) {
 
 // TestTLSInspectorFastOpen sends the ClientHello as the payload of the SYN (TCP Fast Open), before the connection is
 // established and stored by the tracer.
+// TestTLSInspectorSplitHello splits the ClientHello's record header, as clients evading DPI do.
+func TestTLSInspectorSplitHello(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	for _, at := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("at-byte-%d", at), func(t *testing.T) {
+			f := newTLSTestFlow(t, config.New())
+			f.handshake()
+			f.send(true, client[:at])
+			require.True(t, f.inspecting())
+			f.send(true, client[at:])
+			require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+			f.send(false, server)
+			require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+			require.False(t, f.inspecting())
+		})
+	}
+
+	t.Run("one-byte-not-tls", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		f.send(true, []byte{tlstags.ContentTypeHandshake})
+		f.send(true, []byte("GET / HTTP/1.1\r\n\r\n"))
+		require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
+		require.False(t, f.inspecting())
+	})
+}
+
+// TestTLSInspectorReusedTuple starts a second connection on the tuple of one the tracer still tracks: its tags replace
+// the first one's.
+func TestTLSInspectorReusedTuple(t *testing.T) {
+	client12, server12 := handshakeBytes(t, &tls.Config{}, &tls.Config{MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}})
+	client13, server13 := handshakeBytes(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, client12)
+	f.send(false, server12)
+	require.Equal(t, tls.VersionTLS12, int(f.conn.TLSTags.ChosenVersion))
+
+	f.clientSeq, f.serverSeq = tlsClientISN+100000, tlsServerISN+100000
+	f.handshake()
+	require.True(t, f.inspecting())
+	f.send(true, client13)
+	f.send(false, server13)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.Equal(t, uint16(tls.X25519), f.conn.TLSTags.KeyExchangeGroup)
+	require.NotEqual(t, uint16(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256), f.conn.TLSTags.CipherSuite)
+}
+
 func TestTLSInspectorFastOpen(t *testing.T) {
 	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
 	helloLength, ok := tlstags.RecordLength(client)

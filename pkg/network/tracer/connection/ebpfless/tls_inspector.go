@@ -180,10 +180,14 @@ func (i *tlsInspector) addAlert(res *tlsResult, record []byte) {
 	}
 }
 
-// isRecordStart returns whether payload starts with the header of a handshake or alert record
+// isRecordStart returns whether payload can start the header of a handshake or alert record. A 1-byte segment, which
+// some clients send to split the ClientHello, can't be ruled out.
 func isRecordStart(payload []byte) bool {
+	if len(payload) == 0 || (payload[0] != tlstags.ContentTypeHandshake && payload[0] != tlstags.ContentTypeAlert) {
+		return false
+	}
 	// every TLS version since SSL 3.0 has major version 3
-	return len(payload) >= 2 && (payload[0] == tlstags.ContentTypeHandshake || payload[0] == tlstags.ContentTypeAlert) && payload[1] == 3
+	return len(payload) == 1 || payload[1] == 3
 }
 
 // inspectTLS follows the TLS handshake of a connection whose state is stored, and records its tags in res.
@@ -197,6 +201,8 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 			if tcp.ACK {
 				return
 			}
+			// a new connection on the tuple: forget what an earlier one found
+			*res = tlsResult{}
 			inspector = &tlsInspector{createdNs: timestampNs}
 			if len(t.tlsInspectors) >= t.maxTLSInspections && timestampNs >= t.tlsCleanupNs+tlsCleanupIntervalNs {
 				t.cleanupTLSInspectors(timestampNs)
