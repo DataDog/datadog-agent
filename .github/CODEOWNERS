@@ -670,7 +670,7 @@
 /pkg/discovery/usm/                                                   @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/params.rs                              @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/ust.rs                                 @DataDog/agent-discovery
-/pkg/discovery/tracermetadata/                                        @DataDog/debugger-go
+/pkg/discovery/tracermetadata/                                        @DataDog/debugger-go @DataDog/agent-security
 /pkg/discovery/module/rust/src/comm.rs                                @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/procfs/fd.rs                           @DataDog/agent-discovery
 /pkg/discovery/module/rust/src/services.rs                            @DataDog/agent-discovery
