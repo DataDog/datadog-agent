@@ -1,0 +1,40 @@
+load("@rules_python//python:py_test.bzl", "py_test")
+load(":sbom_check.bzl", "sbom_coverage_test")
+
+# Coverage tests for product SBOMs. They are manual because each one runs over
+# a whole product build graph. `bazel test //compliance/sbom/development:all`
+# runs them all. The suite is manual too: otherwise `bazel test //...` expands
+# it and runs the coverage tests.
+test_suite(
+    name = "all",
+    tags = ["manual"],
+    tests = [
+        ":linux_agent_sbom_test",
+        ":macos_agent_sbom_test",
+        ":sbom_check_test",
+    ],
+)
+
+sbom_coverage_test(
+    name = "macos_agent_sbom_test",
+    size = "large",
+    spdx = "//packages/agent/macos:macos_spdx",
+    target = "//packages/agent/macos:everything",
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+sbom_coverage_test(
+    name = "linux_agent_sbom_test",
+    size = "large",
+    spdx = "//packages/agent/linux:debian_spdx",
+    target = "//packages/agent/linux:everything",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+py_test(
+    name = "sbom_check_test",
+    srcs = [
+        "sbom_check.py",
+        "sbom_check_test.py",
+    ],
+)
