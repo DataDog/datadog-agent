@@ -137,8 +137,9 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	// headroom for entries the map cleaner hasn't removed yet, for certs that already expired
 	options.MapSpecEditors[probes.SSLCertLastSeenMap] = manager.MapSpecEditor{
-		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
+		MaxEntries: 2 * cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
 

@@ -12,5 +12,11 @@ enhancements:
     certificate a server sends as its certificate, so a CA certificate used as
     the server certificate is reported. It reads RSA-PSS signature hashes,
     version 1 certificates, and certificates with more than 24 extensions, and
-    names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The new ``network_config.cert_collection_max_tracked_certs``
-    setting (default 4096) sizes the certificate map.
+    names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The certificate
+    map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
+    setting (default 4096) instead of ``network_config.max_tracked_connections``
+    divided by 32.
+fixes:
+  - |
+    TLS certificate collection in Cloud Network Monitoring no longer drops the
+    certificate of a long-lived connection about 2 minutes after its handshake.

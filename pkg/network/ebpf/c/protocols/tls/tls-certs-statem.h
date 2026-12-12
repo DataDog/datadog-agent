@@ -33,8 +33,11 @@ static __always_inline void SSL_publish_state(ssl_handshake_state_t *state) {
         state->cert_item.timestamp = now;
         if (bpf_map_update_with_telemetry(ssl_cert_info, &cert_id, &state->cert_item, BPF_ANY)) {
             increment_telemetry_count(tls_cert_info_update_failed);
+        } else {
+            // only certs in ssl_cert_info get a last-seen entry, so a full ssl_cert_info can't fill
+            // ssl_cert_last_seen with entries nothing reads
+            bpf_map_update_with_telemetry(ssl_cert_last_seen, &cert_id, &now, BPF_ANY);
         }
-        bpf_map_update_with_telemetry(ssl_cert_last_seen, &cert_id, &now, BPF_ANY);
     }
     state->published = 1;
 }

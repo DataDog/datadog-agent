@@ -1103,6 +1103,10 @@ func (t *ebpfTracer) getTCPRetransmits(tuple *netebpf.ConnTuple, seen map[netebp
 	return retransmits, true
 }
 
+// certRefreshLogLimiter limits the warnings for refresh failures, which repeat every check while
+// the last-seen map is full
+var certRefreshLogLimiter = log.NewLogLimit(10, 10*time.Minute)
+
 // getSSLCertInfoOnce looks up a cert, refreshing its timestamp only the first time it is seen in
 // a connections check
 func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, refreshed map[uint64]struct{}) unique.Handle[network.CertInfo] {
@@ -1175,7 +1179,7 @@ func (t *ebpfTracer) getSSLCertInfo(certID uint64, refreshTimestamp bool) unique
 
 	if refreshTimestamp {
 		err := t.refreshCertTimestamp(certID)
-		if err != nil {
+		if err != nil && certRefreshLogLimiter.ShouldLog() {
 			log.Warnf("getSSLCertInfoAndRefresh failed to refreshCert: %s", err)
 		}
 	}

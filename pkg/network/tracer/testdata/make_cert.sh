@@ -79,6 +79,24 @@ mv noaki-leaf.key noaki-chain.key
 cat noaki-leaf.crt noaki-int.crt noaki-root.crt > noaki-chain.crt
 rm noaki-root.* noaki-int.* noaki-leaf.crt
 
+# leaf, an intermediate the parser rejects (its notAfter is a GeneralizedTime), and a root
+issue gtint-root "/CN=Example GenTime Int Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1101 "$CA_EXT"
+issue gtint-int "/CN=Example GenTime Int" "ec -pkeyopt ec_paramgen_curve:P-256" gtint-root \
+  "-sha384 -not_after 20510101000000Z" 0x1102 "$CA_EXT"
+issue gtint-leaf "/CN=gtint.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" gtint-int -sha256 0x1103 "$(leaf_ext gtint.example.com)"
+mv gtint-leaf.key gentime-int-chain.key
+cat gtint-leaf.crt gtint-int.crt gtint-root.crt > gentime-int-chain.crt
+rm gtint-root.* gtint-int.* gtint-leaf.crt
+
+# a leaf the parser rejects, then its intermediate and root
+issue gtleaf-root "/CN=Example GenTime Leaf Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1201 "$CA_EXT"
+issue gtleaf-int "/CN=Example GenTime Leaf Int" "ec -pkeyopt ec_paramgen_curve:P-256" gtleaf-root -sha384 0x1202 "$CA_EXT"
+issue gtleaf-leaf "/CN=gtleaf.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" gtleaf-int \
+  "-sha256 -not_after 20510101000000Z" 0x1203 "$(leaf_ext gtleaf.example.com)"
+mv gtleaf-leaf.key gentime-leaf-chain.key
+cat gtleaf-leaf.crt gtleaf-int.crt gtleaf-root.crt > gentime-leaf-chain.crt
+rm gtleaf-root.* gtleaf-int.* gtleaf-leaf.crt
+
 # CA that issues the client certificate of the mTLS test
 issue mtls-client-ca "/CN=Example mTLS Client CA" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0e01 "$CA_EXT"
 issue mtls-client "/CN=client.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" mtls-client-ca -sha256 0x0e02 \

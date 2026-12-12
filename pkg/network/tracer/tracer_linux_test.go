@@ -5378,6 +5378,8 @@ type tlsCertTestCase struct {
 	clientCAFile string
 	// lateCertFile is a DER certificate the server serializes later in the same handshake
 	lateCertFile string
+	// expectNoCert means the connection must have no certificate
+	expectNoCert bool
 	expected     network.CertInfo
 	tags         []string
 }
@@ -5535,6 +5537,38 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_curve:p256",
 				"tls_ca_signature_algorithm:ecdsa-sha256",
 			},
+		},
+		// the intermediate can't be parsed: it keeps its position as an unknown entry, the root
+		// follows it, and neither changes the top AKI, since the root has none
+		"unparseable intermediate": {
+			serverAddr: "127.0.0.1:8012",
+			certFile:   "gentime-int-chain.crt",
+			keyFile:    "gentime-int-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "1103",
+				Domain:       "gtint.example.com",
+				Validity:     leafValidity(t, "gentime-int-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "8f58049021207cb7e42200df7b964bf035137867",
+				ChainTopAKI:  "8f58049021207cb7e42200df7b964bf035137867",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+			},
+		},
+		// the leaf can't be parsed: its chain must not be taken for the server's certificate
+		"unparseable leaf": {
+			serverAddr:   "127.0.0.1:8013",
+			certFile:     "gentime-leaf-chain.crt",
+			keyFile:      "gentime-leaf-chain.key",
+			expectNoCert: true,
 		},
 		// leaf, intermediate, and a root without an AKI: the top AKI stays the intermediate's
 		"root without aki": {
@@ -5700,12 +5734,28 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 	require.NoError(t, err)
 	require.Equal(t, 200, code)
 
+	server := netip.MustParseAddrPort(tc.serverAddr)
+	if tc.expectNoCert {
+		// the handshake, and any report, is over by the time the request returns
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			conns, cleanup := getConnections(collect, tr)
+			defer cleanup()
+			c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+				return server.Addr() == c.Source.Addr && server.Port() == c.SPort && matcher(&c)
+			})
+			require.NotNil(collect, c)
+			if c.HasCertInfo() {
+				collect.Errorf("unexpected cert %+v", c.CertInfo.Value())
+			}
+		}, time.Second*5, time.Millisecond*200)
+		return
+	}
+
 	var cert network.CertInfo
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		conns, cleanup := getConnections(collect, tr)
 		defer cleanup()
 		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
-			server := netip.MustParseAddrPort(tc.serverAddr)
 			addrMatches := server.Addr() == c.Source.Addr && server.Port() == c.SPort
 			return addrMatches && c.HasCertInfo() && matcher(&c)
 		})
