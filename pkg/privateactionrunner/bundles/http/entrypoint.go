@@ -11,11 +11,17 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetEncryptionStore() *encryptioncontext.Store
+}
+
 type HttpBundle struct {
 	actions map[string]types.Action
 }
 
-func NewHttpBundle(cfg config.Config, encryptionStore *encryptioncontext.Store) types.Bundle {
+func NewHttpBundle(cfg config.Config, deps Dependencies) types.Bundle {
+	encryptionStore := deps.GetEncryptionStore()
 	return &HttpBundle{
 		actions: map[string]types.Action{
 			"request":            NewHttpRequestAction(cfg),

@@ -18,6 +18,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetKubeActions() kubeactions.Component
+}
+
 // KubernetesKubeActions is the bundle exposing the migrated Kubernetes actions.
 type KubernetesKubeActions struct {
 	actions map[string]types.Action
@@ -25,7 +30,8 @@ type KubernetesKubeActions struct {
 
 // NewKubernetesKubeActions builds the bundle, wiring each action to a handler
 // that reports lifecycle events through the kubeactions component.
-func NewKubernetesKubeActions(ka kubeactions.Component) *KubernetesKubeActions {
+func NewKubernetesKubeActions(deps Dependencies) *KubernetesKubeActions {
+	ka := deps.GetKubeActions()
 	return &KubernetesKubeActions{
 		actions: map[string]types.Action{
 			kubeactions.ActionNameDeletePod:          NewDeletePodHandler(ka),
