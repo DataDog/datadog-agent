@@ -386,6 +386,10 @@ func buildMySQLConnection(instance map[string]any, e entity, enforceSSL bool) (c
 // host name unless check_hostname is false. verify_mode overrides whether the certificate is
 // verified, as in pymysql. When enforcing, an unset mode is elevated to require.
 func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) error {
+	// The scan can't read the option file, which can set another host or TLS settings.
+	if instanceString(instance, "defaults_file") != "" {
+		return errors.New("defaults_file is not supported: set connection and TLS settings in the instance")
+	}
 	ssl, isMapping := instance["ssl"].(map[string]any)
 	if isMapping && len(ssl) > 0 {
 		conn.SSLMode = sslRequire
@@ -425,9 +429,6 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) err
 			conn.SSLRootCert = ""
 			conn.SSLMode = sslRequire
 		}
-	}
-	if _, ok := instance["defaults_file"]; ok {
-		log.Warnf("mysql host %q: defaults_file is not supported by the data security scan, its settings (ssl-* included) are ignored", conn.Host)
 	}
 	if enforceSSL && conn.SSLMode == "" {
 		log.Infof("data_security.enforce_ssl enabled: requiring TLS for mysql host %q", conn.Host)

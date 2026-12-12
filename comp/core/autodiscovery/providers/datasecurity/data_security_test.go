@@ -372,6 +372,16 @@ func TestBuildMySQLConnection(t *testing.T) {
 			wantErr:  `mysql host "db": capath is not supported, use ca`,
 		},
 		{
+			name:     "defaults_file fails",
+			instance: map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"},
+			wantErr:  `mysql host "db": defaults_file is not supported: set connection and TLS settings in the instance`,
+		},
+		{
+			name:     "empty defaults_file is unset",
+			instance: map[string]any{"host": "db", "defaults_file": ""},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop"},
+		},
+		{
 			name:     "socket-only instance fails",
 			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
 			wantErr:  "the scan connects over TCP only",
@@ -407,7 +417,6 @@ func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
 		instance map[string]any
 		want     string
 	}{
-		{"defaults_file", map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"}, "defaults_file is not supported"},
 		{"supported options", map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cert": "/c.pem", "key": "/k.pem"}}, ""},
 	}
 	for _, tt := range tests {
