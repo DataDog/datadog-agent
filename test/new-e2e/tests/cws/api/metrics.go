@@ -12,11 +12,17 @@ import (
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV1"
 )
 
+// metricQueryWindow is how far back QueryMetric looks. It must exceed the
+// metric intake latency: with a narrower window, a point that is ingested late
+// has already slid out of the window when it becomes queryable, and retrying
+// the query never finds it.
+const metricQueryWindow = 10 * time.Minute
+
 // QueryMetric queries the timeseries using the specified query
 func (c *Client) QueryMetric(query string) (*datadogV1.MetricsQueryResponse, error) {
 	api := datadogV1.NewMetricsApi(c.api)
 	now := time.Now()
-	resp, r, err := api.QueryMetrics(c.ctx, now.Add(-1*time.Minute).Unix(), now.Unix(), query)
+	resp, r, err := api.QueryMetrics(c.ctx, now.Add(-metricQueryWindow).Unix(), now.Unix(), query)
 	if r != nil {
 		_ = r.Body.Close()
 	}
