@@ -90,10 +90,11 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
 
     ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
     ssl_handshake_state_t *state = cert_state_lookup(&key);
-    if (state && cert->ca_status == CERT_CA_NO && side == CERT_SIDE_PEER) {
+    if (state && side == CERT_SIDE_PEER && (state->closed || cert->ca_status == CERT_CA_NO)) {
         // The peer sends one flight per handshake, and its state lasts until it is published and
-        // a connection points at it. A leaf decoded meanwhile is one this process loaded, such as
-        // its own certificate in a client certificate callback.
+        // a connection points at it. A certificate decoded once the flight is verified, or a leaf
+        // decoded after it, is one this process loaded, such as its own certificate in a client
+        // certificate callback.
         return;
     }
     if (!state || cert->ca_status == CERT_CA_NO) {
@@ -257,7 +258,30 @@ static __always_inline void exit_not_peer_cert_loader(void) {
         return 0;                                               \
     }
 
-NOT_PEER_CERT_LOADER(X509_verify_cert)
+// OpenSSL verifies the peer's chain with X509_verify_cert once all of it is decoded, even when
+// verification is off, so the received flight is complete when it is entered. Inside it, trust store
+// certificates can be loaded (a hashed CApath).
+SEC("uprobe/X509_verify_cert")
+int BPF_BYPASSABLE_UPROBE(uprobe__X509_verify_cert) {
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
+    if (ssl_ctx_mapval) {
+        ssl_handshake_key_t key = cert_state_key(*ssl_ctx_mapval, CERT_SIDE_PEER);
+        ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_peer_handshake_state, &key);
+        if (state) {
+            state->closed = 1;
+        }
+    }
+    enter_not_peer_cert_loader();
+    return 0;
+}
+
+SEC("uretprobe/X509_verify_cert")
+int BPF_BYPASSABLE_URETPROBE(uretprobe__X509_verify_cert) {
+    exit_not_peer_cert_loader();
+    return 0;
+}
+
 // PEM_read_bio_X509 and PEM_read_bio_X509_AUX, used by the certificate file and chain loaders
 NOT_PEER_CERT_LOADER(PEM_ASN1_read_bio)
 NOT_PEER_CERT_LOADER(PEM_read_bio_X509)

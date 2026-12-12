@@ -5926,7 +5926,8 @@ func (s *TracerSuite) TestTLSPeerCertCollection() {
 		},
 		{
 			// a client certificate callback decoding the client's DER certificate runs after the
-			// server's certificate is decoded and before the client sends anything
+			// server's chain is decoded and verified, and before the client sends anything. The
+			// certificate is a self-signed CA, which would otherwise extend the server's chain.
 			name:          "client certificate decoded in the handshake TLS 1.2",
 			serverAddr:    "127.0.0.1:8114",
 			version:       "1.2",

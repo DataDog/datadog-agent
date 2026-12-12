@@ -162,7 +162,9 @@ typedef struct {
     __u8 published;
     // a connection points at the flight
     __u8 reported;
-    __u8 _pad[6];
+    // a received flight is complete, so later certificates on the SSL are not the peer's
+    __u8 closed;
+    __u8 _pad[5];
 } ssl_handshake_state_t;
 
 // per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack
