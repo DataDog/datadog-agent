@@ -285,6 +285,9 @@ properties:
       tags to be set in a configuration file (`tags`), and additional tags to be added
       with an environment variable (`DD_EXTRA_TAGS`).
 
+      When set with `DD_TAGS`, tags are separated by spaces. Set `tags_use_comma_separator`
+      to true to also separate them by commas, so `DD_TAGS="env:prod,team:infra"` sets two tags.
+
       Learn more about tagging: https://docs.datadoghq.com/tagging/
     example: |2-
 
@@ -306,11 +309,29 @@ properties:
       tags to be set in a configuration file (`tags`), and additional tags to be added
       with an environment variable (`DD_EXTRA_TAGS`).
 
+      When set with `DD_EXTRA_TAGS`, tags are separated by spaces. Set `tags_use_comma_separator`
+      to true to also separate them by commas, so `DD_EXTRA_TAGS="env:prod,team:infra"` sets two tags.
+
       Learn more about tagging: https://docs.datadoghq.com/tagging/
     example: |2-
 
         - region:northerly
         - <TAG_KEY>:<TAG_VALUE>
+    tags:
+    - template_section:Common
+  tags_use_comma_separator:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      When true, commas separate tags in the `DD_TAGS`, `DD_EXTRA_TAGS` and `DD_DOGSTATSD_TAGS`
+      environment variables, in addition to spaces. For example, `DD_TAGS="env:prod,team:infra"`
+      sets the two tags `env:prod` and `team:infra` instead of a single tag. This matches the
+      comma-separated `DD_TAGS` format used by other Datadog products.
+
+      Only values set with environment variables are affected. Commas inside the `tags`,
+      `extra_tags` and `dogstatsd_tags` lists in this file are kept as part of the tag.
     tags:
     - template_section:Common
   env:
@@ -2729,6 +2750,9 @@ properties:
     description: |-
       Additional tags to append to all metrics, events and service checks received by
       this DogStatsD server.
+
+      When set with `DD_DOGSTATSD_TAGS`, tags are separated by spaces. Set
+      `tags_use_comma_separator` to true to also separate them by commas.
     example: |2-
 
         - <TAG_KEY>:<TAG_VALUE>

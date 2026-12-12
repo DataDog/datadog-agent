@@ -1,0 +1,14 @@
+---
+enhancements:
+  - |
+    Add the ``tags_use_comma_separator`` setting (``DD_TAGS_USE_COMMA_SEPARATOR``).
+    When it is set to true, the ``DD_TAGS``, ``DD_EXTRA_TAGS`` and ``DD_DOGSTATSD_TAGS``
+    environment variables accept commas as well as spaces between tags. For example,
+    ``DD_TAGS="env:prod,team:infra"`` and ``DD_TAGS="env:prod, team:infra"`` then set
+    the two tags ``env:prod`` and ``team:infra``. This matches the comma-separated
+    ``DD_TAGS`` format used by other Datadog products.
+
+    The setting defaults to false, so existing tags are unchanged. When it is off, the
+    Agent logs a warning that names the setting, once for each of these environment
+    variables that contains a comma. The ``tags``, ``extra_tags`` and ``dogstatsd_tags``
+    lists in ``datadog.yaml`` are never split on commas.

@@ -256,7 +256,7 @@ func newServerCompat(cfg model.ReaderWriter, log log.Component, hostname hostnam
 	histToDist := cfg.GetBool("histogram_copy_to_distribution")
 	histToDistPrefix := cfg.GetString("histogram_copy_to_distribution_prefix")
 
-	extraTags := cfg.GetStringSlice("dogstatsd_tags")
+	extraTags := utils.GetTagsSetting(cfg, "dogstatsd_tags")
 
 	// if the server is running in a context where static tags are required, add those
 	// to extraTags.
