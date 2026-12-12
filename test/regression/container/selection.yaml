@@ -35,3 +35,7 @@ codeowners:
 labels:
   smp/logs/syslog:
     - logs/syslog/**
+  # Label-only until SMP confirms its 32-CPU allotment; then also selected by the codeowners of
+  # cmd/otel-agent and pkg/util/mallocarena.
+  smp/ddot/high-cpu:
+    - ddot/**
