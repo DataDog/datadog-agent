@@ -49,6 +49,21 @@ var tlsTelemetry = struct {
 	expiredInspections: telemetryimpl.GetCompatComponent().NewCounter(ebpflessModuleName, "tls_expired_inspections", nil, "Counter measuring the TCP connections whose TLS handshake inspection timed out"),
 }
 
+// tlsResult is what the inspection of a connection found. It is kept in the connection's TCP state, since the
+// ConnectionStats of a connection not yet established is discarded after each packet.
+type tlsResult struct {
+	found bool
+	tags  tlstags.Tags
+}
+
+// apply marks conn as TLS and sets its tags if the inspection found TLS
+func (r *tlsResult) apply(conn *network.ConnectionStats) {
+	if r.found {
+		conn.ProtocolStack.Encryption = protocols.TLS
+		conn.TLSTags = r.tags
+	}
+}
+
 // tlsStream follows the TLS records at the start of one direction of a connection
 type tlsStream struct {
 	// start is the sequence number of the first TLS record, set from the SYN and moved past any plaintext segment
@@ -88,17 +103,17 @@ func (i *tlsInspector) stream(pktType uint8) *tlsStream {
 
 // done returns whether there is nothing left to find: both hellos or an alert were seen, or a direction ended
 // without its hello, or the inspection took too long
-func (i *tlsInspector) done(conn *network.ConnectionStats) bool {
+func (i *tlsInspector) done(res *tlsResult) bool {
 	return (i.outgoing.done && !i.outgoing.sawHello) ||
 		(i.incoming.done && !i.incoming.sawHello) ||
 		(i.outgoing.done && i.incoming.done) ||
 		(i.sawClientHello && i.sawServerHello) ||
-		conn.TLSTags.AlertDescription != 0 ||
+		res.tags.AlertDescription != 0 ||
 		i.segments >= tlsMaxSegments
 }
 
 // walk parses the complete records of s that it has not walked yet.
-func (i *tlsInspector) walk(conn *network.ConnectionStats, s *tlsStream) {
+func (i *tlsInspector) walk(res *tlsResult, s *tlsStream) {
 	data := s.prefix.BytesFrom(s.start)
 	for !s.done && s.offset < len(data) {
 		record := data[s.offset:]
@@ -114,10 +129,10 @@ func (i *tlsInspector) walk(conn *network.ConnectionStats, s *tlsStream) {
 		case tlstags.ContentTypeHandshake:
 			if tags, ok := tlstags.ParseHello(record); ok {
 				s.sawHello = true
-				i.addHello(conn, tags)
+				i.addHello(res, tags)
 			}
 		case tlstags.ContentTypeAlert:
-			i.addAlert(conn, record)
+			i.addAlert(res, record)
 		default:
 			// the handshake messages that matter come before any other record
 			s.finish()
@@ -135,7 +150,7 @@ func (i *tlsInspector) walk(conn *network.ConnectionStats, s *tlsStream) {
 	}
 }
 
-func (i *tlsInspector) addHello(conn *network.ConnectionStats, tags tlstags.Tags) {
+func (i *tlsInspector) addHello(res *tlsResult, tags tlstags.Tags) {
 	// a hello is parsed again until its record is complete
 	if tags.ChosenVersion != 0 || tags.CipherSuite != 0 {
 		if i.sawServerHello {
@@ -149,19 +164,19 @@ func (i *tlsInspector) addHello(conn *network.ConnectionStats, tags tlstags.Tags
 		i.sawClientHello = true
 	}
 	tlsTelemetry.hellos.Inc()
-	conn.ProtocolStack.Encryption = protocols.TLS
-	conn.TLSTags.MergeWith(tags)
+	res.found = true
+	res.tags.MergeWith(tags)
 }
 
 // addAlert records the alert at the start of record if it is the first fatal alert of a TLS connection before any
 // ServerHello, which is how a server rejects a ClientHello.
-func (i *tlsInspector) addAlert(conn *network.ConnectionStats, record []byte) {
-	if conn.ProtocolStack.Encryption != protocols.TLS || i.sawServerHello || conn.TLSTags.AlertDescription != 0 {
+func (i *tlsInspector) addAlert(res *tlsResult, record []byte) {
+	if !res.found || i.sawServerHello || res.tags.AlertDescription != 0 {
 		return
 	}
 	if description, ok := tlstags.ParseAlert(record); ok {
 		tlsTelemetry.alerts.Inc()
-		conn.TLSTags.AlertDescription = description
+		res.tags.AlertDescription = description
 	}
 }
 
@@ -171,9 +186,9 @@ func isRecordStart(payload []byte) bool {
 	return len(payload) >= 2 && (payload[0] == tlstags.ContentTypeHandshake || payload[0] == tlstags.ContentTypeAlert) && payload[1] == 3
 }
 
-// inspectTLS follows the TLS handshake of a connection whose state is stored, and adds its tags to conn.
+// inspectTLS follows the TLS handshake of a connection whose state is stored, and records its tags in res.
 // payloadLen is the length of the segment's payload on the wire, which can be longer than the captured tcp.Payload.
-func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16, timestampNs uint64) {
+func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16, timestampNs uint64) {
 	inspector := t.tlsInspectors[tuple]
 	seq := tcp.Seq
 	if tcp.SYN {
@@ -229,18 +244,26 @@ func (t *TCPProcessor) inspectTLS(conn *network.ConnectionStats, tuple PCAPTuple
 		}
 		s.start = seq + uint32(len(payload))
 		// a later segment may already be stored
-		inspector.walk(conn, s)
+		inspector.walk(res, s)
 	default:
 		if seq == s.start {
 			s.anchored = true
 		}
-		if s.prefix.Add(seq, payload) {
-			inspector.walk(conn, s)
-		} else if s.prefix.Truncated() {
+		// keep only the bytes within tlsPrefixLimit of start, so segments that arrive early can't crowd it out
+		if offset := seq - s.start; offset < tlsPrefixLimit {
+			payload = payload[:min(len(payload), tlsPrefixLimit-int(offset))]
+			if s.prefix.Add(seq, payload) {
+				inspector.walk(res, s)
+			} else if s.prefix.Truncated() {
+				s.finish()
+			}
+		}
+		if !s.done && len(s.prefix.BytesFrom(s.start)) >= tlsPrefixLimit {
+			// the records in the window aren't complete, and the bytes after it aren't kept
 			s.finish()
 		}
 	}
-	if inspector.done(conn) {
+	if inspector.done(res) {
 		delete(t.tlsInspectors, tuple)
 	}
 }

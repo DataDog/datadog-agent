@@ -62,6 +62,9 @@ type connectionState struct {
 
 	// connDirection has the direction of the connection, if we saw the SYN packet
 	connDirection network.ConnectionDirection
+
+	// tls is what the inspection of the TLS handshake found
+	tls tlsResult
 }
 
 func (st *connectionState) hasMissedHandshake() bool {
@@ -344,8 +347,9 @@ func (t *TCPProcessor) Process(conn *network.ConnectionStats, timestampNs uint64
 	}
 
 	if t.cfg.ProtocolClassificationEnabled && st.tcpState != connStatClosed {
-		t.inspectTLS(conn, tuple, pktType, tcp, payloadLen, timestampNs)
+		t.inspectTLS(&st.tls, tuple, pktType, tcp, payloadLen, timestampNs)
 	}
+	st.tls.apply(conn)
 
 	// if direction is still unknown after processing, don't persist this
 	// connection (it's preexisting and we can't determine direction)
