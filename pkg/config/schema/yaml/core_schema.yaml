@@ -10305,6 +10305,16 @@ properties:
         default: []
         items:
           type: string
+      checks_instance_id:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Tag the checks.execution_time and checks.first_execution_time telemetry with an
+          opaque check instance identifier (check_id: the configuration digest at the end of
+          the check ID), so instances of the same check can be told apart. It changes whenever
+          an Autodiscovery check is rescheduled on a new container, so this can create many
+          short-lived series.
       dogstatsd:
         node_type: section
         type: object

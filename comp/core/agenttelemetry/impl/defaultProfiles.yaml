@@ -25,10 +25,14 @@ profiles:
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.first_execution_time
         preserve_tags:
           - check_name
           - check_loader
+          # only present when telemetry.checks_instance_id is enabled
+          - check_id
       - name: checks.delay
         preserve_tags:
           - check_name
