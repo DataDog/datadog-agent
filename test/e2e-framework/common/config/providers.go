@@ -12,7 +12,6 @@ import (
 	"github.com/pulumi/pulumi-awsx/sdk/v3/go/awsx"
 	"github.com/pulumi/pulumi-command/sdk/go/command"
 	"github.com/pulumi/pulumi-docker/sdk/v5/go/docker"
-	"github.com/pulumi/pulumi-eks/sdk/v4/go/eks"
 	"github.com/pulumi/pulumi-gcp/sdk/v10/go/gcp"
 	"github.com/pulumi/pulumi-random/sdk/v4/go/random"
 	"github.com/pulumi/pulumi-tls/sdk/v5/go/tls"
@@ -33,8 +32,35 @@ const (
 	ProviderGCP     ProviderID = "gcp"
 )
 
-func dummyProvidersFactory() map[ProviderID]func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error) {
-	return map[ProviderID]func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error){
+// ProviderFactory creates a Pulumi provider resource on demand.
+type ProviderFactory func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error)
+
+var (
+	providerFactoriesMu sync.RWMutex
+	providerFactories   = map[ProviderID]ProviderFactory{}
+)
+
+// RegisterProviderFactory registers a lazy factory for providerID so optional
+// Pulumi provider SDKs are only linked into binaries that import them.
+func RegisterProviderFactory(providerID ProviderID, factory ProviderFactory) {
+	providerFactoriesMu.Lock()
+	defer providerFactoriesMu.Unlock()
+	providerFactories[providerID] = factory
+}
+
+func lookupProviderFactory(providerID ProviderID) (ProviderFactory, bool) {
+	providerFactoriesMu.RLock()
+	factory, found := providerFactories[providerID]
+	providerFactoriesMu.RUnlock()
+	if found {
+		return factory, true
+	}
+	factory, found = dummyProvidersFactory()[providerID]
+	return factory, found
+}
+
+func dummyProvidersFactory() map[ProviderID]ProviderFactory {
+	return map[ProviderID]ProviderFactory{
 		ProviderRandom: func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error) {
 			provider, err := random.NewProvider(ctx, name, nil)
 			return provider, err
@@ -49,10 +75,6 @@ func dummyProvidersFactory() map[ProviderID]func(ctx *pulumi.Context, name strin
 		},
 		ProviderAWSX: func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error) {
 			provider, err := awsx.NewProvider(ctx, name, nil)
-			return provider, err
-		},
-		ProviderEKS: func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error) {
-			provider, err := eks.NewProvider(ctx, name, nil)
 			return provider, err
 		},
 		ProviderDocker: func(ctx *pulumi.Context, name string) (pulumi.ProviderResource, error) {
@@ -113,7 +135,7 @@ func (p *providerRegistry) GetProvider(providerID ProviderID) pulumi.ProviderRes
 		return provider
 	}
 
-	if providerFactory, found := dummyProvidersFactory()[providerID]; found {
+	if providerFactory, found := lookupProviderFactory(providerID); found {
 		provider, err := providerFactory(p.ctx, string(providerID))
 		if err != nil {
 			panic(fmt.Errorf("provider %s creation failed, err: %w", providerID, err))

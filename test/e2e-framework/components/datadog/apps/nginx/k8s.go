@@ -23,6 +23,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/nginx/k8s"
 	componentskube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
@@ -174,7 +175,7 @@ func K8sAppDefinitionWithOptions(e config.Env, kubeProvider *kubernetes.Provider
 
 	var imagePullSecrets corev1.LocalObjectReferenceArray
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err := utils.NewImagePullSecret(e, namespace, opts...)
+		imgPullSecret, err := kubeutils.NewImagePullSecret(e, namespace, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -476,7 +477,7 @@ func K8sRolloutAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, na
 
 	var rolloutImagePullSecrets corev1.LocalObjectReferenceArray
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err := utils.NewImagePullSecret(e, namespace, opts...)
+		imgPullSecret, err := kubeutils.NewImagePullSecret(e, namespace, opts...)
 		if err != nil {
 			return nil, err
 		}

@@ -25,7 +25,7 @@ go_library(
         "//test/e2e-framework/components/datadog/updater",
         "//test/e2e-framework/components/docker",
         "//test/e2e-framework/components/ecs",
-        "//test/e2e-framework/components/kubernetes",
+        "//test/e2e-framework/components/kubernetes/kubecomp",
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/components/remote",
         "//test/e2e-framework/scenarios/outputs",
@@ -51,7 +51,7 @@ dd_agent_go_test(
     tags = ["go_link:enormous"],
     deps = [
         "//test/e2e-framework/components/datadog/agent",
-        "//test/e2e-framework/components/kubernetes",
+        "//test/e2e-framework/components/kubernetes/kubecomp",
         "//test/e2e-framework/testing/components",
         "//test/e2e-framework/testing/utils/common",
         "//test/e2e-framework/testing/utils/e2e/client",

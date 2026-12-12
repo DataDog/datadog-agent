@@ -15,6 +15,7 @@ go_library(
         "//test/e2e-framework/common/utils",
         "//test/e2e-framework/components/datadog/agent",
         "//test/e2e-framework/components/datadog/agent/helm",
+        "//test/e2e-framework/components/datadog/agent/operator",
         "//test/e2e-framework/components/datadog/agentwithoperatorparams",
         "//test/e2e-framework/components/datadog/apps/cpustress",
         "//test/e2e-framework/components/datadog/apps/dogstatsd",

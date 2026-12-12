@@ -15,6 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
 )
 
@@ -68,7 +69,7 @@ func NewAmbientHelmInstallation(e config.Env, version string, opts ...pulumi.Res
 	hub := pulumi.String(e.InternalDockerhubMirror() + "/istio")
 	var imagePullSecrets pulumi.StringArray
 	if e.ImagePullRegistry() != "" {
-		secret, err := utils.NewImagePullSecret(e, "istio-system", append(opts, utils.PulumiDependsOn(ns))...)
+		secret, err := kubeutils.NewImagePullSecret(e, "istio-system", append(opts, utils.PulumiDependsOn(ns))...)
 		if err != nil {
 			return nil, err
 		}

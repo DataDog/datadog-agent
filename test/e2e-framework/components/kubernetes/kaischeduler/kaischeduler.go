@@ -29,7 +29,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 )
 
 const (
@@ -144,7 +144,7 @@ func NewInstallation(e config.Env, params *Params, kubeProvider *kubernetes.Prov
 		Namespace:       pulumi.String(params.Namespace),
 		CreateNamespace: pulumi.Bool(true),
 		Chart:           pulumi.String(chart),
-		RepositoryOpts:  utils.HelmOCIRepositoryOpts(e, chart),
+		RepositoryOpts:  kubeutils.HelmOCIRepositoryOpts(e, chart),
 		Version:         pulumi.String(params.Version),
 		Timeout:         pulumi.Int(600),
 	}, opts...)

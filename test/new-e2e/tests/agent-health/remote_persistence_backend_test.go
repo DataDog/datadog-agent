@@ -26,7 +26,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	kubecomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 )
 
@@ -196,7 +196,7 @@ func deployRemotePersistenceBackend(e config.Env, kubeProvider *kubernetes.Provi
 
 	var imagePullSecrets corev1.LocalObjectReferenceArray
 	if e.ImagePullRegistry() != "" {
-		imagePullSecret, err := utils.NewImagePullSecret(
+		imagePullSecret, err := kubeutils.NewImagePullSecret(
 			e,
 			remotePersistenceNamespace,
 			append(baseOpts, pulumi.DependsOn([]pulumi.Resource{backendNamespace}))...,

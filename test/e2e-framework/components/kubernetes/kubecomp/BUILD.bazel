@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "kubecomp",
+    srcs = [
+        "component.go",
+        "kubernetes_object_ref.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/common/config",
+        "//test/e2e-framework/components",
+        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
+    ],
+)

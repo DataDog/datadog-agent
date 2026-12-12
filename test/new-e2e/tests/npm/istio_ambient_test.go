@@ -25,6 +25,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/kubernetesagentparams"
 	kubeComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
@@ -138,7 +139,7 @@ func istioAmbientWorkload(e config.Env, kubeProvider *kubernetes.Provider, depen
 		}
 		deps := []pulumi.Resource{ns}
 		if e.ImagePullRegistry() != "" {
-			secret, err := utils.NewImagePullSecret(e, name, append(appOpts, utils.PulumiDependsOn(ns))...)
+			secret, err := kubeutils.NewImagePullSecret(e, name, append(appOpts, utils.PulumiDependsOn(ns))...)
 			if err != nil {
 				return nil, err
 			}

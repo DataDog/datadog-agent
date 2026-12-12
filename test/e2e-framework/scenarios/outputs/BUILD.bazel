@@ -21,7 +21,7 @@ go_library(
         "//test/e2e-framework/components/datadog/updater",
         "//test/e2e-framework/components/docker",
         "//test/e2e-framework/components/ecs",
-        "//test/e2e-framework/components/kubernetes",
+        "//test/e2e-framework/components/kubernetes/kubecomp",
         "//test/e2e-framework/components/remote",
         "//test/e2e-framework/testing/utils/e2e/client/agentclientparams",
     ],

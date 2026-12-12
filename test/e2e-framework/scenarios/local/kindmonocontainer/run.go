@@ -22,7 +22,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	agentComp "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/cpustress"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/nginx"
@@ -109,7 +109,7 @@ func Run(ctx *pulumi.Context) error {
 
 		var imgPullSecret *corev1.Secret
 		if localEnv.ImagePullRegistry() != "" {
-			imgPullSecret, err = utils.NewImagePullSecret(&localEnv, "default", providerOpt)
+			imgPullSecret, err = kubeutils.NewImagePullSecret(&localEnv, "default", providerOpt)
 			if err != nil {
 				return err
 			}

@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-package agent
+package helm
 
 import (
 	"fmt"
@@ -16,9 +16,11 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps/etcd"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
+	resourcehelm "github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
 
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
 	corev1 "github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes/core/v1"
@@ -204,7 +206,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 	// Create image pull secret if necessary
 	var imgPullSecret *corev1.Secret
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err = utils.NewImagePullSecret(e, args.Namespace, opts...)
+		imgPullSecret, err = kubeutils.NewImagePullSecret(e, args.Namespace, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -212,13 +214,13 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 	}
 
 	// Compute some values
-	agentImagePath := dockerAgentFullImagePath(e, "", args.AgentImageTag, args.OTelAgent, args.FIPS, args.JMX, args.WindowsImage)
+	agentImagePath := agent.DockerAgentFullImagePathWithParams(e, "", args.AgentImageTag, args.OTelAgent, args.FIPS, args.JMX, args.WindowsImage)
 	if args.AgentFullImagePath != "" {
 		agentImagePath = args.AgentFullImagePath
 	}
 	agentImagePath, agentImageTag := utils.ParseImageReference(agentImagePath)
 
-	clusterAgentImagePath := dockerClusterAgentFullImagePath(e, "", args.ClusterAgentImageTag, args.FIPS)
+	clusterAgentImagePath := agent.DockerClusterAgentFullImagePathWithParams(e, "", args.ClusterAgentImageTag, args.FIPS)
 	if args.ClusterAgentFullImagePath != "" {
 		clusterAgentImagePath = args.ClusterAgentFullImagePath
 	}
@@ -231,7 +233,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 		values = buildLinuxHelmValuesAutopilot(baseName, agentImagePath, agentImageTag, clusterAgentImagePath, clusterAgentImageTag, randomClusterAgentToken.Result)
 	} else if args.OTelAgentGateway {
 		values = buildLinuxHelmValues(baseName, agentImagePath, agentImageTag, clusterAgentImagePath, clusterAgentImageTag, randomClusterAgentToken.Result, !args.DisableLogsContainerCollectAll, false, args.FIPS, false)
-		otelAgentGatewayImagePath := dockerOTelAgentGatewayFullImagePath(e, "", "")
+		otelAgentGatewayImagePath := agent.DockerOTelAgentGatewayFullImagePath(e, "", "")
 		otelAgentGatewayImagePath, otelAgentGatewayImageTag := utils.ParseImageReference(otelAgentGatewayImagePath)
 		values["otelAgentGateway"] = pulumi.Map{
 			"enabled": pulumi.Bool(true),
@@ -275,7 +277,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 	if args.HelmChartVersion != "" {
 		chartVersion = args.HelmChartVersion
 	}
-	linux, err := helm.NewInstallation(e, helm.InstallArgs{
+	linux, err := resourcehelm.NewInstallation(e, resourcehelm.InstallArgs{
 		RepoURL:        args.RepoURL,
 		ChartName:      args.ChartPath,
 		InstallName:    linuxInstallName,
@@ -313,7 +315,7 @@ func NewHelmInstallation(e config.Env, args HelmInstallationArgs, opts ...pulumi
 		// the cluster agent and the CRDs; Windows must join an already-running
 		// cluster agent to function correctly.
 		windowsOpts := append(opts, pulumi.DependsOn([]pulumi.Resource{linux}))
-		windows, err := helm.NewInstallation(e, helm.InstallArgs{
+		windows, err := resourcehelm.NewInstallation(e, resourcehelm.InstallArgs{
 			RepoURL:     args.RepoURL,
 			ChartName:   args.ChartPath,
 			InstallName: windowsInstallName,

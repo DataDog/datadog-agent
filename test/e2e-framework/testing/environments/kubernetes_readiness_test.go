@@ -12,7 +12,7 @@ import (
 	"time"
 
 	agentoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
-	kubeoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	kubeoutput "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/stretchr/testify/assert"

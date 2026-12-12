@@ -6,22 +6,22 @@
 package agent
 
 import (
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 )
 
 type KubernetesAgentOutput struct {
 	components.JSONImporter
 
-	LinuxNodeAgent     kubernetes.KubernetesObjRefOutput `json:"linuxNodeAgent"`
-	LinuxClusterAgent  kubernetes.KubernetesObjRefOutput `json:"linuxClusterAgent"`
-	LinuxClusterChecks kubernetes.KubernetesObjRefOutput `json:"linuxClusterChecks"`
+	LinuxNodeAgent     kubecomp.KubernetesObjRefOutput `json:"linuxNodeAgent"`
+	LinuxClusterAgent  kubecomp.KubernetesObjRefOutput `json:"linuxClusterAgent"`
+	LinuxClusterChecks kubecomp.KubernetesObjRefOutput `json:"linuxClusterChecks"`
 
-	WindowsNodeAgent     kubernetes.KubernetesObjRefOutput `json:"windowsNodeAgent"`
-	WindowsClusterAgent  kubernetes.KubernetesObjRefOutput `json:"windowsClusterAgent"`
-	WindowsClusterChecks kubernetes.KubernetesObjRefOutput `json:"windowsClusterChecks"`
+	WindowsNodeAgent     kubecomp.KubernetesObjRefOutput `json:"windowsNodeAgent"`
+	WindowsClusterAgent  kubecomp.KubernetesObjRefOutput `json:"windowsClusterAgent"`
+	WindowsClusterChecks kubecomp.KubernetesObjRefOutput `json:"windowsClusterChecks"`
 
 	FIPSEnabled bool `json:"fipsEnabled"`
 }
@@ -31,13 +31,13 @@ type KubernetesAgent struct {
 	pulumi.ResourceState
 	components.Component
 
-	LinuxNodeAgent     *kubernetes.KubernetesObjectRef `pulumi:"linuxNodeAgent"`
-	LinuxClusterAgent  *kubernetes.KubernetesObjectRef `pulumi:"linuxClusterAgent"`
-	LinuxClusterChecks *kubernetes.KubernetesObjectRef `pulumi:"linuxClusterChecks"`
+	LinuxNodeAgent     *kubecomp.KubernetesObjectRef `pulumi:"linuxNodeAgent"`
+	LinuxClusterAgent  *kubecomp.KubernetesObjectRef `pulumi:"linuxClusterAgent"`
+	LinuxClusterChecks *kubecomp.KubernetesObjectRef `pulumi:"linuxClusterChecks"`
 
-	WindowsNodeAgent     *kubernetes.KubernetesObjectRef `pulumi:"windowsNodeAgent"`
-	WindowsClusterAgent  *kubernetes.KubernetesObjectRef `pulumi:"windowsClusterAgent"`
-	WindowsClusterChecks *kubernetes.KubernetesObjectRef `pulumi:"windowsClusterChecks"`
+	WindowsNodeAgent     *kubecomp.KubernetesObjectRef `pulumi:"windowsNodeAgent"`
+	WindowsClusterAgent  *kubecomp.KubernetesObjectRef `pulumi:"windowsClusterAgent"`
+	WindowsClusterChecks *kubecomp.KubernetesObjectRef `pulumi:"windowsClusterChecks"`
 
 	ClusterAgentToken pulumi.StringOutput
 	FIPSEnabled       pulumi.BoolOutput `pulumi:"fipsEnabled"`

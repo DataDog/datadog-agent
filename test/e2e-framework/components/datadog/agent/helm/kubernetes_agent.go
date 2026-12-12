@@ -28,7 +28,7 @@ func NewKubernetesAgent(e config.Env, resourceName string, kubeProvider *kuberne
 
 		pulumiResourceOptions := append(params.PulumiResourceOptions, pulumi.Parent(comp))
 
-		helmComponent, err := agent.NewHelmInstallation(e, agent.HelmInstallationArgs{
+		helmComponent, err := NewHelmInstallation(e, HelmInstallationArgs{
 			BaseName:                        params.BaseName,
 			KubeProvider:                    kubeProvider,
 			DeployWindows:                   params.DeployWindows,

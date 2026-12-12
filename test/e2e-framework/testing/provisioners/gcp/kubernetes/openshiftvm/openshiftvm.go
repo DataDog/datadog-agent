@@ -168,7 +168,7 @@ func OpenShiftVMRunFunc(ctx *pulumi.Context, env *environments.Kubernetes, param
 
 		params.agentOptions = append(params.agentOptions,
 			func(p *kubernetesagentparams.Params) error {
-				p.HelmValues = append(p.HelmValues, agentComp.BuildOpenShiftHelmValues().ToYAMLPulumiAssetOutput())
+				p.HelmValues = append(p.HelmValues, helm.BuildOpenShiftHelmValues().ToYAMLPulumiAssetOutput())
 				return nil
 			},
 			kubernetesagentparams.WithClusterName(openshiftCluster.ClusterName),

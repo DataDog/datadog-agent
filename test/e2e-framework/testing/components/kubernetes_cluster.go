@@ -12,7 +12,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	kubeClient "k8s.io/client-go/kubernetes"
@@ -23,7 +23,7 @@ const kubeClientTimeout = 60 * time.Second
 
 // KubernetesCluster represents a Kubernetes cluster
 type KubernetesCluster struct {
-	kubernetes.ClusterOutput
+	kubecomp.ClusterOutput
 
 	KubernetesClient *client.KubernetesClient
 }

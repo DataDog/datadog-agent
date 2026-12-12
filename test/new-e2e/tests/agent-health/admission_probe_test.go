@@ -259,7 +259,7 @@ func (suite *admissionProbeSuite) cleanupDisruptorPod(ctx context.Context) {
 }
 
 // createImagePullSecret creates an image pull secret in disruptorNamespace from the
-// image pull registry credentials of the runner profile, like utils.NewImagePullSecret
+// image pull registry credentials of the runner profile, like kubeutils.NewImagePullSecret
 // does for the apps deployed by the provisioners.
 // It returns nil when no registry credentials are configured.
 func (suite *admissionProbeSuite) createImagePullSecret(ctx context.Context) []corev1.LocalObjectReference {

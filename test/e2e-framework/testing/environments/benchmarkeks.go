@@ -7,7 +7,7 @@ package environments
 
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kubecomp"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/outputs"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 )
@@ -26,7 +26,7 @@ type BenchmarkEKS struct {
 var _ outputs.BenchmarkEKSOutputs = (*BenchmarkEKS)(nil)
 
 // KubernetesClusterOutput implements outputs.BenchmarkEKSOutputs
-func (e *BenchmarkEKS) KubernetesClusterOutput() *kubernetes.ClusterOutput {
+func (e *BenchmarkEKS) KubernetesClusterOutput() *kubecomp.ClusterOutput {
 	if e.KubernetesCluster == nil {
 		e.KubernetesCluster = &components.KubernetesCluster{}
 	}
