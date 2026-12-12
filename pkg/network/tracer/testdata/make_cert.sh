@@ -19,3 +19,62 @@ printf "subjectAltName=DNS:ecdsa.example.com\nkeyUsage=critical,digitalSignature
 openssl x509 -req -in ecdsa-leaf.csr -CA ecdsa-ca.crt -CAkey ecdsa-ca.key -sha384 -days 3650 -set_serial 0x5eed -extfile ecdsa-leaf.ext -out ecdsa-leaf.crt
 cat ecdsa-leaf.crt ecdsa-ca.crt > ecdsa-chain.crt
 rm ecdsa-ca.key ecdsa-ca.crt ecdsa-leaf.csr ecdsa-leaf.ext ecdsa-leaf.crt
+
+# issue <name> <subject> <keyopts> <issuer name or "self"> <digest options> <serial> <extensions>
+# writes <name>.crt and <name>.key, signed by <issuer>.crt/<issuer>.key
+issue() {
+  printf "%b" "$7" > "$1.ext"
+  # shellcheck disable=SC2086
+  openssl req -new -newkey $3 -nodes -keyout "$1.key" -subj "$2" -out "$1.csr"
+  if [ "$4" = self ]; then
+    signer="-key $1.key"
+  else
+    signer="-CA $4.crt -CAkey $4.key"
+  fi
+  # shellcheck disable=SC2086
+  openssl x509 -req -in "$1.csr" $signer $5 -days 3650 -set_serial "$6" -extfile "$1.ext" -out "$1.crt"
+  rm "$1.csr" "$1.ext"
+}
+CA_EXT="basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
+leaf_ext() {
+  printf "subjectAltName=DNS:%s\nkeyUsage=critical,digitalSignature\nbasicConstraints=critical,CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n" "$1"
+}
+
+# ECDSA P-256 leaf, ECDSA P-384 intermediate signed with RSA-PSS, RSA-3072 root; all three are sent
+issue chain-root "/CN=Example Chain Root" rsa:3072 self -sha384 0x0a01 "$CA_EXT"
+issue chain-int "/CN=Example Chain Intermediate" "ec -pkeyopt ec_paramgen_curve:P-384" chain-root \
+  "-sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32" 0x0a02 "${CA_EXT}basicConstraints=critical,CA:TRUE,pathlen:0\n"
+issue chain-leaf "/CN=chain.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" chain-int -sha384 0x0a03 "$(leaf_ext chain.example.com)"
+mv chain-leaf.key deep-chain.key
+cat chain-leaf.crt chain-int.crt chain-root.crt > deep-chain.crt
+
+# self-signed CA certificate used as the server certificate
+issue ca-leaf "/CN=ca-leaf.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0b01 \
+  "subjectAltName=DNS:ca-leaf.example.com\n$CA_EXT"
+
+# leaf, int2 and int1 sent without their root, so every certificate has a different AKI
+issue noroot-root "/CN=Example No Root Root" rsa:2048 self -sha256 0x0c01 "$CA_EXT"
+issue noroot-int1 "/CN=Example No Root Int1" "ec -pkeyopt ec_paramgen_curve:P-384" noroot-root -sha256 0x0c02 "$CA_EXT"
+issue noroot-int2 "/CN=Example No Root Int2" "ec -pkeyopt ec_paramgen_curve:P-256" noroot-int1 -sha384 0x0c03 "$CA_EXT"
+issue noroot-leaf "/CN=noroot.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" noroot-int2 -sha256 0x0c04 "$(leaf_ext noroot.example.com)"
+mv noroot-leaf.key noroot-chain.key
+cat noroot-leaf.crt noroot-int2.crt noroot-int1.crt > noroot-chain.crt
+
+# leaf and four intermediates without their root, more CAs than the chain array holds
+issue long-root "/CN=Example Long Root" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0d01 "$CA_EXT"
+issue long-int1 "/CN=Example Long Int1" rsa:2048 long-root -sha256 0x0d02 "$CA_EXT"
+issue long-int2 "/CN=Example Long Int2" "ec -pkeyopt ec_paramgen_curve:P-384" long-int1 -sha256 0x0d03 "$CA_EXT"
+issue long-int3 "/CN=Example Long Int3" "ec -pkeyopt ec_paramgen_curve:P-256" long-int2 -sha384 0x0d04 "$CA_EXT"
+issue long-int4 "/CN=Example Long Int4" "ec -pkeyopt ec_paramgen_curve:P-256" long-int3 -sha256 0x0d05 "$CA_EXT"
+issue long-leaf "/CN=long.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" long-int4 -sha256 0x0d06 "$(leaf_ext long.example.com)"
+mv long-leaf.key long-chain.key
+cat long-leaf.crt long-int4.crt long-int3.crt long-int2.crt long-int1.crt > long-chain.crt
+
+# CA that issues the client certificate of the mTLS test
+issue mtls-client-ca "/CN=Example mTLS Client CA" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0e01 "$CA_EXT"
+issue mtls-client "/CN=client.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" mtls-client-ca -sha256 0x0e02 \
+  "keyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\nbasicConstraints=critical,CA:FALSE\n"
+rm mtls-client-ca.key
+
+rm chain-*.crt chain-*.key
+rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf.crt

@@ -40,6 +40,8 @@ type Options struct {
 	SlowResponse        time.Duration
 	CertPath            string
 	KeyPath             string
+	// ClientCAPath makes the Python TLS server require a client certificate issued by this CA
+	ClientCAPath string
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

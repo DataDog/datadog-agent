@@ -5374,8 +5374,10 @@ type tlsCertTestCase struct {
 	serverAddr string
 	certFile   string
 	keyFile    string
-	expected   network.CertInfo
-	tags       []string
+	// clientCAFile makes the server require a client certificate, which the client sends
+	clientCAFile string
+	expected     network.CertInfo
+	tags         []string
 }
 
 func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
@@ -5475,6 +5477,87 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_cert_signature_algorithm:ecdsa-sha256",
 			},
 		},
+		// leaf, int2 and int1 sent without the root: the leaf's AKI is int2's key and the top AKI
+		// is the root's
+		"chain without root": {
+			serverAddr: "127.0.0.1:8006",
+			certFile:   "noroot-chain.crt",
+			keyFile:    "noroot-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0c04",
+				Domain:       "noroot.example.com",
+				Validity:     leafValidity(t, "noroot-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "6c2a183805eb302f36de413d46a0d60820d4a696",
+				ChainTopAKI:  "7e921778b63c3c4575556ebf37524ebc40d27d14",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
+		// leaf and four intermediates: the depth counts all of them, the chain keeps the first
+		// three, and the top AKI comes from the last one sent
+		"chain longer than the array": {
+			serverAddr: "127.0.0.1:8007",
+			certFile:   "long-chain.crt",
+			keyFile:    "long-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "0d06",
+				Domain:       "long.example.com",
+				Validity:     leafValidity(t, "long-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "d2f5d0a15da20ee5ff16571213eda85ae98ae56a",
+				ChainTopAKI:  "f00912b9b4fb9ecd1cf0baf8795f2eefbbea47bb",
+				ChainDepth:   4,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha256",
+			},
+		},
+		// mTLS server issuing TLS 1.3 session tickets: the tickets and the client's certificate
+		// come after the server's flight, and the connection keeps the server's own leaf
+		"mtls server with tickets": {
+			serverAddr:   "127.0.0.1:8008",
+			certFile:     "example.com.crt",
+			keyFile:      "example.com.key",
+			clientCAFile: "mtls-client-ca.crt",
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
 	}
 }
 
@@ -5512,11 +5595,15 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 
 	tr := setupTracer(t, cfg)
 
-	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, usmtestutil.Options{
+	opts := usmtestutil.Options{
 		EnableTLS: true,
 		CertPath:  certTestdataPath(t, tc.certFile),
 		KeyPath:   certTestdataPath(t, tc.keyFile),
-	})
+	}
+	if tc.clientCAFile != "" {
+		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
+	}
+	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
 
 	// The cert is captured only if both the libssl uprobes (SSL_do_handshake etc.) and the
 	// libcrypto uprobes (i2d_X509) are in place before the handshake. The attacher registers
@@ -5556,6 +5643,19 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 	}
 }
 
+// tlsCertClientConfig skips server verification and, for mTLS cases, sends the client certificate
+func tlsCertClientConfig(t *testing.T, tc tlsCertTestCase) *tls.Config {
+	cfg := &tls.Config{InsecureSkipVerify: true}
+	if tc.clientCAFile != "" {
+		cert, err := tls.LoadX509KeyPair(certTestdataPath(t, "mtls-client.crt"), certTestdataPath(t, "mtls-client.key"))
+		require.NoError(t, err)
+		cfg.Certificates = []tls.Certificate{cert}
+		cfg.MinVersion = tls.VersionTLS13
+		cfg.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+	}
+	return cfg
+}
+
 func (s *TracerSuite) TestTLSCertParsing() {
 	t := s.T()
 
@@ -5563,7 +5663,7 @@ func (s *TracerSuite) TestTLSCertParsing() {
 		t.Run(name, func(t *testing.T) {
 			t.Run("closed connection", func(t *testing.T) {
 				transport := &http.Transport{
-					TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+					TLSClientConfig:   tlsCertClientConfig(t, tc),
 					DisableKeepAlives: true,
 				}
 				client := &http.Client{Transport: transport}
@@ -5575,7 +5675,7 @@ func (s *TracerSuite) TestTLSCertParsing() {
 
 			t.Run("long-lived connection", func(t *testing.T) {
 				transport := &http.Transport{
-					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+					TLSClientConfig: tlsCertClientConfig(t, tc),
 				}
 				client := &http.Client{Transport: transport}
 

@@ -140,6 +140,7 @@ type ebpfTracer struct {
 	ebpfTelemetryMap        *maps.GenericMap[uint32, netebpf.Telemetry]
 	tcpFailuresTelemetryMap *maps.GenericMap[int32, uint64]
 	sslCertInfoMap          *maps.GenericMap[uint64, netebpf.CertItem]
+	sslCertLastSeenMap      *maps.GenericMap[uint64, uint64]
 	config                  *config.Config
 
 	// tcp_close events
@@ -464,6 +465,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		tr.sslCertInfoMap, err = maps.GetMap[uint64, netebpf.CertItem](m.Manager, probes.SSLCertInfoMap)
 		if err != nil {
 			log.Warnf("error retrieving ssl cert info map: %s", err)
+		}
+		tr.sslCertLastSeenMap, err = maps.GetMap[uint64, uint64](m.Manager, probes.SSLCertLastSeenMap)
+		if err != nil {
+			log.Warnf("error retrieving ssl cert last seen map: %s", err)
 		}
 	}
 
@@ -1101,6 +1106,12 @@ func (t *ebpfTracer) getTCPRetransmits(tuple *netebpf.ConnTuple, seen map[netebp
 // getSSLCertInfoOnce looks up a cert, refreshing its timestamp only the first time it is seen in
 // a connections check
 func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, refreshed map[uint64]struct{}) unique.Handle[network.CertInfo] {
+	return lookupCertOnce(certID, refreshed, t.getSSLCertInfo)
+}
+
+// lookupCertOnce calls lookup for a nonzero cert ID, asking it to refresh the cert only the first
+// time the ID is in refreshed
+func lookupCertOnce(certID uint64, refreshed map[uint64]struct{}, lookup lookupCertCb) unique.Handle[network.CertInfo] {
 	if certID == 0 {
 		return unique.Handle[network.CertInfo]{}
 	}
@@ -1108,7 +1119,7 @@ func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, refreshed map[uint64]stru
 	if !seen {
 		refreshed[certID] = struct{}{}
 	}
-	return t.getSSLCertInfo(certID, !seen)
+	return lookup(certID, !seen)
 }
 
 func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error) {
@@ -1131,19 +1142,19 @@ func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error)
 	return &certItem, nil
 }
 
-func (t *ebpfTracer) refreshCertTimestamp(certID uint64, certItem *netebpf.CertItem) error {
+// refreshCertTimestamp marks the cert as seen now, so the map cleaner keeps it. It never writes
+// ssl_cert_info, which the uprobes may be republishing at the same time.
+func (t *ebpfTracer) refreshCertTimestamp(certID uint64) error {
+	if t.sslCertLastSeenMap == nil {
+		return nil
+	}
 	now, err := ddebpf.NowNanoseconds()
 	if err != nil {
 		return fmt.Errorf("refreshCert failed to get NowNanoseconds: %w", err)
 	}
 
-	certItem.Timestamp = uint64(now)
-	err = t.sslCertInfoMap.Update(&certID, certItem, ebpf.UpdateExist)
-	if err != nil {
-		// the map cleaner swiped this key out from under us?
-		if err == ebpf.ErrKeyNotExist {
-			return fmt.Errorf("tried to refresh timestamp for certID=%d but it was already deleted", certID)
-		}
+	lastSeen := uint64(now)
+	if err := t.sslCertLastSeenMap.Update(&certID, &lastSeen, ebpf.UpdateAny); err != nil {
 		return fmt.Errorf("failed to refresh timestamp for certID=%d: %w", certID, err)
 	}
 	return nil
@@ -1163,7 +1174,7 @@ func (t *ebpfTracer) getSSLCertInfo(certID uint64, refreshTimestamp bool) unique
 	certInfo.FromCertItem(certItem)
 
 	if refreshTimestamp {
-		err := t.refreshCertTimestamp(certID, certItem)
+		err := t.refreshCertTimestamp(certID)
 		if err != nil {
 			log.Warnf("getSSLCertInfoAndRefresh failed to refreshCert: %s", err)
 		}

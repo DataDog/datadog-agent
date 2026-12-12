@@ -169,8 +169,11 @@ type SSLHandshakeKey struct {
 	Side uint64
 }
 type SSLHandshakeState struct {
-	Item CertItem
-	Id   uint64
+	Item      CertItem
+	Id        uint64
+	Published uint8
+	Reported  uint8
+	X_pad     [6]uint8
 }
 type CertKeyID struct {
 	Len  uint8

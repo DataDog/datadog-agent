@@ -129,7 +129,7 @@ typedef struct {
     cert_algs_t algs;
     // AKI of the leaf
     cert_key_id_t aki;
-    // AKI of the last certificate sent, the leaf's when no chain was sent
+    // AKI of the last certificate sent that has one, the leaf's when no chain was sent
     cert_key_id_t top_aki;
     // algorithms of the first certificates after the leaf, in wire order.
     // An entry with an empty key_algorithm could not be parsed.
@@ -153,8 +153,13 @@ typedef struct {
 
 typedef struct {
     cert_item_t cert_item;
-    // 0 when the leaf couldn't be parsed; the flight is then dropped when reported
+    // 0 when the leaf couldn't be parsed; the flight is then never published
     cert_id_t cert_id;
+    // the flight is in ssl_cert_info, as of its last certificate
+    __u8 published;
+    // a connection points at the flight
+    __u8 reported;
+    __u8 _pad[6];
 } ssl_handshake_state_t;
 
 // per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack

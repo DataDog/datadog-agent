@@ -11,6 +11,7 @@
 
 
 #include "bpf_telemetry.h"
+#include "tracer/telemetry.h"
 #include "tls-certs-maps.h"
 
 // This file performs ssl_certs_statem_args bookkeeping for functions that enter the SSL state machine
@@ -23,9 +24,48 @@ static __always_inline void enter_state_machine(const char *probe, void *ssl_ctx
     bpf_map_update_with_telemetry(ssl_certs_statem_args, &pid_tgid, &ssl_ctx, BPF_ANY);
 }
 
+// Writes a flight to ssl_cert_info, where userspace reads it, unless it is already there.
+// A failed write isn't retried.
+static __always_inline void SSL_publish_state(ssl_handshake_state_t *state) {
+    cert_id_t cert_id = state->cert_id;
+    if (!state->published && cert_id) {
+        __u64 now = bpf_ktime_get_ns();
+        state->cert_item.timestamp = now;
+        if (bpf_map_update_with_telemetry(ssl_cert_info, &cert_id, &state->cert_item, BPF_ANY)) {
+            increment_telemetry_count(tls_cert_info_update_failed);
+        }
+        bpf_map_update_with_telemetry(ssl_cert_last_seen, &cert_id, &now, BPF_ANY);
+    }
+    state->published = 1;
+}
+
+// Publishes the side's flight. A flight is only added to within one call into the state
+// machine, so it is complete when that call returns, and a reader never sees a partial chain.
+// The state is deleted once a connection points at it.
+static __always_inline void SSL_publish_cert_side(void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
+    if (!state) {
+        return;
+    }
+
+    SSL_publish_state(state);
+
+    if (state->reported) {
+        bpf_map_delete_elem(&ssl_handshake_state, &key);
+    }
+}
+
 static __always_inline void exit_state_machine(const char *probe) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     log_debug("%s: pid=%u tgid=%u", probe, PID_FROM(pid_tgid), TGID_FROM(pid_tgid));
+
+    void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
+    if (ssl_ctx_mapval) {
+        void *ssl_ctx = *ssl_ctx_mapval;
+        SSL_publish_cert_side(ssl_ctx, CERT_SIDE_LOCAL);
+        SSL_publish_cert_side(ssl_ctx, CERT_SIDE_PEER);
+    }
     bpf_map_delete_elem(&ssl_certs_statem_args, &pid_tgid);
 }
 

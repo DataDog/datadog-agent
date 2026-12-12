@@ -8,12 +8,13 @@
 ---
 enhancements:
   - |
-    TLS certificate collection in Cloud Network Monitoring now records every
-    certificate a process sends, in wire order, so the first certificate is
-    always taken as the leaf and a CA certificate after it is no longer dropped.
-    It reads RSA-PSS signature hashes, version 1 certificates, and certificates
-    with more than 24 extensions, and names SHA-1, MD5, DSA, secp256k1, and
-    Brainpool algorithms. The new ``network_config.cert_collection_max_tracked_certs``
+    TLS certificate collection in Cloud Network Monitoring now takes the first
+    certificate a server sends as its certificate, so a CA certificate used as
+    the server certificate is reported, and records the algorithms and the
+    authority key identifiers of the chain sent after it. It reads RSA-PSS
+    signature hashes, version 1 certificates, and certificates with more than
+    24 extensions, and names SHA-1, MD5, DSA, secp256k1, and Brainpool
+    algorithms. The new ``network_config.cert_collection_max_tracked_certs``
     setting (default 4096) sizes the certificate map.
 upgrade:
   - |

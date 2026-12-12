@@ -9,6 +9,9 @@ BPF_HASH_MAP(ssl_certs_i2d_X509_args, __u64, i2d_X509_args_t, 1)
 
 BPF_HASH_MAP(ssl_handshake_state, ssl_handshake_key_t, ssl_handshake_state_t, 1)
 BPF_HASH_MAP(ssl_cert_info, cert_id_t, cert_item_t, 1)
+// when each flight in ssl_cert_info was last published or seen by userspace, so that userspace
+// keeps a flight alive without writing it
+BPF_HASH_MAP(ssl_cert_last_seen, cert_id_t, __u64, 1)
 
 // Kernels before 4.7 do not know about per-cpu array maps. Cert collection needs 5.4+,
 // so the placeholder array below is never used.

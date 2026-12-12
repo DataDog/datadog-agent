@@ -137,6 +137,10 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	options.MapSpecEditors[probes.SSLCertLastSeenMap] = manager.MapSpecEditor{
+		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
+		EditorFlag: manager.EditMaxEntries,
+	}
 
 	schedExitIDPair := IDPairFromFuncName(probes.RawTracepointSchedProcessExit)
 	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: schedExitIDPair})
@@ -151,6 +155,7 @@ type SSLCertsProgram struct {
 	attacher                 *uprobes.UprobeAttacher
 	handshakeStateMapCleaner *ddebpf.MapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState]
 	sslCertInfoMapCleaner    *ddebpf.MapCleaner[uint64, netebpf.CertItem]
+	certLastSeenMapCleaner   *ddebpf.MapCleaner[uint64, uint64]
 }
 
 // NewSSLCertsProgram creates an SSLCertsProgram for the given ebpf manager
@@ -219,7 +224,7 @@ const (
 	// handshakes should finish quickly, ten seconds is fine.
 	handshakeStateTTL = 10 * time.Second
 	// certs need to hang around for a while until connections aren't referencing its ID anymore.
-	// the connections check will renew the timestamp for long-lived connections every 30s
+	// the connections check renews the last-seen time for long-lived connections every 30s
 	certItemTTL = 2 * time.Minute
 )
 
@@ -249,18 +254,40 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to get map: %w", err)
 	}
 
+	lastSeenObj, _, err := p.ebpfManager.GetMap(probes.SSLCertLastSeenMap)
+	if err != nil {
+		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to get last seen map: %w", err)
+	}
+
 	p.sslCertInfoMapCleaner, err = ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, probes.SSLCertInfoMap, CNMModuleName)
 	if err != nil {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create cleaner: %w", err)
 	}
+	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, certID uint64, val netebpf.CertItem) bool {
+		var lastSeen uint64
+		if err := lastSeenObj.Lookup(&certID, &lastSeen); err != nil {
+			lastSeen = 0
+		}
+		return certExpired(now, val.Timestamp, lastSeen)
+	})
 
-	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.CertItem) bool {
-		ts := int64(val.Timestamp)
-		expired := ts > 0 && now-ts > certItemTTL.Nanoseconds()
-		return expired
+	// entries whose cert is gone, for instance refreshed just as the cert expired
+	p.certLastSeenMapCleaner, err = ddebpf.NewMapCleaner[uint64, uint64](lastSeenObj, defaultMapCleanerBatchSize, probes.SSLCertLastSeenMap, CNMModuleName)
+	if err != nil {
+		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create last seen cleaner: %w", err)
+	}
+	p.certLastSeenMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, lastSeen uint64) bool {
+		return certExpired(now, lastSeen, 0)
 	})
 
 	return nil
+}
+
+// certExpired reports whether a cert published at publishedAt and last seen at lastSeen (both
+// monotonic nanoseconds, 0 when unknown) has outlived certItemTTL
+func certExpired(now int64, publishedAt, lastSeen uint64) bool {
+	ts := int64(max(publishedAt, lastSeen))
+	return ts > 0 && now-ts > certItemTTL.Nanoseconds()
 }
 
 // Start starts the attachment process
@@ -271,6 +298,7 @@ func (p *SSLCertsProgram) Start() error {
 // Stop shuts down the attacher
 func (p *SSLCertsProgram) Stop() {
 	p.sslCertInfoMapCleaner.Stop()
+	p.certLastSeenMapCleaner.Stop()
 	p.handshakeStateMapCleaner.Stop()
 	p.attacher.Stop()
 }

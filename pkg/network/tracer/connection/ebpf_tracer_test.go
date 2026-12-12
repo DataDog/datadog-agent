@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"maps"
 	"testing"
+	"unique"
 	"unsafe"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -24,6 +25,7 @@ import (
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
@@ -500,4 +502,35 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+// TestLookupCertOnce checks that a connections check refreshes each cert once, on its first lookup
+func TestLookupCertOnce(t *testing.T) {
+	type call struct {
+		certID  uint64
+		refresh bool
+	}
+	var calls []call
+	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
+		calls = append(calls, call{certID, refresh})
+		return unique.Make(network.CertInfo{SerialNumber: fmt.Sprintf("%x", certID)})
+	}
+
+	refreshed := map[uint64]struct{}{}
+
+	// ID 0 is a connection without a cert
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(0, refreshed, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, refreshed)
+
+	assert.Equal(t, "1", lookupCertOnce(1, refreshed, lookup).Value().SerialNumber)
+	assert.Equal(t, "1", lookupCertOnce(1, refreshed, lookup).Value().SerialNumber)
+	assert.Equal(t, "2", lookupCertOnce(2, refreshed, lookup).Value().SerialNumber)
+	assert.Equal(t, []call{{1, true}, {1, false}, {2, true}}, calls)
+
+	// the next check refreshes again
+	calls = nil
+	refreshed = map[uint64]struct{}{}
+	lookupCertOnce(1, refreshed, lookup)
+	assert.Equal(t, []call{{1, true}}, calls)
 }
