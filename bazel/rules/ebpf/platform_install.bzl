@@ -6,7 +6,13 @@ keeps the installer on the host.
 """
 
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:providers.bzl", "PackageFilegroupInfo", "PackageFilesInfo")
+load(
+    "@rules_pkg//pkg:providers.bzl",
+    "PackageDirsInfo",
+    "PackageFilegroupInfo",
+    "PackageFilesInfo",
+    "PackageSymlinkInfo",
+)
 
 _PLATFORMS = {
     "arm64": "//bazel/platforms:linux_arm64",
@@ -22,24 +28,44 @@ _platform_transition = transition(
     outputs = ["//command_line_option:platforms"],
 )
 
-def _platform_pkg_files_impl(ctx):
+def _platform_pkg_filegroup_impl(ctx):
+    pkg_files = []
+    pkg_dirs = []
+    pkg_symlinks = []
+    for src in ctx.attr.srcs:
+        if PackageFilegroupInfo in src:
+            fg = src[PackageFilegroupInfo]
+            pkg_files.extend(fg.pkg_files)
+            pkg_dirs.extend(fg.pkg_dirs)
+            pkg_symlinks.extend(fg.pkg_symlinks)
+        if PackageFilesInfo in src:
+            pkg_files.append((src[PackageFilesInfo], src.label))
+        if PackageDirsInfo in src:
+            pkg_dirs.append((src[PackageDirsInfo], src.label))
+        if PackageSymlinkInfo in src:
+            pkg_symlinks.append((src[PackageSymlinkInfo], src.label))
     return [
         PackageFilegroupInfo(
-            pkg_files = [(src[PackageFilesInfo], src.label) for src in ctx.attr.srcs],
-            pkg_dirs = [],
-            pkg_symlinks = [],
+            pkg_files = pkg_files,
+            pkg_dirs = pkg_dirs,
+            pkg_symlinks = pkg_symlinks,
         ),
         DefaultInfo(files = depset(transitive = [src[DefaultInfo].files for src in ctx.attr.srcs])),
     ]
 
-_platform_pkg_files = rule(
-    implementation = _platform_pkg_files_impl,
+platform_pkg_filegroup = rule(
+    implementation = _platform_pkg_filegroup_impl,
     attrs = {
         "srcs": attr.label_list(
             mandatory = True,
-            providers = [PackageFilesInfo],
+            providers = [
+                [PackageFilesInfo],
+                [PackageFilegroupInfo],
+                [PackageDirsInfo],
+                [PackageSymlinkInfo],
+            ],
             cfg = _platform_transition,
-            doc = "pkg_files targets, built for `platform`.",
+            doc = "rules_pkg packaging targets, built for `platform`.",
         ),
         "platform": attr.label(
             mandatory = True,
@@ -47,7 +73,7 @@ _platform_pkg_files = rule(
             doc = "Platform the srcs are built for.",
         ),
     },
-    doc = "Re-exports pkg_files targets built for another platform.",
+    doc = "Re-exports rules_pkg packaging targets built for another platform.",
 )
 
 def ebpf_pkg_install(name, srcs, **kwargs):
@@ -57,12 +83,12 @@ def ebpf_pkg_install(name, srcs, **kwargs):
 
     Args:
       name: name of the native install, and prefix of the per-CPU ones.
-      srcs: pkg_files targets to install.
+      srcs: rules_pkg targets to install.
       **kwargs: forwarded to pkg_install.
     """
     pkg_install(name = name, srcs = srcs, **kwargs)
     for cpu, platform in _PLATFORMS.items():
-        _platform_pkg_files(
+        platform_pkg_filegroup(
             name = "{}_{}_payload".format(name, cpu),
             srcs = srcs,
             platform = platform,

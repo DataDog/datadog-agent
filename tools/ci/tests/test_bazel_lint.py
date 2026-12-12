@@ -58,13 +58,14 @@ def _init_git_repo(repo: Path) -> dict[str, str]:
 
 
 class ChecksRegistryTests(unittest.TestCase):
-    def test_single_ordered_checks_dict_defines_all_six_checks(self) -> None:
+    def test_single_ordered_checks_dict_defines_all_checks(self) -> None:
         self.assertEqual(
             list(bazel_lint.CHECKS),
             [
                 "bazel:mod-deps",
                 "bazel:mod-tidy",
                 "bazel:query-missing-manual-tags",
+                "bazel:query-missing-kmt-tests",
                 "bazel:run-buildifier-test",
                 "bazel:run-gazelle",
                 "bazel:run-go-mod-tidy",
@@ -248,6 +249,10 @@ class UnscopedGitDiffGuardTests(unittest.TestCase):
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!/usr/bin/env bash
+if [ "$1" = "query" ] && [ "$3" = "--output=package" ]; then
+  echo "pkg/ebpf"
+  exit 0
+fi
 if [ "$1" = "mod" ] && [ "$2" = "deps" ]; then
   echo "unexpected modification" >> {shlex.quote(str(repo / "tracked_unrelated.txt"))}
   exit 0
@@ -322,6 +327,10 @@ exit 0
             _write_executable(
                 fake_bin / "bazel",
                 f"""#!/usr/bin/env bash
+if [ "$1" = "query" ] && [ "$3" = "--output=package" ]; then
+  echo "pkg/ebpf"
+  exit 0
+fi
 if [ "$1" = "mod" ] && [ "$2" = "tidy" ]; then
   echo "# partial edit before failure" >> {shlex.quote(str(repo / "MODULE.bazel"))}
   echo "mod tidy failed mid-run" >&2
@@ -374,6 +383,63 @@ class QueryAndParallelExecutionTests(unittest.TestCase):
                 rc = bazel_lint.run_query_missing_manual_tags(ctx, log)
                 self.assertEqual(rc, 7)
                 self.assertIn("query syntax error", log.getvalue())
+
+    def test_query_missing_kmt_tests_outcomes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            ctx = bazel_lint.CheckContext(workspace=tmp, launchers={}, launcher_errors={})
+
+            # Pass: all eligible Linux packages are bundled (non-Linux allowlisted package ignored).
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!{sys.executable}
+import sys
+if "sysprobe_testsuites" in sys.argv[2]:
+    print("pkg/ebpf")
+else:
+    print("pkg/ebpf")
+    print("pkg/network/tracer/connection/nstat")
+""",
+            )
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_kmt_tests(ctx, log), 0)
+
+            # Fail: newly added package missing from //bazel/kmt:sysprobe_testsuites.
+            _write_executable(
+                fake_bin / "bazel",
+                f"""#!{sys.executable}
+import sys
+if "sysprobe_testsuites" in sys.argv[2]:
+    print("pkg/ebpf")
+else:
+    print("pkg/ebpf")
+    print("pkg/ebpf/newpkg")
+""",
+            )
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_kmt_tests(ctx, log), 1)
+                self.assertIn("pkg/ebpf/newpkg", log.getvalue())
+
+            # Fail closed on malformed output, empty bundled set, or non-zero query exit.
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\necho 'INFO: unexpected banner'\nexit 0\n")
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_kmt_tests(ctx, log), 1)
+                self.assertIn("unexpected bazel query --output=package line", log.getvalue())
+
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\nexit 0\n")
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_kmt_tests(ctx, log), 1)
+                self.assertIn("empty package set", log.getvalue())
+
+            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\necho 'query failed' >&2\nexit 7\n")
+            with mock.patch.dict(os.environ, {"PATH": f"{fake_bin}:{os.environ['PATH']}"}):
+                log = io.StringIO()
+                self.assertEqual(bazel_lint.run_query_missing_kmt_tests(ctx, log), 7)
+                self.assertIn("query failed", log.getvalue())
 
     def test_run_all_checks_runs_all_to_completion_and_respects_buildifier_barrier(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -451,6 +517,9 @@ exit 0
 case "$1" in
   query)
     echo "query:run" >> {shlex.quote(str(events_log))}
+    if [ "$3" = "--output=package" ]; then
+      echo "pkg/ebpf"
+    fi
     exit 0
     ;;
   mod)
@@ -536,6 +605,8 @@ if cmd == "run":
 if cmd == "query":
     with events.open("a", encoding="utf-8") as f:
         f.write("query:run\\n")
+    if "--output=package" in args:
+        print("pkg/ebpf")
     sys.exit(0)
 if cmd == "mod":
     with events.open("a", encoding="utf-8") as f:
@@ -571,7 +642,7 @@ sys.exit(0)
         self.assertNotIn("tool://:gazelle", events)
         for independent in ("query:run", "mod_deps:run", "mod_tidy:run"):
             self.assertIn(independent, events)
-        self.assertIn("5/6 passed, 1 failed", out)
+        self.assertIn("6/7 passed, 1 failed", out)
         self.assertIn("bazel run //:gazelle && dda inv go.write-tag-manifest", out)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
 
@@ -580,7 +651,7 @@ sys.exit(0)
         self.assertEqual(rc, 1)
         for independent in ("query:run", "mod_deps:run", "mod_tidy:run"):
             self.assertIn(independent, events)
-        self.assertIn("3/6 passed, 3 failed", out)
+        self.assertIn("4/7 passed, 3 failed", out)
         self.assertIn("Blocked: failed to prepare //bazel/buildifier:test.", out)
         self.assertIn("Blocked: failed to prepare //:gazelle.", out)
         self.assertIn("Blocked: failed to prepare //:go_mod_tidy_all.", out)
@@ -591,7 +662,10 @@ sys.exit(0)
             repo = root / "repo"
             _init_git_repo(repo)
             fake_bin = root / "bin"
-            _write_executable(fake_bin / "bazel", "#!/usr/bin/env bash\nexit 0\n")
+            _write_executable(
+                fake_bin / "bazel",
+                '#!/usr/bin/env bash\nif [ "$1" = "query" ] && [ "$3" = "--output=package" ]; then echo "pkg/ebpf"; fi\nexit 0\n',
+            )
 
             launchers = {
                 spec.target: _write_executable(root / "scripts" / spec.script_name, "#!/usr/bin/env bash\nexit 0\n")

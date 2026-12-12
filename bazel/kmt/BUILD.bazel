@@ -1,0 +1,380 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_list_flag")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_files")
+load(":defs.bzl", "kmt_bundle_targets", "kmt_sysprobe_testdata", "kmt_sysprobe_testsuites", "kmt_testsuite_files")
+
+# Optional comma-separated package filters (exact paths or /... subtrees) for
+# staging a subset of SYSPROBE_TEST_TARGETS without building the rest.
+string_list_flag(
+    name = "packages",
+    build_setting_default = [],
+)
+
+# Canonical Linux KMT system-probe test targets matching TEST_PACKAGES_LIST
+# in tasks/system_probe.py. Keep sorted; tools/ci/bazel_lint.py checks that
+# every eligible test package under those roots is listed here.
+SYSPROBE_TEST_TARGETS = [
+    "//cmd/system-probe/modules:modules_test_bpf_nvml",
+    "//comp/metadata/inventoryagent/fx:fx_test_bpf",
+    "//comp/metadata/inventoryagent/impl:impl_test_bpf",
+    "//pkg/collector/corechecks/ebpf/probe/ebpfcheck:ebpfcheck_test_bpf",
+    "//pkg/collector/corechecks/ebpf/probe/noisyneighbor:noisyneighbor_test_bpf",
+    "//pkg/collector/corechecks/ebpf/probe/oomkill:oomkill_test_bpf",
+    "//pkg/collector/corechecks/ebpf/probe/tcpqueuelength:tcpqueuelength_test_bpf",
+    "//pkg/discovery/module:module_test_bpf",
+    "//pkg/discovery/module/splite:splite_test",
+    "//pkg/dyninst:dyninst_test_bpf",
+    "//pkg/dyninst/actuator:actuator_test_bpf",
+    "//pkg/dyninst/compiler:compiler_test_bpf",
+    "//pkg/dyninst/decode:decode_test_bpf",
+    "//pkg/dyninst/dwarf/loclist:loclist_test_bpf",
+    "//pkg/dyninst/ebpf/stackbudget:stackbudget_test",
+    "//pkg/dyninst/eventbuf:eventbuf_test_bpf",
+    "//pkg/dyninst/exprlang:exprlang_test_bpf",
+    "//pkg/dyninst/gosym:gosym_test_bpf",
+    "//pkg/dyninst/gosymname:gosymname_test",
+    "//pkg/dyninst/gotype:gotype_test_bpf",
+    "//pkg/dyninst/htlhash:htlhash_test_bpf",
+    "//pkg/dyninst/ir:ir_test_bpf",
+    "//pkg/dyninst/irgen:irgen_test_bpf",
+    "//pkg/dyninst/irprinter:irprinter_test_bpf",
+    "//pkg/dyninst/jsonprune:jsonprune_test_bpf",
+    "//pkg/dyninst/loader:loader_test_bpf",
+    "//pkg/dyninst/module:module_test_bpf",
+    "//pkg/dyninst/object:object_test_bpf",
+    "//pkg/dyninst/output:output_test_bpf",
+    "//pkg/dyninst/procsubscribe:procsubscribe_test_bpf",
+    "//pkg/dyninst/procsubscribe/procscan:procscan_test_bpf",
+    "//pkg/dyninst/rcjson:rcjson_test_bpf",
+    "//pkg/dyninst/redaction:redaction_test_bpf",
+    "//pkg/dyninst/symdb:symdb_test_bpf",
+    "//pkg/dyninst/symdb/cli:cli_test_bpf",
+    "//pkg/dyninst/symdb/symdbprinter:symdbprinter_test_bpf",
+    "//pkg/dyninst/symdb/uploader:uploader_test_bpf",
+    "//pkg/dyninst/testprogs:testprogs_test_bpf",
+    "//pkg/dyninst/trietest:trietest_test_bpf",
+    "//pkg/dyninst/uploader:uploader_test_bpf",
+    "//pkg/ebpf:ebpf_test_bpf",
+    "//pkg/ebpf/btf:btf_test_bpf",
+    "//pkg/ebpf/bytecode:bytecode_test",
+    "//pkg/ebpf/bytecode/runtime:runtime_test_bpf",
+    "//pkg/ebpf/cgo:cgo_test",
+    "//pkg/ebpf/compiler:compiler_test_bpf",
+    "//pkg/ebpf/ebpftest:ebpftest_test_bpf",
+    "//pkg/ebpf/features:features_test_bpf",
+    "//pkg/ebpf/ksyms:ksyms_test",
+    "//pkg/ebpf/lockcontention:lockcontention_test_bpf",
+    "//pkg/ebpf/maps:maps_test_bpf",
+    "//pkg/ebpf/modifiers:modifiers_test_bpf",
+    "//pkg/ebpf/telemetry:telemetry_test_bpf",
+    "//pkg/ebpf/uprobes:uprobes_test_bpf",
+    "//pkg/ebpf/verifier:verifier_test_bpf",
+    "//pkg/gpu/probe:probe_test_bpf_nvml",
+    "//pkg/logs/launchers/file:file_test_bpf",
+    "//pkg/network:network_test_bpf",
+    "//pkg/network/capture:capture_test_pcap",
+    "//pkg/network/config:config_test_bpf",
+    "//pkg/network/config/sysctl:sysctl_test",
+    "//pkg/network/containers:containers_test_bpf",
+    "//pkg/network/dns:dns_test_bpf",
+    "//pkg/network/ebpf:ebpf_test_bpf",
+    "//pkg/network/encoding:encoding_test_bpf",
+    "//pkg/network/encoding/marshal:marshal_test_bpf",
+    "//pkg/network/events:events_test_bpf",
+    "//pkg/network/filter:filter_test_bpf",
+    "//pkg/network/go/bininspect:bininspect_test",
+    "//pkg/network/go/binversion:binversion_test",
+    "//pkg/network/netlink:netlink_test_bpf",
+    "//pkg/network/protocols:protocols_test_bpf",
+    "//pkg/network/protocols/events:events_test_bpf",
+    "//pkg/network/protocols/http:http_test_bpf",
+    "//pkg/network/protocols/http/gotls:gotls_test_bpf",
+    "//pkg/network/protocols/http/testutil:testutil_test",
+    "//pkg/network/protocols/http2:http2_test_bpf",
+    "//pkg/network/protocols/kafka:kafka_test_bpf",
+    "//pkg/network/protocols/postgres:postgres_test_bpf",
+    "//pkg/network/protocols/postgres/ebpf:ebpf_test_bpf",
+    "//pkg/network/protocols/redis:redis_test_bpf",
+    "//pkg/network/protocols/telemetry:telemetry_test",
+    "//pkg/network/protocols/testutil:testutil_test",
+    "//pkg/network/protocols/tls:tls_test",
+    "//pkg/network/protocols/tls/gotls:gotls_test",
+    "//pkg/network/remoteservice:remoteservice_test",
+    "//pkg/network/sender:sender_test_bpf",
+    "//pkg/network/testutil:testutil_test",
+    "//pkg/network/tracer:tracer_test_bpf",
+    "//pkg/network/tracer/connection:connection_test_bpf",
+    "//pkg/network/tracer/connection/ebpfless:ebpfless_test_bpf",
+    "//pkg/network/tracer/connection/fentry:fentry_test_bpf",
+    "//pkg/network/tracer/connection/kprobe:kprobe_test_bpf",
+    "//pkg/network/tracer/connection/sk:sk_test_bpf",
+    "//pkg/network/tracer/connection/util:util_test_bpf",
+    "//pkg/network/tracer/networkfilter:networkfilter_test",
+    "//pkg/network/tracer/offsetguess:offsetguess_test_bpf",
+    "//pkg/network/tracer/testutil/proxy:proxy_test_bpf",
+    "//pkg/network/usm:usm_test_bpf",
+    "//pkg/network/usm/maps:maps_test_bpf",
+    "//pkg/network/usm/procnet:procnet_test_bpf",
+    "//pkg/network/usm/sharedlibraries:sharedlibraries_test_bpf",
+    "//pkg/network/usm/tests:tests_test_bpf",
+    "//pkg/network/usm/utils:utils_test_bpf",
+    "//pkg/privileged-logs/test:test_test_bpf",
+    "//pkg/process/monitor:monitor_test_bpf",
+    "//pkg/system-probe/config:config_test_bpf",
+    "//pkg/util/kernel:kernel_test_bpf",
+    "//pkg/util/kernel/headers:headers_test_bpf",
+    "//pkg/util/kernel/headers/download/apt:apt_test",
+    "//pkg/util/kernel/headers/download/extract:extract_test",
+    "//pkg/util/kernel/headers/download/rpm:rpm_test",
+    "//pkg/util/kernel/headers/download/rpm/dnfv2:dnfv2_test",
+    "//pkg/util/kernel/headers/download/rpm/dnfv2/internal/utils:utils_test",
+    "//pkg/util/kernel/headers/download/rpm/dnfv2/repo:repo_test",
+]
+
+# ── Common KMT tooling ────────────────────────────────────────────────────────
+
+pkg_files(
+    name = "kmt_testing_tools_bins",
+    srcs = [
+        "//pkg/ebpf/verifier/calculator",
+        "//test/new-e2e/system-probe/test-json-review",
+        "//test/new-e2e/system-probe/test-runner",
+        "//test/new-e2e/system-probe/vm-metrics",
+    ],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "opt/testing-tools",
+    renames = {
+        "//pkg/ebpf/verifier/calculator": "verifier-calculator",
+    },
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "kmt_go_tools_bins",
+    srcs = [
+        "//internal/tools:test2json",
+        "@tools_gotest_gotestsum//:gotestsum",
+    ],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "opt/testing-tools/go/bin",
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "kmt_testing_tools_data",
+    srcs = [
+        "//:.github/CODEOWNERS",
+        "//:flakes.yaml",
+    ],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "opt/testing-tools",
+    renames = {
+        "//:.github/CODEOWNERS": "CODEOWNERS",
+    },
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "kmt_clang_bpf",
+    srcs = ["//bazel/toolchains/llvm_bpf:clang-bpf"],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "opt/datadog-agent/embedded/bin",
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "kmt_micro_vm_init",
+    srcs = ["//test/new-e2e/system-probe:test/micro-vm-init.sh"],
+    attributes = pkg_attributes(mode = "0744"),
+    prefix = "opt",
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "kmt_runner_configs",
+    srcs = ["//test/new-e2e/system-probe/test-runner:config_files"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "opt",
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "kmt_common_files",
+    srcs = [
+        ":kmt_clang_bpf",
+        ":kmt_go_tools_bins",
+        ":kmt_micro_vm_init",
+        ":kmt_runner_configs",
+        ":kmt_testing_tools_bins",
+        ":kmt_testing_tools_data",
+    ],
+    tags = ["manual"],
+)
+
+# ── System-probe base files (required even under --packages filtering) ────────
+
+pkg_filegroup(
+    name = "sysprobe_ebpf_objects",
+    srcs = [
+        "//pkg/ebpf:install_co_re_objects",
+        "//pkg/ebpf:install_co_re_test_objects",
+        "//pkg/ebpf:install_prebuilt_objects",
+        "//pkg/ebpf:install_prebuilt_test_objects",
+    ],
+    prefix = "opt/system-probe-tests",
+    tags = ["manual"],
+)
+
+# KMT expects runtime .c bundles under build/<arch>/runtime/, unlike
+# //pkg/ebpf:install_runtime_sources which stages them under build/runtime/.
+pkg_files(
+    name = "sysprobe_ebpf_runtime_sources",
+    srcs = [
+        "//pkg/ebpf:runtime_sources",
+        "//pkg/ebpf:runtime_test_sources",
+    ],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = select({
+        "@platforms//cpu:aarch64": "opt/system-probe-tests/pkg/ebpf/bytecode/build/arm64/runtime",
+        "//conditions:default": "opt/system-probe-tests/pkg/ebpf/bytecode/build/x86_64/runtime",
+    }),
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "sysprobe_rust_binaries",
+    srcs = ["//pkg/discovery/module/rust:all_files"],
+    prefix = "opt/system-probe-tests/pkg/discovery/module/rust",
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "sysprobe_dyninst_testprogs",
+    srcs = ["//pkg/dyninst/testprogs/progs:testprogs_binaries"],
+    prefix = "opt/system-probe-tests/pkg/dyninst/testprogs",
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "sysprobe_gpu_cudasample",
+    srcs = ["//pkg/gpu/probe/testdata:cudasample"],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "opt/system-probe-tests/pkg/gpu/probe/testdata",
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "sysprobe_go_helpers",
+    srcs = [
+        "//pkg/discovery/module/testutil/fake_server",
+        "//pkg/ebpf/uprobes/testutil/standalone_attacher",
+        "//pkg/network/protocols/tls/gotls/testutil/gotls_client",
+        "//pkg/network/protocols/tls/gotls/testutil/gotls_server",
+        "//pkg/network/tracer/testutil/proxy/external_unix_proxy_server",
+        "//pkg/network/usm/sharedlibraries/testutil/fmapper",
+        "//pkg/network/usm/testutil/grpc/grpc_external_server",
+        "//pkg/network/usm/testutil/prefetch_file",
+    ],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "opt/system-probe-tests",
+    renames = {
+        "//pkg/discovery/module/testutil/fake_server": "pkg/discovery/module/testutil/fake_server/fake_server",
+        "//pkg/ebpf/uprobes/testutil/standalone_attacher": "pkg/ebpf/uprobes/testutil/standalone_attacher/standalone_attacher",
+        "//pkg/network/protocols/tls/gotls/testutil/gotls_client": "pkg/network/protocols/tls/gotls/testutil/gotls_client/gotls_client",
+        "//pkg/network/protocols/tls/gotls/testutil/gotls_server": "pkg/network/protocols/tls/gotls/testutil/gotls_server/gotls_server",
+        "//pkg/network/tracer/testutil/proxy/external_unix_proxy_server": "pkg/network/tracer/testutil/proxy/external_unix_proxy_server/external_unix_proxy_server",
+        "//pkg/network/usm/sharedlibraries/testutil/fmapper": "pkg/network/usm/sharedlibraries/testutil/fmapper/fmapper",
+        "//pkg/network/usm/testutil/grpc/grpc_external_server": "pkg/network/usm/testutil/grpc/grpc_external_server/grpc_external_server",
+        "//pkg/network/usm/testutil/prefetch_file": "pkg/network/usm/testutil/prefetch_file/prefetch_file",
+    },
+    tags = ["manual"],
+)
+
+# Shared testdata filegroups for packages not carrying local testdata in SYSPROBE_TEST_TARGETS.
+kmt_sysprobe_testdata(
+    name = "sysprobe_testdata",
+    shared_testdata = [
+        "//pkg/gpu/probe/cuda/testutil/testdata",
+        "//pkg/network/netlink/testutil:testdata",
+        "//pkg/network/protocols/amqp:testdata",
+        "//pkg/network/protocols/http/testutil:testdata",
+        "//pkg/network/protocols/mongo:testdata",
+        "//pkg/network/protocols/mysql:testdata",
+        "//pkg/network/protocols/tls/nodejs:testdata",
+    ],
+    test_targets = SYSPROBE_TEST_TARGETS,
+)
+
+pkg_filegroup(
+    name = "sysprobe_base_files",
+    testonly = True,
+    srcs = [
+        ":kmt_common_files",
+        ":sysprobe_dyninst_testprogs",
+        ":sysprobe_ebpf_objects",
+        ":sysprobe_ebpf_runtime_sources",
+        ":sysprobe_go_helpers",
+        ":sysprobe_gpu_cudasample",
+        ":sysprobe_rust_binaries",
+        ":sysprobe_testdata",
+    ],
+    tags = ["manual"],
+)
+
+# ── System-probe testsuites ───────────────────────────────────────────────────
+
+kmt_sysprobe_testsuites(
+    name = "sysprobe_testsuites",
+    targets = SYSPROBE_TEST_TARGETS,
+)
+
+pkg_filegroup(
+    name = "sysprobe_bundle",
+    testonly = True,
+    srcs = [
+        ":sysprobe_base_files",
+        ":sysprobe_testsuites",
+    ],
+    tags = ["manual"],
+)
+
+kmt_bundle_targets(
+    name = "sysprobe",
+    srcs = [":sysprobe_bundle"],
+    install_prefix = "install_sysprobe",
+    tar_prefix = "sysprobe",
+)
+
+# ── Security-agent (CWS) bundle ───────────────────────────────────────────────
+
+kmt_testsuite_files(
+    name = "secagent_testsuite",
+    testonly = True,
+    dest_prefix = "opt/security-agent-tests/pkg/security",
+    tags = ["manual"],
+    test_target = "//pkg/security/tests:tests_kmt_test",
+)
+
+pkg_filegroup(
+    name = "secagent_ebpf_files",
+    srcs = ["//pkg/ebpf:install_cws_ebpf_files"],
+    prefix = "opt/security-agent-tests",
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "secagent_bundle",
+    testonly = True,
+    srcs = [
+        ":kmt_common_files",
+        ":secagent_ebpf_files",
+        ":secagent_testsuite",
+    ],
+    tags = ["manual"],
+)
+
+kmt_bundle_targets(
+    name = "secagent",
+    srcs = [":secagent_bundle"],
+    install_prefix = "install_secagent",
+    tar_prefix = "secagent",
+)

@@ -22,6 +22,7 @@ go_binary(
     name = "external_unix_proxy_server",
     embed = [":external_unix_proxy_server_lib"],
     gotags = ["test"],
+    pure = "on",  # static binary for minimal/Alpine KMT containers
     target_compatible_with = ["@platforms//os:linux"],
     visibility = ["//visibility:public"],
 )

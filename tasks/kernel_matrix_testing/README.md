@@ -109,6 +109,8 @@ dda inv -e kmt.test --vms=ubuntu_22.04-local-distro
 dda inv -e kmt.test --vms=ubuntu_22.04-local-distro --packages ./pkg/network/usm/tests --run TestFullMonitorWithTracer
 ```
 
+> Local `kmt.prepare` and `kmt.test` (without `--quick`) build test bundles with Bazel and require a Linux host matching the target VM architecture with VM access. On macOS, the `kmt.start-compiler` container can only be used for matching-architecture `--compile-only` staging (it does not mount host KMT stack or SSH state): run `dda inv kmt.start-compiler`, then `docker exec -u "$(id -u)" -w /tmp/datadog-agent -it kmt-compiler-<arch> bash -l -c "dda inv kmt.prepare --component=system-probe --stack=<stack> --arch=<arch> --compile-only"`.
+
 Optionally, for debugging or manual inspection, you can connect to the VM directly using SSH. The easiest way is to generate an SSH configuration file. The stack name will be automatically inferred from your git branch.
 
 ```bash
