@@ -71,7 +71,6 @@ package agenthealth
 
 import (
     "testing"
-    "time"
 
     "github.com/stretchr/testify/assert"
     "github.com/stretchr/testify/require"
@@ -104,8 +103,7 @@ func Test{Module}Suite(t *testing.T) {
 }
 
 // Test{Module}IssueLifecycle verifies that <describe trigger condition> is detected
-// in fakeintake as NEW, and that <describe fix> causes the issue to stop being
-// reported (or be reported as RESOLVED).
+// in fakeintake as ACTIVE, and that <describe fix> makes it reported as RESOLVED.
 //
 // Cross-restart persistence is tested separately in TestResilienceSuite.
 func (suite *{module}Suite) Test{Module}IssueLifecycle() {
@@ -147,6 +145,9 @@ func (suite *{module}Suite) Test{Module}IssueLifecycle() {
     })
 
     suite.T().Run("Resolution", func(t *testing.T) {
+        // Flush before the fix: the RESOLVED report is sent once, so a flush after the fix can delete it.
+        require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
+
         // Option A — fix via config change (preferred): UpdateEnv handles restart + wait
         suite.UpdateEnv(awshost.Provisioner(
             awshost.WithRunOptions(
@@ -156,34 +157,32 @@ func (suite *{module}Suite) Test{Module}IssueLifecycle() {
                 ),
             ),
         ))
-        require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
 
         // Option B — fix via runtime action (e.g. chmod), then manual restart:
         // suite.Env().RemoteHost.MustExecute("sudo ...")
         // require.NoError(t, suite.Env().Agent.Client.Restart())
         // require.EventuallyWithT(t, func(ct *assert.CollectT) {
         //     assert.True(ct, suite.Env().Agent.Client.IsReady())
-        // }, 2*time.Minute, 10*time.Second, "agent not ready after fix")
-        // require.NoError(t, fakeIntake.FlushServerAndResetAggregators())
+        // }, defaultIssueTimeout, defaultIssuePollInterval, "agent not ready after fix")
 
-        require.Never(t, func() bool {
-            payloads, _ := fakeIntake.GetAgentHealth()
+        require.EventuallyWithT(t, func(ct *assert.CollectT) {
+            payloads, err := fakeIntake.GetAgentHealth()
+            assert.NoError(ct, err)
             for _, p := range payloads {
                 for _, iss := range findIssuesByID(t, p, issueID) {
-                    if iss.PersistedIssue == nil || iss.PersistedIssue.State != healthplatform.IssueState_ISSUE_STATE_RESOLVED {
-                        return true
+                    if iss.PersistedIssue != nil && iss.PersistedIssue.State == healthplatform.IssueState_ISSUE_STATE_RESOLVED {
+                        return
                     }
                 }
             }
-            return false
-        }, defaultIssueAbsenceWindow, defaultIssuePollInterval,
-            "issue still reported as non-resolved after fix")
+            assert.Fail(ct, "no payload found with the issue in RESOLVED state")
+        }, defaultIssueTimeout, defaultIssuePollInterval, "issue never transitioned to RESOLVED after fix")
     })
 }
 ```
 
 **If the issue ID includes a runtime-generated suffix** (e.g. an issue ID with a hash appended per instance):
-add a `findIssuesByPrefix` helper to `helpers_test.go` (mirroring `findIssuesByID` but using `strings.HasPrefix`) and use it in place of `findIssuesByID(t, p, issueID)`.
+use the existing `findIssuesByPrefix(p, issueID)` from `helpers_test.go` in place of `findIssuesByID(t, p, issueID)`. Do not add another helper.
 
 ---
 
@@ -191,9 +190,11 @@ add a `findIssuesByPrefix` helper to `helpers_test.go` (mirroring `findIssuesByI
 
 | Content | How to include |
 |---|---|
-| Short YAML (≤ 10 lines) | `const` string literal inline in the test file |
+| Short YAML (≤ 10 lines) | `const {module}AgentConfig = ...` string literal inline in the test file |
 | Python file | `//go:embed fixtures/{module}.py` → `var {module}Py string` |
-| Long YAML | `//go:embed fixtures/{module}_config.yaml` → `var {module}Config string` |
+| Long YAML | `//go:embed fixtures/{module}_config.yaml` → `var {module}AgentConfig string` |
+
+The template passes `{module}AgentConfig` to `WithAgentConfig`, so declare it with one of these forms. Set `health_platform.forwarder.interval: 5s` in it, as the existing fixtures do, so that reports arrive within `defaultIssueTimeout`.
 
 Before adding a new agent config fixture, check whether an existing one in the package already fits — reuse it instead of declaring a near-duplicate.
 
@@ -201,7 +202,8 @@ Before adding a new agent config fixture, check whether an existing one in the p
 
 ## Step 5 — Rules (never break these)
 
-- **Flush order**: restart or `UpdateEnv` first → wait for agent ready → `FlushServerAndResetAggregators()`. Never flush before restarting.
+- **Flush order**: before detection, restart or `UpdateEnv` first, wait for the agent, then `FlushServerAndResetAggregators()`, so stale ACTIVE reports cannot pass. Before resolution, flush first, then apply the fix: the RESOLVED report is sent once, so a flush after the fix can delete it.
+- **Assert resolution explicitly**: wait with `EventuallyWithT` for a payload with the issue in `ISSUE_STATE_RESOLVED`. Never use `require.Never`: it passes when no payload arrives.
 - **No resilience phase**: `RestartResilience` is covered once in `TestResilienceSuite`. Do not add it here.
 - **No diagnose assertions**: assert only through fakeintake state (`ISSUE_STATE_ACTIVE`, `ISSUE_STATE_RESOLVED`).
 - **No shared lifecycle driver**: phases (`IssueDetection`, `Resolution`) are always inline in the test method.
