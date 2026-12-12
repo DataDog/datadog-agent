@@ -8,9 +8,10 @@ package scrubber
 import (
 	"reflect"
 	"strconv"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/DataDog/datadog-agent/pkg/util/secret"
 )
 
 const (
@@ -33,7 +34,7 @@ func recordRawSecret(secrets *[]ConfigSecret, path string, before, after any) bo
 	if secrets == nil || !mayHoldCredential(before) || reflect.DeepEqual(before, after) {
 		return false
 	}
-	if value, ok := before.(string); ok && (IsEnc(value) || value == defaultReplacement) {
+	if value, ok := before.(string); ok && (secret.IsEnc(value) || value == defaultReplacement) {
 		return false
 	}
 	*secrets = append(*secrets, ConfigSecret{Path: path, Kind: secretKindRaw})
@@ -69,9 +70,10 @@ func (c *Scrubber) collectYamlEncSecrets(node *yaml.Node, path string, secrets *
 		if err := node.Decode(&value); err != nil {
 			return
 		}
-		if value, ok := value.(string); ok && IsEnc(value) {
-			value = strings.TrimSpace(value)
-			*secrets = append(*secrets, ConfigSecret{Path: path, Kind: secretKindEnc, Handle: value[4 : len(value)-1]})
+		if value, ok := value.(string); ok {
+			if isEnc, handle := secret.ParseEnc(value); isEnc {
+				*secrets = append(*secrets, ConfigSecret{Path: path, Kind: secretKindEnc, Handle: handle})
+			}
 		}
 	}
 }

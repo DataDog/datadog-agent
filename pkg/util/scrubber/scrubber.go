@@ -18,7 +18,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -353,17 +352,6 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 		}
 	}
 	return found
-}
-
-// IsEnc returns true is the string match the 'ENC[...]' format
-// Borrowed from comp/core/secrets/utils
-func IsEnc(str string) bool {
-	// trimming space and tabs
-	str = strings.Trim(str, " \t")
-	if strings.HasPrefix(str, "ENC[") && strings.HasSuffix(str, "]") {
-		return true
-	}
-	return false
 }
 
 var encPattern = regexp.MustCompile(`ENC\[[^\]]*\]`)
