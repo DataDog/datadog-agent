@@ -33,11 +33,9 @@ type Resource struct {
 	// Versions are the API versions, preferred first: each built-in version gets a collector, and a custom resource
 	// uses the first version that the API server serves.
 	Versions []string
-	// Resource is the collector name, which is also the API resource name unless APIResource is set. For a custom
-	// resource, an empty name selects every resource of the group.
+	// Resource is the collector name, which is also the API resource name unless the watch sets another one. For a
+	// custom resource, an empty name selects every resource of the group.
 	Resource string
-	// APIResource is the API resource that the collector watches, when it differs from the collector name.
-	APIResource string
 	// Kind is the resource kind. Discovery sets the kind of custom resources.
 	Kind string
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
@@ -52,19 +50,31 @@ type Resource struct {
 	// MaxMessageBytes, when set, is the message size budget of the resource, instead of
 	// orchestrator_explorer.max_message_bytes.
 	MaxMessageBytes *int
-	// ManifestOnly marks a resource that has handlers but no structured metadata payload.
+	// ManifestOnly marks a resource that has a processor but no structured metadata payload.
 	ManifestOnly bool
-	// NewHandlers creates the handlers of a version. Nil processes the resource as an unstructured object, which only
+	// NewProcessor creates the processor of a version. Nil processes the resource as an unstructured object, which only
 	// has a manifest.
-	NewHandlers func(d Dependencies, version string) processors.Handlers
-	// Informer returns the informer that watches the resource. Nil uses the dynamic informer factory for a resource
-	// without handlers, which is processed as an unstructured object, and the typed informer factory otherwise.
-	Informer InformerFunc
+	NewProcessor func(d Dependencies, version string) processors.ListProcessor
+	// Watch is how the collector receives the resources.
+	Watch Watch
 	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
 	MaxCount *int
 }
 
-// Dependencies are the components that the handlers use.
+// Watch is how a collector receives the resources of a kind: from an informer, which stores them, or from an event
+// source, which only reports their events.
+type Watch struct {
+	// GVR, when set, is the API resource that the collector watches instead of its own, like the nodes for the cluster.
+	GVR *schema.GroupVersionResource
+	// Informer returns the informer that stores the resources. Nil uses the typed informer factory for a resource with
+	// a processor, and the dynamic informer factory for an unstructured resource.
+	Informer InformerFunc
+	// EventSource, when set, replaces the informer for a resource that is not stored: the collector lists nothing, and
+	// the collector bundle handles the events that the source reports.
+	EventSource EventSourceFunc
+}
+
+// Dependencies are the components that the processors use.
 type Dependencies struct {
 	Config config.Component
 	Store  workloadmeta.Component
@@ -74,6 +84,9 @@ type Dependencies struct {
 // InformerFunc returns the informer that watches a resource.
 type InformerFunc func(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error)
 
+// EventSourceFunc returns the event source of a resource.
+type EventSourceFunc func(rcfg *collectors.CollectorRunConfig) collectors.EventSource
+
 // IsCustomResource reports whether the entry is a custom resource, selected through API discovery.
 func (r Resource) IsCustomResource() bool {
 	return r.NodeType == orchestrator.K8sCR
@@ -81,29 +94,30 @@ func (r Resource) IsCustomResource() bool {
 
 // Processing is how a pipeline processes a version of a resource.
 type Processing struct {
-	Handlers processors.Handlers
-	// IsMetadataProducer reports whether the handlers send a structured metadata payload.
+	Processor processors.ListProcessor
+	// IsMetadataProducer reports whether the processor sends a structured metadata payload.
 	IsMetadataProducer bool
 	// IsGeneric reports whether the resource is sent as an unstructured object, without a payload envelope.
 	IsGeneric bool
 }
 
-// LegacyProcessing returns how the existing pipeline processes a version of the resource. A resource without handlers
-// uses the custom resource handlers: custom resources keep their payload envelope, and other resources are generic.
+// LegacyProcessing returns how the existing pipeline processes a version of the resource. A resource without a
+// processor uses the custom resource handlers: custom resources keep their payload envelope, and other resources are
+// generic.
 func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
-	if r.NewHandlers != nil {
-		return Processing{Handlers: r.NewHandlers(d, version), IsMetadataProducer: !r.ManifestOnly}
+	if r.NewProcessor != nil {
+		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
 	isGeneric := !r.IsCustomResource()
-	return Processing{Handlers: &k8sProcessors.CRHandlers{IsGenericResource: isGeneric}, IsGeneric: isGeneric}
+	return Processing{Processor: processors.NewHandlerListProcessor(&k8sProcessors.CRHandlers{IsGenericResource: isGeneric}), IsGeneric: isGeneric}
 }
 
 // NewInformer returns the informer that watches a version of the resource.
 func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
 	switch {
-	case r.Informer != nil:
-		return r.Informer(f, gvr)
-	case r.NewHandlers == nil:
+	case r.Watch.Informer != nil:
+		return r.Watch.Informer(f, gvr)
+	case r.NewProcessor == nil:
 		return dynamicInformer(f, gvr)
 	default:
 		return typedInformer(f, gvr)
@@ -112,11 +126,10 @@ func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr sch
 
 // GVR returns the group, version and API resource that a version of the resource watches.
 func (r Resource) GVR(version string) schema.GroupVersionResource {
-	resource := r.Resource
-	if r.APIResource != "" {
-		resource = r.APIResource
+	if r.Watch.GVR != nil {
+		return *r.Watch.GVR
 	}
-	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: resource}
+	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: r.Resource}
 }
 
 // IsEnabled reports whether the resource is collected when the check configuration does not select collectors.
@@ -130,8 +143,8 @@ func Resources() []Resource {
 }
 
 // resource returns a registry entry. The payload type, group, resource name and version identify the kind;
-// orchestrator.K8sCR marks a custom resource. Options add the rest: the handlers, the watch, and the setting that
-// enables the kind. An entry without handlers only has a manifest.
+// orchestrator.K8sCR marks a custom resource. Options add the rest: the processor, the watch, and the setting that
+// enables the kind. An entry without a processor only has a manifest.
 func resource(nodeType pkgorchestratormodel.NodeType, group, name, version string, options ...resourceOption) Resource {
 	r := Resource{Group: group, Versions: []string{version}, Resource: name, NodeType: nodeType}
 	// Discovery sets the kind of custom resources.
@@ -173,22 +186,46 @@ func maximumCRDQuota() int {
 // resourceOption sets an optional field of an entry.
 type resourceOption func(*Resource)
 
-// withHandlers sets handlers that only need the tagger, which most resources use.
+// withHandlers processes the resource with handlers that only need the tagger, which most resources use.
 func withHandlers[H processors.Handlers](newHandlers func(tagger.Component) H) resourceOption {
 	return withHandlerFunc(func(d Dependencies, _ string) processors.Handlers { return newHandlers(d.Tagger) })
 }
 
-// withPlainHandlers sets handlers that need no dependency.
+// withPlainHandlers processes the resource with handlers that need no dependency.
 func withPlainHandlers[H processors.Handlers](newHandlers func() H) resourceOption {
 	return withHandlerFunc(func(Dependencies, string) processors.Handlers { return newHandlers() })
 }
 
+// withHandlerFunc processes the resource with handlers, one resource at a time.
 func withHandlerFunc(newHandlers func(d Dependencies, version string) processors.Handlers) resourceOption {
-	return func(r *Resource) { r.NewHandlers = newHandlers }
+	return func(r *Resource) {
+		r.NewProcessor = func(d Dependencies, version string) processors.ListProcessor {
+			return processors.NewHandlerListProcessor(newHandlers(d, version))
+		}
+	}
+}
+
+// withCustomProcessor processes the whole list with a processor that needs no dependency.
+func withCustomProcessor[P processors.ListProcessor](newProcessor func() P) resourceOption {
+	return func(r *Resource) {
+		r.NewProcessor = func(Dependencies, string) processors.ListProcessor { return newProcessor() }
+	}
 }
 
 func withInformer(informer InformerFunc) resourceOption {
-	return func(r *Resource) { r.Informer = informer }
+	return func(r *Resource) { r.Watch.Informer = informer }
+}
+
+// withEventSource replaces the informer with a source of events, for a resource that is not stored.
+func withEventSource(source EventSourceFunc) resourceOption {
+	return func(r *Resource) { r.Watch.EventSource = source }
+}
+
+// watching sets the API resource that the collector watches instead of its own.
+func watching(group, version, resource string) resourceOption {
+	return func(r *Resource) {
+		r.Watch.GVR = &schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
+	}
 }
 
 // enabledBy sets the function that reports whether the resource is collected by default.
@@ -207,11 +244,6 @@ func manifestOnly() resourceOption {
 
 func withoutDeletions() resourceOption {
 	return func(r *Resource) { r.IgnoreDeletions = true }
-}
-
-// withAPIResource sets the API resource that the collector watches, when its name is another one.
-func withAPIResource(apiResource string) resourceOption {
-	return func(r *Resource) { r.APIResource = apiResource }
 }
 
 func withoutManifestBuffer() resourceOption {

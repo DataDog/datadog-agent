@@ -5,7 +5,7 @@
 
 //go:build kubeapiserver && test
 
-package k8s
+package sources
 
 import (
 	"net/http"
@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 )
 
 // testParams holds all per-test parameters. This is made necessary by the lack of proper go routine management in
@@ -36,7 +37,8 @@ type testParams struct {
 	podChan    chan *corev1.Pod
 	recorder   *actionRecorder
 	stopCh     chan struct{}
-	watcher    *PodDeletionWatcher
+	watcher    *PodDeletionSource
+	stopped    chan struct{}
 }
 
 func (p *testParams) createPod(name, namespace string) *corev1.Pod {
@@ -71,27 +73,27 @@ func (p *testParams) setFakeWatcher(w *watch.FakeWatcher) {
 	p.fakeWatch = w
 }
 
-// PodDeletionWatcherTestSuite is a test suite for PodDeletionWatcher.
-type PodDeletionWatcherTestSuite struct {
+// PodDeletionSourceTestSuite is a test suite for PodDeletionSource.
+type PodDeletionSourceTestSuite struct {
 	suite.Suite
 	mu     sync.Mutex
 	params *testParams
 }
 
-func (s *PodDeletionWatcherTestSuite) getParams() *testParams {
+func (s *PodDeletionSourceTestSuite) getParams() *testParams {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.params
 }
 
-func (s *PodDeletionWatcherTestSuite) setParams(p *testParams) {
+func (s *PodDeletionSourceTestSuite) setParams(p *testParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.params = p
 }
 
 // SetupTest runs before each test to create a fresh fake client and watcher.
-func (s *PodDeletionWatcherTestSuite) SetupTest() {
+func (s *PodDeletionSourceTestSuite) SetupTest() {
 	p := &testParams{
 		fakeClient: fake.NewSimpleClientset(),
 		fakeStore:  NewFakeStore(),
@@ -118,25 +120,29 @@ func (s *PodDeletionWatcherTestSuite) SetupTest() {
 		return true, p.getFakeWatcher(), nil
 	})
 
-	eventHandler := func(pod *corev1.Pod) {
-		p.podChan <- pod
-	}
-
-	// Create watcher with event handler (starts automatically)
-	p.watcher = NewPodDeletionWatcher(p.fakeClient, eventHandler, p.stopCh)
+	p.watcher = NewPodDeletionSource(p.fakeClient)
+	_, err := p.watcher.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		DeleteFunc: func(obj interface{}) { p.podChan <- obj.(*corev1.Pod) },
+	})
+	s.Require().NoError(err)
+	p.stopped = make(chan struct{})
+	go func() {
+		defer close(p.stopped)
+		p.watcher.Run(p.stopCh)
+	}()
 	s.setParams(p)
 }
 
 // TearDownTest runs after each test to clean up resources.
-func (s *PodDeletionWatcherTestSuite) TearDownTest() {
+func (s *PodDeletionSourceTestSuite) TearDownTest() {
 	p := s.getParams()
 	close(p.stopCh)
-	p.watcher.AwaitStop()
+	<-p.stopped
 }
 
 // TestFiltersNonDeleteEvents verifies that the watcher only processes
 // delete events and ignores add, modify, and bookmark events.
-func (s *PodDeletionWatcherTestSuite) TestFiltersNonDeleteEvents() {
+func (s *PodDeletionSourceTestSuite) TestFiltersNonDeleteEvents() {
 	p := s.getParams()
 	pod := p.createPod("pod-name-1", "pod-namespace-1")
 
@@ -149,7 +155,7 @@ func (s *PodDeletionWatcherTestSuite) TestFiltersNonDeleteEvents() {
 
 // TestHandles401Unauthorized verifies that the watcher handles 401 Unauthorized errors
 // by reconnecting with backoff.
-func (s *PodDeletionWatcherTestSuite) TestHandles401Unauthorized() {
+func (s *PodDeletionSourceTestSuite) TestHandles401Unauthorized() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -173,7 +179,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles401Unauthorized() {
 
 // TestHandles403Forbidden verifies that the watcher handles 403 Forbidden errors
 // by reconnecting with backoff.
-func (s *PodDeletionWatcherTestSuite) TestHandles403Forbidden() {
+func (s *PodDeletionSourceTestSuite) TestHandles403Forbidden() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -197,7 +203,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles403Forbidden() {
 
 // TestHandles410Gone verifies that the watcher detects 410 Gone errors
 // and reconnects successfully.
-func (s *PodDeletionWatcherTestSuite) TestHandles410Gone() {
+func (s *PodDeletionSourceTestSuite) TestHandles410Gone() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -221,7 +227,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles410Gone() {
 
 // TestHandles429TooManyRequests verifies that the watcher handles 429 errors
 // by reconnecting with backoff.
-func (s *PodDeletionWatcherTestSuite) TestHandles429TooManyRequests() {
+func (s *PodDeletionSourceTestSuite) TestHandles429TooManyRequests() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -245,7 +251,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles429TooManyRequests() {
 
 // TestHandles500InternalError verifies that the watcher handles 500 errors
 // by reconnecting with backoff.
-func (s *PodDeletionWatcherTestSuite) TestHandles500InternalError() {
+func (s *PodDeletionSourceTestSuite) TestHandles500InternalError() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -269,7 +275,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles500InternalError() {
 
 // TestHandles504GatewayTimeout verifies that the watcher handles 504 errors
 // by reconnecting with backoff.
-func (s *PodDeletionWatcherTestSuite) TestHandles504GatewayTimeout() {
+func (s *PodDeletionSourceTestSuite) TestHandles504GatewayTimeout() {
 	p := s.getParams()
 	pod1 := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod1)
@@ -293,7 +299,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandles504GatewayTimeout() {
 
 // TestHandlesMultipleDeletions verifies that the watcher can handle
 // multiple pod deletion events in sequence.
-func (s *PodDeletionWatcherTestSuite) TestHandlesMultipleDeletions() {
+func (s *PodDeletionSourceTestSuite) TestHandlesMultipleDeletions() {
 	p := s.getParams()
 	pods := []*corev1.Pod{
 		p.createPod("pod-name-1", "pod-namespace-1"),
@@ -312,7 +318,7 @@ func (s *PodDeletionWatcherTestSuite) TestHandlesMultipleDeletions() {
 
 // TestHandlesNonPodDeleteEvent verifies that the watcher gracefully
 // handles delete events with non-pod objects.
-func (s *PodDeletionWatcherTestSuite) TestHandlesNonPodDeleteEvent() {
+func (s *PodDeletionSourceTestSuite) TestHandlesNonPodDeleteEvent() {
 	p := s.getParams()
 
 	// Send a delete event with a non-pod object
@@ -330,14 +336,14 @@ func (s *PodDeletionWatcherTestSuite) TestHandlesNonPodDeleteEvent() {
 
 // TestReceivesDeleteEvents verifies that the watcher receives and processes
 // pod deletion events.
-func (s *PodDeletionWatcherTestSuite) TestReceivesDeleteEvents() {
+func (s *PodDeletionSourceTestSuite) TestReceivesDeleteEvents() {
 	p := s.getParams()
 	pod := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod)
 	s.Equal(pod, p.receivePod())
 }
 
-func (s *PodDeletionWatcherTestSuite) TestResourceVersionAdvances() {
+func (s *PodDeletionSourceTestSuite) TestResourceVersionAdvances() {
 	p := s.getParams()
 	pod := p.createPod("pod-name-1", "pod-namespace-1")
 	p.getFakeWatcher().Delete(pod)
@@ -353,7 +359,7 @@ func (s *PodDeletionWatcherTestSuite) TestResourceVersionAdvances() {
 	s.Require().Equal(p.getFakeStore().ResourceVersion(), action.GetWatchRestrictions().ResourceVersion)
 }
 
-func (s *PodDeletionWatcherTestSuite) assertNoPod(p *testParams) {
+func (s *PodDeletionSourceTestSuite) assertNoPod(p *testParams) {
 	select {
 	case <-p.podChan:
 		s.Fail("Pod received")
@@ -456,7 +462,7 @@ func (s *fakeStore) Update() string {
 	return strconv.Itoa(s.resourceVersion)
 }
 
-// TestPodDeletionWatcher runs the test suite.
-func TestPodDeletionWatcher(t *testing.T) {
-	suite.Run(t, new(PodDeletionWatcherTestSuite))
+// TestPodDeletionSource runs the test suite.
+func TestPodDeletionSource(t *testing.T) {
+	suite.Run(t, new(PodDeletionSourceTestSuite))
 }

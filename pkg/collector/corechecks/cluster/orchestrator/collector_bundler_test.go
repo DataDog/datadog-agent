@@ -353,7 +353,7 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 			name:                  "Terminated pods collector enabled",
 			terminatedPodsEnabled: true,
 			unassignedPod:         true,
-			expected:              k8s.NewTerminatedPodCollector(nil, nil, nil),
+			expected:              k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{}),
 		},
 		{
 			name:                  "Terminated pods collector enabled without unassigned pod collector",
@@ -1279,7 +1279,7 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		"apps/v1/deployments": {},
 	}
 	expectedStartedInformers := map[cache.Store]struct{}{
-		cb.collectors[0].Informer().GetStore(): {},
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1295,8 +1295,8 @@ func TestCollectorBundleInitialize(t *testing.T) {
 		"batch/v1/jobs":       {},
 	}
 	expectedStartedInformers = map[cache.Store]struct{}{
-		cb.collectors[0].Informer().GetStore(): {},
-		cb.collectors[1].Informer().GetStore(): {},
+		cb.collectors[0].Source().(cache.SharedInformer).GetStore(): {},
+		cb.collectors[1].Source().(cache.SharedInformer).GetStore(): {},
 	}
 
 	require.Equal(t, expectedInitializedCollectors, cb.initializedCollectors)
@@ -1702,5 +1702,64 @@ func testInitializeSendsDeletedNodes(t *testing.T, order []string) {
 			}
 		}
 		require.Equal(t, map[string][]string{"v1/nodes": {"node"}}, deleted)
+	})
+}
+
+// recordingEventSource records the handlers that the collector bundle adds, and the runs.
+type recordingEventSource struct {
+	handlers []cache.ResourceEventHandler
+	runs     int
+}
+
+func (r *recordingEventSource) AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
+	r.handlers = append(r.handlers, handler)
+	return nil, nil
+}
+
+func (r *recordingEventSource) Run(<-chan struct{}) { r.runs++ }
+
+// TestInitializeHandlesEventSources checks that the bundle adds the handler of deleted resources to the event source of
+// a collector and runs it, like an informer.
+func TestInitializeHandlesEventSources(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := &recordingEventSource{}
+		var terminatedPods registry.Resource
+		for _, resource := range registry.Resources() {
+			if resource.Resource == utilTypes.TerminatedPodName {
+				terminatedPods = resource
+			}
+		}
+		terminatedPods.Watch.EventSource = func(*collectors.CollectorRunConfig) collectors.EventSource { return source }
+		collector := k8s.NewResourceCollector(terminatedPods, utilTypes.PodVersion, registry.Dependencies{})
+
+		runCfg := &collectors.CollectorRunConfig{Config: &orchcfg.OrchestratorConfig{MaxPerMessage: 10}}
+		terminatedResources := NewTerminatedResourceBundle(&OrchestratorCheck{}, runCfg, &ManifestBuffer{})
+		terminatedResources.Enable()
+		cb := CollectorBundle{
+			collectors:               []collectors.K8sCollector{collector},
+			initializedCollectors:    map[string]struct{}{},
+			runCfg:                   runCfg,
+			startedInformers:         map[cache.Store]struct{}{},
+			stopCh:                   make(chan struct{}),
+			terminatedResourceBundle: terminatedResources,
+		}
+		cb.Initialize()
+		synctest.Wait()
+		for _, handler := range source.handlers {
+			handler.OnDelete(&corev1.Pod{ObjectMeta: v1.ObjectMeta{Name: "pod"}})
+		}
+
+		type result struct {
+			Handlers, Runs int
+			Deleted        map[string][]string
+		}
+		deleted := map[string][]string{}
+		for collector, resources := range terminatedResources.terminatedResources {
+			for _, resource := range resources {
+				deleted[collector.Metadata().FullName()] = append(deleted[collector.Metadata().FullName()], resource.(*corev1.Pod).Name)
+			}
+		}
+		require.Equal(t, result{Handlers: 1, Runs: 1, Deleted: map[string][]string{"v1/terminated-pods": {"pod"}}},
+			result{Handlers: len(source.handlers), Runs: source.runs, Deleted: deleted})
 	})
 }

@@ -9,6 +9,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 	"go.uber.org/atomic"
 	"go.uber.org/fx"
 	appsv1 "k8s.io/api/apps/v1"
@@ -34,11 +36,14 @@ import (
 	storagev1 "k8s.io/api/storage/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	apiresource "k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/version"
 	vpav1 "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/apis/autoscaling.k8s.io/v1"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	metafake "k8s.io/client-go/metadata/fake"
@@ -55,6 +60,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	mockconfig "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -63,6 +69,7 @@ import (
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
+	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
 const (
@@ -96,6 +103,9 @@ func TestResourceCollectorMetadata(t *testing.T) {
 	manifestOnlyUnstable := func(m *collectors.CollectorMetadata) { m.IsMetadataProducer, m.IsStable = false, false }
 
 	expected := []collectors.CollectorMetadata{
+		builtin(orchestrator.K8sCluster, "Cluster", "", "", utilTypes.ClusterName, func(m *collectors.CollectorMetadata) {
+			m.SupportsTerminatedResourceCollection = false
+		}),
 		builtin(orchestrator.K8sCRD, kubernetes.CustomResourceDefinitionKind, utilTypes.CrdGroup, utilTypes.CrdVersion, utilTypes.CrdName, func(m *collectors.CollectorMetadata) {
 			m.IsMetadataProducer, m.SupportsManifestBuffering = false, false
 		}),
@@ -135,6 +145,7 @@ func TestResourceCollectorMetadata(t *testing.T) {
 		builtin(orchestrator.K8sPod, kubernetes.PodKind, utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.PodName, func(m *collectors.CollectorMetadata) {
 			m.SupportsTerminatedResourceCollection = false
 		}),
+		builtin(orchestrator.K8sPod, kubernetes.PodKind, utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.TerminatedPodName, nil),
 		builtin(orchestrator.K8sVerticalPodAutoscaler, kubernetes.VerticalPodAutoscalerKind, utilTypes.VpaGroup, utilTypes.VpaVersion, utilTypes.VpaName, nil),
 		builtin(orchestrator.K8sEndpointSlice, "EndpointSlice", "discovery.k8s.io", "v1", "endpointslices", func(m *collectors.CollectorMetadata) {
 			manifestOnly(m)
@@ -154,6 +165,66 @@ func TestResourceCollectorMetadata(t *testing.T) {
 
 	if diff := cmp.Diff(expected, actual); diff != "" {
 		t.Errorf("collector metadata mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// fakeCustomProcessor returns fixed counts and error.
+type fakeCustomProcessor struct {
+	listed, processed int
+	err               error
+}
+
+func (p fakeCustomProcessor) Process(processors.ProcessorContext, interface{}) (processors.ProcessResult, int, int, error) {
+	return processors.ProcessResult{}, p.listed, p.processed, p.err
+}
+
+// TestResourceCollectorCustomProcessor checks how the collector reports the counts and the failures of a custom
+// processor.
+func TestResourceCollectorCustomProcessor(t *testing.T) {
+	type outcome struct {
+		Result *collectors.CollectorRunResult
+		Err    string
+	}
+	for _, tc := range []struct {
+		name      string
+		processor fakeCustomProcessor
+		expected  outcome
+	}{
+		{
+			name:      "success",
+			processor: fakeCustomProcessor{listed: 1, processed: 1},
+			expected:  outcome{Result: &collectors.CollectorRunResult{ResourcesListed: 1, ResourcesProcessed: 1}},
+		},
+		{
+			name:      "error",
+			processor: fakeCustomProcessor{listed: 1, err: errors.New("server version unavailable")},
+			expected:  outcome{Err: "unable to process resources: server version unavailable"},
+		},
+		{
+			name:      "panic",
+			processor: fakeCustomProcessor{listed: 1, processed: -1},
+			expected:  outcome{Err: collectors.ErrProcessingPanic.Error()},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resource := registry.Resource{
+				Resource: "aggregates",
+				NewProcessor: func(registry.Dependencies, string) processors.ListProcessor {
+					return tc.processor
+				},
+			}
+			rcfg := &collectors.CollectorRunConfig{Config: orchestratorconfig.NewDefaultOrchestratorConfig(nil), MsgGroupRef: atomic.NewInt32(0)}
+
+			result, err := NewResourceCollector(resource, "", registry.Dependencies{}).Process(rcfg, []interface{}{})
+
+			actual := outcome{Result: result}
+			if err != nil {
+				actual.Err = err.Error()
+			}
+			if diff := cmp.Diff(tc.expected, actual); diff != "" {
+				t.Errorf("outcome mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -243,7 +314,7 @@ func TestCustomResourceCollectorRunMaxCount(t *testing.T) {
 			stopCh := make(chan struct{})
 			defer close(stopCh)
 			dynamicInformerFactory.Start(stopCh)
-			require.True(t, cache.WaitForCacheSync(stopCh, collector.Informer().HasSynced))
+			require.True(t, cache.WaitForCacheSync(stopCh, collector.Source().(cache.SharedInformer).HasSynced))
 
 			result, err := collector.Run(rcfg)
 			if tc.wantErr {
@@ -409,7 +480,7 @@ func TestResourceCollectors(t *testing.T) {
 			},
 			AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 				if tc.cached != nil {
-					cached := collector.Informer().GetStore().List()
+					cached := collector.Source().(cache.SharedInformer).GetStore().List()
 					assert.Empty(t, cmp.Diff([]interface{}{tc.cached}, cached))
 				}
 				// Custom resources and their definitions wrap the same manifest message in their own envelope.
@@ -464,7 +535,9 @@ func TestResourceCollectors(t *testing.T) {
 
 	covered := map[string]bool{}
 	for _, resource := range registry.Resources() {
-		if resource.IsCustomResource() {
+		// TestTerminatedPods tests the resources that have a source, which lists nothing, and TestClusterCollector the
+		// cluster, which aggregates the nodes.
+		if resource.IsCustomResource() || resource.Watch.EventSource != nil || resource.NodeType == orchestrator.K8sCluster {
 			continue
 		}
 		for _, version := range resource.Versions {
@@ -573,6 +646,70 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	assert.Nil(t, result)
 }
 
+// TestClusterCollector checks that the cluster collector aggregates the nodes into one cluster.
+func TestClusterCollector(t *testing.T) {
+	creationTime := CreateTestTime()
+	resourceMemory := apiresource.MustParse("8Gi")
+	resourceCPU := apiresource.MustParse("2000m")
+
+	// Prepare two fake nodes
+	node1 := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "node-1",
+			UID:             types.UID("node-1"),
+			ResourceVersion: "1",
+		},
+		Status: corev1.NodeStatus{
+			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.20.0"},
+			Allocatable: corev1.ResourceList{
+				corev1.ResourceCPU:    resourceCPU,
+				corev1.ResourceMemory: resourceMemory,
+				corev1.ResourcePods:   apiresource.MustParse("110"),
+			},
+			Capacity: corev1.ResourceList{
+				corev1.ResourceCPU:    resourceCPU,
+				corev1.ResourceMemory: resourceMemory,
+				corev1.ResourcePods:   apiresource.MustParse("110"),
+			},
+		},
+	}
+
+	node2 := node1.DeepCopy()
+	node2.ObjectMeta.Name = "node-2"
+	node2.ObjectMeta.UID = types.UID("node-2")
+	node2.ObjectMeta.ResourceVersion = "2"
+
+	// kube-system namespace is required by the ClusterProcessor in order to compute creation timestamp
+	kubeSystemNS := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "kube-system",
+			CreationTimestamp: creationTime,
+		},
+	}
+
+	collector := MustBuiltinCollector(utilTypes.ClusterName, "", registry.Dependencies{})
+
+	config := CollectorTestConfig{
+		Resources:                  []runtime.Object{node1, node2, kubeSystemNS},
+		ExpectedMetadataType:       &model.CollectorCluster{},
+		ExpectedResourcesListed:    1,
+		ExpectedResourcesProcessed: 1,
+		ExpectedMetadataMessages:   1,
+		ExpectedManifestMessages:   1,
+		SetupFn: func(runCfg *collectors.CollectorRunConfig) {
+			// Configure the fake discovery client to return the expected API server version
+			fakeDiscoveryClient := runCfg.APIClient.Cl.Discovery().(*fakediscovery.FakeDiscovery)
+			fakeDiscoveryClient.FakedServerVersion = &version.Info{
+				Major:      "1",
+				Minor:      "20",
+				GitVersion: "v1.20.0",
+			}
+		},
+	}
+
+	RunCollectorTest(t, config, collector)
+}
+
 // TestHelmReleaseConfigMapMessageBudget checks that Helm releases are chunked with their own message size budget.
 func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
 	cfg := mockconfig.New(t)
@@ -616,4 +753,219 @@ func TestHelmReleaseConfigMapMessageBudget(t *testing.T) {
 			assert.ElementsMatch(t, [][]string{{"uid-1"}, {"uid-2"}, {"uid-3"}}, uids)
 		},
 	}, collector)
+}
+
+// fakeEventSource is an event source that reports nothing.
+type fakeEventSource struct{}
+
+func (fakeEventSource) AddEventHandler(cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error) {
+	return nil, nil
+}
+
+func (fakeEventSource) Run(<-chan struct{}) {}
+
+type terminatedPodsTestSuite struct {
+	suite.Suite
+	collector *ResourceCollector
+	source    *fakeEventSource
+	runCfg    *collectors.CollectorRunConfig
+}
+
+func (s *terminatedPodsTestSuite) SetupTest() {
+	// The processor skips resources already seen in this global cache.
+	orchestrator.KubernetesResourceCache.Flush()
+
+	mockStore := fxutil.Test[workloadmetamock.Mock](s.T(), fx.Options(
+		core.MockBundle(),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	deps := registry.Dependencies{Config: mockconfig.New(s.T()), Store: mockStore, Tagger: taggerfxmock.SetupFakeTagger(s.T())}
+	// TestPodDeletionSource tests the pod deletion source, so the collector gets a fake event source.
+	s.source = &fakeEventSource{}
+	resource := terminatedPodsResource(s.T())
+	resource.Watch.EventSource = func(*collectors.CollectorRunConfig) collectors.EventSource { return s.source }
+	s.collector = NewResourceCollector(resource, utilTypes.PodVersion, deps)
+
+	orchestratorCfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+	orchestratorCfg.KubeClusterName = "test-cluster"
+
+	s.runCfg = &collectors.CollectorRunConfig{
+		ClusterID:   "test-cluster",
+		Config:      orchestratorCfg,
+		MsgGroupRef: atomic.NewInt32(0),
+	}
+
+	s.collector.Init(s.runCfg)
+}
+
+func (s *terminatedPodsTestSuite) TestInit_EventSourceReplacesInformer() {
+	s.Same(s.source, s.collector.Source())
+}
+
+func (s *terminatedPodsTestSuite) TestRun_NoPodListed() {
+	result, err := s.collector.Run(s.runCfg)
+	s.Require().NoError(err)
+
+	s.Equal(newEmptyTerminatedPodTestResult(), result)
+}
+
+func (s *terminatedPodsTestSuite) TestCollect_Success_PodForceDeletionIsProcessed() {
+	pod := newTerminatedPodTestPod("force-deleted-pod", "uid-3", "3")
+	pod.DeletionTimestamp = pointer.Ptr(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
+	pod.DeletionGracePeriodSeconds = pointer.Ptr(int64(0))
+
+	result := s.processDeleted(pod)
+
+	expected := newTerminatedPodTestResult(s.T(), pod, "Terminating", "3236024791948317692")
+	s.Equal(expected, result)
+}
+
+func (s *terminatedPodsTestSuite) TestCollect_Success_PodRegularDeletionIsProcessed() {
+	pod := newTerminatedPodTestPod("deleted-pod", "uid-4", "4")
+	pod.DeletionTimestamp = pointer.Ptr(metav1.NewTime(time.Date(2021, time.April, 16, 15, 30, 0, 0, time.UTC)))
+	pod.DeletionGracePeriodSeconds = pointer.Ptr(int64(0))
+	pod.Status.Phase = corev1.PodSucceeded
+
+	result := s.processDeleted(pod)
+
+	expected := newTerminatedPodTestResult(s.T(), pod, "Succeeded", "9484515160463151052")
+	s.Equal(expected, result)
+}
+
+// processDeleted processes deleted pods in a single batch, like the terminated resource bundle does.
+func (s *terminatedPodsTestSuite) processDeleted(pods ...*corev1.Pod) *collectors.CollectorRunResult {
+	result, err := s.collector.Process(s.runCfg, pods)
+	s.Require().NoError(err)
+	return result
+}
+
+// TestTerminatedPods tests the collector of terminated pods, which has an event source instead of an informer.
+func TestTerminatedPods(t *testing.T) {
+	suite.Run(t, new(terminatedPodsTestSuite))
+}
+
+func terminatedPodsResource(t *testing.T) registry.Resource {
+	for _, resource := range registry.Resources() {
+		if resource.Resource == utilTypes.TerminatedPodName {
+			return resource
+		}
+	}
+	t.Fatal("the registry has no terminated pods")
+	return registry.Resource{}
+}
+
+func newTerminatedPodTestPod(name string, uid types.UID, resourceVersion string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Annotations: map[string]string{
+				"annotation": "my-annotation",
+			},
+			CreationTimestamp: CreateTestTime(),
+			Labels: map[string]string{
+				"app": "my-app",
+			},
+			Name:            name,
+			Namespace:       "default",
+			ResourceVersion: resourceVersion,
+			UID:             uid,
+		},
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:  "nginx",
+					Image: "nginx:latest",
+				},
+			},
+			NodeName: "test-node",
+		},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+		},
+	}
+}
+
+func newEmptyTerminatedPodTestResult() *collectors.CollectorRunResult {
+	return &collectors.CollectorRunResult{
+		Result: processors.ProcessResult{
+			MetadataMessages: []model.MessageBody{},
+			ManifestMessages: []model.MessageBody{},
+		},
+	}
+}
+
+// newTerminatedPodTestResult returns the result of processing a single pod built by [newTerminatedPodTestPod].
+// The version hash is the custom resource version that the pod transformer computes from the pod model.
+func newTerminatedPodTestResult(t *testing.T, pod *corev1.Pod, status, versionHash string) *collectors.CollectorRunResult {
+	manifestPod := pod.DeepCopy()
+	manifestPod.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}
+	content, err := json.Marshal(manifestPod)
+	require.NoError(t, err)
+
+	podTags := []string{"pod_status:" + strings.ToLower(status)}
+
+	metadata := &model.CollectorPod{
+		ClusterName: "test-cluster",
+		ClusterId:   "test-cluster",
+		GroupId:     1,
+		GroupSize:   1,
+		Pods: []*model.Pod{
+			{
+				Metadata: &model.Metadata{
+					Name:              pod.Name,
+					Namespace:         pod.Namespace,
+					Uid:               string(pod.UID),
+					CreationTimestamp: pod.CreationTimestamp.Unix(),
+					DeletionTimestamp: pod.DeletionTimestamp.Unix(),
+					Labels:            []string{"app:my-app"},
+					Annotations:       []string{"annotation:my-annotation"},
+					ResourceVersion:   versionHash,
+				},
+				NodeName: pod.Spec.NodeName,
+				Phase:    string(pod.Status.Phase),
+				Status:   status,
+				Yaml:     content,
+				Tags:     podTags,
+				ResourceRequirements: []*model.ResourceRequirements{
+					{
+						Limits:   map[string]int64{},
+						Name:     "nginx",
+						Requests: map[string]int64{},
+						Type:     model.ResourceRequirementsType_container,
+					},
+				},
+			},
+		},
+		Tags: []string{"kube_api_version:v1"},
+	}
+
+	manifest := &model.CollectorManifest{
+		ClusterName: "test-cluster",
+		ClusterId:   "test-cluster",
+		GroupId:     1,
+		GroupSize:   1,
+		Manifests: []*model.Manifest{
+			{
+				Type:            int32(orchestrator.K8sPod),
+				ResourceVersion: versionHash,
+				Uid:             string(pod.UID),
+				Content:         content,
+				ContentType:     "json",
+				Version:         "v1",
+				Tags:            append([]string{"kube_api_version:v1"}, podTags...),
+				ApiVersion:      "v1",
+				NodeName:        pod.Spec.NodeName,
+				Kind:            "Pod",
+			},
+		},
+		OriginCollector: model.OriginCollector_datadogAgent,
+	}
+
+	return &collectors.CollectorRunResult{
+		Result: processors.ProcessResult{
+			MetadataMessages: []model.MessageBody{metadata},
+			ManifestMessages: []model.MessageBody{manifest},
+		},
+		ResourcesListed:    1,
+		ResourcesProcessed: 1,
+	}
 }

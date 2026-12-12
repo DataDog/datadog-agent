@@ -96,7 +96,6 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 		Config:       chk.orchestratorConfig,
 		MsgGroupRef:  chk.groupID,
 		AgentVersion: chk.agentVersion,
-		StopCh:       chk.stopCh,
 	}
 	terminatedResourceRunCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: runCfg.K8sCollectorRunConfig,
@@ -109,7 +108,6 @@ func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 
 	manifestBuffer := NewManifestBuffer(chk)
 	terminatedResourceBundle := NewTerminatedResourceBundle(chk, terminatedResourceRunCfg, manifestBuffer)
-	runCfg.TerminatedResourceHandler = terminatedResourceBundle.Add
 
 	bundle := &CollectorBundle{
 		discoverCollectors:       chk.orchestratorConfig.CollectorDiscoveryEnabled,
@@ -364,28 +362,22 @@ func (cb *CollectorBundle) Initialize() {
 		skippedResourcesExpVars.Set(collectorFullName, skippedResources[collectorFullName])
 
 		collector.Init(cb.runCfg)
-		informer := collector.Informer()
 
-		// collectors without an informer have nothing to sync
-		// TODO: improve the initialization logic to avoid leaking collector implementation details to the bundle.
-		if informer == nil {
+		// A collector whose Init failed has nothing to watch.
+		source := collector.Source()
+		if source == nil {
 			continue
 		}
 
 		// Each collector adds its handlers, also to an informer that an earlier collector shares, so that the order of the
 		// collectors does not matter.
-		if collector.Metadata().SupportsTerminatedResourceCollection {
-			if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-				DeleteFunc: cb.terminatedResourceHandler(collector),
-			}); err != nil {
-				log.Warnf("Failed to add delete event handler for %s: %s", collectorFullName, err)
-			}
-		}
+		cb.addEventHandlers(collector, source)
 
-		if collector.Metadata().Name == utilTypes.CrdName {
-			if _, err := informer.AddEventHandler(cb.crdChangeHandler()); err != nil {
-				log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
-			}
+		// An event source that does not store the resources has nothing to sync.
+		informer, stored := source.(cache.SharedInformer)
+		if !stored {
+			go source.Run(cb.stopCh)
+			continue
 		}
 
 		store := informer.GetStore()
@@ -406,6 +398,24 @@ func (cb *CollectorBundle) Initialize() {
 	for informerName, err := range errors {
 		if err != nil {
 			cb.skipCollector(informerName, err)
+		}
+	}
+}
+
+// addEventHandlers adds the event handlers of a collector to its source.
+func (cb *CollectorBundle) addEventHandlers(collector collectors.K8sCollector, source collectors.EventSource) {
+	// add event handlers for terminated resources
+	if collector.Metadata().SupportsTerminatedResourceCollection {
+		if _, err := source.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			DeleteFunc: cb.terminatedResourceHandler(collector),
+		}); err != nil {
+			log.Warnf("Failed to add delete event handler for %s: %s", collector.Metadata().FullName(), err)
+		}
+	}
+
+	if collector.Metadata().Name == utilTypes.CrdName {
+		if _, err := source.AddEventHandler(cb.crdChangeHandler()); err != nil {
+			log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
 		}
 	}
 }

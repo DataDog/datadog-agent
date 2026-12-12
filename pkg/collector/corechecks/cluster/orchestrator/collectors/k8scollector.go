@@ -23,8 +23,16 @@ import (
 type K8sCollector interface {
 	Collector
 
-	// Informer returns the shared informer for that resource.
-	Informer() cache.SharedInformer
+	// Source returns what reports the events of the resources: their informer, which also stores them, or the event
+	// source of resources that are not stored. It is nil before Init, and after Init fails.
+	Source() EventSource
+}
+
+// EventSource reports the events of resources. The collector bundle adds the handlers of each collector to its source
+// and runs it. An informer is an event source that also stores the resources.
+type EventSource interface {
+	AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error)
+	Run(stopCh <-chan struct{})
 }
 
 // CollectorVersions represents the list of collector implementations that are

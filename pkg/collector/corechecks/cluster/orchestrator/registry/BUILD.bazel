@@ -17,6 +17,7 @@ go_library(
         "//comp/core/tagger/def",
         "//comp/core/workloadmeta/def",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "//pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/processors/k8s",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
