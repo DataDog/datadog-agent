@@ -242,9 +242,9 @@ type usageOnlyKubeadmSuite struct {
 }
 
 // packageInUseProvisioner provisions the RHEL 10 single-node kubeadm cluster of
-// TestSBOMKubeadmSuite with the SBOM workloads, and the Agent with
-// packageInUseHelmValues and helmValues. The fake intake keeps an hour of SBOMs,
-// and each query reads them all.
+// TestSBOMKubeadmSuite with the SBOM workloads and the SBOM targets that run
+// their application, and the Agent with packageInUseHelmValues and helmValues.
+// The fake intake keeps an hour of SBOMs, and each query reads them all.
 func packageInUseProvisioner(helmValues string) provisioners.TypedProvisioner[environments.Kubernetes] {
 	return provkubeadm.Provisioner(
 		provkubeadm.WithRunOptions(
@@ -254,8 +254,8 @@ func packageInUseProvisioner(helmValues string) provisioners.TypedProvisioner[en
 				scenec2.WithOS(e2eos.RedHat10),
 				scenec2.WithInstanceType("t3.2xlarge"),
 			),
-			scenkubeadm.WithFakeintakeOptions(fakeintake.WithCPU(2048), fakeintake.WithMemory(4096), fakeintake.WithRetentionPeriod(sbomHostRetentionPeriod)),
-			scenkubeadm.WithDeploySBOMWorkloads(),
+			scenkubeadm.WithFakeintakeOptions(fakeintake.WithCPU(4096), fakeintake.WithMemory(8192), fakeintake.WithRetentionPeriod(sbomHostRetentionPeriod)),
+			scenkubeadm.WithDeploySBOMApps(),
 			scenkubeadm.WithAgentOptions(
 				kubernetesagentparams.WithDualShipping(),
 				kubernetesagentparams.WithTimeout(900),
@@ -328,6 +328,30 @@ func (s *packageInUseSuite) assertUsageOnlyDeployment() {
 		assert.Falsef(c, strings.Contains(log, "event monitoring cws consumer initialized"), "system-probe logged the CWS consumer")
 		assert.NotEmpty(c, hostScans(c, log), "system-probe logged no scan of the host packages through the root of init")
 	}, 5*time.Minute, 10*time.Second, "system-probe never ran the usage enrichment alone")
+}
+
+// TestApplicationTargets checks the targets that run their application, which
+// the usage of application packages starts from: their applications run, and
+// their SBOMs list the jars of Tomcat, and the Debian packages the distroless
+// image lists in status.d alone.
+func (s *packageInUseSuite) TestApplicationTargets() {
+	for _, tc := range []struct{ workload, repo, purl string }{
+		{"sbom-tomcat", "tomcat", "pkg:maven/"},
+		{"sbom-distroless-python", "python3-debian12", "pkg:deb/debian/"},
+	} {
+		s.Run(tc.repo, func() {
+			s.EventuallyWithTf(func(c *assert.CollectT) {
+				s.assertWorkloadRuns(c, tc.workload)
+				sboms := s.repoUsageSBOMs(c, tc.repo)
+				require.NotEmptyf(c, sboms, "no %s SBOM yet", tc.repo)
+				newest := lo.MaxBy(sboms, func(a, b usageSBOM) bool { return a.collected.After(b.collected) })
+				s.T().Logf("PKG-IN-USE[%s] application: %d components in the newest of %d SBOMs", tc.repo, len(newest.components), len(sboms))
+				assert.Truef(c, hasComponentWithPurlPrefix(newest.components, tc.purl), "the %s SBOM lists no %s component", tc.repo, tc.purl)
+				// 15m: run on its own, the subtest waits out the first scans of
+				// the images, which land ~10-15m into the run.
+			}, 15*time.Minute, 30*time.Second, "the %s SBOM never listed %s components", tc.repo, tc.purl)
+		})
+	}
 }
 
 // TestPackageInUse drives the full not-in-use -> in-use -> stale -> security ->
@@ -1864,6 +1888,23 @@ func systemProbeStatus(t require.TestingT, agent corev1.Pod) corev1.ContainerSta
 	})
 	require.Truef(t, ok, "the Agent pod %s runs no system-probe", agent.Name)
 	return status
+}
+
+// assertWorkloadRuns checks that the main container of workload runs from its
+// first start, as an application that fails, or that the memory limit kills,
+// restarts its container.
+func (s *packageInUseSuite) assertWorkloadRuns(c *assert.CollectT, workload string) {
+	pods, err := s.Env().KubernetesCluster.Client().CoreV1().Pods(sbomtargets.Namespace).List(s.T().Context(), metav1.ListOptions{
+		LabelSelector: fields.OneTermEqualSelector("app", workload).String(),
+	})
+	if !assert.NoErrorf(c, err, "failed to list the %s pods", workload) || !assert.NotEmptyf(c, pods.Items, "no %s pod", workload) {
+		return
+	}
+	status, ok := lo.Find(pods.Items[0].Status.ContainerStatuses, func(status corev1.ContainerStatus) bool {
+		return status.Name == "main"
+	})
+	assert.Truef(c, ok && status.State.Running != nil, "the %s container waits to run", workload)
+	assert.Zerof(c, status.RestartCount, "the %s container restarted %d times", workload, status.RestartCount)
 }
 
 // workloadStart returns the Unix time at which the container of workload
