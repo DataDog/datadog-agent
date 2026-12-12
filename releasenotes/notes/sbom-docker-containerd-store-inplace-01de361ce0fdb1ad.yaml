@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    Container image SBOMs of Docker hosts that keep their images in the
+    containerd image store come from an in-place scan of the image layers,
+    through containerd, in place of an export of each image. The Agent
+    reads the containerd socket and ``/var/lib/containerd`` under the host
+    root (``HOST_ROOT``), and exports the images where it cannot.
