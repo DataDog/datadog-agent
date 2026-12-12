@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -532,30 +533,36 @@ func testServeExitsWhenIdle(t *testing.T, ready bool) {
 	lis, err := Listen(socketPath)
 	require.NoError(t, err)
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	served := make(chan error, 1)
-	idleTimedOut := false
+	var idleTimedOut atomic.Bool
 	const idleTimeout = time.Minute
 	go func() {
-		served <- Serve(context.Background(), lis, srv, ServeOptions{
+		served <- Serve(ctx, lis, srv, ServeOptions{
 			DrainTimeout: 2 * time.Second,
 			IdleTimeout:  idleTimeout,
 			OnIdleTimeout: func() {
-				idleTimedOut = true
+				idleTimedOut.Store(true)
 			},
 		})
 	}()
 
-	for range 2 * idleCheckDivisor {
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
 		mockClock.Add(idleTimeout / idleCheckDivisor)
 		select {
 		case err := <-served:
 			require.NoError(t, err, "an idle exit is a clean exit, so procmgr leaves it down")
-			require.True(t, idleTimedOut)
+			require.True(t, idleTimedOut.Load())
 			return
+		case <-deadline.C:
+			t.Fatal("idle executor did not exit")
 		default:
 		}
 	}
-	t.Fatal("idle executor did not exit")
 }
 
 func TestIdleTracking(t *testing.T) {
