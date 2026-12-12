@@ -44,6 +44,7 @@
   - pkg/logs/tailers/windowsevent/**/*
   - pkg/logs/util/windowsevent/**/*
   - pkg/network/driver/**/*
+  - pkg/sbom/collectors/host/host_wmi*.go
 
   # Global packages likely to impact windows
   - pkg/config/**/*
@@ -120,6 +121,7 @@
   - test/new-e2e/tests/fleet/**/* # cross platform tests
   - test/new-e2e/tests/installer/windows/**/*
   - test/new-e2e/tests/windows/**/*
+  - test/new-e2e/tests/sbom/host_win_test.go
   - test/new-e2e/tests/sysprobe-functional/**/*
   - test/new-e2e/tests/process/**/*
   - test/new-e2e/tests/agent-runtimes/**/*
