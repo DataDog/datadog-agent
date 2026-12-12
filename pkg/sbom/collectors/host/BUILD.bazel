@@ -84,7 +84,10 @@ go_library(
 
 dd_agent_go_test(
     name = "host_test",
-    srcs = ["flare_provider_test.go"],
+    srcs = [
+        "flare_provider_test.go",
+        "host_wmi_test.go",
+    ],
     embed = [":host"],
     deps = [
         "//comp/core/config",
@@ -92,5 +95,10 @@ dd_agent_go_test(
         "//pkg/sbom",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@com_github_stretchr_testify//assert",
+        ],
+        "//conditions:default": [],
+    }),
 )

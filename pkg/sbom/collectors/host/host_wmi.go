@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 
 	"github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
 	"github.com/DataDog/datadog-agent/comp/core/config"
@@ -37,7 +38,6 @@ type Win32_QuickFixEngineering struct {
 // Report describes a SBOM report along with its marshaler
 type Report struct {
 	KBS      []Win32_QuickFixEngineering
-	hash     []byte
 	version  string
 	platform string
 	family   string
@@ -76,25 +76,34 @@ func (r *Report) ToCycloneDX() *cyclonedx_v1_4.Bom {
 
 	components = append(components, windowsComponent)
 
-	hash := sha256.New()
 	for _, kb := range r.KBS {
 		components = append(components, &cyclonedx_v1_4.Component{
 			Name: kb.HotFixID,
 			Type: cyclonedx_v1_4.Classification_CLASSIFICATION_FILE,
 		})
-		hash.Write([]byte(kb.HotFixID))
 	}
-
-	r.hash = hash.Sum(nil)
 
 	return &cyclonedx_v1_4.Bom{
 		Components: components,
 	}
 }
 
-// ID returns the report identifier
+// ID returns the report identifier, a hash of the operating system and of the
+// hotfixes that the SBOM lists. It sorts the hotfixes, whose order varies
+// between WMI queries.
 func (r *Report) ID() string {
-	return hex.EncodeToString(r.hash)
+	hotfixes := make([]string, 0, len(r.KBS))
+	for _, kb := range r.KBS {
+		hotfixes = append(hotfixes, kb.HotFixID)
+	}
+	slices.Sort(hotfixes)
+
+	hash := sha256.New()
+	for _, s := range append([]string{r.version, r.platform, r.family, r.build, r.arch}, hotfixes...) {
+		hash.Write([]byte(s))
+		hash.Write([]byte{0})
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 // Collector defines a host collector
