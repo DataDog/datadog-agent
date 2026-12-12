@@ -2,6 +2,9 @@
 {#- Python owns CI policy, check classification and symbolic link selection;
     this template owns presentation. -#}
 {#- Keep blank lines around details blocks so GitHub renders their Markdown. -#}
+{#- Layout and symbols shared with the other PR comments of CI results (static quality checks, benchmarkeks): only
+    the result line, an optional note line and the links line are visible, every other section is collapsed.
+    ✅ passed or improvement, ❌ blocking failure, ⚠️ non-blocking failure, ➖ no significant change. -#}
 
 {#- # Display logic -#}
 {%- set job = report.job -%}
@@ -13,8 +16,9 @@
     | sort(attribute="optimization_goal.result.percent_change", reverse=true) | list -%}
 {%- set changes = goals | rejectattr("erratic")
     | selectattr("optimization_goal.result.is_significant_change") | list -%}
-{#- Orange heading when the section holds any regression, green otherwise. -#}
-{%- set change_symbol = "🟠" if (changes | rejectattr("optimization_goal.result.is_improvement") | list) else "🟢" -%}
+{%- set regressions = changes | rejectattr("optimization_goal.result.is_improvement") | list -%}
+{#- Warning when the section holds any regression, passed otherwise. -#}
+{%- set change_symbol = "⚠️" if regressions else "✅" -%}
 {%- set other_goals = namespace(rows=[]) -%}
 {%- for exp in goals -%}
 {%- if exp not in changes -%}
@@ -79,7 +83,7 @@
 {%- macro goal_status(exp) -%}
 {%- if exp.erratic -%}🔇
 {%- elif exp.optimization_goal.result.is_significant_change -%}
-{{ "🟢" if exp.optimization_goal.result.is_improvement else "🟠" }}
+{{ "✅" if exp.optimization_goal.result.is_improvement else "⚠️" }}
 {%- else -%}➖
 {%- endif -%}
 {%- endmacro -%}
@@ -107,7 +111,7 @@
 {{- "info" if c.is_quantile else "✅" -}}
 {%- endmacro -%}
 {%- macro failed_gate_status(c) -%}❌{%- endmacro -%}
-{%- macro failed_other_status(c) -%}🟠{%- endmacro -%}
+{%- macro failed_other_status(c) -%}⚠️{%- endmacro -%}
 {%- macro check_table(rows, status) -%}
 {{ rows | table([
   ["status", status],
@@ -122,20 +126,56 @@
 {#- # Report content -#}
 
 {#- ## Header -#}
-**CI: {{ "✅ Passed" if extra.verdict.passed else "❌ Failed" }}.** {{ extra.verdict.summary }}
+{#- Non-blocking findings, counted on the note line since their sections are collapsed -#}
+{%- set notes = namespace(items=[]) -%}
+{%- if regressions -%}
+{%- set notes.items = notes.items + [(regressions | length) ~ " significant regression" ~ ("s" if regressions | length > 1 else "")] -%}
+{%- endif -%}
+{%- if extra.check_categories.other_failed -%}
+{%- set notes.items = notes.items + [(extra.check_categories.other_failed | length) ~ " other failed bounds check" ~ ("s" if extra.check_categories.other_failed | length > 1 else "")] -%}
+{%- endif -%}
+{#- Crashed quality gates are already the blocking missing analysis of the result line -#}
+{%- set crashed_other = namespace(count=0) -%}
+{%- for name in crashed if name not in extra.verdict.missing_analysis -%}
+{%- set crashed_other.count = crashed_other.count + 1 -%}
+{%- endfor -%}
+{%- if (missing | length > extra.verdict.missing_analysis | length) or crashed_other.count or retried or report.analysis_errors -%}
+{%- set notes.items = notes.items + ["analysis diagnostics"] -%}
+{%- endif -%}
+{%- set links = namespace(items=[]) -%}
+{%- if extra.links.job -%}
+{%- set links.items = links.items + ["[Job](" ~ extra.links.job ~ ")"] -%}
+{%- endif -%}
+{%- for template_name in extra.links.header -%}
+{%- set link = header_link(template_name) | trim -%}
+{%- if link -%}
+{%- set links.items = links.items + [link] -%}
+{%- endif -%}
+{%- endfor -%}
+{{ "✅ **Passed**" if extra.verdict.passed else "❌ **Failed**" }}: {{ extra.verdict.summary }}
+{%- if notes.items %}
+⚠️ Not blocking: {{ notes.items | join(", ") }}.
+{%- endif %}
+{%- if links.items %}
+{{ links.items | join(" · ") }}
+{%- endif %}
 
 <details><summary>Job infos</summary>
 
 **Job:** `{{ job.id }}`
 
 **Baseline:** `{{ job.baseline_sha }}` | **Comparison:** `{{ job.comparison_sha }}`{% if shas_are_shas(job.baseline_sha, job.comparison_sha) %} | [diff](https://github.com/DataDog/datadog-agent/compare/{{ job.baseline_sha }}...{{ job.comparison_sha }}){% endif %}
-{% for template_name in extra.links.header %}{{ " | " if not loop.first }}{{ header_link(template_name) }}{% endfor %}
 
 </details>
 {#- ## Diagnostics -#}
+{%- set diagnostics = extra.verdict.missing_analysis or (missing | length > extra.verdict.missing_analysis | length) or crashed or retried or report.analysis_errors -%}
+{%- if diagnostics %}
+
+<details><summary>{{ "❌" if extra.verdict.missing_analysis else "⚠️" }} Diagnostics</summary>
+{%- endif %}
 {%- if extra.verdict.missing_analysis %}
 
-💥 **Error: missing optimization-goal analysis** for {{ extra.verdict.missing_analysis | join(", ") }}. This may be a result of misconfiguration. Ping [#single-machine-performance](https://dd.enterprise.slack.com/archives/C03LY8MQ73R) and we can help out.
+❌ **Error: missing optimization-goal analysis** for {{ extra.verdict.missing_analysis | join(", ") }}. This may be a result of misconfiguration. Ping [#single-machine-performance](https://dd.enterprise.slack.com/archives/C03LY8MQ73R) and we can help out.
 {%- endif %}
 {%- if missing | length > extra.verdict.missing_analysis | length %}
 
@@ -153,12 +193,18 @@
 
 ⚠️ **Analysis errors:** {% for e in report.analysis_errors %}{{ e.experiment }} ({{ e.check_name }}): {{ e.message }}{{ "; " if not loop.last }}{% endfor %}.
 {%- endif %}
+{%- if diagnostics %}
+
+</details>
+{%- endif %}
 {#- ## Quality gates -#}
 {%- if extra.check_categories.gates_failed %}
 
-### ❌ Failed quality-gate bounds checks ({{ extra.check_categories.gates_failed | length }}, blocking)
+<details><summary>❌ Failed quality-gate bounds checks ({{ extra.check_categories.gates_failed | length }}, blocking)</summary>
 
 {{ check_table(extra.check_categories.gates_failed, failed_gate_status) | trim }}
+
+</details>
 {%- endif %}
 {%- if extra.check_categories.gates_passed %}
 
@@ -170,9 +216,11 @@
 {%- endif %}
 {%- if extra.check_categories.other_failed %}
 
-### 🟠 Other failed bounds checks ({{ extra.check_categories.other_failed | length }})
+<details><summary>⚠️ Other failed bounds checks ({{ extra.check_categories.other_failed | length }})</summary>
 
 {{ check_table(extra.check_categories.other_failed, failed_other_status) | trim }}
+
+</details>
 {%- endif %}
 {%- if extra.check_categories.other_passed or extra.check_categories.quantiles %}
 
@@ -185,9 +233,11 @@
 {#- ## Optimization goals -#}
 {%- if changes %}
 
-### {{ change_symbol }} Significant performance changes ({{ changes | length }})
+<details><summary>{{ change_symbol }} Significant performance changes ({{ changes | length }})</summary>
 
 {{ goal_table(changes) | trim }}
+
+</details>
 {%- endif %}
 {%- if other_goals.rows %}
 
@@ -233,25 +283,25 @@ Target crashes can be retried up to 8 times. Dead non-profiling replicates preve
 
 **CI policy:** bounds checks on `quality_gate_*` experiments are blocking. Job will fail
 - if a check fails on one or more comparison replicate
-- if blocking analysis failures are detected (flagged with 💥 )
+- if blocking analysis failures are detected (flagged with ❌)
 
 Other bounds checks and optimization regressions do not fail CI.
 
 **Optimization goals:** a change is significant when its absolute mean change is at least {{ job.tolerances.effect_size | format_percent }} and its {{ job.tolerances.p_value | pvalue_to_confidence | format_percent }} confidence interval excludes zero.
 
 **Symbol legend:**
-- 💥 blocking data error: required analysis is missing
+- ❌ blocking: a failed `quality_gate_*` check, or required analysis is missing
 - ⚠️ non-blocking failure notification, still worth investigating
 
 **Bounds check sections:**
 - ✅ all comparison replicates passed
 - ❌ a `quality_gate_*` check failed (blocking)
-- 🟠 a check outside `quality_gate_*` failed (non-blocking)
+- ⚠️ a check outside `quality_gate_*` failed (non-blocking)
 - `info` a quantile measurement
 
 **Optimization goal sections:**
-- 🟢 significant improvement
-- 🟠 significant regression (non-blocking)
+- ✅ significant improvement
+- ⚠️ significant regression (non-blocking)
 - ➖ no significant change detected
 - 🔇 muted: set `erratic: true` in the config. Such experiments are excluded from regression detection.
 - **(erratic)** runtime tag: high sample dispersion detected while running. Those results still count.
