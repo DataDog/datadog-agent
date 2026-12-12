@@ -276,23 +276,21 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             return;
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
-            // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
-            // and there is no need to look for additional handshake tags
-            return;
-        }
-
-        // Parse TLS handshake payload
-        tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
-        if (tags) {
-            // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload
-            __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
-            __u32 data_end = classification_ctx->skb_info.data_end;
-            // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
-            tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
-                                                                                CLASSIFICATION_TLS_SERVER_PROG;
+            // There are no handshake tags to extract, but the header of a TLS 1.0 or 1.1 application data record shows
+            // the version. The server program checks for it, to keep this program within its size budget (see
+            // TestProtocolClassifierEntrySize). This runs once per connection, on the record that classifies it as TLS.
+            tail_prog = CLASSIFICATION_TLS_SERVER_PROG;
             goto tail_call;
         }
-        return;
+
+        // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload. Those programs
+        // create the tags entry, to keep this program within its size budget.
+        __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
+        __u32 data_end = classification_ctx->skb_info.data_end;
+        // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
+        tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
+                                                                            CLASSIFICATION_TLS_SERVER_PROG;
+        goto tail_call;
     }
 
     // If we have already classified the encryption layer, we can skip the rest of the classification
@@ -362,6 +360,19 @@ __maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple
     clear_tls_hello_continuation(normalized_tup);
 }
 
+// set_tls_version_from_record records the version that the header of a TLS 1.0 or 1.1 application data record shows,
+// unless a hello already set one. This tags a connection whose handshake predates system-probe: the record that first
+// classifies it as TLS is application data. Such a connection is never fully classified (that needs gRPC, which needs
+// TLS 1.2 or later), so the stats merge in update_protocol_classification_information still picks the version up.
+__maybe_unused static __always_inline void set_tls_version_from_record(classification_context_t *classification_ctx, __u16 version) {
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
+    if (tags && tags->chosen_version == 0) {
+        tags->chosen_version = version;
+    }
+}
+
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
@@ -369,7 +380,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
-    tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
@@ -553,7 +564,21 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
+    // The entry program also sends the first non-handshake record of a connection here, for its version.
+    tls_record_header_t tls_hdr;
+    if (!read_tls_record_header(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, &tls_hdr)) {
+        return;
+    }
+    if (tls_hdr.content_type != TLS_HANDSHAKE) {
+        const __u16 version = tls_version_from_record(&tls_hdr);
+        if (version != 0) {
+            set_tls_version_from_record(classification_ctx, version);
+        }
+        return;
+    }
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }

@@ -44,6 +44,9 @@
 
 // Maximum TLS record payload size (16 KB)
 #define TLS_MAX_PAYLOAD_LENGTH (1 << 14)
+// Maximum length of an encrypted record: up to 2048 bytes of padding and MAC on top of the plaintext limit (RFC 5246
+// Section 6.2.3)
+#define TLS_MAX_CIPHERTEXT_LENGTH (TLS_MAX_PAYLOAD_LENGTH + 2048)
 
 // The following field lengths and message formats are defined by the TLS specifications
 // For TLS 1.2 (and earlier) see:
@@ -160,7 +163,25 @@ static __always_inline bool read_tls_record_header(struct __sk_buff *skb, __u32 
     if (!is_valid_tls_version(tls_hdr->version)) {
         return false;
     }
+    // Application data is encrypted, so it can exceed the plaintext limit.
+    if (tls_hdr->content_type == TLS_APPLICATION_DATA) {
+        return tls_hdr->length <= TLS_MAX_CIPHERTEXT_LENGTH;
+    }
     return tls_hdr->length <= TLS_MAX_PAYLOAD_LENGTH;
+}
+
+// tls_version_from_record returns the negotiated version that a record header shows, or 0 if it shows none.
+// After the handshake, TLS 1.0 and 1.1 write the negotiated version in each record header. TLS 1.2 and 1.3 both write
+// 0x0303 (RFC 8446 Section 5.1), so that value can't tell them apart. Only application data is trusted: handshake and
+// alert records can be sent before a version is agreed.
+static __always_inline __u16 tls_version_from_record(const tls_record_header_t *hdr) {
+    if (hdr->content_type != TLS_APPLICATION_DATA) {
+        return 0;
+    }
+    if (hdr->version == TLS_VERSION10 || hdr->version == TLS_VERSION11) {
+        return hdr->version;
+    }
+    return 0;
 }
 
 // TLS Handshake Message Header (RFC 5246 Section 7.4), followed by the version that starts every Client/Server Hello

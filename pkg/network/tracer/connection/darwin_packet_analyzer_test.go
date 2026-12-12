@@ -318,6 +318,40 @@ func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {
 	return append(record, handshake...)
 }
 
+func testDarwinRecord(contentType byte, version uint16, length int) []byte {
+	record := []byte{contentType}
+	record = binary.BigEndian.AppendUint16(record, version)
+	record = binary.BigEndian.AppendUint16(record, uint16(length))
+	return append(record, make([]byte, length)...)
+}
+
+func TestDarwinTLSRecordVersion(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		data    []byte
+		version uint16
+	}{
+		{"TLS10-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32), tls.VersionTLS10},
+		{"TLS11-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS11, 32), tls.VersionTLS11},
+		// TLS 1.2 and 1.3 both write 0x0303.
+		{"TLS12-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS12, 32), 0},
+		{"SSL30-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionSSL30, 32), 0}, //nolint:staticcheck // SA1019: the test covers an SSL 3.0 record version on purpose
+		// Only application data records carry the negotiated version.
+		{"TLS10-Handshake", testDarwinRecord(tlsHandshakeRecord, tls.VersionTLS10, 32), 0},
+		{"TLS10-Alert", testDarwinRecord(21, tls.VersionTLS10, 2), 0},
+		{"TLS10-Change-Cipher-Spec", testDarwinRecord(20, tls.VersionTLS10, 1), 0},
+		{"Empty-Record", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 0), 0},
+		{"Record-Past-Prefix", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32)[:20], 0},
+		{"Header-Only", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32)[:4], 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			version, ok := darwinTLSRecordVersion(tt.data)
+			require.Equal(t, tt.version != 0, ok)
+			require.Equal(t, tt.version, version)
+		})
+	}
+}
+
 func TestClassifyDarwinTLSAlert(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -337,6 +371,50 @@ func TestClassifyDarwinTLSAlert(t *testing.T) {
 			require.Equal(t, tc.want, tags.AlertDescription)
 		})
 	}
+}
+
+// TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord covers a connection whose handshake was not captured: its first
+// segment is application data.
+func TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		version    uint16
+		encryption protocols.ProtocolType
+		chosen     uint16
+	}{
+		{"TLS10", tls.VersionTLS10, protocols.TLS, tls.VersionTLS10},
+		{"TLS11", tls.VersionTLS11, protocols.TLS, tls.VersionTLS11},
+		{"TLS12", tls.VersionTLS12, protocols.Unknown, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analysis := analyzer.process(4, true, false, &layers.TCP{
+				Seq:       1000,
+				ACK:       true,
+				BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tt.version, 48)},
+			})
+			require.Equal(t, tt.encryption, analysis.protocolStack.Encryption)
+			require.Equal(t, tt.chosen, analysis.tlsTags.ChosenVersion)
+		})
+	}
+}
+
+// TestDarwinPacketAnalyzerHelloVersionWinsOverRecord checks that a record header never replaces the version of a
+// ServerHello, whichever direction each was seen in.
+func TestDarwinPacketAnalyzerHelloVersionWinsOverRecord(t *testing.T) {
+	analyzer := newDarwinPacketAnalyzer(10)
+	analyzer.process(5, false, false, &layers.TCP{
+		Seq:       5000,
+		ACK:       true,
+		BaseLayer: layers.BaseLayer{Payload: testDarwinServerHello()},
+	})
+	analysis := analyzer.process(5, true, false, &layers.TCP{
+		Seq:       1000,
+		ACK:       true,
+		BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 48)},
+	})
+	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+	require.Equal(t, uint16(tls.VersionTLS13), analysis.tlsTags.ChosenVersion)
 }
 
 func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {
