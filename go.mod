@@ -215,7 +215,7 @@ require (
 	github.com/DataDog/datadog-traceroute v1.0.23
 	github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d
 	github.com/DataDog/dd-trace-go/v2 v2.12.0
-	github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf
+	github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a
 	github.com/DataDog/ebpf-manager v0.9.0
 	github.com/DataDog/go-acl v1.0.1
 	github.com/DataDog/go-sqllexer v0.2.7

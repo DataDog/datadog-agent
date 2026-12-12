@@ -641,6 +641,28 @@ func (s *hostInstallUsageSuite) TestHostUsage() {
 	})
 }
 
+// hiddenStaticDir hides usr/share/rapidfort/curated.json, a static path of the
+// RapidFort analyzer, one of the OS analyzers, from dd-agent.
+const hiddenStaticDir = "/usr/share/rapidfort"
+
+// TestUnreadableStaticPath checks that the host scan names the directory that
+// hides a static path of the OS analyzers, and keeps /root quiet, which hides
+// root/buildinfo/content_manifests on every host.
+func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
+	host := s.Env().RemoteHost
+	host.MustExecute(fmt.Sprintf("sudo install -d -m 0700 %[1]s && sudo touch %[1]s/curated.json", hiddenStaticDir))
+	s.T().Cleanup(func() { host.MustExecute("sudo rm -rf " + hiddenStaticDir) })
+
+	s.EventuallyWithTf(func(c *assert.CollectT) {
+		out, err := host.Execute("sudo grep -h 'SBOM scan of / could not read' /var/log/datadog/agent.log")
+		require.NoError(c, err, "the Agent logged no unreadable path yet")
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		last := lines[len(lines)-1]
+		assert.Contains(c, last, strconv.Quote(hiddenStaticDir))
+		assert.NotContains(c, last, strconv.Quote("/root"))
+	}, 10*time.Minute, 15*time.Second, "the Agent never logged %s as unreadable", hiddenStaticDir)
+}
+
 // The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a
 // container, so a drop-in of its unit sets both to scan closedHostRoot.
 const (

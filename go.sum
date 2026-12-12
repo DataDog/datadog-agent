@@ -99,8 +99,8 @@ github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d h1:W6b
 github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d/go.mod h1:PaK5t+qpa/zU7wdM4SDjRhSlBNb6crYrXsEz2aHRqIY=
 github.com/DataDog/dd-trace-go/v2 v2.12.0 h1:YOxX+szin45JumOECU6kUNdCPHJFtNvl9CYUgAJf53k=
 github.com/DataDog/dd-trace-go/v2 v2.12.0/go.mod h1:rOLOFJ8rlhVsJv7f53jlotY/56xvb0OBLahN+dAOdjA=
-github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf h1:MyHzlAS7clwR9kQAnMlgUdUBO1LW99rIBsp41uc1zZE=
-github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf/go.mod h1:1oBl7r8NFfaFkEkpwA9htBPTuUidtNml23WLiGMYVcE=
+github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a h1:W2jMDpVSVDamJnZkkq03QOucPXnszDOIyLzf2tIGGWc=
+github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a/go.mod h1:BXTq70WRW3TgRM/BG06bL8hnq/vhvz21VsJEok61WSE=
 github.com/DataDog/ebpf-manager v0.9.0 h1:Tlp1t8/DsIjX2X0czdsryy/TJ5+SlgcsvTb8CPtvAn0=
 github.com/DataDog/ebpf-manager v0.9.0/go.mod h1:9+d6WNMnfLWwumCkFfDP4ahOtOYE1O23nbM9JFh2/34=
 github.com/DataDog/go-acl v1.0.1 h1:uRbp98YmlVZYqNNyTBFNI3Y6bnziBLyCIR4nRu0bIpU=
