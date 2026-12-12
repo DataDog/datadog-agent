@@ -1,3 +1,5 @@
+github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068 h1:+cKT9VhLqjbRF3Cn/VdPYrNxfjCaQfbAzk39CcHXgCQ=
+github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068/go.mod h1:khSnYzLqZQ9Wpukd6OHbIbmNBV/Iwkw3tQiRxt0vvxA=
 github.com/DataDog/go-acl v1.0.1 h1:uRbp98YmlVZYqNNyTBFNI3Y6bnziBLyCIR4nRu0bIpU=
 github.com/DataDog/go-acl v1.0.1/go.mod h1:YJx333qSb3GUqCLIbqKeGaZS2pUYh2IYGI7+FsX18CU=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
