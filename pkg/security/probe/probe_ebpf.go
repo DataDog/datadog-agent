@@ -2795,7 +2795,11 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 
 	// extract probe to activate per the event types
-	for eventType, selectors := range probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing()) {
+	selectorsPerEventType := probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing())
+	// The CWS file, mount and credential hooks are only needed when path resolution is enabled (CWS or
+	// SBOM usage). Taking them out first leaves only event types (and "*") for requestedEventTypes.
+	activatedProbes = append(activatedProbes, probes.TakePathResolutionSelectors(selectorsPerEventType, p.probe.Opts.PathResolutionEnabled, p.config.Probe.EnableAllProbes)...)
+	for eventType, selectors := range selectorsPerEventType {
 		if (eventType == "*" || slices.Contains(requestedEventTypes, eventType) ||
 			p.isNeededForActivityDump(eventType) ||
 			p.isNeededForSecurityProfile(eventType) ||
