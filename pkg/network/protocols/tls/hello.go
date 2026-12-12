@@ -67,7 +67,7 @@ func ParseHello(data []byte) (Tags, bool) {
 // ParseAlert returns the description of the fatal alert in the plaintext alert record at the start of data. It
 // returns false for a warning, a close_notify, an encrypted alert, or a record that isn't a complete alert.
 func ParseAlert(data []byte) (uint8, bool) {
-	if len(data) < RecordHeaderLength+alertLength || data[0] != ContentTypeAlert ||
+	if len(data) < RecordHeaderLength+alertLength || data[0] != ContentTypeAlert || data[1] != 3 ||
 		binary.BigEndian.Uint16(data[3:5]) != alertLength {
 		return 0, false
 	}

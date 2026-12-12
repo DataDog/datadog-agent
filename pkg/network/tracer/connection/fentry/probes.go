@@ -18,6 +18,7 @@ import (
 	ddfeatures "github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -113,6 +114,7 @@ const (
 	protocolClassifierQueues               = "socket__classifier_queues"
 	protocolClassifierDBs                  = "socket__classifier_dbs"
 	protocolClassifierGRPC                 = "socket__classifier_grpc"
+	protocolClassifierQUIC                 = "socket__classifier_quic"
 
 	// net_dev_queue raw tracepoint for protocol classification (fentry requires 5.8+ so raw tracepoints are always available)
 	netDevQueueRawTracepoint = "raw_tracepoint__net__net_dev_queue"
@@ -179,6 +181,7 @@ var programs = map[string]struct{}{
 	protocolClassifierQueues:               {},
 	protocolClassifierDBs:                  {},
 	protocolClassifierGRPC:                 {},
+	protocolClassifierQUIC:                 {},
 	// Note: netDevQueueRawTracepoint and netDevQueueTPBTF are NOT in this map — they're added separately
 	// in manager.go, and enabled directly in enabledPrograms() to avoid duplicate probe registration.
 }
@@ -256,6 +259,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, protocolClassifierQueues)
 			enableProgram(enabled, protocolClassifierDBs)
 			enableProgram(enabled, protocolClassifierGRPC)
+			if quic.Supported(c) {
+				enableProgram(enabled, protocolClassifierQUIC)
+			}
 
 			// fentry requires 5.8+ which always supports raw tracepoints (4.17+)
 			// Directly insert — not in programs map since manager.go adds them

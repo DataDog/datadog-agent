@@ -8,6 +8,10 @@
 package profile
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -170,6 +174,47 @@ func Test_PanOSRedaction(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, tt.want, string(got), "%q", tt.in)
 	}
+}
+
+func Test_TMOSCommandReadsCommonAndPartitions(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	cmd := DefaultProfile(t, ProfileTMOS).Commands.GetRunning.Command
+
+	// run executes the command with /config pointed at a temp dir that holds bigip.conf.
+	run := func(t *testing.T, setup func(root string)) (string, error) {
+		root := t.TempDir()
+		assert.NoError(t, os.WriteFile(filepath.Join(root, "bigip.conf"), []byte("common\n"), 0o644))
+		assert.NoError(t, os.MkdirAll(filepath.Join(root, "partitions", "a"), 0o755))
+		if setup != nil {
+			setup(root)
+		}
+		out, err := exec.Command(sh, "-c", strings.ReplaceAll(cmd, "/config", `"$1"`), "sh", root).Output()
+		return string(out), err
+	}
+
+	t.Run("no partition files", func(t *testing.T) {
+		out, err := run(t, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, "common\n", out)
+	})
+	t.Run("partition file", func(t *testing.T) {
+		out, err := run(t, func(root string) {
+			assert.NoError(t, os.WriteFile(filepath.Join(root, "partitions", "a", "bigip.conf"), []byte("a\n"), 0o644))
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, "common\na\n", out)
+	})
+	t.Run("partition file that can't be read", func(t *testing.T) {
+		// A dangling symlink is listed by the glob but can't be cat'd.
+		out, err := run(t, func(root string) {
+			assert.NoError(t, os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "partitions", "a", "bigip.conf")))
+		})
+		assert.Error(t, err)
+		assert.Equal(t, "common\n", out)
+	})
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {

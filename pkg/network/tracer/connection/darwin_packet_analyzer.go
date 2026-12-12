@@ -132,6 +132,10 @@ func (s *darwinPacketFlowState) classify() {
 		s.protocolStack.MergeWith(stack)
 		s.tlsTags.MergeWith(tags)
 	}
+	// An alert counts only on a TLS flow: the other side's prefix must hold a ClientHello.
+	if s.protocolStack.Encryption != protocols.TLS {
+		s.tlsTags.AlertDescription = 0
+	}
 }
 
 func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
@@ -144,6 +148,10 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 	if parsed, ok := tlstags.ParseHello(prefix); ok {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
+	}
+	// as the first record from that side, an alert precedes any ServerHello
+	if description, ok := tlstags.ParseAlert(prefix); ok {
+		tags.AlertDescription = description
 	}
 
 	upper := bytes.ToUpper(prefix)

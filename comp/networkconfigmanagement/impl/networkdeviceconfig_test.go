@@ -359,6 +359,84 @@ func findEventPlatformEventPayload(t *testing.T, m *mocksender.MockSender, event
 	return report.NCMPayload{}
 }
 
+func TestCheck_Run_NoStartupConfig(t *testing.T) {
+	tests := []struct {
+		profile profile.ProfileName
+		output  string
+	}{
+		{profile.ProfileFortiOS, "config system global\n    set hostname test-device\nend"},
+		{profile.ProfileJunos, "version 18.1R2.6;\nsystem { host-name test-device; }"},
+		{profile.ProfileAOSW, "Building Configuration...\nhostname test-device"},
+		{profile.ProfilePanOS, "<config><hostname>test-device</hostname></config>"},
+		{profile.ProfileTMOS, "sys global-settings { hostname test-device }"},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.profile), func(t *testing.T) {
+			for _, withStore := range []bool{true, false} {
+				t.Run(fmt.Sprintf("store=%t", withStore), func(t *testing.T) {
+					comp, reqs := createTestComponent(t)
+					prof := profile.DefaultProfile(t, tt.profile)
+					require.Nil(t, prof.Commands.GetStartup)
+					comp.profiles = profile.Map{tt.profile: prof}
+					reqs.connFactory.conn.OutputMap[prof.Commands.GetRunning.Command] = ok(tt.output)
+					if !withStore {
+						comp.store = nil
+					}
+					device := createTestDevice()
+					device.Profile = string(tt.profile)
+					require.NoError(t, comp.RegisterDevice(device))
+
+					reqs.sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Times(2)
+					reqs.sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+					reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+					reqs.sender.On("Commit").Return()
+
+					require.NoError(t, comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender))
+
+					payload := findEventPlatformEventPayload(t, reqs.sender, eventplatform.EventTypeNetworkConfigManagement)
+					require.Len(t, payload.Configs, 1)
+					assert.Equal(t, types.RUNNING, payload.Configs[0].ConfigType)
+					assert.Equal(t, string(tt.profile), payload.Configs[0].ConfigProfile)
+					assert.Contains(t, payload.Configs[0].Content, "test-device")
+					assert.NotEmpty(t, payload.Configs[0].ConfigHash)
+					if withStore {
+						assert.Len(t, payload.Inventories, 1)
+						assert.NotEmpty(t, payload.Configs[0].ID)
+					} else {
+						assert.Empty(t, payload.Inventories)
+					}
+					dc, err := comp.devices.Get(device.DeviceID())
+					require.NoError(t, err)
+					assert.Equal(t, reqs.clock.Now(), dc.lastReportTime)
+					reqs.sender.AssertNotCalled(t, "Count", "datadog.ncm.check_failure", mock.Anything, mock.Anything, mock.Anything)
+					reqs.sender.AssertExpectations(t)
+				})
+			}
+		})
+	}
+}
+
+func TestCheck_Run_StartupConfigRetrievalFailure(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	reqs.connFactory.conn.OutputMap["show startup-config"] = fail("startup config command failed")
+	device := createTestDevice()
+	require.NoError(t, comp.RegisterDevice(device))
+
+	reqs.sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return().Times(2)
+	reqs.sender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Commit").Return()
+
+	err := comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	require.ErrorContains(t, err, "failed to retrieve startup config")
+	payload := findEventPlatformEventPayload(t, reqs.sender, eventplatform.EventTypeNetworkConfigManagement)
+	require.Len(t, payload.Configs, 1)
+	assert.Equal(t, types.RUNNING, payload.Configs[0].ConfigType)
+	assert.Equal(t, runningOutput, payload.Configs[0].Content)
+	reqs.sender.AssertMetricTaggedWith(t, "Count", "datadog.ncm.check_failure", []string{"error:config_retrieval_failed"})
+	reqs.sender.AssertExpectations(t)
+}
+
 func TestCheck_Run_ConnectionFailure(t *testing.T) {
 	comp, reqs := createTestComponent(t)
 	reqs.connFactory.connectionError = errors.New("connection refused")

@@ -17,19 +17,34 @@ scan_data:
       table: accounts
     query: "SELECT owner FROM accounts"
     timeout_seconds: 30
-# No MySQL engine yet: the check reports the sub task as ERROR, with an empty
-# resource and no scan location.
 expected:
-  - resource: {}
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
     ruleIds:
       - e2e-owner-pattern
     scanningSource:
       agent: {}
     scanResults:
-      - location: {}
+      - tableMatches:
+          - ruleId: e2e-owner-pattern
+            columnName: owner
+            countMatchedRows: 200
+            countMatches: 200
+        location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 200
+            scannedColumns:
+              - name: owner
+                dataType: varchar
         scanMetadata:
           scanTaskMetadata:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-accounts
-            status: ERROR
-            failureReason: 'fetching sub task data: unsupported platform "mysql"'
+            status: SUCCESS

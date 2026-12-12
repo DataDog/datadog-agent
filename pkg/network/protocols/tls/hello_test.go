@@ -128,6 +128,7 @@ func TestParseAlert(t *testing.T) {
 		{"close-notify", alert(2, 2, 0), 0, false},
 		{"encrypted", append(alert(26, 2, 40), make([]byte, 24)...), 0, false},
 		{"truncated", alert(2, 2), 0, false},
+		{"not-tls-version", []byte{ContentTypeAlert, 0x02, 0x00, 0x00, 0x02, 2, 40}, 0, false},
 		{"not-an-alert", append([]byte{ContentTypeHandshake, 0x03, 0x03, 0x00, 0x02}, 2, 40), 0, false},
 	}
 	for _, tt := range tests {
