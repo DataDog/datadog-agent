@@ -99,6 +99,8 @@ nav:
     - Validate and generate output: how-to/agent-schema/workflows.md
   - Checks:
     - Run JMXFetch: how-to/run-jmxfetch.md
+  - Health platform:
+    - Classify a health issue's reporting path: how-to/healthplatform/classify-reporting-path.md
   - Debug agents:
     - how-to/debug-agents/index.md
     - Linux: how-to/debug-agents/linux.md
