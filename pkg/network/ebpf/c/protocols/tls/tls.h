@@ -4,8 +4,7 @@
 #include "tracer/tracer.h"
 #include "tracer/telemetry.h"
 
-// TLS version constants (SSL versions are deprecated, included for completeness)
-#define SSL_VERSION20 0x0200
+// TLS version constants (SSL 3.0 is deprecated, included for completeness)
 #define SSL_VERSION30 0x0300
 #define TLS_VERSION10 0x0301
 #define TLS_VERSION11 0x0302
@@ -90,19 +89,11 @@ typedef struct {
     __u16 length;
 } __attribute__((packed)) tls_record_header_t;
 
-// Checks if the TLS version is valid
+// Checks if the TLS version is valid: SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record format, so a TLS
+// record never carries it. Accepting other values, such as 0x0200, a little-endian 2 that is common in binary data,
+// would let plaintext pass as TLS.
 static __always_inline bool is_valid_tls_version(__u16 version) {
-    switch (version) {
-        case SSL_VERSION20:
-        case SSL_VERSION30:
-        case TLS_VERSION10:
-        case TLS_VERSION11:
-        case TLS_VERSION12:
-        case TLS_VERSION13:
-            return true;
-        default:
-            return false;
-    }
+    return version >= SSL_VERSION30 && version <= TLS_VERSION13;
 }
 
 // set_tls_offered_version sets the bit corresponding to the offered version in the offered_versions field of tls_info
@@ -666,12 +657,16 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
     return hello_status;
 }
 
-// parse_server_hello_version publishes the version a ServerHello chose. offset points at the extensions_length field,
-// or at hello_end when the hello has no extensions.
+// parse_server_hello_version publishes the version a ServerHello chose, and its key exchange group, once the version
+// is known. offset points at the extensions_length field, or at hello_end when the hello has no extensions.
 static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, __u16 server_version, tls_info_t *tags) {
     tls_read_status_t status;
 
-    // TLS 1.2 is the highest version we will see in the header. Lower versions (1.0, 1.1) will not have extensions.
+    // TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3), so a ServerHello with TLS 1.3 there is not
+    // a real one. Lower versions (1.0, 1.1) will not have extensions.
+    if (server_version == TLS_VERSION13) {
+        return TLS_HELLO_MALFORMED;
+    }
     if (server_version != TLS_VERSION12) {
         tags->chosen_version = server_version;
         return TLS_HELLO_PARSED;
@@ -695,10 +690,10 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
 
         tls_hello_resume_t unused_resume = {0};
         tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, &unused_resume);
-        // Like the cipher suite, the group is published once read, unless the hello is malformed. A
-        // HelloRetryRequest and the ServerHello that follows it carry the same group.
-        if (hello_status != TLS_HELLO_MALFORMED && found.key_exchange_group != 0) {
-            tags->key_exchange_group = found.key_exchange_group;
+        // A ServerHello can only select TLS 1.3 in supported_versions (RFC 8446 Section 4.2.1), so one that selects
+        // anything else is not a real one.
+        if (hello_status == TLS_HELLO_PARSED && supported_versions_found && found.chosen_version != TLS_VERSION13) {
+            return TLS_HELLO_MALFORMED;
         }
         if (hello_status != TLS_HELLO_PARSED) {
             return hello_status;
@@ -706,6 +701,10 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
     }
 
     tags->chosen_version = supported_versions_found ? found.chosen_version : server_version;
+    // A HelloRetryRequest and the ServerHello that follows it carry the same group.
+    if (found.key_exchange_group != 0) {
+        tags->key_exchange_group = found.key_exchange_group;
+    }
     return TLS_HELLO_PARSED;
 }
 
@@ -730,7 +729,7 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
 // offset points at server_version, and hello_end is the end of the ServerHello.
 // In TLS 1.3 the server_version field is set to TLS 1.2 and the negotiated version is in supported_versions, so a
 // TLS 1.2 server_version is published only once supported_versions is known to be absent. The negotiated key
-// exchange group is in key_share.
+// exchange group is in key_share. The cipher suite and the group are published only with the version.
 static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, tls_info_t *tags) {
     tls_read_status_t status;
 
@@ -762,8 +761,9 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     offset += COMPRESSION_METHODS_LENGTH;
 
     tls_hello_status_t hello_status = parse_server_hello_version(skb, offset, hello_end, data_end, server_version, tags);
-    // A malformed hello publishes nothing, its cipher suite included.
-    if (hello_status != TLS_HELLO_MALFORMED) {
+    // The cipher suite is published only with the version: data that merely starts like a hello, such as one whose
+    // claimed length runs past the packet, publishes nothing.
+    if (hello_status == TLS_HELLO_PARSED) {
         tags->cipher_suite = bpf_ntohs(cipher_suite);
     }
     return hello_status;
