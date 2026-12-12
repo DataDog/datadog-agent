@@ -4513,27 +4513,30 @@ func (s *TracerSuite) TestNATClassificationCleanup() {
 	tlsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
 	require.NoError(t, err)
 
-	// waitClosed waits for userspace to store c's close, which is when it deletes the conntrack entry
-	waitClosed := func(t *testing.T, c net.Conn) {
+	// waitClosed waits for userspace to store the closes of conns, which is when it queues the deletion of the
+	// conntrack entry. Only the first fetch after a close is stored reports it, so the closes already seen are kept.
+	waitClosed := func(t *testing.T, conns ...net.Conn) {
+		closed := make([]bool, len(conns))
 		require.EventuallyWithT(t, func(collect *assert.CollectT) {
-			conns, cleanup := getConnections(collect, tr)
+			got, cleanup := getConnections(collect, tr)
 			defer cleanup()
-			conn, _ := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
-			if assert.NotNil(collect, conn, "closed connection not found") {
-				assert.True(collect, conn.IsClosed)
+			for i, c := range conns {
+				if conn, _ := findConnection(c.LocalAddr(), c.RemoteAddr(), got); conn != nil && conn.IsClosed {
+					closed[i] = true
+				}
+				assert.True(collect, closed[i], "close of %s -> %s not found", c.LocalAddr(), c.RemoteAddr())
 			}
 		}, 5*time.Second, 100*time.Millisecond)
 	}
 
 	tests := []struct {
 		name string
-		// deferred is whether userspace defers deleting the conntrack entry of the first end to close
-		deferred bool
-		close    func(t *testing.T, client, server net.Conn)
+		// failed is whether the server's connection fails, which makes its tcp_done flush it
+		failed bool
+		close  func(t *testing.T, client, server net.Conn)
 	}{
 		{
-			name:     "client closes first",
-			deferred: true,
+			name: "client closes first",
 			close: func(t *testing.T, client, server net.Conn) {
 				require.NoError(t, client.Close())
 				waitClosed(t, client)
@@ -4541,8 +4544,7 @@ func (s *TracerSuite) TestNATClassificationCleanup() {
 			},
 		},
 		{
-			name:     "server closes first",
-			deferred: true,
+			name: "server closes first",
 			close: func(t *testing.T, client, server net.Conn) {
 				require.NoError(t, server.Close())
 				waitClosed(t, server)
@@ -4550,25 +4552,27 @@ func (s *TracerSuite) TestNATClassificationCleanup() {
 			},
 		},
 		{
-			// the server's tcp_done flushes it before close(), and its conntrack entry is gone by then, so only
+			// the server's tcp_done flushes it before close(), and its conntrack entry is deleted in between, so only
 			// tcp_done's cleanup can find the client's tuple
-			name:     "client resets",
-			deferred: false,
+			name:   "client resets",
+			failed: true,
 			close: func(t *testing.T, client, server net.Conn) {
 				require.NoError(t, client.(*net.TCPConn).SetLinger(0))
 				require.NoError(t, client.Close())
-				waitClosed(t, client)
+				// the server's flush comes from tcp_done, after its cleanup looked up the conntrack entry
+				waitClosed(t, client, server)
+				// the closes queued the entry's deletion, which the second rotation does
+				tr.deleteClosedNATTranslations(nil)
+				tr.deleteClosedNATTranslations(nil)
 				require.NoError(t, server.Close())
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if !tt.deferred {
+			if tt.failed {
 				// tcp_done only flushes, and cleans up, a connection it reports as failed
 				checkSkipFailureConnectionsTests(t)
-				tr.closedNATTranslations.setMax(0)
-				t.Cleanup(func() { tr.closedNATTranslations.setMax(int(cfg.MaxTrackedConnections)) })
 			}
 			ln, err := net.Listen("tcp4", "127.0.0.1:0")
 			require.NoError(t, err)
