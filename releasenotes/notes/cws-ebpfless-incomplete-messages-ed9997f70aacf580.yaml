@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Workload Protection in eBPF-less mode no longer makes the system-probe
+    exit when it receives a message that lacks the data expected for its
+    type, such as a syscall message with no syscall details. Such messages
+    are now dropped and logged. A hello message without container context
+    is still accepted.

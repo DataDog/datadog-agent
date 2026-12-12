@@ -121,9 +121,11 @@ func NewEBPFLessHelloMsgEvent(acc *events.AgentContainerContext, msg *ebpfless.H
 		NSID:     msg.NSID,
 		CGroupID: string(msg.CGroupID),
 	}
-	evt.Container.ID = string(msg.ContainerContext.ID)
+	if msg.ContainerContext != nil {
+		evt.Container.ID = string(msg.ContainerContext.ID)
+	}
 
-	if tagger != nil {
+	if tagger != nil && msg.ContainerContext != nil {
 		tags, err := tags.GetTagsOfContainer(tagger, containerutils.ContainerID(msg.ContainerContext.ID))
 		if err != nil {
 			seclog.Errorf("Failed to get tags for container %s: %v", msg.ContainerContext.ID, err)

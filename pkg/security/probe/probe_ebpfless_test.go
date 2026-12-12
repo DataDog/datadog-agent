@@ -8,6 +8,8 @@
 package probe
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -15,11 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vmihailenco/msgpack/v5"
 
+	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	"github.com/DataDog/datadog-agent/pkg/security/events"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/ebpfless"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/process"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
 type ebpflessContextEventHandler func(*model.Event)
@@ -55,11 +60,17 @@ func ebpflessTestSnapshot(ppid uint32) *ebpfless.ExecSyscallMsg {
 // Exercise the actual wire decoder and dispatch path, not just cache insertion.
 func handleEBPFLessContextTestMessage(t *testing.T, p *EBPFLessProbe, cl *client, syscall *ebpfless.SyscallMsg) {
 	t.Helper()
-	data, err := msgpack.Marshal(&ebpfless.Message{Type: ebpfless.MessageTypeSyscall, Syscall: syscall})
+	handleEBPFLessTestFrame(t, p, cl, &ebpfless.Message{Type: ebpfless.MessageTypeSyscall, Syscall: syscall})
+}
+
+// Absent payloads arrive from the decoder as nil pointers.
+func handleEBPFLessTestFrame(t *testing.T, p *EBPFLessProbe, cl *client, msg *ebpfless.Message) {
+	t.Helper()
+	data, err := msgpack.Marshal(msg)
 	require.NoError(t, err)
 	var message ebpfless.Message
 	require.NoError(t, msgpack.Unmarshal(data, &message))
-	p.handleClientMsg(cl, &message)
+	assert.NotPanics(t, func() { p.handleClientMsg(cl, &message) })
 }
 
 func TestEBPFLessContextBeforeFirstOpenWithoutExec(t *testing.T) {
@@ -389,4 +400,129 @@ func TestEBPFLessECSTaskID(t *testing.T) {
 			assert.Equal(t, 1, calls)
 		})
 	}
+}
+
+type ebpflessCustomEventHandler func(*events.CustomEvent)
+
+func (h ebpflessCustomEventHandler) HandleCustomEvent(_ *rules.Rule, event *events.CustomEvent) {
+	h(event)
+}
+
+type ebpflessCountingTagger struct{ calls int }
+
+func (t *ebpflessCountingTagger) Tag(types.EntityID, types.TagCardinality) ([]string, error) {
+	t.calls++
+	return nil, nil
+}
+
+func (t *ebpflessCountingTagger) GlobalTags(types.TagCardinality) ([]string, error) { return nil, nil }
+
+func countEBPFLessProcessEntries(p *EBPFLessProbe) int {
+	n := 0
+	p.Resolvers.ProcessResolver.Walk(func(*model.ProcessCacheEntry) { n++ })
+	return n
+}
+
+func TestEBPFLessDropsSyscallWithoutPayload(t *testing.T) {
+	for typ := ebpfless.SyscallTypeExec; typ <= ebpfless.SyscallTypeSocket; typ++ {
+		if typ == ebpfless.SyscallTypeUmount {
+			continue // its handler reads no payload
+		}
+		for _, withSnapshot := range []bool{false, true} {
+			if withSnapshot && typ == ebpfless.SyscallTypeExec {
+				continue // the snapshot is the Exec payload
+			}
+			t.Run(fmt.Sprintf("type-%d-snapshot-%t", typ, withSnapshot), func(t *testing.T) {
+				p, cl := newEBPFLessContextTestProbe(t)
+				calls := 0
+				require.NoError(t, p.probe.AddEventHandler(ebpflessContextEventHandler(func(*model.Event) { calls++ })))
+				msg := &ebpfless.SyscallMsg{PID: 200, StartTime: 200, Timestamp: 300, Type: typ}
+				if withSnapshot {
+					msg.Exec = ebpflessTestSnapshot(100)
+				}
+				handleEBPFLessContextTestMessage(t, p, cl, msg)
+				assert.Zero(t, calls)
+				assert.Zero(t, countEBPFLessProcessEntries(p))
+			})
+		}
+	}
+}
+
+func TestEBPFLessDropsMessageWithoutPayload(t *testing.T) {
+	for _, msgType := range []ebpfless.MessageType{ebpfless.MessageTypeHello, ebpfless.MessageTypeSyscall} {
+		t.Run(fmt.Sprintf("type-%d", msgType), func(t *testing.T) {
+			p, cl := newEBPFLessContextTestProbe(t)
+			cl.nsID = 0
+			calls := 0
+			require.NoError(t, p.probe.AddEventHandler(ebpflessContextEventHandler(func(*model.Event) { calls++ })))
+			require.NoError(t, p.probe.AddCustomEventHandler(ebpflessCustomEventHandler(func(*events.CustomEvent) { calls++ })))
+			handleEBPFLessTestFrame(t, p, cl, &ebpfless.Message{Type: msgType})
+			assert.Zero(t, calls)
+			assert.Zero(t, cl.nsID)
+		})
+	}
+}
+
+func TestEBPFLessHelloContainerContext(t *testing.T) {
+	tests := []struct {
+		name             string
+		containerContext *ebpfless.ContainerContext
+		taggerCalls      int
+	}{
+		{name: "absent"},
+		{name: "present", containerContext: &ebpfless.ContainerContext{ID: "app-container"}, taggerCalls: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			p, cl := newEBPFLessContextTestProbe(t)
+			cl.nsID = 0
+			p.containerContexts = make(map[containerutils.ContainerID]*ebpfless.ContainerContext)
+			tagger := &ebpflessCountingTagger{}
+			p.probe.Opts.Tagger = tagger
+			var hellos []string
+			require.NoError(t, p.probe.AddCustomEventHandler(ebpflessCustomEventHandler(func(event *events.CustomEvent) {
+				data, err := event.MarshalJSON()
+				require.NoError(t, err)
+				hellos = append(hellos, string(data))
+			})))
+			handleEBPFLessTestFrame(t, p, cl, &ebpfless.Message{Type: ebpfless.MessageTypeHello, Hello: &ebpfless.HelloMsg{
+				NSID: 42, ContainerContext: test.containerContext, EntrypointArgs: []string{"app"},
+			}})
+			require.Len(t, hellos, 1)
+			var hello struct {
+				NSID      uint64 `json:"nsid"`
+				Container struct {
+					ID string `json:"id"`
+				} `json:"workload_container"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(hellos[0]), &hello))
+			assert.EqualValues(t, 42, hello.NSID)
+			assert.EqualValues(t, 42, cl.nsID)
+			assert.Equal(t, test.taggerCalls, tagger.calls)
+			if test.containerContext == nil {
+				assert.Empty(t, hello.Container.ID)
+				assert.Empty(t, cl.containerID)
+				assert.Empty(t, p.containerContexts)
+			} else {
+				assert.Equal(t, "app-container", hello.Container.ID)
+				assert.EqualValues(t, "app-container", cl.containerID)
+				assert.Len(t, p.containerContexts, 1)
+			}
+		})
+	}
+}
+
+func TestEBPFLessKeepsMessagesWithPayload(t *testing.T) {
+	p, cl := newEBPFLessContextTestProbe(t)
+	var got []model.EventType
+	require.NoError(t, p.probe.AddEventHandler(ebpflessContextEventHandler(func(event *model.Event) {
+		got = append(got, event.GetEventType())
+	})))
+	// A dropped frame must not affect later ones on the same client.
+	handleEBPFLessContextTestMessage(t, p, cl, &ebpfless.SyscallMsg{PID: 200, StartTime: 200, Timestamp: 300, Type: ebpfless.SyscallTypeOpen})
+	handleEBPFLessContextTestMessage(t, p, cl, &ebpfless.SyscallMsg{PID: 200, StartTime: 200, Timestamp: 300, Type: ebpfless.SyscallTypeUmount})
+	handleEBPFLessContextTestMessage(t, p, cl, &ebpfless.SyscallMsg{
+		PID: 200, StartTime: 200, Timestamp: 400, Type: ebpfless.SyscallTypeExit, Exit: &ebpfless.ExitSyscallMsg{},
+	})
+	assert.Equal(t, []model.EventType{model.FileUmountEventType, model.ExitEventType}, got)
 }
