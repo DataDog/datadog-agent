@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -278,4 +279,37 @@ func TestForwardingTransport_AdditionalKeepsDeadline(t *testing.T) {
 			t.Errorf("expected the additional endpoint request to hit the request deadline, got %v", fake.err)
 		}
 	})
+}
+
+func TestForwardingTransport_BodyAtMaxRequestBytes(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		w.Write([]byte(strconv.Itoa(len(body))))
+	})
+	s := httptest.NewServer(h)
+	t.Cleanup(s.Close)
+	s2 := httptest.NewServer(h)
+	t.Cleanup(s2.Close)
+	mainEndpoint, _ := url.Parse(s.URL)
+	additionalEndpoint, _ := url.Parse(s2.URL)
+	rt := newForwardingTransport(http.DefaultTransport, mainEndpoint, "test-key", map[string][]string{
+		additionalEndpoint.String(): {"key1"},
+	}, 10)
+
+	req, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 10)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("a body of exactly maxRequestBytes was rejected: %v", err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "10" {
+		t.Fatalf("expected the endpoint to receive 10 bytes, got %q", got)
+	}
 }

@@ -16,8 +16,8 @@ import (
 var ErrLimitedReaderLimitReached = errors.New("read limit reached")
 
 // LimitedReader reads from a reader up to a specific limit. When this limit
-// has been reached, any subsequent read will return
-// ErrLimitedReaderLimitReached.
+// has been reached, any subsequent read will return io.EOF if the underlying
+// reader is exhausted and ErrLimitedReaderLimitReached otherwise.
 // The underlying reader has to implement io.ReadCloser so that it can be used
 // with http request bodies.
 type LimitedReader struct {
@@ -37,6 +37,18 @@ func NewLimitedReader(r io.ReadCloser, limit int64) *LimitedReader {
 // Read reads from the underlying reader.
 func (r *LimitedReader) Read(buf []byte) (n int, err error) {
 	if r.limit <= 0 {
+		// The limit is spent. A body of exactly limit bytes is allowed, so
+		// only report the limit when the underlying reader has more data.
+		var probe [1]byte
+		n, err := r.r.Read(probe[:])
+		if n == 0 {
+			if err == io.EOF {
+				return 0, io.EOF
+			}
+			if err == nil {
+				return 0, nil
+			}
+		}
 		return 0, ErrLimitedReaderLimitReached
 	}
 

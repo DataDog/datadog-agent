@@ -355,10 +355,11 @@ func TestDebuggerProxyLogsDisabled(t *testing.T) {
 		rec := httptest.NewRecorder()
 		receiver.debuggerV2IntakeProxyHandler().ServeHTTP(rec, req)
 		assert.Equal(t, http.StatusOK, rec.Result().StatusCode)
-		// The drain must stop at MaxRequestBytes so we never wait on an unbounded body.
+		// The drain must stop right after MaxRequestBytes so we never wait on an unbounded body.
+		// One extra byte is read to tell a body of exactly the limit from a longer one.
 		remaining, err := io.ReadAll(req.Body)
 		assert.NoError(t, err)
-		assert.Len(t, remaining, 1024-10, "handler must bound the drain to MaxRequestBytes")
+		assert.Len(t, remaining, 1024-10-1, "handler must bound the drain to MaxRequestBytes")
 	})
 }
 
