@@ -722,9 +722,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 	pqServerHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), supportedVersions)
 	pqKeyShareStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtKeyShare)
 	pqSupportedVersionsStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtSupportedVersions)
-	// A HelloRetryRequest selecting X25519. A real server's ServerHello would use the same group; this one doesn't, so a
-	// test can tell the ServerHello's group from the HelloRetryRequest's.
-	x25519HelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519))))
+	pqHelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
 
 	tests := []struct {
 		name     string
@@ -873,11 +871,10 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			outcome:  &helloContinuedCounter,
 		},
 		{
-			// The ServerHello that follows a HelloRetryRequest resumes too: its group is only in the second segment, and
-			// differs from the one the HelloRetryRequest selected.
-			name: "HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Before-Key-Share",
-			run: rawSegments(slices.Concat(x25519HelloRetryRequest, pqServerHello),
-				len(x25519HelloRetryRequest), len(x25519HelloRetryRequest)+pqKeyShareStart),
+			// The HelloRetryRequest gives the version too, and the split ServerHello that follows it must not lose it.
+			name: "HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
+			run: rawSegments(slices.Concat(pqHelloRetryRequest, pqServerHello),
+				len(pqHelloRetryRequest), len(pqHelloRetryRequest)+pqKeyShareStart+600),
 			validate: expectGroup(tls.X25519MLKEM768),
 			outcome:  &helloContinuedCounter,
 		},
