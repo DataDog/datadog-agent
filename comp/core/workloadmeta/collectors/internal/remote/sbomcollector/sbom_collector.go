@@ -35,6 +35,8 @@ import (
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup" //nolint:depguard
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	sbomtelemetry "github.com/DataDog/datadog-agent/pkg/sbom/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
@@ -93,6 +95,12 @@ func (s *stream) Recv() (interface{}, error) {
 	msg, err := s.cl.Recv()
 	switch {
 	case err == nil:
+		if v := msg.GetUsage().GetVersion(); msg.GetUsage() != nil && v != usage.Version {
+			if s.usage.Unserved() {
+				log.Warnf("system-probe reports runtime usage in version %d, which this Agent reads in version %d, so SBOMs go out without waiting for it", v, usage.Version)
+			}
+			return msg, nil
+		}
 		s.usage.Reported()
 	case status.Code(err) == codes.Unimplemented:
 		if s.usage.Unserved() {
@@ -262,6 +270,24 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		return workloadmeta.Event{}, nil
 	}
 
+	// A report of the files that ran goes to the sbom check, which stamps the
+	// SBOMs it sends from the usage index of each.
+	if event.Usage != nil {
+		if event.Usage.GetVersion() != usage.Version {
+			// Recv logged the version, and usage reads as unserved.
+			sbomtelemetry.SBOMUsageReports.Inc(event.Kind, "unknown_version")
+			return workloadmeta.Event{}, nil
+		}
+		report, err := sbompkg.UsageFromProto(event.Usage)
+		if err != nil {
+			sbomtelemetry.SBOMUsageReports.Inc(event.Kind, "rejected")
+			return workloadmeta.Event{}, fmt.Errorf("invalid usage report of %s %q: %w", event.Kind, event.ID, err)
+		}
+		sbomtelemetry.SBOMUsageReports.Inc(event.Kind, "accepted")
+		sbompkg.Usage().Set(report)
+		return workloadmeta.Event{}, nil
+	}
+
 	var newBom cyclonedx_v1_4.Bom
 	err := proto.Unmarshal(event.Data, &newBom)
 	if err != nil {
@@ -313,6 +339,9 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		GenerationMethod:   existingImage.SBOM.GenerationMethod,
 		Error:              existingImage.SBOM.Error,
 		OSFallback:         existingImage.SBOM.OSFallback,
+		// This copy takes precedence in the store, so it keeps the index of
+		// the SBOM it copies for the sbom check to stamp it.
+		UsageIndex: existingImage.SBOM.UsageIndex,
 	}
 
 	finalCompressedSBOM, err := sbomutil.CompressSBOM(sbomToCompress)
@@ -591,7 +620,9 @@ func (s *streamHandler) handleEvents(store workloadmeta.Component, collectorEven
 			log.Warnf("error converting workloadmeta event: %v", err)
 			continue
 		}
-		if s.pending != nil && protoEvent != nil {
+		// A report of the files that ran leaves a report of packages of the
+		// same container waiting for its image.
+		if s.pending != nil && protoEvent != nil && protoEvent.Usage == nil {
 			s.pending.remove(protoEvent.ID, nil)
 		}
 		if workloadmetaEvent.Entity == nil {
