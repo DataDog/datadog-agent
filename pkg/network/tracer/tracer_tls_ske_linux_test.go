@@ -120,8 +120,12 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			}
 			after := readTracerTelemetry(t, tr)
 
-			tags, found := skeWalkTags(t, tr, serverPort, clientPort)
+			wrapper, found := skeWalkTags(t, tr, serverPort, clientPort)
 			require.True(t, found, "no TLS tags for the connection")
+			tags := wrapper.Info
+			if tt.notWalked {
+				assert.Zero(t, wrapper.Server_flight_walked, "server flight walk started")
+			}
 			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
 			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
 			pending, found := skeWalkPending(t, tr, serverPort, clientPort)
@@ -165,6 +169,8 @@ type skeWalkTest struct {
 	// pending is set when the walk waits for a later segment
 	pending   bool
 	continued bool
+	// notWalked is set when the connection must not start a walk at all
+	notWalked bool
 }
 
 // skeWalkTests returns the server flights of TestTLSServerKeyExchangeWalk.
@@ -287,6 +293,14 @@ func skeWalkTests() []skeWalkTest {
 			outcome:   parsed,
 		},
 		{
+			// The size comes from the prime's length in bytes: a 1020-bit prime in 128 bytes is reported as 1024.
+			name:      "DHE-Size-Is-Byte-Length",
+			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchangeWithPrime(append([]byte{0x0f}, bytes.Repeat([]byte{0xff}, 127)...)), done),
+			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchangeWithPrime(append([]byte{0x0f}, bytes.Repeat([]byte{0xff}, 127)...)), done)),
+			primeSize: 16,
+			outcome:   parsed,
+		},
+		{
 			name:     "DHE-Prime-Shorter-Than-64-Bits",
 			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(7), done),
 			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(7), done)),
@@ -319,11 +333,19 @@ func skeWalkTests() []skeWalkTest {
 			outcome:  malformed,
 		},
 		{
-			// 16,384 bits is more than the byte holds, so the size is left unknown.
+			// 257 units is more than the byte holds, so the size is left unknown rather than truncated to 1.
 			name:     "DHE-Prime-Too-Large-To-Report",
-			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2048, 2048), done),
-			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2048, 2048), done)),
+			flight:   recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2056, 2056), done),
+			segments: whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2056, 2056), done)),
 			outcome:  parsed,
+		},
+		{
+			// The largest size the byte holds
+			name:      "DHE-Prime-Largest-Reported",
+			flight:    recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2040, 2040), done),
+			segments:  whole(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), certificateMessage(100), dhePrimeOnly(2040, 2040), done)),
+			primeSize: 255,
+			outcome:   parsed,
 		},
 		{
 			name:     "ECDHE-Unknown-Curve-Type",
@@ -474,22 +496,25 @@ func skeWalkTests() []skeWalkTest {
 		},
 		{
 			// Cut in the Certificate, so a walk started by mistake would still be pending.
-			name:     "RSA-Key-Exchange-Not-Walked",
-			flight:   recordPerMessage(tls12ServerHello(tlsRSAWithAES128GCMSHA256), cert, done),
-			segments: [][2]int{{0, firstCut}},
+			name:      "RSA-Key-Exchange-Not-Walked",
+			notWalked: true,
+			flight:    recordPerMessage(tls12ServerHello(tlsRSAWithAES128GCMSHA256), cert, done),
+			segments:  [][2]int{{0, firstCut}},
 		},
 		{
 			// An ECDHE_PSK ServerKeyExchange starts with a PSK identity hint.
-			name:     "ECDHE-PSK-Not-Walked",
-			flight:   recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done),
-			segments: whole(recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done)),
+			name:      "ECDHE-PSK-Not-Walked",
+			notWalked: true,
+			flight:    recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done),
+			segments:  whole(recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done)),
 		},
 		{
 			// TLS 1.3 has no ServerKeyExchange; the group comes from the ServerHello key_share.
-			name:     "TLS13-Not-Walked",
-			flight:   append(serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), tlsRecordOf(tlsContentChangeCipherSpec, []byte{1})...),
-			segments: whole(append(serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), tlsRecordOf(tlsContentChangeCipherSpec, []byte{1})...)),
-			group:    uint16(tls.X25519),
+			name:      "TLS13-Not-Walked",
+			notWalked: true,
+			flight:    append(serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), tlsRecordOf(tlsContentChangeCipherSpec, []byte{1})...),
+			segments:  whole(append(serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), tlsRecordOf(tlsContentChangeCipherSpec, []byte{1})...)),
+			group:     uint16(tls.X25519),
 		},
 	}
 
@@ -576,7 +601,7 @@ func matchesPorts(tuple netebpf.ConnTuple, a, b uint16) bool {
 }
 
 // skeWalkTags returns the TLS tags the classifier stored for the connection between the two ports.
-func skeWalkTags(t *testing.T, tr *Tracer, a, b uint16) (netebpf.TLSTags, bool) {
+func skeWalkTags(t *testing.T, tr *Tracer, a, b uint16) (netebpf.TLSTagsWrapper, bool) {
 	m, err := tr.GetMap(probes.EnhancedTLSTagsMap)
 	require.NoError(t, err)
 	var key netebpf.ConnTuple
@@ -584,11 +609,11 @@ func skeWalkTags(t *testing.T, tr *Tracer, a, b uint16) (netebpf.TLSTags, bool) 
 	it := m.Iterate()
 	for it.Next(&key, &value) {
 		if matchesPorts(key, a, b) {
-			return value.Info, true
+			return value, true
 		}
 	}
 	require.NoError(t, it.Err())
-	return netebpf.TLSTags{}, false
+	return netebpf.TLSTagsWrapper{}, false
 }
 
 // skeWalkPending returns the continuation entry of the connection between the two ports, if a walk is pending.
@@ -814,8 +839,6 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 		present  []string
 		absent   []string
 		counters []tlsTelemetryCounter
-		// untouched is set when no server flight walk may start
-		untouched bool
 	}
 
 	tests := []skeTest{
@@ -866,11 +889,12 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 			counters: []tlsTelemetryCounter{skeParsedCounter},
 		},
 		{
-			name:      "TLS13-Untouched",
-			run:       handshakeTLS13,
-			present:   []string{chosenTLS13},
-			absent:    []string{chosenTLS12, ddtls.TagTLSDHEPrimeBits},
-			untouched: true,
+			// TLS13-Not-Walked in TestTLSServerKeyExchangeWalk checks that no walk starts; the counters here are
+			// host-wide, so this checks the tags only.
+			name:    "TLS13-Untouched",
+			run:     handshakeTLS13,
+			present: []string{chosenTLS13},
+			absent:  []string{chosenTLS12, ddtls.TagTLSDHEPrimeBits},
 		},
 	}
 
@@ -890,11 +914,6 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 
 			for _, counter := range tt.counters {
 				assert.Greater(t, counter.get(after), counter.get(before), "telemetry counter %s did not grow", counter.name)
-			}
-			if tt.untouched {
-				for _, counter := range append(slices.Clone(skeOutcomeCounters), serverFlightContinuedCntr) {
-					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
-				}
 			}
 
 			tags := make(map[string]struct{})

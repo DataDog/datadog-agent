@@ -974,8 +974,9 @@ static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite)
 // key_exchange_group. Explicit curves are reported as the code points that stand for them.
 // DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length,
 // then its first byte. Without a leading zero byte, the length goes to dhe_prime_size in 64-bit units, rounded down
-// so that a weak prime is never reported as a stronger one. A prime shorter than 64 bits is malformed, and one too
-// large for the byte, above 16,383 bits, is left unknown.
+// so that a weak prime is never reported as a stronger one. The size is the prime's length in bytes, not its bit
+// length, so a 1020-bit prime in 128 bytes counts as 1024 bits. A prime shorter than 8 bytes is malformed, and one of
+// 2,048 bytes or more, too large for the byte, is left unknown.
 static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u32 msg_length, __u8 key_exchange, tls_info_t *found) {
     if (key_exchange == TLS_KEY_EXCHANGE_ECDHE) {
         __u16 group = 0;
