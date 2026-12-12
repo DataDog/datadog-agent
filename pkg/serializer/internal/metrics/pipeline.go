@@ -13,12 +13,14 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 // Filterable defines the minimal interface needed for pipeline
 // filtering. Both Series and SketchSeries implement this interface.
 type Filterable interface {
 	GetName() string
+	GetSource() metrics.MetricSource
 }
 
 // Filter can decide if metric should be included in a payload or not.

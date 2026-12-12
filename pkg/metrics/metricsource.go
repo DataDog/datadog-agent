@@ -1938,6 +1938,33 @@ func CheckNameToMetricSource(name string) MetricSource {
 	}
 }
 
+// IsDogstatsd reports whether metrics with this source were received through
+// Dogstatsd: plain Dogstatsd metrics and JMXFetch metrics, which JMXFetch
+// reports over Dogstatsd. Checks never produce these sources.
+func (ms MetricSource) IsDogstatsd() bool {
+	switch ms {
+	case MetricSourceDogstatsd,
+		MetricSourceJmxCustom,
+		MetricSourceActivemq,
+		MetricSourceCassandra,
+		MetricSourceConfluentPlatform,
+		MetricSourceHazelcast,
+		MetricSourceHive,
+		MetricSourceHivemq,
+		MetricSourceHudi,
+		MetricSourceIgnite,
+		MetricSourceJbossWildfly,
+		MetricSourceKafka,
+		MetricSourcePresto,
+		MetricSourceSolr,
+		MetricSourceSonarqube,
+		MetricSourceTomcat,
+		MetricSourceWeblogic:
+		return true
+	}
+	return false
+}
+
 // JMXCheckNameToMetricSource returns a MetricSource given the checkName
 func JMXCheckNameToMetricSource(name string) MetricSource {
 	switch name {

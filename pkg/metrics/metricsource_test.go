@@ -31,3 +31,29 @@ func TestCheckNameToMetricSourceGPUChecks(t *testing.T) {
 		assert.Equal(t, MetricSourceGPU, CheckNameToMetricSource(name), name)
 	}
 }
+
+func TestMetricSourceIsDogstatsd(t *testing.T) {
+	assert.True(t, MetricSourceDogstatsd.IsDogstatsd())
+
+	// JMXFetch reports over Dogstatsd, and its check names must not be
+	// mistaken for check sources.
+	jmxChecks := []string{
+		"activemq", "cassandra", "confluent_platform", "hazelcast", "hive", "hivemq", "hudi", "ignite",
+		"jboss_wildfly", "kafka", "presto", "solr", "sonarqube", "tomcat", "weblogic", "custom_jmx_check",
+	}
+	for _, name := range jmxChecks {
+		assert.True(t, JMXCheckNameToMetricSource(name).IsDogstatsd(), name)
+		assert.False(t, CheckNameToMetricSource(name).IsDogstatsd(), name)
+	}
+
+	for _, source := range []MetricSource{
+		MetricSourceUnknown,
+		MetricSourceInternal,
+		MetricSourceDocker,
+		MetricSourceGPU,
+		MetricSourceServerless,
+		MetricSourceOpenTelemetryCollectorUnknown,
+	} {
+		assert.False(t, source.IsDogstatsd(), source.String())
+	}
+}

@@ -8077,6 +8077,13 @@ properties:
         node_type: section
         type: object
         properties:
+          dogstatsd_only:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Apply the endpoint allowlists only to Dogstatsd (and JMXFetch) metrics, like ADP.
+              Other metrics reach every endpoint unfiltered.
           metric_allowlist:
             node_type: setting
             type: object
