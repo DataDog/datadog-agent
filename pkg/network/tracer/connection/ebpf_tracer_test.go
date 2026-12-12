@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"testing"
 	"unique"
 	"unsafe"
@@ -513,7 +514,7 @@ func TestLookupCertOnce(t *testing.T) {
 	var calls []call
 	lookup := func(certID uint64, refresh bool) unique.Handle[network.CertInfo] {
 		calls = append(calls, call{certID, refresh})
-		return unique.Make(network.CertInfo{SerialNumber: fmt.Sprintf("%x", certID)})
+		return unique.Make(network.CertInfo{SerialNumber: strconv.FormatUint(certID, 16)})
 	}
 
 	refreshed := map[uint64]struct{}{}
