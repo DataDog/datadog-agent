@@ -6,6 +6,7 @@
 package logssourceimpl
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -127,4 +128,76 @@ func TestADSourceManagerAddSourceKeepsUnknownContainer(t *testing.T) {
 	got := logSources.GetSources()
 	require.Len(t, got, 1)
 	assert.Same(t, src, got[0])
+}
+
+func TestADSourceManagerRejectedSourceKeepsGenericSource(t *testing.T) {
+	wmeta := newWMetaMock(t)
+	wmeta.Set(runningContainer("app-container", "nginx"))
+
+	logSources := sources.NewLogSources(func(*sources.LogSource) error {
+		return errors.New("ottl does not compile")
+	})
+	sp := newSourceProvider(wmeta, logSources, nil, nil)
+	mgr := newADSourceManager(logSources, service.NewServices(), sp)
+
+	generic := sources.NewLogSource("generic", &logsconfig.LogsConfig{Type: "file", Path: "/tmp/x.log"})
+	sp.mu.Lock()
+	sp.activeSources["app-container"] = generic
+	sp.mu.Unlock()
+
+	rejected := newContainerADSource("app-container")
+	mgr.AddSource(rejected)
+
+	assert.False(t, isSuppressed(sp, "app-container"), "rejected AD source must not suppress the generic source")
+	sp.mu.Lock()
+	active := sp.activeSources["app-container"]
+	sp.mu.Unlock()
+	assert.Same(t, generic, active, "generic source must stay active")
+
+	// Removing a rejected source must not release or re-create anything.
+	mgr.RemoveSource(rejected)
+	assert.False(t, isSuppressed(sp, "app-container"))
+}
+
+func TestADSourceManagerAcceptedSourceOwnsSuppression(t *testing.T) {
+	wmeta := newWMetaMock(t)
+	wmeta.Set(runningContainer("app-container", "nginx"))
+
+	// Reject only sources named "rejected", so one container can have both.
+	logSources := sources.NewLogSources(func(src *sources.LogSource) error {
+		if src.Name == "rejected" {
+			return errors.New("ottl does not compile")
+		}
+		return nil
+	})
+	sp := newSourceProvider(wmeta, logSources, nil, nil)
+	mgr := newADSourceManager(logSources, service.NewServices(), sp)
+
+	generic := sources.NewLogSource("generic", &logsconfig.LogsConfig{Type: "file", Path: "/tmp/x.log"})
+	sp.mu.Lock()
+	sp.activeSources["app-container"] = generic
+	sp.mu.Unlock()
+	activeSource := func() *sources.LogSource {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		return sp.activeSources["app-container"]
+	}
+
+	accepted := newContainerADSource("app-container")
+	mgr.AddSource(accepted)
+	require.True(t, isSuppressed(sp, "app-container"), "an accepted AD source takes over the container")
+	require.Nil(t, activeSource(), "the generic source is evicted once the AD source is accepted")
+
+	// A rejected duplicate for the same container must not release the
+	// suppression the accepted source owns when it is removed.
+	rejected := sources.NewLogSource("rejected", &logsconfig.LogsConfig{Type: logsconfig.ContainerdType, Identifier: "app-container"})
+	mgr.AddSource(rejected)
+	mgr.RemoveSource(rejected)
+	require.True(t, isSuppressed(sp, "app-container"))
+	require.Nil(t, activeSource())
+
+	// Removing the accepted source restores the generic source right away.
+	mgr.RemoveSource(accepted)
+	require.False(t, isSuppressed(sp, "app-container"))
+	require.NotNil(t, activeSource(), "the generic source is re-created for the running container")
 }

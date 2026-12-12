@@ -103,6 +103,8 @@ github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf h1:MyHzlAS7clwR9kQ
 github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf/go.mod h1:1oBl7r8NFfaFkEkpwA9htBPTuUidtNml23WLiGMYVcE=
 github.com/DataDog/ebpf-manager v0.9.0 h1:Tlp1t8/DsIjX2X0czdsryy/TJ5+SlgcsvTb8CPtvAn0=
 github.com/DataDog/ebpf-manager v0.9.0/go.mod h1:9+d6WNMnfLWwumCkFfDP4ahOtOYE1O23nbM9JFh2/34=
+github.com/DataDog/fastjq v0.0.0-20260506145947-c3336f252fa2 h1:a9xjjGg5UQzUd+yliPDF9e4wQA9qq9PKT+DRDUaonOM=
+github.com/DataDog/fastjq v0.0.0-20260506145947-c3336f252fa2/go.mod h1:XbWpLvPZo0LbxPhXTMIXSB98lFwfF9MnkT77iRHTXMY=
 github.com/DataDog/go-acl v1.0.1 h1:uRbp98YmlVZYqNNyTBFNI3Y6bnziBLyCIR4nRu0bIpU=
 github.com/DataDog/go-acl v1.0.1/go.mod h1:YJx333qSb3GUqCLIbqKeGaZS2pUYh2IYGI7+FsX18CU=
 github.com/DataDog/go-cmp v0.0.0-20250605161605-8f326bf2ab9d h1:ErpIQikDqtpE21afk2ExlJn0wg7gGWyUVu/RY4rBlMI=
@@ -129,6 +131,8 @@ github.com/DataDog/netlink v1.0.1-0.20240223195320-c7a4f832a3d1 h1:HnvrdC79xJ+RP
 github.com/DataDog/netlink v1.0.1-0.20240223195320-c7a4f832a3d1/go.mod h1:whJevzBpTrid75eZy99s3DqCmy05NfibNaF2Ol5Ox5A=
 github.com/DataDog/opa v0.0.0-20251126100856-d2e1e78e0816 h1:8diKw2aLYE6LsjWfYxDEqx0ZmcyMMmqB+qapRJrGtys=
 github.com/DataDog/opa v0.0.0-20251126100856-d2e1e78e0816/go.mod h1:7cPuErOAt7k/oVWAVJnxqAC6mwArrAazkvk0RXiih2A=
+github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl v0.0.0-20261208213147-27f45fdc02d1 h1:ClRouv0pEgqZaRQLwfrEecUumD5P1C/WPRmKbSd0z50=
+github.com/DataDog/opentelemetry-collector-contrib/pkg/ottl v0.0.0-20261208213147-27f45fdc02d1/go.mod h1:QN0LXhP93ncyyRBmpbDvkBM7i1slI6ZipLd3RpfIBY0=
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867 h1:6H5wEIn5D2QvaEiiP4Bb6m4XPHBWHa9E5Ef6fyVzajU=
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867/go.mod h1:Wi0XdJCdQE/Hs04PqpHFAuzICXohDe8s0XvQpr+7Zbk=
 github.com/DataDog/sketches-go v1.4.8 h1:pFk9BNn+Rzv8IMIoPUttoOpOr3bJOqU3P6EP5wK+Lv8=
@@ -1204,8 +1208,6 @@ github.com/open-telemetry/opentelemetry-collector-contrib/pkg/golden v0.166.0 h1
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/golden v0.166.0/go.mod h1:Nlc6QDOtbhjeQeIEXBa1xQofQq7IP4kEu5bCN9GaRfw=
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/kafka/configkafka v0.166.0 h1:izDCkfow9HIGaHAReB+o2jbLZpBq3u/aiB4ziBT7wMc=
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/kafka/configkafka v0.166.0/go.mod h1:TyScjc8fb6EHR/1+y8lDMaZ/dq0+CKHESs2IX4QdYxw=
-github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v1.5.0 h1:BToYsFC1JlvppyNgTppHavXOhQVxSXt1PRcxDtoWJrA=
-github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v1.5.0/go.mod h1:QN0LXhP93ncyyRBmpbDvkBM7i1slI6ZipLd3RpfIBY0=
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile v0.166.0 h1:qzAb6pNE4WQoUR0Z379gLoVd3dXmdyujgxSIxS2Jp6M=
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/contexts/xprofile v0.166.0/go.mod h1:VRlHReaUunrbaeMV3Pz2+zEE9LarPadfdgNvXA7BNfw=
 github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl/xottl v0.166.0 h1:mAnGNx/2I8i4fBhCoKsIjDgjCwUE6zCCHt/Q/tb5ehw=

@@ -60,6 +60,7 @@ nav:
     - Distribution packages: how-to/build/distributions.md
   - Test:
     - Unit tests: how-to/test/unit.md
+    - OTTL log processing experiment: how-to/test/log-processing-ottl.md
     - Static analysis: how-to/test/static-analysis.md
     - Starting E2E and KMT tests on a PR: how-to/test/ci-trigger.md
     - End-to-end tests:
@@ -129,6 +130,8 @@ nav:
   - Conventions:
     - Logging: guidelines/conventions/logging.md
 - Reference:
+  - Logs:
+    - OTTL processing rules: reference/logs/ottl-processing.md
   - Component framework:
     - Status providers: reference/components/status.md
   - Agent schema:
