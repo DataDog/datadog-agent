@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
@@ -33,6 +34,8 @@ type TransactionRetryQueue struct {
 	telemetry             TransactionRetryQueueTelemetry
 	pointCountTelemetry   *PointCountTelemetry
 	mutex                 sync.RWMutex
+	// inMemoryCount mirrors len(transactions) so it can be read without the lock.
+	inMemoryCount atomic.Int64
 }
 
 // BuildTransactionRetryQueue builds a new instance of TransactionRetryQueue
@@ -93,10 +96,18 @@ func NewTransactionRetryQueue(
 // The first 3 transactions are flushed to the disk as 10 + 20 + 30 >= 60
 // If disk serialization failed or is not enabled, remove old transactions such as
 // `currentMemSizeInBytes` <= `maxMemSizeInBytes`
-func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (int, error) {
+// It returns the transactions lost (dropped from memory or not stored on disk) by endpoint name.
+func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (map[string]int, error) {
 	tc.mutex.Lock()
 	defer tc.mutex.Unlock()
 
+	var lost map[string]int
+	addLost := func(tr transaction.Transaction) {
+		if lost == nil {
+			lost = map[string]int{}
+		}
+		lost[tr.GetEndpointName()]++
+	}
 	var diskErr error
 	payloadSize := t.GetPayloadSize()
 	if tc.optionalStorage != nil {
@@ -109,8 +120,16 @@ func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (int, error) {
 				pointCountDroppped := 0
 				for _, payload := range payloads {
 					pointCountDroppped += payload.GetPointCount()
+					addLost(payload)
 				}
 				tc.onDropPoints(pointCountDroppped)
+			} else {
+				// Store skips transactions that are not storable on disk.
+				for _, payload := range payloads {
+					if !transaction.IsStorableOnDisk(payload) {
+						addLost(payload)
+					}
+				}
 			}
 		}
 		diskErr = errors.Join(diskErrs...)
@@ -122,24 +141,24 @@ func (tc *TransactionRetryQueue) Add(t transaction.Transaction) (int, error) {
 
 	// If disk serialization failed or is not enabled, make sure `currentMemSizeInBytes` <= `maxMemSizeInBytes`
 	payloadSizeInBytesToDrop := (tc.currentMemSizeInBytes + payloadSize) - tc.maxMemSizeInBytes
-	inMemTransactionDroppedCount := 0
 	if payloadSizeInBytesToDrop > 0 {
 		transactions := tc.extractTransactionsFromMemory(payloadSizeInBytesToDrop)
 		pointCountDroppped := 0
 		for _, tr := range transactions {
 			pointCountDroppped += tr.GetPointCount()
+			addLost(tr)
 		}
 		tc.onDropPoints(pointCountDroppped)
-		inMemTransactionDroppedCount = len(transactions)
 		tc.telemetry.addTransactionsDropped(transactions)
 	}
 
 	tc.transactions = append(tc.transactions, t)
+	tc.inMemoryCount.Store(int64(len(tc.transactions)))
 	tc.currentMemSizeInBytes += payloadSize
 	tc.telemetry.setCurrentMemSizeInBytes(tc.currentMemSizeInBytes)
 	tc.telemetry.setTransactionsCount(len(tc.transactions))
 
-	return inMemTransactionDroppedCount, diskErr
+	return lost, diskErr
 }
 
 func (tc *TransactionRetryQueue) onDropPoints(count int) {
@@ -160,6 +179,7 @@ func (tc *TransactionRetryQueue) ExtractTransactions() ([]transaction.Transactio
 	if len(tc.transactions) > 0 {
 		transactions = tc.transactions
 		tc.transactions = nil
+		tc.inMemoryCount.Store(0)
 	} else if tc.optionalStorage != nil {
 		transactions, err = tc.optionalStorage.ExtractLast()
 		if err != nil {
@@ -179,6 +199,12 @@ func (tc *TransactionRetryQueue) GetTransactionCount() int {
 	defer tc.mutex.RUnlock()
 
 	return len(tc.transactions)
+}
+
+// GetTransactionCountNonBlocking returns the number of transactions in memory without
+// waiting for the lock, which disk I/O can hold for long.
+func (tc *TransactionRetryQueue) GetTransactionCountNonBlocking() int {
+	return int(tc.inMemoryCount.Load())
 }
 
 // GetMaxMemSizeInBytes gets the maximum memory usage for storing transactions
@@ -202,15 +228,27 @@ func (tc *TransactionRetryQueue) GetDiskSpaceUsed() int64 {
 // FlushToDisk is called on shutdown and persists all transactions to disk. The normal limits
 // on capacity still apply, and the same rules are followed as during normal operation in terms
 // of which transactions are dropped and which are persisted.
-func (tc *TransactionRetryQueue) FlushToDisk() error {
-	if tc.optionalStorage == nil {
-		return nil
-	}
+// It returns the number of transactions not persisted, by endpoint name: all of them when disk
+// storage is disabled (they stay in memory) or fails, otherwise those not storable on disk.
+func (tc *TransactionRetryQueue) FlushToDisk() (map[string]int, error) {
 	tc.mutex.Lock()
 	defer tc.mutex.Unlock()
 
+	notPersisted := map[string]int{}
+	if tc.optionalStorage == nil {
+		for _, t := range tc.transactions {
+			notPersisted[t.GetEndpointName()]++
+		}
+		return notPersisted, nil
+	}
 	transactions := tc.extractTransactionsFromMemory(tc.maxMemSizeInBytes)
-	return tc.optionalStorage.Store(transactions)
+	err := tc.optionalStorage.Store(transactions)
+	for _, t := range transactions {
+		if err != nil || !transaction.IsStorableOnDisk(t) {
+			notPersisted[t.GetEndpointName()]++
+		}
+	}
+	return notPersisted, err
 }
 
 func (tc *TransactionRetryQueue) extractTransactionsForDisk(payloadSize int) [][]transaction.Transaction {
@@ -251,6 +289,7 @@ func (tc *TransactionRetryQueue) extractTransactionsFromMemory(payloadSizeInByte
 	}
 
 	tc.transactions = tc.transactions[:i+1]
+	tc.inMemoryCount.Store(int64(len(tc.transactions)))
 	tc.currentMemSizeInBytes -= sizeInBytesExtracted
 	return transactionsExtracted
 }

@@ -375,6 +375,23 @@ profiles:
   schedule:
     start_after: 5
     iterations: 1
+# Reported once per start: values saved to run_path by the previous forwarder stop.
+- name: forwarder-stop
+  metric:
+    exclude:
+      zero_metric: true
+    metrics:
+      - name: transactions.dropped_on_stop
+        preserve_tags:
+          - endpoint
+          - reason
+      - name: transactions.stop_duration_seconds
+        preserve_tags:
+          - timed_out
+      - name: transactions.stop_timeout_pending
+  schedule:
+    start_after: 30
+    iterations: 1
 - name: runtime-running
   metric:
     exclude:

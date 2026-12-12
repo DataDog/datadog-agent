@@ -44,6 +44,12 @@ var (
 		[]string{"domain"}, "Current dynamic limit on concurrent requests of the forwarder")
 	tlmConcurrencySaturation = telemetryimpl.GetCompatComponent().NewGauge("transactions", "concurrency_saturation",
 		[]string{"domain"}, "Fraction of the last evaluation interval during which all allowed concurrent requests of the forwarder were in flight")
+	tlmTxDroppedOnStop = telemetryimpl.GetCompatComponent().NewCounter("transactions", "dropped_on_stop",
+		[]string{"endpoint", "reason"}, "Transactions dropped while the forwarder was stopping")
+	tlmStopDuration = telemetryimpl.GetCompatComponent().NewGauge("transactions", "stop_duration_seconds",
+		[]string{"timed_out"}, "Time the forwarder took to stop")
+	tlmStopTimeoutPending = telemetryimpl.GetCompatComponent().NewGauge("transactions", "stop_timeout_pending",
+		nil, "Transactions queued or in flight when the forwarder stop timeout fired; some may still be sent or persisted before exit")
 )
 
 func init() {

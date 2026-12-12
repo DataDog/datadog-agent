@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/atomic"
+
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
@@ -40,6 +42,9 @@ type Worker struct {
 	stopChan            chan struct{}
 	blockedList         *blockedEndpoints
 	pointCountTelemetry PointCountTelemetry
+	stopDrops           *stopDropCounter
+	// inflight counts the transactions being processed; shared by the workers of a domain.
+	inflight *atomic.Int64
 
 	// waitForInflight controls Stop semantics. When true, Stop waits for all
 	// in-flight HTTP requests to complete before returning. When false,
@@ -93,6 +98,7 @@ func NewWorker(
 		waitForInflight:       config.GetBool("forwarder_stop_wait_for_inflight"),
 		maxConcurrentRequests: concurrency.newRequestSemaphore(),
 		workerCtx:             workerCtx,
+		inflight:              atomic.NewInt64(0),
 		cancel:                cancel,
 	}
 	return worker
@@ -236,16 +242,20 @@ func (w *Worker) releaseRequestSemaphore() {
 func (w *Worker) callProcess(t transaction.Transaction) error {
 	ctx := httptrace.WithClientTrace(w.workerCtx, transaction.GetClientTrace(w.log))
 
+	// Count t as in flight while it waits for the semaphore too.
+	w.inflight.Inc()
 	// Block here if we are already sending too many requests
 	err := w.acquireRequestSemaphore(ctx)
 	if err != nil {
 		w.requeue(t)
+		w.inflight.Dec()
 		return err
 	}
 
 	w.requestWg.Add(1)
 	go func() {
 		defer func() {
+			w.inflight.Dec()
 			w.requestWg.Done()
 			w.releaseRequestSemaphore()
 		}()
@@ -264,6 +274,13 @@ func (w *Worker) process(ctx context.Context, t transaction.Transaction) {
 		return
 	}
 	if err := t.Process(ctx, w.config, w.log, w.secrets, w.Client.GetClient(), w.pointCountTelemetry); err != nil {
+		// A non-retryable transaction cancelled mid-send is dropped. Only Stop
+		// cancels the worker context, and with forwarder_stop_wait_for_inflight it
+		// does so after in-flight requests finish, so this never happens then.
+		if errors.Is(err, transaction.ErrCancelledNotRetried) {
+			w.stopDrops.add(t.GetEndpointName(), dropReasonCancelledInflight, 1)
+			return
+		}
 		// Context cancellation during shutdown means the Agent stopped waiting for a
 		// response, not that the endpoint is unhealthy. Requeue the transaction so it
 		// can be retried or persisted, but do not set the endpoint block list.
@@ -279,10 +296,15 @@ func (w *Worker) process(ctx context.Context, t transaction.Transaction) {
 	}
 }
 
+// requeue sends t back to the domain forwarder, dropping it if the requeue
+// channel is full. A drop while the forwarder is stopping is lost retry work.
 func (w *Worker) requeue(t transaction.Transaction) {
 	select {
 	case w.RequeueChan <- t:
 	default:
+		if w.stopDrops.isStopping() {
+			w.stopDrops.add(t.GetEndpointName(), dropReasonRetryQueueNotPersisted, 1)
+		}
 		w.pointCountTelemetry.OnPointDropped(t.GetPointCount())
 		w.log.Errorf("dropping transaction because the retry goroutine is too busy to handle another one")
 	}

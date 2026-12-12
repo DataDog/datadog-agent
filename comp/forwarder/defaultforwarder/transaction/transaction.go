@@ -383,9 +383,16 @@ func (t *HTTPTransaction) Process(ctx context.Context, config config.Component, 
 	if t.Retryable {
 		return err
 	}
+	if errors.Is(err, context.Canceled) {
+		return ErrCancelledNotRetried
+	}
 
 	return nil
 }
+
+// ErrCancelledNotRetried is returned by Process when a non-retryable transaction
+// was not sent because its context was cancelled. The transaction is dropped.
+var ErrCancelledNotRetried = errors.New("transaction cancelled and not retried")
 
 // internalProcess does the  work of actually sending the http request to the specified domain
 // This will return  (http status code, response body, error).
@@ -516,9 +523,15 @@ func (t *HTTPTransaction) internalProcess(ctx context.Context, config config.Com
 	return resp.StatusCode, body, nil
 }
 
+// IsStorableOnDisk reports whether t is written to disk when the retry queue is persisted.
+func IsStorableOnDisk(t Transaction) bool {
+	ht, ok := t.(*HTTPTransaction)
+	return !ok || ht.StorableOnDisk
+}
+
 // SerializeTo serializes the transaction using TransactionsSerializer
 func (t *HTTPTransaction) SerializeTo(log log.Component, serializer TransactionsSerializer) error {
-	if t.StorableOnDisk {
+	if IsStorableOnDisk(t) {
 		return serializer.Add(t)
 	}
 	log.Trace("The transaction is not stored on disk because `storableOnDisk` is false.")

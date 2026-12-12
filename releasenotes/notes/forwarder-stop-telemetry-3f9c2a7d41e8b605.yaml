@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    The core Agent now reports, through agent telemetry, forwarder transactions
+    dropped during the previous shutdown (``transactions.dropped_on_stop``, tagged
+    by ``endpoint`` and ``reason``), how long the forwarder took to stop
+    (``transactions.stop_duration_seconds``, tagged by ``timed_out``) and, when
+    the stop timed out, how many transactions were still queued or in flight
+    (``transactions.stop_timeout_pending``; some may still be sent or persisted
+    before exit). The values are saved to ``run_path`` at stop and reported once
+    at the next start. They are not reported if ``run_path`` does not persist
+    across restarts.

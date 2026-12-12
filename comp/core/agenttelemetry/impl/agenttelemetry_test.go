@@ -695,9 +695,9 @@ func TestRun(t *testing.T) {
 
 	a.start()
 
-	// Default configuration has 8 jobs with different schedules:
+	// Default configuration has 9 jobs with different schedules:
 	fmt.Println(r.(*runnerMock).jobs)
-	assert.Equal(t, 8, len(r.(*runnerMock).jobs))
+	assert.Equal(t, 9, len(r.(*runnerMock).jobs))
 
 	// Verify we have the expected number of profiles across all jobs
 	totalProfiles := 0
@@ -705,10 +705,10 @@ func TestRun(t *testing.T) {
 		totalProfiles += len(job.profiles)
 	}
 	fmt.Println(totalProfiles)
-	// Default config has 25 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
+	// Default config has 26 profiles total (par-phone-home, checks, logs-and-metrics, intake-routing, database, synthetics, connectivity, forwarder_stats, csi-driver, agent-performance, service-discovery, runtime-started, forwarder-stop, runtime-running, hostname, rtloader, otlp, procmgr, gpu, cluster-agent, injector, ebpf, autodiscovery-discovery-probe, data-plane-preflight-mode, config-schema, troubleshooting).
 	// troubleshooting is scheduled like any other profile; it is skipped at
 	// collection time while its remote flag is off.
-	assert.Equal(t, 25, totalProfiles)
+	assert.Equal(t, 26, totalProfiles)
 }
 
 func TestReportMetricBasic(t *testing.T) {
@@ -2918,6 +2918,44 @@ func TestDefaultProfilesExportRARTransactionSuccessCounters(t *testing.T) {
 		delete(expectedMetrics, payload.name)
 	}
 	require.Empty(t, expectedMetrics)
+}
+
+func TestDefaultProfilesExportForwarderStopMetrics(t *testing.T) {
+	config := getCommonYAMLConfig(true, "")
+	tel := makeTelMock(t)
+	dropped := tel.NewCounter("transactions", "dropped_on_stop", []string{"endpoint", "reason"}, "")
+	dropped.Add(3, "series_v2", "retry_queue_not_persisted")
+	duration := tel.NewGauge("transactions", "stop_duration_seconds", []string{"timed_out"}, "")
+	duration.Set(2.5, "true")
+	pending := tel.NewGauge("transactions", "stop_timeout_pending", nil, "")
+	pending.Set(5)
+
+	sender := &senderMock{}
+	runner := newRunnerMock()
+	a := getTestAtel(t, tel, config, sender, nil, runner)
+	require.True(t, a.enabled)
+
+	a.start()
+	runner.(*runnerMock).run()
+
+	got := map[string]*dto.Metric{}
+	for _, payload := range sender.sentMetrics {
+		require.Len(t, payload.metrics, 1, payload.name)
+		got[payload.name] = payload.metrics[0]
+	}
+	require.Len(t, got, 3)
+
+	require.Contains(t, got, "transactions.dropped_on_stop")
+	assert.Equal(t, 3.0, got["transactions.dropped_on_stop"].GetCounter().GetValue())
+	assert.Equal(t, map[string]string{"endpoint": "series_v2", "reason": "retry_queue_not_persisted", "emitter": "agent"}, metricLabels(got["transactions.dropped_on_stop"]))
+
+	require.Contains(t, got, "transactions.stop_duration_seconds")
+	assert.Equal(t, 2.5, got["transactions.stop_duration_seconds"].GetGauge().GetValue())
+	assert.Equal(t, map[string]string{"timed_out": "true", "emitter": "agent"}, metricLabels(got["transactions.stop_duration_seconds"]))
+
+	require.Contains(t, got, "transactions.stop_timeout_pending")
+	assert.Equal(t, 5.0, got["transactions.stop_timeout_pending"].GetGauge().GetValue())
+	assert.Equal(t, map[string]string{"emitter": "agent"}, metricLabels(got["transactions.stop_timeout_pending"]))
 }
 
 // GPU telemetry is registered with nested subsystems (e.g. "gpu__collectors"), whose
