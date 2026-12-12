@@ -1873,6 +1873,15 @@ impl TestEnv {
             .expect("daemon not started")
             .stop_and_drain_output()
     }
+
+    /// Send SIGTERM to the daemon and return at once, so a test can act while it shuts down.
+    #[cfg(unix)]
+    pub fn send_daemon_sigterm(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .send_signal(Signal::SIGTERM);
+    }
 }
 
 impl Drop for TestEnv {
