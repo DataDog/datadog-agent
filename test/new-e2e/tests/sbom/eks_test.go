@@ -25,7 +25,6 @@ func TestSBOMEKSSuite(t *testing.T) {
 		return proveks.Provisioner(
 			proveks.WithRunOptions(
 				sceneks.WithEKSOptions(
-					// TODO: Route the Argo Rollouts chart's images through the internal registry.
 					sceneks.WithInternetAccess(),
 					sceneks.WithLinuxNodeGroup(),
 					sceneks.WithBottlerocketNodeGroup(),
@@ -37,7 +36,6 @@ func TestSBOMEKSSuite(t *testing.T) {
 					kubernetesagentparams.WithDualShipping(),
 					kubernetesagentparams.WithHelmValues(helmValues),
 				),
-				sceneks.WithDeployArgoRollout(),
 			),
 		)
 	}
