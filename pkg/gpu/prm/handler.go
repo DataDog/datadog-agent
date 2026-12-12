@@ -15,7 +15,9 @@ import (
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	"github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	sputils "github.com/DataDog/datadog-agent/pkg/system-probe/utils"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // GetDeviceFunc returns a GPU device by UUID.
@@ -59,6 +61,23 @@ func (h *Handler) HandlePRMMetrics(w http.ResponseWriter, req *http.Request) {
 
 		if arch == nvml.DEVICE_ARCH_UNKNOWN || arch < nvml.DEVICE_ARCH_BLACKWELL {
 			response.Error = fmt.Sprintf("device %s has unsupported architecture %v for PRM queries", request.DeviceUUID, arch)
+			responses = append(responses, response)
+			continue
+		}
+
+		if request.Group == PPCNTGroupRecovery {
+			counters, err := queryTypedCounters(device, recoveryCounterNames, request.Port)
+			switch {
+			case err == nil:
+				response.Counters = counters
+			case safenvml.IsUnsupported(err) || safenvml.IsNoPermission(err):
+				// Expected on drivers without typed PRM counters; report no metrics instead of an error.
+				if typedCounterDebugLog.ShouldLog() {
+					log.Debugf("NVLink recovery counters unavailable for %s port %d: %v", request.DeviceUUID, request.Port, err)
+				}
+			default:
+				response.Error = fmt.Sprintf("query NVLink recovery counters for %s port %d: %v", request.DeviceUUID, request.Port, err)
+			}
 			responses = append(responses, response)
 			continue
 		}

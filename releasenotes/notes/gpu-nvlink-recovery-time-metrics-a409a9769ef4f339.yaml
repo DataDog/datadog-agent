@@ -1,0 +1,4 @@
+---
+features:
+  - |
+    Add per-port NVLink recovery timing metrics for NVIDIA Blackwell and newer GPUs.
