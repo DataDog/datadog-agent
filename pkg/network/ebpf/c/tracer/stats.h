@@ -102,8 +102,11 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
 // connection has no tags from, told by its ClientHello random, replaces them: a new connection on a reused tuple must
 // not keep the previous one's tags. A view of the same handshake, such as the NAT'd tuple's, or one without a
 // ClientHello, only fills what the connection lacks (see merge_tls_info), so tags the connection already reported are
-// not lost when another view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
-// computes for a merge of two map values.
+// not lost when another view has fewer. A view with the connection's ClientHello random holds the latest ServerHello
+// of its handshake, so when its cipher suite differs from the connection's, its ServerHello tags replace the
+// connection's together: the connection may have taken another handshake's from a view without a ClientHello before
+// its own ServerHello arrived. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values
+// that clang computes for a merge of two map values.
 static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapper_t *view) {
     tls_info_t view_tags = view->info;
     __u32 client_random = view->client_random;
@@ -113,6 +116,12 @@ static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapp
         return;
     }
     tls_info_t tags = stats->tls_tags;
+    if (client_random != 0 && tags.cipher_suite != 0 && view_tags.cipher_suite != 0 && tags.cipher_suite != view_tags.cipher_suite) {
+        tags.chosen_version = view_tags.chosen_version;
+        tags.cipher_suite = view_tags.cipher_suite;
+        tags.key_exchange_group = view_tags.key_exchange_group;
+        tags.alert_description = view_tags.alert_description;
+    }
     merge_tls_info(&tags, &view_tags);
     stats->tls_tags = tags;
 }
