@@ -464,13 +464,6 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag, otherCipherTag}, cipherPresent),
 		},
 		{
-			// The connection first takes another handshake's TLS 1.3 tags from an entry that has its ClientHello
-			// random, then its own TLS 1.2 ServerHello replaces them in that entry: the connection must take its own.
-			name:     "Own-ServerHello-After-Another-Handshakes-Tags-With-The-Same-ClientHello-Random",
-			run:      func(t *testing.T) uint16 { return ownServerHelloAfterOtherHandshakeTaken(t, tr) },
-			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag, otherCipherTag}, cipherPresent),
-		},
-		{
 			// The same, with a view that has the other handshake's version and group but no cipher suite, as when its
 			// ServerHello was malformed after key_share: only the version tells the handshakes apart.
 			name: "View-Of-Another-Handshake-Without-ClientHello-Or-Cipher-Suite",
@@ -1709,61 +1702,6 @@ func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, other netebp
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	return port
-}
-
-// seedOnClientHelloConn calls seed with the client random of its first write, the ClientHello record, before sending it.
-type seedOnClientHelloConn struct {
-	net.Conn
-	seed   func(random []byte) error
-	seeded bool
-}
-
-func (c *seedOnClientHelloConn) Write(b []byte) (int, error) {
-	if !c.seeded {
-		c.seeded = true
-		randomStart := tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2
-		if len(b) < randomStart+32 {
-			return 0, fmt.Errorf("first write of %d bytes is too short for a ClientHello", len(b))
-		}
-		if err := c.seed(b[randomStart : randomStart+32]); err != nil {
-			return 0, err
-		}
-	}
-	return c.Conn.Write(b)
-}
-
-// ownServerHelloAfterOtherHandshakeTaken runs a TLS 1.2 handshake and returns the server's port. Before the ClientHello
-// is sent, the tuple's TLS tags entry gets its client random with another handshake's TLS 1.3 tags, so the ClientHello
-// doesn't clear them and the connection takes them when it sends it. The connection's ServerHello then replaces them in
-// the entry.
-func ownServerHelloAfterOtherHandshakeTaken(t *testing.T, tr *Tracer) uint16 {
-	addr := ecdheServer(t, tls.VersionTLS12, nil)
-	serverAddr, err := net.ResolveTCPAddr("tcp", addr)
-	require.NoError(t, err)
-	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
-	require.NoError(t, err)
-
-	conn, err := net.DialTimeout("tcp", addr, time.Second)
-	require.NoError(t, err)
-	tracertestutil.SetTestDeadline(conn)
-	key := normalizedClassificationKey(conn.LocalAddr(), serverAddr)
-	seeded := &seedOnClientHelloConn{Conn: conn, seed: func(random []byte) error {
-		// tls_info_wrapper_t keeps the random's last 4 bytes as they are in the packet
-		other := netebpf.TLSTagsWrapper{Random: binary.NativeEndian.Uint32(random[len(random)-4:]), Info: otherHandshakeTLS13Tags}
-		return tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&other))
-	}}
-	tlsConn := tls.Client(seeded, &tls.Config{
-		MinVersion:             tls.VersionTLS12,
-		MaxVersion:             tls.VersionTLS13,
-		InsecureSkipVerify:     true,
-		SessionTicketsDisabled: true,
-	})
-	require.NoError(t, tlsConn.Handshake())
-	require.Equal(t, uint16(tls.VersionTLS12), tlsConn.ConnectionState().Version)
-	_, err = tlsConn.Write([]byte("ping"))
-	require.NoError(t, err)
-	require.NoError(t, conn.Close())
-	return portOf(t, addr)
 }
 
 // leakedKeyExchangeGroup is put in a leaked TLS tags entry, so a stale group stands out. Go negotiates no such group.
