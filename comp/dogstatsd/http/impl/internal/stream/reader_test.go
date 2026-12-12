@@ -208,6 +208,8 @@ func TestReader(t *testing.T) {
 
 	assert.Equal(t, 4, r.NumNames())
 	assert.Equal(t, 4, r.NumTags())
+	assert.Equal(t, 3, r.DictTagsets().Len())
+	assert.Equal(t, 3, r.DictResourceSets().Len())
 
 	assert.Equal(t, []metric{
 		{
@@ -242,7 +244,9 @@ func TestReader(t *testing.T) {
 	}, readAll(t, &r))
 
 	assert.Equal(t, "c.sketch", r.DictName(3))
+	assert.Equal(t, []string{"", "a.count", "b.gauge", "c.sketch"}, r.DictNames())
 	assert.Equal(t, "pod:1", r.DictTag(3))
+	assert.Equal(t, []string{"", "env:prod", "service:x", "pod:1"}, r.DictTags())
 	assert.Equal(t, []uint32{1, 2}, r.DictTagset(1))
 	assert.Equal(t, []uint32{3}, r.DictTagset(2))
 	assert.Empty(t, r.DictTagset(0))
@@ -454,6 +458,31 @@ func TestReaderSketchCols(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int32{9, 5, 6}, k)
 	assert.Equal(t, []uint32{9, 1, 1}, n)
+}
+
+func TestReaderSketchBins(t *testing.T) {
+	md := &pb.MetricData{
+		DictNameStr:   dict("a"),
+		Types:         []uint64{types(sketch, pb.ValueType_Zero, 0), types(sketch, pb.ValueType_Zero, 0)},
+		NameRefs:      []int64{1, 0},
+		ValsSint64:    []int64{301, 6},
+		SketchNumBins: []uint64{2, 1},
+		// varints of 1, 2 and 1 bytes
+		SketchBinKeys: []int32{-1, 200, 7},
+		SketchBinCnts: []uint32{1, 300, 6},
+	}
+	var r Reader
+	require.NoError(t, load(&r, encode(t, md, nil)))
+	require.True(t, r.NextMetric())
+	require.True(t, r.NextPoint())
+	keys, cnts := r.SketchBins()
+	assert.Equal(t, Region{0, 3}, keys)
+	assert.Equal(t, Region{0, 3}, cnts)
+	require.True(t, r.NextMetric())
+	require.True(t, r.NextPoint())
+	keys, cnts = r.SketchBins()
+	assert.Equal(t, Region{3, 1}, keys)
+	assert.Equal(t, Region{3, 1}, cnts)
 }
 
 func TestReaderSketchKeyRange(t *testing.T) {
@@ -961,4 +990,24 @@ func TestReadPayloadLimit(t *testing.T) {
 		assert.ErrorIs(t, err, ErrMessageTooLarge, "limit %d", limit)
 		assert.ErrorIs(t, err, ErrMalformed, "limit %d", limit)
 	}
+}
+
+func TestResourceDict(t *testing.T) {
+	ab, cd := Resource{"a", "b"}, Resource{"c", "d"}
+	d := NewResourceDict([]Resource{ab, cd}, nil, []Resource{cd})
+	assert.Equal(t, 4, d.Len())
+	assert.Empty(t, d.Set(0))
+	assert.Equal(t, []Resource{ab, cd}, d.Set(1))
+	assert.Empty(t, d.Set(2))
+	assert.Equal(t, []Resource{cd}, d.Set(3))
+}
+
+func TestTagsetDict(t *testing.T) {
+	d := NewTagsetDict([]string{"", "a", "b"}, []uint32{2, 1}, nil, []uint32{1})
+	assert.Equal(t, 4, d.Len())
+	assert.Empty(t, d.Tagset(0))
+	assert.Equal(t, []uint32{2, 1}, d.Tagset(1))
+	assert.Equal(t, []string{"b", "a"}, d.Tags(1))
+	assert.Empty(t, d.Tags(2))
+	assert.Equal(t, []string{"a"}, d.Tags(3))
 }
