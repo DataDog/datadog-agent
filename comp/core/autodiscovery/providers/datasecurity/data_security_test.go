@@ -198,7 +198,7 @@ ssl:
 
 func mysqlIntegration() integration.Config {
 	return integration.Config{
-		Name:      "mysql",
+		Name:      mysqlIntegrationName,
 		Instances: []integration.Data{integration.Data(mysqlInstanceConfig)},
 	}
 }
@@ -257,7 +257,7 @@ func TestControllerDoesNotSubscribeWithoutPostgres(t *testing.T) {
 }
 
 func TestBuildMySQLConnection(t *testing.T) {
-	e := entity{Platform: "mysql", Database: "shop", Table: "users"}
+	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
 	tests := []struct {
 		name       string
 		instance   map[string]any
@@ -268,145 +268,145 @@ func TestBuildMySQLConnection(t *testing.T) {
 		{
 			name:     "default port and no TLS mapping",
 			instance: map[string]any{"host": "db", "username": "datadog", "password": "secret"},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", Username: "datadog", Password: "secret", SSLMode: "disable"},
 		},
 		{
 			name:     "instance port",
 			instance: map[string]any{"host": "db", "port": 3307},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3307, DBName: "shop", SSLMode: "disable"},
 		},
 		{
 			name:     "legacy user and pass",
 			instance: map[string]any{"host": "db", "user": "legacy", "pass": "legacy-pw"},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", Username: "legacy", Password: "legacy-pw", SSLMode: "disable"},
 		},
 		{
 			name:     "empty TLS mapping is no mapping",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
 		},
 		{
 			name:       "enforcing requires TLS with an empty mapping",
 			instance:   map[string]any{"host": "db", "ssl": map[string]any{}},
 			enforceSSL: true,
-			wantErr:    `unsupported platform "mysql"`,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:     "CA verifies the host name by default",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
 			name:     "CA named system is a file path",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "system"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "system"},
 		},
 		{
 			name:     "empty CA verifies against the default CAs",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": ""}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full"},
 		},
 		{
 			name:     "non-string CA fails",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": 123}},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  `mysql host "db": ssl ca must be a file path`,
 		},
 		{
 			name:     "non-mapping ssl fails",
 			instance: map[string]any{"host": "db", "ssl": true},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  `mysql host "db": ssl must be a mapping`,
 		},
 		{
 			name:     "null ssl is no mapping",
 			instance: map[string]any{"host": "db", "ssl": nil},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
 		},
 		{
 			name:     "CA without host name check",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca", SSLRootCert: "/ca.pem"},
 		},
 		{
 			name:     "client certificate is forwarded",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"cert": "/c.pem", "key": "/k.pem", "password": "pw"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require", SSLCert: "/c.pem", SSLKey: "/k.pem", SSLPassword: "pw"},
 		},
 		{
 			name:       "enforcing requires TLS without a mapping",
 			instance:   map[string]any{"host": "db"},
 			enforceSSL: true,
-			wantErr:    `unsupported platform "mysql"`,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:       "enforcing keeps a verifying mode",
 			instance:   map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
 			enforceSSL: true,
-			wantErr:    `unsupported platform "mysql"`,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
 			name:     "verify_mode true without CA verifies against the default CAs",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": true}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
 		},
 		{
 			name:     "verify_mode strings are case-insensitive, optional verifies",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "Required"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
 		},
 		{
 			name:     "verify_mode optional verifies",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "optional"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
 		},
 		{
 			name:     "verify_mode true keeps the CA mapping",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "yes"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
 			name:     "verify_mode false with CA and no host name check requires TLS only",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false, "verify_mode": "NONE"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:     "verify_mode false with CA and host name check fails",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": false}},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  "ssl verify_mode disables certificate verification, which requires check_hostname false",
 		},
 		{
 			name:     "verify_mode false without CA requires TLS only, check_hostname needs a CA",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"check_hostname": true, "verify_mode": "0"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:     "verify_mode int is ignored",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": 1}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
 		},
 		{
 			name:     "unknown verify_mode is ignored",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "CERT_NONE"}},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
 			name:     "capath fails",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "capath": "/certs"}},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  `mysql host "db": capath is not supported, use ca`,
 		},
 		{
 			name:     "defaults_file fails",
 			instance: map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  `mysql host "db": defaults_file is not supported: set connection and TLS settings in the instance`,
 		},
 		{
 			name:     "empty defaults_file is unset",
 			instance: map[string]any{"host": "db", "defaults_file": ""},
-			wantErr:  `unsupported platform "mysql"`,
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
 		},
 		{
 			name:     "socket-only instance fails",
 			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
-			wantErr:  `unsupported platform "mysql"`,
+			wantErr:  "the scan connects over TCP only",
 		},
 	}
 	for _, tt := range tests {
@@ -433,7 +433,7 @@ func TestBuildMySQLConnection(t *testing.T) {
 func TestControllerSubscribesWithMySQLOnly(t *testing.T) {
 	rc, _ := newTestController(t, []integration.Config{mysqlIntegration()})
 
-	assert.Zero(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should not subscribe with a mysql integration only")
+	assert.Positive(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should subscribe when a mysql integration is present")
 }
 
 func TestControllerSchedulesMySQLSubTasks(t *testing.T) {
@@ -461,6 +461,11 @@ scan_data:
     timeout_seconds: 30
     entity: {platform: postgres, database_cluster_name: "", database_instance_name: "", database_host_name: db-host, database: app, schema: public, table: users}
     connection: {host: db-host, port: 5678, dbname: app, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/ssl/root.crt}
+  - sub_task_id: sub-mysql
+    query: SELECT * FROM ` + "`shop`.`users`" + `
+    timeout_seconds: 30
+    entity: {platform: mysql, database_cluster_name: "localhost:3306", database_instance_name: "localhost:3306", database_host_name: localhost, database: shop, schema: shop, table: users}
+    connection: {host: localhost, port: 3306, dbname: shop, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/mysql/ca.pem}
 `
 	rc, provider := newTestController(t, []integration.Config{postgresIntegration(), mysqlIntegration()})
 	changes := provider.(types.StreamingConfigProvider).Stream(context.Background())
@@ -476,8 +481,7 @@ scan_data:
 	}}}, receiveChanges(t, changes))
 	assert.Equal(t, map[string]state.ApplyStatus{"rc-1": {
 		State: state.ApplyStateError,
-		Error: `failed to build sub task "sub-mysql": unsupported platform "mysql"; ` +
-			`failed to build sub task "sub-mysql-miss": unsupported platform "mysql"`,
+		Error: `failed to build sub task "sub-mysql-miss": mysql integration with host="127.0.0.1" not found`,
 	}}, statuses)
 }
 
