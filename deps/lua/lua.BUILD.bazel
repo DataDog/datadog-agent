@@ -21,7 +21,6 @@ package_metadata(
     ),
 )
 
-# Copyright © 1994–2026 Lua.org, PUC-Rio.
 license(
     name = "license",
     kind = "@package_metadata//licenses/spdx:MIT",
