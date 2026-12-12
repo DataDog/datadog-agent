@@ -5540,8 +5540,9 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_signature_algorithm:ecdsa-sha256",
 			},
 		},
-		// mTLS server issuing TLS 1.3 session tickets: the tickets and the client's certificate
-		// come after the server's flight, and the connection keeps the server's own leaf
+		// mTLS server issuing session tickets (TLS 1.3 where the server's OpenSSL has it): the
+		// tickets and the client's certificate come after the server's flight, and the connection
+		// keeps the server's own leaf
 		"mtls server with tickets": {
 			serverAddr:   "127.0.0.1:8008",
 			certFile:     "example.com.crt",
@@ -5665,7 +5666,6 @@ func tlsCertClientConfig(t *testing.T, tc tlsCertTestCase) *tls.Config {
 		cert, err := tls.LoadX509KeyPair(certTestdataPath(t, "mtls-client.crt"), certTestdataPath(t, "mtls-client.key"))
 		require.NoError(t, err)
 		cfg.Certificates = []tls.Certificate{cert}
-		cfg.MinVersion = tls.VersionTLS13
 		cfg.ClientSessionCache = tls.NewLRUClientSessionCache(1)
 	}
 	return cfg
