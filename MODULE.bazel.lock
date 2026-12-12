@@ -973,13 +973,13 @@
         "pulumi-resource-kubernetes-v4.19.0-windows-amd64.tar.gz": "sha256-uOEba1g2v+vcO4AmqnZ/T4qL3JYlewEKMOtPiifM+D4=",
         "pulumi-resource-kubernetes-v4.19.0-windows-arm64.tar.gz": "sha256-vY6sC1QqAqxzVG66wOkFXoaos3ayPqgLqzuzFfTdWBQ="
       },
-      "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.35.0/pulumi-kubernetes_4.35.0_checksums.txt": {
-        "pulumi-resource-kubernetes-v4.35.0-darwin-amd64.tar.gz": "sha256-pzFOlf7MIB5Nvkc5ahKo8OQNH4DEytxzdABv7E9l/zo=",
-        "pulumi-resource-kubernetes-v4.35.0-darwin-arm64.tar.gz": "sha256-ikkcl9DbXduhZyPfGauU0Jq9sOQUeFZV+X6KKGhuz2Y=",
-        "pulumi-resource-kubernetes-v4.35.0-linux-amd64.tar.gz": "sha256-x+CCaKTcZbH4S8SrLdDVv0Hog6abvibUeQGdzV5FTlU=",
-        "pulumi-resource-kubernetes-v4.35.0-linux-arm64.tar.gz": "sha256-xVKLvdcyFsXVln+0D6ECrsVM3GqlDaBt/M6tIjotfPI=",
-        "pulumi-resource-kubernetes-v4.35.0-windows-amd64.tar.gz": "sha256-jsn3bCXv3oh353piXDUIeVRYio+hS/6OBqhOM/46T6U=",
-        "pulumi-resource-kubernetes-v4.35.0-windows-arm64.tar.gz": "sha256-B8g/8gh9LGq0io69QtP+068ud0BS2UvAhJtaekXlrTc="
+      "https://github.com/pulumi/pulumi-kubernetes/releases/download/v4.35.1/pulumi-kubernetes_4.35.1_checksums.txt": {
+        "pulumi-resource-kubernetes-v4.35.1-darwin-amd64.tar.gz": "sha256-/qS8aa9h7BAs33zI3oxoE47SabDBGkj3VNWNGHGy31Q=",
+        "pulumi-resource-kubernetes-v4.35.1-darwin-arm64.tar.gz": "sha256-qkwZd+vWeLPurMR7MQmiBcChqfZ4vtA3TCkrOL5eJJw=",
+        "pulumi-resource-kubernetes-v4.35.1-linux-amd64.tar.gz": "sha256-nuwvw0+NgrxGDaPRH5la792eWDGma2zrG3//Al/Q/pc=",
+        "pulumi-resource-kubernetes-v4.35.1-linux-arm64.tar.gz": "sha256-GoB2lhaRcRHoFOMdkYsoinwoxFoBNcOjPJjP64mZOsk=",
+        "pulumi-resource-kubernetes-v4.35.1-windows-amd64.tar.gz": "sha256-sQCv23HOTnJzF0lBdTuqZ2rSNTAhRbjtgxzYcD4Q68c=",
+        "pulumi-resource-kubernetes-v4.35.1-windows-arm64.tar.gz": "sha256-400NG0EA57Qe1OjK+OfQvpwB1oPOQiz1pXLGcCpGG+o="
       },
       "https://github.com/pulumi/pulumi-libvirt/releases/download/v0.5.4/pulumi-libvirt_0.5.4_checksums.txt": {
         "pulumi-resource-libvirt-v0.5.4-darwin-amd64.tar.gz": "sha1-LEy5vvERZgIN2G9/uCYbx9QQ3qQ=",
@@ -1078,7 +1078,7 @@
         "name": "kubernetes",
         "url": "https://github.com/pulumi/pulumi-kubernetes"
       },
-      "https://registry.npmjs.org/@pulumi/kubernetes/4.35.0": {
+      "https://registry.npmjs.org/@pulumi/kubernetes/4.35.1": {
         "dependencies": {},
         "name": "kubernetes",
         "url": "https://github.com/pulumi/pulumi-kubernetes"
