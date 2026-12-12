@@ -78,6 +78,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/provisioners/local/kubernetes",
         "//test/e2e-framework/testing/runner",
         "//test/e2e-framework/testing/runner/parameters",
+        "//test/e2e-framework/testing/utils/clients/datadog",
         "//test/fakeintake/aggregator",
         "//test/fakeintake/client",
         "//test/new-e2e/tests/containers/benchmark",
