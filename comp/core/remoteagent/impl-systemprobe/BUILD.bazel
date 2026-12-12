@@ -5,6 +5,9 @@ go_library(
     srcs = [
         "flare_linux.go",
         "flare_other.go",
+        "flare_providers.go",
+        "flare_providers_linux.go",
+        "flare_providers_other.go",
         "remoteagent.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/core/remoteagent/impl-systemprobe",
@@ -25,12 +28,20 @@ go_library(
         "//pkg/compliance/statusregistry",
         "//pkg/proto/pbgo/core",
         "//pkg/security/flareregistry",
+        "//pkg/status/systemprobe",
+        "//pkg/system-probe/api/client",
+        "//pkg/util/cloudproviders/network",
         "//pkg/util/flavor",
+        "@in_yaml_go_yaml_v3//:yaml",
     ] + select({
         "@rules_go//go/platform:android": [
+            "//pkg/system-probe/config/types",
+            "//pkg/util/defaultpaths",
             "@com_github_datadog_ebpf_manager//tracefs",
         ],
         "@rules_go//go/platform:linux": [
+            "//pkg/system-probe/config/types",
+            "//pkg/util/defaultpaths",
             "@com_github_datadog_ebpf_manager//tracefs",
         ],
         "//conditions:default": [],

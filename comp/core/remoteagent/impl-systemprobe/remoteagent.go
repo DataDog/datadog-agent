@@ -77,7 +77,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 		telemetry:         reqs.Telemetry,
 		remoteAgentServer: remoteAgentServer,
 	}
-	remoteagentImpl.flareProviders = append(reqs.FlareProviders, flaretypes.NewFiller(remoteagentImpl.fillFlare))
+	remoteagentImpl.flareProviders = append(append(reqs.FlareProviders, systemProbeFlareProviders(reqs.SysProbeConfig)...), flaretypes.NewFiller(remoteagentImpl.fillFlare))
 
 	pbcore.RegisterTelemetryProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 	pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)

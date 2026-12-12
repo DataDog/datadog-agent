@@ -1,0 +1,17 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Flares collected by the core agent now get system-probe's debug data
+    (conntrack state, dmesg, SELinux status, dynamic instrumentation
+    state, telemetry, config dump) from system-probe itself through the
+    remote-agent registry, instead of the core agent fetching it from
+    system-probe's endpoints. The files still appear under ``system-probe``
+    in the flare archive, but only when the remote-agent registry is
+    enabled, which it is by default.
