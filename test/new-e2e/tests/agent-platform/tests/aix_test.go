@@ -6,14 +6,11 @@
 package agentplatform
 
 import (
-	"bytes"
-	"embed"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"text/template"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -29,12 +26,33 @@ import (
 	"github.com/DataDog/datadog-agent/test/fakeintake/client"
 )
 
-//go:embed fixtures/aix/*
-var aixFixtures embed.FS
-
 // The AIX suites run on the pre-existing host named by LOCAL_VM (see byohost):
 // the fakeintake runs on the host running the test, bridged over SSH, and the
 // suites install the agent themselves through the official install script.
+
+const (
+	aixConfDDir  = "/etc/datadog-agent/conf.d"
+	aixChecksDir = "/etc/datadog-agent/checks.d"
+
+	aixCustomAixCheckFile = aixChecksDir + "/custom_aix.py"
+	aixCustomAixConfFile  = aixConfDDir + "/custom_aix.d/conf.yaml"
+	aixCustomJmxConfFile  = aixConfDDir + "/custom_jmx.d/conf.yaml"
+	aixCustomLogsConfFile = aixConfDDir + "/custom_logs.d/conf.yaml"
+	aixHttpCheckConfFile  = aixConfDDir + "/http_check.d/conf.yaml"
+
+	aixLogPath    = "/var/log/aix-e2e.log"
+	aixLogService = "aix-e2e"
+	aixLogLine    = "aix e2e log line"
+
+	aixJMXPort     = 9010
+	aixJMXDir      = "/tmp/e2e-jmx"
+	aixJMXJavaFile = aixJMXDir + "/Sleep.java"
+
+	aixTracePath    = "/tmp/aix-e2e-trace.json"
+	aixTraceService = "aix-e2e-trace"
+
+	aixAgentBinaryFile = "/opt/datadog-agent/bin/agent/agent"
+)
 
 func aixProvisioner(t *testing.T) e2e.SuiteOption {
 	t.Helper()
@@ -49,35 +67,8 @@ func aixProvisioner(t *testing.T) e2e.SuiteOption {
 	return e2e.WithProvisioner(provisioner)
 }
 
-// aixFixture renders the fixtures/aix/<name> template with data.
-func aixFixture(t *testing.T, name string, data any) string {
-	t.Helper()
-
-	tmpl, err := template.ParseFS(aixFixtures, "fixtures/aix/"+name)
-	require.NoError(t, err, "parsing fixture %s", name)
-	var buf bytes.Buffer
-	require.NoError(t, tmpl.Execute(&buf, data), "rendering fixture %s", name)
-	return buf.String()
-}
-
-// writeAIXFile writes content at path on the host and registers a cleanup
-// removing the file, so a test's files never leak into the next one.
-func writeAIXFile(t *testing.T, env *environments.Host, path, content string) {
-	t.Helper()
-
-	_, err := env.RemoteHost.WriteFile(path, []byte(content))
-	require.NoError(t, err, "writing %s", path)
-	t.Cleanup(func() { _, _ = env.RemoteHost.Execute("rm -f " + path) })
-}
-
-func writeAIXFixture(t *testing.T, env *environments.Host, name, path string, data any) {
-	t.Helper()
-
-	writeAIXFile(t, env, path, aixFixture(t, name, data))
-}
-
 // TestAixInstallSuite installs the package under test through the install
-// script.
+// script, checks it runs, then uninstalls it.
 func TestAixInstallSuite(t *testing.T) {
 	// no t.Parallel(): the suites install an agent on a shared host
 	e2e.Run(t, &aixInstallSuite{}, aixProvisioner(t))
@@ -95,6 +86,21 @@ func (s *aixInstallSuite) SetupSuite() {
 
 func (s *aixInstallSuite) TestAgentRuns() {
 	require.True(s.T(), s.Env().Agent.Client.IsReady(), "agent should be running")
+}
+
+// TestUninstall runs after TestAgentRuns (suite methods run in definition
+// order).
+func (s *aixInstallSuite) TestUninstall() {
+	require.True(s.T(), s.Env().Agent.Client.IsReady(), "agent should run before the uninstall")
+
+	s.T().Log("uninstalling the agent")
+	uninstallAIXAgent(s.T(), s.Env())
+	s.T().Log("agent uninstalled")
+
+	require.False(s.T(), aixAgentInstalled(s.T(), s.Env()), "the fileset should be removed")
+	exists, err := s.Env().RemoteHost.FileExists(aixAgentBinaryFile)
+	require.NoError(s.T(), err)
+	assert.False(s.T(), exists, "the agent binary should be removed")
 }
 
 // TestAixUpgradeSuite installs the base package (the latest stable by
@@ -128,34 +134,6 @@ func (s *aixUpgradeSuite) TestUpgrade() {
 	require.True(s.T(), s.Env().Agent.Client.IsReady(), "upgraded agent should be running")
 }
 
-// TestAixUninstallSuite installs the package under test and uninstalls it.
-func TestAixUninstallSuite(t *testing.T) {
-	e2e.Run(t, &aixUninstallSuite{}, aixProvisioner(t))
-}
-
-type aixUninstallSuite struct {
-	e2e.BaseSuite[environments.Host]
-}
-
-func (s *aixUninstallSuite) SetupSuite() {
-	s.BaseSuite.SetupSuite()
-	s.T().Log("AIX uninstall suite: installing the package under test")
-	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), true, "")
-}
-
-func (s *aixUninstallSuite) TestUninstall() {
-	require.True(s.T(), s.Env().Agent.Client.IsReady(), "agent should run before the uninstall")
-
-	s.T().Log("uninstalling the agent")
-	uninstallAIXAgent(s.T(), s.Env())
-	s.T().Log("agent uninstalled")
-
-	require.False(s.T(), aixAgentInstalled(s.T(), s.Env()), "the fileset should be removed")
-	exists, err := s.Env().RemoteHost.FileExists("/opt/datadog-agent/bin/agent/agent")
-	require.NoError(s.T(), err)
-	assert.False(s.T(), exists, "the agent binary should be removed")
-}
-
 // TestAixFunctionalSuite exercises the running agent: metrics, a custom
 // dogstatsd metric, logs, traces, processes, flare, JMX, and packaged python
 // checks.
@@ -167,17 +145,6 @@ type aixFunctionalSuite struct {
 	e2e.BaseSuite[environments.Host]
 }
 
-const (
-	aixLogPath      = "/var/log/aix-e2e.log"
-	aixLogService   = "aix-e2e"
-	aixLogLine1     = "aix e2e log line 1"
-	aixLogLine2     = "aix e2e log line 2"
-	aixJMXPort      = 9010
-	aixJMXDir       = "/tmp/e2e-jmx"
-	aixTracePath    = "/tmp/aix-e2e-trace.json"
-	aixTraceService = "aix-e2e-trace"
-)
-
 func (s *aixFunctionalSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
 
@@ -185,44 +152,26 @@ func (s *aixFunctionalSuite) SetupSuite() {
 	installAIXAgent(s.T(), s.Env(), aixTestPackage(s.T()), true, "")
 	s.T().Log("writing the functional configuration")
 
-	host := s.Env().RemoteHost
-	_, err := host.Execute("mkdir -p /etc/datadog-agent/conf.d/custom_jmx.d /etc/datadog-agent/conf.d/custom_aix.d /etc/datadog-agent/conf.d/custom_logs.d " + aixJMXDir)
-	require.NoError(s.T(), err, "creating the configuration directories")
-
 	// http_check: a packaged python check against the fakeintake
-	writeAIXFixture(s.T(), s.Env(), "http_check.yaml.tmpl", "/etc/datadog-agent/conf.d/http_check.d/conf.yaml",
+	writeTestFixture(s.T(), s.Env(), "http_check.yaml.tmpl", aixHttpCheckConfFile,
 		map[string]any{"URL": s.Env().FakeIntake.URL})
 
 	// a custom python check emitting a metric
-	writeAIXFixture(s.T(), s.Env(), "custom_aix.py", "/etc/datadog-agent/checks.d/custom_aix.py", nil)
-	writeAIXFixture(s.T(), s.Env(), "custom_aix.yaml", "/etc/datadog-agent/conf.d/custom_aix.d/conf.yaml", nil)
+	writeTestFixture(s.T(), s.Env(), "custom_aix.py", aixCustomAixCheckFile, nil)
+	writeTestFixture(s.T(), s.Env(), "custom_aix.yaml", aixCustomAixConfFile, nil)
 
 	// a JMX endpoint: a java process with JMX remote enabled, collected by
 	// jmxfetch. The check yaml alone drives jmxfetch (is_jmx), no python
 	// check is involved.
-	writeAIXFixture(s.T(), s.Env(), "Sleep.java", aixJMXDir+"/Sleep.java", nil)
-	writeAIXFixture(s.T(), s.Env(), "custom_jmx.yaml.tmpl", "/etc/datadog-agent/conf.d/custom_jmx.d/conf.yaml",
+	writeTestFixture(s.T(), s.Env(), "Sleep.java", aixJMXJavaFile, nil)
+	writeTestFixture(s.T(), s.Env(), "custom_jmx.yaml.tmpl", aixCustomJmxConfFile,
 		map[string]any{"Port": aixJMXPort})
-	s.T().Cleanup(func() {
-		_, _ = host.Execute("kill $(ps -ef | awk '/[S]leep/ {print $2}') 2>/dev/null; rm -rf " + aixJMXDir)
-	})
 
 	// the log file source lives in conf.d: datadog.yaml has no logs section
-	writeAIXFixture(s.T(), s.Env(), "custom_logs.yaml.tmpl", "/etc/datadog-agent/conf.d/custom_logs.d/conf.yaml",
+	writeTestFixture(s.T(), s.Env(), "custom_logs.yaml.tmpl", aixCustomLogsConfFile,
 		map[string]any{"Path": aixLogPath, "Service": aixLogService})
 
-	configureAIXAgent(s.T(), s.Env(), aixFixture(s.T(), "datadog_functional.yaml", nil))
-
-	// the tailer attaches at the file's end when the agent starts: log lines
-	// are only shipped from here on
-	appendAIXLog(s.T(), s.Env(), aixLogLine1)
-}
-
-func appendAIXLog(t *testing.T, env *environments.Host, line string) {
-	t.Helper()
-
-	_, err := env.RemoteHost.Execute("echo '" + line + "' >> " + aixLogPath)
-	require.NoError(t, err, "appending a log line")
+	configureAndStartAIXAgent(s.T(), s.Env(), aixFixture(s.T(), "datadog_functional.yaml", nil))
 }
 
 func (s *aixFunctionalSuite) TestMetrics() {
@@ -256,21 +205,22 @@ func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
 }
 
 func (s *aixFunctionalSuite) TestLogs() {
-	s.T().Log("appending a second log line and validating both lines in fakeintake")
-	appendAIXLog(s.T(), s.Env(), aixLogLine2)
+	s.T().Log("appending a log line and validating it in fakeintake")
+	// the tailer starts at the file's end: the line must be appended once
+	// the agent runs
+	_, err := s.Env().RemoteHost.Execute("echo '" + aixLogLine + "' >> " + aixLogPath)
+	require.NoError(s.T(), err, "appending the log line")
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		for _, line := range []string{aixLogLine1, aixLogLine2} {
-			logs, err := s.Env().FakeIntake.Client().FilterLogs(aixLogService, client.WithMessageContaining(line))
-			require.NoError(c, err, "filtering %s", line)
-			require.NotEmpty(c, logs, "no %q log received", line)
-		}
-	}, 2*time.Minute, 10*time.Second, "both log lines should arrive in fakeintake")
+		logs, err := s.Env().FakeIntake.Client().FilterLogs(aixLogService, client.WithMessageContaining(aixLogLine))
+		require.NoError(c, err, "filtering the logs")
+		require.NotEmpty(c, logs, "no %q log received", aixLogLine)
+	}, 2*time.Minute, 10*time.Second, "the log line should arrive in fakeintake")
 }
 
 func (s *aixFunctionalSuite) TestTraces() {
 	s.T().Log("posting a trace to the trace agent intake and validating it in fakeintake")
-	writeAIXFixture(s.T(), s.Env(), "trace.json.tmpl", aixTracePath, map[string]any{"Service": aixTraceService})
+	writeTestFixture(s.T(), s.Env(), "trace.json.tmpl", aixTracePath, map[string]any{"Service": aixTraceService})
 	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
 		"curl -s -X POST -H 'Content-Type: application/json' -H 'X-Datadog-Trace-Count: 1' --data-binary @%s http://127.0.0.1:8126/v0.4/traces",
 		aixTracePath))
@@ -337,11 +287,10 @@ func (s *aixFunctionalSuite) TestCustomPythonCheck() {
 
 func (s *aixFunctionalSuite) TestJmxfetch() {
 	s.T().Log("starting the JMX target and validating jmxfetch collects it")
-	s.ensureJMXTargetUp()
-
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		// the target can die mid-test (the LPAR runs under memory
-		// pressure): restart it and keep waiting for the metric
+		// pressure): ensureJMXTargetUp starts it back and the loop keeps
+		// waiting for the metric
 		s.ensureJMXTargetUp()
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("jvm.heap_memory", client.WithMetricValueHigherThan(0))
 		require.NoError(c, err, "filtering the jvm metric")
@@ -349,25 +298,13 @@ func (s *aixFunctionalSuite) TestJmxfetch() {
 	}, 3*time.Minute, 15*time.Second, "jmxfetch metrics should arrive in fakeintake")
 }
 
-// installedAIXVRMF returns the installed fileset's VRMF (e.g. "7.86.0.3").
-func installedAIXVRMF(t *testing.T, env *environments.Host) string {
-	t.Helper()
-
-	out, err := env.RemoteHost.Execute("lslpp -c -l datadog-agent 2>/dev/null | grep -v '^#' | head -1")
-	require.NoError(t, err)
-	fields := strings.Split(strings.TrimSpace(out), ":")
-	require.GreaterOrEqual(t, len(fields), 3, "unexpected lslpp output: %q", out)
-	return fields[2]
-}
-
 // ensureJMXTargetUp makes sure the JMX target java process is listening: it
 // compiles and runs it when it is down.
 func (s *aixFunctionalSuite) ensureJMXTargetUp() {
-	out, _ := s.Env().RemoteHost.Execute("netstat -an | grep -c '" + strconv.Itoa(aixJMXPort) + " .*LISTEN' || true")
-	if strings.TrimSpace(out) != "0" {
+	if s.jmxTargetListens() {
 		return
 	}
-	_, err := s.Env().RemoteHost.Execute("javac -d " + aixJMXDir + " " + aixJMXDir + "/Sleep.java")
+	_, err := s.Env().RemoteHost.Execute("javac -d " + aixJMXDir + " " + aixJMXJavaFile)
 	require.NoError(s.T(), err, "compiling the JMX target")
 	// -Xmx64m: the CI LPAR is small and nearly full; the JVM default heap
 	// (half of the RAM) would be killed under memory pressure
@@ -375,8 +312,15 @@ func (s *aixFunctionalSuite) ensureJMXTargetUp() {
 		" -Dcom.sun.management.jmxremote.ssl=false -Dcom.sun.management.jmxremote.authenticate=false" +
 		" -cp " + aixJMXDir + " Sleep > /dev/null 2>&1 &")
 	require.NoError(s.T(), err, "starting the JMX target")
-	require.Eventually(s.T(), func() bool {
-		out, _ := s.Env().RemoteHost.Execute("netstat -an | grep -c '" + strconv.Itoa(aixJMXPort) + " .*LISTEN' || true")
-		return strings.TrimSpace(out) != "0"
-	}, 30*time.Second, 2*time.Second, "JMX target should listen")
+	s.T().Cleanup(func() {
+		_, _ = s.Env().RemoteHost.Execute("kill $(ps -ef | awk '/[S]leep/ {print $2}') 2>/dev/null; rm -rf " + aixJMXDir)
+	})
+	require.Eventually(s.T(), s.jmxTargetListens, 30*time.Second, 2*time.Second, "JMX target should listen")
+}
+
+// jmxTargetListens reports whether the JMX target is listening: grep exits
+// non-zero when netstat has no matching line.
+func (s *aixFunctionalSuite) jmxTargetListens() bool {
+	_, err := s.Env().RemoteHost.Execute("netstat -an | grep '" + strconv.Itoa(aixJMXPort) + " .*LISTEN'")
+	return err == nil
 }

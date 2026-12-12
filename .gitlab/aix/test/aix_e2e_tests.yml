@@ -24,7 +24,6 @@ tests_aix-ppc64-e2e:
         paths:
           - .gitlab/aix/common/**/*
           - .gitlab/aix/test/aix_e2e_tests.yml
-          - test/new-e2e/tests/agent-platform/tests/BUILD.bazel
           - test/new-e2e/tests/agent-platform/tests/aix*
           - test/new-e2e/tests/agent-platform/tests/fixtures/aix/*
         compare_to: $COMPARE_TO_BRANCH
