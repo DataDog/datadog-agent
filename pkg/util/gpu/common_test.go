@@ -38,6 +38,18 @@ func TestExtractSimpleGPUName(t *testing.T) {
 			expected: "amd",
 		},
 		{
+			name:     "aws neuron device resource",
+			gpuName:  GpuNeuron,
+			found:    true,
+			expected: "amazon",
+		},
+		{
+			name:     "aws neuron core resource",
+			gpuName:  GpuNeuronCore,
+			found:    true,
+			expected: "amazon",
+		},
+		{
 			name:     "unknown gpu resource",
 			gpuName:  ResourceGPU("cpu"),
 			found:    false,

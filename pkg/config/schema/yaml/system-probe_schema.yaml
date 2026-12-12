@@ -1479,6 +1479,16 @@ properties:
         description: |-
           Set to true to enable the GPU Monitoring module, enabling collection of privileged metrics.
           Must be used together with gpu.enabled: true in datadog.yaml.
+          On hosts with AWS Neuron devices (Trainium, Inferentia2), it also enables the
+          per-process metrics of the trainium check (gpu.trainium.enabled: true in
+          datadog.yaml): system-probe reads the Neuron driver's per-process counters, as
+          neuron-monitor does. While processes use a Neuron device, system-probe keeps it
+          open; it closes it once it has been neither used by a process nor asked for by the
+          Agent for 5 minutes, also when the Agent stops asking. An open device takes one of the
+          device's 32 process slots, makes the device's sysfs reset file a no-op, and keeps
+          the neuron kernel module in use (unload or upgrade it with system-probe stopped).
+          In a container, system-probe needs the host PID namespace and access to the
+          Neuron device nodes (see configure_cgroup_perms).
       enable_ebpf_probes:
         node_type: setting
         type: boolean
@@ -1512,6 +1522,11 @@ properties:
         node_type: setting
         type: boolean
         default: false
+        description: |-
+          Allows the GPU device nodes in the device cgroups of system-probe and of the Agent
+          next to it: the NVIDIA devices, and the AWS Neuron devices for system-probe. On
+          cgroup v2, the device programs of these cgroups are detached, which allows every
+          device.
       device_cache_refresh_interval:
         node_type: setting
         type: string

@@ -30,6 +30,7 @@ var moduleOrder = []types.ModuleName{
 	types.TracerouteModule,
 	types.DiscoveryModule,
 	types.GPUMonitoringModule, // GPU monitoring needs to be initialized after EventMonitor, so that we have the event consumer ready
+	types.NeuronModule,
 	types.SoftwareInventoryModule,
 	types.NotableEventsModule,
 	types.PrivilegedLogsModule,

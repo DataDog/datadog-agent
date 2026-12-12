@@ -44,6 +44,7 @@ import (
 	amdgpu "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/amd"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/nccl"
 	tpugpu "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/tpu"
+	trainiumgpu "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/trainium"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/network"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/networkv2"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/net/ntp"
@@ -123,6 +124,9 @@ func RegisterChecks(store workloadmeta.Component, filterStore workloadfilter.Com
 	}))
 	corecheckLoader.RegisterContextualCheck(tpugpu.CheckName, contextualCoreFactory(func(ctx corecheckLoader.ConstructionContext) option.Option[func() check.Check] {
 		return tpugpu.Factory(tagger, telemetryForMode(ctx), store)
+	}))
+	corecheckLoader.RegisterContextualCheck(trainiumgpu.CheckName, contextualCoreFactory(func(ctx corecheckLoader.ConstructionContext) option.Option[func() check.Check] {
+		return trainiumgpu.Factory(tagger, telemetryForMode(ctx), store)
 	}))
 	corecheckLoader.RegisterContextualCheck(nccl.CheckName, contextualCoreFactory(func(ctx corecheckLoader.ConstructionContext) option.Option[func() check.Check] {
 		return nccl.Factory(tagger, telemetryForMode(ctx), store)

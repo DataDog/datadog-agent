@@ -603,7 +603,9 @@ metrics:
         Recurring corrected errors can be an early sign of degrading memory or
         hardware issues. The counter reports errors seen for the entire lifetime
         of the device. On AMD GPUs, amdgpu RAS counts since the driver loaded,
-        summed like amd-smi, without memory_location.
+        summed like amd-smi, without memory_location. On AWS Neuron devices, the device
+        firmware's 16-bit HBM (device_memory) and SRAM counters, read from the
+        Neuron driver; whether they persist across driver reloads is not documented.
       aggregation: lifetime_error
     tagsets:
       - device
@@ -644,7 +646,9 @@ metrics:
         to data corruption, application crashes, or incorrect computation
         results. The counter reports errors seen for the entire lifetime of the
         device. On AMD GPUs, amdgpu RAS counts since the driver loaded, summed
-        like amd-smi, without memory_location.
+        like amd-smi, without memory_location. On AWS Neuron devices, the device
+        firmware's 16-bit HBM (device_memory) and SRAM counters, read from the
+        Neuron driver; whether they persist across driver reloads is not documented.
       aggregation: lifetime_error
     tagsets:
       - device
@@ -1510,7 +1514,7 @@ metrics:
       metric_type: gauge
       unit: percent
       description: >-
-        Percentage of time that the graphics engine was active. On AMD GPUs, the socket's graphics activity, the mean over its XCDs: averaged over the collection interval when the amdgpu gpu_metrics table (format 1.9 and later) passes its checks, otherwise the instantaneous gpu_busy_percent. On Cloud TPUs, the TensorCore duty cycle.
+        Percentage of time that the graphics engine was active. On AMD GPUs, the socket's graphics activity, the mean over its XCDs: averaged over the collection interval when the amdgpu gpu_metrics table (format 1.9 and later) passes its checks, otherwise the instantaneous gpu_busy_percent. On Cloud TPUs, the TensorCore duty cycle. On AWS Neuron devices (Trainium, Inferentia2), the busy time of the NeuronCores over the interval, averaged over all the device's cores.
       used_in_dd_ui: true
       aggregation: relative_activity
     tagsets:
@@ -1604,7 +1608,7 @@ metrics:
     metadata:
       metric_type: gauge
       unit: byte
-      description: Unallocated device memory (in bytes).
+      description: Unallocated device memory (in bytes). On AWS Neuron devices, the device memory of the chip minus the memory the Neuron driver accounts to the device's NeuronCores.
       aggregation: absolute_usage
     tagsets:
       - device
@@ -1622,7 +1626,7 @@ metrics:
     metadata:
       metric_type: gauge
       unit: byte
-      description: The maximum amount of memory a process/container/device could allocate
+      description: The maximum amount of memory a process/container/device could allocate. On AWS Neuron devices, the device memory of the chip (32 GiB for Trainium and Inferentia2, 96 GiB for Trainium2, 144 GiB for Trainium3).
       used_in_dd_ui: true
       aggregation: absolute_usage
     tagsets:
@@ -1662,7 +1666,7 @@ metrics:
     metadata:
       metric_type: gauge
       unit: fraction
-      description: Ratio of used memory compared to total memory
+      description: Ratio of used memory compared to total memory. On AWS Neuron devices, the memory the Neuron driver accounts to the device's NeuronCores, as a fraction of the device memory of the chip.
     tagsets:
       - device
     validator:
@@ -3156,9 +3160,11 @@ metrics:
     metadata:
       metric_type: gauge
       unit: byte
-      description:
-        The memory used by this process at the point the metric was given.
-        Only emitted when processes are active.
+      description: The memory used by this process at the point the metric was given.
+        Only emitted when processes are active. On AWS Neuron devices, the device
+        memory (code, tensors, constants, scratchpad and runtime) that the process's
+        datastore in the Neuron driver reports, read by system-probe with
+        gpu_monitoring.enabled.
       used_in_dd_ui: true
       aggregation: absolute_usage
     workload_only: true
@@ -3181,9 +3187,10 @@ metrics:
     metadata:
       metric_type: gauge
       unit: percent
-      description:
-        Percentage of time the streaming multiprocessor was active for a
-        specific process
+      description: Percentage of time the streaming multiprocessor was active for a
+        specific process. On AWS Neuron devices, the share of the device's NeuronCore
+        time the process kept busy, from its datastore in the Neuron driver, read by
+        system-probe with gpu_monitoring.enabled.
       aggregation: relative_activity
     workload_only: true
     tagsets:
@@ -3353,7 +3360,7 @@ metrics:
       metric_type: gauge
       unit: percent
       description: >-
-        Percentage of time the streaming multiprocessor was active. On AMD GPUs, equal to gr_engine_active (the interval average from gpu_metrics 1.9 and later when it passes its checks, otherwise the instantaneous gpu_busy_percent), as no compute-unit activity is available. On Cloud TPUs, the TensorCore utilization.
+        Percentage of time the streaming multiprocessor was active. On AMD GPUs, equal to gr_engine_active (the interval average from gpu_metrics 1.9 and later when it passes its checks, otherwise the instantaneous gpu_busy_percent), as no compute-unit activity is available. On Cloud TPUs, the TensorCore utilization. On AWS Neuron devices, equal to gr_engine_active, as the driver exposes no finer activity.
       used_in_dd_ui: true
       aggregation: relative_activity
     tagsets:
@@ -3428,7 +3435,7 @@ metrics:
     metadata:
       metric_type: gauge
       unit: degree celsius
-      description: Temperature of the GPU device
+      description: Temperature of the GPU device. On AWS Neuron devices, the hottest die, in steps of 0.55 degrees from 50 to 105 (the driver's range).
       used_in_dd_ui: true
       aggregation: sensor_data
     tagsets:
@@ -3436,7 +3443,7 @@ metrics:
     validator:
       range:
         min: 0
-        max: 100
+        max: 110 # AWS Neuron devices report up to 105
       nvidia_smi: true
       value_tolerance:
         absolute: 5

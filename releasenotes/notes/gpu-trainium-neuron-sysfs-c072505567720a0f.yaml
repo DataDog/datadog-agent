@@ -1,0 +1,40 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    GPU monitoring: add preliminary support for AWS Trainium, and Inferentia2,
+    which uses the same Neuron driver. A new ``trainium`` check reads NeuronCore
+    busy time, device memory, ECC error counters and temperature from the Neuron
+    driver's sysfs files and reports them with the GPU metric names. On
+    Kubernetes, device metrics are
+    tagged with the pods allocated ``aws.amazon.com/neuron`` or
+    ``aws.amazon.com/neuroncore`` resources, or whole Neuron devices through
+    Kubernetes Dynamic Resource Allocation (the ``neuron.aws.com`` driver).
+    Enable it with
+    ``gpu.trainium.enabled: true`` alongside ``gpu.enabled: true``. It needs
+    Neuron driver 2.31 or later, and neither neuron-monitor, device access nor a
+    RuntimeClass. Hosts with Neuron devices get the ``gpu_host:true`` host tag
+    only when Trainium collection is enabled, and the NVIDIA GPU check stays idle
+    on them.
+  - |
+    GPU monitoring: when ``gpu_monitoring.enabled: true`` is set in
+    ``system-probe.yaml``, the ``trainium`` check also reports the device memory
+    and NeuronCore activity of each process using AWS Neuron devices. A new
+    system-probe ``neuron`` module reads them from the Neuron driver like
+    neuron-monitor does, and keeps a Neuron device open while processes use it.
+    The open device holds one of the device's 32 process slots, makes its sysfs
+    reset file a no-op, and keeps the ``neuron`` kernel module in use. With
+    ``gpu_monitoring.configure_cgroup_perms: true``, system-probe allows the
+    Neuron devices in its own device cgroup.
+enhancements:
+  - |
+    Kubernetes containers and pods that request AWS Neuron resources
+    (``aws.amazon.com/neuron``, ``aws.amazon.com/neuroncore``) are now tagged
+    with ``gpu_vendor:amazon``, as those requesting NVIDIA, AMD or Intel GPUs are
+    tagged with their vendor.

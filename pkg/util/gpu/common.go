@@ -33,6 +33,17 @@ const (
 	GpuIntelXe ResourceGPU = "gpu.intel.com/xe"
 	// GpuInteli915 is the resource name for an Intel i915 GPU
 	GpuInteli915 ResourceGPU = "gpu.intel.com/i915"
+	// GpuNeuron is the resource name of whole AWS Neuron devices (Trainium, Inferentia)
+	// advertised by the Neuron device plugin; its device IDs are host device indexes.
+	GpuNeuron ResourceGPU = "aws.amazon.com/neuron"
+	// GpuNeuronCore is the resource name of individual NeuronCores advertised by the
+	// Neuron device plugin; its device IDs are global core indexes.
+	GpuNeuronCore ResourceGPU = "aws.amazon.com/neuroncore"
+	// GpuNeuronDevice is the legacy resource name of whole Neuron devices.
+	GpuNeuronDevice ResourceGPU = "aws.amazon.com/neurondevice"
+	// GpuNeuronDRA is the driver name of AWS Neuron devices allocated through Kubernetes
+	// Dynamic Resource Allocation (the Neuron DRA driver).
+	GpuNeuronDRA ResourceGPU = "neuron.aws.com"
 	// GpuNvidiaMigPrefix is the prefix for NVIDIA MIG GPU resources
 	GpuNvidiaMigPrefix ResourceGPU = "nvidia.com/mig"
 )
@@ -45,6 +56,10 @@ var longToShortGPUName = map[ResourceGPU]string{
 	GpuAMDDRA:        "amd",
 	GpuIntelXe:       "intel",
 	GpuInteli915:     "intel",
+	GpuNeuron:        "amazon",
+	GpuNeuronCore:    "amazon",
+	GpuNeuronDevice:  "amazon",
+	GpuNeuronDRA:     "amazon",
 }
 
 // this regex matches device names from NVML and extracts the GPU type. For example, from "nvidia_a100-80gb" it will extract "a100". The groups are as follows:
