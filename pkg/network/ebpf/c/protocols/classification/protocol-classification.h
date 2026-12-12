@@ -195,21 +195,20 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr);
     }
 
-    // Records for the TLS server program: plaintext alerts, ChangeCipherSpec records, and each side's first
-    // application data record, which tells it that the side's records are encrypted from then on.
-    const bool tls_server_record = (tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH) ||
-        (tls_hdr.content_type == TLS_CHANGE_CIPHER_SPEC && tls_hdr.length == TLS_CHANGE_CIPHER_SPEC_LENGTH) ||
-        (tls_hdr.content_type == TLS_APPLICATION_DATA && !(tls_encrypted_sides & tls_sender));
+    // Records for the TLS server program: alerts, ChangeCipherSpec records, and each side's first application data
+    // record, which tells it that the side's records are encrypted from then on. It checks their lengths: checks here
+    // would cost this program's size (see classification_progs).
+    const bool tls_server_record = tls_hdr.content_type != TLS_HANDSHAKE &&
+        !(tls_hdr.content_type == TLS_APPLICATION_DATA && (tls_encrypted_sides & tls_sender));
     bool continues_tls_hello = false;
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
         // tags. Let those records through and skip everything else, whatever the application layer: a new connection
         // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
-        // Plaintext alerts are let through too, to record a peer rejecting the handshake, and so are ChangeCipherSpec
-        // records and each side's first application data record, after which that side's alerts are encrypted, and
-        // the segments of a connection with a ClientHello that continues in a later segment. Encrypted alerts, such as
-        // the close_notify that ends a TLS 1.2 connection, are longer and skipped here.
+        // Alerts are let through too, to record a peer rejecting the handshake, and so are ChangeCipherSpec records and
+        // each side's first application data record, after which that side's alerts are encrypted, and the segments of
+        // a connection with a ClientHello that continues in a later segment.
         if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE && !tls_server_record)) {
             if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
                 return;
@@ -590,6 +589,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
         parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, tls_info, sender);
         return;
     case TLS_CHANGE_CIPHER_SPEC:
+        if (bpf_ntohs(tls_hdr.length) != TLS_CHANGE_CIPHER_SPEC_LENGTH) {
+            return;
+        }
         // A TLS 1.3 ChangeCipherSpec is only for middlebox compatibility (RFC 8446 Appendix D.4) and doesn't encrypt
         // what follows: after a HelloRetryRequest, a fatal alert is still plaintext.
         if (tls_info->info.chosen_version != TLS_VERSION13) {
