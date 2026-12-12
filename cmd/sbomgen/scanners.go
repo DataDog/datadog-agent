@@ -65,6 +65,7 @@ func runScanDocker(imageMeta *workloadmeta.ContainerImageMetadata, analyzers []s
 			Analyzers: analyzers,
 			Fast:      fast,
 		},
+		nil,
 	)
 	if err != nil {
 		return err

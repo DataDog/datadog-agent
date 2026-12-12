@@ -130,9 +130,11 @@ func (c *fakeDockerContainer) Layers() (layers []ftypes.LayerPath) {
 
 // ScanDockerImage scans a docker image, and returns the report with the
 // method that produced it. It reads the layers in place when scanOptions
-// selects the direct scan and the image has overlay2 layers the Agent can
-// read, and otherwise scans an export of the image.
-func (c *Collector) ScanDockerImage(ctx context.Context, imgMeta *workloadmeta.ContainerImageMetadata, client client.ImageAPIClient, scanOptions sbom.ScanOptions) (*Report, string, error) {
+// selects the direct scan and the Agent can read them: from their overlay2
+// directories, or through readStore, when set, for an image without overlay2
+// layers, as an image of the daemon's containerd image store. It scans an
+// export of the image otherwise.
+func (c *Collector) ScanDockerImage(ctx context.Context, imgMeta *workloadmeta.ContainerImageMetadata, client client.ImageAPIClient, scanOptions sbom.ScanOptions, readStore func(context.Context) (sbom.Report, error)) (sbom.Report, string, error) {
 	fanalImage, cleanup, err := convertDockerImage(ctx, client, imgMeta, scanOptions)
 	if cleanup != nil {
 		defer cleanup()
@@ -142,33 +144,11 @@ func (c *Collector) ScanDockerImage(ctx context.Context, imgMeta *workloadmeta.C
 		return nil, "", fmt.Errorf("unable to convert docker image, err: %w", err)
 	}
 
-	// From API 1.52, the daemon omits GraphDriver for the images of its
-	// containerd image store.
-	driver := fanalImage.inspect.GraphDriver
-	if scanOptions.OverlayFsScan && driver != nil && driver.Name == "overlay2" {
-		layers, err := buildDockerLayerPaths(fanalImage.inspect)
-		if err != nil {
-			return nil, "overlayfs", fmt.Errorf("unable to pair layer paths for image %s: %w", imgMeta.ID, err)
+	if scanOptions.OverlayFsScan {
+		report, done, err := c.scanDockerImageInPlace(ctx, fanalImage, imgMeta, scanOptions, readStore)
+		if done {
+			return report, "overlayfs", err
 		}
-		fakeContainer := &fakeDockerContainer{
-			image:         fanalImage,
-			fakeContainer: newFakeContainer(layers, imgMeta),
-		}
-
-		paths := make([]string, len(layers))
-		for i, l := range layers {
-			paths[i] = l.Path
-		}
-		report, err := c.scanOverlayFS(ctx, paths, fakeContainer, imgMeta, scanOptions)
-		switch {
-		case err == nil:
-			return report, "overlayfs", nil
-		case !errors.Is(err, ErrLayerUnreadable):
-			return nil, "overlayfs", err
-		}
-		c.warnDockerExport.Do(func() {
-			log.Warnf("Exporting Docker images for SBOM scans, since the Agent cannot read their layers in place: %v", err)
-		})
 	}
 
 	report, err := c.scanImage(ctx, fanalImage, scanOptions)
@@ -177,4 +157,49 @@ func (c *Collector) ScanDockerImage(ctx context.Context, imgMeta *workloadmeta.C
 	}
 
 	return report, "tarball", nil
+}
+
+// scanDockerImageInPlace reads the layers of fanalImage in place, from their
+// overlay2 directories, or through readStore for an image without overlay2
+// layers. It reports done when its result is final, and false when the
+// caller should export the image instead.
+func (c *Collector) scanDockerImageInPlace(ctx context.Context, fanalImage *image, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions, readStore func(context.Context) (sbom.Report, error)) (sbom.Report, bool, error) {
+	// From API 1.52, the daemon omits GraphDriver for the images of its
+	// containerd image store.
+	driver := fanalImage.inspect.GraphDriver
+	if driver == nil || driver.Name != "overlay2" {
+		if readStore == nil {
+			return nil, false, nil
+		}
+		report, err := readStore(ctx)
+		if err != nil && ctx.Err() == nil {
+			return nil, false, nil
+		}
+		return report, true, err
+	}
+
+	layers, err := buildDockerLayerPaths(fanalImage.inspect)
+	if err != nil {
+		return nil, true, fmt.Errorf("unable to pair layer paths for image %s: %w", imgMeta.ID, err)
+	}
+	fakeContainer := &fakeDockerContainer{
+		image:         fanalImage,
+		fakeContainer: newFakeContainer(layers, imgMeta),
+	}
+
+	paths := make([]string, len(layers))
+	for i, l := range layers {
+		paths[i] = l.Path
+	}
+	report, err := c.scanOverlayFS(ctx, paths, fakeContainer, imgMeta, scanOptions)
+	if errors.Is(err, ErrLayerUnreadable) {
+		c.warnDockerExport.Do(func() {
+			log.Warnf("Exporting Docker images for SBOM scans, since the Agent cannot read their layers in place: %v", err)
+		})
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	return report, true, nil
 }
