@@ -22,8 +22,9 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/db"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/darwinunits"
 )
 
 // stubDeadlinePath points the deadline file at a temporary path.
@@ -100,9 +101,9 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.Start(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t)))
 
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		content, err := os.ReadFile(filepath.Join(dir, label+"-exp.plist"))
 		require.NoError(t, err, "the experiment definition for %s was not written", label)
 		assert.Contains(t, string(content), "<string>"+label+"-exp</string>")
@@ -113,7 +114,7 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 	bootstrapped := launchctlCalls(*calls, "bootstrap")
 	require.NotEmpty(t, bootedOut)
 	require.NotEmpty(t, bootstrapped)
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		assert.Contains(t, bootedOut, "system/"+label)
 		assert.Contains(t, bootstrapped, filepath.Join(dir, label+"-exp.plist"))
 	}
@@ -146,9 +147,9 @@ func TestStartConfigExperimentHandsOverToTheExperimentSet(t *testing.T) {
 func TestExperimentJobsLoadInOrder(t *testing.T) {
 	assert.Equal(t, []string{
 		"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane", "com.datadoghq.installer",
-	}, configExperimentJobs, "the installer daemon must come last")
-	assert.Equal(t, []string{"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}, agentJobs)
-	assert.Equal(t, []string{procmgrJob}, stableOnlyJobs)
+	}, jobLabels(configExperimentJobs), "the installer daemon must come last")
+	assert.Equal(t, []string{"com.datadoghq.agent", "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}, jobLabels(agentJobs))
+	assert.Equal(t, procmgrJob, stableJobs[0])
 }
 
 // TestExperimentJobsMatchTheEmbeddedDefinitions guards the label lists against drifting apart
@@ -156,23 +157,29 @@ func TestExperimentJobsLoadInOrder(t *testing.T) {
 // and would keep running the stable configuration for the whole life of an experiment.
 func TestExperimentJobsMatchTheEmbeddedDefinitions(t *testing.T) {
 	// The hooks never swap the installer daemon they run in, but an experiment does.
-	assert.NotContains(t, agentJobs, installerJob)
-	assert.Equal(t, append(append([]string{}, agentJobs...), installerJob), configExperimentJobs)
+	assert.NotContains(t, jobLabels(agentJobs), installerJob)
+	assert.Equal(t, append(append([]string{}, jobLabels(agentJobs)...), installerJob), jobLabels(configExperimentJobs))
 	// The procmgr daemon runs on its stable job throughout an experiment.
-	assert.NotContains(t, configExperimentJobs, procmgrJob)
-	assert.Equal(t, append([]string{procmgrJob}, configExperimentJobs...), stableJobs)
+	assert.NotContains(t, jobLabels(configExperimentJobs), procmgrJob)
+	assert.Equal(t, append([]string{procmgrJob}, jobLabels(configExperimentJobs)...), stableJobs)
 
-	for i, label := range configExperimentJobs {
+	for i, label := range jobLabels(configExperimentJobs) {
 		assert.Equal(t, label+"-exp", experimentJobs[i])
 	}
 	assert.Len(t, experimentJobs, len(configExperimentJobs))
 
-	embeddedStable, err := embedded.LaunchdJobs(embedded.LaunchdStable)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, embeddedStable, stableJobs)
-	embeddedExperiment, err := embedded.LaunchdJobs(embedded.LaunchdExperiment)
-	require.NoError(t, err)
-	assert.ElementsMatch(t, embeddedExperiment, configExperimentJobs)
+	var registryStable, registryExperiment []string
+	for _, job := range units.Fields(darwinunits.Launchd) {
+		if job == darwinunits.Launchd.Supervisor {
+			continue
+		}
+		registryStable = append(registryStable, job.ServiceName(false))
+		if _, err := job.Content(units.PackageTypeDMG, true); err == nil {
+			registryExperiment = append(registryExperiment, job.ServiceName(false))
+		}
+	}
+	assert.ElementsMatch(t, registryStable, stableJobs)
+	assert.ElementsMatch(t, registryExperiment, jobLabels(configExperimentJobs))
 }
 
 // stubLaunchdFailing behaves like stubLaunchd, but fails any call whose verb and joined
@@ -209,13 +216,13 @@ func TestStartConfigExperimentRollsBackWhenTheExperimentFailsToBootstrap(t *test
 	dir := stubJobDir(t)
 	deadlinePath := stubDeadlinePath(t)
 	// The install wrote the stable definitions; an experiment only unloads those jobs.
-	require.NoError(t, agentJobSet().Write(launchd.Stable))
+	require.NoError(t, writeJobs(agentJobs, false))
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure", "expected the original bootstrap failure to be reported, since the rollback itself succeeded")
 
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		content, readErr := os.ReadFile(filepath.Join(dir, label+".plist"))
 		require.NoError(t, readErr, "the stable definition for %s did not survive the failed handover", label)
 		assert.Contains(t, string(content), "<string>"+label+"</string>")
@@ -252,7 +259,7 @@ func TestRestoreStableRetriesBeforeGivingUp(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 	assert.Equal(t, len(agentJobs), attempts, "expected exactly one bootstrap attempt per job when nothing fails")
 }
 
@@ -286,7 +293,7 @@ func TestRestoreStableGivesUpAfterExhaustingRetries(t *testing.T) {
 	stubDeadlinePath(t)
 	require.NoError(t, experimentDeadline().Write(configExperimentDeadlineWindow))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), fmt.Sprintf("after %d attempts", configExperimentRestoreRetries))
 	assert.Equal(t, len(agentJobs)*configExperimentRestoreRetries, bootstrapAttempts, "expected every label's retries to stop at the configured bound")
@@ -305,21 +312,17 @@ func TestRestoreStableDoesNotRewriteAnUpToDateStableDefinition(t *testing.T) {
 	stubLaunchd(t)
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
-	for _, label := range agentJobs {
-		definition, err := embedded.GetLaunchdJob(label, launchd.Stable)
-		require.NoError(t, err)
-		require.NoError(t, launchd.Job{Label: label, Dir: dir}.Write(definition))
-	}
+	require.NoError(t, writeJobs(agentJobs, false))
 	before := map[string]os.FileInfo{}
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		info, err := os.Stat(filepath.Join(dir, label+".plist"))
 		require.NoError(t, err)
 		before[label] = info
 	}
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		info, err := os.Stat(filepath.Join(dir, label+".plist"))
 		require.NoError(t, err)
 		assert.True(t, os.SameFile(before[label], info), "%s should not have been rewritten", label)
@@ -378,15 +381,15 @@ func TestRestoreStableRestoresEvenWhenRemovingTheExperimentFails(t *testing.T) {
 	dir := stubJobDir(t)
 	stubDeadlinePath(t)
 	// A non-empty directory where an experiment definition should be cannot be removed.
-	stuck := filepath.Join(dir, agentJobs[0]+"-exp.plist")
+	stuck := filepath.Join(dir, jobLabels(agentJobs)[0]+"-exp.plist")
 	require.NoError(t, os.MkdirAll(filepath.Join(stuck, "child"), 0755))
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 
 	// The hand-back is done: the leftover definition is logged, and the supervisor removes it again
 	// before it exits.
 	require.NoError(t, err)
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		assert.Equal(t, 1, stableBootstraps(*calls)[label], "%s was not restored", label)
 	}
 }
@@ -409,7 +412,7 @@ func TestRestoreStableSwapsTheOtherLabelsWhenOneCannotBeUnloaded(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "com.datadoghq.sysprobe")
@@ -455,7 +458,7 @@ func TestRestoreStableStopsRetryingOnceCancelled(t *testing.T) {
 	hookCtx.Context = ctx
 
 	done := make(chan error, 1)
-	go func() { done <- configExperiment{jobs: agentJobSet()}.restoreStable(hookCtx) }()
+	go func() { done <- configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(hookCtx) }()
 	select {
 	case err := <-done:
 		require.Error(t, err)
@@ -481,7 +484,7 @@ func TestRestoreStableRetriesOnlyTheFailingLabel(t *testing.T) {
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	require.NoError(t, configExperiment{jobs: agentJobSet()}.restoreStable(testHookContext(t)))
+	require.NoError(t, configExperiment{jobs: agentJobs, client: launchdClient()}.restoreStable(testHookContext(t)))
 
 	assert.Equal(t, map[string]int{
 		"com.datadoghq.agent":      1,
@@ -514,11 +517,11 @@ func TestStartConfigExperimentRestoresTheStableSetWhenStoppingItFails(t *testing
 	stubJobDir(t)
 	stubDeadlinePath(t)
 
-	err := configExperiment{jobs: agentJobSet()}.Start(testHookContext(t))
+	err := configExperiment{jobs: agentJobs, client: launchdClient()}.Start(testHookContext(t))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "injected failure")
-	for _, label := range agentJobs {
+	for _, label := range jobLabels(agentJobs) {
 		want := 1
 		if "system/"+label == target {
 			// Its bootout failed, so it never stopped: it is left running, not restarted.
@@ -617,11 +620,9 @@ func TestTryInstallerLockIsTheInstallerCommandsLock(t *testing.T) {
 // length gives up just before.
 func TestInstallerSwapsOutwaitTheDaemonsExitTimeOut(t *testing.T) {
 	stubLaunchd(t)
-	definition, err := embedded.GetLaunchdJob(installerJob, embedded.LaunchdStable)
+	definition, err := darwinunits.Launchd.Installer.Content(units.PackageTypeDMG, false)
 	require.NoError(t, err)
 	require.Contains(t, string(definition), "<key>ExitTimeOut</key>\n        <integer>10</integer>")
 
-	for _, jobs := range []launchd.JobSet{installerJobSet(), configExperimentJobSet()} {
-		assert.Greater(t, jobs.Client.BootoutSettleTimeout, 10*time.Second)
-	}
+	assert.Greater(t, installerLaunchdClient().BootoutSettleTimeout, 10*time.Second)
 }

@@ -8,18 +8,17 @@ package commands
 import (
 	"testing"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 	"github.com/stretchr/testify/assert"
-
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages"
 )
 
 func TestParsePackageType(t *testing.T) {
-	for raw, expected := range map[string]packages.PackageType{
-		"deb": packages.PackageTypeDEB,
-		"rpm": packages.PackageTypeRPM,
-		"msi": packages.PackageTypeMSI,
+	for raw, expected := range map[string]units.PackageType{
+		"deb": units.PackageTypeDEB,
+		"rpm": units.PackageTypeRPM,
+		"msi": units.PackageTypeMSI,
 		// The macOS .dmg postinstall script runs `installer postinst datadog-agent dmg`.
-		"dmg": packages.PackageTypeDMG,
+		"dmg": units.PackageTypeDMG,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			packageType, err := parsePackageType(raw)
