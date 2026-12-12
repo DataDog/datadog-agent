@@ -156,12 +156,17 @@ def _test_flavor(
     if os.environ.get("E2E_BAZEL_GRPC_DIAG") == "1":
         diag_dir = os.path.abspath(os.path.join(os.environ.get("E2E_OUTPUT_DIR", "."), "bazel-diag"))
         os.makedirs(diag_dir, exist_ok=True)
+        job_id_str = os.environ.get("CI_JOB_ID", "0")
+        is_treatment = int(job_id_str) % 2 == 1 if job_id_str.isdigit() else False
+        variant = "treatment_32conn" if is_treatment else "control_default"
+        print(f"[E2E_BAZEL_GRPC_DIAG] job_id={job_id_str} variant={variant}", flush=True)
         diag_flags = [
-            f"--experimental_remote_grpc_log={os.path.join(diag_dir, 'bazel_grpc.log')}",
+            f"--remote_grpc_log={os.path.join(diag_dir, 'bazel_grpc.log')}",
             f"--profile={os.path.join(diag_dir, 'bazel_profile.json.gz')}",
             "--experimental_collect_system_network_usage",
-            "--remote_max_connections=32",
         ]
+        if is_treatment:
+            diag_flags.append("--remote_max_connections=32")
     res = bazel(
         "run",
         *diag_flags,
