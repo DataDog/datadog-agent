@@ -146,7 +146,9 @@ type ebpfTracer struct {
 	ebpfTelemetryMap        *maps.GenericMap[uint32, netebpf.Telemetry]
 	tcpFailuresTelemetryMap *maps.GenericMap[int32, uint64]
 	sslCertInfoMap          *maps.GenericMap[uint64, netebpf.CertItem]
+	sslCertLastSeenMap      *maps.GenericMap[uint64, uint64]
 	sslPeerCertInfoMap      *maps.GenericMap[uint64, netebpf.CertItem]
+	sslPeerCertLastSeenMap  *maps.GenericMap[uint64, uint64]
 	config                  *config.Config
 
 	// tcp_close events
@@ -472,10 +474,18 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 		if err != nil {
 			log.Warnf("error retrieving ssl cert info map: %s", err)
 		}
+		tr.sslCertLastSeenMap, err = maps.GetMap[uint64, uint64](m.Manager, probes.SSLCertLastSeenMap)
+		if err != nil {
+			log.Warnf("error retrieving ssl cert last seen map: %s", err)
+		}
 		if config.EnablePeerCertCollection {
 			tr.sslPeerCertInfoMap, err = maps.GetMap[uint64, netebpf.CertItem](m.Manager, probes.SSLPeerCertInfoMap)
 			if err != nil {
 				log.Warnf("error retrieving ssl peer cert info map: %s", err)
+			}
+			tr.sslPeerCertLastSeenMap, err = maps.GetMap[uint64, uint64](m.Manager, probes.SSLPeerCertLastSeenMap)
+			if err != nil {
+				log.Warnf("error retrieving ssl peer cert last seen map: %s", err)
 			}
 		}
 	}
@@ -719,7 +729,9 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 
 	var tcp4, tcp6, udp4, udp6 float64
 	entries := t.conns.IterateWithBatchSize(1000)
-	refreshedCertIDs := make(map[certKey]struct{})
+	// the two sides' flights are in separate maps, so the same ID can be in both
+	refreshedCertIDs := make(map[uint64]struct{})
+	refreshedPeerCertIDs := make(map[uint64]struct{})
 
 	for entries.Next(key, stats) {
 		if cookie, exists := connsByTuple[*key]; exists && cookie == stats.Cookie {
@@ -764,7 +776,7 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 		}
 
 		conn.CertInfo = t.getSSLCertInfoOnce(stats.Cert_id, false, refreshedCertIDs)
-		conn.PeerCertInfo = t.getSSLCertInfoOnce(stats.Peer_cert_id, true, refreshedCertIDs)
+		conn.PeerCertInfo = t.getSSLCertInfoOnce(stats.Peer_cert_id, true, refreshedPeerCertIDs)
 
 		*buffer.Next() = *conn
 	}
@@ -1117,25 +1129,25 @@ func (t *ebpfTracer) getTCPRetransmits(tuple *netebpf.ConnTuple, seen map[netebp
 	return retransmits, true
 }
 
-// certKey identifies a flight in the cert info map of one side: the flights this host sent, or
-// the ones it received (peer)
-type certKey struct {
-	id   uint64
-	peer bool
+// getSSLCertInfoOnce looks up a cert of one side, refreshing it only the first time it is seen in
+// a connections check
+func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, peer bool, refreshed map[uint64]struct{}) unique.Handle[network.CertInfo] {
+	return lookupCertOnce(certID, refreshed, func(certID uint64, refreshTimestamp bool) unique.Handle[network.CertInfo] {
+		return t.getSSLCertInfo(certID, peer, refreshTimestamp)
+	})
 }
 
-// getSSLCertInfoOnce looks up a cert, refreshing its timestamp only the first time it is seen in
-// a connections check
-func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, peer bool, refreshed map[certKey]struct{}) unique.Handle[network.CertInfo] {
+// lookupCertOnce calls lookup for a nonzero cert ID, asking it to refresh the cert only the first
+// time the ID is in refreshed
+func lookupCertOnce(certID uint64, refreshed map[uint64]struct{}, lookup func(certID uint64, refreshTimestamp bool) unique.Handle[network.CertInfo]) unique.Handle[network.CertInfo] {
 	if certID == 0 {
 		return unique.Handle[network.CertInfo]{}
 	}
-	key := certKey{id: certID, peer: peer}
-	_, seen := refreshed[key]
+	_, seen := refreshed[certID]
 	if !seen {
-		refreshed[key] = struct{}{}
+		refreshed[certID] = struct{}{}
 	}
-	return t.getSSLCertInfo(certID, peer, !seen)
+	return lookup(certID, !seen)
 }
 
 // certInfoMap returns the cert info map of the flights this host sent, or received when peer is set
@@ -1167,19 +1179,23 @@ func (t *ebpfTracer) lookupSSLCertItem(certID uint64, peer bool) (*netebpf.CertI
 	return &certItem, nil
 }
 
-func (t *ebpfTracer) refreshCertTimestamp(certID uint64, peer bool, certItem *netebpf.CertItem) error {
+// refreshCertTimestamp marks the cert as seen now, so the map cleaner keeps it. It never writes
+// the cert info map, which the uprobes may be republishing at the same time.
+func (t *ebpfTracer) refreshCertTimestamp(certID uint64, peer bool) error {
+	lastSeenMap := t.sslCertLastSeenMap
+	if peer {
+		lastSeenMap = t.sslPeerCertLastSeenMap
+	}
+	if lastSeenMap == nil {
+		return nil
+	}
 	now, err := ddebpf.NowNanoseconds()
 	if err != nil {
 		return fmt.Errorf("refreshCert failed to get NowNanoseconds: %w", err)
 	}
 
-	certItem.Timestamp = uint64(now)
-	err = t.certInfoMap(peer).Update(&certID, certItem, ebpf.UpdateExist)
-	if err != nil {
-		// the map cleaner swiped this key out from under us?
-		if err == ebpf.ErrKeyNotExist {
-			return fmt.Errorf("tried to refresh timestamp for certID=%d but it was already deleted", certID)
-		}
+	lastSeen := uint64(now)
+	if err := lastSeenMap.Update(&certID, &lastSeen, ebpf.UpdateAny); err != nil {
 		return fmt.Errorf("failed to refresh timestamp for certID=%d: %w", certID, err)
 	}
 	return nil
@@ -1199,7 +1215,7 @@ func (t *ebpfTracer) getSSLCertInfo(certID uint64, peer bool, refreshTimestamp b
 	certInfo.FromCertItem(certItem)
 
 	if refreshTimestamp {
-		err := t.refreshCertTimestamp(certID, peer, certItem)
+		err := t.refreshCertTimestamp(certID, peer)
 		if err != nil {
 			log.Warnf("getSSLCertInfoAndRefresh failed to refreshCert: %s", err)
 		}

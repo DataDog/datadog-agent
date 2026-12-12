@@ -17,57 +17,12 @@
 #include "tls-certs-statem.h"
 #include "tls-certs-parser.h"
 
-static __always_inline ssl_handshake_key_t cert_state_key(void *ssl_ctx, cert_side_t side) {
-    ssl_handshake_key_t key = {
-        .ssl_ctx = (__u64)ssl_ctx,
-        .side = side,
-        .tgid = bpf_get_current_pid_tgid() >> 32,
-    };
-    return key;
-}
-
-// The flights of each side live in their own maps; side is a constant at every call site, so each
-// inlined copy uses one map.
-static __always_inline ssl_handshake_state_t *cert_state_lookup(ssl_handshake_key_t *key) {
-    if (key->side == CERT_SIDE_PEER) {
-        return bpf_map_lookup_elem(&ssl_peer_handshake_state, key);
-    }
-    return bpf_map_lookup_elem(&ssl_handshake_state, key);
-}
-
-static __always_inline void cert_state_delete(ssl_handshake_key_t *key) {
-    if (key->side == CERT_SIDE_PEER) {
-        bpf_map_delete_elem(&ssl_peer_handshake_state, key);
-        return;
-    }
-    bpf_map_delete_elem(&ssl_handshake_state, key);
-}
-
-static __always_inline long cert_state_update(ssl_handshake_key_t *key, ssl_handshake_state_t *state) {
-    if (key->side == CERT_SIDE_PEER) {
-        return bpf_map_update_with_telemetry(ssl_peer_handshake_state, key, state, BPF_ANY);
-    }
-    return bpf_map_update_with_telemetry(ssl_handshake_state, key, state, BPF_ANY);
-}
-
-static __always_inline bool cert_info_exists(cert_side_t side, cert_id_t *cert_id) {
-    if (side == CERT_SIDE_PEER) {
-        return bpf_map_lookup_elem(&ssl_peer_cert_info, cert_id) != NULL;
-    }
-    return bpf_map_lookup_elem(&ssl_cert_info, cert_id) != NULL;
-}
-
-static __always_inline long cert_info_update(cert_side_t side, cert_id_t *cert_id, cert_item_t *item) {
-    if (side == CERT_SIDE_PEER) {
-        return bpf_map_update_with_telemetry(ssl_peer_cert_info, cert_id, item, BPF_ANY);
-    }
-    return bpf_map_update_with_telemetry(ssl_cert_info, cert_id, item, BPF_ANY);
-}
-
 // Points the connection's slot for the side at the flight in its handshake state. The first
 // report on a connection wins, so a certificate serialized later on the same SSL (for instance
-// into a session ticket) can't replace it.
-// This runs in the TCP probes on every kernel, where map helpers only take keys on the stack.
+// into a session ticket) can't replace it. The flight may only be published when the call into
+// the state machine returns; until then userspace finds nothing for the ID.
+// This runs in the TCP probes on every kernel, where map helpers only take keys on the stack and
+// values too large for the stack can't be written, so publishing is left to the uprobes.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
     ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
     ssl_handshake_state_t *state = cert_state_lookup(&key);
@@ -77,14 +32,17 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
 
     cert_id_t cert_id = state->cert_id;
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
-    // only point at flights that made it into the cert info map
-    if (cert_id && !*slot && cert_info_exists(side, &cert_id)) {
+    if (cert_id && !*slot) {
         *slot = cert_id;
         log_debug("SSL_report_cert: side=%u cert id=%llx", key.side, cert_id);
     }
 
-    // we don't need the handshake state anymore now that we've used it
-    cert_state_delete(&key);
+    // the state is done with once it's both reported and published
+    if (state->published) {
+        cert_state_delete(&key);
+    } else {
+        state->reported = 1;
+    }
 }
 
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
@@ -109,21 +67,11 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 }
 
 
-// Stores the flight in the side's cert info map, where userspace reads it. It is stored again as
-// each certificate of the chain arrives, so it is complete by the time the flight is reported.
-static __always_inline void SSL_store_cert(cert_side_t side, ssl_handshake_state_t *state) {
-    if (!state->cert_id) {
-        return;
-    }
-    if (cert_info_update(side, &state->cert_id, &state->cert_item)) {
-        increment_telemetry_count(side == CERT_SIDE_PEER ? tls_peer_cert_info_update_failed : tls_cert_info_update_failed);
-    }
-}
-
 // Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
 // The first certificate of a flight is the leaf and starts the handshake state; the following
 // ones are its chain. A certificate that says it is not a CA can't be part of the chain, so it
-// starts a new flight. Callable from any probe that sees certificate DER, local or peer.
+// starts a new flight. Callable from any probe that sees certificate DER, local or peer, inside
+// a call into the state machine; the flight is published when that call returns.
 static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t data) {
     __u32 zero = 0;
     ssl_cert_scratch_t *scratch = bpf_map_lookup_elem(&ssl_cert_scratch, &zero);
@@ -143,12 +91,16 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
     ssl_handshake_state_t *state = cert_state_lookup(&key);
     if (state && cert->ca_status == CERT_CA_NO && side == CERT_SIDE_PEER) {
-        // The peer sends one flight per handshake, and it is reported before this process sends
-        // anything. A leaf decoded after it and before then is one this process loaded, such as
+        // The peer sends one flight per handshake, and its state lasts until it is published and
+        // a connection points at it. A leaf decoded meanwhile is one this process loaded, such as
         // its own certificate in a client certificate callback.
         return;
     }
     if (!state || cert->ca_status == CERT_CA_NO) {
+        if (state) {
+            // a connection may already point at the flight this one replaces
+            SSL_publish_state(side, state);
+        }
         // a leaf that fails to parse still starts a flight, with cert_id 0, so its chain isn't
         // mistaken for a leaf
         ssl_handshake_state_t *new_state = &scratch->state;
@@ -171,7 +123,6 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         if (side == CERT_SIDE_PEER) {
             increment_telemetry_count(tls_peer_cert_flights);
         }
-        SSL_store_cert(side, new_state);
         return;
     }
 
@@ -182,8 +133,12 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     if (depth < 255) {
         state->cert_item.chain_depth = depth + 1;
     }
-    state->cert_item.top_aki = cert->aki;
-    SSL_store_cert(side, state);
+    // a root sent without an AKI keeps the AKI of the certificate it signed
+    if (cert->aki.len) {
+        state->cert_item.top_aki = cert->aki;
+    }
+    // publish the longer chain
+    state->published = 0;
 }
 
 SEC("uprobe/i2d_X509")

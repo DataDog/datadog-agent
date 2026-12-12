@@ -180,15 +180,21 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	options.MapSpecEditors[probes.SSLCertLastSeenMap] = manager.MapSpecEditor{
+		MaxEntries: cfg.CertCollectionMaxTrackedCerts,
+		EditorFlag: manager.EditMaxEntries,
+	}
 	if cfg.EnablePeerCertCollection {
 		// received flights get a budget of their own, the same size as the local one
 		options.MapSpecEditors[probes.SSLPeerHandshakeStateMap] = manager.MapSpecEditor{
 			MaxEntries: cfg.MaxTrackedConnections / 32,
 			EditorFlag: manager.EditMaxEntries,
 		}
-		options.MapSpecEditors[probes.SSLPeerCertInfoMap] = manager.MapSpecEditor{
-			MaxEntries: cfg.CertCollectionMaxTrackedCerts,
-			EditorFlag: manager.EditMaxEntries,
+		for _, mapName := range []probes.BPFMapName{probes.SSLPeerCertInfoMap, probes.SSLPeerCertLastSeenMap} {
+			options.MapSpecEditors[mapName] = manager.MapSpecEditor{
+				MaxEntries: cfg.CertCollectionMaxTrackedCerts,
+				EditorFlag: manager.EditMaxEntries,
+			}
 		}
 	}
 
@@ -252,10 +258,11 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 		EnableDetailedLogging:          false,
 	}
 	handshakeStateMaps := []probes.BPFMapName{probes.SSLHandshakeStateMap}
-	certInfoMaps := []probes.BPFMapName{probes.SSLCertInfoMap}
+	// each cert info map with its last-seen map
+	certInfoMaps := [][2]probes.BPFMapName{{probes.SSLCertInfoMap, probes.SSLCertLastSeenMap}}
 	if cfg.EnablePeerCertCollection {
 		handshakeStateMaps = append(handshakeStateMaps, probes.SSLPeerHandshakeStateMap)
-		certInfoMaps = append(certInfoMaps, probes.SSLPeerCertInfoMap)
+		certInfoMaps = append(certInfoMaps, [2]probes.BPFMapName{probes.SSLPeerCertInfoMap, probes.SSLPeerCertLastSeenMap})
 	}
 	for _, mapName := range handshakeStateMaps {
 		cleaner, err := newHandshakeStateMapCleaner(mgr, cfg, mapName)
@@ -265,13 +272,13 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 		}
 		program.mapCleaners = append(program.mapCleaners, cleaner)
 	}
-	for _, mapName := range certInfoMaps {
-		cleaner, err := newCertInfoMapCleaner(mgr, cfg, mapName)
+	for _, maps := range certInfoMaps {
+		cleaners, err := newCertInfoMapCleaners(mgr, cfg, maps[0], maps[1])
+		program.mapCleaners = append(program.mapCleaners, cleaners...)
 		if err != nil {
 			program.Stop()
 			return nil, fmt.Errorf("error creating cert info map cleaner: %w", err)
 		}
-		program.mapCleaners = append(program.mapCleaners, cleaner)
 	}
 
 	var err error
@@ -292,7 +299,7 @@ const (
 	// handshakes should finish quickly, ten seconds is fine.
 	handshakeStateTTL = 10 * time.Second
 	// certs need to hang around for a while until connections aren't referencing its ID anymore.
-	// the connections check will renew the timestamp for long-lived connections every 30s
+	// the connections check renews the last-seen time for long-lived connections every 30s
 	certItemTTL = 2 * time.Minute
 )
 
@@ -316,24 +323,46 @@ func newHandshakeStateMapCleaner(mgr *manager.Manager, cfg *config.Config, mapNa
 	return cleaner, nil
 }
 
-func newCertInfoMapCleaner(mgr *manager.Manager, cfg *config.Config, mapName probes.BPFMapName) (*ddebpf.MapCleaner[uint64, netebpf.CertItem], error) {
-	mapObj, _, err := mgr.GetMap(mapName)
+// newCertInfoMapCleaners cleans a cert info map and its last-seen map
+func newCertInfoMapCleaners(mgr *manager.Manager, cfg *config.Config, infoMapName, lastSeenMapName probes.BPFMapName) ([]interface{ Stop() }, error) {
+	mapObj, _, err := mgr.GetMap(infoMapName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get map %s: %w", mapName, err)
+		return nil, fmt.Errorf("failed to get map %s: %w", infoMapName, err)
+	}
+	lastSeenObj, _, err := mgr.GetMap(lastSeenMapName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get map %s: %w", lastSeenMapName, err)
 	}
 
-	cleaner, err := ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, mapName, CNMModuleName)
+	infoCleaner, err := ddebpf.NewMapCleaner[uint64, netebpf.CertItem](mapObj, defaultMapCleanerBatchSize, infoMapName, CNMModuleName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create cleaner for %s: %w", mapName, err)
+		return nil, fmt.Errorf("failed to create cleaner for %s: %w", infoMapName, err)
 	}
-
-	cleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, val netebpf.CertItem) bool {
-		ts := int64(val.Timestamp)
-		expired := ts > 0 && now-ts > certItemTTL.Nanoseconds()
-		return expired
+	infoCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, certID uint64, val netebpf.CertItem) bool {
+		var lastSeen uint64
+		if err := lastSeenObj.Lookup(&certID, &lastSeen); err != nil {
+			lastSeen = 0
+		}
+		return certExpired(now, val.Timestamp, lastSeen)
 	})
 
-	return cleaner, nil
+	// entries whose cert is gone, for instance refreshed just as the cert expired
+	lastSeenCleaner, err := ddebpf.NewMapCleaner[uint64, uint64](lastSeenObj, defaultMapCleanerBatchSize, lastSeenMapName, CNMModuleName)
+	if err != nil {
+		return []interface{ Stop() }{infoCleaner}, fmt.Errorf("failed to create cleaner for %s: %w", lastSeenMapName, err)
+	}
+	lastSeenCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ uint64, lastSeen uint64) bool {
+		return certExpired(now, lastSeen, 0)
+	})
+
+	return []interface{ Stop() }{infoCleaner, lastSeenCleaner}, nil
+}
+
+// certExpired reports whether a cert published at publishedAt and last seen at lastSeen (both
+// monotonic nanoseconds, 0 when unknown) has outlived certItemTTL
+func certExpired(now int64, publishedAt, lastSeen uint64) bool {
+	ts := int64(max(publishedAt, lastSeen))
+	return ts > 0 && now-ts > certItemTTL.Nanoseconds()
 }
 
 // Start starts the attachment process

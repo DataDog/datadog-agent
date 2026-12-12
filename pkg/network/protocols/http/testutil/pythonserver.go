@@ -59,6 +59,9 @@ httpd = http.server.HTTPServer(server_address, RequestHandler)
 if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certfile='%s', keyfile='%s')
+    if len(sys.argv) >= 3 and sys.argv[2]:
+        context.verify_mode = ssl.CERT_REQUIRED
+        context.load_verify_locations(cafile=sys.argv[2])
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
 try:
     print(f"Server running at https://{server_address[0]}:{server_address[1]}/")
@@ -86,7 +89,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS))
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

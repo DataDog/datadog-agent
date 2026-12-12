@@ -189,6 +189,7 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
 // 1.2.840.113549.1.1.10
 #define OID_RSASSA_PSS OID(0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A)
 // 2.16.840.1.101.3.4.2.1
+#define OID_SHA1 OID(0x2B, 0x0E, 0x03, 0x02, 0x1A)
 #define OID_SHA256 OID(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01)
 // 2.16.840.1.101.3.4.3.18
 #define OID_ML_DSA_65 OID(0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12)
@@ -307,6 +308,26 @@ bool test_without_extensions(char *name) {
     return run_test(name, path, expected);
 }
 
+/*
+ * Certificates with only the extensions under test are generated from a request:
+ *   openssl x509 -req -in <csr> -key <key> -set_serial <serial> \
+ *     -not_before 20260101000000Z -not_after 20270101000000Z \
+ *     -extfile <file with subjectKeyIdentifier=none, authorityKeyIdentifier=none and the
+ *     extensions under test> -outform DER
+ */
+bool test_from_request(char *name, __u16 serial, __u8 ca_status, cert_algs_t algs) {
+    cert_t expected = {0};
+    __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
+    set_serial(&expected, serial_bytes, sizeof(serial_bytes));
+    set_validity(&expected, "260101000000", "270101000000");
+    expected.ca_status = ca_status;
+    expected.algs = algs;
+
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
+}
+
 int main(int argc, char **argv) {
     // under bazel, the fixtures directory is passed as an argument
     if (argc > 1 && chdir(argv[1])) {
@@ -336,6 +357,17 @@ int main(int argc, char **argv) {
     fails += !test_generated("noku", 0x1008, "91A413BCD79E03037EE71AE2F3E8D6F51D7559AC", CERT_CA_YES, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // EC P-256 with 33 extensions, 28 of them -addext 1.3.6.1.4.1.99999.<n>=ASN1:UTF8String:x
     fails += !test_generated("manyext", 0x100a, "B2BE3B2CA42505D7469B633B785D02B5A653DB16", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // keyUsage=critical,keyCertSign,cRLSign without basicConstraints
+    fails += !test_from_request("kucertsign", 0x100b, CERT_CA_YES, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // keyUsage=critical,digitalSignature without basicConstraints
+    fails += !test_from_request("kudigsig", 0x100c, CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // basicConstraints=critical,CA:FALSE wins over keyUsage=critical,keyCertSign
+    fails += !test_from_request("bcfalseku", 0x100d, CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // RSA 2048 with -sha1 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:20, which encodes
+    // the default parameters as an empty sequence, so the hash is the default SHA-1
+    cert_algs_t pss_default = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
+    pss_default.signature_hash = OID_SHA1;
+    fails += !test_from_request("rsapss1", 0x100e, CERT_CA_UNKNOWN, pss_default);
     fails += !test_without_extensions("noext");
     fails += !test_without_extensions("v1");
 

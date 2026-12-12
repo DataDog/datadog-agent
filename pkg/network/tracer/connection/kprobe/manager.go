@@ -86,8 +86,10 @@ func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 		{Name: probes.SSLCertsNotPeerDepthMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertLastSeenMap},
 		{Name: probes.SSLPeerHandshakeStateMap},
 		{Name: probes.SSLPeerCertInfoMap},
+		{Name: probes.SSLPeerCertLastSeenMap},
 		{Name: probes.SSLCertScratchMap},
 	}
 

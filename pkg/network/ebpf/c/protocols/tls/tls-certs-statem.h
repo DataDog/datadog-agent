@@ -11,6 +11,7 @@
 
 
 #include "bpf_telemetry.h"
+#include "tracer/telemetry.h"
 #include "tls-certs-maps.h"
 
 // This file performs ssl_certs_statem_args bookkeeping for functions that enter the SSL state machine
@@ -23,9 +24,96 @@ static __always_inline void enter_state_machine(const char *probe, void *ssl_ctx
     bpf_map_update_with_telemetry(ssl_certs_statem_args, &pid_tgid, &ssl_ctx, BPF_ANY);
 }
 
+static __always_inline ssl_handshake_key_t cert_state_key(void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = {
+        .ssl_ctx = (__u64)ssl_ctx,
+        .side = side,
+        .tgid = bpf_get_current_pid_tgid() >> 32,
+    };
+    return key;
+}
+
+// The flights of each side live in their own maps; side is a constant at every call site, so each
+// inlined copy uses one map.
+static __always_inline ssl_handshake_state_t *cert_state_lookup(ssl_handshake_key_t *key) {
+    if (key->side == CERT_SIDE_PEER) {
+        return bpf_map_lookup_elem(&ssl_peer_handshake_state, key);
+    }
+    return bpf_map_lookup_elem(&ssl_handshake_state, key);
+}
+
+static __always_inline void cert_state_delete(ssl_handshake_key_t *key) {
+    if (key->side == CERT_SIDE_PEER) {
+        bpf_map_delete_elem(&ssl_peer_handshake_state, key);
+        return;
+    }
+    bpf_map_delete_elem(&ssl_handshake_state, key);
+}
+
+static __always_inline long cert_state_update(ssl_handshake_key_t *key, ssl_handshake_state_t *state) {
+    if (key->side == CERT_SIDE_PEER) {
+        return bpf_map_update_with_telemetry(ssl_peer_handshake_state, key, state, BPF_ANY);
+    }
+    return bpf_map_update_with_telemetry(ssl_handshake_state, key, state, BPF_ANY);
+}
+
+static __always_inline long cert_info_update(cert_side_t side, cert_id_t *cert_id, cert_item_t *item) {
+    if (side == CERT_SIDE_PEER) {
+        return bpf_map_update_with_telemetry(ssl_peer_cert_info, cert_id, item, BPF_ANY);
+    }
+    return bpf_map_update_with_telemetry(ssl_cert_info, cert_id, item, BPF_ANY);
+}
+
+static __always_inline void cert_last_seen_update(cert_side_t side, cert_id_t *cert_id, __u64 *now) {
+    if (side == CERT_SIDE_PEER) {
+        bpf_map_update_with_telemetry(ssl_peer_cert_last_seen, cert_id, now, BPF_ANY);
+        return;
+    }
+    bpf_map_update_with_telemetry(ssl_cert_last_seen, cert_id, now, BPF_ANY);
+}
+
+// Writes a flight to the side's cert info map, where userspace reads it, unless it is already
+// there. A failed write isn't retried.
+static __always_inline void SSL_publish_state(cert_side_t side, ssl_handshake_state_t *state) {
+    cert_id_t cert_id = state->cert_id;
+    if (!state->published && cert_id) {
+        __u64 now = bpf_ktime_get_ns();
+        state->cert_item.timestamp = now;
+        if (cert_info_update(side, &cert_id, &state->cert_item)) {
+            increment_telemetry_count(side == CERT_SIDE_PEER ? tls_peer_cert_info_update_failed : tls_cert_info_update_failed);
+        }
+        cert_last_seen_update(side, &cert_id, &now);
+    }
+    state->published = 1;
+}
+
+// Publishes the side's flight. A flight is only added to within one call into the state
+// machine, so it is complete when that call returns, and a reader never sees a partial chain.
+// The state is deleted once a connection points at it.
+static __always_inline void SSL_publish_cert_side(void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = cert_state_key(ssl_ctx, side);
+    ssl_handshake_state_t *state = cert_state_lookup(&key);
+    if (!state) {
+        return;
+    }
+
+    SSL_publish_state(side, state);
+
+    if (state->reported) {
+        cert_state_delete(&key);
+    }
+}
+
 static __always_inline void exit_state_machine(const char *probe) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     log_debug("%s: pid=%u tgid=%u", probe, PID_FROM(pid_tgid), TGID_FROM(pid_tgid));
+
+    void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
+    if (ssl_ctx_mapval) {
+        void *ssl_ctx = *ssl_ctx_mapval;
+        SSL_publish_cert_side(ssl_ctx, CERT_SIDE_LOCAL);
+        SSL_publish_cert_side(ssl_ctx, CERT_SIDE_PEER);
+    }
     bpf_map_delete_elem(&ssl_certs_statem_args, &pid_tgid);
 }
 

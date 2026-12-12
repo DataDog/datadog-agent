@@ -101,11 +101,17 @@ const (
 	// SSLCertInfoMap associates cert IDs with certificate data
 	SSLCertInfoMap BPFMapName = "ssl_cert_info"
 
+	// SSLCertLastSeenMap holds when each cert ID was last published or seen by userspace
+	SSLCertLastSeenMap BPFMapName = "ssl_cert_last_seen"
+
 	// SSLPeerHandshakeStateMap is SSLHandshakeStateMap for the certificates received from the peer
 	SSLPeerHandshakeStateMap BPFMapName = "ssl_peer_handshake_state"
 
 	// SSLPeerCertInfoMap is SSLCertInfoMap for the certificates received from the peer
 	SSLPeerCertInfoMap BPFMapName = "ssl_peer_cert_info"
+
+	// SSLPeerCertLastSeenMap is SSLCertLastSeenMap for the certificates received from the peer
+	SSLPeerCertLastSeenMap BPFMapName = "ssl_peer_cert_last_seen"
 
 	// SSLCertScratchMap is per-CPU scratch space for parsing certificates
 	SSLCertScratchMap BPFMapName = "ssl_cert_scratch"
