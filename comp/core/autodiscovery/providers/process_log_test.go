@@ -1036,6 +1036,18 @@ func TestProcessLogProviderIsFileReadable(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.NoError(t, checkFileReadable(controlCharFile.Name()), "File with UTF8 control characters should return nil")
+
+	// Test 9: Valid UTF-8 file whose 128-byte sample ends partway through a
+	// 3-byte character (AGENT-17495)
+	boundaryFile, err := os.CreateTemp("", "utf8_boundary_test_*.log")
+	require.NoError(t, err)
+	defer os.Remove(boundaryFile.Name())
+	defer boundaryFile.Close()
+
+	_, err = boundaryFile.WriteString(strings.Repeat("a", 127) + "ログ収集エラー\n")
+	require.NoError(t, err)
+
+	assert.NoError(t, checkFileReadable(boundaryFile.Name()), "Valid UTF-8 file cut mid-character by the sample should return nil")
 }
 
 func TestProcessLogProviderServiceName(t *testing.T) {

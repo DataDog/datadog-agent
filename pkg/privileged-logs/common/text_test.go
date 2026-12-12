@@ -3,9 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2025-present Datadog, Inc.
 
-//go:build linux
-
-package module
+package common
 
 import (
 	"os"
@@ -27,7 +25,7 @@ func TestIsTextFile(t *testing.T) {
 	// "ログ収集: " is 3+3+3+3+1+1 = 14 bytes; repeated, byte 128 falls inside
 	// a 3-byte character, which is the reported failure mode.
 	japanese := []byte(strings.Repeat("ログ収集: ", 20) + "\n")
-	require.False(t, utf8.Valid(japanese[:textSampleSize]),
+	require.False(t, utf8.Valid(japanese[:TextSampleSize]),
 		"fixture must cut a character at the sample boundary")
 
 	// gzip header followed by high bytes, like a compressed rotated log.
@@ -42,29 +40,29 @@ func TestIsTextFile(t *testing.T) {
 		isText  bool
 	}{
 		// A valid multi-byte character split by the end of the sample.
-		{"2-byte rune cut after 1 byte", padTo(textSampleSize-1, "é more text"), true},
-		{"3-byte rune cut after 1 byte", padTo(textSampleSize-1, "あ more text"), true},
-		{"3-byte rune cut after 2 bytes", padTo(textSampleSize-2, "あ more text"), true},
-		{"4-byte rune cut after 1 byte", padTo(textSampleSize-1, "😀 more text"), true},
-		{"4-byte rune cut after 2 bytes", padTo(textSampleSize-2, "😀 more text"), true},
-		{"4-byte rune cut after 3 bytes", padTo(textSampleSize-3, "😀 more text"), true},
-		{"multi-byte rune ending exactly at the sample end", padTo(textSampleSize-3, "あ more text"), true},
+		{"2-byte rune cut after 1 byte", padTo(TextSampleSize-1, "é more text"), true},
+		{"3-byte rune cut after 1 byte", padTo(TextSampleSize-1, "あ more text"), true},
+		{"3-byte rune cut after 2 bytes", padTo(TextSampleSize-2, "あ more text"), true},
+		{"4-byte rune cut after 1 byte", padTo(TextSampleSize-1, "😀 more text"), true},
+		{"4-byte rune cut after 2 bytes", padTo(TextSampleSize-2, "😀 more text"), true},
+		{"4-byte rune cut after 3 bytes", padTo(TextSampleSize-3, "😀 more text"), true},
+		{"multi-byte rune ending exactly at the sample end", padTo(TextSampleSize-3, "あ more text"), true},
 		{"japanese text", japanese, true},
 
 		// Invalid bytes must still be rejected, including near the sample end.
 		{"invalid byte in the middle", padTo(60, "\xff"+strings.Repeat("a", 100)), false},
-		{"invalid lead byte as last sample byte", padTo(textSampleSize-1, "\xff more text"), false},
-		{"stray continuation byte as last sample byte", padTo(textSampleSize-1, "\x80 more text"), false},
-		{"lead byte followed by ASCII at sample end", padTo(textSampleSize-2, "\xe3a more text"), false},
-		{"overlong lead byte at sample end", padTo(textSampleSize-2, "\xf0\x80 more text"), false},
+		{"invalid lead byte as last sample byte", padTo(TextSampleSize-1, "\xff more text"), false},
+		{"stray continuation byte as last sample byte", padTo(TextSampleSize-1, "\x80 more text"), false},
+		{"lead byte followed by ASCII at sample end", padTo(TextSampleSize-2, "\xe3a more text"), false},
+		{"overlong lead byte at sample end", padTo(TextSampleSize-2, "\xf0\x80 more text"), false},
 		// The character crossing the sample end must be valid past it too.
-		{"2-byte lead at sample end, ASCII after it", padTo(textSampleSize-1, "\xc3A more text"), false},
-		{"3-byte lead at sample end, ASCII after it", padTo(textSampleSize-1, "\xe3A more text"), false},
-		{"3-byte rune cut at sample end, ASCII as its last byte", padTo(textSampleSize-2, "\xe3\x81A more text"), false},
-		{"4-byte rune cut at sample end, bad continuation after it", padTo(textSampleSize-1, "\xf0\x9f\x98A more text"), false},
-		{"file ending one byte past the sample, mid 3-byte character", padTo(textSampleSize-1, "\xe3\x81"), false},
-		{"file ending two bytes past the sample, mid 4-byte character", padTo(textSampleSize-1, "\xf0\x9f\x98"), false},
-		{"file ending right after a character crossing the sample end", padTo(textSampleSize-1, "あ"), true},
+		{"2-byte lead at sample end, ASCII after it", padTo(TextSampleSize-1, "\xc3A more text"), false},
+		{"3-byte lead at sample end, ASCII after it", padTo(TextSampleSize-1, "\xe3A more text"), false},
+		{"3-byte rune cut at sample end, ASCII as its last byte", padTo(TextSampleSize-2, "\xe3\x81A more text"), false},
+		{"4-byte rune cut at sample end, bad continuation after it", padTo(TextSampleSize-1, "\xf0\x9f\x98A more text"), false},
+		{"file ending one byte past the sample, mid 3-byte character", padTo(TextSampleSize-1, "\xe3\x81"), false},
+		{"file ending two bytes past the sample, mid 4-byte character", padTo(TextSampleSize-1, "\xf0\x9f\x98"), false},
+		{"file ending right after a character crossing the sample end", padTo(TextSampleSize-1, "あ"), true},
 		{"binary", binary, false},
 
 		// Files shorter than the sample.
@@ -76,8 +74,8 @@ func TestIsTextFile(t *testing.T) {
 		// not a sample cut.
 		{"short file ending mid-character", []byte("abc\xc3"), false},
 		{"short file ending mid 3-byte character", []byte("ログ\xe3\x81"), false},
-		{"file of exactly sample size ending mid-character", padTo(textSampleSize-1, "\xc3"), false},
-		{"file one byte longer than sample, cut mid-character", padTo(textSampleSize-1, "é"), true},
+		{"file of exactly sample size ending mid-character", padTo(TextSampleSize-1, "\xc3"), false},
+		{"file one byte longer than sample, cut mid-character", padTo(TextSampleSize-1, "é"), true},
 	}
 
 	dir := t.TempDir()
@@ -89,7 +87,9 @@ func TestIsTextFile(t *testing.T) {
 			require.NoError(t, err)
 			defer f.Close()
 
-			assert.Equal(t, tt.isText, isTextFile(f))
+			isText, err := IsTextFile(f)
+			require.NoError(t, err)
+			assert.Equal(t, tt.isText, isText)
 
 			// The check must not move the file offset.
 			off, err := f.Seek(0, 1)
@@ -121,4 +121,16 @@ func TestTrimIncompleteRune(t *testing.T) {
 			assert.Equal(t, []byte(tt.want), trimIncompleteRune([]byte(tt.in)))
 		})
 	}
+}
+
+type failingReaderAt struct{}
+
+func (failingReaderAt) ReadAt([]byte, int64) (int, error) {
+	return 0, os.ErrPermission
+}
+
+func TestIsTextFileReadError(t *testing.T) {
+	isText, err := IsTextFile(failingReaderAt{})
+	assert.ErrorIs(t, err, os.ErrPermission)
+	assert.False(t, isText)
 }
