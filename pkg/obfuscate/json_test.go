@@ -144,6 +144,25 @@ func TestObfuscateSQLValuesJSONEscapes(t *testing.T) {
 	}
 }
 
+func TestObfuscateSQLValuesJSONNonStrings(t *testing.T) {
+	inputs := map[string]string{
+		"null":   `{"Filter": null}`,
+		"number": `{"Filter": 5}`,
+		"bool":   `{"Filter": true}`,
+	}
+	for _, mode := range []ObfuscationMode{"", ObfuscateOnly} {
+		o := NewObfuscator(Config{SQL: SQLConfig{ObfuscationMode: mode}})
+		p := newJSONObfuscator(&JSONConfig{ObfuscateSQLValues: []string{"Filter"}}, o)
+		for name, in := range inputs {
+			t.Run(fmt.Sprintf("%q/%s", mode, name), func(t *testing.T) {
+				out, err := p.obfuscate([]byte(in))
+				assert.NoError(t, err)
+				assert.Equal(t, `{"Filter":"?"}`, out)
+			})
+		}
+	}
+}
+
 func BenchmarkObfuscateJSON(b *testing.B) {
 	cfg := &JSONConfig{KeepValues: []string{"highlight"}}
 	if len(jsonSuite) == 0 {
