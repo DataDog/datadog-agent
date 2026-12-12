@@ -1518,6 +1518,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/network/usm/utils": ["bpf", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "npm", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/cli": ["test"],
     "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/config": ["cel", "clusterchecks", "grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/ioscmd": ["test"],
     "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/profile": ["test"],
     "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/remote": ["cel", "clusterchecks", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/pkg/networkconfigmanagement/report": ["test"],
