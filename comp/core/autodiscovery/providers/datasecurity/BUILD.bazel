@@ -40,7 +40,6 @@ dd_agent_go_test(
         "//pkg/config/remote/data",
         "//pkg/remoteconfig/state",
         "//pkg/util/fxutil",
-        "//pkg/util/log",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v3//:yaml",

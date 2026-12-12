@@ -6,7 +6,6 @@
 package datasecurity
 
 import (
-	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -24,7 +23,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 type mockedAutodiscovery struct {
@@ -397,56 +395,6 @@ func TestBuildMySQLConnection(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
-	}
-}
-
-// captureWarnings sends warnings and errors to the returned buffer until the test ends.
-func captureWarnings(t *testing.T) *bytes.Buffer {
-	var buf bytes.Buffer
-	logger, err := log.LoggerFromWriterWithMinLevelAndLvlMsgFormat(&buf, log.WarnLvl)
-	require.NoError(t, err)
-	log.SetupLogger(logger, "warn")
-	t.Cleanup(func() { log.SetupLogger(log.Default(), "info") })
-	return &buf
-}
-
-func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
-	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
-	tests := []struct {
-		name     string
-		instance map[string]any
-		want     string
-	}{
-		{"supported options", map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cert": "/c.pem", "key": "/k.pem"}}, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			warnings := captureWarnings(t)
-			_, err := buildMySQLConnection(tt.instance, e, false)
-			require.NoError(t, err)
-			log.Flush()
-			if tt.want == "" {
-				assert.Empty(t, warnings.String())
-			} else {
-				assert.Contains(t, warnings.String(), tt.want)
-			}
-		})
-	}
-}
-
-func TestMySQLVerifyCAWarnsAboutSystemRoots(t *testing.T) {
-	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
-	for _, checkHostname := range []bool{false, true} {
-		warnings := captureWarnings(t)
-		instance := map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": checkHostname}}
-		_, err := buildMySQLConnection(instance, e, false)
-		require.NoError(t, err)
-		log.Flush()
-		if checkHostname {
-			assert.Empty(t, warnings.String())
-		} else {
-			assert.Contains(t, warnings.String(), "also trusts the system CA store")
-		}
 	}
 }
 

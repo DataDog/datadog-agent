@@ -408,8 +408,6 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) err
 			conn.SSLMode = sslVerifyFull
 			if !checkHostname {
 				conn.SSLMode = sslVerifyCA
-				// The check can't drop the system roots: native-tls only adds the CA to them.
-				log.Warnf("mysql host %q: ssl ca with check_hostname false is scanned as verify-ca, which also trusts the system CA store, unlike the mysql integration", conn.Host)
 			}
 		}
 		// The client certificate and key, in PEM; the key may be encrypted with `password`.
