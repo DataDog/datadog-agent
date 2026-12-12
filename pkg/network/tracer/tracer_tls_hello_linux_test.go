@@ -1028,6 +1028,14 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			counter:  &alertAfterServerHelloCounter,
 		},
 		{
+			// The encrypted hint is per side: the client's application data must not keep the server's first one from
+			// closing the server's alert window.
+			name: "Server-Alert-After-Client-Then-Server-Application-Data",
+			run: exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromClient(applicationData),
+				fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
 			// A ClientHello with a new random starts a new handshake, whose alerts are plaintext again.
 			name: "New-Handshake-After-ChangeCipherSpec",
 			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
