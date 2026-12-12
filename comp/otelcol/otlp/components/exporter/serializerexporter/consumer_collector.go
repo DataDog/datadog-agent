@@ -53,8 +53,9 @@ func (c *collectorConsumer) addRuntimeTelemetryMetric(_ string, languageTags []s
 	// Suppress the hostless fallback emission of "metrics.running" (no Host set)
 	// when every signal seen was already attributed to a specific workload
 	// type via seenTagSets, to avoid double-counting a single workload for
-	// billing.
-	if len(c.seenHosts) > 0 && len(c.seenTagSets) == 0 {
+	// billing. Container tag sets don't count: they're reported in addition to
+	// a host, not instead of one, so they must not change the host output.
+	if len(c.seenHosts) > 0 && !c.sawHostlessWorkload() {
 		series = append(series, exporterDefaultMetrics("metrics", "", timestamp, buildTags))
 	}
 
@@ -69,6 +70,22 @@ func (c *collectorConsumer) addRuntimeTelemetryMetric(_ string, languageTags []s
 		series = append(series, runningMetric)
 	}
 	c.series = series
+}
+
+// containerMetricSuffix is the tag set suffix the mapping library uses for
+// containers. It must match the suffix passed to ConsumeTagSet in
+// pkg/opentelemetry-mapping-go/otlp/metrics.
+const containerMetricSuffix = "container"
+
+// sawHostlessWorkload reports whether a tag set for a workload that replaces
+// the host (Fargate, Azure, Cloud Run) was seen in this flush.
+func (c *collectorConsumer) sawHostlessWorkload() bool {
+	for key := range c.seenTagSets {
+		if key.metricSuffix != containerMetricSuffix {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *collectorConsumer) addTelemetryMetric(_ string, _ exporter.Settings, _ telemetry.Gauge, _ workloadIdentity) {

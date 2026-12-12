@@ -147,8 +147,162 @@ if ! remove_tree "$copy_dir"; then
 fi
 cleanup_dir=""
 
+# Shipped directories are already in the aio catalog, so their run files are not started again. A
+# down file in one keeps its catalog process stopped, so the staged catalog copy is edited below.
+shipped_s6_services=" agent data-plane otel privateactionrunner process security sysprobe trace "
+# Catalog stems behind each shipped service (matching .yaml and .yml). Keep in step with processes.d/aio.
+shipped_catalog_stems() {
+    case "$1" in
+        data-plane) echo datadog-agent-data-plane ;;
+        otel) echo datadog-agent-otel ;;
+        privateactionrunner) echo "datadog-agent-par datadog-agent-par-control" ;;
+        process) echo datadog-agent-process ;;
+        security) echo datadog-agent-security ;;
+        sysprobe) echo datadog-agent-sysprobe ;;
+        trace) echo datadog-agent-trace ;;
+    esac
+}
+# Holds a shipped catalog process at start. YAML allows extra spaces, a trailing comment and CRLF
+# after the value, and serde_yaml also accepts True and TRUE, so the daemon accepts all of them
+# and they are edited too. A file that already starts stopped needs no edit. Returns 1 when the
+# file has neither line, which is not a file this script knows how to edit, and 2 when the file
+# cannot be read or the edit failed. The caller runs this where errexit is off, so every failure
+# is an explicit return.
+disable_auto_start() {
+    local true_re='^auto_start:[[:space:]]+(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$'
+    local false_re='^auto_start:[[:space:]]+(false|False|FALSE)([[:space:]]+#.*|[[:space:]]*)$'
+    local grep_status=0
+    [[ -f "$1" && -r "$1" ]] || return 2
+    grep -Eq -- "$true_re" "$1" || grep_status=$?
+    if [[ $grep_status -eq 0 ]]; then
+        sed -E -i -- 's/^(auto_start:[[:space:]]+)(true|True|TRUE)([[:space:]]+#.*|[[:space:]]*)$/\1false\3/' "$1" || return 2
+        { ! grep -Eq -- "$true_re" "$1" && grep -Eq -- "$false_re" "$1"; } || return 2
+        echo "starts stopped"
+    elif [[ $grep_status -eq 1 ]]; then
+        grep_status=0
+        grep -Eq -- "$false_re" "$1" || grep_status=$?
+        if [[ $grep_status -eq 0 ]]; then
+            echo "already starts stopped"
+        elif [[ $grep_status -eq 1 ]]; then
+            return 1
+        else
+            return 2
+        fi
+    else
+        return 2
+    fi
+}
+# The staged catalog only holds YAML, so a writable directory is enough. It need not allow exec.
+stage_writable() {
+    local probe="$1/.procmgr-write-probe"
+    printf '' >"$probe" 2>/dev/null && rm -f "$probe" 2>/dev/null
+}
+
+shipped_down=()
+if [[ -d /etc/services.d ]]; then
+    for service_dir in /etc/services.d/*; do
+        [[ -d "$service_dir" ]] || continue
+        service_name=${service_dir##*/}
+        [[ "$service_name" != *[[:space:]]* && "$shipped_s6_services" == *" $service_name "* && -e "$service_dir/down" ]] || continue
+        if [[ "$service_name" == agent ]]; then
+            echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
+        else
+            shipped_down+=("$service_name")
+        fi
+    done
+fi
+
 export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
+if [[ ${#shipped_down[@]} -gt 0 ]]; then
+    processes_dir=
+    # dd-procmgrd reads this directory until it exits, since a restart or reload re-reads the
+    # catalog. Every launch therefore gets its own mktemp directory, so containers sharing a
+    # volume cannot remove each other's. ${TMPDIR:-/tmp} comes first so leftovers after SIGKILL
+    # stay in the container's own filesystem unless /tmp or TMPDIR is a mount, and so a sticky
+    # root-owned /tmp passes dd-procmgrd's cleanup parent check. dd-procmgrd removes the directory
+    # on a graceful stop only when its parent is owned by the daemon UID or root and is private or
+    # sticky (a non-sticky emptyDir /tmp or the image's group-writable /var/run/s6 is left behind).
+    for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do
+        # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned
+        # removes this directory.
+        if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX" 2>/dev/null); then
+            cleanup_dir=""
+            continue
+        fi
+        candidate=$cleanup_dir
+        # A relative TMPDIR gives a relative path. The cleanup check needs an absolute path.
+        if ! candidate_abs=$(CDPATH='' cd -P -- "$candidate" 2>/dev/null && pwd -P); then
+            remove_tree "$candidate" 2>/dev/null || true
+            cleanup_dir=""
+            continue
+        fi
+        candidate=$candidate_abs
+        cleanup_dir=$candidate
+        # mktemp creates the directory 0700; dd-procmgrd is exec'd under the same UID.
+        if stage_writable "$candidate"; then
+            processes_dir=$candidate
+            break
+        fi
+        remove_tree "$candidate" 2>/dev/null || true
+        cleanup_dir=""
+    done
+    if [[ -z "$processes_dir" ]]; then
+        echo "cannot stage /etc/services.d overrides: no writable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+        exit 1
+    fi
+    # load_configs reads .yaml and .yml. An unmatched *.yml is the literal pattern, and cp
+    # would abort startup on the shipped catalog, which has no .yml file.
+    for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do
+        [[ -f "$catalog_yaml" ]] || continue
+        cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}"
+    done
+    for shipped in "${shipped_down[@]}"; do
+        read -r -a catalog_stems <<<"$(shipped_catalog_stems "$shipped")"
+        for stem in "${catalog_stems[@]}"; do
+            matched=0
+            for ext in yaml yml; do
+                catalog_file="$stem.$ext"
+                target="$processes_dir/$catalog_file"
+                [[ -e "$target" ]] || continue
+                matched=1
+                status=0
+                outcome=$(disable_auto_start "$target") || status=$?
+                if [[ $status -eq 1 ]]; then
+                    echo "cannot apply /etc/services.d/$shipped/down: $catalog_file has no 'auto_start: true' or 'auto_start: false' line" >&2
+                    exit 1
+                elif [[ $status -ne 0 ]]; then
+                    echo "cannot apply /etc/services.d/$shipped/down: could not rewrite $catalog_file" >&2
+                    exit 1
+                fi
+                printf '===== /etc/services.d/%s/down: %s %s =====\n' "$shipped" "$catalog_file" "$outcome"
+            done
+            if [[ $matched -eq 0 ]]; then
+                echo "cannot apply /etc/services.d/$shipped/down: $stem.yaml (or .yml) not found" >&2
+                exit 1
+            fi
+        done
+    done
+    export DD_PM_CONFIG_DIR=$processes_dir
+fi
 # The image VOLUME keeps this directory writable under Docker --read-only.
 export DD_PM_SOCKET_PATH="${DD_PM_SOCKET_PATH:-/opt/datadog-agent/run/dd-procmgrd.sock}"
+# Clear caller-supplied cleanup values so the daemon can only remove the staging directory created here.
+unset DD_PM_CLEANUP_DIR
+unset DD_PM_CLEANUP_TOKEN
+if [[ -n "$cleanup_dir" ]]; then
+    if token=$(cat /proc/sys/kernel/random/uuid 2>/dev/null) && [[ -n "$token" ]]; then
+        (umask 077 && printf '%s\n' "$token" >"$cleanup_dir/.dd-procmgr-cleanup")
+        chmod 0600 "$cleanup_dir/.dd-procmgr-cleanup"
+        export DD_PM_CLEANUP_DIR=$cleanup_dir
+        export DD_PM_CLEANUP_TOKEN=$token
+    else
+        echo "warning: could not read /proc/sys/kernel/random/uuid; leaving staging cleanup disabled" >&2
+    fi
+fi
 printf '===== STARTING dd-procmgrd =====\n'
+# set -e skips the EXIT trap when exec fails. execfail makes a failed exec return.
+set +e
+shopt -s execfail
 exec /opt/datadog-agent/embedded/bin/dd-procmgrd
+status=$?
+exit "$status"

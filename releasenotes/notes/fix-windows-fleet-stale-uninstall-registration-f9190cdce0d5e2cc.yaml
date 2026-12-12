@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix Fleet Automation upgrades on Windows failing to uninstall the Agent
+    when a stale Uninstall registry entry is listed before the installed Agent.
+    When a single Agent installation is detected, Fleet now targets its
+    confirmed Windows Installer product instead of the first matching
+    Uninstall entry.

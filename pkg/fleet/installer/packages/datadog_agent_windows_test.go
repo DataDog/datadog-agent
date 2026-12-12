@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/msi"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 )
 
@@ -42,6 +44,32 @@ func TestPreStartExperimentRejectsAgentFlavorMismatch(t *testing.T) {
 			require.ErrorContains(t, err, "cannot start remote update")
 		})
 	}
+}
+
+func TestSelectAgentRemovalCode(t *testing.T) {
+	old := "{5FB6A849-C515-4C16-A32A-553CD5C106E1}"
+	newer := "{BA59B6E3-5CB0-40F8-8F1F-5A31CF7CC012}"
+	absent := "{70F6D30B-AC95-4A39-B6CD-E4687CACE980}"
+	versions := map[string]string{old: "7.85.0.0", newer: "7.100.0.0"}
+	lookup := func(code string) (string, error) { return versions[code], nil }
+	lookupFailed := func(string) (string, error) { return "", errors.New("version unavailable") }
+
+	// A matching stable MSI wins even over the running binary or a newer version.
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, old, "7.100.0.0", lookup, nil))
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, strings.ToLower(old), "", lookupFailed, nil))
+	// Missing or non-installed stable MSI falls through to version selection.
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "7.85.0.0", lookup, nil))
+	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, absent, "7.70.0.0", lookup, nil))
+	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, "", "", lookup, nil))
+	// If versions cannot be read, prefer the first Uninstall entry that MSI
+	// confirms installed, even if a stale entry was enumerated ahead of it.
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "", lookupFailed, []*msi.Product{{Code: absent}, {Code: old}}))
+	require.Equal(t, old, selectAgentRemovalCode([]string{newer, old}, "", "", lookupFailed, []*msi.Product{{Code: "not-a-guid"}, {Code: strings.ToLower(old)}}))
+	require.Equal(t, newer, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, []*msi.Product{{Code: newer}, {Code: old}}))
+	// If no Uninstall entry matches, retain the legacy first-key fallback.
+	require.Equal(t, absent, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, []*msi.Product{{Code: absent}, {Code: "not-a-guid"}}))
+	require.Empty(t, selectAgentRemovalCode([]string{old, newer}, "", "", lookupFailed, nil))
+	require.Equal(t, 1, compareMSIVersions("7.100.0.0", "7.85.0.0"))
 }
 
 func TestPreStopExperimentRejectsInvalidMSI(t *testing.T) {

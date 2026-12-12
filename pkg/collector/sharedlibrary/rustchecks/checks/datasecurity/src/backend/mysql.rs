@@ -37,8 +37,11 @@ impl ScanEngine for MysqlEngine {
     }
 
     fn fetch_data(&self, sub_task: &SubTask) -> Result<ScanData> {
-        // One statement via `prep`/`exec`: the crate negotiates CLIENT_MULTI_STATEMENTS, so
-        // `query*` would run piggy-backed statements.
+        // WARNING: scanning stays read-only because:
+        // 1. Each query gets its own connection.
+        // 2. The session is read-only (`SET SESSION TRANSACTION READ ONLY`).
+        // 3. The query runs as one prepared statement (`prep`/`exec`); the crate negotiates
+        //    CLIENT_MULTI_STATEMENTS, so `query*` would run piggy-backed statements.
         let mut conn = connect(sub_task)?;
         let stmt = conn
             .prep(sub_task.query.as_str())
@@ -100,12 +103,12 @@ fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
         .ssl_opts(ssl_opts(conn)?))
 }
 
-/// Session setup run after connecting: the server stops a SELECT after `timeout`.
+/// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
 fn init_statements(timeout: Duration) -> Vec<String> {
-    vec![format!(
-        "SET SESSION max_execution_time = {}",
-        timeout.as_millis()
-    )]
+    vec![
+        "SET SESSION TRANSACTION READ ONLY".to_string(),
+        format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+    ]
 }
 
 /// The error reported for a failed mysql call.
@@ -208,10 +211,13 @@ mod tests {
     }
 
     #[test]
-    fn init_statements_set_the_statement_timeout() {
+    fn init_statements_set_read_only_and_the_statement_timeout() {
         assert_eq!(
             init_statements(Duration::from_secs(30)),
-            ["SET SESSION max_execution_time = 30000"]
+            [
+                "SET SESSION TRANSACTION READ ONLY",
+                "SET SESSION max_execution_time = 30000",
+            ]
         );
     }
 

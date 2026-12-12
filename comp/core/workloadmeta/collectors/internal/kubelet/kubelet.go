@@ -28,9 +28,7 @@ import (
 const (
 	collectorID             = "kubelet"
 	componentName           = "workloadmeta-kubelet"
-	expireFreq              = 15 * time.Second
 	kubeletConfigExpireFreq = 20 * time.Minute // It's unlikely that the kubelet config would change frequently
-
 )
 
 type dependencies struct {
@@ -54,8 +52,8 @@ type collector struct {
 	nodefilterEnabled func() bool
 
 	kubeUtil             kubelet.KubeUtilInterface
-	lastSeenPodUIDs      map[string]time.Time
-	lastSeenContainerIDs map[string]time.Time
+	previousPodUIDs      map[string]struct{}
+	previousContainerIDs map[string]struct{}
 
 	// These fields are used to pull the kubelet config
 	kubeletConfigLastExpire time.Time
@@ -104,8 +102,8 @@ func (c *collector) Start(_ context.Context, store workloadmeta.Component) error
 	if err != nil {
 		return err
 	}
-	c.lastSeenPodUIDs = make(map[string]time.Time)
-	c.lastSeenContainerIDs = make(map[string]time.Time)
+	c.previousPodUIDs = make(map[string]struct{})
+	c.previousContainerIDs = make(map[string]struct{})
 
 	return nil
 }
@@ -174,20 +172,22 @@ func (c *collector) pullFromKubelet(ctx context.Context) error {
 
 	events = append(events, util.ParseKubeletPods(podList.Items, c.collectEphemeralContainers, c.store)...)
 
-	// Mark return pods and containers as seen now
-	now := time.Now()
+	// Collect the IDs of pods and containers returned by this pull, and unset
+	// those that were present in the previous pull but are gone now.
+	podUIDs := make(map[string]struct{}, len(podList.Items))
+	containerIDs := make(map[string]struct{})
 	for _, pod := range podList.Items {
 		if pod.Metadata.UID != "" {
-			c.lastSeenPodUIDs[pod.Metadata.UID] = now
+			podUIDs[pod.Metadata.UID] = struct{}{}
 		}
 		for _, container := range pod.Status.GetAllContainers() {
 			if container.ID != "" {
-				c.lastSeenContainerIDs[container.ID] = now
+				containerIDs[container.ID] = struct{}{}
 			}
 		}
 	}
 
-	expireEvents := c.eventsForExpiredEntities(now)
+	expireEvents := c.eventsForGoneEntities(podUIDs, containerIDs)
 	events = append(events, expireEvents...)
 
 	// Report expired pod count. This is needed by the Kubelet check
@@ -198,36 +198,29 @@ func (c *collector) pullFromKubelet(ctx context.Context) error {
 	return nil
 }
 
-// eventsForExpiredEntities returns a list of workloadmeta.CollectorEvent
-// containing events for expired pods and containers.
-// The old implementation based on a pod watcher expired pods and containers
-// at a set frequency (expireFreq). Instead, we could delete them on every
-// pull by keeping a list of items from the last pull and removing those
-// not seen in the current one. That would be simpler and likely safe,
-// but to avoid unexpected issues, we’ll keep the old behavior for now.
-func (c *collector) eventsForExpiredEntities(now time.Time) []workloadmeta.CollectorEvent {
-	var events []workloadmeta.CollectorEvent
-
-	// Find expired pods
+// eventsForGoneEntities returns Unset events for the pods and containers that
+// were in the previous pull but are missing from the given IDs, and records
+// the given IDs as the new previous pull. It is only called after a successful
+// pod list fetch, so a failed poll never unsets anything.
+func (c *collector) eventsForGoneEntities(podUIDs, containerIDs map[string]struct{}) []workloadmeta.CollectorEvent {
 	var expiredPodUIDs []string
-	for uid, lastSeen := range c.lastSeenPodUIDs {
-		if now.Sub(lastSeen) > expireFreq {
+	for uid := range c.previousPodUIDs {
+		if _, found := podUIDs[uid]; !found {
 			expiredPodUIDs = append(expiredPodUIDs, uid)
-			delete(c.lastSeenPodUIDs, uid)
 		}
 	}
 
-	// Find expired containers
 	var expiredContainerIDs []string
-	for containerID, lastSeen := range c.lastSeenContainerIDs {
-		if now.Sub(lastSeen) > expireFreq {
+	for containerID := range c.previousContainerIDs {
+		if _, found := containerIDs[containerID]; !found {
 			expiredContainerIDs = append(expiredContainerIDs, containerID)
-			delete(c.lastSeenContainerIDs, containerID)
 		}
 	}
 
-	events = append(events, parseExpiredPods(expiredPodUIDs)...)
-	events = append(events, parseExpiredContainers(expiredContainerIDs)...)
+	c.previousPodUIDs = podUIDs
+	c.previousContainerIDs = containerIDs
+
+	events := append(parseExpiredPods(expiredPodUIDs), parseExpiredContainers(expiredContainerIDs)...)
 
 	return events
 }
