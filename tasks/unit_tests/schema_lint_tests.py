@@ -1,5 +1,8 @@
 import os
+import tempfile
 import unittest
+
+import yaml
 
 import tasks.schema.lint as lint
 
@@ -602,6 +605,345 @@ class TestCheckFormats(unittest.TestCase):
         errors = errors_for(lint.check_formats, "bad_format.yaml")
         for name in ("valid_url", "valid_duration", "format_in_default"):
             self.assertFalse(any(f"[{name}]" in e for e in errors), f"Unexpected error for {name}: {errors}")
+
+
+def _setting(**fields):
+    return {"node_type": "setting", "type": "string", "default": "", **fields}
+
+
+def _schema(**properties):
+    return {"type": "object", "properties": properties}
+
+
+def _section(**properties):
+    return {"node_type": "section", "type": "object", "properties": properties}
+
+
+def _paths(findings):
+    return [path for path, _ in findings]
+
+
+class TestCheckUnknownKeywords(unittest.TestCase):
+    def test_json_schema_and_agent_keywords_pass(self):
+        schema = _schema(
+            a=_setting(
+                description="d",
+                visibility="public",
+                env_vars=["DD_A"],
+                comment="c",
+                deprecated=True,
+                minLength=1,
+                examples=["x"],
+                **{"$comment": "c"},
+            ),
+            s=_section(b=_setting()),
+        )
+        self.assertEqual(lint.check_unknown_keywords(schema), [])
+
+    def test_misspelled_keyword(self):
+        self.assertEqual(_paths(lint.check_unknown_keywords(_schema(a=_setting(visiblity="public")))), ["a"])
+
+    def test_agent_keyword_in_a_value_schema(self):
+        value = _setting(type="array", default=[], items={"type": "string", "description": "d", "comment": "c"})
+        findings = lint.check_unknown_keywords(_schema(a=value))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("'comment'", findings[0][1])
+
+    def test_nested_value_schemas_are_checked(self):
+        value = _setting(
+            type="object",
+            default={},
+            properties={"x": {"anyOf": [{"type": "string", "visibility": "public"}]}},
+        )
+        self.assertEqual(len(lint.check_unknown_keywords(_schema(a=value))), 1)
+
+    def test_property_names_of_a_value_are_not_keywords(self):
+        value = _setting(type="object", default={}, properties={"anything_goes": {"type": "string"}})
+        self.assertEqual(lint.check_unknown_keywords(_schema(a=value)), [])
+
+    def test_unknown_root_keyword(self):
+        self.assertEqual(_paths(lint.check_unknown_keywords({**_schema(), "propertes": {}})), ["<root>"])
+
+
+class TestCheckNoInternalReferences(unittest.TestCase):
+    def check(self, description, visibility="public"):
+        return _paths(
+            lint.check_no_internal_references(_schema(a=_setting(description=description, visibility=visibility)))
+        )
+
+    def test_internal_tools(self):
+        for link in (
+            "https://datadoghq.atlassian.net/wiki/x",
+            "https://datadoghq.atlassian.net/browse/AGENT-1",
+            "https://dd.slack.com/archives/C1",
+            "https://gitlab.ddbuild.io/DataDog/x",
+            "https://docs.google.com/document/d/1",
+            "https://app.datad0g.com",
+            "https://github.com/ddoghq/datadog-agent/pull/1",
+        ):
+            self.assertEqual(self.check(f"See {link}."), ["a"], link)
+
+    def test_public_links(self):
+        for link in (
+            "https://docs.datadoghq.com/agent/",
+            "https://github.com/DataDog/datadog-agent",
+            "https://dtdg.co/x",
+        ):
+            self.assertEqual(self.check(f"See {link}."), [], link)
+
+    def test_hidden_settings_and_comments_are_not_checked(self):
+        self.assertEqual(self.check("https://datadoghq.atlassian.net/x", visibility=None), [])
+        schema = _schema(a=_setting(visibility="public", description="d", comment="https://datadoghq.atlassian.net"))
+        self.assertEqual(lint.check_no_internal_references(schema), [])
+
+
+class TestCheckEnvVarCollisions(unittest.TestCase):
+    def test_env_var_read_as_another_settings_default(self):
+        schema = _schema(a_b=_setting(), c=_setting(env_vars=["DD_A_B"]))
+        self.assertEqual(_paths(lint.check_env_var_collisions(schema)), ["c"])
+
+    def test_env_var_listed_by_two_settings(self):
+        schema = _schema(a=_setting(env_vars=["DD_X"]), b=_setting(env_vars=["DD_X"]))
+        self.assertEqual(_paths(lint.check_env_var_collisions(schema)), ["a", "b"])
+
+    def test_no_env_setting_reads_no_env_var(self):
+        schema = _schema(a_b=_setting(tags=["no-env"]), c=_setting(env_vars=["DD_A_B"]))
+        self.assertEqual(lint.check_env_var_collisions(schema), [])
+
+    def test_env_var_listed_twice_by_a_setting(self):
+        findings = lint.check_env_var_collisions(_schema(a=_setting(env_vars=["DD_X", "DD_X"])))
+        self.assertEqual(len(findings), 1)
+        self.assertIn("listed more than once", findings[0][1])
+
+    def test_default_env_var_of_a_setting_with_env_vars_is_free(self):
+        schema = _schema(a=_setting(env_vars=["DD_OTHER"]), b=_setting(env_vars=["DD_A"]))
+        self.assertEqual(lint.check_env_var_collisions(schema), [])
+
+    def test_shared_env_vars(self):
+        for env_var in ("DD_API_KEY", "DD_ENV", "DD_SITE", "DD_APP_KEY", "DD_URL", "DD_DD_URL"):
+            name = env_var.removeprefix("DD_").lower()
+            schema = _schema(**{name: _setting()}, s=_section(x=_setting(env_vars=[env_var])))
+            self.assertEqual(lint.check_env_var_collisions(schema), [], env_var)
+
+
+class TestCheckPlatformDefaultRedundant(unittest.TestCase):
+    def check(self, platform_default):
+        node = _setting(type="boolean", platform_default=platform_default)
+        del node["default"]
+        return [m.split("'")[1] for _, m in lint.check_platform_default_redundant(_schema(a=node))]
+
+    def test_os_entry_equal_to_other(self):
+        self.assertEqual(self.check({"darwin": False, "linux": True, "other": False}), ["platform_default.darwin"])
+
+    def test_container_entry_overriding_linux(self):
+        self.assertEqual(self.check({"container": False, "linux": True, "windows": True, "other": False}), [])
+
+    def test_fargate_entry_overriding_linux(self):
+        self.assertEqual(self.check({"fargate": False, "linux": True, "other": False}), [])
+
+    def test_container_entry_equal_to_every_os(self):
+        self.assertEqual(self.check({"container": True, "other": True, "darwin": False}), [])
+        self.assertEqual(self.check({"container": False, "other": False}), ["platform_default.container"])
+
+    def test_os_entries_are_required_without_other(self):
+        self.assertEqual(self.check({"linux": True, "windows": True, "darwin": True, "aix": True}), [])
+
+
+class TestCheckNoExampleOnBooleans(unittest.TestCase):
+    def test_boolean_with_example(self):
+        schema = _schema(a=_setting(type="boolean", default=False, example="true"), b=_setting(example="x"))
+        self.assertEqual(_paths(lint.check_no_example_on_booleans(schema)), ["a"])
+
+
+class TestCheckObjectShape(unittest.TestCase):
+    def test_object_and_array_of_objects_without_schema(self):
+        schema = _schema(
+            a=_setting(type="object", default={}),
+            b=_setting(type="array", default=[], items={"type": "object"}),
+            c=_setting(type="object", default={}, additionalProperties={"type": "string"}),
+            d=_setting(type="array", default=[], items={"type": "object", "properties": {"x": {"type": "string"}}}),
+            e=_setting(type="object", default={}, patternProperties={"^x": {"type": "string"}}),
+            s=_section(f=_setting()),
+        )
+        self.assertEqual(_paths(lint.check_object_shape(schema)), ["a", "b"])
+
+
+class TestLegacyChecks(unittest.TestCase):
+    def test_no_env_tag(self):
+        schema = _schema(a=_setting(tags=["no-env"]), b=_setting(tags=["template_section:x"]))
+        self.assertEqual(_paths(lint.check_no_env_tag(schema)), ["a"])
+
+    def test_legacy_env_parser(self):
+        schema = _schema(
+            a=_setting(type="array", env_parser="traces_span"), b=_setting(type="array", env_parser="comma_separated")
+        )
+        self.assertEqual(_paths(lint.check_legacy_env_parser(schema)), ["a"])
+
+
+class TestCheckSensitiveNames(unittest.TestCase):
+    def test_names_matching_the_scrubber(self):
+        schema = _schema(
+            api_key=_setting(),
+            proxy_password=_setting(),
+            auth_token=_setting(),
+            client_secret=_setting(),
+            hostname=_setting(),
+            app_key=_setting(sensitive=True),
+        )
+        self.assertEqual(
+            sorted(_paths(lint.check_sensitive_names(schema))),
+            ["api_key", "auth_token", "client_secret", "proxy_password"],
+        )
+
+    def test_name_is_matched_lowercased(self):
+        self.assertEqual(_paths(lint.check_sensitive_names(_schema(Api_Key=_setting()))), ["Api_Key"])
+
+    def test_patterns_file_is_required(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write("[]\n")
+            f.flush()
+            with self.assertRaises(ValueError):
+                lint.load_sensitive_key_patterns(f.name)
+
+
+class TestCheckNegativeBooleans(unittest.TestCase):
+    def test_negative_names(self):
+        schema = _schema(
+            disable_x=_setting(type="boolean", default=False),
+            no_proxy=_setting(type="boolean", default=False),
+            skip_ssl_validation=_setting(type="boolean", default=False),
+            x_enabled=_setting(type="boolean", default=False),
+            no_proxy_list=_setting(type="array", default=[]),
+        )
+        self.assertEqual(_paths(lint.check_negative_booleans(schema)), ["disable_x", "no_proxy", "skip_ssl_validation"])
+
+
+class TestCheckStringDurations(unittest.TestCase):
+    def test_durations_by_name_or_default(self):
+        schema = _schema(
+            flush_interval=_setting(default=""),
+            timeout=_setting(default=""),
+            backoff=_setting(default="1m30s"),
+            by_platform=_setting(platform_default={"linux": "5s", "other": ""}),
+            formatted_timeout=_setting(default="10s", format="duration"),
+            mode=_setting(default="fast"),
+            count=_setting(default="10"),
+        )
+        self.assertEqual(
+            _paths(lint.check_string_durations(schema)), ["flush_interval", "timeout", "backoff", "by_platform"]
+        )
+
+
+class TestCheckDurationUnits(unittest.TestCase):
+    def test_unit_in_name_description_or_comment(self):
+        schema = _schema(
+            flush_interval=_setting(type="integer", default=1),
+            flush_timeout=_setting(type="integer", default=1, description="Timeout, in seconds."),
+            retry_delay=_setting(type="number", default=1, comment="In ms."),
+            idle_timeout_seconds=_setting(type="integer", default=1),
+            lets_us_wait=_setting(type="integer", default=1, description="Lets us wait."),
+            flush_count=_setting(type="integer", default=1),
+            timeout=_setting(type="integer", default=1),
+            ttl_ms=_setting(type="integer", default=1),
+        )
+        self.assertEqual(_paths(lint.check_duration_units(schema)), ["flush_interval", "lets_us_wait", "timeout"])
+
+
+class TestCheckSectionType(unittest.TestCase):
+    def test_section_without_type_object(self):
+        schema = _schema(s=_section(a=_setting()), t={**_section(a=_setting()), "type": "string"})
+        self.assertEqual(_paths(lint.check_section_type(schema)), ["t"])
+
+
+class TestApplyExceptions(unittest.TestCase):
+    def test_excepted_findings_are_dropped_and_stale_exceptions_reported(self):
+        findings = {"negative_boolean": [("core.yaml", "a", "m"), ("core.yaml", "b", "m")]}
+        errors = lint.apply_exceptions(findings, {"negative_boolean": {"a", "gone"}}, ["core.yaml"])
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(errors[0], "core.yaml: [b] m")
+        self.assertIn("'gone' is in the 'negative_boolean' exceptions but no longer violates", errors[1])
+
+    def test_stale_exceptions_can_be_skipped(self):
+        self.assertEqual(lint.apply_exceptions({"negative_boolean": []}, {"negative_boolean": {"gone"}}, [], False), [])
+
+    def test_unknown_exception_list(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
+            f.write("negative_booleans: [a]\n")
+            f.flush()
+            with self.assertRaises(ValueError):
+                lint.load_exceptions(f.name)
+
+
+class TestLintTask(unittest.TestCase):
+    """Run the lint task, as CI does, on schemas with planted violations."""
+
+    # A planted violation of every check of FINDING_CHECKS: the properties of a schema, and the path of the node
+    # the check reports. Each schema violates its check only, so excepting that path makes it pass.
+    PLANTED_VIOLATIONS = {
+        "unknown_keyword": ({"a": _setting(visiblity="public")}, "a"),
+        "internal_reference": (
+            {"a": _setting(visibility="public", description="See https://datadoghq.atlassian.net/wiki/x.")},
+            "a",
+        ),
+        "env_var_collision": ({"a_b": _setting(), "c": _setting(env_vars=["DD_A_B"])}, "c"),
+        "platform_default_redundant": (
+            {
+                "a": {
+                    "node_type": "setting",
+                    "type": "boolean",
+                    "platform_default": {"darwin": False, "linux": True, "other": False},
+                }
+            },
+            "a",
+        ),
+        "example_on_boolean": ({"a": _setting(type="boolean", default=False, example="true")}, "a"),
+        "object_without_schema": ({"a": _setting(type="object", default={})}, "a"),
+        "no_env_tag": ({"a": _setting(tags=["no-env"])}, "a"),
+        "legacy_env_parser": (
+            {"a": _setting(type="array", default=[], items={"type": "string"}, env_parser="traces_span")},
+            "a",
+        ),
+        "sensitive_name": ({"api_key": _setting()}, "api_key"),
+        "negative_boolean": ({"disable_a": _setting(type="boolean", default=False)}, "disable_a"),
+        "string_duration": ({"flush_interval": _setting()}, "flush_interval"),
+        "duration_unit": ({"flush_timeout": _setting(type="integer", default=1)}, "flush_timeout"),
+        "section_type": ({"s": {**_section(a=_setting()), "type": "string"}}, "s"),
+    }
+
+    def run_lint(self, schema, exceptions=None):
+        from invoke import Context
+        from invoke.exceptions import Exit
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "core_schema.yaml"), "w") as f:
+                yaml.safe_dump(schema, f)
+            exceptions_file = os.path.join(tmpdir, "exceptions.yaml")
+            with open(exceptions_file, "w") as f:
+                yaml.safe_dump(exceptions or {}, f)
+            try:
+                lint.lint(Context(), schema_dir=tmpdir, exceptions_file=exceptions_file)
+            except Exit:
+                return False
+            return True
+
+    def test_valid_schema_passes(self):
+        self.assertTrue(self.run_lint(_schema(a=_setting())))
+
+    def test_every_finding_check_has_a_planted_violation(self):
+        self.assertEqual(sorted(self.PLANTED_VIOLATIONS), sorted(lint.FINDING_CHECKS))
+
+    def test_planted_violations_fail_unless_excepted(self):
+        for name, (properties, node_path) in self.PLANTED_VIOLATIONS.items():
+            with self.subTest(check=name):
+                schema = _schema(**properties)
+                self.assertFalse(self.run_lint(schema), "the planted violation must fail the lint")
+                self.assertTrue(
+                    self.run_lint(schema, {name: [node_path]}),
+                    f"the planted violation must only be reported by {name}, at {node_path}",
+                )
+
+    def test_stale_exception_fails(self):
+        self.assertFalse(self.run_lint(_schema(a=_setting()), {"negative_boolean": ["disable_a"]}))
 
 
 if __name__ == "__main__":

@@ -89,7 +89,6 @@ properties:
 
       Note, the logs are forwarded via HTTPS (encrypted) by default. Please use `logs_no_ssl` if you
       need unencrypted HTTP instead.
-    example: 'true'
   http_protocol:
     node_type: setting
     type: string
@@ -113,7 +112,6 @@ properties:
       By default, logs are sent via HTTP protocol if possible, set this parameter
       to `true` to always send logs via TCP. If `force_use_http` is set to `true`, this parameter
       is ignored.
-    example: 'true'
   use_compression:
     node_type: setting
     type: boolean

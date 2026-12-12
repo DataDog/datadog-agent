@@ -2,6 +2,8 @@
 
 This page documents keywords supported by the Agent configuration schema. Keywords are grouped into two sections: standard JSON Schema keywords and Datadog Agent extensions.
 
+`schema.lint` rejects any other keyword, so a misspelled one (`visiblity: public`) can't be silently ignored. Every keyword of [JSON Schema draft 2020-12](https://json-schema.org/draft/2020-12) is accepted, not only the ones documented here. The schema of a setting's value (under `items`, `properties`, ...) only accepts JSON Schema keywords: the Agent extensions go on the setting itself.
+
 ---
 
 ## Standard JSON Schema keywords
@@ -16,7 +18,7 @@ This reference covers the JSON Schema keywords most commonly used by the Agent.
 
 The data type of a setting node's value.
 
-- **Mandatory:** yes, for all setting nodes. Not valid on section nodes.
+- **Mandatory:** yes, for all nodes. A setting uses the type of its value, and a section must be `type: object`: it's an object of settings in the configuration file.
 
 Supported types:
 
@@ -114,10 +116,14 @@ confd_path:
 
 Human-readable documentation for a node.
 
-- **Mandatory:** yes, for any node with `visibility: public`. Optional otherwise, but every setting should eventually have one — a developer should not need to read source code to understand what a setting does.
+- **Mandatory:** yes, for any node with `visibility: public`. Optional otherwise, but every setting should eventually have a `description` or a [`comment`](#comment): a developer should not need to read source code to understand what a setting does. Use `description` for text meant for users, and `comment` for notes meant for Agent developers.
 - **Available on:** setting and section nodes.
 
 Used to generate the `datadog.yaml.example` file shipped with the Agent.
+
+A public description must not link to internal tools users can't open: `schema.lint` rejects links to Jira and Confluence (`atlassian.net`), Slack, GitLab (`gitlab.ddbuild.io`), Google Docs, the staging site (`datad0g.com`) and the private `ddoghq` GitHub organization. Put internal references in `comment`.
+
+A number setting holding a duration (its name ends with `_timeout`, `_interval`, `_period`, ...) must give its unit, in its name (`_seconds`, `_ms`, ...), its description or its comment.
 
 Use the YAML `|` block scalar for multi-line descriptions:
 
@@ -215,6 +221,8 @@ These keywords describe the structure of complex types and are required by code 
 
 Specify the type for that every element of an `array` must satisfy. Mandatory for all `array` setting nodes.
 
+An array of objects must declare the schema of its objects, like an object setting (see [`properties`](#properties)).
+
 ```yaml
 tags:
   node_type: setting
@@ -243,6 +251,8 @@ cel_workload_exclude:
         items:
           type: string
 ```
+
+An object setting must declare its keys in `properties` (or `patternProperties`), or the schema of its values in `additionalProperties`: otherwise none of its values is validated.
 
 /// note
 `properties` on a **section** node defines its child settings (Agent schema nodes), not value sub-schemas. The two uses look identical in YAML but have different meanings depending on `node_type`.
@@ -273,7 +283,7 @@ In the published JSON Schema, each definition also carries an error message (`pa
 
 Marks a `string` setting holding a time duration, read by the Agent as a Go `time.Duration`.
 
-- **When to use:** on every `string` setting the Agent reads as a duration, so its default is generated as a `time.Duration` and external tools can validate its values.
+- **When to use:** on every `string` setting the Agent reads as a duration, so its default is generated as a `time.Duration` and external tools can validate its values. `schema.lint` requires it on a string setting whose name ends with `_timeout`, `_interval`, `_period`, ... or whose default is a duration.
 - **Valid values:** any value Go's [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration) accepts: an optional sign, then one or more `<number><unit>` pairs, or a bare `0`. The number can be fractional and the units are `ns`, `us` (or `µs`), `ms`, `s`, `m` and `h`.
 - **Code generation:** the `default` is rendered as a Go `time.Duration` expression (`15s` becomes `15*time.Second`).
 
@@ -383,6 +393,8 @@ Supported platform keys: `linux`, `windows`, `darwin`, `aix`, `container`, `farg
 
 As much as possible, avoid assuming all platforms are known, and don't use `other` for a value which is specific to a given OS just because the other OSes have been set explicitly.
 
+Every entry must change the default somewhere: `schema.lint` rejects an entry the Agent would resolve the same value without, like `darwin: false` next to `other: false`.
+
 **Container fallback logic:** because container environments currently share many defaults with Linux, `container`/`fargate` is optional. When resolving the default for a setting, the Agent applies the following fallback chain:
 
 1. Use `fargate` if present and running on ECS Farget.
@@ -436,6 +448,8 @@ Marks a setting as containing sensitive data.
 - **Accepted values:** `true`, `false`.
 
 When `true`, the config's `IsSensitive(key)` reports the setting. Fleet Automation treats the setting as a secret — it will not expose the raw value in its UI or API responses. Other services that consume the schema may use this flag in the future to apply additional protection.
+
+A setting whose name matches a key the flare scrubber masks (`password`, `*_token`, `*_secret`, `api_key`, ...) must be `sensitive: true`. The patterns are listed in `tasks/schema/sensitive_keys.yaml`, kept in sync with the scrubber by a test.
 
 ```yaml
 api_key:
@@ -520,6 +534,27 @@ Don't use `title` on a setting to get a banner. `title` is the standard JSON Sch
 
 ---
 
+### `example`
+
+The value shown for the setting in `datadog.yaml.example`, written as YAML text, instead of its default.
+
+- **Available on:** setting nodes only.
+- **Mandatory:** no.
+
+Use it when the default doesn't show what a value looks like, like an empty list or a placeholder:
+
+```yaml
+dd_url:
+  node_type: setting
+  type: string
+  default: ""
+  example: <ENDPOINT>:<PORT>
+```
+
+`schema.lint` rejects it on a boolean setting: the config example shows its default, and the only other value is obvious.
+
+---
+
 ### `env_vars`
 
 The list of environment variables that can override this setting node's value.
@@ -530,6 +565,8 @@ The list of environment variables that can override this setting node's value.
 **If omitted**, the Agent uses a default env var derived from the setting's full dotted path: `DD_` + the path in upper case with dots replaced by underscores. For example, `logs_config.enabled` defaults to `DD_LOGS_CONFIG_ENABLED`.
 
 When multiple env vars are listed, they are checked in order and the first match wins.
+
+An env var must configure a single setting: `schema.lint` rejects an `env_vars` entry another setting reads too, through its own `env_vars` or as its default env var. Only `DD_API_KEY`, `DD_APP_KEY`, `DD_ENV`, `DD_SITE`, `DD_URL` and `DD_DD_URL` can be shared, on purpose.
 
 ```yaml
 api_key:
@@ -556,7 +593,7 @@ Defines how the env var value is parsed into the setting's type. This is only re
 | `space_separated` | Splits on spaces |
 | `json` | Parses the entire env var value as a JSON payload matching the setting's type |
 
-Legacy parsers, **do not use for new settings**:
+Legacy parsers, **do not use for new settings** (`schema.lint` rejects them, except on the settings already using them):
 
 | Value | Behaviour |
 | --- | --- |
@@ -660,7 +697,7 @@ Existing tags:
     - `golang_type:map[string]float64`: will used a `map[string]float64{}`.
     - `golang_type:map[string]interface{}`: will used a `golang_type:map[string]interface{}{}`.
 
-- `no-env`: mark the settings as not configurable through en vars (should not be used by new settings).
+- `no-env`: mark the settings as not configurable through en vars. `schema.lint` rejects it, except on the settings already using it.
 - `generate_const:<name>`: generate a Go constant from this setting's default value.
 
     Adding `generate_const:<name>` to a setting tells the code generator to emit a Go constant named `<name>` in the `pkg/config/setup/constants` package (in `constants/generated.go`) whose value is this setting's default. Reference that constant from your Go code instead of hardcoding the value, so the constant and the setting default can never drift apart — the schema stays the single source of truth.

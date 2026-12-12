@@ -1917,7 +1917,6 @@ properties:
             visibility: public
             description: Enables Network Path Dynamic Test for monitoring network
               connections via Network Path.
-            example: 'true'
           basic_tests_enabled:
             node_type: setting
             type: boolean
@@ -2267,7 +2266,6 @@ properties:
             description: Enables receiving Network Path scheduled tests and dynamic
               test filters created in the Datadog UI through Remote Configuration.
               Requires Remote Configuration to be enabled.
-            example: 'true'
   network_pcap:
     node_type: section
     title: Network Pcap Configuration
@@ -5234,7 +5232,6 @@ properties:
             description: |-
               Set to true to enable logs support in the OTLP ingest endpoint.
               To enable the OTLP ingest, the otlp_config.receiver section must be set.
-            example: 'true'
           infra_attributes:
             node_type: section
             type: object
