@@ -170,6 +170,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	yamlPasswordReplacer := matchYAMLKeyPart(
 		`(pass(word)?|pwd)`,
+		jsonKeysContaining("pass", "pwd"),
 		[]string{"pass", "pwd"},
 		[]byte(`$1 "********"`),
 	)
@@ -188,6 +189,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 	tokenReplacer := matchYAMLKeyEnding(
 		`_?(token|jwt)`,
+		jsonKeysEndingWith("token", "jwt"),
 		[]string{"token", "jwt"},
 		[]byte(`$1 "********"`),
 	)
@@ -195,6 +197,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	secretReplacer := matchYAMLKeyEnding(
 		`_secret(_id)?`,
+		jsonKeysEndingWith("_secret", "_secret_id"),
 		[]string{"secret", "secret_id"},
 		[]byte(`$1 "********"`),
 	)
@@ -202,6 +205,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	accessKeyReplacer := matchYAMLKeyEnding(
 		`access_key`,
+		jsonKeysEndingWith("access_key"),
 		[]string{"access_key"},
 		[]byte(`$1 "********"`),
 	)
@@ -210,6 +214,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// OAuth credentials scrubbers for continuous_ai_netsuite and similar integrations
 	consumerKeyAndTokenIDReplacer := matchYAMLKey(
 		`(consumer_key|token_id)`,
+		jsonKeysAmong("consumer_key", "token_id"),
 		[]string{"consumer_key", "token_id"},
 		[]byte(`$1 "********"`),
 	)
@@ -217,6 +222,8 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 
 	snmpReplacer := matchYAMLKey(
 		`(community_string|auth_?[Kk]ey|priv_?[Kk]ey|community|authentication_key|privacy_key|Authorization|authorization)`,
+		jsonKeysAmong("community_string", "authKey", "authkey", "auth_Key", "auth_key", "privKey", "privkey", "priv_Key",
+			"priv_key", "community", "authentication_key", "privacy_key", "Authorization", "authorization"),
 		[]string{"community_string", "authKey", "authkey", "auth_key", "privKey", "privkey", "priv_key", "community", "authentication_key", "privacy_key", "Authorization", "authorization"},
 		[]byte(`$1 "********"`),
 	)
@@ -378,6 +385,8 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// Exact key matches for specific API keys and auth tokens
 	exactKeyReplacer := matchYAMLKey(
 		`(auth-tenantid|authority|cainzapp-api-key|cms-svc-api-key|dd-api-key|lodauth|sec-websocket-key|statuskey|cookie|private-token|kong-admin-token|accesstoken|session_token)`,
+		jsonKeysAmong("auth-tenantid", "authority", "cainzapp-api-key", "cms-svc-api-key", "dd-api-key", "lodauth",
+			"sec-websocket-key", "statuskey", "cookie", "private-token", "kong-admin-token", "accesstoken", "session_token"),
 		[]string{"auth-tenantid", "authority", "cainzapp-api-key", "cms-svc-api-key", "dd-api-key", "lodauth", "sec-websocket-key", "statuskey", "cookie", "private-token", "kong-admin-token", "accesstoken", "session_token"},
 		[]byte(`$1 "********"`),
 	)
@@ -386,6 +395,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	// Private key replacer (for instance private action runner)
 	privateKeyReplacer := matchYAMLKeyEnding(
 		`private_key`,
+		jsonKeysEndingWith("private_key"),
 		[]string{"private_key"},
 		[]byte(`$1 "********"`),
 	)
@@ -474,10 +484,10 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 	}
 	hintSlot := 0
 	for i, replacer := range singleLineReplacers {
-		if replacer.jsonKey != "" {
+		if replacer.jsonKeys != nil {
 			hintSlot++
 			singleLineReplacers[i].hintSlot = hintSlot
-			jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
+			jsonReplacer := matchJSONKey(*replacer.jsonKeys, replacer.Hints)
 			jsonReplacer.hintSlot = hintSlot
 			scrubber.AddReplacer(SingleLine, jsonReplacer)
 		}
@@ -509,43 +519,45 @@ func compileYAMLKeyRegex(pattern string) *regexp.Regexp {
 	return mustCompileShared(strings.ToLower(pattern))
 }
 
-func matchYAMLKeyPart(part string, hints []string, repl []byte) Replacer {
+func matchYAMLKeyPart(part string, jsonKeys jsonKeyNames, hints []string, repl []byte) Replacer {
 	return Replacer{
 		Regex:        mustCompileShared(fmt.Sprintf(`(\s*(\w|_|-)*%s(\w|_|-)*\s*:)\s+.+`, part)),
 		YAMLKeyRegex: compileYAMLKeyRegex(part),
 		Hints:        hints,
 		Repl:         repl,
-		jsonKey:      jsonKeyChars + `(?:` + part + `)` + jsonKeyChars,
+		jsonKeys:     &jsonKeys,
 	}
 }
 
-func matchYAMLKey(key string, hints []string, repl []byte) Replacer {
+func matchYAMLKey(key string, jsonKeys jsonKeyNames, hints []string, repl []byte) Replacer {
 	return Replacer{
 		Regex:        mustCompileShared(fmt.Sprintf(`(\s*%s\s*:)\s+.+`, key)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s$`, key)),
 		Hints:        hints,
 		Repl:         repl,
-		jsonKey:      `(?:` + key + `)`,
+		jsonKeys:     &jsonKeys,
 	}
 }
 
-func matchYAMLKeyEnding(ending string, hints []string, repl []byte) Replacer {
+func matchYAMLKeyEnding(ending string, jsonKeys jsonKeyNames, hints []string, repl []byte) Replacer {
 	return Replacer{
 		Regex:        mustCompileShared(fmt.Sprintf(`(^\s*(\w|_|-)*%s\s*:)\s+.+`, ending)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^.*%s$`, ending)),
 		Hints:        hints,
 		Repl:         repl,
-		jsonKey:      jsonKeyChars + `(?:` + ending + `)`,
+		jsonKeys:     &jsonKeys,
 	}
 }
 
+// matchYAMLKeyPrefixSuffix takes a prefix and a suffix without regexp syntax, also used for the keys written in JSON
 func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte) Replacer {
+	jsonKeys := jsonKeysWithPrefixAndSuffix(prefix, suffix)
 	return Replacer{
 		Regex:        mustCompileShared(fmt.Sprintf(`(\s*%s(\w|_|-)*%s\s*:)\s+.+`, prefix, suffix)),
 		YAMLKeyRegex: compileYAMLKeyRegex(fmt.Sprintf(`^%s.*%s$`, prefix, suffix)),
 		Hints:        hints,
 		Repl:         repl,
-		jsonKey:      prefix + jsonKeyChars + suffix,
+		jsonKeys:     &jsonKeys,
 	}
 }
 
@@ -553,23 +565,9 @@ func matchYAMLKeyPrefixSuffix(prefix, suffix string, hints []string, repl []byte
 // inside a JSON string, `\"key\": value`, like an environment variable that holds a JSON object. The YAML line
 // regexes don't match there, as the key is quoted. The key is matched as a whole, like YAMLKeyRegex does.
 
-// jsonKeyChars matches any part of a JSON key
-const jsonKeyChars = `[^"\\]*`
-
-// The JSON values matchJSONKey masks
-const (
-	jsonString = `"(?:[^"\\]|\\.)*"`
-	// A JSON string escaped inside a JSON string, ended by `\"`. Inside it, `\\\"` is a quote, `\\\\` a backslash and
-	// `\\n` another escape of the inner JSON, while `\n` or `\u0026` is an escape added by the outer JSON.
-	jsonEscapedString = `\\"(?:[^"\\]|\\\\\\\\|\\\\\\"|\\\\[^"\\]|\\[^"\\])*\\"`
-	// jsonValue is a string, raw or escaped, a number or a boolean. Arrays are not masked, as their elements have no
-	// keys; the keys inside objects have their own replacers.
-	jsonValue = `(?:` + jsonString + `|` + jsonEscapedString + `|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false)`
-)
-
-func matchJSONKey(key string, hints []string) Replacer {
+func matchJSONKey(keys jsonKeyNames, hints []string) Replacer {
 	return Replacer{
-		Regex:       mustCompileShared(`(?:"(?:` + key + `)"|\\"(?:` + key + `)\\")\s*:\s*` + jsonValue),
+		jsonMatcher: newJSONKeyMatcher(keys),
 		Hints:       hints,
 		ReplFunc:    maskJSONValue,
 		LastUpdated: parseVersion("7.88.0"),
@@ -845,17 +843,20 @@ func AddStrippedKeys(strippedKeys []string) {
 	})
 
 	if len(strippedKeys) > 0 {
+		validKeys := make([]string, len(strippedKeys))
 		quotedKeys := make([]string, len(strippedKeys))
 		for i, key := range strippedKeys {
 			// regexp rejects patterns that are not valid UTF-8.
-			quotedKeys[i] = regexp.QuoteMeta(strings.ToValidUTF8(key, "\uFFFD"))
+			validKeys[i] = strings.ToValidUTF8(key, "\uFFFD")
+			quotedKeys[i] = regexp.QuoteMeta(validKeys[i])
 		}
 		replacer := matchYAMLKey(
 			fmt.Sprintf("(%s)", strings.Join(quotedKeys, "|")),
+			jsonKeysAmong(validKeys...),
 			strippedKeys,
 			[]byte(`$1 "********"`),
 		)
-		jsonReplacer := matchJSONKey(replacer.jsonKey, replacer.Hints)
+		jsonReplacer := matchJSONKey(*replacer.jsonKeys, replacer.Hints)
 		// We add the new replacers to the default scrubber and to the list of dynamicReplacers so any new
 		// scubber will inherit them. The JSON replacer goes first, see AddDefaultReplacers. A new slice leaves the
 		// replacers of a running scrub as they were.

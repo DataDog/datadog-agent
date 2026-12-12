@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "config_secrets.go",
         "default.go",
+        "json_key.go",
         "json_scrubber.go",
         "scrubber.go",
         "yaml_scrubber.go",
@@ -23,6 +24,7 @@ dd_agent_go_test(
     srcs = [
         "config_secrets_test.go",
         "default_test.go",
+        "json_key_test.go",
         "json_scrubber_test.go",
         "scrubber_test.go",
         "yaml_scrubber_test.go",

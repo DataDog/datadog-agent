@@ -940,9 +940,9 @@ func TestJSONKeysInYAMLString(t *testing.T) {
 func TestJSONKeyCheckAfterAnotherReplacer(t *testing.T) {
 	// A replacer that adds a JSON key to the text, between two replacers of JSON keys: the second one has to see it
 	s := New()
-	s.AddReplacer(SingleLine, matchJSONKey(`a`, nil))
+	s.AddReplacer(SingleLine, matchJSONKey(jsonKeysAmong("a"), nil))
 	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`X`), Repl: []byte(`{"k":"v"}`)})
-	s.AddReplacer(SingleLine, matchJSONKey(`k`, nil))
+	s.AddReplacer(SingleLine, matchJSONKey(jsonKeysAmong("k"), nil))
 	assert.Equal(t, `{"k":"********"}`, s.ScrubLine(`X`))
 }
 
@@ -990,7 +990,8 @@ func TestHintSlotCheckedAgainAfterAnotherReplacer(t *testing.T) {
 	// The first replacer of the slot finds no hint, the second replacer adds one: the last replacer of the slot has to
 	// check again
 	s := New()
-	keyRule := matchYAMLKeyEnding(`_?(token|jwt)`, []string{"token"}, []byte(`$1 "********"`))
+	keyRule := matchYAMLKeyEnding(`_?(token|jwt)`, jsonKeysEndingWith("token", "jwt"), []string{"token"},
+		[]byte(`$1 "********"`))
 	keyRule.hintSlot = 1
 	s.AddReplacer(SingleLine, keyRule)
 	s.AddReplacer(SingleLine, Replacer{Regex: regexp.MustCompile(`^X$`), Repl: []byte(`token: abc`)})
@@ -1024,10 +1025,15 @@ func TestAddStrippedKeysJSON(t *testing.T) {
 
 func TestAddStrippedKeysKeepsReplacersOfRunningScrub(t *testing.T) {
 	t.Cleanup(func() { dynamicReplacers = []Replacer{} })
-	regexesOf := func(replacers []Replacer) []*regexp.Regexp {
-		regexes := make([]*regexp.Regexp, len(replacers))
+	// a replacer is told by its regexp, or by its JSON key matcher
+	type replacerIdentity struct {
+		regex       *regexp.Regexp
+		jsonMatcher *jsonKeyMatcher
+	}
+	regexesOf := func(replacers []Replacer) []replacerIdentity {
+		regexes := make([]replacerIdentity, len(replacers))
 		for i, replacer := range replacers {
-			regexes[i] = replacer.Regex
+			regexes[i] = replacerIdentity{replacer.Regex, replacer.jsonMatcher}
 		}
 		return regexes
 	}
