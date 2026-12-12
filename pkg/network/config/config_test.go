@@ -488,6 +488,31 @@ func TestEnableCertCollection(t *testing.T) {
 	})
 }
 
+func TestEnablePeerCertCollection(t *testing.T) {
+	t.Run("default value", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.False(t, cfg.EnablePeerCertCollection)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.enable_peer_cert_collection", true)
+		cfg := New()
+
+		assert.True(t, cfg.EnablePeerCertCollection)
+	})
+
+	t.Run("via ENV variable", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_ENABLE_PEER_CERT_COLLECTION", "true")
+		cfg := New()
+
+		assert.True(t, cfg.EnablePeerCertCollection)
+	})
+}
+
 func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 	t.Run("default value", func(t *testing.T) {
 		mock.NewSystemProbe(t)
@@ -538,16 +563,21 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		value    int
-		expected uint32
+		value     int
+		peerCerts bool
+		expected  uint32
 	}{
-		{0, 4096},
-		{-1, 4096},
-		{1 << 30, 1 << 20},
+		{0, false, 4096},
+		{-1, false, 4096},
+		{1 << 30, false, 1 << 20},
+		// peer collection adds a map of the same size
+		{1 << 30, true, 1 << 19},
+		{1 << 19, true, 1 << 19},
 	} {
-		t.Run(fmt.Sprintf("out of range %d", tc.value), func(t *testing.T) {
+		t.Run(fmt.Sprintf("out of range %d peer certs %v", tc.value, tc.peerCerts), func(t *testing.T) {
 			mockSystemProbe := mock.NewSystemProbe(t)
 			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			mockSystemProbe.SetInTest("network_config.enable_peer_cert_collection", tc.peerCerts)
 			cfg := New()
 
 			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)

@@ -205,6 +205,9 @@ typedef struct {
     __u64 tls_hello_continued;
     __u64 tls_cert_info_update_failed;
     __u64 tls_cert_handshake_update_failed;
+    __u64 tls_peer_cert_flights;
+    __u64 tls_peer_cert_info_update_failed;
+    __u64 tls_peer_cert_handshake_update_failed;
 } telemetry_t;
 
 typedef struct {

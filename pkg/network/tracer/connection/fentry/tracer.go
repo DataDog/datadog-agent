@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"syscall"
 
 	manager "github.com/DataDog/ebpf-manager"
@@ -214,8 +213,8 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	for _, p := range m.Probes {
 		if _, enabled := enabledProbes[p.EBPFFuncName]; !enabled {
 			// OpenSSLProbes and sched_process_exit will get used later by the uprobe attacher
-			if config.EnableCertCollection && (slices.Contains(ssluprobes.OpenSSLUProbes, p.EBPFFuncName) ||
-				p.EBPFFuncName == probes.RawTracepointSchedProcessExit) {
+			if ssluprobes.IsProbeUsed(config, p.EBPFFuncName) ||
+				(config.EnableCertCollection && p.EBPFFuncName == probes.RawTracepointSchedProcessExit) {
 				continue
 			}
 			o.ExcludedFunctions = append(o.ExcludedFunctions, p.EBPFFuncName)
