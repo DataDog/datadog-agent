@@ -17,7 +17,6 @@ import (
 	kubeactions "github.com/DataDog/datadog-agent/comp/kubeactions/kubeactions/def"
 	traceroute "github.com/DataDog/datadog-agent/comp/networkpath/traceroute/def"
 	pcapuploader "github.com/DataDog/datadog-agent/comp/networkpcap/uploader/def"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/actions"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	com_datadoghq_authoredscripts "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/authoredscripts"
@@ -68,14 +67,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
-
-var rootRoutedBundles = map[string]struct{}{
-	"com.datadoghq.authoredscripts": {},
-}
-
-type Registry struct {
-	Bundles map[string]types.Bundle
-}
 
 // ka is accepted for signature parity with the kubeapiserver build; the
 // kubeactions bundle is only available inside the cluster agent, so it is not
@@ -136,16 +127,4 @@ func NewRegistry(configuration *config.Config, rcClient rcclient.Client, tracero
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),
 		},
 	}, nil
-}
-
-func (r *Registry) GetBundle(bundleID string) types.Bundle {
-	if bundle := r.Bundles[bundleID]; bundle != nil {
-		return bundle
-	}
-
-	rootBundleID := actions.GetRootBundle(bundleID)
-	if _, ok := rootRoutedBundles[rootBundleID]; !ok {
-		return nil
-	}
-	return r.Bundles[rootBundleID]
 }
