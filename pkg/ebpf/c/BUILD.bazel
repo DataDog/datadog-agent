@@ -21,6 +21,18 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "c_sources",
+    srcs = glob(
+        [
+            "*.c",
+            "*.h",
+        ],
+        exclude = ["bpf_helpers.h"],
+    ),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)
+
 ebpf_prog(
     name = "lock_contention",
     src = "lock_contention.c",

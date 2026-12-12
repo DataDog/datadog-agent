@@ -1426,6 +1426,9 @@ def collect_gpu_events(ctx, output_dir: str, pod_name: str, event_count: int = 1
     ctx.run(f"kubectl {ns_arg} cp {pod_name}:/tmp/gpu-events.ndjson -c system-probe {output_dir}/gpu-events.ndjson")
 
 
+_DYNINST_TESTPROGS_INSTALL_TARGET = "//pkg/dyninst/testprogs/progs:install_testprogs_binaries"
+
+
 @task
 def build_dyninst_test_programs(
     ctx: Context,
@@ -1436,6 +1439,32 @@ def build_dyninst_test_programs(
     programs: str = "",
 ):
     """Build fixtures, optionally filtering comma-separated toolchains and programs."""
+    if sys.platform == "linux" and not toolchains and not programs:
+        testprogs_dir = Path(os.path.abspath(output_root)) / "pkg/dyninst/testprogs"
+        testprogs_dir.mkdir(parents=True, exist_ok=True)
+        binaries_dir = testprogs_dir / "binaries"
+        with tempfile.TemporaryDirectory(prefix=".binaries-staging-", dir=testprogs_dir) as staging_dir:
+            bazel("run", _DYNINST_TESTPROGS_INSTALL_TARGET, "--", f"--destdir={staging_dir}")
+            staged_binaries = Path(staging_dir) / "binaries"
+            if not staged_binaries.is_dir():
+                raise RuntimeError(f"Expected staged dyninst test binaries at {staged_binaries}")
+            backup_dir = Path(staging_dir) / "previous-binaries"
+            moved_old = False
+            try:
+                if binaries_dir.exists() or binaries_dir.is_symlink():
+                    os.replace(binaries_dir, backup_dir)
+                    moved_old = True
+                os.replace(staged_binaries, binaries_dir)
+            except BaseException:
+                if (
+                    moved_old
+                    and (backup_dir.exists() or backup_dir.is_symlink())
+                    and not (binaries_dir.exists() or binaries_dir.is_symlink())
+                ):
+                    os.replace(backup_dir, binaries_dir)
+                raise
+        return
+
     nf_path = os.path.join(output_root, "system-probe-dyninst-test-programs.ninja")
     with open(nf_path, "w") as nf:
         nw = NinjaWriter(nf)

@@ -77,6 +77,7 @@ from tasks.system_probe import (
     TEST_HELPER_CBINS,
     TEST_PACKAGES_LIST,
     bazel_build_ebpf,
+    build_dyninst_test_programs,
     build_rust_binaries,
     check_for_ninja,
     compute_go_parallelism,
@@ -85,7 +86,6 @@ from tasks.system_probe import (
     get_sysprobe_test_buildtags,
     get_test_timeout,
     go_package_dirs,
-    ninja_add_dyninst_test_programs,
     setup_runtime_clang,
 )
 
@@ -1103,6 +1103,9 @@ def kmt_sysprobe_prepare(
         packages=[os.path.relpath(p, os.getcwd()) for p in target_packages],
     )
 
+    info("[+] Building dyninst test programs...")
+    build_dyninst_test_programs(ctx, output_root=kmt_paths.sysprobe_tests)
+
     info("[+] Generating build instructions..")
     with open(nf_path, 'w') as ninja_file:
         nw = NinjaWriter(ninja_file)
@@ -1119,12 +1122,6 @@ def kmt_sysprobe_prepare(
         ninja_define_rules(nw, debug=True, ci=ci)
         ninja_build_dependencies(ctx, nw, kmt_paths, go_path, arch)
         ninja_copy_ebpf_files(nw, "system-probe", kmt_paths, arch)
-        ninja_add_dyninst_test_programs(
-            ctx,
-            nw,
-            kmt_paths.sysprobe_tests,
-            go_path,
-        )
 
         build_tags = get_sysprobe_test_buildtags(False, False)
         for pkg in target_packages:

@@ -8,6 +8,7 @@ load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_filegroup", "pkg_fil
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_core_objects", "ebpf_minimized_btfs")
 load("//bazel/rules/ebpf:platform_install.bzl", "ebpf_pkg_install")
+load("//bazel/rules/ebpf:verify.bzl", "ebpf_check_inline", "ebpf_verify")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 # Hand-written: rules_go respects //go:build ignore, so strip it before compiling.
@@ -457,15 +458,38 @@ pkg_files(
     prefix = "pkg/ebpf/kernelbugs/c",
 )
 
+ebpf_check_inline(
+    name = "check_ebpf_inline",
+    srcs = [
+        "//pkg/ebpf/c:c_sources",
+        "//pkg/network/ebpf/c:c_sources",
+        "//pkg/network/ebpf/c/co-re:c_sources",
+        "//pkg/network/ebpf/c/prebuilt:c_sources",
+        "//pkg/network/ebpf/c/runtime:c_sources",
+        "//pkg/network/ebpf/c/sk:c_sources",
+        "//pkg/security/ebpf/c/include:c_sources",
+        "//pkg/security/ebpf/c/prebuilt:c_sources",
+    ],
+)
+
+ebpf_verify(
+    name = "verify_object_files",
+    srcs = [
+        ":install_co_re_objects",
+        ":install_prebuilt_objects",
+    ],
+    inline_check = ":check_ebpf_inline",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 ebpf_pkg_install(
     name = "install_object_files",
     srcs = [
-        ":install_co_re_objects",
         ":install_kernelbugs_binaries",
         ":install_kernelbugs_objects",
-        ":install_prebuilt_objects",
         ":install_runtime_hashes",
         ":install_runtime_sources",
+        ":verify_object_files",
     ],
     target_compatible_with = ["@platforms//os:linux"],
 )
@@ -505,16 +529,25 @@ pkg_files(
     },
 )
 
-ebpf_pkg_install(
-    name = "install_object_files_baloum",
+ebpf_verify(
+    name = "verify_object_files_baloum",
     srcs = [
         ":install_baloum_objects",
         ":install_co_re_objects",
+        ":install_prebuilt_objects_without_cws",
+    ],
+    inline_check = ":check_ebpf_inline",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+ebpf_pkg_install(
+    name = "install_object_files_baloum",
+    srcs = [
         ":install_kernelbugs_binaries",
         ":install_kernelbugs_objects",
-        ":install_prebuilt_objects_without_cws",
         ":install_runtime_hashes",
         ":install_runtime_sources",
+        ":verify_object_files_baloum",
     ],
     target_compatible_with = ["@platforms//os:linux"],
 )
@@ -539,11 +572,20 @@ pkg_files(
     }),
 )
 
-ebpf_pkg_install(
-    name = "install_debug_object_files",
+ebpf_verify(
+    name = "verify_debug_object_files",
     srcs = [
         ":install_co_re_debug_objects",
         ":install_prebuilt_debug_objects",
+    ],
+    inline_check = ":check_ebpf_inline",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+ebpf_pkg_install(
+    name = "install_debug_object_files",
+    srcs = [
+        ":verify_debug_object_files",
     ],
     target_compatible_with = ["@platforms//os:linux"],
 )
@@ -615,12 +657,21 @@ pkg_filegroup(
     visibility = ["//bazel/kmt:__subpackages__"],
 )
 
-ebpf_pkg_install(
-    name = "install_test_object_files",
+ebpf_verify(
+    name = "verify_test_object_files",
     srcs = [
         ":install_co_re_test_objects",
         ":install_prebuilt_test_objects",
+    ],
+    inline_check = ":check_ebpf_inline",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+ebpf_pkg_install(
+    name = "install_test_object_files",
+    srcs = [
         ":install_runtime_test_sources",
+        ":verify_test_object_files",
     ],
     target_compatible_with = ["@platforms//os:linux"],
 )

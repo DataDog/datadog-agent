@@ -1,3 +1,4 @@
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load(":testprogs.bzl", "dyninst_testprogs_binaries")
 
 exports_files([
@@ -27,4 +28,12 @@ dyninst_testprogs_binaries(
         ],
         "simple": ["//pkg/dyninst/testprogs/progs/simple:srcs"],
     },
+)
+
+pkg_install(
+    name = "install_testprogs_binaries",
+    srcs = [":testprogs_binaries"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//visibility:public"],
 )

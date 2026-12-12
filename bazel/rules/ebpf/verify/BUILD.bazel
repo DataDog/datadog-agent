@@ -1,0 +1,22 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "verify_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/bazel/rules/ebpf/verify",
+    visibility = ["//visibility:private"],
+    deps = ["//pkg/util/safeelf"],
+)
+
+go_binary(
+    name = "verify",
+    embed = [":verify_lib"],
+    visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "verify_test",
+    srcs = ["main_test.go"],
+    embed = [":verify_lib"],
+)

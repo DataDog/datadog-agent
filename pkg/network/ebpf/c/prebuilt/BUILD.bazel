@@ -16,6 +16,15 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "c_sources",
+    srcs = glob([
+        "*.c",
+        "*.h",
+    ]),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)
+
 _COMMON_DEPS = [
     ":prebuilt_headers",
     "//pkg/ebpf/c:ebpf_c_headers",

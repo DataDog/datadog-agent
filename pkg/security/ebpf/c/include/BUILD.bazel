@@ -15,6 +15,35 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "c_sources",
+    srcs = glob([
+        "*.h",
+        "constants/*.h",
+        "constants/offsets/*.h",
+        "helpers/*.h",
+        "helpers/network/*.h",
+        "hooks/*.h",
+        "hooks/network/*.h",
+        "structs/*.h",
+        "tests/*.h",
+    ]) + glob(
+        [
+            "*.c",
+            "constants/*.c",
+            "constants/offsets/*.c",
+            "helpers/*.c",
+            "helpers/network/*.c",
+            "hooks/*.c",
+            "hooks/network/*.c",
+            "structs/*.c",
+            "tests/*.c",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)
+
 # bpf_maps_generator (//bazel/rules/cws_codegen:defs.bzl) consumes maps.h directly.
 exports_files(
     ["maps.h"],

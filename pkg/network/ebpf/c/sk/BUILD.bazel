@@ -10,6 +10,15 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "c_sources",
+    srcs = glob([
+        "*.c",
+        "*.h",
+    ]),
+    visibility = ["//pkg/ebpf:__pkg__"],
+)
+
 ebpf_program_suite(
     name = "sk_tracer",
     src = "sk_tracer.c",
