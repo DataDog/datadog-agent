@@ -1,0 +1,41 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "quota",
+    srcs = [
+        "enforcer.go",
+        "index.go",
+        "rule.go",
+        "scope.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/logs-library/quota",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/telemetry/def",
+        "//comp/logs-library/metrics",
+        "//pkg/logs/message",
+        "//pkg/logs/sources",
+    ],
+)
+
+dd_agent_go_test(
+    name = "quota_test",
+    srcs = [
+        "bench_test.go",
+        "enforcer_test.go",
+        "match_test.go",
+        "rule_test.go",
+        "scope_test.go",
+    ],
+    embed = [":quota"],
+    deps = [
+        "//comp/logs-library/metrics",
+        "//comp/logs-library/tagfilter",
+        "//comp/logs/agent/config",
+        "//pkg/logs/message",
+        "//pkg/logs/sources",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

@@ -7,6 +7,7 @@ package processor
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"testing"
 	"time"
@@ -15,7 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
+	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
+	"github.com/DataDog/datadog-agent/comp/logs-library/tagfilter"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
@@ -475,6 +479,47 @@ func BenchmarkMaskSequences(b *testing.B) {
 
 }
 
+// quotaProcessor returns a processor with filters and encoder whose enforcer holds one quota on scope, with
+// hostTags for hostname, and its output channel.
+func quotaProcessor(t *testing.T, filters *tagfilter.Filters, encoder Encoder, scope string, hostTags []string, hostname string) (*Processor, chan *message.Message) {
+	out := make(chan *message.Message, 10)
+	p := New(nil, make(chan *message.Message), out, nil, filters, encoder, &diagnostic.NoopMessageReceiver{},
+		nil, metrics.NewNoopPipelineMonitor("0"), "0")
+	e := quota.NewEnforcer()
+	p.SetQuotaEnforcer(e)
+	res := e.UpdateWithHostTags(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"q","tag_scope_query":%q,"expires_at":%d}]}`,
+		scope, time.Now().Add(time.Hour).Unix())}, hostTags, hostname)
+	require.NoError(t, res["q"])
+	return p, out
+}
+
+func TestQuotaDrops(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		scope   string
+		exclude []string
+		kept    []string // the sources of the logs sent on
+	}{
+		{"matching tag", "team:payments", nil, []string{"redis", ""}},
+		{"filtered tag doesn't match", "team:payments", []string{"team:*"}, []string{"nginx", "redis", ""}},
+		{"empty scope drops all", "", []string{"team:*", "source:*"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			filters, report := tagfilter.Compile(nil, c.exclude)
+			require.Empty(t, report.Rejected)
+			p, out := quotaProcessor(t, filters, PassthroughEncoder, c.scope, nil, "")
+			for _, cfg := range []*config.LogsConfig{{Source: "nginx", Tags: []string{"team:payments"}}, {Source: "redis"}, {}} {
+				p.processMessage(newMessage([]byte("a"), sources.NewLogSource("", cfg), ""))
+			}
+			var kept []string
+			for len(out) > 0 {
+				kept = append(kept, (<-out).Origin.Source())
+			}
+			assert.Equal(t, c.kept, kept)
+		})
+	}
+}
+
 func TestExcludeTruncated(t *testing.T) {
 	p := &Processor{}
 	assert := assert.New(t)
@@ -684,6 +729,97 @@ func TestRemapSource_EscapedDotPath(t *testing.T) {
 		assert.True(shouldProcess)
 		assert.Equal("fallback", msg.Origin.Source())
 	})
+}
+
+func TestQuotaMatchesRemappedSource(t *testing.T) {
+	for _, c := range []struct {
+		scope string
+		want  int
+	}{{"NOT source:pan", 1}, {"source:pan", 0}} {
+		p, out := quotaProcessor(t, nil, PassthroughEncoder, c.scope, nil, "")
+		src := sources.NewLogSource("", &config.LogsConfig{
+			Source: "syslog_fallback",
+			ProcessingRules: []*config.ProcessingRule{{Type: config.RemapSource, Name: "r",
+				Matching: []*config.SourceMatchEntry{{Attribute: "vendor", Value: "palo", NewSource: "pan"}}}},
+		})
+		sc := &message.BasicStructuredContent{Data: map[string]interface{}{"message": "x", "vendor": "palo"}}
+		p.processMessage(message.NewStructuredMessage(sc, message.NewOrigin(src), "", 0))
+		assert.Len(t, out, c.want, c.scope)
+	}
+}
+
+func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
+	forwarded := []byte("<14>1 2026-12-08T00:00:00Z origin-host app - - - hello")
+	for _, c := range []struct {
+		name    string
+		encoder Encoder
+		line    []byte
+		scope   string
+		dropped bool
+	}{
+		{"raw forwarded line has no relay host tags", NewRawEncoder(false), forwarded, "team:relay", false},
+		{"raw forwarded line matches its own host", NewRawEncoder(false), forwarded, "host:origin-host", true},
+		{"raw forwarded line kept by negated host", NewRawEncoder(false), forwarded, "NOT host:origin-host", false},
+		{"raw line without header is local", NewRawEncoder(false), []byte("hello"), "team:relay", true},
+		{"json forwarded line is local", NewJSONEncoder(false), forwarded, "team:relay", true},
+		{"json forwarded line does not match its header host", NewJSONEncoder(false), forwarded, "host:origin-host", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, out := quotaProcessor(t, nil, c.encoder, c.scope, []string{"team:relay"}, "relay-host")
+			p.processMessage(newMessage(c.line, sources.NewLogSource("", &config.LogsConfig{Source: "syslog"}), ""))
+			assert.Equal(t, c.dropped, len(out) == 0)
+		})
+	}
+}
+
+// A dropped log counts the uncompressed bytes it would have been sent with, not its raw source bytes.
+func TestQuotaDroppedBytesAreSentSize(t *testing.T) {
+	dockerLine := `{"log":"password=hunter2 hello\n","stream":"stdout","time":"2026-12-09T10:00:00.000000000Z"}` + "\n"
+	mask := &config.ProcessingRule{Type: config.MaskSequences, Name: "m", Pattern: `password=\S+`, ReplacePlaceholder: "password=***"}
+	require.NoError(t, config.CompileProcessingRules([]*config.ProcessingRule{mask}))
+	src := sources.NewLogSource("", &config.LogsConfig{Source: "nginx", ProcessingRules: []*config.ProcessingRule{mask}})
+	// What the docker parser hands the processor: the content without its wrapper, RawDataLen the framed line.
+	newDockerMsg := func() *message.Message {
+		msg := message.NewMessageWithSource([]byte("password=hunter2 hello"), message.StatusInfo, src, 0)
+		msg.RawDataLen = len(dockerLine)
+		return msg
+	}
+	for name, encoder := range map[string]Encoder{"json": NewJSONEncoder(false), "raw": NewRawEncoder(false), "proto": ProtoEncoder} {
+		t.Run(name, func(t *testing.T) {
+			sent := New(nil, nil, make(chan *message.Message, 1), nil, nil, encoder, &diagnostic.NoopMessageReceiver{},
+				nil, metrics.NewNoopPipelineMonitor("0"), "0")
+			sent.processMessage(newDockerMsg())
+			want := len((<-sent.outputChan).GetContent())
+
+			e := quota.NewEnforcer()
+			res := e.Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[{"id":"sent-size-%s","tag_scope_query":"source:nginx","expires_at":%d}]}`,
+				name, time.Now().Add(time.Hour).Unix())})
+			require.NoError(t, res["q"])
+			p := New(nil, nil, make(chan *message.Message, 1), nil, nil, encoder, &diagnostic.NoopMessageReceiver{},
+				nil, metrics.NewNoopPipelineMonitor("0"), "0")
+			p.SetQuotaEnforcer(e)
+			p.processMessage(newDockerMsg())
+			require.Empty(t, p.outputChan)
+
+			_, configs := e.Status()
+			assert.EqualValues(t, want, configs[0].Quotas[0].DroppedBytes)
+			assert.NotEqualValues(t, len(dockerLine), configs[0].Quotas[0].DroppedBytes)
+		})
+	}
+}
+
+func TestRFC5424Hostname(t *testing.T) {
+	for line, want := range map[string]string{
+		"<14>1 2026-12-08T00:00:00Z origin-host app - - - hello": "origin-host",
+		"<14>1 2026-12-08T00:00:00Z origin-host":                 "origin-host",
+		"<14>1 2026-12-08T00:00:00Z - app - - - hello":           "",
+		"<14>1 2026-12-08T00:00:00Z":                             "",
+		"hello world, not syslog":                                "",
+	} {
+		h, ok := rfc5424Hostname([]byte(line))
+		assert.Equal(t, want, h, line)
+		assert.Equal(t, want != "", ok, line)
+	}
 }
 
 type routingTestEncoder struct {
