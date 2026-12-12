@@ -94,6 +94,9 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
 
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
+
+    // Merge offered_pq_groups bitmask
+    this->offered_pq_groups |= that->offered_pq_groups;
 }
 
 // take_tls_tags updates the connection's TLS tags from a tuple's view of a handshake. A view of a handshake the
@@ -265,11 +268,12 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
     __u32 packets_out, __u32 packets_in, packet_count_increment_t segs_type, struct sock *sk) {
     conn_stats_ts_t *val = NULL;
     val = get_conn_stats(t, sk);
+    // The 4.4 verifier marks only the checked register as non-null, not a copy taken before the check, so make the
+    // compiler check the register it keeps and take its copies of val after the check.
+    barrier_var(val);
     if (!val) {
         return;
     }
-    // The 4.4 verifier marks only the checked register as non-null, not a copy spilled before the check, so make the
-    // compiler take its copies of val after the check.
     barrier_var(val);
 
     SSL_report_cert(val);
