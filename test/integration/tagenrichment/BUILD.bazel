@@ -1,0 +1,59 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "tagenrichment",
+    srcs = ["harness.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/integration/tagenrichment",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/aggregator/demultiplexer/impl",
+        "//comp/core/config",
+        "//comp/core/hostname/hostnameimpl",
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
+        "//comp/core/secrets/def",
+        "//comp/core/secrets/mock",
+        "//comp/core/tagger/def",
+        "//comp/core/tagger/fx",
+        "//comp/core/tagger/types",
+        "//comp/core/telemetry/mock",
+        "//comp/core/workloadmeta/def",
+        "//comp/core/workloadmeta/fx-mock",
+        "//comp/core/workloadmeta/mock",
+        "//comp/filterlist/fx-mock",
+        "//comp/forwarder/defaultforwarder/def",
+        "//comp/forwarder/defaultforwarder/fx",
+        "//comp/forwarder/eventplatform/mock",
+        "//comp/forwarder/orchestrator/mock",
+        "//comp/haagent/mock",
+        "//comp/serializer/metricscompression/fx",
+        "//pkg/aggregator",
+        "//pkg/config/mock",
+        "//pkg/util/fxutil",
+        "//test/fakeintake/client",
+        "//test/fakeintake/server",
+        "@com_github_stretchr_testify//require",
+        "@org_uber_go_fx//:fx",
+    ],
+)
+
+dd_agent_go_test(
+    name = "tagenrichment_test",
+    size = "small",
+    srcs = [
+        "config_test.go",
+        "nginx_test.go",
+    ],
+    embed = [":tagenrichment"],
+    deps = [
+        "//comp/core/tagger/types",
+        "//comp/core/workloadmeta/def",
+        "//pkg/util/kubernetes",
+        "//test/fakeintake/aggregator",
+        "//test/fakeintake/client",
+        "@com_github_samber_lo//:lo",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
