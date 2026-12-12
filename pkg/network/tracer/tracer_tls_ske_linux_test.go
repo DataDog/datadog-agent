@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	usmtestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/http/testutil"
@@ -123,13 +124,20 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			require.True(t, found, "no TLS tags for the connection")
 			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
 			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
-			assert.Equal(t, tt.pending, skeWalkPending(t, tr, serverPort, clientPort), "walk pending")
-			for _, counter := range skeOutcomeCounters {
-				if tt.outcome != nil && counter.name == tt.outcome.name {
-					assert.Equal(t, counter.get(before)+max(tt.walks, 1), counter.get(after), "telemetry counter %s", counter.name)
-				} else {
-					assert.Equal(t, counter.get(before), counter.get(after), "telemetry counter %s grew", counter.name)
-				}
+			pending, found := skeWalkPending(t, tr, serverPort, clientPort)
+			assert.Equal(t, tt.pending, found, "walk pending")
+			if found {
+				// The map cleaner drops entries by their start time.
+				now, err := ddebpf.NowNanoseconds()
+				require.NoError(t, err)
+				assert.NotZero(t, pending.Started, "pending walk start time")
+				assert.LessOrEqual(t, now-int64(pending.Started), time.Minute.Nanoseconds(), "pending walk start time is old")
+				assert.GreaterOrEqual(t, now, int64(pending.Started), "pending walk start time is in the future")
+			}
+			// The counters are host-wide and the classifier sees live traffic too, so only the expected outcome is
+			// checked, and as a lower bound.
+			if tt.outcome != nil {
+				assert.GreaterOrEqual(t, tt.outcome.get(after), tt.outcome.get(before)+max(tt.walks, 1), "telemetry counter %s", tt.outcome.name)
 			}
 			if tt.continued {
 				assert.Greater(t, serverFlightContinuedCntr.get(after), serverFlightContinuedCntr.get(before), "telemetry counter %s did not grow", serverFlightContinuedCntr.name)
@@ -175,7 +183,11 @@ func skeWalkTests() []skeWalkTest {
 	skeMessage := skeRecord + tlsRecordHeaderLen
 	skeBody := skeMessage + tlsHandshakeHeaderLen
 	whole := func(flight []byte) [][2]int { return [][2]int{{0, len(flight)}} }
-	dheFlightLen := len(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done))
+	dheFlight := recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done)
+	dheFlightLen := len(dheFlight)
+	// Short records, cut so the first segment uses up more than one call's steps and the walk then goes on in the
+	// next one
+	shortRecords := fragmentedRecords(100, hello, certificateMessage(2400), p256, done)
 	// Two cuts in the Certificate, so the ServerKeyExchange is in the third segment
 	firstCut, secondCut := skeRecord/2, skeRecord-64
 
@@ -381,6 +393,14 @@ func skeWalkTests() []skeWalkTest {
 			outcome:  parsed,
 		},
 		{
+			name:      "Short-Records-Continue-In-Next-Segment",
+			flight:    shortRecords,
+			segments:  cuts(shortRecords, 1300),
+			group:     uint16(tls.CurveP256),
+			outcome:   parsed,
+			continued: true,
+		},
+		{
 			// The calls on one segment are bounded too.
 			name:     "Too-Many-Steps-In-A-Segment",
 			flight:   fragmentedRecords(30, hello, certificateMessage(tlsFlightMaxStepsPerSegment*(tlsFlightMaxReentries+1)*30), p256, done),
@@ -393,6 +413,24 @@ func skeWalkTests() []skeWalkTest {
 			flight:   recordPerMessage(hello, cert, done),
 			segments: [][2]int{{0, len(recordPerMessage(hello, cert, done))}, {0, len(recordPerMessage(hello, cert, done))}},
 			outcome:  absent,
+		},
+		{
+			// A retransmit of the ServerHello segment merged with what follows it goes on from where the walk is.
+			name:      "ServerHello-Retransmit-Merged-With-The-Rest",
+			flight:    perMessage,
+			segments:  [][2]int{{0, firstCut}, {0, len(perMessage)}},
+			group:     uint16(tls.CurveP256),
+			outcome:   parsed,
+			continued: true,
+		},
+		{
+			// The pending walk of a connection that went away without closing doesn't stop the next connection's.
+			name:         "Tuple-Reuse-With-A-Walk-Pending",
+			flight:       slices.Concat(dheFlight, perMessage),
+			segments:     [][2]int{{0, firstCut}, {dheFlightLen, dheFlightLen + len(perMessage)}},
+			clientHellos: map[int][]byte{0: dheClientHello(0x3e), 1: dheClientHello(0x3f)},
+			group:        uint16(tls.CurveP256),
+			outcome:      parsed,
 		},
 		{
 			// A new connection on the tuple, told by its ClientHello random, gets its own walk and none of the
@@ -523,20 +561,20 @@ func skeWalkTags(t *testing.T, tr *Tracer, a, b uint16) (netebpf.TLSTags, bool) 
 	return netebpf.TLSTags{}, false
 }
 
-// skeWalkPending reports whether a server flight walk is pending for the connection between the two ports.
-func skeWalkPending(t *testing.T, tr *Tracer, a, b uint16) bool {
+// skeWalkPending returns the continuation entry of the connection between the two ports, if a walk is pending.
+func skeWalkPending(t *testing.T, tr *Tracer, a, b uint16) (netebpf.TLSHandshakeContinuation, bool) {
 	m, err := tr.GetMap(probes.TLSHandshakeContinuationMap)
 	require.NoError(t, err)
 	var key netebpf.ConnTuple
-	value := make([]byte, m.ValueSize())
+	var value netebpf.TLSHandshakeContinuation
 	it := m.Iterate()
-	for it.Next(&key, value) {
+	for it.Next(&key, &value) {
 		if matchesPorts(key, a, b) {
-			return true
+			return value, true
 		}
 	}
 	require.NoError(t, it.Err())
-	return false
+	return netebpf.TLSHandshakeContinuation{}, false
 }
 
 // deleteSKEWalkState deletes what the classifier stored for the connection between the two ports, which never

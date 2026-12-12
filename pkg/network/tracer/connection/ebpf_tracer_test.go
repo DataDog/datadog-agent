@@ -501,3 +501,22 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestTLSContinuationExpired(t *testing.T) {
+	now := 10 * tlsHandshakeContinuationTTL
+	for _, tt := range []struct {
+		name    string
+		started int64
+		expired bool
+	}{
+		{"older-than-ttl", now - tlsHandshakeContinuationTTL - 1, true},
+		{"at-ttl", now - tlsHandshakeContinuationTTL, false},
+		{"fresh", now - 1, false},
+		{"no-start-time", 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			val := netebpf.TLSHandshakeContinuation{Started: uint64(tt.started)}
+			assert.Equal(t, tt.expired, tlsContinuationExpired(now, val))
+		})
+	}
+}

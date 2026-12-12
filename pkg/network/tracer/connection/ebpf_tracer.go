@@ -1299,9 +1299,15 @@ func (t *ebpfTracer) setupTLSContinuationMapCleaner(m *manager.Manager) {
 		return
 	}
 	cleaner.Start(time.Second*31, nil, nil, func(now int64, _ netebpf.ConnTuple, val netebpf.TLSHandshakeContinuation) bool {
-		started := int64(val.Started)
-		return started > 0 && now-started > tlsHandshakeContinuationTTL
+		return tlsContinuationExpired(now, val)
 	})
 
 	t.TLSContinuationCleaner = cleaner
+}
+
+// tlsContinuationExpired reports whether a TLS handshake continuation, at monotonic time now, started longer than
+// the TTL ago. An entry without a start time is left to the connection close.
+func tlsContinuationExpired(now int64, val netebpf.TLSHandshakeContinuation) bool {
+	started := int64(val.Started)
+	return started > 0 && now-started > tlsHandshakeContinuationTTL
 }

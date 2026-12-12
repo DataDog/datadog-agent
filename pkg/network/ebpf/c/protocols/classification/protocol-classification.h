@@ -573,12 +573,10 @@ __maybe_unused static __always_inline void end_tls_server_flight(conn_tuple_t *n
 // start_tls_server_flight starts the walk of a TLS 1.2 server flight from the end of its ServerHello to the
 // ServerKeyExchange, in this segment if the flight goes on in it.
 __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_hello_bounds_t *bounds, __u8 key_exchange) {
+    // A server flight entry left here is from an earlier connection on the tuple, since copies of this ServerHello
+    // don't get here, and is replaced.
     tls_handshake_continuation_t *existing = bpf_map_lookup_elem(&tls_handshake_continuation, normalized_tup);
-    if (existing) {
-        if (existing->kind == TLS_CONTINUATION_SERVER_FLIGHT) {
-            // A copy of the ServerHello whose flight is being walked
-            return;
-        }
+    if (existing && existing->kind != TLS_CONTINUATION_SERVER_FLIGHT) {
         // The server answered, so the rest of the ClientHello was missed
         count_tls_hello_status(TLS_HELLO_TRUNCATED);
     }
@@ -636,8 +634,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
         return;
     }
     __u8 key_exchange = tls12_key_exchange(tls_info->info.cipher_suite);
-    // Nothing to do either if a copy of this ServerHello already started a walk, whether or not it ended.
-    if (key_exchange == TLS_KEY_EXCHANGE_NONE || tls_info->server_flight_walked) {
+    if (key_exchange == TLS_KEY_EXCHANGE_NONE) {
+        return;
+    }
+    if (tls_info->server_flight_walked) {
+        // A copy of this ServerHello, which may hold flight bytes not walked yet, such as a retransmit merged with
+        // what follows. The walk, if still going, goes on from its next byte.
+        classification_ctx->tls_flight_reentries = 0;
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
         return;
     }
     tls_info->server_flight_walked = 1;
