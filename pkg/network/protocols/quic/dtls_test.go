@@ -453,8 +453,8 @@ func TestDTLSEvictsOldest(t *testing.T) {
 	// handed over once, for the caller to mark done in the kernel
 	assert.Equal(t, []int{1}, tr.TakeEvicted())
 	assert.Empty(t, tr.TakeEvicted())
-	// copies queued before the kernel read it was done are ignored
-	assert.Equal(t, Result{}, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)))
+	// copies queued before the kernel read it was done, even of a hello, don't start it again
+	assert.Equal(t, Result{}, tr.Datagram(1, false, hello, now.Add(3*time.Millisecond)))
 	assert.Equal(t, 2, tr.Len())
 	_, ok = tr.flows[1]
 	assert.False(t, ok)

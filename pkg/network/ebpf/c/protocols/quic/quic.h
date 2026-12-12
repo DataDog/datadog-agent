@@ -41,6 +41,8 @@
 // A ClientHello's fixed fields: version, random, empty session ID and cookie, one cipher suite, and one compression
 // method.
 #define DTLS_MIN_CLIENT_HELLO 42
+// A ClientHello's message_seq is 0, or 1 when it is resent after a HelloVerifyRequest or HelloRetryRequest
+#define DTLS_MAX_HELLO_SEQ 1
 
 // quic_new_flow_allowed takes a token from the protocol's new flows per second limit.
 static __always_inline bool quic_new_flow_allowed(__u64 now, bool is_quic) {
@@ -89,8 +91,9 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
 }
 
 // is_dtls_handshake matches an epoch 0 DTLS 1.0, 1.2, or 1.3 handshake record, where the hellos are sent. It reports
-// whether the record starts a ClientHello that can start a flow: its first fragment, at least a minimal hello long, in
-// a record that fits the datagram. Any of these alone spends a new-flow token, so short look-alikes don't.
+// whether the record starts a ClientHello that can start a flow: its first fragment, with a message_seq a hello has, at
+// least a minimal hello long, in a record that fits the datagram. Userspace reads nothing else, so anything else would
+// spend a new-flow token and budget copies on a flow it never marks done.
 static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, __u32 payload_len, bool *client_hello) {
     __u8 hdr[DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER] = {0};
     if (bpf_skb_load_bytes(skb, off, hdr, DTLS_RECORD_HEADER + 1) < 0) {
@@ -110,9 +113,10 @@ static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, 
         return true;
     }
     __u32 record_len = (__u32)hdr[11] << 8 | hdr[12];
+    __u32 message_seq = (__u32)hdr[17] << 8 | hdr[18];
     __u32 frag_off = (__u32)hdr[19] << 16 | (__u32)hdr[20] << 8 | hdr[21];
     __u32 frag_len = (__u32)hdr[22] << 16 | (__u32)hdr[23] << 8 | hdr[24];
-    *client_hello = frag_off == 0 && frag_len >= DTLS_MIN_CLIENT_HELLO && DTLS_HANDSHAKE_HEADER + frag_len <= record_len &&
+    *client_hello = message_seq <= DTLS_MAX_HELLO_SEQ && frag_off == 0 && frag_len >= DTLS_MIN_CLIENT_HELLO && DTLS_HANDSHAKE_HEADER + frag_len <= record_len &&
                     DTLS_RECORD_HEADER + record_len <= payload_len;
     return true;
 }

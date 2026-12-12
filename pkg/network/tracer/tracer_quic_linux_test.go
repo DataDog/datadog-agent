@@ -259,6 +259,8 @@ func (s *TracerSuite) TestDTLSTLSTagsIgnoreLookalikes() {
 		}
 	}
 	require.NotNil(t, laterFragment)
+	laterMessage := clientHelloLookalike(67, 0, 55, 80)
+	laterMessage[18] = 2 // message_seq
 	tests := []struct {
 		name    string
 		payload []byte
@@ -269,6 +271,7 @@ func (s *TracerSuite) TestDTLSTLSTagsIgnoreLookalikes() {
 		{"fragment shorter than a hello", clientHelloLookalike(67, 0, 10, 80), false},
 		{"record past the datagram", clientHelloLookalike(200, 0, 60, 80), false},
 		{"fragment past the record", clientHelloLookalike(67, 0, 60, 80), false},
+		{"message_seq no hello has", laterMessage, false},
 		// the control: the kernel can't tell it from a real ClientHello
 		{"fits", clientHelloLookalike(67, 0, 55, 80), true},
 	}

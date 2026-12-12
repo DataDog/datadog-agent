@@ -116,6 +116,25 @@ func TestMonitorMarksEvictedDTLSDone(t *testing.T) {
 	assert.Equal(t, 1, m.dtls.Len())
 }
 
+// A flow over the monitor's share of the connection maps is forgotten and marked done, not tagged.
+func TestMonitorSharedMapsFullDTLS(t *testing.T) {
+	m := newTestMonitor(t, 4)
+	m.maxWritten = 0
+	key := testTuple(50004)
+	for _, d := range DTLSCapture(t, DTLSCaptures[0].Name) {
+		handleDatagram(m, key, !d.FromClient, d.Payload)
+		if markedDone(m, key) {
+			break
+		}
+	}
+	assert.True(t, markedDone(m, key))
+	assert.Zero(t, m.dtls.Len())
+	var tags netebpf.TLSTagsWrapper
+	assert.Error(t, m.tags.Lookup(&key, &tags))
+	var stack netebpf.ProtocolStackWrapper
+	assert.Error(t, m.protocols.Lookup(&key, &stack))
+}
+
 // Each protocol's new flows per second limit is lower for small connection maps, halved when both protocols are on,
 // and at least 1.
 func TestNewFlowsPerSecond(t *testing.T) {
