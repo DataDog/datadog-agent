@@ -277,12 +277,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         }
         if (tls_hdr.content_type != TLS_HANDSHAKE) {
             // There are no handshake tags to extract, but the header of a TLS 1.0 or 1.1 application data record shows
-            // the version. The server program records it, to keep this program within its size budget (see
-            // TestProtocolClassifierEntrySize).
-            if (tls_version_from_record(&tls_hdr) != 0) {
-                bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
-            }
-            return;
+            // the version. The server program checks for it, to keep this program within its size budget (see
+            // TestProtocolClassifierEntrySize). This runs once per connection, on the record that classifies it as TLS.
+            tail_prog = CLASSIFICATION_TLS_SERVER_PROG;
+            goto tail_call;
         }
 
         // Parse TLS handshake payload
@@ -570,14 +568,17 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (!classification_ctx) {
         return;
     }
-    // The entry program also sends TLS 1.0 and 1.1 application data records here.
+    // The entry program also sends the first non-handshake record of a connection here, for its version.
     tls_record_header_t tls_hdr;
-    if (read_tls_record_header(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, &tls_hdr)) {
+    if (!read_tls_record_header(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, &tls_hdr)) {
+        return;
+    }
+    if (tls_hdr.content_type != TLS_HANDSHAKE) {
         const __u16 version = tls_version_from_record(&tls_hdr);
         if (version != 0) {
             set_tls_version_from_record(classification_ctx, version);
-            return;
         }
+        return;
     }
     tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
     if (!tls_info) {
