@@ -12,6 +12,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/fleet/installer/env",
+        "//pkg/privateactionrunner/adapters/config",
         "//pkg/privateactionrunner/adapters/logging",
         "//pkg/privateactionrunner/adapters/rcclient",
         "//pkg/privateactionrunner/bundle-support/authoredscripts",
@@ -33,6 +34,7 @@ dd_agent_go_test(
     embed = [":authoredscripts"],
     deps = [
         "//pkg/config/remote/client/mock",
+        "//pkg/privateactionrunner/adapters/config",
         "//pkg/remoteconfig/state",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

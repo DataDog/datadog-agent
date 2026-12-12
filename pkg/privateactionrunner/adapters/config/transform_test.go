@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -244,6 +245,36 @@ func TestFromDDConfigActionTimeouts(t *testing.T) {
 			require.Equal(t, tc.wantDefault, cfg.TaskTimeoutSeconds)
 			require.NotNil(t, cfg.MaxTaskTimeoutSeconds)
 			require.Equal(t, tc.wantCeiling, *cfg.MaxTaskTimeoutSeconds)
+		})
+	}
+}
+
+func TestFromDDConfigManagedScriptsMaxCacheSize(t *testing.T) {
+	ptrInt64 := func(v int64) *int64 { return &v }
+	for _, tc := range []struct {
+		name      string
+		sizeMiB   *int64
+		wantBytes int64
+		wantError bool
+	}{
+		{name: "unset defaults to 4 GiB", wantBytes: int64(4 << 30)},
+		{name: "custom size in MiB", sizeMiB: ptrInt64(512), wantBytes: int64(512 << 20)},
+		{name: "zero disables eviction", sizeMiB: ptrInt64(0), wantBytes: 0},
+		{name: "negative disables eviction", sizeMiB: ptrInt64(-10), wantBytes: 0},
+		{name: "overflow rejected", sizeMiB: ptrInt64(math.MaxInt64/(1<<20) + 1), wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockConfig := configmock.New(t)
+			if tc.sizeMiB != nil {
+				mockConfig.SetInTest(par.ManagedScriptsMaxCacheSizeMiB, *tc.sizeMiB)
+			}
+			cfg, err := FromDDConfig(mockConfig, nil)
+			if tc.wantError {
+				require.ErrorContains(t, err, par.ManagedScriptsMaxCacheSizeMiB)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantBytes, cfg.ManagedScriptsMaxCacheBytes)
 		})
 	}
 }

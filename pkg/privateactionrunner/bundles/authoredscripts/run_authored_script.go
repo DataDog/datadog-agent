@@ -9,9 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
 	installerenv "github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
 	authoredscriptsoci "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts/oci"
@@ -28,15 +28,15 @@ type RunAuthoredScriptHandler struct {
 }
 
 // NewRunAuthoredScriptHandler prepares authored-script execution.
-func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, agentHTTPClient *http.Client) *RunAuthoredScriptHandler {
+func NewRunAuthoredScriptHandler(catalog authoredscriptssupport.Catalog, cfg *config.Config) *RunAuthoredScriptHandler {
 	handler := &RunAuthoredScriptHandler{
 		catalog: catalog,
 	}
 
 	environment := installerenv.FromEnv()
-	materializer, err := authoredscriptsoci.NewMaterializer(environment, agentHTTPClient)
+	materializer, err := authoredscriptsoci.NewMaterializer(environment, cfg.AgentHTTPClient)
 	if err == nil {
-		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer)
+		handler.artifactResolver, err = authoredscriptssupport.NewDefaultArtifactResolver(materializer, cfg.ManagedScriptsMaxCacheBytes)
 	}
 	handler.artifactResolverInitErr = err
 	return handler

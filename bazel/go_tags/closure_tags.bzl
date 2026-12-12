@@ -1556,7 +1556,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/httpclient": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/scriptprocess": ["test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/authoredscripts": ["goexperiment.systemcrypto", "requirefips", "test"],
+    "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/authoredscripts": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/helm": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/http": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/jenkins": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],

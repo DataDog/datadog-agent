@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 
 func TestAuthoredScriptsGetAction(t *testing.T) {
 	client := rcmock.New()
-	bundle, err := NewAuthoredScripts(client, http.DefaultClient)
+	bundle, err := NewAuthoredScripts(client, &config.Config{AgentHTTPClient: http.DefaultClient})
 	require.NoError(t, err)
 	require.Positive(t, client.Subscribers(state.ProductUpdaterCatalogDD))
 
