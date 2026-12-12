@@ -95,7 +95,7 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 		return Processing{Handlers: r.NewHandlers(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
 	isGeneric := !r.IsCustomResource()
-	return Processing{Handlers: &k8sProcessors.CRHandlers{IsGenericResource: isGeneric}, IsGeneric: isGeneric}
+	return Processing{Handlers: &k8sProcessors.CRHandlers{IsGenericResource: isGeneric, Tagger: d.Tagger}, IsGeneric: isGeneric}
 }
 
 // NewInformer returns the informer that watches a version of the resource.

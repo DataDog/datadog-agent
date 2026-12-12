@@ -19,7 +19,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
-	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 )
@@ -123,8 +122,8 @@ func (d *DiscoveryCollector) SetCache(cache DiscoveryCache) {
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string) (collectors.K8sCollector, error) {
-	collector, err := d.DiscoverCRDResource(resource, groupVersion)
+func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (collectors.K8sCollector, error) {
+	collector, err := d.DiscoverCRDResource(resource, groupVersion, collectorInventory)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +140,7 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (collectors.K8sCollector, error) {
+func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (collectors.K8sCollector, error) {
 	var kind string
 	for _, list := range d.cache.Resources {
 		if list.GroupVersion != groupVersion {
@@ -159,7 +158,7 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 	if err != nil {
 		return nil, err
 	}
-	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}))
+	return d.isSupportCollector(collectorInventory.CustomResourceCollector(entry))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
