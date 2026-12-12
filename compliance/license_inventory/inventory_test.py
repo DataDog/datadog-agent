@@ -8,6 +8,7 @@ import unittest
 
 from src.main.protobuf import analysis_v2_pb2, build_pb2
 
+from compliance.license_inventory import declared as declared_lib
 from compliance.license_inventory import graph as graph_lib
 from compliance.license_inventory import inventory
 
@@ -111,14 +112,94 @@ class InventoryTest(unittest.TestCase):
         self.assertIn('<span class="pill strong">GPL-2.0-or-later</span>', page)
         self.assertIn('<td class="target mono">@blob//:blob.bin</td>', page)
 
+    def _declarations(self, mixed_kind, lgpl_kind):
+        """The declared.bzl aspect output declaring @mixed and @lgpl with the given SPDX kinds.
+
+        self.tmp is the execution root, so the license texts are at external/<repo>+/.
+        """
+        targets, kinds = {}, {}
+        for repo, target, kind, text in (
+            ("mixed", "@@mixed+//src:mixed", mixed_kind, "external/mixed+/LICENSE"),
+            ("lgpl", "@@lgpl+//:lgpl", lgpl_kind, "external/lgpl+/COPYING"),
+        ):
+            license_json = f"bazel-out/bin/{repo}/license.package-attribute.json"
+            metadata_json = f"bazel-out/bin/{repo}/package_metadata.package-metadata.json"
+            _write(
+                os.path.join(self.tmp, license_json),
+                json.dumps({"kind": {"identifier": kind, "name": kind}, "label": f"@{repo}//:license", "text": text}),
+            )
+            _write(
+                os.path.join(self.tmp, metadata_json),
+                json.dumps(
+                    {
+                        "attributes": {"build.bazel.attribute.license": license_json},
+                        "label": f"@{repo}//:package_metadata",
+                        "purl": f"pkg:generic/{repo}",
+                    }
+                ),
+            )
+            targets[target] = [metadata_json]
+            kinds[metadata_json] = "package_metadata"
+        path = os.path.join(self.tmp, "bin.declared_licenses.json")
+        _write(path, json.dumps({"root": "@@//pkg:bin", "targets": targets, "kinds": kinds}))
+        return declared_lib.Declarations.from_aspect_files([path], self.tmp, {"mixed": "mixed+", "lgpl": "lgpl+"})
+
+    def _declared_rows(self, mixed_kind, lgpl_kind):
+        graph = graph_lib.Graph.from_cquery_result(self._cquery())
+        edges, units = inventory.scan(graph, ["//pkg:bin"])
+        inventory.attach_declarations(units, self._declarations(mixed_kind, lgpl_kind))
+        return [
+            (r["external_target"], r["license"], r["status"], r["files"]) for r in inventory.report_rows(edges, units)
+        ]
+
+    def test_declarations_replace_scanned_findings(self):
+        # @mixed declared MIT (its LICENSE agrees), but gpl.c's own header says GPL: reported.
+        # @lgpl declared LGPL-2.1: a declared copyleft license is still listed.
+        self.assertEqual(
+            self._declared_rows("MIT", "LGPL-2.1-only"),
+            [
+                ("@lgpl//:lgpl", "LGPL-2.1-only", inventory.DECLARED, "all 1 files"),
+                ("@mixed//src:mixed", "GPL-2.0-or-later", inventory.FILE_DIFFERS, "src/gpl.c"),
+            ],
+        )
+
+    def test_declaration_that_its_text_contradicts(self):
+        # @lgpl declared MIT, but COPYING is the LGPL-2.1, which is not a choice of licenses.
+        rows = self._declared_rows("GPL-2.0-or-later", "MIT")
+        # Reported once, under the license() target.
+        self.assertIn(("@lgpl//:license", "LGPL-2.1", inventory.TEXT_DIFFERS, "COPYING"), rows)
+        # @mixed declared GPL-2.0: gpl.c agrees, so only the declaration itself is listed.
+        self.assertIn(("@mixed//src:mixed", "GPL-2.0-or-later", inventory.DECLARED, "all 2 files"), rows)
+        self.assertNotIn(inventory.FILE_DIFFERS, [r[2] for r in rows if r[0] == "@mixed//src:mixed"])
+
     def test_main_with_saved_cquery_and_relative_paths(self):
         with open(os.path.join(self.tmp, "cquery.pb"), "wb") as f:
             f.write(self._cquery().SerializeToString())
+        _write(
+            os.path.join(self.tmp, "bin.declared_licenses.json"),
+            json.dumps({"root": "@@//pkg:bin", "targets": {}, "kinds": {}}),
+        )
+        _write(os.path.join(self.tmp, "repo_mapping.json"), json.dumps({"": ""}))
         old = os.environ.get("BUILD_WORKING_DIRECTORY")
         os.environ["BUILD_WORKING_DIRECTORY"] = self.tmp
         try:
             # Relative paths are resolved where `bazel run` started, and @@// roots match.
-            inventory.main(["--target", "@@//pkg:bin", "--out_dir", "out", "--cquery_output", "cquery.pb"])
+            inventory.main(
+                [
+                    "--target",
+                    "@@//pkg:bin",
+                    "--out_dir",
+                    "out",
+                    "--cquery_output",
+                    "cquery.pb",
+                    "--declarations",
+                    "bin.declared_licenses.json",
+                    "--execroot",
+                    self.tmp,
+                    "--repo_mapping",
+                    "repo_mapping.json",
+                ]
+            )
         finally:
             if old is None:
                 del os.environ["BUILD_WORKING_DIRECTORY"]

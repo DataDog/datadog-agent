@@ -13,18 +13,23 @@ bazel run //compliance/license_inventory -- \
     --target //packages/agent/linux:everything --out_dir /tmp/inventory
 ```
 
-Arguments after a second `--` go to `bazel cquery`, for example `-- --platforms=...`.
+Arguments after a second `--` go to `bazel cquery` and to the `bazel build` of step 5, for example `-- --platforms=...`.
 Linux targets must be analyzed on Linux (macOS has no Linux C++ toolchain to resolve).
 `--cquery_output FILE` reuses a saved `bazel cquery 'deps(...)'` result, run with the flags in `graph.CQUERY_FLAGS`.
-Relative `--out_dir` and `--cquery_output` paths are relative to where you ran `bazel run`.
+`--declarations FILE` (repeatable) reuses saved `*.declared_licenses.json` files from step 5, with `--execroot`
+the execution root their paths are relative to (default: `bazel info execution_root`).
+`--repo_mapping FILE` reuses a saved `repo_mapping.json` (default: `bazel mod dump_repo_mapping ''`).
+Relative `--out_dir`, `--cquery_output` and `--declarations` paths are relative to where you ran `bazel run`.
 
 Outputs in `--out_dir`:
 
 | file | content |
 |---|---|
 | `cquery.pb` | the cquery result, reusable with `--cquery_output` |
+| `declared_bep.json` | build events of the step 5 build, which name the `*.declared_licenses.json` files |
+| `repo_mapping.json` | the main repository's apparent names, used to match the aspects' canonical labels to cquery's |
 | `inventory.json` | every external target with each file's licenses, permissive ones included |
-| `report.csv` | one row per (external target, licenses found, lowest in-repo target), copyleft only |
+| `report.csv` | one row per (external target, licenses found, lowest in-repo target): copyleft, and declarations that disagree with the code |
 | `report.md` | the same rows for people, plus binary inputs that could not be scanned |
 | `report.html` | the same as one self-contained page, with a filter, ready to publish as a shareable page |
 
@@ -55,6 +60,23 @@ Outputs in `--out_dir`:
    the target; small groups list their files.
 4. For each flagged target, the lowest in-repo targets are the main-repository rules that reach it
    through external targets only.
+5. A `license()` declaration (in the `package_metadata` a rule's package sets) is the reviewed answer
+   for that target, including which side of a dual license we use. cquery `--noimplicit_deps` keeps the
+   `package_metadata` attribute value but not the edge, so the aspects in `declared.bzl` read them:
+   `bazel build <targets>` with `declared.ASPECT_FLAGS`. They walk the configured graph with
+   supply_chain_tools' traversal, as `license_csv` does, and write one `<root>.declared_licenses.json`
+   per root that maps each target to its `package_metadata` and `license()` files. A declared target
+   is reported only when:
+   - the declared license is copyleft (`declared`);
+   - the declared text reads as another license, and one of the two is copyleft (`declared, text differs`).
+     A text that offers the declared license as one choice agrees with it;
+   - a built file's own header names a copyleft license the declaration does not allow
+     (`declared, file differs`). Files that inherit from a license file are covered by the declaration.
+
+   An "-or-later" grant allows a later declared version (LGPL-2.0-or-later code under LGPL-2.1).
+   Targets without a declaration (`not declared`) are reported as in steps 2 and 3. Today only
+   hand-written `deps/` packages declare licenses: Go modules and Rust crates get a `package_metadata`
+   with a purl and no `license()`.
 
 Files in our own repository are not scanned yet.
 
