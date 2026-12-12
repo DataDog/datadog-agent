@@ -103,6 +103,15 @@ func WithDefenderOptions(opts ...defender.Option) ProvisionerOption {
 	}
 }
 
+// WithoutDefender leaves Windows Defender as the image configures it, instead of disabling it. Windows client images
+// turn on Tamper Protection, which makes disabling Defender fail.
+func WithoutDefender() ProvisionerOption {
+	return func(params *ProvisionerParams) error {
+		params.defenderOptions = nil
+		return nil
+	}
+}
+
 func getProvisionerParams(opts ...ProvisionerOption) *ProvisionerParams {
 	params := &ProvisionerParams{
 		name:               defaultVMName,
