@@ -106,6 +106,9 @@ func RootCmdRun(globalParams *GlobalParams) {
 	// Invoke the Agent
 	err = runAgent(context.Background(), globalParams)
 	if err != nil {
+		// procmgr runs without a console, so an initialization error written to
+		// stdout before the logger exists would otherwise be lost.
+		winutil.LogEventViewer(ServiceName, messagestrings.MSG_SERVICE_FAILED, err.Error())
 		// For compatibility with the previous cleanupAndExitHandler implementation, os.Exit() on error.
 		// This prevents runcmd.Run() from displaying the error.
 		os.Exit(1)

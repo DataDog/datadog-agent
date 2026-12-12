@@ -1081,7 +1081,7 @@ workflow:
         - cmd/**/*
         - pkg/**/*
         - comp/**/*
-        - test/new-e2e/tests/agent-configuration//**/*
+        - test/new-e2e/tests/agent-configuration/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 .on_process_or_e2e_changes:

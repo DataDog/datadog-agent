@@ -16,3 +16,7 @@ import (
 func commandContext(ctx context.Context, name string, arg ...string) (*exec.Cmd, func(), error) {
 	return exec.CommandContext(ctx, name, arg...), func() {}, nil
 }
+
+func runCommand(cmd *exec.Cmd) error {
+	return cmd.Run()
+}

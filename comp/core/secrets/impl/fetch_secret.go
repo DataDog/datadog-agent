@@ -78,7 +78,7 @@ func (r *secretResolver) execCommand(inputPayload string, timeout int) ([]byte, 
 	// datadog.yaml.
 	log.Debugf("%s | calling secret_backend_command with payload: '%s'", time.Now().String(), inputPayload)
 	start := time.Now()
-	err = cmd.Run()
+	err = runCommand(cmd)
 	elapsed := time.Since(start)
 	log.Debugf("%s | secret_backend_command '%s' completed in %s", time.Now().String(), r.backendCommand, elapsed)
 
@@ -163,7 +163,7 @@ func (r *secretResolver) fetchSecretBackendVersion() (string, error) {
 	cmd.Stderr = &stderr
 
 	log.Debugf("calling secret_backend_command --version")
-	err = cmd.Run()
+	err = runCommand(cmd)
 
 	if err != nil {
 		log.Debugf("secret_backend_command --version stderr: %s", stderr.buf.String())
