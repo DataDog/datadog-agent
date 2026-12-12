@@ -109,6 +109,20 @@ func newLinearPipeline(detector linearDetector, cfg LinearPipelineConfig) (*Line
 	return &LinearPipeline{detector: detector}, nil
 }
 
+// effectiveConfig builds the post-normalization LinearPipelineConfig lazily from
+// the live detector. Kept alongside newLinearDetector so detector selection and
+// effective-config resolution stay in sync.
+func (p *LinearPipeline) effectiveConfig() LinearPipelineConfig {
+	cfg := LinearPipelineConfig{Enabled: true}
+	if d, ok := p.detector.(*HoltResidualDetector); ok {
+		cfg.HoltResidual = &LinearHoltResidualConfig{
+			WarmupPoints:   d.config.WarmupPoints,
+			ResidualWindow: d.config.ResidualWindow,
+		}
+	}
+	return cfg
+}
+
 // Name identifies the composed workflow and its detector, e.g.
 // "linear_pipeline:holt_residual".
 func (p *LinearPipeline) Name() string {

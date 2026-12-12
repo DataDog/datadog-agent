@@ -30,39 +30,39 @@ const defaultGarbageCollectionInterval = 1 * time.Hour
 type LogPatternExtractorConfig struct {
 	// MaxPatterns caps live patterns across all tag groups, including patterns
 	// below the emission threshold. Non-positive values use the default.
-	MaxPatterns int `json:"max_patterns,omitempty"`
+	MaxPatterns int `json:"max_patterns"`
 	// This will disable all optimizations like MinClusterSizeBeforeEmit, ClusterTimeToLiveSec, etc.
-	DisableOptimizations bool `json:"disable_optimizations,omitempty"`
+	DisableOptimizations bool `json:"disable_optimizations"`
 	// MinClusterSizeBeforeEmit is the minimum number of logs matching a pattern
 	// before emitting metrics. Zero means the default from DefaultLogPatternExtractorConfig.
-	MinClusterSizeBeforeEmit int `json:"min_cluster_size_before_emit,omitempty"`
+	MinClusterSizeBeforeEmit int `json:"min_cluster_size_before_emit"`
 	// MaxTokenizedStringLength caps input length before tokenization (0 = patterns default).
-	MaxTokenizedStringLength int `json:"max_tokenized_string_length,omitempty"`
+	MaxTokenizedStringLength int `json:"max_tokenized_string_length"`
 	// MaxNumTokens caps token count per message (0 = patterns default).
-	MaxNumTokens int `json:"max_num_tokens,omitempty"`
+	MaxNumTokens int `json:"max_num_tokens"`
 	// ParseHexDump controls hex-dump recognition in the tokenizer. When nil, the
 	// patterns package default applies (true).
-	ParseHexDump *bool `json:"parse_hex_dump,omitempty"`
+	ParseHexDump *bool `json:"parse_hex_dump"`
 	// MinTokenMatchRatio is the minimum fraction of token positions (by value)
 	// that must match for two log lines to merge into one pattern. Range (0,1];
 	// zero means the default 0.5 (Drain-style).
-	MinTokenMatchRatio float64 `json:"min_token_match_ratio,omitempty"`
+	MinTokenMatchRatio float64 `json:"min_token_match_ratio"`
 	// ClusterTimeToLiveSec is how long (seconds) a cluster may go without a matching log before it is removed.
 	// Zero disables cluster garbage collection.
-	ClusterTimeToLiveSec int64 `json:"cluster_time_to_live_sec,omitempty"`
+	ClusterTimeToLiveSec int64 `json:"cluster_time_to_live_sec"`
 	// GarbageCollectionIntervalSec is the minimum time between GC passes when ClusterTimeToLiveSec > 0.
-	GarbageCollectionIntervalSec int64 `json:"garbage_collection_interval_sec,omitempty"`
+	GarbageCollectionIntervalSec int64 `json:"garbage_collection_interval_sec"`
 	// MaxPatternsPerGroup caps the number of live clusters in any single tag
 	// group. When exceeded, the least-recently-seen cluster is evicted (LRU)
 	// and its engine context is dropped. Zero means use the default; set
 	// negative to disable. Bounds memory/series-cardinality on workloads with
 	// high pattern diversity (e.g. container log churn).
-	MaxPatternsPerGroup int `json:"max_patterns_per_group,omitempty"`
+	MaxPatternsPerGroup int `json:"max_patterns_per_group"`
 	// MaxTagGroups caps the number of distinct tag groups (source/service/env/host
 	// combinations) tracked simultaneously. When exceeded, the least-recently-
 	// touched group's clusters are all evicted at once. Zero means use the
 	// default; set negative to disable.
-	MaxTagGroups int `json:"max_tag_groups,omitempty"`
+	MaxTagGroups int `json:"max_tag_groups"`
 }
 
 // DefaultLogPatternExtractorConfig returns defaults aligned with the patterns package.
@@ -146,6 +146,21 @@ func NewLogPatternExtractor(cfg LogPatternExtractorConfig) *LogPatternExtractor 
 	if cfg.MaxTagGroups == 0 {
 		cfg.MaxTagGroups = defaults.MaxTagGroups
 	}
+	if cfg.MaxTokenizedStringLength <= 0 {
+		cfg.MaxTokenizedStringLength = defaults.MaxTokenizedStringLength
+	}
+	if cfg.MaxNumTokens <= 0 {
+		cfg.MaxNumTokens = defaults.MaxNumTokens
+	}
+	if cfg.ParseHexDump == nil {
+		v := *defaults.ParseHexDump
+		cfg.ParseHexDump = &v
+	}
+	if cfg.MinTokenMatchRatio <= 0 {
+		cfg.MinTokenMatchRatio = defaults.MinTokenMatchRatio
+	} else if cfg.MinTokenMatchRatio > 1 {
+		cfg.MinTokenMatchRatio = 1
+	}
 	cfg.RefreshConfig()
 
 	registry := NewTagGroupByKeyRegistry()
@@ -172,6 +187,8 @@ func NewLogPatternExtractor(cfg LogPatternExtractorConfig) *LogPatternExtractor 
 func (e *LogPatternExtractor) Name() string {
 	return "log_pattern_extractor"
 }
+
+func (e *LogPatternExtractor) effectiveConfig() any { return e.config }
 
 // Reset clears clustering state so reanalysis starts from the currently
 // observed logs.

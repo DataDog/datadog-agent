@@ -682,6 +682,23 @@ type anomalyScorer struct {
 	pendingEvents []observerdef.CorrelatorEvent
 }
 
+func (s *anomalyScorer) effectiveConfig() any {
+	cfg := s.config
+	// MaxBuckets is a replay-harness history setting, not a detection parameter.
+	cfg.MaxBuckets = 0
+	thresholds := cfg.DetectorThresholds
+	if thresholds == nil {
+		thresholds = map[string][4]float64{}
+	}
+	return struct {
+		AnomalyScorerConfig
+		DetectorThresholds map[string][4]float64 `json:"detector_thresholds"`
+	}{
+		AnomalyScorerConfig: cfg,
+		DetectorThresholds:  thresholds,
+	}
+}
+
 type scorerHistory struct {
 	arrivals []observerdef.Anomaly
 	inputs   []ScorerHistoryInput

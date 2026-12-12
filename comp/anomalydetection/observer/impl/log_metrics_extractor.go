@@ -41,7 +41,7 @@ type LogMetricsExtractorConfig struct {
 	// IncludeFields, if non-empty, restricts JSON numeric extraction to these field names.
 	IncludeFields map[string]struct{} `json:"include_fields,omitempty"`
 	// ExcludeFields always excludes JSON fields from numeric extraction.
-	ExcludeFields map[string]struct{} `json:"exclude_fields,omitempty"`
+	ExcludeFields map[string]struct{} `json:"exclude_fields"`
 }
 
 // DefaultLogMetricsExtractorConfig returns a LogMetricsExtractorConfig with default values.
@@ -76,6 +76,14 @@ type LogMetricsExtractor struct {
 	telemetry *observerTelemetry
 	jsonBuf   []byte
 	jsonObj   map[string]json.RawMessage
+}
+
+func (a *LogMetricsExtractor) effectiveConfig() any {
+	cfg := a.config
+	if cfg.ExcludeFields == nil {
+		cfg.ExcludeFields = map[string]struct{}{}
+	}
+	return cfg
 }
 
 // resolveLogMetricsExtractorConfig applies bounded defaults before ingestion.

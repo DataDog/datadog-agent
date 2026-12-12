@@ -133,6 +133,8 @@ func NewBOCPDDetector(config BOCPDConfig) *BOCPDDetector {
 	return newBOCPDDetector(config, false)
 }
 
+func (b *BOCPDDetector) effectiveConfig() any { return b.config }
+
 // newBOCPDDetector creates a detector, optionally with median evidence.
 func newBOCPDDetector(config BOCPDConfig, stablePipelineEnabled bool) *BOCPDDetector {
 	defaults := DefaultBOCPDConfig()

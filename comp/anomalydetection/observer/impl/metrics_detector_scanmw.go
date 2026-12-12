@@ -71,6 +71,8 @@ type ScanMWDetector struct {
 	selection detectorSeriesSelection
 }
 
+func (d *ScanMWDetector) effectiveConfig() any { return d.config }
+
 // NewScanMWDetector normalizes and copies configuration once at construction.
 func NewScanMWDetector(cfg ScanMWConfig) *ScanMWDetector {
 	defaults := DefaultScanMWConfig()

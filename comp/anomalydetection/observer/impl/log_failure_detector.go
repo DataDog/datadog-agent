@@ -95,6 +95,8 @@ func newLogFailureDetector(cfg LogFailureConfig) *LogFailureDetector {
 	return &LogFailureDetector{config: cfg, lastRead: make(map[observer.SeriesRef]seriesStatus)}
 }
 
+func (d *LogFailureDetector) effectiveConfig() any { return d.config }
+
 func (d *LogFailureDetector) DetectorPointWindow() observer.DetectorPointWindow {
 	return observer.DetectorPointWindow{MinPoints: logFailureMinIntervals, MaxPoints: int(logFailureWindowSeconds / defaultLogCountBucketSeconds)}
 }

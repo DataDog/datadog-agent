@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -235,6 +237,22 @@ func defaultCatalog() *componentCatalog {
 				},
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(LogMetricsExtractorConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
+					}
+					if cfg.IncludeFields != nil {
+						cfg.IncludeFields = maps.Clone(cfg.IncludeFields)
+					}
+					if cfg.ExcludeFields != nil {
+						cfg.ExcludeFields = maps.Clone(cfg.ExcludeFields)
+					}
+					if hasJSONField(rawFields, "include_fields") {
+						cfg.IncludeFields = nil
+					}
+					if hasJSONField(rawFields, "exclude_fields") {
+						cfg.ExcludeFields = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
 					}
@@ -430,6 +448,16 @@ func defaultCatalog() *componentCatalog {
 				defaultEnabled: false,
 				parseJSON: func(defaults any, raw []byte) (any, error) {
 					cfg := defaults.(AnomalyScorerConfig)
+					var rawFields map[string]json.RawMessage
+					if err := json.Unmarshal(raw, &rawFields); err != nil {
+						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
+					}
+					if cfg.DetectorThresholds != nil {
+						cfg.DetectorThresholds = maps.Clone(cfg.DetectorThresholds)
+					}
+					if hasJSONField(rawFields, "detector_thresholds") {
+						cfg.DetectorThresholds = nil
+					}
 					if err := json.Unmarshal(raw, &cfg); err != nil {
 						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
 					}
@@ -573,6 +601,17 @@ func parseLogFailureConfig(defaults LogFailureConfig, raw []byte) (LogFailureCon
 		return LogFailureConfig{}, fmt.Errorf("log_failure: %w", err)
 	}
 	return envelope.LogFailureConfig, envelope.LogFailureConfig.validate()
+}
+
+// hasJSONField matches encoding/json's case-insensitive key lookup so map
+// replacements clear inherited defaults regardless of field casing.
+func hasJSONField(fields map[string]json.RawMessage, name string) bool {
+	for key := range fields {
+		if strings.EqualFold(key, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // CatalogEntry is a public view of a catalog component.
