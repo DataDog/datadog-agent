@@ -53,6 +53,7 @@ const (
 	tlsExtSupportedVersions     = 0x002b
 	tlsExtKeyShare              = 0x0033
 	tlsExtPadding               = 0x0015
+	tlsExtRenegotiationInfo     = 0xff01
 	tlsVersionGrease            = 0x3a3a
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
@@ -240,6 +241,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	paddedTLS12Hello := tls12ClientHelloEndingInPadding(1216, 8)
 	paddingStart, _ := findHelloExtension(paddedTLS12Hello, tlsHandshakeClientHello, tlsExtPadding)
 	at := func(offsets ...int) func([]byte) []int { return func([]byte) []int { return offsets } }
+	// A ServerHello without supported_versions, as a TLS 1.2 server writes it, whose first extension is long enough
+	// to be split
+	tls12ServerHello := serverHelloWithExtensions(false, tlsExtension(tlsExtPadding, make([]byte, 1200)), tlsExtension(tlsExtRenegotiationInfo, []byte{0}))
+	tls12ServerHelloPaddingStart, _ := findHelloExtension(tls12ServerHello, tlsHandshakeServerHello, tlsExtPadding)
 
 	// hrrNeverCompleted holds a ClientHello with a non-zero random, a HelloRetryRequest, the same ClientHello again,
 	// and the start of a ServerHello that ends inside its key share, before supported_versions. hrrNeverCompletedSplits
@@ -489,6 +494,13 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run:      rawSplitClientHello(hrrNeverCompleted, at(hrrNeverCompletedSplits...)),
 			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter},
+		},
+		{
+			// A continued ServerHello whose extensions end without supported_versions chose TLS 1.2.
+			name:     "TLS12-ServerHello-Split-Without-Supported-Versions",
+			run:      rawSplitClientHello(tls12ServerHello, at(tls12ServerHelloPaddingStart+600)),
+			validate: expectTLS([]string{chosenTLS12}, []string{chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
 			// No crypto/tls or OpenSSL server negotiates SSL 3.0 anymore, so the hellos are sent raw.
@@ -811,6 +823,14 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// no version is reported.
 			name:     "X25519MLKEM768-Key-Share-First-Over-Too-Many-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+100, pqKeyShareStart+300, pqKeyShareStart+500, pqKeyShareStart+700),
+			validate: expectGroupAndVersion(tls.X25519MLKEM768, false),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// The group is read in the second segment, and the parse gives up after TLS_HELLO_MAX_CONTINUATION_SEGMENTS
+			// segments, before supported_versions: the group carried so far is still reported.
+			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Segment-Over-Too-Many-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+300, pqKeyShareStart+600, pqKeyShareStart+900),
 			validate: expectGroupAndVersion(tls.X25519MLKEM768, false),
 			outcome:  &helloTruncatedCounter,
 		},
