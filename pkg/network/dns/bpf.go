@@ -26,10 +26,14 @@ func generateBPFFilter(c *config.Config) ([]bpf.RawInstruction, error) {
 	return bpf.Assemble(ins)
 }
 
+// buildBPFProgram builds a BPF filter program that captures DNS traffic on the
+// configured ports. It runs on the DNS monitor's SOCK_DGRAM packet socket, where
+// every packet starts at its network header whatever the device's link layer
+// (Ethernet, or none at all on raw-IP devices such as WireGuard or tun), so it
+// reads the network protocol from skb->protocol and the headers from offset 0.
 func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
-	// Build a BPF filter program that captures DNS traffic on configured ports.
 	// Structure:
-	// 0: load ethertype
+	// 0: load skb->protocol
 	// 1: if IPv6, goto IPv6 block; else goto IPv4 check
 	// 2 to 2+ipv6BlockSize-1: IPv6 block
 	// 2+ipv6BlockSize: if IPv4, goto IPv4 block; else drop
@@ -58,8 +62,8 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 	captureIdx := 2 + ipv6BlockSize + 1 + ipv4BlockSize
 	dropIdx := captureIdx + 1
 
-	// (0) ldh [12] -- load Ethertype
-	ins = append(ins, bpf.LoadAbsolute{Size: 2, Off: 12})
+	// (0) ld proto -- load skb->protocol (an ETH_P_* value in host byte order)
+	ins = append(ins, bpf.LoadExtension{Num: bpf.ExtProto})
 
 	// (1) jeq #0x86dd jt IPv6Block jf ipv4Check
 	ipv4CheckIdx := 2 + ipv6BlockSize
@@ -67,12 +71,12 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 		Cond:      bpf.JumpEqual,
 		Val:       0x86dd,
 		SkipTrue:  0,
-		SkipFalse: uint8(ipv4CheckIdx - len(ins)),
+		SkipFalse: uint8(ipv4CheckIdx - len(ins) - 1),
 	})
 
 	// IPv6 block
-	// ldb [20] -- load IPv6 Next Header
-	ins = append(ins, bpf.LoadAbsolute{Size: 1, Off: 20})
+	// ldb [6] -- load IPv6 Next Header
+	ins = append(ins, bpf.LoadAbsolute{Size: 1, Off: 6})
 
 	// jeq #0x6 jt +1 jf 0 -- if TCP, skip UDP check
 	ins = append(ins, bpf.JumpIf{
@@ -92,8 +96,8 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 
 	// IPv6 port checks
 	ins = append(ins, buildPortChecks(
-		bpf.LoadAbsolute{Size: 2, Off: 54},
-		bpf.LoadAbsolute{Size: 2, Off: 56},
+		bpf.LoadAbsolute{Size: 2, Off: 40},
+		bpf.LoadAbsolute{Size: 2, Off: 42},
 		srcPorts, dstPorts,
 		captureIdx, dropIdx, len(ins),
 	)...)
@@ -107,8 +111,8 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 	})
 
 	// IPv4 block
-	// ldb [23] -- load IPv4 Protocol
-	ins = append(ins, bpf.LoadAbsolute{Size: 1, Off: 23})
+	// ldb [9] -- load IPv4 Protocol
+	ins = append(ins, bpf.LoadAbsolute{Size: 1, Off: 9})
 
 	// jeq #0x6 jt +1 jf 0 -- if TCP, skip UDP check
 	ins = append(ins, bpf.JumpIf{
@@ -126,8 +130,8 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 		SkipFalse: uint8(dropIdx - len(ins) - 1),
 	})
 
-	// ldh [20] -- Fragment Offset
-	ins = append(ins, bpf.LoadAbsolute{Size: 2, Off: 20})
+	// ldh [6] -- Fragment Offset
+	ins = append(ins, bpf.LoadAbsolute{Size: 2, Off: 6})
 
 	// jset #0x1fff jt drop jf 0
 	ins = append(ins, bpf.JumpIf{
@@ -137,13 +141,13 @@ func buildBPFProgram(srcPorts, dstPorts []int) []bpf.Instruction {
 		SkipFalse: 0,
 	})
 
-	// ldxb 4*([14]&0xf) -- x = IP header length
-	ins = append(ins, bpf.LoadMemShift{Off: 14})
+	// ldxb 4*([0]&0xf) -- x = IP header length
+	ins = append(ins, bpf.LoadMemShift{Off: 0})
 
 	// IPv4 port checks
 	ins = append(ins, buildPortChecks(
-		bpf.LoadIndirect{Size: 2, Off: 14},
-		bpf.LoadIndirect{Size: 2, Off: 16},
+		bpf.LoadIndirect{Size: 2, Off: 0},
+		bpf.LoadIndirect{Size: 2, Off: 2},
 		srcPorts, dstPorts,
 		captureIdx, dropIdx, len(ins),
 	)...)

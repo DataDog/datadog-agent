@@ -13,6 +13,7 @@ import (
 	"math"
 
 	manager "github.com/DataDog/ebpf-manager"
+	"github.com/google/gopacket/layers"
 	"github.com/vishvananda/netns"
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -32,7 +33,7 @@ type dnsMonitor struct {
 
 // NewReverseDNS starts snooping on DNS traffic to allow IP -> domain reverse resolution
 func NewReverseDNS(cfg *config.Config, _ telemetry.Component) (ReverseDNS, error) {
-	// Create the RAW_SOCKET inside the root network namespace
+	// Create the packet socket inside the root network namespace
 	var (
 		packetSrc *filter.AFPacketSource
 		srcErr    error
@@ -45,7 +46,10 @@ func NewReverseDNS(cfg *config.Config, _ telemetry.Component) (ReverseDNS, error
 	defer ns.Close()
 
 	err = netnsutil.WithNS(ns, func() error {
-		packetSrc, srcErr = filter.NewAFPacketSource(4 << 20) // 4 MB total
+		// Capture without the link-layer header, so every packet starts at its
+		// network header whatever the device: DNS responses can arrive on raw-IP
+		// devices without an Ethernet header, such as WireGuard tunnels.
+		packetSrc, srcErr = filter.NewAFPacketSource(4<<20, filter.OptStripLinkLayer()) // 4 MB total
 		return srcErr
 	})
 	if err != nil {
@@ -87,7 +91,7 @@ func NewReverseDNS(cfg *config.Config, _ telemetry.Component) (ReverseDNS, error
 		}
 	}
 
-	snoop, err := newSocketFilterSnooper(cfg, packetSrc, nil)
+	snoop, err := newSocketFilterSnooper(cfg, packetSrc, newNetworkLayerParserSelector(cfg))
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +101,19 @@ func NewReverseDNS(cfg *config.Config, _ telemetry.Component) (ReverseDNS, error
 		snoop,
 		p,
 	}, nil
+}
+
+// newNetworkLayerParserSelector returns a parser selector for packets that
+// start at their network header, picking the IPv4 or IPv6 parser for each one.
+func newNetworkLayerParserSelector(cfg *config.Config) func(filter.PacketInfo) *dnsParser {
+	ipv4Parser := newDNSParser(layers.LayerTypeIPv4, cfg)
+	ipv6Parser := newDNSParser(layers.LayerTypeIPv6, cfg)
+	return func(info filter.PacketInfo) *dnsParser {
+		if info.LinkLayerType() == layers.LayerTypeIPv6 {
+			return ipv6Parser
+		}
+		return ipv4Parser
+	}
 }
 
 func (m *dnsMonitor) WaitForDomain(domain string) error {

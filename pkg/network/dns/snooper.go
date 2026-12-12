@@ -61,8 +61,10 @@ type socketFilterSnooper struct {
 	// parserFor returns the DNS parser to use for a given packet. Defaults to
 	// returning s.parser (ignoring the PacketInfo). On darwin this is overridden
 	// to select between ethernet and loopback parsers based on the packet's
-	// link-layer type. It is always invoked from the single pollPackets
-	// goroutine, so it may safely access shared state without synchronization.
+	// link-layer type, and on Linux to select between IPv4 and IPv6 parsers,
+	// since packets start at their network header there. It is always invoked
+	// from the single pollPackets goroutine, so it may safely access shared
+	// state without synchronization.
 	parserFor func(info filter.PacketInfo) *dnsParser
 
 	// keepStats reports whether to keep the DNS stats of packets whose server

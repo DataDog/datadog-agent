@@ -53,6 +53,10 @@ type AFPacketSource struct {
 	// store AFPacketInfo used to visit packets to avoid malloc on a per-packet basis
 	afPacketInfo *AFPacketInfo
 
+	// stripLinkLayer is set when the socket is SOCK_DGRAM: packets then start at
+	// their network header instead of their link-layer header.
+	stripLinkLayer bool
+
 	// pcapMu is used to synchronize access to afpacket.TPacket.
 	// Consumers use a read lock, and Close() uses an exclusive lock.
 	pcapMu sync.RWMutex
@@ -64,7 +68,10 @@ type AFPacketInfo struct {
 	// PktType corresponds to sll_pkttype in the
 	// sockaddr_ll struct; see packet(7)
 	// https://man7.org/linux/man-pages/man7/packet.7.html
-	PktType     uint8
+	PktType uint8
+	// firstLayer is the layer type the packet data starts with. It is left
+	// zero, which stands for Ethernet, on SOCK_RAW sockets.
+	firstLayer  gopacket.LayerType
 	originalLen int
 	capturedLen int
 }
@@ -74,10 +81,15 @@ func (a *AFPacketInfo) PacketType() uint8 {
 	return a.PktType
 }
 
-// LinkLayerType returns the gopacket layer type for this packet.
-// Linux AF_PACKET always delivers Ethernet frames.
+// LinkLayerType returns the gopacket layer type the packet data starts with.
+// A SOCK_RAW source delivers Ethernet frames. A source created with
+// OptStripLinkLayer delivers packets starting at their network header, so this
+// returns LayerTypeIPv4 or LayerTypeIPv6.
 func (a *AFPacketInfo) LinkLayerType() gopacket.LayerType {
-	return layers.LayerTypeEthernet
+	if a.firstLayer == gopacket.LayerTypeZero {
+		return layers.LayerTypeEthernet
+	}
+	return a.firstLayer
 }
 
 // OriginalLength returns the packet length before capture truncation.
@@ -96,7 +108,8 @@ func (p *AFPacketSource) GetPacketInfoBuffer() *AFPacketInfo {
 }
 
 type packetSourceConfig struct {
-	snapLen uint16
+	snapLen        uint16
+	stripLinkLayer bool
 }
 
 // Option configures AFPacketSource
@@ -108,6 +121,23 @@ type Option func(*packetSourceConfig)
 func OptSnapLen(v uint16) Option {
 	return func(p *packetSourceConfig) {
 		p.snapLen = v
+	}
+}
+
+// OptStripLinkLayer opens the source as a SOCK_DGRAM packet socket instead of
+// SOCK_RAW: the kernel removes the link-layer header, if the device has one,
+// before running the socket filter and delivering the packet. Every packet then
+// starts at its network header whatever the device's link layer, including
+// raw-IP devices without a link-layer header (ARPHRD_NONE, such as WireGuard or
+// tun), on which a SOCK_RAW socket would also deliver packets starting at the
+// network header.
+//
+// Socket filters attached to such a source must read the network protocol from
+// skb->protocol and the network header from offset 0, and AFPacketInfo's
+// LinkLayerType reports LayerTypeIPv4 or LayerTypeIPv6 for each packet.
+func OptStripLinkLayer() Option {
+	return func(p *packetSourceConfig) {
+		p.stripLinkLayer = true
 	}
 }
 
@@ -128,7 +158,12 @@ func NewAFPacketSource(size uint32, opts ...Option) (*AFPacketSource, error) {
 		return nil, fmt.Errorf("error computing mmap'ed buffer parameters: %w", err)
 	}
 
-	log.Debugf("creating tpacket source with frame_size=%d block_size=%d num_blocks=%d", frameSize, blockSize, numBlocks)
+	socketType := afpacket.SocketRaw
+	if cfg.stripLinkLayer {
+		socketType = afpacket.SocketDgram
+	}
+
+	log.Debugf("creating tpacket source with socket_type=%s frame_size=%d block_size=%d num_blocks=%d", socketType, frameSize, blockSize, numBlocks)
 	rawSocket, err := afpacket.NewTPacket(
 		afpacket.OptPollTimeout(time.Second),
 		afpacket.OptFrameSize(frameSize),
@@ -136,15 +171,17 @@ func NewAFPacketSource(size uint32, opts ...Option) (*AFPacketSource, error) {
 		afpacket.OptNumBlocks(numBlocks),
 		afpacket.OptAddPktType(true),
 		afpacket.OptTPacketVersion(afpacket.TPacketVersion3),
+		afpacket.OptSocketType(socketType),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error creating raw socket: %s", err)
 	}
 
 	ps := &AFPacketSource{
-		TPacket:      rawSocket,
-		afPacketInfo: &AFPacketInfo{},
-		exit:         make(chan struct{}),
+		TPacket:        rawSocket,
+		afPacketInfo:   &AFPacketInfo{},
+		stripLinkLayer: cfg.stripLinkLayer,
+		exit:           make(chan struct{}),
 	}
 	go ps.pollStats()
 
@@ -184,7 +221,9 @@ type zeroCopyPacketReader interface {
 // The data buffer is reused between calls, so be careful
 type AFPacketVisitor = func(data []byte, info PacketInfo, t time.Time) error
 
-func visitPackets(p zeroCopyPacketReader, visit AFPacketVisitor) error {
+// visitPackets reads packets from p and visits them. stripLinkLayer tells that
+// the packets start at their network header (see OptStripLinkLayer).
+func visitPackets(p zeroCopyPacketReader, stripLinkLayer bool, visit AFPacketVisitor) error {
 	pktInfo := p.GetPacketInfoBuffer()
 	for {
 		data, stats, err := p.ZeroCopyReadPacketData()
@@ -216,6 +255,9 @@ func visitPackets(p zeroCopyPacketReader, visit AFPacketVisitor) error {
 				pktInfo.PktType = pktType.Type
 			}
 		}
+		if stripLinkLayer {
+			pktInfo.firstLayer = networkLayerType(data)
+		}
 		pktInfo.originalLen = stats.Length
 		pktInfo.capturedLen = stats.CaptureLength
 		if err := visit(data, pktInfo, stats.Timestamp); err != nil {
@@ -228,11 +270,28 @@ func visitPackets(p zeroCopyPacketReader, visit AFPacketVisitor) error {
 func (p *AFPacketSource) VisitPackets(visit AFPacketVisitor) error {
 	p.pcapMu.RLock()
 	defer p.pcapMu.RUnlock()
-	return visitPackets(p, visit)
+	return visitPackets(p, p.stripLinkLayer, visit)
 }
 
-// LayerType is the gopacket.LayerType for this source
+// networkLayerType returns the layer type of a packet that starts at its
+// network header, from the IP version in its first byte. The socket filters
+// attached to such a source only accept IPv4 and IPv6 packets (by
+// skb->protocol), so any version other than 6 is reported as IPv4.
+func networkLayerType(data []byte) gopacket.LayerType {
+	if len(data) > 0 && data[0]>>4 == 6 {
+		return layers.LayerTypeIPv6
+	}
+	return layers.LayerTypeIPv4
+}
+
+// LayerType is the gopacket.LayerType for this source. A source created with
+// OptStripLinkLayer delivers both IPv4 and IPv6 packets; it returns
+// LayerTypeIPv4, and callers should use AFPacketInfo.LinkLayerType() for the
+// type of each packet.
 func (p *AFPacketSource) LayerType() gopacket.LayerType {
+	if p.stripLinkLayer {
+		return layers.LayerTypeIPv4
+	}
 	return layers.LayerTypeEthernet
 }
 

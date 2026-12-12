@@ -1,0 +1,15 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Cloud Network Monitoring now captures DNS traffic on network devices
+    without a link-layer header, such as WireGuard tunnels. Previously,
+    DNS responses received on such a device were dropped, so queries
+    whose responses arrived through it, for example with Cilium's
+    WireGuard transparent encryption, were all reported as timeouts.
