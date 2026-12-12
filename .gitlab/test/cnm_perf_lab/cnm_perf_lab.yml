@@ -1,0 +1,88 @@
+---
+# CNM agent performance lab
+# Owned by: cloud-network-monitoring
+#
+# A release-tracking job: it measures released agent images only (latest 7.x GA from release.json, a fixed anchor
+# release, and main's nightly), each pinned to a digest when the job starts, not this pipeline's build. It runs the
+# CNM perf scenario (ddoghq/system-probe-test-environments, k8s/cnm-perf) on the shared load-test platform in
+# agent-sandbox through the platform's own submitter (`inv cnm-perf` in loadtest/linux), then sends the aggregated
+# means to Datadog as datadog.agent.benchmark.cnm_perf_lab.*. The platform tears the env down when the run ends.
+#
+# Manual for now. `.on_scheduled_main` is the path to a scheduled run. See `dda inv cnm-perf-lab.run`.
+
+cnm-perf-lab:
+  stage: benchmarks
+  extends: [.dd_octo_sts, .dd_sts_cnm_perf_lab]
+  # Has crane, the AWS CLI, jq, and dd-octo-sts
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
+  tags: ["arch:amd64", "specific:true"]
+  rules:
+    - !reference [.on_dev_branches]
+    - !reference [.manual]
+  needs: []
+  # A full run (both tracer modes, Latin square) takes about 3 h; the runner's own limits stop it by 6 h
+  timeout: 6h 30m
+  interruptible: false
+  # A retry would start a second multi-hour run
+  retry: 0
+  id_tokens:
+    # A job's own id_tokens replace the default ones: keep the CI identities token.
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+  variables:
+    CNM_PERF_LAB_MODE: smoke # or rounds
+    # CNM_PERF_LAB_REF_A, _B or _C (an image ref) overrides a release slot
+    CNM_PERF_LAB_SPTE_REF: master
+    CNM_PERF_LAB_SPTE_DIR: /tmp/cnm-perf-lab-spte
+    CNM_PERF_LAB_AWS_ROLE: arn:aws:iam::376334461865:role/ddbuild-cnm-perf-lab-ci
+    CNM_PERF_LAB_AWS_EXTERNAL_ID: ddbuild-cnm-perf-lab-ci
+    # The submitter's infra overrides, so the job needs no Pulumi state
+    CNM_PERF_LAB_QUEUE_URL: https://sqs.us-east-1.amazonaws.com/376334461865/usm-loadtest-requests
+    CNM_PERF_LAB_ENV_TABLE: usm-loadtest-envs
+    CNM_PERF_LAB_RESULTS_BUCKET: datadog-usm-loadtest-results
+    CNM_PERF_LAB_LOADGEN_REPO: 376334461865.dkr.ecr.us-east-1.amazonaws.com/usm-loadtest-cnm-perf-loadgen
+    CNM_PERF_LAB_MAX_ENVS: "12"
+    # Keep time for after_script within the job timeout: Runner skips it when the script uses the whole budget
+    RUNNER_SCRIPT_TIMEOUT: 6h20m
+    RUNNER_AFTER_SCRIPT_TIMEOUT: 5m
+  before_script:
+    - !reference [.login_to_docker_readonly_crane]
+    - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
+    # dd-sts's shared org 2 staging API key, for the lab's agents; only the submitter sees it
+    - !reference [.setup_cnm_perf_lab_staging_api_key]
+    # An AWS profile for the lab's CI role. The role is assumed with the same `aws sts assume-role` as e2e jobs, but
+    # as a credential_process, which boto3 reruns before each 1 h session expires
+    - mkdir -p ~/.aws
+    - printf '\n[profile cnm-perf-lab]\nregion = us-east-1\ncredential_process = %s\n' "$CI_PROJECT_DIR/.gitlab/test/cnm_perf_lab/aws_credentials.sh" >> ~/.aws/config
+    - export AWS_PROFILE=cnm-perf-lab
+    - aws sts get-caller-identity
+    # The platform's submitter, read-only at a pinned ref
+    - SPTE_TOKEN=$(dd-octo-sts token --scope ddoghq/system-probe-test-environments --policy datadog-agent.gitlab.cnm-perf-lab) || exit $?
+    - git init -q "$CNM_PERF_LAB_SPTE_DIR"
+    - >-
+      git -C "$CNM_PERF_LAB_SPTE_DIR"
+      -c http.extraHeader="Authorization: Basic $(printf 'x-access-token:%s' "$SPTE_TOKEN" | base64 -w0)"
+      fetch -q --depth 1 https://github.com/ddoghq/system-probe-test-environments.git "$CNM_PERF_LAB_SPTE_REF"
+    - unset SPTE_TOKEN
+    - git -C "$CNM_PERF_LAB_SPTE_DIR" checkout -q FETCH_HEAD
+    - python3 -m venv "$CNM_PERF_LAB_SPTE_DIR/.venv"
+    - >-
+      "$CNM_PERF_LAB_SPTE_DIR/.venv/bin/pip" install -q
+      -r "$CNM_PERF_LAB_SPTE_DIR/requirements.txt"
+      -r "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux/runner/requirements.txt"
+  script:
+    - dda inv -- -e cnm-perf-lab.run --mode "$CNM_PERF_LAB_MODE" --spte-dir "$CNM_PERF_LAB_SPTE_DIR"
+  after_script:
+    # Only when the job didn't succeed (failed, cancelled, or timed out): asks the platform to stop the run and tear
+    # its env down
+    - |
+      if [ "$CI_JOB_STATUS" != success ] && [ -s cnm-perf-lab-env ]; then
+        export AWS_PROFILE=cnm-perf-lab
+        (cd "$CNM_PERF_LAB_SPTE_DIR/loadtest/linux" && "$CNM_PERF_LAB_SPTE_DIR/.venv/bin/inv" cancel --env "$(cat "$CI_PROJECT_DIR/cnm-perf-lab-env")" --env-table "$CNM_PERF_LAB_ENV_TABLE") || true
+      fi
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - cnm-perf-lab-results/
+      - cnm-perf-lab-refs.txt
