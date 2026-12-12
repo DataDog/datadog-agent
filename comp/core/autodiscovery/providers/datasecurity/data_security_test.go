@@ -306,6 +306,27 @@ func TestControllerUpdate(t *testing.T) {
 			},
 		},
 		{
+			name: "all sub tasks failing at the same RC path unschedules the previous check",
+			remoteConfigs: []map[string]state.RawConfig{
+				{"rc-1": rawScanTask("rc-1", scanTaskConfig)},
+				{"rc-1": rawScanTask("rc-1", scanTaskUnknownHostConfig)},
+			},
+			wantStatus: map[string]state.ApplyStatus{"rc-1": {
+				State: state.ApplyStateError,
+				Error: `failed to build sub task "sub-1": postgres integration with host="unknown-host" not found`,
+			}},
+			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {Unschedule: []integration.Config{wantScheduledConfig}}},
+		},
+		{
+			name: "undecodable payload at the same RC path unschedules the previous check",
+			remoteConfigs: []map[string]state.RawConfig{
+				{"rc-1": rawScanTask("rc-1", scanTaskConfig)},
+				{"rc-1": rawScanTask("rc-1", "{")},
+			},
+			wantStatus:  map[string]state.ApplyStatus{"rc-1": {State: state.ApplyStateError, Error: "unexpected end of JSON input"}},
+			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}, {Unschedule: []integration.Config{wantScheduledConfig}}},
+		},
+		{
 			name: "deleted RC path unschedules its check",
 			remoteConfigs: []map[string]state.RawConfig{
 				{"rc-1": rawScanTask("rc-1", scanTaskConfig), "rc-2": rawScanTask("rc-2", scanTaskConfig)},
@@ -370,6 +391,12 @@ func TestControllerUpdate(t *testing.T) {
 				// ConfigChanges; an error-only or unchanged update emits none.
 				want := tt.wantChanges[i]
 				if len(want.Schedule) == 0 && len(want.Unschedule) == 0 {
+					// update sends synchronously, so anything emitted is already buffered.
+					select {
+					case got := <-changes:
+						t.Fatalf("update %d: unexpected config changes %+v", i, got)
+					default:
+					}
 					continue
 				}
 				assertConfigChangesEqual(t, want, receiveChanges(t, changes))

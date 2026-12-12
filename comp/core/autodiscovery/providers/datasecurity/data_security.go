@@ -75,8 +75,8 @@ type controller struct {
 	closeMutex    sync.RWMutex
 	closed        bool
 
-	// scheduledByPath holds the config scheduled per RC path: at most one task per path.
-	scheduledByPath map[string]integration.Config
+	// scheduled holds the configs scheduled by the last update.
+	scheduled []integration.Config
 
 	// enforceSSL elevates weak postgres ssl modes to require (`data_security.enforce_ssl`).
 	enforceSSL bool
@@ -91,8 +91,7 @@ func NewController(ac autodiscovery.Component, rcclient rcclient.Component, enfo
 		rcclient:   rcclient,
 		enforceSSL: enforceSSL,
 		// TODO(dsec-198): include backpressure to avoid blocking indefinitely
-		configChanges:   make(chan integration.ConfigChanges, 10),
-		scheduledByPath: make(map[string]integration.Config),
+		configChanges: make(chan integration.ConfigChanges, 10),
 	}
 	// Send an empty initial sync so Autodiscovery's config poller unblocks startup; real configs
 	// are streamed later as scan tasks arrive over RC.
@@ -160,15 +159,9 @@ func (c *controller) Stream(ctx context.Context) <-chan integration.ConfigChange
 
 // update translates each RC scan task into a datasecurity check instance and schedules it.
 func (c *controller) update(updates map[string]state.RawConfig, applyStateCallback func(string, state.ApplyStatus)) {
-	changes := integration.ConfigChanges{}
-
-	// RC delivers the full set of active tasks: a path we scheduled but no longer receive was deleted.
-	for path, prev := range c.scheduledByPath {
-		if _, ok := updates[path]; !ok {
-			changes.Unschedule = append(changes.Unschedule, prev)
-			delete(c.scheduledByPath, path)
-		}
-	}
+	// RC delivers the full set of active tasks: replace everything scheduled by the last update.
+	changes := integration.ConfigChanges{Unschedule: c.scheduled}
+	c.scheduled = nil
 
 	for path, rawConfig := range updates {
 		var payload scanTaskPayload
@@ -193,12 +186,8 @@ func (c *controller) update(updates map[string]state.RawConfig, applyStateCallba
 			Source:    c.String(),
 			Instances: []integration.Data{integration.Data(instance)},
 		}
-		// Unschedule any config already scheduled for this path to avoid cumulating stale configs.
-		if prev, ok := c.scheduledByPath[path]; ok {
-			changes.Unschedule = append(changes.Unschedule, prev)
-		}
 		changes.Schedule = append(changes.Schedule, newCfg)
-		c.scheduledByPath[path] = newCfg
+		c.scheduled = append(c.scheduled, newCfg)
 
 		status := state.ApplyStatus{State: state.ApplyStateAcknowledged}
 		if len(failed) > 0 {
