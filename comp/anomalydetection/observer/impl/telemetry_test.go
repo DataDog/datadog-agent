@@ -533,4 +533,30 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stable.drainGatedRejections(), "drain must clear pending rejections")
 	require.Len(t, before, len(after), "an idle drain must not publish new gated samples")
+
+	// LinearPipeline gate rejections also publish under the linear kind.
+	linearInner := &stableStubDetector{name: "scanmw", ready: true, anomalies: []observer.Anomaly{
+		stableEvidenceAnomaly(10, 11), // 10% < default 25% linear gate
+		stableEvidenceAnomaly(10, 15), // 50% >= 25% accepted
+	}}
+	linear, err := newLinearPipeline(linearInner, DefaultLinearPipelineConfig())
+	require.NoError(t, err)
+	linearReg := pipelineRegistration{
+		kind:               observer.LINEAR,
+		metricAggregations: map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage},
+		detector:           linear,
+	}
+	lp, err := newMetricPipeline([]pipelineRegistration{linearReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+	le := mustNewEngine(engineConfig{
+		storage:                    newDetectorTestStorage(),
+		detectors:                  []detectorRegistration{{detector: lp}},
+		trackDetectorOutputHistory: true,
+	})
+	linearResult := lp.Detect(nil, 1, observer.DetectionFilter{})
+	require.Len(t, linearResult.Anomalies, 1)
+	le.publishMetricKindTelemetry(tel)
+	linearLabels := map[string]string{"detector": "linear_pipeline:scanmw", "kind": "linear", "gate": "relative_change"}
+	require.Equal(t, 1.0, observerMetric(t, comp, telemetryGatedDetections, linearLabels).GetCounter().GetValue())
+	require.Zero(t, linear.drainGatedRejections())
 }

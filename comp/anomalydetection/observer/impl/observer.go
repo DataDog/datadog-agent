@@ -536,8 +536,10 @@ func readLinearPipelineConfig(cfg config.Component) (*LinearPipelineConfig, erro
 
 	linear := DefaultLinearPipelineConfig()
 	allowedTop := map[string]struct{}{
-		"enabled":       {},
-		"holt_residual": {},
+		"enabled":             {},
+		"min_relative_change": {},
+		"scanmw":              {},
+		"holt_residual":       {},
 	}
 	for key := range cfg.GetStringMap(linearPrefix) {
 		if _, known := allowedTop[key]; !known {
@@ -546,6 +548,47 @@ func readLinearPipelineConfig(cfg config.Component) (*LinearPipelineConfig, erro
 	}
 	if cfg.IsConfigured(prefix + "enabled") {
 		linear.Enabled = cfg.GetBool(prefix + "enabled")
+	}
+	if cfg.IsConfigured(prefix + "min_relative_change") {
+		linear.MinRelativeChange = cfg.GetFloat64(prefix + "min_relative_change")
+	}
+
+	if cfg.HasSection(prefix + "scanmw") {
+		scanPrefix := linearPrefix + ".scanmw"
+		allowedScan := map[string]struct{}{
+			"min_points":  {},
+			"max_points":  {},
+			"min_segment": {},
+		}
+		for key := range cfg.GetStringMap(scanPrefix) {
+			if _, ok := allowedScan[key]; !ok {
+				return nil, fmt.Errorf("unknown linear detector setting %q", key)
+			}
+		}
+		sPrefix := scanPrefix + "."
+		scanmw := &LinearScanMWConfig{}
+		if cfg.IsConfigured(sPrefix + "min_points") {
+			v := cfg.GetInt(sPrefix + "min_points")
+			if v <= 0 {
+				return nil, fmt.Errorf("linear scanmw min_points must be > 0, got %d", v)
+			}
+			scanmw.MinPoints = v
+		}
+		if cfg.IsConfigured(sPrefix + "max_points") {
+			v := cfg.GetInt(sPrefix + "max_points")
+			if v <= 0 {
+				return nil, fmt.Errorf("linear scanmw max_points must be > 0, got %d", v)
+			}
+			scanmw.MaxPoints = v
+		}
+		if cfg.IsConfigured(sPrefix + "min_segment") {
+			v := cfg.GetInt(sPrefix + "min_segment")
+			if v <= 0 {
+				return nil, fmt.Errorf("linear scanmw min_segment must be > 0, got %d", v)
+			}
+			scanmw.MinSegment = v
+		}
+		linear.ScanMW = scanmw
 	}
 
 	if cfg.HasSection(prefix + "holt_residual") {

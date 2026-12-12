@@ -1761,12 +1761,12 @@ func (e *engine) publishMetricKindTelemetry(t *observerTelemetry) {
 			}
 			for j := range p.registrations {
 				inner := &p.registrations[j]
-				if stable, ok := inner.detector.(*StablePipeline); ok {
+				if gated, ok := inner.detector.(gatedPipelineDetector); ok {
 					t.recordGatedDetections(
 						inner.detector.Name(),
 						inner.kind.String(),
 						relativeChangeGateName,
-						stable.drainGatedRejections(),
+						gated.drainGatedRejections(),
 					)
 				}
 				inner.timing.publish(t, inner.detector.Name(), inner.kind.String())
