@@ -389,6 +389,10 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) err
 	ssl, isMapping := instance["ssl"].(map[string]any)
 	if isMapping && len(ssl) > 0 {
 		conn.SSLMode = sslRequire
+		// The scan can't read a CA directory, and scanning without verification would be looser.
+		if ssl["capath"] != nil {
+			return errors.New("capath is not supported, use ca")
+		}
 		ca := instanceString(ssl, "ca")
 		// pymysql checks the host name only with a CA file.
 		checkHostname := ca != ""
@@ -420,12 +424,6 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) err
 		case !verify:
 			conn.SSLRootCert = ""
 			conn.SSLMode = sslRequire
-		}
-		// The integration passes these to pymysql; the check has no equivalent.
-		for _, key := range []string{"capath"} {
-			if _, ok := ssl[key]; ok {
-				log.Warnf("mysql host %q: ssl option %q is not supported by the data security scan and is ignored", conn.Host, key)
-			}
 		}
 	}
 	if _, ok := instance["defaults_file"]; ok {

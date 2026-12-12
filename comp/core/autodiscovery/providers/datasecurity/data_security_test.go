@@ -266,7 +266,7 @@ func TestBuildMySQLConnection(t *testing.T) {
 		instance   map[string]any
 		enforceSSL bool
 		want       connection
-		wantErr    bool
+		wantErr    string
 	}{
 		{
 			name:     "default port and no TLS mapping",
@@ -349,7 +349,7 @@ func TestBuildMySQLConnection(t *testing.T) {
 		{
 			name:     "verify_mode false with CA and host name check fails",
 			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": false}},
-			wantErr:  true,
+			wantErr:  "ssl verify_mode disables certificate verification, which requires check_hostname false",
 		},
 		{
 			name:     "verify_mode false without CA requires TLS only, check_hostname needs a CA",
@@ -367,16 +367,21 @@ func TestBuildMySQLConnection(t *testing.T) {
 			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
 		},
 		{
+			name:     "capath fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "capath": "/certs"}},
+			wantErr:  `mysql host "db": capath is not supported, use ca`,
+		},
+		{
 			name:     "socket-only instance fails",
 			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
-			wantErr:  true,
+			wantErr:  "the scan connects over TCP only",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := buildMySQLConnection(tt.instance, e, tt.enforceSSL)
-			if tt.wantErr {
-				assert.Error(t, err)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)
@@ -402,7 +407,6 @@ func TestMySQLSSLWarnsOnUnsupportedOptions(t *testing.T) {
 		instance map[string]any
 		want     string
 	}{
-		{"capath", map[string]any{"host": "db", "ssl": map[string]any{"capath": "/certs"}}, `ssl option "capath" is not supported`},
 		{"defaults_file", map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"}, "defaults_file is not supported"},
 		{"supported options", map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cert": "/c.pem", "key": "/k.pem"}}, ""},
 	}
