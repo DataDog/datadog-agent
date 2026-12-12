@@ -322,6 +322,50 @@ func TestRedisObfuscator(t *testing.T) {
 			"PFADD visitors",
 		},
 		{
+			"BF.ADD bf alice@example.com",
+			"BF.ADD bf ?",
+		},
+		{
+			"BF.MADD bf alice@example.com bob@example.com",
+			"BF.MADD bf ?",
+		},
+		{
+			"BF.EXISTS bf alice@example.com",
+			"BF.EXISTS bf ?",
+		},
+		{
+			"bf.mexists bf alice@example.com bob@example.com",
+			"bf.mexists bf ?",
+		},
+		{
+			"CF.ADD cf 4111111111111111",
+			"CF.ADD cf ?",
+		},
+		{
+			"CF.ADDNX cf 4111111111111111",
+			"CF.ADDNX cf ?",
+		},
+		{
+			"CF.EXISTS cf 4111111111111111",
+			"CF.EXISTS cf ?",
+		},
+		{
+			"CF.MEXISTS cf 4111111111111111 5500000000000004",
+			"CF.MEXISTS cf ?",
+		},
+		{
+			"CF.DEL cf 4111111111111111",
+			"CF.DEL cf ?",
+		},
+		{
+			"CF.COUNT cf 4111111111111111",
+			"CF.COUNT cf ?",
+		},
+		{
+			"BF.ADD bf",
+			"BF.ADD bf",
+		},
+		{
 			"GEODIST key member1 member2 [unit]",
 			"GEODIST key ?",
 		},
