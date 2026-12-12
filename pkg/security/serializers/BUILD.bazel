@@ -107,6 +107,7 @@ go_source(
         "helpers.go",
         "patcher.go",
         "serializers_base.go",
+        "serializers_darwin.go",
         "serializers_linux.go",
         "serializers_others.go",
         "serializers_windows.go",
@@ -141,6 +142,8 @@ go_source(
         ],
         "@rules_go//go/platform:darwin": [
             "//pkg/security/events",
+            "//pkg/security/secl/compiler/eval",
+            "//pkg/security/secl/model/sharedconsts",
             "//pkg/security/secl/rules",
             "//pkg/security/utils",
         ],
@@ -161,6 +164,8 @@ go_source(
         ],
         "@rules_go//go/platform:ios": [
             "//pkg/security/events",
+            "//pkg/security/secl/compiler/eval",
+            "//pkg/security/secl/model/sharedconsts",
             "//pkg/security/secl/rules",
             "//pkg/security/utils",
         ],

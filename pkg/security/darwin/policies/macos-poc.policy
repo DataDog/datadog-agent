@@ -1,0 +1,64 @@
+version: 1.0.0
+
+macros:
+  - id: package_managers
+    expression: '["npm", "npx", "pip", "pip3", "uv", "yarn", "pnpm", "node", "bun"]'
+
+  - id: shells
+    expression: '["sh", "bash", "zsh", "dash", "ksh"]'
+
+  # Glob patterns rather than exact paths: SECL does not expand ~, and the home
+  # directory varies per user, so an exact-match list could never fire. The ~
+  # prefix inside an array marks a pattern.
+  - id: credential_paths
+    expression: >-
+      [~"/Users/*/.aws/credentials", ~"/Users/*/.ssh/id_rsa",
+       ~"/Users/*/.ssh/id_ed25519", ~"/Users/*/.npmrc",
+       ~"/Users/*/.docker/config.json",
+       ~"/Users/*/.config/gcloud/credentials.db"]
+
+rules:
+  # This rule uses process ancestry. Packet metadata is collected separately.
+  - id: macos_pkg_manager_spawns_shell
+    description: A shell was spawned by a package-manager process tree
+    expression: >-
+      exec.file.name in shells &&
+      process.ancestors.file.name in package_managers
+
+  - id: macos_pkg_manager_reads_credentials
+    description: A package-manager descendant read a credential file
+    expression: >-
+      open.file.path in credential_paths &&
+      process.ancestors.file.name in package_managers
+
+  # macOS does expose btm_launch_item_add, which is the real persistence signal,
+  # but SECL has no event type for it, so this matches the LaunchAgents plist
+  # instead. Endpoint Security reports a create as a new_path destination, which
+  # the translator maps onto an open of that path -- there is no create event type
+  # in SECL's unix range (CreateNewFileEventType is Windows).
+  #
+  # Deliberately no flag arithmetic: macOS numbers O_* differently from Linux
+  # (O_CREAT is 0x200 rather than 0x40), so SECL's compiled-in constants do not
+  # match and `open.flags & O_CREAT` would silently never fire here.
+  - id: macos_launch_agent_persistence
+    description: A launch agent plist was written
+    expression: >-
+      open.file.path =~ "/Users/*/Library/LaunchAgents/*.plist"
+
+  # SECL globs on .path fields cannot express "this component appears anywhere in
+  # the path": `*` matches within a single level only, `**` is allowed just at the
+  # end of a pattern, and regular expressions are not supported on .path fields at
+  # all. So `*/node_modules/*` matches nothing at realistic depths, and the
+  # alternative is to enumerate the depths worth covering. Projects nested deeper
+  # than this are missed.
+  #
+  # eslogger supplies signing metadata, but model.FileEvent does not carry it,
+  # so this rule also matches legitimate tooling executed from node_modules.
+  - id: macos_exec_from_node_modules
+    description: A binary was executed from node_modules
+    expression: >-
+      exec.file.path in [~"/Users/*/node_modules/**",
+                         ~"/Users/*/*/node_modules/**",
+                         ~"/Users/*/*/*/node_modules/**",
+                         ~"/Users/*/*/*/*/node_modules/**",
+                         ~"/Users/*/*/*/*/*/node_modules/**"]
