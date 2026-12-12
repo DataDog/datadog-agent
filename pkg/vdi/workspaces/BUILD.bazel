@@ -1,0 +1,29 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "workspaces",
+    srcs = [
+        "eventlog.go",
+        "identity.go",
+        "observation.go",
+        "state.go",
+        "tracker.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/vdi/workspaces",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/vdi/lifecycleevents"],
+)
+
+dd_agent_go_test(
+    name = "workspaces_test",
+    srcs = ["workspaces_test.go"],
+    data = glob(["testdata/**"]),
+    embed = [":workspaces"],
+    deps = [
+        "//comp/forwarder/eventplatform/def",
+        "//pkg/logs/message",
+        "//pkg/vdi/lifecycleevents",
+        "@com_github_stretchr_testify//require",
+    ],
+)

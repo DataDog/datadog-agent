@@ -1,0 +1,15 @@
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
+    <EventID>24</EventID>
+    <TimeCreated SystemTime="2026-01-15T08:00:02.1250000Z"/>
+    <EventRecordID>2</EventRecordID>
+  </System>
+  <UserData>
+    <EventXML xmlns="Event_NS">
+      <User>EXAMPLE\alice</User>
+      <SessionID>2</SessionID>
+      <Address>LOCAL</Address>
+    </EventXML>
+  </UserData>
+</Event>

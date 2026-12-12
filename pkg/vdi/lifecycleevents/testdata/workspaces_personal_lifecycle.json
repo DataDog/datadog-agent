@@ -1,0 +1,205 @@
+[
+  {
+    "event_uid": "e-fixture-1",
+    "event_type": "session.started",
+    "source": "eventlog",
+    "observed_at": 1760000000444,
+    "time_quality": "exact",
+    "occurred_at": 1760000000123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true
+  },
+  {
+    "event_uid": "e-fixture-2",
+    "event_type": "connection.connected",
+    "source": "dcv_list_connections",
+    "observed_at": 1760000001444,
+    "time_quality": "exact",
+    "occurred_at": 1760000001123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_uid": "c-fixture-1",
+    "transport": "quic",
+    "client": {
+      "application": "fixture-dcv-client",
+      "version": "1.2",
+      "os": "fixture-os"
+    },
+    "dcv": {
+      "session_id": "dcv-fixture-session",
+      "session_created_at": 1759999999123,
+      "connection_id": "11"
+    }
+  },
+  {
+    "event_uid": "e-fixture-3",
+    "event_type": "connection.disconnected",
+    "source": "dcv_server_log",
+    "observed_at": 1760000002444,
+    "time_quality": "exact",
+    "occurred_at": 1760000002123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_uid": "c-fixture-1",
+    "transport": "quic",
+    "client": {
+      "application": "fixture-dcv-client",
+      "version": "1.2",
+      "os": "fixture-os"
+    },
+    "dcv": {
+      "session_id": "dcv-fixture-session",
+      "session_created_at": 1759999999123,
+      "connection_id": "11"
+    },
+    "native_reason_code": "NO_ERROR",
+    "disconnect_reason": "client_disconnect"
+  },
+  {
+    "event_uid": "e-fixture-4",
+    "event_type": "connection.connected",
+    "source": "dcv_list_connections",
+    "observed_at": 1760000003444,
+    "time_quality": "exact",
+    "occurred_at": 1760000003123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_uid": "c-fixture-2",
+    "transport": "websocket",
+    "client": {
+      "application": "fixture-dcv-client",
+      "version": "1.2",
+      "os": "fixture-os"
+    },
+    "dcv": {
+      "session_id": "dcv-fixture-session",
+      "session_created_at": 1759999999123,
+      "connection_id": "12"
+    }
+  },
+  {
+    "event_uid": "e-fixture-5",
+    "event_type": "session.active",
+    "source": "wts",
+    "observed_at": 1760000060444,
+    "time_quality": "exact",
+    "occurred_at": 1760000060123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_state": "connected",
+    "activity_state": "active",
+    "lock_state": "unlocked"
+  },
+  {
+    "event_uid": "e-fixture-6",
+    "event_type": "connection.disconnected",
+    "source": "dcv_server_log",
+    "observed_at": 1760000061444,
+    "time_quality": "exact",
+    "occurred_at": 1760000061123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "connection_uid": "c-fixture-2",
+    "transport": "websocket",
+    "client": {
+      "application": "fixture-dcv-client",
+      "version": "1.2",
+      "os": "fixture-os"
+    },
+    "dcv": {
+      "session_id": "dcv-fixture-session",
+      "session_created_at": 1759999999123,
+      "connection_id": "12"
+    },
+    "native_reason_code": "EVICTED",
+    "disconnect_reason": "transport_lost"
+  },
+  {
+    "event_uid": "e-fixture-7",
+    "event_type": "session.ended",
+    "source": "eventlog",
+    "observed_at": 1760000062444,
+    "time_quality": "exact",
+    "occurred_at": 1760000062123,
+    "session_uid": "s-fixture-1",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "ended_at": 1760000062123,
+    "end_source": "eventlog",
+    "connection_count": 2,
+    "connected_duration_ms": 59000
+  },
+  {
+    "event_uid": "e-fixture-8",
+    "event_type": "session.discovered",
+    "source": "reconciliation",
+    "observed_at": 1760000063123,
+    "time_quality": "unknown",
+    "session_uid": "s-fixture-2",
+    "user": {
+      "name": "fixture-unverified"
+    }
+  },
+  {
+    "event_uid": "e-fixture-9",
+    "event_type": "session.ended",
+    "source": "reconciliation",
+    "observed_at": 1760000070123,
+    "time_quality": "bounded",
+    "occurred_lower_bound": 1760000064123,
+    "occurred_upper_bound": 1760000070123,
+    "session_uid": "s-fixture-2",
+    "end_source": "reconciliation"
+  },
+  {
+    "event_uid": "e-fixture-10",
+    "event_type": "session.ended",
+    "source": "eventlog",
+    "observed_at": 1760000080444,
+    "time_quality": "exact",
+    "occurred_at": 1760000080123,
+    "session_uid": "s-fixture-3",
+    "started_at": 1760000000123,
+    "user": {
+      "name": "fixture-user",
+      "domain": "FIXTUREDOMAIN"
+    },
+    "user_verified": true,
+    "ended_at": 1760000080123,
+    "end_source": "eventlog"
+  }
+]

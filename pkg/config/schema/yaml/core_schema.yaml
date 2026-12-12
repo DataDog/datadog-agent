@@ -10424,6 +10424,17 @@ properties:
         node_type: setting
         type: boolean
         default: true
+  vdi_sessions:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        tags:
+        - platform_only:windows
+        comment: Enables the VDI session event prototype (WINA-3241). Only AWS WorkSpaces Personal is supported.
   vector:
     node_type: section
     type: object

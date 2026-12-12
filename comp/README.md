@@ -1062,6 +1062,12 @@ versions, installation dates, and other relevant details for inventory tracking.
 Package syntheticstestscheduler defines a synthetics scheduler component to run
 network tests based on remote config.
 
+### [comp/vdisessions](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/vdisessions)
+
+*Datadog Team*: windows-products
+
+Package vdisessions defines the VDI session event component. Only AWS WorkSpaces Personal is supported.
+
 ### [comp/workloadselection](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/workloadselection)
 
 *Datadog Team*: injection-platform

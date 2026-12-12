@@ -594,6 +594,7 @@
 /comp/snmpscanmanager @DataDog/network-device-monitoring-core
 /comp/softwareinventory @DataDog/windows-products
 /comp/syntheticstestscheduler @DataDog/synthetics-executing
+/comp/vdisessions @DataDog/windows-products
 /comp/workloadselection @DataDog/injection-platform
 # END COMPONENTS
 
@@ -689,6 +690,7 @@
 /pkg/metrics/                                                         @DataDog/agent-metric-pipelines
 /pkg/metrics/metricsource.go                                          @DataDog/agent-metric-pipelines @DataDog/agent-integrations
 /pkg/notableevents/                                                   @DataDog/windows-products
+/pkg/vdi/                                                             @DataDog/windows-products
 /pkg/serializer/                                                      @DataDog/agent-metric-pipelines
 /pkg/serializer/internal/metrics/origin_mapping.go                    @DataDog/agent-metric-pipelines @DataDog/agent-integrations
 /pkg/serverless/                                                      @DataDog/serverless-azure-and-gcp
