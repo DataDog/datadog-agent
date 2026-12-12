@@ -143,11 +143,10 @@ func TestManagerV2_evictUnusedNodes_skipsDisabledProfile(t *testing.T) {
 
 	maxSize := 1 << 20
 	m := &ManagerV2{
-		statsdClient:         &statsd.NoOpClient{},
-		resolvers:            &resolvers.EBPFResolvers{CGroupResolver: cgr},
-		profiles:             make(map[cgroupModel.WorkloadSelector]*profile.Profile),
-		evictionRuns:         atomic.NewUint64(0),
-		evictionNodesEvicted: atomic.NewUint64(0),
+		statsdClient: &statsd.NoOpClient{},
+		resolvers:    &resolvers.EBPFResolvers{CGroupResolver: cgr},
+		profiles:     make(map[cgroupModel.WorkloadSelector]*profile.Profile),
+		evictionRuns: atomic.NewUint64(0),
 		config: &config.Config{
 			RuntimeSecurity: &config.RuntimeSecurityConfig{
 				SecurityProfileNodeEvictionTimeout: time.Hour,
@@ -187,9 +186,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 		m.tagResolutionCappedTotal = atomic.NewUint64(0)
-		m.cleanupProfilesRemoved = atomic.NewUint64(0)
 		m.evictionRuns = atomic.NewUint64(0)
-		m.evictionNodesEvicted = atomic.NewUint64(0)
 		return m, recorder
 	}
 
@@ -208,8 +205,8 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app":    1,
-			"profile_image_name:gcr.io/org/worker": 1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:enabled":     1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:disabled": 1,
 		}, got, "the short image tag is left off when the profile has not learned it")
 	})
 
@@ -234,21 +231,17 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app,profile_short_image:app": 1,
-			"profile_image_name:gcr.io/org/worker":                      1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:disabled,profile_short_image:app": 1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:enabled":                       1,
 		}, got)
-		assert.Equal(t, [][]string{{
-			"profile_image_name:gcr.io/org/app",
-			"profile_image_tag:*",
-			"profile_short_image:app",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2DisabledProfiles])
 
 		gotSize := map[string]struct{}{}
 		for _, tags := range recorder.tags[metrics.MetricSecurityProfileV2ProfileSize] {
 			gotSize[strings.Join(tags, ",")] = struct{}{}
 		}
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,profile_short_image:app")
-		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram")
+		// Every tracked profile carries its status on the RAM series, disabled ones included.
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/app,profile_image_tag:*,storage:ram,status:disabled,profile_short_image:app")
+		assert.Contains(t, gotSize, "profile_image_name:gcr.io/org/worker,profile_image_tag:*,storage:ram,status:enabled")
 	})
 
 	t.Run("disk series of an untracked profile uses the stored short image", func(t *testing.T) {
@@ -595,7 +588,7 @@ func (fh *monotonicFieldHandlers) ResolveEventTime(ev *model.Event, _ *model.Bas
 	return ev.Timestamp
 }
 
-// gaugeRecorder records the values and tags sent through Gauge.
+// gaugeRecorder records the values and tags sent through Gauge and Count, keyed by metric name.
 type gaugeRecorder struct {
 	statsd.NoOpClient
 	values map[string][]float64
@@ -608,19 +601,12 @@ func (r *gaugeRecorder) Gauge(name string, value float64, tags []string, _ float
 	return nil
 }
 
-// distributionRecorder records the values sent through Distribution.
-type distributionRecorder struct {
-	statsd.NoOpClient
-	values map[string][]float64
-}
-
-func (r *distributionRecorder) Distribution(name string, value float64, _ []string, _ float64) error {
-	r.values[name] = append(r.values[name], value)
-	return nil
+func (r *gaugeRecorder) Count(name string, value int64, tags []string, rate float64) error {
+	return r.Gauge(name, float64(value), tags, rate)
 }
 
 func TestManagerV2_queueEventForTagResolution_resolvesTimestampFirst(t *testing.T) {
-	recorder := &distributionRecorder{values: map[string][]float64{}}
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m := &ManagerV2{
 		config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{
 			SecurityProfileV2TagResolutionMaxPendingEvents:          100,
@@ -762,7 +748,6 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 		sampleRefreshReceived:     atomic.NewUint64(0),
 		sampleRefreshHits:         atomic.NewUint64(0),
 		sampleRefreshMisses:       atomic.NewUint64(0),
-		cleanupProfilesRemoved:    atomic.NewUint64(0),
 		imageExcluder:             imgExcluder,
 		sendAnomalyDetection: func(event *model.Event) {
 			anomalies = append(anomalies, event)
@@ -1354,6 +1339,8 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m, _ := newInsertionTestManagerV2(t)
 			m.config.RuntimeSecurity.SecurityProfileCleanupDelay = cleanupDelay
+			recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+			m.statsdClient = recorder
 
 			p := profile.New(profile.WithWorkloadSelector(testSelector))
 			if tt.hasInstance {
@@ -1368,7 +1355,15 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			assert.Equal(t, !tt.expectRemoved, present)
 			if tt.expectRemoved {
 				assert.NotContains(t, m.pendingProfileRemovals, testSelector)
-				assert.Equal(t, uint64(1), m.cleanupProfilesRemoved.Load())
+				// One removal, tagged with the selector and status of the removed profile (enabled: profile.New default).
+				assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+				assert.Equal(t, [][]string{{
+					"profile_image_name:" + testSelector.Image,
+					"profile_image_tag:" + testSelector.Tag,
+					"status:enabled",
+				}}, recorder.tags[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+			} else {
+				assert.Empty(t, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
 			}
 		})
 	}
@@ -2701,4 +2696,156 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
 	})
+}
+
+func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
+	// A process node holding the given image tags, last seen at the given time.
+	addNode := func(p *profile.Profile, seen time.Time, imageTags ...string) {
+		pn := &activity_tree.ProcessNode{NodeBase: activity_tree.NewNodeBase()}
+		pn.Process.FileEvent.PathnameStr = "/bin/app"
+		for _, tag := range imageTags {
+			pn.AppendImageTagID(p.ActivityTree.GetOrInsertImageTag(tag), seen)
+		}
+		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, pn)
+	}
+
+	t.Run("timeout counts (node, tag) entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
+		m.evictionRuns = atomic.NewUint64(0)
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		// one node holding two image tags, both last seen two hours ago: two entries
+		addNode(p, time.Now().Add(-2*time.Hour), "v1", "v2")
+		m.profiles[selector] = p
+
+		m.evictUnusedNodes()
+
+		assert.Equal(t, []float64{2}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:*",
+			"reason:timeout",
+		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+	})
+
+	t.Run("too_many_tags counts evicted tag entries", func(t *testing.T) {
+		m, _ := newInsertionTestManagerV2(t)
+		recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+		m.statsdClient = recorder
+		m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
+
+		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
+		p := profile.New(profile.WithWorkloadSelector(selector))
+		p.PrepareNewVersion("v1", nil, 2, 1)
+		p.PrepareNewVersion("v2", nil, 2, 2)
+		// one node holding both tags: v1 is the least recently seen version, so its one entry is evicted
+		addNode(p, time.Now(), "v1", "v2")
+
+		m.ensureVersionContext(p, selector, "v3", nil)
+
+		assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:*",
+			"reason:too_many_tags",
+		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+	})
+}
+
+func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes:                             []model.EventType{model.FileOpenEventType},
+			SecurityProfileV2TagResolutionMaxPendingEventsPerCgroup: 100,
+			SecurityProfileV2TagResolutionMaxPendingEvents:          1000,
+		},
+	}
+	m.profilePendingEvents = make(map[containerutils.CGroupID]*pendingProfile)
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	t0 := time.Now()
+	newEvt := func(cg containerutils.CGroupID, ts time.Time) *model.Event {
+		ev := model.NewFakeEvent()
+		ev.Type = uint32(model.FileOpenEventType)
+		ev.Timestamp = ts
+		ev.ProcessContext.Process.CGroup.CGroupID = cg
+		return ev
+	}
+
+	// stale_timeout: 2 queued + 1 triggering (at +11s) + 1 subsequent (at +12s) = 4
+	m.queueEventForTagResolution(newEvt("cg-stale", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(11*time.Second)), em)
+	m.queueEventForTagResolution(newEvt("cg-stale", t0.Add(12*time.Second)), em)
+
+	// cgroup_expired: 2 queued, purged at +61s
+	m.queueEventForTagResolution(newEvt("cg-expired", t0), em)
+	m.queueEventForTagResolution(newEvt("cg-expired", t0.Add(time.Second)), em)
+	m.purgeStalePendingEvents(t0.Add(61 * time.Second))
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2TagResolutionEventsDropped] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2TagResolutionEventsDropped][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,reason:stale_timeout": 4,
+		"reason:cgroup_expired":                               2,
+	}, got)
+}
+
+func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
+	m, _ := newTestManagerV2WithLocalStorage(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	m.config = &config.Config{
+		RuntimeSecurity: &config.RuntimeSecurityConfig{
+			SecurityProfileV2EventTypes: []model.EventType{model.FileOpenEventType},
+		},
+	}
+	m.queueSize = atomic.NewUint64(0)
+	m.pendingProfiles = atomic.NewUint64(0)
+	m.sampleRefreshReceived = atomic.NewUint64(0)
+	m.sampleRefreshHits = atomic.NewUint64(0)
+	m.sampleRefreshMisses = atomic.NewUint64(0)
+	m.tagResolutionEventsDropped = atomic.NewUint64(0)
+	m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
+	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
+	m.tagResolutionCappedTotal = atomic.NewUint64(0)
+	m.evictionRuns = atomic.NewUint64(0)
+	m.initEventMetrics()
+
+	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
+	em.eventsImmediate.Add(3)
+	em.eventsDelayed.Add(2)
+
+	require.NoError(t, m.SendStats())
+
+	got := map[string]float64{}
+	for i, tags := range recorder.tags[metrics.MetricSecurityProfileV2EventsReceived] {
+		got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileV2EventsReceived][i]
+	}
+	assert.Equal(t, map[string]float64{
+		"source:runtime,event_type:open,resolution:immediate": 3,
+		"source:runtime,event_type:open,resolution:delayed":   2,
+	}, got)
 }

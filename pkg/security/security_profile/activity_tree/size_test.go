@@ -344,7 +344,7 @@ func TestSizeBytes_TagCycleNeverDrifts(t *testing.T) {
 	}
 
 	insertAll := func(tagID uint64) {
-		tree.Stats.SizeBytes += child.applyImageTagOnLineageIfNeeded(tagID)
+		tree.Stats.SizeBytes += child.applyImageTagOnLineageIfNeeded(tagID, nil, Runtime)
 		root.InsertFileEvent(&fileEvt.Open.File, fileEvt, tagID, Runtime, tree.Stats, false, nil, nil)
 		root.InsertDNSEvent(dnsEvt, tagID, Runtime, tree.Stats, tree.DNSNames, false, 0)
 		root.InsertBindEvent(bindEvt, tagID, Runtime, tree.Stats, false)

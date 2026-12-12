@@ -39,23 +39,23 @@ func NewNodeBase() NodeBase {
 }
 
 // AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
-// returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
-func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {
+// returning the change in seenBytes(b) and whether a new entry was added. ID 0 is the null sentinel and is a no-op.
+func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) (int64, bool) {
 	if imageTagID == 0 {
-		return 0
+		return 0, false
 	}
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
 			b.seen[i].lastSeen = ns
-			return 0
+			return 0, false
 		}
 	}
 	before := seenBytes(*b)
 	// Three-index slice sets cap == len before append so Go allocates exactly one new slot,
 	// avoiding the default doubling strategy for a structure that stays small (typically ≤5 entries).
 	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
-	return seenBytes(*b) - before
+	return seenBytes(*b) - before, true
 }
 
 // RecordWithTimestamps sets both FirstSeen and LastSeen for the given imageTagID with the provided timestamps.
