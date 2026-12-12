@@ -108,7 +108,7 @@ func (f *tlsTestFlow) otherFlow(localPort uint16) *tlsTestFlow {
 	return &tlsTestFlow{t: f.t, tcp: f.tcp, clientSeq: tlsClientISN, serverSeq: tlsServerISN, localPort: localPort, nowNs: f.nowNs}
 }
 
-func (f *tlsTestFlow) packet(outgoing bool, seq, ack uint32, flags uint8, payload []byte, wireLen int) {
+func (f *tlsTestFlow) packet(outgoing bool, seq, ack uint32, flags uint8, payload []byte, wireLen int) ProcessResult {
 	var pkt testCapture
 	src, dst := localhost, remoteIP
 	srcPort, dstPort := f.localPort, uint16(defaultRemotePort)
@@ -134,6 +134,7 @@ func (f *tlsTestFlow) packet(outgoing bool, seq, ack uint32, flags uint8, payloa
 	if result == ProcessResultStoreConn {
 		f.stored = true
 	}
+	return result
 }
 
 func (f *tlsTestFlow) handshake() {
@@ -430,6 +431,39 @@ func TestTLSInspectorReleased(t *testing.T) {
 		f.tcp.CleanupExpiredPendingConns(pendingConnTimeoutNs)
 		require.Empty(t, f.tcp.pendingConns)
 		require.Empty(t, f.tcp.tlsInspectors)
+	})
+}
+
+// TestTLSInspectorTagsKeptOnClose checks that the packet closing a TLS connection reports it with its tags.
+func TestTLSInspectorTagsKeptOnClose(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+	tlsFlow := func(t *testing.T) *tlsTestFlow {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		f.send(true, client)
+		f.send(false, server)
+		require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+		return f
+	}
+	requireClosedWithTags := func(t *testing.T, f *tlsTestFlow, result ProcessResult) {
+		require.Equal(t, ProcessResultCloseConn, result)
+		require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+		require.NotZero(t, f.conn.TLSTags.ChosenVersion)
+		require.NotZero(t, f.conn.TLSTags.OfferedVersions)
+	}
+
+	t.Run("fin", func(t *testing.T) {
+		f := tlsFlow(t)
+		f.packet(true, f.clientSeq, f.serverSeq, FIN|ACK, nil, 0)
+		f.clientSeq++
+		f.packet(false, f.serverSeq, f.clientSeq, FIN|ACK, nil, 0)
+		f.serverSeq++
+		requireClosedWithTags(t, f, f.packet(true, f.clientSeq, f.serverSeq, ACK, nil, 0))
+	})
+
+	t.Run("rst", func(t *testing.T) {
+		f := tlsFlow(t)
+		requireClosedWithTags(t, f, f.packet(false, f.serverSeq, f.clientSeq, RST|ACK, nil, 0))
 	})
 }
 

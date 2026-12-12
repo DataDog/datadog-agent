@@ -260,6 +260,8 @@ func (t *TCPProcessor) updateFinFlag(conn *network.ConnectionStats, st *connecti
 	if st.tcpState == connStatEstablished && localFinIsAcked && remoteFinIsAcked {
 		*st = connectionState{
 			tcpState: connStatClosed,
+			// the closed connection is reported with its TLS tags
+			tls: st.tls,
 		}
 		conn.Monotonic.TCPClosed++
 		updateConnStatsForClose(conn)
@@ -286,6 +288,8 @@ func (t *TCPProcessor) updateRstFlag(conn *network.ConnectionStats, st *connecti
 	}
 	*st = connectionState{
 		tcpState: connStatClosed,
+		// the closed connection is reported with its TLS tags
+		tls: st.tls,
 	}
 	updateConnStatsForClose(conn)
 }
