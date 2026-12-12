@@ -99,8 +99,8 @@ github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d h1:W6b
 github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d/go.mod h1:PaK5t+qpa/zU7wdM4SDjRhSlBNb6crYrXsEz2aHRqIY=
 github.com/DataDog/dd-trace-go/v2 v2.12.0 h1:YOxX+szin45JumOECU6kUNdCPHJFtNvl9CYUgAJf53k=
 github.com/DataDog/dd-trace-go/v2 v2.12.0/go.mod h1:rOLOFJ8rlhVsJv7f53jlotY/56xvb0OBLahN+dAOdjA=
-github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a h1:W2jMDpVSVDamJnZkkq03QOucPXnszDOIyLzf2tIGGWc=
-github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a/go.mod h1:BXTq70WRW3TgRM/BG06bL8hnq/vhvz21VsJEok61WSE=
+github.com/DataDog/ddtrivy v0.0.0-20261211174643-a5c2962187c2 h1:EwBitwXxeQ58zTvBVWBbZmcisc5WHagBzFIj3yJKay0=
+github.com/DataDog/ddtrivy v0.0.0-20261211174643-a5c2962187c2/go.mod h1:BXTq70WRW3TgRM/BG06bL8hnq/vhvz21VsJEok61WSE=
 github.com/DataDog/ebpf-manager v0.9.0 h1:Tlp1t8/DsIjX2X0czdsryy/TJ5+SlgcsvTb8CPtvAn0=
 github.com/DataDog/ebpf-manager v0.9.0/go.mod h1:9+d6WNMnfLWwumCkFfDP4ahOtOYE1O23nbM9JFh2/34=
 github.com/DataDog/go-acl v1.0.1 h1:uRbp98YmlVZYqNNyTBFNI3Y6bnziBLyCIR4nRu0bIpU=
@@ -133,8 +133,8 @@ github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c86
 github.com/DataDog/opentelemetry-ebpf-profiler v0.0.0-20261125130437-6aac10b0c867/go.mod h1:Wi0XdJCdQE/Hs04PqpHFAuzICXohDe8s0XvQpr+7Zbk=
 github.com/DataDog/sketches-go v1.4.8 h1:pFk9BNn+Rzv8IMIoPUttoOpOr3bJOqU3P6EP5wK+Lv8=
 github.com/DataDog/sketches-go v1.4.8/go.mod h1:a/wjRUqzqtGS8qRHRPDCs4EAQfmvPDZGDlMIF5mxXOE=
-github.com/DataDog/trivy v0.76.3-0.20261210095944-cbbfcad2e6d0 h1:0lDh6kwtlFN8xhcZUciarn+3Mw0NTWClyAt+LhgSfhs=
-github.com/DataDog/trivy v0.76.3-0.20261210095944-cbbfcad2e6d0/go.mod h1:O+38LOykiDWNuWpiC0OZ4W4o5rEovONUc46KnDFaBD0=
+github.com/DataDog/trivy v0.76.3-0.20261211133241-c7dee0878d27 h1:N3NNW94iZPOugVqBE2yppdFRmm+R0Eubi4wCnvMo09Q=
+github.com/DataDog/trivy v0.76.3-0.20261211133241-c7dee0878d27/go.mod h1:O+38LOykiDWNuWpiC0OZ4W4o5rEovONUc46KnDFaBD0=
 github.com/DataDog/vault/api/auth/aws v0.0.0-20250716193101-44fb30472101 h1:aatle7zFb175XJ6iJvyr9a7Ipr1Dvpw4oy4MqL9v4GA=
 github.com/DataDog/vault/api/auth/aws v0.0.0-20250716193101-44fb30472101/go.mod h1:GRki58GuFuDh0GFVg280DZt3oCYxZG02ldDPtQ5FBoo=
 github.com/DataDog/watermarkpodautoscaler/apis v0.0.0-20260917081843-fe016948e308 h1:b3VjehTlxexLv/O6rJcqlzlbYO3AmPGwBBPayUrWPeg=

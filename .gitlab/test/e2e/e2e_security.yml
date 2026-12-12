@@ -144,6 +144,7 @@ new-e2e-sbom-host:
     matrix:
       - EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
       - EXTRA_PARAMS: --run "TestSBOMHostApplicationsSuite"
+      - EXTRA_PARAMS: --run "TestSBOMHostProductsSuite"
 
 new-e2e-cspm:
   extends: .new_e2e_template

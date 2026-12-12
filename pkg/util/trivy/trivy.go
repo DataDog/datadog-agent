@@ -86,6 +86,9 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 		artifactOption = ddtrivy.TrivyOptionsOS(parallel)
 	} else {
 		artifactOption = ddtrivy.TrivyOptionsAll(parallel)
+		if scanOptions.Products {
+			artifactOption = ddtrivy.WithProductAnalyzers(artifactOption)
+		}
 	}
 
 	// agent specific config, needed so that we don't download the Java DB at runtime

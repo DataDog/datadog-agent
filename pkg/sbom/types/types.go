@@ -27,6 +27,10 @@ type ScanOptions struct {
 	// AfterTimeout reads the OS packages alone, in place of an application
 	// scan of the target that ran out of time, and marks the SBOM so.
 	AfterTimeout bool
+	// Products enables, in a scan with application analyzers, the analyzers
+	// of products installed outside package managers, such as Splunk and
+	// WebLogic. Host scans set it.
+	Products bool
 }
 
 // OSOnly reports whether the scan runs the OS package analyzers alone, that is

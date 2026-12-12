@@ -25,6 +25,7 @@ import (
 	"time"
 
 	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/aquasecurity/trivy/pkg/fanal/analyzer"
 	"github.com/aquasecurity/trivy/pkg/fanal/artifact"
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
 	"github.com/aquasecurity/trivy/pkg/sbom/cyclonedx"
@@ -780,6 +781,81 @@ func TestScanFilesystemAnalyzers(t *testing.T) {
 			assert.Equal(t, tt.want, slices.Compact(got))
 		})
 	}
+}
+
+// TestScanFilesystemProducts scans a root holding a Splunk forwarder and a
+// WebLogic home. A host scan with the application analyzers lists both, with
+// their supplier and install root, and a container scan or an OS scan lists
+// neither.
+func TestScanFilesystemProducts(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":                         "ID=ubuntu\nVERSION_ID=\"22.04\"\n",
+		"opt/splunkforwarder/etc/splunk.version": "VERSION=9.4.14\nBUILD=ef36026efe9c\nPRODUCT=splunk\nPLATFORM=Linux-x86_64\n",
+		"opt/splunkforwarder/splunkforwarder-9.4.14-ef36026efe9c-linux-amd64-manifest": "",
+		"opt/oracle/products/inventory/registry.xml": `<registry xmlns="http://xmlns.oracle.com/cie/gdr/rgy"><distributions>
+<distribution status="installed" name="Infrastructure" version="14.1.2.0.0"><features>
+<feature status="installed" name="wls_coreServerComp" version="14.1.2.0.0"><components>
+<component status="installed" name="oracle.wls.core.app.server" version="14.1.2.0.0"><patches>
+<patch install-date="2026-07-02T10:00:00.000Z" patch-id="38312345" status="installed"/>
+</patches></component></components></feature></features></distribution></distributions></registry>`,
+		"opt/oracle/products/inventory/patches/38312345.xml": `<patch-def patch-id="38312345" description="WLS PATCH SET UPDATE 14.1.2.0.260622" xmlns="http://xmlns.oracle.com/cie/gdr/pch">
+<components><component name="oracle.wls.core.app.server" version="14.1.2.0.0"/></components></patch-def>`,
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+
+	app := []string{OSAnalyzers, LanguagesAnalyzers}
+	products := []string{
+		"pkg:generic/oracle/weblogic-server@14.1.2.0.260622 Oracle Corporation opt/oracle/products",
+		"pkg:generic/splunk/universal-forwarder@9.4.14 Splunk Inc. opt/splunkforwarder",
+	}
+	tests := []struct {
+		name string
+		opts sbom.ScanOptions
+		want []string
+	}{
+		{"host application scan", sbom.ScanOptions{Analyzers: app, Products: true}, products},
+		{"container application scan", sbom.ScanOptions{Analyzers: app}, nil},
+		{"host os scan", sbom.ScanOptions{Analyzers: []string{OSAnalyzers}, Products: true}, nil},
+	}
+	c := NewCollectorForCLI()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, err := c.ScanFilesystem(t.Context(), root, tt.opts, true)
+			require.NoError(t, err)
+
+			var got []string
+			for _, component := range report.ToCycloneDX().GetComponents() {
+				purl := component.GetPurl()
+				if !strings.HasPrefix(purl, "pkg:generic/splunk/") && !strings.HasPrefix(purl, "pkg:generic/oracle/") {
+					continue
+				}
+				var filePath string
+				for _, p := range component.GetProperties() {
+					if p.GetName() == "aquasecurity:trivy:FilePath" {
+						filePath = p.GetValue()
+					}
+				}
+				got = append(got, purl+" "+component.GetSupplier().GetName()+" "+filePath)
+			}
+			slices.Sort(got)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestOSScanUsesStaticPaths fails when the Trivy fork registers an analyzer
+// that an OS-only scan leaves enabled without static paths: every OS-only
+// scan would then walk the whole root.
+func TestOSScanUsesStaticPaths(t *testing.T) {
+	disabled := getDefaultArtifactOption(sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}).DisabledAnalyzers
+	ag, err := analyzer.NewAnalyzerGroup(analyzer.AnalyzerOptions{DisabledAnalyzers: disabled})
+	require.NoError(t, err)
+	_, ok := ag.StaticPaths(disabled)
+	assert.True(t, ok, "an analyzer that OS-only scans enable has no static paths")
 }
 
 // TestReportHash checks that the ID of a fallback differs from the ID of a full

@@ -109,6 +109,7 @@ dd_agent_go_test(
         "//pkg/sbom/usage",
         "//pkg/util/crio",
         "//pkg/util/log",
+        "@com_github_aquasecurity_trivy//pkg/fanal/analyzer",
         "@com_github_aquasecurity_trivy//pkg/fanal/artifact",
         "@com_github_aquasecurity_trivy//pkg/fanal/types",
         "@com_github_aquasecurity_trivy//pkg/sbom/cyclonedx",

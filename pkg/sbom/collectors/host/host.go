@@ -39,6 +39,7 @@ func (c *Collector) Init(cfg config.Component, _ option.Option[workloadmeta.Comp
 	}
 	c.trivyCollector = trivyCollector
 	c.opts = sbom.ScanOptionsFromConfigForHosts(cfg)
+	c.opts.Products = true
 	return nil
 }
 
