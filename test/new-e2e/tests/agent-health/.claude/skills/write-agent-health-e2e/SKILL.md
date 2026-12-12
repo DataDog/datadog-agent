@@ -214,7 +214,7 @@ Before adding a new agent config fixture, check whether an existing one in the p
 ## Step 6 — Verify and report
 
 ```bash
-dda inv linter.go --targets=test/new-e2e/tests/agent-health
+dda inv linter.go --module=test/new-e2e --targets=./tests/agent-health
 dda inv new-e2e-tests.run --targets=./tests/agent-health/... --run=^Test{Module}Suite$
 ```
 

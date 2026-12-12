@@ -109,7 +109,7 @@ For checks with configuration, use `@param` annotations following the same forma
 
 Follow the test patterns from the reference file read in Step 2. The standard test flow is:
 
-1. Create a `mocksender.NewMockSender("")`
+1. Create a `mocksender.NewMockSender(t, "")`
 2. Set up `mockSender.On("FinalizeCheckServiceTag").Return()`
 3. Create and `Configure` the check with `mockSender.GetSenderManager()`
 4. Call `mocksender.SetSender(mockSender, check.ID())`

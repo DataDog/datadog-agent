@@ -53,4 +53,4 @@ Every `.allium` file starts with `-- allium: N` where N is the current language 
 
 ## Reference
 
-See `references/language-reference.md` for the full syntax, validation rules, collection operations, surfaces and module system.
+See `.agents/skills/allium/references/language-reference.md` for the full syntax, validation rules, collection operations, surfaces and module system.
