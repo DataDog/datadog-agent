@@ -1,0 +1,29 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+upgrade:
+  - |
+    ``forwarder_stop_wait_for_inflight`` now defaults to ``true``. On stop or
+    restart, the forwarder waits for in-flight requests instead of cancelling
+    them.
+    The wait stays within ``forwarder_stop_timeout`` (2 seconds by default) per
+    forwarder, which already bounded stop before this change. With
+    ``forwarder_stop_timeout: 0``, stop has no fixed upper bound: each request
+    can take up to ``forwarder_timeout`` (20 seconds by default), and domains
+    stop one after another. Keep ``forwarder_stop_timeout`` greater than 0.
+    If disk retry storage is enabled (``forwarder_storage_max_size_in_bytes``
+    greater than 0) and an in-flight request outlasts ``forwarder_stop_timeout``,
+    the process can exit before the retry queue is written to disk. With the
+    previous behavior, in-flight requests were cancelled and the queue was
+    flushed right away.
+    The change applies to every process that runs a forwarder from the core
+    configuration, such as the core Agent, the Process Agent, System Probe and
+    the Cluster Agent. The OpenTelemetry serializer exporter keeps the previous
+    behavior, because configuration reloads stop its forwarder.
+    To restore the previous behavior, set the option to ``false``, for example
+    with ``DD_FORWARDER_STOP_WAIT_FOR_INFLIGHT=false``.

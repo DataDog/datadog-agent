@@ -581,7 +581,7 @@ func TestDomainForwarderStopFlushesCanceledInflightTransactionToDisk(t *testing.
 		retry.NewTransactionRetryQueueTelemetry("domain"),
 		retry.NewPointCountTelemetryMock())
 
-	mockConfig := mock.New(t)
+	mockConfig := newCancelOnStopConfig(t)
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
 	forwarder := newDomainForwarder(mockConfig, log, secrets, "test", false, false, retryQueue, newTestConcurrencyDomain(1, 1), 0, retry.NewPointCountTelemetry("domain"), server.Client().Transport)

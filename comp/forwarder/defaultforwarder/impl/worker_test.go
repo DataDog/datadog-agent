@@ -25,6 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 
 	mock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
 func TestNewWorker(t *testing.T) {
@@ -39,6 +40,7 @@ func TestNewWorker(t *testing.T) {
 	w := NewWorker(mockConfig, log, secrets, highPrio, lowPrio, requeue, newBlockedEndpoints(mockConfig, log), &PointSuccessfullySentMock{}, NewSharedConnection(log, false, concurrency, mockConfig, nil), concurrency)
 	assert.NotNil(t, w)
 	assert.Equal(t, w.Client.GetClient().Timeout, mockConfig.GetDuration("forwarder_timeout")*time.Second)
+	assert.True(t, w.waitForInflight, "forwarder_stop_wait_for_inflight must default to true")
 }
 
 func TestNewNoSSLWorker(t *testing.T) {
@@ -204,7 +206,7 @@ func TestWorkerCancelsInFlight(t *testing.T) {
 	// Wait to ensure the server has finished stopping
 	stopped := make(chan struct{}, 1)
 
-	mockConfig := mock.New(t)
+	mockConfig := newCancelOnStopConfig(t)
 
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
@@ -268,7 +270,7 @@ func TestWorkerStopRequeuesCanceledInflightHTTPTransactionOnce(t *testing.T) {
 		lowPrio := make(chan transaction.Transaction, 1)
 		requeue := make(chan transaction.Transaction, 2)
 
-		mockConfig := mock.New(t)
+		mockConfig := newCancelOnStopConfig(t)
 		log := logmock.New(t)
 		secrets := secretsmock.New(t)
 		concurrency := newTestConcurrencyDomain(1, 1)
@@ -349,7 +351,7 @@ func TestWorkerCancelsWaitingTransactions(t *testing.T) {
 	// Wait to ensure the server has finished stopping
 	stopped := make(chan struct{}, 1)
 
-	mockConfig := mock.New(t)
+	mockConfig := newCancelOnStopConfig(t)
 
 	log := logmock.New(t)
 
@@ -748,7 +750,7 @@ func TestWorkerStopWaitsForInFlightHTTPRequest(t *testing.T) {
 	txn.AssertNumberOfCalls(t, "Process", 1)
 }
 
-// TestWorkerStopCancelsContextRequeuesSemaphoreBlocked verifies the default shutdown path
+// TestWorkerStopCancelsContextRequeuesSemaphoreBlocked verifies the opt-out shutdown path
 // (forwarder_stop_wait_for_inflight=false). With a limit of 1 concurrent request and one
 // transaction holding the single semaphore slot, a second transaction is blocked in
 // acquireRequestSemaphore. When Stop is called, workerCtx is cancelled immediately; the blocked
@@ -759,9 +761,7 @@ func TestWorkerStopCancelsContextRequeuesSemaphoreBlocked(t *testing.T) {
 	lowPrio := make(chan transaction.Transaction, 1)
 	requeue := make(chan transaction.Transaction, 2)
 
-	mockConfig := mock.New(t)
-	// forwarder_stop_wait_for_inflight is intentionally left at its default (false) to exercise
-	// the cancel-on-stop path.
+	mockConfig := newCancelOnStopConfig(t)
 	log := logmock.New(t)
 	secrets := secretsmock.New(t)
 	concurrency := newTestConcurrencyDomain(1, 1)
@@ -831,4 +831,12 @@ func (m *PointSuccessfullySentMock) OnPointSuccessfullySent(count int) {
 
 func (m *PointSuccessfullySentMock) OnPointDropped(count int) {
 	m.dropped.Add(int64(count))
+}
+
+// newCancelOnStopConfig returns a mock config with forwarder_stop_wait_for_inflight
+// set to false, for tests that cover the cancel-on-stop path (the default waits).
+func newCancelOnStopConfig(t *testing.T) pkgconfigmodel.BuildableConfig {
+	cfg := mock.New(t)
+	cfg.SetInTest("forwarder_stop_wait_for_inflight", false)
+	return cfg
 }
