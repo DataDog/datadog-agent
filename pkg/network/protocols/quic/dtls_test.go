@@ -349,6 +349,31 @@ func TestDTLSHeldBytesCapped(t *testing.T) {
 	assert.Zero(t, tr.held)
 }
 
+// The flow that progressed least recently is released, not the one that started first, and a duplicate fragment
+// isn't progress.
+func TestDTLSReleasesLeastRecentlyProgressed(t *testing.T) {
+	tr := NewDTLSTracker[int](1024, time.Minute)
+	now := time.Now()
+	const a, b = 1, 2
+	tr.Datagram(a, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	tr.Datagram(b, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	// a progresses after b started; b's duplicate doesn't
+	tr.Datagram(a, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 100, make([]byte, 100)), now)
+	tr.Datagram(b, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	// fill the cap, so the next message releases one flow
+	k := 3
+	for ; tr.held+messageCost(maxDTLSMessage) <= maxDTLSHeldBytes; k++ {
+		tr.Datagram(k, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	}
+	require.Positive(t, tr.flows[a].held)
+	require.Positive(t, tr.flows[b].held)
+	assert.True(t, tr.Datagram(k, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now).Dropped)
+	assert.Zero(t, tr.flows[b].held)
+	assert.Empty(t, tr.flows[b].pending[0])
+	assert.Equal(t, messageCost(maxDTLSMessage), tr.flows[a].held)
+	assert.Equal(t, 200, tr.flows[a].pending[0][0].got)
+}
+
 // Flows stalled with partial hellos don't keep a later post-quantum handshake from being read.
 func TestDTLSStalledFlowsYield(t *testing.T) {
 	tr := NewDTLSTracker[int](1024, time.Minute)

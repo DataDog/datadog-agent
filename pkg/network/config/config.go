@@ -284,7 +284,8 @@ type Config struct {
 	EnableQUICTLSTags bool
 
 	// EnableDTLSTLSTags tags DTLS flows with the DTLS version, cipher suite, and key exchange group read from their
-	// hellos. It shares the QUIC program and its limits.
+	// hellos. It runs in the QUIC program, with its own new flows per second limit, but shares QUIC's perf buffer and
+	// its map of flows being copied, so a burst of new DTLS flows can push out QUIC flows still being read.
 	EnableDTLSTLSTags bool
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.

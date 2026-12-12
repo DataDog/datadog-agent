@@ -58,7 +58,7 @@ var (
 	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
 	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
 	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
-	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by the new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
+	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{"protocol"}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by that protocol's new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
 	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS datagrams whose hello fragments were dropped, or made another flow's be released, to bound reassembly memory")
 	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
 	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
@@ -115,8 +115,8 @@ func boolConst(b bool) uint64 {
 	return 0
 }
 
-// newFlowsPerSecond lowers the limit for small connection maps, so the entries written for QUIC flows within
-// sharedEntryTTL plus purgeInterval stay about a tenth of them.
+// newFlowsPerSecond is each protocol's limit. It is lower for small connection maps, so the entries written for one
+// protocol's flows within sharedEntryTTL plus purgeInterval stay about a tenth of them; maxWritten caps both.
 func newFlowsPerSecond(maxTrackedConnections uint32) uint64 {
 	return uint64(max(min(NewFlowsPerSecond, maxTrackedConnections/64), 1))
 }
@@ -190,8 +190,8 @@ type Monitor struct {
 	tracker    *Tracker[netebpf.ConnTuple]
 	dtls       *DTLSTracker[netebpf.ConnTuple]
 	rateLimit  *maps.GenericMap[uint32, rateLimit]
-	// rejected is the kernel's count of rate-limited datagrams at the last purge
-	rejected uint32
+	// rejected is the kernel's count of rate-limited datagrams per protocol at the last purge
+	rejected [2]uint32
 	wg       sync.WaitGroup
 	started  bool
 }
@@ -433,6 +433,9 @@ func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time)
 	m.written[*key] = e
 }
 
+// rateLimitProtocols names the protocol of each quic_rate_limit entry, by QUIC_RATE_LIMIT_QUIC and QUIC_RATE_LIMIT_DTLS.
+var rateLimitProtocols = [2]string{"quic", "dtls"}
+
 // rateLimit is quic_rate_limit_t.
 type rateLimit struct {
 	WindowStart uint64
@@ -451,11 +454,14 @@ type sharedEntries struct {
 // purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last
 // written, and reports the datagrams the kernel rate-limited since the last purge.
 func (m *Monitor) purge(now time.Time) {
-	var rl rateLimit
-	if m.rateLimit.Lookup(new(uint32), &rl) == nil {
-		// unsigned subtraction keeps the delta right when the kernel's count wraps
-		flowsRejected.Add(float64(rl.Rejected - m.rejected))
-		m.rejected = rl.Rejected
+	for i, protocol := range rateLimitProtocols {
+		key := uint32(i)
+		var rl rateLimit
+		if m.rateLimit.Lookup(&key, &rl) == nil {
+			// unsigned subtraction keeps the delta right when the kernel's count wraps
+			flowsRejected.Add(float64(rl.Rejected-m.rejected[i]), protocol)
+			m.rejected[i] = rl.Rejected
+		}
 	}
 	for k, e := range m.written {
 		if now.Sub(e.at) < sharedEntryTTL {

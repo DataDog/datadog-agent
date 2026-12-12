@@ -42,10 +42,11 @@
 // method.
 #define DTLS_MIN_CLIENT_HELLO 42
 
-static __always_inline bool quic_new_flow_allowed(__u64 now) {
+// quic_new_flow_allowed takes a token from the protocol's new flows per second limit.
+static __always_inline bool quic_new_flow_allowed(__u64 now, bool is_quic) {
     __u64 limit = 0;
     LOAD_CONSTANT("quic_new_flows_per_second", limit);
-    __u32 key = 0;
+    __u32 key = is_quic ? QUIC_RATE_LIMIT_QUIC : QUIC_RATE_LIMIT_DTLS;
     quic_rate_limit_t *rl = bpf_map_lookup_elem(&quic_rate_limit, &key);
     if (!rl) {
         return false;
@@ -162,7 +163,7 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         if (is_quic && !is_ephemeral_port(tup.sport) && is_ephemeral_port(tup.dport)) {
             return;
         }
-        if (!quic_new_flow_allowed(now)) {
+        if (!quic_new_flow_allowed(now, is_quic)) {
             return;
         }
         quic_flow_budget_t fresh = { .updated = now, .client_count = 1, .client_flipped = flipped };

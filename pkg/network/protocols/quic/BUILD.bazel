@@ -67,6 +67,7 @@ dd_agent_go_test(
         "dtls_test.go",
         "fuzz_test.go",
         "initial_test.go",
+        "monitor_linux_test.go",
         "tracker_test.go",
     ],
     data = glob(["testdata/**"]),
@@ -76,5 +77,21 @@ dd_agent_go_test(
         "//pkg/network/protocols/tls",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//pkg/ebpf/maps",
+            "//pkg/network/ebpf",
+            "//pkg/network/protocols",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//rlimit",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/ebpf/maps",
+            "//pkg/network/ebpf",
+            "//pkg/network/protocols",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//rlimit",
+        ],
+        "//conditions:default": [],
+    }),
 )

@@ -295,28 +295,34 @@ func clientHelloLookalike(recordLen, fragOff, fragLen, size int) []byte {
 	return append(d, make([]byte, size-len(d))...)
 }
 
-// TestUDPTLSTagsRateLimit checks that a flow over the new flows per second limit takes no budget entry, and that the
-// kernel counts it.
+// TestUDPTLSTagsRateLimit checks that a flow over its protocol's new flows per second limit takes no budget entry and
+// is counted, and that a DTLS burst leaves QUIC's limit alone.
 func (s *TracerSuite) TestUDPTLSTagsRateLimit() {
 	t := s.T()
-	// small connection maps lower the limit to one new flow per second
-	tr := setupUDPTLSTagsTracer(t, false, true, func(cfg *config.Config) { cfg.MaxTrackedConnections = 64 })
+	// small connection maps lower the limit to one new flow per second per protocol
+	tr := setupUDPTLSTagsTracer(t, true, true, func(cfg *config.Config) { cfg.MaxTrackedConnections = 64 })
 	c := quic.DTLSCaptures[0]
 	first := replayUDP(t, quic.DTLSCapture(t, c.Name))
 	second := replayUDP(t, quic.DTLSCapture(t, c.Name))
+	quicFlow := replayUDP(t, quicHandshake(t))
 	assert.True(t, hasBudgetEntry(t, tr, first.port), "the first flow took no budget entry")
 	assert.False(t, hasBudgetEntry(t, tr, second.port), "the second flow took a budget entry")
+	requireTagged(t, tr, quicFlow, quicOneRTT, quicTags())
 
 	m, err := tr.GetMap(probes.QUICRateLimitMap)
 	require.NoError(t, err)
-	var rl struct {
-		WindowStart uint64
-		NewFlows    uint32
-		Rejected    uint32
+	rejected := func(key uint32) uint32 {
+		var rl struct {
+			WindowStart uint64
+			NewFlows    uint32
+			Rejected    uint32
+		}
+		require.NoError(t, m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&rl)))
+		return rl.Rejected
 	}
-	var key uint32
-	require.NoError(t, m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&rl)))
-	assert.GreaterOrEqual(t, rl.Rejected, uint32(1))
+	// QUIC_RATE_LIMIT_QUIC and QUIC_RATE_LIMIT_DTLS
+	assert.Zero(t, rejected(0))
+	assert.GreaterOrEqual(t, rejected(1), uint32(1))
 }
 
 // TestUDPTLSTagsBothOn checks that QUIC and DTLS flows are both tagged when both flags are on, so the program with

@@ -763,6 +763,11 @@ properties:
         node_type: setting
         type: boolean
         default: false
+        description: |-
+          Tag DTLS connections with the TLS version, cipher suite, offered versions, and key
+          exchange group read from their hellos. DTLS has its own limit on new flows per second,
+          but shares the buffer and flow table that QUIC TLS tags use, so a burst of new DTLS
+          flows can cost QUIC flows their tags.
       enable_ringbuffers:
         node_type: setting
         type: boolean
