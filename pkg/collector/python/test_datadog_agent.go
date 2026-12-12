@@ -147,8 +147,20 @@ func testEmitAgentTelemetry(t *testing.T) {
 func testObfuscaterConfig(t *testing.T) {
 	pkgconfigmodel.CleanOverride(t)
 	_ = pkgconfigmock.New(t)
-	o := lazyInitObfuscator()
-	o.Stop()
+	// A fresh obfuscator, built from this test's config: the package's shared one may already exist, built by another
+	// test from its config, or by an earlier run of this test and stopped. Stopping a stopped obfuscator blocks forever.
+	resetObfuscator := func() {
+		if obfuscator != nil {
+			obfuscator.Stop()
+		}
+		obfuscator = nil
+		// the next init decodes into it, and its Mongo slices can be the package defaults it would then overwrite
+		obfuscaterConfig = obfuscate.Config{}
+		obfuscatorLoader = sync.Once{}
+	}
+	resetObfuscator()
+	t.Cleanup(resetObfuscator)
+	lazyInitObfuscator()
 	expected := obfuscate.Config{
 		ES: obfuscate.JSONConfig{
 			Enabled:            true,
