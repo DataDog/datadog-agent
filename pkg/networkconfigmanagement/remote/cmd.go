@@ -44,6 +44,7 @@ func ExecuteCommand(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	if err != nil {
 		return nil, err
 	}
+	cmd.Validator.ValidateResult(r)
 	return r, r.FormattedError()
 }
 
@@ -121,32 +122,50 @@ func runInteractive(ctx context.Context, conn *SSHConnection, cmd *profile.Plain
 	return r, r.FormattedError()
 }
 
-// runMain runs the command, captures its output, and validates it.
+// runMain runs the command and captures its output. It does not validate the
+// output; callers apply cmd.Validator.
 func runMain(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (*types.CommandResult, error) {
+	r, _, err := runMainDetailed(ctx, client, cmd)
+	return r, err
+}
+
+// runMainDetailed is like runMain, but also reports whether the command failed
+// for a reason other than the device rejecting it (e.g. the connection dropped
+// mid-command). The failure is still recorded in the result's Error.
+func runMainDetailed(ctx context.Context, client sshClient, cmd *profile.PlainCommand) (r *types.CommandResult, transportErr error, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer session.Close()
 
-	ch := make(chan *types.CommandResult, 1)
+	type outcome struct {
+		result    *types.CommandResult
+		transport error
+	}
+	ch := make(chan outcome, 1)
 	go func() {
 		output, err := session.CombinedOutput(cmd.Command)
-		ch <- &types.CommandResult{
+		var o outcome
+		o.result = &types.CommandResult{
 			CommandStr: cmd.Command,
 			Output:     string(output),
 			Error:      errorStr(err),
 		}
+		var exitErr *ssh.ExitError
+		if err != nil && !errors.As(err, &exitErr) {
+			o.transport = err
+		}
+		ch <- o
 	}()
 	select {
-	case r := <-ch:
-		cmd.Validator.ValidateResult(r)
-		return r, nil
+	case o := <-ch:
+		return o.result, o.transport, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 }
 

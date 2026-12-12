@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Network Config Management now retries profile detection for devices that
+    matched no profile after an hour instead of until the Agent restarts, does
+    not remember a failed match caused by lost connectivity, and runs a verify
+    command shared by several profiles only once per detection attempt.

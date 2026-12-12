@@ -492,7 +492,7 @@ func TestCheck_Run_CachedNoProfileFailure_ReportsFailure(t *testing.T) {
 	dc, err := comp.devices.Get(device.DeviceID())
 	assert.NoError(t, err)
 
-	dc.noMatchingProfile = true
+	dc.noMatchingProfileUntil = reqs.clock.Now().Add(time.Hour)
 
 	reqs.sender.On("Count", "datadog.ncm.check_failure", 1.0, "test-agent-host", mock.Anything).Return()
 	reqs.sender.On("Commit").Return()
@@ -504,6 +504,43 @@ func TestCheck_Run_CachedNoProfileFailure_ReportsFailure(t *testing.T) {
 		return assert.Contains(t, tags, "error:no_profile")
 	}))
 	reqs.sender.AssertCalled(t, "Commit")
+}
+
+func TestCheck_Run_CachedNoProfileFailure_ExpiresAndRetries(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+
+	device := createTestDevice()
+	device.Profile = ""
+	assert.NoError(t, comp.RegisterDevice(device))
+	dc, err := comp.devices.Get(device.DeviceID())
+	assert.NoError(t, err)
+	dc.noMatchingProfileUntil = reqs.clock.Now().Add(time.Hour)
+
+	reqs.sender.On("Count", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	reqs.sender.On("Commit").Return()
+
+	err = comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	assert.ErrorContains(t, err, "no matching NCM profile")
+	assert.False(t, reqs.connFactory.conn.Opened, "cached miss should not connect")
+
+	reqs.clock.Add(time.Hour + time.Second)
+	_ = comp.ReportConfig(t.Context(), device.DeviceID(), reqs.sender)
+	assert.True(t, reqs.connFactory.conn.Opened, "expired cache should trigger a new profile search")
+}
+
+func TestFindMatchingProfile_RetryableErrorNotDefinitive(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	conn := &retryableVerifyConn{MockConnection: reqs.connFactory.conn}
+	_, ok, retryErr := comp.findMatchingProfile(t.Context(), conn)
+	assert.False(t, ok)
+	assert.Error(t, retryErr)
+}
+
+// retryableVerifyConn fails every Verify with a connectivity error.
+type retryableVerifyConn struct{ *MockConnection }
+
+func (c *retryableVerifyConn) Verify(_ context.Context) error {
+	return types.WrapErrorf(types.ErrCannotConnect, "connection lost")
 }
 
 func TestCheck_Run_MultipleNonBlockingErrors_CountsOnce(t *testing.T) {
@@ -592,7 +629,7 @@ func TestCheck_FindMatchingProfile(t *testing.T) {
 	require.NoError(t, err)
 
 	// Run the profile matching function
-	actual, ok := comp.findMatchingProfile(t.Context(), conn)
+	actual, ok, _ := comp.findMatchingProfile(t.Context(), conn)
 	assert.True(t, ok)
 	if assert.NotNil(t, actual) {
 		assert.Equal(t, "p2", string(actual.Name))
@@ -611,8 +648,9 @@ func TestCheck_FindMatchingProfile_Failure(t *testing.T) {
 	require.NoError(t, err)
 
 	// Run the profile matching function
-	_, ok := comp.findMatchingProfile(t.Context(), conn)
+	_, ok, retryErr := comp.findMatchingProfile(t.Context(), conn)
 	assert.False(t, ok)
+	assert.NoError(t, retryErr, "a non-matching device is a definitive miss")
 }
 
 func TestRetrieveConfig_HashWithoutStore(t *testing.T) {
