@@ -101,18 +101,15 @@ func TestMonitorMarksFailedDTLSDone(t *testing.T) {
 	assert.Error(t, m.tags.Lookup(&key, &tags))
 }
 
-// An evicted flow is marked done on its next datagram, instead of starting again.
+// An evicted flow is marked done as soon as it is evicted, so the kernel doesn't copy a hello it retransmits after
+// the tracker forgot it finished.
 func TestMonitorMarksEvictedDTLSDone(t *testing.T) {
 	m := newTestMonitor(t, 1)
 	evicted, kept := testTuple(50002), testTuple(50003)
 	partial := dtlsFragment(handshakeClientHello, 200, 0, make([]byte, 100))
 	handleDatagram(m, evicted, false, partial)
-	handleDatagram(m, kept, false, partial)
 	assert.False(t, markedDone(m, evicted))
-	assert.False(t, markedDone(m, kept))
-	assert.Equal(t, 1, m.dtls.Len())
-
-	handleDatagram(m, evicted, false, dtlsFragment(handshakeClientHello, 200, 100, make([]byte, 100)))
+	handleDatagram(m, kept, false, partial)
 	assert.True(t, markedDone(m, evicted))
 	assert.False(t, markedDone(m, kept))
 	assert.Equal(t, 1, m.dtls.Len())

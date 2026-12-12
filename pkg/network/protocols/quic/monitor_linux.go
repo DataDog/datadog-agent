@@ -36,7 +36,7 @@ const (
 	telemetryModule = "network_tracer__quic"
 	// flowDone matches QUIC_FLOW_DONE: the kernel stops copying a flow's datagrams
 	flowDone = 0xff
-	// NewFlowsPerSecond is the host-wide limit on new QUIC flows copied to userspace
+	// NewFlowsPerSecond is the host-wide limit on new flows of each protocol copied to userspace, halved when both are on
 	NewFlowsPerSecond = 1000
 	maxFlows          = 1024
 	flowIdle          = 30 * time.Second
@@ -101,7 +101,7 @@ func AddConstants(o *manager.Options, c *config.Config) {
 		EditorFlag: manager.EditType | manager.EditMaxEntries,
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
-		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerSecond(c.MaxTrackedConnections)},
+		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerSecond(c)},
 		manager.ConstantEditor{Name: "udp_tls_tags_enabled", Value: uint64(1)},
 		manager.ConstantEditor{Name: "quic_tags_enabled", Value: boolConst(c.EnableQUICTLSTags)},
 		manager.ConstantEditor{Name: "dtls_tags_enabled", Value: boolConst(c.EnableDTLSTLSTags)},
@@ -115,10 +115,15 @@ func boolConst(b bool) uint64 {
 	return 0
 }
 
-// newFlowsPerSecond is each protocol's limit. It is lower for small connection maps, so the entries written for one
-// protocol's flows within sharedEntryTTL plus purgeInterval stay about a tenth of them; maxWritten caps both.
-func newFlowsPerSecond(maxTrackedConnections uint32) uint64 {
-	return uint64(max(min(NewFlowsPerSecond, maxTrackedConnections/64), 1))
+// newFlowsPerSecond is each protocol's limit. It is lower for small connection maps, so the entries written within
+// sharedEntryTTL plus purgeInterval stay about a tenth of them, and halved when both protocols are on, since they share
+// those entries and maxWritten.
+func newFlowsPerSecond(c *config.Config) uint64 {
+	limit := min(NewFlowsPerSecond, c.MaxTrackedConnections/64)
+	if c.EnableQUICTLSTags && c.EnableDTLSTLSTags {
+		limit /= 2
+	}
+	return uint64(max(limit, 1))
 }
 
 func onlineCPUs() int {
@@ -345,6 +350,14 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	if res.Evicted {
 		flowsEvicted.Inc()
+		if isDTLS {
+			evicted := m.dtls.TakeEvicted()
+			if ts, err := ddebpf.NowNanoseconds(); err == nil {
+				for _, k := range evicted {
+					m.markDone(&k, ts)
+				}
+			}
+		}
 	}
 	if res.Dropped {
 		dtlsDropped.Inc()

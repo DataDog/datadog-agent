@@ -77,6 +77,8 @@ type DTLSTracker[K comparable] struct {
 	held     int    // bytes charged across flows
 	clock    uint64 // counts the fragments stored
 	finished map[K]time.Time
+	// evicted holds the flows forgotten to make room since TakeEvicted was last called
+	evicted  []K
 	maxFlows int
 	idle     time.Duration
 }
@@ -380,9 +382,15 @@ func uint24(b []byte) uint32 {
 	return uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
 }
 
-// evictOldest forgets the flow that started first, other than keep, and remembers it finished. Its next datagram
-// reports Finished, so the kernel marks it done and stops copying it, instead of starting it again: unlike a flow that
-// finished, nothing marked it done yet.
+// TakeEvicted returns the flows forgotten to make room since it was last called, so the caller can mark them done in
+// the kernel: unlike a flow that finished, nothing else does, and a retransmitted hello would start it again.
+func (t *DTLSTracker[K]) TakeEvicted() []K {
+	evicted := t.evicted
+	t.evicted = nil
+	return evicted
+}
+
+// evictOldest forgets the flow that started first, other than keep, and remembers it finished.
 func (t *DTLSTracker[K]) evictOldest(keep K, now time.Time) {
 	var oldest K
 	var oldestStart time.Time
@@ -396,6 +404,7 @@ func (t *DTLSTracker[K]) evictOldest(keep K, now time.Time) {
 		}
 	}
 	if !first {
-		t.finish(oldest, now.Add(-finishedRecopy))
+		t.finish(oldest, now)
+		t.evicted = append(t.evicted, oldest)
 	}
 }

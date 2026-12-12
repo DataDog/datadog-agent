@@ -415,8 +415,7 @@ func TestDTLSReleasedOnRead(t *testing.T) {
 	assert.True(t, started)
 }
 
-// Only a hello starts a flow, and an evicted flow is remembered as finished, so its later datagrams get it marked done
-// instead of starting it again and evicting another.
+// Only a hello starts a flow, and an evicted flow is remembered as finished and handed to the caller to mark done.
 func TestDTLSEvictsOldest(t *testing.T) {
 	tr := NewDTLSTracker[int](2, time.Minute)
 	now := time.Now()
@@ -433,8 +432,11 @@ func TestDTLSEvictsOldest(t *testing.T) {
 	_, ok := tr.flows[1]
 	assert.False(t, ok)
 
-	// right away, since nothing marked it done in the kernel
-	assert.True(t, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)).Finished)
+	// handed over once, for the caller to mark done in the kernel
+	assert.Equal(t, []int{1}, tr.TakeEvicted())
+	assert.Empty(t, tr.TakeEvicted())
+	// copies queued before the kernel read it was done are ignored
+	assert.Equal(t, Result{}, tr.Datagram(1, false, certificate, now.Add(3*time.Millisecond)))
 	assert.Equal(t, 2, tr.Len())
 	_, ok = tr.flows[1]
 	assert.False(t, ok)
@@ -522,4 +524,37 @@ func TestDTLSWholeRetransmissionUnderPressure(t *testing.T) {
 	assert.Equal(t, tls.OfferedDTLSVersion13, res.Tags.OfferedVersions)
 	assert.Zero(t, tr.flows[0].held)
 	assert.Empty(t, tr.flows[0].pending[0])
+}
+
+// A ClientHello with a message_seq no first hello has doesn't start a flow.
+func TestDTLSLaterHelloDoesNotStart(t *testing.T) {
+	tr := NewDTLSTracker[int](4, time.Minute)
+	for _, seq := range []uint16{2, 5} {
+		ch := dtlsFragmentSeq(handshakeClientHello, seq, 200, 0, make([]byte, 100))
+		assert.Equal(t, Result{}, tr.Datagram(int(seq), false, ch, time.Now()))
+	}
+	assert.Zero(t, tr.Len())
+}
+
+// Making room never releases the flow it is made for, even when that flow progressed least recently.
+func TestDTLSReserveKeepsOwnFlow(t *testing.T) {
+	tr := NewDTLSTracker[int](1024, time.Minute)
+	now := time.Now()
+	tr.Datagram(1, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	for k := 2; tr.held+messageCost(maxDTLSMessage) <= maxDTLSHeldBytes; k++ {
+		tr.Datagram(k, false, dtlsFragment(handshakeClientHello, maxDTLSMessage, 0, make([]byte, 100)), now)
+	}
+	assert.True(t, tr.Datagram(1, true, dtlsFragment(handshakeServerHello, maxDTLSMessage, 0, make([]byte, 100)), now).Dropped)
+	assert.Equal(t, 2*messageCost(maxDTLSMessage), tr.flows[1].held)
+	assert.Zero(t, tr.flows[2].held)
+}
+
+// The flows remembered as finished are bounded.
+func TestDTLSFinishedBounded(t *testing.T) {
+	tr := NewDTLSTracker[int](2, time.Minute)
+	oversized := dtlsFragment(handshakeClientHello, maxDTLSMessage+1, 0, make([]byte, 100))
+	for k := range 50 {
+		require.True(t, tr.Datagram(k, false, oversized, time.Now()).Failed)
+	}
+	assert.Len(t, tr.finished, 4*2)
 }
