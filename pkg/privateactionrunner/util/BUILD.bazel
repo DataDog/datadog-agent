@@ -29,6 +29,7 @@ go_library(
 dd_agent_go_test(
     name = "util_test",
     srcs = [
+        "context_test.go",
         "http_retry_test.go",
         "keys_test.go",
         "limitedwriter_test.go",
@@ -37,6 +38,7 @@ dd_agent_go_test(
     ],
     embed = [":util"],
     deps = [
+        "//pkg/privateactionrunner/adapters/logging",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

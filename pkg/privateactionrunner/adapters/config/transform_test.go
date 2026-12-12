@@ -9,12 +9,13 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	statsdcomp "github.com/DataDog/datadog-agent/comp/dogstatsd/statsd/def"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,13 +141,13 @@ func TestIsActionAllowed(t *testing.T) {
 			mockConfig := configmock.New(t)
 			mockConfig.SetInTest(par.DefaultActionsEnabled, false)
 			mockConfig.SetInTest(par.ActionsAllowlist, tt.allowlist)
-			config := &Config{ActionsAllowlist: MakeActionsAllowlist(mockConfig)}
+			config := New(mockConfig)
 			assert.Equal(t, tt.allowed, config.IsActionAllowed(tt.bundleID, tt.action))
 		})
 	}
 }
 
-func TestFromDDConfig(t *testing.T) {
+func TestNewConfig(t *testing.T) {
 	tests := []struct {
 		name           string
 		site           string
@@ -201,17 +202,20 @@ func TestFromDDConfig(t *testing.T) {
 			mockConfig.SetInTest(par.PrivateKey, "")
 			mockConfig.SetInTest(par.URN, "")
 
-			// Call FromDDConfig
-			cfg, err := FromDDConfig(mockConfig, nil)
+			// Construct the typed configuration reader.
+			cfg := New(mockConfig)
+			err := Validate(mockConfig)
 			require.NoError(t, err)
 
-			assert.Equal(t, tt.expectedDDSite, cfg.DatadogSite)
-			assert.Equal(t, "https://api."+tt.expectedDDSite, cfg.APIBaseURL)
+			assert.Equal(t, tt.expectedDDSite, cfg.Site())
+			endpoint, err := cfg.APIBaseURL()
+			require.NoError(t, err)
+			assert.Equal(t, "https://api."+tt.expectedDDSite, endpoint)
 		})
 	}
 }
 
-func TestFromDDConfigActionTimeouts(t *testing.T) {
+func TestConfigActionTimeouts(t *testing.T) {
 	ptrInt32 := func(v int32) *int32 { return &v }
 	for _, tc := range []struct {
 		name           string
@@ -235,20 +239,20 @@ func TestFromDDConfigActionTimeouts(t *testing.T) {
 			if tc.ceiling != nil {
 				mockConfig.SetInTest(par.MaxTaskTimeoutSeconds, *tc.ceiling)
 			}
-			cfg, err := FromDDConfig(mockConfig, nil)
+			cfg := New(mockConfig)
+			err := Validate(mockConfig)
 			if tc.wantError {
 				require.ErrorContains(t, err, par.TaskTimeoutSeconds+" must be positive")
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tc.wantDefault, cfg.TaskTimeoutSeconds)
-			require.NotNil(t, cfg.MaxTaskTimeoutSeconds)
-			require.Equal(t, tc.wantCeiling, *cfg.MaxTaskTimeoutSeconds)
+			require.Equal(t, tc.wantDefault, int32(cfg.TaskTimeout()/time.Second))
+			require.Equal(t, tc.wantCeiling, int32(cfg.MaxTaskTimeout()/time.Second))
 		})
 	}
 }
 
-func TestFromDDConfigWarnsForRCWithoutPARURL(t *testing.T) {
+func TestConfigWarnsForRCWithoutPARURL(t *testing.T) {
 	t.Setenv("DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS", "false")
 	cfg := configmock.New(t)
 	cfg.SetInTest(par.Enabled, true)
@@ -256,9 +260,12 @@ func TestFromDDConfigWarnsForRCWithoutPARURL(t *testing.T) {
 	for _, rcURL := range []string{"https://config.datad0g.com.", "https://config.datadoghq.com."} {
 		cfg.SetInTest("remote_configuration.rc_dd_url", rcURL)
 		warnings := captureTransformWarnings(t, func() {
-			runner, err := FromDDConfig(cfg, nil)
+			runner := New(cfg)
+			err := Validate(cfg)
 			require.NoError(t, err)
-			require.Equal(t, "https://api.datad0g.com", runner.APIBaseURL)
+			endpoint, err := runner.APIBaseURL()
+			require.NoError(t, err)
+			require.Equal(t, "https://api.datad0g.com", endpoint)
 		})
 		require.Contains(t, warnings, "[WARN]")
 		require.Contains(t, warnings, "the RC override does not change PAR routing")
@@ -268,98 +275,43 @@ func TestFromDDConfigWarnsForRCWithoutPARURL(t *testing.T) {
 
 	cfg.SetInTest(par.RunnerURL, "https://par-proxy.example.com/prefix")
 	warnings := captureTransformWarnings(t, func() {
-		runner, err := FromDDConfig(cfg, nil)
+		runner := New(cfg)
+		err := Validate(cfg)
 		require.NoError(t, err)
-		require.Equal(t, "https://par-proxy.example.com/prefix", runner.APIBaseURL)
+		endpoint, err := runner.APIBaseURL()
+		require.NoError(t, err)
+		require.Equal(t, "https://par-proxy.example.com/prefix", endpoint)
 	})
 	require.NotContains(t, warnings, "remote_configuration.rc_dd_url")
 }
 
-func TestFromDDConfigKubernetesAllowedCustomResources(t *testing.T) {
+func TestConfigKubernetesAllowedCustomResources(t *testing.T) {
 	t.Run("unset selects compatibility mode", func(t *testing.T) {
 		mockConfig := configmock.New(t)
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Nil(t, cfg.KubernetesAllowedCustomResources)
+		assert.Nil(t, cfg.KubernetesAllowedCustomResources())
 	})
 
 	t.Run("configured list selects exact-match mode", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.KubernetesAllowedCustomResources, []string{"cert-manager.io/v1/certificates"})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"cert-manager.io/v1/certificates"}, cfg.KubernetesAllowedCustomResources)
+		assert.Equal(t, []string{"cert-manager.io/v1/certificates"}, cfg.KubernetesAllowedCustomResources())
 	})
 
 	t.Run("configured empty list selects deny-all mode", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.KubernetesAllowedCustomResources, []string{})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.NotNil(t, cfg.KubernetesAllowedCustomResources)
-		assert.Empty(t, cfg.KubernetesAllowedCustomResources)
+		assert.NotNil(t, cfg.KubernetesAllowedCustomResources())
+		assert.Empty(t, cfg.KubernetesAllowedCustomResources())
 	})
-}
-
-func TestFromDDConfigMetricsClient(t *testing.T) {
-	providedClient := &statsd.NoOpClient{}
-	tests := []struct {
-		name     string
-		client   statsd.ClientInterface
-		wantSame statsd.ClientInterface
-		wantNoOp bool
-	}{
-		{
-			name:     "uses provided metrics client",
-			client:   providedClient,
-			wantSame: providedClient,
-		},
-		{
-			name:     "defaults nil metrics client to no-op",
-			wantNoOp: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mockConfig := configmock.New(t)
-			mockConfig.SetInTest(par.PrivateKey, "")
-			mockConfig.SetInTest(par.URN, "")
-
-			cfg, err := FromDDConfig(mockConfig, tt.client)
-
-			require.NoError(t, err)
-			if tt.wantSame != nil {
-				assert.Same(t, tt.wantSame, cfg.MetricsClient)
-			}
-			if tt.wantNoOp {
-				assert.IsType(t, &statsd.NoOpClient{}, cfg.MetricsClient)
-			}
-		})
-	}
-}
-
-func TestFromDDConfigAgentHTTPClientUsesAgentProxy(t *testing.T) {
-	mockConfig := configmock.New(t)
-	mockConfig.SetInTest(par.PrivateKey, "")
-	mockConfig.SetInTest(par.URN, "")
-	mockConfig.SetInTest("proxy.https", "http://proxy.example.test:3128")
-	mockConfig.SetInTest("proxy.no_proxy", []string{})
-
-	cfg, err := FromDDConfig(mockConfig, nil)
-	require.NoError(t, err)
-	require.NotNil(t, cfg.AgentHTTPClient)
-
-	transport, ok := cfg.AgentHTTPClient.Transport.(*http.Transport)
-	require.True(t, ok)
-	t.Cleanup(transport.CloseIdleConnections)
-	require.NotNil(t, transport.Proxy)
-
-	request, err := http.NewRequest(http.MethodGet, "https://registry.example.test/v2/", nil)
-	require.NoError(t, err)
-	proxyURL, err := transport.Proxy(request)
-	require.NoError(t, err)
-	require.Equal(t, "http://proxy.example.test:3128", proxyURL.String())
 }
 
 func TestMakeActionsAllowlistDefaultActionsEnabled(t *testing.T) {
@@ -499,7 +451,7 @@ func TestMakeActionsAllowlistDefaultActionsEnabled(t *testing.T) {
 	})
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsUnset(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsUnset(t *testing.T) {
 	// Unset key: the registered default is ["/"], a sentinel that admits
 	// every backend-allowed path through containment matching. The
 	// transform returns it verbatim.
@@ -507,36 +459,39 @@ func TestFromDDConfigPARRestrictedShellAllowedPathsUnset(t *testing.T) {
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/"}, cfg.RShellAllowedPaths)
+	assert.Equal(t, []string{"/"}, cfg.RShellAllowedPaths())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsSet(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsSet(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{"/var/log", "/tmp"})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/var/log", "/tmp"}, cfg.RShellAllowedPaths)
+	assert.Equal(t, []string{"/var/log", "/tmp"}, cfg.RShellAllowedPaths())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsEmpty(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsEmpty(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
 	// Explicit empty list remains distinct from the unset case above.
-	assert.NotNil(t, cfg.RShellAllowedPaths)
-	assert.Empty(t, cfg.RShellAllowedPaths)
+	assert.NotNil(t, cfg.RShellAllowedPaths())
+	assert.Empty(t, cfg.RShellAllowedPaths())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsUnset(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsUnset(t *testing.T) {
 	// Unset key: the registered default is ["rshell:*"], the wildcard
 	// sentinel that admits every backend command in the rshell namespace.
 	// The transform returns it verbatim.
@@ -544,81 +499,88 @@ func TestFromDDConfigPARRestrictedShellAllowedCommandsUnset(t *testing.T) {
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"rshell:*"}, cfg.RShellAllowedCommands)
+	assert.Equal(t, []string{"rshell:*"}, cfg.RShellAllowedCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedDefaultsAndOverrides(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedDefaultsAndOverrides(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.False(t, cfg.RShellPrivilegedEnabled)
-	assert.Equal(t, par.RShellPrivilegedSocketDefault, cfg.RShellPrivilegedSocket)
+	assert.False(t, cfg.RShellPrivilegedEnabled())
+	assert.Equal(t, par.RShellPrivilegedSocketDefault, cfg.RShellPrivilegedSocket())
 
 	mockConfig.SetInTest(par.RestrictedShellPrivilegedEnabled, true)
 	mockConfig.SetInTest(par.RestrictedShellPrivilegedSocket, "/run/custom-rshell.sock")
-	cfg, err = FromDDConfig(mockConfig, nil)
+	cfg = New(mockConfig)
+	err = Validate(mockConfig)
 	require.NoError(t, err)
-	assert.True(t, cfg.RShellPrivilegedEnabled)
-	assert.Equal(t, "/run/custom-rshell.sock", cfg.RShellPrivilegedSocket)
+	assert.True(t, cfg.RShellPrivilegedEnabled())
+	assert.Equal(t, "/run/custom-rshell.sock", cfg.RShellPrivilegedSocket())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsSet(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsSet(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedCommands, []string{"cat", "ls"})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cat", "ls"}, cfg.RShellAllowedCommands)
+	assert.Equal(t, []string{"cat", "ls"}, cfg.RShellAllowedCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedElevatableCommandsUnset(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedElevatableCommandsUnset(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Nil(t, cfg.RShellPrivilegedElevatableCommands)
+	assert.Nil(t, cfg.RShellPrivilegedElevatableCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedElevatableCommandsEmpty(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedElevatableCommandsEmpty(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellPrivilegedElevatableCommands, []string{})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.NotNil(t, cfg.RShellPrivilegedElevatableCommands)
-	assert.Empty(t, cfg.RShellPrivilegedElevatableCommands)
+	assert.NotNil(t, cfg.RShellPrivilegedElevatableCommands())
+	assert.Empty(t, cfg.RShellPrivilegedElevatableCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedElevatableCommandsSet(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedElevatableCommandsSet(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellPrivilegedElevatableCommands, []string{"rshell:journalctl", "rshell:systemctl"})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"rshell:journalctl", "rshell:systemctl"}, cfg.RShellPrivilegedElevatableCommands)
+	assert.Equal(t, []string{"rshell:journalctl", "rshell:systemctl"}, cfg.RShellPrivilegedElevatableCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedElevatableCommandsWarnsForUnnamespaced(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedElevatableCommandsWarnsForUnnamespaced(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellPrivilegedElevatableCommands, []string{"truncate", "rshell:journalctl"})
 
 	logs := captureTransformWarnings(t, func() {
-		_, err := FromDDConfig(mockConfig, nil)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
 	})
 
@@ -629,21 +591,23 @@ func TestFromDDConfigPARRestrictedShellPrivilegedElevatableCommandsWarnsForUnnam
 	assert.NotContains(t, logs, `"rshell:journalctl"`)
 }
 
-func TestFromDDConfigDomainAllowlist(t *testing.T) {
+func TestConfigDomainAllowlist(t *testing.T) {
 	t.Run("unset allows every domain", func(t *testing.T) {
 		mockConfig := configmock.New(t)
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Nil(t, cfg.DomainAllowlist)
+		assert.Nil(t, cfg.DomainAllowlist())
 		assert.True(t, cfg.IsDomainAllowed("api.example.com"))
 	})
 
 	t.Run("configured list allows only matching domains", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"api.example.com"})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"api.example.com"}, cfg.DomainAllowlist)
+		assert.Equal(t, []string{"api.example.com"}, cfg.DomainAllowlist())
 		assert.True(t, cfg.IsDomainAllowed("api.example.com"))
 		assert.False(t, cfg.IsDomainAllowed("127.0.0.1"))
 	})
@@ -651,44 +615,49 @@ func TestFromDDConfigDomainAllowlist(t *testing.T) {
 	t.Run("configured empty list allows no domain", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.NotNil(t, cfg.DomainAllowlist)
+		assert.NotNil(t, cfg.DomainAllowlist())
 		assert.False(t, cfg.IsDomainAllowed("api.example.com"))
 	})
 
 	t.Run("entries are trimmed", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"api.example.com", " ci.example.com ", " "})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"api.example.com", "ci.example.com"}, cfg.DomainAllowlist)
+		assert.Equal(t, []string{"api.example.com", "ci.example.com"}, cfg.DomainAllowlist())
 		assert.True(t, cfg.IsDomainAllowed("ci.example.com"))
 	})
 
 	t.Run("blank entries only allow no domain", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{" "})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.NotNil(t, cfg.DomainAllowlist)
+		assert.NotNil(t, cfg.DomainAllowlist())
 		assert.False(t, cfg.IsDomainAllowed(""))
 	})
 
 	t.Run("invalid entries are ignored", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"api.example.com", "*example.com", "api.example.com:8080", "https://ci.example.com", "b\u00fccher.example.com"})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"api.example.com"}, cfg.DomainAllowlist)
+		assert.Equal(t, []string{"api.example.com"}, cfg.DomainAllowlist())
 	})
 
 	t.Run("only invalid entries allow no domain", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"https://api.example.com"})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.NotNil(t, cfg.DomainAllowlist)
+		assert.NotNil(t, cfg.DomainAllowlist())
 		assert.False(t, cfg.IsDomainAllowed("api.example.com"))
 	})
 
@@ -699,9 +668,10 @@ private_action_runner:
     - api.example.com
     - "*.ci.example.com"
 `)
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"api.example.com", "*.ci.example.com"}, cfg.DomainAllowlist)
+		assert.Equal(t, []string{"api.example.com", "*.ci.example.com"}, cfg.DomainAllowlist())
 		assert.True(t, cfg.IsDomainAllowed("build.ci.example.com"))
 		assert.False(t, cfg.IsDomainAllowed("127.0.0.1"))
 	})
@@ -711,25 +681,27 @@ private_action_runner:
 private_action_runner:
   domain_allowlist: []
 `)
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.NotNil(t, cfg.DomainAllowlist)
+		assert.NotNil(t, cfg.DomainAllowlist())
 		assert.False(t, cfg.IsDomainAllowed("api.example.com"))
 	})
 
 	t.Run("read from comma-separated env var", func(t *testing.T) {
 		t.Setenv("DD_PRIVATE_ACTION_RUNNER_DOMAIN_ALLOWLIST", "api.example.com, ci.example.com")
 		mockConfig := configmock.New(t)
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"api.example.com", "ci.example.com"}, cfg.DomainAllowlist)
+		assert.Equal(t, []string{"api.example.com", "ci.example.com"}, cfg.DomainAllowlist())
 	})
 
 	t.Run("http_allowlist alone is reported deprecated", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.HTTPAllowlist, []string{"api.example.com"})
 		logs := captureTransformWarnings(t, func() {
-			_, err := FromDDConfig(mockConfig, nil)
+			err := Validate(mockConfig)
 			require.NoError(t, err)
 		})
 		assert.Contains(t, logs, par.HTTPAllowlist+" is deprecated")
@@ -740,7 +712,7 @@ private_action_runner:
 		mockConfig.SetInTest(par.HTTPAllowlist, []string{"api.example.com"})
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"api.example.com"})
 		logs := captureTransformWarnings(t, func() {
-			_, err := FromDDConfig(mockConfig, nil)
+			err := Validate(mockConfig)
 			require.NoError(t, err)
 		})
 		assert.Contains(t, logs, par.HTTPAllowlist+" is ignored")
@@ -750,7 +722,7 @@ private_action_runner:
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.DomainAllowlist, []string{"api.example.com"})
 		logs := captureTransformWarnings(t, func() {
-			_, err := FromDDConfig(mockConfig, nil)
+			err := Validate(mockConfig)
 			require.NoError(t, err)
 		})
 		assert.NotContains(t, logs, par.HTTPAllowlist)
@@ -759,9 +731,10 @@ private_action_runner:
 	t.Run("http_allowlist does not set it", func(t *testing.T) {
 		mockConfig := configmock.New(t)
 		mockConfig.SetInTest(par.HTTPAllowlist, []string{"api.example.com"})
-		cfg, err := FromDDConfig(mockConfig, nil)
+		cfg := New(mockConfig)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
-		assert.Nil(t, cfg.DomainAllowlist)
+		assert.Nil(t, cfg.DomainAllowlist())
 	})
 }
 
@@ -793,44 +766,51 @@ func TestIsDomainAllowed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{DomainAllowlist: tt.allowlist}
+			reader := parconfigmock.New(nil)
+			if tt.allowlist != nil {
+				reader.SetInTest(par.DomainAllowlist, tt.allowlist)
+			}
+			cfg := New(reader)
 			assert.Equal(t, tt.expected, cfg.IsDomainAllowed(tt.hostname))
 		})
 	}
 }
 
-func TestFromDDConfigPARRestrictedShellPrivilegedNarrowingConfiguredFlags(t *testing.T) {
+func TestConfigPARRestrictedShellPrivilegedNarrowingConfiguredFlags(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.False(t, cfg.RShellAllowedCommandsConfigured)
-	assert.False(t, cfg.RShellAllowedPathsConfigured)
+	assert.False(t, cfg.RShellAllowedCommandsConfigured())
+	assert.False(t, cfg.RShellAllowedPathsConfigured())
 
 	mockConfig.SetInTest(par.RestrictedShellAllowedCommands, []string{"rshell:*"})
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{"/"})
-	cfg, err = FromDDConfig(mockConfig, nil)
+	cfg = New(mockConfig)
+	err = Validate(mockConfig)
 	require.NoError(t, err)
-	assert.True(t, cfg.RShellAllowedCommandsConfigured)
-	assert.True(t, cfg.RShellAllowedPathsConfigured)
+	assert.True(t, cfg.RShellAllowedCommandsConfigured())
+	assert.True(t, cfg.RShellAllowedPathsConfigured())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsEmpty(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsEmpty(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedCommands, []string{})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
 	// Explicit empty list remains distinct from the unset case above.
-	assert.NotNil(t, cfg.RShellAllowedCommands)
-	assert.Empty(t, cfg.RShellAllowedCommands)
+	assert.NotNil(t, cfg.RShellAllowedCommands())
+	assert.Empty(t, cfg.RShellAllowedCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedSystemServicesSet(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedSystemServicesSet(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
@@ -839,15 +819,16 @@ func TestFromDDConfigPARRestrictedShellAllowedSystemServicesSet(t *testing.T) {
 		"nginx.service": {"read"},
 	})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]string{
 		"mysql.service": {"read", "restart"},
 		"nginx.service": {"read"},
-	}, cfg.RShellAllowedSystemServices)
+	}, cfg.RShellAllowedSystemServices())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedSystemServicesEmptyYAML(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedSystemServicesEmptyYAML(t *testing.T) {
 	yaml := `
 private_action_runner:
   restricted_shell:
@@ -856,18 +837,19 @@ private_action_runner:
 	mockConfig := configmock.NewFromYAML(t, yaml)
 	assert.True(t, mockConfig.IsConfigured(par.RestrictedShellAllowedSystemServices))
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.NotNil(t, cfg.RShellAllowedSystemServices)
-	assert.Empty(t, cfg.RShellAllowedSystemServices)
+	assert.NotNil(t, cfg.RShellAllowedSystemServices())
+	assert.Empty(t, cfg.RShellAllowedSystemServices())
 }
 
-// TestFromDDConfigPARRestrictedShellAllowedPathsEmptyYAML pins the
+// TestConfigPARRestrictedShellAllowedPathsEmptyYAML pins the
 // transform contract for `allowed_paths: []`: GetStringSlice returns a
 // nil slice for the explicit YAML empty list, and the transform forwards
 // that as-is.
 // The slice value here is "no entries" regardless of nil/non-nil shape.
-func TestFromDDConfigPARRestrictedShellAllowedPathsEmptyYAML(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsEmptyYAML(t *testing.T) {
 	yaml := `
 private_action_runner:
   restricted_shell:
@@ -875,12 +857,13 @@ private_action_runner:
 `
 	mockConfig := configmock.NewFromYAML(t, yaml)
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Empty(t, cfg.RShellAllowedPaths, "YAML [] must surface as an empty slice")
+	assert.Empty(t, cfg.RShellAllowedPaths(), "YAML [] must surface as an empty slice")
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsEmptyYAML(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsEmptyYAML(t *testing.T) {
 	yaml := `
 private_action_runner:
   restricted_shell:
@@ -888,12 +871,13 @@ private_action_runner:
 `
 	mockConfig := configmock.NewFromYAML(t, yaml)
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Empty(t, cfg.RShellAllowedCommands, "YAML [] must surface as an empty slice")
+	assert.Empty(t, cfg.RShellAllowedCommands(), "YAML [] must surface as an empty slice")
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsPassesThroughFileEntries(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsPassesThroughFileEntries(t *testing.T) {
 	// Config entries are parsed and returned as written; path normalization and
 	// containment matching happen in the rshell bundle.
 	tmpDir := t.TempDir()
@@ -905,31 +889,33 @@ func TestFromDDConfigPARRestrictedShellAllowedPathsPassesThroughFileEntries(t *t
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{tmpDir, fp})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{tmpDir, fp}, cfg.RShellAllowedPaths)
+	assert.Equal(t, []string{tmpDir, fp}, cfg.RShellAllowedPaths())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsPassesThroughBackslash(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsPassesThroughBackslash(t *testing.T) {
 	// Backslash-containing entries are preserved in the returned slice.
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{`C:\Data`, "/var/log"})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{`C:\Data`, "/var/log"}, cfg.RShellAllowedPaths)
+	assert.Equal(t, []string{`C:\Data`, "/var/log"}, cfg.RShellAllowedPaths())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsWarnsForBackslash(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsWarnsForBackslash(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{`C:\Data`, "/var/log"})
 
 	logs := captureTransformWarnings(t, func() {
-		_, err := FromDDConfig(mockConfig, nil)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
 	})
 
@@ -940,7 +926,7 @@ func TestFromDDConfigPARRestrictedShellAllowedPathsWarnsForBackslash(t *testing.
 	assert.NotContains(t, logs, "/var/log")
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedPathsWarnsForNonDirectory(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedPathsWarnsForNonDirectory(t *testing.T) {
 	tmpDir := filepath.ToSlash(t.TempDir())
 	fp := filepath.ToSlash(filepath.Join(tmpDir, "file.txt"))
 	require.NoError(t, os.WriteFile(fp, []byte("x"), 0o600))
@@ -951,7 +937,7 @@ func TestFromDDConfigPARRestrictedShellAllowedPathsWarnsForNonDirectory(t *testi
 	mockConfig.SetInTest(par.RestrictedShellAllowedPaths, []string{tmpDir, fp})
 
 	logs := captureTransformWarnings(t, func() {
-		_, err := FromDDConfig(mockConfig, nil)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
 	})
 
@@ -962,26 +948,27 @@ func TestFromDDConfigPARRestrictedShellAllowedPathsWarnsForNonDirectory(t *testi
 	assert.NotContains(t, logs, `entry "`+tmpDir+`" is not a directory`)
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsPassesThroughUnnamespaced(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsPassesThroughUnnamespaced(t *testing.T) {
 	// Unnamespaced entries are preserved in the returned slice.
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedCommands, []string{"cat", "rshell:ls"})
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"cat", "rshell:ls"}, cfg.RShellAllowedCommands)
+	assert.Equal(t, []string{"cat", "rshell:ls"}, cfg.RShellAllowedCommands())
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsWarnsForUnnamespaced(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsWarnsForUnnamespaced(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellAllowedCommands, []string{"cat", "rshell:ls"})
 
 	logs := captureTransformWarnings(t, func() {
-		_, err := FromDDConfig(mockConfig, nil)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
 	})
 
@@ -992,53 +979,56 @@ func TestFromDDConfigPARRestrictedShellAllowedCommandsWarnsForUnnamespaced(t *te
 	assert.NotContains(t, logs, `"rshell:ls"`)
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedCommandsDefaultDoesNotWarn(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedCommandsDefaultDoesNotWarn(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
 	logs := captureTransformWarnings(t, func() {
-		_, err := FromDDConfig(mockConfig, nil)
+		err := Validate(mockConfig)
 		require.NoError(t, err)
 	})
 
 	assert.Empty(t, logs)
 }
 
-func TestFromDDConfigPARRestrictedShellAllowedAbsentYAML(t *testing.T) {
+func TestConfigPARRestrictedShellAllowedAbsentYAML(t *testing.T) {
 	yaml := `
 private_action_runner:
   enabled: true
 `
 	mockConfig := configmock.NewFromYAML(t, yaml)
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/"}, cfg.RShellAllowedPaths)
-	assert.Equal(t, []string{"rshell:*"}, cfg.RShellAllowedCommands)
-	assert.Nil(t, cfg.RShellAllowedSystemServices)
-	assert.False(t, cfg.RShellDisableDetailedTelemetry)
+	assert.Equal(t, []string{"/"}, cfg.RShellAllowedPaths())
+	assert.Equal(t, []string{"rshell:*"}, cfg.RShellAllowedCommands())
+	assert.Nil(t, cfg.RShellAllowedSystemServices())
+	assert.False(t, cfg.RShellDisableDetailedTelemetry())
 }
 
-func TestFromDDConfigPARRestrictedShellDisableDetailedTelemetryUnset(t *testing.T) {
+func TestConfigPARRestrictedShellDisableDetailedTelemetryUnset(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.False(t, cfg.RShellDisableDetailedTelemetry)
+	assert.False(t, cfg.RShellDisableDetailedTelemetry())
 }
 
-func TestFromDDConfigPARRestrictedShellDisableDetailedTelemetrySet(t *testing.T) {
+func TestConfigPARRestrictedShellDisableDetailedTelemetrySet(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.SetInTest(par.PrivateKey, "")
 	mockConfig.SetInTest(par.URN, "")
 	mockConfig.SetInTest(par.RestrictedShellDisableDetailedTelemetry, true)
 
-	cfg, err := FromDDConfig(mockConfig, nil)
+	cfg := New(mockConfig)
+	err := Validate(mockConfig)
 	require.NoError(t, err)
-	assert.True(t, cfg.RShellDisableDetailedTelemetry)
+	assert.True(t, cfg.RShellDisableDetailedTelemetry())
 }
 
 func TestNewMetricsClient(t *testing.T) {

@@ -12,11 +12,11 @@ import (
 	"net/url"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
@@ -39,11 +39,12 @@ func newMethodRecordingServer(t *testing.T) (*httptest.Server, func() []string) 
 	}
 }
 
-func newHTTPTestConfig(t *testing.T, serverURL string) *config.Config {
+func newHTTPTestConfig(t *testing.T, serverURL string) config.Config {
 	t.Helper()
 	target, err := url.Parse(serverURL)
 	require.NoError(t, err)
-	return &config.Config{HTTPTimeout: 5 * time.Second, Allowlist: []string{target.Hostname()}}
+	return config.New(parconfigmock.New(map[string]any{"private_action_runner.http_timeout_seconds": 5,
+		"private_action_runner.http_allowlist": []string{target.Hostname()}}))
 }
 
 func newRequestTask(inputs map[string]interface{}) *types.Task {

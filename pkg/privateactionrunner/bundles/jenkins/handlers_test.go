@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
@@ -25,7 +26,7 @@ type jenkinsHandler interface {
 	Run(ctx context.Context, task *types.Task, credential *privateconnection.PrivateCredentials) (interface{}, error)
 }
 
-func newJenkinsHandlers(cfg *config.Config) map[string]jenkinsHandler {
+func newJenkinsHandlers(cfg config.Config) map[string]jenkinsHandler {
 	return map[string]jenkinsHandler{
 		"buildJob":     NewBuildJobHandler(cfg),
 		"deleteJob":    NewDeleteJobHandler(cfg),
@@ -76,7 +77,7 @@ func TestHandlersRejectRedirectsOutsideDomain(t *testing.T) {
 // defaultConfig mirrors the defaults: http_allowlist is empty, which denies
 // every HTTP action request, and domain_allowlist is unset, which allows every
 // domain. Jenkins actions must keep working under it.
-var defaultConfig = &config.Config{Allowlist: []string{}}
+var defaultConfig = config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{}}))
 
 func TestHandlersEnforceConfiguredDomainAllowlist(t *testing.T) {
 	var hits atomic.Int32
@@ -87,7 +88,8 @@ func TestHandlersEnforceConfiguredDomainAllowlist(t *testing.T) {
 	defer jenkins.Close()
 
 	for _, allowlist := range [][]string{{}, {"jenkins.example.com"}, {"*.example.com"}} {
-		for name, handler := range newJenkinsHandlers(&config.Config{Allowlist: []string{"*"}, DomainAllowlist: allowlist}) {
+		for name, handler := range newJenkinsHandlers(config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"*"},
+			"private_action_runner.domain_allowlist": allowlist}))) {
 			t.Run(fmt.Sprintf("%s/%v", name, allowlist), func(t *testing.T) {
 				_, err := handler.Run(context.Background(), newJenkinsTask(map[string]interface{}{"jobName": "my-job"}), newJenkinsCredentials(jenkins.URL))
 				require.Error(t, err)
@@ -104,7 +106,8 @@ func TestHandlersReachConfiguredDomainAllowlistDomain(t *testing.T) {
 	}))
 	defer jenkins.Close()
 
-	cfg := &config.Config{Allowlist: []string{}, DomainAllowlist: []string{"127.0.0.1"}}
+	cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{},
+		"private_action_runner.domain_allowlist": []string{"127.0.0.1"}}))
 	_, err := NewBuildJobHandler(cfg).Run(context.Background(), newJenkinsTask(map[string]interface{}{"jobName": "my-job"}), newJenkinsCredentials(jenkins.URL))
 	require.NoError(t, err)
 }

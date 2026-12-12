@@ -27,6 +27,7 @@ dd_agent_go_test(
     embed = [":httpclient"],
     deps = [
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/config/mock",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

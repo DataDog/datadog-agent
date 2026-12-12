@@ -126,7 +126,7 @@ func TestWIFReenrollment(t *testing.T) {
 			}
 			hostname, _ := hostnamemock.NewMock(hostnamemock.MockHostname(host))
 			runner := &PrivateActionRunner{coreConfig: cfg, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: storage}
-			result, err := runner.getRunnerConfig(context.Background())
+			result, err := runner.getRunnerIdentity(context.Background())
 			after, readErr := os.ReadFile(identityPath)
 			require.NoError(t, readErr)
 			switch {
@@ -141,15 +141,15 @@ func TestWIFReenrollment(t *testing.T) {
 				require.Equal(t, wantPosts, posts.Load(), "no API-key fallback")
 			case tc.reuse:
 				require.NoError(t, err)
-				require.Equal(t, old.URN, result.Urn)
-				require.True(t, old.PrivateKey.Equal(result.PrivateKey))
+				require.Equal(t, old.URN, result.urn)
+				require.True(t, old.PrivateKey.Equal(result.privateKey))
 				require.Equal(t, before, after)
 				require.Zero(t, tokenCalls)
 				require.Zero(t, posts.Load())
 			default:
 				require.NoError(t, err)
-				require.Equal(t, util.MakeRunnerURN("us1", 42, "runner-new"), result.Urn)
-				require.False(t, old.PrivateKey.Equal(result.PrivateKey))
+				require.Equal(t, util.MakeRunnerURN("us1", 42, "runner-new"), result.urn)
+				require.False(t, old.PrivateKey.Equal(result.privateKey))
 				saved, err := storage.Load(context.Background())
 				require.NoError(t, err)
 				require.Equal(t, "test-org", saved.WIFOrgUUID)
@@ -161,10 +161,10 @@ func TestWIFReenrollment(t *testing.T) {
 					restartConfig := coreconfig.NewMockWithOverrides(t, overrides)
 					restartStorage := enrollment.NewIdentityStorage(restartConfig, nil)
 					restart := &PrivateActionRunner{coreConfig: restartConfig, delegatedAuth: auth, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: restartStorage}
-					reused, err := restart.getRunnerConfig(context.Background())
+					reused, err := restart.getRunnerIdentity(context.Background())
 					require.NoError(t, err)
-					require.Equal(t, result.Urn, reused.Urn)
-					require.True(t, result.PrivateKey.Equal(reused.PrivateKey))
+					require.Equal(t, result.urn, reused.urn)
+					require.True(t, result.privateKey.Equal(reused.privateKey))
 				}
 				require.Equal(t, 1, tokenCalls)
 				require.EqualValues(t, 1, posts.Load())

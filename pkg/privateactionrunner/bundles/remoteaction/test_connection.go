@@ -7,6 +7,7 @@ package com_datadoghq_remoteaction
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/parversion"
@@ -16,11 +17,11 @@ import (
 )
 
 type TestConnectionHandler struct {
-	cfg *config.Config
+	config config.Config
 }
 
-func NewTestConnectionHandler(cfg *config.Config) *TestConnectionHandler {
-	return &TestConnectionHandler{cfg: cfg}
+func NewTestConnectionHandler(cfg config.Config) *TestConnectionHandler {
+	return &TestConnectionHandler{config: cfg}
 }
 
 type TestConnectionInputs struct {
@@ -43,12 +44,16 @@ func (h *TestConnectionHandler) Run(
 	task *types.Task,
 	credentials *privateconnection.PrivateCredentials,
 ) (any, error) {
+	runnerID, err := h.config.RunnerID()
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve runner ID: %w", err)
+	}
 	return &TestConnectionOutputs{
 		Success: true,
 		AgentInfo: AgentInfo{
 			Version:  parversion.RunnerVersion,
 			Flavor:   flavor.GetFlavor(),
-			RunnerID: h.cfg.RunnerId,
+			RunnerID: runnerID,
 		},
 	}, nil
 }
