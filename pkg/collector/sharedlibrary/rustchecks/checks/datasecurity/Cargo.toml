@@ -16,7 +16,7 @@ engine-postgres = [
     "dep:postgres-openssl",
     "dep:postgres-protocol",
 ]
-engine-mysql = ["dep:mysql"]
+engine-mysql = ["dep:mysql_async", "dep:tokio"]
 
 [dependencies]
 anyhow.workspace = true
@@ -35,7 +35,9 @@ postgres-openssl = { workspace = true, optional = true }
 postgres-protocol = { workspace = true, optional = true }
 
 # mysql engine (gated behind the `engine-mysql` feature); `native-tls` uses OpenSSL on Linux.
-mysql = { workspace = true, optional = true }
+# The async client runs on a current-thread tokio runtime (already pulled in by `postgres`).
+mysql_async = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "time"] }
 
 [build-dependencies]
 prost-build.workspace = true
