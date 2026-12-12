@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation and quantization of commands that use tabs
+    as argument separators. For example, ``AUTH<TAB>password`` was left
+    unchanged in the span tag and showed up upper-cased in the resource
+    name, instead of being reduced to ``AUTH ?`` and ``AUTH``.
