@@ -5602,7 +5602,9 @@ func skipUnlessCertCollectionSupported(t testing.TB, cfg *config.Config) {
 	}
 }
 
-func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, peerCerts bool, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
+// testTLSCertParsing checks the certificate the server sends, on a connection the client closes and
+// on one it keeps open. Both share the tracer and server, which are slow to set up.
+func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, peerCerts bool) {
 	cfg := testConfig()
 	cfg.EnableCertCollection = true
 	cfg.EnablePeerCertCollection = peerCerts
@@ -5626,6 +5628,29 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, peerCerts bool, client
 	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
 		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
 
+	t.Run("closed connection", func(t *testing.T) {
+		transport := &http.Transport{
+			TLSClientConfig:   tlsCertClientConfig(t, tc),
+			DisableKeepAlives: true,
+		}
+		checkTLSCert(t, tr, tc, peerCerts, &http.Client{Transport: transport}, func(c *network.ConnectionStats) bool {
+			return c.IsClosed
+		})
+	})
+
+	t.Run("long-lived connection", func(t *testing.T) {
+		transport := &http.Transport{
+			TLSClientConfig: tlsCertClientConfig(t, tc),
+		}
+		t.Cleanup(transport.CloseIdleConnections)
+		checkTLSCert(t, tr, tc, peerCerts, &http.Client{Transport: transport}, func(c *network.ConnectionStats) bool {
+			return !c.IsClosed
+		})
+	})
+}
+
+// checkTLSCert makes a request with client and checks the certificate reported on its connection
+func checkTLSCert(t *testing.T, tr *Tracer, tc tlsCertTestCase, peerCerts bool, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
 	code, _, err := tracertestutil.HTTPGet(client, "https://"+tc.serverAddr+"/status/200/foobar")
 	require.NoError(t, err)
 	require.Equal(t, 200, code)
@@ -5679,28 +5704,7 @@ func (s *TracerSuite) TestTLSCertParsing() {
 			// peer collection must not change what is reported for the certificates sent
 			for _, peerCerts := range []bool{false, true} {
 				t.Run(fmt.Sprintf("peer certs %v", peerCerts), func(t *testing.T) {
-					t.Run("closed connection", func(t *testing.T) {
-						transport := &http.Transport{
-							TLSClientConfig:   tlsCertClientConfig(t, tc),
-							DisableKeepAlives: true,
-						}
-						client := &http.Client{Transport: transport}
-
-						testTLSCertParsing(t, tc, peerCerts, client, func(c *network.ConnectionStats) bool {
-							return c.IsClosed
-						})
-					})
-
-					t.Run("long-lived connection", func(t *testing.T) {
-						transport := &http.Transport{
-							TLSClientConfig: tlsCertClientConfig(t, tc),
-						}
-						client := &http.Client{Transport: transport}
-
-						testTLSCertParsing(t, tc, peerCerts, client, func(c *network.ConnectionStats) bool {
-							return !c.IsClosed
-						})
-					})
+					testTLSCertParsing(t, tc, peerCerts)
 				})
 			}
 		})
