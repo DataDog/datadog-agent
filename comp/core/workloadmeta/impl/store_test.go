@@ -1920,6 +1920,50 @@ func TestListKubernetesMetadata(t *testing.T) {
 	assert.ElementsMatch(t, []*wmdef.KubernetesMetadata{&deploymentMetadata}, wmeta.ListKubernetesMetadata(nil))
 }
 
+func TestListKAITopologies(t *testing.T) {
+	wmeta := newWorkloadmetaObject(t)
+
+	assert.Empty(t, wmeta.ListKubernetesKAITopologies())
+
+	topology := wmdef.KubernetesKAITopology{
+		EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesKAITopology, ID: "default"},
+		EntityMeta: wmdef.EntityMeta{Name: "default"},
+		Levels:     []string{"cloud.provider.com/topology-rack", "kubernetes.io/hostname"},
+	}
+	wmeta.handleEvents([]wmdef.CollectorEvent{
+		{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &topology},
+	})
+
+	assert.ElementsMatch(t, []*wmdef.KubernetesKAITopology{&topology}, wmeta.ListKubernetesKAITopologies())
+	assert.Empty(t, wmeta.ListKubernetesKueueTopologies())
+}
+
+func TestListKueueTopologiesAndResourceFlavors(t *testing.T) {
+	wmeta := newWorkloadmetaObject(t)
+
+	assert.Empty(t, wmeta.ListKubernetesKueueTopologies())
+	assert.Empty(t, wmeta.ListKubernetesKueueResourceFlavors())
+
+	topology := wmdef.KubernetesKueueTopology{
+		EntityID:   wmdef.EntityID{Kind: wmdef.KindKubernetesKueueTopology, ID: "default"},
+		EntityMeta: wmdef.EntityMeta{Name: "default"},
+		Levels:     []string{"cloud.provider.com/topology-rack", "kubernetes.io/hostname"},
+	}
+	flavor := wmdef.KubernetesKueueResourceFlavor{
+		EntityID:     wmdef.EntityID{Kind: wmdef.KindKubernetesKueueResourceFlavor, ID: "tas-flavor"},
+		EntityMeta:   wmdef.EntityMeta{Name: "tas-flavor"},
+		TopologyName: "default",
+	}
+
+	wmeta.handleEvents([]wmdef.CollectorEvent{
+		{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &topology},
+		{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &flavor},
+	})
+
+	assert.ElementsMatch(t, []*wmdef.KubernetesKueueTopology{&topology}, wmeta.ListKubernetesKueueTopologies())
+	assert.ElementsMatch(t, []*wmdef.KubernetesKueueResourceFlavor{&flavor}, wmeta.ListKubernetesKueueResourceFlavors())
+}
+
 func TestReset(t *testing.T) {
 	fooContainer := &wmdef.Container{
 		EntityID: wmdef.EntityID{

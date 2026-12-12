@@ -99,6 +99,24 @@ func TestIsNvidiaKubernetesResource(t *testing.T) {
 
 }
 
+func TestIsCountedGPUKubernetesResource(t *testing.T) {
+	for resourceName, expected := range map[string]bool{
+		string(GpuNvidiaGeneric):       true,
+		string(GpuAMD):                 true,
+		string(GpuNvidiaGenericShared): true,
+		"nvidia.com/mig-3g.20gb":       false,
+		string(GpuNvidiaDRA):           false,
+		string(GpuIntelXe):             true,
+		string(GpuInteli915):           true,
+		"gpu.intel.com/millicores":     false,
+		"cpu":                          false,
+	} {
+		t.Run(resourceName, func(t *testing.T) {
+			assert.Equal(t, expected, IsCountedGPUKubernetesResource(resourceName))
+		})
+	}
+}
+
 func TestExtractGPUType(t *testing.T) {
 	tests := []struct {
 		deviceName string

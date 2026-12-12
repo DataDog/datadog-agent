@@ -1047,6 +1047,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks": ["cel", "clusterchecks", "datadog.no_waf", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks/types": ["cel", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/pkg/clusteragent/evictor": ["kubeapiserver", "test"],
+    "github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate": ["kubeapiserver"],
     "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation": ["functionaltests", "kubeapiserver", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation/handlers": ["cel", "clusterchecks", "docker", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/clusteragent/kubeactions": ["cel", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "requirefips", "serverless", "test"],

@@ -129,6 +129,132 @@ func TestKueueResourceFlavorParser(t *testing.T) {
 	assert.Equal(t, expected, parser.Parse(obj))
 }
 
+func TestKueueResourceFlavorParserTopologyAwareScheduling(t *testing.T) {
+	obj := &unstructured.Unstructured{
+		Object: map[string]interface{}{
+			"metadata": map[string]interface{}{
+				"name": "tas-flavor",
+				"uid":  "uid-tas-flavor",
+			},
+			"spec": map[string]interface{}{
+				"nodeLabels": map[string]interface{}{
+					"cloud.provider.com/node-group": "tas-group",
+				},
+				"topologyName": "default",
+				"tolerations": []interface{}{
+					map[string]interface{}{
+						"key":      "nvidia.com/gpu",
+						"operator": "Exists",
+						"effect":   "NoSchedule",
+					},
+					map[string]interface{}{
+						"key":               "node.kubernetes.io/unreachable",
+						"operator":          "Equal",
+						"value":             "true",
+						"effect":            "NoExecute",
+						"tolerationSeconds": int64(300),
+					},
+					"malformed",
+				},
+			},
+		},
+	}
+	tolerationSeconds := int64(300)
+
+	expected := &workloadmeta.KubernetesKueueResourceFlavor{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesKueueResourceFlavor,
+			ID:   "tas-flavor",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name: "tas-flavor",
+			UID:  "uid-tas-flavor",
+		},
+		NodeAffinityLabels: map[string]string{
+			"cloud.provider.com/node-group": "tas-group",
+		},
+		TopologyName: "default",
+		Tolerations: []workloadmeta.KubernetesPodToleration{
+			{Key: "nvidia.com/gpu", Operator: "Exists", Effect: "NoSchedule"},
+			{Key: "node.kubernetes.io/unreachable", Operator: "Equal", Value: "true", Effect: "NoExecute", TolerationSeconds: &tolerationSeconds},
+		},
+	}
+
+	assert.Equal(t, expected, NewKueueResourceFlavorParser().Parse(obj))
+}
+
+func TestKueueTopologyParser(t *testing.T) {
+	tests := []struct {
+		name     string
+		spec     map[string]interface{}
+		expected []string
+	}{
+		{
+			name: "levels keep their order",
+			spec: map[string]interface{}{
+				"levels": []interface{}{
+					map[string]interface{}{"nodeLabel": "cloud.provider.com/topology-block"},
+					map[string]interface{}{"nodeLabel": "cloud.provider.com/topology-rack"},
+					map[string]interface{}{"nodeLabel": "kubernetes.io/hostname"},
+				},
+			},
+			expected: []string{
+				"cloud.provider.com/topology-block",
+				"cloud.provider.com/topology-rack",
+				"kubernetes.io/hostname",
+			},
+		},
+		{
+			name: "malformed levels are skipped",
+			spec: map[string]interface{}{
+				"levels": []interface{}{
+					"not-a-map",
+					map[string]interface{}{},
+					map[string]interface{}{"nodeLabel": "cloud.provider.com/topology-rack"},
+				},
+			},
+			expected: []string{"cloud.provider.com/topology-rack"},
+		},
+		{
+			name:     "no levels",
+			spec:     map[string]interface{}{},
+			expected: nil,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			obj := &unstructured.Unstructured{
+				Object: map[string]interface{}{
+					"apiVersion": "kueue.x-k8s.io/v1beta2",
+					"kind":       "Topology",
+					"metadata": map[string]interface{}{
+						"name":   "default",
+						"labels": map[string]interface{}{"team": "ml"},
+						"uid":    "uid-default",
+					},
+					"spec": test.spec,
+				},
+			}
+
+			expected := &workloadmeta.KubernetesKueueTopology{
+				EntityID: workloadmeta.EntityID{
+					Kind: workloadmeta.KindKubernetesKueueTopology,
+					ID:   "default",
+				},
+				EntityMeta: workloadmeta.EntityMeta{
+					Name:   "default",
+					Labels: map[string]string{"team": "ml"},
+					UID:    "uid-default",
+				},
+				Levels: test.expected,
+			}
+
+			assert.Equal(t, expected, NewKueueTopologyParser().Parse(obj))
+		})
+	}
+}
+
 func TestKueueWorkloadParser(t *testing.T) {
 	priority := int32(100)
 	obj := &unstructured.Unstructured{

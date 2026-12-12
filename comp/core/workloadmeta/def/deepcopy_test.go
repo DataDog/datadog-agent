@@ -43,6 +43,8 @@ func newEntities() []Entity {
 		&KubernetesKAIPodGroup{},
 		&KubernetesKueueQueue{},
 		&KubernetesKueueResourceFlavor{},
+		&KubernetesKueueTopology{},
+		&KubernetesKAITopology{},
 		&KubernetesKueueWorkload{},
 		&KubernetesMetadata{},
 		&KubernetesNode{},

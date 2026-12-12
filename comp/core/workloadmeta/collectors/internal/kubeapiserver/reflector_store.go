@@ -284,8 +284,18 @@ func entityFromEntityID(entityID workloadmeta.EntityID) (workloadmeta.Entity, er
 			EntityID: entityID,
 		}, nil
 
+	case workloadmeta.KindKubernetesKueueTopology:
+		return &workloadmeta.KubernetesKueueTopology{
+			EntityID: entityID,
+		}, nil
+
 	case workloadmeta.KindKubernetesKAIPodGroup:
 		return &workloadmeta.KubernetesKAIPodGroup{
+			EntityID: entityID,
+		}, nil
+
+	case workloadmeta.KindKubernetesKAITopology:
+		return &workloadmeta.KubernetesKAITopology{
 			EntityID: entityID,
 		}, nil
 

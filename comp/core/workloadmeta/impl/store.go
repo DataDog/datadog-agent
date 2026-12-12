@@ -477,6 +477,42 @@ func (w *workloadmeta) GetKubernetesKueueResourceFlavor(id string) (*wmdef.Kuber
 	return entity.(*wmdef.KubernetesKueueResourceFlavor), nil
 }
 
+// ListKubernetesKueueResourceFlavors implements Store#ListKubernetesKueueResourceFlavors
+func (w *workloadmeta) ListKubernetesKueueResourceFlavors() []*wmdef.KubernetesKueueResourceFlavor {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueResourceFlavor)
+
+	flavors := make([]*wmdef.KubernetesKueueResourceFlavor, 0, len(entities))
+	for _, entity := range entities {
+		flavors = append(flavors, entity.(*wmdef.KubernetesKueueResourceFlavor))
+	}
+
+	return flavors
+}
+
+// ListKubernetesKueueTopologies implements Store#ListKubernetesKueueTopologies
+func (w *workloadmeta) ListKubernetesKueueTopologies() []*wmdef.KubernetesKueueTopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKueueTopology)
+
+	topologies := make([]*wmdef.KubernetesKueueTopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKueueTopology))
+	}
+
+	return topologies
+}
+
+// ListKubernetesKAITopologies implements Store#ListKubernetesKAITopologies
+func (w *workloadmeta) ListKubernetesKAITopologies() []*wmdef.KubernetesKAITopology {
+	entities := w.listEntitiesByKind(wmdef.KindKubernetesKAITopology)
+
+	topologies := make([]*wmdef.KubernetesKAITopology, 0, len(entities))
+	for _, entity := range entities {
+		topologies = append(topologies, entity.(*wmdef.KubernetesKAITopology))
+	}
+
+	return topologies
+}
+
 // GetKubernetesKueueWorkload implements Store#GetKubernetesKueueWorkload
 func (w *workloadmeta) GetKubernetesKueueWorkload(id string) (*wmdef.KubernetesKueueWorkload, error) {
 	entity, err := w.getEntityByKind(wmdef.KindKubernetesKueueWorkload, id)
