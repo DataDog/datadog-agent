@@ -43,13 +43,15 @@ dd_rust_check(
         "@crates//:anyhow",
         "@crates//:dd-sensitive-data-scanner",
         "@crates//:libc",
-        "@crates//:mysql",
+        "@crates//:mysql_async",
+        "@crates//:mysql_common",
         "@crates//:openssl",
         "@crates//:postgres",
         "@crates//:postgres-openssl",
         "@crates//:postgres-protocol",
         "@crates//:prost",
         "@crates//:serde",
+        "@crates//:tokio",
     ],
 )
 
