@@ -9,8 +9,14 @@ package eventplatform
 // team: agent-log-pipelines
 
 import (
+	"errors"
+
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
+
+// ErrPipelineFull is returned (wrapped) by SendEventPlatformEvent when the pipeline input channel is full.
+// Callers that can retry later should do so instead of treating the event as lost.
+var ErrPipelineFull = errors.New("event platform forwarder pipeline channel is full")
 
 const (
 	// EventTypeNetworkDevicesMetadata is the event type for network devices metadata

@@ -37,6 +37,45 @@ func (suite *EventPlatformForwarderTestSuite) TestGenResourcesQueueFull() {
 	suite.Len(f.Purge()[eventplatform.EventTypeGenResources], 1)
 }
 
+type idleStrategy struct{}
+
+func (idleStrategy) Start() {}
+func (idleStrategy) Stop()  {}
+
+// A full pipeline that has a consumer reports ErrPipelineFull, so callers know to retry.
+func (suite *EventPlatformForwarderTestSuite) TestQueueFullWithConsumerIsRetryable() {
+	pipeline := &passthroughPipeline{in: make(chan *message.Message, 1), eventPlatformReceiver: suite.receiver, strategy: idleStrategy{}}
+	f := &defaultEventPlatformForwarder{pipelines: map[string]*passthroughPipeline{eventplatform.EventTypeGenResources: pipeline}}
+	msg := message.NewMessage([]byte("resource"), nil, "", 0)
+	suite.Require().NoError(f.SendEventPlatformEvent(msg, eventplatform.EventTypeGenResources))
+
+	err := f.SendEventPlatformEvent(msg, eventplatform.EventTypeGenResources)
+
+	suite.ErrorIs(err, eventplatform.ErrPipelineFull)
+	suite.ErrorContains(err, "eventType=genresources")
+	suite.Len(f.Purge()[eventplatform.EventTypeGenResources], 1, "the rejected message must not be queued")
+}
+
+// Without a consumer (noop forwarder, `agent check`) the channel never drains: not retryable.
+func (suite *EventPlatformForwarderTestSuite) TestQueueFullWithoutConsumerIsNotRetryable() {
+	pipeline := &passthroughPipeline{in: make(chan *message.Message, 1), eventPlatformReceiver: suite.receiver}
+	f := &defaultEventPlatformForwarder{pipelines: map[string]*passthroughPipeline{eventplatform.EventTypeGenResources: pipeline}}
+	msg := message.NewMessage([]byte("resource"), nil, "", 0)
+	suite.Require().NoError(f.SendEventPlatformEvent(msg, eventplatform.EventTypeGenResources))
+
+	err := f.SendEventPlatformEvent(msg, eventplatform.EventTypeGenResources)
+
+	suite.Error(err)
+	suite.NotErrorIs(err, eventplatform.ErrPipelineFull)
+}
+
+func (suite *EventPlatformForwarderTestSuite) TestUnknownEventTypeIsNotRetryable() {
+	f := &defaultEventPlatformForwarder{pipelines: map[string]*passthroughPipeline{}}
+	err := f.SendEventPlatformEvent(message.NewMessage([]byte("x"), nil, "", 0), eventplatform.EventTypeGenResources)
+	suite.ErrorContains(err, "unknown eventType")
+	suite.NotErrorIs(err, eventplatform.ErrPipelineFull)
+}
+
 func (s *resourceSubmitter) EventPlatformEvent(payload []byte, track string) {
 	s.err = s.forwarder.SendEventPlatformEvent(message.NewMessage(payload, nil, "", time.Now().UnixNano()), track)
 }

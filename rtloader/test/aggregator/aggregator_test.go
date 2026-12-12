@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/DataDog/datadog-agent/rtloader/test/helpers"
@@ -513,5 +514,55 @@ func TestSubmitEventPlatformEvent(t *testing.T) {
 	}
 
 	// Check for leaks
+	helpers.AssertMemoryUsage(t)
+}
+
+// The status returned by the Agent callback reaches Python, so the check can retry on EVENT_PLATFORM_FULL.
+func TestSubmitEventPlatformEventReturnsStatus(t *testing.T) {
+	helpers.ResetMemoryStats()
+	defer func() { eventPlatformStatus = 0 }()
+
+	cases := []struct {
+		status      int
+		expectedOut string
+	}{
+		{0, "^Exception: 0 True$"},
+		{1, "^Exception: 1 True$"},
+		{2, "^Exception: 2 True$"},
+	}
+	constants := []string{"EVENT_PLATFORM_ACCEPTED", "EVENT_PLATFORM_FULL", "EVENT_PLATFORM_ERROR"}
+
+	for _, testCase := range cases {
+		eventPlatformStatus = testCase.status
+		// run() only reports exceptions, so raise one carrying the return value.
+		out, err := run(fmt.Sprintf(
+			"ret = aggregator.submit_event_platform_event(None, 'id', b'resource', 'genresources'); raise Exception('{} {}'.format(ret, ret == aggregator.%s))",
+			constants[testCase.status]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if matched, _ := regexp.MatchString(testCase.expectedOut, strings.TrimSpace(out)); !matched {
+			t.Fatalf("status %d: expected='%s', found='%s'", testCase.status, testCase.expectedOut, out)
+		}
+		if checkID != "id" || string(rawEvent) != "resource" || eventType != "genresources" {
+			t.Fatalf("status %d: callback got checkID=%q rawEvent=%q eventType=%q", testCase.status, checkID, rawEvent, eventType)
+		}
+	}
+
+	helpers.AssertMemoryUsage(t)
+}
+
+func TestSubmitEventPlatformEventParseErrorDoesNotCallAgent(t *testing.T) {
+	helpers.ResetMemoryStats()
+	eventPlatformStatus = 1
+	defer func() { eventPlatformStatus = 0 }()
+
+	out, err := run("aggregator.submit_event_platform_event(None, 'id', b'raw', 1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "TypeError") || checkID != "" {
+		t.Fatalf("expected a TypeError and no callback, got out=%q checkID=%q", out, checkID)
+	}
 	helpers.AssertMemoryUsage(t)
 }
