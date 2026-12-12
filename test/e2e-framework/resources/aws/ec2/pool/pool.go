@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -245,6 +246,69 @@ func RevertAndRelease(ctx context.Context, region, profile, leaseBucket, instanc
 	}
 
 	return releaseLease(ctx, s3Client, leaseBucket, instanceID, leaseToken, statusIdle, imageID, current.Persistent)
+}
+
+// ReleaseByHolderPrefix finds every non-persistent in-use lease in leaseBucket whose
+// holder starts with holderPrefix and reverts/releases it via RevertAndRelease.
+// Returns the instance IDs that were successfully released and any joined errors.
+func ReleaseByHolderPrefix(ctx context.Context, region, profile, leaseBucket, holderPrefix string, devMode bool) ([]string, error) {
+	if holderPrefix == "" {
+		return nil, errors.New("holderPrefix must not be empty")
+	}
+
+	s3Client, err := newS3Client(ctx, region, profile)
+	if err != nil {
+		return nil, err
+	}
+
+	paginator := s3.NewListObjectsV2Paginator(s3Client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(leaseBucket),
+		Prefix: aws.String(leasePrefix),
+	})
+
+	var released []string
+	var errs []error
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(ctx)
+		if err != nil {
+			return released, fmt.Errorf("failed to list macOS pool leases in %s: %w", leaseBucket, err)
+		}
+		for _, obj := range page.Contents {
+			key := aws.ToString(obj.Key)
+			instanceID := strings.TrimPrefix(key, leasePrefix)
+			if instanceID == "" || instanceID == key {
+				continue
+			}
+
+			getOut, err := s3Client.GetObject(ctx, &s3.GetObjectInput{
+				Bucket: aws.String(leaseBucket),
+				Key:    aws.String(key),
+			})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to read lease record for instance %s: %w", instanceID, err))
+				continue
+			}
+			var current leaseRecord
+			decodeErr := json.NewDecoder(getOut.Body).Decode(&current)
+			getOut.Body.Close()
+			if decodeErr != nil {
+				errs = append(errs, fmt.Errorf("failed to decode lease record for instance %s: %w", instanceID, decodeErr))
+				continue
+			}
+
+			if current.Status != statusInUse || current.Persistent || !strings.HasPrefix(current.Holder, holderPrefix) {
+				continue
+			}
+
+			if err := RevertAndRelease(ctx, region, profile, leaseBucket, instanceID, aws.ToString(getOut.ETag), devMode); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			released = append(released, instanceID)
+		}
+	}
+
+	return released, errors.Join(errs...)
 }
 
 // RevertInPlace reverts instanceID's root volume to the lease's current baseline

@@ -1,0 +1,17 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "macos-pool-release_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/macos-pool-release",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//test/e2e-framework/resources/aws/ec2/pool",
+    ],
+)
+
+go_binary(
+    name = "macos-pool-release",
+    embed = [":macos-pool-release_lib"],
+    visibility = ["//visibility:public"],
+)

@@ -877,6 +877,68 @@ def cleanup_job_stacks(ctx):
 
 @task(
     help={
+        "holder_prefix": "Release all non-persistent in-use macOS pool leases whose holder starts with this prefix (defaults to current CI job prefix in CI)",
+        "instance_id": "Release a specific macOS pool instance ID instead of matching by holder prefix",
+        "lease_token": "Lease ETag token for --instance-id (optional; reads current token when omitted)",
+        "region": "AWS region for the macOS pool",
+        "profile": "AWS profile (defaults to agent-qa-ci in CI, or default credential chain locally)",
+        "bucket": "S3 bucket holding macOS pool leases",
+        "dev_mode": "Skip root volume revert when releasing",
+        "timeout": "Overall Go duration timeout for revert and release (e.g. 12m)",
+    }
+)
+def release_macos_pool_leases(
+    ctx: Context,
+    holder_prefix: str = "",
+    instance_id: str = "",
+    lease_token: str = "",
+    region: str = "us-east-1",
+    profile: str = "",
+    bucket: str = "datadog-agent-qa-e2e-pools",
+    dev_mode: bool = False,
+    timeout: str = "12m",
+):
+    """
+    Revert and release macOS EC2 pool leases using the shared Go pool implementation.
+
+    In CI, defaults to releasing any non-persistent in-use leases held by the current job
+    (holder prefix `ci-<CI_JOB_ID>-<CI_PROJECT_ID>-`). Meant to run in macOS e2e job
+    after_script as a safety net when go test times out or teardown is cut short.
+    """
+    if not holder_prefix and not instance_id:
+        if running_in_ci():
+            holder_prefix = f"ci-{os.environ['CI_JOB_ID']}-{os.environ['CI_PROJECT_ID']}-"
+        else:
+            raise Exit("Either --holder-prefix or --instance-id must be provided outside CI", code=1)
+
+    if not profile and running_in_ci():
+        profile = "agent-qa-ci"
+
+    args = [
+        "bazel",
+        "run",
+        "//test/e2e-framework/cmd/macos-pool-release",
+        "--",
+        f"--region={region}",
+        f"--bucket={bucket}",
+        f"--timeout={timeout}",
+    ]
+    if profile:
+        args.append(f"--profile={profile}")
+    if instance_id:
+        args.append(f"--instance-id={instance_id}")
+        if lease_token:
+            args.append(f"--lease-token={lease_token}")
+    else:
+        args.append(f"--holder-prefix={holder_prefix}")
+    if dev_mode:
+        args.append("--dev-mode")
+
+    ctx.run(shlex.join(args))
+
+
+@task(
+    help={
         "output_file": "Dotenv file to write the baseline to",
         "fetch": "Fetch the base branch from origin before computing the merge base",
     }
