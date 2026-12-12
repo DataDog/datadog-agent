@@ -57,6 +57,7 @@ const (
 	modeNormal           = "normal"
 	modeErrors           = "errors"
 	modeInvalidAPIKey    = "invalid_api_key"
+	modeMRFAdvisory      = "mrf_advisory"
 	modeIncompatibleKeys = "incompatible_keys"
 	modeExitEarly        = "exit_early"
 	modeCrash            = "crash"
@@ -91,6 +92,7 @@ var (
 	siteDefault       = fakeSite{file: "bin/agent-data-plane/src/main.rs", line: 1}
 	siteNetError      = fakeSite{file: "lib/saluki-io/src/net/mod.rs", line: 412}
 	siteInvalidAPIKey = fakeSite{file: "lib/saluki-components/src/common/datadog/validation.rs", line: 286}
+	siteMRFAdvisory   = fakeSite{file: "bin/agent-data-plane/src/cli/run.rs", line: 341}
 	siteCompatError   = fakeSite{file: "lib/agent-data-plane-config-system/src/compatibility.rs", line: 59}
 )
 
@@ -254,6 +256,15 @@ func runFakeDataPlane() int {
 		// The real binary reports a rejected key at WARN, from this target.
 		adpLogAt(os.Stderr, "WARN", "saluki_components::common::datadog::validation",
 			"Datadog API key is invalid.", siteInvalidAPIKey)
+	}
+
+	if mode == modeMRFAdvisory {
+		// The real binary logs this at WARN when Multi-Region Failover is enabled without a
+		// failover API key or site.
+		adpLogAt(os.Stderr, "WARN", "agent_data_plane::cli::run",
+			"Multi-Region Failover is enabled, but multi_region_failover.api_key and one of "+
+				"multi_region_failover.dd_url or multi_region_failover.site are required for metrics forwarding.",
+			siteMRFAdvisory)
 	}
 
 	// The real binary only handles SIGINT; see the stopSignal comment in terminate_nix.go.
@@ -588,6 +599,19 @@ func TestPreflightModeInvalidAPIKey(t *testing.T) {
 		h.findingLocations(t, findingWarningsInLog))
 }
 
+// TestPreflightModeMRFAdvisory covers a configuration problem the Core Agent has too: it is
+// reported as an advisory with its log site, and it does not make the run fail.
+func TestPreflightModeMRFAdvisory(t *testing.T) {
+	h := newHarness(t, modeMRFAdvisory, nil)
+	h.runToCompletion(t)
+
+	assert.Equal(t, resultClean, h.result(t), "an advisory must not become the run's result")
+	assert.Zero(t, h.findingCount(t, findingWarningsInLog), "an advisory must not count as a warning")
+	assert.Equal(t, 1.0, h.findingCount(t, findingConfigAdvisory))
+	assert.Equal(t, []sourceLocation{siteMRFAdvisory.location()},
+		h.findingLocations(t, findingConfigAdvisory))
+}
+
 func TestPreflightModeExitsEarly(t *testing.T) {
 	h := newHarness(t, modeExitEarly, nil)
 	h.runToCompletion(t)
@@ -900,10 +924,15 @@ func TestReportCarriesEveryLabel(t *testing.T) {
 	require.True(t, ok)
 	workerRec, ok := parseRecord(realErrorSupervisor)
 	require.True(t, ok)
+	// The MRF warning is logged from agent_data_plane::cli::run, which is a config_key subject
+	// target, but it carries no key field, so config_key must stay empty.
+	mrfRec, ok := parseRecord(realWarnMRFMissingAPIKey)
+	require.True(t, ok)
 
-	o := &outcome{records: []logRecord{keyRec, workerRec}}
+	o := &outcome{records: []logRecord{keyRec, workerRec, mrfRec}}
 	o.addSpawnFailure(atStage(spawnStageWorkDir, &fs.PathError{Op: "mkdir", Path: "/x", Err: syscall.EROFS}))
 	o.add(findingErrorsInLog)
+	o.add(findingConfigAdvisory)
 
 	tlm := telemetrymock.New(t)
 	newReporter(logmock.New(t), tlm).report(o)
@@ -930,6 +959,11 @@ func TestReportCarriesEveryLabel(t *testing.T) {
 			labelFinding:    string(findingErrorsInLog),
 			labelSourceFile: "lib/saluki-core/src/runtime/supervisor.rs", labelSourceLine: "938",
 			labelConfigKey: "", labelWorkerName: "primary", labelSpawnStage: "", labelSpawnError: "",
+		},
+		{
+			labelFinding:    string(findingConfigAdvisory),
+			labelSourceFile: "bin/agent-data-plane/src/cli/run.rs", labelSourceLine: "341",
+			labelConfigKey: "", labelWorkerName: "", labelSpawnStage: "", labelSpawnError: "",
 		},
 	}, got)
 }
