@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    CWS: open, unlink and rmdir events now resolve the file's filesystem only
+    for directories when tracking cgroup v2 creation and deletion. This avoids
+    mount resolver lookups for regular files that could stall the event reader
+    and cause event loss.
