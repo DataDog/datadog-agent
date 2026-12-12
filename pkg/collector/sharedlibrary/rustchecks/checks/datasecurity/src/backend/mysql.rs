@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mysql::prelude::Queryable;
-use mysql::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
+use mysql::{Column, Conn, OptsBuilder, Row, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
-use crate::config::{Connection, SslMode, SubTask};
+use crate::config::SubTask;
 
 mod error;
 mod text;
+mod tls;
 
 use error::MysqlError;
 use text::{cell, data_type};
@@ -102,7 +103,7 @@ fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
             "program_name",
             conn.application_name.as_str(),
         )])))
-        .ssl_opts(ssl_opts(conn)?))
+        .ssl_opts(tls::ssl_opts(conn)?))
 }
 
 /// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
@@ -111,15 +112,6 @@ fn init_statements(timeout: Duration) -> Vec<String> {
         "SET SESSION TRANSACTION READ ONLY".to_string(),
         format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
     ]
-}
-
-/// TLS options for the connection's `ssl` mode.
-// shortcut: no TLS yet, modes that ask for it fail the sub task; add TLS before release.
-fn ssl_opts(conn: &Connection) -> Result<Option<SslOpts>> {
-    match conn.ssl {
-        SslMode::Disable | SslMode::Allow => Ok(None),
-        mode => bail!("TLS not supported for mysql (ssl: {mode:?})"),
-    }
 }
 
 /// Turns query rows into scanned columns plus one `ScanRow` per result row.
@@ -164,6 +156,7 @@ mod tests {
     use mysql::{DriverError, Error, MySqlError, Opts};
 
     use super::*;
+    use crate::config::Connection;
 
     fn sub_task(timeout: Duration) -> SubTask {
         SubTask {
@@ -217,25 +210,6 @@ mod tests {
                 "SET SESSION max_execution_time = 30000",
             ]
         );
-    }
-
-    #[test]
-    fn ssl_modes_without_tls_only() {
-        let connection = |ssl| Connection {
-            ssl,
-            ..Default::default()
-        };
-        for mode in [SslMode::Disable, SslMode::Allow] {
-            assert!(ssl_opts(&connection(mode)).unwrap().is_none(), "{mode:?}");
-        }
-        for mode in [
-            SslMode::Prefer,
-            SslMode::Require,
-            SslMode::VerifyCa,
-            SslMode::VerifyFull,
-        ] {
-            assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
-        }
     }
 
     /// What a failed sub task reports for `err`, as the check formats it.
