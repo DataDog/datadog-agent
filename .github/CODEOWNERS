@@ -872,6 +872,7 @@
 /pkg/proto/datadog/languagedetection                                  @DataDog/container-experiences
 /pkg/proto/datadog/privateactionrunner                                @DataDog/action-platform
 /pkg/proto/datadog/process                                            @DataDog/container-experiences
+/pkg/proto/datadog/remoteagent/health.proto                           @DataDog/agent-runtimes @DataDog/fleet-remediation
 /pkg/proto/datadog/sds                                                @DataDog/sensitive-data-scanner
 /pkg/proto/datadog/trace                                              @DataDog/agent-apm
 /pkg/proto/datadog/workloadmeta                                       @DataDog/container-platform
@@ -965,6 +966,9 @@
 /pkg/proto/pbgo/core/remoteconfig.pb.go                               @DataDog/remote-config
 /pkg/proto/pbgo/core/remoteconfig_gen.go                              @DataDog/remote-config
 /pkg/proto/pbgo/core/remoteconfig_gen_test.go                         @DataDog/remote-config
+/pkg/proto/pbgo/core/health.pb.go                                     @DataDog/agent-runtimes @DataDog/fleet-remediation
+/pkg/proto/pbgo/core/health_grpc.pb.go                                @DataDog/agent-runtimes @DataDog/fleet-remediation
+/pkg/proto/pbgo/core/health_test.go                                   @DataDog/agent-runtimes @DataDog/fleet-remediation
 /pkg/proto/pbgo/core/workloadfilter.pb.go                             @DataDog/container-platform
 /pkg/proto/pbgo/core/workloadmeta.pb.go                               @DataDog/container-platform
 /pkg/proto/pbgo/mocks/core                                            @DataDog/agent-runtimes
