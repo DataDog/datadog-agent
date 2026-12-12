@@ -13,7 +13,9 @@ import (
 	"expvar"
 	"fmt"
 	"sort"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	// 3p
@@ -421,52 +423,60 @@ func TestDistributionsTooManyTags(t *testing.T) {
 		}
 
 		return func(t *testing.T) {
-			s := &MockSerializerIterableSerie{}
-			deps := createAggrDeps(t)
-			demux := deps.Demultiplexer
+			synctest.Test(t, func(t *testing.T) {
 
-			demux.sharedSerializer = s
-			demux.aggregator.serializer = s
+				s := &MockSerializerIterableSerie{}
+				deps := createAggrDeps(t)
+				demux := deps.Demultiplexer
+				// The demultiplexer's goroutines must not outlive the bubble.
+				t.Cleanup(demux.Stop)
 
-			start := time.Now()
+				demux.sharedSerializer = s
+				demux.aggregator.serializer = s
 
-			var tags []string
-			for i := 0; i < tagCount; i++ {
-				tags = append(tags, fmt.Sprintf("tag%d", i))
-			}
+				start := time.Now()
 
-			samp := metrics.MetricSample{
-				Name:      "test.sample",
-				Value:     13.0,
-				Mtype:     metrics.DistributionType,
-				Tags:      tags,
-				Host:      "",
-				Timestamp: timeNowNano() - 10000000,
-			}
-			demux.AggregateSample(samp)
+				var tags []string
+				for i := 0; i < tagCount; i++ {
+					tags = append(tags, fmt.Sprintf("tag%d", i))
+				}
 
-			time.Sleep(1 * time.Second)
+				samp := metrics.MetricSample{
+					Name:      "test.sample",
+					Value:     13.0,
+					Mtype:     metrics.DistributionType,
+					Tags:      tags,
+					Host:      "",
+					Timestamp: timeNowNano() - 10000000,
+				}
+				demux.AggregateSample(samp)
 
-			s.On("AreSeriesEnabled").Return(true)
-			s.On("AreSketchesEnabled").Return(true)
-			s.On("SendServiceChecks", mock.Anything).Return(nil).Times(1)
-			s.On("SendIterableSeries", mock.Anything).Return(nil).Times(1)
-			s.On("SendSketch", mock.Anything).Return(nil).Times(1)
+				time.Sleep(1 * time.Second)
 
-			demux.ForceFlushToSerializer(start, true, false)
-			s.AssertNotCalled(t, "SendEvents")
+				s.On("AreSeriesEnabled").Return(true)
+				s.On("AreSketchesEnabled").Return(true)
+				// The demux.Stop() cleanup performs a final flush, which re-sends
+				// the agent-up service check.
+				s.On("SendServiceChecks", mock.Anything).Return(nil).Times(2)
+				s.On("SendIterableSeries", mock.Anything).Return(nil).Times(1)
+				s.On("SendSketch", mock.Anything).Return(nil).Times(1)
 
-			expMap := map[string]uint64{}
-			for i, thresh := range tagsetTlm.sizeThresholds {
-				assert.Equal(t, expHugeCounts[i], tagsetTlm.hugeSketchesCount[i].Load())
-				expMap[fmt.Sprintf("Above%d", thresh)] = expHugeCounts[i]
-			}
-			gotMap := aggregatorExpvars.Get("MetricTags").(expvar.Func).Value().(map[string]map[string]uint64)["Sketches"]
-			assert.Equal(t, expMap, gotMap)
+				demux.ForceFlushToSerializer(start, true, false)
+				s.AssertNotCalled(t, "SendEvents")
 
-			// reset for next tests
-			recurrentSeries = metrics.Series{}
-			tagsetTlm.reset()
+				expMap := map[string]uint64{}
+				for i, thresh := range tagsetTlm.sizeThresholds {
+					assert.Equal(t, expHugeCounts[i], tagsetTlm.hugeSketchesCount[i].Load())
+					expMap[fmt.Sprintf("Above%d", thresh)] = expHugeCounts[i]
+				}
+				gotMap := aggregatorExpvars.Get("MetricTags").(expvar.Func).Value().(map[string]map[string]uint64)["Sketches"]
+				assert.Equal(t, expMap, gotMap)
+
+				// reset for next tests
+				recurrentSeries = metrics.Series{}
+				tagsetTlm.reset()
+
+			})
 		}
 	}
 	t.Run("not-huge", test(10))
@@ -475,91 +485,112 @@ func TestDistributionsTooManyTags(t *testing.T) {
 }
 
 func TestRecurrentSeries(t *testing.T) {
-	// this test IS USING globals (recurrentSeries)
-	// -
+	synctest.Test(t, func(t *testing.T) {
 
-	s := &MockSerializerIterableSerie{}
-	s.On("AreSeriesEnabled").Return(true)
-	s.On("AreSketchesEnabled").Return(true)
-	deps := createAggrDeps(t)
-	demux := deps.Demultiplexer
+		// this test IS USING globals (recurrentSeries)
+		// -
 
-	demux.aggregator.serializer = s
-	demux.sharedSerializer = s
+		s := &MockSerializerIterableSerie{}
+		s.On("AreSeriesEnabled").Return(true)
+		s.On("AreSketchesEnabled").Return(true)
+		deps := createAggrDeps(t)
+		demux := deps.Demultiplexer
+		demux.aggregator.serializer = s
+		demux.sharedSerializer = s
 
-	// Add two recurrentSeries
-	AddRecurrentSeries(&metrics.Serie{
-		Name:   "some.metric.1",
-		Points: []metrics.Point{{Value: 21}},
-		Tags:   tagset.CompositeTagsFromSlice([]string{"tag:1", "tag:2"}),
-		MType:  metrics.APIGaugeType,
+		// Add two recurrentSeries
+		AddRecurrentSeries(&metrics.Serie{
+			Name:   "some.metric.1",
+			Points: []metrics.Point{{Value: 21}},
+			Tags:   tagset.CompositeTagsFromSlice([]string{"tag:1", "tag:2"}),
+			MType:  metrics.APIGaugeType,
+		})
+		AddRecurrentSeries(&metrics.Serie{
+			Name:           "some.metric.2",
+			Points:         []metrics.Point{{Value: 22}},
+			Tags:           tagset.CompositeTagsFromSlice([]string{}),
+			Host:           "non default host",
+			MType:          metrics.APIGaugeType,
+			SourceTypeName: "non default SourceTypeName",
+		})
+
+		start := time.Now()
+
+		expectedSeries := metrics.Series{&metrics.Serie{
+			Name:           "some.metric.1",
+			Points:         []metrics.Point{{Value: 21, Ts: float64(start.Unix())}},
+			Tags:           tagset.NewCompositeTags([]string{"tag:1", "tag:2"}, []string{}),
+			Host:           demux.Aggregator().hostname,
+			MType:          metrics.APIGaugeType,
+			SourceTypeName: "System",
+		}, &metrics.Serie{
+			Name:           "some.metric.2",
+			Points:         []metrics.Point{{Value: 22, Ts: float64(start.Unix())}},
+			Tags:           tagset.NewCompositeTags([]string{}, []string{}),
+			Host:           "non default host",
+			MType:          metrics.APIGaugeType,
+			SourceTypeName: "non default SourceTypeName",
+		}, &metrics.Serie{
+			Name:           fmt.Sprintf("datadog.%s.running", flavor.GetFlavor()),
+			Points:         []metrics.Point{{Value: 1, Ts: float64(start.Unix())}},
+			Tags:           tagset.CompositeTagsFromSlice(versionTags()),
+			Host:           demux.Aggregator().hostname,
+			MType:          metrics.APIGaugeType,
+			SourceTypeName: "System",
+		}}
+
+		// Check only the name for `datadog.agent.up` as the timestamp may not be the same.
+		// Capture the hostname up front: Stop() clears the demultiplexer's
+		// aggregator, but AssertExpectations re-evaluates this matcher against
+		// the recorded calls after Stop.
+		aggregatorHostname := demux.Aggregator().hostname
+		agentUpMatcher := mock.MatchedBy(func(m servicecheck.ServiceChecks) bool {
+			require.Equal(t, 1, len(m))
+			require.Equal(t, "datadog.agent.up", m[0].CheckName)
+			require.Equal(t, servicecheck.ServiceCheckOK, m[0].Status)
+			require.Equal(t, []string{}, m[0].Tags)
+			require.Equal(t, aggregatorHostname, m[0].Host)
+
+			return true
+		})
+
+		// The demultiplexer's goroutines must not outlive the bubble. Stop is
+		// not safe to call twice, so guard it for the failed-assertion path.
+		// Stop's final flush re-sends the agent-up service check: register an
+		// unbounded expectation alongside the call, so a failed assertion that
+		// aborts the test early cannot panic on the exhausted Times(1)
+		// expectations during the cleanup.
+		stop := sync.OnceFunc(func() {
+			s.On("SendServiceChecks", agentUpMatcher).Return(nil)
+			demux.Stop()
+		})
+		t.Cleanup(stop)
+
+		s.On("SendServiceChecks", agentUpMatcher).Return(nil).Times(1)
+		demux.ForceFlushToSerializer(start, true, false)
+		require.EqualValues(t, expectedSeries, s.series)
+		s.series = nil
+
+		s.AssertNotCalled(t, "SendEvents")
+		s.AssertNotCalled(t, "SendSketch")
+
+		// Assert that recurrentSeries are sent on each flushed
+		// same goes for the service check
+		s.On("SendServiceChecks", agentUpMatcher).Return(nil).Times(1)
+		demux.ForceFlushToSerializer(start, true, false)
+		require.EqualValues(t, expectedSeries, s.series)
+		s.series = nil
+
+		s.AssertNotCalled(t, "SendEvents")
+		s.AssertNotCalled(t, "SendSketch")
+		// Stopping the demultiplexer waits for its final flush to complete, so
+		// no async sends are in flight for the expectations below.
+		stop()
+		s.AssertExpectations(t)
+
+		recurrentSeries = nil
+
 	})
-	AddRecurrentSeries(&metrics.Serie{
-		Name:           "some.metric.2",
-		Points:         []metrics.Point{{Value: 22}},
-		Tags:           tagset.CompositeTagsFromSlice([]string{}),
-		Host:           "non default host",
-		MType:          metrics.APIGaugeType,
-		SourceTypeName: "non default SourceTypeName",
-	})
-
-	start := time.Now()
-
-	expectedSeries := metrics.Series{&metrics.Serie{
-		Name:           "some.metric.1",
-		Points:         []metrics.Point{{Value: 21, Ts: float64(start.Unix())}},
-		Tags:           tagset.NewCompositeTags([]string{"tag:1", "tag:2"}, []string{}),
-		Host:           demux.Aggregator().hostname,
-		MType:          metrics.APIGaugeType,
-		SourceTypeName: "System",
-	}, &metrics.Serie{
-		Name:           "some.metric.2",
-		Points:         []metrics.Point{{Value: 22, Ts: float64(start.Unix())}},
-		Tags:           tagset.NewCompositeTags([]string{}, []string{}),
-		Host:           "non default host",
-		MType:          metrics.APIGaugeType,
-		SourceTypeName: "non default SourceTypeName",
-	}, &metrics.Serie{
-		Name:           fmt.Sprintf("datadog.%s.running", flavor.GetFlavor()),
-		Points:         []metrics.Point{{Value: 1, Ts: float64(start.Unix())}},
-		Tags:           tagset.CompositeTagsFromSlice(versionTags()),
-		Host:           demux.Aggregator().hostname,
-		MType:          metrics.APIGaugeType,
-		SourceTypeName: "System",
-	}}
-
-	// Check only the name for `datadog.agent.up` as the timestamp may not be the same.
-	agentUpMatcher := mock.MatchedBy(func(m servicecheck.ServiceChecks) bool {
-		require.Equal(t, 1, len(m))
-		require.Equal(t, "datadog.agent.up", m[0].CheckName)
-		require.Equal(t, servicecheck.ServiceCheckOK, m[0].Status)
-		require.Equal(t, []string{}, m[0].Tags)
-		require.Equal(t, demux.Aggregator().hostname, m[0].Host)
-
-		return true
-	})
-
-	s.On("SendServiceChecks", agentUpMatcher).Return(nil).Times(1)
-	demux.ForceFlushToSerializer(start, true, false)
-	require.EqualValues(t, expectedSeries, s.series)
-	s.series = nil
-
-	s.AssertNotCalled(t, "SendEvents")
-	s.AssertNotCalled(t, "SendSketch")
-
-	// Assert that recurrentSeries are sent on each flushed
-	// same goes for the service check
-	s.On("SendServiceChecks", agentUpMatcher).Return(nil).Times(1)
-	demux.ForceFlushToSerializer(start, true, false)
-	require.EqualValues(t, expectedSeries, s.series)
-	s.series = nil
-
-	s.AssertNotCalled(t, "SendEvents")
-	s.AssertNotCalled(t, "SendSketch")
-	time.Sleep(1 * time.Second) // a lot of async thing are going on
-	s.AssertExpectations(t)
-
-	recurrentSeries = nil
 }
 
 func TestTags(t *testing.T) {
@@ -691,20 +722,26 @@ func TestConfigIDTags(t *testing.T) {
 }
 
 func TestTimeSamplerFlush(t *testing.T) {
-	mockConfig := configmock.New(t)
-	mockConfig.SetInTest("dogstatsd_pipeline_count", 1)
+	synctest.Test(t, func(t *testing.T) {
 
-	s := &MockSerializerIterableSerie{}
-	s.On("AreSeriesEnabled").Return(true)
-	s.On("AreSketchesEnabled").Return(true)
-	s.On("SendServiceChecks", mock.Anything).Return(nil)
-	deps := createAggrDeps(t)
-	demux := deps.Demultiplexer
+		mockConfig := configmock.New(t)
+		mockConfig.SetInTest("dogstatsd_pipeline_count", 1)
 
-	demux.aggregator.serializer = s
-	demux.sharedSerializer = s
-	expectedSeries := flushSomeSamples(demux)
-	assertSeriesEqual(t, s.series, expectedSeries)
+		s := &MockSerializerIterableSerie{}
+		s.On("AreSeriesEnabled").Return(true)
+		s.On("AreSketchesEnabled").Return(true)
+		s.On("SendServiceChecks", mock.Anything).Return(nil)
+		deps := createAggrDeps(t)
+		demux := deps.Demultiplexer
+		// The demultiplexer's goroutines must not outlive the bubble.
+		t.Cleanup(demux.Stop)
+
+		demux.aggregator.serializer = s
+		demux.sharedSerializer = s
+		expectedSeries := flushSomeSamples(demux)
+		assertSeriesEqual(t, s.series, expectedSeries)
+
+	})
 }
 
 func TestAddDJMRecurrentSeries(t *testing.T) {

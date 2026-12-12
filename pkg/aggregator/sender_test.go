@@ -10,6 +10,7 @@ package aggregator
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -163,33 +164,36 @@ func TestGetSenderWithSameIDsReturnsSameSender(t *testing.T) {
 }
 
 func TestDestroySender(t *testing.T) {
-	// this test not using anything global
-	// -
+	synctest.Test(t, func(t *testing.T) {
+		// this test not using anything global
+		// -
 
-	deps := fxutil.Test[SenderTestDeps](t, core.MockBundle(), hostnameimpl.MockModule(), filterlistfx.MockModule())
-	demux := testDemux(deps.Log, deps.Hostname, deps.FilterList)
-	aggregatorInstance := demux.Aggregator()
-	go aggregatorInstance.run()
-	defer aggregatorInstance.Stop()
+		deps := fxutil.Test[SenderTestDeps](t, core.MockBundle(), hostnameimpl.MockModule(), filterlistfx.MockModule())
+		demux := testDemux(deps.Log, deps.Hostname, deps.FilterList)
+		aggregatorInstance := demux.Aggregator()
+		go aggregatorInstance.run()
+		defer aggregatorInstance.Stop()
 
-	_, err := demux.GetSender(checkID1)
-	assert.Nil(t, err)
-	assertAggSamplersLen(t, aggregatorInstance, 1)
+		_, err := demux.GetSender(checkID1)
+		assert.Nil(t, err)
+		assertAggSamplersLen(t, aggregatorInstance, 1)
 
-	_, err = demux.GetSender(checkID2)
-	assert.Nil(t, err)
-	assertAggSamplersLen(t, aggregatorInstance, 2)
+		_, err = demux.GetSender(checkID2)
+		assert.Nil(t, err)
+		assertAggSamplersLen(t, aggregatorInstance, 2)
 
-	demux.DestroySender(checkID1)
+		demux.DestroySender(checkID1)
 
-	assert.Eventually(t, func() bool {
-		aggregatorInstance.mu.Lock()
-		defer aggregatorInstance.mu.Unlock()
-		return aggregatorInstance.checkSamplers[checkID1].deregistered
-	}, time.Second, 10*time.Millisecond)
+		assert.Eventually(t, func() bool {
+			aggregatorInstance.mu.Lock()
+			defer aggregatorInstance.mu.Unlock()
+			return aggregatorInstance.checkSamplers[checkID1].deregistered
+		}, time.Second, 10*time.Millisecond)
 
-	aggregatorInstance.Flush(testNewFlushTrigger(time.Now(), false, nil))
-	assertAggSamplersLen(t, aggregatorInstance, 1)
+		aggregatorInstance.Flush(testNewFlushTrigger(time.Now(), false, nil))
+		assertAggSamplersLen(t, aggregatorInstance, 1)
+
+	})
 }
 
 func TestGetAndSetSender(t *testing.T) {

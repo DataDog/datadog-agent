@@ -47,7 +47,7 @@
   "comp/snmptraps/forwarder/impl/forwarder_test.go": 5,
   "comp/softwareinventory/impl/inventorysoftware_test.go": 1,
   "comp/syntheticstestscheduler/impl/syntheticstestscheduler_test.go": 2,
-  "pkg/aggregator/aggregator_test.go": 3,
+  "pkg/aggregator/aggregator_test.go": 1,
   "pkg/aggregator/check_sampler_test.go": 1,
   "pkg/aggregator/demultiplexer_agent_test.go": 1,
   "pkg/aggregator/no_aggregation_stream_worker_test.go": 1,
