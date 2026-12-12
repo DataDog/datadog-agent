@@ -86,6 +86,9 @@ typedef struct {
     // The hello is a ServerHello
     __u8 server_hello;
     __u8 _pad;
+    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    __u16 key_exchange_group;
+    __u8 _pad2[2];
 } tls_hello_resume_t;
 
 // A hello whose parse continues in a later segment, keyed by the normalized tuple

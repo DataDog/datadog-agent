@@ -815,6 +815,14 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			outcome:  &helloTruncatedCounter,
 		},
 		{
+			// The group is read in the second segment, which ends inside the key share, and supported_versions is in the
+			// third: the group is kept until the parse ends.
+			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Of-Three-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+600),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloContinuedCounter,
+		},
+		{
 			// The walk resumes at key_share, so the group is read in the second segment.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Before-Key-Share",
 			run:      rawSegments(pqServerHello, pqKeyShareStart),

@@ -541,6 +541,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
 
     tls_info_t found = {0};
     found.offered_versions = resume.offered_versions;
+    found.key_exchange_group = resume.key_exchange_group;
     bool supported_versions_found = in_versions;
     tls_hello_resume_t next = {0};
     tls_hello_status_t status;
@@ -555,6 +556,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     if (next.mode != TLS_HELLO_RESUME_NONE) {
         pending.expected_seq += payload_length;
         next.server_hello = server_hello;
+        next.key_exchange_group = found.key_exchange_group;
         pending.resume = next;
         bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
@@ -568,7 +570,8 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         tags = __get_tls_enhanced_tags(&normalized_tup);
     }
     if (tags && server_hello) {
-        // The first segment published the cipher suite, and the group if key_share was in it.
+        // The first segment published the cipher suite, and the group if key_share was in it. A group read in a
+        // later segment was carried until now.
         if (found.key_exchange_group != 0) {
             tags->key_exchange_group = found.key_exchange_group;
         }
