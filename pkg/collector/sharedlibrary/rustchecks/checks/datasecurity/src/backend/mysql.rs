@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mysql::prelude::Queryable;
-use mysql::{Column, Conn, OptsBuilder, Row, Value};
+use mysql::{Column, Conn, DriverError, Error, OptsBuilder, Row, SslOpts, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
-use crate::config::SubTask;
+use crate::config::{SslMode, SubTask};
 
 mod error;
 mod text;
@@ -69,9 +69,20 @@ impl ScanEngine for MysqlEngine {
 
 /// Opens a mysql connection for the sub task and sets up its session.
 fn connect(sub_task: &SubTask) -> Result<Conn> {
-    let mut conn = Conn::new(connection_opts(sub_task)?)
-        .map_err(MysqlError::from)
-        .context("connecting to mysql")?;
+    let opts = connection_opts(sub_task)?;
+    let mut conn = match Conn::new(opts.clone()) {
+        // The crate has no opportunistic mode: `ssl_opts` always requires TLS. For `allow` and
+        // `prefer` reconnect in clear when the server doesn't offer TLS. The crate fails before
+        // sending credentials.
+        Err(Error::DriverError(DriverError::TlsNotSupported))
+            if matches!(sub_task.connection.ssl, SslMode::Allow | SslMode::Prefer) =>
+        {
+            Conn::new(opts.ssl_opts(None::<SslOpts>))
+        }
+        result => result,
+    }
+    .map_err(MysqlError::from)
+    .context("connecting to mysql")?;
     for statement in init_statements(sub_task.timeout) {
         conn.exec_drop(statement, ())
             .map_err(MysqlError::from)
