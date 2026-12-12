@@ -1,0 +1,3 @@
+# AIX functional suite: logs collection and live process monitoring
+logs_enabled: true
+process_config.enabled: true

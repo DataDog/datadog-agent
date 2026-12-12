@@ -113,13 +113,16 @@ func installAIXAgent(t *testing.T, env *environments.Host, pkg aixPackage, repla
 func configureAIXAgent(t *testing.T, env *environments.Host, extraYaml string) {
 	t.Helper()
 
+	// stop the running agent before updating its configuration so it never
+	// picks up a half-written config
+	stopAIXAgentServices(t, env)
+
 	t.Log("configuring the agent")
 	config := "api_key: 00000000000000000000000000000000\n" + aixFakeIntakeConfig(env) + extraYaml
 	_, err := env.RemoteHost.WriteFile("/etc/datadog-agent/datadog.yaml", []byte(config))
 	require.NoError(t, err, "writing datadog.yaml")
 
-	stopAIXAgentServices(t, env)
-	t.Log("restarting the agent services")
+	t.Log("starting the agent services")
 	_, err = env.RemoteHost.Execute("startsrc -g datadog-agent")
 	require.NoError(t, err, "starting the agent services")
 	waitForAIXAgentReady(t, env)
@@ -127,12 +130,10 @@ func configureAIXAgent(t *testing.T, env *environments.Host, extraYaml string) {
 }
 
 // aixFakeIntakeConfig points every agent intake at the environment's
-// fakeintake: the agentparams primary-endpoint block plus the AIX extras
-// (logs collection and live process monitoring).
+// fakeintake (the agentparams primary-endpoint block).
 func aixFakeIntakeConfig(env *environments.Host) string {
 	fi := env.FakeIntake
-	return agentparams.IntakeHostnameConfig(fi.Scheme, fi.Host, int(fi.Port)) +
-		"logs_enabled: true\nprocess_config.enabled: true\n"
+	return agentparams.IntakeHostnameConfig(fi.Scheme, fi.Host, int(fi.Port))
 }
 
 // aixAgentInstalled reports whether the datadog-agent fileset is installed.
