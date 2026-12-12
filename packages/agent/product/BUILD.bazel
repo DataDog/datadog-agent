@@ -40,8 +40,6 @@ pkg_filegroup(
         "//cmd/agent/dist:all_python_files",
         "//packages/agent/python-scripts:all_files",
         ":agent_binary",
-
-        # TODO: sysprobe - windows
         ":trace_agent_binary",
         ":process_agent_binary",
         ":secret_generic_connector_binary",
@@ -89,6 +87,9 @@ pkg_filegroup(
         ],
         "@platforms//os:windows": [
             ":installer_binary",
+            ":system_probe_binary",
+            ":system_probe_files",
+            ":system_probe_pdb",
             ":systray_binary",
             "//packages/windows:all_files",
             "//pkg/procmgr/rust:all_files",
@@ -305,6 +306,10 @@ pkg_install(
     name = "install_system_probe",
     srcs = [":system_probe_files"] + select({
         "@platforms//os:macos": [":system_probe_binary"],
+        "@platforms//os:windows": [
+            ":system_probe_binary",
+            ":system_probe_pdb",
+        ],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
@@ -312,7 +317,10 @@ pkg_install(
 
 agent_binary_for_package(
     name = "system_probe_binary_unvalidated",
-    prefix = "embedded/bin",
+    prefix = select({
+        "@platforms//os:windows": "bin/agent",
+        "//conditions:default": "embedded/bin",
+    }),
     target = "//cmd/system-probe",
     visibility = ["//visibility:private"],
 )
@@ -323,6 +331,23 @@ check_elf_gate(
     srcs = ":system_probe_binary_unvalidated",
     forbid_rpath = FORBID_RPATH_NON_FIPS,
     max_glibc = LINUX_MAX_GLIBC,
+)
+
+filegroup(
+    name = "system_probe_pdb_files",
+    srcs = ["//cmd/system-probe"],
+    output_group = "pdb",
+    target_compatible_with = ["@platforms//os:windows"],
+    visibility = ["//visibility:private"],
+)
+
+pkg_files(
+    name = "system_probe_pdb",
+    srcs = [":system_probe_pdb_files"],
+    prefix = "bin/agent",
+    # Fail analysis if the pdb output group is empty (filegroup silently allows zero files).
+    renames = {":system_probe_pdb_files": "system-probe.exe.pdb"},
+    target_compatible_with = ["@platforms//os:windows"],
 )
 
 pkg_files(
