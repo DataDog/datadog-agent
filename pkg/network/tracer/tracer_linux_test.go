@@ -3225,7 +3225,7 @@ func (s *TracerSuite) TestUnconnectedDualStackUDPReplyIPv4() {
 	require.NoError(t, err)
 
 	buf := make([]byte, 64)
-	n, from, err := syscall.Recvfrom(sfd, buf, 0)
+	n, from, err := recvfromRetryEINTR(sfd, buf)
 	require.NoError(t, err)
 	require.Equal(t, len(request), n)
 	// the peer is reported as an IPv4-mapped IPv6 address
@@ -3462,7 +3462,7 @@ func (s *TracerSuite) TestUnconnectedDualStackDNSClient() {
 
 	require.NoError(t, syscall.Sendto(fd, query("good.com"), 0, mapped(answering)))
 	buf := make([]byte, 512)
-	_, _, err = syscall.Recvfrom(fd, buf, 0)
+	_, _, err = recvfromRetryEINTR(fd, buf)
 	require.NoError(t, err, "no answer from the test DNS server")
 	require.NoError(t, syscall.Sendto(fd, query("golang.org"), 0, mapped(silent)))
 	require.NoError(t, tr.reverseDNS.WaitForDomain("good.com"))
@@ -4135,9 +4135,27 @@ func echoRawTCP(t *testing.T, fd int, payload []byte) {
 	buf := make([]byte, len(payload))
 	for read := 0; read < len(buf); {
 		n, err := unix.Read(fd, buf[read:])
+		if errors.Is(err, unix.EINTR) {
+			// With SO_RCVTIMEO set, the kernel does not restart a read interrupted by a signal
+			// (see signal(7)), and the Go runtime sends SIGURG to preempt goroutines.
+			continue
+		}
 		require.NoError(t, err)
 		require.NotZero(t, n, "server closed before echoing")
 		read += n
+	}
+}
+
+// recvfromRetryEINTR is a blocking recvfrom that retries when a signal
+// interrupts it. With SO_RCVTIMEO set, the kernel does not restart a receive
+// interrupted by a signal (see signal(7)), and the Go runtime sends SIGURG to
+// preempt goroutines.
+func recvfromRetryEINTR(fd int, buf []byte) (int, syscall.Sockaddr, error) {
+	for {
+		n, from, err := syscall.Recvfrom(fd, buf, 0)
+		if !errors.Is(err, syscall.EINTR) {
+			return n, from, err
+		}
 	}
 }
 
