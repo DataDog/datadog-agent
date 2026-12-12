@@ -9,6 +9,7 @@ package datasecurity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -35,7 +36,14 @@ const (
 	postgresPlatform        = "postgres"
 	// defaultPostgresPort is used when the matched instance omits the port.
 	defaultPostgresPort = 5432
+
+	mysqlIntegrationName = "mysql"
+	mysqlPlatform        = "mysql"
+	// defaultMySQLPort is used when the matched instance omits the port.
+	defaultMySQLPort = 3306
+
 	// ssl modes kept as is when `data_security.enforce_ssl` is set; weaker ones are elevated to sslRequire.
+	// The datasecurity check takes the same modes for both engines.
 	sslRequire    = "require"
 	sslVerifyCA   = "verify-ca"
 	sslVerifyFull = "verify-full"
@@ -53,6 +61,7 @@ type platform struct {
 // platforms is keyed by entity.platform.
 var platforms = map[string]platform{
 	postgresPlatform: {integration: postgresIntegrationName, buildConnection: buildPostgresConnection},
+	mysqlPlatform:    {integration: mysqlIntegrationName, buildConnection: buildMySQLConnection},
 }
 
 // hasSupportedIntegration reports whether an integration of any supported platform is configured.
@@ -337,6 +346,111 @@ func postgresSSLMode(instance map[string]any, host string, enforceSSL bool) (str
 	}
 	log.Infof("data_security.enforce_ssl enabled: elevating postgres ssl mode %q to %q for host %q", mode, sslRequire, host)
 	return sslRequire, nil
+}
+
+// buildMySQLConnection copies credentials from the matched mysql instance and targets the entity's
+// database. The check connects over TCP only, so the instance needs a host.
+func buildMySQLConnection(instance map[string]any, e entity, enforceSSL bool) (connection, error) {
+	host := instanceString(instance, "host")
+	if host == "" {
+		return connection{}, errors.New("mysql instance has no host: the scan connects over TCP only")
+	}
+	port, ok := instancePort(instance)
+	if !ok {
+		port = defaultMySQLPort
+	}
+	conn := connection{
+		Host:     host,
+		Port:     port,
+		DBName:   e.Database,
+		Username: instanceString(instance, "username"),
+		Password: instanceString(instance, "password"),
+	}
+	// The mysql integration still accepts the legacy user/pass keys.
+	if conn.Username == "" {
+		conn.Username = instanceString(instance, "user")
+	}
+	if conn.Password == "" {
+		conn.Password = instanceString(instance, "pass")
+	}
+	if err := setMySQLSSL(&conn, instance, enforceSSL); err != nil {
+		return connection{}, fmt.Errorf("mysql host %q: %w", host, err)
+	}
+	return conn, nil
+}
+
+// setMySQLSSL translates the mysql integration's `ssl` mapping (ca, cert, key, check_hostname,
+// verify_mode) to the check's ssl mode and files. Without a mapping, or with an empty one (no TLS
+// for the integration either), the mode is left unset (the check tries TLS and falls back to
+// plaintext); with one, TLS is required, and a `ca` also verifies the server certificate, and its
+// host name unless check_hostname is false. verify_mode overrides whether the certificate is
+// verified, as in pymysql. When enforcing, an unset mode is elevated to require.
+func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) error {
+	// The scan can't read the option file, which can set another host or TLS settings.
+	if instanceString(instance, "defaults_file") != "" {
+		return errors.New("defaults_file is not supported: set connection and TLS settings in the instance")
+	}
+	ssl, isMapping := instance["ssl"].(map[string]any)
+	if isMapping && len(ssl) > 0 {
+		conn.SSLMode = sslRequire
+		// The scan can't read a CA directory, and scanning without verification would be looser.
+		if ssl["capath"] != nil {
+			return errors.New("capath is not supported, use ca")
+		}
+		ca := instanceString(ssl, "ca")
+		// pymysql checks the host name only with a CA file.
+		checkHostname := ca != ""
+		if value, ok := ssl["check_hostname"].(bool); ok && !value {
+			checkHostname = false
+		}
+		if ca != "" {
+			conn.SSLRootCert = ca
+			conn.SSLMode = sslVerifyFull
+			if !checkHostname {
+				conn.SSLMode = sslVerifyCA
+			}
+		}
+		// The client certificate and key, in PEM; the key may be encrypted with `password`.
+		conn.SSLCert = instanceString(ssl, "cert")
+		conn.SSLKey = instanceString(ssl, "key")
+		conn.SSLPassword = instanceString(ssl, "password")
+		switch verify, ok := mysqlVerifyMode(ssl["verify_mode"]); {
+		case !ok:
+		case verify && ca == "":
+			// Verify against the system CAs; without a CA file pymysql doesn't check the host name.
+			conn.SSLRootCert = "system"
+			conn.SSLMode = sslVerifyCA
+		case !verify && checkHostname:
+			// pymysql raises ValueError: no verification with a host name check.
+			return errors.New("ssl verify_mode disables certificate verification, which requires check_hostname false")
+		case !verify:
+			conn.SSLRootCert = ""
+			conn.SSLMode = sslRequire
+		}
+	}
+	if enforceSSL && conn.SSLMode == "" {
+		log.Infof("data_security.enforce_ssl enabled: requiring TLS for mysql host %q", conn.Host)
+		conn.SSLMode = sslRequire
+	}
+	return nil
+}
+
+// mysqlVerifyMode parses the integration's ssl verify_mode as pymysql does: whether the server
+// certificate is verified, and false for ok when the value is absent or unknown, in which case
+// verification follows the CA file.
+func mysqlVerifyMode(value any) (verify bool, ok bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "required", "optional", "1", "true", "yes":
+			return true, true
+		case "none", "0", "false", "no":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func instanceString(instance map[string]any, key string) string {
