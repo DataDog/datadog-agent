@@ -1,0 +1,19 @@
+---
+features:
+  - |
+    Add the experimental ``job_scheduler_goodput`` check to the Cluster Agent. It
+    sends the scheduling goodput of Kueue Workloads and KAI Scheduler PodGroups
+    from the Cluster Agent leader: ``gpu.scheduling.badput_time`` and
+    ``gpu.scheduling.fully_admitted_time``, the GPU-hours each GPU workload spent
+    waiting to become fully runnable and spent fully runnable, one series per
+    workload, with the badput tagged with a general ``reason`` and the raw
+    ``scheduler_reason``. Enable it with ``cluster_agent.kueue.goodput.enabled``
+    (requires ``cluster_agent.kueue.enabled``) or
+    ``cluster_agent.kai_scheduler.goodput.enabled`` (requires
+    ``cluster_agent.kai_scheduler.enabled``), both ``false`` by default. Requires
+    ``leader_election``. Kueue requires ``waitForPodsReady``. KAI requires RBAC
+    for the Cluster Agent to ``list`` and ``watch`` pods cluster-wide and to
+    ``get`` batch ``jobs``: it watches the pods of
+    ``cluster_agent.kai_scheduler.goodput.scheduler_name`` (``kai-scheduler`` by
+    default) and reads the Jobs that own PodGroups without pods. The metrics and
+    their tags may change while the check is experimental.

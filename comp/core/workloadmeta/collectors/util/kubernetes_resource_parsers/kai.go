@@ -8,6 +8,8 @@
 package kubernetesresourceparsers
 
 import (
+	"strings"
+
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -28,16 +30,18 @@ const (
 )
 
 type kaiPodGroupParser struct {
-	events bool
+	events  bool
+	goodput bool
 }
 
 // NewKAIPodGroupParser returns a parser for KAI Scheduler PodGroup resources.
 // events fills the start and eviction times and the scheduling conditions that
-// the events of the Cluster Agent are built from. They change on every status
-// update, so they are left out when nothing needs them, to keep the store from
-// notifying its subscribers for them.
-func NewKAIPodGroupParser(events bool) ObjectParser {
-	return kaiPodGroupParser{events: events}
+// the events of the Cluster Agent are built from, and goodput fills them too,
+// with the minimum member count and owning Job that the scheduling goodput is
+// computed from. They change on every status update, so they are left out when
+// nothing needs them, to keep the store from notifying its subscribers for them.
+func NewKAIPodGroupParser(events, goodput bool) ObjectParser {
+	return kaiPodGroupParser{events: events, goodput: goodput}
 }
 
 func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
@@ -48,14 +52,18 @@ func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
 	// The excluded annotations are dropped from the entity metadata, but the
 	// Cluster Agent still needs the times they hold to emit events.
 	var events any
-	if p.events {
-		events = &KAIPodGroupEvents{
+	if p.events || p.goodput {
+		podGroupEvents := &KAIPodGroupEvents{
 			CreationTimestamp:    u.GetCreationTimestamp().UTC(),
 			PriorityClassName:    stringField(spec, "priorityClassName"),
 			LastStartTime:        parseTime(annotations[kaiLastStartAnnotation]),
 			LastEvictionTime:     parseTime(annotations[kaiLastEvictionAnnotation]),
 			SchedulingConditions: kaiSchedulingConditions(u),
 		}
+		if p.goodput {
+			podGroupEvents.Goodput = kaiPodGroupGoodput(u)
+		}
+		events = podGroupEvents
 	}
 	for _, annotation := range kaiPodGroupExcludedAnnotations {
 		delete(annotations, annotation)
@@ -76,6 +84,21 @@ func (p kaiPodGroupParser) Parse(obj interface{}) workloadmeta.Entity {
 		QueueName:       stringField(spec, "queue"),
 		SchedulerEvents: events,
 	}
+}
+
+// kaiPodGroupGoodput returns the minimum member count and owning Job of a PodGroup.
+func kaiPodGroupGoodput(u *unstructured.Unstructured) *KAIPodGroupGoodput {
+	goodput := &KAIPodGroupGoodput{MinMember: 1}
+	if value, found, err := unstructured.NestedInt64(u.Object, "spec", "minMember"); found && err == nil && value > 1 {
+		goodput.MinMember = int32(value)
+	}
+	for _, owner := range u.GetOwnerReferences() {
+		if owner.Kind == "Job" && strings.HasPrefix(owner.APIVersion, "batch/") && owner.Name != "" {
+			goodput.OwnerJob, goodput.OwnerJobUID = owner.Name, string(owner.UID)
+			break
+		}
+	}
+	return goodput
 }
 
 // kaiSchedulingConditions returns the entries of status.schedulingConditions
