@@ -1,0 +1,32 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so it
+# does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    Cloud Network Monitoring: the eBPF conntracker no longer blocks system-probe's
+    network tracer startup on its initial dump of the host's conntrack table. The
+    dump now runs in the background, bounded by the new
+    ``network_config.conntrack_init_async_timeout`` setting (default ``5m``), so
+    busy hosts with large conntrack tables or many network namespaces no longer
+    fall back to the netlink conntracker, or fail to start, because the dump is
+    slow. Connections that existed before system-probe started have no NAT
+    translation until the dump reaches them, and never get one if the dump
+    times out or fails first. A dump that times out or fails is logged at WARN,
+    and its state is shown in the NPM section of the system-probe status and
+    reported in telemetry. ``network_config.conntrack_init_timeout`` now applies
+    to the eBPF conntracker only when ``network_config.conntrack_init_async`` is
+    ``false``, and still applies to the netlink conntracker's initial dump. Set
+    ``network_config.conntrack_init_async`` to ``false`` to restore the previous
+    blocking behavior.
+fixes:
+  - |
+    Cloud Network Monitoring: the eBPF conntracker now detaches its
+    ``ctnetlink_fill_info`` kprobe once its initial conntrack dump ends, as
+    intended. Previously it stayed attached, so system-probe's own later
+    conntrack dumps, such as the netlink conntracker's, kept writing to the
+    eBPF conntracker's map.

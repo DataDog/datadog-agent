@@ -672,11 +672,38 @@ properties:
         default: true
         tags:
         - no-env
+      conntrack_init_async:
+        node_type: setting
+        type: boolean
+        default: true
+        description: |
+          Runs the eBPF conntracker's initial dump of the host's conntrack table in the background,
+          so the network tracer starts as soon as the conntrack probes are attached. Connections
+          that existed before system-probe started have no NAT translation until the dump finishes.
+          When false, startup waits for the dump for up to `conntrack_init_timeout`, and falls back
+          to the netlink conntracker if the dump doesn't finish in time.
+      conntrack_init_async_timeout:
+        node_type: setting
+        type: string
+        default: 5m
+        format: duration
+        description: |
+          Maximum time the eBPF conntracker's background initial dump may run when
+          `conntrack_init_async` is true. When it expires, the dump stops, and connections that
+          existed before system-probe started and that it had not reached yet never get a NAT
+          translation.
+        tags:
+        - golang_type:duration
       conntrack_init_timeout:
         node_type: setting
         type: string
         default: 10s
         format: duration
+        description: |
+          Maximum time system-probe waits for a conntracker's initial dump of the host's
+          conntrack table at startup: the eBPF conntracker's when `conntrack_init_async` is false,
+          and the netlink conntracker's. With `conntrack_init_async` true, the eBPF conntracker's
+          dump runs in the background under `conntrack_init_async_timeout` instead.
         tags:
         - golang_type:duration
       direct_send:

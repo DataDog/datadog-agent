@@ -85,6 +85,10 @@ type Tracer struct {
 	config      *config.Config
 	state       network.State
 	conntracker netlink.Conntracker
+	// backfillCtk is the eBPF conntracker whose initial conntrack dump runs
+	// in the background, told about connections that close without a
+	// translation while it runs; nil otherwise
+	backfillCtk *ebpfConntracker
 	reverseDNS  dns.ReverseDNS
 	usmMonitor  *usm.Monitor
 	ebpfTracer  connection.Tracer
@@ -179,6 +183,9 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		return nil, err
 	}
 	telemetryComponent.RegisterCollector(tr.conntracker)
+	if ebpfCtk := ebpfConntrackerOf(tr.conntracker); ebpfCtk != nil && ebpfCtk.backfillDeletes != nil {
+		tr.backfillCtk = ebpfCtk
+	}
 
 	var tracerOpts []connection.Option
 	natMap := sharedConntrackNATMap(cfg, tr.conntracker, kprobe.ClassificationSupported(cfg), hostBPFNATDataplane)
@@ -341,7 +348,10 @@ func sharedConntrackNATMap(cfg *config.Config, c netlink.Conntracker, classifica
 // Results of the eBPF conntracker init, used as the result tag of its
 // init_total counter.
 const (
-	// conntrackerInitResultOK is used when the eBPF conntracker initialized
+	// conntrackerInitResultOK is used when the eBPF conntracker initialized.
+	// With network_config.conntrack_init_async, that is once its probes are
+	// attached: the outcome of its background initial dump is reported
+	// separately, by init_backfill_total
 	conntrackerInitResultOK = "ok"
 	// conntrackerInitResultTimeoutEbpf is used when the eBPF conntracker's
 	// initial conntrack dump timed out and the netlink conntracker was used
@@ -444,6 +454,9 @@ func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	t.connVia(cs)
 	if cs.IPTranslation != nil && !t.closedNATTranslations.add(cs.ConnectionTuple) {
 		t.conntracker.DeleteTranslation(&cs.ConnectionTuple)
+	}
+	if cs.IPTranslation == nil && t.backfillCtk != nil {
+		t.backfillCtk.closedWithoutTranslation(&cs.ConnectionTuple)
 	}
 
 	t.addProcessInfo(cs)
@@ -907,7 +920,36 @@ func (t *Tracer) GetStats() (map[string]any, error) {
 			"last_check": t.lastCheck.Load(),
 		},
 		"universal_service_monitoring": t.usmMonitor.GetUSMStats(),
+		"conntrack":                    conntrackerStatus(t.conntracker),
 	}, nil
+}
+
+// conntrackerStatus reports the conntracker in use and, for the eBPF
+// conntracker, the state of its initial conntrack dump, so a backfill that is
+// still running, timed out or failed shows up in the network tracer's stats.
+func conntrackerStatus(c netlink.Conntracker) map[string]any {
+	if c == nil {
+		return map[string]any{"type": ""}
+	}
+	status := map[string]any{"type": c.GetType()}
+	if ebpfCtk := ebpfConntrackerOf(c); ebpfCtk != nil {
+		status["initial_dump"] = ebpfCtk.initialDumpStatus()
+	}
+	return status
+}
+
+// ebpfConntrackerOf returns the eBPF conntracker c is or chains, or nil.
+func ebpfConntrackerOf(c netlink.Conntracker) *ebpfConntracker {
+	ctks := []netlink.Conntracker{c}
+	if chain, ok := c.(*chainConntracker); ok {
+		ctks = chain.ctks
+	}
+	for _, ctk := range ctks {
+		if ebpfCtk, ok := ctk.(*ebpfConntracker); ok {
+			return ebpfCtk
+		}
+	}
+	return nil
 }
 
 // DebugNetworkState returns a map with the current tracer's internal state, for debugging

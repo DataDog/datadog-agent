@@ -160,6 +160,14 @@ type Config struct {
 	// ConntrackInitTimeout specifies how long we wait for conntrack to initialize before failing
 	ConntrackInitTimeout time.Duration
 
+	// ConntrackInitAsync runs the eBPF conntracker's initial conntrack dump in
+	// the background instead of blocking startup on it
+	ConntrackInitAsync bool
+
+	// ConntrackInitAsyncTimeout bounds the background initial conntrack dump
+	// when ConntrackInitAsync is set
+	ConntrackInitAsyncTimeout time.Duration
+
 	// EnableConntrackAllNamespaces enables network address translation via netlink for all namespaces that are peers of the root namespace.
 	// default is true
 	EnableConntrackAllNamespaces bool
@@ -346,6 +354,8 @@ func New() *Config {
 		EnableConntrackAllNamespaces: cfg.GetBool(sysconfig.FullKeyPath(spNS, "enable_conntrack_all_namespaces")),
 		IgnoreConntrackInitFailure:   cfg.GetBool(sysconfig.FullKeyPath(netNS, "ignore_conntrack_init_failure")),
 		ConntrackInitTimeout:         cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_timeout")),
+		ConntrackInitAsync:           cfg.GetBool(sysconfig.FullKeyPath(netNS, "conntrack_init_async")),
+		ConntrackInitAsyncTimeout:    cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_async_timeout")),
 		EnableEbpfConntracker:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpf_conntracker")),
 		EnableCiliumLBConntracker:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cilium_lb_conntracker")),
 		ShareConntrackNATMap:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "share_conntrack_nat_map")),
