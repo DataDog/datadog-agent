@@ -72,9 +72,6 @@ var (
 	skeLimitCounter           = tlsTelemetryCounter{"tls_ske_limit", func(tm netebpf.Telemetry) uint64 { return tm.Tls_ske_limit }}
 	skeMalformedCounter       = tlsTelemetryCounter{"tls_ske_malformed", func(tm netebpf.Telemetry) uint64 { return tm.Tls_ske_malformed }}
 	serverFlightContinuedCntr = tlsTelemetryCounter{"tls_server_flight_continued", func(tm netebpf.Telemetry) uint64 { return tm.Tls_server_flight_continued }}
-
-	// skeOutcomeCounters are the counters of which exactly one grows when a server flight walk ends.
-	skeOutcomeCounters = []tlsTelemetryCounter{skeParsedCounter, skeAbsentCounter, skeTruncatedCounter, skeLimitCounter, skeMalformedCounter}
 )
 
 // TestTLSServerKeyExchangeWalk runs TLS 1.2 server flights of every shape through the loaded protocol classifier,
