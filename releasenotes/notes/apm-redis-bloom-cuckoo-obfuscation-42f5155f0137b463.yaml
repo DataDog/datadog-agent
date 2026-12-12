@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of Bloom and Cuckoo filter commands
+    (``BF.ADD``, ``BF.MADD``, ``BF.EXISTS``, ``BF.MEXISTS``, ``CF.ADD``,
+    ``CF.ADDNX``, ``CF.EXISTS``, ``CF.MEXISTS``, ``CF.DEL`` and ``CF.COUNT``).
+    The items, such as user IDs or email addresses, were left in the span
+    tag instead of being replaced with ``?``.
