@@ -70,8 +70,20 @@ func (th *telemetryMiddlewareFactory) Middleware(serverName string) func(http.Ha
 
 			auth := th.authTagGetter(r)
 
-			th.requestDuration.Observe(durationSeconds, serverName, strconv.Itoa(statusCode), r.Method, path, auth)
+			th.requestDuration.Observe(durationSeconds, serverName, strconv.Itoa(statusCode), boundedMethod(r.Method), path, auth)
 		})
+	}
+}
+
+// boundedMethod keeps the histogram's method label finite even for requests
+// rejected before routing. It does not modify the method seen by the handler.
+func boundedMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect:
+		return method
+	default:
+		return "other"
 	}
 }
 

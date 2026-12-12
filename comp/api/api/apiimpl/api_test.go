@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"testing"
@@ -75,6 +76,7 @@ type testdeps struct {
 	API       api.Component
 	Telemetry telemetry.Mock
 	IPC       ipc.Component
+	Recorder  observability.TelemetryMiddlewareFactory
 }
 
 func getAPIServer(t *testing.T, confOverrides map[string]interface{}, fxOptions ...fx.Option) testdeps {
@@ -124,6 +126,18 @@ func TestStartBothServersWithObservability(t *testing.T) {
 	})
 
 	registry := deps.Telemetry.GetRegistry()
+
+	guiHandler := deps.Recorder.Middleware("GUI")(observability.WithRouteTemplate("/auth", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	})))
+	guiHandler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/auth", nil))
+	guiMetrics, err := deps.Telemetry.GetHistogramMetric(observability.MetricSubsystem, observability.MetricName)
+	require.NoError(t, err)
+	require.Len(t, guiMetrics, 1)
+	assert.Equal(t, "token", guiMetrics[0].Tags()["auth"])
+	assert.Equal(t, "/auth", guiMetrics[0].Tags()["path"])
+	assert.Equal(t, "GUI", guiMetrics[0].Tags()["servername"])
+	assert.Equal(t, "401", guiMetrics[0].Tags()["status_code"])
 
 	testCases := []struct {
 		addr       string

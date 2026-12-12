@@ -106,6 +106,41 @@ func TestTelemetryMiddleware(t *testing.T) {
 	}
 }
 
+func TestTelemetryMiddlewareBoundsMethodLabels(t *testing.T) {
+	telemetry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
+	var seen []string
+	handler := NewTelemetryMiddlewareFactory(telemetry, NoopAuthTagGetter).Middleware("GUI")(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = append(seen, r.Method)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	methods := []string{http.MethodGet, "CUSTOM-1", "CUSTOM-2"}
+	for _, method := range methods {
+		req, err := http.NewRequest(method, server.URL+"/agent/ping", nil)
+		require.NoError(t, err)
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+	assert.Equal(t, methods, seen, "telemetry must not change the method seen by handlers")
+
+	metrics, err := telemetry.GetHistogramMetric(MetricSubsystem, MetricName)
+	require.NoError(t, err)
+	require.Len(t, metrics, 2, "different custom methods must share one series")
+	labels := map[string]map[string]string{}
+	for _, metric := range metrics {
+		labels[metric.Tags()["method"]] = metric.Tags()
+	}
+	assert.Equal(t, map[string]string{
+		"servername": "GUI", "status_code": "401", "method": "other", "path": "unknown", "auth": "none",
+	}, labels["other"])
+	assert.Contains(t, labels, http.MethodGet)
+}
+
 func TestTelemetryMiddlewareUnmatchedRouteUsesUnknown(t *testing.T) {
 	telemetry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
 	tm := newTelemetryMiddlewareFactory(telemetry, clock.NewMock(), NoopAuthTagGetter)
