@@ -1,0 +1,62 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "staging-lite_lib",
+    srcs = [
+        "churn.go",
+        "dddev.go",
+        "links.go",
+        "main.go",
+        "nightly.go",
+        "repro.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/staging-lite",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//test/e2e-framework/common/utils",
+        "//test/e2e-framework/components/datadog/agent",
+        "//test/e2e-framework/components/datadog/fakeintake",
+        "//test/e2e-framework/components/kubernetes",
+        "//test/e2e-framework/components/remote",
+        "//test/e2e-framework/resources/aws",
+        "//test/e2e-framework/scenarios/aws/ec2",
+        "//test/e2e-framework/scenarios/aws/fakeintake",
+        "//test/e2e-framework/scenarios/aws/kindvm",
+        "//test/e2e-framework/testing/components",
+        "//test/e2e-framework/testing/environments",
+        "//test/e2e-framework/testing/installers/kubernetes/helm",
+        "//test/e2e-framework/testing/installers/kubernetes/operator",
+        "//test/e2e-framework/testing/provisioners",
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
+        "//test/e2e-framework/testing/standalone",
+        "//test/e2e-framework/testing/utils/infra",
+        "//test/fakeintake/aggregator",
+        "//test/fakeintake/client",
+        "@com_github_aws_aws_sdk_go_v2//aws",
+        "@com_github_aws_aws_sdk_go_v2_config//:config",
+        "@com_github_aws_aws_sdk_go_v2_service_ssm//:ssm",
+        "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
+        "@io_k8s_api//core/v1:core",
+        "@io_k8s_apimachinery//pkg/api/errors",
+        "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
+        "@io_k8s_sigs_yaml//:yaml",
+    ],
+)
+
+go_binary(
+    name = "staging-lite",
+    embed = [":staging-lite_lib"],
+    visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "staging-lite_test",
+    srcs = [
+        "main_test.go",
+        "nightly_test.go",
+    ],
+    embed = [":staging-lite_lib"],
+    deps = ["@com_github_stretchr_testify//assert"],
+)

@@ -28,7 +28,7 @@ func TestMergeMaps(t *testing.T) {
 		"newTopLevel": "value",
 	}
 
-	mergeMaps(dst, src)
+	MergeValues(dst, src)
 
 	assert.Equal(t, false, dst["agents"].(map[string]interface{})["useHostNetwork"])
 	assert.Equal(t, "latest", dst["agents"].(map[string]interface{})["image"].(map[string]interface{})["tag"])
@@ -40,7 +40,7 @@ func TestMergeMapsOverridesMapWithNonMap(t *testing.T) {
 	dst := map[string]interface{}{"agents": map[string]interface{}{"image": map[string]interface{}{"tag": "latest"}}}
 	src := map[string]interface{}{"agents": "disabled"}
 
-	mergeMaps(dst, src)
+	MergeValues(dst, src)
 
 	assert.Equal(t, "disabled", dst["agents"])
 }
@@ -62,6 +62,51 @@ func TestBuildValuesConfiguresFakeintakeRemoteConfig(t *testing.T) {
 		map[string]interface{}{"name": "DD_REMOTE_CONFIGURATION_REFRESH_INTERVAL", "value": "5s"},
 	}
 
-	assert.Equal(t, expected, values["datadog"].(map[string]interface{})["env"])
-	assert.Equal(t, expected, values["clusterAgent"].(map[string]interface{})["env"])
+	assert.Subset(t, values["datadog"].(map[string]interface{})["env"], expected)
+	assert.Subset(t, values["clusterAgent"].(map[string]interface{})["env"], expected)
+}
+
+func TestBuildValuesPointsEveryProductAtFakeintake(t *testing.T) {
+	values := buildValues(chartParams{}, "kind-cluster", &fakeintake.FakeintakeOutput{URL: "http://fakeintake"}, "cluster-agent-token")
+
+	// Logs fall back to the real intake over TCP unless they get their own URL and HTTP.
+	expected := []interface{}{
+		map[string]interface{}{"name": "DD_LOGS_CONFIG_LOGS_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_LOGS_CONFIG_USE_HTTP", "value": "true"},
+		map[string]interface{}{"name": "DD_APM_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_PROCESS_CONFIG_PROCESS_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_ORCHESTRATOR_EXPLORER_ORCHESTRATOR_DD_URL", "value": "http://fakeintake"},
+	}
+	assert.Subset(t, values["datadog"].(map[string]interface{})["env"], expected)
+	assert.Equal(t, "http://fakeintake", values["datadog"].(map[string]interface{})["dd_url"])
+}
+
+func TestMergeMapsAddsToEnv(t *testing.T) {
+	dst := map[string]interface{}{"datadog": map[string]interface{}{"env": []interface{}{
+		map[string]interface{}{"name": "DD_LOGS_CONFIG_LOGS_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_LOG_LEVEL", "value": "info"},
+	}}}
+	src := map[string]interface{}{"datadog": map[string]interface{}{"env": []interface{}{
+		map[string]interface{}{"name": "DD_LOG_LEVEL", "value": "debug"},
+	}}}
+
+	MergeValues(dst, src)
+
+	// The fakeintake routing stays, and the caller's value wins for a variable set on both sides.
+	assert.Equal(t, []interface{}{
+		map[string]interface{}{"name": "DD_LOGS_CONFIG_LOGS_DD_URL", "value": "http://fakeintake"},
+		map[string]interface{}{"name": "DD_LOG_LEVEL", "value": "debug"},
+	}, dst["datadog"].(map[string]interface{})["env"])
+}
+
+func TestBuildValuesPullSecret(t *testing.T) {
+	values := buildValues(chartParams{PullSecret: "registry-credentials"}, "c", nil, "token")
+	want := []interface{}{map[string]interface{}{"name": "registry-credentials"}}
+	for _, section := range []string{"agents", "clusterAgent", "clusterChecksRunner", "otelAgentGateway"} {
+		image := values[section].(map[string]interface{})["image"].(map[string]interface{})
+		assert.Equal(t, want, image["pullSecrets"], section)
+	}
+
+	values = buildValues(chartParams{}, "c", nil, "token")
+	assert.NotContains(t, values["agents"].(map[string]interface{})["image"], "pullSecrets", "no Secret without credentials")
 }
