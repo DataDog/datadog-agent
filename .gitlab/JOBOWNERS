@@ -160,6 +160,7 @@ qa_installer_script*                   @DataDog/agent-delivery
 generate_config_templates              @DataDog/fleet-automation
 generate_config_json_schema            @DataDog/fleet-automation
 lint_config_schema                     @DataDog/fleet-automation
+config_schema_review*                  @DataDog/fleet-automation
 lint_config_examples_not_edited        @DataDog/fleet-automation
 lint_generatedsettings_not_edited      @DataDog/fleet-automation
 

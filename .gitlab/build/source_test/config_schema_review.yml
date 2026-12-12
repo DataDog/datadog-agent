@@ -1,0 +1,52 @@
+---
+# Compares the Agent config schemas of the PR with the ones of its merge base (added, removed, renamed and changed
+# settings and sections), raises warnings about the settings the PR changes (see WARNING_CHECKS in
+# tasks/schema/review.py), and comments both on the PR.
+# Report-only: it never blocks the PR, lint errors are enforced by lint_config_schema. Locally: dda inv schema.review
+.config_schema_review_rules:
+  - !reference [.on_dev_branches]
+  - !reference [.except_light_pipeline]
+  - changes:
+      paths:
+        - pkg/config/schema/yaml/**/*
+        - tasks/schema/**/*
+        - .gitlab/build/source_test/config_schema_review.yml
+      compare_to: $COMPARE_TO_BRANCH
+
+config_schema_review:
+  stage: source_test
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
+  tags: ["arch:amd64", "specific:true"]
+  rules: !reference [.config_schema_review_rules]
+  allow_failure: true
+  interruptible: true
+  needs: []
+  variables:
+    GIT_DEPTH: 0  # Full history: schema.review uses git merge-base
+  script:
+    - dda inv -- -e schema.review --report-file=config-schema-review.md
+  artifacts:
+    paths:
+      - config-schema-review.md
+    expire_in: 2 weeks
+
+config_schema_review_commenter:
+  stage: source_test
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
+  tags: ["arch:amd64", "specific:true"]
+  extends: .dd_octo_sts
+  rules: !reference [.config_schema_review_rules]
+  allow_failure: true
+  interruptible: true
+  needs: ["config_schema_review"]
+  before_script:
+    - !reference [.setup_github_token_comment_pr]
+  script:
+    # No report when config_schema_review failed (it is allowed to): keep the comment of the last report.
+    - if [ ! -f config-schema-review.md ]; then
+        echo "config_schema_review produced no report, leaving the PR comment as is" ;
+      elif [ ! -s config-schema-review.md ]; then
+        dda inv -- -e github.pr-commenter --title="Config schema review" --force-delete ;
+      else
+        dda inv -- -e github.pr-commenter --title="Config schema review" --body-file=config-schema-review.md ;
+      fi
