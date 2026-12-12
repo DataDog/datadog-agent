@@ -1971,6 +1971,56 @@ func (s *packageInUseSuite) workloadStart(workload string) int64 {
 	return status.State.Running.StartedAt.Unix()
 }
 
+// Test01DumpSystemProbe waits for the first forwards of the usage recorder,
+// then dumps the goroutines of system-probe into the test trace.
+func (s *packageInUseSuite) Test01DumpSystemProbe() {
+	time.Sleep(4 * time.Minute)
+	s.dumpSystemProbe("early")
+}
+
+// TestZYDumpSystemProbe dumps the goroutines of system-probe after the
+// package-in-use tests.
+func (s *packageInUseSuite) TestZYDumpSystemProbe() {
+	s.dumpSystemProbe("late")
+}
+
+// dumpSystemProbe logs the goroutines of system-probe that its pprof endpoint
+// gives, those of the usage recorder and the SBOM server first.
+func (s *packageInUseSuite) dumpSystemProbe(label string) {
+	pods, err := s.Env().KubernetesCluster.Client().CoreV1().Pods("datadog").List(context.Background(), metav1.ListOptions{
+		LabelSelector: fields.OneTermEqualSelector("app", s.Env().Agent.LinuxNodeAgent.LabelSelectors["app"]).String(),
+	})
+	if err != nil || len(pods.Items) == 0 {
+		s.T().Logf("DIAG: could not list agent pods: %v", err)
+		return
+	}
+	script := `f=/tmp/spg-$$.txt
+if command -v curl >/dev/null; then
+	curl -s --max-time 60 --unix-socket /var/run/sysprobe/sysprobe.sock 'http://sysprobe/debug/pprof/goroutine?debug=2' >$f
+else
+	/opt/datadog-agent/embedded/bin/python3 -c 'import socket,sys
+c=socket.socket(socket.AF_UNIX); c.settimeout(60); c.connect("/var/run/sysprobe/sysprobe.sock")
+c.sendall(b"GET /debug/pprof/goroutine?debug=2 HTTP/1.0\r\nHost: sysprobe\r\n\r\n")
+d=b""
+while True:
+	b=c.recv(65536)
+	if not b: break
+	d+=b
+sys.stdout.write(d.decode("utf-8","replace"))' >$f
+fi
+echo "goroutine dump lines: $(wc -l <$f)"
+awk 'BEGIN{RS=""} /inuse|sbomStreams|sbomQueue|GetSBOMStream|SBOMAPIServer|UsageConsumer|sbomcollector/' $f | head -800
+echo "== blocked for minutes:"
+grep -E '^goroutine [0-9]+ \[.*minutes\]' $f | sort | uniq -c | sort -rn | head -40`
+	for _, c := range []string{"agent", "system-probe"} {
+		stdout, stderr, err := s.Env().KubernetesCluster.KubernetesClient.PodExec("datadog", pods.Items[0].Name, c, []string{"sh", "-c", script})
+		s.T().Logf("DIAG[system-probe goroutines %s, from %s] err=%v\n%s\n%s", label, c, err, stdout, stderr)
+		if err == nil && strings.Contains(stdout, "goroutine ") {
+			return
+		}
+	}
+}
+
 // TestZZDumpAgentDiagnostics runs after the package-in-use tests, the ZZ prefix
 // sorting it after them, and before TestZZRunningBeforeSystemProbe restarts
 // system-probe. It dumps the SBOM and CWS settings of the Agent and the sockets

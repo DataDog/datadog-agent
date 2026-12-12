@@ -331,10 +331,15 @@ func (r *Recorder) Start(ctx context.Context) {
 				r.recordSettled(now)
 				r.checkNewReplaced(now)
 			case now := <-checkHost:
+				seclog.Infof("DIAG recorder checkHost start")
 				r.checkHost(now)
+				seclog.Infof("DIAG recorder checkHost end")
 			case now := <-forward.C:
+				seclog.Infof("DIAG recorder forward tick")
 				r.retryPending(now)
+				seclog.Infof("DIAG recorder retryPending done")
 				r.checkNewReplaced(now)
+				seclog.Infof("DIAG recorder checkNewReplaced done")
 				r.Forward(now)
 			case <-kernel.C:
 				r.recordKernel()
@@ -376,8 +381,19 @@ func (r *Recorder) RecordOpen(pc *model.ProcessContext, file *model.FileEvent) {
 	r.record(pc, file, true)
 }
 
+// diag counts the outcomes of record, for the throwaway diagnostics.
+var diag struct {
+	calls, placeholder, unresolved, hostSkipped, hostOpen, hostRun, pending, offRoot, drifted, recorded atomic.Int64
+}
+
 func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open bool) {
-	if IsPlaceholder(pc) || !file.IsPathnameStrResolved || file.PathResolutionError != nil || IsDir(file.Mode) {
+	diag.calls.Add(1)
+	if IsPlaceholder(pc) {
+		diag.placeholder.Add(1)
+		return
+	}
+	if !file.IsPathnameStrResolved || file.PathResolutionError != nil || IsDir(file.Mode) {
+		diag.unresolved.Add(1)
 		return
 	}
 	var flags uint8
@@ -391,12 +407,15 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	id := string(pc.ContainerContext.ContainerID)
 	if id == "" {
 		if !r.cfg.Host || !r.onHostRoot(pc.Pid, pc.Tid) {
+			diag.hostSkipped.Add(1)
 			return
 		}
 		if open {
+			diag.hostOpen.Add(1)
 			r.queueOpen(pc, file, flags)
 			return
 		}
+		diag.hostRun.Add(1)
 		r.recordHost(pc.Pid, file, r.now().Unix(), flags)
 		return
 	}
@@ -424,6 +443,7 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 			rec.flags |= flags
 			c.pending[pk] = rec
 		}
+		diag.pending.Add(1)
 		return
 	}
 	w := r.workload(c.workload)
@@ -431,6 +451,7 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	// The image holds the files of the root mount of its containers, which a
 	// bind mount or a volume at a path of a package is apart from.
 	if !c.root.onRoot(file.MountID) {
+		diag.offRoot.Add(1)
 		return
 	}
 	// A file the container wrote, as an install in the container writes it,
@@ -440,10 +461,12 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 	// writes its bytecode in the upper layer, which still credits its source.
 	if upper && r.drifted(c, now) {
 		if !hasSource {
+			diag.drifted.Add(1)
 			return
 		}
 		keys = []uint64{source}
 	}
+	diag.recorded.Add(1)
 	r.recordKeys(w, keys, now.Unix(), flags)
 }
 
@@ -786,15 +809,21 @@ func (r *Recorder) Forward(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.send == nil || r.held.Load() {
+		seclog.Infof("DIAG recorder forward skipped: send nil %t, held %t", r.send == nil, r.held.Load())
 		return
 	}
 	// The send happens under r.mu, so that the reports of a workload reach
 	// its queue in the order they were taken.
+	dirty := 0
 	for _, w := range r.workloads {
 		if w.dirty {
+			dirty++
 			r.sendReport(w, now)
 		}
 	}
+	seclog.Infof("DIAG recorder forward: %d workloads, %d dirty; record calls %d placeholder %d unresolved %d hostSkipped %d hostOpen %d hostRun %d pending %d offRoot %d drifted %d recorded %d; containers %d",
+		len(r.workloads), dirty, diag.calls.Load(), diag.placeholder.Load(), diag.unresolved.Load(), diag.hostSkipped.Load(), diag.hostOpen.Load(),
+		diag.hostRun.Load(), diag.pending.Load(), diag.offRoot.Load(), diag.drifted.Load(), diag.recorded.Load(), r.containers.Len())
 }
 
 // sendReport sends the report of w, and once send queued it, marks it

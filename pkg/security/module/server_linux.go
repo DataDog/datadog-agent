@@ -339,8 +339,10 @@ func (a *SBOMAPIServer) collectSBOMS() usageReplayer {
 func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
 	recorder := a.usageRecorder()
 	q := a.sboms.subscribe()
+	seclog.Infof("DIAG SBOM stream opened")
 	var unsent []*usage.Report
 	defer func() {
+		seclog.Infof("DIAG SBOM stream ended, %d unsent", len(unsent))
 		if dropped := a.sboms.unsubscribe(q, unsent); dropped > 0 && recorder != nil {
 			recorder.CountForwardDropped(dropped)
 		}
@@ -362,7 +364,10 @@ func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.
 			return nil
 		case <-q.ready:
 			var err error
-			if unsent, err = sendUsage(stream, q.take(), recorder); err != nil {
+			batch := q.take()
+			seclog.Infof("DIAG SBOM stream sending %d reports", len(batch))
+			if unsent, err = sendUsage(stream, batch, recorder); err != nil {
+				seclog.Infof("DIAG SBOM stream send failed: %v", err)
 				return err
 			}
 		}
