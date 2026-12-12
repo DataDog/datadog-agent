@@ -160,7 +160,9 @@ typedef struct {
     __u8 published;
     // a connection points at the flight
     __u8 reported;
-    __u8 _pad[6];
+    // the flight replaced an earlier one on the same SSL, so it isn't a new handshake
+    __u8 successor;
+    __u8 _pad[5];
 } ssl_handshake_state_t;
 
 // per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack

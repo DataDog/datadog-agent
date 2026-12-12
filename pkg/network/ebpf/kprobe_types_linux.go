@@ -173,7 +173,8 @@ type SSLHandshakeState struct {
 	Id        uint64
 	Published uint8
 	Reported  uint8
-	X_pad     [6]uint8
+	Successor uint8
+	X_pad     [5]uint8
 }
 type CertKeyID struct {
 	Len  uint8

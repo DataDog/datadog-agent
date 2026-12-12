@@ -5821,6 +5821,105 @@ func (s *TracerSuite) TestTLSCertParsing() {
 	}
 }
 
+// TestTLSCertReusedTuple checks that a new handshake replaces the certificate of a conn_stats entry
+// that outlived its connection, which a new connection on the same tuple then reuses
+func (s *TracerSuite) TestTLSCertReusedTuple() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("certs not supported on SK tracer yet")
+	}
+
+	tr := setupTracer(t, cfg)
+	const serverAddr = "127.0.0.1:8014"
+	tc := tlsCertTestCases(t)["rsa"]
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS: true,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	clientPort := l.Addr().(*net.TCPAddr).Port
+	require.NoError(t, l.Close())
+
+	// request sends one request from clientPort and leaves the connection open
+	request := func() *net.TCPConn {
+		dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: clientPort}}
+		raw, err := dialer.Dial("tcp", serverAddr)
+		require.NoError(t, err)
+		conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+		_, err = conn.Write([]byte("GET /status/200/foobar HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+		require.NoError(t, err)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, 200, resp.StatusCode)
+		return raw.(*net.TCPConn)
+	}
+	// closing with a reset leaves no TIME_WAIT, so the tuple can be reused at once
+	reset := func(c *net.TCPConn) {
+		require.NoError(t, c.SetLinger(0))
+		require.NoError(t, c.Close())
+	}
+
+	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
+	require.NoError(t, err)
+	var key netebpf.ConnTuple
+	var stats netebpf.ConnStats
+	first := request()
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var k netebpf.ConnTuple
+		var v netebpf.ConnStats
+		found := false
+		it := connMap.Iterate()
+		for it.Next(&k, &v) {
+			if k.Sport == 8014 && int(k.Dport) == clientPort && v.Cert_id != 0 {
+				key, stats, found = k, v, true
+			}
+		}
+		assert.True(collect, found, "no server-side conn_stats entry with a cert")
+	}, 5*time.Second, 100*time.Millisecond)
+	reset(first)
+
+	// wait for the server to close its end, which removes the entry, then put it back as if its
+	// removal had been missed, with a cert ID that isn't in ssl_cert_info
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var v netebpf.ConnStats
+		assert.Error(collect, connMap.Lookup(&key, &v))
+	}, 5*time.Second, 100*time.Millisecond)
+	_, cleanup := getConnections(t, tr)
+	cleanup()
+	stats.Cert_id = 0xdead
+	require.NoError(t, connMap.Put(&key, &stats))
+
+	second := request()
+	t.Cleanup(func() { reset(second) })
+
+	server := netip.MustParseAddrPort(serverAddr)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
+			return server.Addr() == c.Source.Addr && server.Port() == c.SPort && int(c.DPort) == clientPort && !c.IsClosed
+		})
+		require.NotNil(collect, c)
+		require.True(collect, c.HasCertInfo(), "the connection kept the stale cert ID")
+		assert.Equal(collect, tc.expected, c.CertInfo.Value())
+	}, 5*time.Second, 200*time.Millisecond)
+}
+
 func (s *TracerSuite) TestTCPRetransmitSyncOnClose() {
 	t := s.T()
 	cfg := testConfig()

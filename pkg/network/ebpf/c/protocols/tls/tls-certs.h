@@ -18,9 +18,11 @@
 #include "tls-certs-parser.h"
 
 // Points the connection's slot for the side at the flight in its handshake state. The first
-// report on a connection wins, so a certificate serialized later on the same SSL (for instance
-// into a session ticket) can't replace it. The flight may only be published when the call into
-// the state machine returns; until then userspace finds nothing for the ID.
+// flight of an SSL is a new handshake and replaces what the slot held, which can be another
+// connection's on a reused tuple. A later flight on the same SSL (a certificate serialized for
+// another purpose, such as into a session ticket) only fills an empty slot, so it can't replace
+// the handshake's. That holds while the handshake's state lasts, which is until it is both
+// reported and published, so within the call that sent it.
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack and
 // values too large for the stack can't be written, so publishing is left to the uprobes.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
@@ -32,7 +34,7 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
 
     cert_id_t cert_id = state->cert_id;
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
-    if (cert_id && !*slot) {
+    if (cert_id && !state->reported && (!*slot || !state->successor)) {
         *slot = cert_id;
         log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
     }
@@ -96,6 +98,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
     if (!state || state->reported || state->published || cert->ca_status == CERT_CA_NO) {
+        bool successor = state != NULL;
         if (state) {
             // a connection may already point at the flight this one replaces
             SSL_publish_state(state);
@@ -106,6 +109,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         bpf_memset(new_state, 0, sizeof(*new_state));
 
         new_state->cert_id = cert->cert_id;
+        new_state->successor = successor;
 
         new_state->cert_item.timestamp = bpf_ktime_get_ns();
         new_state->cert_item.serial = cert->serial;
@@ -118,6 +122,8 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
             increment_telemetry_count(tls_cert_handshake_update_failed);
         }
+        // store the flight as it stands, so a call that never returns still leaves it readable
+        SSL_store_flight(new_state);
         return;
     }
 
@@ -132,6 +138,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     if (cert->aki.len) {
         state->cert_item.top_aki = cert->aki;
     }
+    SSL_store_flight(state);
 }
 
 SEC("uprobe/i2d_X509")
