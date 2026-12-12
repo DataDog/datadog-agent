@@ -55,6 +55,13 @@ if defined XDG_CACHE_HOME (
   )
 )
 
+:: Interactive vs CI idle timeout defaults.
+if defined CI (
+  set "startup_options=!startup_options! --max_idle_secs=300"
+) else (
+  set "startup_options=!startup_options! --max_idle_secs=28800"
+)
+
 :: Bazel 9.3.3 does not expand %workspace% on --remote_grpc_service_config and
 :: resolves relative paths against CWD, so inject an absolute path here.
 if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
