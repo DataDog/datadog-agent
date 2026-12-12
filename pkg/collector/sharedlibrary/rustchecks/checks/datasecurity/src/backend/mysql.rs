@@ -10,13 +10,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mysql::prelude::Queryable;
-use mysql::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
+use mysql::{Column, Conn, DriverError, Error, OptsBuilder, Row, SslOpts, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
-use crate::config::{Connection, SslMode, SubTask};
+use crate::config::{SslMode, SubTask};
 
 mod error;
 mod text;
+mod tls;
 
 use error::MysqlError;
 use text::{cell, data_type};
@@ -68,9 +69,21 @@ impl ScanEngine for MysqlEngine {
 
 /// Opens a mysql connection for the sub task and sets up its session.
 fn connect(sub_task: &SubTask) -> Result<Conn> {
-    let mut conn = Conn::new(connection_opts(sub_task)?)
-        .map_err(MysqlError::from)
-        .context("connecting to mysql")?;
+    // The client identity file is only read during the TLS handshake.
+    let (opts, _identity_file) = connection_opts(sub_task)?;
+    let mut conn = match Conn::new(opts.clone()) {
+        // The crate has no opportunistic mode: `ssl_opts` always requires TLS. For `allow` and
+        // `prefer` reconnect in clear when the server doesn't offer TLS or the TLS handshake
+        // fails. Both happen before the crate sends credentials.
+        Err(Error::DriverError(DriverError::TlsNotSupported) | Error::TlsError(_))
+            if matches!(sub_task.connection.ssl, SslMode::Allow | SslMode::Prefer) =>
+        {
+            Conn::new(opts.ssl_opts(None::<SslOpts>))
+        }
+        result => result,
+    }
+    .map_err(MysqlError::from)
+    .context("connecting to mysql")?;
     for statement in init_statements(sub_task.timeout) {
         conn.exec_drop(statement, ())
             .map_err(MysqlError::from)
@@ -79,14 +92,16 @@ fn connect(sub_task: &SubTask) -> Result<Conn> {
     Ok(conn)
 }
 
-/// Options to reach the sub task's database over TCP, with bounded client timeouts.
-fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
+/// Options to reach the sub task's database over TCP, with bounded client timeouts, and the
+/// guard of the client identity file.
+fn connection_opts(sub_task: &SubTask) -> Result<(OptsBuilder, Option<tls::RemoveOnDrop>)> {
     let conn = &sub_task.connection;
     if conn.host.is_empty() {
         bail!("mysql connection host is required");
     }
     let client_timeout = sub_task.timeout + CLIENT_TIMEOUT_MARGIN;
-    Ok(OptsBuilder::new()
+    let (ssl_opts, identity_file) = tls::ssl_opts(conn)?;
+    let opts = OptsBuilder::new()
         .ip_or_hostname(Some(conn.host.as_str()))
         .tcp_port(conn.port.unwrap_or(DEFAULT_PORT))
         .db_name(Some(conn.dbname.as_str()))
@@ -102,7 +117,8 @@ fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
             "program_name",
             conn.application_name.as_str(),
         )])))
-        .ssl_opts(ssl_opts(conn)?))
+        .ssl_opts(ssl_opts);
+    Ok((opts, identity_file))
 }
 
 /// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
@@ -111,15 +127,6 @@ fn init_statements(timeout: Duration) -> Vec<String> {
         "SET SESSION TRANSACTION READ ONLY".to_string(),
         format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
     ]
-}
-
-/// TLS options for the connection's `ssl` mode.
-// shortcut: no TLS yet, modes that ask for it fail the sub task; add TLS before release.
-fn ssl_opts(conn: &Connection) -> Result<Option<SslOpts>> {
-    match conn.ssl {
-        SslMode::Disable | SslMode::Allow => Ok(None),
-        mode => bail!("TLS not supported for mysql (ssl: {mode:?})"),
-    }
 }
 
 /// Turns query rows into scanned columns plus one `ScanRow` per result row.
@@ -159,11 +166,15 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use mysql::{DriverError, Error, MySqlError, Opts};
 
     use super::*;
+    use crate::config::Connection;
 
     fn sub_task(timeout: Duration) -> SubTask {
         SubTask {
@@ -179,7 +190,11 @@ mod tests {
 
     #[test]
     fn connection_opts_bound_the_client_timeouts() {
-        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(30))).unwrap());
+        let opts = Opts::from(
+            connection_opts(&sub_task(Duration::from_secs(30)))
+                .unwrap()
+                .0,
+        );
         assert_eq!(opts.get_ip_or_hostname(), "db.local");
         assert_eq!(opts.get_tcp_port(), DEFAULT_PORT);
         assert!(!opts.get_prefer_socket());
@@ -194,7 +209,11 @@ mod tests {
             )]))
         );
 
-        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(2))).unwrap());
+        let opts = Opts::from(
+            connection_opts(&sub_task(Duration::from_secs(2)))
+                .unwrap()
+                .0,
+        );
         assert_eq!(opts.get_tcp_connect_timeout(), Some(Duration::from_secs(2)));
     }
 
@@ -219,23 +238,68 @@ mod tests {
         );
     }
 
+    /// Initial handshake packet of a server offering TLS.
+    fn handshake_offering_tls() -> Vec<u8> {
+        // CLIENT_PROTOCOL_41 | CLIENT_SSL | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH
+        let capabilities: u32 = 0x0200 | 0x0800 | 0x8000 | 0x0008_0000;
+        let mut payload = vec![10];
+        payload.extend_from_slice(b"8.4.0\0");
+        payload.extend_from_slice(&1u32.to_le_bytes());
+        payload.extend_from_slice(b"12345678\0");
+        payload.extend_from_slice(&(capabilities as u16).to_le_bytes());
+        payload.push(255);
+        payload.extend_from_slice(&2u16.to_le_bytes());
+        payload.extend_from_slice(&((capabilities >> 16) as u16).to_le_bytes());
+        payload.push(21);
+        payload.extend_from_slice(&[0; 10]);
+        payload.extend_from_slice(b"123456789012\0");
+        payload.extend_from_slice(b"mysql_native_password\0");
+        let mut packet = (payload.len() as u32).to_le_bytes()[..3].to_vec();
+        packet.push(0);
+        packet.extend(payload);
+        packet
+    }
+
+    /// Connects to a server that offers TLS and then breaks the TLS handshake. Later connections
+    /// are closed at once. Returns the error and the number of connections the server accepted.
+    fn connect_to_broken_tls(ssl: SslMode) -> (String, usize) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let server_accepted = Arc::clone(&accepted);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                if server_accepted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    stream.write_all(&handshake_offering_tls()).unwrap();
+                    // The client's SSL request, then a reply that isn't TLS.
+                    let mut ssl_request = [0; 36];
+                    let _ = stream.read_exact(&mut ssl_request);
+                    let _ = stream.write_all(b"not a TLS record\n");
+                }
+            }
+        });
+        let mut sub_task = sub_task(Duration::from_secs(5));
+        sub_task.connection.host = "127.0.0.1".to_string();
+        sub_task.connection.port = Some(port);
+        sub_task.connection.ssl = ssl;
+        let err = format!("{:#}", connect(&sub_task).err().unwrap());
+        (err, accepted.load(Ordering::SeqCst))
+    }
+
     #[test]
-    fn ssl_modes_without_tls_only() {
-        let connection = |ssl| Connection {
-            ssl,
-            ..Default::default()
-        };
-        for mode in [SslMode::Disable, SslMode::Allow] {
-            assert!(ssl_opts(&connection(mode)).unwrap().is_none(), "{mode:?}");
+    fn failed_tls_handshake_reconnects_in_clear_for_allow_and_prefer() {
+        for mode in [SslMode::Allow, SslMode::Prefer] {
+            let (err, accepted) = connect_to_broken_tls(mode);
+            assert_eq!(accepted, 2, "{mode:?}: {err}");
+            assert!(!err.contains("TLS"), "{mode:?}: {err}");
         }
-        for mode in [
-            SslMode::Prefer,
-            SslMode::Require,
-            SslMode::VerifyCa,
-            SslMode::VerifyFull,
-        ] {
-            assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
-        }
+        let (err, accepted) = connect_to_broken_tls(SslMode::Require);
+        assert_eq!(accepted, 1, "{err}");
+        assert_eq!(
+            err,
+            "connecting to mysql: mysql client error: TLS failure (handshake, certificate, or no \
+             TLS on the server)"
+        );
     }
 
     /// What a failed sub task reports for `err`, as the check formats it.
