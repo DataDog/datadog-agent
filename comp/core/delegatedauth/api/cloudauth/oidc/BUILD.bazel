@@ -18,7 +18,10 @@ go_library(
 
 dd_agent_go_test(
     name = "oidc_test",
-    srcs = ["oidc_test.go"],
+    srcs = [
+        "oidc_test.go",
+        "workload_test.go",
+    ],
     embed = [":oidc"],
     deps = [
         "//comp/core/delegatedauth/api/cloudauth/config",

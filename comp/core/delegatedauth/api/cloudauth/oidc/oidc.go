@@ -23,7 +23,10 @@ type OIDCAuth struct {
 	now       func() time.Time
 }
 
-var _ common.Provider = (*OIDCAuth)(nil)
+var (
+	_ common.Provider         = (*OIDCAuth)(nil)
+	_ common.WorkloadProvider = (*OIDCAuth)(nil)
+)
 
 // NewOIDCAuth validates the configuration and returns a provider for it.
 func NewOIDCAuth(config *cloudauthconfig.OIDCProviderConfig) (*OIDCAuth, error) {
@@ -45,4 +48,24 @@ func (a *OIDCAuth) GenerateAuthProof(ctx context.Context, _ pkgconfigmodel.Reade
 		return "", errors.New("missing delegated auth configuration")
 	}
 	return proof(a.tokenFile, config.OrgUUID, a.now())
+}
+
+// GenerateWorkloadAuthProof validates the workload token request, then re-reads
+// and scope-checks the token file for the workload-token exchange. Unlike AWS
+// SigV4 proofs, an OIDC bearer JWT does not cryptographically sign the requested
+// grants or key thumbprint; ETS authorizes the grants and, for par_enrollment,
+// binds the issued workload token to the requested runner-key thumbprint. Other
+// grants cannot pass a key thumbprint through an unattested bearer proof.
+func (a *OIDCAuth) GenerateWorkloadAuthProof(ctx context.Context, cfg pkgconfigmodel.Reader, config *common.AuthConfig, request common.WorkloadTokenRequest) (string, error) {
+	if err := request.Validate(); err != nil {
+		return "", err
+	}
+	if request.JWKThumbprint != "" && !allowsBearerKeyThumbprint(request.Grants) {
+		return "", errors.New("OIDC bearer proofs only support jwk_thumbprint for par_enrollment")
+	}
+	return a.GenerateAuthProof(ctx, cfg, config)
+}
+
+func allowsBearerKeyThumbprint(grants []string) bool {
+	return len(grants) == 1 && grants[0] == "par_enrollment"
 }
