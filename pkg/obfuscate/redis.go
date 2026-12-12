@@ -191,6 +191,21 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • DELEX key [IFEQ ifeq-value|IFNE ifne-value|IFDEQ ifdeq-digest|IFDNE ifdne-digest]
 		obfuscateRedisCompareValues(args, 1)
 
+	case "VADD", "VSETATTR", "VSIM", "VREM", "VEMB", "VGETATTR", "VISMEMBER", "VLINKS":
+		// Obfuscate all arguments after the first one (vector set commands).
+		// • VADD key [REDUCE dim] (FP32 vector | VALUES num vector) element [CAS] [NOQUANT|Q8|BIN] [EF build-exploration-factor] [SETATTR attributes] [M numlinks]
+		// • VSETATTR key element "{ JSON obj }"
+		// • VSIM key (ELE | FP32 | VALUES num) (vector | element) [WITHSCORES] [WITHATTRIBS] [COUNT num] [EPSILON delta] [EF search-exploration-factor] [FILTER expression] [FILTER-EF max-filtering-effort] [TRUTH] [NOTHREAD]
+		// • VREM key element
+		// • VEMB key element [RAW]
+		// • VGETATTR key element
+		// • VISMEMBER key element
+		// • VLINKS key element [WITHSCORES]
+		if len(args) > 1 {
+			args[1] = "?"
+			args = args[:2]
+		}
+
 	case "LINSERT":
 		// Obfuscate 4th argument:
 		// • LINSERT key BEFORE|AFTER pivot value
