@@ -14,6 +14,20 @@ import (
 func obfuscateUserInfo(val string) string {
 	u, err := url.Parse(val)
 	if err != nil {
+		// Still strip userinfo so credentials don't leak. Known limit: a raw
+		// "/" in the password ends the authority early.
+		i := strings.Index(val, "://")
+		if i < 0 {
+			return val
+		}
+		start := i + 3
+		end := len(val)
+		if j := strings.IndexAny(val[start:], "/?#"); j >= 0 {
+			end = start + j
+		}
+		if at := strings.LastIndex(val[start:end], "@"); at >= 0 {
+			return val[:start] + val[start+at+1:]
+		}
 		return val
 	}
 	u.User = nil

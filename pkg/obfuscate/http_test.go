@@ -28,6 +28,33 @@ func TestObfuscateHTTP(t *testing.T) {
 		out: "http://foo.com/1/2/3?q=james",
 	}, nil))
 
+	t.Run("disabledUserinfoParseError", func(t *testing.T) {
+		for ti, tt := range []inOutTest{
+			{
+				in:  "https://admin:50%off@api.example.com/v1",
+				out: "https://api.example.com/v1",
+			},
+			{
+				in:  "https://admin:p@ss w0rd@api.example.com/v1",
+				out: "https://api.example.com/v1",
+			},
+			{
+				in:  "http://user:secret@host:badport/path",
+				out: "http://host:badport/path",
+			},
+			{
+				in:  "https://admin:p@ss%zz@api.example.com/v1?q=1#frag",
+				out: "https://api.example.com/v1?q=1#frag",
+			},
+			{
+				in:  "http://host:badport/path",
+				out: "http://host:badport/path",
+			},
+		} {
+			t.Run(strconv.Itoa(ti), testHTTPObfuscation(&tt, nil))
+		}
+	})
+
 	t.Run("query", func(t *testing.T) {
 		conf := &Config{HTTP: HTTPConfig{
 			RemoveQueryString: true,
