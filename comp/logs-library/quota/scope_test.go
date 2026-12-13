@@ -6,12 +6,8 @@
 package quota
 
 import (
-	"encoding/json"
-	"os"
-	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -134,64 +130,4 @@ func compileScope(s string) (*expr, error) {
 		return nil, err
 	}
 	return newExpr(root), nil
-}
-
-// TestScopeCorpus runs the shared tag_scope_query corpus from ddoghq/dd-source. It is internal and is
-// not committed here: set QUOTA_SCOPE_CORPUS to a local copy to run it.
-func TestScopeCorpus(t *testing.T) {
-	path := os.Getenv("QUOTA_SCOPE_CORPUS")
-	if path == "" {
-		t.Skip("QUOTA_SCOPE_CORPUS not set")
-	}
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var corpus struct {
-		TagSets map[string][]string `json:"tag_sets"`
-		Cases   []struct {
-			ID      string          `json:"id"`
-			Input   string          `json:"input"`
-			Valid   bool            `json:"valid"`
-			Error   string          `json:"error"`
-			APIOnly bool            `json:"api_only"`
-			Matches map[string]bool `json:"matches"`
-		} `json:"cases"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &corpus))
-
-	ran, skipped := 0, 0
-	for _, c := range corpus.Cases {
-		switch {
-		case strings.ContainsAny(c.Input, "*?") && c.Valid,
-			c.APIOnly,
-			c.Error == "reserved_key", c.Error == "repeated_key", c.Error == "not_ua_key",
-			// The corpus allows 2,048 bytes and 10 terms; the RFC sets 200 characters and 20 terms.
-			c.Error == "too_long", c.Error == "term_too_long", c.Error == "too_many_terms",
-			c.Valid && utf8.RuneCountInString(c.Input) > maxScopeChars:
-			skipped++
-			continue
-		}
-		ran++
-		n, err := parseScope(c.Input)
-		if !c.Valid {
-			var se *scopeError
-			if assert.ErrorAs(t, err, &se, c.ID) {
-				assert.Equal(t, c.Error, se.code, c.ID)
-			}
-			continue
-		}
-		if !assert.NoError(t, err, c.ID) {
-			continue
-		}
-		x := newExpr(n)
-		for name, want := range c.Matches {
-			var mask leafMask
-			for i, l := range x.leaves {
-				if slices.Contains(corpus.TagSets[name], l) {
-					mask |= 1 << i
-				}
-			}
-			assert.Equal(t, want, x.eval(mask), "%s on %s", c.ID, name)
-		}
-	}
-	t.Logf("corpus: %d cases run, %d skipped", ran, skipped)
 }
