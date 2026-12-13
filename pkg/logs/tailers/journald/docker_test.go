@@ -55,12 +55,12 @@ func TestGetOriginSharesSnapshotAcrossContainers(t *testing.T) {
 	a, b := tailer.getOrigin(entry("a")), tailer.getOrigin(entry("b"))
 	require.NoError(t, message.CheckTagSnapshot(a))
 	require.NoError(t, message.CheckTagSnapshot(b))
-	sharedA, tagsA, _, _ := a.TagSnapshot()
-	sharedB, tagsB, service, _ := b.TagSnapshot()
+	sharedA, tagsA, _ := a.TagSnapshot()
+	sharedB, tagsB, _ := b.TagSnapshot()
 	assert.Same(t, sharedA, sharedB)
 	assert.Equal(t, []string{"container_name:a"}, tagsA)
 	assert.Equal(t, []string{"container_name:b"}, tagsB)
-	assert.Equal(t, "docker", service)
+	assert.Equal(t, "docker", b.Service())
 }
 
 func TestGetContainerID(t *testing.T) {

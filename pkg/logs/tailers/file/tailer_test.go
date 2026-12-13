@@ -910,7 +910,7 @@ func TestForwardMessagesMessageTagsAliasEncodedTags(t *testing.T) {
 	msg := <-outputChan
 	parsingTags[0] = "stream:stderr"
 	require.NoError(t, message.CheckTagSnapshot(msg.Origin))
-	_, msgTags, _, _ := msg.Origin.TagSnapshot()
+	_, msgTags, _ := msg.Origin.TagSnapshot()
 	require.Equal(t, []string{"stream:stdout"}, msgTags)
 }
 

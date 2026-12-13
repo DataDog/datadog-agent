@@ -127,8 +127,8 @@ func TestStreamTailer_Unstructured_SourceHostTag(t *testing.T) {
 
 	clientConn.Write([]byte("bar\n"))
 	next := recvMsg(t, outputChan)
-	first, _, _, _ := msg.Origin.TagSnapshot()
-	second, _, _, _ := next.Origin.TagSnapshot()
+	first, _, _ := msg.Origin.TagSnapshot()
+	second, _, _ := next.Origin.TagSnapshot()
 	assert.Same(t, first, second)
 
 	clientConn.Close()

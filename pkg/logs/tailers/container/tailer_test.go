@@ -666,6 +666,6 @@ func TestBuildMessageMessageTagsAliasEncodedTags(t *testing.T) {
 	built := buildMessage(tailer, output)
 	output.ParsingExtra.Tags[0] = "stream:stderr"
 	require.NoError(t, message.CheckTagSnapshot(built.Origin))
-	_, msgTags, _, _ := built.Origin.TagSnapshot()
+	_, msgTags, _ := built.Origin.TagSnapshot()
 	assert.Equal(t, []string{"stream:stdout"}, msgTags)
 }
