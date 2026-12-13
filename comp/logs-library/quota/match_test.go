@@ -259,7 +259,7 @@ func TestMatchesReference(t *testing.T) {
 					dynamic, msgTags := pick(3), pick(2)
 					hostname := oneOf(rng, "", "my-host", "MY-HOST", "other")
 					msg := src.msg(dynamic, msgTags)
-					_, _, _, ok := msg.Origin.TagSnapshot()
+					_, _, ok := msg.Origin.TagSnapshot()
 					require.True(t, ok)
 					want := referenceMatch(rs, msg.Origin, hostname, "my-host", hostTags)
 					ctx := fmt.Sprintf("round %d step %d quotas %v host tags %v hostname %q tags %v",
@@ -444,8 +444,8 @@ func TestSnapshotCacheReusedUntilSnapshotOrRuleSetChanges(t *testing.T) {
 	src := newSnapshotSource(nil, nil, "")
 	m1 := src.msg([]string{"team:a"}, nil)
 	m2 := src.msg([]string{"team:a"}, nil)
-	s1, _, _, _ := m1.Origin.TagSnapshot()
-	s2, _, _, _ := m2.Origin.TagSnapshot()
+	s1, _, _ := m1.Origin.TagSnapshot()
+	s2, _, _ := m2.Origin.TagSnapshot()
 	require.Same(t, s1, s2)
 	rs.match(m1.Origin, "")
 	cached := s1.Cached()
@@ -468,7 +468,7 @@ func TestSnapshotIgnoredAfterConfigTagsChange(t *testing.T) {
 	require.Same(t, rs.quotas[0], rs.match(msg.Origin, ""))
 
 	src.source.Config.Tags = []string{"env:dev"}
-	_, _, _, ok := msg.Origin.TagSnapshot()
+	_, _, ok := msg.Origin.TagSnapshot()
 	assert.False(t, ok)
 	assert.Nil(t, rs.match(msg.Origin, ""))
 }

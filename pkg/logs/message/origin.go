@@ -71,7 +71,7 @@ func (o *Origin) TransportTagsLen(tagLen func(string) int) int {
 	}
 	f, resolved := o.LogSource.TagFilter()
 	var total tagsLen
-	if shared, messageTags, _, ok := o.TagSnapshot(); ok {
+	if shared, messageTags, ok := o.TagSnapshot(); ok {
 		if c := shared.transportLen.Load(); c != nil {
 			total = *c
 		} else {
@@ -243,17 +243,13 @@ func (o *Origin) SetTagsWithSnapshot(tags []string, shared *TagSnapshot, message
 	o.messageTags = messageTags
 }
 
-// TagSnapshot returns the shared tags plus the message's own tags and service, which together match like HasTag.
-// service is empty when the snapshot already holds it. ok is false when no snapshot was set or the source
-// config changed since it was taken.
-func (o *Origin) TagSnapshot() (shared *TagSnapshot, messageTags []string, service string, ok bool) {
+// TagSnapshot returns the shared tags plus the message's own tags, which together hold the origin's tags. ok is
+// false when no snapshot was set or the source config changed since it was taken.
+func (o *Origin) TagSnapshot() (shared *TagSnapshot, messageTags []string, ok bool) {
 	if o == nil || o.shared == nil || o.LogSource == nil || !o.shared.describes(o.LogSource) {
-		return nil, nil, "", false
+		return nil, nil, false
 	}
-	if o.shared.service == "" {
-		service = o.service
-	}
-	return o.shared, o.messageTags, service, true
+	return o.shared, o.messageTags, true
 }
 
 // SetSource sets the source of the origin.

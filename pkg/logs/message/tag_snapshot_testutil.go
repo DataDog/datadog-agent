@@ -16,7 +16,7 @@ import (
 // CheckTagSnapshot returns an error unless o has a snapshot that, with its message tags, holds exactly o's tags,
 // and the message tags are a subslice of the tags o encodes.
 func CheckTagSnapshot(o *Origin) error {
-	shared, msgTags, _, ok := o.TagSnapshot()
+	shared, msgTags, ok := o.TagSnapshot()
 	if !ok {
 		return errors.New("origin has no usable tag snapshot")
 	}

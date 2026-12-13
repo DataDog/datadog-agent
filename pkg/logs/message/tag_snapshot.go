@@ -69,7 +69,7 @@ func (s *TagSnapshot) Cached() any {
 	return nil
 }
 
-// SetCached attaches a value derived from this snapshot, such as a precomputed match plan.
+// SetCached attaches a value derived from this snapshot, such as the ids of its tags under a quota index.
 func (s *TagSnapshot) SetCached(v any) {
 	s.cache.Store(&v)
 }

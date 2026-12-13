@@ -198,7 +198,7 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 	have := buf[:0]
 	if o != nil && o.LogSource != nil {
 		f, _ := o.LogSource.TagFilter()
-		if snap, msgTags, _, ok := o.TagSnapshot(); ok {
+		if snap, msgTags, ok := o.TagSnapshot(); ok {
 			have = append(have, ix.snapshotIDs(snap, f, rs.gen)...)
 			have = ix.appendTags(have, f, msgTags)
 		} else {

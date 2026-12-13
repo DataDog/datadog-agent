@@ -91,7 +91,7 @@ func compileList(byKey map[string]*keyRules, patterns []string, isExclude bool, 
 		}
 
 		folded := asciiLower(key)
-		if isExclude && IsPayloadAttributeKey(folded) {
+		if isExclude && isPayloadAttributeKey(folded) {
 			report.Warnings = append(report.Warnings, fmt.Sprintf(
 				"exclude pattern %q targets %q, which remains present as a log attribute",
 				p, folded))
@@ -145,9 +145,8 @@ func parsePattern(p string) (key, value, reason string) {
 	return key, value, ""
 }
 
-// IsPayloadAttributeKey reports whether key, case-insensitively, names a log attribute that outlives its filtered tag.
-func IsPayloadAttributeKey(key string) bool {
-	return equalFolded("source", key) || equalFolded("service", key) || equalFolded("host", key)
+func isPayloadAttributeKey(key string) bool {
+	return key == "source" || key == "service" || key == "host"
 }
 
 // asciiLower lowercases ASCII letters in s and returns s unchanged when possible.
@@ -363,15 +362,6 @@ func NewScoped(global, source *Filters) *Scoped {
 		return &Scoped{global: global}
 	}
 	return &Scoped{source: source, global: global}
-}
-
-// CacheKey returns a comparable value equal for every Scoped pairing the same source and global filters, so
-// consumers can share what they derive from filters that behave the same.
-func (s *Scoped) CacheKey() any {
-	if s == nil {
-		return nil
-	}
-	return *s
 }
 
 // Keep returns the tags that survive s, preserving order.
