@@ -5,12 +5,13 @@
 
 //! MySQL scan engine.
 
-use std::collections::HashMap;
+use std::future::Future;
+use std::io;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use mysql::prelude::Queryable;
-use mysql::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
+use mysql_async::prelude::Queryable;
+use mysql_async::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
 use crate::config::{Connection, SslMode, SubTask};
@@ -23,10 +24,7 @@ use text::{cell, data_type};
 
 const DEFAULT_PORT: u16 = 3306;
 
-/// Upper bound of the TCP connect timeout.
-const MAX_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Added to the client read and write timeouts, so the server's statement timeout fires first
+/// Added to the client timeout of each statement, so the server's statement timeout fires first
 /// and is the one reported.
 const CLIENT_TIMEOUT_MARGIN: Duration = Duration::from_secs(5);
 
@@ -39,69 +37,105 @@ impl ScanEngine for MysqlEngine {
     }
 
     fn fetch_data(&self, sub_task: &SubTask) -> Result<ScanData> {
-        // WARNING: scanning stays read-only because:
-        // 1. Each query gets its own connection.
-        // 2. The session is read-only (`SET SESSION TRANSACTION READ ONLY`).
-        // 3. The query runs as one prepared statement (`prep`/`exec`); the crate negotiates
-        //    CLIENT_MULTI_STATEMENTS, so `query*` would run piggy-backed statements.
-        let mut conn = connect(sub_task)?;
-        let stmt = conn
-            .prep(sub_task.query.as_str())
-            .map_err(MysqlError::from)
-            .context("preparing mysql query")?;
-        let rows: Vec<Row> = conn
-            .exec(&stmt, ())
-            .map_err(MysqlError::from)
-            .context("running mysql query")?;
-        let rows = rows
-            .into_iter()
-            .map(|mut row| {
-                (0..row.len())
-                    // Each index is taken once, so `take` always returns Some; NULL is never used.
-                    .map(|i| row.take(i).unwrap_or(Value::NULL))
-                    .collect()
-            })
-            .collect();
-        Ok(rows_to_scan_data(&stmt.columns(), rows))
+        tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .context("starting the mysql client runtime")?
+            .block_on(fetch_data(sub_task))
     }
 }
 
+async fn fetch_data(sub_task: &SubTask) -> Result<ScanData> {
+    let mut conn = connect(sub_task).await?;
+    let result = query(&mut conn, sub_task).await;
+    quit(conn, sub_task).await;
+    result
+}
+
+/// Runs the sub task's query and returns its scanned columns and rows.
+///
+/// WARNING: scanning stays read-only because:
+/// 1. Each query gets its own connection.
+/// 2. The session is read-only (`SET SESSION TRANSACTION READ ONLY`).
+/// 3. The query runs as one prepared statement (`prep`/`exec`); the crate negotiates
+///    CLIENT_MULTI_STATEMENTS, so `query*` would run piggy-backed statements.
+async fn query(conn: &mut Conn, sub_task: &SubTask) -> Result<ScanData> {
+    let limit = sub_task.timeout + CLIENT_TIMEOUT_MARGIN;
+    let stmt = bounded(limit, conn.prep(sub_task.query.as_str()))
+        .await
+        .map_err(MysqlError::from)
+        .context("preparing mysql query")?;
+    let rows: Vec<Row> = bounded(limit, conn.exec(&stmt, ()))
+        .await
+        .map_err(MysqlError::from)
+        .context("running mysql query")?;
+    let rows = rows
+        .into_iter()
+        .map(|mut row| {
+            (0..row.len())
+                // Each index is taken once, so `take` always returns Some; NULL is never used.
+                .map(|i| row.take(i).unwrap_or(Value::NULL))
+                .collect()
+        })
+        .collect();
+    Ok(rows_to_scan_data(&stmt.columns(), rows))
+}
+
+/// Sends COM_QUIT, best effort: dropping the connection on the runtime that is about to stop
+/// would close the socket without it.
+async fn quit(conn: Conn, sub_task: &SubTask) {
+    let _ = bounded(sub_task.timeout + CLIENT_TIMEOUT_MARGIN, conn.disconnect()).await;
+}
+
+/// Runs one client request; after `limit` it fails with a timed out I/O error.
+async fn bounded<T>(
+    limit: Duration,
+    request: impl Future<Output = mysql_async::Result<T>>,
+) -> mysql_async::Result<T> {
+    tokio::time::timeout(limit, request)
+        .await
+        .unwrap_or_else(|_| Err(io::Error::from(io::ErrorKind::TimedOut).into()))
+}
+
 /// Opens a mysql connection for the sub task and sets up its session.
-fn connect(sub_task: &SubTask) -> Result<Conn> {
-    let mut conn = Conn::new(connection_opts(sub_task)?)
+async fn connect(sub_task: &SubTask) -> Result<Conn> {
+    let opts = connection_opts(sub_task)?;
+    // Bounds the connection, handshake and authentication.
+    let mut conn = bounded(sub_task.timeout, Conn::new(opts))
+        .await
         .map_err(MysqlError::from)
         .context("connecting to mysql")?;
     for statement in init_statements(sub_task.timeout) {
-        conn.exec_drop(statement, ())
-            .map_err(MysqlError::from)
-            .context("setting up the mysql session")?;
+        let result = bounded(
+            sub_task.timeout + CLIENT_TIMEOUT_MARGIN,
+            conn.exec_drop(statement, ()),
+        )
+        .await;
+        if let Err(err) = result {
+            quit(conn, sub_task).await;
+            return Err(MysqlError::from(err)).context("setting up the mysql session");
+        }
     }
     Ok(conn)
 }
 
-/// Options to reach the sub task's database over TCP, with bounded client timeouts.
+/// Options to reach the sub task's database over TCP.
 fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
     let conn = &sub_task.connection;
     if conn.host.is_empty() {
         bail!("mysql connection host is required");
     }
-    let client_timeout = sub_task.timeout + CLIENT_TIMEOUT_MARGIN;
-    Ok(OptsBuilder::new()
-        .ip_or_hostname(Some(conn.host.as_str()))
+    Ok(OptsBuilder::default()
+        .ip_or_hostname(conn.host.as_str())
         .tcp_port(conn.port.unwrap_or(DEFAULT_PORT))
         .db_name(Some(conn.dbname.as_str()))
         .user(Some(conn.username.as_str()))
         .pass(Some(conn.password.as_str()))
         // Stay on the configured TCP endpoint instead of switching to `@@socket`.
         .prefer_socket(false)
-        .tcp_connect_timeout(Some(sub_task.timeout.min(MAX_CONNECT_TIMEOUT)))
-        .read_timeout(Some(client_timeout))
-        .write_timeout(Some(client_timeout))
         // Shown in `performance_schema.session_connect_attrs`.
-        .connect_attrs(Some(HashMap::from([(
-            "program_name",
-            conn.application_name.as_str(),
-        )])))
+        .connect_attribute("program_name", conn.application_name.as_str())
         .ssl_opts(ssl_opts(conn)?))
 }
 
