@@ -93,12 +93,12 @@ impl ClientError {
 
 #[cfg(test)]
 mod tests {
-    use mysql::MySqlError;
+    use mysql_async::ServerError;
 
     use super::*;
 
     fn server_error(code: u16, state: &str) -> String {
-        MysqlError::from(Error::MySqlError(MySqlError {
+        MysqlError::from(Error::Server(ServerError {
             code,
             state: state.to_string(),
             message: "free-form text".to_string(),
@@ -110,8 +110,8 @@ mod tests {
         MysqlError::from(err).to_string()
     }
 
-    fn io(kind: io::ErrorKind) -> io::Error {
-        io::Error::new(kind, "free-form text")
+    fn io(err: io::Error) -> Error {
+        err.into()
     }
 
     #[test]
@@ -134,23 +134,28 @@ mod tests {
     fn client_errors_keep_only_the_kind() {
         let cases = [
             (
-                Error::IoError(io(io::ErrorKind::TimedOut)),
+                io(io::ErrorKind::TimedOut.into()),
                 "timeout waiting for server",
             ),
             (
-                Error::CodecError(io(io::ErrorKind::TimedOut).into()),
-                "timeout waiting for server",
-            ),
-            (
-                Error::CodecError(io(io::ErrorKind::ConnectionReset).into()),
+                io(io::ErrorKind::ConnectionReset.into()),
                 "connection failure",
             ),
+            (io(io::Error::other("free-form text")), "connection failure"),
             (
-                Error::DriverError(DriverError::PacketOutOfSync),
+                io(io::Error::other(PacketCodecError::PacketsOutOfSync)),
                 "protocol error",
             ),
             (
-                Error::DriverError(DriverError::CleartextPluginDisabled),
+                Error::Driver(DriverError::ConnectionClosed),
+                "connection failure",
+            ),
+            (
+                Error::Driver(DriverError::PacketOutOfOrder),
+                "protocol error",
+            ),
+            (
+                Error::Driver(DriverError::CleartextPluginDisabled),
                 "invalid connection settings",
             ),
         ];

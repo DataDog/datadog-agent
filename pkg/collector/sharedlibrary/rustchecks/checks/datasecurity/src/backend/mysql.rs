@@ -193,9 +193,10 @@ fn scanned_columns(columns: &[Column]) -> (Vec<usize>, Vec<ScannedColumn>) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::net::TcpListener;
 
-    use mysql::{DriverError, Error, MySqlError, Opts};
+    use mysql_async::{Error, Opts, ServerError};
 
     use super::*;
 
@@ -212,24 +213,19 @@ mod tests {
     }
 
     #[test]
-    fn connection_opts_bound_the_client_timeouts() {
+    fn connection_opts_target_the_tcp_endpoint() {
         let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(30))).unwrap());
-        assert_eq!(opts.get_ip_or_hostname(), "db.local");
-        assert_eq!(opts.get_tcp_port(), DEFAULT_PORT);
-        assert!(!opts.get_prefer_socket());
-        assert_eq!(opts.get_tcp_connect_timeout(), Some(MAX_CONNECT_TIMEOUT));
-        assert_eq!(opts.get_read_timeout(), Some(&Duration::from_secs(35)));
-        assert_eq!(opts.get_write_timeout(), Some(&Duration::from_secs(35)));
+        assert_eq!(opts.ip_or_hostname(), "db.local");
+        assert!(opts.resolved_ips().is_none());
+        assert_eq!(opts.tcp_port(), DEFAULT_PORT);
+        assert!(!opts.prefer_socket());
         assert_eq!(
-            opts.get_connect_attrs(),
+            opts.connect_attributes(),
             Some(&HashMap::from([(
                 "program_name".to_string(),
                 "datadog-agent".to_string()
             )]))
         );
-
-        let opts = Opts::from(connection_opts(&sub_task(Duration::from_secs(2))).unwrap());
-        assert_eq!(opts.get_tcp_connect_timeout(), Some(Duration::from_secs(2)));
     }
 
     #[test]
@@ -281,7 +277,7 @@ mod tests {
     }
 
     fn server_error(code: u16, state: &str, message: &str) -> Error {
-        Error::MySqlError(MySqlError {
+        Error::Server(ServerError {
             code,
             state: state.to_string(),
             message: message.to_string(),
@@ -314,33 +310,40 @@ mod tests {
         );
     }
 
+    /// What `fetch_data` reports for a sub task on a local `port`.
+    fn fetch_error(port: u16, timeout: Duration) -> String {
+        let mut sub_task = sub_task(timeout);
+        sub_task.connection.host = "127.0.0.1".to_string();
+        sub_task.connection.port = Some(port);
+        format!("{:#}", ENGINE.fetch_data(&sub_task).err().unwrap())
+    }
+
     #[test]
-    fn client_errors_keep_only_the_kind() {
+    fn server_that_never_answers_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
         assert_eq!(
-            report(
-                Error::DriverError(DriverError::ConnectTimeout),
-                "connecting to mysql"
-            ),
+            fetch_error(port, Duration::from_millis(200)),
             "connecting to mysql: mysql client error: timeout waiting for server"
         );
-        // A port nothing listens on.
+    }
+
+    #[test]
+    fn closed_port_is_a_connection_failure() {
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let mut sub_task = sub_task(Duration::from_secs(5));
-        sub_task.connection.host = "127.0.0.1".to_string();
-        sub_task.connection.port = Some(port);
         assert_eq!(
-            format!("{:#}", connect(&sub_task).err().unwrap()),
+            fetch_error(port, Duration::from_secs(5)),
             "connecting to mysql: mysql client error: connection failure"
         );
     }
 
     #[test]
     fn rows_keep_scanned_columns_only() {
-        use mysql::consts::ColumnType::*;
+        use mysql_async::consts::ColumnType::*;
         let columns = [
             Column::new(MYSQL_TYPE_VAR_STRING).with_name(b"owner"),
             Column::new(MYSQL_TYPE_DATE).with_name(b"created"),

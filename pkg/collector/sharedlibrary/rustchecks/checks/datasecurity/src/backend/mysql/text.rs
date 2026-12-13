@@ -68,7 +68,7 @@ pub(super) fn cell(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use mysql::consts::{ColumnFlags, ColumnType};
+    use mysql_async::consts::{ColumnFlags, ColumnType};
 
     use super::*;
 
