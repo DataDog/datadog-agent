@@ -3,6 +3,39 @@
 version: "3.9"
 
 services:
+  # Test CA and a server cert for 127.0.0.1 and localhost, the hosts the Agent connects to.
+  # Long-running with a healthcheck so `up --wait` gates mysql on it.
+  mysql-certs:
+    image: ${DD_REGISTRY:-docker.io}/library/mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+    container_name: mysql-certs
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        cd /certs
+        if [ ! -f server-cert.pem ]; then
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=e2e-mysql-ca \
+            -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign,cRLSign \
+            -keyout ca-key.pem -out ca.pem
+          openssl req -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout server-key.pem -out server.csr
+          echo subjectAltName=IP:127.0.0.1,DNS:localhost > san.ext
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 30 \
+            -extfile san.ext -out server-cert.tmp
+          rm -f ca-key.pem ca.srl server.csr san.ext
+          chown mysql:mysql server-key.pem
+          chmod 600 server-key.pem
+          chmod 644 ca.pem server-cert.tmp
+          mv server-cert.tmp server-cert.pem
+        fi
+        exec sleep infinity
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /certs/server-cert.pem"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - /opt/datadog-mysql-lab/certs:/certs
+
   mysql:
     image: ${DD_REGISTRY:-docker.io}/library/mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
     container_name: mysql
@@ -10,10 +43,19 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: mysql_root_pw
       MYSQL_DATABASE: labdb
+    command:
+      - --ssl-ca=/certs/ca.pem
+      - --ssl-cert=/certs/server-cert.pem
+      - --ssl-key=/certs/server-key.pem
+      - --require-secure-transport=OFF
+    depends_on:
+      mysql-certs:
+        condition: service_healthy
     ports:
       - "127.0.0.1:3306:3306"
     volumes:
       - /opt/datadog-mysql-lab/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+      - /opt/datadog-mysql-lab/certs:/certs:ro
     # TCP ping: the entrypoint runs init scripts with networking off, so this
     # only passes once init.sql has been applied.
     healthcheck:
