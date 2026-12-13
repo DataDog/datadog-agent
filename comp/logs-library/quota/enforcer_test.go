@@ -224,17 +224,15 @@ func TestStats(t *testing.T) {
 	require.Len(t, configs, 1)
 	require.Len(t, configs[0].Quotas, 3)
 	assert.Equal(t, QuotaStatus{
-		ID: "q0", Scope: "team:a AND env:prod", Path: "plain", HostTags: "env:prod", State: "enforcing",
+		ID: "q0", Scope: "team:a AND env:prod", HostTags: "env:prod", State: "enforcing",
 		ExpiresAt: t0.Add(time.Hour).Format(time.RFC3339), DroppedEvents: 3, DroppedBytes: 15, LastDrop: t0.Format(time.RFC3339),
 	}, configs[0].Quotas[0], "counts survive a re-sent config")
 	q1 := configs[0].Quotas[1]
 	assert.Equal(t, "(team:payments OR service:x) AND NOT env:prod", q1.Scope)
-	assert.Equal(t, "expression", q1.Path)
 	assert.Equal(t, "team:payments", q1.HostTags, "negated leaves are not host tags")
 	assert.Zero(t, q1.DroppedEvents)
 	q2 := configs[0].Quotas[2]
 	assert.Equal(t, "*", q2.Scope)
-	assert.Equal(t, "plain", q2.Path)
 	assert.EqualValues(t, 1, q2.DroppedEvents)
 }
 

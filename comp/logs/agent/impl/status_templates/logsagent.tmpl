@@ -133,7 +133,6 @@
         State: {{ .State }}
         Error: {{ .Error }}
         {{- else }}
-        Path: {{ .Path }}
         {{- if .HostTags }}
         From host tags: {{ .HostTags }}
         {{- end }}

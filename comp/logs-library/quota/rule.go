@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,11 +25,10 @@ type entry struct {
 	ExpiresAt     int64   `json:"expires_at"`
 }
 
-// quota drops every log carrying all of its tags, or matching its expression, until its deadline.
+// quota drops every log matching its expression until its deadline.
 type quota struct {
 	id       string
-	tags     []string
-	expr     *expr // nil for quotas made only of plain tags
+	expr     *expr // nil for the empty scope, which matches every log
 	scope    string
 	index    int
 	deadline time.Time
@@ -96,31 +94,8 @@ func parseEntry(e entry) (*quota, error) {
 		return nil, fmt.Errorf("%q: %w", *e.TagScopeQuery, err)
 	}
 	q.scope = root.String()
-	if tags, ok := plainTags(root); ok {
-		q.tags = tags
-	} else {
-		q.expr = newExpr(root)
-	}
+	q.expr = newExpr(root)
 	return q, nil
-}
-
-// plainTags returns the tags of a scope that is a single filter or an AND of filters.
-func plainTags(root *scopeNode) ([]string, bool) {
-	if root.op == opLeaf {
-		return []string{root.tag}, true
-	}
-	if root.op != opAnd {
-		return nil, false
-	}
-	tags := make([]string, len(root.kids))
-	for i, k := range root.kids {
-		if k.op != opLeaf {
-			return nil, false
-		}
-		tags[i] = k.tag
-	}
-	slices.Sort(tags)
-	return slices.Compact(tags), true
 }
 
 func (q *quota) expired(now time.Time) bool {

@@ -28,7 +28,7 @@ type index struct {
 	anchors [][]int
 	// always lists, ascending, the quotas a log carrying no named tag can match.
 	always []int
-	// need[i] is the ids of plain quota i's tags, or of expression quota i's leaves in order.
+	// need[i] is the ids of quota i's leaves, in order.
 	need [][]tagID
 }
 
@@ -36,7 +36,7 @@ func newIndex(quotas []*quota, hostname string, hostTags []string) *index {
 	ix := &index{ids: map[string]tagID{}, need: make([][]tagID, len(quotas))}
 	var shared []int
 	for i, q := range quotas {
-		tags := q.tags
+		var tags []string
 		if q.expr != nil {
 			tags = q.expr.leaves
 		}
@@ -75,10 +75,7 @@ func newIndex(quotas []*quota, hostname string, hostTags []string) *index {
 	for i, q := range quotas {
 		ids := ix.need[i]
 		var under []tagID
-		switch {
-		case q.expr == nil && len(ids) > 0:
-			under = []tagID{slices.MinFunc(ids, func(a, b tagID) int { return cost(a) - cost(b) })}
-		case q.expr != nil && !q.expr.eval(0):
+		if q.expr != nil && !q.expr.eval(0) {
 			var ok bool
 			if under, _, ok = cover(q.expr.root, ids, cost); !ok {
 				under = slices.Clone(ids)
@@ -241,18 +238,12 @@ func firstMatch(rs *ruleSet, ascending []int, best int, have []tagID) int {
 }
 
 func (rs *ruleSet) matches(i int, have []tagID) bool {
-	need := rs.index.need[i]
 	x := rs.quotas[i].expr
 	if x == nil {
-		for _, id := range need {
-			if !slices.Contains(have, id) {
-				return false
-			}
-		}
 		return true
 	}
 	var mask leafMask
-	for b, id := range need {
+	for b, id := range rs.index.need[i] {
 		if slices.Contains(have, id) {
 			mask |= 1 << b
 		}

@@ -306,7 +306,6 @@ type ConfigStatus struct {
 type QuotaStatus struct {
 	ID    string
 	Scope string
-	Path  string
 	Error string
 	// HostTags lists the quota's tags that the agent's host tags supply for local logs.
 	HostTags      string
@@ -335,14 +334,13 @@ func (e *Enforcer) Status() (lastSync string, configs []ConfigStatus) {
 				cs.Quotas = append(cs.Quotas, rejectedStatus(rejected[0]))
 				rejected = rejected[1:]
 			}
-			tags, path := q.tags, "plain"
+			var tags []string
 			if q.expr != nil {
-				tags, path = q.expr.positiveLeaves(), "expression"
+				tags = q.expr.positiveLeaves()
 			}
 			qs := QuotaStatus{
 				ID:            q.id,
 				Scope:         q.scope,
-				Path:          path,
 				HostTags:      strings.Join(hostCovered(tags, e.hostTags), ","),
 				State:         "enforcing",
 				ExpiresAt:     formatTime(q.deadline),

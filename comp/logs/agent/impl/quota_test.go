@@ -240,8 +240,8 @@ func TestQuotaStatusText(t *testing.T) {
 	var b bytes.Buffer
 	require.NoError(t, StatusProvider{}.Text(false, &b))
 	assert.Contains(t, b.String(), "Host tags for logs from web-1: env:prod,team:payments")
-	assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        Path: plain\n        From host tags: env:prod\n")
-	assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a OR team:b\n        Path: expression\n")
+	assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        From host tags: env:prod\n")
+	assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a OR team:b\n        State: enforcing")
 	assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[2]: \"team:c OR\": syntax")
 	t.Log(b.String())
 }

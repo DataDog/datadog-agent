@@ -140,8 +140,7 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 		return slices.ContainsFunc(n.kids, holds)
 	}
 	for _, q := range rs.quotas {
-		if q.expr == nil && !slices.ContainsFunc(q.tags, func(t string) bool { return !present(t) }) ||
-			q.expr != nil && holds(q.expr.root) {
+		if q.expr == nil || holds(q.expr.root) {
 			return q
 		}
 	}
