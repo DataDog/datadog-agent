@@ -16,7 +16,7 @@ engine-postgres = [
     "dep:postgres-openssl",
     "dep:postgres-protocol",
 ]
-engine-mysql = ["dep:mysql_async", "dep:mysql_common", "dep:tokio"]
+engine-mysql = ["dep:mysql_async", "dep:mysql_common", "dep:openssl", "dep:tokio"]
 
 [dependencies]
 anyhow.workspace = true

@@ -21,6 +21,7 @@ pub enum ClientError {
     Timeout,
     Protocol,
     Config,
+    Tls,
 }
 
 impl fmt::Display for MysqlError {
@@ -52,8 +53,9 @@ impl From<Error> for MysqlError {
                 };
             }
             Error::Io(IoError::Io(err)) => io_error(&err),
-            Error::Io(IoError::Tls(_)) | Error::Driver(DriverError::ConnectionClosed) => {
-                ClientError::Connection
+            Error::Driver(DriverError::ConnectionClosed) => ClientError::Connection,
+            Error::Io(IoError::Tls(_)) | Error::Driver(DriverError::NoClientSslFlagFromServer) => {
+                ClientError::Tls
             }
             Error::Driver(
                 DriverError::CantParseServerVersion { .. }
@@ -87,6 +89,7 @@ impl ClientError {
             Self::Timeout => "timeout waiting for server",
             Self::Protocol => "protocol error",
             Self::Config => "invalid connection settings",
+            Self::Tls => "TLS failure (handshake, certificate, or no TLS on the server)",
         }
     }
 }
@@ -160,7 +163,7 @@ mod tests {
             ),
             (
                 Error::Driver(DriverError::NoClientSslFlagFromServer),
-                "invalid connection settings",
+                "TLS failure (handshake, certificate, or no TLS on the server)",
             ),
         ];
         for (err, kind) in cases {
