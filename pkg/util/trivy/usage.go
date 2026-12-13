@@ -9,7 +9,9 @@ package trivy
 
 import (
 	"cmp"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -36,8 +38,8 @@ func componentRefs(bom *core.BOM) map[string][]string {
 // buildUsageIndex returns the usage index of the SBOM with the serial number
 // serial made of report, whose packages have the bom-refs refs before the
 // conversion that convertedRef applies.
-func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time) *usage.Index {
-	var b usage.Builder
+func buildUsageIndex(report *types.Report, refs map[string][]string, convertedRef func(string) string, serial string, scanStart, scanEnd time.Time, mergedSbin bool) *usage.Index {
+	b := usage.Builder{MergedSbin: mergedSbin}
 	shared := sharedPythonFiles(report)
 	for i := range report.Results {
 		result := &report.Results[i]
@@ -160,4 +162,29 @@ func outerArchive(p string) string {
 		}
 	}
 	return p[:end]
+}
+
+// mergesSbin reports whether the root at root links usr/sbin to bin, as Fedora
+// does from 42 on, so that the paths of packages under /usr/sbin run from
+// /usr/bin.
+func mergesSbin(root string) bool {
+	target, err := os.Readlink(filepath.Join(root, "usr", "sbin"))
+	if err != nil {
+		return false
+	}
+	target = filepath.Clean(target)
+	return target == "bin" || target == "/usr/bin"
+}
+
+// layersMergeSbin reports whether the image of layers, the bottom one first,
+// links usr/sbin to bin, as the top layer that holds usr/sbin tells.
+func layersMergeSbin(layers []string) bool {
+	for i := len(layers) - 1; i >= 0; i-- {
+		info, err := os.Lstat(filepath.Join(layers[i], "usr", "sbin"))
+		if err != nil {
+			continue
+		}
+		return info.Mode()&os.ModeSymlink != 0 && mergesSbin(layers[i])
+	}
+	return false
 }
