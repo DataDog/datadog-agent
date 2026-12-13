@@ -191,13 +191,14 @@ mod tests {
     use mysql_async::{Error, Opts, ServerError};
 
     use super::*;
-    use crate::config::Connection;
+    use crate::config::{Connection, SslMode};
 
     fn sub_task(timeout: Duration) -> SubTask {
         SubTask {
             connection: Connection {
                 host: "db.local".to_string(),
                 application_name: "datadog-agent".to_string(),
+                ssl: SslMode::Disable,
                 ..Default::default()
             },
             timeout,

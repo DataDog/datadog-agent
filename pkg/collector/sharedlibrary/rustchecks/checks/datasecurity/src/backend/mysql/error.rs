@@ -158,6 +158,10 @@ mod tests {
                 Error::Driver(DriverError::CleartextPluginDisabled),
                 "invalid connection settings",
             ),
+            (
+                Error::Driver(DriverError::NoClientSslFlagFromServer),
+                "invalid connection settings",
+            ),
         ];
         for (err, kind) in cases {
             assert_eq!(client_error(err), format!("mysql client error: {kind}"));
