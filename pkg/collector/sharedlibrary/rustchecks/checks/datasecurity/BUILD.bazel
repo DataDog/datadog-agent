@@ -7,7 +7,6 @@ _LINUX = ["@platforms//os:linux"]
 
 # Backend engines to compile in.
 _FEATURES = [
-    "engine-mysql",
     "engine-postgres",
 ]
 
