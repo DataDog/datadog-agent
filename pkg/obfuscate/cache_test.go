@@ -25,3 +25,12 @@ func TestNewObfuscatorCacheDefaultsStatsd(t *testing.T) {
 	defer o.Stop()
 	assert.NotNil(t, o.queryCache.statsd)
 }
+
+func TestNewObfuscatorCacheSmallMaxSize(t *testing.T) {
+	for _, size := range []int64{0, 1, 100, 329, 330} {
+		assert.NotPanics(t, func() {
+			o := NewObfuscator(Config{Cache: CacheConfig{Enabled: true, MaxSize: size}})
+			o.Stop()
+		}, "max_size %d", size)
+	}
+}

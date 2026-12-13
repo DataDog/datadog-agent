@@ -58,7 +58,7 @@ type cacheOptions struct {
 
 // newMeasuredCache returns a new measuredCache.
 func newMeasuredCache(opts cacheOptions) *measuredCache {
-	if !opts.On {
+	if !opts.On || opts.MaxSize <= 0 {
 		// a nil *ristretto.Cache is a no-op cache
 		return &measuredCache{}
 	}
@@ -68,7 +68,7 @@ func newMeasuredCache(opts cacheOptions) *measuredCache {
 		// that can be stored is calculated as opts.MaxSize / (10 + 320).
 		// The 320 bytes is the fixed size of the ObfuscatedQuery struct which is stored in the cache.
 		// Multiplying this maximum number by 10 (opts.MaxSize / 330 * 10) as per the ristretto documentation.
-		NumCounters: int64(opts.MaxSize / 330 * 10),
+		NumCounters: max(opts.MaxSize/330*10, 1),
 		BufferItems: 64,   // default recommended value
 		Metrics:     true, // enable hit/miss counters
 	}
