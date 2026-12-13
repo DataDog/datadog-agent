@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -97,22 +96,19 @@ func (c *fakeContainer) Layers() []ftypes.LayerPath {
 // is missing or closed to the Agent.
 func checkLayers(layers []string) error {
 	for _, layer := range layers {
-		f, err := os.Open(layer)
-		if err == nil {
-			_, err = f.ReadDir(1)
-			f.Close()
-		}
-		if err == nil || err == io.EOF {
-			continue
-		}
+		err := listDir(os.Open, layer)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("%w: %w", ErrLayerUnreadable, err)
 		}
-		return fmt.Errorf("unable to read image layer: %w", err)
+		if err != nil {
+			return fmt.Errorf("unable to read image layer: %w", err)
+		}
 	}
 	return nil
 }
 
+// scanOverlayFS scans the image of ctr, whose layer directories are layers,
+// the bottom one first.
 func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*Report, error) {
 	log.Debugf("Generating SBOM for image %s using overlayfs %+v", imgMeta.ID, layers)
 
@@ -128,5 +124,5 @@ func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftyp
 		return nil, fmt.Errorf("unable to scan overlayfs image, err: %w", err)
 	}
 
-	return c.buildReport(trivyReport, imgMeta.ID, fb, start)
+	return c.buildReport(trivyReport, imgMeta.ID, fb, start, layersMergeSbin(layers))
 }

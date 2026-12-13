@@ -300,18 +300,15 @@ func (s *linuxPrivateActionRunnerEnabledSuite) assertPrivilegedHelperUIDs() {
 
 func (s *linuxPrivateActionRunnerEnabledSuite) TestPrivateActionRunnerEnabledHostTag() {
 	fakeintake := s.Env().FakeIntake.Client()
+	hostname := s.Env().Agent.Client.Hostname()
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		hosts, err := fakeintake.GetHosts()
-		require.NoError(c, err)
-		require.NotEmpty(c, hosts, "no hosts have sent host-tags payloads yet")
-
-		for _, host := range hosts {
-			payloads, err := fakeintake.GetHostTags(host)
-			require.NoError(c, err)
-			require.NotEmpty(c, payloads, "no host-tags payloads for host %s", host)
-			assert.Contains(c, payloads[len(payloads)-1].HostTags, "private_action_runner_enabled:true")
-		}
+		payloads, err := fakeintake.GetHostTags(hostname)
+		require.NoError(c, err, "failed to fetch host-tags for %s", hostname)
+		require.NotEmpty(c, payloads, "no host-tags payloads for host %s", hostname)
+		tags := payloads[len(payloads)-1].HostTags
+		assert.Contains(c, tags, "private_action_runner_enabled:true",
+			"expected private_action_runner_enabled:true on host %s; got %v", hostname, tags)
 	}, 5*time.Minute, 10*time.Second, "Private Action Runner enabled host tag did not reach fakeintake")
 }
 

@@ -18,6 +18,7 @@
 #include "protocols/grpc/helpers.h"
 #include "protocols/http/classification-helpers.h"
 #include "protocols/http2/helpers.h"
+#include "protocols/quic/quic.h"
 #include "protocols/kafka/kafka-classification.h"
 #include "protocols/mongo/helpers.h"
 #include "protocols/mysql/helpers.h"
@@ -131,14 +132,26 @@ static __always_inline protocol_t classify_queue_protocols(struct __sk_buff *skb
 __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct __sk_buff *skb) {
     skb_info_t skb_info = {0};
     conn_tuple_t skb_tup = {0};
+    // The QUIC and TLS tail calls share one call site: each inlined site costs program size.
+    __u32 tail_prog = CLASSIFICATION_QUIC_PROG;
 
     // Exporting the conn tuple from the skb, alongside couple of relevant fields from the skb.
     if (!read_conn_tuple_skb(skb, &skb_info, &skb_tup)) {
         return;
     }
 
-    // We support non empty TCP payloads for classification at the moment.
-    if (!is_tcp(&skb_tup) || is_payload_empty(&skb_info)) {
+    if (is_payload_empty(&skb_info)) {
+        return;
+    }
+
+    if (!is_tcp(&skb_tup)) {
+        // UDP payloads go to the QUIC program, which matches a QUIC long header and copies a flow's Initials to
+        // userspace. It reads the header itself: a check here would cost this program's size (see classification_progs).
+        __u64 quic_enabled = 0;
+        LOAD_CONSTANT("quic_tls_tags_enabled", quic_enabled);
+        if (quic_enabled) {
+            goto tail_call;
+        }
         return;
     }
 
@@ -226,10 +239,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     if (!classification_ctx) {
         return;
     }
-    // The TLS tail calls share one call site: each inlined site costs program size.
-    __u32 tls_prog = CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG;
     if (continues_tls_hello) {
-        goto tls_tail_call;
+        tail_prog = CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG;
+        goto tail_call;
     }
 
     // Load information that will be later on used to route tail-calls
@@ -276,9 +288,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
             __u32 data_end = classification_ctx->skb_info.data_end;
             // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
-            tls_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
-                                                                               CLASSIFICATION_TLS_SERVER_PROG;
-            goto tls_tail_call;
+            tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
+                                                                                CLASSIFICATION_TLS_SERVER_PROG;
+            goto tail_call;
         }
         return;
     }
@@ -326,8 +338,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     classification_next_program(skb, classification_ctx);
     return;
 
- tls_tail_call:
-    bpf_tail_call_compat(skb, &classification_progs, tls_prog);
+ tail_call:
+    bpf_tail_call_compat(skb, &classification_progs, tail_prog);
 }
 
 // A ClientHello with a post-quantum key share is often longer than a segment. When its extensions continue in the
