@@ -30,7 +30,8 @@ Outputs in `--out_dir`:
 | `repo_mapping.json` | the main repository's apparent names, used to match the aspects' canonical labels to cquery's |
 | `inventory.json` | every external target with each file's licenses, permissive ones included |
 | `report.csv` | one row per (external target, licenses found, lowest in-repo target): copyleft, and declarations that disagree with the code |
-| `report.md` | the same rows for people, plus binary inputs that could not be scanned |
+| `spdx_and.csv` | one row per built file whose `SPDX-License-Identifier` joins licenses with AND, suspect ones first |
+| `report.md` | the same rows for people, plus the AND files and binary inputs that could not be scanned |
 | `report.html` | the same as one self-contained page, with a filter, ready to publish as a shareable page |
 
 ## How it works
@@ -63,7 +64,8 @@ Outputs in `--out_dir`:
 5. A `license()` declaration (in the `package_metadata` a rule's package sets) is the reviewed answer
    for that target, including which side of a dual license we use. cquery `--noimplicit_deps` keeps the
    `package_metadata` attribute value but not the edge, so the aspects in `declared.bzl` read them:
-   `bazel build <targets>` with `declared.ASPECT_FLAGS`. They walk the configured graph with
+   `bazel build <targets>` with `declared.ASPECT_FLAGS` and `--remote_download_outputs=toplevel`, so the
+   files are on disk even with `--config=rbe`. The run fails when a root has no file. They walk the configured graph with
    supply_chain_tools' traversal, as `license_csv` does, and write one `<root>.declared_licenses.json`
    per root that maps each target to its `package_metadata` and `license()` files. A declared target
    is reported only when:
@@ -74,6 +76,11 @@ Outputs in `--out_dir`:
      (`declared, file differs`). Files that inherit from a license file are covered by the declaration.
 
    An "-or-later" grant allows a later declared version (LGPL-2.0-or-later code under LGPL-2.1).
+   A file's SPDX expression is read as its list of licenses, so `MIT AND GPL-2.0-only` agrees with a
+   declared MIT the way `MIT OR GPL-2.0-only` does: our reviewed declaration wins. Files whose tag uses
+   AND are listed on their own instead (`spdx_and.csv`), whatever the target declares. AND says that every
+   license applies, so a permissive license joined with a copyleft one is marked suspect: either the tag
+   is wrong or the copyleft terms apply.
    Targets without a declaration (`not declared`) are reported as in steps 2 and 3. Today only
    hand-written `deps/` packages declare licenses: Go modules and Rust crates get a `package_metadata`
    with a purl and no `license()`.

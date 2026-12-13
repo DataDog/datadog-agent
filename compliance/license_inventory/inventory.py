@@ -34,7 +34,6 @@ import json
 import os
 import subprocess
 import sys
-import urllib.parse
 
 from compliance.license_inventory import declared as declared_lib
 from compliance.license_inventory import graph as graph_lib
@@ -84,7 +83,7 @@ class LicenseFileIndex:
         paths = []
         for name in primary or candidates:
             path = os.path.join(directory, name)
-            found, _ = licenses.scan_file(path, is_license_text=True)
+            found = licenses.scan_file(path, is_license_text=True).licenses
             paths.append(path)
             ids.update(found)
         return sorted(ids), paths
@@ -129,13 +128,16 @@ def scan(graph, roots):
 
 
 def _scan_one(label, path, index):
-    ids, binary = licenses.scan_file(path)
+    ids, binary, conjunctions = licenses.scan_file(path)
     if binary:
         return {"path": path, "licenses": [NOASSERTION], "source": "binary, not scanned"}
     if licenses.is_license_file_name(os.path.basename(path)):
         return {"path": path, "licenses": ids or [NOASSERTION], "source": "license file"}
     if ids:
-        return {"path": path, "licenses": ids, "source": "file"}
+        entry = {"path": path, "licenses": ids, "source": "file"}
+        if conjunctions:
+            entry["spdx_and"] = conjunctions
+        return entry
     root = repo_root(path, label)
     inherited, lic_paths = index.licenses_for_dir(os.path.dirname(path), root)
     if lic_paths:
@@ -191,7 +193,7 @@ def attach_declarations(units, declarations):
                 "label": d.label,
                 "licenses": d.kinds,
                 "text": d.text,
-                "text_licenses": licenses.scan_file(d.text_path, is_license_text=True)[0] if d.text_path else [],
+                "text_licenses": licenses.scan_file(d.text_path, is_license_text=True).licenses if d.text_path else [],
             }
             for d in declarations.for_target(name)
             if d.kinds
@@ -340,10 +342,54 @@ def unscanned_rows(edges, units):
     ]
 
 
+def is_suspect_conjunction(expr):
+    """True when an AND joins a permissive license and one that is only copyleft.
+
+    AND means every part applies to the file, so the permissive part grants nothing the
+    copyleft part does not already require. Either the tag is wrong, or the file is
+    under the copyleft license whatever we declared. A part that offers a choice
+    ('MIT OR GPL-2.0-only') counts as permissive when one of its choices is.
+    """
+    cats = [{licenses.classify(i) for i in part} for part in licenses.conjuncts(expr)]
+    copyleft = {licenses.STRONG_COPYLEFT, licenses.WEAK_COPYLEFT}
+    return any(licenses.PERMISSIVE in c for c in cats) and any(c and c <= copyleft for c in cats)
+
+
+def conjunction_rows(edges, units):
+    """One row per built file whose SPDX-License-Identifier joins licenses with AND.
+
+    A unit's license() declaration still decides its findings; these list the files
+    whose own tag says that more than one license applies, suspect ones first.
+    """
+    found = {}
+    for name, unit in units.items():
+        for label, entry in unit["files"].items():
+            for expr in entry.get("spdx_and", ()):
+                found.setdefault(name, []).append((label, expr))
+    includers = graph_lib.lowest_internal_includers(edges, found)
+    rows = []
+    for name, files in found.items():
+        declared = sorted({i for d in units[name].get("declared", ()) for i in d["licenses"]})
+        for label, expr in sorted(files):
+            rows.append(
+                {
+                    "external_target": name,
+                    "file": repo_relative_path(label),
+                    "expression": expr,
+                    "suspect": is_suspect_conjunction(expr),
+                    "declared": LICENSE_SEPARATOR.join(declared) or NOT_DECLARED,
+                    "in_repo_target": ", ".join(sorted(includers[name])) or "(none)",
+                }
+            )
+    rows.sort(key=lambda r: (not r["suspect"], r["external_target"], r["file"], r["expression"]))
+    return rows
+
+
 def write_outputs(out_dir, roots, edges, units, generated=None):
     os.makedirs(out_dir, exist_ok=True)
     rows = report_rows(edges, units)
     unscanned = unscanned_rows(edges, units)
+    conjunctions = conjunction_rows(edges, units)
 
     raw = {
         "roots": roots,
@@ -369,17 +415,23 @@ def write_outputs(out_dir, roots, edges, units, generated=None):
         w.writeheader()
         w.writerows(rows)
 
+    fields = ["external_target", "file", "expression", "suspect", "declared", "in_repo_target"]
+    with open(os.path.join(out_dir, "spdx_and.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(conjunctions)
+
     with open(os.path.join(out_dir, "report.md"), "w") as f:
-        f.write(render_markdown(roots, units, rows, unscanned))
+        f.write(render_markdown(roots, units, rows, unscanned, conjunctions))
 
     if generated is None:
         generated = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     with open(os.path.join(out_dir, "report.html"), "w") as f:
-        f.write(report_html.render(roots, units, rows, unscanned, generated))
+        f.write(report_html.render(roots, units, rows, unscanned, generated, conjunctions))
     return rows
 
 
-def render_markdown(roots, units, rows, unscanned):
+def render_markdown(roots, units, rows, unscanned, conjunctions=()):
     out = []
     out.append("# Non-permissive licenses in external dependencies\n")
     out.append("Roots: {}\n".format(", ".join(f"`{r}`" for r in roots)))
@@ -400,7 +452,10 @@ def render_markdown(roots, units, rows, unscanned):
     out.append(f"| targets with strong copyleft files | {by_cat[licenses.STRONG_COPYLEFT]} |")
     out.append(f"| targets with weak copyleft files | {by_cat[licenses.WEAK_COPYLEFT]} |")
     out.append(f"| targets with a license() declaration | {sum(1 for u in units.values() if u.get('declared'))} |")
-    out.append(f"| targets with unscanned binary files | {len(unscanned)} |\n")
+    out.append(f"| targets with unscanned binary files | {len(unscanned)} |")
+    out.append(
+        f"| files with AND in their SPDX tag (suspect) | {len(conjunctions)} ({sum(r['suspect'] for r in conjunctions)}) |\n"
+    )
 
     mismatches = [r for r in rows if r["status"] in MISMATCH_STATUSES]
     for cat, title in ((licenses.STRONG_COPYLEFT, "Strong copyleft"), (licenses.WEAK_COPYLEFT, "Weak copyleft")):
@@ -446,6 +501,32 @@ def render_markdown(roots, units, rows, unscanned):
             )
         out.append("")
 
+    out.append("## Files whose SPDX tag joins licenses with AND\n")
+    if not conjunctions:
+        out.append("None.\n")
+    else:
+        out.append(
+            "AND means every license applies to the file. A license() declaration still decides the "
+            "target's findings, so these are listed for review. A permissive license joined with a "
+            "copyleft one is suspect.\n"
+        )
+        out.append(
+            "| external target | file | expression | suspect | declared | lowest in-repo target |\n"
+            "|---|---|---|---|---|---|"
+        )
+        for r in conjunctions:
+            out.append(
+                "| `{}` | `{}` | {} | {} | {} | `{}` |".format(
+                    r["external_target"],
+                    r["file"],
+                    r["expression"],
+                    "yes" if r["suspect"] else "",
+                    r["declared"],
+                    r["in_repo_target"],
+                )
+            )
+        out.append("")
+
     out.append("## Binary inputs not scanned\n")
     if not unscanned:
         out.append("None.\n")
@@ -470,25 +551,50 @@ def _bazel_cwd():
     return os.environ.get("BUILD_WORKSPACE_DIRECTORY") or os.getcwd()
 
 
-def run_declarations_aspect(roots, bazel, bazel_args, out_dir):
+def run_declarations_aspect(roots, bazel, bazel_args, out_dir, execroot):
     """Builds the declared.bzl aspects on the roots. Returns the files they wrote."""
     bep = os.path.join(out_dir, "declared_bep.json")
-    cmd = [bazel, "build"] + roots + declared_lib.ASPECT_FLAGS + ["--build_event_json_file=" + bep] + bazel_args
+    # Our flags go last so that they win over a --config in bazel_args: the files must be
+    # on disk to be read, which --remote_download_minimal (as in --config=rbe) prevents.
+    cmd = (
+        [bazel, "build"]
+        + roots
+        + bazel_args
+        + declared_lib.ASPECT_FLAGS
+        + ["--remote_download_outputs=toplevel", "--build_event_json_file=" + bep]
+    )
     print("Running: " + " ".join(cmd), file=sys.stderr)
     subprocess.run(cmd, cwd=_bazel_cwd(), stdout=sys.stderr, check=True)
-    return aspect_outputs(bep)
+    found = aspect_outputs(bep, execroot)
+    missing = [p for p in found if not os.path.isfile(p)]
+    if len(found) < len(roots) or missing:
+        sys.exit(
+            "error: expected a {} file for each of the {} roots, found {} in {}{}. Without them every "
+            "target would be reported as not declared.".format(
+                declared_lib.ASPECT_OUTPUT_SUFFIX,
+                len(roots),
+                len(found) - len(missing),
+                bep,
+                "; not on disk: " + ", ".join(missing) if missing else "",
+            )
+        )
+    return found
 
 
-def aspect_outputs(bep_path):
-    """The files write_declarations wrote, from a build event JSON file."""
+def aspect_outputs(bep_path, execroot):
+    """The files write_declarations wrote, from a build event JSON file.
+
+    Paths come from each file's pathPrefix and name, relative to execroot, not from its
+    URI, which is a remote (bytestream://) one when the build used a remote cache.
+    """
     found = []
     with open(bep_path, encoding="utf-8") as f:
         for line in f:
             event = json.loads(line)
             for entry in event.get("namedSetOfFiles", {}).get("files", ()):
-                uri = entry.get("uri", "")
-                if uri.startswith("file://") and uri.endswith(declared_lib.ASPECT_OUTPUT_SUFFIX):
-                    found.append(urllib.parse.unquote(uri[len("file://") :]))
+                name = entry.get("name", "")
+                if name.endswith(declared_lib.ASPECT_OUTPUT_SUFFIX):
+                    found.append(os.path.join(execroot, *entry.get("pathPrefix", ()), name))
     return sorted(set(found))
 
 
@@ -548,12 +654,12 @@ def main(argv=None):
         file=sys.stderr,
     )
     edges, units = scan(graph, roots)
+    execroot = args.execroot or execution_root(args.bazel, bazel_args)
     if args.declarations:
         declaration_files = [_user_path(p) for p in args.declarations]
     else:
         os.makedirs(out_dir, exist_ok=True)
-        declaration_files = run_declarations_aspect(roots, args.bazel, bazel_args, out_dir)
-    execroot = args.execroot or execution_root(args.bazel, bazel_args)
+        declaration_files = run_declarations_aspect(roots, args.bazel, bazel_args, out_dir, execroot)
     if args.repo_mapping:
         with open(_user_path(args.repo_mapping), encoding="utf-8") as f:
             mapping = json.load(f)

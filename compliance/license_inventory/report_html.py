@@ -144,7 +144,7 @@ def _group_rows(rows):
     return groups
 
 
-def render(roots, units, rows, unscanned, generated):
+def render(roots, units, rows, unscanned, generated, conjunctions=()):
     """Returns the page. generated: a short date/time string shown on the page."""
     targets_by_cat = collections.defaultdict(set)
     for r in rows:
@@ -181,6 +181,7 @@ def render(roots, units, rows, unscanned, generated):
         ("Weak copyleft targets", len(targets_by_cat[licenses.WEAK_COPYLEFT]), "weak"),
         ("Targets with a license() declaration", sum(1 for u in units.values() if u.get("declared")), ""),
         ("Unscanned binary targets", len(unscanned), ""),
+        ("Files with AND in their SPDX tag", len(conjunctions), ""),
     ):
         out.append('<div class="stat {}"><dt>{}</dt><dd>{}</dd></div>'.format(cls, _e(label), f"{value:,}"))
     out.append("</dl>")
@@ -234,6 +235,42 @@ def render(roots, units, rows, unscanned, generated):
                 )
             )
         out.append("</tbody></table></div></section>")
+
+    suspect = sum(r["suspect"] for r in conjunctions)
+    out.append("<section>")
+    out.append(
+        '<h2>Files whose SPDX tag joins licenses with AND <span class="count" data-count-for="t-and" '
+        f'data-total="{len(conjunctions)}">{len(conjunctions)} rows</span></h2>'
+    )
+    if not conjunctions:
+        out.append('<p class="empty">None.</p>')
+    else:
+        out.append(
+            '<p class="lede">AND means every license applies to the file. A license() declaration still '
+            "decides the target's findings, so these files are listed for review. A permissive license "
+            "joined with a copyleft one is suspect: either the tag is wrong, or the copyleft license "
+            f"applies whatever we declared. {suspect} of these are suspect and listed first.</p>"
+        )
+        out.append('<div class="table-wrap"><table id="t-and"><thead><tr>')
+        out.append(
+            "<th>External target</th><th>File</th><th>Expression</th><th>Suspect</th><th>Declared</th>"
+            "<th>Lowest in-repo targets</th></tr></thead><tbody>"
+        )
+        for r in conjunctions:
+            out.append(
+                '<tr><td class="target mono">{}</td><td class="files mono">{}</td><td>{}</td><td>{}</td>'
+                "<td>{}</td><td>{}</td></tr>".format(
+                    _e(r["external_target"]),
+                    _e(r["file"]),
+                    _license_pills(", ".join(licenses.expression_ids(r["expression"])))
+                    + f'<div class="mono">{_e(r["expression"])}</div>',
+                    "yes" if r["suspect"] else "",
+                    _e(r["declared"]),
+                    _list_or_details(r["in_repo_target"].split(", "), "targets"),
+                )
+            )
+        out.append("</tbody></table></div>")
+    out.append("</section>")
 
     out.append("<section>")
     out.append(

@@ -39,6 +39,8 @@ class InventoryTest(unittest.TestCase):
         with open(os.path.join(ext, "blob.bin"), "wb") as f:
             f.write(b"\x7fELF\0\0\0")
         self.ext = ext
+        # Files added to @mixed//src:mixed by a test, as {name: text}.
+        self.extra_mixed = {}
 
     def _cquery(self):
         result = analysis_v2_pb2.CqueryResult()
@@ -65,7 +67,11 @@ class InventoryTest(unittest.TestCase):
         e = self.ext
         rule("//pkg:bin", deps=[("//pkg:lib", 1)], files=["@blob//:blob.bin", "//pkg:main.c"])
         rule("//pkg:lib", deps=[("@mixed//src:mixed", 1), ("@lgpl//:lgpl", 1)])
-        rule("@mixed//src:mixed", files=["@mixed//src:a.c", "@mixed//src:gpl.c"])
+        extra = sorted(self.extra_mixed)
+        for name in extra:
+            _write(os.path.join(e, "mixed+/src", name), self.extra_mixed[name])
+            src(f"@mixed//src:{name}", os.path.join(e, "mixed+/src", name))
+        rule("@mixed//src:mixed", files=["@mixed//src:a.c", "@mixed//src:gpl.c"] + [f"@mixed//src:{n}" for n in extra])
         # A GPL tool used only at build time must not be reported. --notool_deps leaves
         # it out of @lgpl's inputs; an exec-configured result is ignored too.
         rule("@lgpl//:lgpl", files=["@lgpl//:x.c"])
@@ -172,6 +178,102 @@ class InventoryTest(unittest.TestCase):
         self.assertIn(("@mixed//src:mixed", "GPL-2.0-or-later", inventory.DECLARED, "all 2 files"), rows)
         self.assertNotIn(inventory.FILE_DIFFERS, [r[2] for r in rows if r[0] == "@mixed//src:mixed"])
 
+    def test_and_expressions_are_listed_but_do_not_override_the_declaration(self):
+        self.extra_mixed = {
+            "dual.c": "// SPDX-License-Identifier: MIT AND GPL-2.0-only\n",
+            "both.c": "// SPDX-License-Identifier: Apache-2.0 AND MIT\n",
+            "choice.c": "// SPDX-License-Identifier: MIT OR GPL-2.0-only\n",
+        }
+        graph = graph_lib.Graph.from_cquery_result(self._cquery())
+        edges, units = inventory.scan(graph, ["//pkg:bin"])
+        inventory.attach_declarations(units, self._declarations("MIT", "LGPL-2.1-only"))
+        # The MIT declaration settles dual.c: only gpl.c is reported against it.
+        self.assertEqual(
+            [
+                (r["external_target"], r["files"])
+                for r in inventory.report_rows(edges, units)
+                if r["status"] == inventory.FILE_DIFFERS
+            ],
+            [("@mixed//src:mixed", "src/gpl.c")],
+        )
+        self.assertEqual(
+            [
+                (r["file"], r["expression"], r["suspect"], r["declared"], r["in_repo_target"])
+                for r in inventory.conjunction_rows(edges, units)
+            ],
+            [
+                ("src/dual.c", "MIT AND GPL-2.0-only", True, "MIT", "//pkg:lib"),
+                ("src/both.c", "Apache-2.0 AND MIT", False, "MIT", "//pkg:lib"),
+            ],
+        )
+        out = os.path.join(self.tmp, "out")
+        inventory.write_outputs(out, ["//pkg:bin"], edges, units)
+        with open(os.path.join(out, "spdx_and.csv")) as f:
+            self.assertEqual([r["file"] for r in csv.DictReader(f)], ["src/dual.c", "src/both.c"])
+        with open(os.path.join(out, "report.md")) as f:
+            self.assertIn("| `@mixed//src:mixed` | `src/dual.c` | MIT AND GPL-2.0-only | yes | MIT |", f.read())
+        with open(os.path.join(out, "report.html")) as f:
+            self.assertIn('<table id="t-and">', f.read())
+
+    def _main_running_bazel(self, bep_lines):
+        """Runs main() with a fake bazel whose aspect build writes bep_lines as its build event file."""
+        with open(os.path.join(self.tmp, "cquery.pb"), "wb") as f:
+            f.write(self._cquery().SerializeToString())
+        _write(os.path.join(self.tmp, "repo_mapping.json"), json.dumps({"": ""}))
+        bep_src = os.path.join(self.tmp, "bep.json")
+        _write(bep_src, "".join(json.dumps(line) + "\n" for line in bep_lines))
+        fake = os.path.join(self.tmp, "fake_bazel")
+        _write(
+            fake,
+            "#!/bin/sh\n"
+            'for a in "$@"; do case "$a" in --build_event_json_file=*) cp '
+            + bep_src
+            + ' "${a#--build_event_json_file=}";; esac; done\n',
+        )
+        os.chmod(fake, 0o755)
+        out = os.path.join(self.tmp, "out")
+        inventory.main(
+            [
+                "--target",
+                "//pkg:bin",
+                "--out_dir",
+                out,
+                "--cquery_output",
+                os.path.join(self.tmp, "cquery.pb"),
+                "--execroot",
+                self.tmp,
+                "--repo_mapping",
+                os.path.join(self.tmp, "repo_mapping.json"),
+                "--bazel",
+                fake,
+            ]
+        )
+        return out
+
+    def test_aspect_outputs_are_found_by_path_not_uri(self):
+        # A remote cache reports bytestream:// URIs; the file is read from its path under the execroot.
+        _write(
+            os.path.join(self.tmp, "bazel-out/k8-fastbuild/bin/pkg/bin.declared_licenses.json"),
+            json.dumps({"root": "@@//pkg:bin", "targets": {}, "kinds": {}}),
+        )
+        entry = {
+            "name": "pkg/bin.declared_licenses.json",
+            "uri": "bytestream://cache.example/blobs/abc/123",
+            "pathPrefix": ["bazel-out", "k8-fastbuild", "bin"],
+        }
+        out = self._main_running_bazel([{"namedSetOfFiles": {"files": [entry]}}])
+        with open(os.path.join(out, "report.csv")) as f:
+            self.assertEqual(len(list(csv.DictReader(f))), 2)
+
+    def test_missing_aspect_outputs_fail(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._main_running_bazel([{"namedSetOfFiles": {"files": []}}])
+        self.assertIn("not declared", str(cm.exception.code))
+        entry = {"name": "pkg/bin.declared_licenses.json", "pathPrefix": ["bazel-out", "gone", "bin"]}
+        with self.assertRaises(SystemExit) as cm:
+            self._main_running_bazel([{"namedSetOfFiles": {"files": [entry]}}])
+        self.assertIn("not on disk", str(cm.exception.code))
+
     def test_main_with_saved_cquery_and_relative_paths(self):
         with open(os.path.join(self.tmp, "cquery.pb"), "wb") as f:
             f.write(self._cquery().SerializeToString())
@@ -212,6 +314,16 @@ class InventoryTest(unittest.TestCase):
         graph = graph_lib.Graph.from_cquery_result(self._cquery())
         with self.assertRaises(ValueError):
             inventory.scan(graph, ["//nope:nope"])
+
+
+class SuspectConjunctionTest(unittest.TestCase):
+    def test_suspect(self):
+        self.assertTrue(inventory.is_suspect_conjunction("MIT AND GPL-2.0-only"))
+        self.assertTrue(inventory.is_suspect_conjunction("(MIT OR Apache-2.0) AND LGPL-2.1-or-later"))
+        # GPL is only one choice of its part, so nothing forces it.
+        self.assertFalse(inventory.is_suspect_conjunction("(MIT OR GPL-2.0-or-later) AND BSD-3-Clause"))
+        self.assertFalse(inventory.is_suspect_conjunction("Apache-2.0 AND MIT"))
+        self.assertFalse(inventory.is_suspect_conjunction("GPL-2.0-only AND LGPL-2.1-only"))
 
 
 class RepoRootTest(unittest.TestCase):
