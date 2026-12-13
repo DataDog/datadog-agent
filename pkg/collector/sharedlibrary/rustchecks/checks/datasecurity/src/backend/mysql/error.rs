@@ -5,7 +5,8 @@
 
 use std::{fmt, io};
 
-use mysql::{DriverError, Error};
+use mysql_async::{DriverError, Error, IoError};
+use mysql_common::proto::codec::error::PacketCodecError;
 
 /// A mysql error without its free-form text: server messages can echo the query or its values.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,38 +45,27 @@ impl std::error::Error for MysqlError {}
 impl From<Error> for MysqlError {
     fn from(err: Error) -> Self {
         let kind = match err {
-            Error::MySqlError(err) => {
+            Error::Server(err) => {
                 return Self::Server {
                     code: err.code,
                     sqlstate: err.state,
                 };
             }
-            Error::IoError(err) => io_error(&err),
-            // The codec wraps socket errors; its other errors are protocol errors.
-            Error::CodecError(err) => match std::error::Error::source(&err)
-                .and_then(|source| source.downcast_ref::<io::Error>())
-            {
-                Some(err) => io_error(err),
-                None => ClientError::Protocol,
-            },
-            Error::TlsError(_) | Error::DriverError(DriverError::CouldNotConnect(_)) => {
+            Error::Io(IoError::Io(err)) => io_error(&err),
+            Error::Io(IoError::Tls(_)) | Error::Driver(DriverError::ConnectionClosed) => {
                 ClientError::Connection
             }
-            Error::DriverError(DriverError::ConnectTimeout | DriverError::Timeout) => {
-                ClientError::Timeout
-            }
-            Error::DriverError(
-                DriverError::UnsupportedProtocol(_)
-                | DriverError::PacketOutOfSync
+            Error::Driver(
+                DriverError::CantParseServerVersion { .. }
+                | DriverError::PacketOutOfOrder
+                | DriverError::UnexpectedPacket { .. }
                 | DriverError::PacketTooLarge
-                | DriverError::Protocol41NotSet
-                | DriverError::UnexpectedPacket
-                | DriverError::CouldNotParseVersion
-                | DriverError::InvalidParsecSalt,
-            )
-            | Error::FromValueError(_)
-            | Error::FromRowError(_) => ClientError::Protocol,
-            Error::DriverError(_) | Error::UrlError(_) => ClientError::Config,
+                | DriverError::BadCompressedPacketHeader
+                | DriverError::InvalidParsecSalt
+                | DriverError::FromValue { .. }
+                | DriverError::FromRow { .. },
+            ) => ClientError::Protocol,
+            Error::Driver(_) | Error::Url(_) | Error::Other(_) => ClientError::Config,
         };
         Self::Client(kind)
     }
@@ -84,6 +74,8 @@ impl From<Error> for MysqlError {
 fn io_error(err: &io::Error) -> ClientError {
     match err.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => ClientError::Timeout,
+        // The codec's own errors (packet too large or out of sync), wrapped in an I/O error.
+        _ if err.get_ref().is_some_and(|e| e.is::<PacketCodecError>()) => ClientError::Protocol,
         _ => ClientError::Connection,
     }
 }
