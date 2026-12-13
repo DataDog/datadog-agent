@@ -78,48 +78,6 @@ func (rs *ruleSet) expire(now time.Time) *ruleSet {
 	return newRuleSet(rs.quotas, now, rs.hostname, rs.hostTags)
 }
 
-// quotaKey identifies a parsed quota: two with the same key are interchangeable.
-type quotaKey struct {
-	id, scope string
-	index     int
-	deadline  int64
-}
-
-func (q *quota) key() quotaKey {
-	return quotaKey{id: q.id, scope: q.scope, index: q.index, deadline: q.deadline.Unix()}
-}
-
-// reusable indexes the quotas of rs by key, or returns nil for a nil rs.
-func (rs *ruleSet) reusable() map[quotaKey]*quota {
-	if rs == nil {
-		return nil
-	}
-	m := make(map[quotaKey]*quota, len(rs.quotas))
-	for _, q := range rs.quotas {
-		m[q.key()] = q
-	}
-	return m
-}
-
-// sameLive reports whether rs is what newRuleSet would build from quotas, now, hostname and hostTags.
-func (rs *ruleSet) sameLive(quotas []*quota, now time.Time, hostname string, hostTags []string) bool {
-	if rs == nil || rs.hostname != hostname || !slices.Equal(rs.hostTags, hostTags) ||
-		len(rs.quotas) > 0 && !now.Before(rs.nextExpiry) {
-		return false
-	}
-	k := 0
-	for _, q := range quotas {
-		if q.expired(now) {
-			continue
-		}
-		if k == len(rs.quotas) || rs.quotas[k] != q {
-			return false
-		}
-		k++
-	}
-	return k == len(rs.quotas)
-}
-
 // defaultSeriesGrace is how long a removed quota's telemetry series outlive it. It spans several runs of the
 // telemetry check (every 15s by default), so the drops counted since its last run are still sent.
 const defaultSeriesGrace = time.Minute
@@ -197,18 +155,11 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 	}
 	e.lastSync = e.now()
 
-	prev := e.active.Load()
-	reuse := prev.reusable()
 	var quotas []*quota
 	stats := map[string]*quotaStats{}
 	for _, path := range slices.Sorted(maps.Keys(e.configs)) {
 		entry := e.configs[path]
-		for j, q := range entry.quotas {
-			// Keep the quota the active rule set already holds, so an unchanged config leaves it as is.
-			if old := reuse[q.key()]; old != nil {
-				q = old
-				entry.quotas[j] = old
-			}
+		for _, q := range entry.quotas {
 			if stats[q.id] == nil {
 				stats[q.id] = e.stats[q.id]
 				if r, ok := e.retired[q.id]; ok && stats[q.id] == nil {
@@ -222,9 +173,7 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 					}
 				}
 			}
-			if q.stats != stats[q.id] {
-				q.stats = stats[q.id]
-			}
+			q.stats = stats[q.id]
 			quotas = append(quotas, q)
 		}
 	}
@@ -235,9 +184,7 @@ func (e *Enforcer) update(configs map[string][]byte) map[string]error {
 		}
 	}
 	e.stats = stats
-	if !prev.sameLive(quotas, e.lastSync, e.hostname, e.hostTags) {
-		e.active.Store(newRuleSet(quotas, e.lastSync, e.hostname, e.hostTags))
-	}
+	e.active.Store(newRuleSet(quotas, e.lastSync, e.hostname, e.hostTags))
 	if e.advance(e.lastSync) && e.tickEvery > 0 && !e.ticking {
 		e.ticking = true
 		go e.runClock()

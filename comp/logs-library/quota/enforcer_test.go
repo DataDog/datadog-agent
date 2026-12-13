@@ -7,7 +7,6 @@ package quota
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -199,31 +198,6 @@ func TestUpdateReplacesConfigs(t *testing.T) {
 	_, configs := e.Status()
 	require.Len(t, configs, 1)
 	assert.Empty(t, configs[0].Quotas)
-}
-
-func TestUnchangedUpdateKeepsRuleSet(t *testing.T) {
-	now := t0
-	e := newTestEnforcer(&now)
-	cfg := snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:x"})
-	e.Update(map[string][]byte{"c": cfg, "d": []byte(`{"quotas":[]}`)})
-	rs := e.active.Load()
-	require.True(t, e.Check(newMsg("team:a")))
-
-	now = t0.Add(time.Second)
-	e.Update(map[string][]byte{"c": slices.Clone(cfg), "d": []byte(`{"quotas":[]}`)})
-	assert.Same(t, rs, e.active.Load(), "an identical config must not rebuild the rule set")
-	_, configs := e.Status()
-	assert.EqualValues(t, 1, configs[0].Quotas[0].DroppedEvents)
-	assert.Same(t, rs.quotas[0], e.configs["c"].quotas[0], "configs hold the active quotas")
-
-	e.Update(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:y"})})
-	rs2 := e.active.Load()
-	assert.NotSame(t, rs, rs2)
-	assert.Same(t, rs.quotas[0], rs2.quotas[0], "the unchanged quota is reused")
-
-	e.UpdateWithHostTags(map[string][]byte{"c": snap(t0.Add(time.Hour), []string{"team:a"}, []string{"env:prod OR app:y"})}, []string{"env:prod"}, "h")
-	assert.NotSame(t, rs2, e.active.Load(), "new host tags rebuild")
-	assert.True(t, e.Check(newMsg()))
 }
 
 func TestStats(t *testing.T) {
