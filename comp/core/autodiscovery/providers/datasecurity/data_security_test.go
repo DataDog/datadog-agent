@@ -139,7 +139,7 @@ const scanTaskPartialConfig = `{
       "sub_task_id": "sub-bad-platform",
       "query": "SELECT 1",
       "timeout_seconds": 30,
-      "entity": {"platform": "mysql", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "t"}
+      "entity": {"platform": "oracle", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "t"}
     }
   ]
 }`
@@ -185,6 +185,21 @@ func postgresIntegration() integration.Config {
 	return integration.Config{
 		Name:      postgresIntegrationName,
 		Instances: []integration.Data{integration.Data(postgresInstanceConfig)},
+	}
+}
+
+const mysqlInstanceConfig = `
+host: localhost
+username: datadog
+password: secret
+ssl:
+  ca: /etc/mysql/ca.pem
+`
+
+func mysqlIntegration() integration.Config {
+	return integration.Config{
+		Name:      "mysql",
+		Instances: []integration.Data{integration.Data(mysqlInstanceConfig)},
 	}
 }
 
@@ -241,6 +256,231 @@ func TestControllerDoesNotSubscribeWithoutPostgres(t *testing.T) {
 	assert.Zero(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should not subscribe without a postgres integration")
 }
 
+func TestBuildMySQLConnection(t *testing.T) {
+	e := entity{Platform: "mysql", Database: "shop", Table: "users"}
+	tests := []struct {
+		name       string
+		instance   map[string]any
+		enforceSSL bool
+		want       connection
+		wantErr    string
+	}{
+		{
+			name:     "default port and no TLS mapping",
+			instance: map[string]any{"host": "db", "username": "datadog", "password": "secret"},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "instance port",
+			instance: map[string]any{"host": "db", "port": 3307},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "legacy user and pass",
+			instance: map[string]any{"host": "db", "user": "legacy", "pass": "legacy-pw"},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "empty TLS mapping is no mapping",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:       "enforcing requires TLS with an empty mapping",
+			instance:   map[string]any{"host": "db", "ssl": map[string]any{}},
+			enforceSSL: true,
+			wantErr:    `unsupported platform "mysql"`,
+		},
+		{
+			name:     "CA verifies the host name by default",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "CA named system is a file path",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "system"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "empty CA verifies against the default CAs",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": ""}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "non-string CA fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": 123}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "non-mapping ssl fails",
+			instance: map[string]any{"host": "db", "ssl": true},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "null ssl is no mapping",
+			instance: map[string]any{"host": "db", "ssl": nil},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "CA without host name check",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "client certificate is forwarded",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"cert": "/c.pem", "key": "/k.pem", "password": "pw"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:       "enforcing requires TLS without a mapping",
+			instance:   map[string]any{"host": "db"},
+			enforceSSL: true,
+			wantErr:    `unsupported platform "mysql"`,
+		},
+		{
+			name:       "enforcing keeps a verifying mode",
+			instance:   map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
+			enforceSSL: true,
+			wantErr:    `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode true without CA verifies against the default CAs",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": true}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode strings are case-insensitive, optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "Required"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "optional"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode true keeps the CA mapping",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "yes"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode false with CA and no host name check requires TLS only",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false, "verify_mode": "NONE"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode false with CA and host name check fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": false}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode false without CA requires TLS only, check_hostname needs a CA",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"check_hostname": true, "verify_mode": "0"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "verify_mode int is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": 1}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "unknown verify_mode is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "CERT_NONE"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "capath fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "capath": "/certs"}},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "defaults_file fails",
+			instance: map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "empty defaults_file is unset",
+			instance: map[string]any{"host": "db", "defaults_file": ""},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+		{
+			name:     "socket-only instance fails",
+			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
+			wantErr:  `unsupported platform "mysql"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			instance, err := yaml.Marshal(tt.instance)
+			require.NoError(t, err)
+			c := &controller{
+				ac:         getMockedAutodiscovery(t, []integration.Config{{Name: "mysql", Instances: []integration.Data{instance}}}),
+				enforceSSL: tt.enforceSSL,
+			}
+			te := e
+			te.DatabaseHostName = instanceString(tt.instance, "host")
+			got, err := c.resolveConnection(te)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestControllerSubscribesWithMySQLOnly(t *testing.T) {
+	rc, _ := newTestController(t, []integration.Config{mysqlIntegration()})
+
+	assert.Zero(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should not subscribe with a mysql integration only")
+}
+
+func TestControllerSchedulesMySQLSubTasks(t *testing.T) {
+	const scanTask = `{
+  "task_id": "task-1",
+  "scanning_rules": [{"id": "rule-1", "pattern": "x"}],
+  "scan_data": [
+    {"sub_task_id": "sub-pg", "query": "SELECT 1", "timeout_seconds": 30,
+     "entity": {"platform": "postgres", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "users"}},
+    {"sub_task_id": "sub-mysql", "query": "SELECT * FROM ` + "`shop`.`users`" + `", "timeout_seconds": 30,
+     "entity": {"platform": "mysql", "database_cluster_name": "localhost:3306", "database_instance_name": "localhost:3306", "database_host_name": "localhost", "database": "shop", "schema": "shop", "table": "users"}},
+    {"sub_task_id": "sub-mysql-miss", "query": "SELECT 1", "timeout_seconds": 30,
+     "entity": {"platform": "mysql", "database_host_name": "127.0.0.1", "database": "shop", "schema": "shop", "table": "users"}}
+  ]
+}`
+	const want = `
+min_collection_interval: 0
+task_id: task-1
+scanning_rules:
+  - id: rule-1
+    pattern: x
+scan_data:
+  - sub_task_id: sub-pg
+    query: SELECT 1
+    timeout_seconds: 30
+    entity: {platform: postgres, database_cluster_name: "", database_instance_name: "", database_host_name: db-host, database: app, schema: public, table: users}
+    connection: {host: db-host, port: 5678, dbname: app, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/ssl/root.crt}
+`
+	rc, provider := newTestController(t, []integration.Config{postgresIntegration(), mysqlIntegration()})
+	changes := provider.(types.StreamingConfigProvider).Stream(context.Background())
+	receiveChanges(t, changes)
+
+	statuses := map[string]state.ApplyStatus{}
+	rc.Update(string(data.ProductDataSecurityDBScanTasks), map[string]state.RawConfig{"rc-1": rawScanTask("rc-1", scanTask)},
+		func(path string, status state.ApplyStatus) { statuses[path] = status })
+
+	assertConfigChangesEqual(t, integration.ConfigChanges{Schedule: []integration.Config{{
+		Name:      dataSecurityCheckName,
+		Instances: []integration.Data{integration.Data(want)},
+	}}}, receiveChanges(t, changes))
+	assert.Equal(t, map[string]state.ApplyStatus{"rc-1": {
+		State: state.ApplyStateError,
+		Error: `failed to build sub task "sub-mysql": unsupported platform "mysql"; ` +
+			`failed to build sub task "sub-mysql-miss": unsupported platform "mysql"`,
+	}}, statuses)
+}
+
 func TestControllerUpdate(t *testing.T) {
 	// wantScheduledConfig is the datasecurity check config the provider is expected to schedule
 	// for scanTaskConfig.
@@ -279,7 +519,7 @@ func TestControllerUpdate(t *testing.T) {
 			wantStatus: map[string]state.ApplyStatus{"rc-1": {
 				State: state.ApplyStateError,
 				Error: `failed to build sub task "sub-bad-host": postgres integration with host="unknown-host" not found; ` +
-					`failed to build sub task "sub-bad-platform": unsupported platform "mysql"`,
+					`failed to build sub task "sub-bad-platform": unsupported platform "oracle"`,
 			}},
 			// only sub-1 is scheduled
 			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}},
