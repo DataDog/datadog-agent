@@ -8,6 +8,7 @@ package bench
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -282,4 +283,43 @@ func TestLoadTestbenchLinearPipeline(t *testing.T) {
 	require.NotNil(t, settings.LinearPipeline.HoltResidual)
 	require.Equal(t, 15, settings.LinearPipeline.HoltResidual.WarmupPoints)
 	require.Equal(t, 25, settings.LinearPipeline.HoltResidual.ResidualWindow)
+}
+
+func TestEffectiveConfig_ObserverSchemaParity(t *testing.T) {
+	obsFields := jsonFieldNames(reflect.TypeFor[observerimpl.EffectiveObserverConfig]())
+	effFields := jsonFieldNames(reflect.TypeFor[EffectiveConfig]())
+	paramsFields := jsonFieldNames(reflect.TypeFor[TestbenchParamsFile]())
+
+	// allowed_types lives under replay.allowed_types in testbench configs.
+	delete(obsFields, "allowed_types")
+	for name := range obsFields {
+		require.True(t, effFields[name], "EffectiveConfig missing EffectiveObserverConfig JSON field %q", name)
+		require.True(t, paramsFields[name], "TestbenchParamsFile missing EffectiveObserverConfig JSON field %q", name)
+	}
+	require.Equal(t, effFields, paramsFields, "EffectiveConfig and TestbenchParamsFile JSON fields must match")
+	require.Equal(
+		t,
+		jsonFieldNames(reflect.TypeFor[EffectiveReplayConfig]()),
+		jsonFieldNames(reflect.TypeFor[ReplayParams]()),
+		"EffectiveReplayConfig and ReplayParams JSON fields must match",
+	)
+}
+
+func jsonFieldNames(rt reflect.Type) map[string]bool {
+	names := make(map[string]bool, rt.NumField())
+	for i := 0; i < rt.NumField(); i++ {
+		field := rt.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		tag := field.Tag.Get("json")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name != "" {
+			names[name] = true
+		}
+	}
+	return names
 }
