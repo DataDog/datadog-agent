@@ -1649,18 +1649,18 @@ func (at *ActivityTree) SyncLastSeen() {
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
-	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
-	// seen entry of a node, so map the IDs back to their tags once for the whole tree.
-	imageTags := make(map[uint64]string, len(at.imageTagIDs))
-	for i, entry := range at.imageTagIDs {
-		if entry.inUse {
-			imageTags[uint64(i)+1] = entry.tag
-		}
-	}
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
 	if len(filepathsInProcessCache) > 0 {
+		// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
+		// seen entry of a node, so map the IDs back to their tags once for the whole tree.
+		imageTags := make(map[uint64]string, len(at.imageTagIDs))
+		for i, entry := range at.imageTagIDs {
+			if entry.inUse {
+				imageTags[uint64(i)+1] = entry.tag
+			}
+		}
 		key := ImageProcessKey{ImageName: profileImageName}
 		now := time.Now()
 		for _, node := range at.ProcessNodes {
