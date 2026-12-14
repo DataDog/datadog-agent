@@ -100,6 +100,8 @@ dd_agent_go_test(
         "@org_golang_google_protobuf//types/known/timestamppb",
     ] + select({
         "@rules_go//go/platform:windows": [
+            "//comp/core/workloadmeta/def",
+            "//pkg/util/option",
             "@com_github_stretchr_testify//assert",
         ],
         "//conditions:default": [],
