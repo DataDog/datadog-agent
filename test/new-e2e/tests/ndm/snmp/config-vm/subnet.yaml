@@ -4,3 +4,5 @@ instances:
   - network_address: 127.0.0.0/30
     port: 1161
     community_string: "cisco-nexus"
+    # The Agent starts before the test runs the simulator: rescan often so the devices are found.
+    discovery_interval: 10
