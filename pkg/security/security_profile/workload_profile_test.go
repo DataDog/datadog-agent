@@ -80,10 +80,21 @@ func wpHeader(t *testing.T, p *profile.Profile, tag string) *profile.VersionCont
 	return ctx
 }
 
+// The comment at the start of a test draws the security profile it builds: its headers, one per image tag, and its tree, shared
+// by the image tags, one node per line below its parent (* process, / file or directory, ? DNS name, & socket family,
+// > bind, < connect, # syscall, ^ capability, ~ mount). The processes of the test container are /usr/bin/proc, or the
+// binary of the variant of an exec, below the container shim.
+
 // --- One profile per image name x image tag, one security profile per image name ---
 
 // The security profile is one per image name: it holds one header per image tag, and the profile of each tag.
 func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2
+	//	├─ header 7.4
+	//	└─ tree, shared by 7.2 and 7.4
+	//	   └─ * /usr/bin/known      7.2 7.4
+
 	m, _ := newWPManager(t)
 	now := time.Now()
 	p1 := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, now))
@@ -97,6 +108,11 @@ func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
 
 // A workload image that carries no tag is stored under latest.
 func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
+	//	security profile of the image
+	//	├─ header latest
+	//	└─ tree
+	//	   └─ * /usr/bin/known      latest
+
 	m, _ := newWPManager(t)
 	event := wpEvent(model.ExecEventType, wpTag1, time.Now())
 	event.ProcessCacheEntry.ContainerContext.Tags = []string{"image_name:" + testImageName}
@@ -107,6 +123,12 @@ func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
 // The tags of a header are the tags of the workloads that ran this profile. A string already present is not added
 // again, two values of the same name are both kept, and short_image is one of these tags.
 func TestWorkloadProfile_HeaderTags(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2               image_name, image_tag:7.2, short_image:redis, env:prod, env:staging
+	//	├─ header 7.4               image_name, image_tag:7.4, short_image:redis, env:dev
+	//	└─ tree
+	//	   └─ * /usr/bin/known      7.2 7.4
+
 	m, _ := newWPManager(t)
 	now := time.Now()
 	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, now, "short_image:redis", "env:prod"))
