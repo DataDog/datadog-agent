@@ -876,6 +876,101 @@ func TestStaleNamespaceSyncOneShotAndPreExistingCount(t *testing.T) {
 	assert.False(t, mr.hasPreExistingNamespaceMountsLocked(hostNs))
 }
 
+func TestProcfsSyncPreservesBtrfsBindRoot(t *testing.T) {
+	const (
+		hostNs       = uint32(4026531840)
+		containerNs  = uint32(4026532200)
+		containerPid = uint32(42)
+	)
+
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(containerPid), 10))
+	require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+	require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", containerNs), filepath.Join(pidDir, "ns", "mnt")))
+	// Kernel 5.3 (openSUSE 15.3) reports the full bind-mount subpath in subvol= and the subvolume
+	// anonymous device (0:53) instead of the btrfs superblock device (0:30) seen by eBPF.
+	mountInfo := "" +
+		"700 699 0:45 / / rw,relatime - overlay overlay rw\n" +
+		"701 700 0:53 /@/tmp/test-dir /tmp/test-dir rw,relatime - btrfs /dev/vda3 rw,space_cache,subvolid=264,subvol=/@/tmp/test-dir\n"
+	require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(mountInfo), 0o644))
+
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        700,
+		NamespaceInode: containerNs,
+		FSType:         "overlay",
+		MountPointStr:  "/",
+		Path:           "/",
+		RootStr:        "/",
+		Origin:         model.MountOriginPivotRoot,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        701,
+		NamespaceInode: containerNs,
+		ParentPathKey:  model.PathKey{MountID: 700},
+		Device:         30, // sb->s_dev (0:30), differs from mountinfo subvolume anon_dev (0:53)
+		FSType:         "btrfs",
+		MountPointStr:  "/tmp/test-dir",
+		RootStr:        "/test-dir",
+		Origin:         model.MountOriginEvent,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        702,
+		NamespaceInode: containerNs,
+		ParentPathKey:  model.PathKey{MountID: 701},
+		FSType:         "tmpfs",
+		MountPointStr:  "/test-dir/sub",
+		RootStr:        "/",
+		Origin:         model.MountOriginEvent,
+	}))
+	// Unrelated host mount triggers syncIfStaleNamespaceLocked when accessed by containerPid.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        10,
+		NamespaceInode: hostNs,
+		FSType:         "devpts",
+		MountPointStr:  "/",
+		Path:           "/",
+		Origin:         model.MountOriginProcfs,
+	}))
+	mr.SetPidMntNs(containerPid, containerNs)
+
+	// First procfs sync triggered by cross-namespace mount lookup.
+	_, _, _, err = mr.ResolveMountPath(10, containerPid)
+	require.NoError(t, err)
+
+	rootPath, _, _, err := mr.ResolveMountRoot(701, containerPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/test-dir", rootPath)
+
+	childPath, _, _, err := mr.ResolveMountPath(702, containerPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/tmp/test-dir/sub", childPath)
+
+	// A second procfs sync must still preserve the non-root btrfs RootStr.
+	mr.lock.Lock()
+	err = mr.syncPidProcfs(containerPid)
+	mr.lock.Unlock()
+	require.NoError(t, err)
+
+	rootPath, _, _, err = mr.ResolveMountRoot(701, containerPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/test-dir", rootPath)
+
+	// After explicit eviction (e.g. stale mount eviction), procfs sync uses the fresh entry.
+	require.NoError(t, mr.Delete(701, 0))
+	rootPath, _, _, err = mr.ResolveMountRoot(701, containerPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/", rootPath)
+}
+
 func BenchmarkGetParentPath(b *testing.B) {
 	// Create mount resolver
 	mr, _ := NewResolver(nil, nil, ResolverOpts{})

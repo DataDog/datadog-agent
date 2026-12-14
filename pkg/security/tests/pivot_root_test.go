@@ -65,8 +65,21 @@ func TestPivotRoot(t *testing.T) {
 
 		err = test.GetProbeEvent(func() error {
 			done := make(chan error, 1)
-			go func() {
+			var runPivotRoot func()
+			runPivotRoot = func() {
 				runtime.LockOSThread()
+				if unix.Gettid() == os.Getpid() {
+					// Keep m0 occupied until a worker OS thread finishes so /proc/<pid>/mountinfo
+					// stays in the host mount namespace for subsequent subtests.
+					childDone := make(chan struct{})
+					go func() {
+						defer close(childDone)
+						runPivotRoot()
+					}()
+					<-childDone
+					runtime.UnlockOSThread()
+					return
+				}
 				// pivot_root leaves the thread in a dirty state (different root fs),
 				// so we intentionally skip UnlockOSThread on the success path.
 				// Go runtime will terminate the OS thread when this goroutine exits.
@@ -91,7 +104,8 @@ func TestPivotRoot(t *testing.T) {
 
 				unix.Unmount("/old", unix.MNT_DETACH)
 				done <- nil
-			}()
+			}
+			go runPivotRoot()
 			return <-done
 		}, func(event *model.Event) bool {
 			if event.GetType() != "pivot_root" {

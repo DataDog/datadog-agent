@@ -187,6 +187,7 @@ func (mr *Resolver) prepareSyncMount(sm *model.Mount) {
 	if !ok || existing == nil {
 		return
 	}
+	preserveBtrfsBindRoot(existing, sm)
 	if sameMountInstance(existing, sm) {
 		if sm.MountIDUnique == 0 {
 			sm.MountIDUnique = existing.MountIDUnique
@@ -522,6 +523,38 @@ func baseFSType(fsType string) string {
 	return base
 }
 
+func isSnapshotOrigin(origin model.MountOrigin) bool {
+	return origin == model.MountOriginProcfs || origin == model.MountOriginListmount
+}
+
+// On kernels with the btrfs mountinfo subvol bug (e.g. Linux 5.3 / openSUSE 15.3),
+// mountinfo reports the full bind-mount subpath in subvol=, causing newMountFromMountInfo
+// to trim RootStr to "/". Preserve a cached non-root btrfs RootStr when procfs re-snapshots
+// the same mount.
+func preserveBtrfsBindRoot(existing, sm *model.Mount) {
+	if sm.Origin != model.MountOriginProcfs || baseFSType(sm.FSType) != "btrfs" || sm.RootStr != "/" {
+		return
+	}
+	if baseFSType(existing.FSType) != "btrfs" || existing.RootStr == "" || existing.RootStr == "/" {
+		return
+	}
+	if existing.MountIDUnique != 0 && sm.MountIDUnique != 0 && existing.MountIDUnique != sm.MountIDUnique {
+		return
+	}
+	if existing.NamespaceInode != 0 && sm.NamespaceInode != 0 && existing.NamespaceInode != sm.NamespaceInode {
+		return
+	}
+	if existing.ParentPathKey.MountID != 0 && sm.ParentPathKey.MountID != 0 && existing.ParentPathKey.MountID != sm.ParentPathKey.MountID {
+		return
+	}
+	if existing.Path != "" && sm.Path != "" && existing.Path != sm.Path {
+		if sm.Path == "/" || !strings.HasSuffix(existing.Path, sm.Path) {
+			return
+		}
+	}
+	sm.RootStr = existing.RootStr
+}
+
 // sameMountInstance reports whether a and b describe the same kernel mount.
 // Zero or empty fields mean "unknown" (e.g. MountIDUnique == 0 on procfs or pre-6.8 kernels)
 // and are skipped so the comparison falls back to the remaining populated attributes.
@@ -532,10 +565,14 @@ func sameMountInstance(a, b *model.Mount) bool {
 	if a.NamespaceInode != 0 && b.NamespaceInode != 0 && a.NamespaceInode != b.NamespaceInode {
 		return false
 	}
-	if a.Device != 0 && b.Device != 0 && a.Device != b.Device {
+	aFS := baseFSType(a.FSType)
+	bFS := baseFSType(b.FSType)
+	if aFS != "" && bFS != "" && aFS != bFS {
 		return false
 	}
-	if a.FSType != "" && b.FSType != "" && baseFSType(a.FSType) != baseFSType(b.FSType) {
+	// On btrfs, eBPF reads sb->s_dev while procfs/listmount report the subvolume's anonymous dev.
+	btrfsMixedOrigin := aFS == "btrfs" && bFS == "btrfs" && isSnapshotOrigin(a.Origin) != isSnapshotOrigin(b.Origin)
+	if !btrfsMixedOrigin && a.Device != 0 && b.Device != 0 && a.Device != b.Device {
 		return false
 	}
 	if a.RootStr != "" && b.RootStr != "" && a.RootStr != b.RootStr {
@@ -583,6 +620,7 @@ func (mr *Resolver) insert(m *model.Mount) {
 
 	invalidateChildrenPath := false
 	if prev, ok := mr.mounts.Get(m.MountID); prev != nil && ok {
+		preserveBtrfsBindRoot(prev, m)
 		if sameMountInstance(prev, m) {
 			if m.MountIDUnique == 0 {
 				m.MountIDUnique = prev.MountIDUnique
