@@ -386,15 +386,12 @@ __maybe_unused static __always_inline void set_tls_version_from_record(classific
 // end_tls_hello_continuation_truncated ends a continued hello as truncated. The cipher suite and group carried for a
 // ServerHello are published: its first segment read them, and only the version is missing.
 __maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, __u16 cipher_suite, bool server_hello) {
-    if (server_hello && (key_exchange_group != 0 || cipher_suite != 0)) {
-        tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-        if (tags) {
-            if (key_exchange_group != 0) {
-                tags->key_exchange_group = key_exchange_group;
-            }
-            if (cipher_suite != 0) {
-                tags->cipher_suite = cipher_suite;
-            }
+    if (server_hello) {
+        tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+        if (wrapper) {
+            tls_info_t hello = {0};
+            hello.key_exchange_group = key_exchange_group;
+            publish_server_hello(wrapper, cipher_suite, &hello);
         }
     }
     end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED);
@@ -615,27 +612,25 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     // As in parse_client_hello and parse_server_hello_version: the walk only reaches the extensions of a hello whose
     // legacy version is TLS 1.2.
     bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
-    tls_info_t *tags = NULL;
+    tls_info_wrapper_t *wrapper = NULL;
     if (status != TLS_HELLO_MALFORMED) {
-        tags = __get_tls_enhanced_tags(&normalized_tup);
+        wrapper = __get_tls_enhanced_tags_wrapper(&normalized_tup);
     }
-    if (tags && server_hello && status == TLS_HELLO_PARSED && supported_versions_found &&
+    tls_info_t *tags = wrapper ? &wrapper->info : NULL;
+    if (wrapper && server_hello && status == TLS_HELLO_PARSED && supported_versions_found &&
         found.chosen_version != TLS_VERSION13) {
         // As in parse_server_hello_version: a ServerHello can only select TLS 1.3 in supported_versions, so one that
         // selects anything else is not a real one, and publishes nothing.
         status = TLS_HELLO_MALFORMED;
-    } else if (tags && server_hello) {
+    } else if (wrapper && server_hello) {
         // The cipher suite and group read in the first segment, and a group read in a later one, were carried until
         // now.
-        if (resume.cipher_suite != 0) {
-            tags->cipher_suite = resume.cipher_suite;
-        }
-        if (found.key_exchange_group != 0) {
-            tags->key_exchange_group = found.key_exchange_group;
-        }
+        tls_info_t hello = {0};
+        hello.key_exchange_group = found.key_exchange_group;
         if (status == TLS_HELLO_PARSED) {
-            tags->chosen_version = supported_versions_found ? found.chosen_version : TLS_VERSION12;
+            hello.chosen_version = supported_versions_found ? found.chosen_version : TLS_VERSION12;
         }
+        publish_server_hello(wrapper, resume.cipher_suite, &hello);
     } else if (tags && (status == TLS_HELLO_PARSED || partial_versions)) {
         if (!supported_versions_found) {
             set_tls_offered_version(&found, TLS_VERSION12);
