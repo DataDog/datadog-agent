@@ -121,7 +121,7 @@ func TestExcludeEndpoint(t *testing.T) {
 
 func TestExclusionChangeThroughController(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
-	dispatcher := newDispatcher(fakeTagger)
+	dispatcher := newDispatcher(fakeTagger, nil)
 
 	synctest.Test(t, func(t *testing.T) {
 		controller := adscheduler.NewControllerAndStart()
