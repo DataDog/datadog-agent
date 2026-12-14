@@ -237,6 +237,8 @@ func TestRunnerCredentialAllowedActions(t *testing.T) {
 		{name: "implicit script enrichment", policy: "[com.datadoghq.script.run]", bundle: "com.datadoghq.script", action: "enrichScript", allowed: true},
 		{name: "implicit remote action connection test", policy: "[com.datadoghq.remoteaction.datadogagent.getStatus]", bundle: "com.datadoghq.remoteaction", action: "testConnection", allowed: true},
 		{name: "implicit encryption preparation", policy: "[com.datadoghq.remoteaction.datadogagent.getStatus]", bundle: "com.datadoghq.remoteaction.internal", action: "prepareEncryption", allowed: true},
+		{name: "implicit HTTP encryption preparation", policy: "[com.datadoghq.http.rawRequest]", bundle: "com.datadoghq.remoteaction.internal", action: "prepareEncryption", allowed: true},
+		{name: "similar integration denies encryption preparation", policy: "[com.datadoghq.httpother.request]", bundle: "com.datadoghq.remoteaction.internal", action: "prepareEncryption"},
 		{name: "empty denies connection test", policy: "[]", bundle: "com.datadoghq.mongodb", action: "testConnection"},
 		{name: "unrelated connection test", policy: "[com.datadoghq.mongodb.find]", bundle: "com.datadoghq.gitlab.users", action: "testConnection"},
 		{name: "case sensitive", policy: "[com.datadoghq.mongodb.find]", bundle: "com.datadoghq.mongodb", action: "Find"},

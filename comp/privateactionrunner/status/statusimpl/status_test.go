@@ -89,6 +89,7 @@ func TestStatusActionsAllowlist(t *testing.T) {
 			expected: []string{
 				"com.datadoghq.http.request",
 				"com.datadoghq.http.testConnection",
+				"com.datadoghq.remoteaction.internal.prepareEncryption",
 				"com.datadoghq.script.enrichScript",
 				"com.datadoghq.script.runPredefinedScript",
 				"com.datadoghq.script.testConnection",
@@ -97,7 +98,7 @@ func TestStatusActionsAllowlist(t *testing.T) {
 		{
 			name:      "malformed entries",
 			allowlist: []string{"*", "request", "", ".request", "com.datadoghq.http.", "com.datadoghq.http.request"},
-			expected:  []string{"com.datadoghq.http.request", "com.datadoghq.http.testConnection"},
+			expected:  []string{"com.datadoghq.http.request", "com.datadoghq.http.testConnection", "com.datadoghq.remoteaction.internal.prepareEncryption"},
 		},
 		{
 			name:      "only malformed entries",
