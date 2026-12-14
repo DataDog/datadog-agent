@@ -150,6 +150,28 @@ onto the VM gets the new one on its next `up`, which then asks for a `deploy`, a
 There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
 (see [Custom AMIs](custom-amis.md)).
 
+### Profiles
+
+`up --profile <name>` gives the environment the shape of a kind of node staging runs; the state file keeps it, so a
+later `up` without `--profile` leaves it as it is, `--profile none` removes it, and changing it recreates the kind
+cluster. `deploy` and `iterate` then install the Agent with the Datadog Operator, with the profile's `DatadogAgent`
+under `--datadog-agent`; `repro` keeps its Helm scenarios.
+
+| Profile | Nodes | Agent | Modeled on |
+| --- | --- | --- | --- |
+| `dense-node-oom` | A kind worker node, labeled `staging-lite/profile=dense-node-oom`, which runs the workloads. Its kubelet reserves no memory, as on large nodes where the system's share is small: its pods can request all of the VM's, which also runs the control plane and fakeintake, so they can run it out. The kernel's OOM killer then only picks among the pods' processes, as the kubelet gives them an `oom_score_adj` near 1000, and scores them as on such a node: by how far each one uses more memory than its container requests. A reservation would cap the pods' cgroup below the capacity the kubelet computes `oom_score_adj` from, and shrink the weight of the requests | system-probe with NPM (conntrack, DNS stats), CWS (network, sent from system-probe), compliance, the OOM kill and TCP queue length checks and the eBPF check; the Agent Data Plane for DogStatsD; and the container resources of those nodes: memory requests of 32 to 58 MiB under limits of 0.5 to 4 GiB | Staging's dense shared compute clusters: nodes full of services, mostly Rapid Go services, and the Agent the Operator installs there |
+
+```bash
+staging-lite up --name oom --profile dense-node-oom
+staging-lite deploy --name oom                      # the Operator, with the profile's DatadogAgent
+staging-lite workload up --name oom dense-node-oom
+staging-lite workload check --name oom dense-node-oom
+```
+
+The workload keeps the node out of memory: run `workload down` before a `deploy`, whose pods couldn't start
+otherwise, then `workload up` again. `check` looks at the node Agent only: the Operator and the Cluster Agent, which can also be
+OOM-killed on that node, keep their own resources whatever the node Agent's.
+
 ## Seeing the data in dddev
 
 `up --dddev` makes the environment's fakeintake forward everything it receives to the
@@ -231,6 +253,7 @@ returns before its client times out. `--no-flush` keeps what it has (`staging-li
 | `zookeeper` | integrations | ZooKeeper with a client, and the zk check | 8 of 39 |
 | `etcd` | integrations | etcd with a client, and the etcd check on its OpenMetrics endpoint | 8 of 39 |
 | `postgres` | integrations | PostgreSQL with pgbench, and the postgres check with a `pg_monitor` user | 7 of 39, and the third source of staging's log volume |
+| `dense-node-oom` | nodes | 30 Burstable pods on the `dense-node-oom` profile's worker node (it needs that profile), which each hold 32 MiB more than the 1 GiB they request: less than the Agent's containers, which request a few dozen MiB and use a hundred or more. Together they exhaust the VM's memory, and the kernel's OOM killer picks the pods' process furthest above its request. `check` reads the kubelet's container statuses, as the Agent can't report the kill of its own processes: it fails as soon as a node Agent container was OOM-killed or restarted during the check, or a node Agent pod replaced, and passes once workload containers were OOM-killed, and none of the Agent's for two minutes with a ready node Agent on their node. The Agent the profile deploys fails it, as on those nodes; larger memory requests for the Agent's containers (a `--datadog-agent` overlay) make it pass | A full node of staging's dense shared compute clusters, where the OOM killer picks the Agent's containers, whose small memory requests leave them the furthest above theirs |
 
 The staging figures come from the Agents' own telemetry on staging (`datadog.trace_agent.receiver.spans_received`
 by `lang`, `datadog.dogstatsd.client.metrics` by `client` and `client_transport`, and the clusters running each
@@ -240,8 +263,9 @@ doesn't open by default.
 
 To add a workload, create `test/e2e-framework/cmd/staging-lite/workloads/<name>/` with:
 
-- `workload.yaml`: its `category`, `summary`, what it stands for on `staging`, its `source`, and its `evidence` (the
-  `metrics` fakeintake must have, a `traceService` with spans, or a `logService` with logs);
+- `workload.yaml`: its `category`, `summary`, what it stands for on `staging`, its `source`, the `profile` it needs if
+  any, and its `evidence` (the `metrics` fakeintake must have, a `traceService` with spans, or a `logService` with
+  logs, or `oomKills`, which reads whom the kernel's OOM killer picked from the kubelet's container statuses);
 - `manifests.yaml`: the objects `up` applies, without a namespace;
 - optionally `build/`, the context of an image built on the kind VM, tagged with a hash of its content and named
   `${IMAGE}` in the manifests. Name Go files `.go.txt`, so that the e2e-framework module doesn't compile them.

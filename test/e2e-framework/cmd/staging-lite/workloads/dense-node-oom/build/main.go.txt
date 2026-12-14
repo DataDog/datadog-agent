@@ -1,0 +1,38 @@
+// memhog reaches HOLD_MIB of resident memory at RAMP_MIB_PER_SEC, then holds it: its pods request a little
+// less than that, as most services of a dense node use a little more memory than they request.
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+func env(name string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(name)); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+func main() {
+	hold, ramp := env("HOLD_MIB", 1056), env("RAMP_MIB_PER_SEC", 32)
+	var chunks [][]byte
+	for len(chunks) < hold {
+		for i := 0; i < ramp && len(chunks) < hold; i++ {
+			chunk := make([]byte, 1<<20)
+			// Touch every page, so the memory is resident, not only reserved.
+			for j := 0; j < len(chunk); j += 4096 {
+				chunk[j] = 1
+			}
+			chunks = append(chunks, chunk)
+		}
+		time.Sleep(time.Second)
+	}
+	fmt.Printf("holding %d MiB\n", len(chunks))
+	for {
+		time.Sleep(time.Minute)
+		chunks[0][0]++
+	}
+}

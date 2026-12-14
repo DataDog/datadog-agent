@@ -1,0 +1,60 @@
+# The node Agent of staging's dense shared compute clusters, with the Datadog Operator: the features of their
+# DatadogAgent that run on a node, and the container resources of its node Agent. Each container requests a
+# few dozen MiB under a limit of several GiB, so the kernel's OOM killer, which picks the process furthest
+# above its memory request, prefers the Agent's containers when the node's pods run out of memory.
+spec:
+  features:
+    npm:
+      enabled: true
+      enableConntrack: true
+      collectDNSStats: true
+    cws:
+      enabled: true
+      directSendFromSystemProbe: true
+      network:
+        enabled: true
+      syscallMonitorEnabled: false
+    cspm:
+      enabled: true
+      runInSystemProbe: true
+      checkInterval: 20m
+    oomKill:
+      enabled: true
+    tcpQueueLength:
+      enabled: true
+    ebpfCheck:
+      enabled: true
+    dataPlane:
+      enabled: true
+      dogstatsd:
+        enabled: true
+    dogstatsd:
+      originDetectionEnabled: true
+      tagCardinality: orchestrator
+    apm:
+      enabled: true
+    liveContainerCollection:
+      enabled: true
+    logCollection:
+      enabled: true
+      containerCollectAll: true
+      openFilesLimit: 750
+  override:
+    nodeAgent:
+      containers:
+        agent:
+          resources:
+            requests: {cpu: 150m, memory: 58Mi}
+            limits: {cpu: "2", memory: 4000Mi}
+        trace-agent:
+          resources:
+            requests: {cpu: "0", memory: 40Mi}
+            limits: {cpu: "2", memory: 500Mi}
+        system-probe:
+          resources:
+            requests: {cpu: "0", memory: 58Mi}
+            limits: {cpu: 400m, memory: 2000Mi}
+        agent-data-plane:
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 1200m, memory: 2560Mi}

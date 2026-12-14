@@ -164,10 +164,11 @@ func NewKindClusterWithConfig(env config.Env, vm *remote.Host, name, kubeVersion
 			nodeImage = fmt.Sprintf("%s/%s:%s", env.InternalDockerhubMirror(), kindNodeImageName, kindVersionConfig.NodeImageVersion)
 		}
 		log.Printf("[INFO] Resolved node image url: %s", nodeImage)
+		createScript := pulumi.Sprintf("%s create cluster --name %s --config %s --image %s --wait %s", kindBinary, kindClusterName, clusterConfigFilePath, nodeImage, kindReadinessWait)
 		createCluster, err := runner.Command(
 			commonEnvironment.CommonNamer().ResourceName("kind-create-cluster"),
 			&command.Args{
-				Create:   pulumi.Sprintf("%s create cluster --name %s --config %s --image %s --wait %s", kindBinary, kindClusterName, clusterConfigFilePath, nodeImage, kindReadinessWait),
+				Create:   createScript,
 				Delete:   pulumi.Sprintf("%s delete cluster --name %s", kindBinary, kindClusterName),
 				Triggers: pulumi.Array{pulumi.String(kindConfig)},
 			},
@@ -183,6 +184,9 @@ func NewKindClusterWithConfig(env config.Env, vm *remote.Host, name, kubeVersion
 				Create: pulumi.Sprintf("%s get kubeconfig --name %s", kindBinary, kindClusterName),
 				// It holds the cluster admin's private key.
 				SecretStdout: true,
+				// What replaces the cluster, which then has new certificates: the kubeconfig must be read again,
+				// or later commands get "the server has asked for the client to provide credentials".
+				Triggers: pulumi.Array{createScript, pulumi.String(kindConfig)},
 			},
 			utils.MergeOptions(opts, utils.PulumiDependsOn(createCluster))...,
 		)
