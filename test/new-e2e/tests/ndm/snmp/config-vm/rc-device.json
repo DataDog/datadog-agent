@@ -1,5 +1,6 @@
 {
   "snmp": {
+    "init_config": {"device_tags_source": "agent"},
     "instances": [
       {"ip_address": "127.0.0.1", "port": 1161, "cred_id": "e2e-cisco-nexus"}
     ]

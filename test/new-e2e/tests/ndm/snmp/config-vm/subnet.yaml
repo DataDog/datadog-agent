@@ -1,5 +1,7 @@
 init_config:
   loader: core
+  # Stamp the device tags on the metrics: the test tells the devices and their source apart by them.
+  device_tags_source: agent
 instances:
   - network_address: 127.0.0.0/30
     port: 1161
