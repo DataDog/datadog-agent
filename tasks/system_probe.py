@@ -1483,8 +1483,9 @@ def ninja_add_dyninst_test_programs(
     # the go.mod file.
     with ctx.cd(progs_path):
         # Disable buildvcs to avoid attempting to invoke git, which can be
-        # slow in VMs and we don't need it for our tests.
-        list_cmd = f"go list -buildvcs=false -mod=readonly -test -f '{list_format}' {tags_flag} ./..."
+        # slow in VMs and we don't need it for our tests. Omit -test: it would
+        # list each test binary as a "<pkg>.test" main package to build.
+        list_cmd = f"go list -buildvcs=false -mod=readonly -f '{list_format}' {tags_flag} ./..."
         # Disable GOWORK because our testprogs go.mod isn't listed there.
         env = {"GOWORK": "off"}
         res = ctx.run(list_cmd, hide=True, env=env)
