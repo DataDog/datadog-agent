@@ -858,3 +858,36 @@ func TestDelConfigsBatchDoesNotLeakContainerCollectAll(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessUpdatedService(t *testing.T) {
+	tpl := integration.Config{Name: "redis", ADIdentifiers: []string{"redis"}, Instances: []integration.Data{integration.Data(`{}`)}}
+
+	for _, tc := range []struct {
+		name            string
+		metricsExcluded bool
+	}{
+		{name: "same exclusion"},
+		{name: "metrics exclusion changed", metricsExcluded: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var published []integration.ConfigChanges
+			cm := newReconcilingConfigManager(&MockSecretResolver{}, nil, nil, nil, nil, func(changes integration.ConfigChanges, _ map[checkid.ID]checkid.ID) {
+				published = append(published, changes)
+			})
+
+			old := &dummyService{ID: "redis-1", ADIdentifiers: []string{"redis"}}
+			svc := &dummyService{ID: "redis-1", ADIdentifiers: []string{"redis"}, MetricsExcluded: tc.metricsExcluded}
+			cm.processNewConfig(tpl)
+			cm.processNewService(old)
+			published = nil
+
+			cm.processUpdatedService(old, svc)
+
+			require.Len(t, published, 1)
+			require.Len(t, published[0].Unschedule, 1)
+			require.Len(t, published[0].Schedule, 1)
+			assert.False(t, published[0].Unschedule[0].MetricsExcluded)
+			assert.Equal(t, tc.metricsExcluded, published[0].Schedule[0].MetricsExcluded)
+		})
+	}
+}

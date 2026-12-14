@@ -1917,7 +1917,6 @@ properties:
             visibility: public
             description: Enables Network Path Dynamic Test for monitoring network
               connections via Network Path.
-            example: 'true'
           basic_tests_enabled:
             node_type: setting
             type: boolean
@@ -2267,7 +2266,6 @@ properties:
             description: Enables receiving Network Path scheduled tests and dynamic
               test filters created in the Datadog UI through Remote Configuration.
               Requires Remote Configuration to be enabled.
-            example: 'true'
   network_pcap:
     node_type: section
     title: Network Pcap Configuration
@@ -3250,6 +3248,19 @@ properties:
     default: false
     visibility: public
     description: Specifies whether additional JMXFetch telemetry is enabled.
+    tags:
+    - template_section:CoreAgent
+    - full-agent-only:true
+  disable_jmx_serial_filter:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      By default, the Agent starts JMXFetch with a `jdk.serialFilter` that only accepts the
+      classes used by JMX over RMI, Open MBean data and common JDK exceptions. Set to true to
+      start JMXFetch without it, for example to keep a filter configured in the JVM's
+      `java.security` file.
     tags:
     - template_section:CoreAgent
     - full-agent-only:true
@@ -5221,7 +5232,6 @@ properties:
             description: |-
               Set to true to enable logs support in the OTLP ingest endpoint.
               To enable the OTLP ingest, the otlp_config.receiver section must be set.
-            example: 'true'
           infra_attributes:
             node_type: section
             type: object
@@ -6086,6 +6096,27 @@ properties:
                     node_type: setting
                     type: integer
                     default: 120
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
           enabled:
             node_type: setting
             type: boolean
@@ -8886,7 +8917,7 @@ properties:
   inventories_first_run_delay:
     node_type: setting
     type: integer
-    default: 0
+    default: 5
     comment: Seconds to wait to sent metadata payload to the backend after startup
   inventories_max_interval:
     node_type: setting

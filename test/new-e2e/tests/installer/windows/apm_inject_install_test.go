@@ -37,8 +37,8 @@ func (s *testAPMInjectInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testAPMInjectInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallAPMInjectPackage tests the usage of the Datadog installer to install the apm-inject package.

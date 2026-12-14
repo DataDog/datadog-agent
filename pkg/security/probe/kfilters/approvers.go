@@ -148,12 +148,13 @@ type inetFamily struct {
 // less selective than one family
 func (inetFamily) Weight() int { return 40 }
 
-const maxBindPortApprovers = 64
+const maxPortApprovers = 64
 
 type port struct {
-	table  string
-	port   int
-	weight int
+	table       string
+	familyTable string
+	port        int
+	weight      int
 }
 
 func (a port) Weight() int { return a.weight }
@@ -328,10 +329,10 @@ func Enum(table string, index uint32, weight int) rules.ApproverModel {
 	})
 }
 
-func Port(table string, weight int) rules.ApproverModel {
+func Port(table, familyTable string, weight int) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
 		if value, ok := c.Int(); ok && value > 0 && value <= math.MaxUint16 {
-			return approvers(port{table: table, port: value, weight: weight})
+			return approvers(port{table: table, familyTable: familyTable, port: value, weight: weight})
 		}
 		return nil, false
 	})
@@ -339,14 +340,13 @@ func Port(table string, weight int) rules.ApproverModel {
 
 // InetFamily approves the fields of an address on its family, the address being
 // of an INET socket for the values an address of another family doesn't have:
-// a port, an IP that isn't public, an IP or a hostname.
+// an IP that isn't public, an IP or a hostname.
 func InetFamily(table string) rules.ApproverModel {
 	return rules.ApproverModel(func(c rules.Comparison) ([]rules.Approver, bool) {
-		p, isPort := c.Int()
 		isPublic, isBool := c.Bool()
 		hostname, isHostname := c.Equal()
 		_, isIP := c.IP()
-		if isPort && p != 0 || isBool && !isPublic || isHostname && hostname != "" || isIP {
+		if isBool && !isPublic || isHostname && hostname != "" || isIP {
 			return approvers(inetFamily{table: table})
 		}
 		return nil, false
@@ -388,12 +388,16 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		table string
 		index uint32
 	}
+	type portKey struct {
+		table       string
+		familyTable string
+	}
 	var (
 		kfilters    = newKFilters()
 		flags       = make(map[string]int)
 		noFlags     = make(map[string]bool)
 		enums       = make(map[enumKey]uint64)
-		ports       = make(map[string]map[int]struct{})
+		ports       = make(map[portKey]map[int]struct{})
 		auids       *rules.RangeFilterValue
 		inetFamilys = []int{unix.AF_INET, unix.AF_INET6}
 	)
@@ -415,10 +419,11 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 					enums[enumKey{a.table, 0}] |= 1 << (family % 64)
 				}
 			case port:
-				if ports[a.table] == nil {
-					ports[a.table] = make(map[int]struct{})
+				key := portKey{a.table, a.familyTable}
+				if ports[key] == nil {
+					ports[key] = make(map[int]struct{})
 				}
-				ports[a.table][a.port] = struct{}{}
+				ports[key][a.port] = struct{}{}
 			case auid:
 				kfilters.Add(&eventMaskKFilter{approverType: AUIDApproverType, tableName: auidApproversTable, tableKey: ebpf.Uint32MapItem(a.value), eventMask: eventMask})
 			case auidRange:
@@ -434,15 +439,15 @@ func NewKFilters(eventType eval.EventType, approvers rules.Approvers) (KFilters,
 		}
 	}
 
-	for table, tablePorts := range ports {
-		if len(tablePorts) > maxBindPortApprovers {
+	for key, tablePorts := range ports {
+		if len(tablePorts) > maxPortApprovers {
 			for _, family := range inetFamilys {
-				enums[enumKey{"bind_addr_family_approvers", 0}] |= 1 << (family % 64)
+				enums[enumKey{key.familyTable, 0}] |= 1 << (family % 64)
 			}
 			continue
 		}
 		for p := range tablePorts {
-			kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: table, tableKey: ebpf.Uint16MapItem(p), value: ebpf.BoolTrueMapItem})
+			kfilters.Add(&hashKFilter{approverType: FlagApproverType, tableName: key.table, tableKey: ebpf.Uint16MapItem(p), value: ebpf.BoolTrueMapItem})
 		}
 	}
 
