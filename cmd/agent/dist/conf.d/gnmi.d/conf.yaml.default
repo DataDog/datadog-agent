@@ -61,11 +61,11 @@ instances:
     # metric_prefix: snmp
 
     ## @param device_ip_interface - string - optional
-    ## Interface whose IPv4 address is reported as the device IP (the device_ip tag
+    ## Interface whose address is reported as the device IP (the device_ip tag
     ## and the device IP in Network Device Monitoring), for example Loopback0.
-    ## When unset, the first softwareLoopback interface with an IPv4 address is used
-    ## (oper-up first, then by name). Falls back to `address` when none is found.
-    ## The device ID always uses `address`.
+    ## When unset, the softwareLoopback interfaces are used (oper-up first, then by name).
+    ## IPv4 is preferred; an IPv6 address is used only when there is no IPv4 one.
+    ## Falls back to `address` when none is found. The device ID always uses `address`.
     #
     # device_ip_interface: <INTERFACE_NAME>
 

@@ -41,8 +41,8 @@ type InstanceConfig struct {
 	Encoding                   string   `yaml:"encoding"`
 	MetricPrefix               string   `yaml:"metric_prefix"`
 	Namespace                  string   `yaml:"namespace"`
-	// DeviceIPInterface names the interface whose IPv4 address is reported as the
-	// device IP. When empty, the first softwareLoopback interface is used.
+	// DeviceIPInterface names the interface whose address (IPv4 first, then IPv6)
+	// is reported as the device IP. When empty, the softwareLoopback interfaces are used.
 	DeviceIPInterface string `yaml:"device_ip_interface"`
 }
 
