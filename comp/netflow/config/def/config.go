@@ -111,7 +111,7 @@ func (mainConfig *NetflowConfig) SetDefaults(defaultNamespace string, logger log
 		if listenerConfig.Namespace == "" {
 			listenerConfig.Namespace = defaultNamespace
 		}
-		normalizedNamespace, err := namespace.NormalizeNamespace(listenerConfig.Namespace)
+		normalizedNamespace, err := namespace.Normalize(listenerConfig.Namespace)
 		if err != nil {
 			return fmt.Errorf("invalid namespace `%s` error: %s", listenerConfig.Namespace, err)
 		}

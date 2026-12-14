@@ -472,7 +472,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 		c.Namespace = pkgconfigsetup.Datadog().GetString("network_devices.namespace")
 	}
 
-	c.Namespace, err = namespace.NormalizeNamespace(c.Namespace)
+	c.Namespace, err = namespace.Normalize(c.Namespace)
 	if err != nil {
 		return nil, err
 	}

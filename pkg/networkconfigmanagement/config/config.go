@@ -218,7 +218,7 @@ func (ic *InitConfig) applyDefaults() {
 
 // Validate checks that the InitConfig has all required fields and applies defaults where needed
 func (ic *InitConfig) Validate() error {
-	normalized, err := namespace.NormalizeNamespace(ic.Namespace)
+	normalized, err := namespace.Normalize(ic.Namespace)
 	if err != nil {
 		return err
 	}

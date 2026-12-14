@@ -251,7 +251,7 @@ func (c *CiscoSdwanCheck) Configure(senderManager sender.SenderManager, integrat
 	if c.config.Namespace == "" {
 		c.config.Namespace = "default"
 	} else {
-		normalized, err := namespace.NormalizeNamespace(c.config.Namespace)
+		normalized, err := namespace.Normalize(c.config.Namespace)
 		if err != nil {
 			return err
 		}

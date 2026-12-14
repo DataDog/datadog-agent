@@ -97,7 +97,7 @@ func (c *TrapsConfig) SetDefaults(host string, defaultNamespace string) error {
 		c.Namespace = defaultNamespace
 	}
 	var err error
-	c.Namespace, err = namespace.NormalizeNamespace(c.Namespace)
+	c.Namespace, err = namespace.Normalize(c.Namespace)
 	if err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}

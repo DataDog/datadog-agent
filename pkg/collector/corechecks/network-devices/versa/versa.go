@@ -556,7 +556,7 @@ func (v *VersaCheck) Configure(senderManager sender.SenderManager, integrationCo
 	if v.config.Namespace == "" {
 		v.config.Namespace = "default"
 	} else {
-		normalized, err := namespace.NormalizeNamespace(v.config.Namespace)
+		normalized, err := namespace.Normalize(v.config.Namespace)
 		if err != nil {
 			return err
 		}

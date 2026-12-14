@@ -14,14 +14,14 @@ import (
 func TestValidateNamespace(t *testing.T) {
 	assert := assert.New(t)
 	long := strings.Repeat("a", 105)
-	_, err := NormalizeNamespace(long)
+	_, err := Normalize(long)
 	assert.NotNil(err, "namespace should not be too long")
 
-	namespace, err := NormalizeNamespace("a<b")
+	namespace, err := Normalize("a<b")
 	assert.Nil(err, "namespace with symbols should be normalized")
 	assert.Equal("a-b", namespace, "namespace should not contain symbols")
 
-	namespace, err = NormalizeNamespace("a\nb")
+	namespace, err = Normalize("a\nb")
 	assert.Nil(err, "namespace with symbols should be normalized")
 	assert.Equal("ab", namespace, "namespace should not contain symbols")
 
@@ -31,6 +31,6 @@ func TestValidateNamespace(t *testing.T) {
 		52, 98, 102, 50, 45, 57, 55, 97, 53, 45, 55, 100, 55, 48,
 		0, 0, 0, 0, 239, 191, 189, 239, 191, 189, 1, // these are bad bytes
 	}
-	_, err = NormalizeNamespace(string(b))
+	_, err = Normalize(string(b))
 	assert.NotNil(err, "namespace should not contain bad bytes")
 }
