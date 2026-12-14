@@ -1456,6 +1456,15 @@ func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
 // A process node without any seen element, as decoded from an old profile, is evicted with its subtree when none of
 // its nodes carries a tag.
 func TestWorkloadProfile_EvictionRemovesProcessWithoutSeen(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh          7.2[t100-t100]
+	//	├─ * redis-server               7.2[t100-t100]
+	//	│  └─ / data
+	//	│     └─ / redis
+	//	│        └─ / dump.rdb          7.2[t100-t100]
+	//	└─ * /usr/bin/untagged          no seen at all     evicted
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	untagged := &ProcessNode{Process: ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/usr/bin/untagged"}}}
@@ -1470,6 +1479,14 @@ func TestWorkloadProfile_EvictionRemovesProcessWithoutSeen(t *testing.T) {
 // A process still running, in the process cache with its image and tag, is refreshed at the eviction tick with its
 // lineage, so a parent stays as long as a child runs. The activity below it still follows its own last seen.
 func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
+	// With a threshold of 50s at t1000, redis-server is in the process cache or not:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1]     kept with its running child
+	//	└─ * redis-server               7.2[t1-t1]     running: refreshed at the tick
+	//	   └─ / data                                   evicted, follows its own last seen
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t1-t1]
+
 	for _, running := range []bool{false, true} {
 		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
 			tree := newWPTree()
@@ -1496,6 +1513,18 @@ func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
 
 // A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.
 func TestWorkloadProfile_EvictionKeepsActiveChains(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh                      7.2[t1-t100]   kept
+	//	└─ * redis-server                           7.2[t1-t100]   kept
+	//	   └─ * redis-check-aof                     7.2[t1-t100]   kept
+	//	      └─ / data
+	//	         └─ / redis
+	//	            └─ / part
+	//	               ├─ / dump.rdb                7.2[t100-t100]
+	//	               ├─ / old.rdb                 7.2[t1-t100]   seen again at t100: kept
+	//	               └─ / stale.rdb               7.2[t1-t1]     evicted
+
 	tree := newWPTree()
 	worker := wpProc("/usr/local/bin/redis-check-aof")
 	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis, worker))
@@ -1573,6 +1602,23 @@ func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
 
 // An intermediate node with no remaining child that has a tag loses this tag.
 func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ & AF_INET                     7.2 7.4      → 7.4
+	//	   │  ├─ > 0.0.0.0:6379             7.2[t1-t1]           evicted
+	//	   │  └─ < 10.0.1.8:6379            7.4[t100-t100]
+	//	   ├─ ? replica.redis.local         7.2 7.4      → 7.4
+	//	   │  ├─ A                          7.2[t1-t1]           evicted
+	//	   │  └─ AAAA                       7.4[t100-t100]
+	//	   ├─ / data                        7.2 7.4      → 7.4
+	//	   │  └─ / redis                    7.2 7.4      → 7.4
+	//	   │     ├─ / dump.rdb              7.2[t1-t1]           evicted
+	//	   │     └─ / appendonly.aof        7.4[t100-t100]
+	//	   └─ / tmp
+	//	      └─ / alive                    7.2[t100-t100]       keeps 7.2 on the processes
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag2, wpConnect(wpAt(100), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
@@ -1994,6 +2040,18 @@ func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
 
 // A network flow is a leaf: the tick evicts it once it has no image tag recent enough, even when it had none.
 func TestWorkloadProfile_EvictionRemovesOldNetworkFlows(t *testing.T) {
+	// With a threshold of 50s at t110:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ / data
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb          7.2[t100-t100]
+	//	   └─ eth0
+	//	      ├─ flow 1                 7.2[t100-t100]   kept
+	//	      ├─ flow 2                 7.2[t1-t1]       evicted
+	//	      └─ flow 3                 no seen at all   evicted
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
@@ -2017,6 +2075,15 @@ func TestWorkloadProfile_EvictionRemovesOldNetworkFlows(t *testing.T) {
 // The unattributed activity is removed once it has no activity left: its seen elements are cleared, so that the
 // references that outlive it, such as the sample cookies, see it as orphaned.
 func TestWorkloadProfile_RemovedUnattributedActivityIsOrphaned(t *testing.T) {
+	//	* docker-entrypoint.sh          7.2[t100-t100]
+	//	└─ * redis-server
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t100-t100]
+	//	unattributed activity           7.2 7.4, without any activity
+	//
+	// Evicting 7.4, or a tick at t110, removes the unattributed activity and clears its seen elements.
+
 	newTree := func() (*ActivityTree, *ProcessNode) {
 		tree := newWPTree()
 		wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
