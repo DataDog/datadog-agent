@@ -1,0 +1,16 @@
+category: nodes
+profile: dense-node-oom
+summary: >-
+  Fills the profile's worker node with pods that each use 32 MiB more than the 1 GiB they request, until
+  together they exhaust the VM's memory: the kernel's OOM killer then picks, among the pods' processes, the
+  one that uses the most memory above its container's request. The check passes when it kills the
+  workload's containers, and none of the Agent's for two minutes, with a ready node Agent on their node,
+  and fails as soon as a node Agent container is OOM-killed or restarts, or a node Agent pod is replaced.
+staging: >-
+  Staging's dense shared compute clusters run each node full of services that use a little more memory than
+  they request; when such a node runs out of memory, the OOM killer picks an Agent container, whose memory
+  request is a few dozen MiB under a limit of several GiB, rather than the services.
+source: memhog, in build/ (a resident memory holder)
+evidence:
+  # From the kubelet's container statuses: the Agent can't report the OOM kill of its own processes.
+  oomKills: true

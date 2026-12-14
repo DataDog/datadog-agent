@@ -190,7 +190,7 @@ func (c *commonFlags) forget() {
 // resolve loads the environment's dddev setup.
 func (c *commonFlags) resolve() { loadDDDevEnv(*c) }
 
-func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
+func pulumiProvisioner(name, instanceType string, worker *kubernetes.KindWorkerNode) provisioners.Provisioner {
 	// Internet access, like `dda inv aws.create-kind`: in the agent-sandbox account, the
 	// no-internet security group also blocks the agent-qa ECR caches the kind node image
 	// and the Agent images come from.
@@ -205,6 +205,9 @@ func pulumiProvisioner(name, instanceType string) provisioners.Provisioner {
 	}
 	if instanceType != "" {
 		runOpts = append(runOpts, kindvm.WithVMOptions(ec2.WithInstanceType(instanceType)))
+	}
+	if worker != nil {
+		runOpts = append(runOpts, kindvm.WithKindWorkerNodes(*worker))
 	}
 	// test-infra-cleaner deletes instances whose "last-activity" tag is old: the VM keeps it fresh
 	// while used over SSH, and every environment command opens an SSH session (touchActivity).
@@ -257,7 +260,16 @@ func cmdUp(args []string) error {
 	c.register(fs)
 	instanceType := fs.String("instance-type", defaultInstanceType, "EC2 instance type of the kind VM, with its single kind node")
 	dddev := fs.Bool("dddev", false, "Forward what fakeintake receives to dddev, with the API key every staging-lite environment shares, and set up the dddev dashboard and log index (through dd-auth). Each up sets it: an up without it stops the forwarding")
+	profileName := fs.String("profile", "", "Flavor of the environment, modeled on a kind of staging node: "+profileDenseNodeOOM+" ("+profiles[profileDenseNodeOOM].summary+"), or "+profileNone+". Empty: the environment's current one. Changing it recreates the kind cluster")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	// The profile stays as it is unless given: a change recreates the kind cluster.
+	if *profileName == "" {
+		*profileName = savedProfile(c)
+	}
+	prof, err := lookupProfile(*profileName)
+	if err != nil {
 		return err
 	}
 	if err := showPulumiProgress(); err != nil {
@@ -301,7 +313,7 @@ func cmdUp(args []string) error {
 	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
-	env, err := standalone.Provision[sandboxEnv](ctx, c.name, pulumiProvisioner(c.name, *instanceType))
+	env, err := standalone.Provision[sandboxEnv](ctx, c.name, pulumiProvisioner(c.name, *instanceType, prof.kindWorkerNode()))
 	if err != nil {
 		return err
 	}
@@ -312,6 +324,7 @@ func cmdUp(args []string) error {
 	}
 	state := map[string]any{
 		"_source":           "staging-lite up " + c.name,
+		"_profile":          profileOrEmpty(prof),
 		"kubernetesCluster": env.KubernetesCluster.ClusterOutput,
 		"fakeIntake":        env.FakeIntake.FakeintakeOutput,
 		"remoteHost":        env.RemoteHost.HostOutput,
@@ -325,6 +338,9 @@ func cmdUp(args []string) error {
 		return err
 	}
 	res := map[string]any{"step": "up", "environment": c.name, "instance_type": *instanceType, "seconds": time.Since(start).Seconds(), "state": c.statePath(), "fakeintake": env.FakeIntake.URL}
+	if prof != nil {
+		res["profile"] = prof.name
+	}
 	if previousFakeintake != "" && previousFakeintake != env.FakeIntake.URL {
 		// An Agent already deployed keeps sending to the previous fakeintake, e.g. the ECS one of an environment
 		// created before fakeintake moved onto the VM, until the next deploy.
@@ -365,7 +381,7 @@ func cmdDown(args []string) error {
 	}
 	ctx := standalone.NewContext(c.stateDir)
 	start := time.Now()
-	if err := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "")); err != nil {
+	if err := standalone.Destroy(ctx, c.name, pulumiProvisioner(c.name, "", nil)); err != nil {
 		return err
 	}
 	c.forget()
@@ -418,6 +434,9 @@ type deployFlags struct {
 	datadogAgent      string
 	// extraValues is deep-merged over the defaults, before --values (set by `repro`).
 	extraValues map[string]any
+	// profileDatadogAgent is the DatadogAgent of the environment's profile, merged over the defaults,
+	// before --datadog-agent (applyProfile).
+	profileDatadogAgent map[string]any
 }
 
 type multiFlag []string
@@ -432,7 +451,7 @@ func (d *deployFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&d.localImage, "local-image", "", "Local Docker image to side-load into kind and deploy as the Agent, instead of --agent-image")
 	fs.Var(&d.overlay, "overlay", "`src=dst`: copy a local file into --overlay-base at dst, build that image on the kind VM and load it into kind (repeatable), e.g. ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent")
 	fs.StringVar(&d.overlayBase, "overlay-base", "", "Base image of --overlay, pulled by the kind VM (default: the latest nightly of main, pinned to its commit)")
-	fs.StringVar(&d.installer, "installer", installerHelm, "How to install the Agent: "+installerHelm+" (the datadog chart) or "+installerOperator+" (the Datadog Operator and a DatadogAgent); deploying with one removes the Agent the other installed")
+	fs.StringVar(&d.installer, "installer", installerHelm, "How to install the Agent: "+installerHelm+" (the datadog chart) or "+installerOperator+" (the Datadog Operator and a DatadogAgent); deploying with one removes the Agent the other installed. An environment with a profile (up --profile) always uses "+installerOperator)
 	fs.StringVar(&d.values, "values", "", "Extra Helm values file, deep-merged over the defaults (--installer helm)")
 	fs.StringVar(&d.chartVersion, "chart-version", "", "datadog Helm chart version to install (empty: the latest; --installer helm)")
 	fs.StringVar(&d.operatorChart, "operator-chart-version", "", "datadog-operator Helm chart version to install (empty: the latest; --installer operator)")
@@ -466,6 +485,9 @@ func cmdDeploy(args []string) error {
 	var d deployFlags
 	d.register(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := d.applyProfile(flagSet(fs, "installer")); err != nil {
 		return err
 	}
 	d.resolve()
@@ -666,6 +688,9 @@ func deployWithOperator(env *sandboxEnv, d deployFlags, timings map[string]float
 		"override": map[string]any{"nodeAgent": nodeAgent, "clusterAgent": clusterAgent},
 	}
 	dda := map[string]any{"spec": spec}
+	if d.profileDatadogAgent != nil {
+		helminstaller.MergeValues(dda, d.profileDatadogAgent)
+	}
 	// An env list of the overlay adds to these (the DogStatsD stream socket), as with Helm values.
 	if extra != nil {
 		helminstaller.MergeValues(dda, extra)
@@ -930,6 +955,9 @@ func cmdIterate(args []string) error {
 	fs.Float64Var(&c.minCoverage, "min-coverage", 1.0, "Minimum fraction of pods whose log line must reach fakeintake")
 	fs.StringVar(&c.image, "image", defaultBusybox, "Image of the short-lived pods")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := d.applyProfile(flagSet(fs, "installer")); err != nil {
 		return err
 	}
 	d.resolve()
