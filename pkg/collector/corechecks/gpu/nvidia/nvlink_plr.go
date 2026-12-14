@@ -129,7 +129,7 @@ func (c *nvlinkPLRCollector) getPortMetrics(port int) ([]Sample, error) {
 	if err != nil {
 		return samples, errors.Join(append(multiErr, fmt.Errorf("get recovery counters for port %d: %w", port, err))...)
 	}
-	for name, unitsPerSecond := range nvlinkRecoveryMetrics {
+	for name, divisorToSeconds := range nvlinkRecoveryMetrics {
 		value, found := counters[name]
 		if !found {
 			continue
@@ -137,7 +137,7 @@ func (c *nvlinkPLRCollector) getPortMetrics(port int) ([]Sample, error) {
 		samples = append(samples, &Metric{
 			baseSample: baseSample{priority: Medium, tags: tags},
 			Name:       name,
-			Value:      float64(value) / unitsPerSecond,
+			Value:      float64(value) / divisorToSeconds,
 			Type:       metrics.GaugeType,
 		})
 	}

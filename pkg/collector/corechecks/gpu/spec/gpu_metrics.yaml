@@ -2386,7 +2386,7 @@ metrics:
   nvlink.recovery.time_between_last_two:
     metadata:
       metric_type: gauge
-      description: Time in seconds between the last two NVLink recoveries on the port. The counter saturates at 65.535 seconds.
+      description: Time in seconds between the last two NVLink recoveries on the port. The counter saturates at 65.535 seconds. Requires system-probe GPU monitoring and an NVIDIA Blackwell or newer GPU.
     tagsets:
       - device
       - nvlink
@@ -2404,7 +2404,7 @@ metrics:
   nvlink.recovery.time_since_last:
     metadata:
       metric_type: gauge
-      description: Time in seconds since the last NVLink recovery on the port.
+      description: Time in seconds since the last NVLink recovery on the port. The counter is 32-bit and does not saturate in practice. Requires system-probe GPU monitoring and an NVIDIA Blackwell or newer GPU.
     tagsets:
       - device
       - nvlink
