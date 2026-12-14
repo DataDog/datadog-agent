@@ -72,3 +72,15 @@ func TestDumpRawResourcesRedactsWholeValueWhenNotAnObject(t *testing.T) {
 	assert.NotContains(t, output, "super-secret-value")
 	assert.Contains(t, output, "secret-scalar: [secret value redacted from logs]")
 }
+
+func TestDumpRawResourcesRedactsKubeconfig(t *testing.T) {
+	resources := RawResources{"dd-Cluster-kind": []byte(`{"clusterName": "kind", "kubeConfig": "client-key-data: c2VjcmV0"}`)}
+	output := dumpRawResources(resources, map[string]bool{})
+	assert.Contains(t, output, `"clusterName": "kind"`)
+	assert.Contains(t, output, `"kubeConfig": "[redacted]"`)
+	assert.NotContains(t, output, "c2VjcmV0")
+
+	// Also when the output is a secret, which only redacts passwords otherwise.
+	output = dumpRawResources(resources, map[string]bool{"dd-Cluster-kind": true})
+	assert.NotContains(t, output, "c2VjcmV0")
+}

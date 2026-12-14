@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/kaischeduler"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/mokka"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes/vpa"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/components/remote"
 	resAws "github.com/DataDog/datadog-agent/test/e2e-framework/resources/aws"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/fakeintake"
@@ -41,6 +42,12 @@ import (
 
 //go:embed agent_helm_values.yaml
 var agentHelmValues string
+
+// remoteHostOutputs is implemented by environments that also want the VM running kind
+// exported, on top of the regular KubernetesOutputs.
+type remoteHostOutputs interface {
+	RemoteHostOutput() *remote.HostOutput
+}
 
 // StandaloneDdotDeployFunc is a callback invoked by RunWithEnv to deploy a
 // standalone DDOT (Datadog Distribution of OpenTelemetry) agent (e.g. otel-agent
@@ -99,6 +106,13 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 	host, err := ec2.NewVM(awsEnv, params.Name, params.vmOptions...)
 	if err != nil {
 		return err
+	}
+	// Environments that also need SSH access to the VM running kind (e.g. to side-load
+	// locally built images into the kind nodes) opt in by exposing a RemoteHostOutput.
+	if hostEnv, ok := env.(remoteHostOutputs); ok {
+		if err := host.Export(ctx, hostEnv.RemoteHostOutput()); err != nil {
+			return err
+		}
 	}
 
 	installEcrCredsHelperCmd, err := docker.SetupECRDockerAuth(awsEnv.Namer, host)

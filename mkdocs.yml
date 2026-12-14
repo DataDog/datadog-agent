@@ -65,6 +65,7 @@ nav:
       - how-to/test/e2e/index.md
       - Running tests: how-to/test/e2e/running.md
       - Bazel package limitations: how-to/test/e2e/bazel-package-limitations.md
+      - Staging lite: how-to/test/e2e/staging-lite.md
       - Writing tests: how-to/test/e2e/writing.md
       - Test dependencies: how-to/test/e2e/dependencies.md
       - Custom AMIs: how-to/test/e2e/custom-amis.md

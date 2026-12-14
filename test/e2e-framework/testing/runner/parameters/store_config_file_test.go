@@ -67,6 +67,10 @@ func Test_NewConfigFileStore(t *testing.T) {
 	value, err = store.Get(ExtraResourcesTags)
 	assert.NoError(t, err)
 	assert.Equal(t, "team:miyazaki", value)
+
+	value, err = store.Get(PulumiPassword)
+	assert.NoError(t, err)
+	assert.Equal(t, "calcifer", value)
 }
 
 func Test_NewConfigFileStoreNoAWSAccount(t *testing.T) {
