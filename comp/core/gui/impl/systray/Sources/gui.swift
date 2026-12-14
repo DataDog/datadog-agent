@@ -63,12 +63,14 @@ class AgentGUI: NSObject, NSUserInterfaceValidations {
         ddMenu.addItem(loginItem)
         ddMenu.addItem(exitItem)
 
-        // Find and load tray image
-        var imagePath = "./agent.png"
-        if !FileManager.default.isReadableFile(atPath: imagePath) {
-            // fall back to image in applications dir
-            imagePath = "/Applications/Datadog Agent.app/Contents/MacOS/agent.png"
-        }
+        // Find and load tray image: from the bundle's Resources first, then the legacy locations
+        let candidates = [
+            Bundle.main.path(forResource: "agent", ofType: "png"),
+            "./agent.png",
+            "/Applications/Datadog Agent.app/Contents/Resources/agent.png",
+            "/Applications/Datadog Agent.app/Contents/MacOS/agent.png",
+        ]
+        let imagePath = candidates.compactMap { $0 }.first { FileManager.default.isReadableFile(atPath: $0) } ?? "./agent.png"
         let ddImage = NSImage(byReferencingFile: imagePath)
 
         // Create tray icon and set it up
