@@ -1055,15 +1055,18 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 
 		// if we reach this point, we can safely return the last inserted entry and indicate that the tree was modified.
 		// The new nodes are already counted as added above: count the existing ancestors that gain the image tag.
-		added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats) - (i + 1)
-		at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
+		// refreshLineage returns 0 without an image tag, so the difference can be negative.
+		if added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats) - (i + 1); added > 0 {
+			at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
+		}
 		return matchingNode, true, nil
 	}
 
 	// if we reach this point, we've successfully found the matching node in the tree without modifying the tree
 	if matchingNode != nil && !dryRun {
-		added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats)
-		at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
+		if added := matchingNode.refreshLineage(imageTagID, timestamp, at.Stats); added > 0 {
+			at.Stats.counts[model.ExecEventType].addedCount[generationType].Add(uint64(added))
+		}
 	}
 	return matchingNode, newNode, nil
 }
@@ -1547,26 +1550,14 @@ func (at *ActivityTree) NodeEntries() int {
 	return count
 }
 
-// imageTagEntries returns how many nodes of the tree hold imageTagID. EvictImageTag removes exactly
-// these entries, so each (node, image tag) pair counts once, as a node added to a new tag does.
-func (at *ActivityTree) imageTagEntries(imageTagID uint64) int {
-	count := 0
-	at.forEachNodeBase(func(b *NodeBase) {
-		if b.HasImageTag(imageTagID) {
-			count++
-		}
-	})
-	return count
-}
-
 // EvictImageTag will remove every trace of the given image tag from the tree, and returns how many
-// nodes held it (see imageTagEntries)
+// (node, image tag) entries it removed (see NodeEntries)
 func (at *ActivityTree) EvictImageTag(imageTag string) int {
 	imageTagID := at.GetImageTagID(imageTag)
 	if imageTagID == 0 {
 		return 0
 	}
-	removedEntries := at.imageTagEntries(imageTagID)
+	entriesBefore := at.NodeEntries()
 
 	// the eviction skips the subtrees whose root doesn't have the tag: restore the invariants first, so that no node
 	// keeps the tag (and passes it to the next tag that reuses its ID)
@@ -1608,7 +1599,7 @@ func (at *ActivityTree) EvictImageTag(imageTag string) int {
 	// Eviction already walks the tree; recompute so uncharged parent-container growth
 	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
 	at.recomputeSizeBytes()
-	return removedEntries
+	return entriesBefore - at.NodeEntries()
 }
 
 func (at *ActivityTree) visitProcessNode(processNode *ProcessNode, cb func(processNode *ProcessNode)) {
