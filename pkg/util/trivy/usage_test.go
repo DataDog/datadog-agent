@@ -8,6 +8,8 @@
 package trivy
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -146,7 +148,7 @@ func TestBuildUsageIndex(t *testing.T) {
 		},
 	}}
 	refs := map[string][]string{"bash": {"bash"}, "libc6": {"libc6"}, "acme-a": {"acme-a"}, "acme-b": {"acme-b"}}
-	x := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0))
+	x := buildUsageIndex(report, refs, func(ref string) string { return ref }, "urn:uuid:1", time.Unix(1, 0), time.Unix(2, 0), false)
 
 	classes := make(map[string]usage.Class)
 	for i := range x.Len() {
@@ -267,4 +269,65 @@ func TestReportUsageIndex(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, r.UsageIndex())
 	assert.Nil(t, (*Report)(nil).UsageIndex())
+}
+
+// TestMergesSbin checks which roots link usr/sbin to bin.
+func TestMergesSbin(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		target string // the target of the link usr/sbin, a directory when empty
+		want   bool
+	}{
+		{"relative link", "bin", true},
+		{"absolute link", "/usr/bin", true},
+		{"other link", "../sbin", false},
+		{"directory", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o755))
+			sbin := filepath.Join(root, "usr", "sbin")
+			if tc.target == "" {
+				require.NoError(t, os.Mkdir(sbin, 0o755))
+			} else {
+				require.NoError(t, os.Symlink(tc.target, sbin))
+			}
+			assert.Equal(t, tc.want, mergesSbin(root))
+		})
+	}
+	assert.False(t, mergesSbin(t.TempDir()), "a root without usr/sbin")
+}
+
+// TestLayersMergeSbin checks that the top layer that holds usr/sbin tells
+// whether the image of layers, the bottom one first, links it to bin.
+func TestLayersMergeSbin(t *testing.T) {
+	layer := func(sbin string) string {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "usr"), 0o755))
+		switch sbin {
+		case "dir":
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "usr", "sbin"), 0o755))
+		case "":
+		default:
+			require.NoError(t, os.Symlink(sbin, filepath.Join(dir, "usr", "sbin")))
+		}
+		return dir
+	}
+	link, other, dir, none := layer("bin"), layer("../local/sbin"), layer("dir"), layer("")
+	for _, tc := range []struct {
+		name   string
+		layers []string
+		want   bool
+	}{
+		{"link", []string{link}, true},
+		{"link below a layer without usr/sbin", []string{link, none}, true},
+		{"link over a directory", []string{dir, link}, true},
+		{"directory over the link", []string{link, dir}, false},
+		{"other link over the link", []string{link, other}, false},
+		{"no usr/sbin", []string{none}, false},
+	} {
+		if got := layersMergeSbin(tc.layers); got != tc.want {
+			t.Errorf("%s: layersMergeSbin = %t, want %t", tc.name, got, tc.want)
+		}
+	}
 }

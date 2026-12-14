@@ -40,4 +40,4 @@ expected:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-prevent-drop
             status: ERROR
-            failureReason: 'fetching sub task data: running mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'
+            failureReason: 'fetching sub task data: running mysql query: mysql server error: ERROR 1792 (25006)'
