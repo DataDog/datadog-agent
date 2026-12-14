@@ -37,11 +37,11 @@ Use `AskUserQuestion` to collect the following. If `$ARGUMENTS` provides the set
 7. **Which services should register it**: Ask which services should have this setting registered:
    - Core Agent (`cmd/agent/subcommands/run/command.go`)
    - Cluster Agent (`cmd/cluster-agent/subcommands/start/command.go`)
-   - Trace Agent (`cmd/trace-agent/subcommands/run/command.go`)
+   - Trace Agent (`cmd/trace-agent/subcommands/run/command.go`, no `settings.Params` provider: runtime settings aren't supported)
    - Process Agent (`cmd/process-agent/command/main_common.go`)
    - Security Agent (`cmd/security-agent/subcommands/start/command.go`)
    - System Probe (`cmd/system-probe/subcommands/run/command.go`)
-   - DogStatsD (`cmd/dogstatsd/subcommands/start/command.go`)
+   - DogStatsD (`cmd/dogstatsd/subcommands/start/command.go`, no `settings.Params` provider: runtime settings aren't supported)
 
 ### Step 2: Read reference examples from the codebase
 
