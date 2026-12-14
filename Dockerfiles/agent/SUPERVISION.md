@@ -18,7 +18,7 @@ or the main process when the container uses `pid: host`.
 
 ## Processes
 
-Each process starts only when its binary is in the image and its configuration gate is open.
+Each process starts only when its binary is in the image and its configuration gate, if it has one, is open.
 A closed gate shows as `Skipped` with the reason.
 
 | Process | Binary | Starts when |
@@ -161,6 +161,9 @@ with code 0, so restart the container instead.
 ## Differences from s6
 
 - `finish` scripts, and scripts in `/etc/cont-finish.d/` and `/etc/fix-attrs.d/`, do not run.
+- Deleting a shipped `/etc/services.d/<name>` directory does not disable its process. The
+  catalog still starts it when its gate is open. To keep a shipped process stopped, add a `down`
+  file to its directory instead.
 - `S6_*` variables do not control supervision. `s6-svc` and `s6-svstat` do not control
   `dd-procmgrd`. `dd-procmgr` replaces them.
 - Start, exit, and restart messages stay in the container output and are no longer appended

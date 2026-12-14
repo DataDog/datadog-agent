@@ -1613,6 +1613,79 @@ fn default_entrypoint_execs_procmgr_all_in_one() {
     );
 }
 
+/// Runs the real `_default` under bash with stub entrypoints, for every combination of the
+/// `dd-procmgrd` binary and the catalog marker. Only both together select procmgr.
+#[cfg(unix)]
+#[test]
+fn default_entrypoint_selects_by_binary_and_marker() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let base = root.path();
+    let entries = base.join("entrypoints");
+    let binary = base.join("embedded/bin/dd-procmgrd");
+    let marker = base.join("processes.d/aio/.procmgr-default");
+    std::fs::create_dir_all(&entries).expect("entrypoints dir");
+    std::fs::create_dir_all(binary.parent().expect("bin dir")).expect("bin dir");
+    std::fs::create_dir_all(marker.parent().expect("aio dir")).expect("aio dir");
+    for name in ["procmgr-all-in-one", "s6-all-in-one"] {
+        let stub = entries.join(name);
+        std::fs::write(&stub, format!("#!/bin/sh\necho {name}\n")).expect("stub");
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    let script = ENTRYPOINT_DEFAULT
+        .replace("/opt/datadog-agent/embedded/bin/dd-procmgrd", binary.to_str().expect("utf8"))
+        .replace(
+            "/opt/datadog-agent/processes.d/aio/.procmgr-default",
+            marker.to_str().expect("utf8"),
+        )
+        .replace("/opt/entrypoints/", &format!("{}/", entries.display()));
+    let script_path = base.join("_default.sh");
+    std::fs::write(&script_path, script).expect("write script");
+
+    // (dd-procmgrd mode or None when absent, marker present, expected stdout)
+    let cases = [
+        (Some(0o755), true, "procmgr-all-in-one"),
+        (Some(0o755), false, "s6-all-in-one"),
+        (None, true, "s6-all-in-one"),
+        (Some(0o644), true, "s6-all-in-one"),
+    ];
+    for (binary_mode, has_marker, expected) in cases {
+        match binary_mode {
+            Some(mode) => {
+                std::fs::write(&binary, "").expect("binary");
+                std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(mode))
+                    .expect("chmod");
+            }
+            None => {
+                let _ = std::fs::remove_file(&binary);
+            }
+        }
+        if has_marker {
+            std::fs::write(&marker, "").expect("marker");
+        } else {
+            let _ = std::fs::remove_file(&marker);
+        }
+        let output = std::process::Command::new("bash")
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .arg(&script_path)
+            .output()
+            .expect("bash runs");
+        assert!(
+            output.status.success(),
+            "_default failed with binary={binary_mode:?} marker={has_marker}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            expected,
+            "binary={binary_mode:?} marker={has_marker}"
+        );
+    }
+}
+
 #[test]
 fn s6_all_in_one_entrypoint_execs_init() {
     assert!(ENTRYPOINT_S6_ALL_IN_ONE.contains("exec /init"));

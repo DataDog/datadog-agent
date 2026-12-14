@@ -23,7 +23,8 @@ import (
 
 const (
 	aioAgentContainer = "datadog-agent"
-	// docker exec does not see the entrypoint's socket export, so the CLI gets it explicitly.
+	// Most helpers pass the socket explicitly, because docker exec does not see the entrypoint's
+	// socket export. waitForAgentRunning relies on the CLI finding the socket on its own.
 	aioSocket = "/opt/datadog-agent/run/dd-procmgrd.sock"
 	// Above the 90s default stop_timeout, so a SIGKILL means a hung shutdown.
 	aioStopTimeoutSec = "120"
@@ -1204,9 +1205,9 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 	}, 3*time.Minute, 2*time.Second)
 }
 
-func (s *procmgrAIODockerSuite) TestOptInEntrypointRunsProcmgrd() {
+func (s *procmgrAIODockerSuite) TestExplicitProcmgrEntrypointRunsProcmgrd() {
 	image := s.agentImage(s.T())
-	name := "aio-opt-in-entrypoint"
+	name := "aio-explicit-procmgr-entrypoint"
 
 	t := s.T()
 	s.removeContainerNowAndOnCleanup(t, name)
@@ -1258,12 +1259,17 @@ func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
 	))
 
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		svscan := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
-			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx s6-svscan /proc/[0-9]*/comm 2>/dev/null >/dev/null && echo yes || echo no'"))
-		assert.Equal(c, "yes", svscan, "ENTRYPOINT=s6-all-in-one should run s6-svscan")
+		pid := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
+		requireHostPID(c, pid)
+		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
+		assert.Equal(c, "s6-svscan", comm, "ENTRYPOINT=s6-all-in-one should keep s6-svscan as the main process")
 		procmgr := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
-			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx dd-procmgrd /proc/[0-9]*/comm 2>/dev/null >/dev/null && echo yes || echo no'"))
-		assert.Equal(c, "no", procmgr, "ENTRYPOINT=s6-all-in-one should not run dd-procmgrd")
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx dd-procmgrd /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
+		assert.Empty(c, procmgr, "ENTRYPOINT=s6-all-in-one should not run dd-procmgrd")
+		agent := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx agent /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
+		assert.NotEmpty(c, agent, "the core Agent should run under s6")
 	}, 2*time.Minute, 2*time.Second)
 }
 

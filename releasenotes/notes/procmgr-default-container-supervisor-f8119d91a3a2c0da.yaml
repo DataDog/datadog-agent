@@ -15,14 +15,19 @@ upgrade:
     processes start, except the OTel Agent, which starts and exits when it is
     disabled. On ``docker stop``, processes stop in parallel and each can take
     up to its stop timeout (90 seconds by default, 70 seconds for the private
-    action runner control and executor processes), so set a stop grace period above Docker's default 10
-    seconds to avoid a ``SIGKILL``. A crashed
+    action runner control and executor processes). Set a stop grace period
+    above Docker's default of 10 seconds to avoid a ``SIGKILL``. A crashed
     process restarts after 2 seconds, and the delay doubles up to 60 seconds
-    while it keeps exiting within 1 second of starting. Under s6, every crash
-    restart waited 2 seconds. Custom services under ``/etc/services.d/`` still
-    start, but a service whose name is not a process name or matches a catalog
-    process does not. Their ``finish`` scripts do not run, and editing a shipped
-    service's ``run`` file has no effect. A ``down`` file in a shipped service
+    while it keeps exiting within 1 second of starting. The OTel Agent restarts
+    2 seconds after each failure, and custom services restart 1 second after
+    every exit, with no limit on either. Under s6, every crash restart of a
+    shipped process waited 2 seconds. Custom services under ``/etc/services.d/``
+    still start, except a directory whose name matches a catalog process or
+    breaks the naming rules, and a directory with entries that other users
+    cannot read (for example, a 0700 directory or a 0600 file). Their ``finish``
+    scripts do not run, and editing a shipped service's ``run`` file has no
+    effect. Deleting a shipped service directory does not disable its process,
+    so add a ``down`` file instead. A ``down`` file in a shipped service
     directory keeps its catalog process stopped at start until
     ``dd-procmgr start <process>``, except ``agent``, which always starts.
     Scripts in ``/etc/cont-init.d/`` still run but need a shebang. Scripts in
