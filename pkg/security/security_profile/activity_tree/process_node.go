@@ -504,27 +504,33 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	DNSNames.Insert(evt.DNS.Question.Name)
 	dnsNode, ok := pn.DNSNames[evt.DNS.Question.Name]
 	if ok {
-		// update matched rules
+		// the DNS node is above the request of the event: it only gets the tag, and catches up with the last seen
+		// of its requests at the next sync
 		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
-		stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+		dnsNode.ensureImageTag(imageTagID, evt.ResolveEventTime(), stats)
 
 		// look for the DNS request type
 		for i, req := range dnsNode.Requests {
 			if req.Question.Type == evt.DNS.Question.Type {
-				// enrich the known question with the answers of this response, if any. This
-				// deliberately still reports "nothing new": see DNSNode.mergeDNSResponse.
+				if evt.DNS.Response == nil {
+					req.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
+					return false, &req.NodeBase
+				}
+				// enrich the known question with the answers of this response. This deliberately still reports
+				// "nothing new": see DNSNode.mergeDNSResponse.
 				sizeBefore := dnsNode.size()
 				req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
 				stats.SizeBytes += dnsNode.size() - sizeBefore
-				return false, &dnsNode.NodeBase
+				return false, &req.NodeBase
 			}
 		}
 
+		req := newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime())
 		sizeBefore := dnsNode.size()
-		dnsNode.Requests = append(dnsNode.Requests, newDNSRequestEntry(&evt.DNS, imageTagID, evt.ResolveEventTime()))
+		dnsNode.Requests = append(dnsNode.Requests, req)
 		stats.SizeBytes += dnsNode.size() - sizeBefore
-		return true, &dnsNode.NodeBase
+		return true, &req.NodeBase
 	}
 
 	dnsNode = NewDNSNode(&evt.DNS, evt, evt.Rules, generationType, imageTagID)
@@ -534,7 +540,7 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	pn.DNSNames[evt.DNS.Question.Name] = dnsNode
 	stats.DNSNodes++
 	stats.SizeBytes += dnsNode.size()
-	return true, &dnsNode.NodeBase
+	return true, &dnsNode.Requests[0].NodeBase
 }
 
 // InsertIMDSEvent inserts an IMDS event in a process node
@@ -702,6 +708,9 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 		delta += pn.syncSeenFrom(&file.NodeBase)
 	}
 	for _, dns := range pn.DNSNames {
+		for _, req := range dns.Requests {
+			delta += dns.syncSeenFrom(&req.NodeBase)
+		}
 		delta += pn.syncSeenFrom(&dns.NodeBase)
 	}
 	for _, imds := range pn.IMDSEvents {
@@ -900,6 +909,9 @@ func (pn *ProcessNode) clearSubtreeSeen() {
 	}
 	for _, dns := range pn.DNSNames {
 		dns.clearSeen()
+		for _, req := range dns.Requests {
+			req.clearSeen()
+		}
 	}
 	for _, imds := range pn.IMDSEvents {
 		imds.clearSeen()

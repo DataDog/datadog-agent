@@ -198,33 +198,29 @@ func dnsFilterSubdomains(name string, maxDepth int) string {
 
 // evictBefore runs the eviction tick on the DNS node: an image tag whose last seen is before the given timestamp
 // is removed from the node and from all its requests, then the requests run the tick for the image tags they
-// still hold. Returns whether the node has to be removed and, when it doesn't, the bytes freed.
+// still hold. Returns whether the node has to be removed, and the bytes freed by the requests it removed: when the
+// node has to be removed, the caller adds the size it has left.
 func (dn *DNSNode) evictBefore(before time.Time) (bool, int64) {
 	sizeBefore := dn.size()
 	for _, imageTagID := range dn.expiredImageTags(before) {
 		if remove, _ := dn.evictImageTag(imageTagID); remove {
-			return true, 0
+			return true, sizeBefore - dn.size()
 		}
 	}
 	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
 		return req.evictLeafBefore(before)
 	})
-	if dn.SeenIsEmpty() || len(dn.Requests) == 0 {
-		return true, 0
-	}
-	return false, sizeBefore - dn.size()
+	return dn.SeenIsEmpty() || len(dn.Requests) == 0, sizeBefore - dn.size()
 }
 
 // evictImageTag removes the image tag from the DNS node and from all its requests. Returns whether the node has
-// to be removed and, when it doesn't, the bytes freed.
+// to be removed, and the bytes freed by the requests it removed: when the node has to be removed, the caller adds
+// the size it has left.
 func (dn *DNSNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	sizeBefore := dn.size()
 	dn.EvictImageTag(imageTagID)
 	dn.Requests = slices.DeleteFunc(dn.Requests, func(req *DNSRequestNode) bool {
 		return req.EvictImageTag(imageTagID)
 	})
-	if dn.SeenIsEmpty() || len(dn.Requests) == 0 {
-		return true, 0
-	}
-	return false, sizeBefore - dn.size()
+	return dn.SeenIsEmpty() || len(dn.Requests) == 0, sizeBefore - dn.size()
 }

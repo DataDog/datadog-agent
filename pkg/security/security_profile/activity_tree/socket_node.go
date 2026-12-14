@@ -147,7 +147,7 @@ func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 // timestamp is removed from the socket and from all its bind and connect nodes, then the bind and connect nodes
 // run the tick for the image tags they still hold. Returns (socketIsEmpty, bytesRemoved): the caller subtracts
 // bytesRemoved and, when empty, sn.size(). A childless socket carries no info, so it's reported empty regardless
-// of its own seen elements, which a decoded profile doesn't hold.
+// of its own seen elements.
 func (sn *SocketNode) evictBefore(before time.Time) (bool, int64) {
 	var removed int64
 	for _, imageTagID := range sn.expiredImageTags(before) {
