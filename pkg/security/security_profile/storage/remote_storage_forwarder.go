@@ -67,7 +67,6 @@ func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.Storag
 	return err
 }
 
-// SendTelemetry sends telemetry for the current storage
 // PersistImageTag forwards the activity dump of one image tag of a profile, with the header of the image tag
 func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request config.StorageRequest, p *profile.Profile, imageTag string, raw *bytes.Buffer) error {
 	selector := p.GetWorkloadSelector()
@@ -89,4 +88,5 @@ func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request confi
 	return err
 }
 
+// SendTelemetry sends telemetry for the current storage
 func (storage *ActivityDumpRemoteStorageForwarder) SendTelemetry(_ statsd.ClientInterface) {}

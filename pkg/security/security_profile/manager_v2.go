@@ -806,11 +806,12 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 			// The backend receives one activity dump per profile: one per image tag of the security profile
 			if request.Type == config.RemoteStorage {
-				if err := m.persistImageTagsToRemoteStorage(p, request); err != nil {
+				sent, err := m.persistImageTagsToRemoteStorage(p, request)
+				if err != nil {
 					errs = errors.Join(errs, err)
-				} else {
-					persistedAny = true
 				}
+				// the profile has been sent as soon as one of its image tags reached the backend
+				persistedAny = persistedAny || sent > 0
 				continue
 			}
 
@@ -842,13 +843,18 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 }
 
 // persistImageTagsToRemoteStorage splits the security profile into one activity dump per image tag, and forwards
-// each of them with the header of its image tag. The security profile itself isn't changed.
-func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) error {
+// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. The security
+// profile itself isn't changed. Returns the number of dumps sent.
+func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) (int, error) {
 	imageTags := p.GetVersions()
 	slices.Sort(imageTags)
 
 	var errs error
+	sent := 0
 	for _, imageTag := range imageTags {
+		if !p.HasVersionBeenSeen(imageTag) {
+			continue
+		}
 		data, err := p.EncodeForImageTag(request.Format, imageTag)
 		if err != nil {
 			seclog.Errorf("couldn't encode the image tag %s of profile [%s] to %s format: %v", imageTag, p.GetSelectorStr(), request.Format, err)
@@ -858,9 +864,12 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 		if err := m.remoteStorage.PersistImageTag(request, p, imageTag, data); err != nil {
 			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", imageTag, p.GetSelectorStr(), request.Type, err)
 			errs = errors.Join(errs, err)
+			continue
 		}
+		m.sendPersistenceMetrics(request, data.Len())
+		sent++
 	}
-	return errs
+	return sent, errs
 }
 
 // persistProfileToStorage persists profile data to a specific storage backend
@@ -870,8 +879,6 @@ func (m *ManagerV2) persistProfileToStorage(p *profile.Profile, request config.S
 	switch request.Type {
 	case config.LocalStorage:
 		storageBackend = m.localStorage
-	case config.RemoteStorage:
-		storageBackend = m.remoteStorage
 	default:
 		err := fmt.Errorf("couldn't persist [%s]: unknown storage type: %s", p.GetSelectorStr(), request.Type)
 		seclog.Errorf("%v", err)

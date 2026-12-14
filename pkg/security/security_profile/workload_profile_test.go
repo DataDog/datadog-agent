@@ -931,6 +931,43 @@ func TestWorkloadProfile_OneDumpPerProfile(t *testing.T) {
 	assert.Len(t, handler.dumps, 4)
 }
 
+// Each dump counts as one persisted profile in the persistence metrics of the remote storage, with its size.
+func TestWorkloadProfile_DumpPersistenceMetrics(t *testing.T) {
+	m, handler, _ := newWPDumpManager(t)
+	key := persistenceMetricsKey{format: config.Protobuf, storageType: config.RemoteStorage}
+	metrics := &persistenceMetrics{sizeInBytes: atomic.NewUint64(0), persistedProfiles: atomic.NewUint64(0)}
+	m.persistenceMetrics = map[persistenceMetricsKey]*persistenceMetrics{key: metrics}
+	now := time.Now()
+	wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
+	wpInsert(t, m, wpOpen(wpTag2, now, "/tmp/b"))
+
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 2)
+	assert.Equal(t, uint64(2), metrics.persistedProfiles.Load(), "each dump is a persisted profile")
+	assert.NotZero(t, metrics.sizeInBytes.Load())
+}
+
+// A version that no node was seen for yet has no profile to send: it gets no dump, and a security profile without
+// any dump sent isn't marked as sent.
+func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
+	m, handler, _ := newWPDumpManager(t)
+	p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+	p.EnsureVersion("7.6", []string{"image_tag:7.6"}, 10)
+
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 1)
+	assert.Equal(t, wpTag1, handler.dumps[0].imageTag, "7.6 has no node yet")
+	assert.True(t, p.HasAlreadyBeenSent())
+
+	m, handler, _ = newWPDumpManager(t)
+	p = wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+	p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left
+	require.Equal(t, []string{"7.6"}, p.GetVersions())
+	m.persistAllProfiles()
+	assert.Empty(t, handler.dumps)
+	assert.False(t, p.HasAlreadyBeenSent(), "no dump was sent")
+}
+
 // A dump is a snapshot of one profile: it holds the nodes of its image tag only, and each node holds the seen entry
 // of that tag only.
 func TestWorkloadProfile_DumpHoldsOnlyItsTag(t *testing.T) {
@@ -1031,6 +1068,16 @@ func TestWorkloadProfile_DumpCarriesHeader(t *testing.T) {
 		}
 		assert.NotContains(t, ddtags, map[string]string{wpTag1: "env:dev", wpTag2: "env:prod"}[tag])
 	}
+
+	// a profile persisted before its versions recorded their syscalls still carries the ones of its syscall nodes
+	wpInsert(t, m, wpSyscalls(wpTag1, base.Add(3*time.Minute), model.SysOpenat))
+	header := wpHeader(t, p, wpTag1)
+	p.Lock()
+	header.Syscalls = nil
+	p.Unlock()
+	handler.dumps = nil
+	m.persistAllProfiles()
+	assert.Equal(t, []uint32{uint32(model.SysOpenat)}, handler.byTag()[wpTag1].dump.GetSyscalls(), "the dump carries the syscalls of the syscall nodes of its tag")
 }
 
 // Splitting the security profile into dumps doesn't change it: the next tick sees the same tree.
