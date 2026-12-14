@@ -1190,6 +1190,7 @@ properties:
     default: 1000
     env_vars:
     - DD_APM_DECODER_TIMEOUT
+    comment: The value is in milliseconds.
   decoders:
     node_type: setting
     type: integer
@@ -1333,6 +1334,7 @@ properties:
     default: 0
     env_vars:
     - DD_APM_RECEIVER_TIMEOUT
+    comment: The value is in seconds.
   send_all_internal_stats:
     node_type: setting
     type: boolean
@@ -1481,6 +1483,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   windows_pipe_buffer_size:
     node_type: setting
     type: integer

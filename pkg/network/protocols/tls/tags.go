@@ -9,7 +9,6 @@ package tls
 import (
 	"crypto/tls"
 	"fmt"
-	"strconv"
 )
 
 // Constants for tag keys
@@ -17,10 +16,10 @@ const (
 	TagTLSVersion       = "tls.version:"
 	TagTLSCipherSuiteID = "tls.cipher_suite_id:"
 	TagTLSClientVersion = "tls.client_version:"
-	// TagTLSKeyExchangeGroup is the negotiated key exchange group, as a NamedGroup code point: the TLS 1.3 group, or
-	// the TLS 1.2 ECDHE curve
+	// TagTLSKeyExchangeGroup is the key exchange group, as a NamedGroup code point: the TLS 1.3 key_share group or the
+	// TLS 1.2 ECDHE named curve
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
-	// TagTLSDHEPrimeBits is the size in bits of the prime of a TLS 1.2 DHE key exchange
+	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
 	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
@@ -74,15 +73,15 @@ var offeredVersionBitmask = []struct {
 }
 
 // Tags holds the TLS tags. It is used to store the TLS version, cipher suite, offered versions and key exchange
-// parameters. We can't use the struct from eBPF as the definition is shared with windows.
+// group. We can't use the struct from eBPF as the definition is shared with windows.
 type Tags struct {
 	ChosenVersion   uint16
 	CipherSuite     uint16
 	OfferedVersions uint8
-	// KeyExchangeGroup is the key exchange group the server chose: in TLS 1.3 from the ServerHello key_share
-	// extension, in TLS 1.2 ECDHE from the ServerKeyExchange named curve
+	// KeyExchangeGroup is the key exchange group the server chose: the ServerHello key_share group in TLS 1.3, or
+	// the ServerKeyExchange named curve for a TLS 1.2 ECDHE suite
 	KeyExchangeGroup uint16
-	// DHEPrimeBits is the size in bits of the TLS 1.2 DHE prime from the ServerKeyExchange, or 0 if unknown
+	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.2 DHE suite
 	DHEPrimeBits uint16
 	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
 	AlertDescription uint8
@@ -116,7 +115,8 @@ func (t *Tags) IsEmpty() bool {
 	if t == nil {
 		return true
 	}
-	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.DHEPrimeBits == 0 && t.AlertDescription == 0
+	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 &&
+		t.DHEPrimeBits == 0 && t.AlertDescription == 0
 }
 
 // String returns a string representation of the Tags struct
@@ -176,9 +176,8 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 		tags[hexKeyExchangeGroupTag(t.KeyExchangeGroup)] = struct{}{}
 	}
 
-	// DHE prime size in bits
 	if t.DHEPrimeBits != 0 {
-		tags[TagTLSDHEPrimeBits+strconv.Itoa(int(t.DHEPrimeBits))] = struct{}{}
+		tags[fmt.Sprintf("%s%d", TagTLSDHEPrimeBits, t.DHEPrimeBits)] = struct{}{}
 	}
 
 	// Pre-ServerHello alert description as hex string

@@ -156,6 +156,19 @@ func TestGetTLSDynamicTags(t *testing.T) {
 			},
 		},
 		{
+			name: "TLS12_DHE_Prime_Bits",
+			tlsTags: &Tags{
+				ChosenVersion: tls.VersionTLS12,
+				CipherSuite:   0x009E,
+				DHEPrimeBits:  1024,
+			},
+			expected: map[string]struct{}{
+				"tls.version:tls_1.2":        {},
+				"tls.cipher_suite_id:0x009E": {},
+				"tls.dhe_prime_bits:1024":    {},
+			},
+		},
+		{
 			// A server rejecting a TLS 1.2-only client with protocol_version (70)
 			name: "Rejected_With_Alert",
 			tlsTags: &Tags{
@@ -179,19 +192,6 @@ func TestGetTLSDynamicTags(t *testing.T) {
 				"tls.version:tls_1.2":           {},
 				"tls.cipher_suite_id:0xC02F":    {},
 				"tls.key_exchange_group:0x0018": {},
-			},
-		},
-		{
-			name: "TLS12_DHE_Prime_Bits",
-			tlsTags: &Tags{
-				ChosenVersion: tls.VersionTLS12,
-				CipherSuite:   0x009E,
-				DHEPrimeBits:  1024,
-			},
-			expected: map[string]struct{}{
-				"tls.version:tls_1.2":        {},
-				"tls.cipher_suite_id:0x009E": {},
-				"tls.dhe_prime_bits:1024":    {},
 			},
 		},
 		{
@@ -238,6 +238,23 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 	}
 }
 
+func TestTagsDHEPrimeBits(t *testing.T) {
+	onlyPrime := Tags{DHEPrimeBits: 2048}
+	if onlyPrime.IsEmpty() {
+		t.Errorf("IsEmpty() = true for %v", &onlyPrime)
+	}
+
+	merged := Tags{ChosenVersion: tls.VersionTLS12}
+	merged.MergeWith(Tags{DHEPrimeBits: 1024})
+	if merged.DHEPrimeBits != 1024 {
+		t.Errorf("MergeWith set DHEPrimeBits to %d; want 1024", merged.DHEPrimeBits)
+	}
+	merged.MergeWith(Tags{DHEPrimeBits: 2048})
+	if merged.DHEPrimeBits != 1024 {
+		t.Errorf("MergeWith replaced DHEPrimeBits with %d", merged.DHEPrimeBits)
+	}
+}
+
 func TestTagsAlertDescription(t *testing.T) {
 	onlyAlert := Tags{AlertDescription: 40}
 	if onlyAlert.IsEmpty() {
@@ -254,24 +271,5 @@ func TestTagsAlertDescription(t *testing.T) {
 	merged.MergeWith(Tags{AlertDescription: 71})
 	if merged.AlertDescription != 40 {
 		t.Errorf("MergeWith replaced AlertDescription with %d", merged.AlertDescription)
-	}
-}
-
-func TestTagsDHEPrimeBits(t *testing.T) {
-	onlyBits := Tags{DHEPrimeBits: 2048}
-	if onlyBits.IsEmpty() {
-		t.Errorf("IsEmpty() = true for %v", &onlyBits)
-	}
-
-	merged := Tags{ChosenVersion: tls.VersionTLS12}
-	merged.MergeWith(Tags{DHEPrimeBits: 2048})
-	if merged.DHEPrimeBits != 2048 {
-		t.Errorf("MergeWith set DHEPrimeBits to %d; want 2048", merged.DHEPrimeBits)
-	}
-
-	// A size already set is kept.
-	merged.MergeWith(Tags{DHEPrimeBits: 1024})
-	if merged.DHEPrimeBits != 2048 {
-		t.Errorf("MergeWith replaced DHEPrimeBits with %d", merged.DHEPrimeBits)
 	}
 }
