@@ -2099,6 +2099,8 @@ func TestNvlinkErrorCounterDedupPrefersStatelessCollector(t *testing.T) {
 		testutil.WithMockAllFunctions(),
 		testutil.WithArchitecture("hopper"),
 		testutil.WithCapabilities(testutil.Capabilities{GPM: true, NvLinkGenerationSupported: 6, NvLinkLinkCount: 2}),
+		// Blackwell-only field; otherwise it ties with ERROR_DL_RECOVERY at MediumLow.
+		testutil.WithUnsupportedFields(nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS),
 		testutil.WithCustomHook(func(d *testutil.MockDevice) {
 			d.GetNvLinkErrorCounterFunc = func(_ int, counter nvml.NvLinkErrorCounter) (uint64, nvml.Return) {
 				value, ok := counterValues[counter]

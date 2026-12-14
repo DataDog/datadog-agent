@@ -23,55 +23,89 @@ import (
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/rcclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	taskverifier "github.com/DataDog/datadog-agent/pkg/privateactionrunner/task-verifier"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
+	"github.com/DataDog/datadog-go/v5/statsd"
+)
+
+const (
+	minBackoff               = time.Second
+	maxBackoff               = 3 * time.Minute
+	waitBeforeRetry          = 5 * time.Minute
+	maxAttempts              = 20
+	defaultPollInterval      = time.Second
+	defaultHeartbeatInterval = 20 * time.Second
 )
 
 type WorkflowRunner struct {
-	config          *config.Config
-	opmsClient      opms.Client
-	keysManager     taskverifier.KeysManager
-	taskExecutor    *WorkflowTaskExecutor
-	encryptionStore *encryptioncontext.Store
-	sem             chan struct{}
-	shutdownChannel chan struct{}
-	wg              sync.WaitGroup
-	started         bool
+	metricsClient     statsd.ClientInterface
+	pollInterval      time.Duration
+	heartbeatInterval time.Duration
+	opmsClient        opms.Client
+	keysManager       taskverifier.KeysManager
+	taskExecutor      *WorkflowTaskExecutor
+	encryptionStore   *encryptioncontext.Store
+	sem               chan struct{}
+	shutdownChannel   chan struct{}
+	wg                sync.WaitGroup
+	started           bool
 }
 
-func NewWorkflowRunner(
-	configuration *config.Config,
-	coreConfig model.Reader,
-	rcClient rcclient.Client,
-	keysManager taskverifier.KeysManager,
-	verifier taskverifier.TaskVerifier,
-	opmsClient opms.Client,
-	traceroute traceroute.Component,
-	eventPlatform eventplatform.Component,
-	pcapUploader pcapuploader.Component,
-	hostname hostnameinterface.Component,
-	ipcClient ipc.HTTPClient,
-	ha helmactions.Component,
-	ka kubeactions.Component,
-) (*WorkflowRunner, error) {
+// WorkflowRunnerDeps contains the services needed by the polling workflow runner.
+type WorkflowRunnerDeps struct {
+	EncryptionKeyring *runnerkey.Keyring
+	MetricsClient     statsd.ClientInterface
+	CoreConfig        model.Reader
+	RCClient          rcclient.Client
+	KeysManager       taskverifier.KeysManager
+	TaskVerifier      taskverifier.TaskVerifier
+	OPMSClient        opms.Client
+	Traceroute        traceroute.Component
+	EventPlatform     eventplatform.Component
+	PcapUploader      pcapuploader.Component
+	Hostname          hostnameinterface.Component
+	IPCClient         ipc.HTTPClient
+	HelmActions       helmactions.Component
+	KubeActions       kubeactions.Component
+}
+
+// NewWorkflowRunner constructs a polling runner using typed configuration.
+func NewWorkflowRunner(configuration config.Config, deps WorkflowRunnerDeps) (*WorkflowRunner, error) {
 	encryptionStore := encryptioncontext.NewStore()
-	encryptionStore.SetRunnerKeyring(configuration.EncryptionKeyring)
-	taskExecutor, err := NewWorkflowTaskExecutor(configuration, coreConfig, rcClient, verifier, traceroute, eventPlatform, pcapUploader, hostname, ipcClient, encryptionStore, ha, ka)
+	encryptionStore.SetRunnerKeyring(deps.EncryptionKeyring)
+	taskExecutor, err := NewWorkflowTaskExecutor(configuration, WorkflowTaskExecutorDeps{
+		MetricsClient:     deps.MetricsClient,
+		CoreConfig:        deps.CoreConfig,
+		RCClient:          deps.RCClient,
+		TaskVerifier:      deps.TaskVerifier,
+		Traceroute:        deps.Traceroute,
+		EventPlatform:     deps.EventPlatform,
+		PcapUploader:      deps.PcapUploader,
+		Hostname:          deps.Hostname,
+		IPCClient:         deps.IPCClient,
+		EncryptionStore:   encryptionStore,
+		EncryptionKeyring: deps.EncryptionKeyring,
+		HelmActions:       deps.HelmActions,
+		KubeActions:       deps.KubeActions,
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	return &WorkflowRunner{
-		config:          configuration,
-		opmsClient:      opmsClient,
-		keysManager:     keysManager,
-		taskExecutor:    taskExecutor,
-		encryptionStore: encryptionStore,
-		sem:             make(chan struct{}, configuration.RunnerPoolSize), // todo: we may consider moving to the semaphore before release.
-		shutdownChannel: make(chan struct{}),
+		metricsClient:     deps.MetricsClient,
+		pollInterval:      defaultPollInterval,
+		heartbeatInterval: defaultHeartbeatInterval,
+		opmsClient:        deps.OPMSClient,
+		keysManager:       deps.KeysManager,
+		taskExecutor:      taskExecutor,
+		encryptionStore:   encryptionStore,
+		sem:               make(chan struct{}, configuration.TaskConcurrency()),
+		shutdownChannel:   make(chan struct{}),
 	}, nil
 }
 
@@ -88,7 +122,7 @@ func (n *WorkflowRunner) Start(ctx context.Context) error {
 	go func() {
 		log.FromContext(ctx).Info("Waiting for KeysManager to be ready")
 		n.keysManager.WaitForReady()
-		observability.ReportKeysManagerReady(n.config.MetricsClient, log.FromContext(ctx), startTime)
+		observability.ReportKeysManagerReady(n.metricsClient, log.FromContext(ctx), startTime)
 		n.run(ctx)
 	}()
 	return nil
@@ -129,10 +163,10 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 
 	breaker := util.NewCircuitBreaker(
 		"wf-par-polling",
-		n.config.MinBackoff,
-		n.config.MaxBackoff,
-		n.config.WaitBeforeRetry,
-		n.config.MaxAttempts,
+		minBackoff,
+		maxBackoff,
+		waitBeforeRetry,
+		maxAttempts,
 	)
 
 	for {
@@ -161,7 +195,7 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 		)
 
 		if task == nil {
-			sleepDuration := n.config.LoopInterval
+			sleepDuration := n.pollInterval
 			if retryAfterDuration > 0 {
 				sleepDuration = retryAfterDuration
 			}
@@ -215,7 +249,7 @@ func (n *WorkflowRunner) handleTask(ctx context.Context, preparedTask *PreparedW
 }
 
 func (n *WorkflowRunner) startHeartbeat(ctx context.Context, task *types.Task, logger log.Logger) {
-	ticker := time.NewTicker(n.config.HeartbeatInterval)
+	ticker := time.NewTicker(n.heartbeatInterval)
 	defer ticker.Stop()
 
 	for {

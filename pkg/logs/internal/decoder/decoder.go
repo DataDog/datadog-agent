@@ -204,11 +204,8 @@ const (
 	smartSeverityProfilesHighBurstSizeConfigKey     = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size"
 )
 
-// resolveSmartSeverityProfiles builds the Low/Medium/High profile triple. Each field of
-// Medium/High cascades independently from the level below when left unconfigured (Low ->
-// Medium -> High), so no combination of partially-configured fields can leave a higher
-// severity level less permissive than the one below it.
-func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile {
+// resolveSmartSeverityProfiles builds the Low/Medium/High profile triple with field-level overrides and Low -> Medium -> High cascade.
+func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile, sourceOverrides *config.SourceSmartSeverityProfilesOptions) [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile {
 	cfg := pkgconfigsetup.Datadog()
 
 	profiles := [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
@@ -226,6 +223,9 @@ func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeven
 	if cfg.IsConfigured(smartSeverityProfilesMediumPassThroughConfigKey) {
 		profiles[severityeventsdef.SeverityMedium].PassThrough = cfg.GetBool(smartSeverityProfilesMediumPassThroughConfigKey)
 	}
+	if sourceOverrides != nil {
+		applySourceSmartSeverityProfile(&profiles[severityeventsdef.SeverityMedium], sourceOverrides.Medium)
+	}
 
 	// High starts from Medium's already-resolved profile, then applies its own
 	// overrides per field.
@@ -239,8 +239,26 @@ func resolveSmartSeverityProfiles(low preprocessor.SamplerProfile) [severityeven
 	if cfg.IsConfigured(smartSeverityProfilesHighPassThroughConfigKey) {
 		profiles[severityeventsdef.SeverityHigh].PassThrough = cfg.GetBool(smartSeverityProfilesHighPassThroughConfigKey)
 	}
+	if sourceOverrides != nil {
+		applySourceSmartSeverityProfile(&profiles[severityeventsdef.SeverityHigh], sourceOverrides.High)
+	}
 
 	return profiles
+}
+
+func applySourceSmartSeverityProfile(profile *preprocessor.SamplerProfile, override *config.SourceSmartSeverityProfileOptions) {
+	if override == nil {
+		return
+	}
+	if override.RateLimit != nil {
+		profile.RateLimit = *override.RateLimit
+	}
+	if override.BurstSize != nil {
+		profile.BurstSize = clampBurstSize(*override.BurstSize)
+	}
+	if override.PassThrough != nil {
+		profile.PassThrough = *override.PassThrough
+	}
 }
 
 // smartSeverityProfileWarningRegistry separates global validation from
@@ -253,18 +271,26 @@ type smartSeverityProfileWarningRegistry struct {
 }
 
 type smartSeveritySourceProfileKey struct {
-	rateLimit float64
-	burstSize float64
+	lowRateLimit    float64
+	lowBurstSize    float64
+	mediumRateLimit float64
+	mediumBurstSize float64
+	highRateLimit   float64
+	highBurstSize   float64
 }
 
 func newSmartSeverityProfileWarningRegistry() *smartSeverityProfileWarningRegistry {
 	return &smartSeverityProfileWarningRegistry{sources: make(map[smartSeveritySourceProfileKey]struct{})}
 }
 
-func (r *smartSeverityProfileWarningRegistry) markSourceProfile(profile preprocessor.SamplerProfile) bool {
+func (r *smartSeverityProfileWarningRegistry) markSourceProfile(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) bool {
 	key := smartSeveritySourceProfileKey{
-		rateLimit: effectiveProfileLimit(profile.RateLimit, profile.PassThrough),
-		burstSize: effectiveProfileLimit(profile.BurstSize, profile.PassThrough),
+		lowRateLimit:    effectiveProfileLimit(profiles[severityeventsdef.SeverityLow].RateLimit, profiles[severityeventsdef.SeverityLow].PassThrough),
+		lowBurstSize:    effectiveProfileLimit(profiles[severityeventsdef.SeverityLow].BurstSize, profiles[severityeventsdef.SeverityLow].PassThrough),
+		mediumRateLimit: effectiveProfileLimit(profiles[severityeventsdef.SeverityMedium].RateLimit, profiles[severityeventsdef.SeverityMedium].PassThrough),
+		mediumBurstSize: effectiveProfileLimit(profiles[severityeventsdef.SeverityMedium].BurstSize, profiles[severityeventsdef.SeverityMedium].PassThrough),
+		highRateLimit:   effectiveProfileLimit(profiles[severityeventsdef.SeverityHigh].RateLimit, profiles[severityeventsdef.SeverityHigh].PassThrough),
+		highBurstSize:   effectiveProfileLimit(profiles[severityeventsdef.SeverityHigh].BurstSize, profiles[severityeventsdef.SeverityHigh].PassThrough),
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -288,7 +314,7 @@ func WarnGlobalSmartSeverityProfileDiscrepancies() {
 		RateLimit: pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.rate_limit"),
 		BurstSize: pkgconfigsetup.Datadog().GetFloat64("logs_config.experimental_adaptive_sampling.burst_size"),
 	}
-	profiles := resolveSmartSeverityProfiles(low)
+	profiles := resolveSmartSeverityProfiles(low, nil)
 	smartSeverityProfileWarnings.warnGlobal(profiles, func(discrepancy string) {
 		log.Warnf("config adaptive sampler smart severity profiles: %s", discrepancy)
 	})
@@ -300,18 +326,28 @@ func (r *smartSeverityProfileWarningRegistry) warnGlobal(profiles [severityevent
 			warn(discrepancy)
 		}
 		if len(sourceSmartSeverityProfileDiscrepancies(profiles)) > 0 {
-			r.markSourceProfile(profiles[severityeventsdef.SeverityLow])
+			r.markSourceProfile(profiles)
 		}
 	})
 }
 
 func warnSourceSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile, sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, sourceDetails string) {
-	if sourceAdaptiveSampling == nil || (sourceAdaptiveSampling.RateLimit == nil && sourceAdaptiveSampling.BurstSize == nil) {
+	if sourceAdaptiveSampling == nil {
+		return
+	}
+	hasProfileOverrides := sourceAdaptiveSampling.SmartSeverityProfiles != nil &&
+		(sourceAdaptiveSampling.SmartSeverityProfiles.Medium != nil || sourceAdaptiveSampling.SmartSeverityProfiles.High != nil)
+	if sourceAdaptiveSampling.RateLimit == nil && sourceAdaptiveSampling.BurstSize == nil && !hasProfileOverrides {
 		return
 	}
 
-	discrepancies := sourceSmartSeverityProfileDiscrepancies(profiles)
-	if len(discrepancies) == 0 || !smartSeverityProfileWarnings.markSourceProfile(profiles[severityeventsdef.SeverityLow]) {
+	var discrepancies []string
+	if hasProfileOverrides {
+		discrepancies = sourceFullSmartSeverityProfileDiscrepancies(profiles)
+	} else {
+		discrepancies = sourceSmartSeverityProfileDiscrepancies(profiles)
+	}
+	if len(discrepancies) == 0 || !smartSeverityProfileWarnings.markSourceProfile(profiles) {
 		return
 	}
 	for _, discrepancy := range discrepancies {
@@ -327,6 +363,24 @@ func adaptiveSamplingSourceDetails(source *sources.LogSource) string {
 }
 
 func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits within logs_config.experimental_adaptive_sampling",
+		"burst sizes within logs_config.experimental_adaptive_sampling",
+		fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey),
+	)
+}
+
+func sourceFullSmartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile) []string {
+	return profileDiscrepancies(
+		profiles,
+		"rate limits",
+		"burst sizes",
+		"smart_severity_profiles.medium.pass_through enabled without smart_severity_profiles.high.pass_through",
+	)
+}
+
+func profileDiscrepancies(profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile, rateLimitPrefix, burstSizePrefix, passThroughDiscrepancy string) []string {
 	low := profiles[severityeventsdef.SeverityLow]
 	medium := profiles[severityeventsdef.SeverityMedium]
 	high := profiles[severityeventsdef.SeverityHigh]
@@ -336,16 +390,16 @@ func smartSeverityProfileDiscrepancies(profiles [severityeventsdef.NumSeverityLe
 	mediumRateLimit := effectiveProfileLimit(medium.RateLimit, medium.PassThrough)
 	highRateLimit := effectiveProfileLimit(high.RateLimit, high.PassThrough)
 	if lowRateLimit > mediumRateLimit || mediumRateLimit > highRateLimit {
-		discrepancies = append(discrepancies, fmt.Sprintf("rate limits within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowRateLimit, mediumRateLimit, highRateLimit))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", rateLimitPrefix, lowRateLimit, mediumRateLimit, highRateLimit))
 	}
 	lowBurstSize := effectiveProfileLimit(low.BurstSize, low.PassThrough)
 	mediumBurstSize := effectiveProfileLimit(medium.BurstSize, medium.PassThrough)
 	highBurstSize := effectiveProfileLimit(high.BurstSize, high.PassThrough)
 	if lowBurstSize > mediumBurstSize || mediumBurstSize > highBurstSize {
-		discrepancies = append(discrepancies, fmt.Sprintf("burst sizes within logs_config.experimental_adaptive_sampling should be non-decreasing (low=%g, medium=%g, high=%g)", lowBurstSize, mediumBurstSize, highBurstSize))
+		discrepancies = append(discrepancies, fmt.Sprintf("%s should be non-decreasing (low=%g, medium=%g, high=%g)", burstSizePrefix, lowBurstSize, mediumBurstSize, highBurstSize))
 	}
 	if medium.PassThrough && !high.PassThrough {
-		discrepancies = append(discrepancies, fmt.Sprintf("%s enabled but not %s", smartSeverityProfilesMediumPassThroughConfigKey, smartSeverityProfilesHighPassThroughConfigKey))
+		discrepancies = append(discrepancies, passThroughDiscrepancy)
 	}
 	return discrepancies
 }
@@ -506,14 +560,29 @@ func resolveAdaptiveSamplerConfig(sourceAdaptiveSampling *config.SourceAdaptiveS
 
 	c = validateAdaptiveSamplerConfig(c)
 
-	c.SmartSeverityProfilesEnabled = pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey)
-	if c.SmartSeverityProfilesEnabled {
-		WarnGlobalSmartSeverityProfileDiscrepancies()
-		c.Profiles = resolveSmartSeverityProfiles(preprocessor.SamplerProfile{RateLimit: c.RateLimit, BurstSize: c.BurstSize})
-		details := "unknown source"
-		if len(sourceDetails) > 0 {
-			details = sourceDetails[0]
+	details := "unknown source"
+	if len(sourceDetails) > 0 {
+		details = sourceDetails[0]
+	}
+
+	globalEnabled := pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey)
+	var sourceOverrides *config.SourceSmartSeverityProfilesOptions
+	if sourceAdaptiveSampling != nil {
+		sourceOverrides = sourceAdaptiveSampling.SmartSeverityProfiles
+	}
+
+	if !globalEnabled {
+		if sourceOverrides != nil && (sourceOverrides.Enabled == nil || *sourceOverrides.Enabled) &&
+			((sourceOverrides.Enabled != nil && *sourceOverrides.Enabled) || sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
+			log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): smart_severity_profiles overrides ignored because %s is false", details, smartSeverityProfilesEnabledConfigKey)
 		}
+		return c
+	}
+
+	if sourceOverrides == nil || sourceOverrides.Enabled == nil || *sourceOverrides.Enabled {
+		c.SmartSeverityProfilesEnabled = true
+		WarnGlobalSmartSeverityProfileDiscrepancies()
+		c.Profiles = resolveSmartSeverityProfiles(preprocessor.SamplerProfile{RateLimit: c.RateLimit, BurstSize: c.BurstSize}, sourceOverrides)
 		warnSourceSmartSeverityProfileDiscrepancies(c.Profiles, sourceAdaptiveSampling, details)
 		c.SeverityProvider = severityprovider.Current
 	}

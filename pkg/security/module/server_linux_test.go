@@ -22,6 +22,7 @@ import (
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usersessions"
@@ -295,4 +296,37 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRegisterSBOMCollector checks that system-probe serves the SBOM collector
+// where its probe resolves SBOMs, whose usage the core agent waits for.
+func TestRegisterSBOMCollector(t *testing.T) {
+	tests := []struct {
+		name   string
+		probe  *probe.Probe
+		served bool
+	}{
+		{
+			name:   "eBPF probe with an SBOM resolver",
+			probe:  &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{SBOMResolver: &sbom.Resolver{}}}},
+			served: true,
+		},
+		{
+			name:  "eBPF probe without an SBOM resolver",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}},
+		},
+		{
+			name:  "eBPF-less probe",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFLessProbe{}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := grpc.NewServer()
+			registerSBOMCollector(server, &SBOMAPIServer{probe: tt.probe})
+			_, served := server.GetServiceInfo()[sbompb.SBOMCollector_ServiceDesc.ServiceName]
+			assert.Equal(t, tt.served, served)
+		})
+	}
 }
