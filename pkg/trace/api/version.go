@@ -134,6 +134,11 @@ const (
 	// The message pack format for this payload is a custom format that uses deduplicated strings via a "streaming"
 	// string table where the first time a string is seen it is fully serialized, but later instances simply refer
 	// to the index of the string in the table. All string types must use this streaming string format to protect future compatibility.
+	// Indices are positional: every inline string, including one in an explicit string table or in a field the agent does not
+	// recognize, takes the next index. The empty string is always index 0: it may lead an explicit string table, but must not be
+	// sent inline anywhere else. A payload that sends the same string inline twice is rejected, because the agent's indices
+	// would no longer match the producer's. Strings that are not valid UTF-8 are repaired, and strings that only become equal
+	// through that repair are not duplicates.
 	//
 	// Request: Tracer Payload.
 	// 	Content-Type: application/msgpack

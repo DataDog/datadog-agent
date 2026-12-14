@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
@@ -454,6 +455,63 @@ func TestOracleStreamFollowsScheduledConfig(t *testing.T) {
 	require.Equal(t, []string{"remote-id"}, lookup(reloaded, 0))
 	c.oracle.Stop()
 	require.Empty(t, lookup(reloaded, 0))
+}
+
+func TestOracleStreamFollowsMetricsExclusion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, rc := newStreamComponent(t, nil)
+		controller := scheduler.NewControllerAndStart()
+		defer controller.Stop()
+		controller.Register(c.String(), c.oracle, true)
+
+		base := oracleTestConfig()
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{base}})
+		synctest.Wait()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		out := c.Stream(ctx)
+		<-out
+		payload := buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})
+		waitSubscribe(t, rc)(map[string]state.RawConfig{"path": {Config: payload}}, func(_ string, status state.ApplyStatus) {
+			require.Equal(t, state.ApplyStateAcknowledged, status.State, status.Error)
+		})
+
+		lookup := func() []doqueryactions.OracleQueryPlan {
+			return c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))
+		}
+		changeExclusion := func(before, after integration.Config) {
+			controller.ApplyChanges(integration.ConfigChanges{
+				Unschedule: []integration.Config{before},
+				Schedule:   []integration.Config{after},
+			})
+			synctest.Wait()
+		}
+
+		plans := lookup()
+		require.Len(t, plans, 1)
+		original := plans[0]
+
+		logsExcluded := base
+		logsExcluded.LogsExcluded = true
+		changeExclusion(base, logsExcluded)
+		plans = lookup()
+		require.Len(t, plans, 1)
+		require.Same(t, original.Context, plans[0].Context)
+		require.NoError(t, original.Context.Err())
+
+		metricsExcluded := logsExcluded
+		metricsExcluded.MetricsExcluded = true
+		changeExclusion(logsExcluded, metricsExcluded)
+		require.Empty(t, lookup())
+		require.ErrorIs(t, original.Context.Err(), context.Canceled)
+
+		changeExclusion(metricsExcluded, logsExcluded)
+		plans = lookup()
+		require.Len(t, plans, 1)
+		require.Equal(t, original.ConfigID, plans[0].ConfigID)
+		require.NoError(t, plans[0].Context.Err())
+	})
 }
 
 func TestOracleStreamMatchingScopeAndOptIn(t *testing.T) {

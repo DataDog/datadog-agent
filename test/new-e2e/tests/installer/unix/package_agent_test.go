@@ -22,6 +22,7 @@ import (
 	scenec2 "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
 
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/host"
 )
 
@@ -61,7 +62,7 @@ func testAgent(os e2eos.Descriptor, arch e2eos.Architecture, method InstallMetho
 // when procmgr is the active service manager (assertUnits checks it conditionally too).
 func (s *packageBaseSuite) waitForCoreUnitsActive() {
 	units := []string{agentUnit, traceUnit, probeUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		units = append(units, procmgrUnit)
 	}
 	s.host.WaitForUnitActive(s.T(), units...)
@@ -108,26 +109,56 @@ func (s *packageBaseSuite) testInstall() {
 	state.AssertFileExistsAnyUser("/etc/datadog-agent/install.json", 0644)
 }
 
+// TestODBCDriverConfigSurvivesReinstall verifies that a package-manager
+// reinstall keeps a user-edited embedded/etc/odbcinst.ini.
+func (s *packageAgentSuite) TestODBCDriverConfigSurvivesReinstall() {
+	s.RunInstallScript()
+	defer s.Purge()
+	s.host.AssertPackageInstalledByPackageManager("datadog-agent")
+
+	agentDir := "/opt/datadog-agent"
+	state := s.host.State()
+	state.AssertFileExistsAnyUser(path.Join(agentDir, "embedded/share/odbc/odbcinst.ini"), 0644)
+	state.AssertFileExistsAnyUser(path.Join(agentDir, "embedded/etc/odbcinst.ini"), 0644)
+
+	custom := "[ODBC Driver 18 for SQL Server]\nDriver=/opt/microsoft/msodbcsql18/lib64/libmsodbcsql-18.6.so.1.1\n"
+	s.host.Run(fmt.Sprintf(`sudo sh -c 'printf "%s" > %s/embedded/etc/odbcinst.ini'`, strings.ReplaceAll(custom, "\n", `\n`), agentDir))
+
+	switch s.host.GetPkgManager() {
+	case "apt":
+		s.host.Run("sudo apt-get install --reinstall -y datadog-agent")
+	case "yum":
+		s.host.Run("sudo yum reinstall -y datadog-agent")
+	case "zypper":
+		s.host.Run("sudo zypper --non-interactive install -f datadog-agent")
+	default:
+		s.T().Fatalf("unsupported package manager: %s", s.host.GetPkgManager())
+	}
+
+	odbcInst := s.host.Run("sudo cat " + path.Join(agentDir, "embedded/etc/odbcinst.ini"))
+	s.Require().Equal(strings.TrimSpace(custom), strings.TrimSpace(odbcInst))
+}
+
 func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 	loadedUnits := []string{agentUnit, traceUnit, processUnit, probeUnit, securityUnit, dataPlaneUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		loadedUnits = append(loadedUnits, procmgrUnit)
 	}
 	state.AssertUnitsLoaded(loadedUnits...)
 	state.AssertUnitsEnabled(agentUnit)
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		state.AssertProcessesLoaded(ddotProcess)
 	}
 
 	// we cannot assert here on process-agent/agent-data-plane/system-probe being either running or dead due to timing issues,
 	// so it has to be checked prior (i.e., using WaitForUnitExited)
 	runningUnits := []string{agentUnit, traceUnit}
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		runningUnits = append(runningUnits, procmgrUnit)
 	}
 	state.AssertUnitsRunning(runningUnits...)
 	state.AssertUnitsDead(securityUnit)
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		state.AssertProcessesDead(ddotProcess)
 	}
 
@@ -153,7 +184,7 @@ func (s *packageBaseSuite) assertUnits(state host.State, oldUnits bool) {
 		s.host.AssertUnitProperty(unit, "FragmentPath", filepath.Join(systemdPath, unit))
 	}
 
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.host.AssertUnitProperty(procmgrUnit, "KillMode", "mixed")
 	}
 }
@@ -187,7 +218,7 @@ restart: never
 func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
-	if !s.host.ProcmgrEnabled() {
+	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.T().Skip("procmgr is not the active service manager")
 	}
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
@@ -232,7 +263,8 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 		s.host.Run(fmt.Sprintf("sudo install -m 0644 -o dd-agent -g dd-agent %s %s/%s.yaml && rm -f %s", tmp, procDir, fixture.name, tmp))
 	}
 	s.host.Run("sudo -u dd-agent " + procmgrBin + " reload")
-	s.host.WaitForProcessesRunning(s.T(), baseName, depName)
+	procmgr.AssertProcessRunning(s.T(), remote, baseName)
+	procmgr.AssertProcessRunning(s.T(), remote, depName)
 	// Running only means the shell was spawned. Wait for it to install its SIGTERM handler.
 	s.host.WaitForFileExists(false, fixtureDir+"/"+baseName+".ready", fixtureDir+"/"+depName+".ready")
 
@@ -248,7 +280,7 @@ func (s *packageAgentSuite) TestProcmgrStopsInDependencyOrder() {
 func (s *packageAgentSuite) TestPARStopTimeout() {
 	s.RunInstallScript("DD_REMOTE_UPDATES=true")
 	defer s.Purge()
-	if !s.host.ProcmgrEnabled() {
+	if !procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		s.T().Skip("procmgr is not the active service manager")
 	}
 	s.host.WaitForUnitActive(s.T(), procmgrUnit)
@@ -739,7 +771,6 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 			"sudo ls -ldZ /opt/datadog-packages/datadog-agent/stable/run; sudo ls -lZ /opt/datadog-packages/datadog-agent/stable/run/",
 			"sudo datadog-installer status",
 			"sudo journalctl -b -u datadog-agent-installer-exp --no-pager -n 200",
-			"cat /tmp/start_experiment.log /tmp/promote_experiment.log",
 			"sudo ausearch -m AVC,USER_AVC -ts boot",
 		} {
 			output, err := remote.Execute(command)
@@ -752,21 +783,19 @@ func (s *packageAgentSuite) TestFleetUpgradeAndReboot() {
 	remote.MustExecute("sudo systemctl restart datadog-agent")
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	upgrade := &upgradeScenarioSuite{packageBaseSuite: &s.packageBaseSuite}
-	upgrade.setCatalog(upgrade.testCatalog())
-	_, err := upgrade.startExperiment(datadogAgent, s.pipelineAgentVersion)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().SetCatalog(upgrade.testCatalog()))
+	require.NoError(s.T(), upgrade.installerDaemon().StartExperiment(datadogAgent, s.pipelineAgentVersion))
 	s.host.WaitForUnitActive(s.T(), agentUnitXP, traceUnitXP, "datadog-agent-installer-exp.service")
-	if s.host.ProcmgrEnabled() {
+	if procmgr.ProcmgrConfigured(s.T(), s.Env().RemoteHost) {
 		// The experiment unit is only written once the experiment starts.
 		// Stable and experiment are both pipeline builds here, so the stable processes.d check covers the experiment too.
 		s.host.AssertUnitProperty(procmgrUnitXP, "KillMode", "mixed")
 	}
 	s.EventuallyWithT(func(c *assert.CollectT) {
-		_, err := remote.Execute("sudo datadog-installer daemon rc-status")
+		_, err := upgrade.installerDaemon().RemoteConfigStatus()
 		require.NoError(c, err)
 	}, time.Minute, time.Second)
-	_, err = upgrade.promoteExperiment(datadogAgent)
-	require.NoError(s.T(), err)
+	require.NoError(s.T(), upgrade.installerDaemon().PromoteExperiment(datadogAgent))
 	s.host.WaitForUnitActive(s.T(), agentUnit, traceUnit, installerUnit)
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		state := upgrade.getInstallerStatus().Packages.States["datadog-agent"]

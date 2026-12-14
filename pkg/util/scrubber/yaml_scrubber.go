@@ -7,10 +7,12 @@ package scrubber
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,41 +50,96 @@ func (c *Scrubber) walkSlice(data []interface{}, prefix string, callback scrubCa
 	}
 }
 
-func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
-	for k, v := range data {
-		keyString, isString := k.(string)
-		path := joinPath(prefix, c.scrubYamlText(fmt.Sprint(k)))
-		if isString {
-			if match, newValue := callback(keyString, path, v); match {
-				data[keyString] = newValue
-				continue
-			}
-		}
+type keyRename struct {
+	oldKey string
+	newKey string
+	val    interface{}
+}
 
-		switch v := data[k].(type) {
-		case map[interface{}]interface{}:
-			c.walkHash(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+// applyKeyRenames moves each renamed value to its scrubbed key in deterministic order, appending a numeric suffix on collisions.
+func applyKeyRenames[K comparable](data map[K]interface{}, renames []keyRename, toKey func(string) K) {
+	if len(renames) == 0 {
+		return
+	}
+	slices.SortFunc(renames, func(a, b keyRename) int { return cmp.Compare(a.oldKey, b.oldKey) })
+	for _, r := range renames {
+		delete(data, toKey(r.oldKey))
+	}
+	for _, r := range renames {
+		key := r.newKey
+		for i := 1; ; i++ {
+			if _, taken := data[toKey(key)]; !taken {
+				break
+			}
+			key = r.newKey + "_" + strconv.Itoa(i)
 		}
+		data[toKey(key)] = r.val
 	}
 }
 
-func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
+func (c *Scrubber) walkHash(data map[interface{}]interface{}, prefix string, callback scrubCallback) {
+	var renames []keyRename
 	for k, v := range data {
-		path := joinPath(prefix, c.scrubYamlText(k))
+		keyString, isString := k.(string)
+		scrubbedKey := ""
+		if isString {
+			scrubbedKey = keyString
+			if !IsEnc(keyString) {
+				scrubbedKey = c.scrubYamlText(keyString)
+			}
+		} else {
+			scrubbedKey = c.scrubYamlText(fmt.Sprint(k))
+		}
+		path := joinPath(prefix, scrubbedKey)
+		matched := false
+		if isString {
+			if match, newValue := callback(keyString, path, v); match {
+				data[keyString] = newValue
+				matched = true
+			}
+		}
+		if !matched {
+			switch v := data[k].(type) {
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
+		}
+		if isString && scrubbedKey != keyString {
+			renames = append(renames, keyRename{oldKey: keyString, newKey: scrubbedKey, val: data[keyString]})
+		}
+	}
+	applyKeyRenames(data, renames, func(k string) interface{} { return k })
+}
+
+func (c *Scrubber) walkStringMap(data map[string]interface{}, prefix string, callback scrubCallback) {
+	var renames []keyRename
+	for k, v := range data {
+		scrubbedKey := k
+		if !IsEnc(k) {
+			scrubbedKey = c.scrubYamlText(k)
+		}
+		path := joinPath(prefix, scrubbedKey)
 		if match, newValue := callback(k, path, v); match {
 			data[k] = newValue
-			continue
+		} else {
+			switch v := data[k].(type) {
+			case map[string]interface{}:
+				c.walkStringMap(v, path, callback)
+			case map[interface{}]interface{}:
+				c.walkHash(v, path, callback)
+			case []interface{}:
+				c.walkSlice(v, path, callback)
+			}
 		}
-		switch v := data[k].(type) {
-		case map[string]interface{}:
-			c.walkStringMap(v, path, callback)
-		case []interface{}:
-			c.walkSlice(v, path, callback)
+		if scrubbedKey != k {
+			renames = append(renames, keyRename{oldKey: k, newKey: scrubbedKey, val: data[k]})
 		}
-
 	}
+	applyKeyRenames(data, renames, func(k string) string { return k })
 }
 
 // walk will go through loaded data and call callback on every strings allowing

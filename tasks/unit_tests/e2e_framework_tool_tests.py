@@ -11,9 +11,9 @@ def _bazel_mock(test: unittest.TestCase, return_value=None):
     return patcher.start()
 
 
-def _pulumi_args(bazel) -> list[str]:
-    run, label, separator, *args = bazel.call_args.args
-    assert (run, label, separator) == ("run", "@pulumi", "--")
+def _pulumi_args(bazel, label) -> list[str]:
+    run, actual, separator, *args = bazel.call_args.args
+    assert (run, actual, separator) == ("run", label, "--")
     return args
 
 
@@ -29,23 +29,18 @@ class TestRunPulumi(unittest.TestCase):
         self.bazel = _bazel_mock(self)
 
     def test_project_dir_default_uses_the_e2e_framework_project(self):
-        with mock.patch.object(tool, "get_pulumi_dir_flag", return_value=["-C", "/repo/test/e2e-framework/run"]):
-            tool.run_pulumi("up", "--yes", stack="user-aws-vm")
+        tool.run_pulumi("up", "--yes", stack="user-aws-vm")
         self.assertEqual(
-            _pulumi_args(self.bazel), ["-C", "/repo/test/e2e-framework/run", "up", "--yes", "-s", "user-aws-vm"]
+            _pulumi_args(self.bazel, "//test/e2e-framework/run:e2elocal"), ["up", "--yes", "-s", "user-aws-vm"]
         )
 
     def test_project_dir_false_omits_the_flag(self):
         tool.run_pulumi("login", "--local", project_dir=False)
-        self.assertEqual(_pulumi_args(self.bazel), ["login", "--local"])
-
-    def test_project_dir_path_is_one_argument(self):
-        tool.run_pulumi("version", project_dir="/tmp/a dir")
-        self.assertEqual(_pulumi_args(self.bazel), ["-C", "/tmp/a dir", "version"])
+        self.assertEqual(_pulumi_args(self.bazel, "@pulumi"), ["login", "--local"])
 
     def test_args_are_passed_verbatim(self):
         tool.run_pulumi("up", "-c", 'ddagent:extraEnvVars=A="1 2"', project_dir=False)
-        self.assertEqual(_pulumi_args(self.bazel), ["up", "-c", 'ddagent:extraEnvVars=A="1 2"'])
+        self.assertEqual(_pulumi_args(self.bazel, "@pulumi"), ["up", "-c", 'ddagent:extraEnvVars=A="1 2"'])
 
 
 class TestPulumiEnv(unittest.TestCase):
@@ -80,7 +75,7 @@ class TestPulumiEnv(unittest.TestCase):
         bazel = _bazel_mock(self)
         with mock.patch.object(tool, "_local_pulumi_passphrase", return_value=None):
             tool.run_pulumi("up", "--yes", project_dir=False, env={"PULUMI_K8S_DELETE_UNREACHABLE": "true"})
-        self.assertEqual(_pulumi_args(bazel), ["up", "--yes"])
+        self.assertEqual(_pulumi_args(bazel, "@pulumi"), ["up", "--yes"])
         self.assertEqual(bazel.call_args.kwargs["env"]["PULUMI_K8S_DELETE_UNREACHABLE"], "true")
 
     def test_ci_selects_the_ci_backend(self):
@@ -105,13 +100,13 @@ class TestPulumiStackNames(unittest.TestCase):
     def test_names_are_read_from_json(self):
         bazel = _bazel_mock(self, '[{"name": "a"}, {"name": "b"}, {"current": true}]')
         self.assertEqual(tool.pulumi_stack_names(project_dir=False), ["a", "b"])
-        self.assertEqual(_pulumi_args(bazel), ["stack", "ls", "--all", "--json"])
+        self.assertEqual(_pulumi_args(bazel, "@pulumi"), ["stack", "ls", "--all", "--json"])
         self.assertTrue(bazel.call_args.kwargs["capture_output"])
 
     def test_project_is_forwarded(self):
         bazel = _bazel_mock(self, "[]")
         tool.pulumi_stack_names(project="e2elocal", project_dir=False)
-        self.assertEqual(_pulumi_args(bazel), ["stack", "ls", "--all", "--json", "--project", "e2elocal"])
+        self.assertEqual(_pulumi_args(bazel, "@pulumi"), ["stack", "ls", "--all", "--json", "--project", "e2elocal"])
 
 
 class TestExistingStacks(unittest.TestCase):

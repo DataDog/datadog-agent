@@ -157,6 +157,18 @@ func (d *safeDeviceImpl) ReadWritePRM_v1(buffer *nvml.PRMTLV_v1) error {
 }
 
 //nolint:revive // Maintaining consistency with go-nvml API naming
+func (d *safeDeviceImpl) ReadPRMCounters_v1(counters []nvml.PRMCounterId, localPort int) ([]nvml.PRMCounter_v1, error) {
+	if err := d.lib.lookup("nvmlDeviceReadPRMCounters_v1"); err != nil {
+		return nil, err
+	}
+	result, ret := d.nvmlDevice.ReadPRMCounters_v1(counters, localPort)
+	if err := NewNvmlAPIErrorOrNil("ReadPRMCounters_v1", ret); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+//nolint:revive // Maintaining consistency with go-nvml API naming
 func (d *safeDeviceImpl) GetGpuInstanceId() (int, error) {
 	if err := d.lib.lookup(toNativeName("GetGpuInstanceId")); err != nil {
 		return 0, err

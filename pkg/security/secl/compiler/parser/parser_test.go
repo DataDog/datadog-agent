@@ -661,9 +661,9 @@ func TestSyntaxErrors(t *testing.T) {
 		},
 		{
 			expr: `[A[&00]`,
-			expected: "1:4: expected operand, found `&`\n" +
+			expected: "1:3: expected `,` or `]`, found `[`, the members of an array of identifiers are constants\n" +
 				"[A[&00]\n" +
-				"   ^",
+				"  ^",
 		},
 	}
 
@@ -706,18 +706,15 @@ func TestDepthLimit(t *testing.T) {
 	}
 
 	rejected := map[string]string{
-		"parentheses":   nest("(", `a == 1`, ")", 2000),
-		"negations":     nest("!", `a`, "", 2000),
-		"signs":         nest("- ", `a`, "", 2000) + ` == 1`,
-		"subscripts":    nest("a[", `0`, "]", 2000) + ` == 1`,
-		"or chain":      chain("||", 11000),
-		"and chain":     chain("&&", 11000),
-		"sum":           `a == 1` + strings.Repeat(" + 1", 11000),
-		"mixed":         nest("!(", chain("||", 600), ")", 600),
-		"selectors":     `a` + strings.Repeat(".b", 11000) + ` == 1`,
-		"name in array": `a in [b` + strings.Repeat(".c", 11000) + `]`,
-		"nested names in array": `a in [` + strings.Repeat("b[", 20) + `0` +
-			strings.Repeat("]"+strings.Repeat(".c", 600), 20) + `]`,
+		"parentheses": nest("(", `a == 1`, ")", 2000),
+		"negations":   nest("!", `a`, "", 2000),
+		"signs":       nest("- ", `a`, "", 2000) + ` == 1`,
+		"subscripts":  nest("a[", `0`, "]", 2000) + ` == 1`,
+		"or chain":    chain("||", 11000),
+		"and chain":   chain("&&", 11000),
+		"sum":         `a == 1` + strings.Repeat(" + 1", 11000),
+		"mixed":       nest("!(", chain("||", 600), ")", 600),
+		"selectors":   `a` + strings.Repeat(".b", 11000) + ` == 1`,
 	}
 	for name, expr := range rejected {
 		t.Run("rejected "+name, func(t *testing.T) {

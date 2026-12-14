@@ -16,6 +16,7 @@ load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -48,6 +49,11 @@ pkg_filegroup(
     ],
 )
 
+project_license(
+    name = "project_license",
+    project = "agent",
+)
+
 # Gather licenses for all the pieces of the distribuion
 package_licenses(
     name = "license_files",
@@ -74,6 +80,7 @@ pkg_filegroup(
     srcs = [
         ":everything_checked",
         ":license_files",
+        ":project_license",
         "//packages:third_party_license_texts",
         "//packages/install_dir:install_root",
     ],

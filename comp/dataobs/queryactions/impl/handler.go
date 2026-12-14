@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	doqueryactions "github.com/DataDog/datadog-agent/comp/dataobs/queryactions/def"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/robfig/cron/v3"
@@ -292,6 +293,10 @@ func (o *oracleQueryActions) Stop() {
 	o.configs = nil
 	o.intents = nil
 	o.publish(nil)
+}
+
+func (o *oracleQueryActions) ExclusionScopes() []workloadfilter.Scope {
+	return []workloadfilter.Scope{workloadfilter.MetricsFilter}
 }
 
 func (o *oracleQueryActions) lookup(configDigest uint64, instanceDigest [32]byte) []doqueryactions.OracleQueryPlan {

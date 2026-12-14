@@ -2494,9 +2494,9 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 		return
 	}
 
-	entry.processNode.AppendImageTagID(imageTagID, now)
+	entry.profile.ActivityTree.Stats.SizeBytes += entry.processNode.AppendImageTagID(imageTagID, now)
 	if entry.eventNodeBase != nil {
-		entry.eventNodeBase.AppendImageTagID(imageTagID, now)
+		entry.profile.ActivityTree.Stats.SizeBytes += entry.eventNodeBase.AppendImageTagID(imageTagID, now)
 	}
 }
 

@@ -962,37 +962,73 @@ func (r *Resolver) forward(sbom *SBOM) {
 	sbom.Lock()
 	defer sbom.Unlock()
 
-	if sbom.state.Load() == stoppedState {
+	report := sbom.report(true)
+	if report == nil {
 		return
 	}
-
-	if sbom.data == nil || len(sbom.data.packages) == 0 {
-		return
-	}
-
 	seclog.Debugf("Forwarding SBOM with LastAccess for container %s (%d packages)", sbom.ContainerID, len(sbom.data.packages))
+	r.Notifier.NotifyListeners(SBOMComputed, report)
+}
+
+// Replay hands a stream that opens the current report of every SBOM, as
+// forward does, since the reports forwarded before went to the streams open
+// then. For each SBOM, it calls push with the report while it holds the lock of
+// the SBOM, so that a later forward supersedes the report, then flush, which
+// sends it. It leaves the time of the last forward as it is, and returns the
+// first error of flush.
+func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
+	r.sbomsLock.RLock()
+	sboms := r.sboms.Values()
+	r.sbomsLock.RUnlock()
+	if r.hostSBOM != nil {
+		sboms = append(sboms, r.hostSBOM)
+	}
+
+	for _, sbom := range sboms {
+		sbom.Lock()
+		report := sbom.report(false)
+		if report != nil {
+			push(report)
+		}
+		sbom.Unlock()
+		if report == nil {
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// report returns the current report of s, or nil for a stopped SBOM or one
+// without packages. A forward records its time. The lock of s must be held.
+func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
+	if s.state.Load() == stoppedState || s.data == nil || len(s.data.packages) == 0 {
+		return nil
+	}
 
 	// Snapshot the package metadata: the forwarded report outlives the
 	// lock and the backing slice keeps being mutated (LastAccess) at runtime.
 	// Take the Data lock because *Data is shared across SBOMs via the data
 	// cache, so the SBOM lock alone does not protect the packages slice.
-	sbom.data.mu.Lock()
-	packages := make([]sbomtypes.Package, len(sbom.data.packages))
-	copy(packages, sbom.data.packages)
-	observedSince := sbom.data.observedSince
-	sbom.data.forwardedAt = time.Now()
-	sbom.data.mu.Unlock()
+	s.data.mu.Lock()
+	packages := make([]sbomtypes.Package, len(s.data.packages))
+	copy(packages, s.data.packages)
+	observedSince := s.data.observedSince
+	if forward {
+		s.data.forwardedAt = time.Now()
+	}
+	s.data.mu.Unlock()
 
-	// Create SBOM report and notify listeners
-	packagesReport := NewPackagesReport(packages, sbom.ContainerID)
+	packagesReport := NewPackagesReport(packages, s.ContainerID)
 	packagesReport.observedSince = observedSince
-	scanResult := &sbompkg.ScanResult{
+	return &sbompkg.ScanResult{
 		Report:           packagesReport,
 		CreatedAt:        time.Now(),
 		GenerationMethod: "security-agent",
-		RequestID:        string(sbom.ContainerID),
+		RequestID:        string(s.ContainerID),
 	}
-	r.Notifier.NotifyListeners(SBOMComputed, scanResult)
 }
 
 // generateSBOM calls the collector to generate the SBOM of a sbom
@@ -1413,9 +1449,10 @@ func (r *Resolver) getSBOM(containerID containerutils.ContainerID) *SBOM {
 // ResolvePackage returns the package that owns file, which the process of pc
 // runs or opens, and records the access as usage of the package. The path of
 // file must be resolved. It returns nil for a file procfs names with
-// deletedSuffix, after recording its usage.
+// deletedSuffix, after recording its usage, and for the placeholder of a
+// process the probe could not resolve, whose zero credentials read as root.
 func (r *Resolver) ResolvePackage(pc *model.ProcessContext, file *model.FileEvent) *sbomtypes.Package {
-	if !file.IsPathnameStrResolved || file.PathResolutionError != nil {
+	if !file.IsPathnameStrResolved || file.PathResolutionError != nil || isPlaceholder(pc) {
 		return nil
 	}
 
@@ -1512,6 +1549,14 @@ func (r *Resolver) latches(d *Data, previous, now time.Time) bool {
 	return false
 }
 
+// isPlaceholder reports whether pc is the placeholder the probe gives the event
+// of a process it could not resolve. The placeholder holds the container of the
+// cgroup the kernel reports, with zero credentials and an empty name, so the
+// gates on the name and the root flag would misread it.
+func isPlaceholder(pc *model.ProcessContext) bool {
+	return pc.Source == model.ProcessCacheEntryFromPlaceholder
+}
+
 // runsAsRoot reports whether a process runs as root, by its real or effective
 // UID, as a setuid-root binary run by another user does.
 func runsAsRoot(pc *model.ProcessContext) bool {
@@ -1596,7 +1641,7 @@ func (r *Resolver) HostPackageVersion(path string) string {
 // waited settleDelay, and only if the file is still at its path then and holds
 // code. An open arriving while maxOpened opens wait is dropped.
 func (r *Resolver) ResolveOpen(pc *model.ProcessContext, file *model.FileEvent) {
-	if !holdsCode(file) || readsCode(pc) {
+	if isPlaceholder(pc) || !holdsCode(file) || readsCode(pc) {
 		return
 	}
 	if pc.ContainerContext.ContainerID != "" {
