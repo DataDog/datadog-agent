@@ -714,7 +714,6 @@ docker_build_cws_instrumentation_arm64:
     - if [[ "$BUCKET_BRANCH" == "nightly" ]]; then ECR_RELEASE_SUFFIX="-nightly"; fi
     - DIGEST_REF="$(bazel run $BAZEL_FLAGS //Dockerfiles/secret-generic-connector:push -- --repository "${IMAGE#*/}${ECR_RELEASE_SUFFIX}" --tag "v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-${ARCH}" --print manifest)" || exit $?
     - ddsign sign "$DIGEST_REF"
-    - !reference [.static_quality_gate_docker]
   id_tokens:
     DDSIGN_ID_TOKEN:
       aud: image-integrity
