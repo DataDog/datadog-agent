@@ -402,6 +402,33 @@ func profileProcessNode(t *testing.T, p *profile.Profile, basename string) *acti
 	return nodes[0]
 }
 
+// wpExampleLatestSeen returns the most recent last seen for the image tag of the process node of the binary with the
+// basename and of its files
+func wpExampleLatestSeen(t *testing.T, p *profile.Profile, imageTag string, basename string) int64 {
+	t.Helper()
+	p.Lock()
+	defer p.Unlock()
+	id := p.ActivityTree.GetImageTagID(imageTag)
+	var latest int64
+	seen := func(node *activity_tree.NodeBase) {
+		if _, lastSeen, ok := node.GetSeenTimes(id); ok {
+			latest = max(latest, lastSeen)
+		}
+	}
+	var walkFiles func(files map[string]*activity_tree.FileNode)
+	walkFiles = func(files map[string]*activity_tree.FileNode) {
+		for _, file := range files {
+			seen(&file.NodeBase)
+			walkFiles(file.Children)
+		}
+	}
+	pn := profileProcessNode(t, p, basename)
+	seen(&pn.NodeBase)
+	walkFiles(pn.Files)
+	require.NotZero(t, latest, "the process %s should have been seen", basename)
+	return latest
+}
+
 // wpExampleHasFile returns true if a process node of the binary with the basename holds a file with the file basename
 func wpExampleHasFile(p *profile.Profile, execBasename string, basename string) bool {
 	var hasFile func(files map[string]*activity_tree.FileNode) bool
@@ -738,15 +765,17 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 		wpExampleRun(t, tag1Instance, first, "open", "/tmp/wp-example-first")
 		return nil
 	}, nil)
-	if _, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+	firstProfile, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
 		return profileHasProcess(p, firstName)
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	// everything seen from now on is recent: the eviction below evicts what was last seen before, as the eviction
-	// ticker does once the node eviction timeout has passed since then
-	cutoff := time.Now()
+	// everything seen from now on is recent: the eviction below evicts what was last seen up to the first process and
+	// its files, as the eviction ticker does once the node eviction timeout has passed since then. The cutoff comes from
+	// the timestamps of the nodes, so that a drift between the wall clock and the clock of the events can't move it.
+	cutoff := time.Unix(0, wpExampleLatestSeen(t, firstProfile, wpExampleTag1, firstName)+1)
 
 	runUntilSentinel(t, test, tag1Instance, func() error {
 		wpExampleRun(t, tag1Instance, server, "open", "/tmp/wp-example-data")
