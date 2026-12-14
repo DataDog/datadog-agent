@@ -340,10 +340,6 @@ entries:
   function: macosAWSProvisioner
   status: debt
   reason: Shared by TestMacosInstallScript and TestMacosInstallScriptUpgradeFromStable, which fetch the macOS install script from install.datadoghq.com or the dd-agent-macostesting bucket, and the released Agent .dmg the upgrade installs first; should use a QA-account mirror.
-- file: test/new-e2e/tests/agent-platform/tests/package_signing_test.go
-  function: TestPackageSigningComponent
-  status: debt
-  reason: Downloads the Datadog signing keys from keys.datadoghq.com; should bundle them or use a QA-account mirror.
 - file: test/new-e2e/tests/agent-platform/tests/persisting_integrations_test.go
   function: TestPersistingIntegrations
   status: debt
@@ -424,10 +420,6 @@ entries:
   function: linuxTestSuite.testProcessCheckWithServiceDiscoveryPrivilegedLogs
   status: debt
   reason: Re-applies the suite opt-in on UpdateEnv; the suite needs it only for provision.sh apt/pip/npm/gem installs.
-- file: test/new-e2e/tests/discovery/process_autodiscovery_test.go
-  function: TestProcessAutodiscoverySuite
-  status: debt
-  reason: Installs redis-server and nginx with apt-get in SetupSuite; must move to a prebaked AMI.
 - file: test/new-e2e/tests/fleet/config_macos_test.go
   function: TestFleetConfigMacOS
   status: debt
@@ -448,6 +440,14 @@ entries:
   function: TestPackageAgentFapolicyd
   status: debt
   reason: Ansible mode yum-installs python3.14 and pip-installs ansible on RHEL9; also runs the public install script.
+- file: test/new-e2e/tests/ndm/snmp/autodiscovery_test.go
+  function: autoDiscoverySuiteProvisioner
+  status: debt
+  reason: Pulls the SNMP simulator Docker image from ECR (669783387624.dkr.ecr.us-east-1.amazonaws.com) over the internet.
+- file: test/new-e2e/tests/ndm/snmp/snmp_vm_test.go
+  function: snmpVMProvisioner
+  status: debt
+  reason: Pulls the SNMP simulator Docker image from ECR (669783387624.dkr.ecr.us-east-1.amazonaws.com) over the internet.
 - file: test/new-e2e/tests/netpath/network-path-integration/netpath_int_win_test.go
   function: TestWindowsNetworkPathIntegrationSuite
   status: debt
