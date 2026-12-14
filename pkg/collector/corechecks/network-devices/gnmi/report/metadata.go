@@ -88,7 +88,7 @@ func ReportMetadata(s Sender, cfg *config.CheckConfig, snapshot []client.CachedV
 
 	var topologyLinks []devicemetadata.TopologyLinkMetadata
 	if cfg.Instance.CollectTopology {
-		topologyLinks = buildTopologyLinks(deviceID, cfg.Profile.Topology, snapshot, interfaces)
+		topologyLinks = buildTopologyLinks(deviceNamespace(cfg), deviceID, cfg.Profile.Topology, snapshot, interfaces)
 	}
 
 	if isEmptyMetadata(device, interfaces, topologyLinks) {
@@ -98,7 +98,7 @@ func ReportMetadata(s Sender, cfg *config.CheckConfig, snapshot []client.CachedV
 
 	payloads := devicemetadata.BatchPayloads(
 		integrations.Gnmi,
-		defaultDeviceNamespace,
+		deviceNamespace(cfg),
 		"",
 		collectTime,
 		devicemetadata.PayloadMetadataBatchSize,

@@ -286,3 +286,60 @@ use_tls: false
 	checkInstance.Cancel()
 	assert.Equal(t, 1, comp.unregistered)
 }
+
+func TestConfigureResolvesNamespace(t *testing.T) {
+	tests := []struct {
+		name     string
+		instance string
+		global   string
+		want     string
+	}{
+		{name: "default", want: "default"},
+		{name: "network_devices.namespace", global: "gnmi-lab", want: "gnmi-lab"},
+		{name: "instance namespace", instance: "namespace: foo\n", global: "gnmi-lab", want: "foo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockConfig := configmock.New(t)
+			profilesRoot := t.TempDir()
+			mockConfig.SetInTest("confd_path", profilesRoot)
+			if tt.global != "" {
+				mockConfig.SetInTest("network_devices.namespace", tt.global)
+			}
+			profileDir := filepath.Join(profilesRoot, "gnmi.d", "profiles")
+			require.NoError(t, os.MkdirAll(profileDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(profileDir, "interface-stats.yaml"), []byte(interfaceStatsProfile), 0o644))
+
+			factoryOpt := gnmi.Factory(testComponent(t))
+			checkFactory, ok := factoryOpt.Get()
+			require.True(t, ok)
+			checkInstance := checkFactory()
+			t.Cleanup(checkInstance.Cancel)
+
+			rawInstance := []byte("address: 127.0.0.1\nport: 1\nusername: user\npassword: pw\nprofile: interface-stats\nuse_tls: false\n" + tt.instance)
+			mockSender := mocksender.NewMockSender(t, "")
+			mockSender.SetupAcceptAll()
+			require.NoError(t, checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
+			mocksender.SetSender(mockSender, checkInstance.ID())
+
+			require.NoError(t, checkInstance.Run())
+			mockSender.AssertMetricTaggedWith(t, "Gauge", "datadog.gnmi.stream_state", []string{
+				"device_namespace:" + tt.want,
+				"device_id:" + tt.want + ":127.0.0.1",
+			})
+		})
+	}
+}
+
+func TestConfigureRejectsInvalidNamespace(t *testing.T) {
+	configmock.New(t)
+	factoryOpt := gnmi.Factory(testComponent(t))
+	checkFactory, ok := factoryOpt.Get()
+	require.True(t, ok)
+	checkInstance := checkFactory()
+
+	rawInstance := []byte("address: 127.0.0.1\nusername: user\npassword: pw\nprofile: interface-stats\nnamespace: \"lab\\0\"\n")
+	mockSender := mocksender.NewMockSender(t, "")
+	err := checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file")
+	require.ErrorContains(t, err, "invalid `namespace`")
+}

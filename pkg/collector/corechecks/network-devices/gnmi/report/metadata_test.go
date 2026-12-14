@@ -138,7 +138,7 @@ func TestBuildBaseTagsIncludesSNMPHost(t *testing.T) {
 	assert.Contains(t, tags, "snmp_host:router-1")
 	assert.Contains(t, tags, "snmp_profile:interface-stats")
 	assert.Contains(t, tags, "snmp_device:10.0.0.5")
-	assert.Contains(t, tags, deviceNamespaceTag)
+	assert.Contains(t, tags, "device_namespace:default")
 	assert.Contains(t, tags, integrationSourceGNMITag)
 	assert.Contains(t, tags, internalDeviceResourceTag("default:10.0.0.5"))
 }
@@ -350,7 +350,7 @@ func TestReportInterfaceStatus(t *testing.T) {
 		"oper_status:up",
 		"interface:Ethernet1",
 		"interface_alias:uplink",
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:10.0.0.5",
 		"device_id:default:10.0.0.5",
 		"snmp_device:10.0.0.5",

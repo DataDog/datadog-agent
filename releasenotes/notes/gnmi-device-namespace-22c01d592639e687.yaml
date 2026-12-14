@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    The gNMI integration now reports devices in the Network Device Monitoring
+    namespace set by ``network_devices.namespace`` instead of always using
+    ``default``. A new instance option, ``namespace``, overrides it for a
+    single device. Device IDs, the ``device_namespace`` tag, metadata payloads
+    and LLDP neighbor device IDs all use the resolved namespace.

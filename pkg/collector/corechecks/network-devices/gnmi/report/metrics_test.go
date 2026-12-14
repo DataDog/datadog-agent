@@ -22,9 +22,9 @@ import (
 
 func TestReportMetrics(t *testing.T) {
 	deviceAddress := "10.0.0.1"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	baseTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -119,7 +119,7 @@ func TestReportMetrics(t *testing.T) {
 					name:   "snmp.ifHCInOctets",
 					value:  2_000_000,
 					tags: []string{
-						deviceNamespaceTag,
+						"device_namespace:default",
 						"device_ip:" + deviceAddress,
 						"device_id:" + deviceID,
 						"snmp_device:" + deviceAddress,

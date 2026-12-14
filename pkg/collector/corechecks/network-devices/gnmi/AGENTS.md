@@ -98,13 +98,14 @@ Aligned with SNMP NDM for UI compatibility:
 |-------------|--------|
 | `snmp_device` | Config `address` (verbatim; hostname or IP, never DNS-resolved) |
 | `snmp_host` | Telemetry hostname |
-| `device_id` | `default:<address>` (same verbatim config value as `snmp_device`) |
+| `device_namespace` | Instance `namespace`, else `network_devices.namespace`, else `default` |
+| `device_id` | `<namespace>:<address>` (same verbatim config value as `snmp_device`) |
 | Device resource tag | `dd.internal.resource:ndm_device:<device_id>` |
 | `integration_source:gnmi` | Always set on metrics |
 | Interface resource tag | `dd.internal.resource:ndm_interface:<device_id>:gnmi-<interface_name>` |
 
 Topology remote device `dd_id` is set only when LLDP reports a parseable IP
-management address (`default:<ip>`), matching SNMP's IPv4-only LLDP management-address
+management address (`<namespace>:<ip>`, using the reporting device's namespace), matching SNMP's IPv4-only LLDP management-address
 handling. Hostnames are kept on `ip_address` for display but do not produce a `dd_id`
 guess; correlate remote devices via chassis ID instead.
 

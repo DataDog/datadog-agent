@@ -38,7 +38,7 @@ func TestBuildTopologyLinks(t *testing.T) {
 		},
 	}
 
-	links := buildTopologyLinks(deviceID, topology, snapshot, interfaces)
+	links := buildTopologyLinks("default", deviceID, topology, snapshot, interfaces)
 	require.Len(t, links, 1)
 	assert.Equal(t, deviceID+":eth0.00:aa:bb:cc:dd:ee", links[0].ID)
 	assert.Equal(t, topologyLinkSourceTypeLLDP, links[0].SourceType)
@@ -77,7 +77,7 @@ func TestBuildTopologyLinksSRLinuxStyle(t *testing.T) {
 		},
 	}
 
-	links := buildTopologyLinks(deviceID, topology, snapshot, interfaces)
+	links := buildTopologyLinks("default", deviceID, topology, snapshot, interfaces)
 	require.Len(t, links, 1)
 	assert.Equal(t, deviceID+":ethernet-1/1.1a:e1:02:ff:00:00", links[0].ID)
 	require.NotNil(t, links[0].Remote)
@@ -94,7 +94,7 @@ func TestBuildTopologyLinksRemoteDDIDMatchesDeviceIDForManagementIP(t *testing.T
 	topology := config.DefaultOpenConfigLLDP()
 	localDeviceID := "default:127.0.0.1"
 	remoteConfigAddress := "10.0.0.9"
-	remoteDeviceID := buildDeviceIDFromConfigAddress(remoteConfigAddress)
+	remoteDeviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, remoteConfigAddress)
 	keys := map[string]string{"name": "ethernet-1/1", "id": "1"}
 	snapshot := []client.CachedValue{
 		{Key: client.CacheKey{Path: topology.LLDP.ChassisIDType, Keys: keys}, Entry: client.CacheEntry{Value: "MAC_ADDRESS"}},
@@ -105,7 +105,7 @@ func TestBuildTopologyLinksRemoteDDIDMatchesDeviceIDForManagementIP(t *testing.T
 		{Key: client.CacheKey{Path: topology.LLDP.ManagementAddress, Keys: keys}, Entry: client.CacheEntry{Value: "10.0.0.9"}},
 	}
 
-	links := buildTopologyLinks(localDeviceID, topology, snapshot, nil)
+	links := buildTopologyLinks("default", localDeviceID, topology, snapshot, nil)
 	require.Len(t, links, 1)
 	require.NotNil(t, links[0].Remote)
 
@@ -125,7 +125,7 @@ func TestBuildTopologyLinksRemoteDDIDEmptyForHostnameManagementAddress(t *testin
 		{Key: client.CacheKey{Path: topology.LLDP.ManagementAddress, Keys: keys}, Entry: client.CacheEntry{Value: "srl1"}},
 	}
 
-	links := buildTopologyLinks("default:127.0.0.1", topology, snapshot, nil)
+	links := buildTopologyLinks("default", "default:127.0.0.1", topology, snapshot, nil)
 	require.Len(t, links, 1)
 	require.NotNil(t, links[0].Remote)
 
@@ -144,7 +144,7 @@ func TestBuildTopologyLinksDoesNotGuessDDIDFromIPv6(t *testing.T) {
 		{Key: client.CacheKey{Path: topology.LLDP.ManagementAddress, Keys: keys}, Entry: client.CacheEntry{Value: "2001:db8::1"}},
 	}
 
-	links := buildTopologyLinks("default:127.0.0.1", topology, snapshot, nil)
+	links := buildTopologyLinks("default", "default:127.0.0.1", topology, snapshot, nil)
 	require.Len(t, links, 1)
 	require.NotNil(t, links[0].Remote)
 	assert.Empty(t, links[0].Remote.Device.DDID)
@@ -182,7 +182,7 @@ func TestBuildTopologyLinkIDFallsBackToNormalizedNeighborKey(t *testing.T) {
 }
 
 func TestBuildTopologyLinksEmptyWhenNoNeighbors(t *testing.T) {
-	links := buildTopologyLinks("default:10.0.0.5", config.TopologyConfig{}, nil, nil)
+	links := buildTopologyLinks("default", "default:10.0.0.5", config.TopologyConfig{}, nil, nil)
 	assert.Nil(t, links)
 }
 
@@ -209,7 +209,7 @@ func TestVRFParentTopologyLookup(t *testing.T) {
 			snapshot = append(snapshot, selectorCachedValue(t, "native:/vrfs/vrf[vrf-id="+vrf+"]/lldp/interfaces/interface[name=eth0]/neighbors/neighbor[id=1]/state/"+field, v))
 		}
 	}
-	links := buildTopologyLinks("default:router", topology, snapshot, nil)
+	links := buildTopologyLinks("default", "default:router", topology, snapshot, nil)
 	require.Len(t, links, 1)
 	require.Equal(t, "remote-id", links[0].Remote.Device.ID)
 	require.Equal(t, "remote-host", links[0].Remote.Device.Name)

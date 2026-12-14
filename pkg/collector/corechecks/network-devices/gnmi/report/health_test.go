@@ -118,9 +118,9 @@ func TestOldestSampleAgeSeconds(t *testing.T) {
 
 func TestReportHealth(t *testing.T) {
 	deviceAddress := "10.0.0.1"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	baseTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -179,9 +179,9 @@ func TestReportHealthValidation(t *testing.T) {
 func TestReportMetricsSkipsStaleValues(t *testing.T) {
 	now := time.Unix(100, 0)
 	deviceAddress := "10.0.0.1"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	baseTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
