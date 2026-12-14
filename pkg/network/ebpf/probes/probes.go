@@ -35,6 +35,8 @@ const (
 	ProtocolClassifierTLSHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_hello_continuation"
 	// ProtocolClassifierTLSServerFlightSocketFilter walks a TLS 1.2 server flight to its ServerKeyExchange
 	ProtocolClassifierTLSServerFlightSocketFilter ProbeFuncName = "socket__classifier_tls_server_flight"
+	// ProtocolClassifierQUICSocketFilter copies the first long-header datagrams of a QUIC flow to userspace
+	ProtocolClassifierQUICSocketFilter ProbeFuncName = "socket__classifier_quic"
 	// ProtocolClassifierQueuesSocketFilter runs a classification rules for Queue protocols.
 	ProtocolClassifierQueuesSocketFilter ProbeFuncName = "socket__classifier_queues"
 	// ProtocolClassifierDBsSocketFilter runs a classification rules for DB protocols.
@@ -264,6 +266,12 @@ const (
 	EnhancedTLSTagsMap BPFMapName = "tls_enhanced_tags"
 	// TLSHandshakeContinuationMap is the map storing where to resume parsing TLS client hellos and TLS 1.2 server flights that continue in a later segment
 	TLSHandshakeContinuationMap BPFMapName = "tls_handshake_continuation"
+	// QUICInitialEventsMap is the perf event array carrying copied QUIC Initial datagrams to userspace
+	QUICInitialEventsMap BPFMapName = "quic_initial_events"
+	// QUICFlowBudgetMap counts the datagrams copied per QUIC flow
+	QUICFlowBudgetMap BPFMapName = "quic_flow_budget"
+	// QUICRateLimitMap limits how many new QUIC flows are copied per second
+	QUICRateLimitMap BPFMapName = "quic_rate_limit"
 	// ClassificationProgsMap is the map storing the programs to run on classification events
 	ClassificationProgsMap BPFMapName = "classification_progs"
 )

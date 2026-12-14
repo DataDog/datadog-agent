@@ -29,13 +29,16 @@ go_library(
         "//pkg/privateactionrunner/credentials/resolver",
         "//pkg/privateactionrunner/libs/encryptioncontext",
         "//pkg/privateactionrunner/libs/privateconnection",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/opms",
         "//pkg/privateactionrunner/task-verifier",
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/errorcode",
+        "//pkg/util/http",
         "//pkg/util/log",
+        "@com_github_datadog_datadog_go_v5//statsd",
     ],
 )
 
@@ -56,7 +59,9 @@ dd_agent_go_test(
     ]],
     deps = [
         "//comp/core/ipc/def",
+        "//pkg/privateactionrunner",
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/config/mock",
         "//pkg/privateactionrunner/adapters/logging",
         "//pkg/privateactionrunner/bundles",
         "//pkg/privateactionrunner/bundles/remoteaction/networkdevices",

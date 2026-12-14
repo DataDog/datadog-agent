@@ -166,9 +166,10 @@ type metricsProcessingRule struct {
 
 // metricsFilterRules evaluates the ordered rule list against incoming metrics.
 type metricsFilterRules struct {
-	typeFilter   metricTypeFilter
-	rules        []metricsCompiledRule
-	serviceCache serviceDecisionCache
+	typeFilter         metricTypeFilter
+	pipelineTypeFilter atomic.Uint32
+	rules              []metricsCompiledRule
+	serviceCache       serviceDecisionCache
 
 	// muted tracks metrics that are muted by baseline analysis, these metrics are totally dropped from the storage/engine.
 	// It is used by the baseline analysis to reduce false positives.
@@ -181,18 +182,6 @@ func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 		return
 	}
 	f.serviceCache.setFilter(filter)
-}
-
-// activeServiceFilter returns the active service filter, or nil if unset.
-func (f *metricsFilterRules) activeServiceFilter() *servicefilter.Filter {
-	if f == nil {
-		return nil
-	}
-	table := f.serviceCache.table.Load()
-	if table == nil {
-		return nil
-	}
-	return table.filter
 }
 
 // maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
@@ -211,12 +200,23 @@ func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.
 	return f.serviceCache.isAllowedView(sample, contextKey)
 }
 
+// setPipelineTypeFilter atomically updates the MetricPipeline-derived type allowlist.
+func (f *metricsFilterRules) setPipelineTypeFilter(filter metricTypeFilter) {
+	if f == nil {
+		return
+	}
+	f.pipelineTypeFilter.Store(uint32(filter))
+}
+
 // isMetricTypeAllowed reports whether mt is permitted by the metric type allowlist.
 func (f *metricsFilterRules) isMetricTypeAllowed(mt metrics.MetricType) bool {
 	if f == nil {
 		return true
 	}
-	return f.typeFilter.isTypeAllowed(mt)
+	if !f.typeFilter.isTypeAllowed(mt) {
+		return false
+	}
+	return metricTypeFilter(f.pipelineTypeFilter.Load()).isTypeAllowed(mt)
 }
 
 type metricsCompiledRule struct {
@@ -289,6 +289,10 @@ func newDefaultMetricsFilterRules() (*metricsFilterRules, error) {
 }
 
 func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
+	return loadMetricFilterWithServiceFilter(cfg, servicefilter.LoadFromConfig(cfg))
+}
+
+func loadMetricFilterWithServiceFilter(cfg config.Component, serviceFilter *servicefilter.Filter) (*metricsFilterRules, error) {
 	var typeFilter metricTypeFilter
 	if cfg != nil && cfg.IsConfigured(metricAllowedTypesConfigKey) {
 		var rawTypes []string
@@ -316,7 +320,7 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
-	filter.setServiceFilter(servicefilter.LoadFromConfig(cfg))
+	filter.setServiceFilter(serviceFilter)
 
 	return filter, nil
 }

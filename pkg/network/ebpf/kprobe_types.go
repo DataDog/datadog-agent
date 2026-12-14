@@ -37,10 +37,14 @@ type TLSTagsWrapper C.tls_info_wrapper_t
 type TLSHelloResume C.tls_hello_resume_t
 type TLSFlightProgress C.tls_flight_progress_t
 type TLSHandshakeContinuation C.tls_handshake_continuation_t
+type QUICFlowBudget C.quic_flow_budget_t
+type QUICInitialEvent C.quic_initial_event_t
 type CertItem C.cert_item_t
 type CertSerial C.cert_serial_t
 type CertDomain C.cert_domain_t
 type CertValidity C.cert_validity_t
+type CertOID C.cert_oid_t
+type CertAlgs C.cert_algs_t
 type SSLHandshakeState C.ssl_handshake_state_t
 
 // udp_recv_sock_t have *sock and *msghdr struct members, we make them opaque here
@@ -65,6 +69,8 @@ const (
 
 const SizeofConn = C.sizeof_conn_t
 
+const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
+
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
@@ -73,6 +79,7 @@ const (
 	ClassificationTLSServer            ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
 	ClassificationTLSServerFlight      ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_FLIGHT_PROG
+	ClassificationQUIC                 ClassificationTLSProgram = C.CLASSIFICATION_QUIC_PROG
 	ClassificationQueues               ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
 	ClassificationDBs                  ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
 	ClassificationGRPC                 ClassificationProgram    = C.CLASSIFICATION_GRPC_PROG
