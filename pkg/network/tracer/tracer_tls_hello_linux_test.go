@@ -745,10 +745,21 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			}()
 			client, err := tracertestutil.DialTCP("tcp", ln.Addr().String())
 			require.NoError(t, err)
-			defer tracertestutil.GracefulCloseTCP(client)
 			server, ok := <-accepted
-			require.True(t, ok, "accept failed")
-			defer tracertestutil.GracefulCloseTCP(server)
+			if !ok {
+				client.Close()
+				require.FailNow(t, "accept failed")
+			}
+			// Each side reads until the other one shuts down its write end, so they close concurrently.
+			defer func() {
+				closed := make(chan struct{})
+				go func() {
+					defer close(closed)
+					_ = tracertestutil.GracefulCloseTCP(server)
+				}()
+				_ = tracertestutil.GracefulCloseTCP(client)
+				<-closed
+			}()
 			tracertestutil.SetTestDeadline(client)
 			tracertestutil.SetTestDeadline(server)
 
