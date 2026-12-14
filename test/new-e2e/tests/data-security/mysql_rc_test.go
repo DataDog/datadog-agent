@@ -16,7 +16,8 @@ import (
 )
 
 // The scan task carries no connection: the provider resolves it from the mysql integration
-// whose host matches the task's database_host_name. The localhost instance uses TLS.
+// whose host matches the task's database_host_name. The localhost instance uses TLS with a
+// client certificate.
 const rcMysqlYAML = `
 init_config:
 instances:
@@ -30,6 +31,9 @@ instances:
     password: e2e_tls_pw
     ssl:
       ca: /opt/datadog-mysql-lab/certs/ca.pem
+      cert: /opt/datadog-mysql-lab/certs/client-cert.pem
+      key: /opt/datadog-mysql-lab/certs/client-key.pem
+      password: e2e-key-pass
 `
 
 type mysqlRCSuite struct {

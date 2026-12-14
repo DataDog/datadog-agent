@@ -1,5 +1,5 @@
 name: mysql-tls-ca
-# Resolved from the localhost instance: e2e_tls with ssl ca, verify-full.
+# Resolved from the localhost instance: e2e_tls with ssl ca, cert, key and password, verify-full.
 rc:
   task_id: ${TASK_ID}
   scanning_rules:

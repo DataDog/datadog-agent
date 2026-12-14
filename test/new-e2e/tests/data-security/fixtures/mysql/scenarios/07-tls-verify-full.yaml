@@ -1,5 +1,6 @@
 name: tls-verify-full
-# REQUIRE SSL user, verify-full against the test CA. The engine has no TLS yet.
+# Client-cert user, verify-full against the test CA with an encrypted client key. The engine has
+# no TLS yet.
 scan_data:
   - sub_task_id: mysql-tls-verify-full
     connection:
@@ -10,6 +11,9 @@ scan_data:
       password: e2e_tls_pw
       ssl: verify-full
       ssl_root_cert: /opt/datadog-mysql-lab/certs/ca.pem
+      ssl_cert: /opt/datadog-mysql-lab/certs/client-cert.pem
+      ssl_key: /opt/datadog-mysql-lab/certs/client-key.pem
+      ssl_password: e2e-key-pass
     entity:
       platform: mysql
       database_cluster_name: e2e-cluster
