@@ -31,8 +31,8 @@ func timeToNanos(t time.Time) int64 {
 // NodeBase provides the base functionality for all nodes in the activity tree.
 type NodeBase struct {
 	seen []seenEntry
-	// lastAnomalySent is the last time an anomaly was sent for this activity without an image tag: the encoding of a
-	// profile holds a single value for every image tag, which applies to all of them once decoded.
+	// lastAnomalySent is the last time an anomaly was sent for this activity for every image tag, set by
+	// RecordAnomalySent. The workload profiles track it per image tag, in the seen elements.
 	lastAnomalySent int64
 	// mergedInto is the node that absorbed this one when a merge folded it out of the tree.
 	mergedInto *NodeBase
@@ -251,7 +251,8 @@ func (b *NodeBase) RecordAnomalySentForImageTag(imageTagID uint64, timestamp tim
 	}
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
-			b.seen[i].lastAnomalySent = timeToNanos(timestamp)
+			// a merge or an event delivered out of order never moves it back
+			b.seen[i].lastAnomalySent = max(entry.lastAnomalySent, timeToNanos(timestamp))
 			return
 		}
 	}
