@@ -24,6 +24,8 @@ go_library(
         "//pkg/util/log",
         "//pkg/util/option",
         "//pkg/util/trivy",
+        "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@org_golang_google_protobuf//proto",
     ] + select({
         "@rules_go//go/platform:aix": [
             "//pkg/sbom/collectors",
@@ -74,7 +76,6 @@ go_library(
             "//pkg/sbom/collectors",
             "//pkg/util/pointer",
             "//pkg/util/winutil",
-            "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
             "@com_github_shirou_gopsutil_v4//host",
             "@com_github_yusufpapurcu_wmi//:wmi",
         ],
@@ -90,7 +91,9 @@ dd_agent_go_test(
         "//comp/core/config",
         "//comp/core/flare/helpers",
         "//pkg/sbom",
+        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
