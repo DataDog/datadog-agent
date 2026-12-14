@@ -99,6 +99,7 @@ Aligned with SNMP NDM for UI compatibility:
 | `snmp_device` | Config `address` (verbatim; hostname or IP, never DNS-resolved) |
 | `snmp_host` | Telemetry hostname |
 | `device_namespace` | Instance `namespace`, else `network_devices.namespace`, else `default` |
+| `device_ip` / metadata `ip_address` | Address of `device_ip_interface`, else of the softwareLoopback interfaces (oper-up, then name); IPv4 first, IPv6 only when no IPv4 exists; else config `address`. Resolved once per collection in `CollectSnapshot` (pinned on `CheckConfig.DeviceIP`) so all series of a run agree; series use `address` until the loopback is first received. See `report/device_ip.go` |
 | `device_id` | `<namespace>:<address>` (same verbatim config value as `snmp_device`) |
 | Device resource tag | `dd.internal.resource:ndm_device:<device_id>` |
 | `integration_source:gnmi` | Always set on metrics |

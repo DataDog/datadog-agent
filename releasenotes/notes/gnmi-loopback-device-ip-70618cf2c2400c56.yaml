@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    The gNMI integration reports the device's loopback address as the device IP
+    in Network Device Monitoring and in the ``device_ip`` tag, instead of the
+    configured ``address``. It uses the software loopback interfaces, or the
+    interface named by the new ``device_ip_interface`` instance option. IPv4 is
+    preferred, and an IPv6 address is used only when no IPv4 one exists. It falls
+    back to ``address``. Device IDs are unchanged.

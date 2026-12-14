@@ -7,6 +7,7 @@ go_library(
         "bandwidth_state.go",
         "capture_sender.go",
         "derived_metrics.go",
+        "device_ip.go",
         "health.go",
         "metadata.go",
         "metrics.go",
@@ -33,6 +34,7 @@ dd_agent_go_test(
     name = "report_test",
     srcs = [
         "derived_metrics_test.go",
+        "device_ip_test.go",
         "health_test.go",
         "metadata_test.go",
         "metrics_test.go",

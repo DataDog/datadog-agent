@@ -41,12 +41,19 @@ type InstanceConfig struct {
 	Encoding                   string   `yaml:"encoding"`
 	MetricPrefix               string   `yaml:"metric_prefix"`
 	Namespace                  string   `yaml:"namespace"`
+	// DeviceIPInterface names the interface whose address (IPv4 first, then IPv6)
+	// is reported as the device IP. When empty, the softwareLoopback interfaces are used.
+	DeviceIPInterface string `yaml:"device_ip_interface"`
 }
 
 // CheckConfig combines a validated instance config with its loaded profile.
 type CheckConfig struct {
 	Instance InstanceConfig
 	Profile  ProfileDefinition
+	// DeviceIP pins the device IP for one collection, so every series and the
+	// metadata of a run share the same device_ip. Set by report.CollectSnapshot
+	// on a per-run copy; empty means resolve it from the snapshot.
+	DeviceIP string
 }
 
 // NewCheckConfig parses instance YAML, validates it, and loads the referenced profile.
