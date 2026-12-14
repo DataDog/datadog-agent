@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "profile",
+    srcs = ["profile.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/networkdevices/gnmi/impl/profile",
+    visibility = ["//visibility:public"],
+    deps = ["//pkg/collector/corechecks/network-devices/gnmi/config"],
+)
+
+dd_agent_go_test(
+    name = "profile_test",
+    srcs = ["profile_test.go"],
+    embed = [":profile"],
+    deps = [
+        "//pkg/config/mock",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

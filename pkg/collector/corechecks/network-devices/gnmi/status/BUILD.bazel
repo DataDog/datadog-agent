@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "status",
+    srcs = [
+        "display.go",
+        "status.go",
+    ],
+    embedsrcs = [
+        "status_templates/gnmi.tmpl",
+        "status_templates/gnmiHTML.tmpl",
+        "status_templates/gnmiSummary.tmpl",
+        "status_templates/gnmiSummaryHTML.tmpl",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/status",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/status",
+        "//comp/networkdevices/gnmi/def",
+    ],
+)
+
+dd_agent_go_test(
+    name = "status_test",
+    srcs = ["status_test.go"],
+    embed = [":status"],
+    deps = [
+        "//comp/core/status",
+        "//comp/networkdevices/gnmi/def",
+        "//pkg/collector/corechecks/network-devices/gnmi/client",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
