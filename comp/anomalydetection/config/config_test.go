@@ -215,7 +215,7 @@ func TestAnomalyScorerScopedEnabled(t *testing.T) {
 
 func TestAnomalyScorerScopedHostMaxSeverity(t *testing.T) {
 	cfg := compconfig.NewMockFromYAML(t, "")
-	assert.False(t, cfg.GetBool(AnomalyScorerScopedHostAndWorkloadEnabledConfigKey))
+	assert.True(t, cfg.GetBool(AnomalyScorerScopedHostAndWorkloadEnabledConfigKey))
 	maxSev, ok := AnomalyScorerScopedHostMaxSeverity(cfg)
 	assert.True(t, ok)
 	assert.Equal(t, "high", maxSev)

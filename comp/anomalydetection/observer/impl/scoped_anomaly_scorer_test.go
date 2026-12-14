@@ -679,7 +679,7 @@ func TestReadScopedAnomalyScorerConfig(t *testing.T) {
 	parsed, perServiceTelemetry := readScopedAnomalyScorerConfig(defaultCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, defaultScopedScorerMaxScopes, parsed.MaxScopes)
 	require.Equal(t, int64(defaultScopedScorerIdleEvictionSec), parsed.IdleEvictionSec)
-	require.False(t, parsed.HostAndWorkloadEnabled)
+	require.True(t, parsed.HostAndWorkloadEnabled)
 	require.False(t, perServiceTelemetry)
 	require.Equal(t, defaultScopedScorerMaxScopes, defaultCfg.GetInt(scopedScorerConfigPrefix+"max_scopes"))
 	require.Equal(t, time.Duration(defaultScopedScorerIdleEvictionSec)*time.Second, defaultCfg.GetDuration(scopedScorerConfigPrefix+"idle_eviction_ttl"))
@@ -691,7 +691,7 @@ anomaly_detection:
     scoped:
       enabled: true
       host_and_workload:
-        enabled: true
+        enabled: false
       max_scopes: 42
       idle_eviction_ttl: 15m
       per_service_telemetry: true
@@ -699,7 +699,7 @@ anomaly_detection:
 	parsed, perServiceTelemetry = readScopedAnomalyScorerConfig(customCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, 42, parsed.MaxScopes)
 	require.Equal(t, int64(900), parsed.IdleEvictionSec)
-	require.True(t, parsed.HostAndWorkloadEnabled)
+	require.False(t, parsed.HostAndWorkloadEnabled)
 	require.True(t, perServiceTelemetry)
 	require.Equal(t, base.LowThreshold, parsed.HostScorer.LowThreshold)
 	require.Equal(t, base.HighThreshold, parsed.HostScorer.HighThreshold)
