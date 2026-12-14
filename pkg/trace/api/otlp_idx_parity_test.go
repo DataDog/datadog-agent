@@ -514,7 +514,9 @@ func (d *parityDiffer) chunk(path string, o, n chunkView, inputs []ptrace.Span) 
 	if hasRootP {
 		effectiveP = rootP
 	}
-	priorityConflict := hasLastP && (isKeepPriority(effectiveP) != sampler.SamplingPriority(lastP).IsKeep())
+	// The keep checks narrow priorities to int8 like the V1 samplers, not with isKeepPriority, so that
+	// a receiver that disagrees with the samplers isn't hidden by the exception for this conflict.
+	priorityConflict := hasLastP && (sampler.SamplingPriority(effectiveP).IsKeep() != sampler.SamplingPriority(lastP).IsKeep())
 	startDiffs := len(d.diffs)
 	check(d, path+".sampling_mechanism", "chunk.sampling_mechanism", o.SamplingMechanism, n.SamplingMechanism, none, false)
 	check(d, path+".origin", "chunk.origin", o.Origin, n.Origin, none, false)
@@ -547,7 +549,7 @@ func (d *parityDiffer) nativeChunkSampling(path string, n chunkView) {
 	}
 	none := ptrace.NewSpan()
 	dm, hasDM := n.Spans[0].Attributes["_dd.p.dm"]
-	if isKeepPriority(n.Priority) && !hasDM {
+	if sampler.SamplingPriority(n.Priority).IsKeep() && !hasDM {
 		d.add(path+".spans[0]", "chunk.native_decision_maker", "a _dd.p.dm on a kept chunk", "<missing>", none, false)
 	}
 	if hasDM && dm.Kind == "string" {
@@ -1002,10 +1004,11 @@ func handWrittenParityCases() []parityCase {
 		addParitySpan(ss, f, 461, 460, map[string]any{"sampling.priority": 1})
 		addParitySpan(ss, f, 460, 0, map[string]any{"sampling.priority": -1})
 		addParitySpan(ss, f, 462, 460, map[string]any{"sampling.priority": 2})
-		// Priorities other than the keep priorities 1 and 2 must not set the decision maker.
-		g, h, i := parityTraceID(0, 406), parityTraceID(0, 407), parityTraceID(0, 408)
+		// Only priorities the V1 samplers keep (1 and 2, after narrowing to int8) set the decision maker.
+		g, h, i, j := parityTraceID(0, 406), parityTraceID(0, 407), parityTraceID(0, 408), parityTraceID(0, 409)
 		addParitySpan(ss, g, 470, 0, map[string]any{"sampling.priority": 3})
 		addParitySpan(ss, h, 480, 0, map[string]any{"sampling.priority": 256})
+		addParitySpan(ss, j, 4090, 0, map[string]any{"sampling.priority": 257})
 		addParitySpan(ss, i, 490, 0, map[string]any{"sampling.priority": 5})
 		addParitySpan(ss, i, 491, 490, map[string]any{"sampling.priority": 1})
 		add("sampling priorities", rs)

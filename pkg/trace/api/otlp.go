@@ -878,10 +878,11 @@ func (o *OTLPReceiver) createChunks(tracesByID map[uint64]pb.Trace, prioritiesBy
 	return traceChunks
 }
 
-// isKeepPriority reports whether the sampling priority p keeps the trace, like
-// sampler.SamplingPriority.IsKeep, without truncating a priority that doesn't fit in it.
+// isKeepPriority reports whether the sampling priority p keeps the trace. It narrows p to a
+// sampler.SamplingPriority as the V1 samplers do (sampler.GetSamplingPriorityV1), so that the
+// receiver sets a decision maker on every chunk they keep, e.g. one with priority 257 (int8 1).
 func isKeepPriority(p int32) bool {
-	return p >= math.MinInt8 && p <= math.MaxInt8 && sampler.SamplingPriority(p).IsKeep()
+	return sampler.SamplingPriority(p).IsKeep()
 }
 
 // decideChunkSampling determines the sampling priority and decision maker for an OTLP trace chunk
