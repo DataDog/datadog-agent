@@ -137,7 +137,7 @@ func TestParseTestbenchParamsBytes_BaselineStorageReplay(t *testing.T) {
 	require.NotNil(t, loaded.Replay.RetainParquet)
 	require.True(t, *loaded.Replay.RetainParquet)
 	require.NotNil(t, loaded.Replay.AllowedTypes)
-	require.Equal(t, []string{"Gauge", "Count"}, *loaded.Replay.AllowedTypes)
+	require.Equal(t, []string{"Count", "Gauge", "Count"}, *loaded.Replay.AllowedTypes)
 	require.NotNil(t, loaded.Replay.ParquetFormat)
 	require.Equal(t, FormatV1, *loaded.Replay.ParquetFormat)
 }

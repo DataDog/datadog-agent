@@ -249,11 +249,10 @@ func parseCLIParams(args []string, stdin io.Reader) (CLIParams, error) {
 			if parseErr != nil {
 				return CLIParams{}, fmt.Errorf("invalid --allowed_types: %w", parseErr)
 			}
-			canonicalTypes, canonErr := observerimpl.CanonicalAllowedMetricTypes(rawTypes)
-			if canonErr != nil {
-				return CLIParams{}, fmt.Errorf("invalid --allowed_types: %w", canonErr)
+			if valErr := observerimpl.ValidateAllowedMetricTypes(rawTypes); valErr != nil {
+				return CLIParams{}, fmt.Errorf("invalid --allowed_types: %w", valErr)
 			}
-			params.AllowedTypes = canonicalTypes
+			params.AllowedTypes = rawTypes
 		}
 	}
 

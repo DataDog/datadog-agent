@@ -101,7 +101,7 @@ func (c EffectiveConfig) SHA256() (string, error) {
 // effective_config JSON conforms to this schema and can be passed directly back
 // to --config (as a file path, inline JSON object, or via stdin '-').
 type TestbenchParamsFile struct {
-	UseMetricPipeline *bool                      `json:"use_metric_pipeline,omitempty"`
+	UseMetricPipeline bool                       `json:"use_metric_pipeline,omitempty"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff,omitempty"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
 	Linear            json.RawMessage            `json:"linear,omitempty"`
@@ -186,9 +186,7 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 	}
 
 	var result LoadedTestbenchParams
-	if file.UseMetricPipeline != nil {
-		settings.UseMetricPipeline = *file.UseMetricPipeline
-	}
+	settings.UseMetricPipeline = file.UseMetricPipeline
 	settings.MetricPipelineAnomalyCutoff = file.AnomalyCutoff
 	if isJSONPresent(file.Stable) {
 		stablePipeline, err := observerimpl.ParseStablePipelineConfigJSON(file.Stable)
@@ -230,7 +228,7 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 		if err := decodeStrictJSON(file.Storage, &storage); err != nil {
 			return LoadedTestbenchParams{}, fmt.Errorf("parsing storage: %w", err)
 		}
-		result.Storage = bytes.Clone(file.Storage)
+		result.Storage = file.Storage
 	}
 	if isJSONPresent(file.Replay) {
 		var replay ReplayParams
@@ -238,11 +236,9 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 			return LoadedTestbenchParams{}, fmt.Errorf("parsing replay: %w", err)
 		}
 		if replay.AllowedTypes != nil {
-			canonical, err := observerimpl.CanonicalAllowedMetricTypes(*replay.AllowedTypes)
-			if err != nil {
+			if err := observerimpl.ValidateAllowedMetricTypes(*replay.AllowedTypes); err != nil {
 				return LoadedTestbenchParams{}, fmt.Errorf("parsing replay.allowed_types: %w", err)
 			}
-			replay.AllowedTypes = &canonical
 		}
 		if replay.ParquetFormat != nil {
 			if err := ValidateParquetFormat(*replay.ParquetFormat); err != nil {

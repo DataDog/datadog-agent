@@ -195,7 +195,7 @@ func TestParseCLIParams_Precedence(t *testing.T) {
 			require.True(t, params.LogsOnly)
 			require.False(t, params.SkipDroppedMetrics)
 			require.True(t, params.RetainParquet)
-			require.Equal(t, []string{"Gauge", "Count"}, params.AllowedTypes)
+			require.Equal(t, []string{"Count", "Gauge"}, params.AllowedTypes)
 			require.Equal(t, bench.FormatV1, params.ParquetFormat)
 			require.NotEmpty(t, params.StorageOverride)
 			appliedStorage := observerimpl.DefaultStorageConfig()

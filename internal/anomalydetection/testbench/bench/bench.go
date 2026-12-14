@@ -804,18 +804,14 @@ func (tb *Bench) storageConfigForReset() (observerimpl.StorageConfig, error) {
 // captureEffectiveConfigLocked snapshots the active post-reset observer and
 // replay configuration. Caller must hold tb.mu.
 func (tb *Bench) captureEffectiveConfigLocked() error {
-	if tb.debug == nil {
-		return nil
-	}
 	obsCfg, err := tb.debug.GetEffectiveConfig()
 	if err != nil {
 		return fmt.Errorf("get effective observer config: %w", err)
 	}
-	components := make(map[string]map[string]any, len(obsCfg.Components)+1)
-	for name, cfg := range obsCfg.Components {
-		components[name] = cfg
+	if obsCfg.Components == nil {
+		obsCfg.Components = map[string]map[string]any{}
 	}
-	components[observerimpl.TestbenchPassthroughComponentName] = map[string]any{
+	obsCfg.Components[observerimpl.TestbenchPassthroughComponentName] = map[string]any{
 		"enabled": tb.isComponentEnabled(observerimpl.TestbenchPassthroughComponentName),
 	}
 
@@ -824,7 +820,7 @@ func (tb *Bench) captureEffectiveConfigLocked() error {
 		AnomalyCutoff:     obsCfg.MetricPipelineAnomalyCutoff,
 		Stable:            obsCfg.StablePipeline,
 		Linear:            obsCfg.LinearPipeline,
-		Components:        components,
+		Components:        obsCfg.Components,
 		LogTimeBuckets:    obsCfg.LogCountBuckets,
 		Baseline:          obsCfg.Baseline,
 		Storage:           obsCfg.Storage,
