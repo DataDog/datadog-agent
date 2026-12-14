@@ -110,6 +110,35 @@ type (
 	}
 )
 
+func TestEncodeChannelsAndFunctionsCaptureOnlyType(t *testing.T) {
+	for _, typ := range []decoderType{
+		(*goChannelType)(&ir.GoChannelType{
+			TypeCommon: ir.TypeCommon{ID: 1, Name: "chan bool"},
+		}),
+		(*goChannelType)(&ir.GoChannelType{
+			TypeCommon: ir.TypeCommon{ID: 1, Name: "<-chan struct {}"},
+		}),
+		(*goSubroutineType)(&ir.GoSubroutineType{
+			TypeCommon: ir.TypeCommon{ID: 1, Name: "func(int) string"},
+		}),
+		(*goSubroutineType)(&ir.GoSubroutineType{
+			TypeCommon: ir.TypeCommon{ID: 1, Name: "context.CancelFunc"},
+		}),
+	} {
+		t.Run(typ.irType().GetName(), func(t *testing.T) {
+			c := &encodingContext{
+				typesByID: map[ir.TypeID]decoderType{1: typ},
+			}
+			var buf []byte
+			enc := jsontext.NewEncoder(&jsonBuf{buf: &buf})
+			require.NoError(t, encodeValue(c, enc, 1, nil, typ.irType().GetName()))
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(buf, &got))
+			require.Equal(t, map[string]any{"type": typ.irType().GetName()}, got)
+		})
+	}
+}
+
 // TestDecoderManually is a test that manually constructs an event and decodes
 // it.
 //
