@@ -10,7 +10,9 @@ enhancements:
   - |
     With ``ENTRYPOINT=procmgr-all-in-one``, the Linux Agent container now
     starts custom services from ``/etc/services.d/`` under ``dd-procmgrd``.
-    A ``down`` file in a shipped or custom service directory keeps its process
-    stopped at start until ``dd-procmgr start <process>``. Custom services run with
-    ``S6_KEEP_ENV=1``, so a ``#!/usr/bin/with-contenv`` shebang sees the
-    container environment.
+    A ``down`` file in a custom service directory, or in a shipped service
+    directory other than ``agent`` (the core Agent always starts), keeps its
+    process stopped at start until ``dd-procmgr start <process>``. For
+    ``privateactionrunner``, the marker stops both ``datadog-agent-par`` and
+    ``datadog-agent-par-control``. Custom services run with ``S6_KEEP_ENV=1``,
+    so a ``#!/usr/bin/with-contenv`` shebang sees the container environment.

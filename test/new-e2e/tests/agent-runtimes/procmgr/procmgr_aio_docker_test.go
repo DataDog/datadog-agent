@@ -94,6 +94,10 @@ echo "custom-service-sibling=$(cat "$(dirname "$0")/sibling.txt")"
 exec /bin/sleep 3600
 EOF
 echo keepalive-sibling > "$dir/sibling.txt"
+# mktemp creates the directory 0700, which the entrypoint skips. Other users must be able to
+# search it and read its files.
+chmod 0755 "$dir"
+chmod 0644 "$dir/sibling.txt"
 chmod 0755 "$dir/run"
 printf '%s\n' "$dir"
 EOS

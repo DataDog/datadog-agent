@@ -870,7 +870,7 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "a custom service runs from a staged copy of its directory that keeps inner links and source modes"
     );
     assert!(
-        script.contains(r#"cp -L -- "$service_dir/run" "$stage/run""#),
+        script.contains(r#"cp -L --preserve=mode -- "$service_dir/run" "$stage/run""#),
         "run is a real copy, so its chmod never follows a link into the source"
     );
     assert!(script.contains(r#"[[ -L "$1" ]] || chmod -R u+rwX -- "$1" 2>/dev/null || true"#));
@@ -1043,7 +1043,7 @@ fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
         "a service that drops privileges must be able to search the staged directory"
     );
     assert!(
-        script.contains(r#"chmod -R u+rwX,go+rX,ug-s "$stage""#),
+        script.contains(r#"chmod -R u+rwX,go+rX,go-w,ug-s "$stage""#),
         "staging must keep the copy owner-writable and strip setuid/setgid bits"
     );
     assert!(
@@ -1625,6 +1625,12 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
     let group_sparse = ok_svc.join("group-sparse.conf");
     fs::write(&group_sparse, "k=v\n").expect("group sparse");
     fs::set_permissions(&group_sparse, fs::Permissions::from_mode(0o704)).expect("chmod 0704");
+    // Group- and other-writable source entries (0777 directory, 0666 file): the staged copy must
+    // not stay writable by anyone but its owner, or an unprivileged user could replace run.
+    let writable_conf = ok_svc.join("writable.conf");
+    fs::write(&writable_conf, "k=v\n").expect("writable conf");
+    fs::set_permissions(&writable_conf, fs::Permissions::from_mode(0o666)).expect("chmod 0666");
+    fs::set_permissions(&ok_svc, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
 
     let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
         .replace("/etc/cont-init.d", "/nonexistent-cont-init-dir")
@@ -1702,6 +1708,26 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
         staged_sparse & 0o040,
         0,
         "group-sparse file must be group-readable, got {staged_sparse:o}"
+    );
+
+    // go-w: the 0777 directory and 0666 file must not be group- or other-writable once staged.
+    let staged_service_dir = fs::metadata(staged_dir.join("services/readable"))
+        .expect("staged service dir")
+        .permissions()
+        .mode();
+    assert_eq!(
+        staged_service_dir & 0o022,
+        0,
+        "staged service directory must not be group- or other-writable, got {staged_service_dir:o}"
+    );
+    let staged_writable = fs::metadata(staged_dir.join("services/readable/writable.conf"))
+        .expect("staged writable conf")
+        .permissions()
+        .mode();
+    assert_eq!(
+        staged_writable & 0o022,
+        0,
+        "staged file must not be group- or other-writable, got {staged_writable:o}"
     );
 }
 

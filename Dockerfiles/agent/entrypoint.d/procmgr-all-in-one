@@ -319,44 +319,63 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
                 echo "skipping /etc/services.d/$service_name: $service_name is already a catalog process" >&2
                 continue
             fi
-            stage="$processes_dir/services/$service_name"
-            # The staged copy is root-owned and keeps no owner or group, so a service that drops
-            # privileges could not read owner-only entries. Refuse to stage those instead of exposing
-            # them to other users or starting a service that fails later. Symlinks inside the service
-            # are not checked (find -H does not descend into them), and run is checked through its link.
-            # A find that cannot inspect the tree skips only this service.
-            if ! unreadable=$(find -H "$service_dir" ! -type l \( \( -type d ! -perm -005 \) -o \( ! -type d ! -perm -004 \) \) -print -quit 2>/dev/null); then
-                echo "skipping /etc/services.d/$service_name: cannot inspect its entries" >&2
+            # Stage in a private 0700 directory and check the copy, not the source: the source tree can
+            # change while it is read, so only the copy is trusted. Nothing is reachable by other users
+            # until the copy passes the checks and its permissions are set.
+            private_dir=$(mktemp -d "$processes_dir/services/.stage.XXXXXX" 2>/dev/null) || {
+                echo "skipping /etc/services.d/$service_name: cannot create a private staging directory" >&2
+                continue
+            }
+            stage="$private_dir/$service_name"
+            # Links inside the service are kept as links, so one pointing at a large or stalled tree is
+            # not copied. -H still follows a service directory that is itself a link. run is replaced by
+            # a dereferenced copy, so chmod 0755 never reaches the source.
+            if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod u+rwX -- "$stage" \
+                || ! rm -f "$stage/run" || ! cp -L --preserve=mode -- "$service_dir/run" "$stage/run"; then
+                echo "skipping /etc/services.d/$service_name: copy failed" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
                 continue
             fi
-            if [[ -z "$unreadable" ]] && ! unreadable=$(find -L "$service_dir/run" -maxdepth 0 ! -perm -004 2>/dev/null); then
+            # Check the copy. Entries other users cannot read (or search, for a directory) must not be
+            # exposed, so the service is skipped. A find that cannot inspect the copy skips only this service.
+            if ! unreadable=$(find -H "$stage" ! -type l \( \( -type d ! -perm -005 \) -o \( ! -type d ! -perm -004 \) \) -print -quit 2>/dev/null); then
+                echo "skipping /etc/services.d/$service_name: cannot inspect its entries" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            if [[ -z "$unreadable" ]] && ! unreadable=$(find -L "$stage/run" -maxdepth 0 ! -perm -004 2>/dev/null); then
                 echo "skipping /etc/services.d/$service_name: cannot inspect its run file" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
                 continue
             fi
             if [[ -n "$unreadable" ]]; then
-                echo "skipping /etc/services.d/$service_name: $unreadable is not readable by other users (owner-only files or directories are not supported)" >&2
+                echo "skipping /etc/services.d/$service_name: ${unreadable#"$private_dir/"} lacks the required permissions for other users (files must be readable; directories must be readable and searchable)" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
                 continue
             fi
-            # Links inside the service are kept as links, so one pointing at a large or stalled tree
-            # is not copied. -H still follows a service directory that is itself a link. A read-only
-            # source can be mode 0555, and chmod -R skips links, so it never reaches the source. ug-s
-            # strips setuid/setgid bits because the staged copy is owned by the supervisor UID. run
-            # alone is then copied through its link, so chmod 0755 does not reach the source either.
-            # go+rX is safe here because the check above already requires every entry to be readable
-            # by others. It adds group read, which a service running in group root (gid 0) needs, and
-            # execute for helpers that only their owner could run (for example mode 0744).
-            if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod -R u+rwX,go+rX,ug-s "$stage" \
-                || ! rm -f "$stage/run" || ! cp -L -- "$service_dir/run" "$stage/run" \
-                || ! chmod 0755 -- "$stage/run"; then
-                echo "skipping /etc/services.d/$service_name: copy failed" >&2
-                remove_tree "$stage" 2>/dev/null || true
+            # go+rX adds group read (a service in group root needs it) and execute for owner-executable
+            # helpers such as mode 0744. go-w removes group and other write, which the source may have
+            # granted (for example 0777): otherwise an unprivileged process could replace the staged run
+            # that the supervisor executes as root. ug-s strips setuid and setgid. The tree leaves the
+            # private directory only after all of this.
+            if ! chmod -R u+rwX,go+rX,go-w,ug-s "$stage" || ! chmod 0755 -- "$stage/run"; then
+                echo "skipping /etc/services.d/$service_name: could not secure the staged copy" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
                 continue
             fi
+            if ! mv -T -- "$stage" "$processes_dir/services/$service_name"; then
+                echo "skipping /etc/services.d/$service_name: could not publish the staged copy" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            rmdir -- "$private_dir" 2>/dev/null || true
+            # Read the flags from the staged copy, never from the source, which can change after the copy.
+            stage="$processes_dir/services/$service_name"
             auto_start=true
-            if [[ -e "$service_dir/down" ]]; then
+            if [[ -e "$stage/down" ]]; then
                 auto_start=false
             fi
-            if [[ -f "$service_dir/finish" ]]; then
+            if [[ -f "$stage/finish" ]]; then
                 echo "/etc/services.d/$service_name/finish is not run. ENTRYPOINT=s6-all-in-one runs it." >&2
             fi
             printf '===== ADDING custom service /etc/services.d/%s =====\n' "$service_name"

@@ -178,7 +178,7 @@ copy, owned by the supervisor user with setuid and setgid bits cleared. The copy
 the source's owner or group, so a custom service is not staged if any entry in its directory is
 not readable by other users (a directory must also be searchable by them), for example a 0700
 directory or a 0600 file. Symlinks inside the directory are not checked, but `run` is checked
-through its link. The staged copy then grants group and other read access. It grants search access on
+through its link. The staged copy then grants group and other read access, and removes group and other write access. It grants search access on
 directories, and group and other execute access to non-directory entries that already had any
 execute bit set. The staged `run` file is always made executable with mode 0755.
 Setuid and setgid bits are stripped. The entrypoint logs the skipped entry, so keep state and
