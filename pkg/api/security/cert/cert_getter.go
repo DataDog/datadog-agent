@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 
 	configModel "github.com/DataDog/datadog-agent/pkg/config/model"
+	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/filesystem"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -37,7 +38,7 @@ func getCertFilepath(config configModel.Reader) string {
 		log.Debugf("IPC cert/key created or retrieved next to auth_token_file_path location: %v", dest)
 		return dest
 	}
-	return filepath.Join(filepath.Dir(config.ConfigFileUsed()), defaultCertFileName)
+	return filepath.Join(configUtils.ConfFileDirectory(config), defaultCertFileName)
 }
 
 // PersistCertFilepath stores the resolved ipc_cert_file_path back into the config when the

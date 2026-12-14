@@ -31,6 +31,10 @@ func init() {
 	}
 }
 
+func getDefaultConfigDir() string {
+	return defaultConfigDir
+}
+
 // ValidateSocketAddress validates that the sysprobe socket config option is of the correct format.
 func ValidateSocketAddress(sockAddress string) error {
 	if !strings.HasPrefix(sockAddress, `\\.\pipe\`) {

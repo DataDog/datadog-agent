@@ -13,9 +13,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
-const (
-	defaultConfigDir = ""
-)
+func getDefaultConfigDir() string {
+	return ""
+}
 
 // ValidateSocketAddress is not supported on this platform
 func ValidateSocketAddress(_ string) error {

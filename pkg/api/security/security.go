@@ -137,7 +137,7 @@ func GetAuthTokenFilepath(config configModel.Reader) string {
 	if config.GetString("auth_token_file_path") != "" {
 		return config.GetString("auth_token_file_path")
 	}
-	return filepath.Join(filepath.Dir(config.ConfigFileUsed()), authTokenName)
+	return filepath.Join(configUtils.ConfFileDirectory(config), authTokenName)
 }
 
 // PersistAuthTokenFilepath stores the resolved auth_token_file_path back into the config when

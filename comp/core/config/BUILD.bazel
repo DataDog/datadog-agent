@@ -8,10 +8,6 @@ go_library(
         "config.go",
         "config_mock.go",
         "params.go",
-        "params_darwin.go",
-        "params_freebsd.go",
-        "params_nix.go",
-        "params_windows.go",
         "setup.go",
         "status.go",
     ],
@@ -39,18 +35,14 @@ go_library(
         "//pkg/util/fxutil",
         "@in_yaml_go_yaml_v3//:yaml",
         "@org_uber_go_fx//:fx",
-    ] + select({
-        "@rules_go//go/platform:windows": [
-            "//pkg/util/winutil",
-        ],
-        "//conditions:default": [],
-    }),
+    ],
 )
 
 dd_agent_go_test(
     name = "config_test",
     srcs = [
         "config_test.go",
+        "params_commonroot_test.go",
         "params_test.go",
         "setup_test.go",
         "status_test.go",

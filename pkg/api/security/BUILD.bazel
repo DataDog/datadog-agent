@@ -16,7 +16,10 @@ go_library(
 
 dd_agent_go_test(
     name = "security_test",
-    srcs = ["security_test.go"],
+    srcs = [
+        "security_commonroot_test.go",
+        "security_test.go",
+    ],
     embed = [":security"],
     deps = select({
         "@rules_go//go/platform:aix": [
@@ -28,6 +31,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:android": [
             "//pkg/config/mock",
             "//pkg/config/model",
+            "//pkg/util/defaultpaths",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],
@@ -70,6 +74,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:linux": [
             "//pkg/config/mock",
             "//pkg/config/model",
+            "//pkg/util/defaultpaths",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
         ],

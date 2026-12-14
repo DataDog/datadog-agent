@@ -18,6 +18,7 @@ import (
 	"github.com/gofrs/flock"
 
 	configModel "github.com/DataDog/datadog-agent/pkg/config/model"
+	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
@@ -246,5 +247,5 @@ func GetIdentityFilePath(cfg configModel.Reader) string {
 	if cfg.GetString("auth_token_file_path") != "" {
 		return filepath.Join(filepath.Dir(cfg.GetString("auth_token_file_path")), defaultIdentityFileName)
 	}
-	return filepath.Join(filepath.Dir(cfg.ConfigFileUsed()), defaultIdentityFileName)
+	return filepath.Join(configUtils.ConfFileDirectory(cfg), defaultIdentityFileName)
 }

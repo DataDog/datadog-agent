@@ -10,11 +10,23 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
+
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
-const (
-	defaultConfigDir = "/etc/datadog-agent"
-)
+// darwinDefaultConfigDir keeps the historical system-probe config dir on macOS,
+// which differs from the core agent's /opt/datadog-agent/etc.
+const darwinDefaultConfigDir = "/etc/datadog-agent"
+
+// getDefaultConfigDir returns the directory searched for system-probe.yaml when no
+// path is given. On Linux it follows defaultpaths, so DD_COMMON_ROOT applies.
+func getDefaultConfigDir() string {
+	if runtime.GOOS == "darwin" {
+		return darwinDefaultConfigDir
+	}
+	return defaultpaths.GetDefaultConfPath()
+}
 
 // ValidateSocketAddress validates that the sysprobe socket config option is of the correct format.
 func ValidateSocketAddress(sockPath string) error {

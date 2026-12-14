@@ -10,6 +10,7 @@ import (
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -272,4 +273,18 @@ func TestSetLogLevel(t *testing.T) {
 			assert.Equal(t, tc.level, cfg.GetString("log_level"), "the value is stored as given")
 		})
 	}
+}
+
+func TestConfFileDirectory(t *testing.T) {
+	t.Run("config file loaded", func(t *testing.T) {
+		mockConfig := configmock.New(t)
+		mockConfig.SetConfigFile("/some/dir/datadog.yaml")
+		assert.Equal(t, "/some/dir", ConfFileDirectory(mockConfig))
+	})
+
+	t.Run("no config file falls back to the default conf path", func(t *testing.T) {
+		mockConfig := configmock.New(t)
+		mockConfig.SetConfigFile("")
+		assert.Equal(t, defaultpaths.GetDefaultConfPath(), ConfFileDirectory(mockConfig))
+	})
 }
