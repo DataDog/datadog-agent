@@ -20,7 +20,6 @@ image_layer(
     srcs = {"/secret-generic-connector": ":secret-generic-connector"},
     default_metadata = file_metadata(mode = "0755"),
     include_runfiles = False,
-    tags = ["no-remote-exec"],
 )
 
 image_manifest(
