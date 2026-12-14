@@ -58,8 +58,11 @@ dd_agent_go_test(
     srcs = [
         "inspector_test.go",
         "program_linux_test.go",
+        "program_rebind_linux_test.go",
+        "types_drift_test.go",
         "types_test.go",
     ],
+    data = ["//pkg/network/ebpf/c/mesh:types.h"],
     embed = [":mesh"],
     gotags_sets = [["bpf"]],
     deps = [

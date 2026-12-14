@@ -290,6 +290,207 @@ func TestZtunnelPreBindTXReplayAndKeyUpdate(t *testing.T) {
 	assert.Equal(t, CloseReasonCloseNotify, byStream[3].CloseReason)
 }
 
+func TestZtunnelSocketCloseReason(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.246", 47500, "100.64.132.19", 15008, 4026532744)
+
+	var hbuf bytes.Buffer
+	henc := hpack.NewEncoder(&hbuf)
+	hdr1 := encodeHPACK(t, henc, &hbuf,
+		[2]string{":method", "CONNECT"},
+		[2]string{":authority", "100.64.131.21:8080"},
+	)
+	record := append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: hdr1, EndHeaders: true}))
+	})...)
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x3333, 1000, record, true))
+
+	// tcp_close on the bound socket, no close_notify.
+	dec.HandleEvent(mesh.Event{
+		Header: mesh.EventHeader{
+			TsNs:      2000,
+			Tuple:     tuple,
+			HandlePtr: 0x3333,
+			Pid:       9729,
+			EventType: mesh.EventTypeClose,
+			ProxyType: mesh.ProxyTypeZtunnel,
+			Dir:       mesh.DirectionTX,
+			Flags:     mesh.FlagTupleBound | mesh.FlagSockClose,
+		},
+	})
+
+	res := dec.Drain(3000)
+	require.Len(t, res.Tunnels, 1)
+	assert.True(t, res.Tunnels[0].Closed)
+	assert.Equal(t, CloseReasonSocketClose, res.Tunnels[0].CloseReason)
+}
+
+func sockCloseEvent(tuple mesh.RawConnTuple, handle uint64, dir mesh.Direction, ts uint64) mesh.Event {
+	return mesh.Event{
+		Header: mesh.EventHeader{
+			TsNs:      ts,
+			Tuple:     tuple,
+			HandlePtr: handle,
+			Pid:       9729,
+			EventType: mesh.EventTypeClose,
+			ProxyType: mesh.ProxyTypeZtunnel,
+			Dir:       dir,
+			Flags:     mesh.FlagTupleBound | mesh.FlagSockClose,
+		},
+	}
+}
+
+func bindEvent(tuple mesh.RawConnTuple, handle uint64, ts uint64) mesh.Event {
+	return mesh.Event{
+		Header: mesh.EventHeader{
+			TsNs:      ts,
+			Tuple:     tuple,
+			HandlePtr: handle,
+			Pid:       9729,
+			EventType: mesh.EventTypeBind,
+			ProxyType: mesh.ProxyTypeZtunnel,
+			Dir:       mesh.DirectionTX,
+			Flags:     mesh.FlagTupleBound,
+		},
+	}
+}
+
+// connectRecord encodes a CONNECT on streamID with enc, prefixed by the h2 preface when first.
+func connectRecord(t *testing.T, enc *hpack.Encoder, buf *bytes.Buffer, streamID uint32, authority string, first bool) []byte {
+	t.Helper()
+	block := encodeHPACK(t, enc, buf,
+		[2]string{":method", "CONNECT"},
+		[2]string{":authority", authority},
+		[2]string{"baggage", "k8s.workload.name=sb2-client"},
+	)
+	frames := buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: streamID, BlockFragment: block, EndHeaders: true}))
+	})
+	if !first {
+		return frames
+	}
+	return append(append([]byte(nil), h2Preface...), frames...)
+}
+
+func tunnelsByConn(res DrainResult, ck mesh.ConnKey) []TunnelRecord {
+	var out []TunnelRecord
+	for _, r := range res.Tunnels {
+		if r.Conn == ck {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// A seal on a reused handle can race the socket close of its old connection: it is
+// emitted unbound, then the old connection's SOCK_CLOSE arrives before the new BIND.
+func TestZtunnelSockCloseKeepsNextConnPending(t *testing.T) {
+	dec := New(DefaultConfig())
+	const h = 0x4444
+	tupleA := makeTuple("100.64.69.246", 47600, "100.64.132.19", 15008, 4026532744)
+	tupleB := makeTuple("100.64.69.246", 47601, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(tupleA, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1000,
+		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), true))
+
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 2000,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
+	dec.HandleEvent(sockCloseEvent(tupleA, h, mesh.DirectionTX, 2100))
+	dec.HandleEvent(bindEvent(tupleB, h, 2200))
+	for i := uint32(0); i < 5; i++ {
+		dec.HandleEvent(dataEvent(tupleB, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 3000+uint64(i),
+			connectRecord(t, encB, &bufB, 3+2*i, "100.64.131.21:9000", false), true))
+	}
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindReplayed)
+	assert.Equal(t, uint64(0), st.H2HPACKResets)
+
+	res := dec.Drain(5000)
+	tunA := tunnelsByConn(res, tupleA.ToConnKey())
+	require.Len(t, tunA, 1)
+	assert.True(t, tunA[0].Closed)
+	assert.Equal(t, CloseReasonSocketClose, tunA[0].CloseReason)
+
+	tunB := tunnelsByConn(res, tupleB.ToConnKey())
+	require.Len(t, tunB, 6)
+	for _, r := range tunB {
+		assert.False(t, r.Closed)
+		assert.Equal(t, "100.64.131.21:9000", r.TunnelDestination)
+		assert.Equal(t, "sb2-client", r.SourceWorkload)
+	}
+}
+
+// tcp_close emits one SOCK_CLOSE per bound slot (TX and RX) for the same socket.
+func TestZtunnelSockCloseTXAndRX(t *testing.T) {
+	dec := New(DefaultConfig())
+	tuple := makeTuple("100.64.69.246", 47602, "100.64.132.19", 15008, 4026532744)
+
+	var buf bytes.Buffer
+	enc := hpack.NewEncoder(&buf)
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x10, 1000,
+		connectRecord(t, enc, &buf, 1, "100.64.131.21:8080", true), true))
+	rx := buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteData(1, false, []byte("resp")))
+	})
+	dec.HandleEvent(dataEvent(tuple, mesh.ProxyTypeZtunnel, mesh.DirectionRX, 0x20, 1500, rx, true))
+
+	dec.HandleEvent(sockCloseEvent(tuple, 0x10, mesh.DirectionTX, 2000))
+	dec.HandleEvent(sockCloseEvent(tuple, 0x20, mesh.DirectionRX, 2001))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.CloseEvents)
+	assert.Equal(t, uint64(1), st.TunnelCloses)
+
+	res := dec.Drain(3000)
+	require.Len(t, res.Tunnels, 1)
+	assert.True(t, res.Tunnels[0].Closed)
+	assert.Equal(t, CloseReasonSocketClose, res.Tunnels[0].CloseReason)
+	assert.Equal(t, uint64(4), res.Tunnels[0].BytesReceived)
+	assert.Empty(t, dec.Drain(4000).Tunnels)
+}
+
+// After a SOCK_CLOSE, the same handles bound to a new connection start clean.
+func TestZtunnelNewConnAfterSockClose(t *testing.T) {
+	dec := New(DefaultConfig())
+	tupleA := makeTuple("100.64.69.246", 47603, "100.64.132.19", 15008, 4026532744)
+	tupleB := makeTuple("100.64.69.246", 47604, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(tupleA, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x10, 1000,
+		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), true))
+	dec.HandleEvent(sockCloseEvent(tupleA, 0x10, mesh.DirectionTX, 2000))
+	dec.HandleEvent(sockCloseEvent(tupleA, 0x20, mesh.DirectionRX, 2001))
+
+	dec.HandleEvent(dataEvent(tupleB, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x10, 3000,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), true))
+	dec.HandleEvent(dataEvent(tupleB, mesh.ProxyTypeZtunnel, mesh.DirectionTX, 0x10, 3100,
+		connectRecord(t, encB, &bufB, 3, "100.64.131.21:9000", false), true))
+	rx := buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteData(3, false, []byte("resp-b")))
+	})
+	dec.HandleEvent(dataEvent(tupleB, mesh.ProxyTypeZtunnel, mesh.DirectionRX, 0x20, 3200, rx, true))
+
+	assert.Equal(t, uint64(0), dec.Stats().H2HPACKResets)
+	res := dec.Drain(4000)
+	tunA := tunnelsByConn(res, tupleA.ToConnKey())
+	require.Len(t, tunA, 1)
+	assert.Equal(t, CloseReasonSocketClose, tunA[0].CloseReason)
+
+	tunB := tunnelsByConn(res, tupleB.ToConnKey())
+	require.Len(t, tunB, 2)
+	for _, r := range tunB {
+		assert.False(t, r.Closed)
+		assert.Equal(t, "100.64.131.21:9000", r.TunnelDestination)
+		if r.StreamID == 3 {
+			assert.Equal(t, uint64(6), r.BytesReceived)
+		}
+	}
+}
+
 func TestH2AlignedAbandonAndMidStreamResync(t *testing.T) {
 	dec := New(DefaultConfig())
 	tuple := makeTuple("100.64.69.247", 33246, "100.64.132.19", 15008, 4026532814)

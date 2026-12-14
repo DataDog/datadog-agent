@@ -243,16 +243,27 @@ func (d *Decoder) removePendingLocked(hk handleKey) {
 
 func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
+	// A socket close only ends the handle's old binding: anything pending on the handle
+	// was sealed after the kernel unbound it, so it belongs to the next connection.
+	sockClose := (hdr.Flags & mesh.FlagSockClose) != 0
+
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
-		d.removePendingLocked(hk)
+		if !sockClose {
+			d.removePendingLocked(hk)
+		}
 		return
 	}
-	// Decode whatever was still waiting for this handle before tearing the connection down.
-	d.replayPendingLocked(hk, hdr.Tuple)
+	if !sockClose {
+		// Decode whatever was still waiting for this handle before tearing the connection down.
+		d.replayPendingLocked(hk, hdr.Tuple)
+	}
 	ck := hdr.Tuple.ToConnKey()
 	reason := CloseReasonSSLShutdown
-	if (hdr.Flags & mesh.FlagCloseNotify) != 0 {
+	switch {
+	case (hdr.Flags & mesh.FlagCloseNotify) != 0:
 		reason = CloseReasonCloseNotify
+	case (hdr.Flags & mesh.FlagSockClose) != 0:
+		reason = CloseReasonSocketClose
 	}
 
 	d.closeConnTunnelsLocked(ck, hdr.TsNs, reason)
