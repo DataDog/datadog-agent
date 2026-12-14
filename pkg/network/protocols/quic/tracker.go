@@ -77,6 +77,8 @@ type Result struct {
 	// Finished is set when a datagram of a flow that finished a while ago was read, so the kernel may be copying its
 	// datagrams again.
 	Finished bool
+	// Dropped is set when DTLS fragments were dropped, or another flow's released, to bound the bytes held.
+	Dropped bool
 }
 
 // maxPacketsPerDatagram bounds the coalesced long-header packets read from one datagram. A GSO batch of a first flight
@@ -593,7 +595,7 @@ func (f *flow) packet(fromClient bool, h *longHeader, res *Result, sc *scratch) 
 			if m.typ != handshakeClientHello {
 				continue
 			}
-			ch, err := parseClientHello(m.body)
+			ch, err := parseClientHello(m.body, false)
 			if err != nil {
 				continue
 			}
@@ -704,6 +706,12 @@ func offeredVersions(versions []uint16) uint8 {
 			mask |= tls.OfferedTLSVersion12
 		case 0x0304:
 			mask |= tls.OfferedTLSVersion13
+		case tls.VersionDTLS10:
+			mask |= tls.OfferedDTLSVersion10
+		case tls.VersionDTLS12:
+			mask |= tls.OfferedDTLSVersion12
+		case tls.VersionDTLS13:
+			mask |= tls.OfferedDTLSVersion13
 		}
 	}
 	return mask

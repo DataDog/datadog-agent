@@ -80,6 +80,18 @@ func TestCgoAlignment_QUICInitialEvent(t *testing.T) {
 	ebpftest.AssertCgoAlignment[QUICInitialEvent](t)
 }
 
+func TestCgoAlignment_TLSHelloResume(t *testing.T) {
+	ebpftest.AssertCgoAlignment[TLSHelloResume](t)
+}
+
+func TestCgoAlignment_TLSFlightProgress(t *testing.T) {
+	ebpftest.AssertCgoAlignment[TLSFlightProgress](t)
+}
+
+func TestCgoAlignment_TLSHandshakeContinuation(t *testing.T) {
+	ebpftest.AssertCgoAlignment[TLSHandshakeContinuation](t)
+}
+
 func TestCgoAlignment_CertItem(t *testing.T) {
 	ebpftest.AssertCgoAlignment[CertItem](t)
 }
@@ -104,6 +116,14 @@ func TestCgoAlignment_CertAlgs(t *testing.T) {
 	ebpftest.AssertCgoAlignment[CertAlgs](t)
 }
 
+func TestCgoAlignment_SSLHandshakeKey(t *testing.T) {
+	ebpftest.AssertCgoAlignment[SSLHandshakeKey](t)
+}
+
 func TestCgoAlignment_SSLHandshakeState(t *testing.T) {
 	ebpftest.AssertCgoAlignment[SSLHandshakeState](t)
+}
+
+func TestCgoAlignment_CertKeyID(t *testing.T) {
+	ebpftest.AssertCgoAlignment[CertKeyID](t)
 }

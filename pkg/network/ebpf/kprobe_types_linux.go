@@ -45,10 +45,9 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	X_pad             [2]uint8
-	Cert_id           uint32
 	Tls_client_random uint32
-	Pad_cgo_0         [4]byte
+	Cert_id           uint64
+	Peer_cert_id      uint64
 }
 type Conn struct {
 	Tup        ConnTuple
@@ -64,26 +63,39 @@ type PidTs struct {
 	Timestamp uint64
 }
 type Telemetry struct {
-	Tcp_sent_miscounts               uint64
-	Udp_sends_processed              uint64
-	Udp_sends_missed                 uint64
-	Udp_dropped_conns                uint64
-	Tcp_done_missing_pid             uint64
-	Tcp_connect_failed_tuple         uint64
-	Tcp_done_failed_tuple            uint64
-	Tcp_finish_connect_failed_tuple  uint64
-	Tcp_close_target_failures        uint64
-	Tcp_done_connection_flush        uint64
-	Tcp_close_connection_flush       uint64
-	Tcp_syn_retransmit               uint64
-	Tls_hello_parsed                 uint64
-	Tls_hello_multi_message          uint64
-	Tls_hello_record_longer_than_skb uint64
-	Tls_hello_truncated              uint64
-	Tls_hello_extension_limit        uint64
-	Tls_hello_malformed              uint64
-	Tls_alert_before_server_hello    uint64
-	Tls_hello_continued              uint64
+	Tcp_sent_miscounts                    uint64
+	Udp_sends_processed                   uint64
+	Udp_sends_missed                      uint64
+	Udp_dropped_conns                     uint64
+	Tcp_done_missing_pid                  uint64
+	Tcp_connect_failed_tuple              uint64
+	Tcp_done_failed_tuple                 uint64
+	Tcp_finish_connect_failed_tuple       uint64
+	Tcp_close_target_failures             uint64
+	Tcp_done_connection_flush             uint64
+	Tcp_close_connection_flush            uint64
+	Tcp_syn_retransmit                    uint64
+	Tls_hello_parsed                      uint64
+	Tls_hello_multi_message               uint64
+	Tls_hello_record_longer_than_skb      uint64
+	Tls_hello_truncated                   uint64
+	Tls_hello_extension_limit             uint64
+	Tls_hello_malformed                   uint64
+	Tls_alert_before_server_hello         uint64
+	Tls_alert_after_server_hello          uint64
+	Tls_hello_continued                   uint64
+	Tls_ske_parsed                        uint64
+	Tls_ske_absent                        uint64
+	Tls_ske_truncated                     uint64
+	Tls_ske_limit                         uint64
+	Tls_ske_malformed                     uint64
+	Tls_server_flight_continued           uint64
+	Tls_continuation_insert_failed        uint64
+	Tls_cert_info_update_failed           uint64
+	Tls_cert_handshake_update_failed      uint64
+	Tls_peer_cert_flights                 uint64
+	Tls_peer_cert_info_update_failed      uint64
+	Tls_peer_cert_handshake_update_failed uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -109,10 +121,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -120,12 +133,15 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated              uint64
+	Client_random        uint32
+	Info                 TLSTags
+	Server_flight_walked uint8
+	Encrypted_sides      uint8
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -142,14 +158,56 @@ type QUICInitialEvent struct {
 	Client  uint8
 	X_pad   [6]uint8
 }
+type TLSHelloResume struct {
+	Skip                 uint32
+	Remaining            uint32
+	Versions_end         uint32
+	Mode                 uint8
+	Header_length        uint8
+	Header               [3]uint8
+	Versions_need_length uint8
+	Versions_read        uint8
+	Versions_has_carry   uint8
+	Versions_carry       uint8
+	Offered_versions     uint8
+	Server_hello         uint8
+	X_pad                uint8
+	Key_exchange_group   uint16
+	Cipher_suite         uint16
+}
+type TLSFlightProgress struct {
+	Rec_acc          uint64
+	Walked           uint32
+	Record_remaining uint32
+	Msg_remaining    uint32
+	Hs_acc           uint32
+	Phase            uint8
+	Hs_read          uint8
+	Rec_read         uint8
+	Key_exchange     uint8
+	Pad_cgo_0        [4]byte
+}
+type TLSHandshakeContinuation struct {
+	Started   uint64
+	Seq       uint32
+	Sport     uint16
+	Segments  uint16
+	Kind      uint8
+	X_pad     [7]uint8
+	Resume    TLSHelloResume
+	Pad_cgo_0 [4]byte
+}
 type CertItem struct {
-	Timestamp uint64
-	Serial    CertSerial
-	Domain    CertDomain
-	Validity  CertValidity
-	Algs      CertAlgs
-	Ca_algs   CertAlgs
-	Pad_cgo_0 [6]byte
+	Timestamp   uint64
+	Serial      CertSerial
+	Domain      CertDomain
+	Validity    CertValidity
+	Algs        CertAlgs
+	Aki         CertKeyID
+	Top_aki     CertKeyID
+	Ca_algs     [3]CertAlgs
+	Chain_depth uint8
+	Pad_cgo_0   [7]byte
 }
 type CertSerial struct {
 	Len  uint8
@@ -171,12 +229,26 @@ type CertAlgs struct {
 	Key_algorithm       CertOID
 	Key_params          CertOID
 	Signature_algorithm CertOID
+	Signature_hash      CertOID
 	Key_bits            uint16
+}
+type SSLHandshakeKey struct {
+	Ctx  uint64
+	Side uint32
+	Tgid uint32
 }
 type SSLHandshakeState struct {
 	Item      CertItem
-	Id        uint32
-	Pad_cgo_0 [4]byte
+	Id        uint64
+	Published uint8
+	Reported  uint8
+	Successor uint8
+	Closed    uint8
+	X_pad     [4]uint8
+}
+type CertKeyID struct {
+	Len  uint8
+	Data [20]uint8
 }
 
 type _Ctype_struct_sock uint64
@@ -198,7 +270,7 @@ const (
 	Assured ConnFlags = 0x4
 )
 
-const SizeofConn = 0xa8
+const SizeofConn = 0xb0
 
 const SizeofQUICInitialEvent = 0x40
 
@@ -206,11 +278,13 @@ type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
 const (
-	ClassificationTLSClient            ClassificationTLSProgram = 0x0
-	ClassificationTLSServer            ClassificationTLSProgram = 0x1
-	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
-	ClassificationQUIC                 ClassificationTLSProgram = 0x6
-	ClassificationQueues               ClassificationProgram    = 0x2
-	ClassificationDBs                  ClassificationProgram    = 0x3
-	ClassificationGRPC                 ClassificationProgram    = 0x5
+	ClassificationTLSClient                  ClassificationTLSProgram = 0x0
+	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
+	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
+	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x8
+	ClassificationQUIC                       ClassificationTLSProgram = 0x6
+	ClassificationTLSServerFlight            ClassificationTLSProgram = 0x7
+	ClassificationQueues                     ClassificationProgram    = 0x2
+	ClassificationDBs                        ClassificationProgram    = 0x3
+	ClassificationGRPC                       ClassificationProgram    = 0x5
 )

@@ -64,14 +64,21 @@ func u16list(b []byte) []uint16 {
 	return out
 }
 
-// parseClientHello reads the offered versions from a ClientHello body.
-func parseClientHello(body []byte) (*clientHello, error) {
+// parseClientHello reads the offered versions from a ClientHello body. A DTLS ClientHello has a cookie after the
+// session ID (RFC 6347 Section 4.2.1, RFC 9147 Section 5.3).
+func parseClientHello(body []byte, dtls bool) (*clientHello, error) {
 	if len(body) < 35 {
 		return nil, errors.New("client hello too short")
 	}
 	legacy := binary.BigEndian.Uint16(body)
 	off := 34
 	off += 1 + int(body[off])
+	if dtls {
+		if off+1 > len(body) {
+			return nil, errors.New("bad session id")
+		}
+		off += 1 + int(body[off])
+	}
 	if off+2 > len(body) {
 		return nil, errors.New("bad session id")
 	}

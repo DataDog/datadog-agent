@@ -4,11 +4,20 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "quic",
     srcs = [
+        "dtls.go",
+        "dtls_testutil.go",
         "hello.go",
         "initial.go",
         "monitor_linux.go",
         "testutil.go",
         "tracker.go",
+    ],
+    embedsrcs = [
+        "testdata/dtls12_fragmented.txt",
+        "testdata/dtls12_hello_verify.txt",
+        "testdata/dtls13_hello_retry.txt",
+        "testdata/dtls13_p384_ml_kem_1024.txt",
+        "testdata/dtls13_x25519_ml_kem_768.txt",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/network/protocols/quic",
     visibility = ["//visibility:public"],
@@ -55,14 +64,36 @@ go_library(
 dd_agent_go_test(
     name = "quic_test",
     srcs = [
+        "dtls_test.go",
         "fuzz_test.go",
         "initial_test.go",
+        "monitor_linux_test.go",
         "tracker_test.go",
     ],
+    data = glob(["testdata/**"]),
     embed = [":quic"],
     gotags_sets = [["bpf"]],
     deps = [
         "//pkg/network/protocols/tls",
+        "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//pkg/ebpf/maps",
+            "//pkg/network/config",
+            "//pkg/network/ebpf",
+            "//pkg/network/protocols",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//rlimit",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/ebpf/maps",
+            "//pkg/network/config",
+            "//pkg/network/ebpf",
+            "//pkg/network/protocols",
+            "@com_github_cilium_ebpf//:ebpf",
+            "@com_github_cilium_ebpf//rlimit",
+        ],
+        "//conditions:default": [],
+    }),
 )

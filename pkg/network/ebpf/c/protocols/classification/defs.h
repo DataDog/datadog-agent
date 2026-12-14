@@ -36,8 +36,8 @@
 #define FLAG_SOCKET_FILTER_DELETION 1 << 4
 #define FLAG_SERVER_SIDE            1 << 5
 #define FLAG_CLIENT_SIDE            1 << 6
-// A ClientHello continues in a later segment (see tls_hello_continuation)
-#define FLAG_TLS_HELLO_CONTINUATION 1 << 7
+// A TLS ClientHello, ServerHello, or TLS 1.2 server flight is parsed across segments (see tls_handshake_continuation)
+#define FLAG_TLS_CONTINUATION 1 << 7
 
 // The enum below represents all different protocols we're able to
 // classify. Entries are segmented such that it is possible to infer the
@@ -116,6 +116,9 @@ typedef struct {
     // be followed by one (an HTTP CONNECT, a MySQL server greeting). It uses the struct's padding, so the map value
     // size doesn't change; it lives here rather than in protocol_stack_t so conn_stats_t doesn't grow.
     __u8 tls_upgrade_budget;
+    // TLS_SIDE_* bits of the sides that sent an application data record, so the socket filter sends only the first one
+    // of each side to the TLS server program. Also in the padding.
+    __u8 tls_encrypted_sides;
 } protocol_stack_wrapper_t;
 
 // The number of packets after the plaintext exchange in which a TLS handshake is still looked for. The socket filter
@@ -141,14 +144,21 @@ typedef enum {
 _Static_assert(__PROG_ENCRYPTION - __PROG_API == 2,
                "application_layer_next_program skips the API layer, which is only correct while gRPC is its sole program");
 
-// The TLS programs share classification_progs with the routed programs, in the slots of the layer markers, which
-// routing never tail-calls.
+// The TLS and QUIC programs share classification_progs with the routed programs, in the slots of the layer markers
+// and in the slots after the last routed program, which routing never tail-calls.
 typedef enum {
     CLASSIFICATION_TLS_CLIENT_PROG = CLASSIFICATION_PROG_UNKNOWN,
     CLASSIFICATION_TLS_SERVER_PROG = __PROG_APPLICATION,
     CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG = __PROG_API,
     CLASSIFICATION_QUIC_PROG = __PROG_ENCRYPTION,
+    // Routing stops at CLASSIFICATION_PROG_MAX without tail calling it, or anything after it.
+    CLASSIFICATION_TLS_SERVER_FLIGHT_PROG = CLASSIFICATION_PROG_MAX,
+    CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG,
+    CLASSIFICATION_TLS_PROG_MAX,
 } classification_tls_prog_t;
+
+// The number of entries of classification_progs
+#define CLASSIFICATION_PROGS_SIZE CLASSIFICATION_TLS_PROG_MAX
 
 typedef enum {
     DISPATCHER_KAFKA_PROG = 0,

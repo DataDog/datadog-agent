@@ -137,7 +137,7 @@ BPF_HASH_MAP(tls_enhanced_tags, conn_tuple_t, tls_info_wrapper_t, 0)
 
 // ClientHellos whose extensions continue in a later segment. An entry lives until that segment arrives or the
 // connection closes.
-BPF_HASH_MAP(tls_hello_continuation, conn_tuple_t, tls_hello_continuation_t, 1024)
+BPF_HASH_MAP(tls_handshake_continuation, conn_tuple_t, tls_handshake_continuation_t, 1024)
 
 // QUIC Initial datagrams for userspace to decrypt (CLASSIFICATION_QUIC_PROG)
 BPF_PERF_EVENT_ARRAY_MAP(quic_initial_events, __u32)
@@ -146,8 +146,9 @@ BPF_PERF_EVENT_ARRAY_MAP(quic_initial_events, __u32)
 // (LRU when the QUIC program loads), since the headers that runtime compilation uses on older kernels lack the LRU type.
 BPF_HASH_MAP(quic_flow_budget, conn_tuple_t, quic_flow_budget_t, 4096)
 
-// One entry shared by all CPUs, so traffic concentrated on a few CPUs gets the whole limit
-BPF_ARRAY_MAP(quic_rate_limit, quic_rate_limit_t, 1)
+// One entry per protocol (QUIC_RATE_LIMIT_QUIC, QUIC_RATE_LIMIT_DTLS) shared by all CPUs, so traffic concentrated on a
+// few CPUs gets the whole limit, and a burst of one protocol doesn't spend the other's
+BPF_ARRAY_MAP(quic_rate_limit, quic_rate_limit_t, 2)
 
 // Map to store telemetry for TCP failures [code -> count]
 BPF_HASH_MAP(tcp_failure_telemetry, int, __u64, 1024)

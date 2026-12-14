@@ -145,11 +145,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     }
 
     if (!is_tcp(&skb_tup)) {
-        // UDP payloads go to the QUIC program, which matches a QUIC long header and copies a flow's Initials to
-        // userspace. It reads the header itself: a check here would cost this program's size (see classification_progs).
-        __u64 quic_enabled = 0;
-        LOAD_CONSTANT("quic_tls_tags_enabled", quic_enabled);
-        if (quic_enabled) {
+        // UDP payloads go to the QUIC program, which matches a QUIC long header or a DTLS handshake record and copies
+        // a flow's first datagrams to userspace. It reads the header itself: a check here would cost this program's
+        // size (see classification_progs).
+        __u64 udp_tags_enabled = 0;
+        LOAD_CONSTANT("udp_tls_tags_enabled", udp_tags_enabled);
+        if (udp_tags_enabled) {
             goto tail_call;
         }
         return;
@@ -158,7 +159,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // Normalize the tuple once for all the map lookups and updates below. The helpers that take an unnormalized tuple
     // would each inline their own copy of normalize_tuple, and this program's size is limited (see classification_progs).
     conn_tuple_t normalized_tup = skb_tup;
-    normalize_tuple(&normalized_tup);
+    // The side that sent this segment: TLS_SIDE_SOURCE, or TLS_SIDE_DESTINATION if the tuple was flipped
+    const __u8 tls_sender = 1 << normalize_tuple(&normalized_tup);
 
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
@@ -167,9 +169,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     const bool stack_exists = stack_entry != NULL;
     protocol_stack_t stack = {0};
     __u8 tls_upgrade_budget = 0;
+    __u8 tls_encrypted_sides = 0;
     if (stack_exists) {
         stack = stack_entry->stack;
         tls_upgrade_budget = stack_entry->tls_upgrade_budget;
+        tls_encrypted_sides = stack_entry->tls_encrypted_sides;
     }
 
     const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
@@ -192,18 +196,22 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr);
     }
 
+    // Records for the TLS server program: alerts, ChangeCipherSpec records, and each side's first application data
+    // record, which tells it that the side's records are encrypted from then on. It checks their lengths: checks here
+    // would cost this program's size (see classification_progs).
+    const bool tls_server_record = tls_hdr.content_type != TLS_HANDSHAKE &&
+        !(tls_hdr.content_type == TLS_APPLICATION_DATA && (tls_encrypted_sides & tls_sender));
     bool continues_tls_hello = false;
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
         // tags. Let those records through and skip everything else, whatever the application layer: a new connection
         // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
-        // Plaintext alerts are let through too, to record a server rejecting the ClientHello, and so are the segments
-        // of a connection with a ClientHello that continues in a later segment. Encrypted alerts, such as the
-        // close_notify that ends a TLS 1.2 connection, are longer and skipped here.
-        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
-                               !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
-            if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
+        // Alerts are let through too, to record a peer rejecting the handshake, and so are ChangeCipherSpec records and
+        // each side's first application data record, after which that side's alerts are encrypted, and the segments of
+        // a connection with a ClientHello that continues in a later segment.
+        if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE && !tls_server_record)) {
+            if (!(stack.flags & FLAG_TLS_CONTINUATION)) {
                 return;
             }
             continues_tls_hello = true;
@@ -268,31 +276,27 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             barrier();
             unmark_as_fully_classified(protocol_stack);
         }
-        if (tls_hdr.content_type == TLS_ALERT) {
-            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
-            if (alert_tags) {
-                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
-            }
-            return;
-        }
-        if (tls_hdr.content_type != TLS_HANDSHAKE) {
-            // If the TLS record is not a handshake, we can stop here as we've already marked the protocol as TLS
-            // and there is no need to look for additional handshake tags
-            return;
-        }
-
-        // Parse TLS handshake payload
-        tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
-        if (tags) {
-            // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload
-            __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
-            __u32 data_end = classification_ctx->skb_info.data_end;
-            // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
-            tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
-                                                                                CLASSIFICATION_TLS_SERVER_PROG;
+        if (tls_server_record) {
+            // Handled by the server program, which keeps them out of this program's size budget
+            tail_prog = CLASSIFICATION_TLS_SERVER_PROG;
             goto tail_call;
         }
-        return;
+        if (tls_hdr.content_type != TLS_HANDSHAKE) {
+            // There are no handshake tags to extract, but the header of a TLS 1.0 or 1.1 application data record shows
+            // the version. The server program checks for it, to keep this program within its size budget (see
+            // TestProtocolClassifierEntrySize). This runs once per connection, on the record that classifies it as TLS.
+            tail_prog = CLASSIFICATION_TLS_SERVER_PROG;
+            goto tail_call;
+        }
+
+        // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload. Those programs
+        // create the tags entry, to keep this program within its size budget.
+        __u32 offset = classification_ctx->skb_info.data_off + sizeof(tls_record_header_t);
+        __u32 data_end = classification_ctx->skb_info.data_end;
+        // is_tls accepts a handshake record only if it starts with a ClientHello or a ServerHello
+        tail_prog = is_tls_handshake_client_hello(skb, offset, data_end) ? CLASSIFICATION_TLS_CLIENT_PROG :
+                                                                            CLASSIFICATION_TLS_SERVER_PROG;
+        goto tail_call;
     }
 
     // If we have already classified the encryption layer, we can skip the rest of the classification
@@ -342,24 +346,88 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     bpf_tail_call_compat(skb, &classification_progs, tail_prog);
 }
 
-// A ClientHello with a post-quantum key share is often longer than a segment. When its extensions continue in the
-// next segment, the parse resumes there: at the next extension header, skipping the extension data in between, or
-// in an extension header or supported_versions list that the boundary splits, carrying the few bytes read so far. The state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the
-// connection's next segments reach protocol_classifier_entrypoint_tls_hello_continuation.
+// A ClientHello with a post-quantum key share is often longer than a segment, and so can be a ServerHello: its
+// X25519MLKEM768 share is 1,120 bytes, and BoringSSL and rustls put key_share before supported_versions. When the
+// extensions continue in the next segment before supported_versions has been read, the parse resumes there: at the
+// next extension header, skipping the extension data in between, or in an extension header, supported_versions list
+// or selected_version that the boundary splits, carrying the few bytes read so far. The state is keyed by the
+// normalized tuple, and FLAG_TLS_CONTINUATION lets the connection's next segments reach
+// protocol_classifier_entrypoint_tls_hello_continuation, which hands those of a ServerHello to
+// protocol_classifier_entrypoint_tls_server_hello_continuation, and those of a TLS 1.2 server flight to
+// protocol_classifier_entrypoint_tls_server_flight.
 #define TLS_HELLO_MAX_CONTINUATION_SEGMENTS 3
 
-__maybe_unused static __always_inline void clear_tls_hello_continuation(conn_tuple_t *normalized_tup) {
-    bpf_map_delete_elem(&tls_hello_continuation, normalized_tup);
+__maybe_unused static __always_inline void clear_tls_continuation(conn_tuple_t *normalized_tup) {
+    bpf_map_delete_elem(&tls_handshake_continuation, normalized_tup);
     protocol_stack_t *stack = __get_protocol_stack_if_exists(normalized_tup);
     if (stack) {
-        stack->flags &= ~(FLAG_TLS_HELLO_CONTINUATION);
+        stack->flags &= ~(FLAG_TLS_CONTINUATION);
     }
 }
 
-// end_tls_hello_continuation counts the outcome of a continued ClientHello and drops its state.
+// end_tls_hello_continuation counts the outcome of a continued hello and drops its state.
 __maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple_t *normalized_tup, tls_hello_status_t status) {
     count_tls_hello_status(status);
-    clear_tls_hello_continuation(normalized_tup);
+    clear_tls_continuation(normalized_tup);
+}
+
+// set_tls_version_from_record records the version that the header of a TLS 1.0 or 1.1 application data record shows,
+// unless a hello already set one. This tags a connection whose handshake predates system-probe: the record that first
+// classifies it as TLS is application data. Such a connection is never fully classified (that needs gRPC, which needs
+// TLS 1.2 or later), so the stats merge in update_protocol_classification_information still picks the version up.
+__maybe_unused static __always_inline void set_tls_version_from_record(classification_context_t *classification_ctx, __u16 version) {
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    tls_info_t *tags = __get_or_create_tls_enhanced_tags(&normalized_tup);
+    if (tags && tags->chosen_version == 0) {
+        tags->chosen_version = version;
+    }
+}
+
+// end_tls_hello_continuation_truncated ends a continued hello as truncated. The cipher suite and group carried for a
+// ServerHello are published: its first segment read them, and only the version is missing.
+__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, __u16 cipher_suite, bool server_hello) {
+    if (server_hello) {
+        tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+        if (wrapper) {
+            tls_info_t hello = {0};
+            hello.key_exchange_group = key_exchange_group;
+            publish_server_hello(wrapper, cipher_suite, &hello);
+        }
+    }
+    end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED);
+}
+
+// parse_tls_hello_segment parses the ClientHello or ServerHello that starts the segment, and saves where its parse
+// resumes if it continues in the next segment. bounds tells where the hello and its record end.
+__maybe_unused static __always_inline tls_hello_status_t parse_tls_hello_segment(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_info_wrapper_t *tls_info, bool is_client_hello, tls_hello_bounds_t *bounds) {
+    skb_info_t skb_info = classification_ctx->skb_info;
+    __u16 sport = classification_ctx->tuple.sport;
+    // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack. The kind,
+    // TLS_CONTINUATION_CLIENT_HELLO, covers both hello types.
+    tls_handshake_continuation_t pending;
+    bpf_memset(&pending, 0, sizeof(pending));
+    pending.started = bpf_ktime_get_ns();
+    pending.expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off);
+    pending.sport = sport;
+    tls_hello_status_t status = parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, &pending.resume, bounds);
+    if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
+        return status;
+    }
+
+    if (bpf_map_update_elem(&tls_handshake_continuation, normalized_tup, &pending, BPF_ANY) < 0) {
+        increment_telemetry_count(tls_continuation_insert_failed);
+        increment_telemetry_count(tls_hello_truncated);
+        return status;
+    }
+    protocol_stack_t *stack = __get_protocol_stack_if_exists(normalized_tup);
+    if (!stack) {
+        bpf_map_delete_elem(&tls_handshake_continuation, normalized_tup);
+        increment_telemetry_count(tls_hello_truncated);
+        return status;
+    }
+    stack->flags |= FLAG_TLS_CONTINUATION;
+    return status;
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
@@ -369,38 +437,20 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
-    tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
-    skb_info_t skb_info = classification_ctx->skb_info;
-    __u16 sport = classification_ctx->tuple.sport;
-    tls_hello_continuation_t pending = {
-        .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
-        .sport = sport,
-    };
-    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, true, &pending.resume);
-    if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
-        return;
-    }
-
-    if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
-        increment_telemetry_count(tls_hello_truncated);
-        return;
-    }
-    protocol_stack_t *stack = __get_protocol_stack_if_exists(&normalized_tup);
-    if (!stack) {
-        bpf_map_delete_elem(&tls_hello_continuation, &normalized_tup);
-        increment_telemetry_count(tls_hello_truncated);
-        return;
-    }
-    stack->flags |= FLAG_TLS_HELLO_CONTINUATION;
+    tls_hello_bounds_t bounds = {0};
+    parse_tls_hello_segment(skb, classification_ctx, &normalized_tup, tls_info, true, &bounds);
 }
 
-// protocol_classifier_entrypoint_tls_hello_continuation resumes the extension walk of a ClientHello in the segment
-// that follows it. Retransmits of earlier data are ignored. A missing segment, or more than
-// TLS_HELLO_MAX_CONTINUATION_SEGMENTS, ends the parse as truncated.
-__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_hello_continuation(struct __sk_buff *skb) {
+// resume_tls_hello resumes the extension walk of a ClientHello, or of a ServerHello if is_client_hello is false, in the
+// segment from the same sender that follows it. Retransmits of earlier data are ignored. A missing segment, or more
+// than TLS_HELLO_MAX_CONTINUATION_SEGMENTS, ends the parse as truncated. Each hello type has its own program, so that
+// is_client_hello is a constant: one program walking both types would be close to the 4,096-instruction limit of
+// kernels before 5.2. The entry program tail calls the ClientHello one, which tail calls the ServerHello one.
+__maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *skb, bool is_client_hello) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
         return;
@@ -408,16 +458,29 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
     // Copied so that no map value pointer is held across the helper calls below, which older verifiers mishandle.
-    tls_hello_continuation_t pending = {0};
-    tls_hello_continuation_t *entry = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
+    tls_handshake_continuation_t pending = {0};
+    tls_handshake_continuation_t *entry = bpf_map_lookup_elem(&tls_handshake_continuation, &normalized_tup);
     if (!entry) {
         // Deleted when the connection closed
-        clear_tls_hello_continuation(&normalized_tup);
+        clear_tls_continuation(&normalized_tup);
         return;
     }
     pending = *entry;
+    // The entry program tail calls the ClientHello program, which hands a server flight walk on.
+    if (is_client_hello && pending.kind == TLS_CONTINUATION_SERVER_FLIGHT) {
+        classification_ctx->tls_flight_reentries = 0;
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
+        return;
+    }
     if (pending.sport != classification_ctx->tuple.sport) {
-        // A segment from the server
+        // A segment from the peer
+        return;
+    }
+    bool server_hello = !is_client_hello;
+    if (pending.resume.server_hello != server_hello) {
+        if (is_client_hello) {
+            bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_HELLO_CONTINUATION_PROG);
+        }
         return;
     }
 
@@ -428,7 +491,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
     }
     pending.segments++;
     if (seq_delta > 0 || pending.segments > TLS_HELLO_MAX_CONTINUATION_SEGMENTS) {
-        end_tls_hello_continuation(&normalized_tup, TLS_HELLO_TRUNCATED);
+        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, pending.resume.cipher_suite, server_hello);
         return;
     }
 
@@ -466,7 +529,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
                 break;
             }
             if (bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
-                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_TRUNCATED);
+                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, resume.cipher_suite, server_hello);
                 return;
             }
             header_read = i + 1;
@@ -483,7 +546,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
             pending.resume.header[0] = header[0];
             pending.resume.header[1] = header[1];
             pending.resume.header[2] = header[2];
-            bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+            bpf_map_update_elem(&tls_handshake_continuation, &normalized_tup, &pending, BPF_EXIST);
             return;
         }
         __u16 extension_type = (__u16)header[0] << 8 | header[1];
@@ -494,11 +557,18 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
             return;
         }
         if (extension_type == SUPPORTED_VERSIONS_EXTENSION) {
+            // As in parse_supported_versions_extension
             in_versions = true;
             versions_offset = extension_start;
-            progress.end = extension_end;
-            progress.need_length = 1;
+            progress.end = server_hello ? extension_start + PROTOCOL_VERSION_LENGTH : extension_end;
+            progress.need_length = !server_hello;
+            if (progress.end > extension_end) {
+                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                return;
+            }
         } else {
+            // A ServerHello key_share whose header the boundary splits is skipped: the server's first segment would have
+            // to be shorter than about 100 bytes.
             walk_offset = extension_end;
         }
     }
@@ -510,55 +580,306 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
         pending.resume.mode = TLS_HELLO_RESUME_EXTENSIONS;
         pending.resume.skip = walk_offset - data_end;
         pending.resume.remaining = extensions_end - data_end;
-        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        bpf_map_update_elem(&tls_handshake_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
     }
 
     tls_info_t found = {0};
     found.offered_versions = resume.offered_versions;
+    found.key_exchange_group = resume.key_exchange_group;
     bool supported_versions_found = in_versions;
     tls_hello_resume_t next = {0};
     tls_hello_status_t status;
     if (in_versions) {
-        status = parse_offered_versions(skb, versions_offset, data_end, &found, &progress);
+        status = parse_offered_versions(skb, versions_offset, data_end, &found, &progress, tls_max_versions(is_client_hello));
         if (status == TLS_HELLO_TRUNCATED) {
             tls_hello_resume_versions(&progress, data_end, &found, &next);
         }
     } else {
-        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, true, &next);
+        // supported_groups isn't read here: parsing it too would take this program past the instruction limit of
+        // older kernels.
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, false, &next);
     }
     if (next.mode != TLS_HELLO_RESUME_NONE) {
         pending.expected_seq += payload_length;
+        next.server_hello = server_hello;
+        next.key_exchange_group = found.key_exchange_group;
+        next.cipher_suite = resume.cipher_suite;
         pending.resume = next;
-        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        bpf_map_update_elem(&tls_handshake_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
     }
 
-    // As in parse_client_hello: the walk only reaches the extensions of a ClientHello whose client_version is TLS 1.2.
+    // As in parse_client_hello and parse_server_hello_version: the walk only reaches the extensions of a hello whose
+    // legacy version is TLS 1.2.
     bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
-    if (status == TLS_HELLO_PARSED || partial_versions) {
-        tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
-        if (tags) {
-            if (!supported_versions_found) {
-                set_tls_offered_version(&found, TLS_VERSION12);
-            }
-            tags->offered_versions |= found.offered_versions;
+    tls_info_wrapper_t *wrapper = NULL;
+    if (status != TLS_HELLO_MALFORMED) {
+        wrapper = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+    }
+    tls_info_t *tags = wrapper ? &wrapper->info : NULL;
+    if (wrapper && server_hello && status == TLS_HELLO_PARSED && supported_versions_found &&
+        found.chosen_version != TLS_VERSION13) {
+        // As in parse_server_hello_version: a ServerHello can only select TLS 1.3 in supported_versions, so one that
+        // selects anything else is not a real one, and publishes nothing.
+        status = TLS_HELLO_MALFORMED;
+    } else if (wrapper && server_hello) {
+        // The cipher suite and group read in the first segment, and a group read in a later one, were carried until
+        // now.
+        tls_info_t hello = {0};
+        hello.key_exchange_group = found.key_exchange_group;
+        if (status == TLS_HELLO_PARSED) {
+            hello.chosen_version = supported_versions_found ? found.chosen_version : TLS_VERSION12;
         }
+        publish_server_hello(wrapper, resume.cipher_suite, &hello);
+    } else if (tags && (status == TLS_HELLO_PARSED || partial_versions)) {
+        if (!supported_versions_found) {
+            set_tls_offered_version(&found, TLS_VERSION12);
+        }
+        tags->offered_versions |= found.offered_versions;
     }
     end_tls_hello_continuation(&normalized_tup, status);
 }
 
+__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_hello_continuation(struct __sk_buff *skb) {
+    resume_tls_hello(skb, true);
+}
+
+__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_server_hello_continuation(struct __sk_buff *skb) {
+    resume_tls_hello(skb, false);
+}
+
+// end_tls_server_flight counts the outcome of a TLS 1.2 server flight walk and drops its state.
+__maybe_unused static __always_inline void end_tls_server_flight(conn_tuple_t *normalized_tup, tls_flight_status_t status) {
+    switch (status) {
+    case TLS_FLIGHT_PARSED:
+        increment_telemetry_count(tls_ske_parsed);
+        break;
+    case TLS_FLIGHT_ABSENT:
+        increment_telemetry_count(tls_ske_absent);
+        break;
+    case TLS_FLIGHT_TRUNCATED:
+        increment_telemetry_count(tls_ske_truncated);
+        break;
+    case TLS_FLIGHT_LIMIT:
+        increment_telemetry_count(tls_ske_limit);
+        break;
+    case TLS_FLIGHT_MALFORMED:
+        increment_telemetry_count(tls_ske_malformed);
+        break;
+    default:
+        break;
+    }
+    clear_tls_continuation(normalized_tup);
+}
+
+// start_tls_server_flight starts the walk of a TLS 1.2 server flight from the end of its ServerHello to the
+// ServerKeyExchange, in this segment if the flight goes on in it.
+__maybe_unused static __always_inline void start_tls_server_flight(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_hello_bounds_t *bounds, __u8 key_exchange) {
+    // A server flight entry left here is from an earlier connection on the tuple, since copies of this ServerHello
+    // don't get here, and is replaced.
+    tls_handshake_continuation_t *existing = bpf_map_lookup_elem(&tls_handshake_continuation, normalized_tup);
+    if (existing && existing->kind != TLS_CONTINUATION_SERVER_FLIGHT) {
+        // The server answered, so the rest of the ClientHello was missed
+        count_tls_hello_status(TLS_HELLO_TRUNCATED);
+    }
+
+    skb_info_t skb_info = classification_ctx->skb_info;
+    bool walk_now = bounds->hello_end < skb_info.data_end;
+    // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack.
+    tls_handshake_continuation_t pending;
+    bpf_memset(&pending, 0, sizeof(pending));
+    pending.started = bpf_ktime_get_ns();
+    pending.expected_seq = skb_info.tcp_seq + (bounds->hello_end - skb_info.data_off);
+    pending.sport = classification_ctx->tuple.sport;
+    // The walk counts the segments it walks, and this one only if the flight goes on in it.
+    pending.segments = walk_now ? 0 : 1;
+    pending.kind = TLS_CONTINUATION_SERVER_FLIGHT;
+    pending.flight.record_remaining = bounds->record_end - bounds->hello_end;
+    pending.flight.phase = TLS_FLIGHT_MSG_HEADER;
+    pending.flight.key_exchange = key_exchange;
+    if (bpf_map_update_elem(&tls_handshake_continuation, normalized_tup, &pending, BPF_ANY) < 0) {
+        increment_telemetry_count(tls_continuation_insert_failed);
+        increment_telemetry_count(tls_ske_truncated);
+        return;
+    }
+    protocol_stack_t *stack = __get_protocol_stack_if_exists(normalized_tup);
+    if (!stack) {
+        bpf_map_delete_elem(&tls_handshake_continuation, normalized_tup);
+        increment_telemetry_count(tls_ske_truncated);
+        return;
+    }
+    stack->flags |= FLAG_TLS_CONTINUATION;
+    if (walk_now) {
+        classification_ctx->tls_flight_reentries = 0;
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
+    }
+}
+
+// Parses a ServerHello, and the alert, ChangeCipherSpec, and first application data records that the entry program
+// routes here. It creates the tags for a handshake record, and only updates existing ones for the others, except for
+// the version that a TLS 1.0 or 1.1 application data record header shows.
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
         return;
     }
-    tls_info_wrapper_t* tls_info = get_tls_enhanced_tags_wrapper(&classification_ctx->tuple);
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    // The side that sent this segment, as in protocol_classifier_entrypoint
+    const __u8 sender = 1 << normalize_tuple(&normalized_tup);
+    skb_info_t skb_info = classification_ctx->skb_info;
+    tls_record_header_t tls_hdr;
+    if (bpf_skb_load_bytes(skb, skb_info.data_off, &tls_hdr, sizeof(tls_hdr)) < 0) {
+        return;
+    }
+    // The entry program's is_tls validated the record header.
+    if (tls_hdr.content_type != TLS_HANDSHAKE) {
+        if (tls_hdr.content_type == TLS_APPLICATION_DATA) {
+            // Marked even without tags, such as on a connection that started before the tracer, so the entry program
+            // stops sending this side's records here. It isn't cleared for a new handshake on a reused tuple, whose
+            // alerts are then only closed by a ChangeCipherSpec.
+            protocol_stack_wrapper_t *stack = __get_protocol_stack_wrapper_if_exists(&normalized_tup);
+            if (stack) {
+                stack->tls_encrypted_sides |= sender;
+            }
+            // The header of a TLS 1.0 or 1.1 application data record shows the version, for a connection whose
+            // handshake was not observed.
+            tls_record_header_t host_hdr = tls_hdr;
+            host_hdr.version = bpf_ntohs(tls_hdr.version);
+            const __u16 version = tls_version_from_record(&host_hdr);
+            if (version != 0) {
+                set_tls_version_from_record(classification_ctx, version);
+            }
+        }
+        tls_info_wrapper_t* record_tags = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+        if (!record_tags) {
+            return;
+        }
+        switch (tls_hdr.content_type) {
+        case TLS_ALERT:
+            tls_hdr.length = bpf_ntohs(tls_hdr.length);
+            parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, record_tags, sender);
+            return;
+        case TLS_CHANGE_CIPHER_SPEC:
+            if (bpf_ntohs(tls_hdr.length) != TLS_CHANGE_CIPHER_SPEC_LENGTH) {
+                return;
+            }
+            // A TLS 1.3 ChangeCipherSpec is only for middlebox compatibility (RFC 8446 Appendix D.4) and doesn't
+            // encrypt what follows: after a HelloRetryRequest, a fatal alert is still plaintext.
+            if (record_tags->info.chosen_version != TLS_VERSION13) {
+                record_tags->encrypted_sides |= sender;
+            }
+            return;
+        case TLS_APPLICATION_DATA:
+            record_tags->encrypted_sides |= sender;
+            return;
+        }
+        return;
+    }
+    tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
     }
-    tls_hello_resume_t resume = {0};
-    parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false, &resume);
+    // A ServerHello that continues in the next segment is parsed there, and isn't TLS_HELLO_PARSED here, so the server
+    // flight walk below only starts once a ServerHello parse ends in its first segment.
+    tls_hello_bounds_t bounds = {0};
+    tls_hello_status_t status = parse_tls_hello_segment(skb, classification_ctx, &normalized_tup, tls_info, false, &bounds);
+
+    // Only a TLS 1.2 (EC)DHE key exchange has its parameters in a ServerKeyExchange. The ServerHello must end in its
+    // record, which the next handshake message then starts or follows.
+    if (status != TLS_HELLO_PARSED || tls_info->info.chosen_version != TLS_VERSION12 || bounds.hello_end > bounds.record_end) {
+        return;
+    }
+    __u8 key_exchange = tls12_key_exchange(tls_info->info.cipher_suite);
+    if (key_exchange == TLS_KEY_EXCHANGE_NONE) {
+        return;
+    }
+    if (tls_info->server_flight_walked) {
+        // A copy of this ServerHello, which may hold flight bytes not walked yet, such as a retransmit merged with
+        // what follows. The walk, if still going, goes on from its next byte.
+        classification_ctx->tls_flight_reentries = 0;
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
+        return;
+    }
+    tls_info->server_flight_walked = 1;
+    start_tls_server_flight(skb, classification_ctx, &normalized_tup, &bounds, key_exchange);
+}
+
+// protocol_classifier_entrypoint_tls_server_flight walks a TLS 1.2 server flight to its ServerKeyExchange, from the
+// segment that holds the ServerHello and the ones that follow it. It goes on from the next byte to walk, wherever
+// it is in the segment, so data already walked, retransmitted or seen again on another interface, is skipped. A
+// missing segment ends the walk as truncated.
+__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_server_flight(struct __sk_buff *skb) {
+    classification_context_t *classification_ctx = classification_context(skb);
+    if (!classification_ctx) {
+        return;
+    }
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+    // The walk works on a copy in the per-CPU classification context (see tls_flight_walk).
+    tls_handshake_continuation_t *pending = &classification_ctx->tls_continuation;
+    skb_info_t skb_info = classification_ctx->skb_info;
+    __u32 payload_length = skb_info.data_end - skb_info.data_off;
+
+    // A call that goes on in the same packet finds the walk where the previous one left it.
+    if (classification_ctx->tls_flight_reentries == 0) {
+        tls_handshake_continuation_t *entry = bpf_map_lookup_elem(&tls_handshake_continuation, &normalized_tup);
+        if (!entry) {
+            // Deleted when the connection closed, or by the map cleaner
+            clear_tls_continuation(&normalized_tup);
+            return;
+        }
+        *pending = *entry;
+        if (pending->kind != TLS_CONTINUATION_SERVER_FLIGHT || pending->sport != classification_ctx->tuple.sport) {
+            return;
+        }
+
+        __s32 seq_delta = (__s32)(pending->expected_seq - skb_info.tcp_seq);
+        if (seq_delta < 0) {
+            end_tls_server_flight(&normalized_tup, TLS_FLIGHT_TRUNCATED);
+            return;
+        }
+        if ((__u32)seq_delta >= payload_length) {
+            return;
+        }
+        pending->segments++;
+        if (pending->segments > TLS_FLIGHT_MAX_SEGMENTS) {
+            end_tls_server_flight(&normalized_tup, TLS_FLIGHT_LIMIT);
+            return;
+        }
+        if (pending->segments == 2) {
+            increment_telemetry_count(tls_server_flight_continued);
+        }
+        classification_ctx->tls_flight_offset = skb_info.data_off + seq_delta;
+    }
+
+    tls_info_t found = {0};
+    tls_flight_status_t status = tls_flight_walk(skb, &pending->flight, &classification_ctx->tls_flight_offset, skb_info.data_end, &found);
+    if (status == TLS_FLIGHT_OUT_OF_STEPS) {
+        if (classification_ctx->tls_flight_reentries < TLS_FLIGHT_MAX_REENTRIES) {
+            classification_ctx->tls_flight_reentries++;
+            bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
+        }
+        status = TLS_FLIGHT_LIMIT;
+    }
+    if (status == TLS_FLIGHT_CONTINUES) {
+        pending->expected_seq = skb_info.tcp_seq + payload_length;
+        tls_handshake_continuation_t next = *pending;
+        bpf_map_update_elem(&tls_handshake_continuation, &normalized_tup, &next, BPF_EXIST);
+        return;
+    }
+    if (status == TLS_FLIGHT_PARSED) {
+        tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
+        if (tags) {
+            if (found.key_exchange_group != 0) {
+                tags->key_exchange_group = found.key_exchange_group;
+            }
+            if (found.dhe_prime_size != 0) {
+                tags->dhe_prime_size = found.dhe_prime_size;
+            }
+        }
+    }
+    end_tls_server_flight(&normalized_tup, status);
 }
 
 // The only API-layer program (gRPC) needs an HTTP2 application layer, which queues and dbs never set,

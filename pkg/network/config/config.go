@@ -276,12 +276,25 @@ type Config struct {
 	// EnableCertCollection enables the collection of TLS certificates via userspace probing
 	EnableCertCollection bool
 
+	// EnablePeerCertCollection also collects the certificates received from the peer, through d2i_X509.
+	// It has no effect unless EnableCertCollection is set.
+	EnablePeerCertCollection bool
+
 	// CertCollectionMapCleanerInterval is the interval between eBPF map cleaning for TLS cert collection
 	CertCollectionMapCleanerInterval time.Duration
 
 	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, and key exchange group by decrypting
 	// their Initial packets
 	EnableQUICTLSTags bool
+
+	// EnableDTLSTLSTags tags DTLS flows with the DTLS version, cipher suite, and key exchange group read from their
+	// hellos. It runs in the QUIC program, with its own new flows per second limit, but shares QUIC's perf buffer and
+	// its map of flows being copied, so a burst of new DTLS flows can push out QUIC flows still being read.
+	EnableDTLSTLSTags bool
+
+	// CertCollectionMaxTrackedCerts is the maximum number of distinct TLS certificates tracked at once
+	// for each side: the ones this host sends and, with EnablePeerCertCollection, the ones it receives
+	CertCollectionMaxTrackedCerts uint32
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
@@ -384,8 +397,14 @@ func New() *Config {
 		ExpectedTagsDuration: cfg.GetDuration(sysconfig.FullKeyPath(spNS, "expected_tags_duration")),
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
+		EnablePeerCertCollection:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_peer_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
 		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
+		EnableDTLSTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_dtls_tls_tags")),
+		CertCollectionMaxTrackedCerts: certCollectionMaxTrackedCerts(
+			cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")),
+			cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_peer_cert_collection")),
+		),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}
@@ -499,4 +518,28 @@ func (c *Config) FailedConnectionsSupported() bool {
 		return false
 	}
 	return true
+}
+
+const (
+	defaultCertCollectionMaxTrackedCerts = 4096
+	// a cert item is under 512 bytes, so this caps the cert maps at a few hundred MB in total
+	maxCertCollectionMaxTrackedCerts = 1 << 20
+)
+
+// certCollectionMaxTrackedCerts bounds the size of each side's cert map, since a map with no entries
+// fails to load. Peer collection adds a second map of the same size, so it halves the cap.
+func certCollectionMaxTrackedCerts(value int64, peerCerts bool) uint32 {
+	if value <= 0 {
+		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", defaultCertCollectionMaxTrackedCerts)
+		return defaultCertCollectionMaxTrackedCerts
+	}
+	maxValue := int64(maxCertCollectionMaxTrackedCerts)
+	if peerCerts {
+		maxValue /= 2
+	}
+	if value > maxValue {
+		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", maxValue)
+		return uint32(maxValue)
+	}
+	return uint32(value)
 }

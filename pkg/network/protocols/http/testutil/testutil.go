@@ -40,6 +40,11 @@ type Options struct {
 	SlowResponse        time.Duration
 	CertPath            string
 	KeyPath             string
+	// ClientCAPath makes the Python TLS server require a client certificate issued by this CA
+	ClientCAPath string
+	// LateCertPath makes the Python TLS server serialize this DER certificate with i2d_X509 while
+	// it reads the client's Finished, inside the handshake but after its own certificates
+	LateCertPath string
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

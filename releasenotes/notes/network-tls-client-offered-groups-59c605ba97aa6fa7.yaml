@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    Cloud Network Monitoring on Linux and macOS now reports the post-quantum and hybrid key
+    exchange groups a TLS client offers, as ``tls.client_offered_group`` tags such as
+    ``tls.client_offered_group:0x11EC`` for X25519MLKEM768, even when the server chooses a
+    classical group. The groups are read from the supported_groups extension of the ClientHello,
+    and at most four are reported per connection. On Linux, they are reported only when the
+    extension is in the first packet of the ClientHello. Windows does not report them yet.

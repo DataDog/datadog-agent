@@ -25,7 +25,9 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+// Returns the TLS tags wrapper for an already-normalized tuple, and marks it as updated. There's deliberately no
+// wrapper that normalizes the tuple: it would be unused, which fails runtime compilation against kernel headers whose
+// `inline` doesn't imply __maybe_unused (e.g. CentOS 7's 3.10).
 static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
@@ -33,12 +35,6 @@ static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_
     }
     wrapper->updated = bpf_ktime_get_ns();
     return wrapper;
-}
-
-static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
-    conn_tuple_t normalized_tup = *tuple;
-    normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
 }
 
 static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
@@ -49,42 +45,50 @@ static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normali
 // Returns the TLS tags for an already-normalized tuple, creating an empty entry if there isn't one.
 // There's deliberately no wrapper that normalizes the tuple: it would be unused, which fails runtime compilation
 // against kernel headers whose `inline` doesn't imply __maybe_unused (e.g. CentOS 7's 3.10).
-static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
-    tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-    if (!tags) {
+static __always_inline tls_info_wrapper_t* __get_or_create_tls_enhanced_tags_wrapper(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+    if (!wrapper) {
         tls_info_wrapper_t empty_tags_wrapper = {};
         empty_tags_wrapper.updated = bpf_ktime_get_ns();
 
         bpf_map_update_with_telemetry(tls_enhanced_tags, normalized_tup, &empty_tags_wrapper, BPF_ANY);
-        tls_info_wrapper_t *wrapper_ptr = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
-        if (!wrapper_ptr) {
-            return NULL;
-        }
-        tags = &wrapper_ptr->info;
+        wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     }
-    return tags;
+    return wrapper;
+}
+
+// Like __get_or_create_tls_enhanced_tags_wrapper, returning only the tags.
+static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_or_create_tls_enhanced_tags_wrapper(normalized_tup);
+    return wrapper ? &wrapper->info : NULL;
 }
 
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
-// Only for two views of the same handshake.
+// The version, cipher suite, key exchange group and DHE prime size come from a ServerHello and its flight, so they are
+// filled only when `that` has none from another ServerHello: a view of another handshake, such as that of a tuple that
+// saw no ClientHello, must not give a TLS 1.2 connection a TLS 1.3 key exchange group.
 static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     if (!this || !that) {
         return;
     }
 
-    // Merge chosen_version if not already set
-    if (this->chosen_version == 0 && that->chosen_version != 0) {
-        this->chosen_version = that->chosen_version;
-    }
-
-    // Merge cipher_suite if not already set
-    if (this->cipher_suite == 0 && that->cipher_suite != 0) {
-        this->cipher_suite = that->cipher_suite;
-    }
-
-    // Merge key_exchange_group if not already set
-    if (this->key_exchange_group == 0 && that->key_exchange_group != 0) {
-        this->key_exchange_group = that->key_exchange_group;
+    const bool other_server_hello =
+        (this->cipher_suite != 0 && that->cipher_suite != 0 && this->cipher_suite != that->cipher_suite) ||
+        (this->chosen_version != 0 && that->chosen_version != 0 && this->chosen_version != that->chosen_version);
+    if (!other_server_hello) {
+        if (this->chosen_version == 0) {
+            this->chosen_version = that->chosen_version;
+        }
+        if (this->cipher_suite == 0) {
+            this->cipher_suite = that->cipher_suite;
+        }
+        if (this->key_exchange_group == 0) {
+            this->key_exchange_group = that->key_exchange_group;
+        }
+        // The DHE prime size comes from the ServerKeyExchange of the same handshake
+        if (this->dhe_prime_size == 0) {
+            this->dhe_prime_size = that->dhe_prime_size;
+        }
     }
 
     // Merge alert_description if not already set
@@ -94,13 +98,16 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
 
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
+
+    // Merge offered_pq_groups bitmask
+    this->offered_pq_groups |= that->offered_pq_groups;
 }
 
 // take_tls_tags updates the connection's TLS tags from a tuple's view of a handshake. A view of a handshake the
 // connection has no tags from, told by its ClientHello random, replaces them: a new connection on a reused tuple must
 // not keep the previous one's tags. A view of the same handshake, such as the NAT'd tuple's, or one without a
-// ClientHello, only fills what the connection lacks, so tags the connection already reported are not lost when another
-// view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
+// ClientHello, only fills what the connection lacks (see merge_tls_info), so tags the connection already reported are
+// not lost when another view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
 // computes for a merge of two map values.
 static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapper_t *view) {
     tls_info_t view_tags = view->info;
@@ -265,11 +272,12 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
     __u32 packets_out, __u32 packets_in, packet_count_increment_t segs_type, struct sock *sk) {
     conn_stats_ts_t *val = NULL;
     val = get_conn_stats(t, sk);
+    // The 4.4 verifier marks only the checked register as non-null, not a copy made before the check, so make the
+    // compiler check the register it then uses, and take its copies of val after the check.
+    barrier_var(val);
     if (!val) {
         return;
     }
-    // The 4.4 verifier marks only the checked register as non-null, not a copy spilled before the check, so make the
-    // compiler take its copies of val after the check.
     barrier_var(val);
 
     SSL_report_cert(val);
