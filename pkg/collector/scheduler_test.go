@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -630,6 +631,243 @@ func (m *MockCollector) MapOverChecks(cb func([]check.Info)) {
 }
 
 func (m *MockCollector) AddEventReceiver(_ collectorcomp.EventReceiver) {
+}
+
+type stopRetryTestCollector struct {
+	MockCollector
+	running   map[checkid.ID]check.Check
+	stopCalls []checkid.ID
+	stopHook  func(checkid.ID) error
+}
+
+func (c *stopRetryTestCollector) RunCheck(instance check.Check) (checkid.ID, error) {
+	id, err := c.MockCollector.RunCheck(instance)
+	if err != nil {
+		return id, err
+	}
+	if _, exists := c.running[id]; exists {
+		return "", errors.New("check already running")
+	}
+	c.running[id] = instance
+	return id, nil
+}
+
+func (c *stopRetryTestCollector) StopCheck(id checkid.ID) error {
+	c.stopCalls = append(c.stopCalls, id)
+	if c.stopHook != nil {
+		if err := c.stopHook(id); err != nil {
+			return err
+		}
+	}
+	delete(c.running, id)
+	return nil
+}
+
+func (c *stopRetryTestCollector) GetChecks() []check.Check {
+	checks := make([]check.Check, 0, len(c.running))
+	for _, instance := range c.running {
+		checks = append(checks, instance)
+	}
+	return checks
+}
+
+func newStopRetryTestScheduler(t *testing.T, instances ...integration.Data) (*CheckScheduler, *stopRetryTestCollector, integration.Config) {
+	t.Helper()
+	if len(instances) == 0 {
+		instances = []integration.Data{integration.Data("{}")}
+	}
+	config := integration.Config{Name: "cpu", Instances: instances}
+	coll := &stopRetryTestCollector{running: make(map[checkid.ID]check.Check)}
+	scheduler := &CheckScheduler{
+		collector:      option.New[collectorcomp.Component](coll),
+		senderManager:  &recordingSchedulerSenderManager{},
+		configToChecks: make(map[string][]checkid.ID),
+	}
+	scheduler.addLoader(&recordingSchedulerLoader{name: "core"})
+	t.Cleanup(func() {
+		errorStats.m.Lock()
+		defer errorStats.m.Unlock()
+		for _, instance := range instances {
+			delete(errorStats.run, checkid.BuildID(config.Name, config.FastDigest(), instance, config.InitConfig))
+		}
+	})
+	return scheduler, coll, config
+}
+
+func TestCheckSchedulerRetriesOnlyFailedStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t, integration.Data(`{"name":"first"}`), integration.Data(`{"name":"second"}`))
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		require.Len(t, coll.RunCheckCalls, 2)
+		first, second := coll.RunCheckCalls[0].ID(), coll.RunCheckCalls[1].ID()
+		coll.stopHook = func(id checkid.ID) error {
+			if id == first && len(coll.stopCalls) == 1 {
+				return errors.New("temporary stop failure")
+			}
+			return nil
+		}
+
+		s.Unschedule([]integration.Config{config})
+		<-time.After(time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []checkid.ID{first, second, first}, coll.stopCalls)
+		assert.Empty(t, coll.running)
+		assert.Empty(t, s.configToChecks)
+	})
+}
+
+func TestCheckSchedulerCancelsRetryWhenCheckIsEligibleAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t)
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		require.Len(t, coll.RunCheckCalls, 1)
+		id := coll.RunCheckCalls[0].ID()
+		coll.stopHook = func(_ checkid.ID) error {
+			if len(coll.stopCalls) == 1 {
+				return errors.New("temporary stop failure")
+			}
+			return nil
+		}
+
+		s.Unschedule([]integration.Config{config})
+		s.Schedule([]integration.Config{config})
+
+		<-time.After(8 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []checkid.ID{id}, coll.stopCalls)
+		assert.Len(t, coll.RunCheckCalls, 1)
+		require.Contains(t, coll.running, id)
+
+		s.Unschedule([]integration.Config{config})
+		assert.Equal(t, []checkid.ID{id, id}, coll.stopCalls)
+		assert.Empty(t, coll.running)
+	})
+}
+
+func TestCheckSchedulerSchedulesAfterInFlightStopRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t)
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		require.Len(t, coll.RunCheckCalls, 1)
+		id := coll.RunCheckCalls[0].ID()
+		retryStarted := make(chan struct{})
+		finishRetry := make(chan struct{})
+		coll.stopHook = func(_ checkid.ID) error {
+			if len(coll.stopCalls) == 1 {
+				return errors.New("temporary stop failure")
+			}
+			close(retryStarted)
+			<-finishRetry
+			return nil
+		}
+
+		s.Unschedule([]integration.Config{config})
+		select {
+		case <-retryStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stop retry did not start")
+		}
+
+		if s.m.TryLock() {
+			s.m.Unlock()
+			close(finishRetry)
+			t.Fatal("stop retry did not hold the scheduler lock")
+		}
+		rescheduled := make(chan struct{})
+		go func() {
+			s.Schedule([]integration.Config{config})
+			close(rescheduled)
+		}()
+		close(finishRetry)
+		<-rescheduled
+		synctest.Wait()
+
+		assert.Equal(t, []checkid.ID{id, id}, coll.stopCalls)
+		require.Len(t, coll.RunCheckCalls, 2)
+		assert.Same(t, coll.RunCheckCalls[1], coll.running[id])
+		assert.Equal(t, []checkid.ID{id}, s.configToChecks[config.Digest()])
+	})
+}
+
+func TestCheckSchedulerSkipsRetryWhenCollectorRemovedCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t)
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		require.Len(t, coll.RunCheckCalls, 1)
+		id := coll.RunCheckCalls[0].ID()
+		coll.stopHook = func(id checkid.ID) error {
+			delete(coll.running, id)
+			return errors.New("check was removed after a stop error")
+		}
+
+		s.Unschedule([]integration.Config{config})
+
+		<-time.After(8 * time.Second)
+		synctest.Wait()
+
+		assert.Equal(t, []checkid.ID{id}, coll.stopCalls)
+		assert.Empty(t, s.configToChecks)
+	})
+}
+
+func TestCheckSchedulerBoundsStopRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop bool
+		want int
+	}{
+		{name: "retry budget", want: 4},
+		{name: "scheduler shutdown", stop: true, want: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, coll, config := newStopRetryTestScheduler(t)
+				defer s.Stop()
+				coll.stopHook = func(_ checkid.ID) error { return errors.New("permanent stop failure") }
+
+				s.Schedule([]integration.Config{config})
+				s.Unschedule([]integration.Config{config})
+				if tc.stop {
+					s.Stop()
+				}
+
+				<-time.After(15 * time.Second)
+				synctest.Wait()
+				assert.Len(t, coll.stopCalls, tc.want)
+			})
+		})
+	}
+}
+
+func TestCheckSchedulerStartsNewRetryBudgetOnLaterUnschedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t)
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		coll.stopHook = func(_ checkid.ID) error {
+			if len(coll.stopCalls) <= 5 {
+				return errors.New("temporary stop failure")
+			}
+			return nil
+		}
+
+		s.Unschedule([]integration.Config{config})
+		<-time.After(8 * time.Second)
+		synctest.Wait()
+		require.Len(t, coll.stopCalls, 4)
+
+		s.Unschedule([]integration.Config{config})
+		<-time.After(time.Second)
+		synctest.Wait()
+		assert.Len(t, coll.stopCalls, 6)
+		assert.Empty(t, coll.running)
+	})
 }
 
 func TestSchedule_AllChecksAllowed(t *testing.T) {

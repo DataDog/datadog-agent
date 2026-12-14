@@ -1,0 +1,4 @@
+---
+fixes:
+  - |
+    When an integration check keeps running after a stop error, the Agent retries stopping it.
