@@ -4,6 +4,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "workspaces",
     srcs = [
+        "dcv_log.go",
         "eventlog.go",
         "identity.go",
         "observation.go",
@@ -17,7 +18,10 @@ go_library(
 
 dd_agent_go_test(
     name = "workspaces_test",
-    srcs = ["workspaces_test.go"],
+    srcs = [
+        "dcv_log_test.go",
+        "workspaces_test.go",
+    ],
     data = glob(["testdata/**"]),
     embed = [":workspaces"],
     deps = [
