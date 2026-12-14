@@ -2,7 +2,7 @@
 // configuration changes, edit prebuild-devcontainer.json in this folder instead
 {
 
-  "image": "registry.ddbuild.io/workspaces/prebuilt/datadog/datadog-agent@sha256:6c2c6caa0579d942a5ac748b9c5927d79425af89a2c0b5c9cfbf14cb8f241053",
+  "image": "registry.ddbuild.io/workspaces/prebuilt/datadog/datadog-agent@sha256:e3a0f257300194ccf071529b70bc2e61e34a49be5f2569b7191cd10ebb7eef39",
   "runArgs": [
     "--pid=host",
     "--cgroupns=host",
