@@ -179,8 +179,8 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 // classify classifies the prefix of one direction when it has grown. A TLS hello is parsed when first seen, then
 // only once the prefix has doubled, reached the length the last parse stopped short of, holds the whole hello or
 // fills the window, since tags are published only once settled. After a TLS 1.2 ServerHello, parsing goes on until the
-// walk to the ServerKeyExchange is done. Otherwise the application checks run until the
-// application is known, at most darwinSegmentLimit times.
+// walk to the ServerKeyExchange is done. Otherwise the application checks run until the application is known, at most
+// darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
 		c.start, c.seen, c.parsed, c.need, c.alert, c.settled = prefix.start, 0, 0, 0, 0, false
