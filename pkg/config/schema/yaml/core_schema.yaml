@@ -5538,6 +5538,27 @@ properties:
                 description: >
                   Enables per-service EWMA and severity telemetry gauges on the
                   scoped anomaly scorer.
+              host_and_untagged:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: false
+                    description: >
+                      Enables host and untagged-workload scorers inside the
+                      scoped anomaly scorer for anomalies without a service tag.
+                  host_max_severity:
+                    node_type: setting
+                    type: string
+                    default: high
+                    enum:
+                    - medium
+                    - high
+                    description: >
+                      Maximum severity level that host anomalies can apply to
+                      tagged services ("medium" or "high").
           window:
             node_type: setting
             type: string

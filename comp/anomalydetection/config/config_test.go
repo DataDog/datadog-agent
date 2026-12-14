@@ -212,3 +212,41 @@ func TestAnomalyScorerScopedEnabled(t *testing.T) {
 		assert.True(t, AnomalyScorerScopedEnabled(cfg))
 	})
 }
+
+func TestAnomalyScorerScopedHostMaxSeverity(t *testing.T) {
+	cfg := compconfig.NewMockFromYAML(t, "")
+	assert.False(t, cfg.GetBool(AnomalyScorerScopedHostAndUntaggedEnabledConfigKey))
+	maxSev, ok := AnomalyScorerScopedHostMaxSeverity(cfg)
+	assert.True(t, ok)
+	assert.Equal(t, "high", maxSev)
+
+	cfgMedium := compconfig.NewMockFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      host_and_untagged:
+        enabled: true
+        host_max_severity: "  MEDIUM "
+`)
+	assert.True(t, cfgMedium.GetBool(AnomalyScorerScopedHostAndUntaggedEnabledConfigKey))
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgMedium)
+	assert.True(t, ok)
+	assert.Equal(t, "medium", maxSev)
+
+	cfgInvalid := compconfig.NewMockFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      host_and_untagged:
+        host_max_severity: low
+`)
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgInvalid)
+	assert.False(t, ok)
+	assert.Equal(t, "high", maxSev)
+
+	t.Setenv("DD_ANOMALY_DETECTION_ANOMALY_SCORER_SCOPED_HOST_AND_UNTAGGED_HOST_MAX_SEVERITY", "medium")
+	cfgEnv := compconfig.NewMockFromYAML(t, "")
+	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgEnv)
+	assert.True(t, ok)
+	assert.Equal(t, "medium", maxSev)
+}
