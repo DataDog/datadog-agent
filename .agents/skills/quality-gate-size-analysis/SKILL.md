@@ -49,25 +49,29 @@ Exception records live in the **ABLD** Confluence space under folder ID `5996904
 
 ### 2a. Enumerate all exception pages
 
-Use CQL search:
+Run `searchConfluence` with this CQL:
 
 ```
 ancestor = 5996904656 AND type = page ORDER BY created DESC
 ```
 
 - `cloudId`: `datadoghq.atlassian.net`
+- `limit`: 100 (the default is 25). While `hasMore` is true, pass the returned `cursor` to fetch the next page.
 - Exclude the `[TEMPLATE]` page from results
 
 ### 2b. Fetch each page body
 
-For every page returned, call `getConfluenceContent` with `content_format=markdown` and `detail=full` (the default `detail=summary` returns only the title and an excerpt) to extract:
+For every page returned, call `getConfluenceContent` with the page's `id` as `contentId`, `content_format=html` and `detail=full` to extract:
 
+- **Date**: the `<time>` element at the top of the page
 - **Decision status**: Approved / Pending / Declined
 - **Disk size increase**: the number in the "Measures" or "Bounds Granted" row
 - **Scope**: which platforms/packages are affected
 - **Linked PRs**: PR numbers/URLs mentioned in the "Feature" or "PR" rows
 - **Requester**: who filed the exception
 - **Expiry / Payback**: any commitments to recover the size
+
+`detail=full` returns the body, where the default `summary` holds only the title and an excerpt. Read HTML: markdown drops the `<time>` nodes that carry the decision and expiry dates.
 
 ### 2c. Build an exception table
 

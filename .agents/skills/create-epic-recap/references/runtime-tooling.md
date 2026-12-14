@@ -27,7 +27,7 @@ This skill runs in **two environments** with different Atlassian MCP servers. De
 Comments carry context that is not in the description or PRs, so this skill reads them on the Epic (Step 2) and on relevant child issues (Step 3).
 
 - **Cursor** — pass `comment_limit: <N>` (e.g. `20`) to `jira_get_issue`; the comments come back on the issue payload.
-- **Claude Code**: call `mcp__atlassian__listJiraIssueComments` with `cloudId`, `issueIdOrKey`, `orderBy: "-created"` and `maxResults`. The bodies come back as markdown. `getJiraIssue` reports only the comment count (`comment.total`).
+- **Claude Code**: call `mcp__atlassian__listJiraIssueComments` with `cloudId`, `issueIdOrKey`, `orderBy: "-created"` and `maxResults`. The bodies come back as markdown. `getJiraIssue` embeds at most 20 comments, and only in the `full` view. The `evidence` view reports their count (`comment.total`).
 - **Never request the `comment` field in the bulk *Search children* call**: it explodes the response size (see *Large responses*). Read comments per issue instead, and cap how many issues / comments you pull.
 
 ## JQL for Epic children
@@ -36,7 +36,7 @@ Use `parent = <EPIC-KEY>` — works on both runtimes and modern Jira hierarchies
 
 ## cloudId (Claude Code only)
 
-Pass `cloudId: "datadoghq.atlassian.net"` directly — the site hostname works. If a call rejects it as invalid/unknown, call `mcp__atlassian__getAccessibleAtlassianResources` once and use the returned `id` (UUID) for the `datadoghq` site.
+Pass `cloudId: "datadoghq.atlassian.net"` directly: the site hostname works. If a call rejects it as invalid/unknown, call `mcp__atlassian__getAccessibleAtlassianResources` once and use the `cloudId` (UUID) of the resource whose `url` is `https://datadoghq.atlassian.net`.
 
 ## Large responses (Claude Code)
 
