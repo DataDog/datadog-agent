@@ -1688,9 +1688,9 @@ func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
 	//	   ├─ & AF_INET                     7.2 7.4      → 7.4
 	//	   │  ├─ > 0.0.0.0:6379             7.2[t1-t1]           evicted
 	//	   │  └─ < 10.0.1.8:6379            7.4[t100-t100]
-	//	   ├─ ? replica.redis.local         7.2[t1-t1] 7.4[t100-t100]   → 7.4
-	//	   │  ├─ A                          no seen of its own, stays with the DNS node
-	//	   │  └─ AAAA                       no seen of its own, stays with the DNS node
+	//	   ├─ ? replica.redis.local         7.2 7.4      → 7.4
+	//	   │  ├─ A                          7.2[t1-t1]           evicted
+	//	   │  └─ AAAA                       7.4[t100-t100]
 	//	   ├─ / data                        7.2 7.4      → 7.4
 	//	   │  └─ / redis                    7.2 7.4      → 7.4
 	//	   │     ├─ / dump.rdb              7.2[t1-t1]           evicted
