@@ -859,7 +859,7 @@ def prepare(
         stack = "ci"
         return _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only)
 
-    _check_local_kmt_host(arch_obj, component=component, stack=stack)
+    _check_local_kmt_host(arch_obj)
 
     if stack is None:
         raise Exit("stack is required")
@@ -877,26 +877,17 @@ def prepare(
     _prepare(ctx, stack, component, arch_obj, packages, verbose, ci, compile_only, domains=domains)
 
 
-def _check_local_kmt_host(arch_obj: Arch, component: Component = "system-probe", stack: str | None = None) -> None:
+def _check_local_kmt_host(arch_obj: Arch) -> bool:
+    """Return True if local KMT builds must run in the compiler container, False to run natively."""
     host_os = platform.system()
     host_arch = Arch.local()
-    if host_os == "Linux" and host_arch.kmt_arch == arch_obj.kmt_arch:
-        return
-    msg = (
-        f"Building {arch_obj.kmt_arch} KMT bundles requires a Linux {arch_obj.kmt_arch} host "
-        f"(detected {host_os} {host_arch.kmt_arch}). "
-        f"Run `dda inv kmt.prepare` / `dda inv kmt.test` from a Linux {arch_obj.kmt_arch} host with VM access."
-    )
-    if host_arch.kmt_arch == arch_obj.kmt_arch:
-        stack_arg = stack or "<stack>"
-        msg += (
-            f" For `--compile-only` staging without VM copies, start the {host_arch.kmt_arch} compiler container "
-            f"(`dda inv kmt.start-compiler`) and run: "
-            f"`docker exec -u \"$(id -u)\" -w {CONTAINER_AGENT_PATH} -it kmt-compiler-{host_arch.name} "
-            f"bash -l -c \"dda inv kmt.prepare --component={component} --stack={stack_arg} "
-            f"--arch={arch_obj.name} --compile-only\"`."
+    if host_arch.kmt_arch != arch_obj.kmt_arch:
+        raise Exit(
+            f"Building {arch_obj.kmt_arch} KMT bundles requires a matching {arch_obj.kmt_arch} host "
+            f"(detected {host_os} {host_arch.kmt_arch}). "
+            f"Run `dda inv kmt.prepare` / `dda inv kmt.test` from a matching {arch_obj.kmt_arch} host."
         )
-    raise Exit(msg)
+    return host_os != "Linux"
 
 
 def _prepare(
@@ -937,11 +928,17 @@ def _prepare(
         for src, dst in copy_static_files.items():
             ctx.run(f"install -D {src} {dst}")
     else:
-        _check_local_kmt_host(arch_obj, component=component, stack=stack)
+        use_container = _check_local_kmt_host(arch_obj)
         paths.arch_dir.mkdir(exist_ok=True, parents=True)
         bundle = "secagent" if component == "security-agent" else "sysprobe"
         flags = [f"--//bazel/kmt:packages={packages}"] if component == "system-probe" and packages else []
-        bazel("run", *flags, f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}", "--", f"--destdir={paths.arch_dir}")
+        target = f"//bazel/kmt:install_{bundle}_{arch_obj.kmt_arch}"
+        if use_container:
+            container_destdir = (Path(CONTAINER_AGENT_PATH) / paths.arch_dir.relative_to(paths.repo_root)).as_posix()
+            bazel_cmd = join_command(["bazel", "run", *flags, target, "--", f"--destdir={container_destdir}"])
+            get_compiler(ctx).exec(bazel_cmd, run_dir=CONTAINER_AGENT_PATH, buildbarn_token=True)
+        else:
+            bazel("run", *flags, target, "--", f"--destdir={paths.arch_dir}")
         clang_path = paths.arch_dir / "opt/datadog-agent/embedded/bin/clang-bpf"
 
     if ci or compile_only:
@@ -1339,8 +1336,6 @@ def test(
     test_extra_arguments=None,
     test_extra_env=None,
 ):
-    if not quick and platform.system() != "Linux":
-        _check_local_kmt_host(Arch.local(), component=component_from_str(component), stack=stack)
     stack = get_kmt_or_alien_stack(ctx, stack, vms, alien_vms)
     domains = get_target_domains(ctx, stack, ssh_key, None, vms, alien_vms)
     used_archs = get_archs_in_domains(domains)
@@ -1357,7 +1352,7 @@ def test(
 
     if not quick:
         for arch in used_archs:
-            _check_local_kmt_host(arch, component=component, stack=stack)
+            _check_local_kmt_host(arch)
         for arch in used_archs:
             info(f"[+] Preparing {component} for {arch}")
             _prepare(ctx, stack, component, arch, packages=packages, verbose=verbose, domains=domains)

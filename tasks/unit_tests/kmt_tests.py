@@ -522,41 +522,33 @@ class TestLocalBazelPrepare(unittest.TestCase):
     def test_prepare_fail_fast_unsupported_host(self):
         ctx = Context()
         arm64, amd64 = Arch.from_str("arm64"), Arch.from_str("x86_64")
-        cases = [
-            ("Darwin", arm64, arm64, True),
-            ("Linux", arm64, amd64, False),
-        ]
-        for host_os, host_arch, target_arch, expects_container_hint in cases:
+        for host_os in ("Darwin", "Linux"):
             with (
                 patch.object(kmt.platform, "system", return_value=host_os),
-                patch.object(kmt.Arch, "local", return_value=host_arch),
+                patch.object(kmt.Arch, "local", return_value=arm64),
                 patch.object(kmt, "get_target_domains") as mock_domains,
+                patch.object(kmt, "get_compiler") as mock_compiler,
                 patch.object(kmt, "bazel") as mock_bazel,
                 self.assertRaises(ie.Exit) as cm,
             ):
-                kmt.prepare(ctx, "system-probe", stack="st", arch=target_arch, ci=False, compile_only=False)
+                kmt.prepare(ctx, "system-probe", stack="st", arch=amd64, ci=False, compile_only=False)
             msg = str(cm.exception)
-            self.assertIn(f"Linux {target_arch.kmt_arch} host", msg)
-            if expects_container_hint:
-                self.assertIn("--compile-only", msg)
-                self.assertIn(f"-w {kmt.CONTAINER_AGENT_PATH}", msg)
-                self.assertIn('-u "$(id -u)"', msg)
-                self.assertIn(f"kmt-compiler-{host_arch.name}", msg)
-                self.assertIn("--stack=st", msg)
-            else:
-                self.assertNotIn("kmt.start-compiler", msg)
+            self.assertIn("requires a matching x86_64 host", msg)
+            self.assertNotIn("Linux x86_64 host", msg)
             mock_domains.assert_not_called()
+            mock_compiler.assert_not_called()
             mock_bazel.assert_not_called()
 
     def test_prepare_local_vs_ci_dispatch(self):
         ctx = MagicMock()
-        amd64 = Arch.from_str("x86_64")
+        amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             destdir = f"--destdir={tmp_path / 'kmt-deps/st/x86_64'}"
             with (
                 patch.object(kmt.KMTPaths, "repo_root", new_callable=lambda: property(lambda _self: tmp_path)),
                 patch.object(kmt, "bazel") as mock_bazel,
+                patch.object(kmt, "get_compiler") as mock_get_compiler,
                 patch.object(kmt, "kmt_sysprobe_prepare") as mock_ci_sysprobe,
                 patch.object(kmt.platform, "system", return_value="Linux"),
                 patch.object(kmt.Arch, "local", return_value=amd64),
@@ -565,30 +557,60 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 mock_bazel.assert_called_once_with(
                     "run", "--//bazel/kmt:packages=./pkg/ebpf", "//bazel/kmt:install_sysprobe_x86_64", "--", destdir
                 )
+                mock_get_compiler.assert_not_called()
 
                 mock_bazel.reset_mock()
                 kmt._prepare(ctx, "st", "security-agent", amd64, packages="./pkg/ebpf", ci=False, compile_only=True)
                 mock_bazel.assert_called_once_with("run", "//bazel/kmt:install_secagent_x86_64", "--", destdir)
+                mock_get_compiler.assert_not_called()
 
                 mock_bazel.reset_mock()
                 kmt._prepare(ctx, "ci", "system-probe", amd64, packages=None, ci=True, compile_only=True)
                 mock_ci_sysprobe.assert_called_once_with(ctx, amd64, ci=True)
+                mock_bazel.assert_not_called()
+                mock_get_compiler.assert_not_called()
+
+            container_destdir = f"{kmt.CONTAINER_AGENT_PATH}/kmt-deps/st/arm64"
+            with (
+                patch.object(kmt.KMTPaths, "repo_root", new_callable=lambda: property(lambda _self: tmp_path)),
+                patch.object(kmt, "bazel") as mock_bazel,
+                patch.object(kmt, "get_compiler") as mock_get_compiler,
+                patch.object(kmt.platform, "system", return_value="Darwin"),
+                patch.object(kmt.Arch, "local", return_value=arm64),
+            ):
+                kmt._prepare(ctx, "st", "system-probe", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_get_compiler.assert_called_once_with(ctx)
+                mock_get_compiler.return_value.exec.assert_called_once_with(
+                    f"bazel run --//bazel/kmt:packages=./pkg/ebpf //bazel/kmt:install_sysprobe_arm64 -- --destdir={container_destdir}",
+                    run_dir=kmt.CONTAINER_AGENT_PATH,
+                    buildbarn_token=True,
+                )
+                mock_bazel.assert_not_called()
+
+                mock_get_compiler.reset_mock()
+                kmt._prepare(ctx, "st", "security-agent", arm64, packages="./pkg/ebpf", ci=False, compile_only=True)
+                mock_get_compiler.return_value.exec.assert_called_once_with(
+                    f"bazel run //bazel/kmt:install_secagent_arm64 -- --destdir={container_destdir}",
+                    run_dir=kmt.CONTAINER_AGENT_PATH,
+                    buildbarn_token=True,
+                )
                 mock_bazel.assert_not_called()
 
     def test_test_preflights_all_archs_before_prepare(self):
         ctx = Context()
         amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
         domains = [MagicMock(arch="x86_64"), MagicMock(arch="arm64")]
-        for used_archs in ([amd64, arm64], [arm64, amd64]):
-            with (
-                patch.object(kmt.platform, "system", return_value="Linux"),
-                patch.object(kmt.Arch, "local", return_value=amd64),
-                patch.object(kmt, "get_kmt_or_alien_stack", return_value="st"),
-                patch.object(kmt, "get_target_domains", return_value=domains),
-                patch.object(kmt, "get_archs_in_domains", return_value=used_archs),
-                patch.object(kmt, "_prepare") as mock_prepare,
-                self.assertRaises(ie.Exit) as cm,
-            ):
-                kmt.test(ctx, component="system-probe", stack="st")
-            self.assertIn("Linux arm64 host", str(cm.exception))
-            mock_prepare.assert_not_called()
+        for host_os, host_arch, foreign_arch in (("Linux", amd64, arm64), ("Darwin", arm64, amd64)):
+            for used_archs in ([host_arch, foreign_arch], [foreign_arch, host_arch]):
+                with (
+                    patch.object(kmt.platform, "system", return_value=host_os),
+                    patch.object(kmt.Arch, "local", return_value=host_arch),
+                    patch.object(kmt, "get_kmt_or_alien_stack", return_value="st"),
+                    patch.object(kmt, "get_target_domains", return_value=domains),
+                    patch.object(kmt, "get_archs_in_domains", return_value=used_archs),
+                    patch.object(kmt, "_prepare") as mock_prepare,
+                    self.assertRaises(ie.Exit) as cm,
+                ):
+                    kmt.test(ctx, component="system-probe", stack="st")
+                self.assertIn(f"requires a matching {foreign_arch.kmt_arch} host", str(cm.exception))
+                mock_prepare.assert_not_called()
