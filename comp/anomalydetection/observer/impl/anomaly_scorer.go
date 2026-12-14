@@ -1553,6 +1553,16 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	for level := severityeventsdef.SeverityMedium; level <= severityeventsdef.SeverityHigh; level++ {
 		periods[level].known = previous.level == level
 	}
+	var openTarget int64
+	var openPeriod replayPeriod
+	openLevel := correlationEventSeverity(s.config.CorrelationEventThreshold)
+	if s.openEpisode != nil {
+		openTarget = s.openEpisode.HistoricalFirstSeen
+		if openTarget == 0 {
+			openTarget = s.openEpisode.FirstSeen
+		}
+		openPeriod.known = previous.level >= openLevel
+	}
 	var missed severityDiscovery
 	sawHighDiscovery := false
 	forwardStart := forward[0].sec
@@ -1604,6 +1614,25 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 				}
 				period.start = 0
 				period.known = false
+			}
+		}
+		if s.openEpisode != nil {
+			if next.level >= openLevel {
+				if openPeriod.start == 0 && previous.level < openLevel {
+					openPeriod.start = sec
+					openPeriod.known = false
+				}
+				// If replay extends the currently open episode backward through
+				// previously unrecognized seconds, pull its historical onset back
+				// without emitting a duplicate escalation event.
+				if openPeriod.start > 0 && openPeriod.start < openTarget &&
+					!openPeriod.known && sec == openTarget {
+					s.openEpisode.HistoricalFirstSeen = openPeriod.start
+					openTarget = openPeriod.start
+				}
+				openPeriod.known = openPeriod.known || h.recognizedAt(sec, openLevel)
+			} else if openPeriod.start != 0 {
+				openPeriod = replayPeriod{}
 			}
 		}
 		h.saveCheckpoint(sec, next, true)

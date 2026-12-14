@@ -25,6 +25,7 @@ import (
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/filter"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 )
@@ -183,8 +184,15 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	util.AddBoolConst(&o, "cert_collection_enabled", config.EnableCertCollection)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
+	if !isClassificationSupported || !quic.Supported(config) {
+		quic.ShrinkMaps(&o)
+	}
 	if isClassificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
+		if quic.Supported(config) {
+			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
+			quic.AddConstants(&o, config)
+		}
 		tailCallsIdentifiersSet = make(map[manager.ProbeIdentificationPair]struct{}, len(pcTailCalls))
 		for _, tailCall := range pcTailCalls {
 			tailCallsIdentifiersSet[tailCall.ProbeIdentificationPair] = struct{}{}

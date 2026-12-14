@@ -17,6 +17,7 @@
         - pkg/proto/pbgo/sbom/**/*
         - pkg/sbom/**/*
         - pkg/security/config/config.go
+        - pkg/security/ebpf/c/include/helpers/approvers.h
         - pkg/security/module/cws_linux.go
         - pkg/security/module/sbom_queue.go
         - pkg/security/module/server.go
@@ -25,12 +26,14 @@
         - pkg/security/probe/field_handlers_ebpf.go
         - pkg/security/probe/probe_ebpf.go
         - pkg/security/probe/procfs/**/*
+        - pkg/security/resolvers/inuse/**/*
         - pkg/security/resolvers/resolvers_ebpf.go
         - pkg/security/resolvers/sbom/**/*
         - pkg/security/rules/bundled/**/*
         - pkg/system-probe/config/adjust_security.go
         - pkg/system-probe/config/config.go
         - pkg/util/trivy/**/*
+        - test/fakeintake/aggregator/sbomAggregator.go
         - test/new-e2e/tests/sbom/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
@@ -69,7 +72,6 @@
         - deps/repos.MODULE.bazel
         - deps/rpm/**/*
         - deps/sqlite3/**/*
-        - deps/util-linux.BUILD.bazel
         - deps/util-linux/**/*
         - deps/xmlsec/**/*
         - deps/xz/**/*

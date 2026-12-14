@@ -27,6 +27,7 @@ var mainProbes = []probes.ProbeFuncName{
 	probes.ProtocolClassifierQueuesSocketFilter,
 	probes.ProtocolClassifierDBsSocketFilter,
 	probes.ProtocolClassifierGRPCSocketFilter,
+	probes.ProtocolClassifierQUICSocketFilter,
 	probes.TCPSendMsg,
 	probes.TCPSendMsgReturn,
 	probes.TCPSendPage,
