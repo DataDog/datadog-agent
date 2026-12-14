@@ -36,7 +36,7 @@ package_aix-ppc64:
   extends: .aix_remote
   # avoid blocking nightly pipelines on errors
   allow_failure: true
-  # runs together with the AIX e2e job (tests_aix-ppc64-e2e) it packages for:
+  # runs together with the AIX e2e job (new-e2e-agent-platform-aix-ppc64) it packages for:
   # see the shared .aix_e2e_paths rules
   rules:
     - !reference [.except_light_pipeline]

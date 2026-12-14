@@ -23,7 +23,7 @@
 # The .bff built by package_aix-ppc64 is uploaded to the dd-agent-aixtesting
 # staging bucket's dev channel; the suites install it through the official
 # install script, pointed at that bucket.
-tests_aix-ppc64-e2e:
+new-e2e-agent-platform-aix-ppc64:
   extends: .aix_remote
   # the fakeintake container runs on this runner: docker-in-docker label,
   # like the docker integration tests
