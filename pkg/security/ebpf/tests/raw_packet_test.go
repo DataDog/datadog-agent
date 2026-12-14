@@ -15,6 +15,7 @@ import (
 	"github.com/cilium/ebpf/asm"
 	"github.com/safchain/baloum/pkg/baloum"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/probes/rawpacket"
@@ -77,7 +78,7 @@ func testRawPacketFilterWithSender(t *testing.T, filters []rawpacket.Filter, pro
 		// baloum only tail calls into programs of the type of the running one
 		progSpec.Type = ebpf.SchedCLS
 		sendProgFD, err = vm.LoadProgram(progSpec.SectionName)
-		assert.Nil(t, err, "sender program not loaded")
+		require.NoError(t, err, "sender program not loaded")
 	} else {
 		// override the TCRawPacketParserSenderKey program with a test program
 		sendProgSpec := ebpf.ProgramSpec{

@@ -59,7 +59,7 @@ TAIL_CALL_CLASSIFIER_FNC(raw_packet_sender, struct __sk_buff *skb) {
 
     u32 index = evt->filter_index;
     if (!array_limiter_allow(&raw_packet_filter_rate_limiters, index, rate, 1)) {
-        // a following filter may match this packet too and still have budget
+        // a following filter may match this packet too and still have budget (at most ~15 resumes, 2 of the 33 tail calls each)
         evt->next_filter = index + 1;
         tail_call_raw_packet_router(skb, RAW_PACKET_FILTER);
         return TC_ACT_UNSPEC;
