@@ -33,6 +33,10 @@ const (
 type ScopedAnomalyScorerConfig struct {
 	// Scorer configures per-service child scorers (CorrelationEvents and Logs are forced false).
 	Scorer AnomalyScorerConfig
+	// HostScorer configures the shared host scorer (inherits Scorer when zero-valued).
+	HostScorer AnomalyScorerConfig
+	// UntaggedScorer configures the untagged workload scorer (inherits Scorer when zero-valued).
+	UntaggedScorer AnomalyScorerConfig
 	// HostAndUntaggedEnabled enables dedicated host and untagged-workload scorers
 	// for anomalies without a service tag.
 	HostAndUntaggedEnabled bool
@@ -51,6 +55,8 @@ type ScopedAnomalyScorerConfig struct {
 func readScopedAnomalyScorerConfig(r ConfigReader, prefix string, scorerCfg AnomalyScorerConfig) (ScopedAnomalyScorerConfig, bool) {
 	cfg := ScopedAnomalyScorerConfig{
 		Scorer:                 scorerCfg,
+		HostScorer:             readScorerOverrides(r, prefix+"host_and_untagged.host.", scorerCfg),
+		UntaggedScorer:         readScorerOverrides(r, prefix+"host_and_untagged.untagged.", scorerCfg),
 		HostAndUntaggedEnabled: r.GetBool(prefix + "host_and_untagged.enabled"),
 		MaxScopes:              defaultScopedScorerMaxScopes,
 		IdleEvictionSec:        defaultScopedScorerIdleEvictionSec,
@@ -72,6 +78,27 @@ func readScopedAnomalyScorerConfig(r ConfigReader, prefix string, scorerCfg Anom
 
 	perServiceTelemetry := r.GetBool(prefix + "per_service_telemetry")
 	return cfg, perServiceTelemetry
+}
+
+func readScorerOverrides(r ConfigReader, prefix string, base AnomalyScorerConfig) AnomalyScorerConfig {
+	out := base
+	if key := prefix + "low_threshold"; r.IsConfigured(key) {
+		out.LowThreshold = r.GetFloat64(key)
+	}
+	if key := prefix + "high_threshold"; r.IsConfigured(key) {
+		out.HighThreshold = r.GetFloat64(key)
+	}
+	if key := prefix + "saturation_k"; r.IsConfigured(key) {
+		if val := r.GetFloat64(key); val > 0 {
+			out.SaturationK = val
+		} else {
+			logging.Warnf("scoped anomaly scorer: %s must be > 0, got %g — using inherited %g", key, val, base.SaturationK)
+		}
+	}
+	if key := prefix + "margin_pct"; r.IsConfigured(key) {
+		out.MarginPct = r.GetFloat64(key)
+	}
+	return out
 }
 
 type scopedSubscription struct {
@@ -139,6 +166,17 @@ func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer 
 	cfg.Scorer.Logs = false
 	cfg.Scorer.MaxBuckets = -1
 	cfg.Scorer = newAnomalyScorerBase(cfg.Scorer).config
+	normalizeSpecialScorerCfg := func(special AnomalyScorerConfig) AnomalyScorerConfig {
+		if special.WindowSecs <= 0 && special.Alpha == 0 {
+			return cfg.Scorer
+		}
+		special.CorrelationEvents = false
+		special.Logs = false
+		special.MaxBuckets = -1
+		return newAnomalyScorerBase(special).config
+	}
+	cfg.HostScorer = normalizeSpecialScorerCfg(cfg.HostScorer)
+	cfg.UntaggedScorer = normalizeSpecialScorerCfg(cfg.UntaggedScorer)
 	if cfg.MaxScopes < 0 {
 		logging.Warnf("scoped anomaly scorer: max_scopes must be > 0, got %d — using default %d", cfg.MaxScopes, defaultScopedScorerMaxScopes)
 		cfg.MaxScopes = defaultScopedScorerMaxScopes
@@ -331,7 +369,11 @@ func (router *scopedAnomalyScorer) createEntryLocked(key severityeventsdef.Scope
 }
 
 func (router *scopedAnomalyScorer) createSpecialEntryLocked(kind severityeventsdef.ScopeKind, dedupByMetric bool, gaugeTag string) *scopedScorerEntry {
-	child := newAnomalyScorerBase(router.cfg.Scorer)
+	scorerCfg := router.cfg.UntaggedScorer
+	if kind == severityeventsdef.ScopeKindHost {
+		scorerCfg = router.cfg.HostScorer
+	}
+	child := newAnomalyScorerBase(scorerCfg)
 	child.deduplicateByMetricName = dedupByMetric
 	if router.lastAdvancedSec > 0 {
 		child.advanceStates(router.lastAdvancedSec)

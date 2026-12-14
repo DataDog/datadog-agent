@@ -5559,6 +5559,70 @@ properties:
                     description: >
                       Maximum severity level that host anomalies can apply to
                       tagged services ("medium" or "high").
+                  host:
+                    node_type: section
+                    type: object
+                    properties:
+                      low_threshold:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional Low threshold override for the host scorer.
+                          Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                      high_threshold:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional High threshold override for the host scorer.
+                          Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                      saturation_k:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional saturation_k override for the host scorer.
+                          Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                      margin_pct:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional margin_pct override for the host scorer.
+                          Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
+                  untagged:
+                    node_type: section
+                    type: object
+                    properties:
+                      low_threshold:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional Low threshold override for the untagged scorer.
+                          Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                      high_threshold:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional High threshold override for the untagged scorer.
+                          Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                      saturation_k:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional saturation_k override for the untagged scorer.
+                          Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                      margin_pct:
+                        node_type: setting
+                        type: number
+                        default: 0
+                        description: >
+                          Optional margin_pct override for the untagged scorer.
+                          Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
           window:
             node_type: setting
             type: string

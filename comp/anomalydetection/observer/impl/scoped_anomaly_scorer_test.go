@@ -701,6 +701,36 @@ anomaly_detection:
 	require.Equal(t, int64(900), parsed.IdleEvictionSec)
 	require.True(t, parsed.HostAndUntaggedEnabled)
 	require.True(t, perServiceTelemetry)
+	require.Equal(t, base.LowThreshold, parsed.HostScorer.LowThreshold)
+	require.Equal(t, base.HighThreshold, parsed.HostScorer.HighThreshold)
+	require.Equal(t, base.SaturationK, parsed.HostScorer.SaturationK)
+	require.Equal(t, base.MarginPct, parsed.HostScorer.MarginPct)
+	require.Equal(t, base.LowThreshold, parsed.UntaggedScorer.LowThreshold)
+
+	// Per-scorer overrides replace only configured fields; invalid saturation_k falls back.
+	overrideCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      enabled: true
+      host_and_untagged:
+        enabled: true
+        host:
+          low_threshold: 0.25
+          saturation_k: 0
+        untagged:
+          high_threshold: 0.55
+          margin_pct: 0.1
+`)
+	parsed, _ = readScopedAnomalyScorerConfig(overrideCfg, scopedScorerConfigPrefix, base)
+	require.Equal(t, 0.25, parsed.HostScorer.LowThreshold)
+	require.Equal(t, base.HighThreshold, parsed.HostScorer.HighThreshold)
+	require.Equal(t, base.SaturationK, parsed.HostScorer.SaturationK)
+	require.Equal(t, base.MarginPct, parsed.HostScorer.MarginPct)
+	require.Equal(t, base.LowThreshold, parsed.UntaggedScorer.LowThreshold)
+	require.Equal(t, 0.55, parsed.UntaggedScorer.HighThreshold)
+	require.Equal(t, base.SaturationK, parsed.UntaggedScorer.SaturationK)
+	require.Equal(t, 0.1, parsed.UntaggedScorer.MarginPct)
 
 	// Invalid values clamp back to safe defaults.
 	invalidCfg := configmock.NewFromYAML(t, `
@@ -879,4 +909,39 @@ func TestScopedAnomalyScorer_HostAndUntaggedRoutingAndLifecycle(t *testing.T) {
 	require.Nil(t, router.untaggedEntry)
 	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_host"))
 	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_untagged"))
+}
+
+func TestScopedAnomalyScorer_HostAndUntaggedThresholdOverrides(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.HostAndUntaggedEnabled = true
+	cfg.HostScorer = cfg.Scorer
+	cfg.HostScorer.HighThreshold = 0.99
+	cfg.UntaggedScorer = cfg.Scorer
+	cfg.UntaggedScorer.HighThreshold = 0.20
+
+	router := newScopedAnomalyScorer(cfg)
+	collector := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, collector)
+	require.NoError(t, err)
+
+	// Send 1 anomaly to host and 1 to untagged; untagged reaches High while host stays below 0.99.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 100, "host:web-1"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 100, "container_id:abc"))
+	router.Advance(100)
+
+	var hostMax, untaggedMax severityeventsdef.SeverityLevel
+	for _, evt := range collector.snapshot() {
+		switch evt.ScopeKind {
+		case severityeventsdef.ScopeKindHost:
+			if evt.Event.ToLevel > hostMax {
+				hostMax = evt.Event.ToLevel
+			}
+		case severityeventsdef.ScopeKindUntagged:
+			if evt.Event.ToLevel > untaggedMax {
+				untaggedMax = evt.Event.ToLevel
+			}
+		}
+	}
+	require.Less(t, hostMax, severityeventsdef.SeverityHigh)
+	require.Equal(t, severityeventsdef.SeverityHigh, untaggedMax)
 }
