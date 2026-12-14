@@ -55,8 +55,6 @@ type component struct {
 	watched  map[severityeventsdef.ScopeKey]int
 }
 
-const scopedSeverityProfilesEnabled = false
-
 const smartSeverityProfilesCooldownConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.cooldown"
 
 // smartSeverityProfilesSubscriptionConfig returns the reader configuration for
@@ -71,10 +69,6 @@ func smartSeverityProfilesSubscriptionConfig(cfg config.Component) severityevent
 
 // NewComponent creates the severity provider component.
 func NewComponent(reqs Requires) (Provides, error) {
-	return newComponentWithScoped(reqs, scopedSeverityProfilesEnabled)
-}
-
-func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error) {
 	comp := &component{
 		watched: make(map[severityeventsdef.ScopeKey]int),
 	}
@@ -92,7 +86,7 @@ func newComponentWithScoped(reqs Requires, scopedEnabled bool) (Provides, error)
 				return nil
 			}
 
-			useScoped := scopedEnabled || anomalydetectionconfig.SmartSeverityProfilesOptInOnly(reqs.Config)
+			useScoped := anomalydetectionconfig.AnomalyScorerScopedEnabled(reqs.Config) || anomalydetectionconfig.SmartSeverityProfilesOptInOnly(reqs.Config)
 			if useScoped {
 				comp.mu.Lock()
 				comp.active = true

@@ -8,17 +8,17 @@ package httpimpl
 import (
 	"fmt"
 
-	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/reader"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
-// sketchData holds one sketch point's reader-provided columns and summary.
+// sketchData holds one sketch point's summary and the range of its bins in
+// the series' k and n.
 type sketchData struct {
 	ts                 int64
-	k                  []int32
-	n                  []uint32
+	lo, hi             int
 	cnt                int64
 	min, max, sum, avg float64
 }
@@ -26,6 +26,8 @@ type sketchData struct {
 type dogstatsdSketchSeries struct {
 	metrics.DistributionMetadata
 	Points []sketchData
+	k      []int32
+	n      []uint32
 }
 
 // GetName returns the metric name.
@@ -42,7 +44,7 @@ func (s *dogstatsdSketchSeries) WriteTo(w metrics.DistributionWriter) error {
 // GetDDSketchPoint returns the buffered sketch point at index i.
 func (s *dogstatsdSketchSeries) GetDDSketchPoint(i int) (ts, cnt int64, min, max, sum, avg float64, k []int32, n []uint32) {
 	p := s.Points[i]
-	return p.ts, p.cnt, p.min, p.max, p.sum, p.avg, p.k, p.n
+	return p.ts, p.cnt, p.min, p.max, p.sum, p.avg, s.k[p.lo:p.hi:p.hi], s.n[p.lo:p.hi:p.hi]
 }
 
 type sketchIterator struct {
@@ -50,16 +52,15 @@ type sketchIterator struct {
 	buffer dogstatsdSketchSeries
 }
 
-func newSketchIterator(payload *pb.Payload, origin origin, hostname string, filterList metricname.Matcher) (*sketchIterator, error) {
-	it := &sketchIterator{
+func newSketchIterator(reader *stream.Reader, origin origin, hostname string, filterList metricname.Matcher) *sketchIterator {
+	return &sketchIterator{
 		iteratorCommon: iteratorCommon{
-			reader:     reader.NewMetricDataReader(payload.MetricData),
+			reader:     reader,
 			origin:     origin,
 			hostname:   hostname,
 			filterList: filterList,
 		},
 	}
-	return it, it.reader.Initialize()
 }
 
 // MoveNext reads one entire sketch metric record from the dogstatsd payload into the internal buffer.
@@ -88,14 +89,16 @@ func (it *sketchIterator) MoveNext() bool {
 	}
 
 	b.Points = b.Points[:0]
-	for it.reader.HaveMorePoints() {
-		it.err = it.reader.NextPoint()
-		if it.err != nil {
+	b.k, b.n = b.k[:0], b.n[:0]
+	for it.reader.NextPoint() {
+		sum, min, max, cnt := it.reader.SketchSummary()
+		lo := len(b.k)
+		var err error
+		b.k, b.n, err = it.reader.SketchCols(b.k, b.n)
+		if err != nil {
+			it.err = err
 			return false
 		}
-
-		sum, min, max, cnt := it.reader.SketchSummary()
-		k, n := it.reader.SketchCols()
 		avg := float64(0)
 		if cnt > 0 {
 			avg = sum / float64(cnt)
@@ -103,14 +106,17 @@ func (it *sketchIterator) MoveNext() bool {
 		b.Points = append(b.Points,
 			sketchData{
 				ts:  it.reader.Timestamp(),
-				k:   k,
-				n:   n,
-				cnt: int64(cnt),
+				lo:  lo,
+				hi:  len(b.k),
+				cnt: cnt,
 				min: min,
 				max: max,
 				sum: sum,
 				avg: avg,
 			})
+	}
+	if it.err = it.reader.Err(); it.err != nil {
+		return false
 	}
 
 	it.stats.metrics++

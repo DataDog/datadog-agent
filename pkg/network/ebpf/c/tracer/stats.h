@@ -25,20 +25,25 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags, for a tuple that is already normalized.
-static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
+// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
         return NULL;
     }
     wrapper->updated = bpf_ktime_get_ns();
-    return &wrapper->info;
+    return wrapper;
 }
 
-static __always_inline tls_info_t* get_tls_enhanced_tags(conn_tuple_t* tuple) {
+static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
     conn_tuple_t normalized_tup = *tuple;
     normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags(&normalized_tup);
+    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
+}
+
+static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+    return wrapper ? &wrapper->info : NULL;
 }
 
 // Returns the TLS tags for an already-normalized tuple, creating an empty entry if there isn't one.
@@ -60,7 +65,8 @@ static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_
     return tags;
 }
 
-// merge_tls_info modifies `this` by merging it with `that`
+// merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
+// Only for two views of the same handshake.
 static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     if (!this || !that) {
         return;
@@ -76,8 +82,37 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         this->cipher_suite = that->cipher_suite;
     }
 
+    // Merge key_exchange_group if not already set
+    if (this->key_exchange_group == 0 && that->key_exchange_group != 0) {
+        this->key_exchange_group = that->key_exchange_group;
+    }
+
+    // Merge alert_description if not already set
+    if (this->alert_description == 0 && that->alert_description != 0) {
+        this->alert_description = that->alert_description;
+    }
+
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
+}
+
+// take_tls_tags updates the connection's TLS tags from a tuple's view of a handshake. A view of a handshake the
+// connection has no tags from, told by its ClientHello random, replaces them: a new connection on a reused tuple must
+// not keep the previous one's tags. A view of the same handshake, such as the NAT'd tuple's, or one without a
+// ClientHello, only fills what the connection lacks, so tags the connection already reported are not lost when another
+// view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
+// computes for a merge of two map values.
+static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapper_t *view) {
+    tls_info_t view_tags = view->info;
+    __u32 client_random = view->client_random;
+    if (client_random != 0 && client_random != stats->tls_client_random) {
+        stats->tls_tags = view_tags;
+        stats->tls_client_random = client_random;
+        return;
+    }
+    tls_info_t tags = stats->tls_tags;
+    merge_tls_info(&tags, &view_tags);
+    stats->tls_tags = tags;
 }
 
 static __always_inline conn_stats_ts_t *get_conn_stats(conn_tuple_t *t, struct sock *sk) {
@@ -156,7 +191,8 @@ static __always_inline void mark_protocol_direction(bool flipped, protocol_stack
 }
 
 static __always_inline void update_protocol_classification_information(conn_tuple_t *t, conn_stats_ts_t *stats) {
-    if (is_fully_classified(&stats->protocol_stack)) {
+    const bool fully_classified = is_fully_classified(&stats->protocol_stack);
+    if (fully_classified && !is_protocol_layer_known(&stats->protocol_stack, LAYER_ENCRYPTION)) {
         return;
     }
 
@@ -167,29 +203,44 @@ static __always_inline void update_protocol_classification_information(conn_tupl
     conn_tuple_copy.pid = 0;
     bool flipped = normalize_tuple(&conn_tuple_copy);
 
-    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags as `conn_tuple_copy` is already normalized.
+    if (fully_classified) {
+        // The stack is final, but a TLS connection's tags are not: a new connection on a leaked entry's tuple takes a
+        // fully classified stack at once, and its handshake comes after. Only the socket tuple's view is read, to keep
+        // this path to one lookup.
+        tls_info_wrapper_t *tls_wrapper = __get_tls_enhanced_tags_wrapper(&conn_tuple_copy);
+        if (tls_wrapper) {
+            take_tls_tags(stats, tls_wrapper);
+        }
+        return;
+    }
+
+    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags_wrapper as `conn_tuple_copy` is already normalized.
     protocol_stack_t *protocol_stack = __get_protocol_stack_if_exists(&conn_tuple_copy);
     set_protocol_flag(protocol_stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
-    tls_info_t *tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    merge_tls_info(&stats->tls_tags, tls_tags);
+    tls_info_wrapper_t *tls_wrapper = __get_tls_enhanced_tags_wrapper(&conn_tuple_copy);
+    if (tls_wrapper) {
+        take_tls_tags(stats, tls_wrapper);
+    }
 
     conn_tuple_t skb_tup;
     if (!get_skb_tuple(t, &conn_tuple_copy, &skb_tup, &flipped)) {
         return;
     }
 
-    conn_tuple_copy = skb_tup;
-    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags as `conn_tuple_copy` is already normalized.
-    protocol_stack = __get_protocol_stack_if_exists(&conn_tuple_copy);
+    // Using __get_protocol_stack_if_exists and __get_tls_enhanced_tags_wrapper as `skb_tup` is already normalized.
+    protocol_stack = __get_protocol_stack_if_exists(&skb_tup);
     set_protocol_flag(protocol_stack, FLAG_NPM_ENABLED);
     mark_protocol_direction(flipped, protocol_stack);
     merge_protocol_stacks(&stats->protocol_stack, protocol_stack);
 
-    tls_tags = __get_tls_enhanced_tags(&conn_tuple_copy);
-    merge_tls_info(&stats->tls_tags, tls_tags);
+    // Using __get_tls_enhanced_tags_wrapper as `skb_tup` is already normalized.
+    tls_wrapper = __get_tls_enhanced_tags_wrapper(&skb_tup);
+    if (tls_wrapper) {
+        take_tls_tags(stats, tls_wrapper);
+    }
 }
 
 static __always_inline void determine_connection_direction(conn_tuple_t *t, conn_stats_ts_t *conn_stats) {
@@ -722,5 +773,63 @@ static __always_inline bool handle_tcp_failure_btf(struct sock *sk, conn_tuple_t
     return __handle_tcp_failure(sk, t, true);
 }
 #endif
+
+// When tcp_done runs before tcp_close (e.g. an RST processed before the application
+// closes the socket), it reports the connection's failure and flushes it, but sk_err
+// still holds the failure at close. Reporting it there too would flush a second, empty
+// record for the connection.
+//
+// tcp_done and tcp_close (or tcp_disconnect) both delete the connection's
+// tcp_ongoing_connect_pid entry, and only the one whose delete succeeds reports the
+// failure. A tcp_done that wins leaves a mark, under the same key with this pid, so the
+// later tcp_close knows the failure was reported. tcp_done writes the mark before its
+// delete, and removes it again if it loses, so a tcp_close whose delete fails always
+// sees the mark of a tcp_done that won. A mark tcp_close never consumes (e.g. when it
+// can't read the tuple after tcp_done) ages out with the userspace TTL. Prebuilt doesn't
+// track failed connections, so it can't report one twice, and leaves no mark: its
+// tcp_close usually can't read the tuple after tcp_done, which would leave the mark
+// until the TTL.
+#define TCP_ONGOING_CONNECT_DONE_PID ((__u32)-1)
+
+// claim_tcp_ongoing_connect_for_done deletes the connection's entry for tcp_done. It
+// returns false when a concurrent tcp_close or tcp_disconnect deleted it first: that
+// one reports the failure.
+__maybe_unused static __always_inline bool claim_tcp_ongoing_connect_for_done(skp_conn_tuple_t *skp_conn) {
+#ifndef COMPILE_PREBUILT
+    skp_conn_tuple_t done_key = *skp_conn;
+    done_key.tup.pid = TCP_ONGOING_CONNECT_DONE_PID;
+    pid_ts_t done = {.pid_tgid = 0, .timestamp = bpf_ktime_get_ns()};
+    bpf_map_update_with_telemetry(tcp_ongoing_connect_pid, &done_key, &done, BPF_ANY);
+#endif
+    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) == 0) {
+        return true;
+    }
+#ifndef COMPILE_PREBUILT
+    bpf_map_delete_elem(&tcp_ongoing_connect_pid, &done_key);
+#endif
+    return false;
+}
+
+typedef enum {
+    TCP_ONGOING_CONNECT_MISSING, // no entry: it aged out, or the connection predates system-probe
+    TCP_ONGOING_CONNECT_REMOVED, // the caller deleted the entry
+    TCP_ONGOING_CONNECT_DONE,    // tcp_done deleted it first, and reported any failure it saw
+} tcp_ongoing_connect_state_t;
+
+// remove_tcp_ongoing_connect deletes the connection's entry for tcp_close and
+// tcp_disconnect, or the mark of a tcp_done that deleted it first.
+__maybe_unused static __always_inline tcp_ongoing_connect_state_t remove_tcp_ongoing_connect(skp_conn_tuple_t *skp_conn) {
+    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, skp_conn) == 0) {
+        return TCP_ONGOING_CONNECT_REMOVED;
+    }
+#ifndef COMPILE_PREBUILT
+    skp_conn_tuple_t done_key = *skp_conn;
+    done_key.tup.pid = TCP_ONGOING_CONNECT_DONE_PID;
+    if (bpf_map_delete_elem(&tcp_ongoing_connect_pid, &done_key) == 0) {
+        return TCP_ONGOING_CONNECT_DONE;
+    }
+#endif
+    return TCP_ONGOING_CONNECT_MISSING;
+}
 
 #endif // __TRACER_STATS_H

@@ -40,7 +40,7 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestEnsureCachesPopulatedArtifact(t *testing.T) {
+func TestAcquireCachesPopulatedArtifact(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "store"))
 	require.NoError(t, err)
 
@@ -51,16 +51,18 @@ func TestEnsureCachesPopulatedArtifact(t *testing.T) {
 	}
 	validate := validateTestArtifact("valid")
 
-	first, err := store.Ensure(context.Background(), testKey, populate, validate)
+	first, err := store.Acquire(context.Background(), testKey, populate, validate)
 	require.NoError(t, err)
-	second, err := store.Ensure(context.Background(), testKey, populate, validate)
+	defer func() { require.NoError(t, first.Release()) }()
+	second, err := store.Acquire(context.Background(), testKey, populate, validate)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, second.Release()) }()
 
-	assert.Equal(t, first, second)
+	assert.Equal(t, first.Directory, second.Directory)
 	assert.Equal(t, int32(1), populateCalls.Load())
 }
 
-func TestEnsureRepairsInvalidArtifact(t *testing.T) {
+func TestAcquireRepairsInvalidArtifact(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "store"))
 	require.NoError(t, err)
 
@@ -70,17 +72,20 @@ func TestEnsureRepairsInvalidArtifact(t *testing.T) {
 		return os.WriteFile(filepath.Join(directory, "artifact"), []byte("valid"), 0o600)
 	}
 
-	artifact, err := store.Ensure(context.Background(), testKey, populate, validateTestArtifact("valid"))
+	lease, err := store.Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(artifact.Directory, "artifact"), []byte("corrupt"), 0o600))
+	artifactDir := lease.Directory
+	require.NoError(t, lease.Release())
+	require.NoError(t, os.WriteFile(filepath.Join(artifactDir, "artifact"), []byte("corrupt"), 0o600))
 
-	repaired, err := store.Ensure(context.Background(), testKey, populate, validateTestArtifact("valid"))
+	repaired, err := store.Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
 	require.NoError(t, err)
-	assert.Equal(t, artifact.Directory, repaired.Directory)
+	defer func() { require.NoError(t, repaired.Release()) }()
+	assert.Equal(t, artifactDir, repaired.Directory)
 	assert.Equal(t, int32(2), populateCalls.Load())
 }
 
-func TestEnsureSerializesConcurrentPopulation(t *testing.T) {
+func TestAcquireSerializesConcurrentPopulation(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "store")
 	firstStore, err := New(root)
 	require.NoError(t, err)
@@ -109,7 +114,11 @@ func TestEnsureSerializesConcurrentPopulation(t *testing.T) {
 		go func() {
 			defer callersDone.Done()
 			callersStarted.Done()
-			_, errorsByCaller[index] = stores[index%len(stores)].Ensure(context.Background(), testKey, populate, validateTestArtifact("valid"))
+			lease, err := stores[index%len(stores)].Acquire(context.Background(), testKey, populate, validateTestArtifact("valid"))
+			if lease != nil {
+				err = errors.Join(err, lease.Release())
+			}
+			errorsByCaller[index] = err
 		}()
 	}
 	callersStarted.Wait()
@@ -123,12 +132,12 @@ func TestEnsureSerializesConcurrentPopulation(t *testing.T) {
 	assert.Equal(t, int32(1), populateCalls.Load())
 }
 
-func TestEnsureCleansFailedPopulation(t *testing.T) {
+func TestAcquireCleansFailedPopulation(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "store"))
 	require.NoError(t, err)
 
 	expectedErr := errors.New("fetch failed")
-	_, err = store.Ensure(
+	_, err = store.Acquire(
 		context.Background(),
 		testKey,
 		func(_ context.Context, directory string) error {
@@ -144,7 +153,7 @@ func TestEnsureCleansFailedPopulation(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestEnsureRejectsUnsafeKey(t *testing.T) {
+func TestAcquireRejectsUnsafeKey(t *testing.T) {
 	store, err := New(filepath.Join(t.TempDir(), "store"))
 	require.NoError(t, err)
 
@@ -153,7 +162,7 @@ func TestEnsureRejectsUnsafeKey(t *testing.T) {
 		{Namespace: "sha256", ID: "", Variant: "variant"},
 		{Namespace: "sha256", ID: "id", Variant: "nested/variant"},
 	} {
-		_, err := store.Ensure(context.Background(), key, func(context.Context, string) error { return nil }, func(context.Context, string) error { return nil })
+		_, err := store.Acquire(context.Background(), key, func(context.Context, string) error { return nil }, func(context.Context, string) error { return nil })
 		require.ErrorContains(t, err, "single, non-empty path component")
 	}
 }

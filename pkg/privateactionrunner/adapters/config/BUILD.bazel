@@ -18,6 +18,7 @@ go_library(
         "//pkg/privateactionrunner/adapters/actions",
         "//pkg/privateactionrunner/adapters/modes",
         "//pkg/privateactionrunner/libs/httpdomain",
+        "//pkg/privateactionrunner/libs/runnerkey",
         "//pkg/privateactionrunner/observability",
         "//pkg/privateactionrunner/util",
         "//pkg/util/flavor",

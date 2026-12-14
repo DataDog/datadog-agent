@@ -56,7 +56,7 @@ scan_master-dogstatsd:
   variables:
     IMG_REGISTRIES: dev
     IMG_SOURCES: ${SRC_DSD}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-amd64
-    IMG_DESTINATIONS: dogstatsd-scan:master
+    IMG_DESTINATIONS: dogstatsd-scan:${DEV_TAG_PREFIX}master
 
 scan_master-a7:
   extends: .docker_publish_job_definition
@@ -71,9 +71,9 @@ scan_master-a7:
   parallel:
     matrix:
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-amd64
-        IMG_DESTINATIONS: agent-scan:master-py3
+        IMG_DESTINATIONS: agent-scan:${DEV_TAG_PREFIX}master-py3
       - IMG_SOURCES: ${SRC_AGENT}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-7-jmx-amd64
-        IMG_DESTINATIONS: agent-scan:master-py3-jmx
+        IMG_DESTINATIONS: agent-scan:${DEV_TAG_PREFIX}master-py3-jmx
 
 dca_scan_master:
   extends: .docker_publish_job_definition
@@ -84,4 +84,4 @@ dca_scan_master:
   variables:
     IMG_REGISTRIES: dev
     IMG_SOURCES: ${SRC_DCA}:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}-amd64
-    IMG_DESTINATIONS: cluster-agent-scan:master
+    IMG_DESTINATIONS: cluster-agent-scan:${DEV_TAG_PREFIX}master

@@ -1,0 +1,137 @@
+# gazelle:exclude _pack_tar.go
+
+package(default_visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"])
+
+exports_files(["_pack_tar.go"])
+
+_NO_MATCH_ERROR = "dyninst Go SDKs are supported only on Linux x86_64 and arm64 execution hosts"
+
+alias(
+    name = "go1_23_11_bin",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_23_11_linux_arm64//:bin/go",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_23_11_linux_amd64//:bin/go",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_23_11_files",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_23_11_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_23_11_linux_amd64//:files",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_24_3_bin",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_24_3_linux_arm64//:bin/go",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_24_3_linux_amd64//:bin/go",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_24_3_files",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_24_3_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_24_3_linux_amd64//:files",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_25_0_bin",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_25_0_linux_arm64//:bin/go",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_25_0_linux_amd64//:bin/go",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_25_0_files",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_25_0_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_25_0_linux_amd64//:files",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_26rc1_bin",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_26rc1_linux_arm64//:bin/go",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_26rc1_linux_amd64//:bin/go",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_26rc1_files",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_26rc1_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_26rc1_linux_amd64//:files",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_27_3_bin",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_27_3_linux_arm64//:bin/go",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_27_3_linux_amd64//:bin/go",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+alias(
+    name = "go1_27_3_files",
+    actual = select(
+        {
+            "//:linux_arm64": "@dyninst_go_sdk_go1_27_3_linux_arm64//:files",
+            "//:linux_x86_64": "@dyninst_go_sdk_go1_27_3_linux_amd64//:files",
+        },
+        no_match_error = _NO_MATCH_ERROR,
+    ),
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
