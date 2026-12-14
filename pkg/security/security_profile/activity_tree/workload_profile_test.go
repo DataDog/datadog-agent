@@ -1991,3 +1991,53 @@ func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
 	_, lastSeen = wpSeen(t, tree, &tree.ProcessNodes[0].NodeBase, wpTag2)
 	assert.Equal(t, wpNs(200), lastSeen)
 }
+
+// A network flow is a leaf: the tick evicts it once it has no image tag recent enough, even when it had none.
+func TestWorkloadProfile_EvictionRemovesOldNetworkFlows(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	tagID := tree.GetImageTagID(wpTag1)
+	recent, old := &FlowNode{}, &FlowNode{}
+	recent.AppendImageTagID(tagID, wpAt(100))
+	old.AppendImageTagID(tagID, wpAt(1))
+	device := &NetworkDeviceNode{FlowNodes: map[model.FiveTuple]*FlowNode{
+		{L4Protocol: 1}: recent,
+		{L4Protocol: 2}: old,
+		{L4Protocol: 3}: {},
+	}}
+	redis.NetworkDevices = map[model.NetworkDeviceContext]*NetworkDeviceNode{{IfName: "eth0"}: device}
+
+	wpEvict(tree, wpAt(110), 50*time.Second)
+	require.NotNil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr))
+	assert.Len(t, device.FlowNodes, 1, "the old flow and the flow without any image tag should be evicted")
+	assert.Same(t, recent, device.FlowNodes[model.FiveTuple{L4Protocol: 1}])
+}
+
+// The unattributed activity is removed once it has no activity left: its seen elements are cleared, so that the
+// references that outlive it, such as the sample cookies, see it as orphaned.
+func TestWorkloadProfile_RemovedUnattributedActivityIsOrphaned(t *testing.T) {
+	newTree := func() (*ActivityTree, *ProcessNode) {
+		tree := newWPTree()
+		wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+		ua := &ProcessNode{NodeBase: NewNodeBase()}
+		ua.AppendImageTagID(tree.GetImageTagID(wpTag1), wpAt(100))
+		ua.AppendImageTagID(tree.GetOrInsertImageTag(wpTag2), wpAt(100))
+		tree.UnattributedActivity = ua
+		return tree, ua
+	}
+
+	t.Run("image-tag-eviction", func(t *testing.T) {
+		tree, ua := newTree()
+		tree.EvictImageTag(wpTag2)
+		assert.Nil(t, tree.UnattributedActivity)
+		assert.True(t, ua.SeenIsEmpty())
+	})
+
+	t.Run("eviction-tick", func(t *testing.T) {
+		tree, ua := newTree()
+		wpEvict(tree, wpAt(110), 50*time.Second)
+		assert.Nil(t, tree.UnattributedActivity)
+		assert.True(t, ua.SeenIsEmpty())
+	})
+}
