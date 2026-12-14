@@ -8,7 +8,9 @@
 ---
 fixes:
   - |
-    OTLP ingest no longer stops the Agent or the DDOT Collector when cumulative metrics
-    of different types share a derived name and attributes, such as a sum named
-    ``<name>.min`` alongside a cumulative histogram ``<name>``. Each OTLP metric type
-    now tracks its cumulative-to-delta state independently.
+    The Agent and the DDOT Collector no longer exit with a panic on OTLP ingest when a
+    cumulative histogram ``<name>`` that reports min and max arrives alongside another
+    cumulative metric named ``<name>.min`` or ``<name>.max`` with the same attributes.
+    Cumulative metrics whose derived series overlap, such as a monotonic sum
+    ``<name>.count`` and a histogram or summary ``<name>``, also no longer report
+    incorrect deltas.

@@ -148,7 +148,7 @@ func NewDefaultTranslator(set component.TelemetrySettings, attributesTranslator 
 	logger := set.Logger.With(zap.String("component", "metrics translator"))
 
 	t := &defaultTranslator{
-		prevPts:              cache,
+		prevPts:              cache.withNamespace(sumNamespace),
 		logger:               logger,
 		attributesTranslator: attributesTranslator,
 		cfg:                  cfg,

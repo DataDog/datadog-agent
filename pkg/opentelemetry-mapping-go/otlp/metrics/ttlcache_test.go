@@ -278,14 +278,14 @@ func TestPutAndGetExtrema(t *testing.T) {
 
 func TestWithNamespaceIsolation(t *testing.T) {
 	base := newTestCache()
-	prefixes := make(map[byte]struct{})
-	for _, ns := range []cacheNamespace{sumNamespace, histogramNamespace, exponentialHistogramNamespace, summaryNamespace} {
+	keys := make(map[keyHashCacheKey]struct{})
+	for _, ns := range []cacheNamespace{sumNamespace, histogramNamespace, exponentialHistogramNamespace, summaryNamespace, histogramBucketNamespace} {
 		view := base.withNamespace(ns)
-		for _, kind := range []keyKind{counterKey, extremaKey} {
-			prefixes[view.computeKey(kind, dims)[0]] = struct{}{}
+		for _, kind := range []keyKind{counterKind, extremaKind} {
+			keys[view.computeKey(kind, dims)] = struct{}{}
 		}
 	}
-	assert.Len(t, prefixes, 8)
+	assert.Len(t, keys, 10)
 
 	hist := base.withNamespace(histogramNamespace)
 	_, first, _ := base.MonotonicDiff(dims, 1, 2, 10)
@@ -311,7 +311,7 @@ func TestEntryOfOtherTypeIsMissing(t *testing.T) {
 		check func(t *testing.T, c *ttlCache)
 	}{
 		{
-			name: "monotonic diff", kind: counterKey, wrong: extrema{ts: 1, storedExtrema: 1},
+			name: "monotonic diff", kind: counterKind, wrong: extrema{ts: 1, storedExtrema: 1},
 			check: func(t *testing.T, c *ttlCache) {
 				_, first, drop := c.MonotonicDiff(dims, 1, 2, 10)
 				assert.True(t, first)
@@ -322,24 +322,24 @@ func TestEntryOfOtherTypeIsMissing(t *testing.T) {
 			},
 		},
 		{
-			name: "diff", kind: counterKey, wrong: "unexpected",
+			name: "diff", kind: counterKind, wrong: "unexpected",
 			check: func(t *testing.T, c *ttlCache) {
 				_, ok := c.Diff(dims, 1, 2, 10)
 				assert.False(t, ok)
 				dx, ok := c.Diff(dims, 1, 3, 15)
-				assert.True(t, ok)
+				require.True(t, ok)
 				assert.Equal(t, 5.0, dx)
 			},
 		},
 		{
-			name: "min", kind: extremaKey, wrong: numberCounter{ts: 1, value: 1},
+			name: "min", kind: extremaKind, wrong: numberCounter{ts: 1, value: 1},
 			check: func(t *testing.T, c *ttlCache) {
 				assert.False(t, c.PutAndCheckMin(dims, 1, 2, 10))
 				assert.True(t, c.PutAndCheckMin(dims, 1, 3, 5))
 			},
 		},
 		{
-			name: "max", kind: extremaKey, wrong: numberCounter{ts: 1, value: 1},
+			name: "max", kind: extremaKind, wrong: numberCounter{ts: 1, value: 1},
 			check: func(t *testing.T, c *ttlCache) {
 				assert.False(t, c.PutAndCheckMax(dims, 1, 2, 10))
 				assert.True(t, c.PutAndCheckMax(dims, 1, 3, 15))

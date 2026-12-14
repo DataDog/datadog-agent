@@ -28,14 +28,15 @@ const (
 	histogramNamespace
 	exponentialHistogramNamespace
 	summaryNamespace
+	histogramBucketNamespace
 )
 
 // keyKind separates entries holding different value types within a namespace.
 type keyKind byte
 
 const (
-	counterKey keyKind = iota
-	extremaKey
+	counterKind keyKind = iota
+	extremaKind
 )
 
 type ttlCache struct {
@@ -45,14 +46,11 @@ type ttlCache struct {
 
 // withNamespace returns a view over the same underlying cache using a distinct key namespace.
 func (t *ttlCache) withNamespace(ns cacheNamespace) *ttlCache {
-	if t == nil {
-		return nil
-	}
 	return &ttlCache{cache: t.cache, ns: ns}
 }
 
 func (t *ttlCache) computeKey(kind keyKind, dimensions *Dimensions) keyHashCacheKey {
-	return t.cache.computeKey(byte(t.ns)<<1|byte(kind), dimensions.String())
+	return t.cache.computeKey([2]byte{byte(t.ns), byte(kind)}, dimensions.String())
 }
 
 // numberCounter keeps the value of a number
@@ -69,7 +67,8 @@ func newTTLCache(sweepInterval int64, deltaTTL int64) *ttlCache {
 }
 
 // getCached returns the entry under key if it holds a T; an entry of another type counts as missing
-// and is overwritten by the caller.
+// and is overwritten by the caller. Each (namespace, kind) prefix holds one value type, so the mismatch
+// branch is a safety net rather than an expected path.
 func getCached[T numberCounter | extrema](t *ttlCache, key keyHashCacheKey) (T, bool) {
 	c, _ := t.cache.get(key)
 	v, ok := c.(T)
@@ -125,7 +124,7 @@ func (t *ttlCache) putAndGetMonotonic(
 	// assume it's first point before cache check.
 	firstPoint = true
 
-	key := t.computeKey(counterKey, dimensions)
+	key := t.computeKey(counterKind, dimensions)
 	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts >= ts {
 			// We were given a point with a timestamp older or equal to the one in the cache. This point
@@ -159,7 +158,7 @@ func (t *ttlCache) putAndGetDiff(
 	startTs, ts uint64,
 	val float64,
 ) (dx float64, ok bool) {
-	key := t.computeKey(counterKey, dimensions)
+	key := t.computeKey(counterKind, dimensions)
 	if cnt, found := getCached[numberCounter](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it
@@ -196,7 +195,7 @@ func (t *ttlCache) putAndCheckExtrema(
 	curExtrema float64,
 	min bool,
 ) (assumeFromLastWindow bool) {
-	key := t.computeKey(extremaKey, dimensions)
+	key := t.computeKey(extremaKind, dimensions)
 	if cnt, found := getCached[extrema](t, key); found {
 		if cnt.ts > ts {
 			// We were given a point older than the one in memory so we drop it

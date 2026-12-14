@@ -34,6 +34,7 @@ import (
 // It provides the standard mapping logic for converting OTLP metrics to Datadog format.
 type defaultMapper struct {
 	histPts       *ttlCache
+	bucketPts     *ttlCache
 	summaryPts    *ttlCache
 	expHistPts    *ttlCache
 	logger        *zap.Logger
@@ -46,6 +47,7 @@ type defaultMapper struct {
 func newDefaultMapper(prevPts *ttlCache, logger *zap.Logger, cfg translatorConfig) mapper {
 	return &defaultMapper{
 		histPts:    prevPts.withNamespace(histogramNamespace),
+		bucketPts:  prevPts.withNamespace(histogramBucketNamespace),
 		summaryPts: prevPts.withNamespace(summaryNamespace),
 		expHistPts: prevPts.withNamespace(exponentialHistogramNamespace),
 		logger:     logger,
@@ -410,7 +412,7 @@ func (m *defaultMapper) getSketchBuckets(
 		lowerBound, upperBound := getBounds(explicitBounds, j)
 		originalLowerBound, originalUpperBound := lowerBound, upperBound
 
-		// Compute temporary bucketTags to have unique keys in the m.histPts cache for each bucket
+		// Compute temporary bucketTags to have unique keys in the m.bucketPts cache for each bucket
 		// The bucketTags are computed from the bounds before the InsertInterpolate fix is done,
 		// otherwise in the case where p.MExplicitBounds() has a size of 1 (eg. [0]), the two buckets
 		// would have the same bucketTags (lower_bound:0 and upper_bound:0), resulting in a buggy behavior.
@@ -440,7 +442,7 @@ func (m *defaultMapper) getSketchBuckets(
 		count := float64(bucketCounts.At(j))
 		if !delta {
 			var ok bool
-			if count, ok = m.histPts.Diff(bucketDims, startTs, ts, count); !ok || count < 0 {
+			if count, ok = m.bucketPts.Diff(bucketDims, startTs, ts, count); !ok || count < 0 {
 				continue
 			}
 		}
@@ -550,7 +552,7 @@ func (m *defaultMapper) getLegacyBuckets(
 		count := float64(p.BucketCounts().At(idx))
 		if delta {
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, count)
-		} else if dx, ok := m.histPts.Diff(bucketDims, startTs, ts, count); ok {
+		} else if dx, ok := m.bucketPts.Diff(bucketDims, startTs, ts, count); ok {
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, dx)
 		}
 	}
