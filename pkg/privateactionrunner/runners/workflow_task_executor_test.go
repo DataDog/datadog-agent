@@ -687,3 +687,61 @@ func newTaskConfig(t *testing.T, allowlist map[string]sets.Set[string], timeout 
 		par.TaskTimeoutSeconds:    int(timeout / time.Second),
 	}))
 }
+
+type failingAction struct {
+	err       error
+	sensitive bool
+}
+
+func (a *failingAction) Run(context.Context, *types.Task, *privateconnection.PrivateCredentials) (interface{}, error) {
+	return nil, a.err
+}
+
+func (a *failingAction) HasSensitiveErrors() bool { return a.sensitive }
+
+func TestWorkflowTaskExecutorOmitsSensitiveErrorsFromCompletionLog(t *testing.T) {
+	const (
+		bundleID   = "com.datadoghq.test"
+		actionName = "test"
+	)
+	scriptErr := errors.New("authored-script command failed with exit code 3; stderr: token=secret")
+	tests := []struct {
+		name      string
+		action    types.Action
+		wantLevel string
+		wantError error
+	}{
+		{name: "sensitive error is replaced", action: &failingAction{err: scriptErr, sensitive: true}, wantLevel: "warn", wantError: errSensitiveErrorOmitted},
+		{name: "other errors are logged", action: &failingAction{err: scriptErr}, wantLevel: "warn", wantError: scriptErr},
+		{name: "success stays a success", action: &failingAction{sensitive: true}, wantLevel: "info"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			executor := &WorkflowTaskExecutor{
+				registry: &privatebundles.Registry{Bundles: map[string]types.Bundle{
+					bundleID: &fakeBundle{action: tc.action},
+				}},
+				config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New(actionName)}, 0),
+				metricsClient: &statsd.NoOpClient{},
+			}
+			logger := &executionLogger{}
+			task := newWorkflowTask("task-id", bundleID, actionName, "job-id")
+
+			_, err := executor.RunTask(log.ContextWithLogger(context.Background(), logger), &PreparedWorkflowTask{Task: task})
+
+			if tc.wantLevel == "warn" {
+				require.ErrorContains(t, err, "token=secret", "the task result keeps the original error")
+			} else {
+				require.NoError(t, err)
+			}
+			require.NotEmpty(t, logger.entries)
+			completion := logger.entries[len(logger.entries)-1]
+			assert.Equal(t, tc.wantLevel, completion.level)
+			if tc.wantError == nil {
+				assert.NotContains(t, completion.fields, "error")
+			} else {
+				assert.Equal(t, tc.wantError, completion.fields["error"])
+			}
+		})
+	}
+}

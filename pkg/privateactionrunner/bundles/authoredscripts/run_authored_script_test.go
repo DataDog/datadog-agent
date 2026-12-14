@@ -417,3 +417,6 @@ func TestRunAuthoredScriptLegacyOutputWithoutOutputFormat(t *testing.T) {
 		})
 	}
 }
+
+// The executor must keep authored-script errors, which include stderr, out of its log.
+var _ types.WithSensitiveErrors = (*RunAuthoredScriptHandler)(nil)

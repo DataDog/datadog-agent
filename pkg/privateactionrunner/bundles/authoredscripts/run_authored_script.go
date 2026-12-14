@@ -49,6 +49,12 @@ type RunAuthoredScriptOutputs struct {
 	DurationMillis int    `json:"durationMillis"`
 }
 
+// HasSensitiveErrors keeps script stderr, which execution errors include, out of
+// the executor's generic completion log.
+func (*RunAuthoredScriptHandler) HasSensitiveErrors() bool {
+	return true
+}
+
 func (h *RunAuthoredScriptHandler) Run(
 	ctx context.Context,
 	task *types.Task,
