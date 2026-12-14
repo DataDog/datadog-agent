@@ -31,7 +31,8 @@ method: a `"<db>" => <db>_table(..)` arm in `build_sds_result` and the `<db>_tab
 ### New database engine and its feature flag
 
 `_FEATURES` in `BUILD.bazel` sets the engines in the shipped package (and in `datasecurity_test`);
-`default` in `Cargo.toml` does the same for cargo builds. Keep both lists equal.
+`default` in `Cargo.toml` does the same for cargo builds. Keep both lists equal. Add every new
+engine to `_ALL_ENGINES` too: `datasecurity_all_engines_test` runs the tests with all of them.
 
 - While a new engine is under development, `engine-<db>` stays out of both lists, so it adds
   nothing to the Agent's binary size.
@@ -51,7 +52,11 @@ Config comes from a static `datasecurity.d` file, or from the Remote Config prov
 Linux only.
 
 - `bazel build //pkg/collector/sharedlibrary/rustchecks/checks/datasecurity:datasecurity`
-- `bazel test //pkg/collector/sharedlibrary/rustchecks/checks/datasecurity:datasecurity_test`
+- `bazel test //pkg/collector/sharedlibrary/rustchecks/checks/datasecurity:all`
+- Each engine's `e2e_scenario_connections_are_accepted` reads the sub tasks of the e2e scan
+  scenarios (`src/backend/e2e_scenarios.rs`) and fails when the engine refuses one of their
+  connections, unless the scenario expects that refusal. A change that refuses connections the
+  scenarios use updates them in the same commit.
 - Keep `BUILD.bazel` and `Cargo.toml` in sync when changing sources, deps or features.
 - To add a crate dependency, follow
   [Adding Dependencies to an Existing Component](../../../../../../doc/guidelines/languages/RUST.md#adding-dependencies-to-an-existing-component).
