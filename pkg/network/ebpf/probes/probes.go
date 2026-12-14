@@ -31,7 +31,9 @@ const (
 	ProtocolClassifierTLSClientSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_client"
 	// ProtocolClassifierTLSServerSocketFilter runs classification rules for the TLS server hello packet
 	ProtocolClassifierTLSServerSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_server"
-	// ProtocolClassifierTLSHelloContinuationSocketFilter resumes parsing a TLS client hello that continues in a later segment
+	// ProtocolClassifierTLSHelloContinuationSocketFilter resumes parsing a TLS client hello that continues in a later
+	// segment. It is also the entry point for a TLS server hello that continues, which it hands on to
+	// ProtocolClassifierTLSServerHelloContinuationSocketFilter, so neither resumes without it.
 	ProtocolClassifierTLSHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_hello_continuation"
 	// ProtocolClassifierQUICSocketFilter copies the first long-header datagrams of a QUIC flow to userspace
 	ProtocolClassifierQUICSocketFilter ProbeFuncName = "socket__classifier_quic"

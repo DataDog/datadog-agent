@@ -60,12 +60,14 @@ typedef enum {
     TLS_HELLO_RESUME_EXTENSION_HEADER,
     // The supported_versions list of a ClientHello, or the selected_version of a ServerHello
     TLS_HELLO_RESUME_SUPPORTED_VERSIONS,
+    // The group of a ServerHello key_share that the segment boundary splits, then the extension walk
+    TLS_HELLO_RESUME_KEY_SHARE_GROUP,
 } tls_hello_resume_mode_t;
 
 // Where a ClientHello or ServerHello parse resumes in the next segment. Offsets count bytes from the start of that
 // segment.
 typedef struct {
-    // EXTENSIONS: bytes before the next extension header
+    // EXTENSIONS and KEY_SHARE_GROUP: bytes before the next extension header
     __u32 skip;
     // Bytes before the end of the extensions
     __u32 remaining;
@@ -73,7 +75,8 @@ typedef struct {
     // ServerHello, bytes before the end of the selected_version.
     __u32 versions_end;
     __u8 mode;
-    // EXTENSION_HEADER: the bytes of the header before the boundary
+    // EXTENSION_HEADER: the bytes of the header before the boundary. KEY_SHARE_GROUP: the bytes of the group before the
+    // boundary (0 or 1).
     __u8 header_length;
     __u8 header[3];
     // SUPPORTED_VERSIONS: the parse state of the list, and the versions read before the boundary

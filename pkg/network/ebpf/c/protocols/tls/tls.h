@@ -491,7 +491,8 @@ static __always_inline tls_hello_status_t parse_key_share_extension(struct __sk_
 // TLS_HELLO_PARSED means supported_versions was parsed, or the walk reached the end of the extensions without it.
 // supported_versions_found tells which. Unless the status is TLS_HELLO_MALFORMED, a key_share that was read is in
 // found whatever the status. For a hello that continues past the end of the packet before supported_versions has been
-// read, resume tells where the parse goes on in the next segment.
+// read, resume tells where the parse goes on in the next segment, including in a key_share group that the end of the
+// packet splits.
 static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello, tls_hello_resume_t *resume) {
     // An extension ends after its header, so a zero end means the extension wasn't found.
     __u32 sv_start = 0;
@@ -559,6 +560,16 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
     }
     if (walk_status == TLS_HELLO_TRUNCATED) {
         tls_hello_resume_extensions(skb, offset, extensions_end, data_end, resume);
+        if (!is_client_hello && ks_end == offset && ks_start + NAMED_GROUP_LENGTH > data_end) {
+            // The boundary splits the group of the key_share, the last extension walked: its header was read, so at
+            // most one byte of the group is in this packet. The group is read in the next segment, then the walk goes
+            // on after key_share as recorded above.
+            resume->mode = TLS_HELLO_RESUME_KEY_SHARE_GROUP;
+            resume->header_length = data_end - ks_start;
+            if (resume->header_length > 0 && bpf_skb_load_bytes(skb, ks_start, resume->header, 1) < 0) {
+                resume->mode = TLS_HELLO_RESUME_EXTENSIONS;
+            }
+        }
     }
     return walk_status;
 }

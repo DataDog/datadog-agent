@@ -723,6 +723,53 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 	pqKeyShareStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtKeyShare)
 	pqSupportedVersionsStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtSupportedVersions)
 	pqHelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
+	// A ClientHello with a key share of the X25519MLKEM768 size before supported_versions
+	pqClientHello := clientHelloWithKeyShareFirst(1216, []uint16{tls.VersionTLS13, tls.VersionTLS12})
+	pqClientKeyShareStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtKeyShare)
+
+	// interleavedHellos sends, on one connection, the first segment of a hello that continues in a second segment,
+	// then the peer's hello in two segments, then the second segment of the first hello. Both hellos are split inside
+	// their key share. With clientFirst, the ClientHello is the one interrupted; otherwise the ServerHello is. Each
+	// segment is read by the peer before the next one is sent, so they reach the socket filter in this order.
+	interleavedHellos := func(clientFirst bool) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { ln.Close() })
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				defer close(accepted)
+				if c, err := ln.Accept(); err == nil {
+					accepted <- c
+				}
+			}()
+			client, err := tracertestutil.DialTCP("tcp", ln.Addr().String())
+			require.NoError(t, err)
+			defer tracertestutil.GracefulCloseTCP(client)
+			server, ok := <-accepted
+			require.True(t, ok, "accept failed")
+			defer tracertestutil.GracefulCloseTCP(server)
+			tracertestutil.SetTestDeadline(client)
+			tracertestutil.SetTestDeadline(server)
+
+			first, firstHello, firstSplit := client, pqClientHello, pqClientKeyShareStart+600
+			second, secondHello, secondSplit := server, pqServerHello, pqKeyShareStart+600
+			if !clientFirst {
+				first, firstHello, firstSplit, second, secondHello, secondSplit = second, secondHello, secondSplit, first, firstHello, firstSplit
+			}
+			send := func(from, to net.Conn, segment []byte) {
+				_, err := from.Write(segment)
+				require.NoError(t, err)
+				_, err = io.ReadFull(to, make([]byte, len(segment)))
+				require.NoError(t, err)
+			}
+			send(first, second, firstHello[:firstSplit])
+			send(second, first, secondHello[:secondSplit])
+			send(second, first, secondHello[secondSplit:])
+			send(first, second, firstHello[firstSplit:])
+			return portOf(t, ln.Addr().String())
+		}
+	}
 
 	tests := []struct {
 		name     string
@@ -848,6 +895,49 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			run:      rawSegments(pqServerHello, pqKeyShareStart),
 			validate: expectGroup(tls.X25519MLKEM768),
 			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The first bytes of the key_share header are carried over, and the group is read after the rest of it.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share-Header",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+2),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The next segment starts with the group.
+			name:     "X25519MLKEM768-Key-Share-First-Split-After-Key-Share-Header",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+4),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The first byte of the group is carried over.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Group",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+5),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The walk resumes at key_share in the second segment, which ends inside the group.
+			name:     "X25519MLKEM768-Key-Share-First-Group-Split-Between-Second-And-Third-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+5),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// A server answers once it has the whole ClientHello, so the rest of a ClientHello still pending when the
+			// ServerHello continues went by unparsed: the ClientHello ends as truncated, and the ServerHello resumes.
+			name:     "ServerHello-Continues-While-ClientHello-Pending",
+			run:      interleavedHellos(true),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// A ClientHello doesn't take the place of the peer's pending ServerHello, which still resumes.
+			name:     "ClientHello-While-ServerHello-Pending",
+			run:      interleavedHellos(false),
+			validate: expectGroup(tls.X25519MLKEM768),
+			outcome:  &helloTruncatedCounter,
 		},
 		{
 			// The first bytes of the supported_versions header are carried over.

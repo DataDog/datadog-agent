@@ -199,8 +199,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // tags. Let those records through and skip everything else, whatever the application layer: a new connection
         // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
         // Plaintext alerts are let through too, to record a server rejecting the ClientHello, and so are the segments
-        // of a connection with a ClientHello that continues in a later segment. Encrypted alerts, such as the
-        // close_notify that ends a TLS 1.2 connection, are longer and skipped here.
+        // of a connection with a ClientHello or ServerHello that continues in a later segment. Encrypted alerts, such
+        // as the close_notify that ends a TLS 1.2 connection, are longer and skipped here.
         if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE &&
                                !(tls_hdr.content_type == TLS_ALERT && tls_hdr.length == TLS_ALERT_LENGTH))) {
             if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
@@ -345,9 +345,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 // A ClientHello with a post-quantum key share is often longer than a segment, and so can be a ServerHello: its
 // X25519MLKEM768 share is 1,120 bytes, and BoringSSL and rustls put key_share before supported_versions. When the
 // extensions continue in the next segment before supported_versions has been read, the parse resumes there: at the
-// next extension header, skipping the extension data in between, or in an extension header, supported_versions list
-// or selected_version that the boundary splits, carrying the few bytes read so far. The state is keyed by the
-// normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the connection's next segments reach
+// next extension header, skipping the extension data in between, or in an extension header, supported_versions list,
+// selected_version or ServerHello key_share group that the boundary splits, carrying the few bytes read so far. The
+// state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the connection's next segments reach
 // protocol_classifier_entrypoint_tls_hello_continuation.
 #define TLS_HELLO_MAX_CONTINUATION_SEGMENTS 3
 
@@ -401,6 +401,22 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
         return;
     }
 
+    // ClientHellos and ServerHellos share the entry of the normalized tuple. A server answers once it has the whole
+    // ClientHello, so a ClientHello still pending when the ServerHello continues lost its next segments (they didn't
+    // reach the continuation program): it ends as truncated, and the ServerHello takes the entry. A ClientHello never
+    // replaces the peer's pending ServerHello, and ends as truncated instead. A pending hello from the same sender is
+    // replaced, as by a retransmit of its first segment.
+    tls_hello_continuation_t *existing = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
+    if (existing) {
+        // Copied before any helper call, which older verifiers mishandle with a map value pointer held across it
+        __u16 existing_sport = existing->sport;
+        if (existing_sport != sport) {
+            increment_telemetry_count(tls_hello_truncated);
+            if (is_client_hello) {
+                return;
+            }
+        }
+    }
     if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_hello_truncated);
         return;
@@ -534,9 +550,36 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 return;
             }
         } else {
-            // A ServerHello key_share whose header the boundary splits is skipped: the server's first segment would have
-            // to be shorter than about 100 bytes.
+            if (server_hello && extension_type == KEY_SHARE_EXTENSION) {
+                // A ServerHello key_share whose header the boundary splits: its group follows the header.
+                __u16 group = 0;
+                if (extension_start + NAMED_GROUP_LENGTH > extension_end) {
+                    end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                    return;
+                }
+                if (extension_start + NAMED_GROUP_LENGTH <= data_end &&
+                    bpf_skb_load_bytes(skb, extension_start, &group, NAMED_GROUP_LENGTH) == 0) {
+                    resume.key_exchange_group = bpf_ntohs(group);
+                    pending.resume.key_exchange_group = resume.key_exchange_group;
+                }
+            }
             walk_offset = extension_end;
+        }
+    } else if (server_hello && resume.mode == TLS_HELLO_RESUME_KEY_SHARE_GROUP) {
+        // The rest of the ServerHello key_share group starts the segment, and the walk goes on after key_share.
+        __u8 group[NAMED_GROUP_LENGTH] = {0};
+        long err = -1;
+        if (resume.header_length == 1) {
+            group[0] = resume.header[0];
+            if (data_off + 1 <= data_end) {
+                err = bpf_skb_load_bytes(skb, data_off, &group[1], 1);
+            }
+        } else if (data_off + NAMED_GROUP_LENGTH <= data_end) {
+            err = bpf_skb_load_bytes(skb, data_off, group, NAMED_GROUP_LENGTH);
+        }
+        if (err == 0) {
+            resume.key_exchange_group = (__u16)group[0] << 8 | group[1];
+            pending.resume.key_exchange_group = resume.key_exchange_group;
         }
     }
 
