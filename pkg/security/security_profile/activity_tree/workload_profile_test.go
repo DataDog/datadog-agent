@@ -730,6 +730,10 @@ var wpActivities = []wpActivity{
 // The first seen of a node is set once, to the timestamp of the event that created it. The last seen is the
 // timestamp of the most recent event that refreshed the node.
 func TestWorkloadProfile_BaseNodeSeen(t *testing.T) {
+	// For each activity (see wpActivities), inserted at t10, t20, then at t5 (late):
+	//
+	//	<node of the activity>      7.2[t10-t20]
+
 	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "socket") {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
