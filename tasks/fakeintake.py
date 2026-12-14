@@ -22,11 +22,16 @@ SERVER_PATH_PREFIXES = (
     "test/fakeintake/server/",
     "test/fakeintake/aggregator/",
     "test/fakeintake/api/",
+    "pkg/zstd/",
 )
 SERVER_FILES = (
     "test/fakeintake/go.mod",
     "test/fakeintake/go.sum",
-    "test/fakeintake/Dockerfile",
+    "pkg/zstd/go.mod",
+    "pkg/zstd/go.sum",
+    "test/fakeintake/BUILD.bazel",
+    "deps/cacerts/cacerts.MODULE.bazel",
+    "deps/images/images.MODULE.bazel",
 )
 
 
@@ -34,8 +39,7 @@ def _is_server_file(path: str) -> bool:
     """True if changing `path` rebuilds the fakeintake image (needs a VERSION bump)."""
     if path in SERVER_FILES:
         return True
-    # The image is built from the Go sources via test/fakeintake/Dockerfile, so BUILD.bazel
-    # and test fixtures under the server paths don't affect it.
+    # Test fixtures under the server paths don't affect the image.
     return path.endswith(".go") and path.startswith(SERVER_PATH_PREFIXES)
 
 

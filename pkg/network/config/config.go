@@ -170,6 +170,10 @@ type Config struct {
 	// EnableCiliumLBConntracker enables the cilium load balancer conntracker
 	EnableCiliumLBConntracker bool
 
+	// ShareConntrackNATMap lets the connection tracer read NAT'd packet tuples from the eBPF conntracker's map,
+	// instead of recording them with the net_dev_queue probe (default true)
+	ShareConntrackNATMap bool
+
 	// ClosedChannelSize specifies the size for closed channel for the tracer
 	ClosedChannelSize int
 
@@ -275,6 +279,10 @@ type Config struct {
 	// CertCollectionMapCleanerInterval is the interval between eBPF map cleaning for TLS cert collection
 	CertCollectionMapCleanerInterval time.Duration
 
+	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, and key exchange group by decrypting
+	// their Initial packets
+	EnableQUICTLSTags bool
+
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
 	DirectSend bool
@@ -340,6 +348,7 @@ func New() *Config {
 		ConntrackInitTimeout:         cfg.GetDuration(sysconfig.FullKeyPath(netNS, "conntrack_init_timeout")),
 		EnableEbpfConntracker:        cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_ebpf_conntracker")),
 		EnableCiliumLBConntracker:    cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cilium_lb_conntracker")),
+		ShareConntrackNATMap:         cfg.GetBool(sysconfig.FullKeyPath(netNS, "share_conntrack_nat_map")),
 
 		EnableGatewayLookup: cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_gateway_lookup")),
 
@@ -376,6 +385,7 @@ func New() *Config {
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
+		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}

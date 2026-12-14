@@ -79,7 +79,7 @@ const (
 	processesEndpoint            = "/api/v1/collector"
 	containersEndpoint           = "/api/v1/container"
 	processDiscoveryEndpoint     = "/api/v1/discovery"
-	agentDiscoveryEndpoint       = "/api/v2/agentdiscovery"
+	genResourcesEndpoint         = "/api/v2/genresources"
 	sdsResultEndpoint            = "/api/v2/sdsresult"
 	containerImageEndpoint       = "/api/v2/contimage"
 	containerLifecycleEndpoint   = "/api/v2/contlcycle"
@@ -132,6 +132,25 @@ func WithGetTimeout(timeout time.Duration) Option {
 	}
 }
 
+// WithHTTPTransport sets the transport of every request to fakeintake, for instance one dialing an in-memory listener
+// given to the server with server.WithListener. The Remote Config and Private Action Runner control requests then use
+// the timeout set with WithGetTimeout too, rather than none as with http.DefaultClient.
+func WithHTTPTransport(transport http.RoundTripper) Option {
+	return func(c *Client) {
+		c.httpClient.Transport = transport
+	}
+}
+
+// controlHTTPClient returns the HTTP client of the Remote Config and Private Action Runner control requests:
+// http.DefaultClient, or the client of the other requests when a transport is set with WithHTTPTransport, so they use
+// that transport and the timeout set with WithGetTimeout.
+func (c *Client) controlHTTPClient() *http.Client {
+	if c.httpClient.Transport == nil {
+		return http.DefaultClient
+	}
+	return c.httpClient
+}
+
 // Client is a fake intake client
 type Client struct {
 	fakeintakeID            string
@@ -157,7 +176,7 @@ type Client struct {
 	processAggregator              aggregator.ProcessAggregator
 	containerAggregator            aggregator.ContainerAggregator
 	processDiscoveryAggregator     aggregator.ProcessDiscoveryAggregator
-	agentDiscoveryAggregator       aggregator.AgentDiscoveryAggregator
+	genResourcesAggregator         aggregator.GenResourcesAggregator
 	sdsResultAggregator            aggregator.SDSResultAggregator
 	containerImageAggregator       aggregator.ContainerImageAggregator
 	containerLifecycleAggregator   aggregator.ContainerLifecycleAggregator
@@ -199,7 +218,7 @@ func NewClient(fakeIntakeURL string, opts ...Option) *Client {
 		processAggregator:              aggregator.NewProcessAggregator(),
 		containerAggregator:            aggregator.NewContainerAggregator(),
 		processDiscoveryAggregator:     aggregator.NewProcessDiscoveryAggregator(),
-		agentDiscoveryAggregator:       aggregator.NewAgentDiscoveryAggregator(),
+		genResourcesAggregator:         aggregator.NewGenResourcesAggregator(),
 		sdsResultAggregator:            aggregator.NewSDSResultAggregator(),
 		containerImageAggregator:       aggregator.NewContainerImageAggregator(),
 		containerLifecycleAggregator:   aggregator.NewContainerLifecycleAggregator(),
@@ -292,14 +311,6 @@ func (c *Client) getProcessDiscoveries() error {
 		return err
 	}
 	return c.processDiscoveryAggregator.UnmarshallPayloads(payloads)
-}
-
-func (c *Client) getAgentDiscoveryPayloads() error {
-	payloads, err := c.getFakePayloads(agentDiscoveryEndpoint)
-	if err != nil {
-		return err
-	}
-	return c.agentDiscoveryAggregator.UnmarshallPayloads(payloads)
 }
 
 func (c *Client) getSDSResults() error {
@@ -911,7 +922,7 @@ func (c *Client) FlushServerAndResetAggregators() error {
 	c.logAggregator.Reset()
 	c.apmStatsAggregator.Reset()
 	c.traceAggregator.Reset()
-	c.agentDiscoveryAggregator.Reset()
+	c.genResourcesAggregator.Reset()
 	c.sdsResultAggregator.Reset()
 	c.agentTelemetryLogAggregator.Reset()
 	return nil
@@ -1039,19 +1050,33 @@ func (c *Client) GetProcessDiscoveries() ([]*aggregator.ProcessDiscoveryPayload,
 	return discs, nil
 }
 
-// GetAgentDiscoveryPayloads fetches fakeintake on `/api/v2/agentdiscovery` endpoint and returns
-// all received Agent Discovery payloads.
-func (c *Client) GetAgentDiscoveryPayloads() ([]*aggregator.AgentDiscoveryPayload, error) {
-	if err := c.getAgentDiscoveryPayloads(); err != nil {
+// GetGenResources returns all generic resource events received by fakeintake.
+func (c *Client) GetGenResources() ([]*aggregator.GenResourcePayload, error) {
+	payloads, err := c.getFakePayloads(genResourcesEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.genResourcesAggregator.UnmarshallPayloads(payloads); err != nil {
 		return nil, err
 	}
 
-	var payloads []*aggregator.AgentDiscoveryPayload
-	for _, name := range c.agentDiscoveryAggregator.GetNames() {
-		payloads = append(payloads, c.agentDiscoveryAggregator.GetPayloadsByName(name)...)
+	var resources []*aggregator.GenResourcePayload
+	for _, name := range c.genResourcesAggregator.GetNames() {
+		resources = append(resources, c.genResourcesAggregator.GetPayloadsByName(name)...)
 	}
+	return resources, nil
+}
 
-	return payloads, nil
+// FilterGenResources returns events matching the resource type and all options.
+func (c *Client) FilterGenResources(resourceType string, options ...MatchOpt[*aggregator.GenResourcePayload]) ([]*aggregator.GenResourcePayload, error) {
+	resources, err := c.GetGenResources()
+	if err != nil {
+		return nil, err
+	}
+	byType := func(payload *aggregator.GenResourcePayload) (bool, error) {
+		return payload.GetResource().GetType() == resourceType, nil
+	}
+	return filterPayload(resources, append([]MatchOpt[*aggregator.GenResourcePayload]{byType}, options...)...)
 }
 
 // GetSDSResults fetches fakeintake on `/api/v2/sdsresult` and returns all received

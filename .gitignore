@@ -70,6 +70,7 @@ security-agent.yaml
 dogstatsd.yaml
 cloudfoundry.yaml
 apm-inject.yaml
+Dockerfiles/agent/s6.tgz
 Dockerfiles/cluster-agent/datadog-cluster.yaml
 Dockerfiles/cluster-agent/dist
 Dockerfiles/cluster-agent/security-agent-policies
@@ -172,6 +173,12 @@ integrations-core/
 
 # netlink message dump test files
 pkg/network/netlink/testdata/message_dump*
+
+# GPU topology captures hold host identity and are never committed
+# (see pkg/gpu/topology/platformtest/snapshot.go)
+pkg/gpu/topology/**/testdata/*capture*
+pkg/gpu/topology/**/testdata/**/manifest.json
+pkg/gpu/topology/**/testdata/**/raw/
 
 # serverless
 .layers

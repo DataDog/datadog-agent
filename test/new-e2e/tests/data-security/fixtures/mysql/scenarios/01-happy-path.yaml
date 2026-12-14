@@ -1,0 +1,50 @@
+name: happy-path
+scan_data:
+  - sub_task_id: mysql-accounts
+    connection:
+      host: 127.0.0.1
+      port: 3306
+      dbname: labdb
+      username: root
+      password: mysql_root_pw
+    entity:
+      platform: mysql
+      database_cluster_name: e2e-cluster
+      database_instance_name: e2e-instance
+      database: labdb
+      # MySQL has no schema level: it is always sent and equals the database.
+      schema: labdb
+      table: accounts
+    query: "SELECT owner FROM accounts"
+    timeout_seconds: 30
+expected:
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - tableMatches:
+          - ruleId: e2e-owner-pattern
+            columnName: owner
+            countMatchedRows: 200
+            countMatches: 200
+        location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 200
+            scannedColumns:
+              - name: owner
+                dataType: varchar
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: e2e-datasec-mysql
+            subTaskId: mysql-accounts
+            status: SUCCESS

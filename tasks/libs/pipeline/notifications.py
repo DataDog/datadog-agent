@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import pathlib
-import re
 from datetime import datetime, timezone
 
 import yaml
@@ -43,7 +42,6 @@ def load_and_validate(
     return result
 
 
-GITHUB_BASE_URL = "https://github.com"
 DEFAULT_SLACK_CHANNEL = "#agent-devx-ops"
 HELP_SLACK_CHANNEL = "#agent-devx-help"
 DEFAULT_JIRA_PROJECT = "AGNTR"
@@ -70,24 +68,6 @@ def check_for_missing_owners_slack_and_jira(print_missing_teams=True, owners_fil
                 if print_missing_teams:
                     print(f"The team {team} is missing from the Github {map_name} map. Please update!!")
     return error
-
-
-def get_pr_from_commit(commit_title: str, project_name: str) -> tuple[str, str] | None:
-    """
-    Tries to find a GitHub PR id within a commit title (eg: "Fix PR (#27584)"),
-    and returns the corresponding PR URL.
-
-    commit_title: the commit title to parse
-    project_name: the GitHub project from which the PR originates, in the "org/repo" format
-    """
-
-    parsed_pr_id_found = re.search(r'.*#([0-9]+)', commit_title)
-    if not parsed_pr_id_found:
-        return None
-
-    parsed_pr_id = parsed_pr_id_found.group(1)
-
-    return parsed_pr_id, f"{GITHUB_BASE_URL}/{project_name}/pull/{parsed_pr_id}"
 
 
 def warn_new_commits(team, branch, next_rc):

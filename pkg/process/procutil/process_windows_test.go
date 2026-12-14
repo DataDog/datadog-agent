@@ -20,10 +20,22 @@ import (
 )
 
 func TestCommandLineSplitting(t *testing.T) {
+	const commandLineFakeSecret = "e2edummytokenq7m2xk4vbn6zr3tp5wye2hjk7lmn4bv6cx3z"
+
 	for _, tc := range []struct {
 		input    string
 		expected []string
 	}{
+		{
+			input:    `C:\Windows\system32\cmd.exe /c ""C:\agentdir\config.cmd" --auth PAT --token ` + commandLineFakeSecret + `"`,
+			expected: []string{`C:\Windows\system32\cmd.exe`, "/c"},
+		},
+		{
+			input: `"""C:\tools\x.exe" --token ` + commandLineFakeSecret,
+		},
+		{
+			input: `"C:\Program Files\x\agent.exe --token ` + commandLineFakeSecret,
+		},
 		{
 			input: "\"C:\\Users\\db\\AppData\\Local\\slack\app-3.1.1\\slack.exe\" --type=gpu-process --no-sandbox --supports-dual-gpus=false --gpu-driver-bug-workarounds=7,10,20,21,24,43,76 --disable-gl-extensions=\"GL_KHR_blend_equation_advanced GL_KHR_blend_equation_advanced_coherent\" --gpu-vendor-id=0x10de --gpu-device-id=0x13b2 --gpu-driver-vendor=NVIDIA --gpu-driver-version=22.21.13.8205 --gpu-driver-date=5-1-2017 --gpu-secondary-vendor-ids=0x8086 --gpu-secondary-device-ids=0x191b --service-request-channel-token=2EADF7A9FD7CB01C6A780DE1F8FEF0BB --mojo-platform-channel-handle=1708 /prefetch:2",
 			expected: []string{

@@ -77,10 +77,12 @@ func TestLockingHandler_ErrorPropagation(t *testing.T) {
 
 func TestLockingHandler_ConcurrentAccess(t *testing.T) {
 	mock := &blockingHandler{
-		signal: make(chan struct{}),
+		signal:  make(chan struct{}),
+		entered: make(chan struct{}, 1),
 	}
 	handler := NewLocking(mock)
-
+	lockedHandler, ok := handler.(*locking)
+	require.True(t, ok)
 	ctx := context.Background()
 	numGoroutines := 10
 
@@ -88,7 +90,7 @@ func TestLockingHandler_ConcurrentAccess(t *testing.T) {
 	wg.Add(numGoroutines)
 
 	// Launch multiple goroutines that concurrently call Handle
-	for i := 0; i < numGoroutines; i++ {
+	for range numGoroutines {
 		go func() {
 			defer wg.Done()
 			record := slog.NewRecord(time.Now(), slog.LevelInfo, "concurrent message", 0)
@@ -96,14 +98,20 @@ func TestLockingHandler_ConcurrentAccess(t *testing.T) {
 		}()
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	// Wait until the first goroutine enters the inner handler.
+	<-mock.entered
 
-	// only one goroutine should have accessed the inner handler
+	// Prove the wrapper holds its mutex across the inner Handle call (deterministic
+	// even under GOMAXPROCS=1 before competing workers run).
+	require.False(t, lockedHandler.TryLock(), "locking handler must hold mutex while inner Handle is running")
 	require.Equal(t, int32(1), mock.counter.Load())
 
 	close(mock.signal)
 	wg.Wait()
 
+	require.True(t, lockedHandler.TryLock(), "locking handler must release mutex after Handle returns")
+	lockedHandler.Unlock()
+	require.Equal(t, int32(1), mock.maxConcurrent.Load())
 	assert.Equal(t, numGoroutines, len(mock.records))
 }
 
@@ -176,10 +184,12 @@ func TestLockingHandler_EnabledNotSynchronized(_ *testing.T) {
 }
 
 type blockingHandler struct {
-	mu      sync.Mutex
-	records []slog.Record
-	signal  chan struct{} // signal to unblock the handler
-	counter atomic.Int32
+	mu            sync.Mutex
+	records       []slog.Record
+	signal        chan struct{} // signal to unblock the handler
+	entered       chan struct{} // signaled when Handle is first entered
+	counter       atomic.Int32
+	maxConcurrent atomic.Int32
 }
 
 func (h *blockingHandler) Enabled(_ context.Context, _ slog.Level) bool {
@@ -187,7 +197,16 @@ func (h *blockingHandler) Enabled(_ context.Context, _ slog.Level) bool {
 }
 
 func (h *blockingHandler) Handle(_ context.Context, record slog.Record) error {
-	h.counter.Add(1)
+	cur := h.counter.Add(1)
+	for prev := h.maxConcurrent.Load(); cur > prev; prev = h.maxConcurrent.Load() {
+		if h.maxConcurrent.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	select {
+	case h.entered <- struct{}{}:
+	default:
+	}
 	<-h.signal
 
 	h.mu.Lock()

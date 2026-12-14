@@ -20,6 +20,7 @@ from tasks import (
     bazel_parity,
     bench,
     buildimages,
+    checks,
     claude,
     cluster_agent,
     cluster_agent_cloudfoundry,
@@ -84,6 +85,7 @@ from tasks import (
     secret_generic_connector,
     security_agent,
     selinux,
+    serverless_init,
     setup,
     skaffold,
     system_probe,
@@ -258,6 +260,7 @@ ns.add_collection(oracle)
 ns.add_collection(otel_agent)
 ns.add_collection(host_profiler)
 ns.add_collection(selinux)
+ns.add_collection(serverless_init)
 ns.add_collection(setup)
 ns.add_collection(systray)
 ns.add_collection(release)
@@ -286,6 +289,7 @@ ns.add_collection(devcontainer)
 ns.add_collection(skaffold)
 ns.add_collection(omnibus)
 ns.add_collection(collector)
+ns.add_collection(checks)
 ns.add_collection(invoke_unit_tests)
 ns.add_collection(debug)
 ns.add_collection(winbuild)

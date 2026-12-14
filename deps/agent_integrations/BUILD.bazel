@@ -2,10 +2,15 @@ load("@py_agent_integrations_tool_requirements//:requirements.bzl", "requirement
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "REMOVE_BASE_DIRECTORY", "pkg_attributes", "pkg_filegroup", "pkg_files")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
+load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "conf_dir")
-load(":defs.bzl", "install_wheels")
+load(":defs.bzl", "dependency_wheels", "dependency_wheels_duplicates", "dependency_wheels_links", "install_wheels", "pkg_installed_manifest")
+load(":dependency_wheels_test.bzl", "dependency_wheels_test_suite")
 load(":source_packages_test.bzl", "source_packages_test_suite")
+
+dependency_wheels_test_suite(name = "dependency_wheels_tests")
 
 source_packages_test_suite(name = "source_packages_tests")
 
@@ -25,6 +30,29 @@ py_binary(
     ],
 )
 
+py_binary(
+    name = "prefix_manifest_tool",
+    srcs = ["prefix_manifest.py"],
+    main = "prefix_manifest.py",
+)
+
+py_test(
+    name = "install_wheels_test",
+    srcs = [
+        "install_wheels.py",
+        "install_wheels_test.py",
+    ],
+    deps = [requirement("installer")],
+)
+
+py_test(
+    name = "prefix_manifest_test",
+    srcs = [
+        "prefix_manifest.py",
+        "prefix_manifest_test.py",
+    ],
+)
+
 embedded_dir = select({
     "@platforms//os:windows": "embedded3",
     "//conditions:default": "embedded",
@@ -40,16 +68,8 @@ install_wheels(
     srcs = [
         "@integration_source_packages//:all_wheels",
         "@pip//file",
-    ] + select(
-        {
-            "//:linux_x86_64": ["@integration_dependency_wheels_linux_x86_64//:dependency_wheels"],
-            "//:linux_arm64": ["@integration_dependency_wheels_linux_aarch64//:dependency_wheels"],
-            "//:macos_x86_64": ["@integration_dependency_wheels_macos_x86_64//:dependency_wheels"],
-            "//:macos_arm64": ["@integration_dependency_wheels_macos_aarch64//:dependency_wheels"],
-            "//:windows_x86_64": ["@integration_dependency_wheels_windows_x86_64//:dependency_wheels"],
-        },
-        no_match_error = "No integration dependency lockfile repo is configured for this target platform.",
-    ),
+    ] + dependency_wheels(),
+    duplicates = dependency_wheels_duplicates(),
     entrypoints_dirname = entrypoints_dirname,
     script_interpreter_relative_path = embedded_dir + select({
         "@platforms//os:windows": "/python.exe",
@@ -65,6 +85,12 @@ filegroup(
     tags = ["manual"],
 )
 
+dd_strip_symbols(
+    name = "integrations_runtime_stripped",
+    src = "integrations_runtime",
+    tags = ["manual"],
+)
+
 filegroup(
     name = "integrations_bin",
     srcs = [":integrations"],
@@ -73,18 +99,33 @@ filegroup(
 )
 
 pkg_files(
-    name = "integrations_runtime_files",
-    srcs = [":integrations_runtime"],
+    name = "integrations_runtime_tree_files",
+    srcs = [":integrations_runtime_stripped"],
     attributes = pkg_attributes(
         mode = "0644",
         rpm_own_tree_dirs = True,
     ),
     prefix = embedded_dir,
     renames = {
-        ":integrations_runtime": REMOVE_BASE_DIRECTORY,
+        ":integrations_runtime_stripped": REMOVE_BASE_DIRECTORY,
     },
     tags = ["manual"],
-    visibility = ["//packages/agent:__subpackages__"],
+)
+
+pkg_filegroup(
+    name = "duplicate_lib_links",
+    srcs = dependency_wheels_links(),
+    prefix = embedded_dir,
+    tags = ["manual"],
+)
+
+pkg_filegroup(
+    name = "integrations_runtime_files",
+    srcs = [
+        ":duplicate_lib_links",
+        ":integrations_runtime_tree_files",
+    ],
+    tags = ["manual"],
 )
 
 pkg_files(
@@ -96,7 +137,21 @@ pkg_files(
         ":integrations_bin": REMOVE_BASE_DIRECTORY,
     },
     tags = ["manual"],
-    visibility = ["//packages/agent:__subpackages__"],
+)
+
+filegroup(
+    name = "integrations_manifest",
+    srcs = [":integrations"],
+    output_group = "manifest",
+    tags = ["manual"],
+)
+
+pkg_installed_manifest(
+    name = "installed_by_pkg",
+    src = ":integrations_manifest",
+    out = ".installed_by_pkg.txt",
+    runtime_files = ":integrations_runtime_tree_files",
+    tags = ["manual"],
 )
 
 pkg_filegroup(
@@ -104,7 +159,6 @@ pkg_filegroup(
     srcs = ["@integration_source_packages//:integrations_configuration_files"],
     prefix = conf_dir(),
     tags = ["manual"],
-    visibility = ["//packages/agent:__subpackages__"],
 )
 
 # Ship `requirements-agent-release.txt` file containing the versions of every check shipped with the agent
@@ -115,7 +169,21 @@ pkg_files(
     srcs = ["@integration_source_packages//:requirements-agent-release.txt"],
     prefix = "",
     tags = ["manual"],
-    visibility = ["//packages/agent:__subpackages__"],
+)
+
+pkg_filegroup(
+    name = "all_files",
+    srcs = [
+        ":integration_configuration_files",
+        ":integrations_bin_files",
+        ":integrations_runtime_files",
+        ":requirements_agent_release_file",
+    ] + select({
+        "@platforms//os:linux": [":installed_by_pkg"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+    visibility = ["//packages:__subpackages__"],
 )
 
 package_licenses(
@@ -126,11 +194,8 @@ package_licenses(
 pkg_install(
     name = "install",
     srcs = [
-        ":integration_configuration_files",
-        ":integrations_bin_files",
-        ":integrations_runtime_files",
+        ":all_files",
         ":license_files",
-        ":requirements_agent_release_file",
     ],
     tags = ["manual"],
 )

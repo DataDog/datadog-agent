@@ -25,6 +25,7 @@ import (
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/filter"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 )
@@ -53,9 +54,10 @@ func LoadTracer(config *config.Config, mgrOpts manager.Options, connCloseEventHa
 
 	var m *ddebpf.Manager
 	var closeFn func()
-	err := ddebpf.LoadCOREAsset(netebpf.ModuleFileName("tracer-fentry", config.BPFDebug), func(ar bytecode.AssetReader, o manager.Options) error {
+	err := ddebpf.LoadCOREAsset("tracer-fentry.o", func(ar bytecode.AssetReader, o manager.Options) error {
 		o.RemoveRlimit = mgrOpts.RemoveRlimit
 		o.MapSpecEditors = mgrOpts.MapSpecEditors
+		o.MapEditors = mgrOpts.MapEditors
 		o.ConstantEditors = mgrOpts.ConstantEditors
 		o.DefaultKProbeMaxActive = mgrOpts.DefaultKProbeMaxActive
 		o.DefaultKprobeAttachMethod = mgrOpts.DefaultKprobeAttachMethod
@@ -100,6 +102,14 @@ func protocolClassificationTailCalls() []manager.TailCallRoute {
 		},
 		{
 			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSHelloContinuation,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: protocolClassifierTLSHelloContinuation,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
 			Key:           netebpf.ClassificationQueues,
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				EBPFFuncName: protocolClassifierQueues,
@@ -135,7 +145,7 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	isClassificationSupported := ClassificationSupported(config)
 
 	// Use the config to determine what kernel probes should be enabled
-	enabledProbes, err := enabledPrograms(config, isClassificationSupported)
+	enabledProbes, err := enabledPrograms(config, isClassificationSupported, o.MapEditors[probes.ConntrackMap] != nil)
 	if err != nil {
 		return nil, fmt.Errorf("error selecting fentry programs: %w", err)
 	}
@@ -171,10 +181,18 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	// Protocol classification setup
 	var closeProtocolClassifierSocketFilterFn func()
 	util.AddBoolConst(&o, "protocol_classification_enabled", isClassificationSupported)
+	util.AddBoolConst(&o, "cert_collection_enabled", config.EnableCertCollection)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
+	if !isClassificationSupported || !quic.Supported(config) {
+		quic.ShrinkMaps(&o)
+	}
 	if isClassificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
+		if quic.Supported(config) {
+			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
+			quic.AddConstants(&o, config)
+		}
 		tailCallsIdentifiersSet = make(map[manager.ProbeIdentificationPair]struct{}, len(pcTailCalls))
 		for _, tailCall := range pcTailCalls {
 			tailCallsIdentifiersSet[tailCall.ProbeIdentificationPair] = struct{}{}

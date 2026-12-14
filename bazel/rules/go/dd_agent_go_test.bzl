@@ -1,4 +1,7 @@
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
 load("@rules_go//go:def.bzl", "go_test")
+load("@with_cfg.bzl", "with_cfg")
 load(
     "//tasks:build_tags.bzl",
     "AIX_EXCLUDED_TAGS",
@@ -70,6 +73,8 @@ def _test_tag_set_check_name(name, gotags = None):
              "_TAG_SET_SUFFIX_ALIASES in //bazel/rules/go:dd_agent_go_test.bzl.") % (name, length, _WINDOWS_MAX_PATH),
         )
 
+_e2e_go_test, _ = with_cfg(go_test).set(Label("@rules_go//go/toolchain:sdk_name"), "go_civisibility_sdk").build()
+
 def dd_agent_go_test(
         name,
         gotags_sets = None,
@@ -92,18 +97,39 @@ def dd_agent_go_test(
         # A tag, unlike `exec_properties`, doesn't become a remote execution platform property that no worker advertises.
         user_tags = user_tags + ["resources:memory:6144"]
     user_tcw = [] if target_compatible_with == None else target_compatible_with
+    kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + selects.with_or({
+        (
+            Label("//bazel/rules/go:keep_test_symbols_enabled"),
+            Label("//bazel/rules/go:compilation_mode_dbg"),
+            Label("//bazel/rules/go:rules_go_debug"),
+        ): [],
+        "//conditions:default": ["-s", "-w"],
+    })
 
     #TODO(regis): make our Gazelle extension manage the following attributes (didn't want to bloat #56569)
     importpath = "github.com/DataDog/datadog-agent/" + native.package_name()
     if kwargs.get("importpath") not in (None, importpath):
         fail('{}: expected `importpath = "{}"`, got `importpath = "{}"`'.format(name, importpath, kwargs["importpath"]))
-    if native.package_name().startswith("test/new-e2e/tests/"):
+    test_kind = go_test
+    if native.package_name().startswith("test/new-e2e/"):
         kwargs["importpath"] = importpath  # for CI Visibility's module-identity parity
-    visibility = ["//test/new-e2e/tests:__subpackages__"]  # for e2e suites running test binaries remotely
+        if "manual" in user_tags:
+            test_kind = _e2e_go_test
 
+            # Strip despite --strip=never: thousands of CI jobs download these binaries, and DWARF and the symbol table
+            # make up about a third of their size, while stack traces only need .gopclntab.
+            kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + ["-s", "-w"]
+            kwargs["data"] = (kwargs.get("data") or []) + ["@pulumi//:home"]
+    visibility = [
+        "//bazel/kmt:__subpackages__",
+        "//test/new-e2e/tests:__subpackages__",
+    ]  # for KMT and e2e suites running test binaries remotely
+
+    tests = []
     if include_default:
         _test_tag_set_check_name(name)
-        go_test(
+        tests.append(name)
+        test_kind(
             name = name,
             gotags = _test_tag_set_tags(),
             tags = user_tags + ["dd_agent_go_test"],
@@ -114,12 +140,33 @@ def dd_agent_go_test(
 
     for gotags in gotags_sets or []:
         suffix = _test_tag_set_suffix(gotags)
-        _test_tag_set_check_name(name + "_" + suffix, gotags)
-        go_test(
-            name = name + "_" + suffix,
+        variant = "{}_{}".format(name, suffix)
+        _test_tag_set_check_name(variant, gotags)
+        tests.append(variant)
+        test_kind(
+            name = variant,
             gotags = _test_tag_set_tags(gotags),
             tags = user_tags + ["dd_agent_go_test", "tagset_" + suffix],
             target_compatible_with = user_tcw,
             visibility = visibility,
             **kwargs
+        )
+
+    # Transitional, for `@go_e2e` to `bazel run` E2E tests until they run through `bazel test`
+    if test_kind == _e2e_go_test:
+        if len(tests) != 1:
+            fail("`@go_e2e` runs 1 test per `manual` dd_agent_go_test, got {}".format(tests))
+        native_binary(
+            name = "{}_command".format(name),
+            testonly = True,
+            src = "@go_e2e",
+            args = ["-p", importpath, "$(rootpath :{})".format(tests[0])],
+            data = [":{}".format(tests[0])],
+            env = {
+                "GO_TEST_RUN_FROM_BAZEL": "1",  # like `go test`, rules_go's test main then `chdir`s to the package
+                "TEST_SRCDIR": "..",  # relative to `_main` in the runfiles, where `bazel run` starts
+                "TEST_WORKSPACE": "_main",
+            },
+            tags = ["manual"],
+            visibility = ["@go_e2e//:__subpackages__"],
         )

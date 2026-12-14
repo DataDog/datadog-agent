@@ -51,6 +51,34 @@ func TestTracerFallback(t *testing.T) {
 	testTracerFallbackRCErr(t)
 	testTracerFallbackCOREErr(t)
 	testTracerFallbackCOREAndRCErr(t)
+	testTracerFallbackQUICErr(t)
+}
+
+// A load that fails only with QUIC TLS tags on loads again without them, keeping the tracer type.
+func testTracerFallbackQUICErr(t *testing.T) {
+	rejectQUIC := func(cfg *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		if cfg.EnableQUICTLSTags {
+			return nil, nil, assert.AnError
+		}
+		return nil, nil, nil
+	}
+	coreTracerLoader = rejectQUIC
+	rcTracerLoader = rejectQUIC
+	prebuiltTracerLoader = rejectQUIC
+	tracerOffsetGuesserRunner = func(*config.Config) ([]manager.ConstantEditor, error) { return nil, nil }
+
+	for _, tracerType := range []TracerType{TracerTypeCORE, TracerTypeRuntimeCompiled, TracerTypePrebuilt} {
+		cfg := config.New()
+		cfg.EnableQUICTLSTags = true
+		cfg.EnableCORETracer = tracerType == TracerTypeCORE
+		cfg.EnableRuntimeCompiler = tracerType == TracerTypeRuntimeCompiled
+		cfg.AllowRuntimeCompiledFallback = true
+		cfg.AllowPrebuiltFallback = true
+		_, _, loaded, err := LoadTracer(cfg, manager.Options{}, nil)
+		require.NoError(t, err, tracerType)
+		assert.Equal(t, tracerType, loaded)
+		assert.False(t, cfg.EnableQUICTLSTags, tracerType)
+	}
 }
 
 func testTracerFallbackNoErr(t *testing.T) {
@@ -360,11 +388,19 @@ func TestNetDevQueueProbeSelection(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			netDevQueueTPBTFSupported = func() bool { return tc.tpBTFSupported }
 			util.NetDevQueueTPBTFRejected.Store(tc.tpBTFRejected)
-			enabled, err := enabledProbes(cfg, tc.runtime, tc.core)
+			enabled, err := enabledProbes(cfg, tc.runtime, tc.core, false)
 			require.NoError(t, err)
 			for _, p := range netDevQueueProbes {
 				_, ok := enabled[manager.ProbeIdentificationPair{EBPFFuncName: p, UID: probeUID}]
 				assert.Equal(t, p == tc.expectedNetDevQ, ok, "probe %s", p)
+			}
+
+			// with the conntracker's map, no net_dev_queue probe is enabled
+			enabled, err = enabledProbes(cfg, tc.runtime, tc.core, true)
+			require.NoError(t, err)
+			for _, p := range netDevQueueProbes {
+				_, ok := enabled[manager.ProbeIdentificationPair{EBPFFuncName: p, UID: probeUID}]
+				assert.False(t, ok, "probe %s with natFromConntrack", p)
 			}
 		})
 	}

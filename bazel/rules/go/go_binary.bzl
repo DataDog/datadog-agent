@@ -46,9 +46,9 @@ _GODEBUG_DEFAULT = "tlsmlkem=0"
 def dd_agent_go_binary(
         name,
         gotags = None,
-        exact_gotags = None,
         agent_version = None,
         x_defs = None,
+        disable_inlining = False,
         **kwargs):
     """Wrapper around go_binary that injects Datadog Agent version x_defs.
 
@@ -63,10 +63,12 @@ def dd_agent_go_binary(
       name: target name
       gotags: Base set of gotags for this binary. COMMON tags are added, and
               per-platform adjustments are made.
-      exact_gotags: Like gotags, but if this is specified, no other tag sets are added.
       agent_version: overrides pkg/version.AgentVersion and AgentVersionURLSafe (URL-safe
                      encoded) instead of deriving them from PACKAGE_VERSION/release.json.
       x_defs: Additional x_defs. The values undergo variable expansion.
+      disable_inlining: If True, compile the binary and all of its transitive Go
+                        dependencies (including stdlib) with `-l` (`-gcflags=all=-l`)
+                        to reduce binary size.
       **kwargs: arguments to be forwarded to go_binary.
     """
     common = compute_version_variables()
@@ -101,20 +103,20 @@ def dd_agent_go_binary(
             "//conditions:default": False,
         })
 
-    if exact_gotags:
-        # this might be select()'ed by platform. It is up to the user to sort it.
-        kwargs["gotags"] = exact_gotags
-    else:
-        gotags = gotags or set()
-        kwargs["gotags"] = select({
-            "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
-            "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
-            "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
-            "//:windows_x86_64": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
-            "//conditions:default": sorted(COMMON_TAGS | gotags),
-        })
+    gotags = gotags or set()
+    kwargs["gotags"] = select({
+        "@platforms//os:macos": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - DARWIN_EXCLUDED_TAGS),
+        "//packages/agent:linux_fips": sorted(COMMON_TAGS | gotags | FIPS_TAGS),
+        "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
+        "//:windows_x86_64": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
+        "//conditions:default": sorted(COMMON_TAGS | gotags),
+    }) + select({
+        "//bazel/rules/go:e2e_coverage_enabled": ["e2ecoverage"],
+        "//conditions:default": [],
+    })
 
-    go_binary(
+    binary_rule = _no_inline_go_binary if disable_inlining else go_binary
+    binary_rule(
         name = name,
         gc_linkopts = kwargs.pop("gc_linkopts", []) + select({
             # Set at link time, unlike the rpaths that packaging rewrites with patchelf: a pure-Go binary, from Go's
@@ -144,4 +146,11 @@ unstripped_go_binary, _unstripped_go_binary_internal = with_cfg(
 ).set(
     "strip",
     "never",
+).build()
+
+_no_inline_go_binary, _ = with_cfg(
+    go_binary,
+).extend(
+    Label("@rules_go//go/config:gc_goopts"),
+    ["-l"],
 ).build()

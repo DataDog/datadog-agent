@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	fleetcatalog "github.com/DataDog/datadog-agent/pkg/fleet/catalog"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/stretchr/testify/assert"
@@ -90,10 +91,12 @@ func TestArtifactResolverResolveReusesValidArtifact(t *testing.T) {
 
 	first, err := resolver.Resolve(context.Background(), descriptor)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, first.Release()) }()
 	second, err := resolver.Resolve(context.Background(), descriptor)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, second.Release()) }()
 
-	assert.Equal(t, first, second)
+	assert.Equal(t, first.Directory, second.Directory)
 	assert.Equal(t, filepath.Join(cacheRoot, "artifacts", descriptor.Package, artifactDigestIDPrefix+descriptor.SHA256, materializer.materializationID), first.Directory)
 	assert.Equal(t, 1, materializer.materializationCount())
 }
@@ -106,16 +109,19 @@ func TestArtifactResolverResolveRepairsInvalidArtifact(t *testing.T) {
 
 	artifact, err := resolver.Resolve(context.Background(), descriptor)
 	require.NoError(t, err)
+	// A leased artifact is never repaired, so release it before corrupting it.
+	require.NoError(t, artifact.Release())
 	require.NoError(t, os.Remove(filepath.Join(artifact.ScriptDirectory(), "run.sh")))
 
 	repaired, err := resolver.Resolve(context.Background(), descriptor)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, repaired.Release()) }()
 	assert.Equal(t, artifact.Directory, repaired.Directory)
 	assert.Equal(t, 2, materializer.materializationCount())
 }
 
 func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
-	client := &testCatalogRCClient{}
+	client := rcmock.New()
 	catalog, err := NewRemoteCatalog(client, testCatalogProduct)
 	require.NoError(t, err)
 	materializer := &testPackageMaterializer{materializationID: "test-layout"}
@@ -140,7 +146,7 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 		{"cached upgrade", []fleetcatalog.Package{newerLatest, older}, newer, 2},
 		{"rollback", []fleetcatalog.Package{newer, olderLatest}, older, 2},
 	}
-	artifacts := make(map[string]LocalArtifact)
+	directories := make(map[string]string)
 	for _, step := range steps {
 		t.Run(step.name, func(t *testing.T) {
 			status := applyRemoteCatalog(t, client, fleetcatalog.Catalog{Packages: step.packages})
@@ -153,15 +159,16 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 
 			artifact, err := resolver.Resolve(context.Background(), descriptor)
 			require.NoError(t, err)
+			require.NoError(t, artifact.Release())
 			require.Equal(t, step.materializes, materializer.materializationCount())
-			for digest, cached := range artifacts {
+			for digest, directory := range directories {
 				if digest == descriptor.SHA256 {
-					require.Equal(t, cached, artifact)
+					require.Equal(t, directory, artifact.Directory)
 				} else {
-					require.NotEqual(t, cached.Directory, artifact.Directory)
+					require.NotEqual(t, directory, artifact.Directory)
 				}
 			}
-			artifacts[descriptor.SHA256] = artifact
+			directories[descriptor.SHA256] = artifact.Directory
 		})
 	}
 }
@@ -174,12 +181,14 @@ func TestArtifactResolverResolveTreatsFQNCaseInsensitively(t *testing.T) {
 
 	artifact, err := resolver.Resolve(context.Background(), descriptor)
 	require.NoError(t, err)
+	defer func() { require.NoError(t, artifact.Release()) }()
 
 	lowercaseDescriptor := descriptor
 	lowercaseDescriptor.FQN = strings.ToLower(descriptor.FQN)
 	resolved, err := resolver.Resolve(context.Background(), lowercaseDescriptor)
 	require.NoError(t, err)
-	assert.Equal(t, artifact, resolved)
+	defer func() { require.NoError(t, resolved.Release()) }()
+	assert.Equal(t, artifact.Directory, resolved.Directory)
 	assert.Equal(t, 1, materializer.materializationCount())
 }
 
@@ -191,7 +200,7 @@ func TestArtifactResolverResolveDoesNotPublishFailedMaterialization(t *testing.T
 
 	artifact, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
 	require.ErrorIs(t, err, materializeErr)
-	assert.Empty(t, artifact)
+	assert.Nil(t, artifact)
 }
 
 func TestArtifactResolverResolveValidatesDescriptor(t *testing.T) {
@@ -202,6 +211,41 @@ func TestArtifactResolverResolveValidatesDescriptor(t *testing.T) {
 	_, err = resolver.Resolve(context.Background(), Descriptor{FQN: "com.datadoghq.authoredscripts.testAction"})
 	require.ErrorContains(t, err, "package is required")
 	assert.Equal(t, 0, materializer.materializationCount())
+}
+
+func TestArtifactResolverEvictsLeastRecentlyUsedAfterDownload(t *testing.T) {
+	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
+	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
+	require.NoError(t, err)
+
+	first, err := resolver.Resolve(context.Background(), testArtifactDescriptor())
+	require.NoError(t, err)
+	require.NoError(t, first.Release())
+	// Budget the cache for exactly one package.
+	result, err := resolver.store.Prune(context.Background(), resolver.maxCacheBytes)
+	require.NoError(t, err)
+	resolver.maxCacheBytes = result.RemainingBytes
+
+	// Downloading a second package goes over budget and evicts the idle first one.
+	second, err := resolver.Resolve(context.Background(), secondArtifactDescriptor())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, second.Release()) }()
+	_, err = os.Stat(first.Directory)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(second.Directory)
+	require.NoError(t, err)
+	assert.Equal(t, 2, materializer.materializationCount())
+}
+
+func secondArtifactDescriptor() Descriptor {
+	const digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	return Descriptor{
+		FQN:     "com.datadoghq.authoredscripts.secondAction",
+		Package: "com.datadoghq.authoredscripts.secondaction",
+		Version: "1.0.0",
+		URL:     "oci://registry.example.test/authored-script@sha256:" + digest,
+		SHA256:  digest,
+	}
 }
 
 func testArtifactDescriptor() Descriptor {

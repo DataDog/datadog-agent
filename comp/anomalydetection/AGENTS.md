@@ -15,6 +15,7 @@ Handle → Storage → Detect → Correlate → Report
 ```
 comp/anomalydetection/
   internal/logsfilter/     ← shared severity bucketing + rate limiting
+  internal/servicefilter/  ← zero-allocation service and untagged ingest policy filter
   severityevents/
     def/                 ← Subscriber contract + severity event types (own go.mod)
     impl/                ← Dispatcher: one listener, cooldown, filtering
@@ -23,7 +24,7 @@ comp/anomalydetection/
     fx/                  ← production Fx wiring (python build tag)
     fx/fx_noop.go        ← IoT / !python stub
     impl/                ← engine, detectors, correlators, extractors
-      logsignature/      ← log signatures for the log metrics extractor
+      logsignature/      ← bounded shared-tokenizer cache for the log metrics extractor
       patterns/          ← log tokenizer/clusterer subpackage
     scenarios/           ← replay scenario directories (testbench)
   logssource/
@@ -173,6 +174,12 @@ current level, new dispatchers also start at `Low`, so the first observed
 `Medium`/`High` level emits a real escalation instead of being treated as a
 pure seed.
 
+For a Medium or High escalation, `Timestamp` is when the hold starts and
+`HistoricalTimestamp` is the score's crossing when known. If replay discovers
+a distinct historical period, it acts at the current advance. Each dispatcher
+uses its own cooldown and renews the hold for a matching discovery without
+notifying its listener again. High takes priority over Medium.
+
 `observer.Component.SubscribeSeverityEvents` structurally satisfies
 `severityevents/def`'s `Subscriber` interface (same method signature), so any
 caller holding an `observer.Component` can be passed directly wherever a
@@ -228,11 +235,17 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | Key | Default | Purpose |
 |-----|---------|---------|
 | `anomaly_detection.reporting.events.enabled` | `false` | Active gate for Datadog event reporting |
+| `anomaly_detection.anomaly_scorer.anomaly_reordering_window` | `0s` | How far late evidence can revise the scorer's history; zero disables replay |
+| `anomaly_detection.anomaly_scorer.late_anomaly_behavior` | `clamp` | Score older late evidence at the oldest replayable second (the next unscored second if replay is disabled), or drop it with `ignore` |
 | `anomaly_detection.anomaly_scorer.dry_run.enabled` | `false` | Active gate for scorer telemetry without scorer outputs |
 | `anomaly_detection.anomaly_scorer.output.correlation_event_threshold` | `high` | Lowest scorer severity that opens a correlation episode (`medium` or `high`) |
 | `anomaly_detection.metrics.enabled` | `true` | External metric ingestion at handles |
 | `anomaly_detection.metrics.allowed_types` | `[]` | Allowed metric types for external and log-derived metrics (`[]` = all) |
 | `anomaly_detection.metrics.processing_rules` | `[]` | Ordered metric filter rules (source/name/tags) |
+| `anomaly_detection.ingest.default_service_policy` | `allow` | Default ingest policy for tagged services (`allow` or `block`) |
+| `anomaly_detection.ingest.allowed_services` | `[]` | Allowed `service:<name>` values when `default_service_policy` is `block` |
+| `anomaly_detection.ingest.blocked_services` | `[]` | Blocked `service:<name>` values when `default_service_policy` is `allow` |
+| `anomaly_detection.ingest.untagged_policy` | `inherit` | Policy for metrics without a `service:<name>` tag (`inherit`, `allow`, or `block`) |
 | `anomaly_detection.recording.enabled` | `false` | Enables Parquet recording in tagged Agent builds |
 | `anomaly_detection.recording.only` | `true` | With an active recorder, record metrics and logs without analysis |
 | `anomaly_detection.recording.flush_interval` | `60s` | Duration passed to the writer backend; `0s` uses `60s` |
@@ -252,6 +265,10 @@ Keys below are declared in the main config schema (`pkg/config/schema/yaml/`).
 | `anomaly_detection.storage.point_retention` | derived | Per-series retention; `0s` derives it from enabled detector windows |
 | `anomaly_detection.storage.inactive_series_ttl` | `5m` | Evict non-telemetry series inactive for this long; `0` disables inactivity eviction |
 | `anomaly_detection.storage.inactive_series_check_interval` | `5m` | Advance-time interval between inactivity scans; `0` disables inactivity eviction |
+
+Kubernetes pods can also dynamically add or block services via `ad.datadoghq.com/anomaly_detection`
+(`{"ingest": {"policy": "allow"|"block", "services": ["..."]}}`), watched by `observer` via
+`workloadmeta` and `tagger`.
 
 Per-source log rate limits and min severity live under
 `anomaly_detection.logs.{internal,kubelet,containers}.*`.
@@ -276,7 +293,7 @@ dda inv test --targets=./comp/anomalydetection/reporter/impl/
 dda inv test --targets=./comp/anomalydetection/logssource/impl/
 ```
 
-Benchmarks: `dda inv test --targets=./comp/anomalydetection/observer/impl/ -- -bench=.`
+Benchmarks: `dda inv test --targets=./comp/anomalydetection/observer/impl/ --test-args=-test.bench=.`
 
 ## Sub-Guides
 

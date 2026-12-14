@@ -63,6 +63,10 @@ var (
 		"kafka.replication.unclean_leader_elections.rate": {},
 		"kafka.log.flush_rate.rate":                       {},
 	}
+	metricsWithoutUnits = map[string]struct{}{
+		// Shared with Agent checks (nanocore); kubeletstats uses {cpu}.
+		"container.cpu.usage": {},
+	}
 )
 
 // inferDeltaInterval calculates the interval for Datadog counts from OTLP delta sums.
@@ -397,6 +401,26 @@ func tagsFromDimensions(dims map[string]string) []string {
 	return tags
 }
 
+// consumeContainerSource reports the container a host-attributed resource
+// describes as the tag set [<container identity>..., host:<host>], so the
+// consumer can emit otel.datadog_exporter.metrics.running.container. It's
+// called in addition to ConsumeHost, never instead of it. Serverless sources
+// don't reach it: they already have their own running metrics.
+func consumeContainerSource(consumer Consumer, rattrs pcommon.Map, host string) {
+	if host == "" {
+		return
+	}
+	c, ok := consumer.(TagSetConsumer)
+	if !ok {
+		return
+	}
+	tags, ok := attributes.ContainerIdentityTagsFromAttributes(rattrs)
+	if !ok {
+		return
+	}
+	c.ConsumeTagSet("container", append(tags, "host:"+host))
+}
+
 func consumeGCPServerlessSource(consumer Consumer, src source.Source) {
 	c, ok := consumer.(TagSetConsumer)
 	if !ok {
@@ -548,7 +572,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 
 		var host string
 		if src.Kind == source.HostnameKind {
-			host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			host = src.SourceIdentifier.Primary
 			// Don't consume the host yet, first check if we have any nonAPM metrics.
 		}
 
@@ -647,6 +671,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})
@@ -681,7 +706,7 @@ func (t *defaultTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if t.cfg.withUnits {
+	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
 		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
 			baseDims.unit = unit
 		}

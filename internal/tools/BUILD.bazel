@@ -8,6 +8,12 @@ go_shim(
     tool = "@com_github_golangci_golangci_lint_v2//cmd/golangci-lint",
 )
 
+alias(
+    name = "ast-grep",
+    actual = "@multitool//tools/ast-grep",
+    visibility = ["//visibility:public"],
+)
+
 go_shim(
     name = "gotestsum",
     tool = "@tools_gotest_gotestsum//:gotestsum",
@@ -31,6 +37,12 @@ go_shim(
 go_shim(
     name = "wwhrd",
     tool = "@com_github_frapposelli_wwhrd//:wwhrd",
+)
+
+alias(
+    name = "test2json",
+    actual = "//internal/tools/test2json",
+    visibility = ["//visibility:public"],
 )
 
 pkg_files(
@@ -81,5 +93,18 @@ pkg_files(
 pkg_install(
     name = "install_gotestsum_linux_x86_64",
     srcs = [":gotestsum_linux_x86_64_exe"],
+    tags = ["manual"],
+)
+
+pkg_files(
+    name = "pigz_exe",
+    srcs = ["@pigz"],
+    attributes = pkg_attributes(mode = "0755"),
+    tags = ["manual"],
+)
+
+pkg_install(
+    name = "install_pigz",
+    srcs = [":pigz_exe"],
     tags = ["manual"],
 )

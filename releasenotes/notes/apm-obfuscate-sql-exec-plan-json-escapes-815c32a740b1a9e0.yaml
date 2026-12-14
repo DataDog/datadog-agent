@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    APM: Fix SQL execution plan obfuscation skipping SQL values that contain
+    JSON escapes such as ``\/`` or surrogate pairs, which left their
+    literals in the plan. The obfuscated values are now always written as
+    valid JSON strings.

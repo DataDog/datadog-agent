@@ -11,6 +11,7 @@ generate_module_bazel(
     strip_prefix = "libpcap-%s" % VERSION,
     tags = ["manual"],
     url = "https://www.tcpdump.org/release/libpcap-%s.tar.xz" % VERSION,
+    version = VERSION,
 )
 
 write_source_file(

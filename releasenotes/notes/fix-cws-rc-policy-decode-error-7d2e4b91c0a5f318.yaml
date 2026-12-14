@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    CWS: A Remote Configuration policy that cannot be decoded as YAML no
+    longer makes the process exit during policy reload. The policy is
+    reported with an error apply status and the remaining policies are
+    loaded.

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
 
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV1"
@@ -54,11 +55,6 @@ const (
 )
 
 var (
-	defaultWorkspaceEnvVars = map[string]string{
-		"PULUMI_DISABLE_AUTOMATIC_PLUGIN_ACQUISITION": "true",
-		"PULUMI_SKIP_UPDATE_CHECK":                    "true",
-	}
-
 	stackManager     *StackManager
 	initStackManager sync.Once
 )
@@ -382,7 +378,9 @@ func (sm *StackManager) destroyStack(ctx context.Context, stackID string, stack 
 	for {
 		downCount++
 		destroyContext, cancel := context.WithTimeout(ctx, defaultStackDestroyTimeout)
+		now := time.Now()
 		_, destroyErr = stack.Destroy(destroyContext, progressStreamsDestroyOption, optdestroy.DebugLogging(loggingOptions))
+		fmt.Fprintf(logger, "Stack destroy took %v at attempt %v\n", time.Since(now), downCount)
 		cancel()
 		if destroyErr == nil {
 			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : success on Pulumi stack destroy", stackID), "", []string{"operation:destroy", "result:ok", "stack:" + stack.Name(), fmt.Sprintf("retries:%d", downCount)})
@@ -390,11 +388,10 @@ func (sm *StackManager) destroyStack(ctx context.Context, stackID string, stack 
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(destroyContext)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
-			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack destroy", stackID), "", []string{"operation:destroy", "stack:" + stack.Name()})
+		if errors.Is(destroyContext.Err(), context.DeadlineExceeded) {
 			fmt.Fprint(logger, "Timeout during stack destroy, trying to cancel stack's operation\n")
 			err := cancelStack(stack, defaultStackCancelTimeout)
+			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack destroy", stackID), "", []string{"operation:destroy", "stack:" + stack.Name()})
 			if err != nil {
 				fmt.Fprintf(logger, "Giving up on error during attempt to cancel stack operation: %v\n", err)
 				return err
@@ -402,7 +399,10 @@ func (sm *StackManager) destroyStack(ctx context.Context, stackID string, stack 
 		}
 
 		sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack destroy", stackID), destroyErr.Error(), []string{"operation:destroy", "result:fail", "stack:" + stack.Name(), fmt.Sprintf("retries:%d", downCount)})
-
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "Giving up on error during stack destroy, as %v: %v\n", context.Cause(ctx), destroyErr)
+			return destroyErr
+		}
 		if downCount > stackDestroyMaxRetry {
 			fmt.Fprintf(logger, "Giving up on error during stack destroy: %v\n", destroyErr)
 			return destroyErr
@@ -432,15 +432,19 @@ func (sm *StackManager) removeStack(ctx context.Context, stackID string, stack *
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(removeContext)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
+		if errors.Is(removeContext.Err(), context.DeadlineExceeded) {
 			sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack remove", stackID), "", []string{"operation:remove", "stack:" + stack.Name()})
 			fmt.Fprint(logger, "Timeout during stack remove\n")
-			continue
+			if ctx.Err() == nil {
+				continue
+			}
 		}
 
 		sendEventToDatadog(ddEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack remove", stackID), err.Error(), []string{"operation:remove", "result:fail", "stack:" + stack.Name(), fmt.Sprintf("retries:%d", removeCount)})
-
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "[WARNING] Giving up on error during stack remove, as %v: %v\nThe stack resources are destroyed, but we failed removing the stack state.\n", context.Cause(ctx), err)
+			return err
+		}
 		if removeCount > stackRemoveMaxRetry {
 			fmt.Fprintf(logger, "[WARNING] Giving up on error during stack remove: %v\nThe stack resources are destroyed, but we failed removing the stack state.\n", err)
 			return err
@@ -529,11 +533,10 @@ func (sm *StackManager) getStack(ctx context.Context, name string, deployFunc pu
 		}
 
 		// handle timeout
-		contextCauseErr := context.Cause(upCtx)
-		if errors.Is(contextCauseErr, context.DeadlineExceeded) {
-			sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack up", name), "", []string{"operation:up", "stack:" + stack.Name()})
+		if errors.Is(upCtx.Err(), context.DeadlineExceeded) {
 			fmt.Fprint(logger, "Timeout during stack up, trying to cancel stack's operation\n")
 			err = cancelStack(stack, params.CancelTimeout)
+			sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : timeout on Pulumi stack up", name), "", []string{"operation:up", "stack:" + stack.Name()})
 			if err != nil {
 				fmt.Fprintf(logger, "Giving up on error during attempt to cancel stack operation: %v\n", err)
 				return stack, upResult, err
@@ -541,6 +544,10 @@ func (sm *StackManager) getStack(ctx context.Context, name string, deployFunc pu
 		}
 
 		retryStrategy, changedOpts := sm.GetRetryStrategyFrom(upError, upCount)
+		if ctx.Err() != nil {
+			fmt.Fprintf(logger, "Not retrying stack up, as %v\n", context.Cause(ctx))
+			retryStrategy = NoRetry
+		}
 		sendEventToDatadog(params.DatadogEventSender, fmt.Sprintf("[E2E] Stack %s : error on Pulumi stack up", name), upError.Error(), []string{"operation:up", "result:fail", fmt.Sprintf("retry:%s", retryStrategy), "stack:" + stack.Name(), fmt.Sprintf("retries:%d", upCount)})
 
 		switch retryStrategy {
@@ -601,12 +608,22 @@ func buildWorkspace(ctx context.Context, profile runner.Profile, stackName strin
 		return nil, fmt.Errorf("unable to create temporary folder at: %s, err: %w", workspaceStackDir, err)
 	}
 
+	pulumiHome, err := home.Prepare()
+	if err != nil {
+		return nil, err
+	}
+	pulumiCommand, err := auto.NewPulumiCommand(&auto.PulumiCommandOptions{Root: pulumiHome, SkipVersionCheck: true})
+	if err != nil {
+		return nil, err
+	}
+
 	fmt.Printf("Creating workspace for stack: %s at %s\n", stackName, workspaceStackDir)
 	return auto.NewLocalWorkspace(ctx,
+		auto.Pulumi(pulumiCommand),
 		auto.Project(project),
 		auto.Program(runFunc),
 		auto.WorkDir(workspaceStackDir),
-		auto.EnvVars(defaultWorkspaceEnvVars),
+		auto.EnvVars(map[string]string{"PULUMI_DISABLE_AUTOMATIC_PLUGIN_ACQUISITION": "true"}),
 	)
 }
 

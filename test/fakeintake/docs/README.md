@@ -4,7 +4,7 @@ Exposes a catch-all API for Datadog Agent POST requests.
 
 ## Requirements
 
-- [Golang 1.26](https://go.dev/dl/)
+- [Golang](https://go.dev/dl/), at the version in the repository's [`.go-version`](../../../.go-version) file
 
 ## How to run
 
@@ -62,9 +62,10 @@ dda inv fakeintake.build
 cd $DATADOG_ROOT/datadog-agent/test/fakeintake
 ```
 
-2. Build and run a new container image
+2. Build and load a new container image, then run it
 
 ```bash
+bazel run //test/fakeintake:load
 docker compose up --force-recreate
 ```
 

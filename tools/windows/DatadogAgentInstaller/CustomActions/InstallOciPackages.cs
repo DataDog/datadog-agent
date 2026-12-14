@@ -50,7 +50,7 @@ namespace Datadog.CustomActions
             return string.IsNullOrEmpty(fleetInstall) || fleetInstall != "1";
         }
 
-        private Dictionary<string, string> InstallerEnvironmentVariables()
+        internal Dictionary<string, string> InstallerEnvironmentVariables()
         {
             var env = new Dictionary<string, string>();
 
@@ -61,9 +61,12 @@ namespace Datadog.CustomActions
             {
                 env["DD_REMOTE_UPDATES"] = _remoteUpdates;
             }
-            if (!string.IsNullOrEmpty(_apiKey))
+            var apiKeyFromConfig = _session.Property("APIKEY_FROM_CONFIG") == "1";
+            if (apiKeyFromConfig || !string.IsNullOrEmpty(_apiKey))
             {
-                env["DD_API_KEY"] = _apiKey;
+                // Keep the existing YAML key instead of overwriting it with an imported value.
+                // Clear any inherited DD_API_KEY as well when there is no explicit override.
+                env["DD_API_KEY"] = apiKeyFromConfig ? "" : _apiKey;
             }
             if (!string.IsNullOrEmpty(_site))
             {

@@ -16,9 +16,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/embedded"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/processmanager"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/symlink"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry"
@@ -29,6 +32,13 @@ import (
 var datadogAgentPackage = hooks{
 	preRemove:   preRemoveDatadogAgent,
 	postInstall: postInstallDatadogAgent,
+
+	preStartExperiment:   preStartExperimentDatadogAgent,
+	prePromoteExperiment: prePromoteExperimentDatadogAgent,
+
+	postStartConfigExperiment:   postStartConfigExperimentDatadogAgent,
+	preStopConfigExperiment:     preStopConfigExperimentDatadogAgent,
+	postPromoteConfigExperiment: postPromoteConfigExperimentDatadogAgent,
 }
 
 // datadogAgentLaunchdJobs are the launchd jobs of the Agent package, in the shape of
@@ -40,22 +50,51 @@ type datadogAgentLaunchdJobs struct {
 	LaunchdJobsStable []string
 }
 
+// agentJob is the core Agent's launchd job.
+const agentJob = "com.datadoghq.agent"
+
+// installerJob is the root installer daemon, which drives experiments. It is loaded last, once the
+// Agent it reports on is up.
+//
+// A configuration experiment swaps it too, so the daemon runs under the experiment configuration
+// like the Agent. It is a child of the experiment Agent, as on Linux
+// (datadog-agent-installer.service.tmpl): the unit supervisor (unit_supervisor_darwin.go), which
+// runs outside both daemon jobs, replaces it once the installer command that asked for the swap has
+// exited, so a hook never stops the daemon it runs in. A configuration experiment never changes the
+// installer binary -- version experiments are refused on macOS (preStartExperimentDatadogAgent) --
+// so both daemons and the supervisor know the same jobs the experiment swaps.
+const installerJob = "com.datadoghq.installer"
+
+// procmgrJob is the process manager. It is loaded first, so it is up before the processes it will
+// supervise. It has no experiment variant: a configuration experiment leaves it running on its
+// stable job, reading the stable configuration. When the experiment ends it is loaded again if
+// anything stopped it, and restarted on a promote so it reads the promoted configuration
+// (ensureProcmgr).
+const procmgrJob = "com.datadoghq.procmgr"
+
+// stableOnlyJobs are the jobs with no experiment variant, which an experiment leaves on their
+// stable definition. They are loaded before the others.
+var stableOnlyJobs = []string{procmgrJob}
+
+// agentJobs are the jobs the configuration experiment hooks swap themselves, in the order they are
+// loaded (and unloaded in reverse): every swapped job but the installer daemon.
+var agentJobs = []string{agentJob, "com.datadoghq.sysprobe", "com.datadoghq.data-plane"}
+
+// configExperimentJobs are every job a configuration experiment swaps, in the order they are
+// loaded. The installer daemon is last, so it is the last job to come back to the stable set.
+// Every job with an experiment definition in embedded/tmpl must be listed here:
+// TestExperimentJobsMatchTheEmbeddedDefinitions fails otherwise.
+var configExperimentJobs = append(slices.Clone(agentJobs), installerJob)
+
+// withoutJob returns labels without label, keeping the order.
+func withoutJob(labels []string, label string) []string {
+	return slices.DeleteFunc(slices.Clone(labels), func(l string) bool { return l == label })
+}
+
 // agentLaunchdJobs are the jobs the Agent package installs.
-//
-// The process manager is loaded first, so it is up before the processes it will supervise. It
-// is a stable job only: unlike on Linux, it will get no experiment variant, since a configuration
-// experiment swaps the Agent's own jobs, not the daemon that supervises them.
-//
-// The root installer daemon is loaded last, once the Agent it reports on is up.
 var agentLaunchdJobs = datadogAgentLaunchdJobs{
-	LaunchdMainJobStable: "com.datadoghq.agent",
-	LaunchdJobsStable: []string{
-		"com.datadoghq.procmgr",
-		"com.datadoghq.agent",
-		"com.datadoghq.sysprobe",
-		"com.datadoghq.data-plane",
-		"com.datadoghq.installer",
-	},
+	LaunchdMainJobStable: agentJob,
+	LaunchdJobsStable:    append(slices.Clone(stableOnlyJobs), configExperimentJobs...),
 }
 
 // ensureInstallerDataDir creates the installer's root-owned state directories. Indirected so the
@@ -79,6 +118,41 @@ var (
 	launchdJobDir = launchd.System.Dir()
 )
 
+// Indirected so the hook tests never touch the real install root.
+var (
+	writeProcmgrCatalog  = processmanager.WriteDarwinProcmgrCatalog
+	removeProcmgrCatalog = processmanager.RemoveDarwinProcmgrCatalog
+)
+
+// agentJobSet is the set the hooks swap, in the system domain. It excludes the installer daemon.
+func agentJobSet() launchd.JobSet {
+	return launchd.JobSet{Labels: agentJobs, Dir: launchdJobDir, Client: launchdClient()}
+}
+
+// installerJobSet is the installer daemon alone, in the system domain.
+func installerJobSet() launchd.JobSet {
+	return launchd.JobSet{Labels: []string{installerJob}, Dir: launchdJobDir, Client: installerLaunchdClient()}
+}
+
+// configExperimentJobSet is every job a configuration experiment swaps, in the system domain. Only
+// a process outside the installer daemon's job may swap it: see installerJob.
+func configExperimentJobSet() launchd.JobSet {
+	return launchd.JobSet{Labels: configExperimentJobs, Dir: launchdJobDir, Client: installerLaunchdClient()}
+}
+
+// installerBootoutSettleTimeout bounds how long a bootout of the installer daemon waits for it to
+// leave the domain. On SIGTERM the daemon first finishes the request it is handling, and launchd
+// only kills it once the ExitTimeOut in its definition (10 seconds,
+// com.datadoghq.installer.plist.tmpl) runs out.
+const installerBootoutSettleTimeout = 30 * time.Second
+
+// installerLaunchdClient is launchdClient, waiting long enough for the installer daemon to leave.
+func installerLaunchdClient() *launchd.Client {
+	client := launchdClient()
+	client.BootoutSettleTimeout = installerBootoutSettleTimeout
+	return client
+}
+
 // installStableJobs writes and loads the stable launchd job set from the embedded definitions.
 //
 // Every job is loaded even if an earlier one fails: the jobs do not depend on one another to load,
@@ -101,7 +175,7 @@ func installStableJobs(ctx HookContext) (err error) {
 
 // loadStableJob writes one stable job definition from the embedded copy and loads it.
 func loadStableJob(ctx context.Context, client *launchd.Client, label string) error {
-	definition, err := embedded.GetLaunchdJob(label)
+	definition, err := embedded.GetLaunchdJob(label, embedded.LaunchdStable)
 	if err != nil {
 		return fmt.Errorf("failed to read job definition %s: %w", label, err)
 	}
@@ -142,18 +216,26 @@ func postInstallDatadogAgent(ctx HookContext) error {
 
 // postInstallDMG is the post-install the .dmg's postinstall script delegates to
 // `installer postinst datadog-agent dmg`: setting up the account, directories, configuration,
-// application and links (setUpDMGInstall), registering the Agent as a package, loading the stable
-// job set, and installing the GUI LaunchAgents (startDMGGUI). If it fails, the script fails the
-// install.
+// application and links (setUpDMGInstall), writing the processes.d catalog, registering the Agent
+// as a package, loading the stable job set, and installing the GUI LaunchAgents (startDMGGUI). If
+// it fails, the script fails the install. The catalog is written first, so dd-procmgrd reads it
+// when its job loads. A catalog write error is only logged.
 //
 // Every step runs even if an earlier one fails, and in this order so the installer daemon finds its
 // directories and the package registered when it starts: a failed registration only leaves Fleet
 // without the Agent's version, and must not also leave the Agent stopped.
 func postInstallDMG(ctx HookContext) error {
 	var errs []error
+	collapseConfigExperiment(ctx)
+	// Whatever the rest of the set-up does: the experiment's deadline and supervisor are gone, so
+	// its configuration must not stay recorded as deployed with nothing to run or end it.
+	restExperimentConfig(ctx, defaultDmgLayout)
 	env := readInstallEnv(defaultDmgLayout)
 	if err := setUpDMGInstall(ctx, defaultDmgLayout); err != nil {
 		errs = append(errs, err)
+	}
+	if err := writeProcmgrCatalog(defaultDmgLayout.installDir); err != nil {
+		log.Warnf("failed to write the processes.d catalog: %v", err)
 	}
 	// The packages root holds the package entry the installer daemon reports the Agent from, and
 	// only root may write to it. Create it, or repair it, before the entry is registered below.
@@ -167,6 +249,7 @@ func postInstallDMG(ctx HookContext) error {
 	// could not be created, they are left unloaded and the hook fails, so the postinstall script
 	// fails the install instead of waiting on jobs that will never run.
 	if agentUserExists() {
+		unloadExperimentJobs(ctx)
 		if err := installStableJobs(ctx); err != nil {
 			errs = append(errs, err)
 		}
@@ -175,6 +258,38 @@ func postInstallDMG(ctx HookContext) error {
 	}
 	startDMGGUI(ctx, defaultDmgLayout, env)
 	return errors.Join(errs...)
+}
+
+// collapseConfigExperiment discards whatever is left of a configuration experiment before the
+// install, so running the post-install twice is harmless: it stops any helper an earlier version
+// left running, which would swap jobs back in under the install, and clears the deadline, so nothing
+// later takes the experiment the install discards for one still running. postInstallDMG then discards the experiment configuration (restExperimentConfig), and
+// unloadExperimentJobs stops the unit supervisor and the experiment jobs.
+//
+// On an upgrade, the .dmg's preinstall script already stops the helpers, but leaves the deadline;
+// this repeats the one and clears the other, also for a host the script did not run on or did not
+// finish on. Every step is allowed to fail.
+func collapseConfigExperiment(ctx HookContext) {
+	if err := stopSurvivingHelpers(ctx); err != nil {
+		log.Warnf("could not stop a surviving experiment helper: %v", err)
+	}
+	if err := experimentDeadline().Clear(); err != nil {
+		log.Warnf("could not clear the experiment deadline: %v", err)
+	}
+}
+
+// unloadExperimentJobs unloads and removes the experiment job set before the stable one is loaded,
+// so a host never ends up running both -- two Agents, or two installer daemons. Every step is
+// allowed to fail: an experiment job left behind is not loaded at boot.
+func unloadExperimentJobs(ctx HookContext) {
+	unloadUnitSupervisor(ctx)
+	jobs := configExperimentJobSet()
+	if err := jobs.Stop(ctx, launchd.Experiment); err != nil {
+		log.Warnf("could not unload the experiment jobs: %v", err)
+	}
+	if err := jobs.Remove(launchd.Experiment); err != nil {
+		log.Warnf("could not remove the experiment job definitions: %v", err)
+	}
 }
 
 // linkPackageEntry gives the Agent its entry in the package repository the shared installer code
@@ -321,6 +436,8 @@ func removeOtherEntries(dir string, keep ...string) {
 // The definitions are removed on an upgrade too: both install paths write every definition from
 // scratch, so nothing is lost.
 //
+// The processes.d entries are removed too, so a downgrade never inherits an entry it does not know.
+//
 // When the Agent is uninstalled rather than upgraded, as cmd/agent/macos/uninstall_mac_os.sh does
 // through `installer prerm datadog-agent dmg`, the rest of the install goes too (uninstallAgent).
 //
@@ -332,6 +449,24 @@ func removeOtherEntries(dir string, keep ...string) {
 func preRemoveDatadogAgent(ctx HookContext) error {
 	client := launchdClient()
 	var errs []error
+	// What is left of a configuration experiment is stopped before the jobs go away, as the
+	// post-install does on a reinstall. On an upgrade the .dmg's preinstall script has already
+	// stopped the helpers, and this only clears the deadline earlier than the post-install would.
+	collapseConfigExperiment(ctx)
+	// The unit supervisor first, so it does not read the experiment jobs going away as a failure.
+	// Then the experiment set: a leftover -exp job would otherwise keep running against a
+	// configuration that is about to be removed. Its definitions are not loaded at boot, so a job
+	// that can't be unloaded only leaves an unused file behind.
+	unloadUnitSupervisor(ctx)
+	experiment := configExperimentJobSet()
+	if err := experiment.Stop(ctx, launchd.Experiment); err != nil {
+		log.Warnf("failed to unload the experiment jobs: %v", err)
+		errs = append(errs, err)
+	}
+	if err := experiment.Remove(launchd.Experiment); err != nil {
+		log.Warnf("failed to remove the experiment job definitions: %v", err)
+		errs = append(errs, err)
+	}
 	for _, label := range slices.Backward(agentLaunchdJobs.LaunchdJobsStable) {
 		if err := client.Bootout(ctx, label); err != nil {
 			// As in loadStableJob, a job that can't be unloaded keeps its definition, so launchd is
@@ -344,6 +479,9 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 			log.Warnf("failed to remove job definition %s: %v", label, err)
 			errs = append(errs, fmt.Errorf("failed to remove job definition %s: %w", label, err))
 		}
+	}
+	if err := removeProcmgrCatalog(defaultDmgLayout.installDir); err != nil {
+		log.Warnf("failed to remove the processes.d catalog: %v", err)
 	}
 	if ctx.Upgrade {
 		return nil
@@ -397,6 +535,15 @@ var hostCommand = func(ctx context.Context, name string, args ...string) ([]byte
 	return telemetry.CommandContext(ctx, name, args...).Output()
 }
 
+// agentCommand runs a system command as the Agent's account, with no supplementary groups. It is
+// for the steps that act on that account's files by path, so a link it swaps in can only redirect
+// them to what it could already change. Indirected so the hook tests can run without it.
+var agentCommand = func(ctx context.Context, uid, gid int, name string, args ...string) ([]byte, error) {
+	cmd := telemetry.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	return cmd.Output()
+}
+
 // uninstallAgent stops the GUI for every logged-in user and removes what the install left besides
 // the LaunchDaemons: the LaunchAgents, the application, the links and the install root. Every step
 // is allowed to fail, so one missing piece doesn't stop the rest from going.
@@ -438,4 +585,86 @@ func loggedInUIDs(ctx context.Context) []string {
 		uids = append(uids, u.Uid)
 	}
 	return uids
+}
+
+// errVersionExperimentNotSupported is returned for a version experiment: nothing on macOS swaps the
+// running binaries yet, so with no hook to refuse it the installer would switch the experiment
+// pointer, restart nothing, and report the task as done.
+var errVersionExperimentNotSupported = errors.New("version experiments are not supported on macOS")
+
+// preStartExperimentDatadogAgent refuses a version experiment before the installer sets it, so the
+// package repository is left as it was and the task is reported as failed.
+func preStartExperimentDatadogAgent(_ HookContext) error {
+	return errVersionExperimentNotSupported
+}
+
+// prePromoteExperimentDatadogAgent refuses to promote a version experiment, for the same reason
+// preStartExperimentDatadogAgent refuses to start one.
+func prePromoteExperimentDatadogAgent(_ HookContext) error {
+	return errVersionExperimentNotSupported
+}
+
+// postStartConfigExperimentDatadogAgent performs post-start steps for the config experiment, as on
+// Linux (datadog_agent_linux.go): secure the experiment configuration, write the experiment jobs,
+// then start them. A failed start also discards the experiment configuration the installer
+// published, which the installer would otherwise leave reported as running.
+func postStartConfigExperimentDatadogAgent(ctx HookContext) (err error) {
+	defer func() {
+		if err == nil {
+			return
+		}
+		if discardErr := discardExperimentConfig(ctx); discardErr != nil {
+			err = fmt.Errorf("%w, and %w", err, discardErr)
+		}
+	}()
+	if err := secureExperimentConfig(ctx); err != nil {
+		return fmt.Errorf("could not secure the experiment configuration: %w", err)
+	}
+	if err := agentService.WriteExperiment(ctx); err != nil {
+		return err
+	}
+	if err := agentService.StartExperiment(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+// preStopConfigExperimentDatadogAgent performs pre-stop steps for the config experiment, as on
+// Linux.
+func preStopConfigExperimentDatadogAgent(ctx HookContext) error {
+	detachedCtx := context.WithoutCancel(ctx.Context)
+	ctx.Context = detachedCtx
+	if err := agentService.StopExperiment(ctx); err != nil {
+		return fmt.Errorf("failed to stop experiment unit: %s", err)
+	}
+	if err := agentService.RemoveExperiment(ctx); err != nil {
+		return fmt.Errorf("failed to remove experiment unit: %s", err)
+	}
+	return nil
+}
+
+// postPromoteConfigExperimentDatadogAgent performs post-promote steps for the config experiment, as
+// on Linux.
+func postPromoteConfigExperimentDatadogAgent(ctx HookContext) error {
+	detachedCtx := context.WithoutCancel(ctx.Context)
+	ctx.Context = detachedCtx
+	err := agentService.RestartStable(ctx)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+// runDatadogAgentPackageCommand dispatches the package commands a launchd job runs. Registered
+// into packageCommands in packages_darwin.go.
+func runDatadogAgentPackageCommand(ctx context.Context, command string) (err error) {
+	span, ctx := telemetry.StartSpanFromContext(ctx, command)
+	defer func() { span.Finish(err) }()
+
+	switch command {
+	case superviseUnitsCommand:
+		return superviseUnits(ctx)
+	default:
+		return fmt.Errorf("unknown package command: %s", command)
+	}
 }

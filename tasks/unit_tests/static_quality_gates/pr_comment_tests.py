@@ -235,6 +235,9 @@ class TestQualityGatesPrMessage(unittest.TestCase):
         self.assertIn('Change', body)
         self.assertIn('Size (prev', body)
         self.assertIn('Successful checks', body)
+        # Green result: the successful checks section is folded
+        self.assertIn('<details>\n<summary>Successful checks</summary>', body)
+        self.assertNotIn('<details open>', body)
         self.assertIn('gateA', body)
         self.assertIn('gateB', body)
         # Check dashboard link is present
@@ -612,6 +615,51 @@ class TestNonBlockingPrComment(unittest.TestCase):
         self.assertIn('⚠️', body)
         # Should contain the blocking failure message (since there's a blocking failure)
         self.assertIn('prevent', body)
+
+    @patch.dict(
+        'os.environ',
+        {
+            'CI_COMMIT_REF_NAME': 'pikachu',
+            'CI_COMMIT_BRANCH': 'sequoia',
+        },
+    )
+    @patch("tasks.static_quality_gates.pr_comment.pr_commenter")
+    def test_successful_checks_open_on_blocking_failure(self, pr_commenter_mock):
+        """With a blocking failure, the successful checks section stays open."""
+        from invoke import MockContext
+
+        c = MockContext()
+        gate_metric_handler = GateMetricHandler("main", "dev")
+        gate_metric_handler.metrics["gateB"] = {
+            "current_on_disk_size": 200 * 1024 * 1024,
+            "max_on_disk_size": 250 * 1024 * 1024,
+            "relative_on_disk_size": 10 * 1024 * 1024,  # +10 MiB (significant)
+            "current_on_wire_size": 100 * 1024 * 1024,
+            "max_on_wire_size": 125 * 1024 * 1024,
+            "relative_on_wire_size": 5 * 1024 * 1024,
+        }
+        mock_pr = MagicMock()
+        mock_pr.number = 12345
+        display_pr_comment(
+            c,
+            GateEvaluationResult(
+                verdicts=[
+                    GateVerdict(
+                        name='gateA',
+                        failure=GateFailureKind.AbsoluteLimitExceeded,
+                        blocking=True,
+                        message='size exceeded',
+                    ),
+                    GateVerdict(name='gateB', failure=None),
+                ],
+                has_blocking_failures=True,
+            ),
+            gate_metric_handler,
+            "ancestor123",
+            mock_pr,
+        )
+        body = pr_commenter_mock.call_args[1]['body']
+        self.assertIn('<details open>\n<summary>Successful checks</summary>', body)
 
 
 class TestExceptionBanner(unittest.TestCase):

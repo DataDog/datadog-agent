@@ -8,11 +8,16 @@ load(
     "pkg_files",
     "pkg_mkdirs",
 )
+load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
+load("//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dependencies")
+load("//bazel/rules/dd_strip:get_debug_symbols.bzl", "get_debug_symbols")
+load("//bazel/tools/healthcheck:gate.bzl", "healthcheck_gate")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "etc_dir")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -29,21 +34,43 @@ exports_files(
 )
 
 # IoT agent binary, installed to bin/agent/agent (same as the standard agent binary).
-pkg_files(
+agent_binary_for_package(
     name = "iot_agent_binary",
-    srcs = ["//cmd/iot-agent"],
-    attributes = pkg_attributes(mode = "755"),
     prefix = "bin/agent",
-    renames = {"//cmd/iot-agent": "agent"},
+    target = "//cmd/iot-agent",
+    target_compatible_with = select({
+        "//packages/agent:iot_flavor": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+dd_collect_dependencies(
+    name = "_collected_libs",
+    srcs = ["//cmd/iot-agent"],
+)
+
+pkg_filegroup(
+    name = "collected_libs",
+    srcs = [":_collected_libs"],
 )
 
 # Everything that lands under /opt/datadog-agent.
 pkg_filegroup(
     name = "all_files",
     srcs = [
+        ":collected_libs",
         ":dirs",
         ":iot_agent_binary",
     ],
+)
+
+project_license(
+    name = "project_license",
+    project = "iot-agent",
+    # The omnibus iot-agent project has historically not shipped these notices.
+    # This will be reviewed as the picture w.r.t. how we'll be handling licenses moving forward
+    # becomes clearer.
+    third_party_licenses = "",
 )
 
 # Gather licenses for all pieces of the distribution.
@@ -52,12 +79,19 @@ package_licenses(
     src = ":all_files",
 )
 
+healthcheck_gate(
+    name = "all_files_checked",
+    srcs = ":all_files",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # Everything here lands under //:install_dir (/opt/datadog-agent by default)
 pkg_filegroup(
     name = "everything",
     srcs = [
-        ":all_files",
+        ":all_files_checked",
         ":license_files",
+        ":project_license",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
@@ -93,6 +127,13 @@ forwards metrics from your applications as well as system services.
 See http://www.datadoghq.com/ for more information
 """
 
+get_debug_symbols(
+    name = "debug_symbols",
+    srcs = [":whole_distro"],
+    prefix = "{install_dir}/.debug",
+    tags = ["manual"],
+)
+
 dd_pkg_deb(
     name = "debian",
     srcs = [
@@ -101,6 +142,7 @@ dd_pkg_deb(
     ],
     out = "debian.deb",
     conflicts = ["datadog-agent"],
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     homepage = "http://www.datadoghq.com",
     # epoch 1
@@ -128,6 +170,7 @@ dd_pkg_rpm(
         "//conditions:default": ["//packages/iot/redhat:all_files"],
     }),
     conflicts = ["datadog-agent"],
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     epoch = "1",
     group = "System Environment/Daemons",
@@ -167,11 +210,14 @@ dd_pkg_rpm(
 #   mkdir "#{install_dir}/run/"
 #
 # The binary and example config are still copied into install_dir by hand in the
-# rb file (see the "Next steps" comment there), so this stays scoped to :dirs
-# until that transitional step is dropped.
+# rb file (see the "Next steps" comment there), so this only installs :dirs and
+# :license_files until that transitional step is dropped.
 pkg_install(
     name = "install",
-    srcs = [":dirs"],
+    srcs = [
+        ":dirs",
+        ":license_files",
+    ],
     destdir_flag = "//:install_dir",
 )
 

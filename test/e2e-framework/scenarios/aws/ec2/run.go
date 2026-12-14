@@ -25,8 +25,25 @@ import (
 // - outputs.Host (lightweight, for scenarios without test dependencies)
 // - environments.Host (full-featured, for test provisioners)
 func Run(ctx *pulumi.Context, awsEnv aws.Environment, env outputs.HostOutputs, params *Params) error {
+	localPackage, err := localPackageToInstall(awsEnv, params)
+	if err != nil {
+		return err
+	}
+	selection, err := hostSelectionFromEnvironment(awsEnv, localPackage)
+	if err != nil {
+		return err
+	}
+	instanceOptions, logs, err := applyHostSelection(params.instanceOptions, selection)
+	if err != nil {
+		return err
+	}
+	for _, line := range logs {
+		if err := ctx.Log.Info(line, nil); err != nil {
+			return err
+		}
+	}
 
-	host, err := NewVM(awsEnv, params.Name, params.instanceOptions...)
+	host, err := NewVM(awsEnv, params.Name, instanceOptions...)
 	if err != nil {
 		return err
 	}
