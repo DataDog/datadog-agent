@@ -1,0 +1,30 @@
+# 30 pods of 1 GiB on the worker node of the dense-node-oom profile: the kubelet lets them request about
+# all of the VM's 32 GB (t3.2xlarge), which also runs the control plane and fakeintake, so together they
+# exhaust it. Each uses 32 MiB above its request: less than the Agent's containers, which request a few
+# dozen MiB and use a hundred or more, as on staging's dense nodes. With another instance type, scale the
+# replicas to the VM's memory in GiB, minus 2.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memhog
+  labels: {app: memhog}
+spec:
+  replicas: 30
+  selector:
+    matchLabels: {app: memhog}
+  template:
+    metadata:
+      labels: {app: memhog}
+    spec:
+      nodeSelector:
+        staging-lite/profile: dense-node-oom
+      containers:
+      - name: memhog
+        image: ${IMAGE}
+        env:
+        - {name: HOLD_MIB, value: "1056"}
+        - {name: RAMP_MIB_PER_SEC, value: "32"}
+        resources:
+          # A request under the usage and no limit: Burstable, like the services of a dense node, so the
+          # pods share the node's memory rather than each being killed in its own cgroup.
+          requests: {cpu: 50m, memory: 1Gi}
