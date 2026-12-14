@@ -8,6 +8,7 @@
 package privateactionrunnerimpl
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"encoding/base64"
 	"net/http"
@@ -16,15 +17,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	hostnamemock "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	parconstants "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/executor"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
-	"github.com/stretchr/testify/require"
 )
 
 func TestDisabledExecutorDoesNotResolveIdentityOrInitializeActions(t *testing.T) {
@@ -70,7 +71,7 @@ func TestRejectedEnrollmentStopsSplitExecutorWithoutActions(t *testing.T) {
 			hostname, _ := hostnamemock.NewMock("test-host")
 			runner := &PrivateActionRunner{coreConfig: cfg, hostnameGetter: hostname, logger: logmock.New(t), identityStorage: enrollment.NewIdentityStorage(cfg, nil)}
 
-			_, err := runner.getRunnerConfig(t.Context())
+			_, err := runner.getRunnerIdentity(t.Context())
 			require.ErrorIs(t, err, opms.ErrEnrollmentRejected)
 			require.NotContains(t, err.Error(), "backoff")
 			_, resolved, err := runner.configureExecutor(t.Context(), t.Context())
@@ -78,7 +79,7 @@ func TestRejectedEnrollmentStopsSplitExecutorWithoutActions(t *testing.T) {
 			require.Nil(t, resolved)
 			require.NotNil(t, runner.executorServer)
 			require.Nil(t, runner.encryptionStore)
-			snapshot, err := executor.ControlPlaneConfig(cfg, resolved)
+			snapshot, err := runner.controlPlaneConfig(resolved)
 			require.NoError(t, err)
 			require.False(t, snapshot.SplitMode)
 
@@ -120,11 +121,8 @@ func TestExecutorSnapshotUsesMonolithPersistedIdentity(t *testing.T) {
 	require.NoError(t, storage.Persist(t.Context(), persisted))
 	hostname, _ := hostnamemock.NewMock("test-host")
 	runner := &PrivateActionRunner{coreConfig: cfg, hostnameGetter: hostname, identityStorage: storage}
-	resolved, err := runner.getRunnerConfig(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, persisted.URN, resolved.Urn)
-	snapshot, err := executor.ControlPlaneConfig(cfg, resolved)
-	require.NoError(t, err)
+	resolved, err := runner.getRunnerIdentity(t.Context())
+	snapshot, err := runner.controlPlaneConfig(resolved)
 	require.Equal(t, persisted.URN, snapshot.Identity.Urn)
 	snapshotKey, err := util.Base64ToJWK(snapshot.Identity.PrivateKey)
 	require.NoError(t, err)

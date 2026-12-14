@@ -5,6 +5,7 @@ go_library(
     name = "bundles",
     srcs = [
         "registry.go",
+        "registry_deps.go",
         "registry_kubeapiserver.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles",
@@ -74,7 +75,10 @@ go_library(
 
 dd_agent_go_test(
     name = "bundles_test",
-    srcs = ["registry_test.go"],
+    srcs = [
+        "registry_config_test.go",
+        "registry_test.go",
+    ],
     embed = [":bundles"],
     gotags_sets = [[
         "cel",
@@ -84,7 +88,10 @@ dd_agent_go_test(
     ]],
     deps = [
         "//pkg/config/remote/client/mock",
+        "//pkg/privateactionrunner",
         "//pkg/privateactionrunner/adapters/config",
+        "//pkg/privateactionrunner/adapters/config/mock",
+        "//pkg/privateactionrunner/bundles/remoteaction",
         "//pkg/privateactionrunner/types",
         "//pkg/remoteconfig/state",
         "@com_github_stretchr_testify//assert",

@@ -8,6 +8,8 @@
 package runners
 
 import (
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
+
 	"testing"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -25,17 +27,15 @@ func TestWorkflowTaskExecutorRejectsAuthoredScriptOnClusterAgent(t *testing.T) {
 		actionName   = "addRepo"
 		executionFQN = "com.datadoghq.authoredscripts.helm.addRepo"
 	)
-	registry, err := privatebundles.NewRegistry(&config.Config{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	registry, err := privatebundles.NewRegistry(config.New(parconfigmock.New(nil)), privatebundles.RegistryDeps{})
 	require.NoError(t, err)
 	require.NotNil(t, registry.GetBundle(publicBundle))
 	require.Nil(t, registry.GetBundle("com.datadoghq.authoredscripts.helm"))
 
 	executor := &WorkflowTaskExecutor{
-		registry: registry,
-		config: &config.Config{
-			ActionsAllowlist: map[string]sets.Set[string]{publicBundle: sets.New(actionName)},
-			MetricsClient:    &statsd.NoOpClient{},
-		},
+		registry:      registry,
+		config:        newTaskConfig(t, map[string]sets.Set[string]{publicBundle: sets.New(actionName)}, 0),
+		metricsClient: &statsd.NoOpClient{},
 	}
 	task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
 	task.Data.Attributes.ExecutionFQN = executionFQN

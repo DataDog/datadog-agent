@@ -7,7 +7,6 @@ package observerimpl
 
 import (
 	"bytes"
-	"context"
 	"sync"
 	"testing"
 	"time"
