@@ -2460,13 +2460,13 @@ func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 
 		if evicted > 0 {
 			totalEvicted += evicted
-			seclog.Debugf("evicted %d unused nodes from profile [%s] ", evicted, selector.String())
+			seclog.Debugf("evicted %d (node, image tag) entries from profile [%s]", evicted, selector.String())
 			evictedProfiles = append(evictedProfiles, evictedProfile{selector: selector, prof: profile, evicted: evicted})
 		}
 	}
 
 	if totalEvicted > 0 {
-		seclog.Infof("evicted %d total unused process nodes across all profiles", totalEvicted)
+		seclog.Infof("evicted %d (node, image tag) entries across all profiles", totalEvicted)
 		// Free cookies whose target subtree has been pruned.
 		if purged := m.purgeOrphanedCookies(); purged > 0 {
 			seclog.Debugf("purged %d orphaned sample cookies after eviction cycle", purged)
