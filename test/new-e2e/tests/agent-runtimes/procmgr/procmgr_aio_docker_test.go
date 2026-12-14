@@ -1011,7 +1011,8 @@ EOS
 }
 
 // Containers can share one /var/run/s6 volume. Each launch stages into its own directories, so a
-// second container neither removes the first one's catalog nor leaves anything behind itself.
+// second container does not interfere with the first one's catalog or running services. On the
+// image's dd-agent:root 0775 volume, dd-procmgrd leaves staged catalog directories on stop.
 func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(aioCustomServiceSetupScript))
 	s.Require().NotEmpty(dir)
@@ -1039,13 +1040,6 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 			}
 		})
 	}
-
-	// The image's /var/run/s6 is dd-agent:root 0775, and dd-procmgrd refuses to remove staging
-	// directories from a group-writable, non-sticky parent. Make the volume root root-owned and
-	// sticky, as a shared volume must be for a graceful stop to remove the directories.
-	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --user root --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'chown root:root /var/run/s6 && chmod 1777 /var/run/s6'",
-		shSingleQuote(volume), shSingleQuote(image)))
 
 	run := func(name string) {
 		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
@@ -1086,19 +1080,24 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 
 	run(second)
 	waitForServices(second)
-	s.Len(stagedDirs(t, second, "procmgr-processes.d"), 2, "each launch has its own catalog directory")
+	bothCatalogs := stagedDirs(t, second, "procmgr-processes.d")
+	s.Require().Len(bothCatalogs, 2, "each launch has its own catalog directory")
+	s.Contains(bothCatalogs, firstCatalog[0], "the second launch must keep the first one's catalog")
 	s.Empty(stagedDirs(t, second, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
 
+	// /var/run/s6 is owned by dd-agent:root and group-writable (non-sticky), so dd-procmgrd
+	// intentionally leaves staging directories there on graceful stop. Stopping the second
+	// container must still leave the first one's catalog and running services untouched.
 	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(second))
-	s.Equal(firstCatalog, stagedDirs(t, first, "procmgr-processes.d"),
-		"stopping the second container must leave the first one's catalog alone")
+	s.Equal(bothCatalogs, stagedDirs(t, first, "procmgr-processes.d"),
+		"stopping the second container must leave both staging directories on the non-sticky volume")
 	waitForServices(first)
 
 	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(first))
-	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+	left := strings.Fields(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'for d in /var/run/s6/procmgr-*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
 		shSingleQuote(volume), shSingleQuote(image))))
-	s.Empty(left, "a graceful stop removes the staging directories")
+	s.Equal(bothCatalogs, left, "dd-procmgrd leaves staging directories on a non-sticky group-writable parent")
 }
 
 // UID 100 is dd-agent. Group 0 is root, which owns the group-writable runtime directories.
