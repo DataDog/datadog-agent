@@ -54,7 +54,7 @@ func Extract(reader io.Reader, destinationPath string, maxSize int64) error {
 				return fmt.Errorf("could not create directory: %w", err)
 			}
 		case tar.TypeReg:
-			err = extractFile(target, tr, os.FileMode(header.Mode))
+			err = extractFile(target, tr, os.FileMode(header.Mode), header.PAXRecords)
 			if err != nil {
 				return err // already wrapped
 			}
@@ -76,7 +76,8 @@ func Extract(reader io.Reader, destinationPath string, maxSize int64) error {
 
 // extractFile extracts a file from a tar archive.
 // It is separated from extractTarGz to ensure `defer f.Close()` is called right after the file is written.
-func extractFile(targetPath string, reader io.Reader, mode fs.FileMode) error {
+// Extended attributes carried as pax records are applied once the content is written.
+func extractFile(targetPath string, reader io.Reader, mode fs.FileMode, paxRecords map[string]string) error {
 	err := os.MkdirAll(filepath.Dir(targetPath), 0755)
 	if err != nil {
 		return fmt.Errorf("could not create directory: %w", err)
@@ -90,6 +91,10 @@ func extractFile(targetPath string, reader io.Reader, mode fs.FileMode) error {
 	_, err = io.Copy(f, reader)
 	if err != nil {
 		return fmt.Errorf("could not write file: %w", err)
+	}
+	err = setXattrs(f, paxRecords)
+	if err != nil {
+		return fmt.Errorf("could not set extended attributes on %s: %w", targetPath, err)
 	}
 	return nil
 }
