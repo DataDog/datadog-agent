@@ -12,7 +12,7 @@ load("@rules_go//go/private:sdk.bzl", "detect_host_platform", "go_download_sdk_r
 def _toolchains_impl(rctx):
     goos, goarch = detect_host_platform(rctx)
     major, minor, patch = rctx.attr.version.split(".")
-    rctx.file("BUILD.bazel", """load("@rules_go//go/private:go_toolchain.bzl", "declare_bazel_toolchains")
+    rctx.file("BUILD.bazel", """load("@rules_go//go/private:bazel_toolchains.bzl", "declare_bazel_toolchains")
 
 declare_bazel_toolchains(
     go_toolchain_repo = "@msgo",
