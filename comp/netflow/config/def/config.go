@@ -12,7 +12,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/netflow/common"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 )
 
 // NetflowConfig contains configuration for NetFlow collector.
@@ -87,7 +87,7 @@ func ReadConfig(conf coreconfig.Component, logger log.Component) (*NetflowConfig
 
 // SetDefaults sets default values wherever possible, returning an error if
 // any values are malformed.
-func (mainConfig *NetflowConfig) SetDefaults(namespace string, logger log.Component) error {
+func (mainConfig *NetflowConfig) SetDefaults(defaultNamespace string, logger log.Component) error {
 	for i := range mainConfig.Listeners {
 		listenerConfig := &mainConfig.Listeners[i]
 
@@ -109,9 +109,9 @@ func (mainConfig *NetflowConfig) SetDefaults(namespace string, logger log.Compon
 			listenerConfig.Workers = 1
 		}
 		if listenerConfig.Namespace == "" {
-			listenerConfig.Namespace = namespace
+			listenerConfig.Namespace = defaultNamespace
 		}
-		normalizedNamespace, err := utils.NormalizeNamespace(listenerConfig.Namespace)
+		normalizedNamespace, err := namespace.NormalizeNamespace(listenerConfig.Namespace)
 		if err != nil {
 			return fmt.Errorf("invalid namespace `%s` error: %s", listenerConfig.Namespace, err)
 		}

@@ -25,7 +25,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa/payload"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/versa/report"
 	devicemetadata "github.com/DataDog/datadog-agent/pkg/networkdevice/metadata"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -556,11 +556,11 @@ func (v *VersaCheck) Configure(senderManager sender.SenderManager, integrationCo
 	if v.config.Namespace == "" {
 		v.config.Namespace = "default"
 	} else {
-		namespace, err := utils.NormalizeNamespace(v.config.Namespace)
+		normalized, err := namespace.NormalizeNamespace(v.config.Namespace)
 		if err != nil {
 			return err
 		}
-		v.config.Namespace = namespace
+		v.config.Namespace = normalized
 	}
 
 	if v.config.MinCollectionInterval != 0 {

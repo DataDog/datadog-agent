@@ -18,8 +18,8 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/snmptraps/snmplog"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/snmp/gosnmplib"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
 )
 
 const (
@@ -68,7 +68,7 @@ func ReadConfig(host string, conf config.Component) (*TrapsConfig, error) {
 
 // SetDefaults sets all unset values to default values, and returns an error
 // if any fields are invalid.
-func (c *TrapsConfig) SetDefaults(host string, namespace string) error {
+func (c *TrapsConfig) SetDefaults(host string, defaultNamespace string) error {
 	// Set defaults.
 	if c.Port == 0 {
 		c.Port = defaultPort
@@ -94,10 +94,10 @@ func (c *TrapsConfig) SetDefaults(host string, namespace string) error {
 	c.authoritativeEngineID = string(engineID)
 
 	if c.Namespace == "" {
-		c.Namespace = namespace
+		c.Namespace = defaultNamespace
 	}
 	var err error
-	c.Namespace, err = utils.NormalizeNamespace(c.Namespace)
+	c.Namespace, err = namespace.NormalizeNamespace(c.Namespace)
 	if err != nil {
 		return fmt.Errorf("invalid config: %w", err)
 	}

@@ -28,11 +28,11 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	coreutilsort "github.com/DataDog/datadog-agent/pkg/util/sort"
 
+	"github.com/DataDog/datadog-agent/pkg/networkdevice/namespace"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/pinger"
 	"github.com/DataDog/datadog-agent/pkg/networkdevice/profile/profiledefinition"
 	netutils "github.com/DataDog/datadog-agent/pkg/networkdevice/utils"
 	"github.com/DataDog/datadog-agent/pkg/snmp/snmpintegration"
-	"github.com/DataDog/datadog-agent/pkg/snmp/utils"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/snmp/internal/profile"
 )
@@ -472,7 +472,7 @@ func NewCheckConfig(rawInstance integration.Data, rawInitConfig integration.Data
 		c.Namespace = pkgconfigsetup.Datadog().GetString("network_devices.namespace")
 	}
 
-	c.Namespace, err = utils.NormalizeNamespace(c.Namespace)
+	c.Namespace, err = namespace.NormalizeNamespace(c.Namespace)
 	if err != nil {
 		return nil, err
 	}
