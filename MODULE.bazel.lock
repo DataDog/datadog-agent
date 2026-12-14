@@ -46,8 +46,8 @@
     "https://bcr.bazel.build/modules/bazel_features/1.47.1/MODULE.bazel": "e6be691539341681678a68c2076771f6a73fcdc9823c5b6bf280d2e916d1ad80",
     "https://bcr.bazel.build/modules/bazel_features/1.50.0/MODULE.bazel": "2083ef9c7a469f520890483ccf8e0189d6e71e2117e7752e15e6554433d5ae3e",
     "https://bcr.bazel.build/modules/bazel_features/1.55.0/MODULE.bazel": "6cd2e9a25e1f28957c87c94ebf7a5a730d2312582d97c24ec1e1e9a5e6aca596",
-    "https://bcr.bazel.build/modules/bazel_features/1.57.0/MODULE.bazel": "2e55e441cc5d6a0963ab56e05f5cde72d5dae8d01c1f4959efadf0af7da2d0b0",
-    "https://bcr.bazel.build/modules/bazel_features/1.57.0/source.json": "7ae140a351fa66825b65a296c8958ef606a8d2df36814515575d0379802bd2cc",
+    "https://bcr.bazel.build/modules/bazel_features/1.58.0/MODULE.bazel": "3b831c6cd20f8e5120447e074c2310a4e7930010b392401b4a537fa6a64bb94f",
+    "https://bcr.bazel.build/modules/bazel_features/1.58.0/source.json": "2bad6a438fc2fb09a164b72cf508a41acd6f2b1122409a821046540577be1117",
     "https://bcr.bazel.build/modules/bazel_features/1.9.0/MODULE.bazel": "885151d58d90d8d9c811eb75e3288c11f850e1d6b481a8c9f766adee4712358b",
     "https://bcr.bazel.build/modules/bazel_features/1.9.1/MODULE.bazel": "8f679097876a9b609ad1f60249c49d68bfab783dd9be012faf9d82547b14815a",
     "https://bcr.bazel.build/modules/bazel_lib/3.0.0-rc.0/MODULE.bazel": "d6e00979a98ac14ada5e31c8794708b41434d461e7e7ca39b59b765e6d233b18",
@@ -696,7 +696,7 @@
     },
     "@@rules_rust+//crate_universe/private:internal_extensions.bzl%cu_nr": {
       "general": {
-        "bzlTransitiveDigest": "m9jCj6m0FAfjrEsF83PT+7K3gzHPO+KW41ipQEu8z8I=",
+        "bzlTransitiveDigest": "h/Ot+YQEZg1aZE8jgs3wWG48esOGBmvhi4/ec/Mhy/A=",
         "usagesDigest": "tG3p3Nb5XxC7vWY/bcKdb//g0HoAxpxxH3F5/jBVlk4=",
         "recordedInputs": [
           "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
@@ -2201,6 +2201,11 @@
           "importpath": "github.com/yusufpapurcu/wmi",
           "sha256": "ff2a9c8c99aaed6bc6984eae094a9e8cdc36f6ab2ef2c56779dd98ecc583135b",
           "version": "v1.2.4"
+        },
+        {
+          "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
+          "sha256": "4013a4991b6f0ea1b4ba6a0349546225c080c1e5623e66715c8e1f2856c6e73c",
+          "version": "v3.62.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -6776,6 +6781,11 @@
           "importpath": "github.com/pulumiverse/pulumi-time/sdk",
           "sha256": "9fbcaacabc2566e0ddda794f284d85da434a2b401ba25ed677087c272cc072e2",
           "version": "v0.1.0"
+        },
+        {
+          "importpath": "helm.sh/helm/v4",
+          "sha256": "9bd54fd2c532fedead8c34bdc5d77361f24d5b995037deb40d776225ca7493e2",
+          "version": "v4.3.3"
         },
         {
           "importpath": "github.com/AdaLogics/go-fuzz-headers",
