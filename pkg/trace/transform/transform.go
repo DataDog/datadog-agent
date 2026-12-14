@@ -45,7 +45,7 @@ func otelSpanToDDSpanMinimal(
 	lib pcommon.InstrumentationScope,
 	isTopLevel, topLevelByKind bool,
 	conf *config.AgentConfig,
-	spanAccessor semantics.Accessor,
+	spanAccessor semantics.OTelSpanAccessor,
 	tagKeys OTelSpanTagKeys,
 ) *pb.Span {
 	sattr := otelspan.Attributes()
@@ -71,7 +71,7 @@ func convertOTelSpanMinimal(
 	lib pcommon.InstrumentationScope,
 	isTopLevel, topLevelByKind bool,
 	conf *config.AgentConfig,
-	spanAccessor semantics.Accessor,
+	spanAccessor semantics.OTelSpanAccessor,
 	tagKeys OTelSpanTagKeys,
 ) (start, duration int64) {
 	spanKind := otelspan.Kind()
@@ -135,13 +135,15 @@ func convertOTelSpanMinimal(
 	copyOTelAttributeTags(sattr, rattr, tagKeys.peer, ddspan)
 	setDynamoDBTableName(sattr, rattr, ddspan)
 	// This path bypasses the trace-agent's normalization step so we explicitly do it here.
-	if pSvc, ok := ddspan.meta(string(semantics.ConceptPeerService)); ok {
-		pSvc, _ = normalizeutil.NormalizePeerService(pSvc)
-		ddspan.setMeta(string(semantics.ConceptPeerService), pSvc)
-	}
-	if bSvc, ok := ddspan.meta(string(semantics.ConceptDDBaseService)); ok {
-		bSvc, _ = normalizeutil.NormalizePeerService(bSvc)
-		ddspan.setMeta(string(semantics.ConceptDDBaseService), bSvc)
+	if len(tagKeys.peer) > 0 {
+		if pSvc, ok := ddspan.meta(string(semantics.ConceptPeerService)); ok {
+			pSvc, _ = normalizeutil.NormalizePeerService(pSvc)
+			ddspan.setMeta(string(semantics.ConceptPeerService), pSvc)
+		}
+		if bSvc, ok := ddspan.meta(string(semantics.ConceptDDBaseService)); ok {
+			bSvc, _ = normalizeutil.NormalizePeerService(bSvc)
+			ddspan.setMeta(string(semantics.ConceptDDBaseService), bSvc)
+		}
 	}
 	duration, _ = normalizeutil.FixDuration(start, duration)
 	start, _ = normalizeutil.FixStartTime(start, duration)
@@ -286,18 +288,22 @@ func GetDDKeyForOTLPAttribute(k string) string {
 
 func conditionallyMapOTLPAttributeToMeta(k string, value string, ddspan spanSink) {
 	mappedKey := GetDDKeyForOTLPAttribute(k)
-	if ddspan.hasMetaStruct(mappedKey) {
-		return
-	}
-	if v, _ := ddspan.meta(mappedKey); v != "" {
-		return
-	}
-
 	// Exclude Datadog APM conventions.
 	// These are handled explicitly elsewhere.
-	if mappedKey != "" {
-		setMetaOTLPIfEmpty(ddspan, mappedKey, value)
+	if mappedKey == "" {
+		return
 	}
+	if mappedKey == "analytics.event" {
+		if ddspan.hasMetaStruct(mappedKey) {
+			return
+		}
+		if v, _ := ddspan.meta(mappedKey); v != "" {
+			return
+		}
+		setMetaOTLPIfEmpty(ddspan, mappedKey, value)
+		return
+	}
+	ddspan.setMetaIfEmpty(mappedKey, value)
 }
 
 // isMetaStructOTLPKey matches report roots and their dotted descendants.
@@ -344,14 +350,20 @@ func setMetaStructOTLP(s spanSink, k string, v pcommon.Value) bool {
 
 func conditionallyMapOTLPAttributeToMetric(k string, value float64, ddspan spanSink) {
 	mappedKey := GetDDKeyForOTLPAttribute(k)
-	if _, ok := ddspan.metric(mappedKey); ok {
-		return
-	}
-
 	// Exclude Datadog APM conventions.
 	// These are handled explicitly elsewhere.
-	if mappedKey != "" {
+	if mappedKey == "" {
+		return
+	}
+	if mappedKey == "sampling.priority" {
+		if _, ok := ddspan.metric(mappedKey); ok {
+			return
+		}
 		setMetricOTLPIfEmpty(ddspan, mappedKey, value)
+		return
+	}
+	if _, ok := ddspan.metric(mappedKey); !ok {
+		ddspan.setMetric(mappedKey, value)
 	}
 }
 
@@ -450,11 +462,11 @@ func OtelSpanToDDSpan(
 	isTopLevel, topLevelByKind := otelSpanTopLevel(otelspan, conf)
 	// Create one shared accessor for all span+resource lookups in this function and in the
 	// minimal span conversion below, avoiding repeated allocation of accessor objects.
-	var spanAccessor semantics.Accessor = semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
+	spanAccessor := semantics.NewOTelSpanAccessor(otelspan.Attributes(), otelres.Attributes())
 	// No tag selections here: the full conversion below copies all span and
 	// resource attributes into Meta, so peer and primary tags are already present.
 	ddspan := otelSpanToDDSpanMinimal(otelspan, otelres, lib, isTopLevel, topLevelByKind, conf, spanAccessor, OTelSpanTagKeys{})
-	convertOTelSpanFull((*pbSpanSink)(ddspan), otelspan, otelres, lib, conf, spanAccessor, "")
+	convertOTelSpanFull((*pbSpanSink)(ddspan), otelspan, otelres, lib, conf, spanAccessor, "", nil)
 	return ddspan
 }
 
@@ -471,19 +483,23 @@ func otelSpanTopLevel(otelspan ptrace.Span, conf *config.AgentConfig) (isTopLeve
 
 // convertOTelSpanFull writes into the sink everything that the full conversion adds on top of
 // convertOTelSpanMinimal, which must have been applied to the sink first. traceIDHex is the
-// hex-encoded trace ID of otelspan, or empty to have it computed here.
+// hex-encoded trace ID of otelspan, or empty to have it computed here. When idxSink is non-nil
+// and has pre-resolved resource/scope caches, those are used instead of re-iterating otelres/lib.
 func convertOTelSpanFull(
 	ddspan spanSink,
 	otelspan ptrace.Span,
 	otelres pcommon.Resource,
 	lib pcommon.InstrumentationScope,
 	conf *config.AgentConfig,
-	spanAccessor semantics.Accessor,
+	spanAccessor semantics.OTelSpanAccessor,
 	traceIDHex string,
+	idxSink *idxSpanSink,
 ) {
 	// Span attributes take precedence over resource attributes in the event of key collisions; so, use span attributes first
 	otelspan.Attributes().Range(func(k string, v pcommon.Value) bool {
 		switch v.Type() {
+		case pcommon.ValueTypeStr:
+			conditionallyMapOTLPAttributeToMeta(k, v.Str(), ddspan)
 		case pcommon.ValueTypeDouble:
 			conditionallyMapOTLPAttributeToMetric(k, v.Double(), ddspan)
 		case pcommon.ValueTypeInt:
@@ -499,11 +515,15 @@ func convertOTelSpanFull(
 		return true
 	})
 
-	if traceIDHex == "" {
-		traceID := otelspan.TraceID()
-		traceIDHex = hex.EncodeToString(traceID[:])
+	if idxSink != nil && traceIDHex == "" {
+		idxSink.setTraceIDAttr(otelspan.TraceID())
+	} else {
+		if traceIDHex == "" {
+			traceID := otelspan.TraceID()
+			traceIDHex = hex.EncodeToString(traceID[:])
+		}
+		ddspan.setMeta("otel.trace_id", traceIDHex)
 	}
-	ddspan.setMeta("otel.trace_id", traceIDHex)
 	if !spanMetaHasKey(ddspan, "version") {
 		if version := LookupSemanticStringWithAccessor(spanAccessor, semantics.ConceptServiceVersion, true); version != "" {
 			ddspan.setMeta("version", version)
@@ -512,35 +532,41 @@ func convertOTelSpanFull(
 
 	if otelspan.Events().Len() > 0 {
 		ddspan.setEvents(otelspan.Events())
+		tagSpanIfContainsExceptionEvent(otelspan, ddspan)
 	}
-	tagSpanIfContainsExceptionEvent(otelspan, ddspan)
 	if otelspan.Links().Len() > 0 {
 		ddspan.setLinks(otelspan.Links())
 	}
 
 	// Note: w3c.tracestate is set by convertOTelSpanMinimal above.
-	scopeConventionGateEnabled := !conf.HasFeature("disable_otel_scope_convention")
-	if lib.Name() != "" {
-		if scopeConventionGateEnabled {
-			ddspan.setMeta(string(semconv.OtelScopeNameKey), lib.Name())
+	if idxSink != nil && idxSink.scopeCache != nil {
+		idxSink.applyScopeMeta()
+	} else {
+		scopeConventionGateEnabled := !conf.HasFeature("disable_otel_scope_convention")
+		if lib.Name() != "" {
+			if scopeConventionGateEnabled {
+				ddspan.setMeta(string(semconv.OtelScopeNameKey), lib.Name())
+			}
+			// otel.library.name is a deprecated alias of otel.scope.name but MUST still be
+			// reported with the same value for backward compatibility.
+			ddspan.setMeta(string(semconv.OtelLibraryNameKey), lib.Name())
 		}
-		// otel.library.name is a deprecated alias of otel.scope.name but MUST still be
-		// reported with the same value for backward compatibility.
-		ddspan.setMeta(string(semconv.OtelLibraryNameKey), lib.Name())
-	}
-	if lib.Version() != "" {
-		if scopeConventionGateEnabled {
-			ddspan.setMeta(string(semconv.OtelScopeVersionKey), lib.Version())
+		if lib.Version() != "" {
+			if scopeConventionGateEnabled {
+				ddspan.setMeta(string(semconv.OtelScopeVersionKey), lib.Version())
+			}
+			ddspan.setMeta(string(semconv.OtelLibraryVersionKey), lib.Version())
 		}
-		ddspan.setMeta(string(semconv.OtelLibraryVersionKey), lib.Version())
 	}
 	ddspan.setMeta(string(semconv.OtelStatusCodeKey), otelspan.Status().Code().String())
 	if msg := otelspan.Status().Message(); msg != "" {
 		ddspan.setMeta(string(semconv.OtelStatusDescriptionKey), msg)
 	}
 
-	if !spanMetaHasKey(ddspan, "error.msg") || !spanMetaHasKey(ddspan, "error.type") || !spanMetaHasKey(ddspan, "error.stack") {
-		ddspan.setError(status2Error(otelspan.Status(), ddspan))
+	if otelspan.Status().Code() == ptrace.StatusCodeError {
+		if !spanMetaHasKey(ddspan, "error.msg") || !spanMetaHasKey(ddspan, "error.type") || !spanMetaHasKey(ddspan, "error.stack") {
+			ddspan.setError(status2Error(otelspan.Status(), ddspan))
+		}
 	}
 
 	if !spanMetaHasKey(ddspan, "env") {
@@ -549,20 +575,41 @@ func convertOTelSpanFull(
 		}
 	}
 
-	otelres.Attributes().Range(func(k string, v pcommon.Value) bool {
-		// Span attributes take precedence over resource attributes. Numeric span attributes
-		// are stored in Metrics rather than Meta, so skip resource attributes whose key is
-		// already present in Metrics to avoid emitting a stale duplicate in Meta.
-		if _, ok := ddspan.metric(GetDDKeyForOTLPAttribute(k)); ok {
+	if idxSink != nil && idxSink.resCache != nil {
+		idxSink.applyResourceAttrs()
+	} else {
+		otelres.Attributes().Range(func(k string, v pcommon.Value) bool {
+			mappedKey := GetDDKeyForOTLPAttribute(k)
+			if mappedKey == "" {
+				return true
+			}
+			// Span attributes take precedence over resource attributes. Numeric span attributes
+			// are stored in Metrics rather than Meta, so skip resource attributes whose key is
+			// already present in Metrics to avoid emitting a stale duplicate in Meta.
+			if _, ok := ddspan.metric(mappedKey); ok {
+				return true
+			}
+			if mappedKey == "analytics.event" {
+				if ddspan.hasMetaStruct(mappedKey) {
+					return true
+				}
+				if cur, _ := ddspan.meta(mappedKey); cur != "" {
+					return true
+				}
+				setMetaOTLPIfEmpty(ddspan, mappedKey, v.AsString())
+				return true
+			}
+			ddspan.setMetaIfEmpty(mappedKey, v.AsString())
 			return true
-		}
-		value := v.AsString()
-		conditionallyMapOTLPAttributeToMeta(k, value, ddspan)
-		return true
-	})
+		})
+	}
 
-	for k, v := range lib.Attributes().Range {
-		ddspan.setMeta(k, v.AsString())
+	if idxSink != nil && idxSink.scopeCache != nil {
+		idxSink.applyScopeAttrs()
+	} else {
+		for k, v := range lib.Attributes().Range {
+			ddspan.setMeta(k, v.AsString())
+		}
 	}
 
 	// Check for db.namespace and conditionally set db.name.
