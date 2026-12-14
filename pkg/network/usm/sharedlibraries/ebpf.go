@@ -18,16 +18,11 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/cilium/ebpf"
-	"github.com/cilium/ebpf/asm"
-	"github.com/cilium/ebpf/features"
-	"github.com/cilium/ebpf/link"
-
 	manager "github.com/DataDog/ebpf-manager"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/bytecode"
-	bugs "github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/features"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/ksyms"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/modifiers"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
@@ -511,52 +506,10 @@ func sysOpenAt2Supported() bool {
 	return err == nil && len(missing) == 0
 }
 
-// fexitSupported checks if fexit type of probe is supported on the current host.
-// It does this by creating a dummy program that attaches to the given function name, and returns true if it succeeds.
-// Method was adapted from the CWS code.
-func fexitSupported(funcName string) bool {
-	if features.HaveProgramType(ebpf.Tracing) != nil {
-		return false
-	}
-
-	spec := &ebpf.ProgramSpec{
-		Type:       ebpf.Tracing,
-		AttachType: ebpf.AttachTraceFExit,
-		AttachTo:   funcName,
-		Instructions: asm.Instructions{
-			asm.LoadImm(asm.R0, 0, asm.DWord),
-			asm.Return(),
-		},
-	}
-	prog, err := ebpf.NewProgramWithOptions(spec, ebpf.ProgramOptions{
-		LogDisabled: true,
-	})
-	if err != nil {
-		return false
-	}
-	defer prog.Close()
-
-	l, err := link.AttachTracing(link.TracingOptions{
-		Program: prog,
-	})
-	if err != nil {
-		return false
-	}
-	defer l.Close()
-
-	hasPotentialFentryDeadlock, err := bugs.HasTasksRCUExitLockSymbol()
-	if hasPotentialFentryDeadlock || (err != nil) {
-		// incase of error, let's be safe and assume the bug is present
-		return false
-	}
-
-	return true
-}
-
 // initializedProbes initializes the probes that are enabled for the current system
 func (e *EbpfProgram) initializeProbes() ([]manager.ProbeIdentificationPair, error) {
 	openat2Supported := sysOpenAt2Supported()
-	isFexitSupported := fexitSupported("do_sys_openat2")
+	isFexitSupported := features.SupportsFexit("do_sys_openat2") == nil
 
 	arch := "__x64_"
 	disabledArch := "__arm64_"

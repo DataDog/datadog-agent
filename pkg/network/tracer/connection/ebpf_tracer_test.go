@@ -20,10 +20,12 @@ import (
 	"github.com/cilium/ebpf/btf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/perf"
 	ebpftelemetry "github.com/DataDog/datadog-agent/pkg/ebpf/telemetry"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
@@ -500,4 +502,95 @@ func TestConntrackNATMapUnsharedBeforeKprobeFallback(t *testing.T) {
 			assert.Equal(t, tt.wantType, tracerType)
 		})
 	}
+}
+
+// A kernel whose verifier rejects the QUIC program still gets the tracer, loaded without it.
+func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
+	prevFentryLoader := fentryTracerLoader
+	prevKprobeLoader := kprobeTracerLoader
+	t.Cleanup(func() {
+		fentryTracerLoader = prevFentryLoader
+		kprobeTracerLoader = prevKprobeLoader
+	})
+
+	rejection := fmt.Errorf("program %s: %w", probes.ProtocolClassifierQUICSocketFilter, &ebpf.VerifierError{Cause: unix.EINVAL})
+	var loads []string
+	var fentryErr func(*config.Config) error
+	fentryTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), error) {
+		loads = append(loads, fmt.Sprintf("fentry quic=%t", c.EnableQUICTLSTags))
+		if err := fentryErr(c); err != nil {
+			return nil, nil, err
+		}
+		return &ddebpf.Manager{}, func() {}, nil
+	}
+	kprobeTracerLoader = func(c *config.Config, _ manager.Options, _ *perf.EventHandler) (*ddebpf.Manager, func(), kprobe.TracerType, error) {
+		loads = append(loads, fmt.Sprintf("kprobe quic=%t", c.EnableQUICTLSTags))
+		return &ddebpf.Manager{}, func() {}, kprobe.TracerTypeCORE, nil
+	}
+
+	// fentry stays the tracer type, without QUIC
+	loads = nil
+	fentryErr = func(c *config.Config) error {
+		if c.EnableQUICTLSTags {
+			return rejection
+		}
+		return nil
+	}
+	cfg := &config.Config{EnableQUICTLSTags: true, AllowKprobeFallback: true}
+	_, _, tracerType, err := loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, TracerTypeFentry, tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "fentry quic=false"}, loads)
+	assert.False(t, cfg.EnableQUICTLSTags)
+
+	// a failure without QUIC too lets the next tracer type try with it
+	loads = nil
+	fentryErr = func(*config.Config) error { return assert.AnError }
+	cfg = &config.Config{EnableQUICTLSTags: true, AllowKprobeFallback: true}
+	_, _, tracerType, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, TracerType(kprobe.TracerTypeCORE), tracerType)
+	assert.Equal(t, []string{"fentry quic=true", "fentry quic=false", "kprobe quic=true"}, loads)
+	assert.True(t, cfg.EnableQUICTLSTags)
+
+	// fentry being unavailable isn't a load failure
+	loads = nil
+	fentryErr = func(*config.Config) error { return fentry.ErrorDisabled }
+	_, _, _, err = loadFentryOrKprobeTracer(cfg, manager.Options{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"fentry quic=true", "kprobe quic=true"}, loads)
+}
+
+// The manager installs tail calls in Start, so a tracer whose QUIC monitor failed must clear the QUIC slot after it.
+func TestQUICTailCallRemovedWithoutMonitor(t *testing.T) {
+	quicSlot := func(t *testing.T, dropMonitor bool) bool {
+		cfg := config.New()
+		cfg.EnableQUICTLSTags = true
+		tr, err := newEbpfTracer(cfg, nil, options{})
+		require.NoError(t, err)
+		et := tr.(*ebpfTracer)
+		if !quicLoaded(et.ebpfTracerType, et.config) {
+			tr.Stop()
+			t.Skip("QUIC isn't supported by this tracer")
+		}
+		require.NotNil(t, et.quicMonitor)
+		if dropMonitor {
+			et.quicMonitor.Stop()
+			et.quicMonitor = nil
+		}
+		require.NoError(t, tr.Start(func(*network.ConnectionStats) {}))
+		defer tr.Stop()
+		progs, ok, err := et.m.GetMap(probes.ClassificationProgsMap)
+		require.NoError(t, err)
+		require.True(t, ok)
+		var fd uint32
+		err = progs.Lookup(uint32(netebpf.ClassificationQUIC), &fd)
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return false
+		}
+		require.NoError(t, err)
+		return true
+	}
+	require.True(t, quicSlot(t, false), "the QUIC tail call is installed with a monitor")
+	require.False(t, quicSlot(t, true), "the QUIC tail call is removed without one")
 }

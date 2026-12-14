@@ -25,7 +25,9 @@ import (
 
 	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
 )
 
@@ -45,21 +47,16 @@ func newTestKey(t *testing.T) *ecdsa.PrivateKey {
 func newTestClient(t *testing.T, srv *httptest.Server) *client {
 	t.Helper()
 	return &client{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
-		config: &config.Config{
-			APIBaseURL:         srv.URL,
-			OpmsRequestTimeout: 5000,
-			OrgId:              1,
-			RunnerId:           "test-runner",
-			PrivateKey:         newTestKey(t),
-		},
+		httpClient:      &http.Client{Timeout: 5 * time.Second},
+		config:          config.New(parconfigmock.New(map[string]any{par.RunnerURL: srv.URL})),
+		orgID:           1,
+		runnerID:        "test-runner",
+		privateKey:      newTestKey(t),
 		runnerStartedAt: time.Now().UTC(),
 	}
 }
 
 func TestEndpointURL(t *testing.T) {
-	client := &client{config: &config.Config{APIBaseURL: "https://api.datadoghq.com"}}
-	assert.Equal(t, "https://api.datadoghq.com/task", client.endpointURL("/task"))
 	for _, test := range []struct {
 		name     string
 		ddHost   string
@@ -82,13 +79,13 @@ func TestEndpointURL(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client.config.APIBaseURL = test.ddHost
-			assert.Equal(t, test.expected, client.endpointURL("/task"))
+			client := &client{config: config.New(parconfigmock.New(map[string]any{par.RunnerURL: test.ddHost}))}
+			endpoint, err := client.endpointURL("/task")
+			require.NoError(t, err)
+			assert.Equal(t, test.expected, endpoint)
 		})
 	}
 }
-
-// ---------- parseRetryAfterMs ----------
 
 func TestParseRetryAfterMs(t *testing.T) {
 	tests := []struct {
@@ -260,10 +257,7 @@ func TestHealthCheckUsesPAROverride(t *testing.T) {
 		"private_action_runner.enabled":    true,
 		"remote_configuration.rc_dd_url":   "https://rc-proxy.example.com",
 	})
-	runner, err := config.FromDDConfig(cfg, nil)
-	require.NoError(t, err)
-	runner.PrivateKey, runner.OrgId, runner.RunnerId = newTestKey(t), 1, "test-runner"
-	_, err = NewClient(cfg, runner).HealthCheck(context.Background())
+	_, err := NewClient(cfg, config.New(cfg), 1, "test-runner", newTestKey(t)).HealthCheck(context.Background())
 	require.NoError(t, err)
 }
 
@@ -319,9 +313,9 @@ func TestHealthCheck_RetryAfterMs_PopulatedOnError(t *testing.T) {
 func TestNewClientHonorsProxyConfig(t *testing.T) {
 	cfg := configmock.New(t)
 	cfg.SetInTest("proxy.https", "https://proxy.example.com:3128")
-	parCfg := &config.Config{OpmsRequestTimeout: 5000}
+	parCfg := config.New(parconfigmock.New(nil))
 
-	c := NewClient(cfg, parCfg).(*client)
+	c := NewClient(cfg, parCfg, 0, "", nil).(*client)
 
 	transport, ok := c.httpClient.Transport.(*http.Transport)
 	require.True(t, ok)

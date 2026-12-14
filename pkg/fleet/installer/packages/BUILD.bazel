@@ -160,6 +160,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:windows": [
             "//pkg/fleet/installer/env",
+            "//pkg/fleet/installer/msi",
             "//pkg/fleet/installer/paths",
             "//pkg/fleet/installer/setup/config",
         ],

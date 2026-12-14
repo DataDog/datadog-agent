@@ -8,6 +8,7 @@ package servicefilter
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
@@ -49,6 +50,13 @@ const (
 	// UntaggedBlock always blocks untagged telemetry.
 	UntaggedBlock
 )
+
+// Config holds parsed static service filter settings from agent configuration.
+type Config struct {
+	DefaultPolicy  Policy
+	UntaggedPolicy UntaggedPolicy
+	StaticServices []string
+}
 
 // Filter matches service names and service tags against a policy and service set.
 type Filter struct {
@@ -112,10 +120,10 @@ func NewFilter(policy Policy, untagged UntaggedPolicy, services []string) *Filte
 	}
 }
 
-// LoadFromConfig reads anomaly_detection.ingest.* settings, warning and falling back to defaults on invalid values.
-func LoadFromConfig(cfg pkgconfigmodel.Reader) *Filter {
+// LoadConfig reads anomaly_detection.ingest.* settings, warning and falling back to defaults on invalid values.
+func LoadConfig(cfg pkgconfigmodel.Reader) Config {
 	if cfg == nil {
-		return nil
+		return Config{}
 	}
 
 	rawPolicy := cfg.GetString(DefaultServicePolicyConfigKey)
@@ -139,13 +147,70 @@ func LoadFromConfig(cfg pkgconfigmodel.Reader) *Filter {
 		if len(allowed) > 0 {
 			logging.Warnf("%s is ignored when %s=%q", AllowedServicesConfigKey, DefaultServicePolicyConfigKey, "allow")
 		}
-		return NewFilter(PolicyAllow, untagged, blocked)
+		return Config{
+			DefaultPolicy:  PolicyAllow,
+			UntaggedPolicy: untagged,
+			StaticServices: normalizeServices(blocked),
+		}
 	}
 
 	if len(blocked) > 0 {
 		logging.Warnf("%s is ignored when %s=%q", BlockedServicesConfigKey, DefaultServicePolicyConfigKey, "block")
 	}
-	return NewFilter(PolicyBlock, untagged, allowed)
+	return Config{
+		DefaultPolicy:  PolicyBlock,
+		UntaggedPolicy: untagged,
+		StaticServices: normalizeServices(allowed),
+	}
+}
+
+// BuildFilter builds an immutable Filter from static config and dynamic services.
+func (c Config) BuildFilter(dynamicServices []string) *Filter {
+	if len(dynamicServices) == 0 {
+		return NewFilter(c.DefaultPolicy, c.UntaggedPolicy, c.StaticServices)
+	}
+	combined := make([]string, 0, len(c.StaticServices)+len(dynamicServices))
+	combined = append(combined, c.StaticServices...)
+	combined = append(combined, dynamicServices...)
+	return NewFilter(c.DefaultPolicy, c.UntaggedPolicy, combined)
+}
+
+// LoadFromConfig reads anomaly_detection.ingest.* settings, warning and falling back to defaults on invalid values.
+func LoadFromConfig(cfg pkgconfigmodel.Reader) *Filter {
+	return LoadConfig(cfg).BuildFilter(nil)
+}
+
+// ExtractServicesFromTags returns sorted, deduplicated non-empty service names from service:<name> tags.
+func ExtractServicesFromTags(tags []string) []string {
+	var services []string
+	for _, tag := range tags {
+		if len(tag) <= len(serviceTagPrefix) || tag[0] != 's' || tag[:len(serviceTagPrefix)] != serviceTagPrefix {
+			continue
+		}
+		svc := strings.TrimSpace(tag[len(serviceTagPrefix):])
+		if svc != "" {
+			services = append(services, svc)
+		}
+	}
+	return normalizeServices(services)
+}
+
+func normalizeServices(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(raw))
+	for _, svc := range raw {
+		trimmed := strings.TrimSpace(svc)
+		if trimmed != "" {
+			normalized = append(normalized, trimmed)
+		}
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	slices.Sort(normalized)
+	return slices.Compact(normalized)
 }
 
 func resolveAllowUntagged(policy Policy, untagged UntaggedPolicy) bool {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
 
@@ -200,6 +201,9 @@ func (p baseProfile) CreateOutputSubDir(subdirectory string) (string, error) {
 // GetProfile return a profile initialising it at first call
 func GetProfile() Profile {
 	initProfile.Do(func() {
+		if err := home.SetTestEnv(); err != nil {
+			panic(err)
+		}
 		var profileFunc = NewLocalProfile
 		isCI, _ := strconv.ParseBool(os.Getenv("CI"))
 		if isCI || strings.ToLower(os.Getenv(strings.ToUpper(EnvPrefix+string(parameters.Profile)))) == "ci" {
