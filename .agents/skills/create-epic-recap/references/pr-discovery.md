@@ -129,8 +129,8 @@ Rendered in Step 9 inside the *Linked PRs & release notes* section, right after 
   > ⚠️ **Some Jira-attached PRs are missing from this list.**
   > Jira's Development panel reports more linked PRs than GitHub search found:
   > - OTAGENT-307: Jira 4, found 2
-  > These PRs are attached in Jira, but their URLs live in the dev-status endpoint, which this MCP server (official Atlassian Rovo) does not expose.
-  > **To recover them:** connect a community Atlassian MCP server that wraps dev-status — e.g. [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) (the `user-atlassian` server in the Cursor setup), which provides `jira_get_issue_development_info`. Then re-run the recap.
+  > These PRs are attached in Jira, and this recap took its PR list from GitHub search only.
+  > **To recover them:** open each issue's Development panel in Jira, or re-run the recap with an Atlassian MCP server that reads dev-status, e.g. [`mcp-atlassian`](https://github.com/sooperset/mcp-atlassian) (the `user-atlassian` server in the Cursor setup), which provides `jira_get_issue_development_info`.
   ```
 
 - **Empty** — when Tier 0 was available (Cursor) **and** `pr_shortfall` is empty. Collapse the placeholder, leaving no blank line.
@@ -141,7 +141,7 @@ Keep the tone neutral — it is PM-facing. The MCP-install recommendation appear
 
 The Rovo server exposes **no Development/dev-status endpoint**, so on Claude Code:
 
-- **Phase A1 / Tier 0 is skipped.** v2's Teamwork Graph does list a work item's linked PRs: `getGraphContext` on the work item (`objectType: "JiraWorkItem"`, the issue key as `objectIdentifier`) lists them, and `getGraphObject` returns each one's `url` and `pullRequestStatus`. A `getGraphContext` call can cost up to 10 Rovo credits, so this skill keeps GitHub search as its source of PR URLs.
+- **Phase A1 / Tier 0 is skipped.** The Teamwork Graph lists a work item's linked PRs: `getGraphContext` on the work item (`objectType: "JiraWorkItem"`, the issue key as `objectIdentifier`) lists them, and `getGraphObject` returns each one's `url` and `pullRequestStatus`. A `getGraphContext` call can cost up to 10 Rovo credits, so this skill keeps GitHub search as its source of PR URLs.
 - Do **not** use remote links as a substitute: `listJiraIssueRemoteIssueLinks` does **not** return GitHub PRs (the integration stores them in dev-status, not remote links. Verified empty on OTAGENT-304.)
 - The Jira-side PR signal the skill reads is **Phase A2** (`customfield_10000`): counts + state, never URLs.
 - Therefore **all PR URLs come from Phase B (`gh search prs`)**; A2 counts are a weak cross-check. `gh search prs <KEY>` over-matches body/cross-reference mentions, so a count can coincide while the actual PRs differ (e.g. OTAGENT-307: Jira count 4, `gh` also returns 4, but two carry a *different* key in their title). Lean on the Tier 1/2/4 classification and surface Tier 3 in preview rather than trusting a count match.

@@ -57,13 +57,13 @@ ancestor = 5996904656 AND type = page ORDER BY created DESC
 
 - `cloudId`: `datadoghq.atlassian.net`
 - `limit`: 100 (the default is 25). While `hasMore` is true, pass the returned `cursor` to fetch the next page.
-- Exclude the `[TEMPLATE]` page from results
+- Exclude the template: every page whose title contains `[TEMPLATE]`, copies included
 
 ### 2b. Fetch each page body
 
-For every page returned, call `getConfluenceContent` with the page's `id` as `contentId`, `content_format=html` and `detail=full` to extract:
+For every page returned, call `getConfluenceContent` with the page's `id` as `contentId`, `content_format=markdown` and `detail=full` to extract:
 
-- **Date**: the `<time>` element at the top of the page
+- **Date**: the decision date at the top of the page or in a Date row
 - **Decision status**: Approved / Pending / Declined
 - **Disk size increase**: the number in the "Measures" or "Bounds Granted" row
 - **Scope**: which platforms/packages are affected
@@ -71,7 +71,7 @@ For every page returned, call `getConfluenceContent` with the page's `id` as `co
 - **Requester**: who filed the exception
 - **Expiry / Payback**: any commitments to recover the size
 
-`detail=full` returns the body, where the default `summary` holds only the title and an excerpt. Read HTML: markdown drops the `<time>` nodes that carry the decision and expiry dates.
+`detail=full` returns the body, where the default `summary` holds only the title and an excerpt. Markdown drops the `<time>` nodes that carry most dates, and the response then lists `time` in `lostFeatures`. When a date is missing, read the page again with `content_format=html`, where each one is a `<time datetime="...">` element. Take everything else from markdown: HTML keeps some nested tables, such as Measures, only as an empty extension `div`.
 
 ### 2c. Build an exception table
 

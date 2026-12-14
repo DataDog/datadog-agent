@@ -123,7 +123,7 @@ Pass `<SPRINT_ID>` as a string (e.g. `"50028"`).
 
 POST-ACTION verify: re-fetch the issue with `fields=["customfield_10020"]` and confirm the sprint is set.
 
-If no open sprint is found or the move fails, log a warning in `AUTO_JIRA.md` and continue. This step is non-blocking.
+If no open sprint is found or the move fails, log a warning in `AUTO_JIRA.md` and continue.
 
 ### Step 4: Add a start comment
 
