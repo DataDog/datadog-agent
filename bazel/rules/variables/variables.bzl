@@ -115,8 +115,8 @@ def compute_version_variables():
         "base_branch": release_json.get("base_branch"),
         "milestone": release_json.get("current_milestone"),
         "agent_payload_version": AGENT_PAYLOAD_VERSION,
-        # Length `git rev-parse --short` currently yields here, as invoke uses.
-        "commit": full_commit[:11],
+        # Keep the length in sync with get_version_ldflags() in tasks/libs/common/utils.py.
+        "commit": full_commit[:8],
         "full_commit": full_commit,
     }
 

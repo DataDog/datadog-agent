@@ -1,0 +1,49 @@
+name: tls-verify-full
+# Client-cert user, verify-full against the test CA with an encrypted client key. The engine has
+# no TLS yet.
+scan_data:
+  - sub_task_id: mysql-tls-verify-full
+    connection:
+      host: 127.0.0.1
+      port: 3306
+      dbname: labdb
+      username: e2e_tls
+      password: e2e_tls_pw
+      ssl: verify-full
+      ssl_root_cert: /opt/datadog-mysql-lab/certs/ca.pem
+      ssl_cert: /opt/datadog-mysql-lab/certs/client-cert.pem
+      ssl_key: /opt/datadog-mysql-lab/certs/client-key.pem
+      ssl_password: e2e-key-pass
+    entity:
+      platform: mysql
+      database_cluster_name: e2e-cluster
+      database_instance_name: e2e-instance
+      database: labdb
+      schema: labdb
+      table: accounts
+    query: "SELECT owner FROM accounts"
+    timeout_seconds: 30
+expected:
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 0
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: e2e-datasec-mysql
+            subTaskId: mysql-tls-verify-full
+            status: ERROR
+            failureReason: 'fetching sub task data: TLS not supported for mysql (ssl: VerifyFull)'

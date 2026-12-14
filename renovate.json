@@ -37,13 +37,8 @@
         "enabled": false
       },
       {
-        "matchDepNames": ["linux-images"],
-        "maxMajorIncrement": 0,
-        "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
-        "schedule": ["* 2-6 * * 1-5"]
-      },
-      {
-        "matchDepNames": ["linux-images-devcontainer"],
+        "matchDepNames": ["linux-images", "linux-images-devcontainer"],
+        "branchTopic": "{{{depNameSanitized}}}",
         "maxMajorIncrement": 0,
         "changelogUrl": "https://github.com/DataDog/datadog-agent-buildimages/commits/main",
         "schedule": ["* 2-6 * * 1-5"]
@@ -112,7 +107,6 @@
         "matchManagers": ["gomod"],
         "matchDepNames": [
           "github.com/DataDog/datadog-agent/**",
-          "golang.org/x/**",
           "go.opentelemetry.io/**",
           "github.com/open-telemetry/opentelemetry-collector-contrib/**",
           "github.com/prometheus/prometheus",
@@ -147,6 +141,13 @@
         "matchManagers": ["gomod"],
         "matchUpdateTypes": ["digest"],
         "enabled": false
+      },
+      {
+        "description": "Bump golang.org/x/... together, including the pseudo-versioned ones like golang.org/x/exp",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["golang.org/x/**"],
+        "groupName": "golang.org/x",
+        "enabled": true
       },
       {
         "description": "DBMON-6923: paused pending a product decision on Oracle version support",

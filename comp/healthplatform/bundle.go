@@ -29,6 +29,7 @@ import (
 	registrydef "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
 	registryfx "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/fx"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
+	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
@@ -88,8 +89,21 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 		params.remoteModule,
 		corefx.Module(),
 		statusfx.Module(),
+		fx.Provide(newIssueLimits),
 		fx.Invoke(bootstrapBuiltInHealthChecks),
 	)
+}
+
+// autodiscoveryNewIssueLimit bounds the pending new issues of each Autodiscovery issue type, which has one issue per
+// misconfigured pod or template: hosts reported up to 110 at once, where other reporters had at most 7.
+const autodiscoveryNewIssueLimit = 1000
+
+// newIssueLimits raises the bound on pending new issues for reporters whose issues grow with the workload.
+func newIssueLimits() storedef.NewIssueLimitsProvider {
+	return storedef.NewIssueLimitsProvider{Limits: storedef.NewIssueLimits{
+		admisconfig.AnnotationIssueType: autodiscoveryNewIssueLimit,
+		admisconfig.TemplateIssueType:   autodiscoveryNewIssueLimit,
+	}}
 }
 
 func newSelfIdent(in struct {

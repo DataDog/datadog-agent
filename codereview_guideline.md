@@ -31,8 +31,11 @@ High-signal gaps worth a brief summary note:
 2. A new or changed user-visible runtime behavior (metric, tag, log line,
    payload field, config setting, CLI output, API response) with no test in any
    category, or a data-pipeline change with no test asserting expected data
-   arrives in fakeintake (prefer a local fakeintake integration test unless the
-   installed Agent is part of the behavior).
+   arrives in fakeintake (prefer an in-process fakeintake integration test, or
+   a `rules_itest` binary test when the built binaries on one machine are the
+   boundary and the harness supports the required binaries, platform, build
+   flavor, and runtime capabilities, unless the installed Agent or its real
+   environment is part of the behavior).
 3. A change only E2E catches, with no E2E test and no local validation or QA
    plan in the PR description that exercises the installed Agent (see the
    `qa/done` / `qa/rc-required` definitions in
@@ -49,9 +52,10 @@ High-signal gaps worth a brief summary note:
 - Concerns owned by other checks (such as package size or performance).
 
 **Tests added or modified by the PR (inline, non-blocking):**
-When a PR adds a new E2E test whose assertions could be caught by a unit or
-integration test (per
-[`doc/guidelines/testing/test-categories.md`](doc/guidelines/testing/test-categories.md)),
+When a PR adds a new E2E test whose assertions could be caught by a unit,
+integration, or binary test (when the `rules_itest` harness supports the
+required binaries, platform, build flavor, and runtime capabilities per
+[`doc/guidelines/testing/test-categories.md#rollout`](doc/guidelines/testing/test-categories.md#rollout)),
 flag that inline using the `e2e-audit` skill if available. Keep this
 non-blocking for the correctness verdict.
 

@@ -403,6 +403,10 @@ func TestSenderPopulatingMetricSampleSource(t *testing.T) {
 			s.sender.sendMetricSample("metric.test", 42.0, "testhostname", nil, metrics.CounterType, false, false, 0)
 			sms := (<-s.itemChan).(*senderMetricSample)
 			assert.Equal(t, sms.metricSample.Source, tt.expectedMetricSource)
+
+			s.sender.sendHistogramBucket("metric.test_bucket", 42, 1.0, 2.0, true, "testhostname", nil, false, false)
+			shb := (<-s.itemChan).(*senderHistogramBucket)
+			assert.Equal(t, tt.expectedMetricSource, shb.bucket.Source)
 		})
 	}
 }
