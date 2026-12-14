@@ -28,7 +28,7 @@ from invoke.context import Context
 from invoke.exceptions import Exit
 
 from tasks.libs.common.color import Color, color_message
-from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, REPO_PATH
+from tasks.libs.common.constants import ALLOWED_REPO_ALL_BRANCHES, GITHUB_REPO_NAME, REPO_PATH
 from tasks.libs.common.get_payload_version import get_payload_version
 from tasks.libs.common.git import get_commit_sha, get_default_branch, set_git_config
 from tasks.libs.releasing.version import get_version
@@ -456,13 +456,14 @@ def get_build_flags(
             # Set the sysroot flag for the cross compiler
             sysroot = "/opt/aix-cross/sysroot"
             env["CGO_CFLAGS"] = env.get("CGO_CFLAGS", "") + f" --sysroot={sysroot} -maix64"
-            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" --sysroot={sysroot} -maix64 -Wl,-brtl -Wl,-bbigtoc"
+            env["CGO_LDFLAGS"] = env.get("CGO_LDFLAGS", "") + f" --sysroot={sysroot} -maix64 -Wl,-bbigtoc"
 
             # Go's DWARF-on-AIX support probes the external linker but fails to parse the output of
             # our gcc based cross compiler. -w skips the probe outright
             ldflags += "-w "
             # Ignore multiple definition errors
-            ldflags += "-extldflags=-Wl,--allow-multiple-definition "
+            # -brtl only for the final link: in CGO_LDFLAGS, the AIX linker records a ".." import that Go rejects
+            ldflags += "-extldflags=-Wl,--allow-multiple-definition,-brtl "
     # Bazel's Go SDK follows the 64-bit kernel, so pin the armhf image's 32-bit userland, with cgo
     elif platform.machine() == "aarch64" and platform.architecture()[0] == "32bit":
         env |= {"CGO_ENABLED": "1", "GOARCH": "arm"}
@@ -619,7 +620,7 @@ def set_gitconfig_in_ci(ctx):
         set_git_config(ctx, 'user.email', 'github-actions[bot]@users.noreply.github.com')
 
 
-DEFAULT_GITLAB_PROJECT_URL = "https://gitlab.ddbuild.io/DataDog/datadog-agent"
+DEFAULT_GITLAB_PROJECT_URL = f"https://gitlab.ddbuild.io/{GITHUB_REPO_NAME}"
 
 
 def gitlab_project_url() -> str:

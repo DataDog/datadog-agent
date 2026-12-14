@@ -37,7 +37,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -291,7 +291,7 @@ func getOrchestratorInformerFactory(apiClient *apiserver.APIClient) *collectors.
 		options.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", "").String()
 	}
 	helmReleasesTweakListOptions := func(options *metav1.ListOptions) {
-		options.LabelSelector = k8s.HelmReleaseLabelSelector
+		options.LabelSelector = registry.HelmReleaseLabelSelector
 	}
 
 	of := &collectors.OrchestratorInformerFactory{
@@ -308,7 +308,7 @@ func getOrchestratorInformerFactory(apiClient *apiserver.APIClient) *collectors.
 	var configMapTweakListOptions metadatainformer.TweakListOptionsFunc
 	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.helm_releases.configmaps.enabled") {
 		configMapTweakListOptions = func(options *metav1.ListOptions) {
-			options.LabelSelector = k8s.NonHelmReleaseLabelSelector
+			options.LabelSelector = registry.NonHelmReleaseLabelSelector
 		}
 	}
 	of.ConfigMapMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, metav1.NamespaceAll, configMapTweakListOptions)
