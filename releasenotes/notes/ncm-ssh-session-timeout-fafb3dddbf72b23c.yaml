@@ -1,0 +1,7 @@
+---
+fixes:
+  - |
+    Network Configuration Management no longer blocks a check runner
+    indefinitely when a device stops responding while opening an SSH session
+    or running a command. These waits now respect cancellation and time out
+    after five minutes.
