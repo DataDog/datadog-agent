@@ -42,6 +42,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -273,6 +274,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_HappyPath(t *testing.T) {
 	existingImage := seedImageSBOM(t, imageID, workloadmeta.Success,
 		component("openssl", "1.1.1k", prop("trivy.layer", "sha256:abc")),
 	)
+	existingImage.SBOM.UsageIndex = &usage.Index{}
 	store.images[imageID] = existingImage
 
 	msg := systemProbeMessage(t, containerID,
@@ -297,6 +299,7 @@ func TestWorkloadmetaEventFromSBOMEventSet_HappyPath(t *testing.T) {
 	assert.Equal(t, existingImage.SBOM.GenerationTime, img.SBOM.GenerationTime)
 	assert.Equal(t, existingImage.SBOM.GenerationDuration, img.SBOM.GenerationDuration)
 	assert.Equal(t, existingImage.SBOM.GenerationMethod, img.SBOM.GenerationMethod)
+	assert.Same(t, existingImage.SBOM.UsageIndex, img.SBOM.UsageIndex)
 
 	// Decompress and verify runtime properties were merged in.
 	decompressed, err := sbomutil.UncompressSBOM(img.SBOM)

@@ -313,6 +313,7 @@ func workloadmetaEventFromSBOMEventSet(store workloadmeta.Component, event *sbom
 		GenerationMethod:   existingImage.SBOM.GenerationMethod,
 		Error:              existingImage.SBOM.Error,
 		OSFallback:         existingImage.SBOM.OSFallback,
+		UsageIndex:         existingImage.SBOM.UsageIndex,
 	}
 
 	finalCompressedSBOM, err := sbomutil.CompressSBOM(sbomToCompress)
