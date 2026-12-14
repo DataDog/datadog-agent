@@ -12,6 +12,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -44,33 +45,35 @@ func (m *mockEnhancedMetricSender) AddEnhancedUsageMetric(name string, value flo
 }
 
 func TestCollectorSendsMetricsOnStartIntervalAndStop(t *testing.T) {
-	mockAgent := new(mockEnhancedMetricSender)
-	mockAgent.On("AddEnhancedMetric", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
-	mockAgent.On("AddEnhancedUsageMetric", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	synctest.Test(t, func(t *testing.T) {
+		mockAgent := new(mockEnhancedMetricSender)
+		mockAgent.On("AddEnhancedMetric", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+		mockAgent.On("AddEnhancedUsageMetric", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
 
-	mockReader := &mockCgroupReader{cgroup: &cgroups.MockCgroup{}, version: 1}
+		mockReader := &mockCgroupReader{cgroup: &cgroups.MockCgroup{}, version: 1}
 
-	c := &Collector{
-		metricAgent:        mockAgent,
-		cpuStatsProvider:   &cgroupCPUStatsProvider{reader: mockReader},
-		usageMetricSuffix:  "instance",
-		collectionInterval: 100 * time.Millisecond,
-		cancelFunc:         func() {},
-	}
+		c := &Collector{
+			metricAgent:        mockAgent,
+			cpuStatsProvider:   &cgroupCPUStatsProvider{reader: mockReader},
+			usageMetricSuffix:  "instance",
+			collectionInterval: 100 * time.Millisecond,
+			cancelFunc:         func() {},
+		}
 
-	go c.Start()
+		go c.Start()
 
-	// collect on start
-	time.Sleep(50 * time.Millisecond)
-	mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 1)
+		// collect on start
+		time.Sleep(50 * time.Millisecond)
+		mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 1)
 
-	// collect on interval
-	time.Sleep(100 * time.Millisecond)
-	mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 2)
+		// collect on interval
+		time.Sleep(100 * time.Millisecond)
+		mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 2)
 
-	// collect on stop
-	c.Stop()
-	mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 3)
+		// collect on stop
+		c.Stop()
+		mockAgent.AssertNumberOfCalls(t, "AddEnhancedUsageMetric", 3)
+	})
 }
 
 func TestCollectorConvertToServerlessContainerStats(t *testing.T) {
