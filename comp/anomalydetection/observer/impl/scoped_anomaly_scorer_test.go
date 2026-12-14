@@ -828,6 +828,11 @@ func TestScopedAnomalyScorer_ClassifyAnomalyScope(t *testing.T) {
 	require.Equal(t, severityeventsdef.ScopeKindWorkload, kind)
 	require.Empty(t, svc)
 
+	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("kubernetes.memory.usage", 10, "pod_name:web-1"), true)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindWorkload, kind)
+	require.Empty(t, svc)
+
 	// When HostAndWorkloadEnabled is false, workload tag scan is skipped (returns host, dropped by ProcessAnomaly).
 	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), false)
 	require.False(t, ignored)
