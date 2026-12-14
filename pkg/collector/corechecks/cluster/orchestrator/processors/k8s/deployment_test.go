@@ -45,12 +45,20 @@ func TestDeploymentHandlers_BeforeCacheCheck(t *testing.T) {
 		taggertypes.KubernetesDeployment,
 		resource.Namespace+"/"+resource.Name,
 	)
-	tagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{entityID: {"tagger-tag:value"}})
+	autoscaledWorkloadEntityID := taggertypes.NewKubernetesAutoscaledWorkloadEntityID("deployment", resource.Namespace, resource.Name)
+	const (
+		hpaTag = "kube_autoscaler_kind:horizontalpodautoscaler"
+		vpaTag = "kube_autoscaler_kind:verticalpodautoscaler"
+	)
+	tagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{
+		entityID:                   {"tagger-tag:value"},
+		autoscaledWorkloadEntityID: {hpaTag, vpaTag},
+	})
 	handlers := NewDeploymentHandlers(tagger)
 
 	skip := handlers.EnrichModel(ctx, resource, resourceModel)
 	assert.False(t, skip)
-	assert.Equal(t, []string{"tagger-tag:value"}, resourceModel.Tags)
+	assert.Equal(t, []string{"tagger-tag:value", hpaTag, vpaTag}, resourceModel.Tags)
 }
 
 func TestDeploymentHandlers_ExtractResource(t *testing.T) {
