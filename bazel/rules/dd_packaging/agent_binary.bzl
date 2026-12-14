@@ -36,7 +36,7 @@ def _agent_binary_for_package_impl(
         visibility = None):
     """Packages one binary with the standard treatment chain.
 
-    The chain is: rpath rewrite (opt-in) -> strip/symbol-split -> pkg_files.
+    The chain is: rpath rewrite (enabled by default; pass patch_rpath = False to opt out) -> strip/symbol-split -> pkg_files.
     """
     input = target
 
@@ -75,7 +75,7 @@ def _agent_binary_for_package_impl(
 agent_binary_for_package = macro(
     doc = """Packages one binary with the standard treatment chain.
 
-The chain is: rpath rewrite (opt-in) -> strip/symbol-split -> pkg_files.
+The chain is: rpath rewrite (enabled by default; pass patch_rpath = False to opt out) -> strip/symbol-split -> pkg_files.
 """,
     attrs = {
         "target": attr.label(
