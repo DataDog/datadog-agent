@@ -485,6 +485,59 @@ func TestTLSInspectorReusedTupleWithoutTLS(t *testing.T) {
 	require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
 }
 
+// TestTLSInspectorReusedTupleLiveInspector starts a TLS connection on the tuple of a short plaintext one whose close
+// was missed while its inspection was still live: the new connection is inspected from its own SYN.
+func TestTLSInspectorReusedTupleLiveInspector(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, []byte("GET / HTTP/1.1\r\n\r\n"))
+	f.send(false, []byte("HTTP/1.1 200 OK\r\n\r\n"))
+	require.True(t, f.inspecting())
+
+	f.clientSeq, f.serverSeq = tlsClientISN+100000, tlsServerISN+100000
+	f.handshake()
+	f.send(true, client)
+	f.send(false, server)
+	f.requireTags(tlstags.Tags{
+		ChosenVersion:    tls.VersionTLS13,
+		CipherSuite:      f.conn.TLSTags.CipherSuite,
+		OfferedVersions:  tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13,
+		KeyExchangeGroup: uint16(tls.X25519),
+	})
+	require.NotZero(t, f.conn.TLSTags.CipherSuite)
+	require.False(t, f.inspecting())
+}
+
+// TestTLSInspectorRetransmittedSYN keeps the inspection when the SYN is retransmitted.
+func TestTLSInspectorRetransmittedSYN(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	f.packet(true, f.clientSeq, 0, SYN, nil, 0)
+	f.packet(false, f.serverSeq, f.clientSeq+1, SYN|ACK, nil, 0)
+	f.packet(true, f.clientSeq, 0, SYN, nil, 0)
+	f.clientSeq++
+	f.serverSeq++
+	f.packet(true, f.clientSeq, f.serverSeq, ACK, nil, 0)
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+}
+
+func TestTLSInspectorDisabled(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+	f := newTLSTestFlow(t, config.New())
+	f.tcp.DisableTLSInspection()
+	dropped := tlsTelemetry.droppedInspections.WithValues().Get()
+	f.handshake()
+	require.False(t, f.inspecting())
+	require.Equal(t, dropped, tlsTelemetry.droppedInspections.WithValues().Get(), "a disabled inspection isn't a dropped one")
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
+	require.True(t, f.conn.TLSTags.IsEmpty(), "got %s", f.conn.TLSTags.String())
+}
+
 func TestTLSInspectorPlaintextPreamble(t *testing.T) {
 	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
 	for _, tt := range []struct {
@@ -525,8 +578,6 @@ func TestTLSInspectorPlaintextPreamble(t *testing.T) {
 	}
 }
 
-// TestTLSInspectorFastOpen sends the ClientHello as the payload of the SYN (TCP Fast Open), before the connection is
-// established and stored by the tracer.
 // TestTLSInspectorSplitHello splits the ClientHello's record header, as clients evading DPI do.
 func TestTLSInspectorSplitHello(t *testing.T) {
 	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
@@ -575,6 +626,8 @@ func TestTLSInspectorReusedTuple(t *testing.T) {
 	require.NotEqual(t, uint16(tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256), f.conn.TLSTags.CipherSuite)
 }
 
+// TestTLSInspectorFastOpen sends the ClientHello as the payload of the SYN (TCP Fast Open), before the connection is
+// established and stored by the tracer.
 func TestTLSInspectorFastOpen(t *testing.T) {
 	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
 	helloLength, ok := tlstags.RecordLength(client)

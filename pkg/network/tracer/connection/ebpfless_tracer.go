@@ -120,13 +120,18 @@ func newEbpfLessTracerWithPacketSource(cfg *config.Config, packetSrc filter.Pack
 		dnsServerPorts[uint16(port)] = struct{}{}
 	}
 
+	tcp := ebpfless.NewTCPProcessor(cfg)
+	if !captureHoldsTLSHello {
+		tcp.DisableTLSInspection()
+	}
+
 	return &ebpfLessTracer{
 		config:         cfg,
 		packetSrc:      packetSrc,
 		packetSrcBusy:  sync.WaitGroup{},
 		exit:           make(chan struct{}),
 		udp:            &udpProcessor{},
-		tcp:            ebpfless.NewTCPProcessor(cfg),
+		tcp:            tcp,
 		conns:          make(map[ebpfless.PCAPTuple]*network.ConnectionStats, cfg.MaxTrackedConnections),
 		boundPorts:     ebpfless.NewBoundPorts(cfg),
 		cookieHasher:   newCookieHasher(),

@@ -197,9 +197,20 @@ func isRecordStart(payload []byte) bool {
 // inspectTLS follows the TLS handshake of a connection whose state is stored, and records its tags in res.
 // payloadLen is the length of the segment's payload on the wire, which can be longer than the captured tcp.Payload.
 func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16, timestampNs uint64) {
+	if t.maxTLSInspections == 0 {
+		return
+	}
 	inspector := t.tlsInspectors[tuple]
 	seq := tcp.Seq
 	if tcp.SYN {
+		if inspector != nil && !tcp.ACK {
+			// unless it retransmits the SYN that started the inspection, a SYN starts a new connection on the tuple,
+			// whose predecessor's close was missed
+			if s := inspector.stream(pktType); !s.started || s.start != tcp.Seq+1 {
+				delete(t.tlsInspectors, tuple)
+				inspector = nil
+			}
+		}
 		if inspector == nil {
 			// a SYN-ACK whose SYN was not inspected starts nothing, since the peer's start is unknown
 			if tcp.ACK {
