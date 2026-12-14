@@ -1357,6 +1357,8 @@ def test(
 
     if not quick:
         for arch in used_archs:
+            _check_local_kmt_host(arch, component=component, stack=stack)
+        for arch in used_archs:
             info(f"[+] Preparing {component} for {arch}")
             _prepare(ctx, stack, component, arch, packages=packages, verbose=verbose, domains=domains)
 

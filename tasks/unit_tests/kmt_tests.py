@@ -574,3 +574,21 @@ class TestLocalBazelPrepare(unittest.TestCase):
                 kmt._prepare(ctx, "ci", "system-probe", amd64, packages=None, ci=True, compile_only=True)
                 mock_ci_sysprobe.assert_called_once_with(ctx, amd64, ci=True)
                 mock_bazel.assert_not_called()
+
+    def test_test_preflights_all_archs_before_prepare(self):
+        ctx = Context()
+        amd64, arm64 = Arch.from_str("x86_64"), Arch.from_str("arm64")
+        domains = [MagicMock(arch="x86_64"), MagicMock(arch="arm64")]
+        for used_archs in ([amd64, arm64], [arm64, amd64]):
+            with (
+                patch.object(kmt.platform, "system", return_value="Linux"),
+                patch.object(kmt.Arch, "local", return_value=amd64),
+                patch.object(kmt, "get_kmt_or_alien_stack", return_value="st"),
+                patch.object(kmt, "get_target_domains", return_value=domains),
+                patch.object(kmt, "get_archs_in_domains", return_value=used_archs),
+                patch.object(kmt, "_prepare") as mock_prepare,
+                self.assertRaises(ie.Exit) as cm,
+            ):
+                kmt.test(ctx, component="system-probe", stack="st")
+            self.assertIn("Linux arm64 host", str(cm.exception))
+            mock_prepare.assert_not_called()
