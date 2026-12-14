@@ -2273,13 +2273,11 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 		filepathsInProcessCache := m.GetNodesInProcessCache(workloadID, containersOnly)
 		// the profile isn't shared yet, the lock only follows the contract of EvictUnusedNodesLocked
 		secprof.Lock()
-		entriesBefore := secprof.ActivityTree.NodeEntries()
-		secprof.EvictUnusedNodesLocked(
+		evicted := secprof.EvictUnusedNodesLocked(
 			time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout),
 			filepathsInProcessCache,
 			selector.Image,
 		)
-		evicted := entriesBefore - secprof.ActivityTree.NodeEntries()
 		secprof.Unlock()
 		evictedOnLoad = evicted
 		if evicted > 0 {
@@ -2457,9 +2455,7 @@ func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 			profile.Unlock()
 			continue
 		}
-		entriesBefore := profile.ActivityTree.NodeEntries()
-		profile.EvictUnusedNodesLocked(evictionTime, filepathsInProcessCache, selector.Image)
-		evicted := entriesBefore - profile.ActivityTree.NodeEntries()
+		evicted := profile.EvictUnusedNodesLocked(evictionTime, filepathsInProcessCache, selector.Image)
 		profile.Unlock()
 
 		if evicted > 0 {

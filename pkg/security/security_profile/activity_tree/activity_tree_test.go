@@ -1628,13 +1628,88 @@ func TestEvictImageTagReturnsTheRemovedEntries(t *testing.T) {
 		require.NoError(t, err)
 	}
 	// the process lost v2 while its files kept it (a profile written before the processes carried the image tags of
-	// their activity): evicting v1 removes the process, and the v2 entries of its files with it
+	// their activity): the eviction syncs the tree first, which gives v2 back to the process, and only counts the
+	// entries it removes
 	require.Len(t, tree.ProcessNodes, 1)
 	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
 
-	before := tree.NodeEntries()
 	removed := tree.EvictImageTag("v1")
-	assert.Empty(t, tree.ProcessNodes)
-	assert.Equal(t, before-tree.NodeEntries(), removed)
-	assert.Equal(t, 5, removed, "v1 of the process, /etc and /etc/hosts, and v2 of /etc and /etc/hosts")
+	require.Len(t, tree.ProcessNodes, 1, "the process keeps v2")
+	assert.Equal(t, 3, removed, "v1 of the process, /etc and /etc/hosts")
+	assert.Equal(t, 3, tree.NodeEntries(), "v2 of the process, /etc and /etc/hosts")
+}
+
+// newAddedCountDNSTestEvent returns a DNS event of the lineage for the domain and the request type.
+func newAddedCountDNSTestEvent(lineage []model.Process, qname string, qtype uint16, at time.Time) *model.Event {
+	event := newAddedCountTestEvent(lineage, "", at)
+	event.Type = uint32(model.DNSEventType)
+	event.DNS.Question = model.DNSQuestion{Name: qname, Type: qtype, Class: 1, Size: 16, Count: 1}
+	return event
+}
+
+// A known DNS request that gains an image tag counts as an added node, even when its domain already holds the tag
+// through another request.
+func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	dnsAdded := func() uint64 { return tree.Stats.counts[model.DNSEventType].addedCount[Runtime].Load() }
+	insert := func(tag string, qtype uint16) {
+		_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", qtype, now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+
+	insert("v1", 1)
+	insert("v1", 28)
+	insert("v2", 1)
+	before := dnsAdded()
+	insert("v2", 28)
+	assert.Equal(t, before+1, dnsAdded(), "the AAAA request gains the image tag v2")
+
+	before = dnsAdded()
+	insert("v2", 28)
+	assert.Equal(t, before, dnsAdded(), "the AAAA request already holds the image tag v2")
+}
+
+// The entries of the DNS requests and of the sockets count in the entries of the tree: evicting one of them is
+// counted.
+func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	_, _, _, err := tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 1, now), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 4, tree.NodeEntries(), "the process, the DNS node and its two requests")
+
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	assert.Equal(t, 1, evicted, "the AAAA request is evicted")
+
+	sock := &SocketNode{Family: "AF_INET"}
+	sock.AppendImageTagID(tree.GetImageTagID("v1"), now)
+	require.Len(t, tree.ProcessNodes, 1)
+	tree.ProcessNodes[0].Sockets = append(tree.ProcessNodes[0].Sockets, sock)
+	assert.Equal(t, 4, tree.NodeEntries(), "the process, the DNS node, its A request and the socket")
+}
+
+// The eviction tick only counts the entries it evicts, not the ones that its sync gives to the parents.
+func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	app := model.Process{PIDContext: model.PIDContext{Pid: 100}, FileEvent: model.FileEvent{PathnameStr: "/bin/app"}, ExecTime: now}
+	for _, tag := range []string{"v1", "v2"} {
+		_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/etc/hosts", now), true, tag, Runtime, nil)
+		require.NoError(t, err)
+	}
+	_, _, _, err := tree.Insert(newAddedCountTestEvent([]model.Process{app}, "/tmp/old", old), true, "v1", Runtime, nil)
+	require.NoError(t, err)
+	// the process lost v2 while its files kept it: the sync of the tick gives it back
+	require.Len(t, tree.ProcessNodes, 1)
+	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
+
+	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
+	assert.Equal(t, 2, evicted, "/tmp and /tmp/old")
 }
