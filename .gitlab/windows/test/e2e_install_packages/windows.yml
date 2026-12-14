@@ -181,10 +181,6 @@ new-e2e-windows-ddot-package-a7-x86_64:
     - deploy_windows_testing-a7
     - deploy_installer_oci
     - deploy_agent_oci
-  before_script:
-    - CURRENT_AGENT_ASSERT_VERSION=$(dda inv agent.version) || exit $?; export CURRENT_AGENT_ASSERT_VERSION
-    - CURRENT_AGENT_ASSERT_PACKAGE_VERSION=$(dda inv agent.version --url-safe)-1 || exit $?; export CURRENT_AGENT_ASSERT_PACKAGE_VERSION
-    - !reference [.new_e2e_template, before_script]
   parallel:
     matrix:
       - EXTRA_PARAMS: --run "TestDDOTExtensionViaMSI$/TestInstallAndUninstallDDOTExtension$"
@@ -214,10 +210,6 @@ new-e2e-windows-eudm-package-a7-x86_64:
     - deploy_windows_testing-a7
     - deploy_installer_oci
     - deploy_agent_oci
-  before_script:
-    - CURRENT_AGENT_ASSERT_VERSION=$(dda inv agent.version) || exit $?; export CURRENT_AGENT_ASSERT_VERSION
-    - CURRENT_AGENT_ASSERT_PACKAGE_VERSION=$(dda inv agent.version --url-safe)-1 || exit $?; export CURRENT_AGENT_ASSERT_PACKAGE_VERSION
-    - !reference [.new_e2e_template, before_script]
   parallel:
     matrix:
       - EXTRA_PARAMS: --run "TestEUDMExtensionViaMSI$/TestInstallAndUninstallEUDMExtension$"
@@ -241,12 +233,6 @@ new-e2e-installer-windows:
     - deploy_installer_oci
     - deploy_agent_oci
     - deploy_ddot_oci
-  before_script:
-    # Assertion variables for verifying installed agent version
-    # Must run before new_e2e_template changes the aws profile
-    - CURRENT_AGENT_ASSERT_VERSION=$(dda inv agent.version) || exit $?; export CURRENT_AGENT_ASSERT_VERSION
-    - CURRENT_AGENT_ASSERT_PACKAGE_VERSION=$(dda inv agent.version --url-safe)-1 || exit $?; export CURRENT_AGENT_ASSERT_PACKAGE_VERSION
-    - !reference [.new_e2e_template, before_script]
   variables:
     TARGETS: ./tests/installer/windows
     TEAM: windows-products
