@@ -1,0 +1,9 @@
+---
+security:
+  - |
+    The Agent now hides the values of passwords, tokens and other secrets
+    written as JSON strings, numbers or booleans in its flares and logs.
+    Before, such a secret stayed readable, for example when an environment
+    variable of the Agent held a JSON configuration with a password in it, like
+    the secret backend configuration described in
+    `Secrets Management <https://docs.datadoghq.com/agent/configuration/secrets-management/>`_.

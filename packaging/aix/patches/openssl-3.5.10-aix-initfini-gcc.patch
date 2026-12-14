@@ -1,0 +1,35 @@
+OpenSSL 3.5.10 regression from upstream commit 984d41040d (openssl#31486),
+which added the AIX linker flag -binitfini::OPENSSL_cleanup to aix-common in
+Configurations/10-main.conf in two broken ways:
+
+- Outside the -Wl, group. IBM xlc forwards bare -b* options to the linker,
+  but the gcc driver rejects them, so every gcc-based AIX target
+  (aix-gcc / aix64-gcc) fails with:
+    gcc: error: unrecognized command line option '-binitfini::OPENSSL_cleanup'
+  (openssl/openssl#34201)
+
+- Also on module_ldflags, so it lands in every ossl-module and engine. When
+  such a module is unloaded (e.g. OSSL_PROVIDER_unload() of the legacy
+  provider), the loader runs its fini entry and tears down all of libcrypto
+  in the middle of the process: test_evp_kdf fails after the first
+  provider load/unload cycle. (openssl/openssl#34188)
+
+The flag is only wanted on libcrypto/libssl (shared_ldflag), where it makes
+OPENSSL_cleanup run when the library is unloaded, instead of the atexit()
+registration that 3.5.10 removed on AIX.
+
+Drop this patch when we move past 3.5.10 (upstream fix pending).
+
+--- a/Configurations/10-main.conf
++++ b/Configurations/10-main.conf
+@@ -1362,8 +1362,8 @@
+         thread_scheme    => "pthreads",
+         dso_scheme       => "dlfcn",
+         shared_target    => "aix",
+-        module_ldflags   => "-Wl,-G,-bsymbolic,-bnoentry -binitfini::OPENSSL_cleanup",
+-        shared_ldflag    => "-Wl,-G,-bsymbolic,-bnoentry -binitfini::OPENSSL_cleanup",
++        module_ldflags   => "-Wl,-G,-bsymbolic,-bnoentry",
++        shared_ldflag    => "-Wl,-G,-bsymbolic,-bnoentry,-binitfini::OPENSSL_cleanup",
+         shared_defflag   => "-Wl,-bE:",
+         shared_fipsflag  => "-Wl,-binitfini:_init:_cleanup",
+         perl_platform    => 'AIX',

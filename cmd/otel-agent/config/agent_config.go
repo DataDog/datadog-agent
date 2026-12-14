@@ -192,8 +192,9 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 			if extcfg.EnableMetadataCollection != nil {
 				pkgconfig.Set("enable_metadata_collection", *extcfg.EnableMetadataCollection, pkgconfigmodel.SourceFile)
 			}
-			// MetadataInterval configures the host metadata provider collection interval.
-			// The host provider reads this from the "metadata_providers" list entry named "host".
+			// MetadataInterval configures the interval of the host aliases the dogtel
+			// extension sends, which it reads from the "metadata_providers" list entry
+			// named "host", like the core Agent's host metadata provider.
 			// Merge into the existing list rather than replacing it wholesale, so that
 			// other providers configured in datadog.yaml (e.g. "resources") are preserved.
 			if extcfg.MetadataInterval > 0 {

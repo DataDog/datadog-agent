@@ -24,6 +24,7 @@ type deviceOptions struct {
 	migChildIndex           *int
 	migComputeInstanceIndex *int
 	minorNumber             *int
+	gpuCores                *int
 	uuid                    *string
 	archSet                 bool
 	architecture            nvml.DeviceArchitecture
@@ -111,6 +112,13 @@ func (o deviceOptions) effectiveUUID() string {
 	return *o.uuid
 }
 
+func (o deviceOptions) effectiveGPUCores(deviceIdx int) int {
+	if o.gpuCores != nil {
+		return *o.gpuCores
+	}
+	return gpuCores(deviceIdx)
+}
+
 func (o deviceOptions) migDeviceCount(deviceIdx int) int {
 	if o.migDeviceCountFunc != nil {
 		return o.migDeviceCountFunc(deviceIdx)
@@ -164,7 +172,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 
 	mock.Device = nvmlmock.Device{
 		GetNumGpuCoresFunc: func() (int, nvml.Return) {
-			return GPUCores[deviceIdx], nvml.SUCCESS
+			return opts.effectiveGPUCores(deviceIdx), nvml.SUCCESS
 		},
 		GetCudaComputeCapabilityFunc: func() (int, int, nvml.Return) {
 			if opts.isMIGChild() {
@@ -205,7 +213,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 					return nvml.DeviceAttributes{}, nvml.ERROR_NOT_SUPPORTED
 				}
 
-				profileInfo := getGpuInstanceProfileInfo(deviceIdx, len(deviceMigChildren))
+				profileInfo := getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), len(deviceMigChildren))
 				return nvml.DeviceAttributes{
 					MultiprocessorCount: profileInfo.MultiprocessorCount,
 					MemorySizeMB:        profileInfo.MemorySizeMB,
@@ -644,7 +652,7 @@ func configureDeviceMock(mock *MockDevice, deviceIdx int, opts deviceOptions, mi
 			if profile != 0 {
 				return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_INVALID_ARGUMENT
 			}
-			return getGpuInstanceProfileInfo(deviceIdx, max(1, len(deviceMigChildren))), nvml.SUCCESS
+			return getGpuInstanceProfileInfo(opts.effectiveGPUCores(deviceIdx), max(1, len(deviceMigChildren))), nvml.SUCCESS
 		},
 		ReadWritePRM_v1Func: func(buffer *nvml.PRMTLV_v1) nvml.Return {
 			if opts.isVGPU() || opts.isMIGMode() || arch < nvml.DEVICE_ARCH_BLACKWELL {
@@ -699,12 +707,12 @@ func fillMockPLRPRMResponse(buffer *nvml.PRMTLV_v1) {
 	}
 }
 
-func getGpuInstanceProfileInfo(deviceIdx int, migChildCount int) nvml.GpuInstanceProfileInfo {
+func getGpuInstanceProfileInfo(cores int, migChildCount int) nvml.GpuInstanceProfileInfo {
 	// build a profile info consistent with the number of cores per multiprocessor
 	// and the mig children count for this device
 	// Hopper has 128 cores per multiprocessor, and that's the default arch we have.
 	// If this is wrong, unit tests will fail as they ensure the core count is correct.
-	parentMultiprocessorCount := uint32(GPUCores[deviceIdx]) / 128
+	parentMultiprocessorCount := uint32(cores) / 128
 	parentMemorySizeMB := DefaultTotalMemory / 1024 / 1024
 
 	return nvml.GpuInstanceProfileInfo{

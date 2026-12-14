@@ -44,7 +44,7 @@ Each `.rb` file defines one top-level distributable and its Bazel counterpart:
 | `agent.rb` | `//packages/agent/linux:{debian,rpm}` | Mostly migrated |
 | `dogstatsd.rb` | `//packages/dogstatsd:{debian,rpm}` | Skeleton only |
 | `iot-agent.rb` | `//packages/iot:{debian,rpm}` | Skeleton only |
-| `ddot.rb` | `//packages/ddot:{debian,rpm}` | Skeleton only |
+| `ddot.rb` | `//packages/ddot:{debian,rpm}` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | `installer.rb` | *(not yet started)* | Not started |
 | `agent-binaries.rb` | *(not yet started)* | Not started |
 
@@ -61,7 +61,7 @@ Each `.rb` file fetches and builds one component. Key recipes and their Bazel eq
 | `installer.rb` | *(pending)* |
 | `datadog-dogstatsd.rb` | *(pending — part of `//packages/dogstatsd`)* |
 | `datadog-iot-agent.rb` | *(pending — part of `//packages/iot`)* |
-| `datadog-otel-agent.rb` | *(pending — part of `//packages/ddot`)* |
+| `datadog-otel-agent.rb` | `//packages/ddot:ddot_components` |
 
 ## How Omnibus Builds Work
 

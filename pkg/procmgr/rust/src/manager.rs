@@ -115,10 +115,20 @@ impl ProcessManager {
         proc: &mut ManagedProcess,
         exit_tx: &mpsc::Sender<ExitEvent>,
     ) -> Result<()> {
+        // A stop that arrived after the caller picked this process must not start it, whichever
+        // path called, including reload restarts.
+        if crate::stop::is_requested() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "stop requested before the process started",
+            )
+            .into());
+        }
         match proc.spawn(exit_tx.clone()) {
             Ok(()) => Ok(()),
             Err(e) => {
-                if proc.config().exit_with_supervisor {
+                // A stop that refused the spawn is not a start failure.
+                if proc.config().exit_with_supervisor && !crate::stop::is_stop_refusal(&e) {
                     warn!("[{}] critical process failed to start", proc.name());
                     self.request_supervisor_exit(proc.name(), SPAWN_FAILURE_EXIT_CODE);
                 }
@@ -159,19 +169,31 @@ impl ProcessManager {
 
     /// Runs until `shutdown` resolves. Create `shutdown` before [`ProcessManager::new`] so a stop
     /// during the catalog load is kept. On Windows, Ctrl+C is registered on the first poll, so an
-    /// earlier Ctrl+C is not caught. The stop flag is checked only during startup and is never
-    /// cleared, so a stop recorded by an earlier run also ends this one.
+    /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
+    /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
+    /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
+    /// earlier run also ends this one. Both the pre-startup early return and the normal shutdown
+    /// path remove the startup staging directory (best effort, up to 5 seconds) when configured.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
+        self.run_with_shutdown_inner(shutdown, true).await
+    }
+
+    async fn run_with_shutdown_inner(
+        &self,
+        shutdown: impl Future<Output = ()>,
+        start_reaper: bool,
+    ) -> Result<i32> {
         tokio::pin!(shutdown);
 
         // Poll once: a stop during the catalog load returns before anything is bound or spawned.
         if stop_requested(&mut shutdown, true).await {
             info!("stop requested before startup, not starting processes");
+            let _ = tokio::task::spawn_blocking(platform::remove_startup_staging_dir).await;
             info!("dd-procmgrd stopped (exit code 0)");
             return Ok(0);
         }
 
-        let _reaper = platform::start_reaper();
+        let _reaper = start_reaper.then(platform::start_reaper);
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let (grpc_shutdown_tx, grpc_shutdown_rx) = oneshot::channel::<()>();
         let grpc_handle = tokio::spawn(grpc::server::run(self.clone(), cmd_tx, grpc_shutdown_rx));
@@ -234,6 +256,11 @@ impl ProcessManager {
         };
 
         self.shutdown().await;
+        // Children have stopped, so their staged copies can go. The path is the one directory
+        // this start created, never a glob of the volume. The removal waits up to its deadline
+        // on a helper thread, so keep that wait off the runtime workers. It is best effort: a
+        // panic in it must not stop the shutdown.
+        let _ = tokio::task::spawn_blocking(platform::remove_startup_staging_dir).await;
         if let Some(cleanup) = socket_cleanup {
             cleanup.wait().await;
         }
@@ -329,7 +356,11 @@ impl ProcessManager {
             return;
         }
         if let Err(e) = self.spawn_process(proc, exit_tx) {
-            warn!("[{}] restart failed: {e:#}", proc.name());
+            if crate::stop::is_stop_refusal(&e) {
+                debug!("[{}] restart refused during shutdown: {e:#}", proc.name());
+            } else {
+                warn!("[{}] restart failed: {e:#}", proc.name());
+            }
         }
     }
 
@@ -409,8 +440,14 @@ impl ProcessManager {
             )));
         }
         let name = proc.name().to_owned();
-        self.spawn_process(proc, exit_tx)
-            .map_err(|e| Status::internal(format!("failed to start '{name}': {e:#}")))?;
+        self.spawn_process(proc, exit_tx).map_err(|e| {
+            let msg = format!("failed to start '{name}': {e:#}");
+            if crate::stop::is_stop_refusal(&e) {
+                Status::unavailable(msg)
+            } else {
+                Status::internal(msg)
+            }
+        })?;
         let uuid = proc.uuid().to_owned();
         let pid = proc.pid();
         let state = proc.state();
@@ -475,7 +512,19 @@ impl ProcessManager {
         &self,
         exit_tx: &mpsc::Sender<ExitEvent>,
     ) -> Result<ReloadResult, Status> {
-        let catalog = self.config_loader.load();
+        let catalog = match self.config_loader.try_load() {
+            Ok(catalog) => catalog,
+            Err(e) => {
+                if crate::stop::is_stop_refusal(&e) {
+                    info!(
+                        "config reload refused during shutdown, keeping the current catalog: {e:#}"
+                    );
+                } else {
+                    warn!("config reload refused, keeping the current catalog: {e:#}");
+                }
+                return Err(Status::unavailable(format!("config reload refused: {e:#}")));
+            }
+        };
         let valid_order: Vec<String> = catalog.processes.iter().map(|pd| pd.name.clone()).collect();
         let invalid_order: Vec<String> = catalog.invalid.iter().map(|e| e.name.clone()).collect();
         let mut valid: std::collections::HashMap<String, config::ProcessConfig> = catalog
@@ -500,6 +549,15 @@ impl ProcessManager {
         let mut critical_stopped: Vec<String> = Vec::new();
         {
             let mut procs = self.processes.write().await;
+            // The catalog was read before this lock was taken, and a stop can arrive in between.
+            // Refuse the commit so a reload cannot remove or replace running processes during
+            // shutdown.
+            if crate::stop::is_requested() {
+                info!(
+                    "config reload refused during shutdown, keeping the current catalog: stop requested"
+                );
+                return Err(Status::unavailable("config reload refused: stop requested"));
+            }
             let mut i = 0;
             while i < procs.len() {
                 if procs[i].origin() == ProcessOrigin::Config
@@ -774,9 +832,17 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
-                info!("[{name}] restarting with updated config");
-                if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to restart: {e:#}");
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not restarting after reload");
+                } else {
+                    info!("[{name}] restarting with updated config");
+                    if let Err(e) = self.spawn_process(proc, exit_tx) {
+                        if crate::stop::is_stop_refusal(&e) {
+                            debug!("[{name}] restart refused during shutdown: {e:#}");
+                        } else {
+                            warn!("[{name}] failed to restart: {e:#}");
+                        }
+                    }
                 }
                 decided.insert(idx);
             }
@@ -835,11 +901,19 @@ impl ProcessManager {
                     continue;
                 }
                 let name = proc.name().to_owned();
+                if crate::stop::is_requested() {
+                    debug!("[{name}] stop requested, not starting after reload");
+                    continue;
+                }
                 info!("[{name}] start conditions now met after reload, starting");
                 // After burst check; before `spawn` (clears the skip reason).
                 proc.record_recovered_restart();
                 if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{name}] start refused during shutdown: {e:#}");
+                    } else {
+                        warn!("[{name}] failed to start after gate re-eval: {e:#}");
+                    }
                 }
             }
             finalize_start_holds(&mut procs, &order, &decided);
@@ -903,8 +977,14 @@ impl ProcessManager {
                 return None;
             }
             if holds.is_empty() {
-                if let Err(e) = self.spawn_process(proc, exit_tx) {
-                    warn!("{e:#}");
+                if crate::stop::is_requested() {
+                    debug!("[{}] stop requested, not spawning", proc.name());
+                } else if let Err(e) = self.spawn_process(proc, exit_tx) {
+                    if crate::stop::is_stop_refusal(&e) {
+                        debug!("[{}] spawn refused during shutdown: {e:#}", proc.name());
+                    } else {
+                        warn!("{e:#}");
+                    }
                 }
                 // A spawn can block on a stdio or env file, so check once more.
                 if stop_requested(shutdown, interruptible).await {
@@ -918,7 +998,8 @@ impl ProcessManager {
         Some(decided)
     }
 
-    /// Start pass for create and reload, which ignores stops.
+    /// Start pass for create and reload, which does not end on a stop but skips spawning once one is
+    /// requested.
     async fn run_start_pass_uninterrupted(
         &self,
         procs: &mut [ManagedProcess],
@@ -1499,6 +1580,156 @@ mod tests {
         assert_eq!(result.state, ProcessState::Stopped);
         assert_eq!(mgr.supervisor_exit_code(), Some(0));
         Ok(())
+    }
+
+    /// A loader whose reload read fails, as an unreadable config directory does.
+    struct RefusedReloads(StaticConfigLoader);
+
+    impl ConfigLoader for RefusedReloads {
+        fn load(&self) -> LoadedCatalog {
+            self.0.load()
+        }
+
+        fn try_load(&self) -> anyhow::Result<LoadedCatalog> {
+            Err(anyhow::anyhow!("config directory unreadable"))
+        }
+
+        fn source(&self) -> &str {
+            "refused"
+        }
+
+        fn location(&self) -> String {
+            "refused".to_string()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_reload_keeps_the_running_catalog() {
+        let catalog = LoadedCatalog {
+            processes: vec![sleep_def("svc-a")],
+            invalid: vec![InvalidConfigEntry {
+                name: "broken".to_string(),
+                path: PathBuf::from("/tmp/broken.yaml"),
+                error: "bad yaml".to_string(),
+            }],
+        };
+        let loader = Arc::new(RefusedReloads(StaticConfigLoader::with_catalog(catalog)));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+
+        let (pid_before, uuid_before) = {
+            let processes = mgr.processes().await;
+            (
+                processes[0].pid().expect("running process has a pid"),
+                processes[0].uuid().to_owned(),
+            )
+        };
+        let invalid_uuid_before = mgr.invalid_configs().await[0].uuid.clone();
+
+        let status = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a refused reload must fail");
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("config reload refused"),
+            "{}",
+            status.message()
+        );
+        let processes = mgr.processes().await;
+        assert_eq!(processes.len(), 1, "the catalog must be kept");
+        assert_eq!(processes[0].state(), ProcessState::Running);
+        assert_eq!(processes[0].pid(), Some(pid_before));
+        assert_eq!(processes[0].uuid(), uuid_before);
+        drop(processes);
+        let invalid = mgr.invalid_configs().await;
+        assert_eq!(invalid.len(), 1, "invalid entries must be kept");
+        assert_eq!(invalid[0].name, "broken");
+        assert_eq!(invalid[0].uuid, invalid_uuid_before);
+        drop(invalid);
+        cleanup_first_process(&mgr).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_before_a_reload_commit_keeps_the_running_catalog() {
+        let loader = Arc::new(MutableConfigLoader::new(vec![sleep_def("svc-a")]));
+        let mgr = ProcessManager::new(loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        // The reload would remove `svc-a` if it were committed, so the catalog check below fails
+        // without the commit check.
+        loader.set(vec![]);
+
+        // The loader reads fine, so only the check right before the commit can refuse the reload.
+        let stop = crate::stop::testing::force_stop();
+        let status = mgr
+            .handle_reload_config(&exit_tx)
+            .await
+            .err()
+            .expect("a stop before the commit must refuse the reload");
+        drop(stop);
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("stop requested"),
+            "{}",
+            status.message()
+        );
+        let processes = mgr.processes().await;
+        assert_eq!(processes.len(), 1, "the catalog must be kept");
+        assert_eq!(processes[0].state(), ProcessState::Running);
+        drop(processes);
+        cleanup_first_process(&mgr).await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_that_refuses_a_critical_spawn_is_not_a_start_failure() {
+        let loader = Arc::new(StaticConfigLoader::new(vec![critical_def("crit")]));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+        // The manager's own check passes, so the stop is seen inside the spawn, by the request's
+        // check.
+        let _stop = crate::stop::testing::stop_after(1);
+        let mut procs = mgr.processes.write().await;
+        let err = mgr
+            .spawn_process(&mut procs[0], &exit_tx)
+            .expect_err("a stop during setup must refuse the spawn");
+        drop(procs);
+
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::Interrupted),
+            "{err:#}"
+        );
+        assert_eq!(
+            mgr.supervisor_exit_code(),
+            None,
+            "a refused spawn must not end the supervisor"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_refuses_manual_start_with_unavailable() {
+        let loader = Arc::new(StaticConfigLoader::new(vec![sleep_def("svc-a")]));
+        let mgr = ProcessManager::new(loader, uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+        let stop = crate::stop::testing::force_stop();
+        let status = mgr
+            .handle_start("svc-a", &exit_tx)
+            .await
+            .expect_err("a stop must refuse a manual start");
+        drop(stop);
+
+        assert_eq!(status.code(), tonic::Code::Unavailable);
+        assert!(
+            status.message().contains("stop requested"),
+            "{}",
+            status.message()
+        );
     }
 
     #[tokio::test]
@@ -3463,5 +3694,119 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_pre_startup_stop_removes_staging_dir() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        let parent = tempfile::tempdir()?;
+        std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(0o700))?;
+        let staged = parent
+            .path()
+            .canonicalize()?
+            .join("procmgr-processes.d.test01");
+        std::fs::create_dir(&staged)?;
+        let token = "0123456789abcdef0123456789abcdef";
+        std::fs::write(staged.join(".dd-procmgr-cleanup"), format!("{token}\n"))?;
+        std::fs::write(staged.join("unit.yaml"), "name: x\n")?;
+
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", &staged);
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", token);
+        }
+
+        let mgr = ProcessManager::new(loader(vec![]), uuid_gen());
+        let code = mgr.run_with_shutdown(std::future::ready(())).await?;
+        assert_eq!(code, 0);
+        assert!(
+            !staged.exists(),
+            "staging dir should be removed when stop is requested before startup"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_post_startup_stop_removes_staging_dir() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                    std::env::remove_var("DD_PM_SOCKET_PATH");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        let parent = tempfile::tempdir()?;
+        std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(0o700))?;
+        let canonical = parent.path().canonicalize()?;
+        let staged = canonical.join("procmgr-processes.d.test02");
+        let sock = canonical.join("daemon.sock");
+        std::fs::create_dir(&staged)?;
+        let token = "0123456789abcdef0123456789abcdef";
+        std::fs::write(staged.join(".dd-procmgr-cleanup"), format!("{token}\n"))?;
+        std::fs::write(staged.join("unit.yaml"), "name: x\n")?;
+
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", &staged);
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", token);
+            std::env::set_var("DD_PM_SOCKET_PATH", &sock);
+        }
+
+        let mgr = ProcessManager::new(loader(vec![]), uuid_gen());
+        let probe = mgr.clone();
+        let (tx, rx) = oneshot::channel::<()>();
+        let run_task = tokio::spawn(async move {
+            mgr.run_with_shutdown_inner(
+                async move {
+                    let _ = rx.await;
+                },
+                false,
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        let _ = tx.send(());
+        let code = run_task.await??;
+        assert_eq!(code, 0);
+        assert!(
+            probe.is_shutting_down(),
+            "the run must have passed startup before the stop"
+        );
+        assert!(
+            !staged.exists(),
+            "staging dir should be removed when stop is requested after startup"
+        );
+        Ok(())
     }
 }

@@ -428,6 +428,7 @@ async fn main() -> Result<()> {
         logger_name: "SYS-PROBE-LITE",
         level: args.log_level,
         log_file: args.log_file.clone(),
+        rotation: None,
     })?;
     info!("Starting system-probe-lite");
     for arg in &args.unknown_args {

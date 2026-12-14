@@ -170,7 +170,7 @@ func (c *Collector) ScanCRIOImageFromOverlayFS(ctx context.Context, imgMeta *wor
 	if err != nil {
 		return nil, err
 	}
-	report, err := c.scanOverlayFS(ctx, lowerDirs, &fakeCRIOContainer{
+	report, err := c.scanOverlayFS(ctx, lo.Map(layers, func(l ftypes.LayerPath, _ int) string { return l.Path }), &fakeCRIOContainer{
 		fakeContainer: newFakeContainer(layers, imgMeta),
 	}, imgMeta, scanOptions)
 	if err != nil {

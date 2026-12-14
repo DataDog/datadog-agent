@@ -943,7 +943,7 @@ func TestRemoteConfigurationEnabledMetadata(t *testing.T) {
 }
 
 func TestFeatureInfraAndAutoscalingDefaults(t *testing.T) {
-	ia := getTestInventoryPayload(t, nil, nil)
+	ia := getTestInventoryPayload(t, map[string]any{"data_plane.enabled": false}, nil)
 	ia.fetchCoreAgentMetadata()
 	assert.Equal(t, true, ia.Get()["feature_infra_enabled"])
 	assert.Equal(t, false, ia.Get()["feature_autoscaling_cluster_enabled"])
@@ -953,7 +953,7 @@ func TestFeatureInfraAndAutoscalingDefaults(t *testing.T) {
 // The backend derives these fields from full_configuration only when they are absent from the
 // payload, so they must be serialized even when false.
 func TestFeatureInfraAndAutoscalingSerializedWhenFalse(t *testing.T) {
-	ia := getTestInventoryPayload(t, map[string]any{"enable_payloads.series": false}, nil)
+	ia := getTestInventoryPayload(t, map[string]any{"enable_payloads.series": false, "data_plane.enabled": false}, nil)
 	ia.fetchCoreAgentMetadata()
 
 	raw, err := ia.data.GetPayload(nil, "test-uuid").MarshalJSON()

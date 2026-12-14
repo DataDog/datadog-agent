@@ -71,7 +71,7 @@ build do
     'PATH' => ["#{gopath.to_path}/bin", env['PATH']].join(File::PATH_SEPARATOR),
   }
   unless windows_target?
-    env['CGO_CFLAGS'] = "-O2 -I. -I#{install_dir}/embedded/include"
+    env['CGO_CFLAGS'] = "-O2 -fstack-protector -I. -I#{install_dir}/embedded/include"
     env['CGO_LDFLAGS'] = "-L#{install_dir}/embedded/lib"
   end
 
@@ -87,7 +87,6 @@ build do
     env_rpath['CGO_LDFLAGS'] = "-Wl,-rpath,#{install_dir}/embedded/lib #{env['CGO_LDFLAGS']}"
     env.delete('LD_RUN_PATH')
   end
-  env = env_rpath if fips_mode?
 
   # we assume the go deps are already installed before running omnibus
   if windows_target?
@@ -237,18 +236,10 @@ build do
         # dlopen the embedded OpenSSL.
         command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
       end
-    else
-      command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-    end
-
-    if windows_target?
-      copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
-      copy 'bin/system-probe/system-probe.exe.pdb', "#{install_dir}/bin/agent"
-    else
       copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
     end
 
-    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env
+    command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
   end
 
   # System-probe eBPF files
@@ -284,13 +275,13 @@ build do
   # CWS Instrumentation
   cws_inst_support = !heroku_target? && linux_target?
   if cws_inst_support
-    command "dda inv -- -e cws-instrumentation.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e cws-instrumentation.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     copy 'bin/cws-instrumentation/cws-instrumentation', "#{install_dir}/embedded/bin"
   end
 
 # Secret Generic Connector
   if !heroku_target?
-    command "dda inv -- -e secret-generic-connector.build #{fips_args}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
+    command "dda inv -- -e secret-generic-connector.build #{fips_args} --install-path=#{install_dir}", :env => env, :live_stream => Omnibus.logger.live_stream(:info)
     if windows_target?
       copy 'bin/secret-generic-connector/secret-generic-connector.exe', "#{install_dir}/bin/agent"
     else

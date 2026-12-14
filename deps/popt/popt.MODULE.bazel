@@ -1,0 +1,28 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+POPT_VERSION = "1.19"
+
+# ftp.osuosl.org chains to emSign Root CA - G1, which Bazel's JDK does not trust.
+# Fedora's lookaside serves this exact tarball (sha256 below) on a DigiCert chain.
+POPT_URL = "https://src.fedoraproject.org/repo/pkgs/rpms/popt/popt-{0}.tar.gz/sha512/5d1b6a15337e4cd5991817c1957f97fc4ed98659870017c08f26f754e34add31d639d55ee77ca31f29bb631c0b53368c1893bd96cf76422d257f7997a11f6466/popt-{0}.tar.gz".format(POPT_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "popt_constants",
+    items = {
+        "URL": POPT_URL,
+        "VERSION": POPT_VERSION,
+    },
+)
+
+http_archive(
+    name = "popt",
+    build_file = "//deps/popt:popt.BUILD.bazel",
+    sha256 = "c25a4838fc8e4c1c8aacb8bd620edb3084a3d63bf8987fdad3ca2758c63240f9",
+    strip_prefix = "popt-{}".format(POPT_VERSION),
+    urls = [
+        POPT_URL,
+    ],
+)

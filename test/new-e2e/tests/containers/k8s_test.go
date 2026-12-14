@@ -1703,9 +1703,7 @@ func (suite *k8sSuite) TestContainerImage() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()
@@ -1782,9 +1780,7 @@ func (suite *k8sSuite) TestSBOM() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()
@@ -1930,9 +1926,7 @@ func (suite *k8sSuite) TestContainerLifecycleEvents() {
 		collect = nil //nolint:ineffassign
 
 		defer func() {
-			if len(c.errors) == 0 {
-				sendEvent("success", "All good!")
-			} else {
+			if len(c.errors) > 0 {
 				sendEvent("warning", errors.Join(c.errors...).Error())
 			}
 		}()

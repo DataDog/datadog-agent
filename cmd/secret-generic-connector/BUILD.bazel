@@ -44,6 +44,7 @@ dd_agent_go_binary(
         "@platforms//os:windows": ["//cmd/secret-generic-connector/windows_resources:rsrc"],
         "//conditions:default": [],
     }),
+    disable_inlining = True,
     embed = [":secret-generic-connector_lib"],
     pure = select({
         "@platforms//os:linux": "on",

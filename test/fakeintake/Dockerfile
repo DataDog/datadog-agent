@@ -2,7 +2,7 @@
 # syntax=docker/dockerfile:1
 ARG GO_BASE_IMAGE_REGISTRY=docker.io
 ARG ALPINE_BASE_IMAGE_REGISTRY=docker.io
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION
 
 ## Build
 FROM ${GO_BASE_IMAGE_REGISTRY}/library/golang:${GO_VERSION} AS build
@@ -41,6 +41,7 @@ COPY pkg/metrics /pkg/metrics
 COPY pkg/network/payload /pkg/network/payload
 COPY pkg/networkpath/payload /pkg/networkpath/payload
 COPY pkg/tagger/types /pkg/tagger/types
+COPY pkg/zstd /pkg/zstd
 COPY pkg/trace /pkg/trace
 
 RUN go mod download

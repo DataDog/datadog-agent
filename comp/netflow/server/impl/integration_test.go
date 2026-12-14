@@ -12,11 +12,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/netsampler/goflow2/utils"
+	"github.com/prometheus/client_golang/prometheus"
 	promtestutil "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/sirupsen/logrus"
 	"go.uber.org/atomic"
@@ -66,24 +68,71 @@ var setTimeNow = fx.Invoke(func(c server.Component) {
 	}
 })
 
-func assertFlowEventsCount(t *testing.T, port uint16, srv *Server, packetData []byte, expectedEvents uint64) bool {
-	return assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		err := testutil.SendUDPPacket(port, packetData)
-		assert.NoError(c, err, "error sending udp packet")
-		if err != nil {
-			return
-		}
+// manualFlush replaces the aggregator's flush ticker with a channel that the test sends ticks on, so the
+// aggregator only flushes when the test asks it to. The ticker is created when the server starts, so this
+// option must be part of the app that starts the server.
+func manualFlush(flush *chan time.Time) fx.Option {
+	return fx.Invoke(func(c server.Component) {
+		*flush, _ = flowaggregator.SetAggregatorTicker(c.(*Server).FlowAgg)
+	})
+}
 
-		netflowEvents, err := flowaggregator.WaitForFlowsToBeFlushed(srv.FlowAgg, 2*time.Second, 2)
-		assert.Equal(c, expectedEvents, netflowEvents)
-		assert.NoError(c, err)
-	}, 10*time.Second, 10*time.Millisecond)
+// packetsReceived returns how many packets the listener bound to port has read from its socket.
+func packetsReceived(c *assert.CollectT, port uint16) float64 {
+	families, err := prometheus.DefaultGatherer.Gather()
+	if !assert.NoError(c, err) {
+		return 0
+	}
+	localPort := strconv.Itoa(int(port))
+	var received float64
+	for _, family := range families {
+		if family.GetName() != "flow_traffic_packets" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "local_port" && label.GetValue() == localPort {
+					received += metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return received
+}
+
+// waitForListener waits until the listener bound to port reads packets. The listener binds its UDP socket
+// asynchronously after the server starts, and packets sent before then are dropped, so probes are sent until
+// one is read. A probe is a single byte that every decoder rejects, so it adds no flow.
+func waitForListener(t *testing.T, port uint16) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.NoError(c, testutil.SendUDPPacket(port, []byte{0}), "error sending udp probe")
+		assert.Positive(c, packetsReceived(c, port))
+	}, 10*time.Second, 10*time.Millisecond, "the listener on port %d did not read any packet", port)
+}
+
+// assertFlowEventsCount sends packetData to the listener once, then checks that a single flush of the
+// aggregator sends expectedEvents flows. Each flow of the test packets has its own aggregation context, so
+// the test triggers that flush once the aggregator holds expectedEvents contexts: the flows of the packet are
+// never split between two flushes, and the packet is never resent.
+func assertFlowEventsCount(t *testing.T, port uint16, srv *Server, flush chan<- time.Time, packetData []byte, expectedEvents uint64) {
+	t.Helper()
+	waitForListener(t, port)
+	require.NoError(t, testutil.SendUDPPacket(port, packetData), "error sending udp packet")
+	require.NoError(t, flowaggregator.WaitForFlowsToAccumulate(srv.FlowAgg, 10*time.Second, int(expectedEvents)),
+		"the flows of the packet were not aggregated")
+
+	flush <- time.Now()
+	netflowEvents, err := flowaggregator.WaitForFlowsToBeFlushed(srv.FlowAgg, 10*time.Second, expectedEvents)
+	assert.NoError(t, err)
+	assert.Equal(t, expectedEvents, netflowEvents)
 }
 
 func TestNetFlow_IntegrationTest_NetFlow5(t *testing.T) {
 	port, err := ndmtestutils.GetFreePort()
 	require.NoError(t, err)
 	var epForwarder forwardermock.MockComponent
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
@@ -91,24 +140,24 @@ func TestNetFlow_IntegrationTest_NetFlow5(t *testing.T) {
 			singleListenerConfig("netflow5", port),
 		),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	// Set expectations
 	testutil.ExpectNetflow5Payloads(t, epForwarder)
 	epForwarder.EXPECT().SendEventPlatformEventBlocking(gomock.Any(), "network-devices-metadata").Return(nil).Times(1)
 
-	// Send netflowV5Data twice to test aggregator
-	// Flows will have 2x bytes/packets after aggregation
 	packetData, err := testutil.GetNetFlow5Packet()
 	require.NoError(t, err, "error getting packet")
 
-	assertFlowEventsCount(t, port, srv, packetData, 2)
+	assertFlowEventsCount(t, port, srv, flush, packetData, 2)
 }
 
 func TestNetFlow_IntegrationTest_NetFlow9(t *testing.T) {
 	port, err := ndmtestutils.GetFreePort()
 	require.NoError(t, err)
 	var epForwarder forwardermock.MockComponent
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
@@ -116,6 +165,7 @@ func TestNetFlow_IntegrationTest_NetFlow9(t *testing.T) {
 			singleListenerConfig("netflow9", port),
 		),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	// Test later content of payloads if needed for more precise test.
@@ -125,7 +175,7 @@ func TestNetFlow_IntegrationTest_NetFlow9(t *testing.T) {
 	packetData, err := testutil.GetNetFlow9Packet()
 	require.NoError(t, err, "error getting packet")
 
-	assertFlowEventsCount(t, port, srv, packetData, 29)
+	assertFlowEventsCount(t, port, srv, flush, packetData, 29)
 }
 
 func TestNetFlow_IntegrationTest_NetFlow9_SmallTemplateCache(t *testing.T) {
@@ -134,11 +184,13 @@ func TestNetFlow_IntegrationTest_NetFlow9_SmallTemplateCache(t *testing.T) {
 	var epForwarder forwardermock.MockComponent
 	cfg := singleListenerConfig("netflow9", port)
 	cfg.TemplateCacheMaxSize = 1
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
 		fx.Replace(cfg),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	epForwarder.EXPECT().SendEventPlatformEventBlocking(gomock.Any(), eventplatform.EventTypeNetworkDevicesNetFlow).Return(nil).Times(29)
@@ -147,13 +199,14 @@ func TestNetFlow_IntegrationTest_NetFlow9_SmallTemplateCache(t *testing.T) {
 	packetData, err := testutil.GetNetFlow9Packet()
 	require.NoError(t, err, "error getting packet")
 
-	assertFlowEventsCount(t, port, srv, packetData, 29)
+	assertFlowEventsCount(t, port, srv, flush, packetData, 29)
 }
 
 func TestNetFlow_IntegrationTest_SFlow5(t *testing.T) {
 	port, err := ndmtestutils.GetFreePort()
 	require.NoError(t, err)
 	var epForwarder forwardermock.MockComponent
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
@@ -161,6 +214,7 @@ func TestNetFlow_IntegrationTest_SFlow5(t *testing.T) {
 			singleListenerConfig("sflow5", port),
 		),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	// Test later content of payloads if needed for more precise test.
@@ -170,13 +224,14 @@ func TestNetFlow_IntegrationTest_SFlow5(t *testing.T) {
 	packetData, err := testutil.GetSFlow5Packet()
 	require.NoError(t, err, "error getting sflow data")
 
-	assertFlowEventsCount(t, port, srv, packetData, 7)
+	assertFlowEventsCount(t, port, srv, flush, packetData, 7)
 }
 
 func TestNetFlow_IntegrationTest_AdditionalFields(t *testing.T) {
 	port, err := ndmtestutils.GetFreePort()
 	require.NoError(t, err)
 	var epForwarder forwardermock.MockComponent
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
@@ -208,6 +263,7 @@ func TestNetFlow_IntegrationTest_AdditionalFields(t *testing.T) {
 			},
 		),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	flowData, err := testutil.GetNetFlow9Packet()
@@ -217,7 +273,7 @@ func TestNetFlow_IntegrationTest_AdditionalFields(t *testing.T) {
 	testutil.ExpectPayloadWithAdditionalFields(t, epForwarder)
 	epForwarder.EXPECT().SendEventPlatformEventBlocking(gomock.Any(), "network-devices-metadata").Return(nil).Times(1)
 
-	assertFlowEventsCount(t, port, srv, flowData, 29)
+	assertFlowEventsCount(t, port, srv, flush, flowData, 29)
 }
 
 func BenchmarkNetflowAdditionalFields(b *testing.B) {
@@ -308,6 +364,7 @@ func TestNetFlow_IntegrationTest_SplitBiflow(t *testing.T) {
 	require.NoError(t, err)
 
 	var epForwarder forwardermock.MockComponent
+	var flush chan time.Time
 	srv := fxutil.Test[server.Component](t, fx.Options(
 		testOptions,
 		fx.Populate(&epForwarder),
@@ -340,6 +397,7 @@ func TestNetFlow_IntegrationTest_SplitBiflow(t *testing.T) {
 			},
 		),
 		setTimeNow,
+		manualFlush(&flush),
 	)).(*Server)
 
 	flowData, err := testutil.GetBiflowNetflow9Packet()
@@ -349,7 +407,7 @@ func TestNetFlow_IntegrationTest_SplitBiflow(t *testing.T) {
 	testutil.ExpectBiflowPayloadWithAdditionalFields(t, epForwarder)
 	epForwarder.EXPECT().SendEventPlatformEventBlocking(gomock.Any(), "network-devices-metadata").Return(nil).Times(1)
 
-	assertFlowEventsCount(t, port, srv, flowData, 2)
+	assertFlowEventsCount(t, port, srv, flush, flowData, 2)
 }
 
 // netflow9Record is a single flow record encoded with nf9TestTemplateFields.

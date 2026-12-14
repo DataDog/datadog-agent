@@ -57,18 +57,31 @@ const (
 
 var defaultBuckets = []float64{10, 25, 50, 75, 100, 250, 500, 1000, 10000}
 
+// conntrackInitBuckets covers the observed range of initial dump durations,
+// from a fraction of a second on quiet hosts to minutes on hosts with millions
+// of conntrack entries and many network namespaces.
+var conntrackInitBuckets = []float64{100e6, 500e6, 1e9, 2.5e9, 5e9, 10e9, 30e9, 60e9, 120e9}
+
 var conntrackerTelemetry = struct {
 	getsDuration        telemetryComp.Histogram
 	unregistersDuration telemetryComp.Histogram
 	getsTotal           telemetryComp.Counter
 	unregistersTotal    telemetryComp.Counter
 	registersTotal      *prometheus.Desc
+	initDuration        telemetryComp.Histogram
+	initEntries         telemetryComp.Gauge
+	initNamespaces      telemetryComp.Gauge
+	initTotal           telemetryComp.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "gets_duration_nanoseconds", []string{}, "Histogram measuring the time spent retrieving connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "unregisters_duration_nanoseconds", []string{}, "Histogram measuring the time spent deleting connection tuples from the EBPF map", defaultBuckets),
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "gets_total", []string{}, "Counter measuring the total number of attempts to get connection tuples from the EBPF map"),
 	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "unregisters_total", []string{}, "Counter measuring the total number of attempts to delete connection tuples from the EBPF map"),
 	prometheus.NewDesc(ebpfConntrackerModuleName+"__registers_total", "Counter measuring the total number of attempts to update/create connection tuples in the EBPF map", nil, nil),
+	telemetryimpl.GetCompatComponent().NewHistogram(ebpfConntrackerModuleName, "init_duration_nanoseconds", []string{}, "Histogram measuring the time spent on the eBPF conntracker's initial conntrack dump", conntrackInitBuckets),
+	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_entries", []string{}, "Gauge measuring the number of netlink messages read during the eBPF conntracker's initial conntrack dump, including the end-of-dump message"),
+	telemetryimpl.GetCompatComponent().NewGauge(ebpfConntrackerModuleName, "init_namespaces", []string{}, "Gauge measuring the number of network namespaces dumped by the most recent initial conntrack dump"),
+	telemetryimpl.GetCompatComponent().NewCounter(ebpfConntrackerModuleName, "init_total", []string{"result"}, "Counter measuring the result of the eBPF conntracker init, including the netlink fallback taken when it fails, tagged by result: ok (eBPF conntracker initialized), timeout-ebpf (its initial dump timed out and the netlink conntracker was used), fallback-netlink (it failed otherwise and the netlink conntracker was used) or fatal (no conntracker could be initialized)"),
 }
 
 type ebpfConntracker struct {
@@ -135,7 +148,7 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 
 	err = m.Start()
 	if err != nil {
-		_ = m.Stop(manager.CleanAll)
+		stopManager(m)
 		return nil, fmt.Errorf("failed to start ebpf conntracker: %w", err)
 	}
 
@@ -143,18 +156,19 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 
 	ctMap, err := maps.GetMap[netebpf.ConntrackTuple, netebpf.ConntrackTuple](m, probes.ConntrackMap)
 	if err != nil {
-		_ = m.Stop(manager.CleanAll)
+		stopManager(m)
 		return nil, fmt.Errorf("unable to get conntrack map: %w", err)
 	}
 
 	telemetryMap, err := maps.GetMap[uint32, netebpf.ConntrackTelemetry](m, probes.ConntrackTelemetryMap)
 	if err != nil {
-		_ = m.Stop(manager.CleanAll)
+		stopManager(m)
 		return nil, fmt.Errorf("unable to get telemetry map: %w", err)
 	}
 
 	rootNS, err := netns.GetNetNsInoFromPid(cfg.ProcRoot, 1)
 	if err != nil {
+		stopManager(m)
 		return nil, fmt.Errorf("could not find network root namespace: %w", err)
 	}
 
@@ -172,8 +186,11 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 
 	err = e.dumpInitialTables(ctx, cfg, telemetrycomp)
 	if err != nil {
+		// release the eBPF objects so no probes stay attached and no maps stay
+		// loaded once the caller falls back to the netlink conntracker
+		stopManager(m)
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("could not initialize conntrack after %s", cfg.ConntrackInitTimeout)
+			return nil, fmt.Errorf("could not initialize conntrack after %s: %w", cfg.ConntrackInitTimeout, err)
 		}
 		return nil, err
 	}
@@ -181,37 +198,81 @@ func NewEBPFConntracker(cfg *config.Config, telemetrycomp telemetryComp.Componen
 	return e, nil
 }
 
-func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Config, telemetrycomp telemetryComp.Component) error {
-	var err error
+// stopManager releases the eBPF objects a conntracker manager loaded: it
+// detaches the probes, closes the maps and removes their reporting mappings.
+// It is used by Close and by the initialization error paths, so a failed init
+// leaves nothing attached.
+func stopManager(m *manager.Manager) {
+	ddebpf.RemoveNameMappings(m)
+	err := m.Stop(manager.CleanAll)
+	if err != nil {
+		log.Warnf("error cleaning up ebpf conntrack: %s", err)
+	}
+}
+
+// dumpInitialTables performs the initial conntrack dump that seeds the eBPF
+// conntrack maps, and reports telemetry for it: how long it took and how many
+// netlink messages and namespaces were read (partial values if the dump was
+// interrupted). The init result itself is reported by newConntracker, which
+// also sees the failures that happen before the dump.
+func (e *ebpfConntracker) dumpInitialTables(ctx context.Context, cfg *config.Config, telemetrycomp telemetryComp.Component) (err error) {
+	start := time.Now()
+
+	defer func() {
+		conntrackerTelemetry.initDuration.Observe(float64(time.Since(start).Nanoseconds()))
+		if e.consumer != nil {
+			entries, namespaces := e.consumer.InitialDumpStats()
+			conntrackerTelemetry.initEntries.Set(float64(entries))
+			conntrackerTelemetry.initNamespaces.Set(float64(namespaces))
+		}
+	}()
+
 	e.consumer, err = netlink.NewConsumer(cfg, telemetrycomp)
 	if err != nil {
 		return err
 	}
+	// Stop also interrupts the dump if it is still running when this function
+	// returns, and waits for the dump goroutine to exit, so no dump goroutine
+	// or netlink socket outlives the conntracker init
 	defer e.consumer.Stop()
 
+	var done <-chan bool
 	for _, family := range []uint8{unix.AF_INET, unix.AF_INET6} {
-		done, err := e.consumer.DumpAndDiscardTable(family)
+		done, err = e.consumer.DumpAndDiscardTable(ctx, family)
 		if err != nil {
 			return err
 		}
 
-		if err := e.processEvents(ctx, done); err != nil {
+		if err = e.processEvents(ctx, done); err != nil {
 			return err
 		}
 	}
-	if err := e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo}); err != nil {
+	if err = e.m.DetachHook(manager.ProbeIdentificationPair{EBPFFuncName: probes.ConntrackFillInfo}); err != nil {
 		log.Debugf("detachHook %s : %s", probes.ConntrackFillInfo, err)
 	}
 	return nil
 }
 
 func (e *ebpfConntracker) processEvents(ctx context.Context, done <-chan bool) error {
+	// check the context first so an expired deadline wins even if the dump
+	// already finished
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-done:
-			return nil
+		case completed := <-done:
+			if completed {
+				return nil
+			}
+			// the dump was aborted; an expired deadline is the reason when the
+			// context is done, otherwise the consumer was stopped
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return netlink.ErrDumpAborted
 		}
 	}
 }
@@ -353,11 +414,7 @@ func (e *ebpfConntracker) GetTelemetryMap() *ebpf.Map {
 }
 
 func (e *ebpfConntracker) Close() {
-	ddebpf.RemoveNameMappings(e.m)
-	err := e.m.Stop(manager.CleanAll)
-	if err != nil {
-		log.Warnf("error cleaning up ebpf conntrack: %s", err)
-	}
+	stopManager(e.m)
 	close(e.stop)
 }
 
