@@ -15,12 +15,12 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/credentials/resolver"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -136,7 +136,8 @@ private_action_runner:
 			}
 			require.NoError(t, err)
 			require.Equal(t, privateconnection.BasicAuthType, credentials.Type)
-			handler := NewHttpRequestAction(&config.Config{HTTPTimeout: 5 * time.Second, Allowlist: []string{target.Hostname()}})
+			handler := NewHttpRequestAction(config.New(parconfigmock.New(map[string]any{"private_action_runner.http_timeout_seconds": 5,
+				"private_action_runner.http_allowlist": []string{target.Hostname()}})))
 			output, err := handler.Run(context.Background(), task, credentials)
 			require.NoError(t, err)
 			response, ok := output.(*RequestOutputs)

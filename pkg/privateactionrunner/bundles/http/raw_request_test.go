@@ -18,12 +18,13 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -63,7 +64,7 @@ func runRawRequestWithStore(t *testing.T, servers []*httptest.Server, inputs map
 		Inputs:                rawInputs(inputs),
 		SecDatadogHeaderValue: "sec-value",
 	}
-	handler := NewRawRequestAction(&config.Config{HTTPTimeout: 5 * time.Second, Allowlist: hosts}, store)
+	handler := NewRawRequestAction(config.New(parconfigmock.New(map[string]any{par.HTTPTimeoutSeconds: 5, par.HTTPAllowlist: hosts})), store)
 	output, err := handler.Run(context.Background(), task, credential)
 	if err != nil {
 		return nil, err
