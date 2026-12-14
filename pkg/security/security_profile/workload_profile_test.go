@@ -11,6 +11,7 @@ package securityprofile
 // This file holds the functional tests of the workload profiles, driven through the security profile manager.
 
 import (
+	"errors"
 	"net"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -172,11 +174,11 @@ func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 	//	├─ header 7.2     first seen 0m → -1m (late open)   last seen 2m
 	//	├─ header 7.4     first seen 4m                      last seen 4m
 	//	└─ tree
-	//	   └─ * /usr/bin/proc       7.2[-1m-2m] 7.4[4m-4m]   exec at 0m and 2m (7.2), 4m (7.4)
-	//	      ├─ / tmp
-	//	      │  ├─ / a              7.2[1m-1m]
-	//	      │  └─ / early          7.2[-1m-1m]
-	//	      └─ (IMDS at 3m: not tracked, moves nothing)
+	//	   ├─ * /usr/bin/known      7.2[0m-2m] 7.4[4m-4m]    exec at 0m and 2m (7.2), 4m (7.4)
+	//	   └─ * /usr/bin/proc       7.2[-1m-1m]              opens, and the IMDS at 3m: not tracked, moves nothing
+	//	      └─ / tmp
+	//	         ├─ / a              7.2[1m-1m]
+	//	         └─ / early          7.2[-1m--1m]            delivered late
 
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
@@ -265,6 +267,7 @@ func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
 	//	├─ header 7.2     last seen ≥ every 7.2 node
 	//	├─ header 7.4     last seen ≥ every 7.4 node
 	//	└─ tree
+	//	   ├─ * /usr/bin/known            7.2[0s-0s]
 	//	   ├─ * /usr/bin/proc             7.2 7.4
 	//	   │  ├─ / tmp
 	//	   │  │  ├─ / a                    7.2[1s-1s]
@@ -300,6 +303,51 @@ func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// An event that can't be inserted leaves the tree as it is: the header, only updated on a successful insertion, stays
+// at least as recent as every node.
+func TestWorkloadProfile_HeaderCoversNodesOnFailedInsertion(t *testing.T) {
+	// Times are seconds after base, the open at 10s fails to resolve its path:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     last seen 0s, the failed open doesn't move it
+	//	└─ tree
+	//	   ├─ * /usr/bin/known     7.2[0s-0s]
+	//	   └─ (* /usr/bin/proc     not created by its failed open at 10s)
+
+	m, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+
+	// the path fails to resolve when the fields of the event are resolved, as for a real open
+	failed := wpOpen(wpTag1, base.Add(10*time.Second), "/tmp/unresolved")
+	fake, ok := failed.FieldHandlers.(*model.FakeFieldHandlers)
+	require.True(t, ok)
+	failed.FieldHandlers = wpUnresolvedPathHandlers{fake}
+	m.insertEventIntoProfile(failed)
+	require.Error(t, failed.Error, "the open should fail to resolve its path")
+
+	header := wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano, "a failed insertion doesn't move the header")
+	id := p.ActivityTree.GetImageTagID(wpTag1)
+	for _, node := range profileNodeBases(p) {
+		if _, lastSeen, ok := node.GetSeenTimes(id); ok {
+			assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header should be at least as recent as its nodes")
+		}
+	}
+}
+
+// wpUnresolvedPathHandlers fails the resolution of every file path, as the path resolver does on a missing dentry.
+type wpUnresolvedPathHandlers struct {
+	*model.FakeFieldHandlers
+}
+
+func (h wpUnresolvedPathHandlers) ResolveFilePath(ev *model.Event, e *model.FileEvent) string {
+	err := &path.ErrPathResolution{Err: errors.New("dentry not found")}
+	e.PathResolutionError = err
+	ev.Error = err
+	return e.PathnameStr
 }
 
 // profileNodeBases returns the node base of every node of the security profile.
@@ -503,6 +551,7 @@ func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
 	//	security profile of the image
 	//	├─ header 7.2     syscalls: none → bind, once the syscall node is inserted
 	//	└─ tree
+	//	   ├─ * /usr/bin/known            7.2, the exec adds no syscall
 	//	   └─ * /usr/bin/proc             7.2
 	//	      ├─ ? replica.redis.local     adds no syscall
 	//	      ├─ & AF_INET
