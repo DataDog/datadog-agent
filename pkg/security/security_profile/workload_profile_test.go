@@ -162,6 +162,14 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 
 // The eviction tick removes the nodes too old for a tag, keeps the others, and never evicts mount nodes.
 func TestWorkloadProfile_EvictionTick(t *testing.T) {
+	// The tick runs 2 hours after the old events:
+	//
+	//	* /usr/bin/proc
+	//	└─ / tmp
+	//	   ├─ / old                 7.2[old-old]                   evicted
+	//	   └─ / new                 7.2[now-now] 7.4[old-old]      → 7.2[now-now]
+	//	~ /data                     7.2[old-old]                   a mount is never evicted
+
 	m, _ := newWPManager(t)
 	old := time.Now().Add(-2 * time.Hour)
 	now := time.Now()
