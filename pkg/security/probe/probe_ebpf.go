@@ -70,6 +70,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/netns"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
@@ -1096,10 +1097,19 @@ func (p *EBPFProbe) resetRawPacketDropStats() error {
 	return nil
 }
 
+// playSnapshot runs replay, which records the processes of the snapshot, then
+// lets sbomResolver, if any, send its reports, which carry their usage.
+func playSnapshot(replay func(), sbomResolver *sbom.Resolver) {
+	replay()
+	if sbomResolver != nil {
+		sbomResolver.SnapshotPlayed()
+	}
+}
+
 // Start the probe
 func (p *EBPFProbe) Start() error {
 	// Apply rules to the already stored data before starting the event stream to avoid concurrency issues
-	p.replayEvents(true)
+	playSnapshot(func() { p.replayEvents(true) }, p.Resolvers.SBOMResolver)
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
@@ -3951,6 +3961,9 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	p.Resolvers, err = resolvers.NewEBPFResolvers(config, p.Manager.Get(), probe.StatsdClient, probe.scrubber, p.Erpc, resolversOpts)
 	if err != nil {
 		return nil, err
+	}
+	if p.Resolvers.SBOMResolver != nil {
+		p.Resolvers.SBOMResolver.AwaitSnapshot()
 	}
 
 	// Create the process killer with the CGroupResolver for container scope support
