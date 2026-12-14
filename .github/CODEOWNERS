@@ -57,7 +57,6 @@
 /.agents/skills/run-jira/                       @DataDog/agent-devx
 /.agents/skills/run-macos-e2e/                  @DataDog/windows-products
 /.agents/skills/run-windows-e2e/                @DataDog/windows-products
-/.agents/skills/split-test-scaffolding/         @DataDog/agent-build
 /.agents/skills/update-3rd-party-libs           @DataDog/agent-build
 /.agents/skills/update-otel-deps/               @DataDog/opentelemetry-agent
 /.agents/skills/write-e2e/                      @DataDog/agent-devx

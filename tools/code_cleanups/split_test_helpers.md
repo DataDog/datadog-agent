@@ -1,11 +1,17 @@
----
-name: split-test-scaffolding
-description: Refactor one Go package so that its non-test files gated on the `test` build tag (mocks, test helpers, fx-mock wiring) stop putting their imports into the shipped go_library deps, then verify and open one draft PR for that package. Includes a discovery script that ranks the candidate packages. Use for "split test scaffolding out of <pkg>", "clean test-only deps out of this go_library", "pick the next test-scaffolding package", or as the per-package step of an automation that opens one PR per package.
-allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Skill
-argument-hint: "[package dir, e.g. comp/core/configsync/impl — omit to pick the top candidate]"
----
+# Split test helpers out of go_library targets
 
-**Owning team:** `@DataDog/agent-build`
+## Motivation
+
+There are many (~200) instances of a pattern where test scaffolding is in the same go_library as the functional code. This essentially creates a merge-of-two-forks dependency graph, where some dependencies are only for the features of the library, and others are only for the test support code.
+This has two drawbacks:
+- it leads to less efficient builds because changes the dependencies of either side of the fork cause the library to be rebuilt. This will ripple up to top level level binaries, such that we might have to rebuild and test the entire Agent just because the dependencies of a test harness changed.
+- This leads to poor SBOM qualtity, because we see the test dependencies as dependencies of the Agent binaries. It is feasible to account for this by looking at symbols actually linked into the final output, vs symbols in individual files, but this is an expensive and complex check.
+
+For these reasons, we want to begin a process of automatically refactoring these librares to split them cleanly. The text below can be used standalone as a skill to start. It will eventually become the basis of an Bits Code automation.
+
+### Rough skill
+
+Refactor one Go package so that its non-"*_test.go" files gated on the `test` build tag (mocks, test helpers, fx-mock wiring) stop putting their imports into the shipped `go_library` deps, then verify and open one draft PR for that package. The discovery script `find_split_test_helpers_candidates.py` ranks the candidate packages.
 
 Gazelle adds the imports of every non-`_test.go` file to the `go_library` deps, whatever the file's
 `//go:build` line says. rules_go then drops a file gated on `test` at compile time, so the shipped
@@ -24,9 +30,9 @@ package gets its own worktree and branch (`git worktree add <path> -b <branch> m
 With an argument, use it. Otherwise list candidates and take the first one that has no open PR:
 
 ```bash
-python3 -I .agents/skills/split-test-scaffolding/scripts/find_candidates.py --fix rename --limit 20
-python3 -I .agents/skills/split-test-scaffolding/scripts/find_candidates.py            # all fixes
-python3 -I .agents/skills/split-test-scaffolding/scripts/find_candidates.py --json     # for automation
+python3 -I tools/code_cleanups/find_split_test_helpers_candidates.py            # all fixes
+python3 -I tools/code_cleanups/find_split_test_helpers_candidates.py --fix rename --limit 20
+python3 -I tools/code_cleanups/find_split_test_helpers_candidates.py --json     # for automation
 ```
 
 Columns: `ext` / `int` = external and in-repo imports that only the tagged files add (what leaves the
@@ -40,7 +46,7 @@ are what the scaffolding imports, not the problem. `--all` shows them.
 ## Step 1 — Inspect the package
 
 ```bash
-python3 -I .agents/skills/split-test-scaffolding/scripts/find_candidates.py --show <dir>
+python3 -I tools/code_cleanups/find_split_test_helpers_candidates.py --show <dir>
 ```
 
 It lists the tagged files, their `!test` counterparts, symbols the library itself calls, the imports
@@ -120,7 +126,7 @@ binary does not change.
 bazel query 'deps(//<dir>:<lib>, 1)' --output=label | sort > /tmp/deps.after
 diff /tmp/deps.before /tmp/deps.after      # only removals; the tagged file and its imports
 bazel test //<dir>/...                     # plus every importer dir for a move
-python3 -I .agents/skills/split-test-scaffolding/scripts/find_candidates.py --rdeps <dir>
+python3 -I tools/code_cleanups/find_split_test_helpers_candidates.py --rdeps <dir>
                                            # paired: dirs whose tests reach <dir>; test them too
 dda inv linter.go --targets=./<dir>
 ```

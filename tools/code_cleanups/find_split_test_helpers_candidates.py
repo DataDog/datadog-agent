@@ -7,10 +7,10 @@ gated files at compile time, so the Bazel graph shows test scaffolding as deps
 of shipped libraries. This script lists those packages, ranked by how many
 external imports the gated files add, and suggests a fix for each.
 
-  find_candidates.py                  # ranked table of candidate packages
-  find_candidates.py --json           # same, machine-readable
-  find_candidates.py --show <dir>     # details for one package
-  find_candidates.py --rdeps <dir>    # dirs with tests that import <dir>, directly or not
+  find_split_test_helpers_candidates.py                  # ranked table of candidate packages
+  find_split_test_helpers_candidates.py --json           # same, machine-readable
+  find_split_test_helpers_candidates.py --show <dir>     # details for one package
+  find_split_test_helpers_candidates.py --rdeps <dir>    # dirs with tests that import <dir>, directly or not
 
 Run from the repository root. Pure static analysis of the git index: it does
 not run Go, Bazel or gazelle.
