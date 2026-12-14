@@ -1,0 +1,241 @@
+# Staging lite: a warm kind cluster for fast iterations
+
+`staging-lite` keeps a [kind](https://kind.sigs.k8s.io/) cluster running on an EC2 instance of the
+`agent-sandbox` account, so that you, or a coding agent, can deploy an Agent build under test, run a
+workload against it and check the result in a few minutes, without provisioning a cluster for each run.
+
+It reuses the `kindvm` scenario of the E2E framework and the fakeintake. Only `up` and `down` go through
+Pulumi: the other commands load the state file `up` wrote and talk to the cluster directly, installing the
+Agent with the <<<repo("test/e2e-framework/testing/installers/kubernetes/helm", "Helm installer")>>>, or the
+<<<repo("test/e2e-framework/testing/installers/kubernetes/operator", "Operator installer")>>>.
+
+/// note
+This is a prototype. Its workloads reproduce three past regressions, see [Reproducing regressions](#reproducing-regressions).
+///
+
+## Prerequisites
+
+The [E2E one-time setup](index.md#one-time-setup) (`dda inv e2e.setup --team=<github-team>`) and, to deploy a
+locally built image, Docker on the machine running the commands.
+
+## Commands
+
+```bash
+# Once: the VM, the kind cluster and the fakeintake, without any Agent.
+dda inv staging-lite.up --name my-sbx
+
+# Install or upgrade the Agent, from one of:
+dda inv staging-lite.deploy --name my-sbx                     # the latest nightly of main
+dda inv staging-lite.deploy --name my-sbx --flags="--agent-image <registry>/agent:<tag>"
+dda inv staging-lite.deploy --name my-sbx --flags="--local-image my-agent:dev"
+dda inv staging-lite.deploy --name my-sbx \
+  --flags="--overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+
+# Create short-lived pods and check that each one's log line reaches fakeintake.
+dda inv staging-lite.churn --name my-sbx --flags="--pods 50 --lifetime 2s"
+
+# Both, timed: the loop to run after each change.
+dda inv staging-lite.iterate --name my-sbx --flags="--overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+
+# When done.
+dda inv staging-lite.down --name my-sbx
+```
+
+Each command prints a JSON summary on stdout, with the time spent in each step; `churn` and `iterate`
+exit with a non-zero status when fewer pods than `--min-coverage` (default: all of them) had their log line
+in fakeintake. Run `test/e2e-framework/bin/staging-lite <command> -h` for every flag.
+
+### Deploying a change without a CI pipeline
+
+Without `--agent-image`, `--local-image` or `--overlay`, `deploy` installs the latest nightly of main: `registry.datadoghq.com/agent-dev:nightly-main-py3`,
+by the tag that names its commit (`nightly-main-<sha>-py3`), so that the report and the dddev links say which commit
+runs. It's the closest image to a change on main, where a release can be months behind. The Cluster Agent stays on
+the latest release, `registry.datadoghq.com/cluster-agent:latest`, as there is no nightly of it.
+
+`--overlay src=dst` copies your file to the kind VM, which builds `FROM --overlay-base` (without one, the same
+latest nightly, by the tag that names its commit) with the file at `dst` and imports the image into the kind nodes. Only the overlaid files leave your
+machine, so a change takes about a minute to reach the cluster. Build the binary for Linux amd64, the architecture
+of the VM, first, e.g. with `dda inv agent.build` on an amd64 machine: on an arm64 one (Apple silicon, Datadog
+workspaces), `agent.build` doesn't cross-compile, so deploy the image of a CI pipeline instead (see
+[Deploying a CI build](#deploying-a-ci-build)).
+
+`--local-image` deploys an image you built yourself, by copying the whole image to the VM: expect several
+minutes for an Agent image. `--agent-image` deploys an image the cluster pulls itself, from a registry that
+needs no credentials, such as `registry.datadoghq.com`.
+
+`--values` deep-merges a Helm values file over the defaults, to enable the features your change needs.
+
+### Deploying a CI build
+
+A pipeline publishes its Agent image as `agent-qa:<pipeline-id>-<first 8 characters of the commit SHA>`, and its
+Cluster Agent image as `cluster-agent-qa:<…>`, in the agent-qa ECR. Pass them like any other image:
+
+```bash
+dda inv staging-lite.deploy --name my-sbx \
+  --flags="--agent-image 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8>"
+# Or your change overlaid on the build of a pipeline, e.g. of main:
+dda inv staging-lite.iterate --name my-sbx \
+  --flags="--overlay-base 669783387624.dkr.ecr.us-east-1.amazonaws.com/agent-qa:<pipeline-id>-<sha8> --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+```
+
+When an image flag names the agent-qa or the agent-sandbox ECR, the tasks get a token for it, as `new-e2e-tests.run`
+does, with the profile `dda inv e2e.setup` configures. Both installers make it the `registry-credentials` image pull
+Secret of the Agent workloads, and the VM logs in with it to pull an `--overlay-base`. The token lasts 12 hours, and
+the next `deploy` or `iterate` naming such an image renews it.
+
+### Deploying with the Datadog Operator
+
+`--installer operator` installs the Agent the way operator users do: the `datadog-operator` chart, then a
+`DatadogAgent` named `dda`, with the same defaults as the Helm installation (the logs of every container, every
+product pointed at fakeintake, the Kubernetes resources sent to dddev with `--dddev`). The image flags work the
+same way.
+
+```bash
+dda inv staging-lite.deploy --name my-sbx --flags="--installer operator"
+dda inv staging-lite.iterate --name my-sbx \
+  --flags="--installer operator --datadog-agent dda.yaml --overlay ./bin/agent/agent=/opt/datadog-agent/bin/agent/agent"
+```
+
+`--datadog-agent` deep-merges a `DatadogAgent` YAML file over the defaults, the operator counterpart of
+`--values`, e.g. `{spec: {features: {apm: {enabled: true}}}}`; an `env` list under `spec.override` adds to the
+installer's. `--operator-chart-version` pins the operator chart, the way `--chart-version` pins the datadog chart.
+
+The Agent of one installer replaces the other's: deploying with `--installer operator` uninstalls the Helm
+release first, and deploying with Helm deletes the `DatadogAgent` and the operator, as both would run a node Agent
+on the same host ports. `repro` always deploys with Helm, as its scenarios are Helm values.
+
+### What an iteration costs
+
+Measured on a `t3.xlarge`, driven from a workspace in `us-east-1`:
+
+| Step | Time |
+|---|---|
+| `up` on an existing environment (no change) | about 70 seconds |
+| `iterate` with `--overlay` (build on the VM, import, Helm upgrade, 30 pods, fakeintake check) | about 2.5 minutes |
+| `iterate` with an image already on the nodes | about 1.5 minutes |
+
+A first `up` creates the VM in about 3 minutes, then kind pulls its node image: allow 5 to 10 minutes.
+
+## Machine
+
+`up` creates one EC2 instance, a t3.2xlarge (8 vCPU, 32 GB), with one kind node and fakeintake next to it, as a
+container on the VM at port 9080 (`kindvm.WithFakeintakeOnHost`): there is no ECS task nor load balancer to provision,
+and the Agent reaches fakeintake inside the VM. The commands reach it at the VM's private IP, as they reach the VM over
+SSH: the VM's security group lets the Appgate gateway in on every port. An environment created before fakeintake moved
+onto the VM gets the new one on its next `up`, which then asks for a `deploy`, as its Agent still sends to the old one.
+`--flags="--instance-type …"` gives it another machine, for a manual validation that needs one.
+
+There is no `arm64` environment yet: it needs a kind AMI for arm64, which `resources/aws/platforms.json` doesn't have
+(see [Custom AMIs](custom-amis.md)).
+
+## Seeing the data in dddev
+
+`up --dddev` makes the environment's fakeintake forward everything it receives to the
+[dddev](https://dddev.datadoghq.com) org, where you look at it as in staging:
+
+```bash
+dda inv staging-lite.up --name my-sbx --dddev
+```
+
+- **The API key** is one dddev key shared by every staging-lite environment, kept in the SSM parameter
+  `/datadog-agent-sandbox/staging-lite/dd-api-key-dddev` (`SecureString`) of the agent-sandbox account. The commands
+  that need it read it with your agent-sandbox credentials and keep it in memory: no file holds it, and fakeintake
+  gets it on the standard input of the command that starts its container: Docker keeps it in the container's
+  configuration, so `docker inspect` on the VM shows it. To rotate it, create a new key in dddev, overwrite the parameter
+  (`aws ssm put-parameter --overwrite --type SecureString`), recreate the environments that forward to dddev
+  (`down`, `up --dddev`, then `deploy` again: a running fakeintake container and running Agent pods keep the value
+  they started with),
+  then revoke the old key. `up --dddev` marks the environment with `~/.cache/staging-lite/<name>.dddev`, which
+  destroying it removes.
+- **The dashboard** "Staging lite" is created once, and shared by all your staging-lite environments through its `cluster` and
+  `version` template variables: Agent containers' CPU, memory and restarts, Agent logs by status, Agent errors and
+  warnings, and the workload logs.
+- **The log index** `staging-lite` keeps the staging-lite environments' logs: dddev's catch-all `main` index reaches its daily
+  quota most days (see the "[Log Management] Daily quota reached" events), and then drops what it receives until
+  its reset at 14:00 UTC. It takes every log tagged `kube_cluster_name:staging-lite-*` (20M logs/day, 15 days),
+  and sits before `main`, as dddev stores each log in the first index that matches. Every environment's Agent reports
+  the cluster name `staging-lite-<stack>` for that, from its owner-qualified stack name, so that two people's
+  environments of the same name don't mix (names past 40 characters end with a hash).
+- **Kubernetes resources** go straight from the Agent and the Cluster Agent to dddev's orchestrator intake as well,
+  as an additional endpoint, for the Kubernetes app: fakeintake forwards everything to `app.datadoghq.com`, which
+  doesn't serve the orchestrator routes. The key reaches them through the `staging-lite-dddev` Secret.
+- **Links**: with `--dddev`, the reports of `deploy`, `iterate` and `repro` carry a `dddev` section of links, filtered
+  on the environment's cluster (`kube_cluster_name`), and for logs and the dashboard on the Agent image tag under test
+  (`image_tag`) and the time of the run:
+    - `dashboard`, `agent_logs`, `agent_errors`, `workload_logs`;
+    - the Kubernetes app: `k8s_cluster`, `k8s_nodes`, `k8s_agent_pods`, `k8s_agent_daemonset`, `k8s_deployments`,
+      `k8s_workload_pods`.
+
+  `repro` gives one set per variant, so the affected and the fixed versions can be compared side by side.
+
+fakeintake stays the source of truth for the checks: dddev is for looking.
+
+## When the VM goes away
+
+test-infra-cleaner deletes the instances of the agent-sandbox account whose `last-activity` tag is old. The environment
+VM refreshes that tag whenever an SSH session opens (`ddinfra:aws/trackSSHActivity`), and every `deploy`, `iterate`,
+`churn` and `repro` opens one, so an environment in use stays. One left unused, over a weekend for instance, loses its VM. AWS soon gives the VM's private IP to someone else's instance, while the Pulumi state still holds the
+commands that ran on the VM over SSH at that address. `up` and `down` detect it, and drop those commands from the
+state before anything else, so that their delete scripts never run against the other instance: `up` then recreates
+the VM and the cluster. `dda inv staging-lite.recover --name my-sbx` does only that repair.
+
+## Reproducing regressions
+
+`repro` deploys an Agent version that has a regression, runs the workload that triggers it and checks the
+result, then does the same with the version that fixed it. The regression is reproduced when the first check
+fails and the second passes. Each variant also counts a log line characteristic of the regression.
+
+```bash
+dda inv staging-lite.repro --name my-sbx --scenario trace-agent-container-env
+dda inv staging-lite.repro --name my-sbx --scenario all
+# Check a fix candidate against the scenario's workload:
+dda inv staging-lite.repro --name my-sbx --scenario ad-short-lived-pod-logs --flags="--only bad --agent-version <version>"
+```
+
+| Scenario | Affected → fixed | Workload and check | Evidence in the logs |
+|---|---|---|---|
+| `ad-short-lived-pod-logs` | 7.85.3 → 7.85.4 | No Cluster Agent, 60 short-lived pods with an annotation for a container they don't have, each deleted 5s after it ends; every pod's log line must reach fakeintake | `dropped N event(s) after` |
+| `trace-agent-container-env` | 7.85.0 + chart 3.269.0 → 7.85.2 + chart 3.269.1 | `DD_APM_IGNORE_RESOURCES` set on the trace-agent container only; traces for that resource must not reach fakeintake | `local env-var layer disabled` |
+| `ad-kubelet-host-template-var` | 7.86.0-rc.2 → 7.86.0 | An `http_check` annotation using `%%env_DD_KUBERNETES_KUBELET_HOST%%`, next to a control one; both must report metrics | `envvar DD_KUBERNETES_KUBELET_HOST is not allowed in check configs` |
+
+Measured results:
+
+| Scenario | Affected version | Fixed version | Run time |
+|---|---|---|---|
+| `ad-short-lived-pod-logs` | 29/60 pods had their logs, 2 drops logged | 60/60, no drop | about 5.5 minutes |
+| `trace-agent-container-env` | 13 spans that should have been dropped reached the intake | 0 | about 2.5 minutes |
+| `ad-kubelet-host-template-var` | the check using the variable never ran | it ran | about 4.5 minutes |
+
+Two lessons from writing them, worth keeping for the next scenario:
+
+- **Pin the chart when the regression involves it.** Agent behavior can come from the chart that renders it:
+  `trace-agent-container-env` only reproduces with a chart from before 3.269.1, which turned config streaming off. `deploy`
+  doesn't set `agents.image.doNotCheckTag` for released images, since the chart derives defaults from the
+  version in the tag.
+- **Reproduce the conditions, not only the trigger.** `ad-short-lived-pod-logs` delays logs on 7.85.3 whatever the
+  setup, but only loses them when the cluster ID is unavailable and the pods' log files are deleted soon after
+  the pods end, as on busy batch nodes.
+
+### State
+
+`up` writes the environment's state to `~/.cache/staging-lite/<name>.json` (mode `0600`, it holds the cluster's
+kubeconfig), next to its dddev marker. Set `STAGING_LITE_STATE_DIR` to keep them elsewhere: the Go command and the
+tasks both read it.
+
+### Kubernetes access
+
+The state file `~/.cache/staging-lite/<name>.json` holds the cluster's kubeconfig under
+`kubernetesCluster.kubeConfig`:
+
+```bash
+jq -r .kubernetesCluster.kubeConfig ~/.cache/staging-lite/my-sbx.json > /tmp/my-sbx.kubeconfig
+KUBECONFIG=/tmp/my-sbx.kubeconfig kubectl -n datadog get pods
+```
+
+## Limits
+
+kind runs its nodes as containers on one VM, so the environment doesn't reproduce everything a real cluster does:
+the nodes share the VM's kernel, cgroups are nested one level deeper, the kubelet certificate isn't verified,
+and there is no cloud provider (instance metadata, node IAM roles, cloud tags). Use an
+[EKS environment](../manual-qa/aws-eks.md) for those, and the dogfooding fleet for problems that only show
+at scale.

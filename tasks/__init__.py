@@ -88,6 +88,7 @@ from tasks import (
     serverless_init,
     setup,
     skaffold,
+    staging_lite,
     system_probe,
     systray,
     testwasher,
@@ -262,6 +263,7 @@ ns.add_collection(host_profiler)
 ns.add_collection(selinux)
 ns.add_collection(serverless_init)
 ns.add_collection(setup)
+ns.add_collection(staging_lite)
 ns.add_collection(systray)
 ns.add_collection(release)
 ns.add_collection(renovate)

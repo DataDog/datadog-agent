@@ -156,7 +156,8 @@ func (fp *StaticStackProvisioner[Env]) Destroy(context.Context, string, io.Write
 // readResources reads the single JSON file and expands its top-level keys into
 // separate RawResources entries.  Keys prefixed with "_" are ignored.
 func (fp *StaticStackProvisioner[Env]) readResources() (RawResources, error) {
-	fmt.Printf("Reading file: %s\n", fp.filePath)
+	// On stderr: stdout may carry the caller's own output, e.g. a JSON report.
+	fmt.Fprintf(os.Stderr, "Reading file: %s\n", fp.filePath)
 	data, err := os.ReadFile(fp.filePath)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", fp.filePath, err)
