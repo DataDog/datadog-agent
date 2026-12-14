@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var (
@@ -918,6 +919,9 @@ const (
 	// secret access key, from Kingfisher
 	awsSecretMaxDistance = 64
 
+	// awsSecretMaxDistanceBytes is the most bytes awsSecretMaxDistance characters take in UTF-8
+	awsSecretMaxDistanceBytes = awsSecretMaxDistance * utf8.UTFMax
+
 	// awsSecretNonDelimiters are the characters that can't be the delimiter before or after a secret access key, from
 	// Kingfisher: the base64 characters of a secret, and characters that would make it part of a longer word
 	awsSecretNonDelimiters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+!@#$%^&*()]./"
@@ -934,12 +938,12 @@ var (
 	awsSecretAccessKeyLineRegex = regexp.MustCompile(`(?:` + awsSecretKeywords + `)[^\n]*`)
 
 	// awsSecretKeyNameSpaceRegex matches a key name that names an AWS secret, possibly after `--` or `ENV `
-	// (captured), whitespace, and a value, optionally quoted. The value runs to the next whitespace, quote,
+	// (captured), whitespace, and a value, optionally quoted, possibly with an escaped quote as in JSON. The value runs to the next whitespace, quote,
 	// separator or bracket, so a secret is masked whole even when it has characters outside of base64. It doesn't
 	// start with `-`, so that the next flag after a flag without a value is not taken for its value. A whole ENC[]
 	// pattern is a value too, kept when ENC[] patterns are preserved.
 	awsSecretKeyNameSpaceRegex = regexp.MustCompile(
-		`((--|\b(?i:ENV)\s+)?(?i:` + awsSecretKeyNames + `)\s+["']?)` +
+		`((--|\b(?i:ENV)\s+)?(?i:` + awsSecretKeyNames + `)\s+(?:\\*["'])?)` +
 			`(ENC\[[^\]\n]*\]|[^\s"'\\,;&()\[\]{}<>-][^\s"'\\,;&()\[\]{}<>]*)`)
 )
 
@@ -990,7 +994,9 @@ func scrubAWSSecretAccessKeys(line []byte, keepENC bool) []byte {
 		if start == 0 {
 			continue
 		}
-		delimiter := start - 1
+		// the delimiter is a character, of one byte or more
+		_, delimiterSize := utf8.DecodeLastRune(line[:start])
+		delimiter := start - delimiterSize
 		for nextKeyword < len(keywords) && keywords[nextKeyword][1] <= delimiter {
 			lastKeywordEnd = keywords[nextKeyword][1]
 			nextKeyword++
@@ -999,9 +1005,9 @@ func scrubAWSSecretAccessKeys(line []byte, keepENC bool) []byte {
 			nextENC++
 		}
 		secret := line[start:i]
-		if len(secret) != 40 || !isAWSSecretDelimiter(line[delimiter]) ||
+		if len(secret) != 40 || !isAWSSecretDelimiter(line[start-1]) ||
 			(i < len(line) && !isAWSSecretDelimiter(line[i])) ||
-			lastKeywordEnd < 0 || delimiter-lastKeywordEnd > awsSecretMaxDistance ||
+			lastKeywordEnd < 0 || !withinAWSSecretDistance(line[lastKeywordEnd:delimiter]) ||
 			(nextENC < len(encs) && encs[nextENC][0] <= start) ||
 			!bytes.ContainsFunc(secret, isASCIIUpper) || !bytes.ContainsFunc(secret, isASCIILower) {
 			continue
@@ -1014,6 +1020,16 @@ func scrubAWSSecretAccessKeys(line []byte, keepENC bool) []byte {
 		return line
 	}
 	return append(masked, line[copied:]...)
+}
+
+// withinAWSSecretDistance tells if between, the text between a keyword and the delimiter before a secret, is at most
+// awsSecretMaxDistance characters long. It counts at most awsSecretMaxDistanceBytes bytes, so that it takes constant
+// time per secret.
+func withinAWSSecretDistance(between []byte) bool {
+	if len(between) <= awsSecretMaxDistance {
+		return true
+	}
+	return len(between) <= awsSecretMaxDistanceBytes && utf8.RuneCount(between) <= awsSecretMaxDistance
 }
 
 func isBase64Char(c byte) bool {
