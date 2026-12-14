@@ -431,12 +431,35 @@ impl std::error::Error for BoundedCallError {
     }
 }
 
-/// A read failure that may clear on its own: a [`crate::stop::bounded`] failure or a `WouldBlock`
-/// from a lease held by another process. Bad files stay invalid entries.
+/// A read failure that may clear on its own: a [`crate::stop::bounded`] failure, a timed-out,
+/// interrupted, or `WouldBlock` I/O error, or a Windows sharing/lock violation. Bad files stay
+/// invalid entries.
 fn is_transient_read_error(err: &anyhow::Error) -> bool {
-    err.chain()
-        .any(|cause| cause.downcast_ref::<BoundedCallError>().is_some())
-        || crate::stop::io_kinds(err).any(|k| k == ErrorKind::WouldBlock)
+    err.chain().any(|cause| {
+        cause.downcast_ref::<BoundedCallError>().is_some()
+            || cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(is_transient_io_error)
+    })
+}
+
+fn is_transient_io_error(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+    ) || is_sharing_violation(err)
+}
+
+#[cfg(windows)]
+fn is_sharing_violation(err: &io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33) are not mapped to WouldBlock by
+    // std::io::ErrorKind.
+    matches!(err.raw_os_error(), Some(32 | 33))
+}
+
+#[cfg(not(windows))]
+fn is_sharing_violation(_err: &io::Error) -> bool {
+    false
 }
 
 fn load_configs_from_entries<I, P>(
@@ -629,6 +652,14 @@ mod tests {
             "{:?}",
             catalog.invalid.iter().map(|e| &e.error).collect::<Vec<_>>()
         );
+
+        // A FIFO is a definite answer about the file, so a strict reload keeps it invalid instead
+        // of failing the reload.
+        let reloaded = loader
+            .try_load()
+            .expect("a FIFO entry must not fail a reload");
+        assert_eq!(reloaded.processes.len(), 1);
+        assert_eq!(reloaded.invalid.len(), 2);
     }
 
     /// A blocking open of a FIFO with no writer never returns, so the call runs on its own thread
@@ -730,11 +761,53 @@ mod tests {
     }
 
     #[test]
+    fn only_transient_read_errors_are_transient() {
+        let bounded: anyhow::Error = BoundedCallError(io::Error::other("refused")).into();
+        assert!(is_transient_read_error(&bounded));
+
+        for kind in [
+            ErrorKind::TimedOut,
+            ErrorKind::Interrupted,
+            ErrorKind::WouldBlock,
+        ] {
+            let err: anyhow::Error = io::Error::new(kind, "transient").into();
+            assert!(
+                is_transient_read_error(&err),
+                "{kind:?} should be transient"
+            );
+        }
+
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::InvalidInput,
+        ] {
+            let err: anyhow::Error = io::Error::new(kind, "permanent").into();
+            assert!(
+                !is_transient_read_error(&err),
+                "{kind:?} should not be transient"
+            );
+        }
+
+        #[cfg(windows)]
+        for code in [32, 33] {
+            let err: anyhow::Error = io::Error::from_raw_os_error(code).into();
+            assert!(
+                is_transient_read_error(&err),
+                "Windows error {code} should be transient"
+            );
+        }
+    }
+
+    #[test]
     fn a_stalled_config_file_fails_a_reload() {
         let dir = tempfile::tempdir().unwrap();
-        let blocked = dir.path().join("blocked.yaml");
-        fs::write(&blocked, "command: /usr/bin/true\n").unwrap();
-        let _stall = crate::stop::testing::stall(&blocked);
+        let first = dir.path().join("a_blocked.yaml");
+        let second = dir.path().join("b_blocked.yaml");
+        fs::write(&first, "command: /usr/bin/true\n").unwrap();
+        fs::write(&second, "command: /usr/bin/true\n").unwrap();
+        let _stall_first = crate::stop::testing::stall(&first);
+        let _stall_second = crate::stop::testing::stall(&second);
         fs::write(dir.path().join("good.yaml"), "command: /usr/bin/true\n").unwrap();
 
         let err = YamlConfigLoader {
@@ -743,7 +816,13 @@ mod tests {
         .try_load()
         .err()
         .expect("a timed-out read must fail the reload, not mark the config invalid");
-        assert!(format!("{err:#}").contains("no result within"), "{err:#}");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("no result within"), "{msg}");
+        assert!(msg.contains("a_blocked.yaml"), "{msg}");
+        assert!(
+            !msg.contains("b_blocked.yaml"),
+            "reload should stop at the first stalled file: {msg}"
+        );
     }
 
     #[test]
