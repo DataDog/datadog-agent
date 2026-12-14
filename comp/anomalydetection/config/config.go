@@ -18,8 +18,8 @@ const (
 	AnomalyDetectionRecordingOnlyConfigKey             = "anomaly_detection.recording.only"
 	AnomalyScorerDryRunEnabledConfigKey                = "anomaly_detection.anomaly_scorer.dry_run.enabled"
 	AnomalyScorerScopedEnabledConfigKey                = "anomaly_detection.anomaly_scorer.scoped.enabled"
-	AnomalyScorerScopedHostAndUntaggedEnabledConfigKey = "anomaly_detection.anomaly_scorer.scoped.host_and_untagged.enabled"
-	AnomalyScorerScopedHostMaxSeverityConfigKey        = "anomaly_detection.anomaly_scorer.scoped.host_and_untagged.host_max_severity"
+	AnomalyScorerScopedHostAndWorkloadEnabledConfigKey = "anomaly_detection.anomaly_scorer.scoped.host_and_workload.enabled"
+	AnomalyScorerScopedHostMaxSeverityConfigKey        = "anomaly_detection.anomaly_scorer.scoped.host_and_workload.host_max_severity"
 	ReportingEventsEnabledConfigKey                    = "anomaly_detection.reporting.events.enabled"
 	SmartSeverityProfilesEnabledConfigKey              = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled"
 )

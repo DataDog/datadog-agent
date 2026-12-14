@@ -102,7 +102,7 @@ func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
 	tel.recordScopedScorerAnomalies("scoped", 0)
 	tel.recordScopedScorerAnomalies("scoped", 4)
 	tel.recordScopedScorerAnomalies("host", 3)
-	tel.recordScopedScorerAnomalies("untagged", 1)
+	tel.recordScopedScorerAnomalies("workload", 1)
 	tel.recordScopedScorerAnomalies("ignored", 5)
 	tel.recordScopedScorerAnomalies("unscoped", 2)
 
@@ -111,7 +111,7 @@ func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
 	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "scoped"}).GetCounter().GetValue())
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "host"}).GetCounter().GetValue())
-	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "untagged"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "workload"}).GetCounter().GetValue())
 	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "ignored"}).GetCounter().GetValue())
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "unscoped"}).GetCounter().GetValue())
 

@@ -425,7 +425,7 @@ func BenchmarkCurrentForScopeActive(b *testing.B) {
 	}
 }
 
-func TestScopedSeverityProvider_HostAndUntaggedCombination(t *testing.T) {
+func TestScopedSeverityProvider_HostAndWorkloadCombination(t *testing.T) {
 	cfg := config.NewMockFromYAML(t, `
 logs_config:
   experimental_adaptive_sampling:
@@ -435,7 +435,7 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_untagged:
+      host_and_workload:
         enabled: true
         host_max_severity: medium
 `)
@@ -481,13 +481,13 @@ anomaly_detection:
 	sev, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkoutKey })
 	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
 
-	// Host drops to Low, untagged rises to Medium: untagged logs see Medium, service stays High.
+	// Host drops to Low, workload rises to Medium: untagged logs see Medium, service stays High.
 	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
 		ScopeKind: severityeventsdef.ScopeKindHost,
 		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityLow},
 	})
 	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
-		ScopeKind: severityeventsdef.ScopeKindUntagged,
+		ScopeKind: severityeventsdef.ScopeKindWorkload,
 		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityMedium},
 	})
 	sev, _ = comp.CurrentForScope(nil)
@@ -502,7 +502,7 @@ anomaly_detection:
 		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityHigh},
 	})
 	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
-		ScopeKind: severityeventsdef.ScopeKindUntagged,
+		ScopeKind: severityeventsdef.ScopeKindWorkload,
 		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityLevel(-1)},
 	})
 	sev, _ = comp.CurrentForScope(nil)
@@ -519,7 +519,7 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_untagged:
+      host_and_workload:
         enabled: true
         host_max_severity: invalid
 `)
@@ -545,7 +545,7 @@ anomaly_detection:
 	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
 }
 
-func TestScopedSeverityProvider_ConcurrentHostUntaggedAndServiceUpdates(t *testing.T) {
+func TestScopedSeverityProvider_ConcurrentHostWorkloadAndServiceUpdates(t *testing.T) {
 	cfg := config.NewMockFromYAML(t, `
 logs_config:
   experimental_adaptive_sampling:
@@ -555,7 +555,7 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_untagged:
+      host_and_workload:
         enabled: true
 `)
 	obs := &fakeObserverComponent{}
@@ -588,7 +588,7 @@ anomaly_detection:
 		kinds := []severityeventsdef.ScopeKind{
 			severityeventsdef.ScopeKindService,
 			severityeventsdef.ScopeKindHost,
-			severityeventsdef.ScopeKindUntagged,
+			severityeventsdef.ScopeKindWorkload,
 		}
 		for iter := range 200 {
 			lvl := severityeventsdef.SeverityLevel(iter % int(severityeventsdef.NumSeverityLevels))

@@ -61,7 +61,7 @@ func TestScopeKind_ZeroValueAndString(t *testing.T) {
 	cases := map[ScopeKind]string{
 		ScopeKindService:  "service",
 		ScopeKindHost:     "host",
-		ScopeKindUntagged: "untagged",
+		ScopeKindWorkload: "workload",
 		ScopeKind(99):     "unknown",
 	}
 	for kind, want := range cases {

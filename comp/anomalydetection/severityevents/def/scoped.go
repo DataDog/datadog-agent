@@ -18,8 +18,8 @@ const (
 	ScopeKindService ScopeKind = 0
 	// ScopeKindHost identifies the shared host-level unscoped scorer.
 	ScopeKindHost ScopeKind = 1
-	// ScopeKindUntagged identifies the untagged workload scorer.
-	ScopeKindUntagged ScopeKind = 2
+	// ScopeKindWorkload identifies the untagged workload scorer.
+	ScopeKindWorkload ScopeKind = 2
 )
 
 // String returns a stable label for the ScopeKind.
@@ -29,8 +29,8 @@ func (k ScopeKind) String() string {
 		return "service"
 	case ScopeKindHost:
 		return "host"
-	case ScopeKindUntagged:
-		return "untagged"
+	case ScopeKindWorkload:
+		return "workload"
 	default:
 		return "unknown"
 	}

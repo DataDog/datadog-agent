@@ -35,11 +35,11 @@ type ScopedAnomalyScorerConfig struct {
 	Scorer AnomalyScorerConfig
 	// HostScorer configures the shared host scorer (inherits Scorer when zero-valued).
 	HostScorer AnomalyScorerConfig
-	// UntaggedScorer configures the untagged workload scorer (inherits Scorer when zero-valued).
-	UntaggedScorer AnomalyScorerConfig
-	// HostAndUntaggedEnabled enables dedicated host and untagged-workload scorers
+	// WorkloadScorer configures the untagged workload scorer (inherits Scorer when zero-valued).
+	WorkloadScorer AnomalyScorerConfig
+	// HostAndWorkloadEnabled enables dedicated host and untagged-workload scorers
 	// for anomalies without a service tag.
-	HostAndUntaggedEnabled bool
+	HostAndWorkloadEnabled bool
 	// MaxScopes caps active per-service scorers (<= 0 uses defaultScopedScorerMaxScopes).
 	MaxScopes int
 	// IdleEvictionSec sets idle TTL in data-time seconds after returning to Low (<= 0 uses default).
@@ -55,9 +55,9 @@ type ScopedAnomalyScorerConfig struct {
 func readScopedAnomalyScorerConfig(r ConfigReader, prefix string, scorerCfg AnomalyScorerConfig) (ScopedAnomalyScorerConfig, bool) {
 	cfg := ScopedAnomalyScorerConfig{
 		Scorer:                 scorerCfg,
-		HostScorer:             readScorerOverrides(r, prefix+"host_and_untagged.host.", scorerCfg),
-		UntaggedScorer:         readScorerOverrides(r, prefix+"host_and_untagged.untagged.", scorerCfg),
-		HostAndUntaggedEnabled: r.GetBool(prefix + "host_and_untagged.enabled"),
+		HostScorer:             readScorerOverrides(r, prefix+"host_and_workload.host.", scorerCfg),
+		WorkloadScorer:         readScorerOverrides(r, prefix+"host_and_workload.workload.", scorerCfg),
+		HostAndWorkloadEnabled: r.GetBool(prefix + "host_and_workload.enabled"),
 		MaxScopes:              defaultScopedScorerMaxScopes,
 		IdleEvictionSec:        defaultScopedScorerIdleEvictionSec,
 	}
@@ -145,13 +145,13 @@ type scopedAnomalyScorer struct {
 	entries         map[severityeventsdef.ScopeKey]*scopedScorerEntry
 	lru             *list.List
 	hostEntry       *scopedScorerEntry
-	untaggedEntry   *scopedScorerEntry
+	workloadEntry   *scopedScorerEntry
 	subs            []*scopedSubscription
 	lastAdvancedSec int64
 
 	scopedAnomalies   atomic.Uint64
 	hostAnomalies     atomic.Uint64
-	untaggedAnomalies atomic.Uint64
+	workloadAnomalies atomic.Uint64
 	ignoredAnomalies  atomic.Uint64
 	unscopedAnomalies atomic.Uint64
 }
@@ -176,7 +176,7 @@ func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer 
 		return newAnomalyScorerBase(special).config
 	}
 	cfg.HostScorer = normalizeSpecialScorerCfg(cfg.HostScorer)
-	cfg.UntaggedScorer = normalizeSpecialScorerCfg(cfg.UntaggedScorer)
+	cfg.WorkloadScorer = normalizeSpecialScorerCfg(cfg.WorkloadScorer)
 	if cfg.MaxScopes < 0 {
 		logging.Warnf("scoped anomaly scorer: max_scopes must be > 0, got %d — using default %d", cfg.MaxScopes, defaultScopedScorerMaxScopes)
 		cfg.MaxScopes = defaultScopedScorerMaxScopes
@@ -242,7 +242,7 @@ func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (
 		return severityeventsdef.ScopeKindService, service, false
 	}
 	if anomaly.Context != nil || hasWorkloadTag {
-		return severityeventsdef.ScopeKindUntagged, "", false
+		return severityeventsdef.ScopeKindWorkload, "", false
 	}
 	return severityeventsdef.ScopeKindHost, "", false
 }
@@ -260,22 +260,22 @@ func (router *scopedAnomalyScorer) ActiveScopeCount() int {
 }
 
 // drainDetailedAnomalyCounts returns and resets pending counts per routing bucket.
-func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, untagged, ignored, unscoped uint64) {
+func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, workload, ignored, unscoped uint64) {
 	return router.scopedAnomalies.Swap(0),
 		router.hostAnomalies.Swap(0),
-		router.untaggedAnomalies.Swap(0),
+		router.workloadAnomalies.Swap(0),
 		router.ignoredAnomalies.Swap(0),
 		router.unscopedAnomalies.Swap(0)
 }
 
 // ProcessAnomaly implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
-	kind, service, ignore := classifyAnomalyScope(anomaly, router.cfg.HostAndUntaggedEnabled)
+	kind, service, ignore := classifyAnomalyScope(anomaly, router.cfg.HostAndWorkloadEnabled)
 	if ignore {
 		router.ignoredAnomalies.Add(1)
 		return
 	}
-	if kind != severityeventsdef.ScopeKindService && !router.cfg.HostAndUntaggedEnabled {
+	if kind != severityeventsdef.ScopeKindService && !router.cfg.HostAndWorkloadEnabled {
 		router.unscopedAnomalies.Add(1)
 		return
 	}
@@ -308,12 +308,12 @@ func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
 		}
 		entry = router.hostEntry
 		router.hostAnomalies.Add(1)
-	case severityeventsdef.ScopeKindUntagged:
-		if router.untaggedEntry == nil {
-			router.untaggedEntry = router.createSpecialEntryLocked(severityeventsdef.ScopeKindUntagged, false, "_untagged")
+	case severityeventsdef.ScopeKindWorkload:
+		if router.workloadEntry == nil {
+			router.workloadEntry = router.createSpecialEntryLocked(severityeventsdef.ScopeKindWorkload, false, "_workload")
 		}
-		entry = router.untaggedEntry
-		router.untaggedAnomalies.Add(1)
+		entry = router.workloadEntry
+		router.workloadAnomalies.Add(1)
 	default:
 		var ok bool
 		entry, ok = router.entries[key]
@@ -369,7 +369,7 @@ func (router *scopedAnomalyScorer) createEntryLocked(key severityeventsdef.Scope
 }
 
 func (router *scopedAnomalyScorer) createSpecialEntryLocked(kind severityeventsdef.ScopeKind, dedupByMetric bool, gaugeTag string) *scopedScorerEntry {
-	scorerCfg := router.cfg.UntaggedScorer
+	scorerCfg := router.cfg.WorkloadScorer
 	if kind == severityeventsdef.ScopeKindHost {
 		scorerCfg = router.cfg.HostScorer
 	}
@@ -519,7 +519,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	if router.hostEntry != nil {
 		specialCount++
 	}
-	if router.untaggedEntry != nil {
+	if router.workloadEntry != nil {
 		specialCount++
 	}
 	if len(router.entries) == 0 && specialCount == 0 {
@@ -533,8 +533,8 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	if router.hostEntry != nil {
 		snapshot = append(snapshot, advanceEntry{entry: router.hostEntry})
 	}
-	if router.untaggedEntry != nil {
-		snapshot = append(snapshot, advanceEntry{entry: router.untaggedEntry})
+	if router.workloadEntry != nil {
+		snapshot = append(snapshot, advanceEntry{entry: router.workloadEntry})
 	}
 	router.mu.Unlock()
 
@@ -606,8 +606,8 @@ func (router *scopedAnomalyScorer) entryStillActiveLocked(entry *scopedScorerEnt
 	switch entry.kind {
 	case severityeventsdef.ScopeKindHost:
 		return router.hostEntry == entry
-	case severityeventsdef.ScopeKindUntagged:
-		return router.untaggedEntry == entry
+	case severityeventsdef.ScopeKindWorkload:
+		return router.workloadEntry == entry
 	default:
 		return router.entries[entry.key] == entry
 	}
@@ -628,16 +628,16 @@ func (router *scopedAnomalyScorer) Reset() {
 	router.mu.Lock()
 	oldEntries := router.entries
 	oldHost := router.hostEntry
-	oldUntagged := router.untaggedEntry
+	oldWorkload := router.workloadEntry
 	router.entries = make(map[severityeventsdef.ScopeKey]*scopedScorerEntry)
 	router.lru = list.New()
 	router.hostEntry = nil
-	router.untaggedEntry = nil
+	router.workloadEntry = nil
 	router.lastAdvancedSec = 0
 	router.mu.Unlock()
 	router.scopedAnomalies.Store(0)
 	router.hostAnomalies.Store(0)
-	router.untaggedAnomalies.Store(0)
+	router.workloadAnomalies.Store(0)
 	router.ignoredAnomalies.Store(0)
 	router.unscopedAnomalies.Store(0)
 
@@ -648,8 +648,8 @@ func (router *scopedAnomalyScorer) Reset() {
 		if oldHost != nil {
 			oldHost.scorer.clearGauges()
 		}
-		if oldUntagged != nil {
-			oldUntagged.scorer.clearGauges()
+		if oldWorkload != nil {
+			oldWorkload.scorer.clearGauges()
 		}
 	}
 }
@@ -702,7 +702,7 @@ func (router *scopedAnomalyScorer) SubscribeScopedSeverityEvents(
 		addSeed(entry)
 	}
 	addSeed(router.hostEntry)
-	addSeed(router.untaggedEntry)
+	addSeed(router.workloadEntry)
 	router.mu.Unlock()
 
 	for _, seed := range seeds {
@@ -766,8 +766,8 @@ func (router *scopedAnomalyScorer) unsubscribe(sub *scopedSubscription) {
 	if router.hostEntry != nil {
 		router.hostEntry.dispatchers, _ = removeSubDispatcherCOW(router.hostEntry.dispatchers, sub)
 	}
-	if router.untaggedEntry != nil {
-		router.untaggedEntry.dispatchers, _ = removeSubDispatcherCOW(router.untaggedEntry.dispatchers, sub)
+	if router.workloadEntry != nil {
+		router.workloadEntry.dispatchers, _ = removeSubDispatcherCOW(router.workloadEntry.dispatchers, sub)
 	}
 	router.mu.Unlock()
 }
