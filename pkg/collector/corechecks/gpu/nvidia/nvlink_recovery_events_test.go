@@ -117,6 +117,26 @@ func TestNVLinkRecoveryTrackerRecoveryInProgress(t *testing.T) {
 	require.Contains(t, got[0].tags, "recovery_outcome:failed")
 }
 
+func TestNVLinkRecoveryTrackerNoPendingAfterUnreadableTotal(t *testing.T) {
+	tracker := newNVLinkRecoveryTracker("GPU-1")
+	now := time.Now()
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(2, 1)}, now)
+
+	// A recovery succeeds while the total can't be read: the success is reported.
+	successful, failed := uint64(3), uint64(1)
+	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: {successful: &successful, failed: &failed}}, now.Add(time.Second)))
+	require.Len(t, got, 1)
+	require.Contains(t, got[0].tags, "recovery_outcome:succeeded")
+
+	// The total is readable again and includes that success. It is not a pending recovery.
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 1, 5)}, now.Add(2*time.Second)))
+
+	// Once the intervals match again, pending detection works.
+	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 1, 6)}, now.Add(3*time.Second)))
+	require.Len(t, got, 1)
+	require.Contains(t, got[0].tags, "recovery_outcome:pending")
+}
+
 func TestNVLinkRecoveryTrackerCounterReset(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()

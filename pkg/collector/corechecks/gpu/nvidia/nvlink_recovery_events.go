@@ -61,6 +61,9 @@ type nvlinkRecoveryPortState struct {
 	successful counterBaseline
 	failed     counterBaseline
 	total      counterBaseline
+	// complete is set when the previous poll read all three counters. The pending calculation
+	// compares the deltas of the counters, so they must cover the same interval.
+	complete bool
 }
 
 // nvlinkRecoveryTracker turns the NVLink recovery counters of a GPU into events, and the state
@@ -101,10 +104,14 @@ func (t *nvlinkRecoveryTracker) observe(counters map[int]*nvlinkRecoveryCounters
 
 		// The total counts the recoveries irrespective of their result. If it grew more than
 		// the results did, a link went into recovery and it hasn't finished (or didn't report
-		// a result) yet.
-		if started := total - min(total, successful+failed); started > 0 {
+		// a result) yet. This is only valid if the three deltas cover the same interval: if a
+		// counter was unreadable in the previous poll, its delta spans more than one poll and
+		// would make recoveries that were already reported look pending.
+		readable := current.successful != nil && current.failed != nil && current.total != nil
+		if started := total - min(total, successful+failed); started > 0 && readable && state.complete {
 			events = append(events, nvlinkRecoveryStartedEvent(t.deviceUUID, port, started, now))
 		}
+		state.complete = readable
 	}
 	return events
 }
