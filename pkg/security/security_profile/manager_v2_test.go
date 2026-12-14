@@ -852,8 +852,9 @@ func findTestEventNodeIn(nodes []*activity_tree.ProcessNode, eventType model.Eve
 				}
 			}
 		case model.DNSEventType:
-			if dns, ok := pn.DNSNames[variant+"-domain.org"]; ok {
-				return &dns.NodeBase
+			if dns, ok := pn.DNSNames[variant+"-domain.org"]; ok && len(dns.Requests) > 0 {
+				// the node of a DNS event is its request
+				return &dns.Requests[0].NodeBase
 			}
 		case model.BindEventType, model.ConnectEventType:
 			for _, sock := range pn.Sockets {

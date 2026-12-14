@@ -427,10 +427,13 @@ func TestDNSRequestDecodeInheritsSeen(t *testing.T) {
 	}
 	node.AppendImageTagID(1, seenAt)
 	node.AppendImageTagID(2, seenAt.Add(time.Minute))
+	node.RecordAnomalySent(seenAt.Add(2 * time.Minute))
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
-	decoded := protoDecodeDNSNode(dnsNodeToProto(node, func(id uint64) string { return tags[id] }), func(tag string) uint64 { return ids[tag] })
+	encoded := dnsNodeToProto(node, func(id uint64) string { return tags[id] })
+	encoded.Requests[0].NodeBase = nil // written before DNS requests had a base node
+	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
 	require.Len(t, decoded.Requests, 1)
 	request := decoded.Requests[0]
@@ -442,4 +445,7 @@ func TestDNSRequestDecodeInheritsSeen(t *testing.T) {
 		assert.Equal(t, firstSeen, requestFirstSeen)
 		assert.Equal(t, lastSeen, requestLastSeen)
 	}
+	lastAnomalySent, ok := decoded.Requests[0].GetLastAnomalySent()
+	require.True(t, ok, "the request inherits the last anomaly sent of its DNS node")
+	assert.Equal(t, seenAt.Add(2*time.Minute).UnixNano(), lastAnomalySent.UnixNano())
 }
