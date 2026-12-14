@@ -8,7 +8,6 @@
 package privateactionrunnerimpl
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"encoding/base64"
 	"net/http"

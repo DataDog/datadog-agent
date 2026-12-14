@@ -6,7 +6,6 @@
 package privatebundles
 
 import (
-	"context"
 	"net/http"
 	"testing"
 
