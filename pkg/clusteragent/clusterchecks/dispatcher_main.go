@@ -260,11 +260,6 @@ func (d *dispatcher) Schedule(configs []integration.Config) {
 			continue
 		}
 
-		if c.HasFilter(workloadfilter.MetricsFilter) || c.HasFilter(workloadfilter.GlobalFilter) {
-			log.Debugf("Config %s is filtered out for metrics collection, ignoring it", c.Name)
-			continue
-		}
-
 		if c.NodeName != "" {
 			// An endpoint check backed by a pod
 			patched, err := d.patchEndpointsConfiguration(c)
