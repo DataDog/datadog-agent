@@ -359,8 +359,17 @@ __maybe_unused static __always_inline void clear_tls_hello_continuation(conn_tup
     }
 }
 
-// end_tls_hello_continuation counts the outcome of a continued hello and drops its state.
-__maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple_t *normalized_tup, tls_hello_status_t status) {
+// end_tls_hello_continuation counts the outcome of a continued hello and drops its state. A malformed hello publishes
+// no tag, as when it fits in one segment, so a malformed ServerHello clears the cipher suite and the group its first
+// segment published.
+__maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple_t *normalized_tup, tls_hello_status_t status, bool server_hello) {
+    if (server_hello && status == TLS_HELLO_MALFORMED) {
+        tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
+        if (tags) {
+            tags->cipher_suite = 0;
+            tags->key_exchange_group = 0;
+        }
+    }
     count_tls_hello_status(status);
     clear_tls_hello_continuation(normalized_tup);
 }
@@ -374,7 +383,7 @@ __maybe_unused static __always_inline void end_tls_hello_continuation_truncated(
             tags->key_exchange_group = key_exchange_group;
         }
     }
-    end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED);
+    end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED, server_hello);
 }
 
 // parse_tls_hello_segment parses the ClientHello or ServerHello that starts the segment, and saves where its parse
@@ -520,7 +529,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         if (header_read < MIN_EXTENSION_HEADER_LENGTH) {
             // The header continues in the next segment too
             if (extensions_end <= data_end) {
-                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED, server_hello);
                 return;
             }
             pending.expected_seq += payload_length;
@@ -536,7 +545,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         __u32 extension_start = data_off + MIN_EXTENSION_HEADER_LENGTH - header_length;
         __u32 extension_end = extension_start + ((__u16)header[2] << 8 | header[3]);
         if (extension_end > extensions_end) {
-            end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+            end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED, server_hello);
             return;
         }
         if (extension_type == SUPPORTED_VERSIONS_EXTENSION) {
@@ -546,7 +555,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             progress.end = server_hello ? extension_start + PROTOCOL_VERSION_LENGTH : extension_end;
             progress.need_length = !server_hello;
             if (progress.end > extension_end) {
-                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED, server_hello);
                 return;
             }
         } else {
@@ -554,7 +563,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 // A ServerHello key_share whose header the boundary splits: its group follows the header.
                 __u16 group = 0;
                 if (extension_start + NAMED_GROUP_LENGTH > extension_end) {
-                    end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED);
+                    end_tls_hello_continuation(&normalized_tup, TLS_HELLO_MALFORMED, server_hello);
                     return;
                 }
                 if (extension_start + NAMED_GROUP_LENGTH <= data_end &&
@@ -639,7 +648,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         }
         tags->offered_versions |= found.offered_versions;
     }
-    end_tls_hello_continuation(&normalized_tup, status);
+    end_tls_hello_continuation(&normalized_tup, status, server_hello);
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_hello_continuation(struct __sk_buff *skb) {
