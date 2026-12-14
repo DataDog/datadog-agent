@@ -40,6 +40,7 @@ func TestNodeHandlers_BeforeCacheCheck(t *testing.T) {
 	}
 
 	ctx := processorstest.NewProcessorContextBeforeCacheCheck("", "nodes")
+	ctx.Kind = "Node"
 	entityID := taggertypes.NewEntityID(taggertypes.KubernetesNode, resource.Name)
 	tagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{entityID: {"tagger-tag:value"}})
 	handlers := NewNodeHandlers(tagger)

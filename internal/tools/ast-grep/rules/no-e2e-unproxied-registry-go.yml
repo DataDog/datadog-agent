@@ -1,0 +1,27 @@
+# Matches direct references to `public.ecr.aws` or `mirror.gcr.io` in Go string
+# literals under `test/new-e2e/`. Go comments are ignored, while raw string
+# literals embedding YAML/Dockerfiles are scanned as literal data.
+# Syntax-only: does not catch concatenated/escaped hostnames, bare DockerHub
+# image names without a registry, or non-Go/YAML files (e.g. Dockerfiles).
+id: no-e2e-unproxied-registry-go
+language: go
+severity: error
+files:
+  - "test/new-e2e/**/*.go"
+  - "**/test/new-e2e/**/*.go"
+message: >-
+  Do not pull directly from `public.ecr.aws` or `mirror.gcr.io` in AWS E2E
+  tests. Route images through the QA ECR pull-through cache via
+  `parameters.ImagePullRegistry` (`<registry>/ecr-public/...` for general
+  `public.ecr.aws` namespaces, `<registry>/dockerhub/...` or
+  `e.InternalDockerhubMirror()` for DockerHub, or `e.DatadogPublicRegistry()`
+  for `public.ecr.aws/datadog/...`). For documented exceptions (GCP-only
+  `mirror.gcr.io` tests, ECS Fargate, or local-only fallbacks when
+  `ImagePullRegistry` is unset), annotate with
+  `// ast-grep-ignore: no-e2e-unproxied-registry-go -- <reason>`.
+  See `test/new-e2e/codereview_guideline.md`.
+rule:
+  any:
+    - kind: interpreted_string_literal
+    - kind: raw_string_literal
+  regex: "(?i)(?:^|[^a-z0-9.-]|:-|\\$\\{[a-z0-9_]+-)(public\\.ecr\\.aws|mirror\\.gcr\\.io)(?:$|[^a-z0-9.-])"

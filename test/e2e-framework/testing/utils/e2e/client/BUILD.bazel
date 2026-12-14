@@ -61,6 +61,7 @@ dd_agent_go_test(
     name = "client_test",
     srcs = [
         "coverage_test.go",
+        "host_test.go",
         "ipc_certificate_test.go",
         "k8s_test.go",
     ],

@@ -1,0 +1,16 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+
+go_library(
+    name = "build_testprog_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/DataDog/datadog-agent/deps/dyninst_go_sdks/build_testprog",
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
+go_binary(
+    name = "build_testprog",
+    embed = [":build_testprog_lib"],
+    tags = ["manual"],
+    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
+)

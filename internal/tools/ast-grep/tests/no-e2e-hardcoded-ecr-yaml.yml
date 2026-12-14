@@ -1,0 +1,42 @@
+id: no-e2e-hardcoded-ecr-yaml
+valid:
+  - |
+    # Comment mentioning 669783387624.dkr.ecr.us-east-1.amazonaws.com is ignored.
+    services:
+      app:
+        image: ${DD_REGISTRY:-docker.io}/library/busybox:1.37.0
+  - |
+    services:
+      app:
+        image: "${CLUSTER_AGENT_IMAGE}"
+invalid:
+  - |
+    services:
+      app:
+        image: 669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/library/postgres:16
+  - |
+    services:
+      app:
+        image: "669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/datadog/docker-library:snmp"
+  - |
+    services:
+      app:
+        image: '123456789012.dkr.ecr.us-west-2.amazonaws.com/quay/coreos/etcd:v3.5.0'
+  - |
+    services:
+      app:
+        build:
+          dockerfile_inline: |
+            FROM 669783387624.dkr.ecr.us-east-1.amazonaws.com/dockerhub/library/alpine:3.20
+  - |
+    services:
+      app:
+        image: ${DD_REGISTRY:-669783387624.dkr.ecr.us-east-1.amazonaws.com}/dockerhub/library/busybox:1.37.0
+  - |
+    services:
+      app:
+        image: 123456789012.dkr-ecr.us-east-1.on.aws/dockerhub/library/alpine:3.20
+  - |
+    services:
+      app:
+        image: "123456789012.dkr-ecr-fips.us-east-1.on.aws/dockerhub/library/alpine:3.20"

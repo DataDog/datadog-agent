@@ -691,7 +691,7 @@ func selectProgram(spec *bpflib.CollectionSpec) (*bpflib.ProgramSpec, error) {
 // these kernels.
 func funcPointerLoadSupported() error {
 	const callback = "callback"
-	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
+	spec := &bpflib.ProgramSpec{
 		Type: bpflib.SocketFilter,
 		Instructions: asm.Instructions{
 			asm.Mov.Imm(asm.R0, 0),
@@ -707,11 +707,14 @@ func funcPointerLoadSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{LogDisabled: true})
+	}
+	// TODO this may be supported on kernels that do not expose native BTF, so we might need the btfLoader result.
+	_, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
-	return prog.Close()
+	defer closer.Close()
+	return nil
 }
 
 // Close releases all associated resources.
@@ -836,7 +839,7 @@ func pinningFeaturesSupported(progSpec *bpflib.ProgramSpec) bool {
 // fentryPinningSupported attaches a dummy fentry program to oom_kill_process, pins its link in a
 // temporary bpffs directory and reads the info of the link through the pin, then removes everything.
 func fentryPinningSupported() error {
-	prog, err := bpflib.NewProgramWithOptions(&bpflib.ProgramSpec{
+	spec := &bpflib.ProgramSpec{
 		Type:       bpflib.Tracing,
 		AttachType: bpflib.AttachTraceFEntry,
 		AttachTo:   oomHookName,
@@ -845,11 +848,12 @@ func fentryPinningSupported() error {
 			asm.Return(),
 		},
 		License: "GPL",
-	}, bpflib.ProgramOptions{LogDisabled: true})
+	}
+	prog, closer, err := features.FeatureCheck(spec)
 	if err != nil {
 		return fmt.Errorf("load test program: %w", err)
 	}
-	defer prog.Close()
+	defer closer.Close()
 
 	l, err := link.AttachTracing(link.TracingOptions{Program: prog})
 	if err != nil {

@@ -21,6 +21,8 @@ publish_fakeintake_latest:
   extends: .docker_publish_job_definition
   stage: dev_container_deploy
   rules:
+    - if: $CI_PROJECT_NAMESPACE != "DataDog"
+      when: never
     - !reference [.except_light_pipeline]
     - !reference [.on_fakeintake_changes_on_main]
   needs:
