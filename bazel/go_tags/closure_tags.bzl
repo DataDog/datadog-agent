@@ -1374,7 +1374,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/gpu/amd/sysfsroot": ["clusterchecks", "functionaltests", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/config": ["bpf", "clusterchecks", "functionaltests", "goexperiment.systemcrypto", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/containers": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "nvml", "requirefips", "serverless", "test"],
-    "github.com/DataDog/datadog-agent/pkg/gpu/prm": ["nvml", "test"],
+    "github.com/DataDog/datadog-agent/pkg/gpu/prm": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "nvml", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/probe": None,
     "github.com/DataDog/datadog-agent/pkg/gpu/probe/cuda": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "nvml", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/gpu/probe/cuda/testutil": ["test"],
