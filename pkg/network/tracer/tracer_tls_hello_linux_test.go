@@ -459,8 +459,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		{
 			// After the connection took its TLS 1.2 tags, a view without a ClientHello has another handshake's TLS 1.3
 			// tags: the connection must not take its group.
-			name:     "View-Of-Another-Handshake-Without-ClientHello",
-			run:      func(t *testing.T) uint16 { return otherHandshakeViewWithoutClientHello(t, tr, otherHandshakeTLS13Tags) },
+			name: "View-Of-Another-Handshake-Without-ClientHello",
+			run: func(t *testing.T) uint16 {
+				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS12, otherHandshakeTLS13Tags)
+			},
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag, otherCipherTag}, cipherPresent),
 		},
 		{
@@ -472,7 +474,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run: func(t *testing.T) uint16 {
 				other := otherHandshakeTLS13Tags
 				other.Cipher_suite = 0
-				return otherHandshakeViewWithoutClientHello(t, tr, other)
+				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS12, other)
 			},
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag}, cipherPresent),
 		},
@@ -481,9 +483,33 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// records when the server rejects that handshake: the connection's completed handshake must not take it.
 			name: "View-Of-Another-Handshake-Without-ClientHello-With-Alert",
 			run: func(t *testing.T) uint16 {
-				return otherHandshakeViewWithoutClientHello(t, tr, netebpf.TLSTags{Alert_description: leakedAlertDescription})
+				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS12, netebpf.TLSTags{Alert_description: leakedAlertDescription})
 			},
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{leakedAlertTag}, cipherPresent),
+		},
+		{
+			// The connection's TLS 1.3 ServerHello is split before supported_versions, so it has a cipher suite but no
+			// version. A view without a ClientHello has another handshake's TLS 1.2 version and cipher suite: only the
+			// cipher suite tells the handshakes apart, and the connection must not take that version.
+			name: "Split-TLS13-ServerHello-View-Of-Another-Handshake-Without-ClientHello",
+			run: func(t *testing.T) uint16 {
+				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS13, netebpf.TLSTags{
+					Chosen_version: tls.VersionTLS12,
+					Cipher_suite:   tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+				})
+			},
+			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13, tls12CipherTag}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+		},
+		{
+			// The same with a view that has only another handshake's fatal alert: a cipher suite without a version is
+			// enough to show the connection got past the point where its handshake could have an alert.
+			name: "Split-TLS13-ServerHello-View-Of-Another-Handshake-Without-ClientHello-With-Alert",
+			run: func(t *testing.T) uint16 {
+				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS13, netebpf.TLSTags{Alert_description: leakedAlertDescription})
+			},
+			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13, leakedAlertTag}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloTruncatedCounter},
 		},
 		{
 			// The leaked protocol stack also has an application layer, set by USM on the decrypted traffic.
@@ -1670,11 +1696,20 @@ func serverHelloAfterOtherHandshake(t *testing.T, tr *Tracer, serverVersion uint
 	return portOf(t, addr)
 }
 
-// otherHandshakeViewWithoutClientHello runs a TLS 1.2 handshake, waits for the connection to take its tags, then
-// replaces the tuple's TLS tags entry with a view that saw no ClientHello and has another handshake's tags, other.
-// It returns the server's port.
-func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, other netebpf.TLSTags) uint16 {
-	addr := ecdheServer(t, tls.VersionTLS12, nil)
+// otherHandshakeViewWithoutClientHello runs a handshake that negotiates ownVersion, waits for the connection to take
+// its tags, then replaces the tuple's TLS tags entry with a view that saw no ClientHello and has another handshake's
+// tags, other. A TLS 1.3 ServerHello is split before supported_versions, so the connection has a cipher suite but no
+// version: only the cipher suite tells the handshakes apart. It returns the server's port.
+func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, ownVersion uint16, other netebpf.TLSTags) uint16 {
+	var wrap func(net.Conn) net.Conn
+	ownChosenVersion := ownVersion
+	if ownVersion == tls.VersionTLS13 {
+		wrap = func(c net.Conn) net.Conn {
+			return &splitFirstWriteConn{Conn: c, splitAt: splitServerHelloBeforeSupportedVersions, skipUnsplittable: true}
+		}
+		ownChosenVersion = 0
+	}
+	addr := ecdheServer(t, ownVersion, wrap)
 	serverAddr, err := net.ResolveTCPAddr("tcp", addr)
 	require.NoError(t, err)
 	port := portOf(t, addr)
@@ -1683,8 +1718,8 @@ func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, other netebp
 	require.NoError(t, err)
 	tracertestutil.SetTestDeadline(conn)
 	tlsConn := tls.Client(conn, &tls.Config{
-		MinVersion:             tls.VersionTLS12,
-		MaxVersion:             tls.VersionTLS12,
+		MinVersion:             ownVersion,
+		MaxVersion:             ownVersion,
 		InsecureSkipVerify:     true,
 		SessionTicketsDisabled: true,
 	})
@@ -1696,15 +1731,16 @@ func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, other netebp
 	var view netebpf.TLSTagsWrapper
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
-		require.Equal(ct, uint16(tls.VersionTLS12), view.Info.Chosen_version)
 		require.NotZero(ct, view.Info.Cipher_suite)
+		require.Equal(ct, ownChosenVersion, view.Info.Chosen_version)
 	}, 3*time.Second, 100*time.Millisecond, "no TLS tags for the connection")
+	ownCipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, view.Info.Cipher_suite)
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		tags, ok := tlsConnectionTags(ct, tr, port)
 		require.True(ct, ok, "connection not reported")
-		require.Contains(ct, tags, ddtls.VersionTags[tls.VersionTLS12])
+		require.Contains(ct, tags, ownCipherTag)
 	}, 3*time.Second, 100*time.Millisecond, "the connection didn't take its tags")
 
 	otherView := netebpf.TLSTagsWrapper{Updated: view.Updated, Info: other}
