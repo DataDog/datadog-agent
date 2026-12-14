@@ -49,6 +49,15 @@ lint_codeowners:
   script:
     - dda inv -- -e github.lint-codeowner
 
+# Keep cmd/agent/dist/assets/*/spec.yaml in sync with the rendered
+# conf.yaml.default / conf.yaml.example files (same mechanism as
+# integrations-core's `ddev validate config`).
+lint_check_specs:
+  extends: .lint
+  script:
+    - pip install 'datadog-checks-dev==40.0.1'
+    - dda inv -- -e checks.spec-sync
+
 lint_components:
   extends: .lint
   script:

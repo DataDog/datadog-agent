@@ -708,3 +708,38 @@ func TestPooledObjectGarbageRegression(t *testing.T) {
 		}
 	}
 }
+
+// TestTLSDynamicTagsSerialization checks that the TLS tags read from the handshake reach the payload.
+func TestTLSDynamicTagsSerialization(t *testing.T) {
+	configmock.NewSystemProbe(t)
+	in := &network.Connections{
+		BufferedData: network.BufferedData{
+			Conns: []network.ConnectionStats{{
+				ConnectionTuple: network.ConnectionTuple{
+					Source: util.AddressFromString("10.1.1.1"),
+					Dest:   util.AddressFromString("10.2.2.2"),
+					SPort:  1000,
+					DPort:  443,
+				},
+				TLSTags: tls.Tags{ChosenVersion: 0x0304, CipherSuite: 0x1301, KeyExchangeGroup: 0x11EC},
+			}},
+		},
+	}
+	for _, marshalerType := range []string{"application/protobuf", "application/json"} {
+		t.Run(marshalerType, func(t *testing.T) {
+			blobWriter := getBlobWriter(t, assert.New(t), in, marshalerType)
+			result, err := unmarshal.GetUnmarshaler(marshalerType).Unmarshal(blobWriter.Bytes())
+			require.NoError(t, err)
+			require.Len(t, result.Conns, 1)
+
+			var tags []string
+			for _, idx := range result.Conns[0].Tags {
+				require.Less(t, int(idx), len(result.Tags))
+				tags = append(tags, result.Tags[idx])
+			}
+			assert.Contains(t, tags, "tls.version:tls_1.3")
+			assert.Contains(t, tags, "tls.cipher_suite_id:0x1301")
+			assert.Contains(t, tags, "tls.key_exchange_group:0x11EC")
+		})
+	}
+}

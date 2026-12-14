@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 )
 
@@ -141,24 +142,24 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (collectors.K8sCollector, error) {
-	collector, err := k8sCollectors.NewCRCollectorVersion(resource, groupVersion)
-	if err != nil {
-		return nil, err
-	}
-
+	var kind string
 	for _, list := range d.cache.Resources {
 		if list.GroupVersion != groupVersion {
 			continue
 		}
 		for _, apiResource := range list.APIResources {
 			if apiResource.Name == resource {
-				collector.Metadata().Kind = apiResource.Kind
+				kind = apiResource.Kind
 				break
 			}
 		}
 	}
 
-	return d.isSupportCollector(collector)
+	entry, err := registry.CustomResource(resource, groupVersion, kind)
+	if err != nil {
+		return nil, err
+	}
+	return d.isSupportCollector(k8sCollectors.NewResourceCollector(entry, entry.Versions[0], registry.Dependencies{}))
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter

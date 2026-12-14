@@ -110,6 +110,9 @@ def dd_agent_go_binary(
         "//packages/agent:windows_x86_64_fips": sorted((COMMON_TAGS | gotags | FIPS_TAGS) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
         "//:windows_x86_64": sorted((COMMON_TAGS | gotags) - LINUX_ONLY_TAGS - WINDOWS_EXCLUDED_TAGS),
         "//conditions:default": sorted(COMMON_TAGS | gotags),
+    }) + select({
+        "//bazel/rules/go:e2e_coverage_enabled": ["e2ecoverage"],
+        "//conditions:default": [],
     })
 
     binary_rule = _no_inline_go_binary if disable_inlining else go_binary

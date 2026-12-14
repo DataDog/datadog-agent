@@ -88,23 +88,29 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 	if c, ok := l.loadKubeconfigMeta(filepath.Join(k8sKubeconfigsDir, "admin.conf")); ok {
 		node.AdminKubeconfig = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-apiserver.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-apiserver"); ok {
 		node.Manifests.KubeApiserver = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-controller-manager.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-controller-manager"); ok {
 		node.Manifests.KubeControllerManager = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-scheduler.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-scheduler"); ok {
 		node.Manifests.KubeScheduler = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "etcd.yaml")); ok {
+	if c, ok := l.loadManifestMeta("etcd"); ok {
 		node.Manifests.Etcd = c
 	}
 
 	for _, proc := range loadProcesses(ctx) {
 		switch proc.name {
 		case "etcd":
-			node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			// The subcommands grpc-proxy and gateway start etcd proxies, and buildProc
+			// records them as flags. OpenShift runs a grpc-proxy beside the server.
+			_, grpcProxy := proc.flags["grpc-proxy"]
+			_, gateway := proc.flags["gateway"]
+			if !grpcProxy && !gateway {
+				node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			}
 		case "apiserver":
 			// excludes apiserver process that is running on Bottlerocket OS.
 			// identified via --datastore-path flag that is not a valid flag of K8s's apiserver
@@ -325,6 +331,15 @@ func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
 		Mode:    uint32(info.Mode()),
 		Content: content,
 	}, true
+}
+
+// loadManifestMeta loads the static pod manifest of a control plane component,
+// which kubeadm names name.yaml and OpenShift name-pod.yaml.
+func (l *loader) loadManifestMeta(name string) (*K8sConfigFileMeta, bool) {
+	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+".yaml")); ok {
+		return c, true
+	}
+	return l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+"-pod.yaml"))
 }
 
 func (l *loader) getConfigFromPath(meta *K8sConfigFileMeta, path string) (map[string]interface{}, string, bool) {

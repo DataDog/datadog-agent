@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".dda" / "extend" /
 
 from ci_trigger import comment as summary_comment  # noqa: E402
 from ci_trigger import pr as pr_module  # noqa: E402
+from ci_trigger.changes import changed_files  # noqa: E402
 from ci_trigger.ddci import (  # noqa: E402
     DdciClient,
     DdciRequest,
@@ -30,11 +32,21 @@ from ci_trigger.gitlab_config import (  # noqa: E402
 from ci_trigger.http import CiApiError, CiAuthError, ddtool_token, urllib_transport  # noqa: E402
 from ci_trigger.plan import ExitCode, Selector, Snapshot, Trigger, glob_match  # noqa: E402
 from ci_trigger.pr import PullRequestError, parse_pr_reference, resolve_pull_request  # noqa: E402
-from ci_trigger.selection import (  # noqa: E402
+from ci_trigger.rules import (  # noqa: E402
+    Context,
+    Pipeline,
+    RulesError,
+    evaluate_expression,
+    evaluate_rules,
+    path_matches,
+)
+from ci_trigger.selection import (  # noqa: E402  # noqa: E402
     GROUPS_PATH,
     Groups,
     SelectionError,
+    changed_selector,
     group_selector,
+    pr_pipeline_variables,
     select_test_jobs,
     team_selector,
 )
@@ -996,6 +1008,353 @@ class TestCommentUpsert(unittest.TestCase):
             url = pr_module.upsert_comment(self.pr, existing, "body")
         self.assertEqual(url, "https://c/new")
         self.assertEqual([c[2] for c in calls], ["PATCH", "POST"])
+
+
+def rules_context(variables=None, changed=None):
+    changed = changed if changed is not None else {}
+    return Context(variables=dict(variables or {}), changed_files=lambda compare_to: changed.get(compare_to, []))
+
+
+class TestExpressions(unittest.TestCase):
+    variables = {"BRANCH": "feature/x", "EMPTY": "", "MAIN": "main", "PATTERN": "/^feat/", "RUN": "on"}
+
+    def check(self, expression, expected):
+        self.assertEqual(evaluate_expression(expression, self.variables), expected, expression)
+
+    def test_comparisons(self):
+        self.check('$MAIN == "main"', True)
+        self.check("$MAIN != 'main'", False)
+        self.check("$BRANCH == $MAIN", False)
+        self.check("$UNDEFINED == null", True)
+        self.check("$EMPTY == null", False)
+        self.check('$EMPTY == ""', True)
+        self.check("$UNDEFINED != null", False)
+
+    def test_regexes(self):
+        self.check("$BRANCH =~ /^feature\\//", True)
+        self.check("$BRANCH !~ /^[67]\\.[0-9]+\\.x$/", True)
+        self.check("$UNDEFINED =~ /.*/", False)
+        self.check("$BRANCH =~ /^FEAT/i", True)
+        self.check("$BRANCH =~ $PATTERN", True)
+
+    def test_truthiness(self):
+        self.check("$BRANCH", True)
+        self.check("$EMPTY", False)
+        self.check("$UNDEFINED", False)
+
+    def test_precedence_and_parentheses(self):
+        self.check('$RUN == "on" || $MAIN == "x" && $MAIN == "y"', True)  # && binds tighter
+        self.check('($RUN == "on" || $MAIN == "x") && $MAIN == "y"', False)
+        self.check('$BRANCH && ($UNDEFINED != null || $RUN == "on")', True)
+
+    def test_errors(self):
+        for expression in ("$A ==", "($A", "$A == 'x' )", "$A <= 3"):
+            with self.assertRaises(RulesError, msg=expression):
+                evaluate_expression(expression, {})
+
+
+class TestChangesGlobs(unittest.TestCase):
+    def test_globs(self):
+        cases = [
+            ("pkg/**/*", "pkg/a.go", True),
+            ("pkg/**/*", "pkg/a/b/c.go", True),
+            ("pkg/**/*", "pkgx/a.go", False),
+            ("pkg/*", "pkg/a/b.go", False),
+            ("test/**", "test/a", True),
+            ("test/**", "test/a/b", False),  # `**` not followed by `/` is a plain `*`
+            ("**/*.go", "main.go", True),
+            ("**/*.go", "a/b/main.go", True),
+            ("cmd/{agent,dogstatsd}/**/*", "cmd/dogstatsd/main.go", True),
+            ("cmd/{agent,dogstatsd}/**/*", "cmd/trace-agent/main.go", False),
+            ("*", ".gitlab-ci.yml", True),  # FNM_DOTMATCH
+            ("release.json", "release.json", True),
+            ("file[0-9].txt", "file7.txt", True),
+            ("file[!0-9].txt", "file7.txt", False),
+        ]
+        for pattern, path, expected in cases:
+            self.assertEqual(path_matches(pattern, path), expected, f"{pattern} vs {path}")
+
+
+class TestRules(unittest.TestCase):
+    def test_first_matching_rule_decides(self):
+        rules = [
+            {"if": "$CI_COMMIT_BRANCH == 'main'", "when": "on_success"},
+            {"changes": {"paths": ["pkg/**/*"], "compare_to": "$COMPARE_TO_BRANCH"}},
+            {"when": "manual"},
+        ]
+        context = rules_context(changed={"main": ["pkg/a.go"]})
+        variables = {"CI_COMMIT_BRANCH": "feature", "COMPARE_TO_BRANCH": "main"}
+        self.assertEqual(evaluate_rules(rules, variables, context).when, "on_success")
+        self.assertEqual(evaluate_rules(rules, variables, rules_context()).when, "manual")
+
+    def test_no_rule_matches(self):
+        decision = evaluate_rules([{"if": "$X", "when": "on_success"}], {}, rules_context())
+        self.assertFalse(decision.created)
+
+    def test_changes_without_compare_to(self):
+        rule = [{"changes": ["docs/**/*"]}]
+        self.assertTrue(evaluate_rules(rule, {}, Context({}, lambda compare_to: None)).created)  # first push
+        self.assertFalse(evaluate_rules(rule, {}, Context({}, lambda compare_to: ["pkg/a.go"])).created)
+
+    def test_undefined_variables_stay_literal_in_changes_paths(self):
+        rule = [{"changes": {"paths": ["$assets/*.txt"], "compare_to": "main"}}]
+        context = rules_context(changed={"main": ["$assets/example.txt"]})
+        self.assertTrue(evaluate_rules(rule, {}, context).created)
+
+    def test_unsupported_keys(self):
+        with self.assertRaisesRegex(RulesError, "exists"):
+            evaluate_rules([{"exists": ["Dockerfile"]}], {}, rules_context())
+
+
+RULES_PIPELINE = {
+    ".gitlab-ci.yml": """
+variables:
+  COMPARE_TO_BRANCH: main
+  SKIP_WINDOWS: "false"
+  E2E: "auto"
+include:
+  - local: windows.yml
+    rules:
+      - if: $SKIP_WINDOWS == "true"
+        when: never
+      - when: always
+workflow:
+  rules:
+    - changes:
+        paths: [windows/**/*]
+        compare_to: main
+      variables:
+        SKIP_WINDOWS: "false"
+    - if: $CI_COMMIT_TAG == null
+      variables:
+        SKIP_WINDOWS: "true"
+.on_pkg:
+  - if: $E2E == "off"
+    when: never
+  - changes:
+      paths: [pkg/**/*]
+      compare_to: $COMPARE_TO_BRANCH
+  - when: manual
+new-e2e-pkg:
+  rules: !reference [.on_pkg]
+always-job:
+  script: [true]
+""",
+    "windows.yml": "new-e2e-windows:\n  script: [true]\n",
+}
+
+
+class TestPipeline(unittest.TestCase):
+    config = load_config(RULES_PIPELINE)
+
+    def pipeline(self, changed, **variables):
+        return Pipeline(self.config, rules_context({"CI_COMMIT_BRANCH": "feature", **variables}, {"main": changed}))
+
+    def test_changes_drive_automatic_jobs(self):
+        self.assertTrue(self.pipeline(["pkg/a.go"]).job("new-e2e-pkg").automatic)
+        decision = self.pipeline(["docs/a.md"]).job("new-e2e-pkg")
+        self.assertEqual((decision.created, decision.when), (True, "manual"))
+        self.assertTrue(self.pipeline([]).job("always-job").automatic)
+
+    def test_include_rules_use_workflow_variables(self):
+        self.assertFalse(self.pipeline(["pkg/a.go"]).job("new-e2e-windows").created)
+        self.assertTrue(self.pipeline(["windows/a.go"]).job("new-e2e-windows").created)
+
+    def test_yaml_variables_can_refer_to_each_other(self):
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "variables:\n  ROOT: pkg\n  WATCH: $ROOT/**/*\n"
+                    "job:\n  rules:\n    - changes:\n        paths: [$WATCH]\n        compare_to: main\n"
+                )
+            }
+        )
+        pipeline = Pipeline(config, rules_context({}, {"main": ["pkg/a.go"]}))
+        self.assertEqual(pipeline.variables["WATCH"], "pkg/**/*")
+        self.assertTrue(pipeline.job("job").created)
+
+    def test_file_included_twice_exists_when_either_inclusion_is_active(self):
+        """`.gitlab/windows/build/lint/windows.yml` is included by name and through `.gitlab/windows/**.yml`."""
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "include:\n"
+                    "  - local: conf/lint.yml\n    rules:\n      - if: $SKIP == 'true'\n        when: never\n      - when: always\n"
+                    "  - local: 'conf/*.yml'\n    rules:\n      - if: $MAIN\n"
+                ),
+                "conf/lint.yml": "lint:\n  script: [true]\n",
+            }
+        )
+        self.assertTrue(Pipeline(config, rules_context()).job("lint").created)
+        self.assertTrue(Pipeline(config, rules_context({"SKIP": "true", "MAIN": "1"})).job("lint").created)
+        self.assertFalse(Pipeline(config, rules_context({"SKIP": "true"})).job("lint").created)
+
+    def test_job_overridden_under_other_include_rules_is_unsupported(self):
+        config = load_config(
+            {
+                ".gitlab-ci.yml": (
+                    "include:\n  - local: base.yml\n  - local: windows.yml\n    rules:\n      - if: $X\n"
+                    "job:\n  script: [true]\n"
+                ),
+                "base.yml": "other:\n  script: [true]\n",
+                "windows.yml": "job:\n  needs: [other]\n",
+            }
+        )
+        with self.assertRaisesRegex(RulesError, "different `include:rules`"):
+            Pipeline(config, rules_context()).job("job")
+        self.assertTrue(Pipeline(config, rules_context()).job("other").created)
+
+    def test_pipeline_variables_win(self):
+        # A pipeline variable is not overridden by workflow:rules variables nor by the configuration
+        self.assertTrue(self.pipeline(["pkg/a.go"], SKIP_WINDOWS="false").job("new-e2e-windows").created)
+        self.assertFalse(self.pipeline(["pkg/a.go"], E2E="off").job("new-e2e-pkg").created)
+
+    def test_repository_configuration_is_supported(self):
+        """Every job of this repository's configuration can be evaluated for a PR pipeline."""
+        root = Path(__file__).resolve().parents[2]
+        config = GitlabConfig.load(file_reader(root), file_lister(root))
+        pipeline = Pipeline(
+            config,
+            rules_context(
+                {
+                    "CI_PIPELINE_SOURCE": "push",
+                    "CI_COMMIT_BRANCH": "someone/feature",
+                    "CI_COMMIT_REF_NAME": "someone/feature",
+                    "CI_DEFAULT_BRANCH": "main",
+                    "GIT_BASE_BRANCH": "main",
+                },
+                {"main": ["pkg/process/util/util.go"], None: ["pkg/process/util/util.go"]},
+            ),
+        )
+        created = [name for name in config.job_names if pipeline.job(name).created]
+        self.assertGreater(len(created), 100)
+
+
+CHANGED_PIPELINE = {
+    ".gitlab-ci.yml": """
+variables:
+  COMPARE_TO_BRANCH: main
+  DISABLE_PRE_MERGE_TESTS_AGENT: "true"
+.on_process:
+  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
+    when: manual
+  - changes:
+      paths: [pkg/process/**/*]
+      compare_to: $COMPARE_TO_BRANCH
+  - when: manual
+new-e2e-process:
+  stage: e2e
+  rules: !reference [.on_process]
+new-e2e-other:
+  stage: e2e
+  rules:
+    - changes:
+        paths: [pkg/other/**/*]
+        compare_to: main
+    - when: manual
+new-e2e-odd:
+  stage: e2e
+  rules:
+    - exists: [Dockerfile]
+build:
+  stage: build
+  script: [true]
+""",
+}
+
+
+class TestChanged(unittest.TestCase):
+    config = load_config(CHANGED_PIPELINE)
+
+    def select(self, changed):
+        variables = pr_pipeline_variables(branch="someone/feature", base_branch="main", commit_message="m")
+        context = Context(variables=variables, changed_files=lambda compare_to: changed)
+        return changed_selector(self.config, context)
+
+    def test_selects_test_jobs_the_changes_run_with_pre_merge_tests_enabled(self):
+        selector, unsupported = self.select(["pkg/process/util/util.go"])
+        # `new-e2e-odd` uses `exists`, which is not supported: selected, and reported
+        self.assertEqual(selector.jobs, {"new-e2e-process", "new-e2e-odd"})
+        self.assertEqual(str(selector), "--changed")
+        self.assertEqual(len(unsupported), 1)
+        self.assertIn("new-e2e-odd", unsupported[0])
+
+    def test_no_change_selects_nothing_but_unsupported_jobs(self):
+        selector, _ = self.select(["README.md"])
+        self.assertEqual(selector.jobs, {"new-e2e-odd"})
+
+    def test_pr_variables(self):
+        variables = pr_pipeline_variables(branch="b", base_branch="other", commit_message="m")
+        self.assertEqual(variables["DISABLE_PRE_MERGE_TESTS_AGENT"], "false")
+        self.assertEqual(variables["GIT_BASE_BRANCH"], "other")
+        self.assertEqual(variables["CI_PIPELINE_SOURCE"], "push")
+
+
+class TestChangedFiles(unittest.TestCase):
+    def repo(self, directory):
+        root = Path(directory)
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        (root / "old").mkdir()
+        (root / "old" / "moved.txt").write_text("a file long enough for git to detect the rename\n" * 5)
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        git("checkout", "-q", "-b", "feature")
+        return root, git
+
+    def test_non_ascii_paths_are_not_quoted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.repo(directory)
+            (root / "été.txt").write_text("x")
+            git("add", ".")
+            git("commit", "-q", "-m", "non-ASCII")
+            self.assertEqual(changed_files(root, git("rev-parse", "HEAD"), "main"), ["été.txt"])
+
+    def test_a_move_reports_both_paths(self):
+        """A rule on the old directory must match a file moved out of it."""
+        with tempfile.TemporaryDirectory() as directory:
+            root, git = self.repo(directory)
+            git("mv", "old/moved.txt", "new.txt")
+            git("commit", "-q", "-m", "move")
+            self.assertEqual(
+                sorted(changed_files(root, git("rev-parse", "HEAD"), "main")), ["new.txt", "old/moved.txt"]
+            )
+
+    def test_diff_from_the_merge_base(self):
+        """Commits on the base branch after the PR branched off are not the PR's changes."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            def commit(name, message):
+                (root / name).write_text(name)
+                git("add", ".")
+                git("commit", "-q", "-m", message)
+
+            git("init", "-q", "-b", "main")
+            commit("a.txt", "base")
+            git("checkout", "-q", "-b", "feature")
+            commit("pr.txt", "pr")
+            git("checkout", "-q", "main")
+            commit("main-only.txt", "main moves on")
+            self.assertEqual(changed_files(root, git("rev-parse", "feature"), "main"), ["pr.txt"])
 
 
 if __name__ == "__main__":

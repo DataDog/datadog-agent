@@ -102,8 +102,13 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 	if err != nil {
 		return nil, fmt.Errorf("could not resolve authored-script package %q: %w", executionFQN, err)
 	}
+	defer func() {
+		if releaseErr := artifact.Release(); releaseErr != nil {
+			log.FromContext(ctx).Warn("Unable to release authored-script artifact lease.", log.ErrorField(releaseErr))
+		}
+	}()
 	audit.Stage = "package_validation"
-	scriptPackage, err := authoredscriptssupport.LoadPackage(executionFQN, descriptor, artifact)
+	scriptPackage, err := authoredscriptssupport.LoadPackage(executionFQN, descriptor, artifact.LocalArtifact)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +142,12 @@ func (h *RunAuthoredScriptHandler) run(ctx context.Context, task *types.Task, au
 	}
 	if err != nil {
 		return nil, err
+	}
+
+	// With outputFormat "json" the script's JSON object is the action output, as for other actions.
+	if scriptPackage.Manifest.OutputFormat == authoredscriptssupport.OutputFormatJSON {
+		audit.Stage = "output_parsing"
+		return authoredscriptssupport.ParseOutput(result.Stdout)
 	}
 
 	return &RunAuthoredScriptOutputs{
