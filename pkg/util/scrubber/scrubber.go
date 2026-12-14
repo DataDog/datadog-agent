@@ -311,7 +311,9 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 }
 
 // containsFold tells if data holds hint, a lower case ASCII string, in any case. It looks for the first character of
-// hint in either case with bytes.IndexByte, which is fast, and compares the rest only there.
+// hint in either case with bytes.IndexByte, which is fast, and compares the rest only there. The next position of
+// each case is searched again only once passed, so that the search takes linear time: data full of the lower case
+// first character but without the upper case one must not be searched again for the latter at each position.
 func containsFold(data []byte, hint string) bool {
 	if hint == "" {
 		return true
@@ -320,12 +322,14 @@ func containsFold(data []byte, hint string) bool {
 	if 'a' <= lower && lower <= 'z' {
 		upper = lower - 'a' + 'A'
 	}
-	for len(data) >= len(hint) {
-		i := bytes.IndexByte(data, lower)
-		if upper != lower {
-			if j := bytes.IndexByte(data, upper); j >= 0 && (i < 0 || j < i) {
-				i = j
-			}
+	nextLower, nextUpper := indexByteFrom(data, 0, lower), -1
+	if upper != lower {
+		nextUpper = indexByteFrom(data, 0, upper)
+	}
+	for {
+		i := nextLower
+		if i < 0 || (nextUpper >= 0 && nextUpper < i) {
+			i = nextUpper
 		}
 		if i < 0 || len(data)-i < len(hint) {
 			return false
@@ -333,9 +337,20 @@ func containsFold(data []byte, hint string) bool {
 		if equalFoldASCII(data[i+1:i+len(hint)], hint[1:]) {
 			return true
 		}
-		data = data[i+1:]
+		if i == nextLower {
+			nextLower = indexByteFrom(data, i+1, lower)
+		} else {
+			nextUpper = indexByteFrom(data, i+1, upper)
+		}
 	}
-	return false
+}
+
+// indexByteFrom returns the position of the first c in data from from on, -1 if none
+func indexByteFrom(data []byte, from int, c byte) int {
+	if j := bytes.IndexByte(data[from:], c); j >= 0 {
+		return from + j
+	}
+	return -1
 }
 
 // equalFoldASCII tells if b equals lower, a lower case ASCII string, in any case
