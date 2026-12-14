@@ -192,7 +192,7 @@ func TestPodServiceWatcherBlockModeLifecycleAndRefCounting(t *testing.T) {
 	base := servicefilter.Config{DefaultPolicy: servicefilter.PolicyBlock}
 
 	w := newPodServiceWatcher(base, wmeta, tagger, rec.record)
-	w.start(context.Background())
+	w.start(t.Context())
 	defer w.stop()
 
 	pod1ID := taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "pod-1")
@@ -237,7 +237,7 @@ func TestPodServiceWatcherAllowModeBlockAnnotation(t *testing.T) {
 	}
 
 	w := newPodServiceWatcher(base, wmeta, tagger, rec.record)
-	w.start(context.Background())
+	w.start(t.Context())
 	defer w.stop()
 
 	podID := taggertypes.NewEntityID(taggertypes.KubernetesPodUID, "pod-1")
@@ -272,7 +272,7 @@ func TestPodServiceWatcherTaggerRaceAndContainerRestart(t *testing.T) {
 	base := servicefilter.Config{DefaultPolicy: servicefilter.PolicyBlock}
 
 	w := newPodServiceWatcher(base, wmeta, tagger, rec.record)
-	w.start(context.Background())
+	w.start(t.Context())
 	defer w.stop()
 
 	// Pod arrives before tagger indexes container DD_SERVICE.
@@ -309,7 +309,7 @@ func TestPodServiceWatcherExplicitServicesAndStaticOverlap(t *testing.T) {
 	}
 
 	w := newPodServiceWatcher(base, wmeta, tagger, rec.record)
-	w.start(context.Background())
+	w.start(t.Context())
 	defer w.stop()
 
 	// Pod matching only a static service must not trigger a cache-resetting filter swap.
@@ -349,7 +349,7 @@ func TestPodServiceWatcherInvalidAnnotationWarningDeduplication(t *testing.T) {
 	base := servicefilter.Config{DefaultPolicy: servicefilter.PolicyBlock}
 
 	w := newPodServiceWatcher(base, wmeta, nil, rec.record)
-	w.start(context.Background())
+	w.start(t.Context())
 	defer w.stop()
 
 	// Valid pod with nil tagger falls back to pod UST label.

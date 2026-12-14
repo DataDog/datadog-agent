@@ -131,7 +131,7 @@ func TestNewComponentClampsANonPositiveWorkerCount(t *testing.T) {
 func TestNewComponentReadsTheRangeDefaults(t *testing.T) {
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{
 		"network_devices.discovery.enabled":              true,
-		"network_devices.discovery.default_namespace":    "lab",
+		"network_devices.namespace":                      "lab",
 		"network_devices.discovery.default_interval_sec": 900,
 	})
 

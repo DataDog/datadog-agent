@@ -166,9 +166,10 @@ type metricsProcessingRule struct {
 
 // metricsFilterRules evaluates the ordered rule list against incoming metrics.
 type metricsFilterRules struct {
-	typeFilter   metricTypeFilter
-	rules        []metricsCompiledRule
-	serviceCache serviceDecisionCache
+	typeFilter         metricTypeFilter
+	pipelineTypeFilter atomic.Uint32
+	rules              []metricsCompiledRule
+	serviceCache       serviceDecisionCache
 
 	// muted tracks metrics that are muted by baseline analysis, these metrics are totally dropped from the storage/engine.
 	// It is used by the baseline analysis to reduce false positives.
@@ -199,12 +200,23 @@ func (f *metricsFilterRules) isServiceAllowed(source string, sample observerdef.
 	return f.serviceCache.isAllowedView(sample, contextKey)
 }
 
+// setPipelineTypeFilter atomically updates the MetricPipeline-derived type allowlist.
+func (f *metricsFilterRules) setPipelineTypeFilter(filter metricTypeFilter) {
+	if f == nil {
+		return
+	}
+	f.pipelineTypeFilter.Store(uint32(filter))
+}
+
 // isMetricTypeAllowed reports whether mt is permitted by the metric type allowlist.
 func (f *metricsFilterRules) isMetricTypeAllowed(mt metrics.MetricType) bool {
 	if f == nil {
 		return true
 	}
-	return f.typeFilter.isTypeAllowed(mt)
+	if !f.typeFilter.isTypeAllowed(mt) {
+		return false
+	}
+	return metricTypeFilter(f.pipelineTypeFilter.Load()).isTypeAllowed(mt)
 }
 
 type metricsCompiledRule struct {
