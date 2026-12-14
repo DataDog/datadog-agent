@@ -1059,6 +1059,15 @@ func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
 		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured")
 		assert.Zero(t, metrics.persistedProfiles.Load(), "nothing was forwarded")
 	})
+
+	t.Run("no activity dump handler and no dump to send", func(t *testing.T) {
+		m, _ := newWPManager(t)
+		withLocal(t, m, nil)
+		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
+		m.persistAllProfiles()
+		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured, even without a dump to send")
+	})
 }
 
 // A version that no node was seen for yet has no profile to send: it gets no dump, and a security profile without
