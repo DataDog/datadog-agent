@@ -209,9 +209,44 @@ func postInstallDatadogAgent(ctx HookContext) error {
 	switch ctx.PackageType {
 	case PackageTypeDMG:
 		return postInstallDMG(ctx)
+	case PackageTypeOCI:
+		return postInstallOCI(ctx)
 	default:
 		return fmt.Errorf("unsupported package type for %s on macOS: %s", ctx.Package, ctx.PackageType)
 	}
+}
+
+// postInstallOCI installs the Agent from an OCI package. EXPERIMENT ONLY: it compares two ways of
+// shipping the signed .pkg through Fleet, and both still install the Agent to /opt/datadog-agent.
+//   - The package holds the .pkg: macOS Installer installs it, and its scripts do the rest.
+//   - The package holds the .pkg's payload tree: the tree is copied over the install root, keeping
+//     extended attributes, and the .dmg post-install sets it up.
+func postInstallOCI(ctx HookContext) (err error) {
+	span, ctx := ctx.StartSpan("post_install_oci")
+	defer func() {
+		span.Finish(err)
+	}()
+
+	pkgs, err := filepath.Glob(filepath.Join(ctx.PackagePath, "*.pkg"))
+	if err != nil {
+		return err
+	}
+	if len(pkgs) == 1 {
+		out, err := hostCommand(ctx, "/usr/sbin/installer", "-pkg", pkgs[0], "-target", "/")
+		log.Infof("installer -pkg %s: %s", pkgs[0], out)
+		if err != nil {
+			return fmt.Errorf("failed to install %s: %w", pkgs[0], err)
+		}
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(ctx.PackagePath, "bin", "agent", "agent")); err != nil {
+		return fmt.Errorf("%s holds neither one .pkg nor an Agent tree: %w", ctx.PackagePath, err)
+	}
+	out, err := hostCommand(ctx, "/usr/bin/ditto", ctx.PackagePath+"/", defaultDmgLayout.installDir)
+	if err != nil {
+		return fmt.Errorf("failed to copy %s to %s: %w: %s", ctx.PackagePath, defaultDmgLayout.installDir, err, out)
+	}
+	return postInstallDMG(ctx)
 }
 
 // postInstallDMG is the post-install the .dmg's postinstall script delegates to

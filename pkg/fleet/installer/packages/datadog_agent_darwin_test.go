@@ -349,7 +349,7 @@ func TestPostInstallDMGLoadsTheStableSet(t *testing.T) {
 }
 
 func TestPostInstallDatadogAgentRejectsOtherPackageTypes(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeOCI, PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
+	for _, packageType := range []PackageType{PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
 		calls := stubLaunchd(t)
 		ctx := testHookContext(t)
 		ctx.PackageType = packageType
@@ -357,6 +357,24 @@ func TestPostInstallDatadogAgentRejectsOtherPackageTypes(t *testing.T) {
 		assert.Error(t, postInstallDatadogAgent(ctx), "package type %s", packageType)
 		assert.Empty(t, *calls, "package type %s reached launchd", packageType)
 	}
+}
+
+// TestPostInstallOCIRunsInstallerOnThePkg pins that an OCI package holding a .pkg is handed to macOS
+// Installer, and that one holding neither a .pkg nor an Agent tree fails without touching launchd.
+func TestPostInstallOCIRunsInstallerOnThePkg(t *testing.T) {
+	calls := stubLaunchd(t)
+	commands := stubUninstall(t)
+	ctx := testHookContext(t)
+	ctx.PackagePath = t.TempDir()
+
+	assert.Error(t, postInstallDatadogAgent(ctx))
+	assert.Empty(t, *commands)
+
+	pkg := filepath.Join(ctx.PackagePath, "datadog-agent.pkg")
+	require.NoError(t, os.WriteFile(pkg, nil, 0644))
+	require.NoError(t, postInstallDatadogAgent(ctx))
+	assert.Equal(t, [][]string{{"/usr/sbin/installer", "-pkg", pkg, "-target", "/"}}, *commands)
+	assert.Empty(t, *calls)
 }
 
 // TestPostInstallDMGIsIdempotent pins that the post-install can run twice: the second run leaves
