@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	yaml "go.yaml.in/yaml/v3"
 	"golang.org/x/text/cases"
@@ -63,9 +64,21 @@ func init() {
 	}))
 }
 
+const (
+	checkStopRetryDelay = time.Second
+	checkStopMaxRetries = 3
+)
+
+type pendingCheckStop struct {
+	digest   string
+	timer    *time.Timer
+	attempts int
+}
+
 // CheckScheduler is the check scheduler
 type CheckScheduler struct {
 	configToChecks      map[string][]checkid.ID // cache the ID of checks we load for each config
+	pendingStops        map[checkid.ID]*pendingCheckStop
 	loaders             []check.Loader
 	collector           option.Option[collectorcomp.Component]
 	senderManager       sender.SenderManager
@@ -106,12 +119,18 @@ func (s *CheckScheduler) SetMetricLookbackShadowSenderManager(senderManager send
 
 // Schedule schedules configs to checks
 func (s *CheckScheduler) Schedule(configs []integration.Config) {
+	s.m.Lock()
+	defer s.m.Unlock()
+
 	if coll, ok := s.collector.Get(); ok {
-		checks := s.getChecksFromConfigs(configs, true)
+		checks := s.getChecksFromConfigsLocked(configs, true)
 		for _, c := range checks {
 			// Check if this check is allowed in infra basic mode
 			if !IsCheckAllowed(c.String(), setup.Datadog()) {
 				log.Warnf("Check %s is not allowed in infrastructure mode %q, skipping", c.String(), setup.Datadog().GetString("infrastructure_mode"))
+				continue
+			}
+			if s.cancelStopRetry(c.ID()) && collectorHasCheck(coll, c.ID()) {
 				continue
 			}
 			_, err := coll.RunCheck(c)
@@ -126,55 +145,115 @@ func (s *CheckScheduler) Schedule(configs []integration.Config) {
 	}
 }
 
-// Unschedule unschedules checks matching configs
+// Unschedule unschedules checks matching configs.
 func (s *CheckScheduler) Unschedule(configs []integration.Config) {
 	s.m.Lock()
 	defer s.m.Unlock()
 
+	coll, available := s.collector.Get()
 	for _, config := range configs {
 		if !config.IsCheckConfig() {
-			// skip non check
 			continue
 		}
-		// unschedule all the possible checks corresponding to this config
-		digest := config.Digest()
-		ids := s.configToChecks[digest]
-		stopped := map[checkid.ID]struct{}{}
-		for _, id := range ids {
-			if coll, ok := s.collector.Get(); ok {
-				// `StopCheck` might time out so we don't risk to block
-				// the polling loop forever
-				err := coll.StopCheck(id)
-				if err != nil {
-					log.Errorf("Error stopping check %s: %s", id, err)
-					errorStats.setRunError(id, err.Error())
-				} else {
-					stopped[id] = struct{}{}
-				}
-			} else {
-				log.Errorf("Collector not available, unable to stop check %s", id)
-			}
-		}
 
-		// remove the entry from `configToChecks`
-		if len(stopped) == len(s.configToChecks[digest]) {
-			// we managed to stop all the checks for this config
-			delete(s.configToChecks, digest)
-		} else {
-			// keep the checks we failed to stop in `configToChecks`
-			dangling := []checkid.ID{}
-			for _, id := range s.configToChecks[digest] {
-				if _, found := stopped[id]; !found {
-					dangling = append(dangling, id)
-				}
+		digest := config.Digest()
+		remaining := slices.DeleteFunc(s.configToChecks[digest], func(id checkid.ID) bool {
+			if !available {
+				log.Errorf("Collector not available, unable to stop check %s", id)
+				return false
 			}
-			s.configToChecks[digest] = dangling
-		}
+			if !stopCheck(coll, id) {
+				s.queueStopRetry(coll, digest, id)
+				return false
+			}
+			s.cancelStopRetry(id)
+			return true
+		})
+		s.updateTrackedChecks(digest, remaining)
 	}
 }
 
-// Stop satisfies the autodiscovery scheduler interface.
-func (s *CheckScheduler) Stop() {}
+func stopCheck(coll collectorcomp.Component, id checkid.ID) bool {
+	if err := coll.StopCheck(id); err != nil {
+		log.Errorf("Error stopping check %s: %s", id, err)
+		errorStats.setRunError(id, err.Error())
+		return !collectorHasCheck(coll, id)
+	}
+	return true
+}
+
+func collectorHasCheck(coll collectorcomp.Component, id checkid.ID) bool {
+	return slices.ContainsFunc(coll.GetChecks(), func(c check.Check) bool {
+		return c.ID() == id
+	})
+}
+
+func (s *CheckScheduler) updateTrackedChecks(digest string, remaining []checkid.ID) {
+	if len(remaining) == 0 {
+		delete(s.configToChecks, digest)
+		return
+	}
+	s.configToChecks[digest] = remaining
+}
+
+func (s *CheckScheduler) queueStopRetry(coll collectorcomp.Component, digest string, id checkid.ID) {
+	if s.pendingStops[id] != nil {
+		return
+	}
+	if s.pendingStops == nil {
+		s.pendingStops = make(map[checkid.ID]*pendingCheckStop)
+	}
+	pending := &pendingCheckStop{digest: digest}
+	s.pendingStops[id] = pending
+	s.armStopRetry(coll, id, pending)
+}
+
+func (s *CheckScheduler) armStopRetry(coll collectorcomp.Component, id checkid.ID, pending *pendingCheckStop) {
+	pending.timer = time.AfterFunc(checkStopRetryDelay<<pending.attempts, func() {
+		s.m.Lock()
+		defer s.m.Unlock()
+
+		if s.pendingStops[id] != pending {
+			return
+		}
+		if stopCheck(coll, id) {
+			delete(s.pendingStops, id)
+			remaining := slices.DeleteFunc(s.configToChecks[pending.digest], func(candidate checkid.ID) bool {
+				return candidate == id
+			})
+			s.updateTrackedChecks(pending.digest, remaining)
+			return
+		}
+		pending.attempts++
+		if pending.attempts < checkStopMaxRetries {
+			s.armStopRetry(coll, id, pending)
+		} else {
+			pending.timer = nil
+		}
+	})
+}
+
+func (s *CheckScheduler) cancelStopRetry(id checkid.ID) bool {
+	pending := s.pendingStops[id]
+	if pending == nil {
+		return false
+	}
+	if pending.timer != nil {
+		pending.timer.Stop()
+	}
+	delete(s.pendingStops, id)
+	return true
+}
+
+// Stop cancels pending check stop retries.
+func (s *CheckScheduler) Stop() {
+	s.m.Lock()
+	defer s.m.Unlock()
+
+	for id := range s.pendingStops {
+		s.cancelStopRetry(id)
+	}
+}
 
 // ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.
 func (s *CheckScheduler) ExclusionScopes() []filter.Scope {
@@ -343,9 +422,8 @@ func GetChecksByNameForConfigs(checkName string, configs []integration.Config) [
 	return checks
 }
 
-// GetChecksFromConfigs gets all the check instances for given configurations.
-// When populateCache is true, the call is part of scheduling and includes
-// selected metric lookback shadow checks in the scheduler cache.
+// GetChecksFromConfigs loads checks for callers outside Autodiscovery and applies
+// metrics exclusions. With populateCache, it also loads and tracks shadow checks.
 func (s *CheckScheduler) GetChecksFromConfigs(configs []integration.Config, populateCache bool) []check.Check {
 	included := make([]integration.Config, 0, len(configs))
 	for _, config := range configs {
@@ -355,13 +433,13 @@ func (s *CheckScheduler) GetChecksFromConfigs(configs []integration.Config, popu
 		}
 		included = append(included, config)
 	}
-	return s.getChecksFromConfigs(included, populateCache)
-}
-
-func (s *CheckScheduler) getChecksFromConfigs(configs []integration.Config, populateCache bool) []check.Check {
 	s.m.Lock()
 	defer s.m.Unlock()
 
+	return s.getChecksFromConfigsLocked(included, populateCache)
+}
+
+func (s *CheckScheduler) getChecksFromConfigsLocked(configs []integration.Config, populateCache bool) []check.Check {
 	var allChecks []check.Check
 	for _, config := range configs {
 		if !config.IsCheckConfig() {
@@ -376,7 +454,7 @@ func (s *CheckScheduler) getChecksFromConfigs(configs []integration.Config, popu
 		}
 		for _, c := range checks {
 			allChecks = append(allChecks, c)
-			if populateCache {
+			if populateCache && !slices.Contains(s.configToChecks[configDigest], c.ID()) {
 				// store the checks we schedule for this config locally
 				s.configToChecks[configDigest] = append(s.configToChecks[configDigest], c.ID())
 			}
