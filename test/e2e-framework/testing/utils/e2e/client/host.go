@@ -730,13 +730,23 @@ func buildCommandOnWindows(command string, envVar EnvVar) string {
 	return builder.String()
 }
 
+// buildCommandOnLinuxAndMacOS exports the environment variables before running the command,
+// so that they apply to the whole command line (pipes, `&&`, `;`, subshells, ...).
+//
+// ssh.Session.Setenv is not used because sshd only accepts the variables listed in its
+// `AcceptEnv` setting, which by default does not include arbitrary names.
 func buildCommandOnLinuxAndMacOS(command string, envVar EnvVar) string {
 	var builder strings.Builder
 	for envName, envValue := range envVar {
-		fmt.Fprintf(&builder, "%s='%s' ", envName, envValue)
+		fmt.Fprintf(&builder, "export %s=%s; ", envName, quoteForPosixShell(envValue))
 	}
 	builder.WriteString(command)
 	return builder.String()
+}
+
+// quoteForPosixShell wraps value in single quotes, so that a POSIX shell uses it verbatim.
+func quoteForPosixShell(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // convertToForwardSlashOnWindows replaces backslashes in the path with forward slashes for Windows remote hosts.
