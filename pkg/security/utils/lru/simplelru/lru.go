@@ -135,10 +135,25 @@ func (c *LRU[K, V]) Keys() []K {
 // KeysIter returns an iterator of the keys in the cache, from oldest to newest.
 func (c *LRU[K, V]) KeysIter() iter.Seq[K] {
 	return func(yield func(K) bool) {
-		for ent := c.evictList.Back(); ent != nil; ent = ent.PrevEntry() {
+		for ent := c.evictList.Back(); ent != nil; {
+			prev := ent.PrevEntry()
 			if !yield(ent.Key) {
 				return
 			}
+			ent = prev
+		}
+	}
+}
+
+// AllNewestIter returns an iterator of (key, value) pairs from newest to oldest.
+func (c *LRU[K, V]) AllNewestIter() iter.Seq2[K, V] {
+	return func(yield func(K, V) bool) {
+		for ent := c.evictList.Front(); ent != nil; {
+			next := ent.NextEntry()
+			if !yield(ent.Key, ent.Value) {
+				return
+			}
+			ent = next
 		}
 	}
 }
@@ -157,10 +172,12 @@ func (c *LRU[K, V]) Values() []V {
 // ValuesIter returns an iterator of the values in the cache, from oldest to newest.
 func (c *LRU[K, V]) ValuesIter() iter.Seq[V] {
 	return func(yield func(V) bool) {
-		for ent := c.evictList.Back(); ent != nil; ent = ent.PrevEntry() {
+		for ent := c.evictList.Back(); ent != nil; {
+			prev := ent.PrevEntry()
 			if !yield(ent.Value) {
 				return
 			}
+			ent = prev
 		}
 	}
 }

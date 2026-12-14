@@ -256,3 +256,31 @@ func TestCache_EvictionSameKey(t *testing.T) {
 		t.Errorf("evictedKeys got: %v want: %v", evictedKeys, want)
 	}
 }
+
+func TestLRU_AllNewestIterRemoveCurrent(t *testing.T) {
+	l, err := NewLRU[int, int](8, nil)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	for i := 1; i <= 5; i++ {
+		l.Add(i, i*10)
+	}
+
+	var gotKeys []int
+	var gotVals []int
+	for k, v := range l.AllNewestIter() {
+		gotKeys = append(gotKeys, k)
+		gotVals = append(gotVals, v)
+		if k%2 == 0 {
+			l.Remove(k)
+		}
+	}
+
+	if !reflect.DeepEqual(gotKeys, []int{5, 4, 3, 2, 1}) {
+		t.Fatalf("unexpected key order: %v", gotKeys)
+	}
+	if !reflect.DeepEqual(gotVals, []int{50, 40, 30, 20, 10}) {
+		t.Fatalf("unexpected value order: %v", gotVals)
+	}
+	l.wantKeys(t, []int{1, 3, 5})
+}

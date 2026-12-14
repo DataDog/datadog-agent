@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -561,6 +563,247 @@ func TestGetPidProcfsZombieLeaderFallback(t *testing.T) {
 	require.Len(t, mounts, 1)
 	assert.Equal(t, uint32(800), mounts[0].MountID)
 	assert.Equal(t, expectedNs, mounts[0].NamespaceInode)
+}
+
+func TestSyncPidNamespaceNewestFirstAndDeadPidEviction(t *testing.T) {
+	const targetNs = uint32(4026532900)
+
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	writeFakeProcPid := func(pid uint32, nsIno uint32, mountInfo string) {
+		pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(pid), 10))
+		require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+		require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", nsIno), filepath.Join(pidDir, "ns", "mnt")))
+		require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(mountInfo), 0o644))
+	}
+
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+
+	for oldDeadPid := uint32(1000); oldDeadPid < 1010; oldDeadPid++ {
+		mr.SetPidMntNs(oldDeadPid, targetNs)
+	}
+
+	livePid := uint32(2000)
+	writeFakeProcPid(livePid, targetNs, ""+
+		"1 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"+
+		"900 1 0:55 / /mnt/work rw,relatime - tmpfs tmpfs rw\n")
+	mr.SetPidMntNs(livePid, targetNs)
+
+	for recentDeadPid := uint32(2001); recentDeadPid <= 2006; recentDeadPid++ {
+		mr.SetPidMntNs(recentDeadPid, targetNs)
+	}
+
+	exitedEventPid := uint32(2007)
+	mr.SetPidMntNs(exitedEventPid, targetNs)
+
+	mountPath, _, _, err := mr.ResolveMountPath(900, exitedEventPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/work", mountPath)
+
+	_, stillHasExitedEventPid := mr.pidNs.Peek(exitedEventPid)
+	assert.False(t, stillHasExitedEventPid)
+	for recentDeadPid := uint32(2001); recentDeadPid <= 2006; recentDeadPid++ {
+		_, present := mr.pidNs.Peek(recentDeadPid)
+		assert.False(t, present)
+	}
+	_, stillHasLivePid := mr.pidNs.Peek(livePid)
+	assert.True(t, stillHasLivePid)
+	for oldDeadPid := uint32(1000); oldDeadPid < 1010; oldDeadPid++ {
+		_, present := mr.pidNs.Peek(oldDeadPid)
+		assert.True(t, present)
+	}
+}
+
+func TestSyncPidNamespaceRetriesAfterDeadPidBudgetExhausted(t *testing.T) {
+	const targetNs = uint32(4026532950)
+
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	writeFakeProcPid := func(pid uint32, nsIno uint32, mountInfo string) {
+		pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(pid), 10))
+		require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+		require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", nsIno), filepath.Join(pidDir, "ns", "mnt")))
+		require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(mountInfo), 0o644))
+	}
+
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+
+	livePid := uint32(2000)
+	writeFakeProcPid(livePid, targetNs, ""+
+		"1 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"+
+		"910 1 0:56 / /mnt/budget rw,relatime - tmpfs tmpfs rw\n")
+	mr.SetPidMntNs(livePid, targetNs)
+
+	totalDeadPeers := uint32(maxDeadPidEvictions + 6)
+	for i := uint32(1); i <= totalDeadPeers; i++ {
+		mr.SetPidMntNs(livePid+i, targetNs)
+	}
+
+	exitedEventPid := livePid + totalDeadPeers + 1
+	mr.SetPidMntNs(exitedEventPid, targetNs)
+
+	_, _, _, err = mr.ResolveMountPath(910, exitedEventPid)
+	require.Error(t, err)
+	_, stillHasExitedEventPid := mr.pidNs.Peek(exitedEventPid)
+	assert.True(t, stillHasExitedEventPid)
+	assert.False(t, mr.isMountUnresolvableLocked(910, exitedEventPid))
+
+	mountPath, _, _, err := mr.ResolveMountPath(910, exitedEventPid)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/budget", mountPath)
+	_, stillHasExitedEventPid = mr.pidNs.Peek(exitedEventPid)
+	assert.False(t, stillHasExitedEventPid)
+}
+
+func TestSnapshotUsingListMountPreservedOnDeadPid(t *testing.T) {
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+	mr.opts.SnapshotUsingListMount = true
+
+	syncErr := mr.syncPidFunc()(999999)
+	require.Error(t, syncErr)
+	assert.True(t, mr.opts.SnapshotUsingListMount)
+}
+
+func TestNamespaceNegativeCacheSkipsRepeatedSyncsAcrossPids(t *testing.T) {
+	const (
+		targetNs = uint32(4026533100)
+		otherNs  = uint32(4026533101)
+	)
+
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	writeFakeProcPid := func(pid uint32, nsIno uint32, mountInfo string) {
+		pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(pid), 10))
+		require.NoError(t, os.RemoveAll(pidDir))
+		require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+		require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", nsIno), filepath.Join(pidDir, "ns", "mnt")))
+		require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(mountInfo), 0o644))
+	}
+
+	livePeer := uint32(3000)
+	exitedPid1 := uint32(3001)
+	exitedPid2 := uint32(3002)
+	livePeer2 := uint32(3003)
+	baseMountInfo := "1 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+	writeFakeProcPid(livePeer, targetNs, baseMountInfo)
+
+	mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+	require.NoError(t, err)
+	mr.SetPidMntNs(exitedPid2, targetNs)
+	mr.SetPidMntNs(livePeer, targetNs)
+	mr.SetPidMntNs(exitedPid1, targetNs)
+
+	_, _, _, err = mr.ResolveMountPath(950, exitedPid1)
+	require.Error(t, err)
+	assert.Equal(t, int64(1), mr.procMissStats.Load())
+
+	_, _, _, err = mr.ResolveMountPath(950, exitedPid1)
+	require.Error(t, err)
+	assert.Equal(t, int64(1), mr.procMissStats.Load())
+
+	writeFakeProcPid(livePeer, targetNs, baseMountInfo+"950 1 0:60 / /mnt/late rw,relatime - tmpfs tmpfs rw\n")
+
+	_, _, _, err = mr.ResolveMountPath(950, exitedPid2)
+	require.Error(t, err)
+	_, _, _, err = mr.ResolveMount(950, exitedPid2)
+	require.Error(t, err)
+	assert.Equal(t, int64(1), mr.procMissStats.Load())
+
+	// A live peer with its own mountinfo is not blocked by a prior procfs miss on another process.
+	writeFakeProcPid(livePeer2, targetNs, baseMountInfo)
+	mr.SetPidMntNs(livePeer2, targetNs)
+	_, _, _, err = mr.ResolveMountPath(952, livePeer2)
+	require.Error(t, err)
+	assert.Equal(t, int64(2), mr.procMissStats.Load())
+
+	// Updating a PID's mount namespace bypasses its previous namespace's negative cache entry.
+	writeFakeProcPid(livePeer2, otherNs, baseMountInfo+"952 1 0:62 / /mnt/other-ns rw,relatime - tmpfs tmpfs rw\n")
+	mr.SetPidMntNs(livePeer2, otherNs)
+	mountPath, _, _, err := mr.ResolveMountPath(952, livePeer2)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/other-ns", mountPath)
+
+	// Event-origin mount insertion purges the negative cache so exitedPid2 resolves 950 via livePeer.
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:        951,
+		NamespaceInode: targetNs,
+		ParentPathKey:  model.PathKey{MountID: 1},
+		FSType:         "tmpfs",
+		MountPointStr:  "/mnt/trigger",
+		RootStr:        "/",
+		Origin:         model.MountOriginEvent,
+	}))
+
+	mountPath, _, _, err = mr.ResolveMountPath(950, exitedPid2)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/late", mountPath)
+}
+
+func TestUnresolvableMountCacheExpiresAfterTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const targetNs = uint32(4026533200)
+
+		fakeProc := t.TempDir()
+		origProcFSRoot := kernel.ProcFSRoot
+		kernel.ProcFSRoot = func() string { return fakeProc }
+		t.Cleanup(func() {
+			kernel.ProcFSRoot = origProcFSRoot
+		})
+
+		pid := uint32(4001)
+		pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(pid), 10))
+		require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+		require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", targetNs), filepath.Join(pidDir, "ns", "mnt")))
+		baseMountInfo := "1 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n"
+		require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(baseMountInfo), 0o644))
+
+		mr, err := NewResolver(nil, nil, ResolverOpts{UseProcFS: true})
+		require.NoError(t, err)
+		mr.SetPidMntNs(pid, targetNs)
+
+		_, _, _, err = mr.ResolveMountPath(960, pid)
+		require.Error(t, err)
+
+		require.NoError(t, os.WriteFile(
+			filepath.Join(pidDir, "mountinfo"),
+			[]byte(baseMountInfo+"960 1 0:61 / /mnt/after-ttl rw,relatime - tmpfs tmpfs rw\n"),
+			0o644,
+		))
+
+		_, _, _, err = mr.ResolveMountPath(960, pid)
+		require.Error(t, err)
+
+		time.Sleep(unresolvableMountTTL + time.Millisecond)
+
+		mountPath, _, _, err := mr.ResolveMountPath(960, pid)
+		require.NoError(t, err)
+		assert.Equal(t, "/mnt/after-ttl", mountPath)
+	})
 }
 
 func TestTrimMountRoot(t *testing.T) {
