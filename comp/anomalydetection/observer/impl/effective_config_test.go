@@ -382,23 +382,39 @@ func perturbFields(t *testing.T, v reflect.Value, skip []string) {
 }
 
 func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
+	scanMW := perturbConfig(t, StableScanMWConfig{MinPoints: 40, MaxPoints: 90, MinSegment: 8}, nil).(StableScanMWConfig)
+	scanWelch := perturbConfig(t, StableScanWelchConfig{MinPoints: 20, MaxPoints: 70, MinSegment: 6}, nil).(StableScanWelchConfig)
+	bocpd := perturbConfig(t, StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 100}, nil).(StableBOCPDConfig)
+
 	cases := []struct {
-		name string
-		cfg  StablePipelineConfig
+		name        string
+		field       string
+		cfg         StablePipelineConfig
+		expectExact bool
 	}{
 		{name: "default", cfg: DefaultStablePipelineConfig()},
-		{name: "scanmw", cfg: StablePipelineConfig{MinRelativeChange: 0.1, ScanMW: &StableScanMWConfig{MinPoints: 40, MaxPoints: 90, MinSegment: 8}}},
-		{name: "scanwelch", cfg: StablePipelineConfig{MinRelativeChange: 0, ScanWelch: &StableScanWelchConfig{MinPoints: 20, MaxPoints: 70, MinSegment: 6}}},
-		{name: "bocpd", cfg: StablePipelineConfig{MinRelativeChange: 0.2, BOCPD: &StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 100}}},
+		{name: "scanmw", field: "ScanMW", cfg: StablePipelineConfig{MinRelativeChange: 0.1, ScanMW: &scanMW}, expectExact: true},
+		{name: "scanwelch", field: "ScanWelch", cfg: StablePipelineConfig{MinRelativeChange: 0, ScanWelch: &scanWelch}, expectExact: true},
+		{name: "bocpd", field: "BOCPD", cfg: StablePipelineConfig{MinRelativeChange: 0.2, BOCPD: &bocpd}, expectExact: true},
 	}
+
+	covered := map[string]bool{}
 	for _, tc := range cases {
+		if tc.field != "" {
+			covered[tc.field] = true
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			det, err := newStableDetector(tc.cfg)
 			require.NoError(t, err)
 			p, err := newStablePipeline(det, tc.cfg)
 			require.NoError(t, err)
 
-			raw, err := json.Marshal(p.effectiveConfig())
+			got := p.effectiveConfig()
+			if tc.expectExact {
+				require.Equal(t, tc.cfg, got, "StablePipeline.effectiveConfig() dropped or altered a configured field")
+			}
+
+			raw, err := json.Marshal(got)
 			require.NoError(t, err)
 
 			parsed, err := ParseStablePipelineConfigJSON(raw)
@@ -409,27 +425,42 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			p2, err := newStablePipeline(det2, *parsed)
 			require.NoError(t, err)
-			require.Equal(t, p.effectiveConfig(), p2.effectiveConfig())
+			require.Equal(t, got, p2.effectiveConfig())
 		})
 	}
+	assertDetectorBlocksCovered(t, reflect.TypeFor[StablePipelineConfig](), covered)
 }
 
 func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
+	holt := perturbConfig(t, LinearHoltResidualConfig{WarmupPoints: 18, ResidualWindow: 45}, nil).(LinearHoltResidualConfig)
+
 	cases := []struct {
-		name string
-		cfg  LinearPipelineConfig
+		name        string
+		field       string
+		cfg         LinearPipelineConfig
+		expectExact bool
 	}{
 		{name: "enabled default holt_residual", cfg: LinearPipelineConfig{Enabled: true}},
-		{name: "enabled custom holt_residual", cfg: LinearPipelineConfig{Enabled: true, HoltResidual: &LinearHoltResidualConfig{WarmupPoints: 18, ResidualWindow: 45}}},
+		{name: "enabled custom holt_residual", field: "HoltResidual", cfg: LinearPipelineConfig{Enabled: true, HoltResidual: &holt}, expectExact: true},
 	}
+
+	covered := map[string]bool{}
 	for _, tc := range cases {
+		if tc.field != "" {
+			covered[tc.field] = true
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			det, err := newLinearDetector(tc.cfg)
 			require.NoError(t, err)
 			p, err := newLinearPipeline(det, tc.cfg)
 			require.NoError(t, err)
 
-			raw, err := json.Marshal(p.effectiveConfig())
+			got := p.effectiveConfig()
+			if tc.expectExact {
+				require.Equal(t, tc.cfg, got, "LinearPipeline.effectiveConfig() dropped or altered a configured field")
+			}
+
+			raw, err := json.Marshal(got)
 			require.NoError(t, err)
 
 			parsed, err := ParseLinearPipelineConfigJSON(raw)
@@ -440,7 +471,18 @@ func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			p2, err := newLinearPipeline(det2, *parsed)
 			require.NoError(t, err)
-			require.Equal(t, p.effectiveConfig(), p2.effectiveConfig())
+			require.Equal(t, got, p2.effectiveConfig())
 		})
+	}
+	assertDetectorBlocksCovered(t, reflect.TypeFor[LinearPipelineConfig](), covered)
+}
+
+func assertDetectorBlocksCovered(t *testing.T, cfgType reflect.Type, covered map[string]bool) {
+	t.Helper()
+	for i := 0; i < cfgType.NumField(); i++ {
+		field := cfgType.Field(i)
+		if field.IsExported() && field.Type.Kind() == reflect.Pointer && field.Type.Elem().Kind() == reflect.Struct {
+			require.True(t, covered[field.Name], "add %s.%s to effectiveConfig() and its round-trip test", cfgType.Name(), field.Name)
+		}
 	}
 }
