@@ -31,6 +31,9 @@ type MacroEvaluator struct {
 
 	fieldValues map[Field][]FieldValue
 	fields      []Field
+	// readFields and readVariables are what the macro reads, see State
+	readFields    []Field
+	readVariables []string
 }
 
 // NewMacro parses an expression and returns a new macro
@@ -124,6 +127,9 @@ func macroToEvaluator(macro *ast.Macro, model Model, opts *Opts, field Field) (*
 
 		fieldValues: state.fieldValues,
 		fields:      KeysOfMap(state.fieldValues),
+
+		readFields:    state.ReadFields(),
+		readVariables: state.ReadVariables(),
 	}, nil
 }
 

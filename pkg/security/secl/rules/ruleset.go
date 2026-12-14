@@ -94,6 +94,11 @@ type RuleSet struct {
 
 	// event collector, used for tests
 	eventCollector EventCollector
+
+	// variableReads are the variables the set actions of each variable read
+	// their value from, the env marks of which are merged once all the rules are
+	// added, see propagateEnvKeys
+	variableReads map[string][]string
 }
 
 // ListRuleIDs returns the list of RuleIDs from the ruleset
@@ -362,6 +367,8 @@ func (rs *RuleSet) AddRules(pRules []*PolicyRule) *multierror.Error {
 			result = multierror.Append(result, err)
 		}
 	}
+
+	rs.propagateEnvKeys()
 
 	return result
 }
@@ -760,6 +767,9 @@ func (rs *RuleSet) innerAddExpandedRule(pRule *PolicyRule, exRule expandedRule, 
 		}
 	}
 
+	// what the set actions read, recorded once the rule is added
+	var sources []setSource
+
 	for _, action := range rule.PolicyRule.Actions {
 		if action.Def.Filter != nil {
 			// compile action filter
@@ -824,6 +834,12 @@ func (rs *RuleSet) innerAddExpandedRule(pRule *PolicyRule, exRule expandedRule, 
 					}
 					rs.fieldEvaluators[field] = evaluator
 				}
+
+				readField := mappedField
+				if baseField, _, isArrayAccess := parseArrayFieldAccess(mappedField); isArrayAccess {
+					readField = baseField
+				}
+				sources = append(sources, newSetSource(action.Def.Set, isEnvpField(readField), []eval.Field{readField}, nil))
 			} else if expression := action.Def.Set.Expression; expression != "" {
 				astRule, err := rs.parsingContext.ParseExpression(expression)
 				if err != nil {
@@ -857,6 +873,7 @@ func (rs *RuleSet) innerAddExpandedRule(pRule *PolicyRule, exRule expandedRule, 
 				}
 
 				rs.fieldEvaluators[expression] = evaluator.(eval.Evaluator)
+				sources = append(sources, newSetSource(action.Def.Set, isEnvpEntries(expression), state.ReadFields(), state.ReadVariables()))
 			}
 
 		case action.Def.Hash != nil:
@@ -876,10 +893,108 @@ func (rs *RuleSet) innerAddExpandedRule(pRule *PolicyRule, exRule expandedRule, 
 		return model.UnknownCategory, err
 	}
 
+	for _, source := range sources {
+		rs.recordSetSource(source)
+	}
+
 	// Merge the fields of the new rule with the existing list of fields of the ruleset
 	rs.AddFields(rule.GetEvaluator().GetFields())
 
 	return model.GetEventTypeCategory(eventType), nil
+}
+
+// setSource is what the source of a set action reads: whether it reads the
+// environment of a process without a key to filter it on, whether it copies
+// envp entries as is, and the variables
+type setSource struct {
+	variable  string
+	evaluated bool
+	filtered  bool
+	variables []string
+}
+
+// newSetSource returns what the source of a set action reads: whether the
+// source is envp entries as is, the fields and the variables it reads
+func newSetSource(set *SetDefinition, entries bool, fields []eval.Field, variables []string) setSource {
+	source := setSource{variable: set.Name, variables: variables}
+	if set.Scope != "" {
+		source.variable = string(set.Scope) + "." + set.Name
+	}
+	// envp entries copied as is can be filtered on their keys, a part of one
+	// or a value computed out of one can't
+	if entries && set.Capture == "" {
+		source.filtered = true
+	} else if slices.ContainsFunc(fields, isEnvpField) {
+		source.evaluated = true
+	}
+	return source
+}
+
+// isEnvpField returns whether a field is the environment of a process as
+// KEY=value entries: `exec.envp`, `process.ancestors.envp`
+func isEnvpField(field eval.Field) bool {
+	return strings.HasSuffix(field, ".envp")
+}
+
+// envpEntriesRegex matches an envp field or one of its entries
+var envpEntriesRegex = regexp.MustCompile(`^\s*[a-z0-9_.]+\.envp(\[\d+\])?\s*$`)
+
+// isEnvpEntries returns whether an expression is an envp field or one of its
+// entries: `exec.envp`, `exec.envp[0]`
+func isEnvpEntries(expression string) bool {
+	return envpEntriesRegex.MatchString(expression)
+}
+
+// recordSetSource records what the source of a set action reads: the env
+// marks in the options of its variable, for the serializer to filter or hide
+// its value, and the variables it reads, for propagateEnvKeys
+func (rs *RuleSet) recordSetSource(source setSource) {
+	if len(source.variables) > 0 {
+		rs.variableReads[source.variable] = append(rs.variableReads[source.variable], source.variables...)
+	}
+	if variable := rs.evalOpts.VariableStore.Get(source.variable); variable != nil {
+		opts := variable.GetVariableOpts()
+		if mergeEnvMarks(&opts, source.evaluated, source.filtered) {
+			variable.SetVariableOpts(opts)
+		}
+	}
+}
+
+// mergeEnvMarks merges env marks into the options of a variable, and returns
+// whether they changed
+func mergeEnvMarks(opts *eval.VariableOpts, evaluated, filtered bool) bool {
+	changed := (evaluated && !opts.EnvKeyEvaluated) || (filtered && !opts.EnvFiltered)
+	opts.EnvKeyEvaluated = opts.EnvKeyEvaluated || evaluated
+	opts.EnvFiltered = opts.EnvFiltered || filtered
+	return changed
+}
+
+// propagateEnvKeys merges into each variable the env marks of the variables its
+// set actions read, once all the rules are added: a variable read from a hidden
+// one is hidden, whatever order the rules are added in, cycles included. A value
+// read from envp entries is no longer a list of entries to filter: it is hidden
+func (rs *RuleSet) propagateEnvKeys() {
+	for changed := true; changed; {
+		changed = false
+		for name, reads := range rs.variableReads {
+			variable := rs.evalOpts.VariableStore.Get(name)
+			if variable == nil {
+				continue
+			}
+			opts := variable.GetVariableOpts()
+			updated := false
+			for _, read := range reads {
+				if source := rs.evalOpts.VariableStore.Get(read); source != nil {
+					sourceOpts := source.GetVariableOpts()
+					updated = mergeEnvMarks(&opts, sourceOpts.EnvKeyEvaluated || sourceOpts.EnvFiltered, false) || updated
+				}
+			}
+			if updated {
+				variable.SetVariableOpts(opts)
+				changed = true
+			}
+		}
+	}
 }
 
 // checkTypeCompatibility validates that the evaluator's return type is compatible with the default value type.
@@ -1493,6 +1608,7 @@ func NewRuleSet(model eval.Model, eventCtor func() eval.Event, opts *Opts, evalO
 		scopedVariables:  make(map[Scope]VariableProvider),
 		globalVariables:  eval.NewVariables(),
 		parsingContext:   ast.NewParsingContext(opts.RuleCacheEnabled),
+		variableReads:    make(map[string][]string),
 	}
 }
 

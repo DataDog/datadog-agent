@@ -13,6 +13,48 @@ type State struct {
 	fieldValues map[Field][]FieldValue
 	macros      MacroEvaluatorGetter
 	registers   []Register
+	// readFields and readVariables are what the expression reads, the fields
+	// referenced with %{field} and the ones read by its macros included
+	readFields    map[Field]bool
+	readVariables map[string]bool
+}
+
+// recordFieldRead records that the expression reads a field
+func (s *State) recordFieldRead(field Field) {
+	if s.readFields == nil {
+		s.readFields = make(map[Field]bool)
+	}
+	s.readFields[field] = true
+}
+
+// recordVariableRead records that the expression reads a variable
+func (s *State) recordVariableRead(name string) {
+	if s.readVariables == nil {
+		s.readVariables = make(map[string]bool)
+	}
+	s.readVariables[name] = true
+}
+
+// recordMacroReads records that the expression reads what a macro reads
+func (s *State) recordMacroReads(macro *MacroEvaluator) {
+	for _, field := range macro.readFields {
+		s.recordFieldRead(field)
+	}
+	for _, name := range macro.readVariables {
+		s.recordVariableRead(name)
+	}
+}
+
+// ReadFields returns the fields the expression reads, the fields referenced
+// with %{field} and the ones read by its macros included
+func (s *State) ReadFields() []Field {
+	return KeysOfMap(s.readFields)
+}
+
+// ReadVariables returns the variables the expression reads, the ones read by
+// its macros included
+func (s *State) ReadVariables() []string {
+	return KeysOfMap(s.readVariables)
 }
 
 // UpdateFields updates the fields used in the rule

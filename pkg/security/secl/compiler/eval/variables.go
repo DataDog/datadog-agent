@@ -978,6 +978,14 @@ type VariableOpts struct {
 	Private   bool          `json:"private"` // When a variable is marked as private, it will not be included in the serialized event
 	Inherited bool          `json:"inherited"`
 	Telemetry *Telemetry    `json:"-"`
+	// EnvKeyEvaluated is whether the value is read from the environment of a
+	// process without a key to filter it on: a part of an envp entry, or a
+	// value computed out of one. The variable is never serialized
+	EnvKeyEvaluated bool `json:"-"`
+	// EnvFiltered is whether the values are envp entries, KEY=value, copied as
+	// is: each one is serialized with its value only when KEY is listed in
+	// envs_with_value
+	EnvFiltered bool `json:"-"`
 }
 
 // NewVariables returns a new set of global variables

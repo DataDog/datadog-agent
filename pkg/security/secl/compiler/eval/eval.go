@@ -168,6 +168,7 @@ func identToEvaluator(obj *ident, opts *Opts, state *State) (interface{}, lexer.
 
 	if state.macros != nil {
 		if macro, ok := state.macros.GetMacroEvaluator(*obj.Ident); ok {
+			state.recordMacroReads(macro)
 			return macro.Value, obj.Pos, nil
 		}
 	}
@@ -190,6 +191,7 @@ func identToEvaluator(obj *ident, opts *Opts, state *State) (interface{}, lexer.
 	}
 
 	state.UpdateFields(field)
+	state.recordFieldRead(field)
 
 	// Handle numeric array index access (e.g., field[0])
 	if isArrayAccess {
@@ -235,6 +237,7 @@ func arrayToEvaluator(array *ast.Array, opts *Opts, state *State) (interface{}, 
 	} else if array.Ident != nil {
 		if state.macros != nil {
 			if macro, ok := state.macros.GetMacroEvaluator(*array.Ident); ok {
+				state.recordMacroReads(macro)
 				return macro.Value, array.Pos, nil
 			}
 		}
@@ -282,7 +285,7 @@ func arrayToEvaluator(array *ast.Array, opts *Opts, state *State) (interface{}, 
 		if !ok {
 			return nil, array.Pos, NewError(array.Pos, "invalid variable name '%s'", *array.Variable)
 		}
-		return evaluatorFromVariable(varName, array.Pos, opts)
+		return evaluatorFromVariable(varName, array.Pos, opts, state)
 	} else if array.FieldReference != nil {
 		fieldName, ok := isFieldReferenceName(*array.FieldReference)
 		if !ok {
@@ -380,12 +383,16 @@ func evaluatorFromLengthHanlder(fieldname string, pos lexer.Position, state *Sta
 func evaluatorFromFieldReference(fieldname string, pos lexer.Position, state *State) (interface{}, lexer.Position, error) {
 	// Handle .length suffix for fields
 	if before, ok := strings.CutSuffix(fieldname, ".length"); ok {
+		state.recordFieldRead(before)
 		return evaluatorFromLengthHanlder(before, pos, state)
 	}
 
 	if before, ok := strings.CutSuffix(fieldname, ".root_domain"); ok {
+		state.recordFieldRead(before)
 		return evaluatorFromRootDomainHandler(before, pos, state)
 	}
+
+	state.recordFieldRead(fieldname)
 
 	// Only try to resolve as a field (no variable lookup)
 	evaluator, err := state.model.GetEvaluator(fieldname, "", 0)
@@ -396,16 +403,18 @@ func evaluatorFromFieldReference(fieldname string, pos lexer.Position, state *St
 	return evaluator, pos, nil
 }
 
-func evaluatorFromVariable(varname string, pos lexer.Position, opts *Opts) (interface{}, lexer.Position, error) {
+func evaluatorFromVariable(varname string, pos lexer.Position, opts *Opts, state *State) (interface{}, lexer.Position, error) {
 	var variableEvaluator interface{}
 	variable := opts.VariableStore.Get(varname)
 	if variable != nil {
+		state.recordVariableRead(varname)
 		return variable.GetEvaluator(), pos, nil
 	}
 
 	if before, ok := strings.CutSuffix(varname, ".length"); ok {
 		trimmedVariable := before
 		if variable = opts.VariableStore.Get(trimmedVariable); variable != nil {
+			state.recordVariableRead(trimmedVariable)
 			variableEvaluator = variable.GetEvaluator()
 			switch evaluator := variableEvaluator.(type) {
 			case *StringArrayEvaluator:
@@ -453,7 +462,7 @@ func stringEvaluatorFromVariable(str string, pos lexer.Position, opts *Opts, sta
 
 	doLoc := func(sub string) error {
 		if varname, ok := isVariableName(sub); ok {
-			evaluator, pos, err := evaluatorFromVariable(varname, pos, opts)
+			evaluator, pos, err := evaluatorFromVariable(varname, pos, opts, state)
 			if err != nil {
 				return err
 			}
@@ -1622,7 +1631,7 @@ func nodeToEvaluator(obj interface{}, opts *Opts, state *State) (interface{}, le
 				return nil, obj.Pos, NewError(obj.Pos, "internal variable error '%s'", varname)
 			}
 
-			return evaluatorFromVariable(varname, obj.Pos, opts)
+			return evaluatorFromVariable(varname, obj.Pos, opts, state)
 		case obj.FieldReference != nil:
 			fieldname, ok := isFieldReferenceName(*obj.FieldReference)
 			if !ok {
