@@ -832,6 +832,11 @@ func TestResolveNoisyLogDetectionEnabled(t *testing.T) {
 
 func TestResolveSamplerMode(t *testing.T) {
 	mockConfig := configmock.New(t)
+
+	t.Run("defaults to noisy log detection", func(t *testing.T) {
+		assert.Equal(t, samplerNoisyLogDetection, resolveSamplerMode(nil, nil))
+	})
+
 	enabledTrue := true
 	enabledFalse := false
 

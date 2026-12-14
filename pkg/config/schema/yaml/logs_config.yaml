@@ -655,7 +655,7 @@ properties:
   experimental_noisy_log_detection:
     node_type: setting
     type: boolean
-    default: false
+    default: true
     comment: |-
       Tag repetitive logs that would be dropped by the adaptive sampler with noisy_log:true
       without dropping them. Real adaptive sampling takes precedence when enabled.
