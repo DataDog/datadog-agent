@@ -176,7 +176,7 @@ func (suite *{module}Suite) Test{Module}IssueLifecycle() {
                 }
             }
             return false
-        }, defaultIssueAbsenceWindow, defaultIssuePollInterval,
+        }, defaultIssueTimeout, defaultIssuePollInterval,
             "issue still reported as non-resolved after fix")
     })
 }
