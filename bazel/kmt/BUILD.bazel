@@ -93,6 +93,7 @@ SYSPROBE_TEST_TARGETS = [
     "//pkg/network/protocols/kafka:kafka_test_bpf",
     "//pkg/network/protocols/postgres:postgres_test_bpf",
     "//pkg/network/protocols/postgres/ebpf:ebpf_test_bpf",
+    "//pkg/network/protocols/quic:quic_test_bpf",
     "//pkg/network/protocols/redis:redis_test_bpf",
     "//pkg/network/protocols/telemetry:telemetry_test",
     "//pkg/network/protocols/testutil:testutil_test",
