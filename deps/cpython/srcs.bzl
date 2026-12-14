@@ -431,7 +431,7 @@ _SYSCONFIG_DARWIN_OVERRIDES = {
     "LIBS": "-ldl  -framework CoreFoundation",
     "LINKCC": "clang",
     "LINKFORSHARED": "-Wl,-stack_size,1000000  -framework CoreFoundation",
-    "MACOSX_DEPLOYMENT_TARGET": "12.0",
+    "MACOSX_DEPLOYMENT_TARGET": "13.0",
     "PY3LIBRARY": "",
     "SYSLIBS": "",
 }

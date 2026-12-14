@@ -182,9 +182,14 @@ function prepare_dmg_file() {
 macos_full_version=$(sw_vers -productVersion)
 macos_major_version=$(echo "${macos_full_version}" | cut -d '.' -f 1)
 
-if [ "${macos_major_version}" -lt 13 ]; then
-    echo -e "${RED}Datadog Agent requires macOS 13.0 or later.${NC}\n"
+if [ "${macos_major_version}" -lt 12 ]; then
+    echo -e "${RED}Datadog Agent requires macOS 13.0 or later (macOS 12.0 is supported up to Agent 7.87).${NC}\n"
     exit 1
+elif [ "${macos_major_version}" -eq 12 ] && [ -z "$local_dmg_path" ]; then
+    if [ -z "$DD_AGENT_MINOR_VERSION" ] || [ "$agent_minor_version_without_patch" -ge 88 ]; then
+        echo -e "${RED}Datadog Agent 7.88 and later require macOS 13.0 or later. On macOS 12.0, explicitly set DD_AGENT_MINOR_VERSION to a version up to 87 (e.g. DD_AGENT_MINOR_VERSION=87).${NC}\n"
+        exit 1
+    fi
 fi
 
 # Determine version to download (skipped when using a local DMG)
