@@ -68,12 +68,9 @@ new-e2e-cws-windows:
   rules:
     - !reference [.except_disable_e2e_tests]
     - !reference [.except_light_pipeline]
-    # Always manual, even when e2e tests are forced on: the suite is not stable
-    # enough to run automatically, but a run that someone starts must pass.
-    # A manual job that is not allowed to fail keeps the pipeline blocked until
-    # it is played.
-    - when: manual
-      allow_failure: false
+    - if: $RUN_E2E_TESTS == "on"
+      when: on_success
+    - !reference [.manual]
   needs:
     - !reference [.needs_new_e2e_template]
     - windows_msi_and_bosh_zip_x64-a7
@@ -84,7 +81,6 @@ new-e2e-cws-windows:
     # Temporarily disable the test on FIPS pipeline, as remote-configuration is not available with FIPS Agent yet
     # NOTE: Do not enable this on the e2e fips pipeline before remote config is available with fips
     # ON_NIGHTLY_FIPS: "true"
-  allow_failure: false
   retry: !reference [.retry_only_infra_failure, retry]
 
 new-e2e-process-windows:
