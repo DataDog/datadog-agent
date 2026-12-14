@@ -6,6 +6,7 @@
 package executor
 
 import (
+	"crypto/ecdsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,17 +19,21 @@ import (
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 )
 
-func ControlPlaneConfig(config model.Reader, runner *parconfig.Config) (*pb.GetControlPlaneConfigResponse, error) {
+func ControlPlaneConfig(config model.Reader, runner parconfig.Config, urn string, privateKey *ecdsa.PrivateKey) (*pb.GetControlPlaneConfigResponse, error) {
 	response := &pb.GetControlPlaneConfigResponse{
 		LogLevel: config.GetString("log_level"),
 	}
 	if runner == nil {
 		return response, nil
 	}
-	if runner.IdentityIsIncomplete() {
+	if urn == "" || privateKey == nil {
 		return nil, errors.New("runner identity is incomplete")
 	}
-	jwk, err := util.EcdsaToJWK(runner.PrivateKey)
+	identity, err := util.ParseRunnerURN(urn)
+	if err != nil {
+		return nil, err
+	}
+	jwk, err := util.EcdsaToJWK(privateKey)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +41,10 @@ func ControlPlaneConfig(config model.Reader, runner *parconfig.Config) (*pb.GetC
 	if err != nil {
 		return nil, err
 	}
-	endpoint := runner.APIBaseURL
+	endpoint, err := runner.APIBaseURL()
+	if err != nil {
+		return nil, err
+	}
 	request, err := http.NewRequest(http.MethodPost, endpoint, nil)
 	if err != nil {
 		return nil, errors.New("invalid OPMS endpoint")
@@ -53,15 +61,15 @@ func ControlPlaneConfig(config model.Reader, runner *parconfig.Config) (*pb.GetC
 	}
 	response.SplitMode = true
 	response.Identity = &pb.ControlPlaneIdentity{
-		Urn:        runner.Urn,
+		Urn:        urn,
 		PrivateKey: base64.RawURLEncoding.EncodeToString(encoded),
-		OrgId:      runner.OrgId,
-		RunnerId:   runner.RunnerId,
+		OrgId:      identity.OrgID,
+		RunnerId:   identity.RunnerID,
 	}
 	response.Runtime = &pb.ControlPlaneRuntime{
 		OpmsBaseUrl:       endpoint,
-		TaskConcurrency:   runner.RunnerPoolSize,
-		OpmsExtraHeaders:  runner.OpmsExtraHeaders,
+		TaskConcurrency:   runner.TaskConcurrency(),
+		OpmsExtraHeaders:  runner.OPMSExtraHeaders(),
 		OpmsProxyUrl:      proxyURL,
 		SkipSslValidation: config.GetBool("skip_ssl_validation"),
 		MinTlsVersion:     config.GetString("min_tls_version"),
