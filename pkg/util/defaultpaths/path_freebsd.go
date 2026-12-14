@@ -264,3 +264,9 @@ func GetDefaultDataPlaneLogFile() string {
 func GetDefaultDataPlaneBin() string {
 	return filepath.Join(GetEmbeddedBinPath(), "agent-data-plane")
 }
+
+// CommonRootEnabled reports whether the default path getters remap paths under
+// DD_COMMON_ROOT. The common root layout is only implemented on Linux.
+func CommonRootEnabled() bool {
+	return false
+}

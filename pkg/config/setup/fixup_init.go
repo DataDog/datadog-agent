@@ -113,7 +113,8 @@ func fixupInitCommonConfigComponents(config pkgconfigmodel.Config) {
 }
 
 // called only for full-agent, NOT serverless-init, after declaring settings
-func fixupInitFullAgentOnlyComponents(_ pkgconfigmodel.Config) {
+func fixupInitFullAgentOnlyComponents(config pkgconfigmodel.Config) {
+	fixupCommonRootPaths(config)
 	pkgconfigmodel.AddOverrideFunc(sanitizeExternalMetricsProviderChunkSize)
 }
 
