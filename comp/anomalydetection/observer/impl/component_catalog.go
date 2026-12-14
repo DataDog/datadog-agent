@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"strings"
 	"time"
 
@@ -241,12 +240,6 @@ func defaultCatalog() *componentCatalog {
 					if err := json.Unmarshal(raw, &rawFields); err != nil {
 						return nil, fmt.Errorf("log_metrics_extractor: failed to parse JSON config: %w", err)
 					}
-					if cfg.IncludeFields != nil {
-						cfg.IncludeFields = maps.Clone(cfg.IncludeFields)
-					}
-					if cfg.ExcludeFields != nil {
-						cfg.ExcludeFields = maps.Clone(cfg.ExcludeFields)
-					}
 					if hasJSONField(rawFields, "include_fields") {
 						cfg.IncludeFields = nil
 					}
@@ -451,9 +444,6 @@ func defaultCatalog() *componentCatalog {
 					var rawFields map[string]json.RawMessage
 					if err := json.Unmarshal(raw, &rawFields); err != nil {
 						return nil, fmt.Errorf("anomaly_scorer: failed to parse JSON config: %w", err)
-					}
-					if cfg.DetectorThresholds != nil {
-						cfg.DetectorThresholds = maps.Clone(cfg.DetectorThresholds)
 					}
 					if hasJSONField(rawFields, "detector_thresholds") {
 						cfg.DetectorThresholds = nil

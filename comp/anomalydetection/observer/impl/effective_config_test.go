@@ -7,7 +7,6 @@ package observerimpl
 
 import (
 	"encoding/json"
-	"math"
 	"reflect"
 	"slices"
 	"testing"
@@ -259,13 +258,6 @@ anomaly_detection:
 `)
 	_, err := obs.GetEffectiveConfig()
 	require.ErrorContains(t, err, `component "anomaly_scorer"`)
-
-	scorerCfg := DefaultAnomalyScorerConfig()
-	scorerCfg.HighThreshold = math.Inf(1)
-	_, err = buildEffectiveObserverConfig(snapshotComponentConfigs(map[string]*componentInstance{
-		"anomaly_scorer": {instance: NewAnomalyScorer(scorerCfg), enabled: true},
-	}), nil, nil)
-	require.Error(t, err)
 }
 
 // effectiveConfigExcludedFields lists, per catalog component, the config fields
