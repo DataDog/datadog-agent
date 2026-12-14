@@ -846,27 +846,19 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 // each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. The security
 // profile itself isn't changed. Returns the number of dumps sent.
 func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) (int, error) {
-	imageTags := p.GetVersions()
-	slices.Sort(imageTags)
+	dumps, errs := p.EncodeImageTagDumps(request.Format)
+	if errs != nil {
+		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
+	}
 
-	var errs error
 	sent := 0
-	for _, imageTag := range imageTags {
-		if !p.HasVersionBeenSeen(imageTag) {
-			continue
-		}
-		data, err := p.EncodeForImageTag(request.Format, imageTag)
-		if err != nil {
-			seclog.Errorf("couldn't encode the image tag %s of profile [%s] to %s format: %v", imageTag, p.GetSelectorStr(), request.Format, err)
+	for _, dump := range dumps {
+		if err := m.remoteStorage.PersistImageTag(request, p, dump); err != nil {
+			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", dump.ImageTag, p.GetSelectorStr(), request.Type, err)
 			errs = errors.Join(errs, err)
 			continue
 		}
-		if err := m.remoteStorage.PersistImageTag(request, p, imageTag, data); err != nil {
-			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", imageTag, p.GetSelectorStr(), request.Type, err)
-			errs = errors.Join(errs, err)
-			continue
-		}
-		m.sendPersistenceMetrics(request, data.Len())
+		m.sendPersistenceMetrics(request, dump.Data.Len())
 		sent++
 	}
 	return sent, errs

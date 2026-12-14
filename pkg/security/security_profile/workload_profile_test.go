@@ -968,6 +968,40 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 	assert.False(t, p.HasAlreadyBeenSent(), "no dump was sent")
 }
 
+// The dumps of the image tags are encoded from a tree that holds the invariants: a file refreshed alone, as the kernel
+// sampling does, brings its process up to its last seen in the dump of its image tag.
+func TestWorkloadProfile_DumpsSyncTheTree(t *testing.T) {
+	m, handler, _ := newWPDumpManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a"))
+	wpInsert(t, m, wpOpen(wpTag2, base, "/tmp/a"))
+
+	refreshed := base.Add(10 * time.Minute)
+	p.Lock()
+	var leaf *activity_tree.NodeBase
+	for _, root := range p.ActivityTree.ProcessNodes {
+		if tmp, ok := root.Files["tmp"]; ok {
+			leaf = &tmp.Children["a"].NodeBase
+		}
+	}
+	require.NotNil(t, leaf)
+	leaf.AppendImageTagID(p.ActivityTree.GetImageTagID(wpTag1), refreshed)
+	p.Unlock()
+
+	m.persistAllProfiles()
+	dumps := handler.byTag()
+	require.Contains(t, dumps, wpTag1)
+	var checked int
+	wpWalkNodeBases(dumps[wpTag1].dump, func(label string, base *adproto.NodeBase) {
+		if strings.HasPrefix(label, "mount ") {
+			return
+		}
+		checked++
+		assert.Equal(t, uint64(refreshed.UnixNano()), base.GetSeen()[wpTag1].GetLastSeen(), "%s: the dump should hold the synced last seen", label)
+	})
+	assert.Positive(t, checked)
+}
+
 // A dump is a snapshot of one profile: it holds the nodes of its image tag only, and each node holds the seen entry
 // of that tag only.
 func TestWorkloadProfile_DumpHoldsOnlyItsTag(t *testing.T) {
