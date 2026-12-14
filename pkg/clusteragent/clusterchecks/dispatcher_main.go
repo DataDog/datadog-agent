@@ -78,6 +78,12 @@ type dispatcher struct {
 	// health issue. It is nil when health platform reporting is unavailable
 	// (e.g. the cloudfoundry cluster agent or unit tests).
 	healthPlatform healthplatformdef.Component
+	// reportedMissingRunnerIDs holds the issue ids this leader reported during the
+	// current term. ReportIssue is asynchronous, so a report may not yet appear in
+	// the store's active-id index when we clean up; resolving these alongside the
+	// indexed ids guarantees a resolve is queued after each report. Only accessed
+	// from the dispatch goroutine (report in run()'s loop; teardown after it stops).
+	reportedMissingRunnerIDs map[string]struct{}
 }
 
 // runnerGroup is an entry of cluster_checks.runner_groups.
@@ -130,9 +136,10 @@ func parseRunnerGroups(groups []runnerGroup) (checkGroup map[string]string, runn
 
 func newDispatcher(tagger tagger.Component, healthPlatform healthplatformdef.Component) *dispatcher {
 	d := &dispatcher{
-		store:          newClusterStore(),
-		shards:         newShardTracker(),
-		healthPlatform: healthPlatform,
+		store:                    newClusterStore(),
+		shards:                   newShardTracker(),
+		healthPlatform:           healthPlatform,
+		reportedMissingRunnerIDs: make(map[string]struct{}),
 	}
 	d.nodeExpirationSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.node_expiration_timeout")
 	d.unscheduledCheckThresholdSeconds = pkgconfigsetup.Datadog().GetInt64("cluster_checks.unscheduled_check_threshold")

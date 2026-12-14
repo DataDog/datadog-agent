@@ -118,6 +118,38 @@ func TestCheckCLCRunnersHealth_ResolvesStaleIDAfterIdentityChange(t *testing.T) 
 	assert.Equal(t, []string{staleID}, hp.ResolvedIDs())
 }
 
+// TestResolveMissingCLCRunners_ResolvesReportedIDNotYetApplied guards the async
+// handoff race: ReportIssue is queued and may not be reflected in the store's
+// active-id index when cleanup runs (e.g. leadership lost right after a report).
+// The id reported this term is remembered locally and resolved regardless, so the
+// queued report cannot outlive the leader.
+func TestResolveMissingCLCRunners_ResolvesReportedIDNotYetApplied(t *testing.T) {
+	d, hp := newHealthTestDispatcher(t)
+
+	// A report was enqueued but has not reached the active-id index yet: the id is
+	// remembered locally but absent from GetActiveIssueIDsByIssueName.
+	pendingID := missingclcrunners.IssueID + ":pending"
+	d.reportedMissingRunnerIDs[pendingID] = struct{}{}
+	require.Empty(t, hp.GetActiveIssueIDsByIssueName(missingclcrunners.IssueName))
+
+	d.resolveMissingCLCRunnersIssue()
+
+	assert.Equal(t, []string{pendingID}, hp.ResolvedIDs(),
+		"a reported-but-not-yet-indexed id must still be resolved")
+	assert.Empty(t, d.reportedMissingRunnerIDs, "remembered ids are cleared after resolve")
+}
+
+// TestReportMissingCLCRunners_RemembersReportedID verifies the reported id is
+// tracked for later cleanup.
+func TestReportMissingCLCRunners_RemembersReportedID(t *testing.T) {
+	d, _ := newHealthTestDispatcher(t)
+
+	d.reportMissingCLCRunnersIssue(1)
+
+	_, ok := d.reportedMissingRunnerIDs[scopedIssueID]
+	assert.True(t, ok, "the reported id must be remembered for handoff cleanup")
+}
+
 // TestCheckCLCRunnersHealth_NoIssueDuringStartupWindow is the debounce guarantee:
 // freshly-scheduled checks with no workers yet must NOT raise an issue until they
 // are stuck past the unscheduled-check threshold.
