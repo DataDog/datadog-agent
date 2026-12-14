@@ -23,6 +23,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/runner/endpoint"
 	apicfg "github.com/DataDog/datadog-agent/pkg/process/util/api/config"
 	"github.com/DataDog/datadog-agent/pkg/process/util/api/headers"
@@ -383,7 +384,7 @@ func runCollectorTestWithAPIKeys(t *testing.T, check checks.Check, epConfig *end
 	}
 	setProcessEndpointsForTest(mockConfig, eps...)
 
-	hostInfo := &checks.HostInfo{
+	hostInfo := &hostinfo.HostInfo{
 		HostName: testHostName,
 	}
 	c, err := NewRunnerWithChecks(mockConfig, nil, hostInfo, []checks.Check{check}, true, nil)
@@ -411,7 +412,7 @@ type testCheck struct {
 	data [][]process.MessageBody
 }
 
-func (t *testCheck) Init(_ *checks.SysProbeConfig, _ *checks.HostInfo, _ bool) error {
+func (t *testCheck) Init(_ *checks.SysProbeConfig, _ *hostinfo.HostInfo, _ bool) error {
 	return nil
 }
 

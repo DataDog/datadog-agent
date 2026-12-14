@@ -17,6 +17,7 @@ go_library(
         "//comp/process/containercheck/def",
         "//comp/process/types",
         "//pkg/process/checks",
+        "//pkg/process/checks/container",
         "//pkg/process/checks/mocks",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_stretchr_testify//mock",

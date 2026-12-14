@@ -8,6 +8,7 @@ package processdiscoverycheckimpl
 
 import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/processdiscovery"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
@@ -19,7 +20,7 @@ import (
 var _ types.CheckComponent = (*check)(nil)
 
 type check struct {
-	processDiscoveryCheck *checks.ProcessDiscoveryCheck
+	processDiscoveryCheck *processdiscovery.ProcessDiscoveryCheck
 }
 
 type dependencies struct {
@@ -39,7 +40,7 @@ type Provides struct {
 // NewComponent creates a new processdiscoverycheck component.
 func NewComponent(deps dependencies) Provides {
 	c := &check{
-		processDiscoveryCheck: checks.NewProcessDiscoveryCheck(deps.Config, deps.Sysconfig),
+		processDiscoveryCheck: processdiscovery.NewProcessDiscoveryCheck(deps.Config, deps.Sysconfig),
 	}
 	return Provides{
 		Check: types.ProvidesCheck{

@@ -16,6 +16,7 @@ go_library(
         "//comp/process/connectionscheck/def",
         "//comp/process/types",
         "//pkg/process/checks",
+        "//pkg/process/checks/connections",
     ],
 )
 

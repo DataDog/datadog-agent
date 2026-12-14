@@ -16,8 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestLookupIDCacheSetting(t *testing.T) {
@@ -34,9 +32,7 @@ func TestLookupIDCacheSetting(t *testing.T) {
 		{name: "uncached error", initialErr: lookupErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := configmock.New(t)
-			cfg.SetInTest("process_config.cache_lookupid", tc.cache)
-			probe := NewLookupIDProbe(cfg)
+			probe := NewLookupIDProbe(tc.cache)
 			initialUser := &user.User{Username: "before"}
 			if tc.initialErr != nil {
 				initialUser = nil
@@ -80,9 +76,7 @@ func TestLookupIDHostPasswdCacheSetting(t *testing.T) {
 			dir := t.TempDir()
 			writePasswd(t, dir, "before:x:42:4::/:/bin/sh\n")
 			t.Setenv("HOST_ETC", dir)
-			cfg := configmock.New(t)
-			cfg.SetInTest("process_config.cache_lookupid", tc.cache)
-			probe := NewLookupIDProbe(cfg)
+			probe := NewLookupIDProbe(tc.cache)
 			probe.lookupID = func(string) (*user.User, error) {
 				return &user.User{Username: "local-user"}, nil
 			}
@@ -103,9 +97,7 @@ func TestLookupIDFallsBackWhenHostUIDIsAbsent(t *testing.T) {
 	dir := t.TempDir()
 	writePasswd(t, dir, "host-user:x:42:4::/:/bin/sh\n")
 	t.Setenv("HOST_ETC", dir)
-	cfg := configmock.New(t)
-	cfg.SetInTest("process_config.cache_lookupid", false)
-	probe := NewLookupIDProbe(cfg)
+	probe := NewLookupIDProbe(false)
 	localUsers := map[string]*user.User{
 		"0":   {Username: "root"},
 		"123": {Username: "local-user"},
@@ -133,29 +125,39 @@ func TestLookupIDCachedFallbackPrecedesNewHostEntry(t *testing.T) {
 		{name: "cached error", err: errors.New("unknown user")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("HOST_ETC", dir)
-			cfg := configmock.New(t)
-			cfg.SetInTest("process_config.cache_lookupid", true)
-			probe := NewLookupIDProbe(cfg)
-			probe.lookupID = func(string) (*user.User, error) {
-				return tc.user, tc.err
-			}
+			t.Run("cache enabled", func(t *testing.T) {
+				dir := t.TempDir()
+				t.Setenv("HOST_ETC", dir)
+				probe := NewLookupIDProbe(true)
+				probe.lookupID = func(string) (*user.User, error) {
+					return tc.user, tc.err
+				}
 
-			u, err := probe.LookupID("123")
-			require.ErrorIs(t, err, tc.err)
-			require.Equal(t, tc.user, u)
+				u, err := probe.LookupID("123")
+				require.ErrorIs(t, err, tc.err)
+				require.Equal(t, tc.user, u)
 
-			writePasswd(t, dir, "host-user:x:123:123::/:/bin/sh\n")
-			u, err = probe.LookupID("123")
-			require.ErrorIs(t, err, tc.err)
-			assert.Equal(t, tc.user, u)
+				writePasswd(t, dir, "host-user:x:123:123::/:/bin/sh\n")
+				u, err = probe.LookupID("123")
+				require.ErrorIs(t, err, tc.err)
+				assert.Equal(t, tc.user, u)
+			})
+			t.Run("cache disabled", func(t *testing.T) {
+				dir := t.TempDir()
+				t.Setenv("HOST_ETC", dir)
+				probe := NewLookupIDProbe(false)
+				probe.lookupID = func(string) (*user.User, error) {
+					return tc.user, tc.err
+				}
+				u, err := probe.LookupID("123")
+				require.ErrorIs(t, err, tc.err)
+				require.Equal(t, tc.user, u)
 
-			// Disabling the existing cache must bypass cached results and errors.
-			cfg.SetInTest("process_config.cache_lookupid", false)
-			u, err = probe.LookupID("123")
-			require.NoError(t, err)
-			assert.Equal(t, "host-user", u.Username)
+				writePasswd(t, dir, "host-user:x:123:123::/:/bin/sh\n")
+				u, err = probe.LookupID("123")
+				require.NoError(t, err)
+				assert.Equal(t, "host-user", u.Username)
+			})
 		})
 	}
 }
@@ -164,9 +166,7 @@ func TestLookupIDHostReadFailureFallsBackAndRecovers(t *testing.T) {
 	dir := t.TempDir()
 	writePasswd(t, dir, "before:x:42:4::/:/bin/sh\n")
 	t.Setenv("HOST_ETC", dir)
-	cfg := configmock.New(t)
-	cfg.SetInTest("process_config.cache_lookupid", false)
-	probe := NewLookupIDProbe(cfg)
+	probe := NewLookupIDProbe(false)
 	probe.lookupID = func(string) (*user.User, error) {
 		return &user.User{Username: "local-user"}, nil
 	}
@@ -191,7 +191,7 @@ func TestLookupIDHostReadFailureFallsBackAndRecovers(t *testing.T) {
 
 func TestLookupIDReadsHostEtcAfterConstruction(t *testing.T) {
 	t.Setenv("HOST_ETC", "")
-	probe := NewLookupIDProbe(configmock.New(t))
+	probe := NewLookupIDProbe(false)
 
 	dir := t.TempDir()
 	writePasswd(t, dir, "host-user:x:42:4::/:/bin/sh\n")

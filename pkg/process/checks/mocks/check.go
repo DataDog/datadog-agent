@@ -6,6 +6,8 @@ package mocks
 
 import (
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
+
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -79,7 +81,7 @@ func (_c *Check_Cleanup_Call) RunAndReturn(run func()) *Check_Cleanup_Call {
 }
 
 // Init provides a mock function for the type Check
-func (_mock *Check) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, oneShot bool) error {
+func (_mock *Check) Init(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, oneShot bool) error {
 	ret := _mock.Called(syscfg, info, oneShot)
 
 	if len(ret) == 0 {
@@ -87,7 +89,7 @@ func (_mock *Check) Init(syscfg *checks.SysProbeConfig, info *checks.HostInfo, o
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(*checks.SysProbeConfig, *checks.HostInfo, bool) error); ok {
+	if returnFunc, ok := ret.Get(0).(func(*checks.SysProbeConfig, *hostinfo.HostInfo, bool) error); ok {
 		r0 = returnFunc(syscfg, info, oneShot)
 	} else {
 		r0 = ret.Error(0)
@@ -108,15 +110,15 @@ func (_e *Check_Expecter) Init(syscfg any, info any, oneShot any) *Check_Init_Ca
 	return &Check_Init_Call{Call: _e.mock.On("Init", syscfg, info, oneShot)}
 }
 
-func (_c *Check_Init_Call) Run(run func(syscfg *checks.SysProbeConfig, info *checks.HostInfo, oneShot bool)) *Check_Init_Call {
+func (_c *Check_Init_Call) Run(run func(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, oneShot bool)) *Check_Init_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 *checks.SysProbeConfig
 		if args[0] != nil {
 			arg0 = args[0].(*checks.SysProbeConfig)
 		}
-		var arg1 *checks.HostInfo
+		var arg1 *hostinfo.HostInfo
 		if args[1] != nil {
-			arg1 = args[1].(*checks.HostInfo)
+			arg1 = args[1].(*hostinfo.HostInfo)
 		}
 		var arg2 bool
 		if args[2] != nil {
@@ -136,7 +138,7 @@ func (_c *Check_Init_Call) Return(err error) *Check_Init_Call {
 	return _c
 }
 
-func (_c *Check_Init_Call) RunAndReturn(run func(syscfg *checks.SysProbeConfig, info *checks.HostInfo, oneShot bool) error) *Check_Init_Call {
+func (_c *Check_Init_Call) RunAndReturn(run func(syscfg *checks.SysProbeConfig, info *hostinfo.HostInfo, oneShot bool) error) *Check_Init_Call {
 	_c.Call.Return(run)
 	return _c
 }

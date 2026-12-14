@@ -39,6 +39,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/process/util/api/headers"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -366,7 +367,7 @@ func TestSubmitterMergesLatestStatusAcrossDomains(t *testing.T) {
 	deps := getSubmitterDeps(t, nil, nil)
 	s, err := NewSubmitter(deps.Config, deps.Log, deps.Forwarders, deps.Statsd, testHostName, deps.SysProbeConfig)
 	require.NoError(t, err)
-	runner, err := NewRunnerWithChecks(deps.Config, nil, &checks.HostInfo{}, nil, true, nil)
+	runner, err := NewRunnerWithChecks(deps.Config, nil, &hostinfo.HostInfo{}, nil, true, nil)
 	require.NoError(t, err)
 	notifier := s.GetRTNotifier()
 	response := func() types.RTResponse {

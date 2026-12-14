@@ -7,12 +7,12 @@
 package hostinfo
 
 import (
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 )
 
 // team: container-experiences
 
 // Component defines the interface for accessing host information
 type Component interface {
-	Object() *checks.HostInfo
+	Object() *hostinfo.HostInfo
 }

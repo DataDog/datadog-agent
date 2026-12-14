@@ -15,7 +15,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	hostinfoComp "github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 )
 
 type dependencies struct {
@@ -27,20 +27,21 @@ type dependencies struct {
 	IPC      ipc.Component
 }
 
-type hostinfo struct {
-	hostinfo *checks.HostInfo
+type info struct {
+	info *hostinfo.HostInfo
 }
 
 // NewComponent creates a new hostinfo component.
 func NewComponent(deps dependencies) (hostinfoComp.Component, error) {
-	hinfo, err := checks.CollectHostInfo(deps.Config, deps.Hostname, deps.IPC)
+	// TODO processing this synchronously on creation seems non-ideal
+	hinfo, err := hostinfo.CollectHostInfo(deps.Config, deps.Hostname, deps.IPC)
 	if err != nil {
 		_ = deps.Logger.Critical("Error collecting host details:", err)
 		return nil, fmt.Errorf("error collecting host details: %w", err)
 	}
-	return &hostinfo{hostinfo: hinfo}, nil
+	return &info{info: hinfo}, nil
 }
 
-func (h *hostinfo) Object() *checks.HostInfo {
-	return h.hostinfo
+func (h *info) Object() *hostinfo.HostInfo {
+	return h.info
 }

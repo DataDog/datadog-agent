@@ -16,6 +16,7 @@ import (
 	"go.uber.org/atomic"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
@@ -27,7 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/ecs"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	ecsutil "github.com/DataDog/datadog-agent/pkg/util/ecs"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -116,7 +117,7 @@ func (c *Check) Configure(
 		c.sender = sender
 	}
 
-	c.systemInfo, err = checks.CollectSystemInfo()
+	c.systemInfo, err = hostinfo.CollectSystemInfo()
 	if err != nil {
 		log.Warnf("Failed to collect system info: %s", err)
 	}

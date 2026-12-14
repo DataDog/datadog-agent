@@ -7,14 +7,10 @@
 
 package checks
 
-import (
-	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
-)
-
 // LookupIDProbe is a no-op on Windows since user info is obtained from the process itself.
 type LookupIDProbe struct{}
 
 // NewLookupIDProbe returns a new LookupIDProbe
-func NewLookupIDProbe(pkgconfigmodel.Reader) *LookupIDProbe {
+func NewLookupIDProbe(_ bool) *LookupIDProbe {
 	return &LookupIDProbe{}
 }

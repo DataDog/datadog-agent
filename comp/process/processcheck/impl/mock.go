@@ -15,6 +15,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
 	"github.com/DataDog/datadog-agent/pkg/process/checks/mocks"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/process"
 )
 
 var _ types.CheckComponent = (*mockCheck)(nil)
@@ -28,7 +29,7 @@ func (m *mockCheck) Object() checks.Check {
 }
 
 // NewMock creates a new mock processcheck component for testing.
-func NewMock(t testing.TB, params types.MockCheckParams[*checks.ProcessCheck]) types.ProvidesCheck {
+func NewMock(t testing.TB, params types.MockCheckParams[*process.ProcessCheck]) types.ProvidesCheck {
 	c := mocks.NewCheck(t)
 	if params.OrchestrateMock == nil {
 		c.On("Init", mock.Anything, mock.Anything, mock.AnythingOfType("bool")).Return(nil).Maybe()

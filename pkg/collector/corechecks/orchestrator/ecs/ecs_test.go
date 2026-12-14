@@ -24,7 +24,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	oconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/serializer/types"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -186,7 +186,7 @@ func prepareTest(t *testing.T, v4 bool, env string) (*Check, *fakeWorkloadmetaSt
 	}
 	sender := &fakeSender{}
 
-	systemInfo, _ := checks.CollectSystemInfo()
+	systemInfo, _ := hostinfo.CollectSystemInfo()
 
 	tagger := nooptagger.NewComponent()
 
@@ -374,7 +374,7 @@ func expected(v4 bool, groupID int32, ids ...string) *process.CollectorECSTask {
 		tasks = append(tasks, newTask)
 	}
 
-	systemInfo, _ := checks.CollectSystemInfo()
+	systemInfo, _ := hostinfo.CollectSystemInfo()
 
 	return &process.CollectorECSTask{
 		AwsAccountID: 123456789012,

@@ -16,12 +16,13 @@ import (
 	containercheck "github.com/DataDog/datadog-agent/comp/process/containercheck/def"
 	"github.com/DataDog/datadog-agent/comp/process/types"
 	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/checks/container"
 )
 
 var _ types.CheckComponent = (*check)(nil)
 
 type check struct {
-	containerCheck *checks.ContainerCheck
+	containerCheck *container.ContainerCheck
 }
 
 type dependencies struct {
@@ -43,7 +44,7 @@ type Provides struct {
 // NewComponent creates a new containercheck component.
 func NewComponent(deps dependencies) Provides {
 	c := &check{
-		containerCheck: checks.NewContainerCheck(deps.Config, deps.Sysconfig, deps.WMmeta, deps.Statsd),
+		containerCheck: container.NewContainerCheck(deps.Config, deps.Sysconfig, deps.WMmeta, deps.Statsd),
 	}
 	return Provides{
 		Check: types.ProvidesCheck{

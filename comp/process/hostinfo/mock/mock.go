@@ -12,20 +12,20 @@ import (
 	"go.uber.org/fx"
 
 	hostinfoComp "github.com/DataDog/datadog-agent/comp/process/hostinfo/def"
-	"github.com/DataDog/datadog-agent/pkg/process/checks"
+	"github.com/DataDog/datadog-agent/pkg/process/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
-type hostinfo struct {
-	hostinfo *checks.HostInfo
+type info struct {
+	info *hostinfo.HostInfo
 }
 
-func (h *hostinfo) Object() *checks.HostInfo {
-	return h.hostinfo
+func (h *info) Object() *hostinfo.HostInfo {
+	return h.info
 }
 
 func newMockHostInfo() hostinfoComp.Component {
-	return &hostinfo{hostinfo: &checks.HostInfo{}}
+	return &info{info: &hostinfo.HostInfo{}}
 }
 
 // MockModule defines the fx options for the mock component.

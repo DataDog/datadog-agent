@@ -21,6 +21,7 @@ go_library(
         "//comp/process/types",
         "//pkg/process/checks",
         "//pkg/process/checks/mocks",
+        "//pkg/process/checks/process",
         "@com_github_datadog_datadog_go_v5//statsd",
         "@com_github_stretchr_testify//mock",
     ],
