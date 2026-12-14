@@ -22,11 +22,12 @@ import (
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 )
 
 func TestHealthProviderServiceName(t *testing.T) {
 	assert.Equal(t, "datadog.remoteagent.health.v1.HealthPlatformProvider", HealthProviderServiceName)
-	assert.Equal(t, HealthProviderServiceName, pb.HealthPlatformProvider_ServiceDesc.ServiceName)
+	assert.Equal(t, HealthProviderServiceName, healthprovider.HealthPlatformProvider_ServiceDesc.ServiceName)
 }
 
 func TestCallAgentsForService(t *testing.T) {

@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-package core
+package healthprovider
 
 import (
 	"testing"
@@ -37,7 +37,7 @@ func TestHealthPlatformProviderServiceDescriptor(t *testing.T) {
 	const serviceName = "datadog.remoteagent.health.v1.HealthPlatformProvider"
 	require.Equal(t, serviceName, HealthPlatformProvider_ServiceDesc.ServiceName)
 
-	service := File_datadog_remoteagent_health_proto.Services().ByName("HealthPlatformProvider")
+	service := File_datadog_remoteagent_health_health_proto.Services().ByName("HealthPlatformProvider")
 	require.NotNil(t, service)
 	require.Equal(t, protoreflect.FullName(serviceName), service.FullName())
 	require.Equal(t, 1, service.Methods().Len())

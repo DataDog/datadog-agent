@@ -2,9 +2,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             v7.35.1
-// source: datadog/remoteagent/health.proto
+// source: datadog/remoteagent/health/health.proto
 
-package core
+package healthprovider
 
 import (
 	context "context"
@@ -124,5 +124,5 @@ var HealthPlatformProvider_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "datadog/remoteagent/health.proto",
+	Metadata: "datadog/remoteagent/health/health.proto",
 }

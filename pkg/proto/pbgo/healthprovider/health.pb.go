@@ -2,9 +2,9 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v7.35.1
-// source: datadog/remoteagent/health.proto
+// source: datadog/remoteagent/health/health.proto
 
-package core
+package healthprovider
 
 import (
 	healthplatform "github.com/DataDog/agent-payload/v5/healthplatform"
@@ -30,7 +30,7 @@ type GetHealthIssuesRequest struct {
 
 func (x *GetHealthIssuesRequest) Reset() {
 	*x = GetHealthIssuesRequest{}
-	mi := &file_datadog_remoteagent_health_proto_msgTypes[0]
+	mi := &file_datadog_remoteagent_health_health_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -42,7 +42,7 @@ func (x *GetHealthIssuesRequest) String() string {
 func (*GetHealthIssuesRequest) ProtoMessage() {}
 
 func (x *GetHealthIssuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_remoteagent_health_proto_msgTypes[0]
+	mi := &file_datadog_remoteagent_health_health_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -55,7 +55,7 @@ func (x *GetHealthIssuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetHealthIssuesRequest.ProtoReflect.Descriptor instead.
 func (*GetHealthIssuesRequest) Descriptor() ([]byte, []int) {
-	return file_datadog_remoteagent_health_proto_rawDescGZIP(), []int{0}
+	return file_datadog_remoteagent_health_health_proto_rawDescGZIP(), []int{0}
 }
 
 type GetHealthIssuesResponse struct {
@@ -68,7 +68,7 @@ type GetHealthIssuesResponse struct {
 
 func (x *GetHealthIssuesResponse) Reset() {
 	*x = GetHealthIssuesResponse{}
-	mi := &file_datadog_remoteagent_health_proto_msgTypes[1]
+	mi := &file_datadog_remoteagent_health_health_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80,7 +80,7 @@ func (x *GetHealthIssuesResponse) String() string {
 func (*GetHealthIssuesResponse) ProtoMessage() {}
 
 func (x *GetHealthIssuesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_datadog_remoteagent_health_proto_msgTypes[1]
+	mi := &file_datadog_remoteagent_health_health_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -93,7 +93,7 @@ func (x *GetHealthIssuesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetHealthIssuesResponse.ProtoReflect.Descriptor instead.
 func (*GetHealthIssuesResponse) Descriptor() ([]byte, []int) {
-	return file_datadog_remoteagent_health_proto_rawDescGZIP(), []int{1}
+	return file_datadog_remoteagent_health_health_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetHealthIssuesResponse) GetIssues() []*healthplatform.Issue {
@@ -103,36 +103,36 @@ func (x *GetHealthIssuesResponse) GetIssues() []*healthplatform.Issue {
 	return nil
 }
 
-var File_datadog_remoteagent_health_proto protoreflect.FileDescriptor
+var File_datadog_remoteagent_health_health_proto protoreflect.FileDescriptor
 
-const file_datadog_remoteagent_health_proto_rawDesc = "" +
+const file_datadog_remoteagent_health_health_proto_rawDesc = "" +
 	"\n" +
-	" datadog/remoteagent/health.proto\x12\x1ddatadog.remoteagent.health.v1\x1a+datadog/healthplatform/healthplatform.proto\"\x18\n" +
+	"'datadog/remoteagent/health/health.proto\x12\x1ddatadog.remoteagent.health.v1\x1a+datadog/healthplatform/healthplatform.proto\"\x18\n" +
 	"\x16GetHealthIssuesRequest\"P\n" +
 	"\x17GetHealthIssuesResponse\x125\n" +
 	"\x06issues\x18\x01 \x03(\v2\x1d.datadog.healthplatform.IssueR\x06issues2\x9b\x01\n" +
 	"\x16HealthPlatformProvider\x12\x80\x01\n" +
-	"\x0fGetHealthIssues\x125.datadog.remoteagent.health.v1.GetHealthIssuesRequest\x1a6.datadog.remoteagent.health.v1.GetHealthIssuesResponseB\x15Z\x13pkg/proto/pbgo/coreb\x06proto3"
+	"\x0fGetHealthIssues\x125.datadog.remoteagent.health.v1.GetHealthIssuesRequest\x1a6.datadog.remoteagent.health.v1.GetHealthIssuesResponseB\x1fZ\x1dpkg/proto/pbgo/healthproviderb\x06proto3"
 
 var (
-	file_datadog_remoteagent_health_proto_rawDescOnce sync.Once
-	file_datadog_remoteagent_health_proto_rawDescData []byte
+	file_datadog_remoteagent_health_health_proto_rawDescOnce sync.Once
+	file_datadog_remoteagent_health_health_proto_rawDescData []byte
 )
 
-func file_datadog_remoteagent_health_proto_rawDescGZIP() []byte {
-	file_datadog_remoteagent_health_proto_rawDescOnce.Do(func() {
-		file_datadog_remoteagent_health_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_datadog_remoteagent_health_proto_rawDesc), len(file_datadog_remoteagent_health_proto_rawDesc)))
+func file_datadog_remoteagent_health_health_proto_rawDescGZIP() []byte {
+	file_datadog_remoteagent_health_health_proto_rawDescOnce.Do(func() {
+		file_datadog_remoteagent_health_health_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_datadog_remoteagent_health_health_proto_rawDesc), len(file_datadog_remoteagent_health_health_proto_rawDesc)))
 	})
-	return file_datadog_remoteagent_health_proto_rawDescData
+	return file_datadog_remoteagent_health_health_proto_rawDescData
 }
 
-var file_datadog_remoteagent_health_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
-var file_datadog_remoteagent_health_proto_goTypes = []any{
+var file_datadog_remoteagent_health_health_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_datadog_remoteagent_health_health_proto_goTypes = []any{
 	(*GetHealthIssuesRequest)(nil),  // 0: datadog.remoteagent.health.v1.GetHealthIssuesRequest
 	(*GetHealthIssuesResponse)(nil), // 1: datadog.remoteagent.health.v1.GetHealthIssuesResponse
 	(*healthplatform.Issue)(nil),    // 2: datadog.healthplatform.Issue
 }
-var file_datadog_remoteagent_health_proto_depIdxs = []int32{
+var file_datadog_remoteagent_health_health_proto_depIdxs = []int32{
 	2, // 0: datadog.remoteagent.health.v1.GetHealthIssuesResponse.issues:type_name -> datadog.healthplatform.Issue
 	0, // 1: datadog.remoteagent.health.v1.HealthPlatformProvider.GetHealthIssues:input_type -> datadog.remoteagent.health.v1.GetHealthIssuesRequest
 	1, // 2: datadog.remoteagent.health.v1.HealthPlatformProvider.GetHealthIssues:output_type -> datadog.remoteagent.health.v1.GetHealthIssuesResponse
@@ -143,26 +143,26 @@ var file_datadog_remoteagent_health_proto_depIdxs = []int32{
 	0, // [0:1] is the sub-list for field type_name
 }
 
-func init() { file_datadog_remoteagent_health_proto_init() }
-func file_datadog_remoteagent_health_proto_init() {
-	if File_datadog_remoteagent_health_proto != nil {
+func init() { file_datadog_remoteagent_health_health_proto_init() }
+func file_datadog_remoteagent_health_health_proto_init() {
+	if File_datadog_remoteagent_health_health_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_datadog_remoteagent_health_proto_rawDesc), len(file_datadog_remoteagent_health_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_datadog_remoteagent_health_health_proto_rawDesc), len(file_datadog_remoteagent_health_health_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_datadog_remoteagent_health_proto_goTypes,
-		DependencyIndexes: file_datadog_remoteagent_health_proto_depIdxs,
-		MessageInfos:      file_datadog_remoteagent_health_proto_msgTypes,
+		GoTypes:           file_datadog_remoteagent_health_health_proto_goTypes,
+		DependencyIndexes: file_datadog_remoteagent_health_health_proto_depIdxs,
+		MessageInfos:      file_datadog_remoteagent_health_health_proto_msgTypes,
 	}.Build()
-	File_datadog_remoteagent_health_proto = out.File
-	file_datadog_remoteagent_health_proto_goTypes = nil
-	file_datadog_remoteagent_health_proto_depIdxs = nil
+	File_datadog_remoteagent_health_health_proto = out.File
+	file_datadog_remoteagent_health_health_proto_goTypes = nil
+	file_datadog_remoteagent_health_health_proto_depIdxs = nil
 }
