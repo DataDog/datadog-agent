@@ -166,6 +166,18 @@ func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
 // move it, an event delivered out of order moves it back. Its last seen is the timestamp of the most recent event
 // inserted into the profile, or that refreshed a node already in it.
 func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
+	// Times are minutes after the first event (base):
+	//
+	//	security profile of the image
+	//	├─ header 7.2     first seen 0m → -1m (late open)   last seen 2m
+	//	├─ header 7.4     first seen 4m                      last seen 4m
+	//	└─ tree
+	//	   └─ * /usr/bin/proc       7.2[-1m-2m] 7.4[4m-4m]   exec at 0m and 2m (7.2), 4m (7.4)
+	//	      ├─ / tmp
+	//	      │  ├─ / a              7.2[1m-1m]
+	//	      │  └─ / early          7.2[-1m-1m]
+	//	      └─ (IMDS at 3m: not tracked, moves nothing)
+
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
 	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
@@ -206,6 +218,15 @@ func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 // A kernel sample refresh moves the last seen of the header with the nodes it refreshes, and doesn't move it when the
 // cookie points at nodes that were evicted.
 func TestWorkloadProfile_HeaderFollowsSampleRefresh(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2     last seen base → refresh time
+	//	└─ tree
+	//	   └─ * /usr/bin/proc       7.2
+	//	      └─ / tmp
+	//	         └─ / a              7.2[base-base]   cookie 1, refreshed by the kernel sampling
+	//
+	// Then 7.2 is evicted: cookie 2, on the same nodes, is orphaned and doesn't move the header.
+
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
 	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a"))
@@ -238,6 +259,23 @@ func wpEventNodes(t *testing.T, p *profile.Profile, tag string, event *model.Eve
 
 // The last seen of a header stays at least as recent as the last seen of every node of its profile.
 func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
+	// Times are seconds after base:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     last seen ≥ every 7.2 node
+	//	├─ header 7.4     last seen ≥ every 7.4 node
+	//	└─ tree
+	//	   ├─ * /usr/bin/proc             7.2 7.4
+	//	   │  ├─ / tmp
+	//	   │  │  ├─ / a                    7.2[1s-1s]
+	//	   │  │  └─ / b                    7.4[6s-6s]
+	//	   │  ├─ ? replica.redis.local     7.2[2s-2s]
+	//	   │  │  └─ A                      7.2[2s-2s]
+	//	   │  ├─ & AF_INET                 7.2[3s-3s]
+	//	   │  │  └─ < 10.0.1.8:6379        7.2[3s-3s]
+	//	   │  └─ # openat                  7.2[4s-4s]
+	//	   └─ ~ /data                      7.2[5s-5s]
+
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
 	var p *profile.Profile
@@ -336,6 +374,17 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 // The syscalls of a header hold one nr per syscall node of its profile, each nr once. The list only grows: the
 // eviction of the syscall nodes does not remove their nr.
 func TestWorkloadProfile_HeaderSyscalls(t *testing.T) {
+	// 2 hours ago:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     syscalls openat, write   kept after the eviction of the nodes
+	//	├─ header 7.4     syscalls read
+	//	└─ tree
+	//	   └─ * /usr/bin/proc
+	//	      ├─ # openat                7.2       evicted
+	//	      ├─ # write                 7.2       evicted
+	//	      └─ # read                  7.4       evicted
+
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-2 * time.Hour)
 	p := wpInsert(t, m, wpSyscalls(wpTag1, base, model.SysOpenat, model.SysWrite))
@@ -451,6 +500,19 @@ func wpBind(imageTag string, at time.Time, ip string, port uint16) *model.Event 
 // The syscalls of a header only come from the syscall nodes: an activity (bind, connect, open, exec, DNS…) adds
 // none, even when it stands for a syscall. The syscall monitor reports these syscalls as syscall nodes.
 func TestWorkloadProfile_HeaderSyscallsOnlyFromSyscallNodes(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2     syscalls: none → bind, once the syscall node is inserted
+	//	└─ tree
+	//	   └─ * /usr/bin/proc             7.2
+	//	      ├─ ? replica.redis.local     adds no syscall
+	//	      ├─ & AF_INET
+	//	      │  ├─ > 0.0.0.0:6379         adds no syscall
+	//	      │  └─ < 10.0.1.8:6379        adds no syscall
+	//	      ├─ / data
+	//	      │  └─ / redis
+	//	      │     └─ / dump.rdb          adds no syscall
+	//	      └─ # bind                    adds bind, unless the syscalls event type is not collected
+
 	base := time.Now().Add(-time.Minute)
 	activities := func(t *testing.T, m *ManagerV2) *profile.Profile {
 		p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
