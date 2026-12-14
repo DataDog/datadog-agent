@@ -64,9 +64,9 @@ Call the **Search children** tool with the Epic-children JQL (see `references/ru
 Collect each child's `key`, `summary`, `status.name`, and `status.category` (accept `status.statusCategory.key` or `status.statusCategory.name` too).
 
 **Classify children by status category** into three buckets:
-- `done_children` — category `Done` (statuses like `Done`, `Closed`, `Resolved`).
-- `in_progress_children` — category `indeterminate` (In Progress, In Review, etc.).
-- `todo_children` — category `new` (To Do, Backlog, etc.).
+- `done_children`: category `Done` (statuses like `Done`, `Closed`, `Resolved`).
+- `in_progress_children`: category `indeterminate`, named `In Progress` (statuses like In Progress, In Review).
+- `todo_children`: category `new`, named `To Do` (statuses like To Do, Backlog).
 
 Compute progress counts for rendering: `done = len(done_children)`, `total = <count of all children>`, `percent = round(100 * done / total)` (guard against `total == 0`).
 
