@@ -477,20 +477,22 @@ func (h *Host) RemoveAll(path string) error {
 	return sftpClient.RemoveAll(path)
 }
 
-// DialPort creates a connection from the remote host to its `port`.
-func (h *Host) DialPort(port uint16) (net.Conn, error) {
-	h.context.Logf("Creating connection to host port %d", port)
+// DialPort creates a connection from the remote host to its `port`, on the
+// network n (e.g. "tcp"). ctx and n are passed to [ssh.Client.DialContext].
+func (h *Host) DialPort(ctx context.Context, n string, port uint16) (net.Conn, error) {
+	h.context.Logf("Creating %s connection to host port %d", n, port)
 	address := fmt.Sprintf("127.0.0.1:%d", port)
-	protocol := "tcp"
-	// TODO add context to host
-	context := context.Background()
-	connection, err := h.client.DialContext(context, protocol, address)
+	connection, err := h.client.DialContext(ctx, n, address)
 	if err != nil {
+		// don't reconnect the shared ssh client if the caller canceled the dial
+		if ctx.Err() != nil {
+			return nil, err
+		}
 		err = h.Reconnect()
 		if err != nil {
 			return nil, err
 		}
-		connection, err = h.client.DialContext(context, protocol, address)
+		connection, err = h.client.DialContext(ctx, n, address)
 	}
 	return connection, err
 }
@@ -637,7 +639,7 @@ func (h *Host) NewHTTPClient() *http.Client {
 
 func (h *Host) newHTTPTransport() *http.Transport {
 	return &http.Transport{
-		DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			hostname, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
@@ -661,7 +663,7 @@ func (h *Host) newHTTPTransport() *http.Transport {
 			if err != nil {
 				return nil, err
 			}
-			return h.DialPort(uint16(portInt))
+			return h.DialPort(ctx, network, uint16(portInt))
 		},
 		// skip verify like we do when reaching out to the agent; present the
 		// host's IPC certificate when agent servers ask for it
