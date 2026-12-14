@@ -11,7 +11,6 @@ package probe
 import (
 	"errors"
 	"fmt"
-	"math"
 	"syscall"
 	"time"
 
@@ -88,6 +87,13 @@ func getProcInfoFromProcFS(pid uint32) (uint64, string, error) {
 	return uint64(createdAt), exe, nil
 }
 
+func createTimeMatches(expected, actual uint64) bool {
+	if expected >= actual {
+		return expected-actual <= killWithinMillis
+	}
+	return actual-expected <= killWithinMillis
+}
+
 func killProcessFromProcFS(sig uint32, pc *killContext) error {
 	proc, err := psutil.NewProcess(int32(pc.pid))
 	if err != nil {
@@ -97,7 +103,7 @@ func killProcessFromProcFS(sig uint32, pc *killContext) error {
 	if err != nil {
 		return errors.New("process not found in procfs")
 	}
-	if math.Abs(float64(pc.createdAt-uint64(createdAt))) > killWithinMillis {
+	if createdAt < 0 || !createTimeMatches(pc.createdAt, uint64(createdAt)) {
 		return errors.New("create at timestamps don't match")
 	}
 	if err := syscall.Kill(pc.pid, syscall.Signal(sig)); err != nil {
@@ -115,7 +121,7 @@ func killTracerFromProcFS(pid uint32, expectedCreateTime uint64) error {
 	if err != nil {
 		return errors.New("tracer process not found in procfs")
 	}
-	if expectedCreateTime != 0 && math.Abs(float64(expectedCreateTime-uint64(createdAt))) > killWithinMillis {
+	if expectedCreateTime != 0 && (createdAt < 0 || !createTimeMatches(expectedCreateTime, uint64(createdAt))) {
 		return errors.New("tracer create at timestamps don't match")
 	}
 	if err := syscall.Kill(int(pid), syscall.SIGKILL); err != nil {
@@ -136,7 +142,7 @@ func (p *ProcessKillerEBPFLess) getProcCreateTime(pid uint32) uint64 {
 }
 
 func (p *ProcessKillerEBPFLess) samePIDNamespace(nsID uint64) bool {
-	return nsID == 0 || p.selfNSID == 0 || nsID == p.selfNSID
+	return nsID != 0 && p.selfNSID != 0 && nsID == p.selfNSID
 }
 
 // Kill sends the given signal to each process in kcs. For SIGKILL with container/cgroup
@@ -151,9 +157,9 @@ func (p *ProcessKillerEBPFLess) Kill(sig uint32, kcs []killContext) ([]uint32, [
 		if err := p.killProcessFn(sig, kc); err != nil {
 			seclog.Debugf("failed to kill process %d: %s.", kc.pid, err)
 			failedPids = append(failedPids, uint32(kc.pid))
-		} else {
-			killedPids = append(killedPids, uint32(kc.pid))
+			continue
 		}
+		killedPids = append(killedPids, uint32(kc.pid))
 
 		if sig == uint32(unix.SIGKILL) && kc.ebpflessScope != nil {
 			scope := *kc.ebpflessScope
@@ -177,7 +183,7 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 		nsID = entry.NSID
 	}
 	if !p.samePIDNamespace(nsID) {
-		return nil, fmt.Errorf("cannot kill process in different PID namespace (target=%d, agent=%d)", nsID, p.selfNSID)
+		return nil, fmt.Errorf("cannot kill process without matching PID namespace (target=%d, agent=%d)", nsID, p.selfNSID)
 	}
 
 	if scope == "container" || scope == "cgroup" {

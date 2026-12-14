@@ -299,15 +299,21 @@ func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client) {
 	containerID := cl.containerID
 	nsID := cl.nsID
 	cl.killTimer = nil
-	p.Unlock()
-
 	if tracerPID == 0 || p.ebpfLessKiller == nil || !p.ebpfLessKiller.samePIDNamespace(nsID) {
+		cl.killing = false
+		p.Unlock()
 		return
 	}
+	p.Unlock()
 
 	seclog.Warnf("tracer pid %d for container [%s] did not exit within %s after container kill, sending SIGKILL", tracerPID, containerID, p.ebpfLessKiller.fallbackDelay)
 	if err := p.ebpfLessKiller.killTracer(tracerPID, tracerCreateTime); err != nil {
 		seclog.Warnf("failed to kill tracer pid %d for container [%s]: %s", tracerPID, containerID, err)
+		p.Lock()
+		if cl.killTimer == nil {
+			cl.killing = false
+		}
+		p.Unlock()
 	}
 }
 
