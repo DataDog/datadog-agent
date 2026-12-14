@@ -145,11 +145,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     }
 
     if (!is_tcp(&skb_tup)) {
-        // UDP payloads go to the QUIC program, which matches a QUIC long header and copies a flow's Initials to
-        // userspace. It reads the header itself: a check here would cost this program's size (see classification_progs).
-        __u64 quic_enabled = 0;
-        LOAD_CONSTANT("quic_tls_tags_enabled", quic_enabled);
-        if (quic_enabled) {
+        // UDP payloads go to the QUIC program, which matches a QUIC long header or a DTLS handshake record and copies
+        // a flow's first datagrams to userspace. It reads the header itself: a check here would cost this program's
+        // size (see classification_progs).
+        __u64 udp_tags_enabled = 0;
+        LOAD_CONSTANT("udp_tls_tags_enabled", udp_tags_enabled);
+        if (udp_tags_enabled) {
             goto tail_call;
         }
         return;

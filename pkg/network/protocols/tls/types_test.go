@@ -26,9 +26,9 @@ func TestParseOfferedVersions(t *testing.T) {
 		{OfferedTLSVersion11 | OfferedTLSVersion13, []string{"tls.client_version:tls_1.1", "tls.client_version:tls_1.3"}},
 		{OfferedSSLVersion30, []string{"tls.client_version:ssl_3.0"}},
 		{OfferedSSLVersion30 | OfferedTLSVersion10, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0"}},
-		{0xFF, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3"}}, // All bits set
-		{0x40, []string{}}, // Undefined bit set
-		{0x80, []string{}}, // Undefined bit set
+		{OfferedDTLSVersion10, []string{"tls.client_version:dtls_1.0"}},
+		{OfferedDTLSVersion12 | OfferedDTLSVersion13, []string{"tls.client_version:dtls_1.2", "tls.client_version:dtls_1.3"}},
+		{0xFF, []string{"tls.client_version:ssl_3.0", "tls.client_version:tls_1.0", "tls.client_version:tls_1.1", "tls.client_version:tls_1.2", "tls.client_version:tls_1.3", "tls.client_version:dtls_1.0", "tls.client_version:dtls_1.2", "tls.client_version:dtls_1.3"}}, // All bits set
 	}
 
 	for _, test := range tests {
@@ -122,13 +122,45 @@ func TestGetTLSDynamicTags(t *testing.T) {
 				OfferedVersions: 0xFF, // All bits set
 			},
 			expected: map[string]struct{}{
-				"tls.version:tls_1.2":        {},
-				"tls.cipher_suite_id:0xC02F": {},
-				"tls.client_version:ssl_3.0": {},
-				"tls.client_version:tls_1.0": {},
-				"tls.client_version:tls_1.1": {},
-				"tls.client_version:tls_1.2": {},
-				"tls.client_version:tls_1.3": {},
+				"tls.version:tls_1.2":         {},
+				"tls.cipher_suite_id:0xC02F":  {},
+				"tls.client_version:ssl_3.0":  {},
+				"tls.client_version:tls_1.0":  {},
+				"tls.client_version:tls_1.1":  {},
+				"tls.client_version:tls_1.2":  {},
+				"tls.client_version:tls_1.3":  {},
+				"tls.client_version:dtls_1.0": {},
+				"tls.client_version:dtls_1.2": {},
+				"tls.client_version:dtls_1.3": {},
+			},
+		},
+		{
+			name: "DTLS13",
+			tlsTags: &Tags{
+				ChosenVersion:    VersionDTLS13,
+				CipherSuite:      0x1301,
+				OfferedVersions:  OfferedDTLSVersion12 | OfferedDTLSVersion13,
+				KeyExchangeGroup: uint16(tls.X25519),
+			},
+			expected: map[string]struct{}{
+				"tls.version:dtls_1.3":          {},
+				"tls.cipher_suite_id:0x1301":    {},
+				"tls.client_version:dtls_1.2":   {},
+				"tls.client_version:dtls_1.3":   {},
+				"tls.key_exchange_group:0x001D": {},
+			},
+		},
+		{
+			name: "DTLS12",
+			tlsTags: &Tags{
+				ChosenVersion:   VersionDTLS12,
+				CipherSuite:     0xC02B,
+				OfferedVersions: OfferedDTLSVersion12,
+			},
+			expected: map[string]struct{}{
+				"tls.version:dtls_1.2":        {},
+				"tls.cipher_suite_id:0xC02B":  {},
+				"tls.client_version:dtls_1.2": {},
 			},
 		},
 		{
