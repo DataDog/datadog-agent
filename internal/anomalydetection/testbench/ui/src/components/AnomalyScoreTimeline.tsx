@@ -10,7 +10,7 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { api } from '../api/client';
-import type { ScoreState, ScoreBucket, ScorerConfig, SeverityEvent, LateBehavior } from '../api/client';
+import type { ScoreState, ScoreBucket, ScorerConfig, SeverityEvent, LateBehavior, ScopedTimelineRow } from '../api/client';
 import type { PhaseMarker } from './ChartWithAnomalyDetails';
 
 // ── Constants ──────────────────────────────────────────────────────────────
@@ -125,6 +125,9 @@ export function AnomalyScoreTimeline({
   hoveredEvent,
   onTimeRangeChange,
   onScoreState,
+  selectedScope = 'global',
+  onScopeChange,
+  scopeRows = [],
 }: {
   scenarioDataVersion: number;
   timeMode: ScorerTimeMode;
@@ -138,6 +141,9 @@ export function AnomalyScoreTimeline({
   hoveredEvent?: SeverityEvent | null;
   onTimeRangeChange?: (range: TimeRange | null) => void;
   onScoreState?: (ss: ScoreState | null) => void;
+  selectedScope?: string;
+  onScopeChange?: (scope: string) => void;
+  scopeRows?: ScopedTimelineRow[];
 }) {
   const [scoreState, setScoreState] = useState<ScoreState | null>(null);
   const [loading, setLoading] = useState(false);
@@ -186,7 +192,7 @@ export function AnomalyScoreTimeline({
           reorderWindow ?? config.anomaly_reordering_window_secs ?? DEFAULT_REORDER_WINDOW_SECS;
         config.late_anomaly_behavior = lateBehavior ?? config.late_anomaly_behavior ?? 'clamp';
       }
-      return api.replayScores(config, timeMode);
+      return api.replayScores(config, timeMode, selectedScope);
     });
     request
       .then(st => {
@@ -202,7 +208,7 @@ export function AnomalyScoreTimeline({
         if (requestID === requestIDRef.current) setLoading(false);
       });
     return () => { requestIDRef.current += 1; };
-  }, [scenarioDataVersion, timeMode, reorderWindow, lateBehavior, onScoreState]);
+  }, [scenarioDataVersion, timeMode, reorderWindow, lateBehavior, selectedScope, onScoreState]);
 
   const allBuckets = scoreState?.buckets ?? [];
   const allEvents = scoreState?.events ?? [];
@@ -430,6 +436,35 @@ export function AnomalyScoreTimeline({
       </div>
 
       <div className="flex items-center gap-3 mb-3 flex-wrap">
+        {onScopeChange && (
+          <div className="flex items-center gap-1.5 mr-2">
+            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Scope</span>
+            <div className="relative group">
+              <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full border border-slate-600 text-[9px] text-slate-400 cursor-help">
+                ?
+              </span>
+              <div className="hidden group-hover:block absolute left-0 top-5 z-20 w-72 p-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] text-slate-300 shadow-xl space-y-1">
+                <div><span className="text-slate-200 font-medium">Global:</span> All anomalies combined (legacy global scorer).</div>
+                <div><span className="text-slate-200 font-medium">Host:</span> Host-level metrics deduplicated by metric name.</div>
+                <div><span className="text-slate-200 font-medium">Workload:</span> Untagged workload/container metrics and logs.</div>
+                <div><span className="text-slate-200 font-medium">service:&lt;name&gt;:</span> Anomalies for that specific service.</div>
+              </div>
+            </div>
+            <select
+              value={selectedScope}
+              onChange={(e) => onScopeChange(e.target.value)}
+              className="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+            >
+              <option value="global">Global (all anomalies)</option>
+              {scopeRows.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.kind === 'service' ? `service:${row.label}` : row.label} ({row.anomaly_count}
+                  {row.max_level === 2 ? ' · High' : row.max_level === 1 ? ' · Med' : ''})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Timing</span>
         <div className="inline-flex rounded-md border border-slate-600 overflow-hidden">
           <button

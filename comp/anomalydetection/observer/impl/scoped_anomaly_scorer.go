@@ -164,6 +164,11 @@ var (
 )
 
 func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
+	return NewScopedAnomalyScorer(cfg)
+}
+
+// NewScopedAnomalyScorer creates a scoped anomaly scorer router for live or testbench replay.
+func NewScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
 	cfg.Scorer.CorrelationEvents = false
 	cfg.Scorer.Logs = false
 	cfg.Scorer.MaxBuckets = -1
@@ -217,6 +222,11 @@ func hasWorkloadTagPrefix(tag string) bool {
 }
 
 func classifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
+	return ClassifyAnomalyScope(anomaly, checkWorkloadTags)
+}
+
+// ClassifyAnomalyScope classifies an anomaly into service, workload, host, or ignored.
+func ClassifyAnomalyScope(anomaly observerdef.Anomaly, checkWorkloadTags bool) (severityeventsdef.ScopeKind, string, bool) {
 	if strings.HasPrefix(anomaly.Source.Name, "datadog.") {
 		return 0, "", true
 	}

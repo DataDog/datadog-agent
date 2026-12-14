@@ -404,6 +404,31 @@ export interface ScoreState {
   outside_window_count?: number;
 }
 
+export interface ScopedTimelineInterval {
+  start: number;
+  end: number;
+  level: number;
+}
+
+export interface ScopedTimelineRow {
+  id: string;
+  kind: 'host' | 'workload' | 'service';
+  label: string;
+  anomaly_count: number;
+  medium_secs: number;
+  high_secs: number;
+  max_level: number;
+  intervals?: ScopedTimelineInterval[];
+  historical_high_timestamps?: number[];
+}
+
+export interface ScopedTimelineResponse {
+  available: boolean;
+  timeline_start: number;
+  timeline_end: number;
+  rows: ScopedTimelineRow[];
+}
+
 class ApiClient {
   private async fetch<T>(path: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`${API_BASE}${path}`, options);
@@ -535,8 +560,16 @@ class ApiClient {
     return this.fetch('/scores/config');
   }
 
-  async replayScores(config: ScorerConfig, mode?: string): Promise<ScoreState> {
+  async replayScores(config: ScorerConfig, mode?: string, scope?: string): Promise<ScoreState> {
     return this.fetch('/scores/replay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...config, mode, scope }),
+    });
+  }
+
+  async getScopedTimeline(config: ScorerConfig, mode?: string): Promise<ScopedTimelineResponse> {
+    return this.fetch('/scores/scoped', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...config, mode }),

@@ -35,6 +35,7 @@ type anomalyAPIStateView struct {
 	meta        observerdef.SeriesMeta
 	series      observerdef.Series
 	anomaly     observerdef.Anomaly
+	anomalies   []observerdef.Anomaly
 	correlation observerdef.ActiveCorrelation
 	scorer      observerimpl.ScorerHistory
 }
@@ -47,6 +48,9 @@ func (v anomalyAPIStateView) GetSeriesRange(observerdef.SeriesRef, int64, int64,
 }
 func (v anomalyAPIStateView) MaxTimestamp() int64 { return v.anomaly.Timestamp }
 func (v anomalyAPIStateView) Anomalies() []observerdef.Anomaly {
+	if len(v.anomalies) > 0 {
+		return v.anomalies
+	}
 	return []observerdef.Anomaly{v.anomaly}
 }
 func (v anomalyAPIStateView) ListDetectors() []observerimpl.ComponentStateInfo {
@@ -489,4 +493,116 @@ func TestScoresReplayTimingModes(t *testing.T) {
 			t.Fatal("replay did not score the anomaly")
 		})
 	}
+}
+
+func TestMatchesReplayScopeAndMetricDedup(t *testing.T) {
+	hostAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "system.cpu.user",
+			Tags: tagset.CompositeTagsFromSlice([]string{"host:web-1"}),
+		},
+	}
+	workloadAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "container.cpu.usage",
+			Tags: tagset.CompositeTagsFromSlice([]string{"kube_namespace:default"}),
+		},
+	}
+	svcAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "trace.http.request",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout"}),
+		},
+	}
+	ignoredAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "datadog.agent.cpu",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:datadog-agent"}),
+		},
+	}
+
+	require.True(t, matchesReplayScope(hostAnomaly, "global"))
+	require.True(t, matchesReplayScope(hostAnomaly, "host"))
+	require.False(t, matchesReplayScope(hostAnomaly, "workload"))
+	require.False(t, matchesReplayScope(hostAnomaly, "service:checkout"))
+
+	require.True(t, matchesReplayScope(workloadAnomaly, "workload"))
+	require.False(t, matchesReplayScope(workloadAnomaly, "host"))
+
+	require.True(t, matchesReplayScope(svcAnomaly, "service:checkout"))
+	require.False(t, matchesReplayScope(svcAnomaly, "service:orders"))
+
+	require.True(t, matchesReplayScope(ignoredAnomaly, "global"))
+	require.False(t, matchesReplayScope(ignoredAnomaly, "host"))
+	require.False(t, matchesReplayScope(ignoredAnomaly, "service:datadog-agent"))
+
+	require.True(t, scopeUsesMetricDedup("host"))
+	require.False(t, scopeUsesMetricDedup("workload"))
+	require.False(t, scopeUsesMetricDedup("global"))
+	require.False(t, scopeUsesMetricDedup("service:checkout"))
+}
+
+func TestHandleScoresScoped(t *testing.T) {
+	hostAnomaly := observerdef.Anomaly{
+		Timestamp: 100,
+		Source: observerdef.SeriesDescriptor{
+			Name: "system.cpu.user",
+			Tags: tagset.CompositeTagsFromSlice([]string{"host:web-1"}),
+		},
+	}
+	workloadAnomaly := observerdef.Anomaly{
+		Timestamp: 105,
+		Source: observerdef.SeriesDescriptor{
+			Name: "container.cpu.usage",
+			Tags: tagset.CompositeTagsFromSlice([]string{"kube_namespace:default"}),
+		},
+	}
+	svcAnomaly := observerdef.Anomaly{
+		Timestamp: 110,
+		Source: observerdef.SeriesDescriptor{
+			Name: "trace.http.request",
+			Tags: tagset.CompositeTagsFromSlice([]string{"service:checkout"}),
+		},
+	}
+
+	api := &BenchAPI{
+		tb: &Bench{
+			debug: anomalyAPIDebugView{
+				state: anomalyAPIStateView{
+					anomalies: []observerdef.Anomaly{hostAnomaly, workloadAnomaly, svcAnomaly},
+					scorer: observerimpl.ScorerHistory{
+						Available: true,
+						Arrivals:  []observerdef.Anomaly{hostAnomaly, workloadAnomaly, svcAnomaly},
+						Advances: []observerimpl.ScorerHistoryAdvance{
+							{DataTime: 100, ArrivalEnd: 1},
+							{DataTime: 105, ArrivalEnd: 2},
+							{DataTime: 110, ArrivalEnd: 3},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/scores/scoped", strings.NewReader(`{"mode":"change-point"}`))
+	api.handleScoresScoped(recorder, req)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var resp scopedTimelineResponse
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.True(t, resp.Available)
+	require.Equal(t, int64(100), resp.TimelineStart)
+	require.Equal(t, int64(110), resp.TimelineEnd)
+	require.Len(t, resp.Rows, 3)
+	require.Equal(t, "host", resp.Rows[0].ID)
+	require.Equal(t, 1, resp.Rows[0].AnomalyCount)
+	require.Equal(t, "workload", resp.Rows[1].ID)
+	require.Equal(t, 1, resp.Rows[1].AnomalyCount)
+	require.Equal(t, "service:checkout", resp.Rows[2].ID)
+	require.Equal(t, 1, resp.Rows[2].AnomalyCount)
 }
