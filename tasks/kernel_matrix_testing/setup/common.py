@@ -1,6 +1,5 @@
 import getpass
 import importlib
-import re
 import shutil
 from pathlib import Path
 
@@ -35,15 +34,10 @@ def get_requirements() -> list[Requirement]:
 class Pulumi(Requirement):
     def _check_user_logged_in(self, ctx: Context) -> RequirementState:
         try:
-            pulumi_about = bazel("run", "@pulumi", "about", capture_output=True)
+            bazel("run", "@pulumi", "whoami")
         except SystemExit:
-            return RequirementState(Status.FAIL, "pulumi is not installed correctly.")
-
-        match = re.search(r"^User +(.*)", pulumi_about, re.MULTILINE)
-        if match is not None and match.group(1) != "Unknown":
-            return RequirementState(Status.OK, "pulumi is installed and logged in.")
-
-        return RequirementState(Status.FAIL, "pulumi is not logged in.")
+            return RequirementState(Status.FAIL, "pulumi is not logged in.")
+        return RequirementState(Status.OK, "pulumi is logged in.")
 
     def check(self, ctx: Context, fix: bool) -> RequirementState:
         login_state = self._check_user_logged_in(ctx)

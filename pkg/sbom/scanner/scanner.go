@@ -315,6 +315,9 @@ func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, img
 	if s.keepPublishedSBOM(request, collector, result, osFallback, errorType) {
 		return
 	}
+	if r, ok := collector.(collectors.ResultRecorder); ok {
+		r.RecordResult(*result)
+	}
 	sendResult(ctx, request.ID(), result, collector)
 	s.handleScanResult(result, collector, request, errorType, osFallback)
 }

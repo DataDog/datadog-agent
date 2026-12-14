@@ -62,9 +62,10 @@ dda inv fakeintake.build
 cd $DATADOG_ROOT/datadog-agent/test/fakeintake
 ```
 
-2. Build and run a new container image
+2. Build and load a new container image, then run it
 
 ```bash
+bazel run //test/fakeintake:load
 docker compose up --force-recreate
 ```
 

@@ -1,9 +1,10 @@
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@libselinux_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license_kind.bzl", "license_kind")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 package(
@@ -26,10 +27,17 @@ package_metadata(
     ),
 )
 
+# libselinux is public domain, which has no SPDX identifier.
+license_kind(
+    name = "public_domain",
+    full_name = "Public domain",
+    identifier = "LicenseRef-public-domain",
+)
+
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/generic:unencumbered"],
-    license_text = "LICENSE",
+    kind = ":public_domain",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 
