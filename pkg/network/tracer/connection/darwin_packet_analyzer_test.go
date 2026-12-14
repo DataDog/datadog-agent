@@ -505,9 +505,6 @@ func TestDarwinPacketAnalyzerRangeLimitStopsClassify(t *testing.T) {
 	require.Equal(t, before, classifyCount())
 }
 
-// TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments sends 8 KB per direction in small segments, as interactive
-// protocols do, and checks how often each prefix is classified: a TLS hello a few times, and other data at most
-// darwinSegmentLimit times, while the tags still come out right.
 // TestDarwinPacketAnalyzerClassifyBoundedForWindowMoves sends ClientHellos at ever lower sequence numbers on a flow
 // without a SYN. Each one moves the window down and starts its classification over, so only the lifetime limit of
 // 2*darwinSegmentLimit runs per direction bounds them.
@@ -529,6 +526,9 @@ func TestDarwinPacketAnalyzerClassifyBoundedForWindowMoves(t *testing.T) {
 	require.Equal(t, 2*darwinSegmentLimit, state.classifyCount)
 }
 
+// TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments sends 8 KB per direction in small segments, as interactive
+// protocols do, and checks how often each prefix is classified: a TLS hello a few times, and other data at most
+// darwinSegmentLimit times, while the tags still come out right.
 func TestDarwinPacketAnalyzerClassifyBoundedForSmallSegments(t *testing.T) {
 	sendAll := func(analyzer *darwinPacketAnalyzer, cookie uint64, outgoing bool, data []byte, size int) darwinPacketAnalysis {
 		var analysis darwinPacketAnalysis

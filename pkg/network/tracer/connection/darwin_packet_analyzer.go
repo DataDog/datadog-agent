@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/bits"
+	"slices"
 	"sync"
 
 	"github.com/google/gopacket/layers"
@@ -402,32 +403,27 @@ func (a *darwinPrefixAssembler) covers(lo, hi int) bool {
 // insert adds a range, merging the ranges it overlaps or touches. Past darwinSegmentLimit ranges, it drops the last.
 // It reports whether the added range was kept.
 func (a *darwinPrefixAssembler) insert(added darwinPrefixRange) bool {
-	ranges := make([]darwinPrefixRange, 0, len(a.ranges)+1)
-	index := -1 // where the added range, merged with those it touches, is in ranges
-	for _, r := range a.ranges {
-		switch {
-		case r.hi < added.lo:
-			ranges = append(ranges, r)
-		case added.hi < r.lo:
-			if index < 0 {
-				index = len(ranges)
-				ranges = append(ranges, added)
-			}
-			ranges = append(ranges, r)
-		default:
-			added.lo, added.hi = min(added.lo, r.lo), max(added.hi, r.hi)
-		}
+	// The ranges are sorted and neither overlap nor touch, so those added touches are ranges[first:last].
+	first := 0
+	for first < len(a.ranges) && a.ranges[first].hi < added.lo {
+		first++
 	}
-	if index < 0 {
-		index = len(ranges)
-		ranges = append(ranges, added)
+	last := first
+	for last < len(a.ranges) && a.ranges[last].lo <= added.hi {
+		last++
 	}
-	if len(ranges) > darwinSegmentLimit {
-		ranges = ranges[:darwinSegmentLimit]
+	if first < last {
+		added.lo, added.hi = min(added.lo, a.ranges[first].lo), max(added.hi, a.ranges[last-1].hi)
+		a.ranges[first] = added
+		a.ranges = slices.Delete(a.ranges, first+1, last)
+	} else {
+		a.ranges = slices.Insert(a.ranges, first, added)
+	}
+	if len(a.ranges) > darwinSegmentLimit {
+		a.ranges = a.ranges[:darwinSegmentLimit]
 		a.truncated = true
 	}
-	a.ranges = ranges
-	return index < darwinSegmentLimit
+	return first < darwinSegmentLimit
 }
 
 // bytes returns the contiguous bytes assembled from the start of the window.
