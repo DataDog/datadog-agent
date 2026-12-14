@@ -43,6 +43,12 @@ type Replacer struct {
 	// Especially in single-line replacers, this can be used to limit the contexts where an otherwise
 	// very broad Regex is actually replaced.
 	Hints []string
+	// hintsIgnoreCase makes the search for Hints, then given in lower case, ignore case, for a Regex that does
+	hintsIgnoreCase bool
+	// replFuncKeepingENC, if set, is called instead of ReplFunc with the matched bytes, and whether to leave their
+	// ENC[] patterns as they are. A match holding one is then still replaced when ENC[] patterns are preserved, for
+	// matches that hold more than the secrets they mask.
+	replFuncKeepingENC func(b []byte, keepENC bool) []byte
 	// Repl is the text to replace the substring matching Regex.  It can use the regexp package's
 	// replacement characters ($1, etc.) (see regexp#Regexp.ReplaceAll).
 	Repl []byte
@@ -316,6 +322,9 @@ func (c *Scrubber) scrub(data []byte, replacers []Replacer, isSingleLineReplacer
 		if containsHint(data, repl, &hintAnswers) {
 			data = repl.Regex.ReplaceAllFunc(data, func(match []byte) []byte {
 				changed = true
+				if repl.replFuncKeepingENC != nil {
+					return repl.replFuncKeepingENC(match, isSingleLineReplacer && c.preserveENC)
+				}
 				if isSingleLineReplacer && c.preserveENC && containsValidENC(match) {
 					return match
 				}
@@ -341,7 +350,7 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 	}
 	found := false
 	for _, hint := range repl.Hints {
-		if bytes.Contains(data, []byte(hint)) {
+		if repl.hintsIgnoreCase && containsFold(data, hint) || !repl.hintsIgnoreCase && bytes.Contains(data, []byte(hint)) {
 			found = true
 			break
 		}
@@ -353,6 +362,48 @@ func containsHint(data []byte, repl Replacer, hintAnswers *[maxHintSlots]int8) b
 		}
 	}
 	return found
+}
+
+// containsFold tells if data holds hint, a lower case ASCII string, in any case. It looks for the first character of
+// hint in either case with bytes.IndexByte, which is fast, and compares the rest only there.
+func containsFold(data []byte, hint string) bool {
+	if hint == "" {
+		return true
+	}
+	lower, upper := hint[0], hint[0]
+	if 'a' <= lower && lower <= 'z' {
+		upper = lower - 'a' + 'A'
+	}
+	for len(data) >= len(hint) {
+		i := bytes.IndexByte(data, lower)
+		if upper != lower {
+			if j := bytes.IndexByte(data, upper); j >= 0 && (i < 0 || j < i) {
+				i = j
+			}
+		}
+		if i < 0 || len(data)-i < len(hint) {
+			return false
+		}
+		if equalFoldASCII(data[i+1:i+len(hint)], hint[1:]) {
+			return true
+		}
+		data = data[i+1:]
+	}
+	return false
+}
+
+// equalFoldASCII tells if b equals lower, a lower case ASCII string, in any case
+func equalFoldASCII(b []byte, lower string) bool {
+	for i := 0; i < len(lower); i++ {
+		c := b[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // IsEnc returns true is the string match the 'ENC[...]' format
