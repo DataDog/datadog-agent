@@ -25,7 +25,7 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+// Returns the TLS tags for an already-normalized tuple, or NULL if there are none.
 static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
@@ -33,12 +33,6 @@ static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_
     }
     wrapper->updated = bpf_ktime_get_ns();
     return wrapper;
-}
-
-static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
-    conn_tuple_t normalized_tup = *tuple;
-    normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
 }
 
 static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {
@@ -49,20 +43,22 @@ static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normali
 // Returns the TLS tags for an already-normalized tuple, creating an empty entry if there isn't one.
 // There's deliberately no wrapper that normalizes the tuple: it would be unused, which fails runtime compilation
 // against kernel headers whose `inline` doesn't imply __maybe_unused (e.g. CentOS 7's 3.10).
-static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
-    tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-    if (!tags) {
+static __always_inline tls_info_wrapper_t* __get_or_create_tls_enhanced_tags_wrapper(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+    if (!wrapper) {
         tls_info_wrapper_t empty_tags_wrapper = {};
         empty_tags_wrapper.updated = bpf_ktime_get_ns();
 
         bpf_map_update_with_telemetry(tls_enhanced_tags, normalized_tup, &empty_tags_wrapper, BPF_ANY);
-        tls_info_wrapper_t *wrapper_ptr = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
-        if (!wrapper_ptr) {
-            return NULL;
-        }
-        tags = &wrapper_ptr->info;
+        wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     }
-    return tags;
+    return wrapper;
+}
+
+// Like __get_or_create_tls_enhanced_tags_wrapper, returning only the tags.
+static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_or_create_tls_enhanced_tags_wrapper(normalized_tup);
+    return wrapper ? &wrapper->info : NULL;
 }
 
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
