@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	metricspb "github.com/DataDog/agent-payload/v5/gogen"
 	agentmodel "github.com/DataDog/agent-payload/v5/process"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
@@ -180,6 +181,10 @@ func (s *aixFunctionalSuite) SetupSuite() {
 		map[string]any{"Path": aixLogPath, "Service": aixLogService})
 
 	configureAndStartAIXAgent(s.T(), s.Env(), aixFixture(s.T(), "datadog_functional.yaml", nil))
+
+	// the earlier suites and the agent startup already sent payloads: start
+	// with a clean fakeintake so each test only sees its own
+	require.NoError(s.T(), s.Env().FakeIntake.Client().FlushServerAndResetAggregators(), "clearing the fakeintake payloads")
 }
 
 func (s *aixFunctionalSuite) TestMetrics() {
@@ -220,6 +225,13 @@ func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("aix.custom.metric", client.WithMetricValueHigherThan(0))
 		require.NoError(c, err, "filtering the custom metric")
 		require.NotEmpty(c, m, "no aix.custom.metric received")
+		// the gauge is submitted once, with value 123
+		found := slices.ContainsFunc(m, func(series *aggregator.MetricSeries) bool {
+			return slices.ContainsFunc(series.Points, func(point *metricspb.MetricPayload_MetricPoint) bool {
+				return point.Value == 123
+			})
+		})
+		require.True(c, found, "no aix.custom.metric point with value 123")
 	}, 1*time.Minute, 10*time.Second, "custom dogstatsd metric should arrive in fakeintake")
 }
 
@@ -307,7 +319,14 @@ func (s *aixFunctionalSuite) TestCustomPythonCheck() {
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("custom.aix.check", client.WithMetricValueHigherThan(0))
 		require.NoError(c, err, "filtering the custom check metric")
-		require.NotEmpty(c, m, "no custom.aix.check metric received")
+		require.NotEmpty(c, m, "no custom.aix.check received")
+		// the check gauges the metric at 42
+		found := slices.ContainsFunc(m, func(series *aggregator.MetricSeries) bool {
+			return slices.ContainsFunc(series.Points, func(point *metricspb.MetricPayload_MetricPoint) bool {
+				return point.Value == 42
+			})
+		})
+		require.True(c, found, "no custom.aix.check point with value 42")
 	}, 2*time.Minute, 15*time.Second, "custom python check metric should arrive in fakeintake")
 }
 

@@ -41,7 +41,6 @@ tests_aix-ppc64-e2e:
     - bff_files=("$CI_PROJECT_DIR"/datadog-agent-*.aix.ppc64.bff)
     - if [ "${#bff_files[@]}" -ne 1 ]; then echo "Expected exactly one AIX BFF artifact, found ${#bff_files[@]}" >&2; exit 1; fi
     - BFF="${bff_files[0]}"
-
     # publish the pipeline package to the staging bucket's dev channel
     - name="$(basename "$BFF" .aix.ppc64.bff)"
     - ver_build="${name#datadog-agent-}"
@@ -57,6 +56,19 @@ tests_aix-ppc64-e2e:
 
     - 'echo "=== AIX e2e: running the AIX suites (package $AIX_TEST_VERSION-$AIX_TEST_BUILD) ==="'
     - dda inv -- -e new-e2e-tests.run --targets $TARGETS --run 'TestAix' --timeout 25m --junit-tar "junit-${CI_JOB_ID}.tgz" ${EXTRA_PARAMS}
+  after_script:
+    # Guardrail: remove any agent install left on the VM, even after a failed
+    # suite, so the next job starts from a clean host. after_script runs in a
+    # fresh shell: re-fetch the connection details, the key file persists.
+    - export AIX_HOST="$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SITEOX_AIX_CI_RUNNER hostname)"
+    - export AIX_PORT="$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SITEOX_AIX_CI_RUNNER port)"
+    - export AIX_USER="$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SITEOX_AIX_CI_RUNNER user)"
+    - |
+      ssh -i ~/.ssh/aix_ci_key -p "$AIX_PORT" "$AIX_USER@$AIX_HOST" '
+        stopsrc -g datadog-agent || true
+        installp -u datadog-agent || true
+        rm -rf /opt/datadog-agent /etc/datadog-agent /var/log/datadog /var/run/datadog /var/log/aix-e2e.log
+      ' || true
   artifacts:
     expire_in: 2 weeks
     when: always
