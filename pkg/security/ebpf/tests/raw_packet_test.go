@@ -24,12 +24,17 @@ import (
 const (
 	// Len tailCallInsts: 4
 	// Len headerInsts: 14
-	// Len filterInsts: 36
+	// Len filterInsts: 42
 	// Len footerInsts: 8
-	instLen = 62
+	instLen = 68
 )
 
 func testRawPacketFilter(t *testing.T, filters []rawpacket.Filter, progName string, expRetCode int64, expProgNum int, opts rawpacket.ProgOpts, catchCompilerError bool) {
+	testRawPacketFilterWithSender(t, filters, progName, expRetCode, expProgNum, opts, catchCompilerError, "")
+}
+
+// testRawPacketFilterWithSender uses the sender program, or a program returning 255 if empty
+func testRawPacketFilterWithSender(t *testing.T, filters []rawpacket.Filter, progName string, expRetCode int64, expProgNum int, opts rawpacket.ProgOpts, catchCompilerError bool, sender string) {
 	var ctx baloum.StdContext
 
 	vm := newVM(t)
@@ -63,16 +68,28 @@ func testRawPacketFilter(t *testing.T, filters []rawpacket.Filter, progName stri
 		assert.Nil(t, err, "map update error")
 	}
 
-	// override the TCRawPacketParserSenderKey program with a test program
-	sendProgSpec := ebpf.ProgramSpec{
-		Type: ebpf.SchedCLS,
-		Instructions: asm.Instructions{
-			asm.Mov.Imm(asm.R0, 255), // put 2 as a success return value
-			asm.Return(),
-		},
-		License: "GPL",
+	var sendProgFD uint32
+	if sender != "" {
+		progSpec, ok := vm.Spec.Programs[sender]
+		if !ok {
+			t.Fatalf("program %s not found", sender)
+		}
+		// baloum only tail calls into programs of the type of the running one
+		progSpec.Type = ebpf.SchedCLS
+		sendProgFD, err = vm.LoadProgram(progSpec.SectionName)
+		assert.Nil(t, err, "sender program not loaded")
+	} else {
+		// override the TCRawPacketParserSenderKey program with a test program
+		sendProgSpec := ebpf.ProgramSpec{
+			Type: ebpf.SchedCLS,
+			Instructions: asm.Instructions{
+				asm.Mov.Imm(asm.R0, 255), // put 2 as a success return value
+				asm.Return(),
+			},
+			License: "GPL",
+		}
+		sendProgFD = vm.AddProgram(&sendProgSpec)
 	}
-	sendProgFD := vm.AddProgram(&sendProgSpec)
 
 	_, err = routerMap.Update(probes.TCRawPacketSenderKey, sendProgFD, baloum.BPF_ANY)
 	assert.Nil(t, err, "map update error")
@@ -286,6 +303,64 @@ func TestRawPacketFilters(t *testing.T) {
 			},
 		}
 		testRawPacketFilter(t, filters, "test/raw_packet_bpfdoor_magic_number", 255, 1, rawpacket.DefaultProgOpts(), true)
+	})
+}
+
+func TestRawPacketFilterIndex(t *testing.T) {
+	// returns 100 + the index of the matching filter
+	const sender = "raw_packet_filter_index_sender"
+
+	// both filters match the test packet
+	filters := []rawpacket.Filter{
+		{
+			RuleID:    "port",
+			BPFFilter: "tcp dst port 5555",
+		},
+		{
+			RuleID:    "syn",
+			BPFFilter: "tcp[tcpflags] == tcp-syn",
+		},
+	}
+
+	t.Run("first-match", func(t *testing.T) {
+		testRawPacketFilterWithSender(t, filters, "test/raw_packet_tail_calls", 100, 1, rawpacket.DefaultProgOpts(), true, sender)
+	})
+
+	t.Run("next-filter", func(t *testing.T) {
+		testRawPacketFilterWithSender(t, filters, "test/raw_packet_next_filter", 101, 1, rawpacket.DefaultProgOpts(), true, sender)
+	})
+
+	t.Run("next-filter-ko", func(t *testing.T) {
+		filters := []rawpacket.Filter{
+			{
+				RuleID:    "syn",
+				BPFFilter: "tcp[tcpflags] == tcp-syn",
+			},
+			{
+				RuleID:    "ko",
+				BPFFilter: "tcp dst port 6666",
+			},
+		}
+		testRawPacketFilterWithSender(t, filters, "test/raw_packet_next_filter", probes.TCActUnspec, 1, rawpacket.DefaultProgOpts(), true, sender)
+	})
+
+	t.Run("next-filter-tail-call", func(t *testing.T) {
+		filters := []rawpacket.Filter{
+			{
+				RuleID:    "ok1",
+				BPFFilter: "tcp dst port 5555 and tcp[tcpflags] == tcp-syn",
+			},
+			{
+				RuleID:    "ok2",
+				BPFFilter: "tcp dst port 5555 and tcp[tcpflags] == tcp-syn",
+			},
+		}
+
+		// one filter per program
+		opts := rawpacket.DefaultProgOpts()
+		opts.NopInstLen = opts.MaxProgSize - instLen
+
+		testRawPacketFilterWithSender(t, filters, "test/raw_packet_next_filter", 101, 2, opts, true, sender)
 	})
 }
 

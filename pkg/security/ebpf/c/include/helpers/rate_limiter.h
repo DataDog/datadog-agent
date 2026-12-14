@@ -33,11 +33,11 @@ static __always_inline u8 rate_limiter_allow_apply(struct rate_limiter_ctx *rate
     return (allow);
 }
 
-static __always_inline u8 global_limiter_allow(u32 key, u16 rate, u16 should_count) {
+static __always_inline u8 array_limiter_allow(void *limiters, u32 key, u16 rate, u16 should_count) {
     u64 now = bpf_ktime_get_ns();
 
-    struct rate_limiter_ctx *rate_ctx_p = bpf_map_lookup_elem(&global_rate_limiters, &key);
-    if (!rate_ctx_p) { // should never happen since global_rate_limiters is an array map
+    struct rate_limiter_ctx *rate_ctx_p = bpf_map_lookup_elem(limiters, &key);
+    if (!rate_ctx_p) { // should never happen since limiters is an array map
         return 0;
     }
 
@@ -48,6 +48,10 @@ static __always_inline u8 global_limiter_allow(u32 key, u16 rate, u16 should_cou
     }
 
     return rate_limiter_allow_apply(rate_ctx_p, rate, now, should_count);
+}
+
+static __always_inline u8 global_limiter_allow(u32 key, u16 rate, u16 should_count) {
+    return array_limiter_allow(&global_rate_limiters, key, rate, should_count);
 }
 
 static __always_inline u8 pid_rate_limiter_allow(u16 rate, u16 should_count) {

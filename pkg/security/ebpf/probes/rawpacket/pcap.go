@@ -32,10 +32,12 @@ const (
 
 	// raw packet data, see kernel definition
 	// pahole /opt/datadog-agent/embedded/share/system-probe/ebpf/runtime-security-syscall-wrapper.o -y raw_packet_event_t -E --structs -V
-	// Layout: kevent_t[0:16] + process_context_t[16:64] + span_context_t[64:96] + go_labels_context_t[96:104] + cgroup_context_t[104:120] + network_device_context_t[120:128] + len[128:132] + data[132:]
-	structRawPacketEventPidOffset      = 16
-	structRawPacketEventCgroupIdOffset = 104
-	structRawPacketEventDataOffset     = 132
+	// Layout: kevent_t[0:16] + process_context_t[16:64] + span_context_t[64:96] + go_labels_context_t[96:104] + cgroup_context_t[104:120] + network_device_context_t[120:128] + len[128:132] + data[132:388] + filter_index[388:392] + next_filter[392:396]
+	structRawPacketEventPidOffset         = 16
+	structRawPacketEventCgroupIdOffset    = 104
+	structRawPacketEventDataOffset        = 132
+	structRawPacketEventFilterIndexOffset = 388
+	structRawPacketEventNextFilterOffset  = 392
 
 	// payload size
 	structRawPacketEventDataSize = 256
@@ -63,6 +65,7 @@ type ProgOpts struct {
 	tailCallMapFd         int
 	hasGetCurrentCgroupId bool
 	dropStatsMapFd        int
+	trackFilterIndex      bool
 }
 
 // DefaultProgOpts default options
@@ -169,17 +172,33 @@ func FilterToInsts(index int, filter Filter, opts ProgOpts) (asm.Instructions, e
 
 	// Initialize labels
 	mismatchLabel := fmt.Sprintf("mismatch_%d_", index)
-	afterDropStatsLabel := fmt.Sprintf("after_drop_stat_%d", index)
+	afterMatchStubLabel := fmt.Sprintf("after_match_stub_%d", index)
 	matchLabel := opts.onMatchLabel
 	mismatchTail := asm.Instructions{
 		asm.Mov.Imm(asm.R4, 0).WithSymbol(mismatchLabel),
 	}
 	skipLabel := mismatchLabel
 
-	// Change labels if it's a drop filter with drop stats
+	var matchStub asm.Instructions
 	if useDropStats {
 		matchLabel = fmt.Sprintf("inc_drop_stat_%d", index)
-		skipLabel = afterDropStatsLabel
+		matchStub = dropStatsIncrementInsts(index, opts.dropStatsMapFd, opts.onMatchLabel)
+	} else if opts.trackFilterIndex {
+		matchLabel = fmt.Sprintf("track_filter_index_%d", index)
+		matchStub = asm.Instructions{
+			asm.StoreImm(opts.eventPtrReg, structRawPacketEventFilterIndexOffset, int64(index), asm.Word).WithSymbol(matchLabel),
+			asm.Ja.Label(opts.onMatchLabel),
+		}
+
+		// skip the filters whose budget raw_packet_sender already found spent for this packet
+		insts = append(asm.Instructions{
+			asm.LoadMem(cbpfcOpts.Result, opts.eventPtrReg, structRawPacketEventNextFilterOffset, asm.Word),
+			asm.JGT.Imm(cbpfcOpts.Result, int32(index), afterMatchStubLabel),
+		}, insts...)
+	}
+
+	if matchStub != nil {
+		skipLabel = afterMatchStubLabel
 		mismatchTail = asm.Instructions{
 			asm.Ja.Label(skipLabel),
 		}
@@ -223,7 +242,7 @@ func FilterToInsts(index int, filter Filter, opts ProgOpts) (asm.Instructions, e
 			asm.JEq.Reg(asm.R7, asm.R4, matchLabel),
 		)
 		insts = append(insts, mismatchTail...)
-	} else if useDropStats {
+	} else if matchStub != nil {
 		insts = append(insts,
 			asm.JEq.Imm(cbpfcOpts.Result, 0, skipLabel).WithSymbol(resultLabel),
 			asm.Ja.Label(matchLabel),
@@ -234,9 +253,9 @@ func FilterToInsts(index int, filter Filter, opts ProgOpts) (asm.Instructions, e
 		)
 	}
 
-	if useDropStats {
-		insts = append(insts, dropStatsIncrementInsts(index, opts.dropStatsMapFd, opts.onMatchLabel)...)
-		insts = append(insts, asm.Mov.Imm(asm.R4, 0).WithSymbol(afterDropStatsLabel)) // nop instruction, just hold the symbol
+	if matchStub != nil {
+		insts = append(insts, matchStub...)
+		insts = append(insts, asm.Mov.Imm(asm.R4, 0).WithSymbol(afterMatchStubLabel)) // nop instruction, just hold the symbol
 	}
 
 	return insts, nil
@@ -349,6 +368,7 @@ func FiltersToProgramSpecs(rawPacketEventMapFd, clsRouterMapFd int, filters []Fi
 	}
 
 	opts.tailCallMapFd = clsRouterMapFd
+	opts.trackFilterIndex = true
 
 	headerInsts := getHeaderInsts(rawPacketEventMapFd, opts)
 
