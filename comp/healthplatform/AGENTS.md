@@ -25,7 +25,7 @@ Path B — external reporters (direct)                                          
 
 > **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, record the change and return without waiting; a single worker applies the pending changes in call order, merging a repeated report into the pending one (see `store/impl/pending.go`). Changes to issues the store holds, or resolved within the last day, are only dropped while the store stops. Reports of new issues are bounded per `IssueType`, whatever their ID (overridable with a `NewIssueLimits` map keyed by issue type), and in total, and resolutions that may change nothing (unknown issue, or repeating a pending resolution) have a bound of their own: over a bound, `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
 
-Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
+Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`. Remote agents such as system-probe publish `HealthIssueReport` snapshots containing the issue name, context and tags; their templates must be registered in the Core Agent, which owns issue construction and IDs.
 
 Sub-package roles:
 
@@ -109,7 +109,7 @@ When the issue is detected externally and the external component calls both `Bui
 | `BUILD.bazel` | Bazel build definition | Yes |
 | `module.go` / `Module()` | Module registration | **No** — skip entirely |
 
-The package does **not** provide an Fx issue module in `bundle.go`. External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported — each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
+An issue used only by direct reporters does **not** need an Fx issue module in `bundle.go`. External reporters import the package directly to access `IssueName`, `IssueID`, and `BuildIssue`. When the same issue is also sent as an `IssueReport` through the runner, register its template with both built-in checks returning `nil`, even if other issues in its package use only direct reporting. For example, `gpuenvironment` registers its system-probe data issue so direct and remote reporters share the same remediation. Multiple issue types sharing a package (e.g. annotation + template errors in `ad-misconfiguration`) are supported — each gets its own `<type>_issue.go` file with its own constants and `BuildIssue` struct; shared helpers live in `<type>_issue.go` of the primary type or a dedicated shared file.
 
 ---
 
@@ -230,7 +230,7 @@ The one sanctioned exception: pre-populate `IssueNames` with *other* modules' is
 
 ## Registration (Path A only)
 
-> Skip this section entirely for Path B issue packages — they do not contribute to the issue group.
+> Skip this section for issues used only by Path B reporters; shared runner templates still contribute to the issue group.
 
 ```go
 type Requires struct {
@@ -402,7 +402,7 @@ Check whether the diff touches `comp/healthplatform/issues/` or any call site th
 ### Path / layout checks
 
 - [ ] If the issue uses Path A (runner-mediated): `module.go` exposes `Module()` providing a `group:"healthplatform_issue"` member and `bundle.go` includes it
-- [ ] If the issue uses Path B (direct reporter): no `module.go`, no Fx issue module in the bundle
+- [ ] If the issue uses only Path B (direct reporter): no Fx issue module is needed; register a template when runner reporters also use the issue
 - [ ] `BuildIssue` does **not** set `issue.Id` (Path A) — the runner sets it. Path B callers set it before `store.ReportIssue`
 - [ ] Test file asserts `assert.Empty(t, issue.Id)` inside `BuildIssue` tests (Path A) or that `Id` is non-empty before `store.ReportIssue` (Path B)
 

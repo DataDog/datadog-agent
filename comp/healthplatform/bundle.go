@@ -32,6 +32,7 @@ import (
 	admisconfig "github.com/DataDog/datadog-agent/comp/healthplatform/issues/ad-misconfiguration"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/admissionprobe"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/docker"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpupodresources"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidconfig"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/invalidsysprobeconfig"
@@ -75,6 +76,7 @@ func Bundle(options ...Option) fxutil.BundleOptions {
 	return fxutil.Bundle(
 		admissionprobe.Module(),
 		docker.Module(),
+		gpuenvironment.Module(),
 		gpupodresources.Module(),
 		invalidconfig.Module(),
 		invalidsysprobeconfig.Module(),

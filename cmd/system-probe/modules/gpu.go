@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +24,10 @@ import (
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	"github.com/DataDog/datadog-agent/pkg/config/env"
+	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/uprobes"
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
@@ -45,6 +48,7 @@ import (
 func init() { registerModule(GPUMonitoring) }
 
 var _ module.Module = &GPUMonitoringModule{}
+var _ module.HealthReporter = &GPUMonitoringModule{}
 
 // processEventConsumer is a global variable that holds the process event consumer, created in the eventmonitor module
 // Note: In the future we should have a better way to handle dependencies between modules
@@ -85,8 +89,9 @@ var GPUMonitoring = &module.Factory{
 			}
 		}
 
-		var p *gpu.Probe
+		var p gpuProbe
 		var driverEventSubscriber driverEventSubscriber
+		var driverEventStartupErr error
 		var err error
 		if c.EnableEBPFProbes {
 			ebpfConfig := ebpf.NewConfig()
@@ -109,17 +114,20 @@ var GPUMonitoring = &module.Factory{
 				QueueSize: driverEventQueueSize,
 			})
 			if err != nil {
+				driverEventStartupErr = err
 				log.Errorf("unable to start GPU driver event subscriber: %v", err)
 			} else {
 				driverEventSubscriber = subscriber
 			}
 		} else if c.DriverEventsEnabled {
+			driverEventStartupErr = deviceCacheRefreshErr
 			log.Errorf("unable to start GPU driver event subscriber due to device cache refresh error %v", deviceCacheRefreshErr)
 		}
 
 		mod := &GPUMonitoringModule{
 			Probe:                 p,
 			driverEventSubscriber: driverEventSubscriber,
+			driverEventStartupErr: driverEventStartupErr,
 			prmHandler: prm.NewHandler(func(uuid string) (prm.Device, error) {
 				// Gate the device access: the release monitor can shut NVML
 				// down concurrently with an active PRM request.
@@ -130,11 +138,15 @@ var GPUMonitoring = &module.Factory{
 				return deviceCache.GetByUUID(uuid)
 			}),
 			cfg:           c,
+			coreConfig:    deps.CoreConfig,
 			contextCancel: cancel,
 			context:       ctx,
 			deviceCache:   deviceCache,
 			leaseDone:     make(chan struct{}),
 			migGrSamples:  map[string]migGrSample{},
+		}
+		if driverEventStartupErr != nil {
+			mod.recordSourceResult(gpuenvironment.SystemProbeSourceDriverEvents, driverEventStartupErr)
 		}
 		// The release monitor lives on the module (not the probe) and runs
 		// in every mode: PRM requests, driver events and the eBPF probe all
@@ -145,14 +157,19 @@ var GPUMonitoring = &module.Factory{
 	NeedsEBPF: func() bool {
 		return gpuconfig.New().EnableEBPFProbes
 	},
+	LoadErrorHealthReports: gpuLoadErrorHealthReports,
 }
 
 // GPUMonitoringModule is a module for GPU monitoring
 type GPUMonitoringModule struct {
-	*gpu.Probe
+	Probe                 gpuProbe
 	driverEventSubscriber driverEventSubscriber
+	driverEventStartupErr error
+	healthMu              sync.Mutex
+	sourceFailures        gpuenvironment.SourceFailureTracker
 	prmHandler            *prm.Handler
 	cfg                   *gpuconfig.Config
+	coreConfig            pkgconfigmodel.Reader
 	context               context.Context    // Context associated with the module
 	contextCancel         context.CancelFunc // Cancel function associated with the context
 	deviceCache           ddnvml.DeviceCache // deviceCache is the module's cache in every mode (the probe's in eBPF mode)
@@ -211,9 +228,106 @@ func (t *GPUMonitoringModule) dropMigGrSamples(free bool) {
 	clear(t.migGrSamples)
 }
 
+type gpuProbe interface {
+	GetAndFlush() (*model.GPUStats, error)
+	GetDebugStats() map[string]interface{}
+	CollectConsumedEvents(context.Context, int) ([][]byte, error)
+	ReleaseForNvmlLease()
+	ReacquireForNvmlLease()
+	Close()
+}
+
 type driverEventSubscriber interface {
 	GetAndFlush() ([]model.DriverEvent, error)
+	Err() error
 	Stop()
+}
+
+func (t *GPUMonitoringModule) recordSourceResult(source string, err error) {
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	t.sourceFailures.Record(source, err, time.Now())
+}
+
+func (t *GPUMonitoringModule) recordDriverEventResult(err error) {
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	if err == nil {
+		err = t.driverEventSubscriber.Err()
+	}
+	t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, err, time.Now())
+}
+
+func gpuEnabledHealthSources(cfg *gpuconfig.Config) []string {
+	if cfg == nil || !cfg.Enabled {
+		return nil
+	}
+	var sources []string
+	if cfg.EnableEBPFProbes {
+		sources = append(sources, gpuenvironment.SystemProbeSourceEBPF)
+	}
+	if cfg.PRMEndpointEnabled {
+		sources = append(sources, gpuenvironment.SystemProbeSourcePRM)
+	}
+	if cfg.DriverEventsEnabled {
+		sources = append(sources, gpuenvironment.SystemProbeSourceDriverEvents)
+	}
+	return sources
+}
+
+func gpuHealthReports(failures []gpuenvironment.SystemProbeSourceFailure) []module.HealthReport {
+	if len(failures) == 0 {
+		return nil
+	}
+	return []module.HealthReport{{
+		IssueName: gpuenvironment.SystemProbeDataIssueName,
+		Context:   gpuenvironment.EncodeSourceFailures(failures),
+	}}
+}
+
+func gpuLoadErrorHealthReports(err error) []module.HealthReport {
+	cfg := gpuconfig.New()
+	if err == nil || !cfg.GPUMonitoringEnabled {
+		return nil
+	}
+	var failures []gpuenvironment.SystemProbeSourceFailure
+	for _, source := range gpuEnabledHealthSources(cfg) {
+		failures = append(failures, gpuenvironment.SystemProbeSourceFailure{
+			Source: source, ErrorClass: gpuenvironment.SystemProbeErrorModuleNotLoaded, Error: err.Error(),
+		})
+	}
+	return gpuHealthReports(failures)
+}
+
+// HealthReports returns persistent errors for sources enabled and consumed by the Agent.
+func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport {
+	// Read streamed gpu.enabled updates on every poll; system-probe cannot observe Agent scheduling or Configure results.
+	if t.coreConfig == nil || !t.coreConfig.GetBool("gpu.enabled") {
+		return nil
+	}
+	enabledSources := gpuEnabledHealthSources(t.cfg)
+	if len(enabledSources) == 0 {
+		return nil
+	}
+	t.healthMu.Lock()
+	defer t.healthMu.Unlock()
+	if t.cfg.DriverEventsEnabled {
+		err := t.driverEventStartupErr
+		if t.driverEventSubscriber != nil {
+			err = t.driverEventSubscriber.Err()
+		} else if err == nil {
+			err = errors.New("GPU driver event subscriber failed to start, check the system-probe logs")
+		}
+		t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, err, now)
+	}
+	failures := t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable })
+	var result []gpuenvironment.SystemProbeSourceFailure
+	for _, failure := range failures {
+		if slices.Contains(enabledSources, failure.Source) {
+			result = append(result, failure)
+		}
+	}
+	return gpuHealthReports(result)
 }
 
 // Register registers the GPU monitoring module
@@ -230,6 +344,7 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 		}
 
 		stats, err := t.Probe.GetAndFlush()
+		t.recordSourceResult(gpuenvironment.SystemProbeSourceEBPF, err)
 		if err != nil {
 			log.Errorf("Error getting GPU stats: %v", err)
 			w.WriteHeader(500)
@@ -245,10 +360,17 @@ func (t *GPUMonitoringModule) Register(httpMux *module.Router) error {
 			return
 		}
 		if t.driverEventSubscriber == nil {
-			http.Error(w, "GPU driver event subscriber failed to start, check the system-probe logs", http.StatusServiceUnavailable)
+			const msg = "GPU driver event subscriber failed to start, check the system-probe logs"
+			err := t.driverEventStartupErr
+			if err == nil {
+				err = errors.New(msg)
+			}
+			t.recordSourceResult(gpuenvironment.SystemProbeSourceDriverEvents, err)
+			http.Error(w, msg, http.StatusServiceUnavailable)
 			return
 		}
 		events, err := t.driverEventSubscriber.GetAndFlush()
+		t.recordDriverEventResult(err)
 		if err != nil {
 			log.Errorf("Error getting GPU driver events: %v", err)
 			http.Error(w, "GPU driver event subscriber stopped", http.StatusServiceUnavailable)

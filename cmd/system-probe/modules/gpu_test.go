@@ -9,17 +9,23 @@ package modules
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
@@ -29,6 +35,23 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
+
+func newGPUHealthTestConfig(t *testing.T) coreconfig.Component {
+	t.Helper()
+	return coreconfig.NewMockWithOverrides(t, map[string]interface{}{"gpu.enabled": true})
+}
+
+func gpuReportedFailures(t *testing.T, reports []module.HealthReport) []gpuenvironment.SystemProbeSourceFailure {
+	t.Helper()
+	if len(reports) == 0 {
+		return nil
+	}
+	require.Len(t, reports, 1)
+	require.Equal(t, gpuenvironment.SystemProbeDataIssueName, reports[0].IssueName)
+	failures, err := gpuenvironment.DecodeSourceFailures(reports[0].Context)
+	require.NoError(t, err)
+	return failures
+}
 
 func TestGPUModuleOrder(t *testing.T) {
 	allModules := All()
@@ -63,11 +86,30 @@ func TestGPUModulePRMEndpointDisabledReturnsNotImplemented(t *testing.T) {
 	assert.Equal(t, http.StatusNotImplemented, w.Code)
 }
 
-func TestGPUModuleDriverEventsDisabledDoesNotPanic(t *testing.T) {
-	pkgconfigsetup.SystemProbe().SetInTest("gpu_monitoring.enable_ebpf_probes", false)
-	pkgconfigsetup.SystemProbe().SetInTest("gpu_monitoring.driver_events_enabled", false)
+func TestGPUModulePRMReleaseWindowIsHealthy(t *testing.T) {
+	lib := gputestutil.NewMockNVML()
+	lib.ShutdownFunc = func() nvml.Return { return nvml.SUCCESS }
+	ddnvml.WithMockNVML(t, lib)
+	require.NoError(t, ddnvml.ReleaseNVML())
+	t.Cleanup(ddnvml.ReacquireNVML)
 
-	created, err := GPUMonitoring.Fn(nil, module.FactoryDependencies{})
+	m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, PRMEndpointEnabled: true}, prmHandler: &prm.Handler{}}
+	router := http.NewServeMux()
+	require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/gpu/prm-metrics", nil))
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Contains(t, w.Body.String(), "release window active")
+	require.Empty(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+}
+
+func TestGPUModuleDriverEventsDisabledDoesNotPanic(t *testing.T) {
+	cfg := configmock.NewSystemProbe(t)
+	cfg.SetInTest("gpu_monitoring.enabled", true)
+	cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", false)
+	cfg.SetInTest("gpu_monitoring.driver_events_enabled", false)
+
+	created, err := GPUMonitoring.Fn(nil, module.FactoryDependencies{CoreConfig: newGPUHealthTestConfig(t)})
 	require.NoError(t, err)
 	t.Cleanup(created.Close)
 
@@ -78,6 +120,7 @@ func TestGPUModuleDriverEventsDisabledDoesNotPanic(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
 	require.Equal(t, http.StatusNotImplemented, w.Code)
+	require.Empty(t, created.(module.HealthReporter).HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
 
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/check", nil))
@@ -86,12 +129,22 @@ func TestGPUModuleDriverEventsDisabledDoesNotPanic(t *testing.T) {
 
 func TestGPUModuleSurvivesDriverEventStartupError(t *testing.T) {
 	ddnvml.WithMockNVML(t, gputestutil.NewMockNVML(gputestutil.WithDeviceCount(1)))
-	pkgconfigsetup.SystemProbe().SetInTest("gpu_monitoring.enable_ebpf_probes", false)
-	pkgconfigsetup.SystemProbe().SetInTest("gpu_monitoring.driver_events_enabled", true)
+	cfg := configmock.NewSystemProbe(t)
+	cfg.SetInTest("gpu_monitoring.enabled", true)
+	cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", false)
+	cfg.SetInTest("gpu_monitoring.driver_events_enabled", true)
 
-	created, err := GPUMonitoring.Fn(nil, module.FactoryDependencies{})
+	created, err := GPUMonitoring.Fn(nil, module.FactoryDependencies{CoreConfig: newGPUHealthTestConfig(t)})
 	require.NoError(t, err)
 	t.Cleanup(created.Close)
+
+	reporter := created.(module.HealthReporter)
+	require.Empty(t, reporter.HealthReports(time.Now()))
+	failures := gpuReportedFailures(t, reporter.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+	require.Len(t, failures, 1)
+	require.Equal(t, gpuenvironment.SystemProbeSourceDriverEvents, failures[0].Source)
+	require.Equal(t, gpuenvironment.SystemProbeErrorSourceUnavailable, failures[0].ErrorClass)
+	require.NotEmpty(t, failures[0].Error)
 
 	router := http.NewServeMux()
 	moduleRouter := module.NewRouter("gpu", router)
@@ -100,6 +153,250 @@ func TestGPUModuleSurvivesDriverEventStartupError(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Equal(t, failures, gpuReportedFailures(t, reporter.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold))))
+}
+
+type testDriverEventSubscriber struct {
+	err            error
+	bufferedEvents []model.DriverEvent
+}
+
+func (s *testDriverEventSubscriber) GetAndFlush() ([]model.DriverEvent, error) {
+	if len(s.bufferedEvents) > 0 {
+		events := s.bufferedEvents
+		s.bufferedEvents = nil
+		return events, nil
+	}
+	return nil, s.err
+}
+func (s *testDriverEventSubscriber) Err() error { return s.err }
+func (*testDriverEventSubscriber) Stop()        {}
+
+func TestGPUModuleDriverEventHealthRecovery(t *testing.T) {
+	subscriber := &testDriverEventSubscriber{err: errors.New("reader stopped")}
+	m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, DriverEventsEnabled: true}, driverEventSubscriber: subscriber}
+	router := http.NewServeMux()
+	require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+	poll := func() int {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
+		return w.Code
+	}
+
+	require.Equal(t, http.StatusServiceUnavailable, poll())
+	require.Empty(t, m.HealthReports(time.Now()))
+	require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+		Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: subscriber.err.Error(),
+	}}, gpuReportedFailures(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold))))
+	subscriber.err = nil
+	require.Equal(t, http.StatusOK, poll())
+	require.Empty(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+}
+
+func TestGPUModuleDriverEventHealthWithoutPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		subscriber := &testDriverEventSubscriber{}
+		m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, DriverEventsEnabled: true}, driverEventSubscriber: subscriber}
+		now := time.Now()
+		require.Empty(t, m.HealthReports(now))
+		subscriber.err = errors.New("reader stopped")
+		require.Empty(t, m.HealthReports(now))
+		require.Empty(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold-time.Nanosecond)))
+		require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: subscriber.err.Error(),
+		}}, gpuReportedFailures(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold))))
+		subscriber.err = nil
+		require.Empty(t, m.HealthReports(now.Add(2*gpuenvironment.SourceFailureThreshold)))
+	})
+}
+
+func TestGPUModuleBufferedDriverEventsPreserveStoppedHealth(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		subscriber := &testDriverEventSubscriber{
+			err:            errors.New("reader stopped"),
+			bufferedEvents: []model.DriverEvent{{DeviceUUID: "GPU-queued"}},
+		}
+		m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, DriverEventsEnabled: true}, driverEventSubscriber: subscriber}
+		router := http.NewServeMux()
+		require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+		now := time.Now()
+		require.Empty(t, m.HealthReports(now))
+		failures := gpuReportedFailures(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold)))
+		require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: subscriber.err.Error(),
+		}}, failures)
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), "GPU-queued")
+		require.Equal(t, failures, gpuReportedFailures(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold))))
+	})
+}
+
+type testGPUProbe struct {
+	gpuProbe
+	err error
+}
+
+func (p *testGPUProbe) GetAndFlush() (*model.GPUStats, error) { return &model.GPUStats{}, p.err }
+
+func TestGPUModuleEBPFHealthRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := &testGPUProbe{err: errors.New("stats unavailable")}
+		m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, EnableEBPFProbes: true}, Probe: probe}
+		router := http.NewServeMux()
+		require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+		poll := func() int {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/check", nil))
+			return w.Code
+		}
+
+		now := time.Now()
+		require.Equal(t, http.StatusInternalServerError, poll())
+		require.Empty(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold-time.Nanosecond)))
+		require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceEBPF, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: probe.err.Error(),
+		}}, gpuReportedFailures(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold))))
+		probe.err = nil
+		require.Equal(t, http.StatusOK, poll())
+		require.Empty(t, m.HealthReports(now.Add(2*gpuenvironment.SourceFailureThreshold)))
+	})
+}
+
+func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
+	for _, agentEnabled := range []bool{false, true} {
+		for _, moduleEnabled := range []bool{false, true} {
+			for flags := range 8 {
+				for _, moduleFailed := range []bool{false, true} {
+					name := fmt.Sprintf("agent=%t/module=%t/sources=%03b/module_failed=%t", agentEnabled, moduleEnabled, flags, moduleFailed)
+					t.Run(name, func(t *testing.T) {
+						agentCfg := newGPUHealthTestConfig(t)
+						agentCfg.SetInTest("gpu.enabled", agentEnabled)
+						cfg := configmock.NewSystemProbe(t)
+						cfg.SetInTest("gpu_monitoring.enabled", moduleEnabled)
+						cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", flags&1 != 0)
+						cfg.SetInTest("gpu_monitoring.prm_endpoint_enabled", flags&2 != 0)
+						cfg.SetInTest("gpu_monitoring.driver_events_enabled", flags&4 != 0)
+						err := errors.New("source stopped")
+						now := time.Now()
+						m := &GPUMonitoringModule{
+							cfg: gpuconfig.New(), coreConfig: agentCfg, driverEventSubscriber: &testDriverEventSubscriber{err: err},
+						}
+						for _, source := range []string{
+							gpuenvironment.SystemProbeSourceEBPF, gpuenvironment.SystemProbeSourcePRM, gpuenvironment.SystemProbeSourceDriverEvents, "unknown",
+						} {
+							m.sourceFailures.Record(source, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+						}
+						reports := m.HealthReports(now)
+						errorClass := gpuenvironment.SystemProbeErrorSourceUnavailable
+						if moduleFailed {
+							reports = GPUMonitoring.LoadErrorHealthReports(err)
+							errorClass = gpuenvironment.SystemProbeErrorModuleNotLoaded
+						}
+						if !agentEnabled || !moduleEnabled || flags == 0 {
+							require.Empty(t, reports)
+							return
+						}
+						var expected []gpuenvironment.SystemProbeSourceFailure
+						for i, source := range []string{gpuenvironment.SystemProbeSourceEBPF, gpuenvironment.SystemProbeSourcePRM, gpuenvironment.SystemProbeSourceDriverEvents} {
+							if flags&(1<<i) != 0 {
+								expected = append(expected, gpuenvironment.SystemProbeSourceFailure{
+									Source: source, ErrorClass: errorClass, Error: err.Error(),
+								})
+							}
+						}
+						require.ElementsMatch(t, expected, gpuReportedFailures(t, reports))
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestGPUModuleHealthFollowsAgentEnablementUpdates(t *testing.T) {
+	for _, initiallyEnabled := range []bool{false, true} {
+		for _, moduleFailed := range []bool{false, true} {
+			name := fmt.Sprintf("initially_enabled=%t/module_failed=%t", initiallyEnabled, moduleFailed)
+			t.Run(name, func(t *testing.T) {
+				agentCfg := newGPUHealthTestConfig(t)
+				agentCfg.SetInTest("gpu.enabled", initiallyEnabled)
+				cfg := configmock.NewSystemProbe(t)
+				cfg.SetInTest("gpu_monitoring.enabled", true)
+				cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", true)
+				cfg.SetInTest("gpu_monitoring.prm_endpoint_enabled", false)
+				cfg.SetInTest("gpu_monitoring.driver_events_enabled", false)
+				m := &GPUMonitoringModule{cfg: gpuconfig.New(), coreConfig: agentCfg}
+				err := errors.New("source stopped")
+				now := time.Now()
+				m.sourceFailures.Record(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+				for _, enabled := range []bool{initiallyEnabled, !initiallyEnabled, initiallyEnabled} {
+					agentCfg.SetInTest("gpu.enabled", enabled)
+					reports := m.HealthReports(now)
+					errorClass := gpuenvironment.SystemProbeErrorSourceUnavailable
+					if moduleFailed {
+						reports = GPUMonitoring.LoadErrorHealthReports(err)
+						errorClass = gpuenvironment.SystemProbeErrorModuleNotLoaded
+					}
+					if !enabled {
+						require.Empty(t, reports)
+						continue
+					}
+					require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+						Source: gpuenvironment.SystemProbeSourceEBPF, ErrorClass: errorClass, Error: err.Error(),
+					}}, gpuReportedFailures(t, reports))
+				}
+			})
+		}
+	}
+}
+
+func TestGPUModuleHealthReturnsIndependentSnapshots(t *testing.T) {
+	for _, moduleFailed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("module_failed=%t", moduleFailed), func(t *testing.T) {
+			agentCfg := newGPUHealthTestConfig(t)
+			cfg := configmock.NewSystemProbe(t)
+			cfg.SetInTest("gpu_monitoring.enabled", true)
+			cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", true)
+			cfg.SetInTest("gpu_monitoring.prm_endpoint_enabled", false)
+			cfg.SetInTest("gpu_monitoring.driver_events_enabled", false)
+			m := &GPUMonitoringModule{cfg: gpuconfig.New(), coreConfig: agentCfg}
+			err := errors.New("source stopped")
+			now := time.Now()
+			m.sourceFailures.Record(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+			const calls = 8
+			results := make(chan []module.HealthReport, calls)
+			start := make(chan struct{})
+			for range calls {
+				go func() {
+					<-start
+					if moduleFailed {
+						results <- GPUMonitoring.LoadErrorHealthReports(err)
+					} else {
+						results <- m.HealthReports(now)
+					}
+				}()
+			}
+			close(start)
+			for range calls {
+				reports := <-results
+				failures := gpuReportedFailures(t, reports)
+				require.Len(t, failures, 1)
+				require.Equal(t, err.Error(), failures[0].Error)
+				clear(reports[0].Context)
+				reports[0].IssueName = ""
+			}
+		})
+	}
+}
+
+func TestGPUModuleLoadHealthWithoutError(t *testing.T) {
+	newGPUHealthTestConfig(t)
+	cfg := configmock.NewSystemProbe(t)
+	cfg.SetInTest("gpu_monitoring.enabled", true)
+	cfg.SetInTest("gpu_monitoring.enable_ebpf_probes", true)
+	require.Empty(t, GPUMonitoring.LoadErrorHealthReports(nil))
 }
 
 func TestGetAgentPIDs(t *testing.T) {

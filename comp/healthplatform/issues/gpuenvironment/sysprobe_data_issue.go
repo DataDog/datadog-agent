@@ -13,6 +13,8 @@ import (
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 )
 
 const (
@@ -90,13 +92,34 @@ var systemProbeSources = map[string]systemProbeSourceInfo{
 // SystemProbeDataIssue provides the issue template for GPU data missing from system-probe.
 type SystemProbeDataIssue struct{}
 
+var _ issues.Template = (*SystemProbeDataIssue)(nil)
+
 // NewSystemProbeDataIssue creates a new system-probe data issue template.
 func NewSystemProbeDataIssue() *SystemProbeDataIssue {
 	return &SystemProbeDataIssue{}
 }
 
-// BuildIssue creates the issue for the given failing sources. Failures for unknown sources are rejected.
-func (t *SystemProbeDataIssue) BuildIssue(failures []SystemProbeSourceFailure) (*healthplatform.Issue, error) {
+// IssueName returns the registered name of the system-probe data issue.
+func (t *SystemProbeDataIssue) IssueName() string {
+	return SystemProbeDataIssueName
+}
+
+// IssueType returns the stable type of the system-probe data issue.
+func (t *SystemProbeDataIssue) IssueType() string {
+	return SystemProbeDataIssueType
+}
+
+// BuildIssue creates an issue from the context sent by a source-failure reporter.
+func (t *SystemProbeDataIssue) BuildIssue(context map[string]string) (*healthplatform.Issue, error) {
+	failures, err := DecodeSourceFailures(context)
+	if err != nil {
+		return nil, err
+	}
+	return t.BuildIssueFromFailures(failures)
+}
+
+// BuildIssueFromFailures creates the issue for the given failing sources, rejecting unknown sources.
+func (t *SystemProbeDataIssue) BuildIssueFromFailures(failures []SystemProbeSourceFailure) (*healthplatform.Issue, error) {
 	if len(failures) == 0 {
 		return nil, errors.New("no failing system-probe sources")
 	}
