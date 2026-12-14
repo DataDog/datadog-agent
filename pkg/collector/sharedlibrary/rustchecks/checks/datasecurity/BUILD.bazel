@@ -10,6 +10,12 @@ _FEATURES = [
     "engine-postgres",
 ]
 
+# Every engine, for `datasecurity_all_engines_test`.
+_ALL_ENGINES = [
+    "engine-mysql",
+    "engine-postgres",
+]
+
 # proto deps pull in C++; link libstdc++ explicitly.
 cc_library(
     name = "cpp_stdlib",
@@ -57,6 +63,17 @@ rust_test(
     name = "datasecurity_test",
     crate = ":datasecurity",
     crate_features = _FEATURES,
+    data = glob(["testdata/**"]),
+    edition = "2024",
+    rustc_flags = ["--cfg=bazel"],
+    target_compatible_with = _LINUX,
+)
+
+# The same tests with every engine, so those of engines not yet in _FEATURES run too.
+rust_test(
+    name = "datasecurity_all_engines_test",
+    crate = ":datasecurity",
+    crate_features = _ALL_ENGINES,
     data = glob(["testdata/**"]),
     edition = "2024",
     rustc_flags = ["--cfg=bazel"],
