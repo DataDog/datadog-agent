@@ -478,7 +478,7 @@ func (h *Host) RemoveAll(path string) error {
 }
 
 // DialPort creates a connection from the remote host to its `port`, on the
-// network n (e.g. "tcp"). ctx and n are passed to [ssh.Client.DialContext].
+// network n (e.g. "tcp").
 func (h *Host) DialPort(ctx context.Context, n string, port uint16) (net.Conn, error) {
 	h.context.Logf("Creating %s connection to host port %d", n, port)
 	address := fmt.Sprintf("127.0.0.1:%d", port)
