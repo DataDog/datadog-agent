@@ -181,8 +181,12 @@ func (suite *{module}Suite) Test{Module}IssueLifecycle() {
 }
 ```
 
-**If the issue ID includes a runtime-generated suffix** (e.g. an issue ID with a hash appended per instance):
-use the existing `findIssuesByPrefix(p, issueID)` from `helpers_test.go` in place of `findIssuesByID(t, p, issueID)`. Do not add another helper.
+**If the issue ID includes a runtime-generated suffix** (e.g. an issue ID with a hash appended per instance), the full ID is not known up front, so use the prefix only to *locate* the instance in detection, then pin resolution to that exact instance:
+
+- **Detection**: use `findIssuesByPrefix(p, issueID)` (from `helpers_test.go`) in place of `findIssuesByID(t, p, issueID)` to collect the ACTIVE matches, pick one (`issue := issues[0]`), and capture its full ID: `fullIssueID := issue.Id`.
+- **Resolution**: use `findIssuesByID(t, p, fullIssueID)` with the captured ID — *not* the prefix helper. Matching by prefix in both phases is a bug: the resolution loop returns on the first resolved match, so the test can pass when the instance you detected stays ACTIVE while a *different* instance sharing the prefix becomes RESOLVED.
+
+Both helpers already exist in `helpers_test.go`; do not add another.
 
 ---
 
