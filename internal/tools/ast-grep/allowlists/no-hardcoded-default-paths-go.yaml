@@ -1,0 +1,79 @@
+# Allowlist for the `no-hardcoded-default-paths-go` ast-grep rule
+# (`internal/tools/ast-grep/rules/no-hardcoded-default-paths-go.yml`).
+#
+# Each entry is `<file>: <max number of matching literals>`. A file may appear
+# in several categories; its ceiling is the sum. New literals in an unlisted
+# file, or beyond a file's ceiling, fail `dda inv linter.ast-grep`.
+#
+# Prefer fixing over allowlisting: resolve the path through
+# `pkg/util/defaultpaths` or, for config defaults, the `${conf_path}`,
+# `${run_path}`, `${log_path}` / `${install_path}` schema macros. Add an entry
+# only when the literal must stay as is, under the category explaining why.
+#
+# `stale: warn`: when a ceiling is higher than what the tree has (e.g. a pending
+# entry got fixed), `dda inv linter.ast-grep` prints a non-fatal "stale allowlist
+# entry" warning naming the category, instead of failing. That lets the fixes
+# for the pending entries land in any order; lower or remove such entries when
+# you see the warning.
+#
+# Generated settings (`pkg/config/setup/generatedsettings/*.go`) are listed under
+# the category of each default they contain; change them in
+# `pkg/config/schema/yaml` and regenerate, never by hand.
+stale: warn
+categories:
+  # Socket paths the Agent shares with application pods/containers through a
+  # host mount, so apps and the admission controller can find them at a fixed
+  # location independent of DD_COMMON_ROOT: `dogstatsd_socket`,
+  # `apm_config.receiver_socket`, `dogstatsd_host_socket_path`,
+  # `trace_agent_host_socket_path`, `gpu.nccl.*`, and the admission controller's
+  # `inject_config.socket_path`, `nccl_profiler.socket_dir` and
+  # `appsec.sidecar.uds_path`.
+  host-socket-defaults:
+    pkg/config/setup/generatedsettings/all_settings.go: 11
+
+  # Paths the cluster-agent admission controller writes into the specs of the
+  # pods it mutates (agent sidecar volume mounts and env values). They are paths
+  # inside the injected container's image, not paths the local process uses.
+  pod-mount-paths:
+    pkg/clusteragent/admission/mutate/agent_sidecar/agent_sidecar.go: 1
+    pkg/clusteragent/admission/mutate/agent_sidecar/constants.go: 5
+    pkg/clusteragent/admission/mutate/agent_sidecar/providers.go: 1
+
+  # The Fleet installer and its setup scripts manage the host package layout
+  # (`/etc/datadog-agent`, `-exp`, `managed/`, host APM injection). They run on
+  # hosts, never inside the Agent container.
+  installer-host-layout:
+    pkg/fleet/installer/packages/apminject/apm_inject.go: 4
+    pkg/fleet/installer/packages/apminject/apm_sockets.go: 3
+    pkg/fleet/installer/packages/datadog_agent_ddot_linux.go: 7
+    pkg/fleet/installer/packages/datadog_agent_linux.go: 11
+    pkg/fleet/installer/packages/embedded/tmpl/main.go: 8
+    pkg/fleet/installer/paths/installer_paths.go: 4
+    pkg/fleet/installer/setup/common/setup.go: 1
+    pkg/fleet/installer/setup/djm/databricks.go: 1
+    pkg/fleet/installer/setup/gpu/databricks_gpu.go: 1
+
+  # Literals only used on Windows or macOS in a file that also builds on Linux
+  # (files whose name ends in `_windows.go` / `_darwin.go` are ignored by the rule).
+  non-linux-only:
+    pkg/system-probe/config/config_unix.go: 1 # darwinDefaultConfigDir
+
+  # Schema defaults with no better category above.
+  generated-settings:
+    pkg/config/setup/generatedsettings/all_settings.go: 1 # admission_controller.auto_instrumentation.patcher.file_provider_path (cluster-agent, e2e only)
+
+  # Test helpers that are not `_test.go` files.
+  test-helpers:
+    pkg/eventmonitor/testutil/testutil.go: 1
+
+  # Pending: CONTP-2410 routes these through `pkg/util/defaultpaths`; CONTP-2413
+  # decides the remaining ones (install_info, runtime-security.d, compliance.d).
+  # Expect these entries to turn stale; remove them when the warning shows up.
+  pending-contp-2410-2413:
+    cmd/cluster-agent/custommetrics/server.go: 1 # cluster-agent certificates dir
+    pkg/config/setup/config.go: 1 # DefaultRuntimePoliciesDir (runtime-security.d)
+    pkg/config/setup/generatedsettings/all_settings.go: 2 # compliance_config.dir, anomaly_detection.recording.output_dir
+    pkg/config/setup/generatedsettings/system_probe_settings.go: 1 # runtime_security_config.policies.dir
+    pkg/privateactionrunner/phonehome/controller.go: 1 # dd-procmgrd socket
+    pkg/procmgr/coat/snapshot.go: 1 # dd-procmgrd socket
+    pkg/util/installinfo/install_info_nix.go: 1 # install_info / install.json

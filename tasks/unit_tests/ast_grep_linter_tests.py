@@ -15,9 +15,11 @@ from unittest import mock
 from tasks.libs.linter.ast_grep import (
     AST_GREP_ALLOWLIST_DIR,
     AST_GREP_MULTITOOL_CWD_TARGET,
+    AllowlistPolicy,
     AstGrepError,
     AstGrepFinding,
     evaluate_allowlists,
+    load_allowlist_policies,
     load_allowlists,
     normalize_repo_path,
     run_ast_grep_scan,
@@ -59,6 +61,98 @@ class TestLoadAllowlists(unittest.TestCase):
             (root / "no-test-time-sleep.json").write_text('{"pkg/foo/foo_test.go": true}\n', encoding="utf-8")
             with self.assertRaises(AstGrepError):
                 load_allowlists(root)
+
+
+class TestLoadYamlAllowlists(unittest.TestCase):
+    _YAML = (
+        "# comments are the point of the YAML format\n"
+        "stale: warn\n"
+        "categories:\n"
+        "  sockets:\n"
+        "    pkg/a/a.go: 2 # two sockets\n"
+        "  pending:\n"
+        "    pkg/a/a.go: 1\n"
+        "    pkg/b/b.go: 3\n"
+    )
+
+    def test_categories_sum_into_ceilings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-paths.yaml").write_text(self._YAML, encoding="utf-8")
+            self.assertEqual(load_allowlists(root), {"no-paths": {"pkg/a/a.go": 3, "pkg/b/b.go": 3}})
+            policy = load_allowlist_policies(root)["no-paths"]
+            self.assertFalse(policy.stale_is_error)
+            self.assertEqual(policy.categories["pkg/a/a.go"], ("sockets", "pending"))
+            self.assertEqual(policy.file_format, "yaml")
+
+    def test_json_allowlist_keeps_default_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-test-time-sleep.json").write_text('{"pkg/foo/foo_test.go": 2}\n', encoding="utf-8")
+            self.assertEqual(load_allowlist_policies(root), {"no-test-time-sleep": AllowlistPolicy()})
+
+    def test_invalid_stale_value_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-paths.yaml").write_text("stale: ignore\ncategories: {}\n", encoding="utf-8")
+            with self.assertRaises(AstGrepError):
+                load_allowlists(root)
+
+    def test_unknown_top_level_key_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-paths.yaml").write_text("files:\n  pkg/a/a.go: 1\n", encoding="utf-8")
+            with self.assertRaises(AstGrepError):
+                load_allowlists(root)
+
+    def test_non_positive_ceiling_in_category_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-paths.yaml").write_text("categories:\n  c:\n    pkg/a/a.go: 0\n", encoding="utf-8")
+            with self.assertRaises(AstGrepError):
+                load_allowlists(root)
+
+    def test_json_and_yaml_for_same_rule_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "no-paths.json").write_text('{"pkg/a/a.go": 1}\n', encoding="utf-8")
+            (root / "no-paths.yaml").write_text("categories:\n  c:\n    pkg/a/a.go: 1\n", encoding="utf-8")
+            with self.assertRaises(AstGrepError):
+                load_allowlists(root)
+
+    def test_stale_entries_warn_instead_of_failing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in ("pkg/a/a.go", "pkg/b/b.go"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("package x\n", encoding="utf-8")
+            policy = AllowlistPolicy(stale_is_error=False, categories={"pkg/b/b.go": ("pending",)}, file_format="yaml")
+            warnings: list[str] = []
+            errors = evaluate_allowlists(
+                [_finding("pkg/a/a.go", 1, "no-paths")],
+                {"no-paths": {"pkg/a/a.go": 2, "pkg/b/b.go": 1, "pkg/gone/gone.go": 1}},
+                repo_root=root,
+                policies={"no-paths": policy},
+                warnings=warnings,
+            )
+            self.assertEqual(errors, [])
+            self.assertEqual(len(warnings), 3)
+            self.assertTrue(any("lower its allowlist ceiling to 1" in w for w in warnings))
+            self.assertTrue(any("[pending]" in w and "pkg/b/b.go" in w for w in warnings))
+            self.assertTrue(any("file no longer exists" in w for w in warnings))
+            self.assertTrue(all("no-paths.yaml" in w for w in warnings))
+
+    def test_warn_policy_still_fails_new_violations(self) -> None:
+        policy = AllowlistPolicy(stale_is_error=False, file_format="yaml")
+        findings = [_finding("pkg/a/a.go", 1, "no-paths"), _finding("pkg/a/a.go", 2, "no-paths")]
+        errors = evaluate_allowlists(
+            [*findings, _finding("pkg/new/new.go", 5, "no-paths")],
+            {"no-paths": {"pkg/a/a.go": 1}},
+            policies={"no-paths": policy},
+            warnings=[],
+        )
+        self.assertTrue(any("exceeding legacy allowlist ceiling of 1" in e and "no-paths.yaml" in e for e in errors))
+        self.assertTrue(any(e.startswith("pkg/new/new.go:5:") for e in errors))
 
 
 class TestEvaluateAllowlists(unittest.TestCase):
@@ -398,6 +492,40 @@ class TestAstGrepTask(unittest.TestCase):
             self.assertIn("no-e2e-hardcoded-ecr-go", err_text)
             self.assertIn("no-e2e-unproxied-registry-yaml", err_text)
             self.assertIn("no-e2e-hardcoded-ecr-yaml", err_text)
+
+    def test_hardcoded_default_path_rule_through_task_with_real_binary(self) -> None:
+        from invoke import MockContext
+        from invoke.exceptions import Exit
+
+        from tasks.linter import ast_grep
+
+        fake_ctx = MockContext()
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg_dir = Path(tmp) / "pkg" / "sample"
+            pkg_dir.mkdir(parents=True)
+            good = pkg_dir / "good.go"
+            good.write_text(
+                "package sample\n\n"
+                "// /etc/datadog-agent in a comment is fine\n"
+                'const install = "/opt/datadog-agent/embedded"\n',
+                encoding="utf-8",
+            )
+            # Test files and files pinned to another OS are out of the rule's scope.
+            exempt_test = pkg_dir / "exempt_test.go"
+            exempt_test.write_text('package sample\n\nconst a = "/etc/datadog-agent"\n', encoding="utf-8")
+            exempt_windows = pkg_dir / "exempt_windows.go"
+            exempt_windows.write_text('package sample\n\nconst b = "/var/log/datadog"\n', encoding="utf-8")
+            ast_grep(fake_ctx, path=[good.as_posix(), exempt_test.as_posix(), exempt_windows.as_posix()])
+
+            bad = pkg_dir / "bad.go"
+            bad.write_text('package sample\n\nconst sock = "/var/run/datadog/dsd.socket"\n', encoding="utf-8")
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                with self.assertRaises(Exit) as ctx_exc:
+                    ast_grep(fake_ctx, path=[bad.as_posix()])
+            self.assertEqual(ctx_exc.exception.code, 1)
+            self.assertIn("no-hardcoded-default-paths-go", stderr.getvalue())
+            self.assertIn("defaultpaths", stderr.getvalue())
 
 
 if __name__ == "__main__":

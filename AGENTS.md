@@ -215,7 +215,7 @@ derives the keypair name from the container username; use the host instead.
 
 ### Linting
 - Go: `dda inv linter.go` (see the `dda inv` table above)
-- AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; legacy ceilings: `internal/tools/ast-grep/allowlists/`)
+- AST rules (`ast-grep`): `dda inv linter.ast-grep` (hermetic binary: `//internal/tools:ast-grep`; rule tests: `bazel test //internal/tools/ast-grep:ast_grep_rules_test`; per-file ceilings: `internal/tools/ast-grep/allowlists/`, flat JSON or categorized YAML with optional `stale: warn`)
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
