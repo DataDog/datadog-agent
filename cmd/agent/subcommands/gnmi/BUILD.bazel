@@ -39,6 +39,7 @@ dd_agent_go_test(
     deps = [
         "//cmd/agent/command",
         "//comp/core",
+        "//comp/core/config",
         "//pkg/collector/corechecks/network-devices/gnmi/client",
         "//pkg/util/fxutil",
         "@com_github_stretchr_testify//assert",

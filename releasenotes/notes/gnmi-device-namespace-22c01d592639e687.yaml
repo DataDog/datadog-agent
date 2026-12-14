@@ -1,4 +1,10 @@
 ---
+upgrade:
+  - |
+    If ``network_devices.namespace`` is set, gNMI devices previously reported
+    as ``default:<address>`` are now reported under that namespace. Network
+    Device Monitoring shows them as new devices, and the old ``default``
+    entries stop updating.
 fixes:
   - |
     The gNMI integration now reports devices in the Network Device Monitoring

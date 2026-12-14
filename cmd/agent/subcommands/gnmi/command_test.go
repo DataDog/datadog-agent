@@ -18,6 +18,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/cmd/agent/command"
 	"github.com/DataDog/datadog-agent/comp/core"
+	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
@@ -124,16 +125,36 @@ func TestResolveSubscribeTargetPassword(t *testing.T) {
 
 	t.Run("from environment variable", func(t *testing.T) {
 		t.Setenv(passwordEnvVar, "from-env")
-		instance, _, err := resolveSubscribeTarget(nil, newParams())
+		instance, _, err := resolveSubscribeTarget(config.NewMock(t), newParams())
 		require.NoError(t, err)
 		assert.Equal(t, "from-env", instance.Password)
 	})
 
 	t.Run("missing password names the supported sources", func(t *testing.T) {
 		t.Setenv(passwordEnvVar, "")
-		_, _, err := resolveSubscribeTarget(nil, newParams())
+		_, _, err := resolveSubscribeTarget(config.NewMock(t), newParams())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), passwordEnvVar)
 		assert.Contains(t, err.Error(), "--instance")
 	})
+}
+
+func TestResolveSubscribeTargetNamespace(t *testing.T) {
+	profilePath := filepath.Join(t.TempDir(), "profile.yaml")
+	require.NoError(t, os.WriteFile(profilePath, []byte(`metrics:
+  - path: /system/state/uptime
+    metric: snmp.sysUpTime
+    type: gauge
+`), 0o600))
+	t.Setenv(passwordEnvVar, "pw")
+	params := &cliParams{address: "10.0.0.1", username: "admin", profile: profilePath, useTLS: true, instanceIndex: -1}
+
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), params)
+	require.NoError(t, err)
+	assert.Equal(t, "default", instance.Namespace)
+
+	cfg := config.NewMockWithOverrides(t, map[string]interface{}{"network_devices.namespace": "gnmi-lab"})
+	instance, _, err = resolveSubscribeTarget(cfg, params)
+	require.NoError(t, err)
+	assert.Equal(t, "gnmi-lab", instance.Namespace)
 }
