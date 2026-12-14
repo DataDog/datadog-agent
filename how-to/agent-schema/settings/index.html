@@ -4421,10 +4421,13 @@
 <li>
 <p><strong>Add optional keywords</strong> as appropriate:</p>
 <ul>
-<li><code>description</code> — strongly encouraged for all settings.</li>
+<li><code>description</code> or <code>comment</code> — every setting should eventually have one. Use <code>description</code> for text meant for users, and <code>comment</code> for notes meant for Agent developers.</li>
 <li><code>env_vars</code> — list explicit env var names if the default (<code>DD_</code> + uppercase path) is wrong or if aliases are needed.</li>
 <li><code>visibility: public</code> — add when the setting should appear in configuration examples and public documentation (see <a href="#how-do-i-make-a-setting-public">How do I make a setting public?</a>).</li>
 </ul>
+</li>
+<li>
+<p><strong>Name the setting</strong> in snake_case, after what it does. Name a boolean after what <code>true</code> enables (<code>x_enabled</code>), not with a negation (<code>disable_x</code>, <code>no_x</code>, <code>skip_x</code>), which <code>schema.lint</code> rejects. Give the unit of a number holding a duration in its name (<code>flush_timeout_seconds</code>) or its description, or make it a string with <code>format: duration</code>.</p>
 </li>
 </ol>
 <p>Minimal example:</p>
