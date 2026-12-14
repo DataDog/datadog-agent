@@ -370,25 +370,66 @@ func (p *Profile) Encode(format config.StorageFormat) (*bytes.Buffer, error) {
 	}
 }
 
-// EncodeForImageTag encodes the profile of one image tag in the given format: the nodes of the image tag, each with
-// the seen element of the image tag only, and the header of the image tag.
-func (p *Profile) EncodeForImageTag(format config.StorageFormat, imageTag string) (*bytes.Buffer, error) {
-	switch format {
-	case config.Protobuf:
-		return p.EncodeSecDumpProtobufForImageTag(imageTag)
-	case config.Profile:
-		return p.EncodeSecurityProfileProtobufForImageTag(imageTag)
-	default:
-		return nil, fmt.Errorf("couldn't encode the image tag %s of activity dump [%s] as [%s]: unsupported format", imageTag, p.GetSelectorStr(), format)
-	}
+// ImageTagDump is the activity dump of one image tag of a profile, with its header.
+type ImageTagDump struct {
+	ImageTag string
+	Header   ActivityDumpHeader
+	Data     *bytes.Buffer
 }
 
-// DumpHeaderForImageTag returns the header of the activity dump of one image tag: the service and the tags of the
-// workloads of the image tag.
-func (p *Profile) DumpHeaderForImageTag(imageTag string) ActivityDumpHeader {
+// EncodeImageTagDumps encodes, in the given format, the activity dump of each image tag of the profile for which a
+// node was seen, sorted by image tag: the nodes of the image tag, each with the seen element of the image tag only,
+// and the header of the image tag. The dumps are encoded under one lock, so that they are consistent with each other
+// and with their header, even when an image tag is evicted at the same time. Returns the dumps encoded, and the
+// errors of the image tags that couldn't be.
+func (p *Profile) EncodeImageTagDumps(format config.StorageFormat) ([]ImageTagDump, error) {
+	if format != config.Protobuf && format != config.Profile {
+		return nil, fmt.Errorf("couldn't encode the image tags of activity dump [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
+	}
+
 	p.Lock()
 	defer p.Unlock()
 
+	imageTags := make([]string, 0, len(p.versionContexts))
+	for imageTag, ctx := range p.versionContexts {
+		// a version without any node seen yet has no dump to send
+		if ctx.FirstSeenNano != 0 {
+			imageTags = append(imageTags, imageTag)
+		}
+	}
+	if len(imageTags) == 0 {
+		return nil, nil
+	}
+	slices.Sort(imageTags)
+
+	// the encoded tree must hold the invariants
+	if p.ActivityTree != nil {
+		p.ActivityTree.SyncLastSeen()
+	}
+	syscallsByImageTagID := p.syscallsByImageTagIDLocked()
+
+	var errs error
+	dumps := make([]ImageTagDump, 0, len(imageTags))
+	for _, imageTag := range imageTags {
+		var data *bytes.Buffer
+		var err error
+		if format == config.Protobuf {
+			data, err = p.encodeSecDumpProtobufForImageTagLocked(imageTag, syscallsByImageTagID)
+		} else {
+			data, err = encodeSecurityProfileProto(profileToSecurityProfileProtoForImageTag(p, imageTag, syscallsByImageTagID))
+		}
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))
+			continue
+		}
+		dumps = append(dumps, ImageTagDump{ImageTag: imageTag, Header: p.dumpHeaderForImageTagLocked(imageTag), Data: data})
+	}
+	return dumps, errs
+}
+
+// dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
+// the workloads of the image tag.
+func (p *Profile) dumpHeaderForImageTagLocked(imageTag string) ActivityDumpHeader {
 	header := p.Header
 	header.Service = p.serviceForImageTagLocked(imageTag)
 	if ctx, ok := p.versionContexts[imageTag]; ok {
@@ -827,15 +868,6 @@ func (p *Profile) GetVersionContext(imageTag string) (*VersionContext, bool) {
 
 	ctx, ok := p.versionContexts[imageTag]
 	return ctx, ok
-}
-
-// HasVersionBeenSeen returns whether a node was seen for the version: its first seen is set.
-func (p *Profile) HasVersionBeenSeen(imageTag string) bool {
-	p.Lock()
-	defer p.Unlock()
-
-	ctx, ok := p.versionContexts[imageTag]
-	return ok && ctx.FirstSeenNano != 0
 }
 
 // GetVersionContextTags returns the tags of the given version if any. They grow as new workloads are seen.

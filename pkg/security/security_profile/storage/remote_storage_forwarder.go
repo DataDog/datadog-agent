@@ -68,13 +68,13 @@ func (storage *ActivityDumpRemoteStorageForwarder) Persist(request config.Storag
 }
 
 // PersistImageTag forwards the activity dump of one image tag of a profile, with the header of the image tag
-func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request config.StorageRequest, p *profile.Profile, imageTag string, raw *bytes.Buffer) error {
+func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request config.StorageRequest, p *profile.Profile, dump profile.ImageTagDump) error {
 	selector := p.GetWorkloadSelector()
 	if selector == nil {
 		return ErrUnresolvedWorkloadSelector
 	}
 
-	headerData, err := json.Marshal(p.DumpHeaderForImageTag(imageTag))
+	headerData, err := json.Marshal(dump.Header)
 	if err != nil {
 		return errors.New("couldn't marshall event metadata")
 	}
@@ -83,8 +83,8 @@ func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request confi
 		return nil
 	}
 
-	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, imageTag, headerData, raw.Bytes())
-	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, imageTag)
+	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, dump.ImageTag, headerData, dump.Data.Bytes())
+	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, dump.ImageTag)
 	return err
 }
 

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -2653,4 +2654,31 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 		require.Error(t, err)
 		assert.False(t, tree.NewForImageTag())
 	})
+}
+
+// The dump of an image tag holds a DNS node only with requests of the image tag: a DNS node without any carries no
+// activity of the image tag.
+func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.Len(t, redis.DNSNames, 1)
+	for _, dns := range redis.DNSNames {
+		// the DNS node carries the tag, but none of its requests does
+		dns.AppendImageTagID(tree.GetImageTagID(wpTag2), wpAt(2))
+	}
+
+	var dnsNodes int
+	var walk func(nodes []*adproto.ProcessActivityNode)
+	walk = func(nodes []*adproto.ProcessActivityNode) {
+		for _, node := range nodes {
+			dnsNodes += len(node.GetDnsNames())
+			walk(node.GetChildren())
+		}
+	}
+	walk(ToProtoForImageTag(tree, wpTag2))
+	assert.Zero(t, dnsNodes, "the dump of %s should hold no DNS node", wpTag2)
+	walk(ToProtoForImageTag(tree, wpTag1))
+	assert.Equal(t, 1, dnsNodes, "the dump of %s should hold its DNS node", wpTag1)
 }

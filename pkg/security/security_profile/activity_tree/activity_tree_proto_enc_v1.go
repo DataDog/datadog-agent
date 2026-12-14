@@ -174,8 +174,12 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 	}
 
 	for _, dns := range pan.DNSNames {
-		if keepNode(&dns.NodeBase, tagIDToImageTag) {
-			ppan.DnsNames = append(ppan.DnsNames, dnsNodeToProto(dns, tagIDToImageTag))
+		if !keepNode(&dns.NodeBase, tagIDToImageTag) {
+			continue
+		}
+		// a DNS node without any request of the image tag carries no activity of it
+		if pdn := dnsNodeToProto(dns, tagIDToImageTag); len(pdn.Requests) > 0 || len(dns.Requests) == 0 {
+			ppan.DnsNames = append(ppan.DnsNames, pdn)
 		}
 	}
 
