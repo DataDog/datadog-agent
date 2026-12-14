@@ -771,8 +771,6 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	if p.ActivityTree != nil {
 		p.ActivityTree.FinalizePatterns()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
-		// the dumps rely on the invariants of the tree
-		p.ActivityTree.SyncLastSeen()
 	}
 	p.Unlock()
 

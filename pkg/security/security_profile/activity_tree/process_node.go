@@ -725,9 +725,27 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 	for _, capabilityNode := range pn.Capabilities {
 		delta += pn.syncSeenFrom(&capabilityNode.NodeBase)
 	}
+	for _, device := range pn.NetworkDevices {
+		for _, flow := range device.FlowNodes {
+			delta += pn.syncSeenFrom(&flow.NodeBase)
+		}
+	}
 	if stats != nil {
 		stats.SizeBytes += delta
 	}
+}
+
+// syncSeenToLineage gives the image tags of the process to all its ancestors, with a last seen at least as recent as
+// its own, and charges stats with the size of the seen entries it adds.
+func (pn *ProcessNode) syncSeenToLineage(stats *Stats) {
+	parent, ok := pn.Parent.(*ProcessNode)
+	if !ok || parent == nil {
+		return
+	}
+	if delta := parent.syncSeenFrom(&pn.NodeBase); stats != nil {
+		stats.SizeBytes += delta
+	}
+	parent.syncSeenToLineage(stats)
 }
 
 // TagAllNodes tags this process, its files/dns/socks and childrens with the given image tag
