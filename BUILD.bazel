@@ -11,9 +11,9 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@dd_release_json//:release_json.bzl", "release_json")
 load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle", "gazelle_binary")
 load("@llvm//toolchain:selects.bzl", "platform_llvm_binary")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 load("//bazel/rules/go_shim:defs.bzl", "go_shim")
 load("//compliance/rules:purl.bzl", "purl_for_generic")
 load("//tasks:build_tags.bzl", "GAZELLE_BUILD_TAGS")
@@ -37,8 +37,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

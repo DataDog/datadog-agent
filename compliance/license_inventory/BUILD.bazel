@@ -1,0 +1,78 @@
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_library.bzl", "py_library")
+load("@rules_python//python:py_test.bzl", "py_test")
+
+# Keep this package free of dependencies on the rest of the repository, other
+# than the Bazel protos in //third_party/bazel. It is likely to move to a new
+# repository for broader reuse.
+
+py_library(
+    name = "licenses",
+    srcs = ["licenses.py"],
+)
+
+py_library(
+    name = "graph",
+    srcs = ["graph.py"],
+    deps = [
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
+)
+
+py_library(
+    name = "report_html",
+    srcs = ["report_html.py"],
+    deps = [":licenses"],
+)
+
+py_library(
+    name = "inventory_lib",
+    srcs = ["inventory.py"],
+    deps = [
+        ":graph",
+        ":licenses",
+        ":report_html",
+    ],
+)
+
+py_binary(
+    name = "license_inventory",
+    srcs = ["inventory.py"],
+    main = "inventory.py",
+    deps = [
+        ":graph",
+        ":licenses",
+        ":report_html",
+    ],
+)
+
+py_test(
+    name = "licenses_test",
+    size = "small",
+    srcs = ["licenses_test.py"],
+    deps = [":licenses"],
+)
+
+py_test(
+    name = "graph_test",
+    size = "small",
+    srcs = ["graph_test.py"],
+    deps = [
+        ":graph",
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
+)
+
+py_test(
+    name = "inventory_test",
+    size = "small",
+    srcs = ["inventory_test.py"],
+    deps = [
+        ":graph",
+        ":inventory_lib",
+        "//third_party/bazel/src/main/protobuf:analysis_v2_py_pb2",
+        "//third_party/bazel/src/main/protobuf:build_py_pb2",
+    ],
+)
