@@ -1204,7 +1204,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				otherTag := newTestEventV2(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
-				assert.Len(t, *anomalies, 1, "the event cooldown belongs to the activity node and is shared by every tag of the image")
+				assert.Len(t, *anomalies, 1, "v2 is a new version of the image, which learns its own profile: no anomaly for it")
 
 				later := newTestEventV2(eventType, "v1", "known")
 				later.Timestamp = start.Add(2 * time.Hour)
