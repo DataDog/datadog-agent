@@ -12,6 +12,8 @@ import (
 	"cmp"
 	"crypto/tls"
 	"encoding/binary"
+	"math"
+	"math/bits"
 	"sync"
 
 	"github.com/google/gopacket/layers"
@@ -31,14 +33,17 @@ const (
 	darwinReorderLimit = 64 << 10
 	// darwinCloseLimit is how far a stream can advance before its window closes: a gap left at its start is then
 	// loss, and bytes that would fill it once the sequence numbers wrap are not the start of the stream.
-	darwinCloseLimit    = darwinPrefixLimit + darwinReorderLimit
-	tlsAlertRecord      = 21
-	tlsHandshakeRecord  = 22
-	tlsAlertLevelFatal  = 2
-	tlsClientHello      = 1
-	tlsServerHello      = 2
-	tlsSupportedVersion = 43
-	tlsKeyShare         = 51
+	darwinCloseLimit     = darwinPrefixLimit + darwinReorderLimit
+	tlsAlertRecord       = 21
+	tlsHandshakeRecord   = 22
+	tlsAlertLevelFatal   = 2
+	tlsClientHello       = 1
+	tlsServerHello       = 2
+	tlsServerKeyExchange = 12
+	tlsServerHelloDone   = 14
+	tlsNamedCurve        = 3
+	tlsSupportedVersion  = 43
+	tlsKeyShare          = 51
 )
 
 type darwinPacketAnalysis struct {
@@ -172,7 +177,8 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 
 // classify classifies the prefix of one direction when it has grown. A TLS hello is parsed when first seen, then
 // only once the prefix has doubled, reached the length the last parse stopped short of, holds the whole hello or
-// fills the window, since tags are published only once settled. Otherwise the application checks run until the
+// fills the window, since tags are published only once settled. After a TLS 1.2 ServerHello, parsing goes on until the
+// walk to the ServerKeyExchange is done. Otherwise the application checks run until the
 // application is known, at most darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
@@ -198,17 +204,17 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 			c.settled = true
 			return
 		}
-		complete := full || len(data) >= helloEnd
+		helloSeen := len(data) >= helloEnd
 		reached := c.need > 0 && len(data) >= c.need
-		if !complete && !reached && c.parsed > 0 && len(data) < 2*c.parsed {
+		if !full && !reached && !(helloSeen && c.parsed < helloEnd) && c.parsed > 0 && len(data) < 2*c.parsed {
 			return
 		}
 		c.parsed = len(data)
-		c.settled = complete
 		c.runs++
 		s.classifyCount++
 		tags, need, _ := parseDarwinTLSHello(data)
 		c.need = need
+		c.settled = full || (helloSeen && need == 0)
 		s.protocolStack.MergeWith(protocols.Stack{Encryption: protocols.TLS})
 		s.tlsTags.MergeWith(tags)
 		return
@@ -542,7 +548,7 @@ func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
 }
 
 // parseDarwinTLSHello is parseDarwinTLSHandshake that also returns the data length the parse stopped short of, or 0
-// when it needed no more bytes.
+// when it needed no more bytes. After a TLS 1.2 ServerHello, that includes the walk to the ServerKeyExchange.
 func parseDarwinTLSHello(data []byte) (tlstags.Tags, int, bool) {
 	handshakeType, helloEnd, ok := darwinTLSHelloHeader(data)
 	if !ok {
@@ -555,6 +561,9 @@ func parseDarwinTLSHello(data []byte) (tlstags.Tags, int, bool) {
 		tags = reader.parseClientHello(offset, helloEnd)
 	} else {
 		tags = reader.parseServerHello(offset, helloEnd)
+		if reader.need == 0 && tags.ChosenVersion == tls.VersionTLS12 {
+			reader.need = parseDarwinServerKeyExchange(data, &tags)
+		}
 	}
 	return tags, reader.need, true
 }
@@ -776,4 +785,116 @@ func offeredDarwinTLSVersion(version uint16) uint8 {
 	default:
 		return 0
 	}
+}
+
+type darwinKeyExchange uint8
+
+const (
+	darwinKeyExchangeOther darwinKeyExchange = iota
+	darwinKeyExchangeDHE
+	darwinKeyExchangeECDHE
+)
+
+// darwinTLS12KeyExchange returns the ServerKeyExchange format of a cipher suite. PSK suites prefix the parameters with
+// an identity hint and count as other.
+func darwinTLS12KeyExchange(cipherSuite uint16) darwinKeyExchange {
+	switch cipherSuite {
+	case 0x0011, 0x0012, 0x0013, 0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x0019, 0x001A, 0x001B,
+		0x0032, 0x0033, 0x0034, 0x0038, 0x0039, 0x003A, 0x0040, 0x0044, 0x0045, 0x0046,
+		0x0067, 0x006A, 0x006B, 0x006C, 0x006D, 0x0087, 0x0088, 0x0089, 0x0099, 0x009A, 0x009B,
+		0x009E, 0x009F, 0x00A2, 0x00A3, 0x00A6, 0x00A7, 0x00BD, 0x00BE, 0x00BF, 0x00C3, 0x00C4, 0x00C5,
+		0xC042, 0xC043, 0xC044, 0xC045, 0xC046, 0xC047, 0xC052, 0xC053, 0xC056, 0xC057, 0xC05A, 0xC05B,
+		0xC07C, 0xC07D, 0xC080, 0xC081, 0xC084, 0xC085, 0xC09E, 0xC09F, 0xC0A2, 0xC0A3, 0xCCAA:
+		return darwinKeyExchangeDHE
+	case 0xC006, 0xC007, 0xC008, 0xC009, 0xC00A, 0xC010, 0xC011, 0xC012, 0xC013, 0xC014,
+		0xC015, 0xC016, 0xC017, 0xC018, 0xC019, 0xC023, 0xC024, 0xC027, 0xC028,
+		0xC02B, 0xC02C, 0xC02F, 0xC030, 0xC048, 0xC049, 0xC04C, 0xC04D, 0xC05C, 0xC05D, 0xC060, 0xC061,
+		0xC072, 0xC073, 0xC076, 0xC077, 0xC086, 0xC087, 0xC08A, 0xC08B, 0xC0AC, 0xC0AD, 0xC0AE, 0xC0AF,
+		0xCCA8, 0xCCA9:
+		return darwinKeyExchangeECDHE
+	default:
+		return darwinKeyExchangeOther
+	}
+}
+
+// parseDarwinServerKeyExchange walks the handshake messages after a TLS 1.2 ServerHello at the start of data to the
+// ServerKeyExchange (RFC 5246 Section 7.4.3, RFC 8422 Section 5.4). It records the ECDHE named curve or the DHE prime
+// size, and leaves tags unchanged when the message is not complete within data. It returns an estimate of the data
+// length the walk needs to go on, or 0 when it is done.
+func parseDarwinServerKeyExchange(data []byte, tags *tlstags.Tags) int {
+	kind := darwinTLS12KeyExchange(tags.CipherSuite)
+	if kind == darwinKeyExchangeOther {
+		return 0
+	}
+	stream, headers, more := darwinHandshakeStream(data)
+	// need maps a stream length to a data length. It can fall short by the headers of records not yet seen, which
+	// only costs another walk.
+	need := func(streamLength int) int {
+		if !more {
+			return 0
+		}
+		return max(streamLength+headers*tlsRecordHeaderLength, len(data)+1)
+	}
+	for offset := 0; ; {
+		if offset+4 > len(stream) {
+			return need(offset + 4)
+		}
+		typ := stream[offset]
+		length := int(stream[offset+1])<<16 | int(stream[offset+2])<<8 | int(stream[offset+3])
+		offset += 4
+		if typ == tlsServerHelloDone {
+			return 0
+		}
+		if offset+length > len(stream) {
+			return need(offset + length)
+		}
+		if typ == tlsServerKeyExchange {
+			parseDarwinServerKeyExchangeParams(kind, stream[offset:offset+length], tags)
+			return 0
+		}
+		offset += length
+	}
+}
+
+func parseDarwinServerKeyExchangeParams(kind darwinKeyExchange, body []byte, tags *tlstags.Tags) {
+	switch kind {
+	case darwinKeyExchangeECDHE:
+		// curve_type, named curve, then a non-empty public point
+		if len(body) < 5 || body[0] != tlsNamedCurve || body[3] == 0 || 4+int(body[3]) > len(body) {
+			return
+		}
+		tags.KeyExchangeGroup = binary.BigEndian.Uint16(body[1:3])
+	case darwinKeyExchangeDHE:
+		if len(body) < 2 {
+			return
+		}
+		length := int(binary.BigEndian.Uint16(body[:2]))
+		if 2+length > len(body) {
+			return
+		}
+		prime := bytes.TrimLeft(body[2:2+length], "\x00")
+		if len(prime) == 0 {
+			return
+		}
+		if primeBits := 8*len(prime) - bits.LeadingZeros8(prime[0]); primeBits <= math.MaxUint16 {
+			tags.DHEPrimeBits = uint16(primeBits)
+		}
+	}
+}
+
+// darwinHandshakeStream joins the bodies of the leading handshake records, so messages can span records and records
+// can hold several messages. The last record may be cut short. It also returns the number of record headers read,
+// and whether the records may go on past data.
+func darwinHandshakeStream(data []byte) (stream []byte, headers int, more bool) {
+	for len(data) >= tlsRecordHeaderLength && data[0] == tlsHandshakeRecord {
+		length := int(binary.BigEndian.Uint16(data[3:5]))
+		data = data[tlsRecordHeaderLength:]
+		headers++
+		if length > len(data) {
+			return append(stream, data...), headers, true
+		}
+		stream = append(stream, data[:length]...)
+		data = data[length:]
+	}
+	return stream, headers, len(data) == 0 || (data[0] == tlsHandshakeRecord && len(data) < tlsRecordHeaderLength)
 }

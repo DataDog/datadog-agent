@@ -80,13 +80,12 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/bazel/rules/go",
     visibility = ["//visibility:public"],
     deps = [
-        "@gazelle//config",
-        "@gazelle//label",
-        "@gazelle//language",
         "@gazelle//language/go",
-        "@gazelle//repo",
-        "@gazelle//resolve",
-        "@gazelle//rule",
+        "@gazelle//v2/compat",
+        "@gazelle//v2/config",
+        "@gazelle//v2/language",
+        "@gazelle//v2/resolve",
+        "@gazelle//v2/rule",
     ],
 )
 
@@ -98,9 +97,10 @@ go_test(
     embed = [":gazelle_extension"],
     deps = [
         "@@gazelle++go_deps+com_github_bazelbuild_buildtools//build",
-        "@gazelle//config",
-        "@gazelle//language",
         "@gazelle//merger",
-        "@gazelle//rule",
+        "@gazelle//v2/compat",
+        "@gazelle//v2/config",
+        "@gazelle//v2/language",
+        "@gazelle//v2/rule",
     ],
 )
