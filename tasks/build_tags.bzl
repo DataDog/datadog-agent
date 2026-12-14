@@ -106,6 +106,7 @@ AGENT_TAGS = set([
     "docker",
     "ec2",
     "fargateprocess",
+    "gnmi",
     "jmx",
     "kubeapiserver",
     "kubelet",
@@ -138,6 +139,7 @@ AGENT_HEROKU_TAGS = AGENT_TAGS.difference(
         "docker",
         "ec2",
         "fargateprocess",
+        "gnmi",  # network device telemetry is not used from Heroku dynos
         "kubeapiserver",
         "kubelet",
         "nvml",
@@ -273,7 +275,7 @@ PRIVATEACTIONRUNNER_TAGS = set(["zlib"])
 SECRET_GENERIC_CONNECTOR_TAGS = set()
 
 # AGENT_TEST_TAGS lists the tags that have to be added to run tests
-AGENT_TEST_TAGS = AGENT_TAGS.union(set(["clusterchecks", "gnmi"]))
+AGENT_TEST_TAGS = AGENT_TAGS.union(set(["clusterchecks"]))
 
 ### Tag exclusion lists
 
