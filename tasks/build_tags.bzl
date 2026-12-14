@@ -38,6 +38,7 @@ ALL_TAGS = set([
     "docker",
     "ec2",
     "fargateprocess",
+    "gnmi",
     "goexperiment.systemcrypto",  # used for FIPS mode
     "jmx",
     "kubeapiserver",
@@ -272,7 +273,7 @@ PRIVATEACTIONRUNNER_TAGS = set(["zlib"])
 SECRET_GENERIC_CONNECTOR_TAGS = set()
 
 # AGENT_TEST_TAGS lists the tags that have to be added to run tests
-AGENT_TEST_TAGS = AGENT_TAGS.union(set(["clusterchecks"]))
+AGENT_TEST_TAGS = AGENT_TAGS.union(set(["clusterchecks", "gnmi"]))
 
 ### Tag exclusion lists
 
