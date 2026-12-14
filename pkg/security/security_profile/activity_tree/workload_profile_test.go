@@ -1511,6 +1511,33 @@ func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
 	}
 }
 
+// The process cache is looked up on the synced tree: a running process that only got an image tag of its children
+// at the sync, as in a profile written before the chain refresh, is kept for this tag.
+func TestWorkloadProfile_EvictionRefreshesRunningProcessesOnTheSyncedTree(t *testing.T) {
+	// Only the file holds 7.4 before the tick, redis-server runs under 7.4, with a threshold of 50s at t1000:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1]               → 7.4[now-now], above a running process
+	//	└─ * redis-server               7.2[t1-t1]               → 7.4[now-now], gets 7.4 at the sync, then running
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb          7.2[t1-t1] 7.4[t1-t1]    evicted
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	tag2ID := tree.GetOrInsertImageTag(wpTag2)
+	wpFile(redis, "/data/redis/dump.rdb").AppendImageTagID(tag2ID, wpAt(1))
+	cache := map[ImageProcessKey]bool{{ImageName: "redis", ImageTag: wpTag2, Filepath: wpRedis.FileEvent.PathnameStr}: true}
+
+	tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+	redis = wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	require.NotNil(t, redis, "a running process is kept")
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, &tree.ProcessNodes[0].NodeBase))
+	assert.Nil(t, wpFile(redis, "/data/redis/dump.rdb"))
+	requireWPInvariants(t, tree)
+}
+
 // A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.
 func TestWorkloadProfile_EvictionKeepsActiveChains(t *testing.T) {
 	// With a threshold of 50s at t101:

@@ -926,8 +926,9 @@ func (pn *ProcessNode) clearSubtreeSeen() {
 }
 
 // refreshFromProcessCache records the image tags of the process that would expire before the given timestamp
-// while an entry of the process cache still runs its binary, with the image and the tag, as seen now. The
-// refresh covers the lineage of the process, to keep a parent at least as recent as its children. The file
+// while an entry of the process cache still runs its binary, with the image and the tag, as seen now. It runs on a
+// synced tree, and gives the refreshed seen entry to the ancestors, to keep a parent at least as recent as its
+// children. The file
 // path might not be sufficient to uniquely identify the node, but it's a good enough approximation: in
 // foo->bar->foo, the second foo is refreshed by the first one.
 func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, key ImageProcessKey, imageTags map[uint64]string, stats *Stats) {
@@ -935,7 +936,8 @@ func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsI
 	for _, imageTagID := range pn.expiredImageTags(before) {
 		key.ImageTag = imageTags[imageTagID]
 		if key.ImageTag != "" && filepathsInProcessCache[key] {
-			pn.refreshLineage(imageTagID, now, stats)
+			pn.refreshImageTag(imageTagID, now, stats)
+			pn.syncSeenToLineage(stats)
 		}
 	}
 	for _, child := range pn.Children {
