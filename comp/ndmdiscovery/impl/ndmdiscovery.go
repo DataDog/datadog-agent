@@ -31,7 +31,7 @@ const (
 	enabledConfigKey         = "network_devices.discovery.enabled"
 	workersConfigKey         = "network_devices.discovery.workers"
 	defaultIntervalConfigKey = "network_devices.discovery.default_interval_sec"
-	namespaceConfigKey       = "network_devices.discovery.default_namespace"
+	namespaceConfigKey       = "network_devices.namespace"
 )
 
 // errDisabled is returned for every range handed to a disabled component.

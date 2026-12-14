@@ -16,6 +16,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/sbom/types"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -109,12 +110,12 @@ func HostUsage() <-chan *cyclonedx_v1_4.Bom {
 	return hostUsage
 }
 
-// ErrScanNotSupported reports that a scan can never succeed for the given image
-// and must not be retried. Exporting an image on a remote snapshotter such as
-// nydus to a tarball is such a case. Its layers live in the snapshotter rather
-// than the content store, so the export cannot read them however often the scan
-// is retried.
-var ErrScanNotSupported = errors.New("sbom scan not supported for this image")
+// ErrScanNotSupported reports that a scan can never succeed for the given
+// target and must not be retried. Exporting an image on a remote snapshotter
+// such as nydus to a tarball is such a case. Its layers live in the snapshotter
+// rather than the content store, so the export cannot read them however often
+// the scan is retried. A scan root the Agent cannot read is another.
+var ErrScanNotSupported = errors.New("sbom scan not supported")
 
 // Report defines the report interface
 type Report interface {
@@ -150,6 +151,16 @@ func IsOSFallback(report Report) bool {
 func IsOSFallbackAfterTimeout(report Report) bool {
 	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
 	return ok && r.OSFallbackAfterTimeout()
+}
+
+// UsageIndexOf returns the usage index of the SBOM of report, which a report
+// gives with a UsageIndex method, nil for a report without one.
+func UsageIndexOf(report Report) *usage.Index {
+	r, ok := report.(interface{ UsageIndex() *usage.Index })
+	if !ok {
+		return nil
+	}
+	return r.UsageIndex()
 }
 
 // ScanOptionsFromConfigForContainers loads the scanning options from the configuration
@@ -194,6 +205,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 	status := workloadmeta.Success
 	reportedError := ""
 	var report *cyclonedx_v1_4.Bom
+	var index *usage.Index
 
 	if result.Error != nil {
 		// Unsupported images (e.g. nydus) are expected; the scanner already
@@ -205,6 +217,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		reportedError = result.Error.Error()
 	} else {
 		report = result.Report.ToCycloneDX()
+		index = UsageIndexOf(result.Report)
 	}
 
 	sbom := &workloadmeta.SBOM{
@@ -215,6 +228,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		Status:             status,
 		Error:              reportedError,
 		OSFallback:         result.Error == nil && IsOSFallback(result.Report),
+		UsageIndex:         index,
 	}
 
 	return sbom

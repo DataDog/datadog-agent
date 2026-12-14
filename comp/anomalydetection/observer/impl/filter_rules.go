@@ -183,18 +183,6 @@ func (f *metricsFilterRules) setServiceFilter(filter *servicefilter.Filter) {
 	f.serviceCache.setFilter(filter)
 }
 
-// activeServiceFilter returns the active service filter, or nil if unset.
-func (f *metricsFilterRules) activeServiceFilter() *servicefilter.Filter {
-	if f == nil {
-		return nil
-	}
-	table := f.serviceCache.table.Load()
-	if table == nil {
-		return nil
-	}
-	return table.filter
-}
-
 // maybeShrinkServiceCache periodically shrinks the service decision cache when usage stays low.
 func (f *metricsFilterRules) maybeShrinkServiceCache() {
 	if f == nil {
@@ -289,6 +277,10 @@ func newDefaultMetricsFilterRules() (*metricsFilterRules, error) {
 }
 
 func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
+	return loadMetricFilterWithServiceFilter(cfg, servicefilter.LoadFromConfig(cfg))
+}
+
+func loadMetricFilterWithServiceFilter(cfg config.Component, serviceFilter *servicefilter.Filter) (*metricsFilterRules, error) {
 	var typeFilter metricTypeFilter
 	if cfg != nil && cfg.IsConfigured(metricAllowedTypesConfigKey) {
 		var rawTypes []string
@@ -316,7 +308,7 @@ func loadMetricFilter(cfg config.Component) (*metricsFilterRules, error) {
 		return nil, fmt.Errorf("%s: %w", metricProcessingRulesConfigKey, err)
 	}
 	filter.typeFilter = typeFilter
-	filter.setServiceFilter(servicefilter.LoadFromConfig(cfg))
+	filter.setServiceFilter(serviceFilter)
 
 	return filter, nil
 }
