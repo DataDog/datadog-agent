@@ -147,9 +147,12 @@ typedef enum {
     CERT_SIDE_PEER,
 } cert_side_t;
 
+// SSL handles are addresses, so the process is part of the key: a handshake state left unreported
+// in one process can't match an SSL at the same address in another.
 typedef struct {
     __u64 ssl_ctx;
-    __u64 side;
+    __u32 side;
+    __u32 tgid;
 } ssl_handshake_key_t;
 
 typedef struct {
@@ -162,7 +165,9 @@ typedef struct {
     __u8 reported;
     // the flight replaced an earlier one on the same SSL, so it isn't a new handshake
     __u8 successor;
-    __u8 _pad[5];
+    // a received flight is complete, so later certificates on the SSL are not the peer's
+    __u8 closed;
+    __u8 _pad[4];
 } ssl_handshake_state_t;
 
 // per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack
