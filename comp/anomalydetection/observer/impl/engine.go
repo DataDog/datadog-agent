@@ -1832,7 +1832,10 @@ func (e *engine) publishScopedScorerTelemetry(t *observerTelemetry) {
 		return
 	}
 	t.setScopedScorerActiveScopes(scopedScorer.ActiveScopeCount())
-	scoped, unscoped := scopedScorer.drainAnomalyCounts()
+	scoped, host, untagged, ignored, unscoped := scopedScorer.drainDetailedAnomalyCounts()
 	t.recordScopedScorerAnomalies("scoped", scoped)
+	t.recordScopedScorerAnomalies("host", host)
+	t.recordScopedScorerAnomalies("untagged", untagged)
+	t.recordScopedScorerAnomalies("ignored", ignored)
 	t.recordScopedScorerAnomalies("unscoped", unscoped)
 }

@@ -583,12 +583,18 @@ func TestScopedAnomalyScorerDrainAnomalyCounts(t *testing.T) {
 	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101))
 	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 99, "service:checkout")) // dropped by lateAnomalyIgnore
 
-	scoped, unscoped := router.drainAnomalyCounts()
+	scoped, host, untagged, ignored, unscoped := router.drainDetailedAnomalyCounts()
 	require.EqualValues(t, 2, scoped)
+	require.Zero(t, host)
+	require.Zero(t, untagged)
+	require.Zero(t, ignored)
 	require.EqualValues(t, 1, unscoped)
 
-	scoped, unscoped = router.drainAnomalyCounts()
+	scoped, host, untagged, ignored, unscoped = router.drainDetailedAnomalyCounts()
 	require.Zero(t, scoped)
+	require.Zero(t, host)
+	require.Zero(t, untagged)
+	require.Zero(t, ignored)
 	require.Zero(t, unscoped)
 }
 
@@ -673,6 +679,7 @@ func TestReadScopedAnomalyScorerConfig(t *testing.T) {
 	parsed, perServiceTelemetry := readScopedAnomalyScorerConfig(defaultCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, defaultScopedScorerMaxScopes, parsed.MaxScopes)
 	require.Equal(t, int64(defaultScopedScorerIdleEvictionSec), parsed.IdleEvictionSec)
+	require.False(t, parsed.HostAndUntaggedEnabled)
 	require.False(t, perServiceTelemetry)
 	require.Equal(t, defaultScopedScorerMaxScopes, defaultCfg.GetInt(scopedScorerConfigPrefix+"max_scopes"))
 	require.Equal(t, time.Duration(defaultScopedScorerIdleEvictionSec)*time.Second, defaultCfg.GetDuration(scopedScorerConfigPrefix+"idle_eviction_ttl"))
@@ -683,6 +690,8 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
+      host_and_untagged:
+        enabled: true
       max_scopes: 42
       idle_eviction_ttl: 15m
       per_service_telemetry: true
@@ -690,6 +699,7 @@ anomaly_detection:
 	parsed, perServiceTelemetry = readScopedAnomalyScorerConfig(customCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, 42, parsed.MaxScopes)
 	require.Equal(t, int64(900), parsed.IdleEvictionSec)
+	require.True(t, parsed.HostAndUntaggedEnabled)
 	require.True(t, perServiceTelemetry)
 
 	// Invalid values clamp back to safe defaults.
@@ -732,6 +742,8 @@ anomaly_detection:
       enabled: true
     scoped:
       enabled: true
+      host_and_untagged:
+        enabled: true
       max_scopes: 32
       idle_eviction_ttl: 5m
       per_service_telemetry: true
@@ -744,8 +756,127 @@ anomaly_detection:
 		require.NoError(t, err)
 		obs := provides.Comp.(*observerImpl)
 		require.NotNil(t, obs.engine.scopedScorer)
+		require.True(t, obs.engine.scopedScorer.cfg.HostAndUntaggedEnabled)
 		require.Equal(t, 32, obs.engine.scopedScorer.cfg.MaxScopes)
 		require.Equal(t, int64(300), obs.engine.scopedScorer.cfg.IdleEvictionSec)
 		require.True(t, obs.engine.scopedScorer.cfg.Gauges.enabled())
 	})
+}
+
+func TestScopedAnomalyScorer_ClassifyAnomalyScope(t *testing.T) {
+	kind, svc, ignored := classifyAnomalyScope(makeServiceMetricAnomaly("cpu", 10, "service:web"), true)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindService, kind)
+	require.Equal(t, "web", svc)
+
+	// datadog.* self-metrics are always ignored, even with a service tag.
+	_, _, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10), true)
+	require.True(t, ignored)
+	_, _, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("datadog.agent.cpu", 10, "service:datadog-agent"), true)
+	require.True(t, ignored)
+
+	// Log-derived anomalies (Context != nil) without a service route to untagged.
+	logAnomaly := observerdef.Anomaly{
+		Timestamp: 10,
+		Source: observerdef.SeriesDescriptor{
+			Namespace: "log_error_count",
+			Name:      "error_count",
+		},
+		Context: &observerdef.MetricContext{Example: "connection refused"},
+	}
+	kind, svc, ignored = classifyAnomalyScope(logAnomaly, true)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindUntagged, kind)
+	require.Empty(t, svc)
+
+	// Workload-tagged anomalies route to untagged when HostAndUntaggedEnabled is true.
+	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), true)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindUntagged, kind)
+	require.Empty(t, svc)
+
+	// When HostAndUntaggedEnabled is false, workload tag scan is skipped (returns host, dropped by ProcessAnomaly).
+	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("container.memory.working_set", 10, "kube_namespace:default"), false)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindHost, kind)
+	require.Empty(t, svc)
+
+	// Unscoped metric without workload tags routes to host.
+	kind, svc, ignored = classifyAnomalyScope(makeServiceMetricAnomaly("system.cpu.user", 10, "host:web-1"), true)
+	require.False(t, ignored)
+	require.Equal(t, severityeventsdef.ScopeKindHost, kind)
+	require.Empty(t, svc)
+}
+
+func TestScopedAnomalyScorer_HostAndUntaggedRoutingAndLifecycle(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.HostAndUntaggedEnabled = true
+	cfg.IdleEvictionSec = 5
+	cfg.Scorer.ReorderingWindowSecs = 2
+	cfg.Scorer.LateAnomalyBehavior = lateAnomalyClamp
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	cfg.Gauges = tel.scopedScorerGauges
+
+	router := newScopedAnomalyScorer(cfg)
+	subCfg := severityeventsdef.SeverityEventsConfiguration{}
+	collector := &collectingScopedListener{}
+	sub, err := router.SubscribeScopedSeverityEvents(subCfg, collector)
+	require.NoError(t, err)
+
+	// Host anomalies across 2 CPU cores deduplicate to 1 series (remains Medium, not High),
+	// while a distinct host metric contributes a second series.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 100, "core:0"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 100, "core:1"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 100, "container_id:abc"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("datadog.agent.running", 100, "service:agent"))
+	router.Advance(100)
+
+	scoped, host, untagged, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	require.Zero(t, scoped)
+	require.EqualValues(t, 2, host)
+	require.EqualValues(t, 1, untagged)
+	require.EqualValues(t, 1, ignored)
+	require.Zero(t, unscoped)
+
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_host"))
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_untagged"))
+
+	// Late replay with deduplicateByMetricName=true still collapses cores.
+	router.Advance(101)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 101, "core:2"))
+	router.Advance(102)
+
+	// Advance past IdleEvictionSec; host and untagged de-escalate to Low and are never evicted.
+	for sec := int64(103); sec <= 130; sec++ {
+		router.Advance(sec)
+	}
+	events := collector.snapshot()
+	var sawHostLow, sawUntaggedLow bool
+	for _, evt := range events {
+		if evt.ScopeKind == severityeventsdef.ScopeKindHost && evt.Event.ToLevel == severityeventsdef.SeverityLow {
+			sawHostLow = true
+		}
+		if evt.ScopeKind == severityeventsdef.ScopeKindUntagged && evt.Event.ToLevel == severityeventsdef.SeverityLow {
+			sawUntaggedLow = true
+		}
+	}
+	require.True(t, sawHostLow)
+	require.True(t, sawUntaggedLow)
+	require.NotNil(t, router.hostEntry)
+	require.NotNil(t, router.untaggedEntry)
+
+	// Unsubscribe removes dispatchers from hostEntry and untaggedEntry.
+	sub.Unsubscribe()
+	router.mu.Lock()
+	require.Empty(t, router.hostEntry.dispatchers)
+	require.Empty(t, router.untaggedEntry.dispatchers)
+	router.mu.Unlock()
+
+	// Reset clears hostEntry, untaggedEntry, and their gauges.
+	router.Reset()
+	require.Nil(t, router.hostEntry)
+	require.Nil(t, router.untaggedEntry)
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_host"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "_untagged"))
 }
