@@ -14,6 +14,6 @@ service HealthPlatformProvider {
 message GetHealthIssuesRequest {}
 
 message GetHealthIssuesResponse {
-  // Return one aggregate issue per name and component, using Issue.Source as the fixed producer key across instances.
+  // Return at most one issue per issue type; Issue.id is the unscoped type ID prefix, and the Core Agent applies the host scope.
   repeated datadog.healthplatform.Issue issues = 1;
 }

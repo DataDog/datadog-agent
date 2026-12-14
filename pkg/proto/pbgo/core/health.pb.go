@@ -60,7 +60,7 @@ func (*GetHealthIssuesRequest) Descriptor() ([]byte, []int) {
 
 type GetHealthIssuesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Return one aggregate issue per name and component, using Issue.Source as the fixed producer key across instances.
+	// Return at most one issue per issue type; Issue.id is the unscoped type ID prefix, and the Core Agent applies the host scope.
 	Issues        []*healthplatform.Issue `protobuf:"bytes,1,rep,name=issues,proto3" json:"issues,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
