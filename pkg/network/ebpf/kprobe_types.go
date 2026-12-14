@@ -34,6 +34,8 @@ type ProtocolStack C.protocol_stack_t
 type ProtocolStackWrapper C.protocol_stack_wrapper_t
 type TLSTags C.tls_info_t
 type TLSTagsWrapper C.tls_info_wrapper_t
+type QUICFlowBudget C.quic_flow_budget_t
+type QUICInitialEvent C.quic_initial_event_t
 type CertItem C.cert_item_t
 type CertSerial C.cert_serial_t
 type CertDomain C.cert_domain_t
@@ -64,6 +66,8 @@ const (
 
 const SizeofConn = C.sizeof_conn_t
 
+const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
+
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
@@ -71,6 +75,7 @@ const (
 	ClassificationTLSClient            ClassificationTLSProgram = C.CLASSIFICATION_TLS_CLIENT_PROG
 	ClassificationTLSServer            ClassificationTLSProgram = C.CLASSIFICATION_TLS_SERVER_PROG
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = C.CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG
+	ClassificationQUIC                 ClassificationTLSProgram = C.CLASSIFICATION_QUIC_PROG
 	ClassificationQueues               ClassificationProgram    = C.CLASSIFICATION_QUEUES_PROG
 	ClassificationDBs                  ClassificationProgram    = C.CLASSIFICATION_DBS_PROG
 	ClassificationGRPC                 ClassificationProgram    = C.CLASSIFICATION_GRPC_PROG

@@ -19,13 +19,13 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
 )
 
-// recoveryCounters returns the counters of a link. The total is the sum of the results, like it is
+// eventCounters returns the counters of a link. The total is the sum of the results, like it is
 // once no recovery is in progress.
-func recoveryCounters(successful, failed uint64) *nvlinkRecoveryCounters {
-	return recoveryCountersWithTotal(successful, failed, successful+failed)
+func eventCounters(successful, failed uint64) *nvlinkRecoveryCounters {
+	return eventCountersWithTotal(successful, failed, successful+failed)
 }
 
-func recoveryCountersWithTotal(successful, failed, total uint64) *nvlinkRecoveryCounters {
+func eventCountersWithTotal(successful, failed, total uint64) *nvlinkRecoveryCounters {
 	return &nvlinkRecoveryCounters{successful: &successful, failed: &failed, total: &total}
 }
 
@@ -46,16 +46,16 @@ func TestNVLinkRecoveryTrackerBaselineAndNoChange(t *testing.T) {
 	now := time.Now()
 
 	// Lifetime values on the first reading are not recoveries.
-	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(7, 3)}, now))
-	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(7, 3)}, now.Add(time.Minute)))
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(7, 3)}, now))
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(7, 3)}, now.Add(time.Minute)))
 }
 
 func TestNVLinkRecoveryTrackerFailedRecovery(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(5, 0), 2: recoveryCounters(5, 0)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(5, 0), 2: eventCounters(5, 0)}, now)
 
-	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(5, 1), 2: recoveryCounters(5, 0)}, now.Add(time.Second)))
+	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(5, 1), 2: eventCounters(5, 0)}, now.Add(time.Second)))
 	require.Len(t, got, 1, "only the link with new recoveries gets an event")
 	e := got[0]
 	require.Equal(t, event.AlertTypeError, e.event.AlertType)
@@ -68,11 +68,11 @@ func TestNVLinkRecoveryTrackerFailedRecovery(t *testing.T) {
 func TestNVLinkRecoveryTrackerSuccessfulRecoveries(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(0, 0)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(0, 0)}, now)
 
 	// No rate limit: every poll with new recoveries gets an event.
 	for i := uint64(1); i <= 3; i++ {
-		got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(i*2, 0)}, now.Add(time.Duration(i)*time.Second)))
+		got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(i*2, 0)}, now.Add(time.Duration(i)*time.Second)))
 		require.Len(t, got, 1)
 		require.Equal(t, event.AlertTypeWarning, got[0].event.AlertType)
 		require.Equal(t, event.PriorityLow, got[0].event.Priority)
@@ -84,9 +84,9 @@ func TestNVLinkRecoveryTrackerSuccessfulRecoveries(t *testing.T) {
 func TestNVLinkRecoveryTrackerFailuresAndSuccessesInOnePoll(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(0, 0)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(0, 0)}, now)
 
-	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(2, 1)}, now.Add(time.Second)))
+	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(2, 1)}, now.Add(time.Second)))
 	require.Len(t, got, 2, "a failure and the successes in the same poll are both reported")
 	require.Contains(t, got[0].tags, "recovery_outcome:failed")
 	require.Contains(t, got[0].event.Text, "(1 failed since")
@@ -97,22 +97,22 @@ func TestNVLinkRecoveryTrackerFailuresAndSuccessesInOnePoll(t *testing.T) {
 func TestNVLinkRecoveryTrackerRecoveryInProgress(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(2, 1)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(2, 1)}, now)
 
 	// The total grew but the results didn't: the link went into recovery.
-	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(2, 1, 4)}, now.Add(time.Second)))
+	got := requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCountersWithTotal(2, 1, 4)}, now.Add(time.Second)))
 	require.Len(t, got, 1)
 	require.Equal(t, event.AlertTypeInfo, got[0].event.AlertType)
 	require.Contains(t, got[0].tags, "recovery_outcome:pending")
 	require.Contains(t, got[0].event.Text, "1 time(s)")
 
 	// When the result shows up the total doesn't grow, so there's only the result event.
-	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 1, 4)}, now.Add(2*time.Second)))
+	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCountersWithTotal(3, 1, 4)}, now.Add(2*time.Second)))
 	require.Len(t, got, 1)
 	require.Contains(t, got[0].tags, "recovery_outcome:succeeded")
 
 	// A recovery that starts and ends between two polls only has the result event.
-	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 2, 5)}, now.Add(3*time.Second)))
+	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCountersWithTotal(3, 2, 5)}, now.Add(3*time.Second)))
 	require.Len(t, got, 1)
 	require.Contains(t, got[0].tags, "recovery_outcome:failed")
 }
@@ -120,7 +120,7 @@ func TestNVLinkRecoveryTrackerRecoveryInProgress(t *testing.T) {
 func TestNVLinkRecoveryTrackerNoPendingAfterUnreadableTotal(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(2, 1)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(2, 1)}, now)
 
 	// A recovery succeeds while the total can't be read: the success is reported.
 	successful, failed := uint64(3), uint64(1)
@@ -129,10 +129,10 @@ func TestNVLinkRecoveryTrackerNoPendingAfterUnreadableTotal(t *testing.T) {
 	require.Contains(t, got[0].tags, "recovery_outcome:succeeded")
 
 	// The total is readable again and includes that success. It is not a pending recovery.
-	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 1, 5)}, now.Add(2*time.Second)))
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCountersWithTotal(3, 1, 5)}, now.Add(2*time.Second)))
 
 	// Once the intervals match again, pending detection works.
-	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCountersWithTotal(3, 1, 6)}, now.Add(3*time.Second)))
+	got = requireRecoveryEvents(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCountersWithTotal(3, 1, 6)}, now.Add(3*time.Second)))
 	require.Len(t, got, 1)
 	require.Contains(t, got[0].tags, "recovery_outcome:pending")
 }
@@ -140,26 +140,26 @@ func TestNVLinkRecoveryTrackerNoPendingAfterUnreadableTotal(t *testing.T) {
 func TestNVLinkRecoveryTrackerCounterReset(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(10, 4)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(10, 4)}, now)
 
 	// A counter going down (driver reload, GPU reset) is not a recovery.
-	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(0, 0)}, now.Add(time.Second)))
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(0, 0)}, now.Add(time.Second)))
 	// New recoveries are detected against the new baseline.
-	require.Len(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(0, 1)}, now.Add(2*time.Second)), 1)
+	require.Len(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(0, 1)}, now.Add(2*time.Second)), 1)
 }
 
 func TestNVLinkRecoveryTrackerMissingCounter(t *testing.T) {
 	tracker := newNVLinkRecoveryTracker("GPU-1")
 	now := time.Now()
 	failed := uint64(2)
-	tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(1, 2)}, now)
+	tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(1, 2)}, now)
 
 	// A counter that couldn't be read doesn't count as a reset to zero.
 	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: {failed: &failed}}, now.Add(time.Second)))
-	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(1, 2)}, now.Add(2*time.Second)))
+	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(1, 2)}, now.Add(2*time.Second)))
 	// A port missing from a poll keeps its baseline.
 	require.Empty(t, tracker.observe(map[int]*nvlinkRecoveryCounters{}, now.Add(3*time.Second)))
-	require.Len(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: recoveryCounters(1, 3)}, now.Add(4*time.Second)), 1)
+	require.Len(t, tracker.observe(map[int]*nvlinkRecoveryCounters{1: eventCounters(1, 3)}, now.Add(4*time.Second)), 1)
 }
 
 // recoveryTestGPU is a mock GPU whose NVLink recovery counters change while the test runs.
