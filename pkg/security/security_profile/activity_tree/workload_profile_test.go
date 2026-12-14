@@ -1645,6 +1645,46 @@ func TestWorkloadProfile_MultiTagEvictImageTag(t *testing.T) {
 	assert.Equal(t, uint64(0), tree.GetImageTagID(wpTag1))
 }
 
+// A process that execs back into the binary of its parent, through a wrapper (sh -> env -> sh), gets the exec chain
+// below it: the parent is not matched among its own siblings, so the tree never rebases a node below itself.
+func TestWorkloadProfile_ExecBackIntoParentBinary(t *testing.T) {
+	// The second /bin/sh is an exec of /usr/bin/env, itself an exec of the first /bin/sh:
+	//
+	//	* /bin/foo                7.2
+	//	└─ * /bin/sh              7.2
+	//	   └─ * /usr/bin/env      7.2   exec
+	//	      └─ * /bin/sh        7.2   exec
+
+	tree := newWPTree()
+	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
+	sh := newCookieTestEntry(20, "/bin/sh", foo)
+	_, _, err := tree.CreateProcessNode(sh, wpTag1, Runtime, false, nil)
+	require.NoError(t, err)
+	env := newCookieTestEntry(21, "/usr/bin/env", sh)
+	env.IsExecExec = true
+	again := newCookieTestEntry(22, "/bin/sh", env)
+	again.IsExecExec = true
+	_, _, err = tree.CreateProcessNode(again, wpTag1, Runtime, false, nil)
+	require.NoError(t, err)
+
+	require.Len(t, tree.ProcessNodes, 1)
+	var chain []string
+	for node := tree.ProcessNodes[0]; node != nil; {
+		require.Less(t, len(chain), 10, "the tree should have no cycle")
+		chain = append(chain, node.Process.FileEvent.PathnameStr)
+		if len(node.Children) == 0 {
+			break
+		}
+		require.Len(t, node.Children, 1)
+		require.Same(t, node, node.Children[0].Parent, "the parent of %s", node.Children[0].Process.FileEvent.PathnameStr)
+		node = node.Children[0]
+	}
+	assert.Equal(t, []string{"/bin/foo", "/bin/sh", "/usr/bin/env", "/bin/sh"}, chain)
+	requireWPTagInvariant(t, tree)
+	tree.SyncLastSeen()
+	requireWPInvariants(t, tree)
+}
+
 // A rebase inserts the processes of an exec chain above a process of the profile, or moves a process below another
 // one: the rebased process keeps its image tags, and its new ancestors get them too.
 func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {

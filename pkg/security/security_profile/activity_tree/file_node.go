@@ -287,10 +287,10 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 
 // syncLastSeen makes every directory of the subtree carry the image tags of its children, with a last seen at least
 // as recent as theirs, from the leaves up, and returns the change in size.
-func (fn *FileNode) syncLastSeen(stats *Stats) int64 {
+func (fn *FileNode) syncLastSeen() int64 {
 	var delta int64
 	for _, child := range fn.Children {
-		delta += child.syncLastSeen(stats)
+		delta += child.syncLastSeen()
 		delta += fn.syncSeenFrom(&child.NodeBase)
 	}
 	return delta
