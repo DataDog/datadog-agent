@@ -237,10 +237,6 @@ build do
         command "out=$(objdump -p ./bin/system-probe/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
       end
       copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
-    elsif windows_target?
-      command "dda inv -- -e system-probe.build #{fips_args}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      copy 'bin/system-probe/system-probe.exe', "#{install_dir}/bin/agent"
-      copy 'bin/system-probe/system-probe.exe.pdb', "#{install_dir}/bin/agent"
     end
 
     command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)

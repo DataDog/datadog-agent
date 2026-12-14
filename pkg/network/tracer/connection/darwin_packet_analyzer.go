@@ -147,6 +147,7 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 
 	if parsed, ok := tlstags.ParseHello(prefix); ok {
 		stack.Encryption = protocols.TLS
+		tlstags.ParseServerKeyExchange(prefix, &parsed)
 		tags.MergeWith(parsed)
 	}
 	// as the first record from that side, an alert precedes any ServerHello

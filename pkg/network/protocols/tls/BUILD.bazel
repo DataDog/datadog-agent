@@ -18,6 +18,7 @@ go_library(
     name = "tls",
     srcs = [
         "hello.go",
+        "server_key_exchange.go",
         "tags.go",
         "tags_linux.go",
         "tags_nolinux.go",
@@ -32,6 +33,7 @@ dd_agent_go_test(
     name = "tls_test",
     srcs = [
         "hello_test.go",
+        "server_key_exchange_test.go",
         "types_linux_test.go",
         "types_test.go",
     ],

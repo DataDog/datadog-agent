@@ -181,6 +181,54 @@ class TestLicenseIdentifier(unittest.TestCase):
         }
         self.assertEqual(license_identifier(attr), "MIT OR (GPL-2.0-only+ AND Apache-2.0 WITH LLVM-exception)")
 
+    def test_rules_license_no_kinds(self):
+        self.assertEqual(license_identifier({"license_kinds": []}), "")
+
+    def test_no_license_raises(self):
+        with self.assertRaises(ValueError):
+            license_identifier({"kind": None, "label": "@@//:license"})
+
+    def test_expression_nested_same_operator(self):
+        attr = {
+            "expression": {
+                "operator": "AND",
+                "operands": [
+                    {"kind": {"identifier": "MIT"}},
+                    {
+                        "operator": "AND",
+                        "operands": [{"kind": {"identifier": "Zlib"}}, {"kind": {"identifier": "BSL-1.0"}}],
+                    },
+                ],
+            }
+        }
+        self.assertEqual(license_identifier(attr), "MIT AND Zlib AND BSL-1.0")
+
+    def test_expression_with_under_or(self):
+        attr = {
+            "expression": {
+                "operator": "OR",
+                "operands": [
+                    {
+                        "operator": "WITH",
+                        "operands": [{"kind": {"identifier": "GPL-2.0-only"}}],
+                        "exception": {"identifier": "Classpath-exception-2.0"},
+                    },
+                    {"kind": {"identifier": "MIT"}},
+                ],
+            }
+        }
+        self.assertEqual(license_identifier(attr), "GPL-2.0-only WITH Classpath-exception-2.0 OR MIT")
+
+    def test_expression_unsupported_operator_raises(self):
+        attr = {"expression": {"operator": "XOR", "operands": [{"kind": {"identifier": "MIT"}}]}}
+        with self.assertRaises(ValueError):
+            license_identifier(attr)
+
+    def test_expression_with_missing_exception_raises(self):
+        attr = {"expression": {"operator": "WITH", "operands": [{"kind": {"identifier": "MIT"}}]}}
+        with self.assertRaises(ValueError):
+            license_identifier(attr)
+
 
 if __name__ == '__main__':
     unittest.main()
