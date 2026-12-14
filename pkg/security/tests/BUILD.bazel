@@ -527,7 +527,7 @@ copy_to_directory(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
-# CWS KMT functional test binary matching kmt_secagent_prepare (race=True, bundle_ebpf=False, libpcap).
+# CWS KMT functional test binary (race=True, bundle_ebpf=False, libpcap).
 # Gazelle only updates tests_test and tags = ["manual"] skips this target in //...; keep deps in sync with tests_test.
 go_test(
     name = "tests_kmt_test",
