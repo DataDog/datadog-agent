@@ -2493,13 +2493,6 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	m.sampleRefreshHits.Inc()
 
-	// the version is seen with the nodes the refresh stamps
-	now := time.Now()
-	if !entry.profile.RecordVersionSeen(entry.imageTag, now) {
-		m.sampleCookieMap.Remove(cookie)
-		return
-	}
-
 	prof := entry.profile
 	prof.Lock()
 	defer prof.Unlock()
@@ -2518,6 +2511,12 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 		return
 	}
 
+	// the version is seen with the nodes the refresh stamps
+	now := time.Now()
+	if !prof.RecordVersionSeenLocked(entry.imageTag, now) {
+		m.sampleCookieMap.Remove(cookie)
+		return
+	}
 	entry.profile.ActivityTree.Stats.SizeBytes += entry.processNode.AppendImageTagID(imageTagID, now)
 	if entry.eventNodeBase != nil {
 		entry.profile.ActivityTree.Stats.SizeBytes += entry.eventNodeBase.AppendImageTagID(imageTagID, now)
