@@ -28,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
+	"github.com/DataDog/datadog-agent/pkg/security/utils"
 )
 
 // ProgramKey is used to uniquely identify a tc program. It must hold exactly the fields that make
@@ -172,7 +173,12 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 	tcr.Lock()
 	defer tcr.Unlock()
 
-	var combinedErr multierror.Error
+	var (
+		combinedErr multierror.Error
+		// the link type is only resolved when at least one program has to be cloned
+		l3Device         bool
+		l3DeviceResolved bool
+	)
 	for _, tcProbe := range probes.GetTCProbes(tcr.config.NetworkIngressEnabled, tcr.config.NetworkRawPacketEnabled) {
 		// make sure we're not overriding an existing network probe
 		progKey := ProgramKey{
@@ -201,14 +207,27 @@ func (tcr *Resolver) SetupNewTCClassifierWithNetNSHandle(device model.NetDevice,
 		newProbe.KeepProgramSpec = false
 		tcr.setAttachPoint(newProbe)
 
-		netnsEditor := []manager.ConstantEditor{
+		if !l3DeviceResolved {
+			var err error
+			if l3Device, err = isL3Device(device, netnsHandle); err != nil {
+				// return now since we won't be able to attach anything at all
+				return err
+			}
+			l3DeviceResolved = true
+		}
+
+		constantEditors := []manager.ConstantEditor{
 			{
 				Name:  "netns",
 				Value: uint64(device.NetNS),
 			},
+			{
+				Name:  "tc_l3_device",
+				Value: utils.BoolTouint64(l3Device),
+			},
 		}
 
-		if err := m.CloneProgram(probes.SecurityAgentUID, newProbe, netnsEditor, nil); err != nil {
+		if err := m.CloneProgram(probes.SecurityAgentUID, newProbe, constantEditors, nil); err != nil {
 			linkNotFoundErr := &netlink.LinkNotFoundError{}
 			if errors.As(err, linkNotFoundErr) {
 				// return now since we won't be able to attach anything at all

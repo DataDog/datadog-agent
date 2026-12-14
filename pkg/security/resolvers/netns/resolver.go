@@ -285,8 +285,9 @@ func (nr *Resolver) keepsNetworkNamespace(device netlink.Link) bool {
 	if attrs == nil || nr.IsLazyDeletionInterface(attrs.Name) {
 		return false
 	}
-	// the fallback tunnels the kernel adds to each namespace have no MAC address, nor do L3 netkit devices
-	return len(attrs.HardwareAddr) > 0 || device.Type() == "netkit"
+	// the fallback tunnels the kernel adds to each namespace have no MAC address, nor do L3 netkit devices or the
+	// devices without link layer header (WireGuard, tun, ...)
+	return tc.IsActiveDevice(attrs) || device.Type() == "netkit"
 }
 
 // SyncCache snapshots /proc to populate the namespace cache. This method returns true if it updated the namespace cache.

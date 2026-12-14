@@ -39,6 +39,31 @@ static __always_inline int prepare_raw_packet_event(struct __sk_buff *skb, struc
     evt->cgroup.path_key.ino = pkt->cgroup_id;
 
     u32 len = *(u32 *)(skb + offsetof(struct __sk_buff, len));
+
+    if (is_l3_device()) {
+        // The raw packet filters and the user space decoder expect an Ethernet frame. Devices without a link layer
+        // header (WireGuard, tun, ...) get a synthetic Ethernet header with zeroed MAC addresses.
+        struct ethhdr eth = {
+            .h_proto = skb->protocol,
+        };
+        __builtin_memcpy(evt->data, &eth, sizeof(eth));
+
+        if (len > sizeof(evt->data) - sizeof(eth)) {
+            len = sizeof(evt->data) - sizeof(eth);
+        }
+
+        if (len > 1) {
+            if (bpf_skb_load_bytes(skb, 0, evt->data + sizeof(eth), len) < 0) {
+                return 0;
+            }
+            evt->len = skb->len + sizeof(eth);
+        } else {
+            evt->len = 0;
+        }
+
+        return 1;
+    }
+
     if (len > sizeof(evt->data)) {
         len = sizeof(evt->data);
     }
