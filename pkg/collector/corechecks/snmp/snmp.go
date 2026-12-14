@@ -122,9 +122,10 @@ func (c *Check) Run() error {
 	return checkErr
 }
 
-// managedByRC reports whether a check from another source must leave ip to NDM Remote Configuration.
+// managedByRC reports whether a check from another source must leave ip, in
+// this instance's namespace, to NDM Remote Configuration.
 func (c *Check) managedByRC(ip string) bool {
-	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(ip)
+	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(c.config.Namespace, ip)
 }
 
 func (c *Check) reportPausedDevices(paused int) {

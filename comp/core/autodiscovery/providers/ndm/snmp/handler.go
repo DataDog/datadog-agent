@@ -21,6 +21,7 @@ import (
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	snmpcheck "github.com/DataDog/datadog-agent/pkg/collector/corechecks/snmp"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
+	snmputils "github.com/DataDog/datadog-agent/pkg/snmp/utils"
 )
 
 // Key is the document key this handler owns.
@@ -30,13 +31,14 @@ const configSource = names.NDMRemoteConfig + ":" + Key
 
 // Handler renders the "snmp" document key into one check config per device.
 type Handler struct {
+	cfg   model.Reader
 	creds *credentials.Store
 	log   log.Component
 }
 
 // NewHandler builds the snmp document-key handler.
 func NewHandler(cfg model.Reader, logComp log.Component) *Handler {
-	return &Handler{creds: credentials.NewStore(cfg), log: logComp}
+	return &Handler{cfg: cfg, creds: credentials.NewStore(cfg), log: logComp}
 }
 
 // Key returns the document key this handler owns.
@@ -113,18 +115,39 @@ func (h *Handler) Render(path string, raw json.RawMessage, siblings map[string]j
 	return configs, nil
 }
 
-// DeviceIP returns the ip_address of a config this handler rendered.
-func (h *Handler) DeviceIP(config integration.Config) (string, bool) {
+// Device returns the namespace and ip_address of a config this handler
+// rendered. The namespace is resolved and normalized as the snmp check does:
+// the instance's, else the init_config's, else network_devices.namespace.
+func (h *Handler) Device(config integration.Config) (string, string, bool) {
 	if len(config.Instances) != 1 {
-		return "", false
+		return "", "", false
 	}
 	var instance struct {
 		IPAddress string `yaml:"ip_address"`
+		Namespace string `yaml:"namespace"`
 	}
 	if err := yaml.Unmarshal(config.Instances[0], &instance); err != nil || instance.IPAddress == "" {
-		return "", false
+		return "", "", false
 	}
-	return instance.IPAddress, true
+	namespace := instance.Namespace
+	if namespace == "" {
+		var init struct {
+			Namespace string `yaml:"namespace"`
+		}
+		if err := yaml.Unmarshal(config.InitConfig, &init); err != nil {
+			return "", "", false
+		}
+		namespace = init.Namespace
+	}
+	if namespace == "" {
+		namespace = h.cfg.GetString("network_devices.namespace")
+	}
+	namespace, err := snmputils.NormalizeNamespace(namespace)
+	if err != nil {
+		// The snmp check refuses this namespace too, so it polls nothing.
+		return "", "", false
+	}
+	return namespace, instance.IPAddress, true
 }
 
 // resolve returns an instance's credential, or a reason naming no credential value.

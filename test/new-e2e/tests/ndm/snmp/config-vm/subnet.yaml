@@ -1,0 +1,6 @@
+init_config:
+  loader: core
+instances:
+  - network_address: 127.0.0.0/30
+    port: 1161
+    community_string: "cisco-nexus"

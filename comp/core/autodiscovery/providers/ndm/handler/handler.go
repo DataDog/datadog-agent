@@ -31,8 +31,9 @@ type Renderer interface {
 
 // DeviceReporter is a Renderer whose configs each poll one network device.
 type DeviceReporter interface {
-	// DeviceIP returns the IP address polled by a config this handler rendered.
-	DeviceIP(config integration.Config) (string, bool)
+	// Device returns the namespace and IP address of the device polled by a
+	// config this handler rendered.
+	Device(config integration.Config) (namespace string, ip string, found bool)
 }
 
 // Snapshotter applies a document key to a component that owns its own

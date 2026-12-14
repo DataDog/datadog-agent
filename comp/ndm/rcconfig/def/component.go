@@ -10,6 +10,7 @@ package rcconfig
 
 // Component reports which devices NDM Remote Configuration schedules.
 type Component interface {
-	// IsManaged reports whether Remote Configuration schedules a check polling ip.
-	IsManaged(ip string) bool
+	// IsManaged reports whether Remote Configuration schedules a check polling
+	// ip in namespace. namespace is the normalized namespace the snmp check uses.
+	IsManaged(namespace, ip string) bool
 }

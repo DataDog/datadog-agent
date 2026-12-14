@@ -38,7 +38,7 @@ type Provider struct {
 	stateMutex sync.RWMutex // guards activeByPath, devicesByPath, snapshotByPath, configErrors and closed
 
 	activeByPath   map[string]map[string][]integration.Config // path -> key -> configs
-	devicesByPath  map[string]map[string]struct{}             // path -> IPs its configs poll
+	devicesByPath  map[string]map[string]struct{}             // path -> deviceKey of each device its configs poll
 	snapshotByPath map[string]map[string]json.RawMessage      // path -> snapshotted key -> last valid value
 	configErrors   map[string]types.ErrorMsgSet
 
@@ -114,9 +114,9 @@ func NewProvider(logComp log.Component, handlers []handler.Handler) (*Provider, 
 	return p, nil
 }
 
-// IsManaged reports whether an active config of this provider polls ip.
-func (p *Provider) IsManaged(ip string) bool {
-	_, found := (*p.managed.Load())[canonicalIP(ip)]
+// IsManaged reports whether an active config of this provider polls ip in namespace.
+func (p *Provider) IsManaged(namespace, ip string) bool {
+	_, found := (*p.managed.Load())[deviceKey(namespace, ip)]
 	return found
 }
 
@@ -303,7 +303,7 @@ func (p *Provider) diffPath(path string, configsByKey map[string][]integration.C
 	return changed
 }
 
-// setPathDevices records the IPs a path's configs poll. The caller must hold
+// setPathDevices records the devices a path's configs poll. The caller must hold
 // p.stateMutex for writing.
 func (p *Provider) setPathDevices(path string, configsByKey map[string][]integration.Config) {
 	devices := make(map[string]struct{})
@@ -313,8 +313,8 @@ func (p *Provider) setPathDevices(path string, configsByKey map[string][]integra
 			continue
 		}
 		for _, config := range configs {
-			if ip, found := reporter.DeviceIP(config); found {
-				devices[canonicalIP(ip)] = struct{}{}
+			if namespace, ip, found := reporter.Device(config); found {
+				devices[deviceKey(namespace, ip)] = struct{}{}
 			}
 		}
 	}
@@ -333,6 +333,11 @@ func (p *Provider) publishManaged() {
 		maps.Copy(managed, devices)
 	}
 	p.managed.Store(&managed)
+}
+
+// deviceKey identifies a device the way the snmp check does, by namespace and IP.
+func deviceKey(namespace, ip string) string {
+	return namespace + ":" + canonicalIP(ip)
 }
 
 func canonicalIP(ip string) string {
