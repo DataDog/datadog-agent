@@ -92,8 +92,8 @@ func (s *postgresScanSuite) openPostgres(ctx context.Context) (*pgx.Conn, error)
 		return nil, err
 	}
 	// Reach Postgres on the VM loopback through the SSH session.
-	cfg.DialFunc = func(_ context.Context, _, _ string) (net.Conn, error) {
-		return s.Env().RemoteHost.DialPort(uint16(pgcomp.MonitorPort))
+	cfg.DialFunc = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return s.Env().RemoteHost.DialPort(ctx, network, uint16(pgcomp.MonitorPort))
 	}
 	return pgx.ConnectConfig(ctx, cfg)
 }

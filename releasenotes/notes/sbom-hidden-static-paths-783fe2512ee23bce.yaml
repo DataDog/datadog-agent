@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    SBOM scans log the directory that hides a static path of the OS
+    analyzers from the Agent, such as a ``/var/lib/rpm`` it cannot search,
+    with the other paths they cannot read. The home directory of root,
+    private on every host, stays out of the log.

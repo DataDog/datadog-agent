@@ -1,0 +1,12 @@
+---
+issues:
+  - |
+    Container image SBOMs scanned in place can list packages from a
+    directory that a later image layer replaced with an opaque whiteout
+    (``.wh..wh..opq``), which hides the earlier contents of the directory.
+    Images built with Buildah, Podman or the classic Docker builder, for
+    example, use such whiteouts. The export, and the mount scan of earlier
+    releases, leave these packages out. Setting
+    ``sbom.container_image.overlayfs_direct_scan`` to ``false`` exports
+    Docker and containerd images instead, which fails where the runtime
+    discards compressed layers, as on EKS and GKE.

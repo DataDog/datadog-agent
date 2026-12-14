@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Private Action Runner now allows ``com.datadoghq.http.rawRequest``
+    whenever ``com.datadoghq.http.request`` is in
+    ``private_action_runner.actions_allowlist``, so it no longer has to be
+    listed separately.
