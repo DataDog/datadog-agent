@@ -59,6 +59,7 @@ dd_agent_go_test(
     srcs = [
         "blind_hooks_test.go",
         "errors_test.go",
+        "network_namespace_test.go",
         "resolver_test.go",
         "settle_test.go",
     ],
@@ -71,6 +72,7 @@ dd_agent_go_test(
             "//pkg/security/resolvers/tc",
             "//pkg/security/secl/model",
             "//pkg/security/tests/statsdclient",
+            "//pkg/security/utils",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
@@ -87,6 +89,7 @@ dd_agent_go_test(
             "//pkg/security/resolvers/tc",
             "//pkg/security/secl/model",
             "//pkg/security/tests/statsdclient",
+            "//pkg/security/utils",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_datadog_datadog_go_v5//statsd",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
