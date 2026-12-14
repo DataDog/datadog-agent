@@ -13,6 +13,7 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/pmetric"
+	"go.opentelemetry.io/otel/metric/noop"
 	"go.uber.org/zap"
 )
 
@@ -39,7 +40,8 @@ func newLossLessMapper(cfg translatorConfig, logger *zap.Logger) mapper {
 		logger: logger,
 	}
 	if cfg.SummaryCumulativeToDelta {
-		m.summaries = newDefaultMapper(newTTLCache(cfg.sweepInterval, cfg.deltaTTL), logger, cfg)
+		// NewMinimalTranslator gets no MeterProvider, so this cache reports no telemetry.
+		m.summaries = newDefaultMapper(newLimitedTTLCache(cfg, noop.Int64Counter{}, logger), logger, cfg)
 	}
 	return m
 }

@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The DDOT Collector now reports the
+    ``otelcol_datadog_otlp_translator_metrics_delta_cache_entries`` internal metric:
+    the number of entries the Datadog exporter keeps to convert the cumulative
+    metrics it receives, such as summaries, to deltas.

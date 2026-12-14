@@ -29,6 +29,7 @@ import (
 // Should be used when the key length is large.
 type keyHashCache struct {
 	cache *gocache.Cache
+	limit *entryLimit // nil means no cap
 }
 
 func newKeyHashCache(cache *gocache.Cache) keyHashCache {
@@ -45,8 +46,13 @@ func (m *keyHashCache) get(s keyHashCacheKey) (interface{}, bool) {
 	return m.cache.Get(string(s))
 }
 
-func (m *keyHashCache) set(s keyHashCacheKey, v interface{}, expiration time.Duration) {
+// set stores v under s and reports whether it did: at the entry limit, only keys already held are stored.
+func (m *keyHashCache) set(s keyHashCacheKey, v interface{}, expiration time.Duration) bool {
+	if m.limit != nil && !m.limit.admit(m.cache, string(s)) {
+		return false
+	}
 	m.cache.Set(string(s), v, expiration)
+	return true
 }
 
 func (m *keyHashCache) computeKey(s string) keyHashCacheKey {

@@ -51,6 +51,8 @@ type translatorConfig struct {
 	// cache configuration
 	sweepInterval int64
 	deltaTTL      int64
+	// deltaCacheMaxEntries caps the cumulative-to-delta cache; 0 means no cap.
+	deltaCacheMaxEntries int
 
 	fallbackSourceProvider source.Provider
 	// statsOut is the channel where the translator will send its APM statsPayload bytes
@@ -103,6 +105,23 @@ func WithDeltaTTL(deltaTTL int64) TranslatorOption {
 		if t.deltaTTL > 1 {
 			t.sweepInterval = t.deltaTTL / 2
 		}
+		return nil
+	}
+}
+
+// WithDeltaCacheMaxEntries caps the number of entries in the cumulative-to-delta cache.
+// A cumulative monotonic sum takes one entry, a summary two, and a cumulative histogram one
+// per bucket plus up to four (count, sum, min and max). At the cap, series already in the
+// cache keep their deltas, and points of other series produce no values until expired entries
+// are removed (see WithDeltaTTL). While the cache is full, a cumulative histogram with buckets
+// missing from it reports no distribution rather than a partial one. By default, or when
+// maxEntries is 0, the cache has no cap.
+func WithDeltaCacheMaxEntries(maxEntries int) TranslatorOption {
+	return func(t *translatorConfig) error {
+		if maxEntries < 0 {
+			return fmt.Errorf("delta cache max entries must not be negative: %d", maxEntries)
+		}
+		t.deltaCacheMaxEntries = maxEntries
 		return nil
 	}
 }
