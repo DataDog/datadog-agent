@@ -6,6 +6,7 @@
 package environments
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -42,7 +43,10 @@ type Kubernetes struct {
 // Ensure Kubernetes implements the KubernetesOutputs interface
 var _ outputs.KubernetesOutputs = (*Kubernetes)(nil)
 
-var _ common.Diagnosable = (*Kubernetes)(nil)
+var (
+	_ common.Diagnosable      = (*Kubernetes)(nil)
+	_ common.FinalDiagnosable = (*Kubernetes)(nil)
+)
 
 // KubernetesClusterOutput implements eks.KubernetesOutputs
 func (e *Kubernetes) KubernetesClusterOutput() *kubernetes.ClusterOutput {
@@ -78,11 +82,49 @@ func (e *Kubernetes) DisableAgent() {
 	e.Agent = nil
 }
 
-// Diagnose generates a diagnose for the Kubernetes environment, creating a flare for each node agent, cluster agent and
-// cluster checks runner pod.
+// agentWorkload is a workload of the Agent, whose pods the diagnose covers.
+type agentWorkload struct {
+	name      string // e.g. "Cluster Agent"
+	ref       kubernetes.KubernetesObjRefOutput
+	binary    string // agent binary, which takes the flare
+	container string // container that runs the binary
+}
+
+func (e *Kubernetes) agentWorkloads() []agentWorkload {
+	return []agentWorkload{
+		{name: "Linux node agent", ref: e.Agent.LinuxNodeAgent, binary: "agent", container: "agent"},
+		{name: "Windows node agent", ref: e.Agent.WindowsNodeAgent, binary: "agent.exe", container: "agent"},
+		{name: "Cluster Agent", ref: e.Agent.LinuxClusterAgent, binary: "datadog-cluster-agent", container: "cluster-agent"},
+		{name: "Cluster Checks Runner", ref: e.Agent.LinuxClusterChecks, binary: "agent", container: "agent"},
+	}
+}
+
+// Diagnose downloads the container logs of the Agent pods after each failed test. Logs are read
+// through the Kubernetes API, without loading the agents (see common.FinalDiagnosable).
 func (e *Kubernetes) Diagnose(outputDir string) (string, error) {
-	fmt.Println("Kubernetes Diagnose will be written to", outputDir)
-	diagnoseOutput := []string{"==== Kubernetes Diagnose ===="}
+	return e.diagnoseAgentPods("Kubernetes Diagnose", outputDir, func(ctx context.Context, _ agentWorkload, pod v1.Pod) string {
+		return e.downloadContainerLogs(ctx, pod, outputDir)
+	})
+}
+
+// FinalDiagnose takes a flare in each Agent pod, once, at the end of a suite in which a test failed
+// (see common.FinalDiagnosable).
+func (e *Kubernetes) FinalDiagnose(outputDir string) (string, error) {
+	return e.diagnoseAgentPods("Kubernetes final diagnose", outputDir, func(_ context.Context, w agentWorkload, pod v1.Pod) string {
+		if podRejectsExec(pod) {
+			return gkeAutopilotNoFlareMessage
+		}
+		flarePath, err := e.generateAndDownloadAgentFlare(w.binary, pod, w.container, outputDir)
+		if err != nil {
+			return fmt.Sprintf("Failed to generate and download %s flare: %s\n", w.name, err)
+		}
+		return "Downloaded flare: " + flarePath
+	})
+}
+
+// diagnoseAgentPods runs diagnosePod on each pod of the Agent workloads and returns the report.
+func (e *Kubernetes) diagnoseAgentPods(title string, outputDir string, diagnosePod func(context.Context, agentWorkload, v1.Pod) string) (string, error) {
+	fmt.Println(title, "will be written to", outputDir)
 	if e.KubernetesCluster == nil {
 		return "", errors.New("KubernetesCluster component is not initialized")
 	}
@@ -94,108 +136,24 @@ func (e *Kubernetes) Diagnose(outputDir string) (string, error) {
 	}
 	ctx := context.Background()
 
-	diagnoseOutput = append(diagnoseOutput, "==== Linux pods ====")
-	linuxPods, err := e.KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
-		LabelSelector: fields.OneTermEqualSelector("app", e.Agent.LinuxNodeAgent.LabelSelectors["app"]).String(),
-	})
-	if err != nil {
-		diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to list linux pods: %s\n", err.Error()))
-	} else {
-		if len(linuxPods.Items) == 0 {
-			diagnoseOutput = append(diagnoseOutput, "No linux pods found")
-			return strings.Join(diagnoseOutput, "\n"), nil
+	output := []string{"==== " + title + " ===="}
+	for _, w := range e.agentWorkloads() {
+		output = append(output, "==== "+w.name+" pods ====")
+		pods, err := e.KubernetesCluster.Client().CoreV1().Pods(cmp.Or(w.ref.Namespace, agentNamespace)).List(ctx, metav1.ListOptions{
+			LabelSelector: fields.OneTermEqualSelector("app", w.ref.LabelSelectors["app"]).String(),
+		})
+		if err != nil {
+			output = append(output, fmt.Sprintf("Failed to list %s pods: %s\n", w.name, err))
+			continue
 		}
-
-		for _, pod := range linuxPods.Items {
-			diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Pod %s:\n", pod.Name))
-			if podRejectsExec(pod) {
-				diagnoseOutput = append(diagnoseOutput, gkeAutopilotNoFlareMessage, e.downloadContainerLogs(ctx, pod, outputDir))
-				continue
-			}
-			flarePath, err := e.generateAndDownloadAgentFlare("agent", pod, "agent", outputDir)
-			if err != nil {
-				diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to generate and download agent flare: %s\n", err.Error()))
-				continue
-			}
-			diagnoseOutput = append(diagnoseOutput, "Downloaded flare: "+flarePath)
+		if len(pods.Items) == 0 {
+			output = append(output, "No "+w.name+" pods found")
+		}
+		for _, pod := range pods.Items {
+			output = append(output, fmt.Sprintf("Pod %s:\n", pod.Name), diagnosePod(ctx, w, pod))
 		}
 	}
-
-	diagnoseOutput = append(diagnoseOutput, "==== Windows pods ====")
-	windowsPods, err := e.KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
-		LabelSelector: fields.OneTermEqualSelector("app", e.Agent.WindowsNodeAgent.LabelSelectors["app"]).String(),
-	})
-	if err != nil {
-		diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to list windows pods: %s\n", err.Error()))
-	} else {
-		if len(windowsPods.Items) == 0 {
-			diagnoseOutput = append(diagnoseOutput, "No windows pods found")
-		}
-
-		for _, pod := range windowsPods.Items {
-			diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Pod %s:\n", pod.Name))
-			flarePath, err := e.generateAndDownloadAgentFlare("agent.exe", pod, "agent", outputDir)
-			if err != nil {
-				diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to generate and download agent flare: %s\n", err.Error()))
-				continue
-			}
-			diagnoseOutput = append(diagnoseOutput, "Downloaded flare: "+flarePath)
-		}
-	}
-
-	diagnoseOutput = append(diagnoseOutput, "==== Cluster Agent pod ====")
-	cluserAgentPods, err := e.KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
-		LabelSelector: fields.OneTermEqualSelector("app", e.Agent.LinuxClusterAgent.LabelSelectors["app"]).String(),
-	})
-	if err != nil {
-		diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to list cluster agent pods: %s\n", err.Error()))
-	} else {
-		if len(cluserAgentPods.Items) == 0 {
-			diagnoseOutput = append(diagnoseOutput, "No cluster agent pods found")
-		}
-
-		for _, pod := range cluserAgentPods.Items {
-			diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Pod %s:\n", pod.Name))
-			if podRejectsExec(pod) {
-				diagnoseOutput = append(diagnoseOutput, gkeAutopilotNoFlareMessage, e.downloadContainerLogs(ctx, pod, outputDir))
-				continue
-			}
-			flarePath, err := e.generateAndDownloadAgentFlare("datadog-cluster-agent", pod, "cluster-agent", outputDir)
-			if err != nil {
-				diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to generate and download cluster agent flare: %s\n", err.Error()))
-				continue
-			}
-			diagnoseOutput = append(diagnoseOutput, "Downloaded flare: "+flarePath)
-		}
-	}
-
-	diagnoseOutput = append(diagnoseOutput, "==== Cluster Checks Runner pods ====")
-	clusterChecksPods, err := e.KubernetesCluster.Client().CoreV1().Pods("datadog").List(ctx, metav1.ListOptions{
-		LabelSelector: fields.OneTermEqualSelector("app", e.Agent.LinuxClusterChecks.LabelSelectors["app"]).String(),
-	})
-	if err != nil {
-		diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to list cluster checks runner pods: %s\n", err.Error()))
-	} else {
-		if len(clusterChecksPods.Items) == 0 {
-			diagnoseOutput = append(diagnoseOutput, "No cluster checks runner pods found")
-		}
-
-		for _, pod := range clusterChecksPods.Items {
-			diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Pod %s:\n", pod.Name))
-			if podRejectsExec(pod) {
-				diagnoseOutput = append(diagnoseOutput, gkeAutopilotNoFlareMessage)
-				continue
-			}
-			flarePath, err := e.generateAndDownloadAgentFlare("agent", pod, "agent", outputDir)
-			if err != nil {
-				diagnoseOutput = append(diagnoseOutput, fmt.Sprintf("Failed to generate and download cluster checks runner flare: %s\n", err.Error()))
-				continue
-			}
-			diagnoseOutput = append(diagnoseOutput, "Downloaded flare: "+flarePath)
-		}
-	}
-
-	return strings.Join(diagnoseOutput, "\n"), nil
+	return strings.Join(output, "\n"), nil
 }
 
 // gkeAutopilotNoConnectAnnotation is set by GKE Autopilot on allowlisted Datadog pods. When

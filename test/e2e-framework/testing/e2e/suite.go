@@ -683,6 +683,33 @@ func (bs *BaseSuite[Env]) AfterTest(suiteName, testName string) {
 	}
 }
 
+// finalDiagnose runs the final diagnose of a FinalDiagnosable environment if a test failed, see
+// common.FinalDiagnosable.
+func (bs *BaseSuite[Env]) finalDiagnose() {
+	// T().Failed() also covers failures that AfterTest cannot see, such as those of TearDownTest.
+	if (bs.firstFailTest == "" && !bs.T().Failed()) || bs.env == nil {
+		return
+	}
+	finalDiagnosableEnv, ok := any(bs.env).(common.FinalDiagnosable)
+	if !ok {
+		return
+	}
+	// A panic must not prevent TearDownSuite from destroying the stack.
+	defer func() {
+		if r := recover(); r != nil {
+			utils.Logf(bs.T(), "the final diagnose of the environment panicked: %v", r)
+		}
+	}()
+	bs.T().Logf("========= Some tests failed, running the final diagnose of the environment ==========")
+	diagnose, err := finalDiagnosableEnv.FinalDiagnose(bs.SessionOutputDir())
+	if err != nil {
+		utils.Logf(bs.T(), "unable to run the final diagnose of the environment: %v", err)
+	} else {
+		utils.Logf(bs.T(), "Final diagnose result:\n\n%s", diagnose)
+	}
+	bs.T().Logf("========= Final diagnose done ==========")
+}
+
 // stacksCleanedUpByJob returns true if the stacks are cleaned up by the GitLab job after_script rather than by
 // the tests, see the `new-e2e-tests.cleanup-job-stacks` invoke task.
 func stacksCleanedUpByJob() bool {
@@ -718,10 +745,12 @@ func (bs *BaseSuite[Env]) TearDownSuite() {
 	defer bs.releasePoolInstanceIfAny()
 
 	if bs.params.devMode {
+		bs.finalDiagnose()
 		return
 	}
 
 	if bs.initOnly {
+		bs.finalDiagnose()
 		utils.Logf(bs.T(), "INIT_ONLY is set, skipping deletion")
 		return
 	}
@@ -734,6 +763,10 @@ func (bs *BaseSuite[Env]) TearDownSuite() {
 
 		bs.attachMetadataToCoverage(bs.coverageOutDir)
 	}
+
+	// After the coverage is saved, as the final diagnose can get an agent container killed, and
+	// before the skipDeleteOnFailure FailNow below and the stack destroy.
+	bs.finalDiagnose()
 
 	if bs.firstFailTest != "" && bs.params.skipDeleteOnFailure {
 		bs.Require().FailNow(fmt.Sprintf("%v failed. As SkipDeleteOnFailure feature is enabled the tests after %v were skipped. "+

@@ -261,3 +261,61 @@ func TestTCleanupHookIsNoOpAfterNormalTeardown(t *testing.T) {
 	// re-run cleanup, Destroy would have been called twice.
 	p.AssertNumberOfCalls(t, "Destroy", 1)
 }
+
+// fakeFinalDiagnosableEnv records the output directories of its FinalDiagnose calls.
+type fakeFinalDiagnosableEnv struct {
+	panics            bool
+	finalDiagnoseDirs []string
+}
+
+func (e *fakeFinalDiagnosableEnv) FinalDiagnose(outputDir string) (string, error) {
+	e.finalDiagnoseDirs = append(e.finalDiagnoseDirs, outputDir)
+	if e.panics {
+		panic("final diagnose failed")
+	}
+	return "diagnosed", nil
+}
+
+var _ common.FinalDiagnosable = &fakeFinalDiagnosableEnv{}
+
+// TestTearDownSuiteRunsFinalDiagnose checks that TearDownSuite runs the final diagnose once, only
+// when a test failed, and still destroys the stack when it panics.
+func TestTearDownSuiteRunsFinalDiagnose(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		firstFailTest string
+		devMode       bool
+		panics        bool
+	}{
+		{name: "a test failed", firstFailTest: "suite.TestFoo"},
+		{name: "the final diagnose panics", firstFailTest: "suite.TestFoo", panics: true},
+		{name: "a test failed in dev mode", firstFailTest: "suite.TestFoo", devMode: true},
+		{name: "no test failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := &fakeFinalDiagnosableEnv{panics: tc.panics}
+			p := &testProvisioner{}
+			p.On("Destroy", mock.Anything, mock.Anything, mock.Anything).Return(nil)
+			bs := &BaseSuite[fakeFinalDiagnosableEnv]{
+				env:                  env,
+				firstFailTest:        tc.firstFailTest,
+				outputDir:            t.TempDir(),
+				originalProvisioners: provisioners.ProvisionerMap{"test": p},
+			}
+			bs.params.devMode = tc.devMode
+			bs.SetT(t)
+
+			bs.TearDownSuite()
+			bs.TearDownSuite()
+
+			if tc.firstFailTest == "" {
+				require.Empty(t, env.finalDiagnoseDirs)
+			} else {
+				require.Equal(t, []string{bs.SessionOutputDir()}, env.finalDiagnoseDirs)
+			}
+			if !tc.devMode {
+				p.AssertNumberOfCalls(t, "Destroy", 1)
+			}
+		})
+	}
+}
