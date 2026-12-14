@@ -54,7 +54,16 @@ func Module() fxutil.Module { return fxutil.Component(fxutil.ProvideComponentCon
 func newModule(reqs Requires) Provides { return Provides{MyIssue: &myModule{hostname: reqs.Hostname}} }
 ```
 
-Import `compdef "github.com/DataDog/datadog-agent/comp/def"` and `"github.com/DataDog/datadog-agent/pkg/util/fxutil"`; request only the deps you use; a package may contribute several `issues.Module` fields (as `docker` does). Build the instance id with `issues.IssueDiscriminator(selfIdent, hostname)` hashed with the instance distinguishers — mirror `invalidconfig/check.go` `instanceIssueID` (the preferred pattern; `docker` hashes the hostname directly). Match the id scoping to the blast radius from Step 1. For a runner module the template must **not** set `issue.Id` — the runner sets it.
+Import `compdef "github.com/DataDog/datadog-agent/comp/def"` and `"github.com/DataDog/datadog-agent/pkg/util/fxutil"`; request only the deps you use; a package may contribute several `issues.Module` fields (as `docker` does).
+
+Build the instance id to match the failure's **blast radius** (settled in Step 1) — there is no single default, because the backend dedups on `org + issue.Id` alone:
+
+- **Host-local failure** (local Docker socket, disk/permissions, the worked example's logs directory): hash the **bare hostname** + a stable entity key — mirror `docker/module.go`. Do **not** use `IssueDiscriminator` here: it collapses all DaemonSet pods into one backend issue, so the first recovering node resolves it for still-broken nodes.
+- **DaemonSet / shared node-config failure**: use `issues.IssueDiscriminator(selfIdent, hostname)` + a stable entity key — mirror `invalidconfig/check.go` `instanceIssueID` — so pods owned by the same DaemonSet collapse into one issue.
+- **Cluster-wide failure** (Cluster Agent): put a **stable cluster identifier** in the id so clusters in the same org don't overwrite/resolve each other; clear stored active ids on recovery if the id can fall back to hostname at startup.
+- **Cardinality guardrail**: avoid both unscoped bare constants (collisions across hosts/clusters) and ephemeral/high-churn values — pod/container ids, error text, rejected config values (unbounded cardinality).
+
+See `comp/healthplatform/README.md` § "Cluster-wide issue collapse". For a runner module the template must **not** set `issue.Id` — the runner sets it.
 
 **Template-only.** The package provides only the identity consts, the `BuildIssue` template, and the Fx registration — no check `Fn` (see `admissionprobe`). Registering it reports nothing on its own: the component that detects the condition reports it through the runner, which turns each `IssueReport` into a proto `Issue` via the registry. `runner.Run` takes a source and a callback returning the reports:
 
@@ -88,16 +97,16 @@ Tie the tests to the chosen path: a **built-in or template-only module** needs `
 
 ## Step 6 — Build, verify, review
 
-- If you added a package, regenerate Bazel + `go.mod`: `dda inv tidy` runs gazelle **only when `bazel` is on your PATH** (otherwise it quietly does a Go-only pass and leaves BUILD files stale), so with Bazel available run `bazel run //:gazelle` and confirm the new package got a `go_library` (and `dd_agent_go_test`) in its `BUILD.bazel`.
+- If you added a package, or added imports/build tags to an existing one (e.g. an inline or direct reporter), regenerate Bazel **and** `go.mod`: with `bazel` on your PATH, `dda inv tidy` runs the full pipeline — `go.mod`/`go.sum` tidy, `deps/go.MODULE.bazel`, gazelle, and the `bazel/go_tags/closure_tags.bzl` tag manifest (see `tasks/go.py`). `bazel run //:gazelle` alone only updates `BUILD.bazel` files; it does **not** touch `go.mod` or the tag manifest (the manual equivalent is `bazel run //:gazelle -- <dir>` + `dda inv tidy` + `dda inv go.write-tag-manifest`). Without `bazel` on PATH, `dda inv tidy` quietly does a Go-only pass and leaves BUILD files stale. Confirm the new package got a `go_library` (and `dd_agent_go_test`) in its `BUILD.bazel`.
 - Run tests in the package you changed: a new module → `dda inv test --targets=./comp/healthplatform/issues/<pkg>/...`; an inline/direct reporter → the detecting package's own tests; Python → validation in `integrations-core` (binding tests in `pkg/collector/python` only if you touched the binding). When registration changed, also run the bundle lifecycle: `dda inv test --targets=./comp/healthplatform/...`.
 - Walk the "Code review checklist for AI agents" in AGENTS.md before opening the PR.
 - Cross-repo: add the dd-source catalog template for the new `issue_type`, or it reports as `other` and misses enrichment.
 
 The runner only runs when `health_platform.enabled` is true.
 
-## Step 7: QA
+## Step 7 — QA
 
-When the PR build exists, run `/fr:verify-agent-health-issue` from the `fr` plugin. It runs the staging QA from [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop): it reads the issue back on the served surfaces, then tests the lifecycle, false positives and false negatives, and the AI prompt. Pass it this PR's CI pipeline id, so the test environment installs your build. It writes Artifact A for this PR. Step 6 proves the code builds and its tests pass; QA proves the issue is served, calibrated and fixable.
+When the PR build exists, run `/fr:verify-agent-health-issue` from the `fr` plugin. It runs the staging QA from [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop): it reads the issue back on the served surfaces, then tests the lifecycle, false positives and false negatives, and the AI prompt. Pass it this PR's CI pipeline id, so the test environment installs your build. It writes Artifact A for this PR. Step 6 proves the code builds and its tests pass; QA proves the issue is served, calibrated and fixable. When the `fr` plugin is not installed, follow that "QA: Verify Each Hop" runbook by hand against a staging environment running your build.
 
 ## Worked example
 
@@ -108,7 +117,7 @@ Request: *"Report a periodic Agent Health issue when the Agent cannot write to i
 - Step 3: copy `issues/docker/` (periodic); set the identity consts, the Fx `Requires`/`Provides`/`Module()`/`newModule`, and `instanceIssueID` (hostname + logs path); leave `issue.Id` unset in `BuildIssue`.
 - Step 4: add `logdirwritable.Module()` to `fxutil.Bundle(...)` in `bundle.go` with a normal import.
 - Step 5: `TestInstanceIssueID_*` + `TestBuildIssue_*`; e2e via the nested `write-agent-health-e2e` skill.
-- Step 6: `bazel run //:gazelle`, then `dda inv test --targets=./comp/healthplatform/issues/logdirwritable/...`; add the dd-source catalog template for `log_directory_not_writable`.
+- Step 6: `dda inv tidy` (with `bazel` on PATH — regenerates BUILD, `go.mod`, and the tag manifest), then `dda inv test --targets=./comp/healthplatform/issues/logdirwritable/...`; add the dd-source catalog template for `log_directory_not_writable`.
 
 ## Completion checklist
 
@@ -116,7 +125,7 @@ Request: *"Report a periodic Agent Health issue when the Agent cannot write to i
 - [ ] Issue id scoped to the failure's blast radius; `Id` left unset in a runner module's `BuildIssue`.
 - [ ] Every `issues.Module` registered in `bundle.go` — built-in **and** template-only; only collector-managed inline checks and direct reporters skip it.
 - [ ] Tests run in the package that changed, mirror the example, and pass; e2e added if the issue needs an environment.
-- [ ] If you added a package, it has its `BUILD.bazel` targets (`bazel run //:gazelle`, or `dda inv tidy` with `bazel` on PATH); bundle lifecycle re-run if registration changed.
+- [ ] If you added a package or new imports/build tags, `dda inv tidy` (with `bazel` on PATH) regenerated `BUILD.bazel`, `go.mod`, and the tag manifest; bundle lifecycle re-run if registration changed.
 - [ ] dd-source catalog template added for the `issue_type` — or, if you lack dd-source access, a follow-up filed/linked (see Report back).
 - [ ] AGENTS.md "Code review checklist for AI agents" walked.
 - [ ] QA run with `/fr:verify-agent-health-issue`; Artifact A attached to this PR.
@@ -127,4 +136,4 @@ End with a short summary: the chosen reporting path, the `issue_type` and how it
 
 > Path: built-in periodic module. `issue_type: container_runtime_socket_unreadable`, id scoped by host (hostname + socket set). Validation: `dda inv test --targets=./comp/healthplatform/issues/dockersock/...` green; `dda inv tidy` clean. Catalog: template added in `dd-source#NNNN` (or: pending — no dd-source access, follow-up filed).
 
-Prerequisites: the `dda` commands need the repo's dev toolchain bootstrapped; updating the catalog needs access to the `dd-source` repo. The catalog template lives in that separate repo — if you cannot open it, do not block: record the missing template as a cross-repo follow-up in the summary and the PR description (file or link a `dd-source` task) rather than silently skipping it.
+If you lack `dd-source` access, don't block on the catalog template: record it as a cross-repo follow-up here and in the PR description (file or link a `dd-source` task). See `## Prerequisites` for the full setup.
