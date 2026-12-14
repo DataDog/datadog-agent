@@ -394,6 +394,21 @@ func TestBuildMySQLConnection(t *testing.T) {
 			wantErr:  `mysql host "db": capath is not supported, use ca`,
 		},
 		{
+			name:     "cipher fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": "ECDHE-RSA-AES256-GCM-SHA384"}},
+			wantErr:  `mysql host "db": cipher is not supported: the scan cannot restrict TLS ciphers`,
+		},
+		{
+			name:     "non-string cipher fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": []any{"ECDHE-RSA-AES256-GCM-SHA384"}}},
+			wantErr:  `mysql host "db": cipher is not supported: the scan cannot restrict TLS ciphers`,
+		},
+		{
+			name:     "empty cipher is unset",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": ""}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
 			name:     "defaults_file fails",
 			instance: map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"},
 			wantErr:  `mysql host "db": defaults_file is not supported: set connection and TLS settings in the instance`,

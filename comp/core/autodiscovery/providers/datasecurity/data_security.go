@@ -396,6 +396,9 @@ func setMySQLSSL(conn *connection, instance map[string]any, enforceSSL bool) err
 	if ssl["capath"] != nil {
 		return errors.New("capath is not supported, use ca")
 	}
+	if cipher := ssl["cipher"]; cipher != nil && cipher != "" {
+		return errors.New("cipher is not supported: the scan cannot restrict TLS ciphers")
+	}
 	ca, hasCA := ssl["ca"].(string)
 	if !hasCA && ssl["ca"] != nil {
 		return errors.New("ssl ca must be a file path")
