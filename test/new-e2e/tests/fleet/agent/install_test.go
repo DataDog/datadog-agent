@@ -26,6 +26,20 @@ func TestStablePackageVersionPin(t *testing.T) {
 	require.Equal(t, "https://s3.amazonaws.com/dd-agent/datadog-installer-7.86.3-2-x86_64.exe", params.stableInstallerURL())
 }
 
+func TestGovStablePackageVersionPin(t *testing.T) {
+	params, err := resolveInstallParams(WithGov(), WithStablePackageVersion("v7.85.0-1"))
+	require.NoError(t, err)
+	require.Equal(t, "ddog-gov.com", params.site)
+	require.Equal(t, "datadog-fips-agent", params.packageName)
+	require.Equal(t, "7.85.0-1", params.pinnedStableEnvironment()["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"])
+	require.Equal(t, "https://s3.amazonaws.com/dd-agent/datadog-fips-installer-7.85.0-1-x86_64.exe", params.stableInstallerURL())
+}
+
+func TestGovRequiresStablePackageVersionBeforeHostAccess(t *testing.T) {
+	err := (&Agent{}).Install(WithGov())
+	require.ErrorContains(t, err, "Gov installs require an exact stable package version")
+}
+
 func TestStablePackageVersionRejectsInvalidBeforeHostAccess(t *testing.T) {
 	// A nil host ensures invalid pins fail before executing any command.
 	err := (&Agent{}).Install(WithStablePackageVersion("latest"))
@@ -49,6 +63,8 @@ func TestStablePackageVersionDoesNotChangeDefaults(t *testing.T) {
 	params, err := resolveInstallParams(WithStablePackages())
 	require.NoError(t, err)
 	require.Nil(t, params.pinnedStableEnvironment())
+	require.Equal(t, "datadoghq.com", params.site)
+	require.Equal(t, "datadog-agent", params.packageName)
 
 	params, err = resolveInstallParams(WithPipelineID("12345"))
 	require.NoError(t, err)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	agentmacos "github.com/DataDog/datadog-agent/cmd/agent/macos"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/cenkalti/backoff/v7"
@@ -76,13 +77,26 @@ type installParams struct {
 	stagingPackages      string
 	pipelineID           string
 	otelCollectorEnabled bool
+	site                 string
+	packageName          string
 }
 
 var defaultInstallParams = &installParams{
 	remoteUpdates:  false,
 	stablePackages: false,
+	site:           "datadoghq.com",
+	packageName:    "datadog-agent",
 	// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
 	pipelineID: os.Getenv("E2E_PIPELINE_ID"),
+}
+
+// WithGov installs a released FIPS Agent configured for GovCloud.
+// It requires WithStablePackageVersion.
+func WithGov() InstallOption {
+	return func(p *installParams) {
+		p.site = "ddog-gov.com"
+		p.packageName = "datadog-fips-agent"
+	}
 }
 
 // WithRemoteUpdates enables remote updates.
@@ -151,17 +165,47 @@ func (a *Agent) Install(options ...InstallOption) error {
 	if err != nil {
 		return err
 	}
+	a.packageName = params.packageName
 
 	switch a.host.RemoteHost.OSFamily {
 	case e2eos.LinuxFamily:
-		return a.installLinuxInstallScript(params)
+		err = a.installLinuxInstallScript(params)
 	case e2eos.WindowsFamily:
-		return a.installWindowsInstallExe(params)
+		err = a.installWindowsInstallExe(params)
 	case e2eos.MacOSFamily:
 		return a.installMacOSPipeline(params)
 	default:
 		return fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
 	}
+	if err != nil || params.site != "ddog-gov.com" || !params.remoteUpdates {
+		return err
+	}
+	return a.enableRemoteConfig()
+}
+
+func (a *Agent) enableRemoteConfig() error {
+	// Gov and FIPS disable Remote Config by default, including the local daemon API.
+	readCommand := "sudo cat /etc/datadog-agent/datadog.yaml"
+	stagedConfig := "/tmp/e2e-gov-agent-config.yaml"
+	writeCommand := "sudo tee /etc/datadog-agent/datadog.yaml < " + stagedConfig + " > /dev/null && rm " + stagedConfig + " && sudo systemctl restart datadog-agent datadog-agent-installer"
+	if a.host.RemoteHost.OSFamily == e2eos.WindowsFamily {
+		readCommand = `Get-Content -Raw -Path 'C:\ProgramData\Datadog\datadog.yaml'`
+		stagedConfig = `C:\Windows\Temp\e2e-gov-agent-config.yaml`
+		writeCommand = fmt.Sprintf(`Get-Content -Raw -Path '%[1]s' | Set-Content -Encoding UTF8 -Path 'C:\ProgramData\Datadog\datadog.yaml'; Remove-Item '%[1]s'; Restart-Service datadogagent; Restart-Service 'Datadog Installer'`, stagedConfig)
+	}
+	config, err := a.host.RemoteHost.Execute(readCommand)
+	if err != nil {
+		return err
+	}
+	merged, err := utils.MergeYAML(config, "remote_configuration:\n  enabled: true\n")
+	if err != nil {
+		return err
+	}
+	if _, err := a.host.RemoteHost.WriteFile(stagedConfig, []byte(merged)); err != nil {
+		return err
+	}
+	_, err = a.host.RemoteHost.Execute(writeCommand)
+	return err
 }
 
 var stablePackageVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?$`)
@@ -170,6 +214,9 @@ func resolveInstallParams(options ...InstallOption) (*installParams, error) {
 	params := *defaultInstallParams
 	for _, option := range options {
 		option(&params)
+	}
+	if params.site == "ddog-gov.com" && params.stablePackageVersion == nil {
+		return nil, errors.New("Gov installs require an exact stable package version")
 	}
 	if params.stablePackageVersion != nil {
 		if params.stagingPackages != "" {
@@ -201,7 +248,7 @@ func (p *installParams) pinnedStableEnvironment() map[string]string {
 }
 
 func (p *installParams) stableInstallerURL() string {
-	return fmt.Sprintf("https://s3.amazonaws.com/dd-agent/datadog-installer-%s-x86_64.exe", *p.stablePackageVersion)
+	return fmt.Sprintf("https://s3.amazonaws.com/dd-agent/%s-installer-%s-x86_64.exe", strings.TrimSuffix(p.packageName, "-agent"), *p.stablePackageVersion)
 }
 
 // NativePackageVersion returns the installed package version, including its
@@ -213,9 +260,9 @@ func (a *Agent) NativePackageVersion() (string, error) {
 		return a.PackageVersion()
 	case e2eos.LinuxFamily:
 		debian := a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
-		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' datadog-agent`
+		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' ` + a.packageName
 		if debian {
-			command = `dpkg-query -W -f='${Version}' datadog-agent`
+			command = `dpkg-query -W -f='${Version}' ` + a.packageName
 		}
 		output, err := a.host.RemoteHost.Execute(command)
 		if err != nil {
@@ -268,7 +315,10 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 
 	env := map[string]string{
 		"DD_API_KEY": packages.APIKey(),
-		"DD_SITE":    "datadoghq.com",
+		"DD_SITE":    params.site,
+	}
+	if params.packageName != "datadog-agent" {
+		env["DD_AGENT_FLAVOR"] = params.packageName
 	}
 	if params.remoteUpdates {
 		env["DD_REMOTE_UPDATES"] = "true"
@@ -324,7 +374,7 @@ func transientInstallScriptErrorMarker(err error) (string, bool) {
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
 	env := map[string]string{
 		"DD_API_KEY": packages.APIKey(),
-		"DD_SITE":    "datadoghq.com",
+		"DD_SITE":    params.site,
 	}
 	if params.remoteUpdates {
 		env["DD_REMOTE_UPDATES"] = "true"
@@ -578,7 +628,7 @@ func (a *Agent) MustUninstall() {
 }
 
 func (a *Agent) uninstallLinux() error {
-	_, err := a.host.RemoteHost.Execute("sudo apt-get remove -y --purge datadog-agent || sudo yum remove -y datadog-agent || sudo zypper remove -y datadog-agent")
+	_, err := a.host.RemoteHost.Execute(fmt.Sprintf("sudo apt-get remove -y --purge %[1]s || sudo yum remove -y %[1]s || sudo zypper remove -y %[1]s", a.packageName))
 	if err != nil {
 		return err
 	}
@@ -587,8 +637,12 @@ func (a *Agent) uninstallLinux() error {
 }
 
 func (a *Agent) uninstallWindows() error {
-	_, err := a.host.RemoteHost.Execute(`$productCode = (@(Get-ChildItem -Path "HKLM:SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" -Recurse) | Where {$_.GetValue("DisplayName") -like "Datadog Agent" }).PSChildName;
-start-process msiexec -Wait -ArgumentList ('/log', 'C:\uninst.log', '/q', '/x', "$productCode", 'REBOOT=ReallySuppress')`)
+	productName := "Datadog Agent"
+	if a.packageName == "datadog-fips-agent" {
+		productName = "Datadog FIPS Agent"
+	}
+	_, err := a.host.RemoteHost.Execute(fmt.Sprintf(`$productCode = (@(Get-ChildItem -Path "HKLM:SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall" -Recurse) | Where {$_.GetValue("DisplayName") -like "%s" }).PSChildName;
+start-process msiexec -Wait -ArgumentList ('/log', 'C:\uninst.log', '/q', '/x', "$productCode", 'REBOOT=ReallySuppress')`, productName))
 	if err != nil {
 		return err
 	}

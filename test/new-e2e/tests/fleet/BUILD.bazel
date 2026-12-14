@@ -30,8 +30,10 @@ dd_agent_go_test(
         "//test/new-e2e/tests/fleet/framework/procmgr",
         "//test/new-e2e/tests/fleet/host",
         "//test/new-e2e/tests/fleet/suite",
+        "//test/new-e2e/tests/windows/common",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_golang_x_crypto//nacl/box",
+        "@org_golang_x_mod//semver",
     ],
 )
