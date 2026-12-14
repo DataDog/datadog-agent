@@ -232,7 +232,7 @@ func buildDeviceMetadata(deviceID string, cfg *config.CheckConfig, snapshot []cl
 		IDTags:       buildDeviceIDTags(cfg),
 		Name:         deviceName,
 		OsHostname:   hostname,
-		IPAddress:    cfg.Instance.Address,
+		IPAddress:    resolveDeviceIP(cfg, snapshot),
 		Profile:      cfg.Profile.Name,
 		Vendor:       vendor,
 		SerialNumber: serialNumber,

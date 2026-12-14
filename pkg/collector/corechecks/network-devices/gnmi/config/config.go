@@ -41,6 +41,9 @@ type InstanceConfig struct {
 	Encoding                   string   `yaml:"encoding"`
 	MetricPrefix               string   `yaml:"metric_prefix"`
 	Namespace                  string   `yaml:"namespace"`
+	// DeviceIPInterface names the interface whose IPv4 address is reported as the
+	// device IP. When empty, the first softwareLoopback interface is used.
+	DeviceIPInterface string `yaml:"device_ip_interface"`
 }
 
 // CheckConfig combines a validated instance config with its loaded profile.

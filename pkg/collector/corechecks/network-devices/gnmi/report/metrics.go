@@ -112,7 +112,7 @@ func buildBaseTags(cfg *config.CheckConfig, snapshot []client.CachedValue) []str
 	hostname := ResolveDeviceHostname(snapshot, cfg.Profile.Metadata)
 	tags := []string{
 		deviceNamespaceTagPrefix + deviceNamespace(cfg),
-		"device_ip:" + address,
+		"device_ip:" + resolveDeviceIP(cfg, snapshot),
 		"device_id:" + deviceID,
 		"snmp_device:" + address,
 		integrationSourceGNMITag,
