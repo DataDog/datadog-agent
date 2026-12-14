@@ -120,14 +120,17 @@ RUN addgroup --system secret-manager \
 # Containerd does not preserve permissions when mounting a volume on top
 # of an empty folder. Creating .placeholder files as a workaround.
 #
+# /opt/datadog-agent/etc and /opt/datadog-agent/logs hold the configuration and logs when
+# DD_COMMON_ROOT is set. The entrypoint then seeds /opt/datadog-agent/etc from /etc/datadog-agent.
+#
 RUN adduser --system --no-create-home --disabled-password --ingroup root dd-agent \
     && addgroup --system secret-manager \
     && usermod -a -G secret-manager dd-agent \
-    && mkdir -p /var/log/datadog/ /conf.d /opt/datadog-agent/run \
+    && mkdir -p /var/log/datadog/ /conf.d /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
     && touch /var/log/datadog/.placeholder \
     && touch /tmp/.placeholder \
-    && chown -R dd-agent:root /etc/datadog-agent/ /var/log/datadog/ /conf.d /tmp/ /opt/datadog-agent/run \
-    && chmod g+r,g+w,g+X -R /var/log/datadog/ /conf.d /tmp/ /opt/datadog-agent/run \
+    && chown -R dd-agent:root /etc/datadog-agent/ /var/log/datadog/ /conf.d /tmp/ /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
+    && chmod g+r,g+w,g+X -R /var/log/datadog/ /conf.d /tmp/ /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
     && chmod g+r,g-w,g+X,o-w -R /etc/datadog-agent/ \
     # Keep the PAR config read-only, but group-readable so init-volume can copy
     # it on OpenShift where containers run with a random UID in the root group.
