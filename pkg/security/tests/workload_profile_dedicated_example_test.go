@@ -463,6 +463,34 @@ var _ = declareInlineConfig(TestWorkloadProfileDedicatedExample)
 // (every expected node with the image tags it was seen for, the invariants, the headers) and the two activity dumps
 // sent, one per image tag, each holding only the nodes and the header of its tag.
 func TestWorkloadProfileDedicatedExample(t *testing.T) {
+	// The security profile of the image, once both containers ran (times are not checked, only their order):
+	//
+	//	security profile of the image
+	//	├─ header 7.2     first seen ≤ last seen, syscalls of its syscall nodes
+	//	├─ header 7.4     first seen ≤ last seen, after the first seen of 7.2
+	//	└─ tree
+	//	   ├─ * <container shim>                        7.2 7.4
+	//	   │  ├─ * mkdir                                7.2 7.4
+	//	   │  ├─ * wp-exec-known (the server)           7.2
+	//	   │  │  ├─ / tmp / wp-example / redis          7.2
+	//	   │  │  │  ├─ / dump.rdb                       7.2
+	//	   │  │  │  └─ / appendonly.aof                 7.2
+	//	   │  │  ├─ & AF_INET                           7.2
+	//	   │  │  │  ├─ > any:4261 udp                   7.2
+	//	   │  │  │  └─ < any:4262 udp                   7.2
+	//	   │  │  └─ # syscalls                          7.2
+	//	   │  ├─ * nslookup                             7.2   when the kernel captures DNS
+	//	   │  │  └─ ? one.one.one.one                   7.2
+	//	   │  └─ * wp-exec-new (the sentinel)           7.2 7.4
+	//	   │     ├─ / tmp / wp-example / sentinel.log   7.2 7.4
+	//	   │     ├─ & AF_INET                           7.4
+	//	   │     │  └─ > any:4263 udp                   7.4
+	//	   │     └─ # syscalls                          7.2 7.4
+	//	   └─ ~ mounts                                  7.2 7.4
+	//
+	//	dump 7.2: header 7.2, the server, nslookup, the sentinel and its log, without the bind on 4263
+	//	dump 7.4: header 7.4, the sentinel, its log and its bind on 4263, without the server nor the DNS
+
 	skipIfNoWorkloadProfileEnv(t)
 
 	tagger := NewFakeManualTagger()
@@ -661,6 +689,25 @@ var _ = declareInlineConfig(TestWorkloadProfileDedicatedExampleEviction)
 // tree, the headers and the mounts stay, the invariants hold, and the dump of the image tag doesn't hold the evicted
 // process anymore.
 func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
+	// With an eviction timeout of 1 minute: the first process runs, the test waits 65s, then the rest runs.
+	//
+	//	security profile of the image
+	//	├─ header 7.2                                   kept
+	//	├─ header 7.4                                   kept
+	//	└─ tree
+	//	   ├─ * <container shim>                        7.2 7.4
+	//	   │  ├─ * wp-exec-args (the first process)     7.2   too old: evicted with its file
+	//	   │  │  └─ / tmp / wp-example-first            7.2
+	//	   │  ├─ * wp-exec-known (the server)           7.2
+	//	   │  │  ├─ / tmp / wp-example-data             7.2
+	//	   │  │  └─ & AF_INET
+	//	   │  │     └─ > any:4261 udp                   7.2
+	//	   │  └─ * wp-exec-new (the sentinel)           7.2 7.4
+	//	   │     └─ / tmp / wp-example-sentinel.log     7.2 7.4
+	//	   └─ ~ mounts                                  kept
+	//
+	//	dump 7.2: without the first process
+
 	skipIfNoWorkloadProfileEnv(t)
 
 	const evictionTimeout = time.Minute
