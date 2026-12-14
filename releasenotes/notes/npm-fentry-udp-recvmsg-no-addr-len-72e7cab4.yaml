@@ -1,7 +1,0 @@
----
-fixes:
-  - |
-    CNM: The fentry network tracer loads again on kernels where ``udp_recvmsg``
-    and ``udpv6_recvmsg`` no longer take an ``addr_len`` argument (Linux 6.18 stable
-    and distributions that backported the change). Previously system-probe fell back
-    to the kprobe tracer on these kernels.
