@@ -6,6 +6,7 @@
 package utils
 
 import (
+	"path/filepath"
 	"testing"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
@@ -278,8 +279,9 @@ func TestSetLogLevel(t *testing.T) {
 func TestConfFileDirectory(t *testing.T) {
 	t.Run("config file loaded", func(t *testing.T) {
 		mockConfig := configmock.New(t)
-		mockConfig.SetConfigFile("/some/dir/datadog.yaml")
-		assert.Equal(t, "/some/dir", ConfFileDirectory(mockConfig))
+		configFile := filepath.Join(t.TempDir(), "datadog.yaml")
+		mockConfig.SetConfigFile(configFile)
+		assert.Equal(t, filepath.Dir(configFile), ConfFileDirectory(mockConfig))
 	})
 
 	t.Run("no config file falls back to the default conf path", func(t *testing.T) {

@@ -57,7 +57,7 @@ Point the config component at the files with `config.NewParams`, and give it a t
 
 ```go
 configmock.InitAgentConfigs(t)
-agentParams := config.NewParams(config.DefaultConfPath, config.WithFleetPoliciesDirPath(filepath.Join(t.TempDir(), "fleet")))
+agentParams := config.NewParams(defaultpaths.GetDefaultConfPath(), config.WithFleetPoliciesDirPath(filepath.Join(t.TempDir(), "fleet")))
 agentParams.ConfFilePath = datadogYAML
 ```
 
