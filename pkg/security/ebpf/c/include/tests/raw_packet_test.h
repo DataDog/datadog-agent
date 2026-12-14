@@ -4,8 +4,7 @@
 #include "helpers/network/raw.h"
 #include "baloum.h"
 
-SEC("test/raw_packet_tail_calls")
-int raw_packet_tail_calls(struct __sk_buff *skb) {
+static __always_inline int run_filters_on_tcp_syn(struct __sk_buff *skb, u32 next_filter) {
     struct raw_packet_event_t *evt = get_raw_packet_event();
     assert_not_null(evt, "unable to get raw packet event")
 
@@ -21,10 +20,30 @@ int raw_packet_tail_calls(struct __sk_buff *skb) {
         0xff, 0xd7, 0x01, 0x03, 0x03, 0x07
     };
     baloum_memcpy(evt->data, data, sizeof(data));
+    evt->next_filter = next_filter;
 
     tail_call_raw_packet_router(skb, RAW_PACKET_FILTER);
 
     return 1;
+}
+
+SEC("test/raw_packet_tail_calls")
+int raw_packet_tail_calls(struct __sk_buff *skb) {
+    return run_filters_on_tcp_syn(skb, 0);
+}
+
+// as raw_packet_sender resumes the filters after finding the budget of filter 0 spent
+SEC("test/raw_packet_next_filter")
+int raw_packet_next_filter(struct __sk_buff *skb) {
+    return run_filters_on_tcp_syn(skb, 1);
+}
+
+SEC("test/raw_packet_filter_index_sender")
+int raw_packet_filter_index_sender(struct __sk_buff *skb) {
+    struct raw_packet_event_t *evt = get_raw_packet_event();
+    assert_not_null(evt, "unable to get raw packet event")
+
+    return 100 + evt->filter_index;
 }
 
 SEC("test/raw_packet_drop_action")

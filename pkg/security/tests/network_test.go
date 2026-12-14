@@ -244,6 +244,80 @@ func testRawPacket(t *testing.T) {
 	})
 }
 
+var _ = declare(TestRawPacketRateLimitPerRule, testOpts{networkRawPacketEnabled: true})
+
+// TestRawPacketRateLimitPerRule checks that a rule whose packets all match a broader rule, evaluated before it in
+// kernel, still gets them once the broader rule has spent its rate limit
+func TestRawPacketRateLimitPerRule(t *testing.T) {
+	SkipIfNotAvailable(t)
+
+	checkKernelCompatibility(t, "network feature", isRawPacketNotSupported)
+
+	testDestIP := "192.168.172.171"
+	broadPort, narrowPort := 12346, 12347
+
+	dummy, err := testutils.CreateDummyInterface(testutils.CSMDummyInterface, testDestIP+"/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err = testutils.RemoveDummyInterface(dummy); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	ruleDefs := []*rules.RuleDefinition{
+		{
+			ID:         "test_rule_raw_packet_broad",
+			Expression: fmt.Sprintf(`packet.filter == "ip dst %s and udp"`, testDestIP),
+		},
+		{
+			ID:         "test_rule_raw_packet_narrow",
+			Expression: fmt.Sprintf(`packet.filter == "ip dst %s and udp dst port %d"`, testDestIP, narrowPort),
+		},
+	}
+
+	test, err := newTestModule(t, nil, ruleDefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer test.CloseTest()
+
+	// without a listener, ICMP port unreachable errors would fail the writes of the connected socket below
+	sink, err := net.ListenPacket("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(broadPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+
+	test.WaitSignalFromRule(t, func() error {
+		broad, err := net.Dial("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(broadPort)))
+		if err != nil {
+			return err
+		}
+		defer broad.Close()
+
+		// several times the rate limit of the broad rule, within its one-second window
+		for range 50 {
+			if _, err := broad.Write([]byte("hello")); err != nil {
+				return err
+			}
+		}
+
+		narrow, err := net.Dial("udp4", net.JoinHostPort(testDestIP, strconv.Itoa(narrowPort)))
+		if err != nil {
+			return err
+		}
+		defer narrow.Close()
+
+		_, err = narrow.Write([]byte("hello"))
+		return err
+	}, func(event *model.Event, rule *rules.Rule) {
+		assertTriggeredRule(t, rule, "test_rule_raw_packet_narrow")
+		assertFieldEqual(t, event, "packet.destination.port", narrowPort)
+	}, "test_rule_raw_packet_narrow")
+}
+
 var _ = declare(TestRawPacketRouterSelFlipOnRulesetReload, testOpts{networkRawPacketEnabled: true})
 
 func TestRawPacketRouterSelFlipOnRulesetReload(t *testing.T) {

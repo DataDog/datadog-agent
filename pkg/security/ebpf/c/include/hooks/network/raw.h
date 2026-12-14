@@ -27,8 +27,8 @@ static __always_inline int send_raw_packet_event(struct __sk_buff *skb, struct p
     fill_network_device_context_from_pkt(&evt->device, skb, pkt);
 
     u64 len = evt->len + offsetof(struct raw_packet_event_t, data);
-    if (len > sizeof(*evt)) {
-        len = sizeof(*evt);
+    if (len > offsetof(struct raw_packet_event_t, filter_index)) {
+        len = offsetof(struct raw_packet_event_t, filter_index);
     }
 
     send_event_with_size_ptr(skb, event_type, evt, len);
@@ -48,10 +48,20 @@ TAIL_CALL_CLASSIFIER_FNC(raw_packet_sender, struct __sk_buff *skb) {
         return TC_ACT_UNSPEC;
     }
 
+    struct raw_packet_event_t *evt = get_raw_packet_event();
+    if (evt == NULL) {
+        // should never happen
+        return TC_ACT_UNSPEC;
+    }
+
     u64 rate = 10;
     LOAD_CONSTANT("raw_packet_limiter_rate", rate);
 
-    if (!global_limiter_allow(RAW_PACKET_FILTER_LIMITER, rate, 1)) {
+    u32 index = evt->filter_index;
+    if (!array_limiter_allow(&raw_packet_filter_rate_limiters, index, rate, 1)) {
+        // a following filter may match this packet too and still have budget
+        evt->next_filter = index + 1;
+        tail_call_raw_packet_router(skb, RAW_PACKET_FILTER);
         return TC_ACT_UNSPEC;
     }
 

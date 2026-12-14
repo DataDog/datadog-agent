@@ -173,7 +173,7 @@ type Config struct {
 	// NetworkRawPacketEnabled defines if the network raw packet is enabled
 	NetworkRawPacketEnabled bool
 
-	// NetworkRawPacketLimiterRate defines the rate at which raw packets should be sent to user space
+	// NetworkRawPacketLimiterRate defines the rate at which the raw packets matching each packet.filter rule should be sent to user space
 	NetworkRawPacketLimiterRate int
 
 	// NetworkRawPacketRestriction defines the global raw packet filter
