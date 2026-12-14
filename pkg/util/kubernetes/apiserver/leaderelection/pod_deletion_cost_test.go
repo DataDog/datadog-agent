@@ -21,18 +21,15 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 )
 
-const (
-	testPodName = "dca-0"
-	// GetMyNamespace falls back to "default" outside a pod.
-	testPodNamespace = "default"
-)
+const testPodName = "dca-0"
 
 func newPodDeletionCostEngine(t *testing.T, enabled bool) (*LeaderEngine, *fake.Clientset) {
 	configmock.New(t).SetInTest("leader_election_set_pod_deletion_cost", enabled)
 	client := fake.NewClientset(&corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: testPodNamespace, Annotations: map[string]string{"keep": "me"}},
+		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: namespace.GetMyNamespace(), Annotations: map[string]string{"keep": "me"}},
 	})
 	return &LeaderEngine{
 		ctx:            t.Context(),
@@ -43,7 +40,7 @@ func newPodDeletionCostEngine(t *testing.T, enabled bool) (*LeaderEngine, *fake.
 }
 
 func getPodAnnotations(t *testing.T, client *fake.Clientset) map[string]string {
-	pod, err := client.CoreV1().Pods(testPodNamespace).Get(context.Background(), testPodName, metav1.GetOptions{})
+	pod, err := client.CoreV1().Pods(namespace.GetMyNamespace()).Get(context.Background(), testPodName, metav1.GetOptions{})
 	require.NoError(t, err)
 	return pod.Annotations
 }
