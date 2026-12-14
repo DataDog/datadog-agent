@@ -53,6 +53,10 @@ When the consumer is active, `config.Component` skips loading `datadog.yaml` fro
 
 When the consumer is disabled, `remote_agent.configstream.consumer.shadow.enabled` (default `true`, env `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_SHADOW_ENABLED`) still subscribes to the stream, but only compares it with the local config. It changes nothing: startup isn't blocked, `IsActive()` stays false, and nothing is written to the config. Once the local config is loaded, and on every update, it reports each setting this process sets to another value than the core Agent's, from any non-default local source except `agent-runtime`, which the process overrides anyway, and `additional-config-file` (the security-agent's `security-agent.yaml`), which it merges on top of the stream. It logs one warning naming each setting with its local source (never values), and sets `configstream_consumer.shadow_config_diffs`. It reuses the RAR session of the process's `remoteagent` component instead of registering its own, so the agent keeps a single RAR entry; without that component it does nothing. Connection errors are logged at debug level only.
 
+## Runtime changes
+
+Streaming writes each update to the config, so a setting takes effect in a remote agent only if the code that uses it follows the config. Runtime settings do: each one that changes something beyond the config value (profiling, the dogstatsd debug stats) implements `settings.ConfigListener`, so a change applies whoever writes it, whether the CLI, remote config or the stream. A setting a process only reads at startup keeps its startup value until that process restarts. Restarting the core agent restarts the remote agents too: their systemd units are bound to `datadog-agent.service`, and on Kubernetes a config change rolls the whole pod.
+
 ## Requirements
 
 - **Core agent**: configstream component (always on) and RAR enabled (`remote_agent.registry.enabled: true`, the default).

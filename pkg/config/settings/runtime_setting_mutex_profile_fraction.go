@@ -56,7 +56,21 @@ func (r *RuntimeMutexProfileFraction) Set(config config.Component, value interfa
 
 	profiling.SetMutexProfileFraction(rate)
 
-	config.Set(r.ConfigPrefix+"internal_profiling.mutex_profile_fraction", rate, source)
+	config.Set(r.configKey(), rate, source)
 
 	return err
+}
+
+// OnConfigUpdate applies the mutex profile fraction when its setting changes.
+func (r *RuntimeMutexProfileFraction) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
+	if setting != r.configKey() {
+		return
+	}
+	if rate := config.GetInt(setting); rate != profiling.GetMutexProfileFraction() {
+		profiling.SetMutexProfileFraction(rate)
+	}
+}
+
+func (r *RuntimeMutexProfileFraction) configKey() string {
+	return r.ConfigPrefix + "internal_profiling.mutex_profile_fraction"
 }

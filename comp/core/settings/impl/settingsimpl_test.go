@@ -413,3 +413,30 @@ func TestRuntimeSettings(t *testing.T) {
 		})
 	}
 }
+
+// listeningTestSetting records the config updates it is told about.
+type listeningTestSetting struct {
+	runtimeTestSetting
+	updates map[string]interface{}
+}
+
+func (t *listeningTestSetting) OnConfigUpdate(_ config.Component, setting string, newValue interface{}) {
+	t.updates[setting] = newValue
+}
+
+func TestRuntimeSettingsFollowConfigUpdates(t *testing.T) {
+	cfg := config.NewMock(t)
+	listener := &listeningTestSetting{updates: map[string]interface{}{}}
+	NewComponent(Requires{
+		Log: logmock.New(t),
+		Params: settings.Params{
+			Config:   cfg,
+			Settings: map[string]settings.RuntimeSetting{"listener": listener, "foo": &runtimeTestSetting{}},
+		},
+	})
+
+	// As written by config streaming or remote config, without going through the setting.
+	cfg.Set("log_payloads", true, model.SourceLocalConfigProcess)
+
+	assert.Equal(t, map[string]interface{}{"log_payloads": true}, listener.updates)
+}

@@ -38,6 +38,7 @@ dd_agent_go_test(
     name = "settings_test",
     srcs = [
         "runtime_profiling_test.go",
+        "runtime_setting_config_listener_test.go",
         "runtime_setting_profiling_period_test.go",
         "runtime_settings_test.go",
     ],
@@ -46,6 +47,7 @@ dd_agent_go_test(
         "//comp/core/config",
         "//comp/core/settings/def",
         "//pkg/config/model",
+        "//pkg/util/profiling",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

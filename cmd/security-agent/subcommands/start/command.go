@@ -75,6 +75,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/coredump"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
 	"github.com/DataDog/datadog-agent/pkg/util/startstop"
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -458,17 +459,34 @@ func (s profilingRuntimeSetting) Set(config config.Component, v interface{}, sou
 		return fmt.Errorf("unsupported type for internal_profiling runtime setting: %w", err)
 	}
 
-	if enable {
-		if err := profiling.Start(buildProfilingSettings(config)); err != nil {
-			return err
-		}
-		config.Set(secAgentKey("internal_profiling.enabled"), true, source)
-	} else {
-		profiling.Stop()
-		config.Set(secAgentKey("internal_profiling.enabled"), false, source)
+	if err := s.apply(config, enable); err != nil {
+		return err
 	}
+	config.Set(secAgentKey("internal_profiling.enabled"), enable, source)
 
 	return nil
+}
+
+// OnConfigUpdate starts or stops profiling when its enabled setting changes.
+func (s profilingRuntimeSetting) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
+	if setting != secAgentKey("internal_profiling.enabled") {
+		return
+	}
+	if err := s.apply(config, config.GetBool(setting)); err != nil {
+		pkglog.Warnf("Unable to start internal profiling: %v", err)
+	}
+}
+
+// apply starts or stops profiling, unless it is already in that state.
+func (profilingRuntimeSetting) apply(config config.Component, enable bool) error {
+	if enable == profiling.IsRunning() {
+		return nil
+	}
+	if !enable {
+		profiling.Stop()
+		return nil
+	}
+	return profiling.Start(buildProfilingSettings(config))
 }
 
 // RuntimeSettings returns all runtime settings exposed by the security-agent, keyed by setting

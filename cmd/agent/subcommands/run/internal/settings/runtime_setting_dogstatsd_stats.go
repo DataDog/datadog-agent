@@ -14,6 +14,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/settings"
 )
 
+const dogstatsdMetricsStatsKey = "dogstatsd_metrics_stats_enable"
+
 // DsdStatsRuntimeSetting wraps operations to change the collection of dogstatsd stats at runtime.
 type DsdStatsRuntimeSetting struct {
 	ServerDebug dogstatsddebug.Component
@@ -57,6 +59,16 @@ func (s *DsdStatsRuntimeSetting) Set(config config.Component, v interface{}, sou
 
 	s.ServerDebug.SetMetricStatsEnabled(newValue)
 
-	config.Set("dogstatsd_metrics_stats_enable", newValue, source)
+	config.Set(dogstatsdMetricsStatsKey, newValue, source)
 	return nil
+}
+
+// OnConfigUpdate enables or disables the dogstatsd debug stats when their setting changes.
+func (s *DsdStatsRuntimeSetting) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
+	if setting != dogstatsdMetricsStatsKey {
+		return
+	}
+	if enabled := config.GetBool(setting); enabled != s.ServerDebug.IsDebugEnabled() {
+		s.ServerDebug.SetMetricStatsEnabled(enabled)
+	}
 }
