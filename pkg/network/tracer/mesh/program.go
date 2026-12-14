@@ -42,7 +42,6 @@ const (
 	defaultRingBufferSize = 8 * 1024 * 1024 // 8 MiB
 	defaultChannelSize    = 4096
 	defaultScanInterval   = 30 * time.Second
-	bpfStatCount          = 19
 )
 
 // CaptureConfig configures the eBPF mesh capture manager.

@@ -3,8 +3,6 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build linux && bpf
-
 package mesh
 
 import (
@@ -23,6 +21,10 @@ const cTypesHeader = "../../ebpf/c/mesh/types.h"
 func readCEnum(t *testing.T, re *regexp.Regexp) map[string]uint64 {
 	t.Helper()
 	src, err := os.ReadFile(cTypesHeader)
+	if os.IsNotExist(err) && os.Getenv("TEST_SRCDIR") == "" {
+		// Kernel test VMs get the test binary without sources; Bazel always provides it.
+		t.Skipf("%s not available outside Bazel", cTypesHeader)
+	}
 	require.NoError(t, err)
 	out := map[string]uint64{}
 	for _, m := range re.FindAllStringSubmatch(string(src), -1) {

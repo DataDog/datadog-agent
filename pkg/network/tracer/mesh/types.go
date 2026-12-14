@@ -178,6 +178,9 @@ func DecodeEvent(raw []byte) (Event, error) {
 	}, nil
 }
 
+// bpfStatCount matches MESH_STAT_MAX in pkg/network/ebpf/c/mesh/types.h.
+const bpfStatCount = 19
+
 // BPFStats mirrors mesh_stat_idx_t in pkg/network/ebpf/c/mesh/types.h.
 type BPFStats struct {
 	EventsEmitted     uint64 `json:"events_emitted"`
