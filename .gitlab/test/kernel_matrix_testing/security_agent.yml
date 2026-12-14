@@ -49,6 +49,7 @@ kmt_setup_env_secagent_x64:
 
 .upload_secagent_tests:
   extends: .bazel:defs:cache:progressive
+  needs: []
   stage: kernel_matrix_testing_prepare
   allow_failure: true
   rules: !reference [.on_security_agent_changes_or_manual]
@@ -56,21 +57,15 @@ kmt_setup_env_secagent_x64:
     - !reference [.kmt_new_profile]
     - !reference [.write_ssh_key_file]
   script:
-    # copy agent tests
-    - bazel run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
-    - bazel run //internal/tools:install_pigz -- --destdir=$CI_PROJECT_DIR/.kmt-tools/bin
-    - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar -I "$CI_PROJECT_DIR/.kmt-tools/bin/pigz -1 -p ${KUBERNETES_CPU_LIMIT:-8}" -cvf $TEST_ARCHIVE_NAME opt
-    - popd
-    # upload tests
+    - bazel build --remote_download_toplevel //bazel/kmt:secagent_tar //test/new-e2e/system-probe/connector
+    - BAZEL_BIN="$(bazel info bazel-bin)"
+    - install -m 0755 "$BAZEL_BIN/test/new-e2e/system-probe/connector/connector_/connector" "$CI_PROJECT_DIR/connector-${ARCH}"
+    # upload tests and connector
     - !reference [.wait_for_instance]
     - !reference [.get_instance_ip_by_type]
     - !reference [.setup_ssh_config]
-    - scp $CI_PROJECT_DIR/kmt-deps/ci/$ARCH/$TEST_ARCHIVE_NAME metal_instance:/opt/kernel-version-testing/
-    # build connector
-    - bazel run //test/new-e2e/system-probe/connector:install_linux_$ARCH -- --destdir=$CI_PROJECT_DIR
-    # upload connector to metal instance
-    - scp $CI_PROJECT_DIR/connector-${ARCH} metal_instance:/home/ubuntu/connector
+    - scp "$BAZEL_BIN/bazel/kmt/secagent_tar.tar.gz" "metal_instance:/opt/kernel-version-testing/$TEST_ARCHIVE_NAME"
+    - scp "$CI_PROJECT_DIR/connector-${ARCH}" metal_instance:/home/ubuntu/connector
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
     - git merge-base HEAD origin/main > "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
   after_script:
@@ -81,9 +76,10 @@ kmt_setup_env_secagent_x64:
     TEST_COMPONENT: security-agent
     TEST_ARCHIVE_NAME: tests-$ARCH.tar.gz
     GIT_DEPTH: 0  # Full history: compute merge-base with main for DD_CWS_GIT_ANCESTOR_ON_MAIN
-    # TODO: temporary bump, compiling datadogV2 (datadog-api-client-go) for the connector OOMs on default memory
-    KUBERNETES_MEMORY_REQUEST: "16Gi"
-    KUBERNETES_MEMORY_LIMIT: "16Gi"
+    # Bazel jobs keep fixed resources: VPA rightsizing is not needed for them
+    DD_DISABLE_VPA: true
+    KUBERNETES_MEMORY_REQUEST: "32Gi"
+    KUBERNETES_MEMORY_LIMIT: "32Gi"
   artifacts:
     when: always
     paths:
@@ -93,8 +89,6 @@ kmt_setup_env_secagent_x64:
 upload_secagent_tests_x64:
   extends:
     - .upload_secagent_tests
-  needs:
-    - prepare_secagent_ebpf_functional_tests_x64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:amd64", "specific:true"]
   variables:
@@ -104,8 +98,6 @@ upload_secagent_tests_x64:
 upload_secagent_tests_arm64:
   extends:
     - .upload_secagent_tests
-  needs:
-    - prepare_secagent_ebpf_functional_tests_arm64
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   variables:
