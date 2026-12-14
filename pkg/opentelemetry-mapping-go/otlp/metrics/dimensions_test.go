@@ -141,13 +141,22 @@ func TestMetricDimensionsStringDistinctSeries(t *testing.T) {
 
 func TestMetricDimensionsStringTagOrder(t *testing.T) {
 	tags := []string{"b:2", "host:h", "a:1", "k:x\x00l:y", "", "a:1", "name:m"}
+	orig := slices.Clone(tags)
 	want := (&Dimensions{name: "m", host: "h", originID: "o", tags: tags}).String()
+	require.Equal(t, orig, tags, "String() reordered the caller's tags")
 	for i := range tags {
 		rotated := append(slices.Clone(tags[i:]), tags[:i]...)
 		assert.Equal(t, want, (&Dimensions{name: "m", host: "h", originID: "o", tags: rotated}).String())
 		slices.Reverse(rotated)
 		assert.Equal(t, want, (&Dimensions{name: "m", host: "h", originID: "o", tags: rotated}).String())
 	}
+}
+
+// A length is a uvarint, not one byte: a 256-byte name must not re-parse as later fields.
+func TestMetricDimensionsStringLongField(t *testing.T) {
+	long := Dimensions{name: "\xfd" + strings.Repeat("x", 253) + "\x00\x00"}
+	split := Dimensions{host: strings.Repeat("x", 253), tags: []string{"", "", ""}}
+	assert.NotEqual(t, long.String(), split.String())
 }
 
 // Keys must match exactly when (name, host, originID, tag multiset) match, whatever the field contents.
