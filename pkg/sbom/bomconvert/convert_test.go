@@ -47,3 +47,25 @@ func TestConvertBOMWithRefs(t *testing.T) {
 	assert.Nil(t, bom)
 	assert.Equal(t, "", ref("x"))
 }
+
+// TestConvertBOMCompositionAndAffectsRefs checks that the refs of compositions
+// and of vulnerability affects name the converted components, with simplified
+// bom-refs or not.
+func TestConvertBOMCompositionAndAffectsRefs(t *testing.T) {
+	const ref = "pkg:deb/debian/zlib@1.3.1"
+	refs := []cyclonedx.BOMReference{ref}
+	for _, simplify := range []bool{false, true} {
+		bom := ConvertBOM(&cyclonedx.BOM{
+			SpecVersion:     cyclonedx.SpecVersion1_6,
+			Components:      &[]cyclonedx.Component{{BOMRef: "pkg:deb/debian/bash@5.2.15", Name: "bash"}, {BOMRef: ref, Name: "zlib"}},
+			Compositions:    &[]cyclonedx.Composition{{Aggregate: cyclonedx.CompositionAggregateComplete, Assemblies: &refs, Dependencies: &refs}},
+			Vulnerabilities: &[]cyclonedx.Vulnerability{{ID: "TEST-0001", Affects: &[]cyclonedx.Affects{{Ref: ref}}}},
+		}, simplify)
+
+		want := bom.GetComponents()[1].GetBomRef()
+		assert.Equal(t, simplify, want != ref, "simplified %v", simplify)
+		assert.Equal(t, []string{want}, bom.GetCompositions()[0].GetAssemblies(), "simplified %v", simplify)
+		assert.Equal(t, []string{want}, bom.GetCompositions()[0].GetDependencies(), "simplified %v", simplify)
+		assert.Equal(t, want, bom.GetVulnerabilities()[0].GetAffects()[0].GetRef(), "simplified %v", simplify)
+	}
+}
