@@ -63,10 +63,14 @@ rust_test(
     name = "datasecurity_test",
     crate = ":datasecurity",
     crate_features = _FEATURES,
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/**"]) + [
+        # Read by src/backend/e2e_scenarios.rs.
+        "//test/new-e2e/tests/data-security:scan_scenarios",
+    ],
     edition = "2024",
     rustc_flags = ["--cfg=bazel"],
     target_compatible_with = _LINUX,
+    deps = ["@crates//:serde_yaml"],
 )
 
 # The same tests with every engine, so those of engines not yet in _FEATURES run too.
@@ -74,8 +78,12 @@ rust_test(
     name = "datasecurity_all_engines_test",
     crate = ":datasecurity",
     crate_features = _ALL_ENGINES,
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/**"]) + [
+        # Read by src/backend/e2e_scenarios.rs.
+        "//test/new-e2e/tests/data-security:scan_scenarios",
+    ],
     edition = "2024",
     rustc_flags = ["--cfg=bazel"],
     target_compatible_with = _LINUX,
+    deps = ["@crates//:serde_yaml"],
 )

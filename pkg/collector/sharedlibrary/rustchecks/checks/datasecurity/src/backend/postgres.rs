@@ -146,3 +146,16 @@ fn cell(row: &Row, index: usize) -> Option<String> {
 }
 
 // TODO(dsec-266): add tests for the postgres engine.
+
+#[cfg(test)]
+mod tests {
+    use super::tls;
+
+    #[test]
+    fn e2e_scenario_connections_are_accepted() {
+        // The TLS settings `connect` refuses before it reaches the server.
+        crate::backend::e2e_scenarios::assert_connections_accepted("postgres", |sub_task| {
+            tls::connector(&sub_task.connection).map(drop)
+        });
+    }
+}

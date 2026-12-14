@@ -963,6 +963,7 @@ dependencies = [
  "prost-build",
  "prost-types",
  "serde",
+ "serde_yaml",
  "shlib_core",
 ]
 

@@ -1,5 +1,12 @@
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
+# The datasecurity check's unit tests check that its engines accept these scenarios' connections.
+filegroup(
+    name = "scan_scenarios",
+    srcs = glob(["fixtures/*/scenarios/*.yaml"]),
+    visibility = ["//pkg/collector/sharedlibrary/rustchecks/checks/datasecurity:__pkg__"],
+)
+
 # gazelle:exclude mysql_provisioner.go
 # gazelle:exclude mysql_scenarios.go
 # gazelle:exclude postgres_provisioner.go

@@ -14,6 +14,8 @@ mod mysql;
 #[cfg(feature = "engine-postgres")]
 mod postgres;
 
+#[cfg(all(test, any(feature = "engine-mysql", feature = "engine-postgres")))]
+mod e2e_scenarios;
 #[cfg(test)]
 pub(crate) mod mock;
 

@@ -37,6 +37,10 @@ postgres-protocol = { workspace = true, optional = true }
 # mysql engine (gated behind the `engine-mysql` feature); `native-tls` uses OpenSSL on Linux.
 mysql = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Reads the e2e scan scenarios (src/backend/e2e_scenarios.rs).
+serde_yaml.workspace = true
+
 [build-dependencies]
 prost-build.workspace = true
 

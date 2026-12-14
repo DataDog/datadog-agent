@@ -220,6 +220,13 @@ mod tests {
     }
 
     #[test]
+    fn e2e_scenario_connections_are_accepted() {
+        crate::backend::e2e_scenarios::assert_connections_accepted("mysql", |sub_task| {
+            connection_opts(sub_task).map(drop)
+        });
+    }
+
+    #[test]
     fn ssl_modes_without_tls_only() {
         let connection = |ssl| Connection {
             ssl,
