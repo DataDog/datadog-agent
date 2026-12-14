@@ -68,6 +68,7 @@ deploy_aix_install_script             @DataDog/agent-delivery
 # Package build
 *agent_dmg*                          @DataDog/agent-build
 bazel:*                              @DataDog/agent-build
+bazel:kmt:*                          @DataDog/ebpf-platform @DataDog/agent-build
 bazel_parity_check                   @DataDog/agent-build
 datadog-agent-*                      @DataDog/agent-build
 datadog-ot-agent-*                   @DataDog/agent-build

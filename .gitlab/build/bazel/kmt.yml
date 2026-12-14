@@ -1,0 +1,17 @@
+# Warm native-arch KMT bundles in Buildbarn under the exact CI config the KMT upload jobs
+# use (same native targets without --remote_download_minimal) so action keys match on amd64 and arm64.
+.bazel:kmt:linux:
+  stage: source_test
+  needs:
+    - job: bazel:lint
+      artifacts: false
+  rules:
+    - when: on_success
+  script:
+    - bazel build --remote_download_minimal //bazel/kmt:sysprobe_tar //bazel/kmt:secagent_tar
+
+bazel:kmt:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:kmt:linux]
+
+bazel:kmt:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:kmt:linux]
