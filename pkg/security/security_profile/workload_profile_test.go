@@ -712,6 +712,15 @@ func TestWorkloadProfile_HeaderSyscalls(t *testing.T) {
 
 // A header stays for the life of its profile: the eviction of its nodes does not remove it.
 func TestWorkloadProfile_HeaderSurvivesNodeEviction(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2     tags env:prod        kept, and still sent without any node
+	//	├─ header 7.4
+	//	└─ tree
+	//	   └─ * /usr/bin/proc
+	//	      └─ / tmp
+	//	         ├─ / a       7.2[2h ago]      evicted
+	//	         └─ / b       7.4[now]
+
 	m, handler, _ := newWPDumpManager(t)
 	base := time.Now().Add(-2 * time.Hour)
 	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a", "env:prod"))
@@ -732,6 +741,17 @@ func TestWorkloadProfile_HeaderSurvivesNodeEviction(t *testing.T) {
 // Evicting an image tag from the security profile removes its header and every trace of it in the tree. The
 // security profile stays while at least one of its profiles lives.
 func TestWorkloadProfile_ImageTagEviction(t *testing.T) {
+	// With at most 1 image tag:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     evicted when 7.4 comes
+	//	├─ header 7.4
+	//	└─ tree
+	//	   └─ * /usr/bin/proc       7.4
+	//	      └─ / tmp
+	//	         ├─ / a              7.2      evicted with 7.2
+	//	         └─ / b              7.4      the only dump sent
+
 	m, handler, _ := newWPDumpManager(t)
 	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 1
 	base := time.Now().Add(-time.Minute)
@@ -865,6 +885,15 @@ func TestWorkloadProfile_AnomalyCooldownReleasesSampleKeysPerTag(t *testing.T) {
 
 // last anomaly sent is stored per image tag: an anomaly sent for a tag doesn't start the cooldown of the others.
 func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
+	// Times are after base:
+	//
+	//	* /usr/bin/proc                 7.2 7.4
+	//	└─ / tmp
+	//	   └─ / a        7.2   anomaly at 1s, then again at 20m, after its cooldown
+	//	                 7.4   seen at 10m: no anomaly, the cooldown of 7.2 isn't its own
+	//
+	// The dump of 7.2 carries the last anomaly sent at 20m, the dump of 7.4 none.
+
 	m, handler, anomalies := newWPDumpManager(t)
 	base := time.Now().Add(-time.Hour)
 	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
@@ -912,6 +941,15 @@ func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 // At each tick, every profile is sent in its own activity dump: one dump per image tag, carrying the image name and
 // the image tag of the profile.
 func TestWorkloadProfile_OneDumpPerProfile(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2  →  dump 7.2
+	//	├─ header 7.4  →  dump 7.4
+	//	└─ tree
+	//	   └─ * /usr/bin/proc
+	//	      └─ / tmp
+	//	         ├─ / a       7.2
+	//	         └─ / b       7.4
+
 	m, handler, _ := newWPDumpManager(t)
 	now := time.Now()
 	wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
@@ -933,6 +971,12 @@ func TestWorkloadProfile_OneDumpPerProfile(t *testing.T) {
 
 // Each dump counts as one persisted profile in the persistence metrics of the remote storage, with its size.
 func TestWorkloadProfile_DumpPersistenceMetrics(t *testing.T) {
+	//	security profile of the image     → 2 dumps: 2 persisted profiles
+	//	└─ * /usr/bin/proc
+	//	   └─ / tmp
+	//	      ├─ / a       7.2
+	//	      └─ / b       7.4
+
 	m, handler, _ := newWPDumpManager(t)
 	key := persistenceMetricsKey{format: config.Protobuf, storageType: config.RemoteStorage}
 	metrics := &persistenceMetrics{sizeInBytes: atomic.NewUint64(0), persistedProfiles: atomic.NewUint64(0)}
@@ -950,6 +994,16 @@ func TestWorkloadProfile_DumpPersistenceMetrics(t *testing.T) {
 // A version that no node was seen for yet has no profile to send: it gets no dump, and a security profile without
 // any dump sent isn't marked as sent.
 func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2     → dump 7.2
+	//	├─ header 7.6     no node seen yet: no dump
+	//	└─ tree
+	//	   └─ * /usr/bin/proc
+	//	      └─ / tmp
+	//	         └─ / a       7.2
+	//
+	// Then with 7.6 as the only version left: no dump, and the security profile isn't marked as sent.
+
 	m, handler, _ := newWPDumpManager(t)
 	p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
 	p.EnsureVersion("7.6", []string{"image_tag:7.6"}, 10)
@@ -971,6 +1025,12 @@ func TestWorkloadProfile_DumpSkipsUnseenVersions(t *testing.T) {
 // The dumps of the image tags are encoded from a tree that holds the invariants: a file refreshed alone, as the kernel
 // sampling does, brings its process up to its last seen in the dump of its image tag.
 func TestWorkloadProfile_DumpsSyncTheTree(t *testing.T) {
+	// The file is refreshed alone 10 minutes later, as the kernel sampling does:
+	//
+	//	* /usr/bin/proc       7.2[base-base]     → 7.2[base-base+10m] in the dump of 7.2
+	//	└─ / tmp              7.2[base-base]     → 7.2[base-base+10m]
+	//	   └─ / a             7.2[base-base+10m] 7.4[base-base]
+
 	m, handler, _ := newWPDumpManager(t)
 	base := time.Now().Add(-time.Hour)
 	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a"))
@@ -1005,6 +1065,28 @@ func TestWorkloadProfile_DumpsSyncTheTree(t *testing.T) {
 // A dump is a snapshot of one profile: it holds the nodes of its image tag only, and each node holds the seen entry
 // of that tag only.
 func TestWorkloadProfile_DumpHoldsOnlyItsTag(t *testing.T) {
+	// Times are seconds after base:
+	//
+	//	security profile of the image
+	//	└─ tree
+	//	   ├─ * /usr/bin/proc                 7.2 7.4
+	//	   │  ├─ / tmp
+	//	   │  │  ├─ / shared                   7.2[0s-0s] 7.4[1s-1s]
+	//	   │  │  ├─ / only-7.2                 7.2[2s-2s]
+	//	   │  │  └─ / only-7.4                 7.4[3s-3s]
+	//	   │  ├─ ? replica.redis.local         7.2 7.4
+	//	   │  │  ├─ A                          7.2[4s-4s]
+	//	   │  │  └─ AAAA                       7.4[5s-5s]
+	//	   │  ├─ # openat                      7.2[6s-6s]
+	//	   │  ├─ # read                        7.4[7s-7s]
+	//	   │  └─ & AF_INET                     7.4
+	//	   │     └─ < 10.0.1.8:6379            7.4[8s-8s]
+	//	   ├─ ~ /data                          7.2
+	//	   └─ ~ /cache                         7.4
+	//
+	//	dump 7.2: /tmp/shared 7.2[0s-0s], /tmp/only-7.2, A, # openat, ~ /data
+	//	dump 7.4: /tmp/shared 7.4[1s-1s], /tmp/only-7.4, AAAA, # read, the socket, ~ /cache
+
 	m, handler, _ := newWPDumpManager(t)
 	base := time.Now().Add(-time.Minute)
 	wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/shared"))
@@ -1073,6 +1155,21 @@ func TestWorkloadProfile_DumpHoldsOnlyItsTag(t *testing.T) {
 // the tags of its header only, the first seen and last seen of its header as the start and end of the dump, and the
 // syscalls of its header.
 func TestWorkloadProfile_DumpCarriesHeader(t *testing.T) {
+	// Times are minutes after base:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     service:redis env:prod        first seen 0m   last seen 1m
+	//	├─ header 7.4     service:redis-next env:dev    first seen 2m   last seen 2m
+	//	└─ tree
+	//	   └─ * /usr/bin/proc
+	//	      └─ / tmp
+	//	         ├─ / a       7.2[0m-0m]
+	//	         ├─ / b       7.2[1m-1m]
+	//	         └─ / c       7.4[2m-2m]
+	//
+	//	dump 7.2: host, service redis, tags of header 7.2, start 0m, end 1m, syscalls of header 7.2
+	//	dump 7.4: host, service redis-next, tags of header 7.4, start 2m, end 2m, syscalls of header 7.4
+
 	m, handler, _ := newWPDumpManager(t)
 	base := time.Now().Add(-time.Hour)
 	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a", "service:redis", "env:prod"))
@@ -1116,6 +1213,13 @@ func TestWorkloadProfile_DumpCarriesHeader(t *testing.T) {
 
 // Splitting the security profile into dumps doesn't change it: the next tick sees the same tree.
 func TestWorkloadProfile_DumpDoesNotAlterTheSecurityProfile(t *testing.T) {
+	//	* /usr/bin/proc           7.2 7.4
+	//	└─ / tmp
+	//	   ├─ / a                 7.2 7.4
+	//	   └─ / b                 7.4
+	//
+	// Two ticks send the same two dumps, and the tree keeps all its nodes and both versions.
+
 	m, handler, _ := newWPDumpManager(t)
 	now := time.Now()
 	p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
@@ -1459,6 +1563,40 @@ func wpSocketLine(sock *adproto.SocketNode, t0 time.Time) string {
 // syscalls of its syscall nodes, and the tick sends one activity dump per profile, each dump holding only the nodes
 // and the seen entry of its image tag.
 func TestWorkloadProfile_Example(t *testing.T) {
+	//	security profile of redis
+	//	├─ header 7.2     first seen t0   last seen t4   syscalls bind, connect, fstat, openat, write
+	//	├─ header 7.4     first seen t5   last seen t6   syscalls bind, connect, openat, write
+	//	└─ tree
+	//	   ├─ * docker-entrypoint.sh             7.2[t0-t4] 7.4[t5-t6]
+	//	   │  ├─ * redis-sentinel                7.2[t4-t4] 7.4[t5-t6]
+	//	   │  │  ├─ / var / log / sentinel.log   7.2[t4-t4] 7.4[t6-t6]
+	//	   │  │  ├─ ? sentinel.redis.local       7.4[t6-t6]
+	//	   │  │  │  └─ A                         7.4[t6-t6]
+	//	   │  │  ├─ & AF_INET                    7.4[t5-t6]
+	//	   │  │  │  ├─ > 0.0.0.0:26379           7.4[t5-t5]
+	//	   │  │  │  └─ < 10.0.1.8:6379           7.4[t6-t6]
+	//	   │  │  ├─ # bind, # connect, # write   7.4
+	//	   │  │  ├─ # openat                     7.2[t4-t4] 7.4[t6-t6]
+	//	   │  │  └─ ^ CAP_NET_BIND_SERVICE       7.4[t5-t5]
+	//	   │  └─ * redis-server                  7.2[t1-t4]
+	//	   │     ├─ / data / redis               7.2[t2-t3]
+	//	   │     │  ├─ / appendonly.aof          7.2[t3-t3]
+	//	   │     │  └─ / dump.rdb                7.2[t2-t2]
+	//	   │     ├─ ? backup.redis.local         7.2[t4-t4]
+	//	   │     │  └─ A                         7.2[t4-t4]
+	//	   │     ├─ ? replica.redis.local        7.2[t2-t3]
+	//	   │     │  ├─ A                         7.2[t2-t2]
+	//	   │     │  └─ AAAA                      7.2[t3-t3]
+	//	   │     ├─ & AF_INET                    7.2[t1-t4]
+	//	   │     │  ├─ > 0.0.0.0:6379            7.2[t1-t1]
+	//	   │     │  ├─ < 10.0.1.8:6379           7.2[t3-t3]
+	//	   │     │  └─ < 10.0.2.4:6379           7.2[t4-t4]
+	//	   │     ├─ # bind, # connect, # fstat, # openat, # write   7.2
+	//	   │     └─ ^ CAP_NET_ADMIN, ^ CAP_NET_BIND_SERVICE         7.2
+	//	   └─ ~ /data                            7.2[t0-t0] 7.4[t5-t5]
+	//
+	// The tick splits it into the dumps of 7.2 and 7.4 expected below.
+
 	m, handler, _ := newWPDumpManager(t)
 	t0 := time.Now().Add(-time.Minute).Truncate(time.Second)
 	var p *profile.Profile
