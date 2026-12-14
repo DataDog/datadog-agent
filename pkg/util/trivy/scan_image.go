@@ -37,5 +37,7 @@ func (c *Collector) scanImage(ctx context.Context, fanalImage ftypes.Image, scan
 		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
 	}
 
-	return c.buildReport(trivyReport, trivyReport.Metadata.ImageID, fb, start)
+	// An image scan reads its layers from archives, so the sbin alias stays
+	// off.
+	return c.buildReport(trivyReport, trivyReport.Metadata.ImageID, fb, start, false)
 }
