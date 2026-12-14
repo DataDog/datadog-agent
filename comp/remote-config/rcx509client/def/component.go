@@ -26,7 +26,10 @@ const (
 	StateStopping State = "stopping"
 	// StateStopped means the client shut down cleanly.
 	StateStopped State = "stopped"
-	// StateFailed means construction or the connection-management loop failed.
+	// StateFailed means the component could not be set up, the client's
+	// connection-management loop stopped unexpectedly, or the client did not
+	// close cleanly on shutdown. A client that fails to start is retried at
+	// the next org status check and leaves the state unchanged.
 	StateFailed State = "failed"
 )
 

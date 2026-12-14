@@ -32,8 +32,10 @@ const (
 	debugPingEnabledSetting = "remote_configuration.x509.debug_ping_enabled"
 	websocketPath           = "api/v2/ws"
 
-	// orgStatusCheckInterval is how often the client follows the org status
-	// fetched by the Remote Config service, matching that service's own poll.
+	// orgStatusCheckInterval is how often the client checks the org status
+	// cached by the Remote Config service. The service refreshes it every
+	// remote_configuration.org_status_refresh_interval (1m by default), so a
+	// change can take up to the sum of both to apply.
 	orgStatusCheckInterval = time.Minute
 
 	// closeTimeout bounds how long the client is waited on when the org status
@@ -119,6 +121,9 @@ func New(deps Dependencies) Provides {
 }
 
 func buildClientConfig(cfg cfgcomp.Component) (rcx509client.ClientConfig, error) {
+	// TODO: the API key is read once here, so a rotated key only applies after
+	// an Agent restart. The Remote Config service follows rotation through
+	// cfg.OnUpdate; do the same once the client can be reconfigured.
 	apiKey := cfg.GetString("api_key")
 	if cfg.IsConfigured("remote_configuration.api_key") {
 		apiKey = cfg.GetString("remote_configuration.api_key")
