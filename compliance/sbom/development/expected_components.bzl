@@ -9,9 +9,9 @@ because their code does not end up in what we ship.
 
 visibility("private")
 
-_GO_KINDS = ["go_library", "go_source"]
-_RUST_KINDS = ["rust_library", "rust_static_library", "rust_shared_library"]
-_C_KINDS = ["cc_library", "cc_import", "cmake", "configure_make", "make", "meson"]
+_GO_KINDS = ["go_binary", "go_library", "go_source"]
+_RUST_KINDS = ["rust_binary", "rust_library", "rust_static_library", "rust_shared_library"]
+_C_KINDS = ["cc_binary", "cc_library", "cc_import", "cmake", "configure_make", "make", "meson"]
 
 _ComponentsInfo = provider(
     doc = "External repositories with code reachable in the target configuration.",
