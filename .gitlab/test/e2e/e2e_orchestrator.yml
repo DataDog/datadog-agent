@@ -57,7 +57,7 @@ new-e2e-orchestrator:
       GO_TEST_SKIP_FLAKE: "false"
   # Spot source code: only automatic while pre-merge tests are not disabled, otherwise it follows the
   # usual rules below (manual on PRs).
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT != "true"
+  - if: $DDCI_DISABLE_PRE_MERGE_TESTS_AGENT != "true"
     changes:
       paths:
         - pkg/clusteragent/autoscaling/cluster/spot/**/*
