@@ -41,6 +41,7 @@ const (
 	aioContInitMarker90 = "cont-init-marker-90-bash-sh"
 	aioContInitMarker91 = "cont-init-marker-91-no-suffix"
 	aioContInitMarker92 = "cont-init-marker-92-symlink-target"
+	aioContInitMarker93 = "cont-init-marker-93-equals-in-name"
 
 	// A name the image does not ship, so the entrypoint treats the directory as custom.
 	aioCustomService        = "custom-keepalive"
@@ -49,7 +50,6 @@ const (
 	aioCustomServiceZero    = "custom-service-zero="
 	aioCustomServiceRun     = "/services/" + aioCustomService + "/run"
 	aioCustomServiceSibling = "custom-service-sibling=keepalive-sibling"
-	aioContInitMarker93     = "cont-init-marker-93-equals-in-name"
 )
 
 // aioContInitSetupScript creates the injected cont-init files in one remote
@@ -880,6 +880,12 @@ func (s *procmgrAIODockerSuite) TestCustomServiceStarts() {
 	})
 
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/services.d/%s:ro %s",
 		shSingleQuote(name),
@@ -943,6 +949,12 @@ EOS
 	})
 
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1")
+			t.Logf("container %s logs (err=%v):\n%s", name, err, logs)
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -e S6_KEEP_ENV=0 -e AIO_CONTENV_VALUE=from-container -v %s:/etc/services.d/%s:ro -v %s:/marker %s",
 		shSingleQuote(name),
@@ -981,11 +993,15 @@ EOS
 
 	// A failing script would restart within this window.
 	require.Never(t, func() bool {
-		stdout, _, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
 			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", service,
 		)
-		return err != nil || fieldValue(stdout, "Restarts") != "0" || fieldValue(stdout, "PID") != pid
+		if err != nil || fieldValue(stdout, "Restarts") != "0" || fieldValue(stdout, "PID") != pid {
+			t.Logf("describe %s changed or failed (err=%v, stderr=%q):\n%s", service, err, stderr, stdout)
+			return true
+		}
+		return false
 	}, 5*time.Second, 500*time.Millisecond, "the with-contenv service must not restart")
 }
 
@@ -1010,6 +1026,21 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	})
 	s.removeContainerNowAndOnCleanup(t, first)
 	s.removeContainerNowAndOnCleanup(t, second)
+	for _, container := range []string{first, second} {
+		t.Cleanup(func() {
+			if t.Failed() {
+				logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(container) + " 2>&1")
+				t.Logf("container %s logs (err=%v):\n%s", container, err, logs)
+			}
+		})
+	}
+
+	// The image's /var/run/s6 is dd-agent:root 0775, and dd-procmgrd refuses to remove staging
+	// directories from a group-writable, non-sticky parent. Make the volume root root-owned and
+	// sticky, as a shared volume must be for a graceful stop to remove the directories.
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --user root --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'chown root:root /var/run/s6 && chmod 1777 /var/run/s6'",
+		shSingleQuote(volume), shSingleQuote(image)))
 
 	run := func(name string) {
 		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
@@ -1053,12 +1084,12 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	s.Len(stagedDirs(t, second, "procmgr-processes.d"), 2, "each launch has its own catalog directory")
 	s.Empty(stagedDirs(t, second, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
 
-	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(second))
+	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(second))
 	s.Equal(firstCatalog, stagedDirs(t, first, "procmgr-processes.d"),
 		"stopping the second container must leave the first one's catalog alone")
 	waitForServices(first)
 
-	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(first))
+	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(first))
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))

@@ -10,7 +10,7 @@ enhancements:
   - |
     With ``ENTRYPOINT=procmgr-all-in-one``, the Linux Agent container now
     starts custom services from ``/etc/services.d/`` under ``dd-procmgrd``.
-    A ``down`` file in a shipped service directory keeps its process stopped
-    at start until ``dd-procmgr start <process>``. Custom services run with
+    A ``down`` file in a shipped or custom service directory keeps its process
+    stopped at start until ``dd-procmgr start <process>``. Custom services run with
     ``S6_KEEP_ENV=1``, so a ``#!/usr/bin/with-contenv`` shebang sees the
     container environment.
