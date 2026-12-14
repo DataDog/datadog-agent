@@ -1,4 +1,7 @@
 #!/usr/bin/execlineb -P
 
 foreground { /initlog.sh "starting security-agent" }
-security-agent start -c=/etc/datadog-agent/datadog.yaml --sysprobe-config=/etc/datadog-agent/system-probe.yaml
+# The config directory follows DD_COMMON_ROOT, see /common-root.sh
+backtick -n dd_conf_dir { /common-root.sh conf }
+importas -u dd_conf_dir dd_conf_dir
+security-agent start -c=${dd_conf_dir}/datadog.yaml --sysprobe-config=${dd_conf_dir}/system-probe.yaml

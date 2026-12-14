@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec /opt/datadog-agent/embedded/bin/trace-agent --config=/etc/datadog-agent/datadog.yaml
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
+exec /opt/datadog-agent/embedded/bin/trace-agent "--config=$DD_CONF_DIR/datadog.yaml"

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
 if [[ -x /opt/datadog-agent/embedded/bin/agent-data-plane ]]; then
-exec /opt/datadog-agent/embedded/bin/agent-data-plane --config /etc/datadog-agent/datadog.yaml run
+exec /opt/datadog-agent/embedded/bin/agent-data-plane --config "$DD_CONF_DIR/datadog.yaml" run
 fi

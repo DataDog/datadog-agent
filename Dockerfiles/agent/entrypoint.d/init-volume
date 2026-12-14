@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cp -r /etc/datadog-agent /opt
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
+if [[ -n "${DD_COMMON_ROOT+x}" ]]; then
+    # The volume for the configuration is mounted at $DD_CONF_DIR.
+    dd_seed_conf_dir
+else
+    cp -r /etc/datadog-agent /opt
+fi

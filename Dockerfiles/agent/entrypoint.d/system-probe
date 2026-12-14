@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec /opt/datadog-agent/embedded/bin/system-probe --config=/etc/datadog-agent/system-probe.yaml
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
+exec /opt/datadog-agent/embedded/bin/system-probe "--config=$DD_CONF_DIR/system-probe.yaml"

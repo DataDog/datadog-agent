@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
 if [[ -x /opt/datadog-agent/embedded/bin/otel-agent ]]; then
-exec /opt/datadog-agent/embedded/bin/otel-agent --config /etc/datadog-agent/otel-config.yaml
+exec /opt/datadog-agent/embedded/bin/otel-agent --config "$DD_CONF_DIR/otel-config.yaml"
 fi

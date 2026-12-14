@@ -6,6 +6,7 @@ import os
 import os.path
 import pwd
 import stat
+import subprocess
 import unittest
 from hashlib import sha256
 
@@ -22,6 +23,15 @@ EXPECTED_PRESENT = [
 EXPECTED_ABSENT = [
     # This will be symlinked by an entrypoint script if no set by user
     "/etc/datadog-agent/datadog.yaml",
+    # Same under the common root, which a cont-init script seeds from /etc/datadog-agent
+    "/opt/datadog-agent/etc/datadog.yaml",
+]
+
+# Where the Agent writes when DD_COMMON_ROOT is set. Group-writable for OpenShift random UIDs.
+COMMON_ROOT_DIRS = [
+    "/opt/datadog-agent/etc",
+    "/opt/datadog-agent/logs",
+    "/opt/datadog-agent/run",
 ]
 
 EXPECTED_CHECKSUMS = {
@@ -91,6 +101,28 @@ class TestFiles(unittest.TestCase):
         self.assertEqual(marker_stat.st_uid, dd_agent.pw_uid)
         self.assertEqual(marker_stat.st_gid, dd_agent.pw_gid)
         self.assertEqual(stat.S_IMODE(marker_stat.st_mode), 0o440)
+
+    def test_common_root_dirs(self):
+        dd_agent = pwd.getpwnam("dd-agent")
+        for path in COMMON_ROOT_DIRS:
+            path_stat = os.stat(path)
+            self.assertTrue(stat.S_ISDIR(path_stat.st_mode), path + " should be a directory")
+            self.assertEqual(path_stat.st_uid, dd_agent.pw_uid, path)
+            self.assertEqual(path_stat.st_gid, 0, path)
+            self.assertEqual(stat.S_IMODE(path_stat.st_mode) & 0o070, 0o070, path + " should be group rwx")
+
+    def test_common_root_helper(self):
+        env = {k: v for k, v in os.environ.items() if k != "DD_COMMON_ROOT"}
+        expected = [
+            ({}, "/etc/datadog-agent"),
+            ({"DD_COMMON_ROOT": ""}, "/opt/datadog-agent/etc"),
+        ]
+        for extra, conf_dir in expected:
+            with self.subTest(env=extra):
+                out = subprocess.run(
+                    ["/common-root.sh", "conf"], env={**env, **extra}, check=True, capture_output=True, text=True
+                ).stdout
+                self.assertEqual(out, conf_dir + "\n")
 
     def test_processes_d_is_traversable_and_readable(self):
         root = "/opt/datadog-agent/processes.d"
