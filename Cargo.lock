@@ -1020,9 +1020,9 @@ dependencies = [
 
 [[package]]
 name = "dd-sensitive-data-scanner"
-version = "0.1.0-20261207-4d188dee24c9"
+version = "0.1.0-20261211-9c53d289bb36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba2c425b6ccb6276bd28a3a57c245b05aad2cec876dfa51fab4f62e3797cce9f"
+checksum = "d8c8c20b4e5836f49d7db92352c4ff77801c34065a78a0e739eb0131ac193166"
 dependencies = [
  "ahash",
  "base62",
