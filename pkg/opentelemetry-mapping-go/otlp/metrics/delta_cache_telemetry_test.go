@@ -105,6 +105,21 @@ func TestDeltaCacheEntriesAddUpAcrossTranslators(t *testing.T) {
 	assert.EqualValues(t, 5, entriesValue(t, tel, trs...))
 }
 
+func TestDeltaCacheEntriesStopWhenTranslatorDropped(t *testing.T) {
+	tel := newTelemetry(t)
+	func() {
+		tr := newTelemetryTranslator(t, tel)
+		_, err := tr.MapMetrics(context.Background(), cumulativeSums(deltaCacheStart+deltaCacheStep, 1, 2, 3), &mockFullConsumer{}, nil)
+		require.NoError(t, err)
+		require.EqualValues(t, 3, entriesValue(t, tel, tr))
+	}()
+
+	// The callback holds the cache weakly, so collecting the dropped translator ends its series.
+	runtime.GC()
+	_, err := tel.GetMetric(deltaCacheEntriesMetricName)
+	assert.Error(t, err, "a dropped translator's entries are still reported")
+}
+
 func TestNewDefaultTranslatorWithoutMeterProvider(t *testing.T) {
 	attributesTranslator, err := attributes.NewTranslator(componenttest.NewNopTelemetrySettings())
 	require.NoError(t, err)
