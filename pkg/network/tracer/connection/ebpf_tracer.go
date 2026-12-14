@@ -130,7 +130,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
-	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS client hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS Client/Server Hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_ske_parsed", "Counter measuring the number of TLS 1.2 ServerKeyExchange messages whose ECDHE curve or DHE prime size was read", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_ske_absent", "Counter measuring the number of TLS 1.2 (EC)DHE server flights that ended without a ServerKeyExchange, such as resumed sessions", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_ske_truncated", "Counter measuring the number of TLS 1.2 server flight walks abandoned on a missing segment", nil, nil),

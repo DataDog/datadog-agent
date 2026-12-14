@@ -66,24 +66,26 @@ typedef struct {
 #define TLS_SIDE_SOURCE      (1 << 0)
 #define TLS_SIDE_DESTINATION (1 << 1)
 
-// What a ClientHello parse resumes in the next segment
+// What a hello parse resumes in the next segment
 typedef enum {
     TLS_HELLO_RESUME_NONE,
     // The extension walk, at the next extension header
     TLS_HELLO_RESUME_EXTENSIONS,
     // An extension header that the segment boundary splits
     TLS_HELLO_RESUME_EXTENSION_HEADER,
-    // The supported_versions list
+    // The supported_versions list of a ClientHello, or the selected_version of a ServerHello
     TLS_HELLO_RESUME_SUPPORTED_VERSIONS,
 } tls_hello_resume_mode_t;
 
-// Where a ClientHello parse resumes in the next segment. Offsets count bytes from the start of that segment.
+// Where a ClientHello or ServerHello parse resumes in the next segment. Offsets count bytes from the start of that
+// segment.
 typedef struct {
     // EXTENSIONS: bytes before the next extension header
     __u32 skip;
     // Bytes before the end of the extensions
     __u32 remaining;
-    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread
+    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread. For a
+    // ServerHello, bytes before the end of the selected_version.
     __u32 versions_end;
     __u8 mode;
     // EXTENSION_HEADER: the bytes of the header before the boundary
@@ -96,7 +98,13 @@ typedef struct {
     // The first byte of a version that the boundary splits
     __u8 versions_carry;
     __u8 offered_versions;
-    __u8 _pad[2];
+    // The hello is a ServerHello
+    __u8 server_hello;
+    __u8 _pad;
+    // ServerHello: the key_share group read so far, published when the parse ends
+    __u16 key_exchange_group;
+    // ServerHello: the cipher suite read in the first segment, published when the parse ends
+    __u16 cipher_suite;
 } tls_hello_resume_t;
 
 // Where the walk of a TLS 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands
@@ -120,18 +128,20 @@ typedef struct {
 } tls_flight_progress_t;
 
 typedef enum {
+    // A ClientHello or a ServerHello: resume.server_hello tells which
     TLS_CONTINUATION_CLIENT_HELLO,
     TLS_CONTINUATION_SERVER_FLIGHT,
 } tls_continuation_kind_t;
 
-// A TLS handshake whose parse continues in a later segment, keyed by the normalized tuple: a ClientHello, or the
-// server flight of a TLS 1.2 handshake up to its ServerKeyExchange. The server speaks only after the whole
-// ClientHello, so a connection never needs both.
+// A TLS handshake whose parse continues in a later segment, keyed by the normalized tuple: a ClientHello, a
+// ServerHello, or the server flight of a TLS 1.2 handshake up to its ServerKeyExchange. Each side speaks only after
+// the other's hello, and the flight walk starts only once its ServerHello parse ended, so a connection needs one at a
+// time.
 typedef struct {
     // When the parse started, in bpf_ktime_get_ns time, so that the map cleaner can remove parses that never end
     __u64 started;
-    // CLIENT_HELLO: sequence number of the next segment from the client. SERVER_FLIGHT: sequence number of the
-    // next byte to walk.
+    // CLIENT_HELLO: sequence number of the next segment from the hello's sender. SERVER_FLIGHT: sequence number of
+    // the next byte to walk.
     __u32 expected_seq;
     // Source port of the segments to parse, to ignore those of the other side
     __u16 sport;

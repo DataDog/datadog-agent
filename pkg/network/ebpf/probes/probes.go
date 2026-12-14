@@ -37,6 +37,8 @@ const (
 	ProtocolClassifierQUICSocketFilter ProbeFuncName = "socket__classifier_quic"
 	// ProtocolClassifierTLSServerFlightSocketFilter walks a TLS 1.2 server flight to its ServerKeyExchange
 	ProtocolClassifierTLSServerFlightSocketFilter ProbeFuncName = "socket__classifier_tls_server_flight"
+	// ProtocolClassifierTLSServerHelloContinuationSocketFilter resumes parsing a TLS server hello that continues in a later segment
+	ProtocolClassifierTLSServerHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_server_hello_continuation"
 	// ProtocolClassifierQueuesSocketFilter runs a classification rules for Queue protocols.
 	ProtocolClassifierQueuesSocketFilter ProbeFuncName = "socket__classifier_queues"
 	// ProtocolClassifierDBsSocketFilter runs a classification rules for DB protocols.
