@@ -44,6 +44,7 @@
     expire_in: 2 weeks
     paths:
       - omnibus/pkg/*.dmg
+      - omnibus/pkg/*.oci.tar
       - omnibus/pkg/version-manifest.json
   id_tokens:
     CI_IDENTITIES_GITLAB_ID_TOKEN:

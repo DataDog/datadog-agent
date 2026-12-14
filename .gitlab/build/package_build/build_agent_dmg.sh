@@ -193,6 +193,51 @@ if [ "${SIGN:-false}" = true ]; then
     echo "Stapling notarization ticket to DMG"
     xcrun stapler staple "$LATEST_DMG"
     printf "\033[0Ksection_end:%s:notarization\r\033[0K\n" "$(date +%s)"
+
+    # --- OCI package ---
+    # Package the payload of the notarized .pkg, as shipped in the stapled dmg,
+    # so the OCI layer carries the same signed files as the pkg.
+    printf "\033[0Ksection_start:%s:oci_package\r\033[0KBuilding OCI package\n" "$(date +%s)"
+    OCI_WORK_DIR=$(mktemp -d)
+    OCI_DMG_MOUNT="$OCI_WORK_DIR/mnt"
+    trap 'hdiutil detach "$OCI_DMG_MOUNT" -force >/dev/null 2>&1 || true; rm -rf "$OCI_WORK_DIR"; security delete-keychain "$KEYCHAIN_NAME" 2>/dev/null || true' EXIT
+    mkdir -p "$OCI_DMG_MOUNT"
+    hdiutil attach "$LATEST_DMG" -readonly -nobrowse -noautoopen -mountpoint "$OCI_DMG_MOUNT"
+    OCI_PKGS=("$OCI_DMG_MOUNT"/*.pkg)
+    if [ "${#OCI_PKGS[@]}" -ne 1 ] || [ ! -f "${OCI_PKGS[0]}" ]; then
+        echo >&2 "Expected exactly one .pkg in $LATEST_DMG, found: ${OCI_PKGS[*]}"
+        exit 1
+    fi
+    pkgutil --expand-full "${OCI_PKGS[0]}" "$OCI_WORK_DIR/pkg"
+    hdiutil detach "$OCI_DMG_MOUNT"
+    OCI_PAYLOAD="$OCI_WORK_DIR/pkg/datadog-agent-core.pkg/Payload"
+    if [ ! -d "$OCI_PAYLOAD" ]; then
+        echo >&2 "Payload not found at $OCI_PAYLOAD"
+        exit 1
+    fi
+
+    if ! command -v datadog-package >/dev/null 2>&1; then
+        # datadog-packages is internal: fetch it from the GitLab mirror with the job token.
+        DATADOG_PACKAGES_VERSION=v0.0.0-20261211112718-792b5ce40af3
+        GOBIN="$OCI_WORK_DIR/bin" GOPRIVATE=github.com/DataDog/datadog-packages GOFLAGS=-mod=mod \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="url.https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.ddbuild.io/DataDog/.insteadOf" \
+            GIT_CONFIG_VALUE_0="https://github.com/DataDog/" \
+            go install "github.com/DataDog/datadog-packages/cmd/datadog-package@$DATADOG_PACKAGES_VERSION"
+        export PATH="$OCI_WORK_DIR/bin:$PATH"
+    fi
+
+    case "$(uname -m)" in
+        arm64) OCI_ARCH=arm64 ;;
+        x86_64) OCI_ARCH=amd64 ;;
+        *) echo >&2 "Unsupported architecture: $(uname -m)"; exit 1 ;;
+    esac
+    PACKAGE_VERSION="$(dda inv agent.version --url-safe)-1"
+    OCI_ARCHIVE="$OMNIBUS_PACKAGE_DIR/datadog-agent-$PACKAGE_VERSION-darwin-$OCI_ARCH.oci.tar"
+    datadog-package create --version "$PACKAGE_VERSION" --package datadog-agent --os darwin --arch "$OCI_ARCH" \
+        --archive --archive-path "$OCI_ARCHIVE" "$OCI_PAYLOAD/"
+    ls -l "$OCI_ARCHIVE"
+    printf "\033[0Ksection_end:%s:oci_package\r\033[0K\n" "$(date +%s)"
 fi
 
 if [ "${SIGN:-false}" = true ]; then
