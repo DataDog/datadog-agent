@@ -733,8 +733,7 @@ func buildCommandOnWindows(command string, envVar EnvVar) string {
 }
 
 // buildCommandOnLinuxAndMacOS exports the environment variables before running the command,
-// so that they apply to the whole command line (pipes, `&&`, `;`, subshells, ...) and not only
-// to its first command, as a `VAR=value command` prefix would.
+// so that they apply to the whole command line (pipes, `&&`, `;`, subshells, ...).
 //
 // ssh.Session.Setenv is not used because sshd only accepts the variables listed in its
 // `AcceptEnv` setting, which by default does not include arbitrary names.
