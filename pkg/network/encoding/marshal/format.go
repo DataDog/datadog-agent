@@ -143,6 +143,10 @@ func FormatConnection(builder *model.ConnectionBuilder, conn *network.Connection
 		// the fresh map goes first so that an encoder's map is not modified
 		dynamicTags = mergeDynamicTags(map[string]struct{}{tls.TagTLSPreexisting: {}}, dynamicTags)
 	}
+	if conn.HasPeerCertInfo() {
+		peerCertInfo := conn.PeerCertInfo.Value()
+		dynamicTags = mergeDynamicTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
 
 	// conn is shared with the caller, so the encoder tags are merged locally
 	tags, tagChecksum := formatTags(conn, conn.StaticTags|staticTags, tagsSet, dynamicTags)

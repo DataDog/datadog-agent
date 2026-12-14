@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "ssl-uprobes",
@@ -38,6 +39,25 @@ go_library(
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//features",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "ssl-uprobes_test",
+    srcs = ["ebpf_ssl_test.go"],
+    embed = [":ssl-uprobes"],
+    gotags_sets = [["bpf"]],
+    include_default = False,
+    deps = select({
+        "@rules_go//go/platform:android": [
+            "//pkg/network/ebpf",
+            "@com_github_stretchr_testify//assert",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/network/ebpf",
+            "@com_github_stretchr_testify//assert",
         ],
         "//conditions:default": [],
     }),

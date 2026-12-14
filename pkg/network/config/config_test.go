@@ -8,6 +8,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -510,6 +511,48 @@ func TestEnableCertCollectionMapCleanerInterval(t *testing.T) {
 
 		assert.Equal(t, 42*time.Second, cfg.CertCollectionMapCleanerInterval)
 	})
+}
+
+func TestCertCollectionMaxTrackedCerts(t *testing.T) {
+	t.Run("default value", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		cfg := New()
+
+		assert.Equal(t, uint32(4096), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via YAML", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("via ENV variable", func(t *testing.T) {
+		mock.NewSystemProbe(t)
+		t.Setenv("DD_NETWORK_CONFIG_CERT_COLLECTION_MAX_TRACKED_CERTS", "2048")
+		cfg := New()
+
+		assert.Equal(t, uint32(2048), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	for _, tc := range []struct {
+		value    int
+		expected uint32
+	}{
+		{0, 4096},
+		{-1, 4096},
+		{1 << 30, 1 << 20},
+	} {
+		t.Run(fmt.Sprintf("out of range %d", tc.value), func(t *testing.T) {
+			mockSystemProbe := mock.NewSystemProbe(t)
+			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			cfg := New()
+
+			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)
+		})
+	}
 }
 
 func TestEnableContainerStore(t *testing.T) {

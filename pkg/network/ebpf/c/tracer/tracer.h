@@ -212,9 +212,12 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u32 cert_id;
     // The client_random of the handshake that tls_tags come from
     __u32 tls_client_random;
+    // ssl_cert_info key of the certificate this process sent, 0 if none
+    __u64 cert_id;
+    // ssl_cert_info key of the certificate this process received, 0 if none
+    __u64 peer_cert_id;
 } conn_stats_ts_t;
 
 // Connection flags
@@ -299,6 +302,8 @@ typedef struct {
     __u64 tls_ske_malformed;
     __u64 tls_server_flight_continued;
     __u64 tls_continuation_insert_failed;
+    __u64 tls_cert_info_update_failed;
+    __u64 tls_cert_handshake_update_failed;
 } telemetry_t;
 
 typedef struct {
