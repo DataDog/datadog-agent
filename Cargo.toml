@@ -56,6 +56,8 @@ rustls = { version = "0.23", default-features = false, features = ["logging", "s
 rustls-native-certs = { version = "0.8", default-features = false }
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 saluki-tls = { git = "https://github.com/DataDog/saluki", tag = "1.9.3" }
+# native-tls (OpenSSL on Linux), not rustls-tls: that pulls webpki-roots (CDLA) for cargo-deny.
+mysql = { version = "28.0.2", default-features = false, features = ["minimal-rust", "native-tls"] }
 openssl = { version = "0.10", default-features = false }
 postgres = "0.19"
 postgres-openssl = { version = "0.5", default-features = false, features = ["runtime"] }

@@ -19,7 +19,7 @@ jobs:
       contents: read
       pull-requests: write
       checks: write
-      id-token: write # for dd-sts
+      id-token: write # for Datadog WIF (telemetry)
     uses: DataDog/code-review-action/.github/workflows/code-review.yml@188a06e02e7c478423345248d23715f020d46618 # v2.0.0
     with:
       provider: codex
@@ -30,8 +30,8 @@ jobs:
       prompt_file_pattern: "**/codereview_guideline.md"
       review_event: COMMENT_ONLY
       telemetry_enabled: true
-      datadog_sts_policy: datadog-agent-code-review-telemetry
     secrets:
+      datadog_org_uuid: ${{ secrets.DATADOG_ORG_UUID }}
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
       openai_api_key: ${{ secrets.OPENAI_API_KEY }}
