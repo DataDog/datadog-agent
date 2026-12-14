@@ -280,7 +280,7 @@ def _root_build_file(base_packages, integrations, commit):
 
     return """
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup")
 
 package(default_visibility = ["//visibility:public"])
@@ -293,8 +293,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:BSD-3-Clause"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "LICENSE",
 )
 
 exports_files(["requirements-agent-release.txt"])

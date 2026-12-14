@@ -88,6 +88,7 @@ type CollectorBundle struct {
 func NewCollectorBundle(chk *OrchestratorCheck) *CollectorBundle {
 	runCfg := &collectors.CollectorRunConfig{
 		K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{
+			Tagger:                      chk.tagger,
 			APIClient:                   chk.apiClient,
 			OrchestratorInformerFactory: chk.orchestratorInformerFactory,
 		},
@@ -371,25 +372,26 @@ func (cb *CollectorBundle) Initialize() {
 			continue
 		}
 
+		// Each collector adds its handlers, also to an informer that an earlier collector shares, so that the order of the
+		// collectors does not matter.
+		if collector.Metadata().SupportsTerminatedResourceCollection {
+			if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+				DeleteFunc: cb.terminatedResourceHandler(collector),
+			}); err != nil {
+				log.Warnf("Failed to add delete event handler for %s: %s", collectorFullName, err)
+			}
+		}
+
+		if collector.Metadata().Name == utilTypes.CrdName {
+			if _, err := informer.AddEventHandler(cb.crdChangeHandler()); err != nil {
+				log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
+			}
+		}
+
 		store := informer.GetStore()
 		if _, found := cb.startedInformers[store]; !found {
 			informersToSync[apiserver.InformerName(collectorFullName)] = informer
 			cb.startedInformers[store] = struct{}{}
-
-			// add event handlers for terminated resources
-			if collector.Metadata().SupportsTerminatedResourceCollection {
-				if _, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-					DeleteFunc: cb.terminatedResourceHandler(collector),
-				}); err != nil {
-					log.Warnf("Failed to add delete event handler for %s: %s", collectorFullName, err)
-				}
-			}
-
-			if collector.Metadata().Name == utilTypes.CrdName {
-				if _, err := informer.AddEventHandler(cb.crdChangeHandler()); err != nil {
-					log.Warnf("Failed to add CRD change handler, custom resources added later will not be collected until the check restarts: %s", err)
-				}
-			}
 
 			// we run each enabled informer individually, because starting them through the factory
 			// would prevent us from restarting them again if the check is unscheduled/rescheduled
