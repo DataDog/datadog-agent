@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Fix incorrect ``tls.client_version`` tags on Windows network connections: a client
+    that offered TLS 1.2 and TLS 1.3 was reported as offering TLS 1.0 and TLS 1.1.

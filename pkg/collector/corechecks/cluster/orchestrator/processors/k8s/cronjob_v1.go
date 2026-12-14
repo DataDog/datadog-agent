@@ -26,7 +26,6 @@ func NewCronJobV1Handlers(tagger tagger.Component) *CronJobV1Handlers {
 		Extract: k8sTransformers.ExtractCronJobV1,
 		Tags:    func(m *model.CronJob) *[]string { return &m.Tags },
 		YAML:    func(m *model.CronJob) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*batchv1.CronJob],
 		Scrub: func(r *batchv1.CronJob, s *redact.DataScrubber) {
 			redact.ScrubPodTemplateSpec(&r.Spec.JobTemplate.Spec.Template, s)
 		},

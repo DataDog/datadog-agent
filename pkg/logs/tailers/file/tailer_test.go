@@ -6,6 +6,7 @@
 package file
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,15 +14,22 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/goleak"
 
+	coreconfig "github.com/DataDog/datadog-agent/comp/core/config"
+	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	kubehealthmock "github.com/DataDog/datadog-agent/comp/logs-library/kubehealth/mock"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	auditorimpl "github.com/DataDog/datadog-agent/comp/logs/auditor/impl"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/mock"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
@@ -876,6 +884,321 @@ func TestWaitForRotationDrain(t *testing.T) {
 			require.Equal(t, tt.wantTimedOut, timedOut)
 			require.GreaterOrEqual(t, elapsed, tt.wantMin)
 			require.LessOrEqual(t, elapsed, tt.wantMax)
+		})
+	}
+}
+
+func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {
+	const prefix = "already acknowledged\n"
+	const first = "repeat job\n"
+	const dropped = "repeat job extra\nrepeat job extra words\n"
+	const second = "different log kept\n"
+	const trailing = "repeat job last suffix\n"
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sampled.log")
+	require.NoError(t, os.WriteFile(path, []byte(prefix), 0600))
+	conf := coreconfig.NewMock(t)
+	conf.SetInTest("logs_config.run_path", dir)
+	conf.SetInTest("logs_config.auditor_ttl", 8760)
+	registry := auditorimpl.NewComponent(auditorimpl.Dependencies{
+		Config: conf, Log: logmock.New(t), KubeHealth: kubehealthmock.NewMockRegistrar(),
+	}).Comp
+	registry.Start()
+	t.Cleanup(registry.Stop)
+	output := make(chan *message.Message, 8)
+	enabled, disabled, rate, burst, threshold := true, false, 0.0, 1.0, 1.0
+	source := sources.NewLogSource("checkpoint-test", &config.LogsConfig{
+		Type:          config.FileType,
+		Path:          path,
+		AutoMultiLine: &disabled,
+		ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+			Enabled:        &enabled,
+			RateLimit:      &rate,
+			BurstSize:      &burst,
+			MatchThreshold: &threshold,
+			Include:        []*config.AdaptiveSamplingRule{{Regex: "^repeat job"}},
+		},
+	})
+	runTailer := func(start int) *Tailer {
+		eofOpener := newEOFSignalingOpener()
+		info := status.NewInfoRegistry()
+		tailer := NewTailer(&TailerOptions{
+			OutputChan:    output,
+			File:          NewFile(path, source, false),
+			Decoder:       decoder.NewDecoderFromSource(sources.NewReplaceableSource(source), info),
+			Info:          info,
+			Registry:      registry,
+			SleepDuration: 10 * time.Millisecond,
+			FileOpener:    eofOpener,
+		})
+		require.NoError(t, tailer.Start(int64(start), io.SeekStart))
+		var stopOnce sync.Once
+		stop := func() { stopOnce.Do(tailer.Stop) }
+		defer stop()
+		select {
+		case <-eofOpener.eof:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for tailer to reach EOF")
+		}
+		stop()
+		return tailer
+	}
+	identifier := NewFile(path, source, false).Identifier()
+	checkRegistry := func(offset int) {
+		t.Helper()
+		registry.Flush()
+		require.Equal(t, strconv.Itoa(offset), registry.GetOffset(identifier))
+		data, err := os.ReadFile(filepath.Join(dir, "registry.json"))
+		require.NoError(t, err)
+		var disk auditorimpl.JSONRegistry
+		require.NoError(t, json.Unmarshal(data, &disk))
+		require.Contains(t, disk.Registry, identifier)
+		require.Equal(t, strconv.Itoa(offset), disk.Registry[identifier].Offset)
+	}
+	ack := func(m *message.Message) {
+		registry.Channel() <- message.NewPayload([]*message.MessageMetadata{&m.MessageMetadata}, nil, "", 0)
+	}
+	runTailer(0)
+	require.Len(t, output, 1)
+	ack(<-output)
+	a := len(prefix)
+	checkRegistry(a)
+
+	require.NoError(t, os.WriteFile(path, []byte(prefix+first+dropped+second+trailing), 0600))
+	tailer := runTailer(a)
+	require.Len(t, output, 2, "only the first sampled pattern and the excluded line should be kept")
+	k, l := len(prefix+first), len(prefix+first+dropped+second)
+	var held []*message.Message
+	for _, want := range []struct {
+		line   string
+		offset int
+	}{{first, k}, {second, l}} {
+		msg := <-output
+		require.Equal(t, strings.TrimSuffix(want.line, "\n"), string(msg.GetContent()))
+		require.Equal(t, identifier, msg.Origin.Identifier)
+		require.Equal(t, strconv.Itoa(want.offset), msg.Origin.Offset)
+		held = append(held, msg)
+	}
+	require.EqualValues(t, l+len(trailing), tailer.decodedOffset.Load())
+	require.EqualValues(t, 5, tailer.decoder.GetLineCount())
+	checkRegistry(a) // neither kept log has been acknowledged, even after drain
+	ack(held[0])
+	checkRegistry(k)
+	ack(held[1])
+	checkRegistry(l)
+	resume, err := strconv.Atoi(registry.GetOffset(identifier))
+	require.NoError(t, err)
+	runTailer(resume)
+	require.Len(t, output, 1)
+	require.Equal(t, strings.TrimSuffix(trailing, "\n"), string((<-output).GetContent()))
+}
+
+type eofSignalingOpener struct {
+	opener.FileOpener
+	eof  chan struct{}
+	once *sync.Once
+}
+
+func newEOFSignalingOpener() *eofSignalingOpener {
+	return &eofSignalingOpener{
+		FileOpener: opener.NewFileOpener(),
+		eof:        make(chan struct{}),
+		once:       &sync.Once{},
+	}
+}
+
+func (o *eofSignalingOpener) OpenLogFile(path string) (afero.File, error) {
+	f, err := o.FileOpener.OpenLogFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return &eofSignalingFile{File: f, eof: o.eof, once: o.once}, nil
+}
+
+func (o *eofSignalingOpener) NoFollow() opener.FileOpener {
+	return &eofSignalingOpener{
+		FileOpener: o.FileOpener.NoFollow(),
+		eof:        o.eof,
+		once:       o.once,
+	}
+}
+
+type eofSignalingFile struct {
+	afero.File
+	eof  chan struct{}
+	once *sync.Once
+}
+
+func (f *eofSignalingFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	if n == 0 && err == io.EOF {
+		f.once.Do(func() { close(f.eof) })
+	}
+	return n, err
+}
+
+type countingFileTags struct{ calls int }
+
+func (p *countingFileTags) GetTags() []string {
+	p.calls++
+	return []string{"test:tag"}
+}
+
+func TestCheckpointOnlyFileTelemetry(t *testing.T) {
+	const stamp = "2024-01-01T00:00:00.000000000Z "
+	const criP = stamp + "stderr P  \n"
+	const criHeld = stamp + "stdout F  \n"
+	const criCatchup = stamp + "stderr F  \n"
+	const criKeep = stamp + "stdout F kept\n"
+	const dockerP = `{"log":" ","stream":"stderr","time":"2024-01-01T00:00:00Z"}` + "\n"
+	const dockerHeld = `{"log":" \n","stream":"stdout","time":"2024-01-01T00:00:00Z"}` + "\n"
+	const dockerCatchup = `{"log":" \n","stream":"stderr","time":"2024-01-01T00:00:00Z"}` + "\n"
+	const dockerKeep = `{"log":"kept\n","stream":"stdout","time":"2024-01-01T00:00:00Z"}` + "\n"
+	type blank struct{ raw, cp int }
+	for _, tc := range []struct {
+		name, wire string
+		sourceType sources.SourceType
+		combining  bool
+		blanks     []blank
+		keptRaw    int
+	}{
+		{"ordinary", " \t\nkept\n", "", false, []blank{{3, 3}}, 5},
+		{"auto-multiline", " \t\nkept\n", "", true, []blank{{3, 3}}, 5},
+		{"CRI", criP + criHeld + criCatchup + criKeep, sources.KubernetesSourceType, false,
+			[]blank{{len(criHeld), 0}, {len(criP + criCatchup), len(criP + criHeld + criCatchup)}}, len(criKeep)},
+		{"Docker", dockerP + dockerHeld + dockerCatchup + dockerKeep, sources.DockerSourceType, false,
+			[]blank{{len(dockerHeld), 0}, {len(dockerP + dockerCatchup), len(dockerP + dockerHeld + dockerCatchup)}}, len(dockerKeep)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				enabled := true
+				src := sources.NewLogSource("blank-checkpoint", &config.LogsConfig{
+					AutoMultiLine:                &tc.combining,
+					ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{Enabled: &enabled},
+				})
+				src.SetSourceType(tc.sourceType)
+				info := status.NewInfoRegistry()
+				d := decoder.NewDecoderFromSource(sources.NewReplaceableSource(src), info)
+				d.Start()
+				d.InputChan() <- decoder.NewInput([]byte(tc.wire))
+				d.Stop()
+				mock := decoder.NewMockDecoder()
+				const dropDelta = 321
+				mock.OutputChan() <- message.NewCheckpointOnlyMessage(dropDelta)
+				var decodedBlanks []blank
+				for m := range d.OutputChan() {
+					require.False(t, m.IsCheckpointOnly())
+					if !m.HasContent() {
+						decodedBlanks = append(decodedBlanks, blank{m.RawDataLen, m.RawDataLenForCheckpoint()})
+					}
+					mock.OutputChan() <- m
+				}
+				close(mock.OutputChan())
+				require.Equal(t, tc.blanks, decodedBlanks)
+				output := make(chan *message.Message, 8)
+				monitor := metrics.NewTelemetryPipelineMonitor()
+				capacity := monitor.GetCapacityMonitor("checkpoint-file", tc.name)
+				tailer := NewTailer(&TailerOptions{File: NewFile("unused", src, false), Info: info, Decoder: mock, OutputChan: output, CapacityMonitor: capacity, FileOpener: opener.NewFileOpener()})
+				tags := &countingFileTags{}
+				tailer.tagProvider = tags
+				hist := metrics.TlmLogLineSizes.WithValues()
+				before := hist.Get()
+				tailer.forwardMessages()
+				after := hist.Get()
+				require.Len(t, output, 1)
+				kept := <-output
+				require.Equal(t, "kept", string(kept.GetContent()))
+				require.Equal(t, tc.keptRaw, kept.RawDataLen)
+				require.Equal(t, 1, tags.calls)
+				require.EqualValues(t, dropDelta+len(tc.wire), tailer.decodedOffset.Load())
+				require.Equal(t, strconv.Itoa(dropDelta+len(tc.wire)), kept.Origin.Offset)
+				sizes := []int{tc.keptRaw}
+				sum := tc.keptRaw
+				for _, b := range tc.blanks {
+					sizes = append(sizes, b.raw)
+					sum += b.raw
+				}
+				require.EqualValues(t, len(sizes), after.Count-before.Count)
+				require.EqualValues(t, sum, after.Sum-before.Sum)
+				for i, b := range after.Buckets {
+					var count uint64
+					for _, size := range sizes {
+						if float64(size) <= b.UpperBound {
+							count++
+						}
+					}
+					require.Equal(t, count, b.Count-before.Buckets[i].Count)
+				}
+				assertFileCapacity(t, monitor, capacity, 1, int64(tc.keptRaw))
+			})
+		})
+	}
+}
+
+func assertFileCapacity(t *testing.T, monitor *metrics.TelemetryPipelineMonitor, capacity *metrics.CapacityMonitor, count, bytes int64) {
+	t.Helper()
+	// Advance synctest's clock to the capacity sample; trigger it without changing ingress or egress.
+	<-time.After(time.Second)
+	capacity.AddEgress(&message.Payload{})
+	s := monitor.Snapshots()
+	require.Len(t, s, 1)
+	require.Equal(t, count, s[0].RawItems)
+	require.Equal(t, bytes, s[0].RawBytes)
+}
+
+func TestCheckpointOnlyRotatedFile(t *testing.T) {
+	for _, mode := range []string{"marker only", "kept", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				mock := decoder.NewMockDecoder()
+				output := make(chan *message.Message, 1)
+				if mode == "cancelled" {
+					output = make(chan *message.Message)
+				}
+				src := sources.NewLogSource("rotated-checkpoint", &config.LogsConfig{})
+				monitor := metrics.NewTelemetryPipelineMonitor()
+				capacity := monitor.GetCapacityMonitor("checkpoint-rotation", mode)
+				tailer := NewTailer(&TailerOptions{File: NewFile("unused", src, false), Info: status.NewInfoRegistry(), Decoder: mock, OutputChan: output, CapacityMonitor: capacity, FileOpener: opener.NewFileOpener()})
+				tailer.didFileRotate.Store(true)
+				tailer.decodedOffset.Store(20)
+				hist := metrics.TlmLogLineSizes.WithValues()
+				before := hist.Get()
+				go tailer.forwardMessages()
+				mock.OutputChan() <- message.NewCheckpointOnlyMessage(17)
+				synctest.Wait()
+				require.Zero(t, tailer.decodedOffset.Load())
+				require.Empty(t, output)
+				kept := message.NewMessage([]byte("kept"), nil, message.StatusInfo, 0)
+				if mode != "marker only" {
+					mock.OutputChan() <- kept
+				}
+				close(mock.OutputChan())
+				if mode == "cancelled" {
+					synctest.Wait()
+					require.False(t, tailer.IsFinished(), "forward is waiting for pipeline capacity")
+					tailer.stopForward()
+				}
+				<-tailer.done
+				require.Zero(t, tailer.decodedOffset.Load())
+				after := hist.Get()
+				if mode == "marker only" {
+					require.Equal(t, before, after)
+				} else {
+					require.EqualValues(t, 1, after.Count-before.Count)
+					require.EqualValues(t, kept.RawDataLen, after.Sum-before.Sum)
+				}
+				if mode == "kept" {
+					require.Len(t, output, 1)
+					require.Same(t, kept, <-output)
+					require.Empty(t, kept.Origin.Identifier)
+					require.Equal(t, "0", kept.Origin.Offset)
+					assertFileCapacity(t, monitor, capacity, 1, kept.Size())
+				} else {
+					require.Empty(t, output)
+					assertFileCapacity(t, monitor, capacity, 0, 0)
+				}
+			})
 		})
 	}
 }

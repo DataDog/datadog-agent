@@ -91,6 +91,8 @@ func InjectAPMLibraries(pod *corev1.Pod, cfg LibraryInjectionConfig) error {
 		return fmt.Errorf("injector injection failed: %w", injectorResult.Err)
 	}
 
+	DropConflictingLdSoPreloadMounts(pod)
+
 	// Set injector canonical version annotation if available
 	if cfg.Injector.Package.CanonicalVersion != "" {
 		annotation.Set(pod, annotation.InjectorCanonicalVersion, cfg.Injector.Package.CanonicalVersion)

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,77 +25,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// TestMain sets up, under the test's TEST_TMPDIR, what the BUILD file's env can't, as it depends on that
-// path: the home dir the runner reads its config file from, which Bazel only sets on Unix (HOME), and a
-// writable Pulumi home and local backend, with the CLI Bazel gives (PULUMI_CLI) in the bin dir where the
-// stack manager looks for it.
-func TestMain(m *testing.M) {
-	tmp, cli := os.Getenv("TEST_TMPDIR"), os.Getenv("PULUMI_CLI")
-	if tmp == "" || cli == "" {
-		fmt.Fprintln(os.Stderr, "TEST_TMPDIR or PULUMI_CLI is not set: run with `bazel test`")
-		os.Exit(1)
-	}
-	pulumiHome := filepath.Join(tmp, "pulumi")
-	backend := filepath.Join(tmp, "backend")
-	if err := os.MkdirAll(backend, 0o700); err != nil {
-		panic(err)
-	}
-	// Runfiles are enabled on every OS (.bazelrc), so the runfile is under RUNFILES_DIR.
-	linkedCLI, err := linkCLI(filepath.Join(os.Getenv("RUNFILES_DIR"), filepath.FromSlash(cli)), filepath.Join(pulumiHome, "bin"))
-	if err != nil {
-		panic(err)
-	}
-	for key, value := range map[string]string{
-		"USERPROFILE":        tmp, // os.UserHomeDir on Windows, where Bazel sets no home dir
-		"TMPDIR":             tmp,
-		"TMP":                tmp,
-		"PULUMI_HOME":        pulumiHome,
-		"PULUMI_BACKEND_URL": "file://" + filepath.ToSlash(backend),
-	} {
-		if err := os.Setenv(key, value); err != nil {
-			panic(err)
-		}
-	}
-	// Initialize the local backend (.pulumi/meta.yaml and credentials.json) serially so parallel
-	// subtests don't race to create meta.yaml via rename, which fails with Access Denied on Windows.
-	loginCmd := exec.Command(linkedCLI, "login")
-	loginCmd.Env = append(os.Environ(), "PULUMI_SKIP_UPDATE_CHECK=true")
-	if out, err := loginCmd.CombinedOutput(); err != nil {
-		panic(fmt.Sprintf("pulumi login failed: %v\n%s", err, out))
-	}
-	os.Exit(m.Run())
-}
-
-// linkCLI hard-links cli into bin, as Pulumi fails to run through a symbolic link on Windows, or
-// copies it across volumes. It follows the symbolic links with os.Readlink rather than
-// filepath.EvalSymlinks, which fails on Windows across the junction Bazel makes of external repositories.
-func linkCLI(cli, bin string) (string, error) {
-	target := cli
-	for {
-		t, err := os.Readlink(target)
-		if err != nil {
-			break
-		}
-		// A relative target is relative to its link's directory, not the working directory.
-		if !filepath.IsAbs(t) {
-			t = filepath.Join(filepath.Dir(target), t)
-		}
-		target = t
-	}
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		return "", err
-	}
-	link := filepath.Join(bin, filepath.Base(cli))
-	if err := os.Link(target, link); err == nil {
-		return link, nil
-	}
-	content, err := os.ReadFile(target)
-	if err != nil {
-		return "", err
-	}
-	return link, os.WriteFile(link, content, 0o755)
-}
 
 type mockWriter struct {
 	logs []string

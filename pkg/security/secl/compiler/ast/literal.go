@@ -27,7 +27,7 @@ type Interpolation struct {
 // `[127.0.0.1, 192.168.0.0/24]`.
 //
 // Its members are of the same family of kinds: booleans; integers and durations;
-// strings, patterns and regexps; IPs and CIDRs.
+// strings, patterns, globs and regexps; IPs and CIDRs.
 type Array struct {
 	Meta
 
@@ -40,5 +40,5 @@ type Array struct {
 type IdentArray struct {
 	Meta
 
-	Names []string
+	Members []*Ident
 }

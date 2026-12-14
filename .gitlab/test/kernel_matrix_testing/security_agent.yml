@@ -58,8 +58,9 @@ kmt_setup_env_secagent_x64:
   script:
     # copy agent tests
     - bazel run //internal/tools:install_gotestsum_linux_$ARCH -- --destdir=$CI_PROJECT_DIR/kmt-deps/ci/$ARCH/opt/testing-tools/go/bin
+    - bazel run //internal/tools:install_pigz -- --destdir=$CI_PROJECT_DIR/.kmt-tools/bin
     - pushd $CI_PROJECT_DIR/kmt-deps/ci/$ARCH
-    - tar czvf $TEST_ARCHIVE_NAME opt
+    - tar -I "$CI_PROJECT_DIR/.kmt-tools/bin/pigz -1 -p ${KUBERNETES_CPU_LIMIT:-8}" -cvf $TEST_ARCHIVE_NAME opt
     - popd
     # upload tests
     - !reference [.wait_for_instance]
@@ -70,6 +71,8 @@ kmt_setup_env_secagent_x64:
     - bazel run //test/new-e2e/system-probe/connector:install_linux_$ARCH -- --destdir=$CI_PROJECT_DIR
     # upload connector to metal instance
     - scp $CI_PROJECT_DIR/connector-${ARCH} metal_instance:/home/ubuntu/connector
+    - ${CI_PROJECT_DIR}/tools/ci/retry.sh git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+    - git merge-base HEAD origin/main > "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt"
   after_script:
     - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
     - !reference [.tag_kmt_ci_job]
@@ -77,6 +80,7 @@ kmt_setup_env_secagent_x64:
     AWS_EC2_SSH_KEY_FILE: $CI_PROJECT_DIR/ssh_key
     TEST_COMPONENT: security-agent
     TEST_ARCHIVE_NAME: tests-$ARCH.tar.gz
+    GIT_DEPTH: 0  # Full history: compute merge-base with main for DD_CWS_GIT_ANCESTOR_ON_MAIN
     # TODO: temporary bump, compiling datadogV2 (datadog-api-client-go) for the connector OOMs on default memory
     KUBERNETES_MEMORY_REQUEST: "16Gi"
     KUBERNETES_MEMORY_LIMIT: "16Gi"
@@ -84,6 +88,7 @@ kmt_setup_env_secagent_x64:
     when: always
     paths:
       - $CI_PROJECT_DIR/connector-${ARCH}
+      - $CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt
 
 upload_secagent_tests_x64:
   extends:
@@ -165,6 +170,10 @@ upload_secagent_tests_arm64:
   timeout: 1h 30m
   variables:
     TEST_COMPONENT: security-agent
+  before_script:
+    - !reference [.kmt_run_tests, before_script]
+    - ancestor=$(cat "$CI_PROJECT_DIR/cws_git_ancestor-${ARCH}.txt") && [ -n "$ancestor" ]
+    - echo "DD_CWS_GIT_ANCESTOR_ON_MAIN=${ancestor}" >> "$DD_AGENT_TESTING_DIR/job_env.txt"
   after_script:
     - !reference [.collect_outcomes_kmt]
     - !reference [.upload_junit_kmt]

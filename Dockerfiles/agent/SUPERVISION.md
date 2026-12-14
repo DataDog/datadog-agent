@@ -79,3 +79,113 @@ up (pid 2597) 5 seconds
 **Note:** if you need to restart the main agent (for debugging purposes), you need to first remove
 the `/var/run/s6/services/agent/finish` file, to avoid it bringing down the container on exit. You
 can then run `kill $(pidof agent)` to trigger a restart of the agent.
+
+## Opt-in dd-procmgrd supervision
+
+Setting the container environment variable `ENTRYPOINT=procmgr-all-in-one` runs the processes
+under `dd-procmgrd`, the Datadog process manager, instead of s6. It is an environment variable
+read by the image, not Docker's `--entrypoint`.
+
+`procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`, which reads the
+catalog in the image. The daemon is PID 1, or the main process when the container uses
+`pid: host`.
+
+### Processes
+
+Each process starts only when its binary is in the image and its configuration gate is open.
+A closed gate shows as `Skipped` with the reason.
+
+| Process | Binary | Starts when |
+|---------|--------|-------------|
+| `datadog-agent` | `agent` | Always. It is critical: when it exits, the container exits |
+| `datadog-agent-trace` | `trace-loader`, then `trace-agent` | `apm_config.enabled` or `apm_config.error_tracking_standalone.enabled` |
+| `datadog-agent-process` | `process-agent` | Any `process_config` collection or discovery setting, or `network_config.enabled` or `system_probe_config.enabled` in `system-probe.yaml` |
+| `datadog-agent-sysprobe` | `system-probe` | `network_config.enabled`, `system_probe_config.enabled` or `runtime_security_config.enabled` in `system-probe.yaml`, or `software_inventory.enabled`, unless `system_probe_config.external` is set |
+| `datadog-agent-security` | `security-agent` | `compliance_config.enabled`, or `runtime_security_config.enabled` in `system-probe.yaml` |
+| `datadog-agent-otel` | `otel-agent` | `otelcollector.enabled` |
+| `datadog-agent-data-plane` | `agent-data-plane` | `data_plane.enabled` |
+| `datadog-agent-par` | `privateactionrunner` | `private_action_runner.enabled` |
+| `datadog-agent-par-control` | `par-control` | The environment variable `DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED` is `true` (the YAML key is not read in the container), unless `fips.enabled` is set |
+| `datadog-agent-action-executor` | `privateactionrunner` | Never at boot. `par-control` starts it on demand |
+
+Auxiliary processes restart after a non-zero exit or a signal. The first wait is 2 seconds.
+The delay doubles up to 60 seconds while the process exits within 1 second of starting, and
+returns to 2 seconds after a run of at least 1 second. A process that exits 0 stays stopped.
+`datadog-agent` and `datadog-agent-action-executor` never restart.
+
+`DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
+
+### Shipped down files
+
+A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process
+stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
+sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
+`dd-procmgr start <process>` runs the process. While a `down` file is applied,
+`dd-procmgr reload` re-reads the staged copy, so later edits to `processes.d/aio` take effect
+only after a restart. The staging directory is created in the first writable directory of
+`${TMPDIR:-/tmp}`, `/var/run/s6`, or `/opt/datadog-agent/run`. `dd-procmgrd` removes it on a
+graceful stop when its parent is owned by the daemon user or `root` and is private or sticky
+(for example, a sticky `/tmp`). On a non-sticky `emptyDir` `/tmp`, a non-sticky
+group-writable fallback parent (such as the image's `/var/run/s6`), or after a `SIGKILL`, it
+stays until the filesystem or volume is removed. The directories are `data-plane`, `otel`,
+`privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
+covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
+with a warning, because the core Agent always starts. A catalog file replaced in a derived
+image must keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean,
+optionally followed by a `#` comment), or startup stops with an error when its `down` file is
+present.
+
+### Cont-init scripts
+
+Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
+(C-locale order) to a staging directory, makes the copies executable, and runs them. The
+staging directory is created for each launch, in the first of `${TMPDIR:-/tmp}`, `/var/run/s6`,
+or `/opt/datadog-agent/run` where a probe script can execute, so containers that share a
+`/var/run/s6` volume do not remove each other's copies. It is removed after cont-init, when a
+script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during cont-init. After a
+`SIGKILL`, it stays until the filesystem it is on is removed: the volume for `/var/run/s6` and
+`/opt/datadog-agent/run`, and the container for `/tmp`, unless `/tmp` or `TMPDIR` is a mount.
+
+- Start each script with a shebang, because it runs directly. A failing script stops the
+  container before `dd-procmgrd` starts, with the script's exit code.
+- Scripts run with `S6_KEEP_ENV=1`, so a `#!/usr/bin/with-contenv` shebang sees the container
+  environment even with `S6_KEEP_ENV=0`.
+- Scripts run in their own session and process group with the default SIGINT and SIGQUIT
+  handling. They have no controlling terminal, so `/dev/tty` fails under `docker run -it`.
+  Stopping the container during cont-init sends SIGTERM to that process group, including
+  children it forked, and the entrypoint waits for them to exit. A child that moves to its own
+  process group is not signaled. A script that ignores SIGTERM gets SIGKILL 5 seconds
+  later, so the container exits with code 143 before Docker's default 10-second timeout.
+  A `docker stop -t` under 5 seconds ends the container first, with code 137.
+
+### Useful commands
+
+`dd-procmgr` finds the supervisor socket on its own, so plain `docker exec` works:
+
+```
+docker exec <container> dd-procmgr list
+docker exec <container> dd-procmgr stop datadog-agent-process
+docker exec <container> dd-procmgr start datadog-agent-process
+```
+
+To restart a process, run `stop` then `start`. Stopping `datadog-agent` exits the container
+with code 0, so restart the container instead.
+
+### Exit codes and stopping
+
+- When the core Agent exits, the other processes stop and the container exits with the Agent's
+  exit code, or 128 plus the signal number when a signal killed it (137 after `SIGKILL`).
+- On `docker stop`, each process gets its `stop_timeout` (90 seconds by default, 70 seconds
+  for `datadog-agent-par-control` and `datadog-agent-action-executor`) before it is force-killed. A clean shutdown exits 0. If
+  processes are still running when Docker's default 10-second grace period ends, the container
+  exits 137.
+- `docker stop` during cont-init exits 143. An interrupt (INT) before `dd-procmgrd` starts
+  also exits 143.
+
+### Differences from s6
+
+- `finish` scripts, and scripts in `/etc/cont-finish.d/` and `/etc/fix-attrs.d/`, do not run.
+- `S6_*` variables do not control supervision. `s6-svc` and `s6-svstat` do not control
+  `dd-procmgrd`. `dd-procmgr` replaces them.
+- Start, exit, and restart messages stay in the container output and are no longer appended
+  to `/var/log/datadog/init.log`.

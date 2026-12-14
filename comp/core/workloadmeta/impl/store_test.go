@@ -11,6 +11,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -26,6 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
+	"github.com/DataDog/datadog-agent/pkg/util/retry"
 )
 
 const (
@@ -1510,10 +1512,22 @@ func TestListECSTasks(t *testing.T) {
 }
 
 func TestResetProcesses(t *testing.T) {
+	process := func(id string, nsPid int32) *wmdef.Process {
+		return &wmdef.Process{
+			EntityID: wmdef.EntityID{
+				Kind: wmdef.KindProcess,
+				ID:   id,
+			},
+			NsPid: nsPid,
+		}
+	}
+
 	tests := []struct {
 		name         string
 		preEvents    []wmdef.CollectorEvent
 		newProcesses []*wmdef.Process
+		// events received by a subscriber after its initial snapshot
+		expectedEvents []wmdef.Event
 	}{
 		{
 			name:      "initially empty",
@@ -1525,6 +1539,9 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "123",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1548,6 +1565,10 @@ func TestResetProcesses(t *testing.T) {
 						ID:   "345",
 					},
 				},
+			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeUnset, Entity: process("123", 0), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("345", 0), IsComplete: true},
 			},
 		},
 		{
@@ -1579,6 +1600,24 @@ func TestResetProcesses(t *testing.T) {
 					},
 				},
 			},
+			expectedEvents: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: process("123", 345), IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: process("12", 0), IsComplete: true},
+			},
+		},
+		{
+			// A resync decodes new entities, so unchanged processes are equal
+			// but not the same pointers as the stored ones.
+			name: "old process unchanged",
+			preEvents: []wmdef.CollectorEvent{
+				{
+					Type:   wmdef.EventTypeSet,
+					Source: wmdef.SourceRemoteProcessCollector,
+					Entity: process("123", 345),
+				},
+			},
+			newProcesses:   []*wmdef.Process{process("123", 345)},
+			expectedEvents: nil,
 		},
 	}
 	for _, test := range tests {
@@ -1587,15 +1626,14 @@ func TestResetProcesses(t *testing.T) {
 			s.handleEvents(test.preEvents)
 
 			ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+			(<-ch).Acknowledge() // Skip the initial snapshot
 			doneCh := make(chan struct{})
 
+			var actualEvents []wmdef.Event
 			go func() {
 				for bundle := range ch {
 					bundle.Acknowledge()
-
-					// nil the bundle's Ch so we can deep-equal just the events
-					// later
-					bundle.Ch = nil
+					actualEvents = append(actualEvents, bundle.Events...)
 				}
 
 				close(doneCh)
@@ -1615,8 +1653,41 @@ func TestResetProcesses(t *testing.T) {
 
 			<-doneCh
 
+			assert.Equal(t, test.expectedEvents, actualEvents)
 			processes := s.ListProcesses()
 			assert.ElementsMatch(t, processes, test.newProcesses)
+		})
+	}
+}
+
+func TestResetWithFullEventQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		reset func(*workloadmeta, []wmdef.Entity, wmdef.Source)
+	}{
+		{name: "Reset", reset: (*workloadmeta).Reset},
+		{name: "ResetProcesses", reset: (*workloadmeta).ResetProcesses},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newWorkloadmetaObject(t)
+			synctest.Test(t, func(t *testing.T) {
+				s.eventCh = make(chan []wmdef.CollectorEvent, 1)
+				s.handleEvents([]wmdef.CollectorEvent{{Type: wmdef.EventTypeSet, Source: fooSource, Entity: &wmdef.Process{EntityID: wmdef.EntityID{Kind: wmdef.KindProcess, ID: "123"}}}})
+				s.eventCh <- nil // Fill the queue so the reset blocks in Notify
+
+				go tc.reset(s, nil, fooSource)
+				synctest.Wait()
+
+				// handleEvents needs the write lock to drain the queue.
+				if !s.storeMut.TryLock() {
+					<-s.eventCh // Free the blocked reset before failing the test
+					t.Fatal("reset holds the store lock while waiting for the event queue to drain")
+				}
+				s.storeMut.Unlock()
+				s.handleEvents(<-s.eventCh)
+				s.handleEvents(<-s.eventCh)
+				assert.Empty(t, s.ListProcesses())
+			})
 		})
 	}
 }
@@ -2142,7 +2213,7 @@ func TestHandleEvents_completeness(t *testing.T) {
 	// Enable Kubernetes and Containerd features to simulate a Kubernetes environment
 	env.SetFeatures(t, env.Kubernetes, env.Containerd)
 
-	s := newWorkloadmetaObject(t)
+	s := newWorkloadmetaWithCollectors(t, &failingCollector{id: "kube_metadata"})
 
 	container := &wmdef.Container{
 		EntityID: wmdef.EntityID{
@@ -2250,6 +2321,89 @@ func TestHandleEvents_completeness(t *testing.T) {
 	}
 
 	assert.Equal(t, expected, actual)
+}
+
+func TestHandleEvents_completenessWithoutKubeMetadataCollector(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaObject(t)
+
+	assert.True(t, s.completeness.isComplete(wmdef.KindKubernetesPod, []wmdef.Source{wmdef.SourceNodeOrchestrator}))
+}
+
+func TestStartCandidates_kubeMetadataRetriableFailureKeepsSource(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaWithCollectors(t, &retryingCollector{failingCollector{id: "kube_metadata"}})
+
+	assert.False(t, s.startCandidates(t.Context()))
+	assert.Empty(t, s.unexpectedSourceCh)
+	assert.False(t, s.completeness.isComplete(wmdef.KindKubernetesPod, []wmdef.Source{wmdef.SourceNodeOrchestrator}))
+}
+
+func TestStartCandidates_kubeMetadataPermanentFailure(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaWithCollectors(t, &failingCollector{id: "kube_metadata"})
+
+	kubeletOnlyPod := &wmdef.KubernetesPod{
+		EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesPod, ID: "kubelet-only"},
+	}
+	fullPod := &wmdef.KubernetesPod{
+		EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesPod, ID: "full"},
+	}
+	s.handleEvents([]wmdef.CollectorEvent{
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceNodeOrchestrator, Entity: kubeletOnlyPod},
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceNodeOrchestrator, Entity: fullPod},
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceClusterOrchestrator, Entity: fullPod},
+	})
+
+	ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+	var actual []wmdef.EventBundle
+	doneCh := make(chan struct{})
+	go func() {
+		for bundle := range ch {
+			close(bundle.Ch)
+			actual = append(actual, wmdef.EventBundle{Events: bundle.Events})
+		}
+		close(doneCh)
+	}()
+
+	kubeletFilter := wmdef.NewFilterBuilder().SetSource(wmdef.SourceNodeOrchestrator).Build()
+	kubeletCh := s.Subscribe("kubelet-subscriber", wmdef.NormalPriority, kubeletFilter)
+	close((<-kubeletCh).Ch)
+
+	assert.True(t, s.startCandidates(t.Context()))
+	require.Len(t, s.unexpectedSourceCh, 1)
+	s.stopExpectingSource(<-s.unexpectedSourceCh)
+
+	assert.Empty(t, kubeletCh)
+	s.Unsubscribe(kubeletCh)
+	s.Unsubscribe(ch)
+	<-doneCh
+
+	expected := []wmdef.EventBundle{
+		{
+			Events: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: fullPod, IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: kubeletOnlyPod, IsComplete: false},
+			},
+		},
+		{
+			Events: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: kubeletOnlyPod, IsComplete: true},
+			},
+		},
+	}
+	assert.Equal(t, expected, actual)
+}
+
+type retryingCollector struct {
+	failingCollector
+}
+
+func (c *retryingCollector) Start(context.Context, wmdef.Component) error {
+	return &retry.Error{RessourceName: c.id, RetryStatus: retry.FailWillRetry}
 }
 
 // failingCollector is a workloadmeta collector that always fails to start with a

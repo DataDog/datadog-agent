@@ -1,0 +1,10 @@
+---
+security:
+  - |
+    Redact secrets from container image layer history in the output of
+    ``agent workload-list`` and in the ``workload-list.log`` file of flares.
+    Values of build arguments and ``ENV`` variables with sensitive names, such
+    as ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY`` or ``GITHUB_TOKEN``, and
+    PEM private keys are now replaced with ``********``. Previously, secrets
+    passed to ``docker build`` with ``--build-arg`` or set with ``ENV`` could
+    appear in plain text in this output.

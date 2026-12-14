@@ -1,0 +1,16 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    Fixed an issue where ``system-probe`` could use one or more CPU cores
+    indefinitely when inspecting a binary that contains the Go build
+    information marker at an unaligned offset, during Universal Service
+    Monitoring Go TLS monitoring or language detection. While this happened,
+    Go TLS monitoring stopped attaching to newly started processes. In some
+    cases Go TLS monitoring was also skipped for a valid Go binary.

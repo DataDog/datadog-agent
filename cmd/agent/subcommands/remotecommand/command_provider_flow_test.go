@@ -7,11 +7,11 @@ package remotecommand
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"net"
 	"testing"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -28,7 +28,6 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 type commandProviderFlowFixture struct {
@@ -109,10 +108,12 @@ func registerCommandProviderFlowFixture(t *testing.T, registry remoteagentregist
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
+	serverTLSConfig := ipcComponent.GetTLSServerConfig()
+	serverTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
+
 	server := grpc.NewServer(
-		grpc.Creds(credentials.NewTLS(ipcComponent.GetTLSServerConfig())),
+		grpc.Creds(credentials.NewTLS(serverTLSConfig)),
 		grpc.ChainUnaryInterceptor(
-			grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(ipcComponent.GetAuthToken())),
 			func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 				if err := grpc.SetHeader(ctx, metadata.Pairs("session_id", provider.sessionID)); err != nil {
 					return nil, err
@@ -120,7 +121,6 @@ func registerCommandProviderFlowFixture(t *testing.T, registry remoteagentregist
 				return handler(ctx, req)
 			},
 		),
-		grpc.StreamInterceptor(grpc_auth.StreamServerInterceptor(grpcutil.StaticAuthInterceptor(ipcComponent.GetAuthToken()))),
 	)
 	pb.RegisterRemoteCommandProviderServer(server, provider)
 	go func() { _ = server.Serve(listener) }()

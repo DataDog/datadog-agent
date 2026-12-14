@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,30 +80,35 @@ func TestReportMarkdown(t *testing.T) {
 	markdown := testReport(VerdictRegression).Markdown()
 
 	for _, expected := range []string{
-		// The results, collapsed, after the visible introduction
-		"Resource usage of the comparison Agent against the baseline Agent, on the EKS cluster `bench-cluster`, in 2 phases. " +
-			"Graphs and profiles of the run: [dashboard](https://dddev.datadoghq.com/dashboard/abc-def-ghi)\n\n" +
-			"<details>\n\n<summary>\U0001F534 1 regression, \u26A0\uFE0F 1 metric not compared</summary>\n\n" +
+		// The results, collapsed, first: the publisher of the report shows the result and the links
+		"<details>\n\n<summary>\u274C 1 regression, \u26A0\uFE0F 1 metric not compared</summary>\n\n" +
+			"Resource usage of the comparison Agent against the baseline Agent, on the EKS cluster `bench-cluster`, in 2 phases.\n\n" +
 			"Between the phases, installations a and b, each with node pools of its own, swap their images:\n\n" +
 			"- phase 1, from 2026-10-13 10:00 UTC to 2026-10-13 10:20 UTC (20m0s): baseline images on installation a, comparison images on installation b\n" +
 			"- phase 2, from 2026-10-13 11:00 UTC to 2026-10-13 11:20 UTC (20m0s): baseline images on installation b, comparison images on installation a\n\n" +
 			"| Component | Metric |",
-		"| Node Agent | [`container.cpu.usage`](https://dddev.datadoghq.com/metric/explorer?exp_metric=container.cpu.usage) | 100.0 millicores | 112.5 millicores | +12.5% (+12.5 millicores) | < 0.001 | \U0001F534 **regression** |",
+		"| Node Agent | [`container.cpu.usage`](https://dddev.datadoghq.com/metric/explorer?exp_metric=container.cpu.usage) | 100.0 millicores | 112.5 millicores | +12.5% (+12.5 millicores) | < 0.001 | \u274C **regression** |",
 		`| Cluster Agent | ` + "`container.memory.rss`" + ` | | | | | ` + "\u26A0\uFE0F" + ` **error**: baseline: no data \| at all |`,
 		"each image runs half of the phases on the node pools of each installation",
 		"Each phase is split into blocks of 5m0s, in which",
 		"significant (t-test of e = 0, p < 0.05)",
-		"| Node Agent | `kubelet` check run time | 40.0 ms | 38.0 ms | -5.0% (-2.0 ms) | 0.200 | \u26AA unchanged |",
+		"| Node Agent | `kubelet` check run time | 40.0 ms | 38.0 ms | -5.0% (-2.0 ms) | 0.200 | \u2796 unchanged |",
 		// The versions, collapsed, after the results
 		"`container.cpu.usage` 5% and 5.0 millicores; `container.memory.rss` 5% and 10.0 MiB; `kubelet` check run time 10% and 5.0 ms.\n\n</details>\n\n" +
 			"<details>\n\n<summary>Baseline <code>01234567</code>, comparison <code>registry/agent-qa:1234-abcdef</code></summary>\n\n" +
 			"- baseline commit: [`01234567`](https://github.com/DataDog/datadog-agent/commit/0123456789abcdef0123456789abcdef01234567)\n",
 		"| baseline | Node Agent | `registry/agent:7.84.0` (`registry/agent@sha256:1234`) |",
 		"| comparison | Node Agent | `registry/agent-qa:1234-abcdef` |\n\n</details>\n\n" +
-			"CPU profiles of the baseline (A) and of the comparison (B) over the phases: [Node Agent](https://dddev.datadoghq.com/profiling/comparison?node), [Cluster Agent](https://dddev.datadoghq.com/profiling/comparison?dca)\n",
+			"<details>\n\n<summary>CPU profiles</summary>\n\n" +
+			"CPU profiles of the baseline (A) and of the comparison (B) over the phases: [Node Agent](https://dddev.datadoghq.com/profiling/comparison?node), [Cluster Agent](https://dddev.datadoghq.com/profiling/comparison?dca)\n" +
+			"\n</details>\n\n",
 	} {
 		assert.Contains(t, markdown, expected)
 	}
+	// Nothing outside of the collapsed sections: the dashboard is linked by the publisher
+	assert.True(t, strings.HasPrefix(markdown, "<details>\n"), markdown)
+	assert.True(t, strings.HasSuffix(markdown, "</details>\n\n"), markdown)
+	assert.NotContains(t, markdown, "https://dddev.datadoghq.com/dashboard/abc-def-ghi")
 }
 
 func TestReportVerdictSummary(t *testing.T) {
@@ -116,14 +122,14 @@ func TestReportVerdictSummary(t *testing.T) {
 		report  *Report
 		summary string
 	}{
-		{name: "no result", report: results(), summary: "\u26AA No significant change"},
-		{name: "unchanged", report: results(VerdictUnchanged, VerdictUnchanged), summary: "\u26AA No significant change"},
-		{name: "improvements", report: results(VerdictImprovement, VerdictUnchanged, VerdictImprovement), summary: "\U0001F7E2 2 improvements"},
-		{name: "regression", report: results(VerdictUnchanged, VerdictRegression), summary: "\U0001F534 1 regression"},
+		{name: "no result", report: results(), summary: "\u2796 No significant change"},
+		{name: "unchanged", report: results(VerdictUnchanged, VerdictUnchanged), summary: "\u2796 No significant change"},
+		{name: "improvements", report: results(VerdictImprovement, VerdictUnchanged, VerdictImprovement), summary: "\u2705 2 improvements"},
+		{name: "regression", report: results(VerdictUnchanged, VerdictRegression), summary: "\u274C 1 regression"},
 		{
 			name:    "all",
 			report:  results(VerdictImprovement, VerdictError, VerdictRegression, VerdictError, VerdictRegression),
-			summary: "\U0001F534 2 regressions, \U0001F7E2 1 improvement, \u26A0\uFE0F 2 metrics not compared",
+			summary: "\u274C 2 regressions, \u2705 1 improvement, \u26A0\uFE0F 2 metrics not compared",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

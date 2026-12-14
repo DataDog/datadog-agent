@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Include ``kube_autoscaler_kind`` on autoscaled Deployments, StatefulSets,
+    their ReplicaSets, and collected Argo Rollout resources in Kubernetes
+    Explorer when ``cluster_agent.autoscaler_tags.enabled`` is enabled.
+    Also include these tags on pods collected by cluster check runners
+    using the remote tagger.

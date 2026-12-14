@@ -877,8 +877,8 @@ func (suite *ConfigTestSuite) TestDogtelExtensionConfig_MetadataDisabled() {
 }
 
 // TestDogtelExtensionConfig_MetadataInterval verifies that metadata_interval is
-// applied to the metadata_providers host entry so the host metadata collector
-// uses the configured interval.
+// applied to the metadata_providers host entry, from which the dogtel
+// extension reads the interval of the host aliases it sends.
 func (suite *ConfigTestSuite) TestDogtelExtensionConfig_MetadataInterval() {
 	t := suite.T()
 	t.Setenv("DD_OTEL_STANDALONE", "true")

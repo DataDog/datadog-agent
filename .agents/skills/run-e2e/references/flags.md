@@ -1,21 +1,20 @@
 # Flags and runner variables
 
-Read this when the request needs more than a target and a test name — a locally built package or
-image, dev mode, config-map overrides, retries — or when a single value from
-`~/.test_infra_config.yaml` needs overriding for one run.
+The `new-e2e-tests.run` flags grouped by purpose, and the environment variables that override one
+value of `~/.test_infra_config.yaml` for a single run.
 
 ## Test command
 
 `dda inv -- new-e2e-tests.run --help` describes every flag and is the reference. This file only groups
 them by purpose and records the judgement calls the help text cannot make for you.
 
-`--tags`, `--targets`, `--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
+`--configparams`, `--run` and `--skip` are repeatable; the rest take one value.
 
-- Choosing what runs: `--targets`, `--run`, `--skip`, `--tags`, `--osdescriptors`, `--no-recursive`
+- Choosing what runs: `--targets`, `--run`, `--skip`, `--osdescriptors`, `--no-recursive`
 - Choosing what gets tested: `--agent-image`, `--cluster-agent-image`, `--local-package`,
   `--pipeline-id`, `--flavor`, `--configparams`
 - Infrastructure lifecycle: `--keep-stack`, `--stack-name-suffix`, `--max-retries`, `--timeout`
-- Output: `--verbose`, `--cache`, `--logs-folder`, `--result-json`, `--junit-tar`, `--extra-flags`
+- Output: `--verbose`, `--logs-folder`, `--result-json`, `--junit-tar`, `--extra-flags`
 
 ### Judgement calls
 

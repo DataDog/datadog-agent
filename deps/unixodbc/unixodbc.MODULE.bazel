@@ -1,0 +1,37 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+UNIXODBC_VERSION = "2.3.14"
+
+UNIXODBC_URL = "https://www.unixodbc.org/unixODBC-{}.tar.gz".format(UNIXODBC_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "unixodbc_constants",
+    items = {
+        "URL": UNIXODBC_URL,
+        "VERSION": UNIXODBC_VERSION,
+    },
+)
+
+http_archive(
+    name = "unixodbc",
+    build_file = "//deps/unixodbc:unixodbc.BUILD.bazel",
+    files = {
+        "x86_64/unixodbc_conf.h": "//deps/unixodbc/x86_64:unixodbc_conf.h",
+        "x86_64/config.h": "//deps/unixodbc/x86_64:config.h",
+        "aarch64/unixodbc_conf.h": "//deps/unixodbc/aarch64:unixodbc_conf.h",
+        "aarch64/config.h": "//deps/unixodbc/aarch64:config.h",
+        "libltdl/ltdl.h": "//deps/unixodbc:ltdl.h",
+    },
+    patch_strip = 1,
+    patches = [
+        "//deps/unixodbc:0001-Remove-unused-rcsid-strings.patch",
+    ],
+    sha256 = "4e2814de3e01fc30b0b9f75e83bb5aba91ab0384ee951286504bb70205524771",
+    strip_prefix = "unixODBC-{}".format(UNIXODBC_VERSION),
+    urls = [
+        UNIXODBC_URL,
+    ],
+)

@@ -8,6 +8,10 @@
 package profile
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -123,6 +127,94 @@ func Test_TMOSGetRunningValidator(t *testing.T) {
 	assert.NoError(t, v.Validate("ltm pool /Common/pool_1 {\n"))
 	assert.NoError(t, v.Validate("ltm node /Common/node_1 {\n"))
 	assert.Error(t, v.Validate("not a tmos config header\n"))
+}
+
+func Test_PanOSGetRunningValidator(t *testing.T) {
+	v := DefaultProfile(t, ProfilePanOS).Commands.GetRunning.Validator
+	assert.NoError(t, v.Validate("<config version=\"11.1.0\">\n  <mgt-config/>\n</config>\n"))
+	assert.NoError(t, v.Validate("config {\n  mgt-config {\n  }\n}\n"))
+	// What PAN-OS returns to a non-interactive exec request.
+	assert.Error(t, v.Validate("\n\n\nNumber of failed attempts since last successful login: 0\n\n\n\n"))
+	assert.Error(t, v.Validate("Invalid syntax.\n"))
+	assert.Error(t, v.Validate(""))
+}
+
+func Test_PanOSCommandsAreInteractive(t *testing.T) {
+	cmds := DefaultProfile(t, ProfilePanOS).Commands
+	for name, cmd := range map[string]*PlainCommand{"verify": cmds.Verify, "get_running": cmds.GetRunning, "get_version": cmds.GetVersion} {
+		assert.True(t, cmd.Interactive, name)
+	}
+}
+
+func Test_PanOSRedaction(t *testing.T) {
+	rules := DefaultProfile(t, ProfilePanOS).Redactions
+	tests := []struct{ in, want string }{
+		{"<phash>$5$abc$secret</phash>\n", "<phash><secret hidden></phash>"},
+		{"        phash $5$abc$secret;\n", "        phash <secret hidden>;"},
+		{"        phash \"$5$abc secret\";\n", "        phash <secret hidden>;"},
+		{"<snmp-community-string>s3cret</snmp-community-string>\n", "<snmp-community-string><secret hidden></snmp-community-string>"},
+		{"      snmp-community-string s3cret;\n", "      snmp-community-string <secret hidden>;"},
+		{"      snmp-community-string \"ops team secret\";\n", "      snmp-community-string <secret hidden>;"},
+		{"          key -AQ==YWJjZGVm+/Zz0=;\n", "          key <secret hidden>;"},
+		// SNMP trap server profile (v2c).
+		{"<community>trap-secret</community>\n", "<community><secret hidden></community>"},
+		{"                community trap-secret;\n", "                community <secret hidden>;"},
+		{"                community \"trap secret\";\n", "                community <secret hidden>;"},
+		// Quoted values with escaped quotes and whitespace.
+		{"                community \"trap\\\" secret\";\n", "                community <secret hidden>;"},
+		{"      snmp-community-string \"ops \\\"team\\\" secret\";\n", "      snmp-community-string <secret hidden>;"},
+		{"        phash \"$5$a\\\" b\";\n", "        phash <secret hidden>;"},
+		// Not secrets: the SNMP community key, and BGP community blocks.
+		{"      snmp-community-string <secret hidden>;\n", "      snmp-community-string <secret hidden>;"},
+		{"            community {\n", "            community {"},
+		{"<key>-AQ==YWJjZGVm+/Zz0=</key>\n", "<key><secret hidden></key>"},
+	}
+	for _, tt := range tests {
+		got, err := Redact([]byte(tt.in), rules)
+		assert.NoError(t, err)
+		assert.Equal(t, tt.want, string(got), "%q", tt.in)
+	}
+}
+
+func Test_TMOSCommandReadsCommonAndPartitions(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not available")
+	}
+	cmd := DefaultProfile(t, ProfileTMOS).Commands.GetRunning.Command
+
+	// run executes the command with /config pointed at a temp dir that holds bigip.conf.
+	run := func(t *testing.T, setup func(root string)) (string, error) {
+		root := t.TempDir()
+		assert.NoError(t, os.WriteFile(filepath.Join(root, "bigip.conf"), []byte("common\n"), 0o644))
+		assert.NoError(t, os.MkdirAll(filepath.Join(root, "partitions", "a"), 0o755))
+		if setup != nil {
+			setup(root)
+		}
+		out, err := exec.Command(sh, "-c", strings.ReplaceAll(cmd, "/config", `"$1"`), "sh", root).Output()
+		return string(out), err
+	}
+
+	t.Run("no partition files", func(t *testing.T) {
+		out, err := run(t, nil)
+		assert.NoError(t, err)
+		assert.Equal(t, "common\n", out)
+	})
+	t.Run("partition file", func(t *testing.T) {
+		out, err := run(t, func(root string) {
+			assert.NoError(t, os.WriteFile(filepath.Join(root, "partitions", "a", "bigip.conf"), []byte("a\n"), 0o644))
+		})
+		assert.NoError(t, err)
+		assert.Equal(t, "common\na\n", out)
+	})
+	t.Run("partition file that can't be read", func(t *testing.T) {
+		// A dangling symlink is listed by the glob but can't be cat'd.
+		out, err := run(t, func(root string) {
+			assert.NoError(t, os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "partitions", "a", "bigip.conf")))
+		})
+		assert.Error(t, err)
+		assert.Equal(t, "common\n", out)
+	})
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {

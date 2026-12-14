@@ -1,0 +1,10 @@
+Some Future Header: value
+GDS Version: 9.9.9 
+NVFS statistics(ver: 5.0)
+NVFS Driver(version: 3.0.0)
+IO stats: Disabled, peer IO stats: Disabled
+Brand New Section		: alpha=1 beta=notanumber gamma=3
+Reads				: err=2 io_state_err=1 future_key=9
+this line has no colon
+GPU garbage line without separator
+GPU 0000:41:00.0  uuid:AABBCCDD-0011-2233-4455-66778899AABB : Registered_MiB=x Cache_MiB=1

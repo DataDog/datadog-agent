@@ -62,6 +62,11 @@ func GetEmittedGPUMetrics(mockSender *mocksender.MockSender) map[string][]gpuspe
 			metricType = "gauge"
 		case "CountWithTimestamp":
 			metricType = "counter"
+		case "Gauge":
+			// Host-level metrics without a timestamp, such as GPUDirect Storage.
+			metricType = "gauge"
+		case "MonotonicCount":
+			metricType = "count"
 		case "HistogramBucket":
 			metricType = "histogram"
 		default:

@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1572,41 +1573,57 @@ func TestWaitForExperimentRemoval(t *testing.T) {
 	}
 
 	t.Run("no experiment", func(t *testing.T) {
-		d := setup(t, "")
-		assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, time.Millisecond))
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "")
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, time.Millisecond))
+
+		})
 	})
 
 	t.Run("experiment removed", func(t *testing.T) {
-		d := setup(t, "config-1")
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			time.Sleep(50 * time.Millisecond)
-			// The poller may hold .deployment-id open; on Windows paths.RemoveAll retries
-			// the resulting sharing violation instead of failing.
-			assert.NoError(t, paths.RemoveAll(context.Background(), d.ExperimentPath))
-		}()
-		assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
-		// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
-		<-done
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(50 * time.Millisecond)
+				// The poller may hold .deployment-id open; on Windows paths.RemoveAll retries
+				// the resulting sharing violation instead of failing.
+				assert.NoError(t, paths.RemoveAll(context.Background(), d.ExperimentPath))
+			}()
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+			<-done
+
+		})
 	})
 
 	t.Run("experiment replaced", func(t *testing.T) {
-		d := setup(t, "config-1")
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			time.Sleep(50 * time.Millisecond)
-			assert.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640))
-		}()
-		assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
-		// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
-		<-done
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(50 * time.Millisecond)
+				assert.NoError(t, os.WriteFile(filepath.Join(d.ExperimentPath, deploymentIDFile), []byte("config-2"), 0640))
+			}()
+			assert.NoError(t, d.WaitForExperimentRemoval(context.Background(), time.Minute, 10*time.Millisecond))
+			// Don't let the goroutine outlive the subtest (or race t.TempDir cleanup).
+			<-done
+
+		})
 	})
 
 	t.Run("experiment kept", func(t *testing.T) {
-		d := setup(t, "config-1")
-		err := d.WaitForExperimentRemoval(context.Background(), 50*time.Millisecond, 10*time.Millisecond)
-		assert.ErrorContains(t, err, "experiment config-1 still in progress")
+		synctest.Test(t, func(t *testing.T) {
+
+			d := setup(t, "config-1")
+			err := d.WaitForExperimentRemoval(context.Background(), 50*time.Millisecond, 10*time.Millisecond)
+			assert.ErrorContains(t, err, "experiment config-1 still in progress")
+
+		})
 	})
 }

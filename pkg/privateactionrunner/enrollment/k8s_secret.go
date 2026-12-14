@@ -18,6 +18,7 @@ import (
 	configModel "github.com/DataDog/datadog-agent/pkg/config/model"
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
@@ -36,7 +37,9 @@ const (
 	apiKeyHashField    = "api_key_hash"
 	wifOrgUUIDField    = "wif_org_uuid"
 	wifSiteField       = "wif_site"
-	secretPollInterval = 1 * time.Second
+	// Optional: missing for identities written before the encryption key existed.
+	encryptionPrivateKeyField = "encryption_private_key"
+	secretPollInterval        = 1 * time.Second
 	// staleSecretWarnTicks spaces the warning about a mismatched secret to once per ~30s.
 	staleSecretWarnTicks = 30
 )
@@ -225,6 +228,8 @@ func parseSecretData(secret *corev1.Secret, ns, secretName string) (*PersistedId
 		APIKeyHash:    string(secret.Data[apiKeyHashField]),
 		WIFOrgUUID:    string(secret.Data[wifOrgUUIDField]),
 		WIFSite:       string(secret.Data[wifSiteField]),
+
+		EncryptionPrivateKey: string(secret.Data[encryptionPrivateKeyField]),
 	}, nil
 }
 
@@ -239,6 +244,10 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 		return fmt.Errorf("failed to marshal private key to JSON: %w", err)
 	}
 	encodedPrivateKey := base64.RawURLEncoding.EncodeToString(marshalledPrivateKey)
+	encodedEncryptionKey, err := ensureEncryptionKey(result)
+	if err != nil {
+		return err
+	}
 
 	labels := map[string]string{
 		"app.kubernetes.io/name":       "datadog-cluster-agent",
@@ -250,6 +259,8 @@ func writeIdentitySecret(ctx context.Context, client kubernetes.Interface, ns, s
 		urnField:           []byte(result.URN),
 		orchClusterIDField: []byte(result.OrchClusterID),
 		apiKeyHashField:    []byte(result.APIKeyHash),
+
+		encryptionPrivateKeyField: []byte(encodedEncryptionKey),
 	}
 	if result.WIFOrgUUID != "" {
 		data[wifOrgUUIDField] = []byte(result.WIFOrgUUID)
@@ -316,6 +327,69 @@ func (s *k8sIdentityStorage) Persist(ctx context.Context, result *Result) error 
 		return err
 	}
 	return writeIdentitySecret(ctx, client, s.namespace, s.secretName, result)
+}
+
+// PersistEncryptionKey adds the encryption key to the identity secret when this replica is the leader.
+func (s *k8sIdentityStorage) PersistEncryptionKey(ctx context.Context, urn string, key *runnerkey.Key) (bool, error) {
+	if s.leader == nil {
+		return false, errNoLeaderSource
+	}
+	if !s.leader.IsLeader() {
+		return false, nil
+	}
+	client, err := s.kubeClient()
+	if err != nil {
+		return false, err
+	}
+	encodedKey, err := key.Encode()
+	if err != nil {
+		return false, err
+	}
+
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	secret, err := client.CoreV1().Secrets(s.namespace).Get(opCtx, s.secretName, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("failed to get identity secret: %w", err)
+	}
+	if string(secret.Data[urnField]) != urn {
+		return false, errors.New("identity secret does not hold the running identity")
+	}
+	if len(secret.Data[encryptionPrivateKeyField]) > 0 {
+		// A previous leader already wrote one; the caller reloads it.
+		return false, nil
+	}
+	if secret.Data == nil {
+		secret.Data = map[string][]byte{}
+	}
+	secret.Data[encryptionPrivateKeyField] = []byte(encodedKey)
+	// Update carries the ResourceVersion from Get, so a concurrent writer makes it fail.
+	if _, err := client.CoreV1().Secrets(s.namespace).Update(opCtx, secret, metav1.UpdateOptions{}); err != nil {
+		return false, fmt.Errorf("failed to update identity secret: %w", err)
+	}
+	log.Infof("Added PAR encryption key to K8s secret: %s/%s", s.namespace, s.secretName)
+	return true, nil
+}
+
+// LoadEncryptionKey reads the encryption key from the identity secret with the given URN.
+// It returns nil when the secret has no encryption key yet.
+func (s *k8sIdentityStorage) LoadEncryptionKey(ctx context.Context, urn string) (*runnerkey.Key, error) {
+	client, err := s.kubeClient()
+	if err != nil {
+		return nil, err
+	}
+	secret, err := client.CoreV1().Secrets(s.namespace).Get(ctx, s.secretName, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get identity secret: %w", err)
+	}
+	if string(secret.Data[urnField]) != urn {
+		return nil, nil
+	}
+	encoded := secret.Data[encryptionPrivateKeyField]
+	if len(encoded) == 0 {
+		return nil, nil
+	}
+	return runnerkey.Decode(string(encoded))
 }
 
 // persistIdentityToK8sSecretNoLeader persists identity to K8s secret without requiring leadership.

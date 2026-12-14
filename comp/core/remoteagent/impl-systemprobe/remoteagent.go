@@ -12,10 +12,14 @@ import (
 	"os"
 	"path/filepath"
 
+	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
+	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
+
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	remoteagent "github.com/DataDog/datadog-agent/comp/core/remoteagent/def"
+	"github.com/DataDog/datadog-agent/comp/core/remoteagent/flare"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagent/helper"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -35,6 +39,10 @@ type Requires struct {
 	Config         config.Component
 	SysProbeConfig sysprobeconfig.Component
 	Telemetry      telemetry.Component
+
+	// Flare providers of this agent's fx graph, run by the core agent's flares
+	// through the remote-agent registry.
+	FlareProviders []*flaretypes.FlareFiller `group:"flare"`
 }
 
 // Provides defines the output of the remoteagent component
@@ -69,8 +77,8 @@ func NewComponent(reqs Requires) (Provides, error) {
 		telemetry:         reqs.Telemetry,
 		remoteAgentServer: remoteAgentServer,
 	}
+	remoteagentImpl.flareProviders = append(reqs.FlareProviders, flaretypes.NewFiller(remoteagentImpl.fillFlare))
 
-	// Add your gRPC services implementations here:
 	pbcore.RegisterTelemetryProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 	pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
 	pbcore.RegisterFlareProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
@@ -89,6 +97,8 @@ type remoteagentImpl struct {
 	cfg            config.Component
 	sysProbeConfig sysprobeconfig.Component
 	telemetry      telemetry.Component
+
+	flareProviders []*flaretypes.FlareFiller
 
 	remoteAgentServer *helper.UnimplementedRemoteAgentServer
 	pbcore.UnimplementedTelemetryProviderServer
@@ -121,38 +131,46 @@ func (r *remoteagentImpl) WaitSessionID(ctx context.Context) (string, error) {
 	return r.remoteAgentServer.WaitSessionID(ctx)
 }
 
-// GetFlareFiles collects flare data that lives in system-probe and ships it back
+// GetFlareFiles runs this agent's flare providers and returns the files they
+// produced.
+func (r *remoteagentImpl) GetFlareFiles(ctx context.Context, _ *pbcore.GetFlareFilesRequest) (*pbcore.GetFlareFilesResponse, error) {
+	files, err := flare.Collect(ctx, r.log, r.flareProviders, r.cfg.GetDuration("flare_provider_timeout"))
+	if err != nil {
+		return nil, err
+	}
+
+	return &pbcore.GetFlareFilesResponse{
+		Files: files,
+	}, nil
+}
+
+// fillFlare collects flare data that lives in system-probe and ships it back
 // to the Core Agent via the remote-agent registry. Each section is gated on its
 // feature flag so disabled features don't bloat the flare.
-func (r *remoteagentImpl) GetFlareFiles(_ context.Context, _ *pbcore.GetFlareFilesRequest) (*pbcore.GetFlareFilesResponse, error) {
-	files := map[string][]byte{}
-
-	r.log.Warnf("[debug] runtime_security_config.enabled value=%v source=%v file=%q",
-		r.sysProbeConfig.GetBool("runtime_security_config.enabled"),
-		r.sysProbeConfig.GetSource("runtime_security_config.enabled"),
-		r.sysProbeConfig.ConfigFileUsed())
-
+func (r *remoteagentImpl) fillFlare(_ context.Context, fb flarebuilder.FlareBuilder) error {
 	if r.sysProbeConfig.GetBool("runtime_security_config.enabled") {
 		if policies, registered, err := flareregistry.GetLoadedPolicies(true); err != nil {
 			r.log.Warnf("failed to get loaded runtime-security policies for flare: %v", err)
 		} else if registered {
-			files["runtime-security-policies.json"] = policies
+			if err := fb.AddFile("runtime-security-policies.json", policies); err != nil {
+				r.log.Warnf("failed to add runtime-security policies to flare: %v", err)
+			}
 		}
 
-		collectRuntimeSecurityKernelArtifacts(r.log, files)
+		collectRuntimeSecurityKernelArtifacts(r.log, fb)
 	}
 
 	if r.cfg.GetBool("compliance_config.enabled") {
-		collectComplianceFiles(r.log, r.cfg.GetString("compliance_config.dir"), files)
+		collectComplianceFiles(r.log, r.cfg.GetString("compliance_config.dir"), fb)
 	}
 
-	return &pbcore.GetFlareFilesResponse{Files: files}, nil
+	return nil
 }
 
 // collectComplianceFiles walks complianceDir and adds every regular file (no
-// symlinks, to avoid leaking sensitive linked content) into files under a
+// symlinks, to avoid leaking sensitive linked content) under a
 // "compliance.d/<basename>" key.
-func collectComplianceFiles(logger log.Component, complianceDir string, files map[string][]byte) {
+func collectComplianceFiles(logger log.Component, complianceDir string, fb flarebuilder.FlareBuilder) {
 	if complianceDir == "" {
 		return
 	}
@@ -167,12 +185,10 @@ func collectComplianceFiles(logger log.Component, complianceDir string, files ma
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			continue
 		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			logger.Warnf("failed to read compliance file %q for flare: %v", path, err)
+		if err := fb.CopyFileTo(path, filepath.Join("compliance.d", entry.Name())); err != nil {
+			logger.Warnf("failed to add compliance file %q to flare: %v", path, err)
 			continue
 		}
-		files["compliance.d/"+entry.Name()] = content
 	}
 }
 

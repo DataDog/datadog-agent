@@ -2,9 +2,10 @@
 
 load("@@//bazel/rules/dd_packaging:dd_cc_packaged.bzl", "dd_cc_packaged")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
+load("@bzip2_constants//:constants.bzl", "URL", "VERSION")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_shared_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files")
 
 package(
@@ -12,15 +13,13 @@ package(
     default_visibility = ["//packages:__subpackages__"],
 )
 
-VERSION = "1.0.8"
-
 package_metadata(
     name = "package_metadata",
     attributes = [
         ":license",
     ],
     purl = purl_for_generic(
-        download_url = "https://sourceware.org/pub/bzip2/bzip2-{version}.tar.gz",
+        download_url = URL,
         package = "bzip2",
         version = VERSION,
     ),
@@ -33,8 +32,8 @@ license(
     # how we use it. For now we will go with a correct designation and worry
     # about the BSD declaration when we rewrite the license gathering code.
     # This is the current SPDX known version of the bzip2 license.
-    license_kinds = ["@rules_license//licenses/spdx:bzip2-1.0.6"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:bzip2-1.0.6",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

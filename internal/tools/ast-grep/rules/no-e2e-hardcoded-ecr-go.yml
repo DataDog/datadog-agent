@@ -1,0 +1,23 @@
+# Matches hardcoded AWS ECR registry hostnames
+# (`<account>.dkr.ecr[-fips].<region>.amazonaws.com[.cn]` and dual-stack
+# `<account>.dkr-ecr[-fips].<region>.on.aws`) in Go string literals
+# under `test/new-e2e/`. Go comments are ignored, while raw string literals are
+# scanned as literal data. Syntax-only: does not catch concatenated/escaped hosts.
+id: no-e2e-hardcoded-ecr-go
+language: go
+severity: error
+files:
+  - "test/new-e2e/**/*.go"
+  - "**/test/new-e2e/**/*.go"
+message: >-
+  Do not hardcode an AWS ECR registry host in E2E tests. Read the pull-through
+  cache host from `runner.GetProfile().ParamStore().GetWithDefault(parameters.ImagePullRegistry, "")`
+  or `e.ImagePullRegistry()` / `e.InternalDockerhubMirror()` so tests stay
+  portable across AWS accounts. For unit tests asserting ECR URL parsing,
+  annotate with `// ast-grep-ignore: no-e2e-hardcoded-ecr-go -- <reason>`.
+  See `test/new-e2e/codereview_guideline.md`.
+rule:
+  any:
+    - kind: interpreted_string_literal
+    - kind: raw_string_literal
+  regex: "(?i)(?:^|[^a-z0-9.-]|:-|\\$\\{[a-z0-9_]+-)[0-9]{12}\\.(?:dkr\\.ecr(?:-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com(?:\\.cn)?|dkr-ecr(?:-fips)?\\.[a-z0-9-]+\\.on\\.aws)(?:$|[^a-z0-9.-])"

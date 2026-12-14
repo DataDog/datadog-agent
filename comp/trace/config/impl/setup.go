@@ -817,10 +817,6 @@ func applyDatadogConfig(c *config.AgentConfig, core corecompcfg.Component) error
 // TODO(x): remove them gradually or fully in a future release.
 func loadDeprecatedValues(c *config.AgentConfig) error {
 	cfg := pkgconfigsetup.Datadog()
-	if cfg.IsConfigured("apm_config.api_key") {
-		log.Warn("apm_config.api_key is deprecated. Use core api_key instead")
-		c.Endpoints[0].APIKey = utils.SanitizeAPIKey(cfg.GetString("apm_config.api_key"))
-	}
 	if cfg.IsConfigured("apm_config.bucket_size_seconds") {
 		d := time.Duration(cfg.GetInt("apm_config.bucket_size_seconds"))
 		c.BucketInterval = d * time.Second

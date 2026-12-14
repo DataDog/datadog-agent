@@ -38,6 +38,8 @@ namespace Datadog.CustomActions
 
         internal static ActionResult ReadConfig(ISession session)
         {
+            // Derive the source from this import, not from a caller-supplied MSI property.
+            session["APIKEY_FROM_CONFIG"] = "";
             session[PrerequisitesCustomActions.ConfigRootUntrustedProperty] = "True";
             session["DATADOGYAMLEXISTS"] = "no";
 
@@ -73,9 +75,10 @@ namespace Datadog.CustomActions
                     .Build();
 
                 var datadogConfig = deserializer.Deserialize<DatadogConfig>(input);
-                if (string.IsNullOrEmpty(session.Property("APIKEY")))
+                if (string.IsNullOrEmpty(session.Property("APIKEY")) && !string.IsNullOrEmpty(datadogConfig.ApiKey))
                 {
                     session["APIKEY"] = datadogConfig.ApiKey;
+                    session["APIKEY_FROM_CONFIG"] = "1";
                 }
 
                 if (string.IsNullOrEmpty(session.Property("SITE")))
@@ -379,6 +382,7 @@ namespace Datadog.CustomActions
                             Path.Combine("private-action-runner", "powershell-script-config.yaml"),
                             Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_high.yaml"),
                             Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_low.yaml"),
+                            Path.Combine("conf.d", "win32_event_log.d", "profiles", "dd_security_events_ueba.yaml"),
                         }
                         .Select(c => new { Path = c, CreateFn = copyFileFn })
                         .Concat(new[]

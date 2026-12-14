@@ -11,9 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -519,4 +523,229 @@ func lastScopedLevel(events []severityeventsdef.ScopedSeverityEvent) severityeve
 		return severityeventsdef.SeverityLow
 	}
 	return events[len(events)-1].Event.ToLevel
+}
+
+func TestObserverImplSubscribeScopedSeverityEventsThroughEngine(t *testing.T) {
+	storage := newTimeSeriesStorage()
+	svcCheckout := storage.Add("check", "cpu", 1, 1, []string{"service:checkout"})
+	svcBilling := storage.Add("check", "cpu", 1, 1, []string{"service:billing"})
+
+	detector := &anomalyDetector{
+		name: "test",
+		anomalies: []observerdef.Anomaly{
+			{
+				Source: observerdef.SeriesDescriptor{
+					Namespace: "check",
+					Name:      "cpu",
+					Tags:      testCompositeTags([]string{"service:checkout"}),
+					Aggregate: observerdef.AggregateAverage,
+				},
+				SourceRef:    &observerdef.QueryHandle{Ref: svcCheckout.Ref, Aggregate: observerdef.AggregateAverage},
+				DetectorName: "test",
+				Timestamp:    100,
+			},
+		},
+	}
+
+	router := newScopedAnomalyScorer(fastScopedScorerConfig())
+	eng := mustNewEngine(engineConfig{
+		storage:      storage,
+		detectors:    []detectorRegistration{{detector: detector}},
+		scopedScorer: router,
+	})
+	obs := &observerImpl{engine: eng}
+
+	listener := &collectingScopedListener{}
+	sub, err := obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.NoError(t, err)
+	t.Cleanup(sub.Unsubscribe)
+
+	eng.Advance(100)
+
+	require.Greater(t, lastScopedLevel(listener.eventsForService("checkout")), severityeventsdef.SeverityLow)
+	require.Empty(t, listener.eventsForService("billing"))
+	require.NotEqual(t, svcCheckout.Ref, svcBilling.Ref)
+
+	require.NoError(t, eng.ResetForReplay(nil, nil, nil, nil, StorageConfig{}, BaselineConfig{}))
+	_, err = obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.EqualError(t, err, "no active scoped anomaly scorer")
+}
+
+func TestScopedAnomalyScorerDrainAnomalyCounts(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.Scorer.LateAnomalyBehavior = lateAnomalyIgnore
+	cfg.Scorer.ReorderingWindowSecs = 0
+	router := newScopedAnomalyScorer(cfg)
+	router.Advance(100)
+
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:checkout"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 99, "service:checkout")) // dropped by lateAnomalyIgnore
+
+	scoped, unscoped := router.drainAnomalyCounts()
+	require.EqualValues(t, 2, scoped)
+	require.EqualValues(t, 1, unscoped)
+
+	scoped, unscoped = router.drainAnomalyCounts()
+	require.Zero(t, scoped)
+	require.Zero(t, unscoped)
+}
+
+func hasServiceSeries(t *testing.T, telComp telemetry.Component, metricName, service string) bool {
+	t.Helper()
+	families, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	fullMetricName := "observer__" + metricName
+	for _, family := range families {
+		if family.GetName() != fullMetricName {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			for _, lp := range m.GetLabel() {
+				if lp.GetName() == "service" && lp.GetValue() == service {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func TestScopedAnomalyScorerPerServiceGaugesLifecycle(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	cfg := fastScopedScorerConfig()
+	cfg.MaxScopes = 2
+	cfg.IdleEvictionSec = 2
+	cfg.Scorer.WindowSecs = 1
+	cfg.Scorer.ReorderingWindowSecs = 2
+	cfg.Gauges = tel.scopedScorerGauges
+
+	router := newScopedAnomalyScorer(cfg)
+	router.Advance(100)
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "checkout"))
+
+	// Creating checkout after Advance(100) runs catch-up before attaching gauges, so no spurious 0 series yet.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:checkout"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "checkout"))
+
+	router.Advance(101)
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "checkout"))
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerSeverity, "checkout"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMAFinalized, "checkout"))
+
+	router.Advance(102)
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMAFinalized, "checkout"))
+
+	// Capacity LRU eviction deletes victim gauges.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 102, "service:billing"))
+	router.Advance(103)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 103, "service:payments"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "checkout"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMAFinalized, "checkout"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerSeverity, "checkout"))
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "billing"))
+
+	// Idle eviction deletes remaining gauges once settled back to Low.
+	for sec := int64(104); sec <= 130; sec++ {
+		router.Advance(sec)
+	}
+	require.Zero(t, router.ActiveScopeCount())
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "billing"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerSeverity, "payments"))
+
+	// Reset deletes gauges for active scopes.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 131, "service:auth"))
+	router.Advance(131)
+	require.True(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "auth"))
+	router.Reset()
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerEWMA, "auth"))
+	require.False(t, hasServiceSeries(t, telComp, telemetryScopedScorerSeverity, "auth"))
+}
+
+func TestReadScopedAnomalyScorerConfig(t *testing.T) {
+	base := DefaultAnomalyScorerConfig()
+
+	// Schema defaults match Go fallback constants.
+	defaultCfg := configmock.New(t)
+	parsed, perServiceTelemetry := readScopedAnomalyScorerConfig(defaultCfg, scopedScorerConfigPrefix, base)
+	require.Equal(t, defaultScopedScorerMaxScopes, parsed.MaxScopes)
+	require.Equal(t, int64(defaultScopedScorerIdleEvictionSec), parsed.IdleEvictionSec)
+	require.False(t, perServiceTelemetry)
+	require.Equal(t, defaultScopedScorerMaxScopes, defaultCfg.GetInt(scopedScorerConfigPrefix+"max_scopes"))
+	require.Equal(t, time.Duration(defaultScopedScorerIdleEvictionSec)*time.Second, defaultCfg.GetDuration(scopedScorerConfigPrefix+"idle_eviction_ttl"))
+
+	// Valid custom values are respected.
+	customCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      enabled: true
+      max_scopes: 42
+      idle_eviction_ttl: 15m
+      per_service_telemetry: true
+`)
+	parsed, perServiceTelemetry = readScopedAnomalyScorerConfig(customCfg, scopedScorerConfigPrefix, base)
+	require.Equal(t, 42, parsed.MaxScopes)
+	require.Equal(t, int64(900), parsed.IdleEvictionSec)
+	require.True(t, perServiceTelemetry)
+
+	// Invalid values clamp back to safe defaults.
+	invalidCfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      max_scopes: 0
+      idle_eviction_ttl: 500ms
+`)
+	parsed, perServiceTelemetry = readScopedAnomalyScorerConfig(invalidCfg, scopedScorerConfigPrefix, base)
+	require.Equal(t, defaultScopedScorerMaxScopes, parsed.MaxScopes)
+	require.Equal(t, int64(defaultScopedScorerIdleEvictionSec), parsed.IdleEvictionSec)
+	require.False(t, perServiceTelemetry)
+}
+
+func TestObserverNewComponentScopedScorerConfigGate(t *testing.T) {
+	t.Run("disabled by default", func(t *testing.T) {
+		cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    dry_run:
+      enabled: true
+`)
+		provides, err := NewComponent(Requires{
+			Lifecycle: &testLifecycle{},
+			Config:    cfg,
+			Telemetry: telemetryimpl.NewMock(t),
+		})
+		require.NoError(t, err)
+		obs := provides.Comp.(*observerImpl)
+		require.Nil(t, obs.engine.scopedScorer)
+	})
+
+	t.Run("enabled wires scoped scorer and telemetry", func(t *testing.T) {
+		cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  anomaly_scorer:
+    dry_run:
+      enabled: true
+    scoped:
+      enabled: true
+      max_scopes: 32
+      idle_eviction_ttl: 5m
+      per_service_telemetry: true
+`)
+		provides, err := NewComponent(Requires{
+			Lifecycle: &testLifecycle{},
+			Config:    cfg,
+			Telemetry: telemetryimpl.NewMock(t),
+		})
+		require.NoError(t, err)
+		obs := provides.Comp.(*observerImpl)
+		require.NotNil(t, obs.engine.scopedScorer)
+		require.Equal(t, 32, obs.engine.scopedScorer.cfg.MaxScopes)
+		require.Equal(t, int64(300), obs.engine.scopedScorer.cfg.IdleEvictionSec)
+		require.True(t, obs.engine.scopedScorer.cfg.Gauges.enabled())
+	})
 }

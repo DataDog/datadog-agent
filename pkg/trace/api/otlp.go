@@ -305,12 +305,29 @@ func (o *OTLPReceiver) ReceiveResourceSpans(ctx context.Context, rspans ptrace.R
 		return source.Source{}, errors.New("OTLPReceiver in trace agent is already stopped")
 	}
 	if o.conf.HasFeature("disable_receive_resource_spans_v2") {
-		return o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler), nil
+		p, src := o.receiveResourceSpansV1(ctx, rspans, httpHeader, hostFromAttributesHandler)
+		o.out <- p
+		return src, nil
 	}
-	return o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler), nil
+	p, src := o.receiveResourceSpansV2(ctx, rspans, isHeaderTrue(header.ComputedStats, httpHeader.Get(header.ComputedStats)), hostFromAttributesHandler)
+	o.out <- p
+	return src, nil
 }
 
-func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) source.Source {
+// otlpResourceV2 holds the resource-level values that receiveResourceSpansV2 computes from the
+// resource of the received spans.
+type otlpResourceV2 struct {
+	src           source.Source
+	otelres       pcommon.Resource // the resource, with its container attributes removed (in a copy if it is read-only), unless disable_otlp_container_tags_v2 is set
+	hostname      string
+	containerID   string
+	env           string
+	containerTags string
+	tagstats      *info.TagStats
+}
+
+// resourceV2 computes the resource-level values of rspans for receiveResourceSpansV2.
+func (o *OTLPReceiver) resourceV2(ctx context.Context, rspans ptrace.ResourceSpans, hostFromAttributesHandler attributes.HostFromAttributesHandler) otlpResourceV2 {
 	otelres := rspans.Resource()
 
 	// Get the hostname or set to empty if source is empty
@@ -347,7 +364,6 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 	env := transform.LookupSemanticStringWithAccessor(resAccessor, semantics.ConceptDeploymentEnv, true)
 
 	// Get container tags from OTel semantic conventions
-	var containerTags string
 	var builder *strings.Builder
 	if !o.conf.HasFeature("disable_otlp_container_tags_v2") {
 		// As part of extracting container tags, we remove some of the corresponding resource attributes
@@ -371,7 +387,38 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 			}
 		}
 	}
-	containerTags = builder.String()
+
+	lang := transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKLanguageKey))
+	tagstats := &info.TagStats{
+		Tags: info.Tags{
+			Lang:            lang,
+			TracerVersion:   "otlp-" + transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKVersionKey)),
+			EndpointVersion: "opentelemetry_grpc_v1",
+		},
+		Stats: info.NewStats(),
+	}
+	return otlpResourceV2{
+		src:           src,
+		otelres:       otelres,
+		hostname:      hostname,
+		containerID:   containerID,
+		env:           env,
+		containerTags: builder.String(),
+		tagstats:      tagstats,
+	}
+}
+
+// countSpansAndTraces reports the number of received spans and traces.
+func (o *OTLPReceiver) countSpansAndTraces(tagstats *info.TagStats, spancount int64, tracecount int) {
+	tags := tagstats.AsTags()
+	_ = o.statsd.Count("datadog.trace_agent.otlp.spans", spancount, tags, 1)
+	_ = o.statsd.Count("datadog.trace_agent.otlp.traces", int64(tracecount), tags, 1)
+}
+
+// receiveResourceSpansV2 converts rspans into a payload.
+func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace.ResourceSpans, clientComputedStats bool, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
+	res := o.resourceV2(ctx, rspans, hostFromAttributesHandler)
+	otelres := res.otelres
 
 	tracesByID := make(map[uint64]pb.Trace)
 	priorityByID := make(map[uint64]sampler.SamplingPriority)
@@ -394,44 +441,32 @@ func (o *OTLPReceiver) receiveResourceSpansV2(ctx context.Context, rspans ptrace
 		}
 	}
 
-	lang := transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKLanguageKey))
-	tagstats := &info.TagStats{
-		Tags: info.Tags{
-			Lang:            lang,
-			TracerVersion:   "otlp-" + transform.GetOTelAttrVal(otelres.Attributes(), true, string(semconv.TelemetrySDKVersionKey)),
-			EndpointVersion: "opentelemetry_grpc_v1",
-		},
-		Stats: info.NewStats(),
-	}
-
-	tags := tagstats.AsTags()
-	_ = o.statsd.Count("datadog.trace_agent.otlp.spans", spancount, tags, 1)
-	_ = o.statsd.Count("datadog.trace_agent.otlp.traces", int64(len(tracesByID)), tags, 1)
+	o.countSpansAndTraces(res.tagstats, spancount, len(tracesByID))
 	p := Payload{
-		Source:                 tagstats,
+		Source:                 res.tagstats,
 		ClientComputedStats:    resolveClientComputedStats(otelres.Attributes(), clientComputedStats),
 		ClientComputedTopLevel: o.conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
 		TracerPayload: &pb.TracerPayload{
-			Hostname:      hostname,
+			Hostname:      res.hostname,
 			Chunks:        o.createChunks(tracesByID, priorityByID),
-			Env:           env,
-			ContainerID:   containerID,
-			LanguageName:  tagstats.Lang,
-			TracerVersion: tagstats.TracerVersion,
+			Env:           res.env,
+			ContainerID:   res.containerID,
+			LanguageName:  res.tagstats.Lang,
+			TracerVersion: res.tagstats.TracerVersion,
 		},
 	}
 
-	if len(containerTags) > 0 {
+	if len(res.containerTags) > 0 {
 		p.TracerPayload.Tags = map[string]string{
-			tagContainersTags: containerTags,
+			tagContainersTags: res.containerTags,
 		}
 	}
-
-	o.out <- &p
-	return src
+	return &p, res.src
 }
 
-func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) source.Source {
+// receiveResourceSpansV1 converts rspans into a payload with the legacy OTLP receiver, which is used
+// when the disable_receive_resource_spans_v2 feature is set.
+func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace.ResourceSpans, httpHeader http.Header, hostFromAttributesHandler attributes.HostFromAttributesHandler) (*Payload, source.Source) {
 	// each rspans is coming from a different resource and should be considered
 	// a separate payload; typically there is only one item in this slice
 	src, srcok := o.conf.OTLPReceiver.AttributesTranslator.ResourceToSource(ctx, rspans.Resource(), transform.SignalTypeSet, hostFromAttributesHandler)
@@ -566,8 +601,7 @@ func (o *OTLPReceiver) receiveResourceSpansV1(ctx context.Context, rspans ptrace
 		}
 	}
 
-	o.out <- &p
-	return src
+	return &p, src
 }
 
 func appendTags(str *strings.Builder, tags string) {
@@ -612,32 +646,41 @@ func (o *OTLPReceiver) createChunks(tracesByID map[uint64]pb.Trace, prioritiesBy
 			traceChunks = append(traceChunks, chunk)
 			continue
 		}
-		var samplingPriorty sampler.SamplingPriority
-		var decisionMaker string
-		if p, ok := prioritiesByID[k]; ok {
-			samplingPriorty = p
-			if dm, ok := tracerDecisionMaker(spans); ok {
-				// the sampling decision was made upstream by a Datadog SDK exporting OTLP
-				// (e.g. remote or adaptive sampling rules); preserve its decision maker.
-				decisionMaker = dm
-			} else {
-				// a manual decision has been made by the user
-				decisionMaker = "-4"
-			}
-		} else {
-			// we use the probabilistic sampler to decide
-			samplingPriorty = o.sample(k)
-			decisionMaker = "-9"
-		}
+		p, hasPriority := prioritiesByID[k]
+		decided, decisionMaker := o.decideChunkSampling(k, hasPriority, int32(p), func() (string, bool) {
+			return tracerDecisionMaker(spans)
+		})
 		// `_dd.p.dm` must not be set even if a drop decision is applied to the trace here.
 		// Traces with a drop decision by the OTLPReceiver's probabilistic sampler are re-evaluated by ErrorsSampler later.
-		if samplingPriorty.IsKeep() {
+		if isKeepPriority(decided) {
 			traceutil.SetMeta(spans[0], string(semantics.ConceptDDDecisionMaker), decisionMaker)
 		}
-		chunk.Priority = int32(samplingPriorty)
+		chunk.Priority = decided
 		traceChunks = append(traceChunks, chunk)
 	}
 	return traceChunks
+}
+
+// isKeepPriority reports whether the sampling priority p keeps the trace, like
+// sampler.SamplingPriority.IsKeep, without truncating a priority that doesn't fit in it.
+func isKeepPriority(p int32) bool {
+	return p >= math.MinInt8 && p <= math.MaxInt8 && sampler.SamplingPriority(p).IsKeep()
+}
+
+// decideChunkSampling determines the sampling priority and decision maker for an OTLP trace chunk
+// when ProbabilisticSamplerEnabled is false.
+func (o *OTLPReceiver) decideChunkSampling(traceID uint64, hasPriority bool, priority int32, tracerDM func() (string, bool)) (int32, string) {
+	if hasPriority {
+		if dm, ok := tracerDM(); ok {
+			// the sampling decision was made upstream by a Datadog SDK exporting OTLP
+			// (e.g. remote or adaptive sampling rules); preserve its decision maker.
+			return priority, dm
+		}
+		// a manual decision has been made by the user
+		return priority, "-4"
+	}
+	// we use the probabilistic sampler to decide
+	return int32(o.sample(traceID)), "-9"
 }
 
 // tracerDecisionMaker returns the sampling decision maker set upstream by the tracer on

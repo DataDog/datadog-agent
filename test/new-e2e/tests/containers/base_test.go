@@ -156,9 +156,7 @@ func (suite *baseSuite[Env]) testMetric(args *testMetricArgs) {
 			collect = nil //nolint:ineffassign
 
 			defer func() {
-				if len(c.errors) == 0 {
-					sendEvent("success", "All good!")
-				} else {
+				if len(c.errors) > 0 {
 					sendEvent("warning", errors.Join(c.errors...).Error())
 				}
 			}()
@@ -293,9 +291,7 @@ func (suite *baseSuite[Env]) testLog(args *testLogArgs) {
 			collect = nil //nolint:ineffassign
 
 			defer func() {
-				if len(c.errors) == 0 {
-					sendEvent("success", "All good!")
-				} else {
+				if len(c.errors) > 0 {
 					sendEvent("warning", errors.Join(c.errors...).Error())
 				}
 			}()
@@ -429,9 +425,7 @@ func (suite *baseSuite[Env]) testCheckRun(args *testCheckRunArgs) {
 			collect = nil //nolint:ineffassign
 
 			defer func() {
-				if len(c.errors) == 0 {
-					sendEvent("success", "All good!")
-				} else {
+				if len(c.errors) > 0 {
 					sendEvent("warning", errors.Join(c.errors...).Error())
 				}
 			}()
@@ -536,9 +530,7 @@ func (suite *baseSuite[Env]) testEvent(args *testEventArgs) {
 			collect = nil //nolint:ineffassign
 
 			defer func() {
-				if len(c.errors) == 0 {
-					sendEvent("success", "All good!")
-				} else {
+				if len(c.errors) > 0 {
 					sendEvent("warning", errors.Join(c.errors...).Error())
 				}
 			}()

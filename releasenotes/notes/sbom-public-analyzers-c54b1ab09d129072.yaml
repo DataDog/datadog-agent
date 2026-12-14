@@ -1,0 +1,6 @@
+---
+enhancements:
+  - |
+    The ``sbom.host.analyzers``, ``sbom.host.scan_timeout``,
+    ``sbom.container_image.analyzers`` and ``sbom.container_image.scan_timeout``
+    settings are now documented in the ``datadog.yaml`` example file.

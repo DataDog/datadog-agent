@@ -25,7 +25,6 @@ func NewServiceHandlers(tagger tagger.Component) *ServiceHandlers {
 		Extract: k8sTransformers.ExtractService,
 		Tags:    func(m *model.Service) *[]string { return &m.Tags },
 		YAML:    func(m *model.Service) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*corev1.Service],
 		Message: func(h common.MessageHeader, models []*model.Service) model.MessageBody {
 			return &model.CollectorService{
 				ClusterName:  h.ClusterName,

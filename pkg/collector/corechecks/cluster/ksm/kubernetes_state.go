@@ -30,6 +30,7 @@ import (
 	"k8s.io/kube-state-metrics/v2/pkg/options"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/kubetags"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
@@ -1230,7 +1231,11 @@ func (k *KSMCheck) autoscaledWorkloadTags(workload autoscaledWorkload) []string 
 		return autoscalerTags
 	}
 
-	entityID := types.NewKubernetesAutoscaledWorkloadEntityID(string(workload.kind), workload.namespace, workload.name)
+	entityID := taggercommon.BuildAutoscaledWorkloadEntityID(workloadmeta.AutoscalerTarget{
+		Kind:      workload.kind,
+		Namespace: workload.namespace,
+		Name:      workload.name,
+	})
 	// A missing entity means no autoscaler and returns no tags. That's cached
 	// too, so workloads without autoscalers are also looked up once per run.
 	autoscalerTags, _ := k.tagger.Tag(entityID, types.LowCardinality)
@@ -1432,7 +1437,7 @@ func (k *KSMCheck) mergeLabelsMapper(extra map[string]string) {
 // only adds the default joins when the key is absent, so a user-defined join
 // would otherwise silently drop this required label.
 func (k *KSMCheck) ensureArgoRolloutLabelJoin() {
-	for _, family := range []string{"kube_pod_labels", "kube_replicaset_labels"} {
+	for _, family := range argoRolloutLabelFamilies {
 		labelJoin, found := k.instance.LabelJoins[family]
 		if !found || labelJoin.GetAllLabels || slices.Contains(labelJoin.LabelsToGet, argoRolloutLabelName) {
 			continue

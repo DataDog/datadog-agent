@@ -43,8 +43,12 @@ func (TypedHandlers[P]) BeforeMarshalling(ctx processors.ProcessorContext, resou
 	return
 }
 
-// ResourceList converts a typed list of resources to a list of interfaces.
+// ResourceList converts a typed list of resources to a list of interfaces. The content of an informer is already a
+// list of interfaces.
 func (TypedHandlers[P]) ResourceList(_ processors.ProcessorContext, list interface{}) []interface{} {
+	if resources, ok := list.([]interface{}); ok {
+		return resources
+	}
 	resourceList := list.([]P)
 	resources := make([]interface{}, 0, len(resourceList))
 	for _, resource := range resourceList {
@@ -84,7 +88,11 @@ func (TypedHandlers[P]) ScrubBeforeExtraction(_ processors.ProcessorContext, res
 }
 
 // RuntimeObjectList converts a list of runtime objects, such as the one of a dynamic informer, to a list of interfaces.
+// The content of an informer is already a list of interfaces.
 func RuntimeObjectList(list interface{}) []interface{} {
+	if resources, ok := list.([]interface{}); ok {
+		return resources
+	}
 	resourceList := list.([]runtime.Object)
 	resources := make([]interface{}, 0, len(resourceList))
 	for _, resource := range resourceList {

@@ -123,7 +123,7 @@ copy_file(
 )
 
 copy_file(
-    name = "c/detect-seccomp-bug",
+    name = "c/detect-seccomp-bug_copy",
     src = "detect-seccomp-bug",
     out = "c/detect-seccomp-bug",
 )

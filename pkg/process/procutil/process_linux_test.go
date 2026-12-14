@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -53,6 +54,38 @@ func TestGetActivePIDs(t *testing.T) {
 	assert.NoError(t, err)
 
 	assert.ElementsMatch(t, expect, actual)
+}
+
+// TestGetActivePIDsConcurrent checks that one probe can list PIDs from several goroutines at once.
+func TestGetActivePIDsConcurrent(t *testing.T) {
+	// Enough entries that one Readdirnames needs several refills of the 8KiB dirent buffer.
+	const numPIDs = 5000
+	procRoot := t.TempDir()
+	for pid := 1; pid <= numPIDs; pid++ {
+		require.NoError(t, os.WriteFile(filepath.Join(procRoot, strconv.Itoa(pid)), nil, 0o644))
+	}
+	probe := getProbe(WithProcFSRoot(procRoot))
+	defer probe.Close()
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				pids, err := probe.getActivePIDs()
+				if err != nil || len(pids) != numPIDs {
+					t.Errorf("getActivePIDs: got %d pids, err %v; want %d", len(pids), err, numPIDs)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestCloseTwice(t *testing.T) {
+	probe := getProbe()
+	probe.Close()
+	assert.NotPanics(t, probe.Close)
 }
 
 func TestTrimAndSplitBytes(t *testing.T) {
@@ -409,11 +442,7 @@ func compareStats(t *testing.T, st1, st2 *Stats) {
 	assert.Equal(t, st1.NumThreads, st2.NumThreads)
 	assert.EqualValues(t, st1.CtxSwitches, st2.CtxSwitches)
 	assert.EqualValues(t, st1.MemInfo, st2.MemInfo)
-	// gopsutil has a bug in statm parsing https://github.com/shirou/gopsutil/issues/277
-	// so we compare after swapping the value of field `Data` and `Dirty` from gopsutil
-	// TODO: fix the problem in gopsutil forked by `Datadog`
 	if st1.MemInfoEx != nil {
-		st1.MemInfoEx.Dirty, st1.MemInfoEx.Data = st1.MemInfoEx.Data, st1.MemInfoEx.Dirty
 		assert.EqualValues(t, st1.MemInfoEx, st2.MemInfoEx)
 	}
 	assert.EqualValues(t, st1.IOStat, st2.IOStat)
@@ -1335,11 +1364,8 @@ func testParseStatm(t *testing.T, probeOptions ...Option) {
 		assert.Equal(t, memInfo.Shared, actual.Shared)
 		assert.Equal(t, memInfo.Text, actual.Text)
 		assert.Equal(t, memInfo.Lib, actual.Lib)
-		// gopsutil has a bug in statm parsing https://github.com/shirou/gopsutil/issues/277
-		// so we compare after swapping the value of field `Data` and `Dirty` from gopsutil
-		// TODO: fix the problem in gopsutil forked by `Datadog`
-		assert.Equal(t, memInfo.Data, actual.Dirty)
-		assert.Equal(t, memInfo.Dirty, actual.Data)
+		assert.Equal(t, memInfo.Data, actual.Data)
+		assert.Equal(t, memInfo.Dirty, actual.Dirty)
 	}
 }
 

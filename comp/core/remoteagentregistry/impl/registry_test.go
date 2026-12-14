@@ -7,6 +7,7 @@ package remoteagentregistryimpl
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -18,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -37,8 +37,6 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	configmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 )
 
 func TestRemoteAgentCreation(t *testing.T) {
@@ -316,24 +314,34 @@ type testRemoteAgentServer struct {
 	remoteagent.RegistrationData
 
 	// Mock values
-	statusMain   map[string]string
-	statusNamed  map[string]map[string]string
-	flareFiles   map[string][]byte
-	telemetryErr error
+	statusMain  map[string]string
+	statusNamed map[string]map[string]string
+	flareFiles  map[string][]byte
 	// telemetryBlock, when set, holds GetTelemetry until it is closed. Set it with withTelemetryBlock.
 	telemetryBlock chan struct{}
-	responseDelay  time.Duration
-	ConfigEvents   chan *pb.ConfigEvent
+	// flareBlockOnCtx, when set, holds GetFlareFiles until its context is done,
+	// and records that the cancellation was observed. Set it with withFlareBlockOnCtx.
+	flareBlockOnCtx  bool
+	flareCtxCanceled atomic.Bool
+	// flareCalled, when set, is closed when GetFlareFiles is entered. Set it
+	// with withFlareCalled.
+	flareCalled   chan struct{}
+	responseDelay time.Duration
+	ConfigEvents  chan *pb.ConfigEvent
 
 	// promText is the telemetry served by GetTelemetry. It is guarded by sessionMu, like the session ID fields:
 	// tests change it while the server is serving. Use setPromText and getPromText.
 	promText string
+	// telemetryErr, when set, is the error GetTelemetry returns instead of promText. It is guarded by sessionMu
+	// for the same reason as promText. Use setTelemetryErr and getTelemetryErr.
+	telemetryErr error
 
 	// session ID behavior
 	registeredSessionID string // session ID received during registration
 	overrideSessionID   bool   // if true, send the overrideSessionID instead of the correct session ID
 	fakeSessionID       string // if overrideSessionID is true, send this instead of the correct session ID
-	// sessionMu guards the session ID fields and promText: tests can change them while the server is serving.
+	// sessionMu guards the session ID fields, promText and telemetryErr: tests can change them while the server
+	// is serving.
 	sessionMu sync.Mutex
 	// telemetryCalls counts the GetTelemetry RPCs the server has served.
 	telemetryCalls atomic.Int64
@@ -363,7 +371,14 @@ func (t *testRemoteAgentServer) GetStatusDetails(context.Context, *pb.GetStatusD
 	}, nil
 }
 
-func (t *testRemoteAgentServer) GetFlareFiles(context.Context, *pb.GetFlareFilesRequest) (*pb.GetFlareFilesResponse, error) {
+func (t *testRemoteAgentServer) GetFlareFiles(ctx context.Context, _ *pb.GetFlareFilesRequest) (*pb.GetFlareFilesResponse, error) {
+	if t.flareCalled != nil {
+		close(t.flareCalled)
+	}
+	if t.flareBlockOnCtx {
+		<-ctx.Done()
+		t.flareCtxCanceled.Store(true)
+	}
 	return &pb.GetFlareFilesResponse{
 		Files: t.flareFiles,
 	}, nil
@@ -380,8 +395,8 @@ func (t *testRemoteAgentServer) GetTelemetry(context.Context, *pb.GetTelemetryRe
 	if t.telemetryBlock != nil {
 		<-t.telemetryBlock
 	}
-	if t.telemetryErr != nil {
-		return nil, t.telemetryErr
+	if err := t.getTelemetryErr(); err != nil {
+		return nil, err
 	}
 	return &pb.GetTelemetryResponse{
 		Payload: &pb.GetTelemetryResponse_PromText{
@@ -404,6 +419,18 @@ func (t *testRemoteAgentServer) getPromText() string {
 	t.sessionMu.Lock()
 	defer t.sessionMu.Unlock()
 	return t.promText
+}
+
+func (t *testRemoteAgentServer) setTelemetryErr(err error) {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	t.telemetryErr = err
+}
+
+func (t *testRemoteAgentServer) getTelemetryErr() error {
+	t.sessionMu.Lock()
+	defer t.sessionMu.Unlock()
+	return t.telemetryErr
 }
 
 // sessionIDForResponse is the session ID the server puts in its response headers.
@@ -468,6 +495,18 @@ func withDelay(delay time.Duration) func(*grpc.Server, *testRemoteAgentServer) {
 	}
 }
 
+func withFlareBlockOnCtx() func(*grpc.Server, *testRemoteAgentServer) {
+	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
+		tras.flareBlockOnCtx = true
+	}
+}
+
+func withFlareCalled(called chan struct{}) func(*grpc.Server, *testRemoteAgentServer) {
+	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
+		tras.flareCalled = called
+	}
+}
+
 func withFakeSessionID(fakeSessionID string) func(*grpc.Server, *testRemoteAgentServer) {
 	return func(_ *grpc.Server, tras *testRemoteAgentServer) {
 		tras.fakeSessionID = fakeSessionID
@@ -513,26 +552,28 @@ func buildRemoteAgentOnListener(t *testing.T, ipcComp ipc.Component, listener ne
 		return handler(ctx, req)
 	}
 
-	// Chain interceptors: auth first, then session ID, then delay
-	chainedInterceptor := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	// Chain interceptors: session ID first, then delay
+	chainedInterceptor := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		// Don't verify session ID for echo requests
 		if _, ok := req.(*echo.EchoRequest); ok {
 			return handler(ctx, req)
 		}
 
-		// First apply auth interceptor
-		authHandler := grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(ipcComp.GetAuthToken()))
-		return authHandler(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-			// Then apply session ID interceptor
-			return sessionIDInterceptor(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-				// Then apply delay interceptor
-				return delayInterceptor(ctx, req, info, handler)
-			})
+		// First apply session ID interceptor
+		return sessionIDInterceptor(ctx, req, nil, func(ctx context.Context, req any) (any, error) {
+			// Then apply delay interceptor
+			return delayInterceptor(ctx, req, nil, handler)
 		})
 	}
 
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewTLS(ipcComp.GetTLSServerConfig())),
+		// Require the IPC client certificate, like the remote agent helper does, so
+		// the suite fails if the registry client stops presenting one.
+		grpc.Creds(credentials.NewTLS(func() *tls.Config {
+			cfg := ipcComp.GetTLSServerConfig()
+			cfg.ClientAuth = tls.RequireAndVerifyClientCert
+			return cfg
+		}())),
 		grpc.UnaryInterceptor(chainedInterceptor),
 	}
 
