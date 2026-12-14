@@ -637,7 +637,10 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, err
 	}
 
-	// the binary of an exec, which makes its process node, is resolved before the event gets here
+	// an event that can't be inserted never modifies the tree: its fields are resolved and checked before its process
+	// node is created or refreshed, so that the header of the profile, only updated on a successful insertion, stays
+	// at least as recent as every node
+	event.ResolveFieldsForAD()
 	if err := at.eventInsertionError(event); err != nil {
 		return false, nil, nil, err
 	}
@@ -653,12 +656,6 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return true, nil, nil, nil
 	} else if node == nil && !unattributed {
 		return false, nil, nil, ErrProcessNodeNotCreated
-	}
-
-	event.ResolveFieldsForAD()
-
-	if err := at.eventInsertionError(event); err != nil {
-		return false, nil, nil, err
 	}
 
 	if unattributed {
