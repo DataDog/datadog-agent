@@ -70,10 +70,13 @@ behavior; filter errors keep them.
 
 ## Correctness checks
 
+The `_otlp` targets enable the `otlp` Go build tag required by the OTTL
+runtime tests and benchmarks.
+
 ```shell
 bazel test --config=dd-agent-go-tests-only \
-  //comp/logs-library/processor/ottl:ottl_test \
-  //comp/logs-library/processor:processor_test \
+  //comp/logs-library/processor/ottl:ottl_test_otlp \
+  //comp/logs-library/processor:processor_test_otlp \
   --test_output=errors
 ```
 
@@ -107,14 +110,14 @@ separately so the two benchmark processes do not compete for CPU:
 
 ```shell
 bazel test --config=dd-agent-go-tests-only \
-  //comp/logs-library/processor/ottl:ottl_test \
+  //comp/logs-library/processor/ottl:ottl_test_otlp \
   --nocache_test_results --test_output=streamed \
   --test_arg=-test.run=^$ --test_arg=-test.bench=BenchmarkOTTLFiltering \
   --test_arg=-test.benchmem --test_arg=-test.benchtime=200ms \
   --test_arg=-test.count=3 --test_arg=-test.cpu=1
 
 bazel test --config=dd-agent-go-tests-only \
-  //comp/logs-library/processor:processor_test \
+  //comp/logs-library/processor:processor_test_otlp \
   --nocache_test_results --test_output=streamed \
   --test_arg=-test.run=^$ --test_arg=-test.bench=BenchmarkOTTLProcessor \
   --test_arg=-test.benchmem --test_arg=-test.benchtime=200ms \
