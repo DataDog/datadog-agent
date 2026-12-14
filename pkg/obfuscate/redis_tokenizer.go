@@ -97,7 +97,7 @@ func (t *redisTokenizer) scanCommand() (tok string, typ redisTokenType, done boo
 			return str.String(), typ, t.done
 		}
 		switch t.ch {
-		case ' ', '\t':
+		case ' ', '\t', '\r':
 			if !started {
 				// skip spaces preceding token
 				t.skipSpace()
@@ -149,7 +149,7 @@ func (t *redisTokenizer) scanArg() (tok string, typ redisTokenType, done bool) {
 				// this quote wasn't escaped, toggle quoted mode
 				quoted = !quoted
 			}
-		case ' ', '\t':
+		case ' ', '\t', '\r':
 			if !quoted {
 				t.skipSpace()
 				return str.String(), redisTokenArgument, t.done
