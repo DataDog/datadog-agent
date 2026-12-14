@@ -285,6 +285,14 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 	return newEntry, &currentFn.NodeBase
 }
 
+// clearSubtreeSeen clears the seen elements of the node and of every node below it.
+func (fn *FileNode) clearSubtreeSeen() {
+	fn.clearSeen()
+	for _, child := range fn.Children {
+		child.clearSubtreeSeen()
+	}
+}
+
 // syncLastSeen makes every directory of the subtree carry the image tags of its children, with a last seen at least
 // as recent as theirs, from the leaves up, and returns the change in size.
 func (fn *FileNode) syncLastSeen() int64 {

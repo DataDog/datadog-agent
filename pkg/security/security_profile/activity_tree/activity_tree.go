@@ -1356,8 +1356,8 @@ func fileSubtreeSizeBytes(fn *FileNode) int64 {
 }
 
 // processNodeOwnActivitySize returns the size of all activity nodes directly owned by pn,
-// excluding child process nodes. Used when a process node is removed entirely and its
-// activity nodes were not individually evicted (early-return path in EvictUnusedNodes).
+// excluding child process nodes. Used when a process node is removed with its whole subtree,
+// whose activity nodes are not individually evicted.
 func processNodeOwnActivitySize(pn *ProcessNode) int64 {
 	var total int64
 	for _, fn := range pn.Files {

@@ -57,6 +57,12 @@ func (b *NodeBase) ensureImageTag(imageTagID uint64, timestamp time.Time, stats 
 	}
 }
 
+// clearSeen removes every seen element of the node, as when the node is removed from the tree: a reference that
+// outlives the node, such as a sample cookie, then sees it as orphaned.
+func (b *NodeBase) clearSeen() {
+	b.seen = nil
+}
+
 // syncSeenFrom makes the node carry every image tag of child, with a last seen at least as recent as the child's,
 // and returns the change in seenBytes(b). A tag the node misses is added with the first and last seen of the child.
 func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
