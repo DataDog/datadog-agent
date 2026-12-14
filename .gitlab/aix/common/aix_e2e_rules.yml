@@ -1,0 +1,13 @@
+---
+# Shared rule block for the AIX packaging and e2e jobs: the e2e job installs
+# the .bff built by the packaging job, so both must run under the same
+# conditions. Reference this block from both jobs' rules to keep their trigger
+# conditions in sync.
+.aix_e2e_paths:
+  - changes:
+      paths:
+        - .gitlab/aix/common/**/*
+        - .gitlab/aix/test/aix_e2e_tests.yml
+        - test/new-e2e/tests/agent-platform/tests/aix*
+        - test/new-e2e/tests/agent-platform/tests/fixtures/aix/*
+      compare_to: $COMPARE_TO_BRANCH

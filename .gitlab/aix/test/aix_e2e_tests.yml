@@ -12,21 +12,16 @@
 # install script, pointed at that bucket.
 tests_aix-ppc64-e2e:
   extends: .aix_remote
-  # docker_x64 runner: the fakeintake container runs on this runner
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
+  # the fakeintake container runs on this runner: docker-in-docker label,
+  # like the docker integration tests
+  tags: ["docker-in-docker:amd64"]
   stage: e2e
   timeout: 30m
   allow_failure: true
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.on_scheduled_main]
-    - changes:
-        paths:
-          - .gitlab/aix/common/**/*
-          - .gitlab/aix/test/aix_e2e_tests.yml
-          - test/new-e2e/tests/agent-platform/tests/aix*
-          - test/new-e2e/tests/agent-platform/tests/fixtures/aix/*
-        compare_to: $COMPARE_TO_BRANCH
+    - !reference [.aix_e2e_paths]
     - !reference [.manual]
   needs:
     - setup_agent_version
