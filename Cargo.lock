@@ -3104,9 +3104,9 @@ dependencies = [
 
 [[package]]
 name = "pem"
-version = "4.0.1"
+version = "4.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
 dependencies = [
  "base64 0.23.1",
  "serde_core",
@@ -3776,7 +3776,7 @@ dependencies = [
  "bytes",
  "equivalent",
  "jiff",
- "pem 4.0.1",
+ "pem 4.0.0",
  "rcgen",
  "smallvec",
  "thiserror 2.0.21",
@@ -3871,7 +3871,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
- "pem 4.0.1",
+ "pem 4.0.0",
  "rustls-pki-types",
  "time",
  "x509-parser",
