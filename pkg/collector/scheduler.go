@@ -136,40 +136,50 @@ func (s *CheckScheduler) Unschedule(configs []integration.Config) {
 			// skip non check
 			continue
 		}
-		// unschedule all the possible checks corresponding to this config
-		digest := config.Digest()
-		ids := s.configToChecks[digest]
-		stopped := map[checkid.ID]struct{}{}
-		for _, id := range ids {
-			if coll, ok := s.collector.Get(); ok {
-				// `StopCheck` might time out so we don't risk to block
-				// the polling loop forever
-				err := coll.StopCheck(id)
-				if err != nil {
-					log.Errorf("Error stopping check %s: %s", id, err)
-					errorStats.setRunError(id, err.Error())
-				} else {
-					stopped[id] = struct{}{}
-				}
-			} else {
-				log.Errorf("Collector not available, unable to stop check %s", id)
-			}
-		}
+		s.unscheduleChecks(config.Digest())
+	}
+}
 
-		// remove the entry from `configToChecks`
-		if len(stopped) == len(s.configToChecks[digest]) {
-			// we managed to stop all the checks for this config
-			delete(s.configToChecks, digest)
-		} else {
-			// keep the checks we failed to stop in `configToChecks`
-			dangling := []checkid.ID{}
-			for _, id := range s.configToChecks[digest] {
-				if _, found := stopped[id]; !found {
-					dangling = append(dangling, id)
-				}
+// RetryUnschedule retries stopping checks still tracked for a removed config.
+func (s *CheckScheduler) RetryUnschedule(digest string) {
+	s.m.Lock()
+	defer s.m.Unlock()
+
+	s.unscheduleChecks(digest)
+}
+
+func (s *CheckScheduler) unscheduleChecks(digest string) {
+	ids := s.configToChecks[digest]
+	stopped := map[checkid.ID]struct{}{}
+	for _, id := range ids {
+		if coll, ok := s.collector.Get(); ok {
+			// `StopCheck` might time out so we don't risk to block
+			// the polling loop forever
+			err := coll.StopCheck(id)
+			if err != nil {
+				log.Errorf("Error stopping check %s: %s", id, err)
+				errorStats.setRunError(id, err.Error())
+			} else {
+				stopped[id] = struct{}{}
 			}
-			s.configToChecks[digest] = dangling
+		} else {
+			log.Errorf("Collector not available, unable to stop check %s", id)
 		}
+	}
+
+	// remove the entry from `configToChecks`
+	if len(stopped) == len(s.configToChecks[digest]) {
+		// we managed to stop all the checks for this config
+		delete(s.configToChecks, digest)
+	} else {
+		// keep the checks we failed to stop in `configToChecks`
+		dangling := []checkid.ID{}
+		for _, id := range s.configToChecks[digest] {
+			if _, found := stopped[id]; !found {
+				dangling = append(dangling, id)
+			}
+		}
+		s.configToChecks[digest] = dangling
 	}
 }
 

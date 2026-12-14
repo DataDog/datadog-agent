@@ -209,13 +209,16 @@ func (ms *Controller) processNextWorkItem() bool {
 		config = ms.scheduledConfigs[configDigest]
 	}
 	for _, scheduler := range ms.activeSchedulers {
-		if isExcluded(scheduler, config) {
-			continue
-		}
-		if desiredState == Scheduled {
+		excluded := isExcluded(scheduler, config)
+		switch {
+		case desiredState == Scheduled && !excluded:
 			scheduler.Schedule([]integration.Config{*config})
-		} else {
+		case desiredState == Unscheduled && !excluded:
 			scheduler.Unschedule([]integration.Config{*config})
+		case desiredState == Unscheduled:
+			if retrier, ok := scheduler.(UnscheduleRetrier); ok {
+				retrier.RetryUnschedule(config.Digest())
+			}
 		}
 	}
 	if desiredState == Scheduled {

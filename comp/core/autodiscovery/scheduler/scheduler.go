@@ -35,6 +35,12 @@ type Scheduler interface {
 	ExclusionScopes() []workloadfilter.Scope
 }
 
+// UnscheduleRetrier retries cleanup by Config.Digest when a config is removed
+// after it was excluded. Only work left over from a failed stop is retried.
+type UnscheduleRetrier interface {
+	RetryUnschedule(digest string)
+}
+
 // ExclusionChangeObserver is implemented by schedulers that forward configs and
 // need to preserve exclusion changes for their consumers.
 type ExclusionChangeObserver interface {
