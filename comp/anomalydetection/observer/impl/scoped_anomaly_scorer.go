@@ -206,15 +206,8 @@ func hasWorkloadTagPrefix(tag string) bool {
 	case 'c':
 		return (strings.HasPrefix(tag, "container_id:") && len(tag) > len("container_id:")) ||
 			(strings.HasPrefix(tag, "container_name:") && len(tag) > len("container_name:"))
-	case 'p':
-		return strings.HasPrefix(tag, "pod_name:") && len(tag) > len("pod_name:")
 	case 'k':
 		return (strings.HasPrefix(tag, "kube_container_name:") && len(tag) > len("kube_container_name:")) ||
-			(strings.HasPrefix(tag, "kube_deployment:") && len(tag) > len("kube_deployment:")) ||
-			(strings.HasPrefix(tag, "kube_daemon_set:") && len(tag) > len("kube_daemon_set:")) ||
-			(strings.HasPrefix(tag, "kube_stateful_set:") && len(tag) > len("kube_stateful_set:")) ||
-			(strings.HasPrefix(tag, "kube_job:") && len(tag) > len("kube_job:")) ||
-			(strings.HasPrefix(tag, "kube_replica_set:") && len(tag) > len("kube_replica_set:")) ||
 			(strings.HasPrefix(tag, "kube_namespace:") && len(tag) > len("kube_namespace:"))
 	default:
 		return false
