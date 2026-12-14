@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
@@ -441,6 +442,10 @@ func (p *Profile) EncodeSecurityProfileProtobuf() (*bytes.Buffer, error) {
 	return bytes.NewBuffer(raw), nil
 }
 
+// wallClockFloorNano is the year 2000 in nanoseconds since the epoch: a first or last seen below it can't be a wall
+// clock time, it was taken from the monotonic clock.
+var wallClockFloorNano = uint64(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+
 // protoToSecurityProfile converts a SecurityProfile protobuf object to a Profile
 func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	if input == nil {
@@ -453,8 +458,14 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	output.SecurityContexts = protoToSecurityContexts(input.SecurityContexts)
 
 	for key, ctx := range input.ProfileContexts {
+		firstSeen := ctx.FirstSeen
+		if output.observedRollups && firstSeen < wallClockFloorNano {
+			// a security profile written before its versions used the wall clock holds a monotonic first seen: drop
+			// it, the next event of the version records it
+			firstSeen = 0
+		}
 		outCtx := &VersionContext{
-			FirstSeenNano:  ctx.FirstSeen,
+			FirstSeenNano:  firstSeen,
 			LastSeenNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
