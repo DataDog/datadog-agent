@@ -103,10 +103,16 @@ far, so propose it in the report rather than building it.
 bazel run //:gazelle -- <dir> [<importer dirs>…]   # every dir whose files or imports changed
 dda inv go.write-tag-manifest                      # imports changed; commit closure_tags.bzl if it moves
 dda inv tidy                                       # only when a Go module's requirements could change
+dda inv generate-licenses                          # external deps left the library; commit LICENSE-3rdparty.csv
 ```
 
 A rename usually also shrinks entries in `bazel/go_tags/closure_tags.bzl` (fewer tags reach the
-library): that diff belongs in the PR.
+library): that diff belongs in the PR. When an external package (for example `client-go/metadata/fake`)
+no longer reaches any shipped code, its row leaves `LICENSE-3rdparty.csv`; CI's `lint_licenses` job
+fails if the file still lists it. That removal is the point of the change, so call it out in the PR.
+
+CI may offer opt-in jobs such as the `benchmarkeks` performance benchmark. Skip them: the shipped
+binary does not change.
 
 ## Step 4 — Verify
 
