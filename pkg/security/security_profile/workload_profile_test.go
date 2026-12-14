@@ -145,6 +145,12 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 // The persisted profiles and the dumps are encoded from a tree that holds the invariants: the encoding syncs the
 // last seen of the nodes, under the same lock.
 func TestWorkloadProfile_EncodingSyncsLastSeen(t *testing.T) {
+	// The file is refreshed alone at 100s, as the kernel sampling does:
+	//
+	//	* /usr/bin/proc             7.2[1s-1s]     → 7.2[1s-100s] once encoded
+	//	└─ / tmp
+	//	   └─ / known               7.2[1s-100s]
+
 	for _, format := range []config.StorageFormat{config.Profile, config.Protobuf, config.JSON} {
 		t.Run(format.String(), func(t *testing.T) {
 			m, _ := newWPManager(t)
