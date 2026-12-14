@@ -134,6 +134,9 @@ func TestIsActionAllowed(t *testing.T) {
 		{"other namespace", []string{"com.other.kubernetes.*"}, "com.other.kubernetes.core", "getPod", false},
 		{"embedded wildcard", []string{"com.datadoghq.kube*.*"}, "com.datadoghq.kubernetes.core", "getPod", false},
 		{"empty allowlist", nil, "com.datadoghq.kubernetes.core", "getPod", false},
+		{"rawRequest inherited from request", []string{"com.datadoghq.http.request"}, "com.datadoghq.http", "rawRequest", true},
+		{"rawRequest not inherited from other http action", []string{"com.datadoghq.http.getChecksumFromURL"}, "com.datadoghq.http", "rawRequest", false},
+		{"request not inherited from rawRequest", []string{"com.datadoghq.http.rawRequest"}, "com.datadoghq.http", "request", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

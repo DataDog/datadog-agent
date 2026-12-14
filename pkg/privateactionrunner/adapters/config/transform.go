@@ -217,6 +217,15 @@ func NewActionsAllowlist(actionFqns []string) ActionsAllowlist {
 		allowlist[bundleID] = allowlist[bundleID].Union(actionsSet)
 	}
 
+	for _, inheritedAction := range ActionInheritedAllowedActions {
+		requiredBundleID, requiredActionName := actions.SplitFQN(inheritedAction.RequiredFQN)
+		if !allowlist.IsActionAllowed(requiredBundleID, requiredActionName) {
+			continue
+		}
+		bundleID, actionName := actions.SplitFQN(inheritedAction.ActionFQN)
+		allowlist[bundleID] = allowlist[bundleID].Union(sets.New(actionName))
+	}
+
 	return allowlist
 }
 
