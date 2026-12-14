@@ -24,8 +24,7 @@ var (
 )
 
 // ConfFileDirectory returns the absolute path to the folder containing the config
-// file used to populate the registry. When no config file was loaded, it returns the
-// default config directory (which follows DD_COMMON_ROOT) instead of the working directory.
+// file used to populate the registry
 func ConfFileDirectory(c pkgconfigmodel.Reader) string {
 	if used := c.ConfigFileUsed(); used != "" {
 		return filepath.Dir(used)

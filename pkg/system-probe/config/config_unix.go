@@ -15,12 +15,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 )
 
-// darwinDefaultConfigDir keeps the historical system-probe config dir on macOS,
-// which differs from the core agent's /opt/datadog-agent/etc.
+// system-probe on macOS has always read /etc/datadog-agent, unlike the core agent.
 const darwinDefaultConfigDir = "/etc/datadog-agent"
 
-// getDefaultConfigDir returns the directory searched for system-probe.yaml when no
-// path is given. On Linux it follows defaultpaths, so DD_COMMON_ROOT applies.
 func getDefaultConfigDir() string {
 	if runtime.GOOS == "darwin" {
 		return darwinDefaultConfigDir

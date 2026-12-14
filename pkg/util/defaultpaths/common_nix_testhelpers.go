@@ -9,11 +9,7 @@ package defaultpaths
 
 import "testing"
 
-// SetCommonRootForTest overrides the common root for the duration of a test.
-//
-// DD_COMMON_ROOT is read once in init(), so setting the environment variable
-// from a test in another package has no effect. Use this instead. An empty root
-// disables the common root layout.
+// SetCommonRootForTest overrides the common root until the test ends.
 func SetCommonRootForTest(t testing.TB, root string) {
 	t.Helper()
 	previous := commonRoot
