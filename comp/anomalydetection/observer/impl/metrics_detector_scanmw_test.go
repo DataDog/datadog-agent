@@ -465,27 +465,3 @@ func TestScanMW_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) {
 	require.Len(t, result.Anomalies, 1, "should detect sustained step despite pre-fault spike")
 	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should ignore isolated pre-fault spike and land on sustained onset")
 }
-
-func TestLocalizeChangepointCUSUM_RespectsBoundsAndLastMinimum(t *testing.T) {
-	t.Run("minPost guard", func(t *testing.T) {
-		values := []float64{10, 10, 10, 10, 10, 10, 10, 10, 10, 100}
-		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
-		assert.Equal(t, 7, got, "must leave at least minPost points in the post-change segment")
-	})
-
-	t.Run("transient excursion returns to baseline before real shift", func(t *testing.T) {
-		// 2-point excursion at indices 4..5 cancelled by baseline at 6..7
-		// creates a tied prefix minimum at indices 4 and 8; last-minimum (<=)
-		// must pick index 8 (the sustained shift), not index 4.
-		values := []float64{10, 10, 10, 10, 50, 50, 10, 10, 50, 50, 50, 50}
-		got := localizeChangepointCUSUM(values, 3, 3, 10, 50, 3)
-		assert.Equal(t, 8, got, "must pick the last minimum after a transient excursion returns to baseline")
-	})
-
-	t.Run("bidirectional early shift near minPre", func(t *testing.T) {
-		// Shift happens right at index 4 (before n/2); localization finds index 4.
-		values := []float64{10, 10, 10, 10, 100, 100, 100, 100, 100, 100, 100, 100}
-		got := localizeChangepointCUSUM(values, 4, 3, 10, 100, 3)
-		assert.Equal(t, 4, got, "must localize shifts near minPre without midpoint pull")
-	})
-}

@@ -321,11 +321,7 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 		return observer.Anomaly{}, 0, false
 	}
 
-	// Localize the changepoint boundary using capped CUSUM over
-	// [minSeg, n-minPost] around the baseline departure threshold. Mann-Whitney z
-	// is kept for detection (bestPValue and effectSize remain from the detection
-	// scan), while Timestamp, LevelChange, and segmentStartTime reflect the
-	// localized boundary.
+	// Refine the changepoint boundary with capped CUSUM.
 	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
 	minPost := min(3, minSeg)
 	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
@@ -371,59 +367,4 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	}
 
 	return anomaly, bestK, true
-}
-
-// localizeChangepointCUSUM finds the split index k in [minPre, len(values)-minPost]
-// that minimizes the cumulative clamped departure score relative to the baseline
-// band boundary tau = preMedian + dir*departureThresh:
-//
-//	argmin_k sum_{i<k} clamp((values[i] - tau)*dir, -departureThresh, +departureThresh)
-//
-// Points inside the baseline band vote negative (pulling k forward) and points
-// beyond tau vote positive (pulling k backward). Unlike Mann-Whitney z, this
-// has no sqrt(k*(n-k)) balance bias and is not capped at n-MinSegment; unlike a
-// greedy single-point walk, it ignores isolated single-bucket spikes and works
-// bidirectionally while still catching the start of gradual ramps.
-func localizeChangepointCUSUM(values []float64, minPre, minPost int, preMedian, postMedian, departureThresh float64) int {
-	if departureThresh <= 0 {
-		return minPre
-	}
-	dir := 1.0
-	if postMedian < preMedian {
-		dir = -1.0
-	}
-	tau := preMedian + dir*departureThresh
-	maxK := len(values) - minPost
-	if minPre < 1 {
-		minPre = 1
-	}
-	if maxK <= minPre {
-		return minPre
-	}
-
-	score := func(v float64) float64 {
-		d := (v - tau) * dir
-		if d > departureThresh {
-			return departureThresh
-		}
-		if d < -departureThresh {
-			return -departureThresh
-		}
-		return d
-	}
-
-	var prefix float64
-	for i := 0; i < minPre; i++ {
-		prefix += score(values[i])
-	}
-	bestSum := prefix
-	bestIdx := minPre
-	for k := minPre + 1; k <= maxK; k++ {
-		prefix += score(values[k-1])
-		if prefix <= bestSum {
-			bestSum = prefix
-			bestIdx = k
-		}
-	}
-	return bestIdx
 }
