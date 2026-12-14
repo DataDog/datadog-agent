@@ -124,12 +124,9 @@ func AddCheckStats(c check.Check,
 	addCheckStatsLocked(c, execTime, err, warnings, mStats, haagent)
 }
 
-// AddCheckStatsIfScheduled adds runtime stats to the check's expvars, unless isScheduled reports
-// that the check is no longer scheduled. isScheduled is evaluated while holding the stats lock.
-// Unscheduling cancels the check's schedule before calling RemoveCheckStats, so a run that
-// finishes while its check is being unscheduled either publishes before the removal (and is
-// cleaned up by it) or sees the check unscheduled and publishes nothing. Without this, the run
-// could recreate the stats, and their check_id telemetry series, after RemoveCheckStats.
+// AddCheckStatsIfScheduled ensures that the check is still scheduled before adding runtime stats.
+// Without holding the lock validating that the check is scheduled, the run could recreate the stats,
+// and their check_id telemetry series, after RemoveCheckStats.
 func AddCheckStatsIfScheduled(isScheduled func(checkid.ID) bool,
 	c check.Check,
 	execTime time.Duration,

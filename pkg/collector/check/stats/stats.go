@@ -68,31 +68,30 @@ var (
 	)
 )
 
-// The execution time gauges are created on first use rather than at package init, because
-// whether they carry a check_id label depends on telemetry.checks_instance_id, which isn't
-// loaded yet when package variables are initialized. A gauge's label set can't change once
-// it's registered, so the setting is read once per process.
-var (
-	execTimeTelemetryOnce sync.Once
-	tlmTagCheckID         bool
-	tlmExecutionTime      telemetry.Gauge
-	tlmFirstExecutionTime telemetry.Gauge
-)
-
-func initExecutionTimeTelemetry() {
-	initExecutionTimeTelemetryWith(pkgconfigsetup.Datadog().GetBool("telemetry.checks_instance_id"))
+// Execution time gauges are created on first use because the config telemetry.checks_instance_id
+// isn't loaded at init. A gauge's label set can't change once it's registered, so the setting is read once per process.
+type execTimeGauges struct {
+	tagCheckID    bool
+	execTime      telemetry.Gauge
+	firstExecTime telemetry.Gauge
 }
 
-func initExecutionTimeTelemetryWith(tagCheckID bool) {
-	execTimeTelemetryOnce.Do(func() {
-		tlmTagCheckID = tagCheckID
-		tags := executionTimeTagNames(tagCheckID)
-		tlmExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
-			tags, "Check execution time")
-		tlmFirstExecutionTime = telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
-			tags, "Check first execution time")
-	})
+// checksInstanceIDEnabled is a variable so tests can pin the label set before first use.
+var checksInstanceIDEnabled = func() bool {
+	return pkgconfigsetup.Datadog().GetBool("telemetry.checks_instance_id")
 }
+
+var execTimeTelemetry = sync.OnceValue(func() execTimeGauges {
+	tagCheckID := checksInstanceIDEnabled()
+	tags := executionTimeTagNames(tagCheckID)
+	return execTimeGauges{
+		tagCheckID: tagCheckID,
+		execTime: telemetryimpl.GetCompatComponent().NewGauge("checks", "execution_time",
+			tags, "Check execution time"),
+		firstExecTime: telemetryimpl.GetCompatComponent().NewGauge("checks", "first_execution_time",
+			tags, "Check first execution time"),
+	}
+})
 
 func executionTimeTagNames(tagCheckID bool) []string {
 	if tagCheckID {
@@ -112,12 +111,8 @@ func (cs *Stats) executionTimeTagValues(tagCheckID bool) []string {
 // It's duplicated here because pkg/collector/check imports this package.
 const shadowCheckIDSuffix = ":shadow"
 
-// checkIDTagValue returns the opaque part of a check ID to use as the check_id tag. IDs built by
-// checkid.BuildID end with a digest of the instance configuration, but may also contain the
-// instance's configured name or namespace (check:name:digest), which must not be sent in
-// telemetry. Only the digest is kept, plus the shadow suffix for shadow checks so they don't
-// share a series with each other. IDs without a digest are a constant check name, which is
-// returned as is.
+// checkIDTagValue extracts the opaque portion of a check ID i.e. the digest part of the format
+// (check:name:digest). IDs without a digest are a constant check name, which is returned as is.
 func checkIDTagValue(id checkid.ID) string {
 	s := string(id)
 	shadow := strings.HasSuffix(s, shadowCheckIDSuffix)
@@ -241,7 +236,7 @@ func NewStats(c StatsCheck) *Stats {
 	// We are interested in a check's run state values even when they are 0 so we
 	// initialize them here explicitly
 	if cs.Telemetry {
-		initExecutionTimeTelemetry()
+		execTimeTelemetry()
 	}
 
 	if cs.Telemetry && utils.IsTelemetryEnabled(pkgconfigsetup.Datadog()) {
@@ -252,17 +247,19 @@ func NewStats(c StatsCheck) *Stats {
 	return cs
 }
 
-// RemoveTelemetry deletes the telemetry series tagged with this check instance's ID, so a
-// stopped instance doesn't keep reporting its last value. It's a noop unless
-// telemetry.checks_instance_id is enabled: without check_id, the series are shared by every
-// instance of the check and must outlive any single one.
+// RemoveTelemetry deletes the telemetry series tagged with this check instance's ID to avoid
+// unbound memory growth when telemetry.checks_instance_id is enabled.
 func (cs *Stats) RemoveTelemetry() {
-	if !cs.Telemetry || !tlmTagCheckID {
+	if !cs.Telemetry {
+		return
+	}
+	tlm := execTimeTelemetry()
+	if !tlm.tagCheckID {
 		return
 	}
 	tags := cs.executionTimeTagValues(true)
-	tlmExecutionTime.Delete(tags...)
-	tlmFirstExecutionTime.Delete(tags...)
+	tlm.execTime.Delete(tags...)
+	tlm.firstExecTime.Delete(tags...)
 }
 
 // Add tracks a new execution time
@@ -284,10 +281,12 @@ func (cs *Stats) Add(t time.Duration, err error, warnings []error, metricStats S
 	if cs.TotalRuns == 1 {
 		cs.FirstExecutionTime = tms
 		if cs.Telemetry {
-			tlmFirstExecutionTime.Set(float64(tms), cs.executionTimeTagValues(tlmTagCheckID)...)
+			tlm := execTimeTelemetry()
+			tlm.firstExecTime.Set(float64(tms), cs.executionTimeTagValues(tlm.tagCheckID)...)
 		}
 	} else if cs.Telemetry {
-		tlmExecutionTime.Set(float64(tms), cs.executionTimeTagValues(tlmTagCheckID)...)
+		tlm := execTimeTelemetry()
+		tlm.execTime.Set(float64(tms), cs.executionTimeTagValues(tlm.tagCheckID)...)
 	}
 	var totalExecutionTime int64
 	ringSize := min(cs.TotalRuns, uint64(len(cs.ExecutionTimes)))

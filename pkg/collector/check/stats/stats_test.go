@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	// The execution time gauges' label set is fixed on first use, so pin it before any test
 	// creates Stats. Unless running as the child of TestExecutionTimeWithoutCheckID, the tests
 	// assert on the check_id-tagged series.
-	initExecutionTimeTelemetryWith(os.Getenv(withoutCheckIDEnv) == "")
+	checksInstanceIDEnabled = func() bool { return os.Getenv(withoutCheckIDEnv) == "" }
 	os.Exit(m.Run())
 }
 
@@ -223,24 +223,6 @@ func TestCheckIDTagOmitsInstanceName(t *testing.T) {
 	assert.NotContains(t, tlmData, `check_id="483e10f8240862f5"`)
 }
 
-func TestRemoveTelemetryNoopWithoutCheckID(t *testing.T) {
-	mockConfig := configmock.New(t)
-	mockConfig.SetInTest("telemetry.checks", []string{"*"})
-
-	stats := NewStats(newMockCheck())
-	stats.Add(100*time.Millisecond, nil, []error{}, SenderStats{}, haagentmock.NewMockHaAgent())
-
-	// without check_id the series is shared by every instance of the check, so stopping one
-	// instance must not delete it
-	tlmTagCheckID = false
-	t.Cleanup(func() { tlmTagCheckID = true })
-	stats.RemoveTelemetry()
-
-	tlmData, err := getTelemetryData()
-	require.NoError(t, err)
-	assert.Contains(t, tlmData, `checks__first_execution_time{check_id="checkID",check_loader="mockLoader",check_name="checkString"} 100`)
-}
-
 func TestExecutionTimeWithoutCheckID(t *testing.T) {
 	if os.Getenv(withoutCheckIDEnv) == "" {
 		// Re-run only this test in a child process whose gauges are registered without check_id.
@@ -266,6 +248,13 @@ func TestExecutionTimeWithoutCheckID(t *testing.T) {
 	assert.Contains(t, tlmData, `checks__first_execution_time{check_loader="mockLoader",check_name="checkString"} 100`)
 	assert.Contains(t, tlmData, `checks__execution_time{check_loader="mockLoader",check_name="checkString"} 50`)
 	assert.NotContains(t, tlmData, `check_id=`)
+
+	// without check_id the series is shared by every instance of the check, so stopping one
+	// instance must not delete it
+	stats.RemoveTelemetry()
+	tlmData, err = getTelemetryData()
+	require.NoError(t, err)
+	assert.Contains(t, tlmData, `checks__first_execution_time{check_loader="mockLoader",check_name="checkString"} 100`)
 }
 
 func TestExecutionTimeTagsWithoutCheckID(t *testing.T) {
