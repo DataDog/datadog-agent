@@ -19,7 +19,7 @@ import (
 
 const topologyLinkSourceTypeLLDP = "lldp"
 
-func buildTopologyLinks(deviceID string, topology config.TopologyConfig, snapshot []client.CachedValue, _ []devicemetadata.InterfaceMetadata) []devicemetadata.TopologyLinkMetadata {
+func buildTopologyLinks(namespace, deviceID string, topology config.TopologyConfig, snapshot []client.CachedValue, _ []devicemetadata.InterfaceMetadata) []devicemetadata.TopologyLinkMetadata {
 	if topology.IsZero() {
 		return nil
 	}
@@ -61,7 +61,7 @@ func buildTopologyLinks(deviceID string, topology config.TopologyConfig, snapsho
 			IPAddress:   remoteTopologyIPAddress(remoteMgmtIP, remoteMgmtAddress),
 		}
 		if remoteMgmtIP != "" {
-			remoteDevice.DDID = buildDeviceIDFromConfigAddress(remoteMgmtIP)
+			remoteDevice.DDID = buildDeviceIDFromConfigAddress(namespace, remoteMgmtIP)
 		}
 
 		linkID := buildTopologyLinkID(deviceID, interfaceName, remoteChassisIDType, remoteChassisID, neighborKey)

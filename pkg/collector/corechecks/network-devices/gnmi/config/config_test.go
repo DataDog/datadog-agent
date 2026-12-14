@@ -7,6 +7,7 @@ package config
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -174,6 +175,43 @@ func TestParseInstanceConfigMetricPrefix(t *testing.T) {
 				expected = "snmp"
 			}
 			assert.Equal(t, expected, instance.MetricPrefix)
+		})
+	}
+}
+
+func TestParseInstanceConfigNamespace(t *testing.T) {
+	instance, err := ParseInstanceConfig(integration.Data("address: router\nusername: admin\npassword: secret\nprofile: interface-stats\nnamespace: gnmi-lab\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "gnmi-lab", instance.Namespace)
+}
+
+func TestResolveNamespace(t *testing.T) {
+	tests := []struct {
+		name     string
+		instance string
+		global   string
+		want     string
+		wantErr  string
+	}{
+		{name: "global default", global: "default", want: "default"},
+		{name: "global namespace", global: "gnmi-lab", want: "gnmi-lab"},
+		{name: "instance wins over global", instance: "foo", global: "gnmi-lab", want: "foo"},
+		{name: "angle brackets replaced", instance: "<lab>", global: "default", want: "-lab-"},
+		{name: "control whitespace dropped", instance: "lab\t\n", global: "default", want: "lab"},
+		{name: "too long", instance: strings.Repeat("a", 101), global: "default", wantErr: "too long"},
+		{name: "null character", instance: "lab\x00", global: "default", wantErr: "null character"},
+		{name: "both empty", wantErr: "cannot be empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveNamespace(tt.instance, tt.global)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, "invalid `namespace`")
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

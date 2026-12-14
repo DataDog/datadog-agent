@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/report"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -67,6 +68,10 @@ func newCheck(devices gnmidef.Component) check.Check {
 // open a session to the device.
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
 	instance, err := config.ParseInstanceConfig(rawInstance)
+	if err != nil {
+		return fmt.Errorf("build config failed: %w", err)
+	}
+	instance.Namespace, err = config.ResolveNamespace(instance.Namespace, pkgconfigsetup.Datadog().GetString("network_devices.namespace"))
 	if err != nil {
 		return fmt.Errorf("build config failed: %w", err)
 	}

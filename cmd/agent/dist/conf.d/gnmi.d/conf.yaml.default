@@ -46,6 +46,13 @@ instances:
     #
     # profile: interface-stats
 
+    ## @param namespace - string - optional - default: default
+    ## Namespace used to disambiguate devices with the same IP in Network Device Monitoring.
+    ## Defaults to `network_devices.namespace` from datadog.yaml, then `default`.
+    ## Changing the namespace recreates the device in NDM.
+    #
+    # namespace: default
+
     ## @param metric_prefix - string - optional - default: snmp
     ## Namespace for device metrics. Supported values: snmp, gnmi.
     ## Replaces the snmp. prefix in profile metrics, derived metrics, and interface status.

@@ -21,7 +21,7 @@ import (
 
 const defaultDeviceNamespace = "default"
 const integrationSourceGNMITag = "integration_source:gnmi"
-const deviceNamespaceTag = "device_namespace:" + defaultDeviceNamespace
+const deviceNamespaceTagPrefix = "device_namespace:"
 
 // metricPrefixSender applies the instance namespace at emission time, leaving profile
 // names intact for derived-metric matching and custom metric namespaces unchanged.
@@ -111,7 +111,7 @@ func buildBaseTags(cfg *config.CheckConfig, snapshot []client.CachedValue) []str
 	deviceID := buildDeviceID(cfg)
 	hostname := ResolveDeviceHostname(snapshot, cfg.Profile.Metadata)
 	tags := []string{
-		deviceNamespaceTag,
+		deviceNamespaceTagPrefix + deviceNamespace(cfg),
 		"device_ip:" + address,
 		"device_id:" + deviceID,
 		"snmp_device:" + address,
@@ -132,24 +132,32 @@ func buildDeviceIDTags(cfg *config.CheckConfig) []string {
 		return nil
 	}
 	tags := []string{
-		deviceNamespaceTag,
+		deviceNamespaceTagPrefix + deviceNamespace(cfg),
 		"snmp_device:" + cfg.Instance.Address,
 	}
 	sort.Strings(tags)
 	return tags
 }
 
+// deviceNamespace returns the resolved NDM namespace, or default when the config has none.
+func deviceNamespace(cfg *config.CheckConfig) string {
+	if cfg == nil || cfg.Instance.Namespace == "" {
+		return defaultDeviceNamespace
+	}
+	return cfg.Instance.Namespace
+}
+
 // buildDeviceID returns the NDM device identifier used for metadata and metric tags.
 // It always uses the configured address verbatim (hostname or IP).
 func buildDeviceID(cfg *config.CheckConfig) string {
 	if cfg == nil {
-		return defaultDeviceNamespace + ":"
+		return buildDeviceIDFromConfigAddress(defaultDeviceNamespace, "")
 	}
-	return buildDeviceIDFromConfigAddress(cfg.Instance.Address)
+	return buildDeviceIDFromConfigAddress(deviceNamespace(cfg), cfg.Instance.Address)
 }
 
-func buildDeviceIDFromConfigAddress(address string) string {
-	return defaultDeviceNamespace + ":" + address
+func buildDeviceIDFromConfigAddress(namespace, address string) string {
+	return namespace + ":" + address
 }
 
 // buildInterfaceID matches the ID derived by the NDM backend from interface

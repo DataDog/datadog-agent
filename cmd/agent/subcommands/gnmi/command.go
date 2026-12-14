@@ -281,6 +281,12 @@ func resolveSubscribeTarget(config config.Component, params *cliParams) (*gnmicf
 		return nil, nil, errors.New("insecure-skip-verify requires TLS")
 	}
 
+	namespace, err := gnmicfg.ResolveNamespace(instance.Namespace, config.GetString("network_devices.namespace"))
+	if err != nil {
+		return nil, nil, err
+	}
+	instance.Namespace = namespace
+
 	profile, err := gnmicfg.LoadProfile(instance.Profile)
 	if err != nil {
 		return nil, nil, err

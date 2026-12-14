@@ -18,6 +18,7 @@ go_library(
         "//pkg/collector/corechecks/network-devices/gnmi/client",
         "//pkg/collector/corechecks/network-devices/gnmi/config",
         "//pkg/collector/corechecks/network-devices/gnmi/report",
+        "//pkg/config/setup",
         "//pkg/util/log",
         "//pkg/util/option",
     ],

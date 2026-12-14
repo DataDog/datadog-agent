@@ -15,6 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/pkg/collector/check/defaults"
+	snmputils "github.com/DataDog/datadog-agent/pkg/snmp/utils"
 )
 
 const (
@@ -39,6 +40,7 @@ type InstanceConfig struct {
 	InsecureSkipVerify         bool     `yaml:"insecure_skip_verify"`
 	Encoding                   string   `yaml:"encoding"`
 	MetricPrefix               string   `yaml:"metric_prefix"`
+	Namespace                  string   `yaml:"namespace"`
 }
 
 // CheckConfig combines a validated instance config with its loaded profile.
@@ -121,6 +123,19 @@ func validateInstanceConfig(instance *InstanceConfig) error {
 	return nil
 }
 
+// ResolveNamespace returns the instance namespace, or the global one when unset, normalized like the SNMP check.
+func ResolveNamespace(instanceNamespace, globalNamespace string) (string, error) {
+	namespace := instanceNamespace
+	if namespace == "" {
+		namespace = globalNamespace
+	}
+	normalized, err := snmputils.NormalizeNamespace(namespace)
+	if err != nil {
+		return "", fmt.Errorf("invalid `namespace` %q: %w", namespace, err)
+	}
+	return normalized, nil
+}
+
 // ResolvedEncoding returns the configured gNMI subscribe encoding.
 func (c *InstanceConfig) ResolvedEncoding() (Encoding, error) {
 	return ParseEncoding(c.Encoding)
@@ -128,11 +143,12 @@ func (c *InstanceConfig) ResolvedEncoding() (Encoding, error) {
 
 // String returns a redacted representation safe for logs and error messages.
 func (c *CheckConfig) String() string {
-	return fmt.Sprintf("CheckConfig{Address=`%s`, Port=`%d`, Username=`%s`, Profile=`%s`, MinCollectionInterval=`%d`, CollectTopology=`%t`, UseTLS=`%t`, MetricCount=`%d`}",
+	return fmt.Sprintf("CheckConfig{Address=`%s`, Port=`%d`, Username=`%s`, Profile=`%s`, Namespace=`%s`, MinCollectionInterval=`%d`, CollectTopology=`%t`, UseTLS=`%t`, MetricCount=`%d`}",
 		c.Instance.Address,
 		c.Instance.Port,
 		c.Instance.Username,
 		c.Instance.Profile,
+		c.Instance.Namespace,
 		c.Instance.MinCollectionInterval,
 		c.Instance.CollectTopology,
 		c.Instance.UseTLS,
@@ -142,11 +158,12 @@ func (c *CheckConfig) String() string {
 
 // String returns a redacted representation safe for logs and error messages.
 func (c *InstanceConfig) String() string {
-	return fmt.Sprintf("InstanceConfig{Address=`%s`, Port=`%d`, Username=`%s`, Profile=`%s`, MinCollectionInterval=`%d`, CollectTopology=`%t`, UseTLS=`%t`}",
+	return fmt.Sprintf("InstanceConfig{Address=`%s`, Port=`%d`, Username=`%s`, Profile=`%s`, Namespace=`%s`, MinCollectionInterval=`%d`, CollectTopology=`%t`, UseTLS=`%t`}",
 		c.Address,
 		c.Port,
 		c.Username,
 		c.Profile,
+		c.Namespace,
 		c.MinCollectionInterval,
 		c.CollectTopology,
 		c.UseTLS,

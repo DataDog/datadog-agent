@@ -21,9 +21,9 @@ import (
 
 func TestReportDerivedMetricsMemoryUsage(t *testing.T) {
 	deviceAddress := "10.0.0.5"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	baseTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -128,9 +128,9 @@ func TestReportDerivedMetricsMemoryUsageRequiresBothPaths(t *testing.T) {
 
 func TestReportDerivedMetricsMemoryUsageMatchesProfileComponentTags(t *testing.T) {
 	deviceAddress := "10.0.0.5"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	controlTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -209,10 +209,10 @@ func TestCollectInterfaceBandwidthDataUsesProfilePathsAndKeys(t *testing.T) {
 
 func TestReportDerivedMetricsInterfaceBandwidthUsage(t *testing.T) {
 	deviceAddress := "10.0.0.5"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	ifSpeed := uint64(1_000_000_000)
 	interfaceTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -363,7 +363,7 @@ func gaugeValues(mockSender *mocksender.MockSender, metricName string) []float64
 
 func TestReportMetricsDoesNotEmitThroughputRates(t *testing.T) {
 	deviceAddress := "10.0.0.1"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	snapshot := inOctetsSample(2_000_000, time.Unix(100, 0))
 
 	mockSender := mocksender.NewMockSender(t, checkid.ID("gnmi"))
@@ -372,7 +372,7 @@ func TestReportMetricsDoesNotEmitThroughputRates(t *testing.T) {
 	require.NoError(t, ReportMetrics(mockSender, throughputTestConfig(deviceAddress), snapshot, snapshot))
 
 	mockSender.AssertMetric(t, "MonotonicCount", "snmp.ifHCInOctets", 2_000_000, "", []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -388,10 +388,10 @@ func TestReportMetricsDoesNotEmitThroughputRates(t *testing.T) {
 // followed by a doubled rate.
 func TestReportDerivedMetricsThroughputRateUsesSampleTimestamps(t *testing.T) {
 	deviceAddress := "10.0.0.1"
-	deviceID := buildDeviceIDFromConfigAddress(deviceAddress)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, deviceAddress)
 	cfg := throughputTestConfig(deviceAddress)
 	tags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + deviceAddress,
 		"device_id:" + deviceID,
 		"snmp_device:" + deviceAddress,
@@ -634,9 +634,9 @@ func TestRepeatedParentCounterHistoryRemainsDistinct(t *testing.T) {
 }
 
 func sysUpTimeTestConfig(address string) (*config.CheckConfig, []string) {
-	deviceID := buildDeviceIDFromConfigAddress(address)
+	deviceID := buildDeviceIDFromConfigAddress(defaultDeviceNamespace, address)
 	baseTags := []string{
-		deviceNamespaceTag,
+		"device_namespace:default",
 		"device_ip:" + address,
 		"device_id:" + deviceID,
 		"snmp_device:" + address,
