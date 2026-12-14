@@ -11,37 +11,25 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
 
 	"github.com/DataDog/datadog-agent/cmd/agent/common"
-	"github.com/DataDog/datadog-agent/cmd/agent/subcommands/launchgui/guisource"
-	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
-	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
-	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
 	"github.com/DataDog/datadog-agent/pkg/util/winutil"
 )
 
-// onConfigure opens the GUI from the tray icon's menu.
 func onConfigure(s *systrayImpl) {
-	launchGUI(s, guisource.TrayIcon)
-}
-
-// launchGUI opens the GUI. source says what asked for it (see guisource); an empty source
-// is not sent.
-func launchGUI(s *systrayImpl, source string) {
 	// seems like a waste.  However, the handler function doesn't expect an error code.
 	// this just eats the error code.
-	err := doConfigure(s, source)
+	err := doConfigure(s)
 	if err != nil {
 		s.log.Warnf("Failed to launch gui %v", err)
 	}
 }
 
-func doConfigure(s *systrayImpl, source string) error {
+func doConfigure(s *systrayImpl) error {
 	// Start the agent service if it's not running
 	onStart(s)
 
@@ -71,11 +59,7 @@ func doConfigure(s *systrayImpl, source string) error {
 		return err
 	}
 
-	var options []ipc.RequestOption
-	if source != "" {
-		options = append(options, ipchttp.WithValues(url.Values{observability.SourceQueryParam: {source}}))
-	}
-	intentToken, err := endpoint.DoGet(options...)
+	intentToken, err := endpoint.DoGet()
 	if err != nil {
 		return err
 	}

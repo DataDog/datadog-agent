@@ -10,19 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/cmd/agent/command"
-	"github.com/DataDog/datadog-agent/cmd/agent/subcommands/launchgui/guisource"
-	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/observability"
 	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
-	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
@@ -75,7 +71,7 @@ func launchGui(config config.Component, _ *cliParams, _ log.Component, client ip
 		return err
 	}
 
-	intentToken, err := endpoint.DoGet(ipchttp.WithValues(url.Values{observability.SourceQueryParam: {guisource.LaunchGUI}}))
+	intentToken, err := endpoint.DoGet()
 	if err != nil {
 		return err
 	}
