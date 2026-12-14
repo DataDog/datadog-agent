@@ -83,6 +83,13 @@ type Telemetry struct {
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
 	Tls_hello_continued              uint64
+	Tls_ske_parsed                   uint64
+	Tls_ske_absent                   uint64
+	Tls_ske_truncated                uint64
+	Tls_ske_limit                    uint64
+	Tls_ske_malformed                uint64
+	Tls_server_flight_continued      uint64
+	Tls_continuation_insert_failed   uint64
 }
 type PortBinding struct {
 	Netns     uint32
@@ -123,10 +130,11 @@ type TLSTags struct {
 	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [2]byte
+	Updated              uint64
+	Client_random        uint32
+	Info                 TLSTags
+	Server_flight_walked uint8
+	X_pad                uint8
 }
 type QUICFlowBudget struct {
 	Updated        uint64
@@ -142,6 +150,42 @@ type QUICInitialEvent struct {
 	Flipped uint8
 	Client  uint8
 	X_pad   [6]uint8
+}
+type TLSHelloResume struct {
+	Skip                 uint32
+	Remaining            uint32
+	Versions_end         uint32
+	Mode                 uint8
+	Header_length        uint8
+	Header               [3]uint8
+	Versions_need_length uint8
+	Versions_read        uint8
+	Versions_has_carry   uint8
+	Versions_carry       uint8
+	Offered_versions     uint8
+	X_pad                [2]uint8
+}
+type TLSFlightProgress struct {
+	Rec_acc          uint64
+	Walked           uint32
+	Record_remaining uint32
+	Msg_remaining    uint32
+	Hs_acc           uint32
+	Phase            uint8
+	Hs_read          uint8
+	Rec_read         uint8
+	Key_exchange     uint8
+	Pad_cgo_0        [4]byte
+}
+type TLSHandshakeContinuation struct {
+	Started   uint64
+	Seq       uint32
+	Sport     uint16
+	Segments  uint16
+	Kind      uint8
+	X_pad     [7]uint8
+	Resume    TLSHelloResume
+	Pad_cgo_0 [8]byte
 }
 type CertItem struct {
 	Timestamp uint64
@@ -211,6 +255,7 @@ const (
 	ClassificationTLSServer            ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
 	ClassificationQUIC                 ClassificationTLSProgram = 0x6
+	ClassificationTLSServerFlight      ClassificationTLSProgram = 0x7
 	ClassificationQueues               ClassificationProgram    = 0x2
 	ClassificationDBs                  ClassificationProgram    = 0x3
 	ClassificationGRPC                 ClassificationProgram    = 0x5

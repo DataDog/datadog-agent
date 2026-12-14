@@ -36,8 +36,8 @@
 #define FLAG_SOCKET_FILTER_DELETION 1 << 4
 #define FLAG_SERVER_SIDE            1 << 5
 #define FLAG_CLIENT_SIDE            1 << 6
-// A ClientHello continues in a later segment (see tls_hello_continuation)
-#define FLAG_TLS_HELLO_CONTINUATION 1 << 7
+// A TLS ClientHello or TLS 1.2 server flight is parsed across segments (see tls_handshake_continuation)
+#define FLAG_TLS_CONTINUATION 1 << 7
 
 // The enum below represents all different protocols we're able to
 // classify. Entries are segmented such that it is possible to infer the
@@ -142,12 +142,15 @@ _Static_assert(__PROG_ENCRYPTION - __PROG_API == 2,
                "application_layer_next_program skips the API layer, which is only correct while gRPC is its sole program");
 
 // The TLS programs share classification_progs with the routed programs, in the slots of the layer markers, which
-// routing never tail-calls.
+// routing never tail-calls. Once those are used up, they go after CLASSIFICATION_PROG_MAX, which routing never
+// tail-calls either, and classification_progs is sized to hold them.
 typedef enum {
     CLASSIFICATION_TLS_CLIENT_PROG = CLASSIFICATION_PROG_UNKNOWN,
     CLASSIFICATION_TLS_SERVER_PROG = __PROG_APPLICATION,
     CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG = __PROG_API,
     CLASSIFICATION_QUIC_PROG = __PROG_ENCRYPTION,
+    CLASSIFICATION_TLS_SERVER_FLIGHT_PROG = CLASSIFICATION_PROG_MAX,
+    CLASSIFICATION_TLS_PROG_MAX,
 } classification_tls_prog_t;
 
 typedef enum {
