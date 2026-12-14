@@ -1441,14 +1441,57 @@ func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
 	//	         └─ / sentinel.log      7.2[t100-t100]
 
 	tree := newWPTree()
-	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	_, redis, files := wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/var/log/sentinel.log", unix.O_RDONLY, wpEntrypoint, wpSentinel))
 
 	wpEvict(tree, wpAt(101), 50*time.Second)
 	require.Len(t, tree.ProcessNodes, 1)
 	assert.Nil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr), "redis-server and its files are too old")
+	assert.True(t, redis.SeenIsEmpty(), "a removed process keeps no seen element, a sample cookie that still points at it is orphaned")
+	assert.True(t, files[0].SeenIsEmpty(), "the nodes of a removed subtree keep no seen element")
 	assert.NotNil(t, wpFindProcess(tree.ProcessNodes, wpSentinel.FileEvent.PathnameStr))
 	requireWPInvariants(t, tree)
+}
+
+// A process node without any seen element, as decoded from an old profile, is evicted with its subtree when none of
+// its nodes carries a tag.
+func TestWorkloadProfile_EvictionRemovesProcessWithoutSeen(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	untagged := &ProcessNode{Process: ProcessInfo{FileEvent: model.FileEvent{PathnameStr: "/usr/bin/untagged"}}}
+	tree.ProcessNodes[0].AppendChild(untagged)
+
+	wpEvict(tree, wpAt(101), 50*time.Second)
+	assert.Nil(t, wpFindProcess(tree.ProcessNodes, "/usr/bin/untagged"), "a process without any image tag is evicted")
+	assert.NotNil(t, wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr))
+	requireWPInvariants(t, tree)
+}
+
+// A process still running, in the process cache with its image and tag, is refreshed at the eviction tick with its
+// lineage, so a parent stays as long as a child runs. The activity below it still follows its own last seen.
+func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+			cache := map[ImageProcessKey]bool{}
+			if running {
+				cache[ImageProcessKey{ImageName: "redis", ImageTag: wpTag1, Filepath: wpRedis.FileEvent.PathnameStr}] = true
+			}
+
+			tree.EvictUnusedNodes(wpAt(1000).Add(-50*time.Second), cache, "redis")
+			if !running {
+				assert.Empty(t, tree.ProcessNodes, "nothing runs: the whole chain is too old")
+				return
+			}
+			require.Len(t, tree.ProcessNodes, 1, "the parent of a running process is kept")
+			redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+			require.NotNil(t, redis, "a running process is kept")
+			assert.Equal(t, []string{wpTag1}, wpTags(tree, &tree.ProcessNodes[0].NodeBase))
+			assert.Nil(t, wpFile(redis, "/data/redis/dump.rdb"), "the activity of a running process follows its own last seen")
+			requireWPInvariants(t, tree)
+		})
+	}
 }
 
 // A parent stays as long as a child is recent enough: its last seen is at least as recent as its children's.

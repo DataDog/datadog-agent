@@ -795,8 +795,7 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 	IsNodeEmpty := pn.NodeBase.EvictImageTag(imageTagID)
 	if IsNodeEmpty {
 		// if we removed the last tag, remove entirely the process node from the tree
-		processes, bytes := processSubtreeSize(pn)
-		return true, processes, bytes
+		return pn.removeSubtree()
 	}
 
 	var removed int64
@@ -880,6 +879,52 @@ func (pn *ProcessNode) EvictImageTag(imageTagID uint64) (bool, int, int64) {
 	return false, removedProcesses, removed
 }
 
+// removeSubtree prepares the removal of the process with its whole subtree: it clears the seen elements of every
+// node of the subtree, so that the references that outlive them, such as the sample cookies, see them as orphaned.
+// Returns true, the number of process nodes of the subtree and their total size.
+func (pn *ProcessNode) removeSubtree() (bool, int, int64) {
+	processes, bytes := processSubtreeSize(pn)
+	pn.clearSubtreeSeen()
+	return true, processes, bytes
+}
+
+// clearSubtreeSeen clears the seen elements of the process and of every node below it.
+func (pn *ProcessNode) clearSubtreeSeen() {
+	pn.clearSeen()
+	for _, file := range pn.Files {
+		file.clearSubtreeSeen()
+	}
+	for _, dns := range pn.DNSNames {
+		dns.clearSeen()
+	}
+	for _, imds := range pn.IMDSEvents {
+		imds.clearSeen()
+	}
+	for _, sock := range pn.Sockets {
+		sock.clearSeen()
+		for _, bind := range sock.Bind {
+			bind.clearSeen()
+		}
+		for _, connect := range sock.Connect {
+			connect.clearSeen()
+		}
+	}
+	for _, scall := range pn.Syscalls {
+		scall.clearSeen()
+	}
+	for _, capabilityNode := range pn.Capabilities {
+		capabilityNode.clearSeen()
+	}
+	for _, device := range pn.NetworkDevices {
+		for _, flow := range device.FlowNodes {
+			flow.clearSeen()
+		}
+	}
+	for _, child := range pn.Children {
+		child.clearSubtreeSeen()
+	}
+}
+
 // refreshFromProcessCache records the image tags of the process that would expire before the given timestamp
 // while an entry of the process cache still runs its binary, with the image and the tag, as seen now. The
 // refresh covers the lineage of the process, to keep a parent at least as recent as its children. The file
@@ -904,6 +949,11 @@ func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsI
 // its parent, the number of process nodes removed, including the process itself, and the bytes freed,
 // including the whole subtree of the process when it has to be removed.
 func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
+	if pn.SeenIsEmpty() {
+		// a process without any image tag, such as one decoded from a profile that has no seen elements, carries
+		// no tag below it either once the tree is synced
+		return pn.removeSubtree()
+	}
 	var evicted int
 	var removed int64
 	for _, imageTagID := range pn.expiredImageTags(before) {
