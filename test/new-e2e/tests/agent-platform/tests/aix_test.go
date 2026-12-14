@@ -6,7 +6,9 @@
 package agentplatform
 
 import (
+	"encoding/binary"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +40,7 @@ const (
 	aixCustomAixConfFile  = aixConfDDir + "/custom_aix.d/conf.yaml"
 	aixCustomJmxConfFile  = aixConfDDir + "/custom_jmx.d/conf.yaml"
 	aixCustomLogsConfFile = aixConfDDir + "/custom_logs.d/conf.yaml"
-	aixHttpCheckConfFile  = aixConfDDir + "/http_check.d/conf.yaml"
+	aixHTTPCheckConfFile  = aixConfDDir + "/http_check.d/conf.yaml"
 
 	aixLogPath    = "/var/log/aix-e2e.log"
 	aixLogService = "aix-e2e"
@@ -48,8 +50,14 @@ const (
 	aixJMXDir      = "/tmp/e2e-jmx"
 	aixJMXJavaFile = aixJMXDir + "/Sleep.java"
 
-	aixTracePath    = "/tmp/aix-e2e-trace.json"
-	aixTraceService = "aix-e2e-trace"
+	aixTraceAgentPort = 8126
+	aixTraceService   = "aix-e2e-trace"
+
+	// dogstatsd stream socket: the default dogstatsd_socket is a datagram
+	// socket, which cannot be dialed over ssh (connect() on a SOCK_DGRAM
+	// socket fails with EPROTOTYPE), so the stream socket is enabled in the
+	// functional configuration
+	aixDogstatsdStreamSocket = "/var/run/datadog/dsd-stream.socket"
 
 	aixAgentBinaryFile = "/opt/datadog-agent/bin/agent/agent"
 )
@@ -153,7 +161,7 @@ func (s *aixFunctionalSuite) SetupSuite() {
 	s.T().Log("writing the functional configuration")
 
 	// http_check: a packaged python check against the fakeintake
-	writeTestFixture(s.T(), s.Env(), "http_check.yaml.tmpl", aixHttpCheckConfFile,
+	writeTestFixture(s.T(), s.Env(), "http_check.yaml.tmpl", aixHTTPCheckConfFile,
 		map[string]any{"URL": s.Env().FakeIntake.URL})
 
 	// a custom python check emitting a metric
@@ -193,9 +201,20 @@ func (s *aixFunctionalSuite) TestMetrics() {
 }
 
 func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
-	s.T().Log("sending a dogstatsd metric and validating it in fakeintake")
-	_, err := s.Env().RemoteHost.Execute(`/opt/freeware/bin/python3.12 -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'aix.custom.metric:123|g', ('127.0.0.1', 8125))"`)
-	require.NoError(s.T(), err, "sending the dogstatsd metric")
+	s.T().Log("sending a dogstatsd metric over the dogstatsd stream socket and validating it in fakeintake")
+	// the stream socket frames each packet with its 4-byte little-endian
+	// length (see the uds listener), unlike the datagram socket or the
+	// newline-framed TCP one
+	payload := []byte("aix.custom.metric:123|g")
+	frame := make([]byte, 4+len(payload))
+	binary.LittleEndian.PutUint32(frame, uint32(len(payload)))
+	copy(frame[4:], payload)
+
+	conn, err := s.Env().RemoteHost.DialUnix(aixDogstatsdStreamSocket)
+	require.NoError(s.T(), err, "dialing the dogstatsd socket")
+	_, err = conn.Write(frame)
+	require.NoError(s.T(), err, "sending the metric")
+	require.NoError(s.T(), conn.Close(), "closing the dogstatsd socket")
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		m, err := s.Env().FakeIntake.Client().FilterMetrics("aix.custom.metric", client.WithMetricValueHigherThan(0))
@@ -220,11 +239,18 @@ func (s *aixFunctionalSuite) TestLogs() {
 
 func (s *aixFunctionalSuite) TestTraces() {
 	s.T().Log("posting a trace to the trace agent intake and validating it in fakeintake")
-	writeTestFixture(s.T(), s.Env(), "trace.json.tmpl", aixTracePath, map[string]any{"Service": aixTraceService})
-	_, err := s.Env().RemoteHost.Execute(fmt.Sprintf(
-		"curl -s -X POST -H 'Content-Type: application/json' -H 'X-Datadog-Trace-Count: 1' --data-binary @%s http://127.0.0.1:8126/v0.4/traces",
-		aixTracePath))
+	// the client dials the trace agent through the ssh connection: no curl
+	// command nor payload file on the host
+	httpClient := s.Env().RemoteHost.NewHTTPClient()
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v0.4/traces", aixTraceAgentPort),
+		strings.NewReader(aixFixture(s.T(), "trace.json.tmpl", map[string]any{"Service": aixTraceService})))
+	require.NoError(s.T(), err, "building the trace request")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Datadog-Trace-Count", "1")
+	resp, err := httpClient.Do(req)
 	require.NoError(s.T(), err, "posting the trace")
+	defer resp.Body.Close()
+	require.Equal(s.T(), http.StatusOK, resp.StatusCode, "the trace intake should accept the trace")
 
 	s.EventuallyWithT(func(c *assert.CollectT) {
 		traces, err := s.Env().FakeIntake.Client().GetTraces()

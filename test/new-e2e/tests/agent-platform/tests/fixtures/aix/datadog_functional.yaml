@@ -1,3 +1,6 @@
-# AIX functional suite: logs collection and live process monitoring
+# AIX functional suite: logs collection, live process monitoring, and the
+# dogstatsd stream socket (the default datagram socket cannot be dialed over
+# ssh: connect() on a SOCK_DGRAM socket fails with EPROTOTYPE)
 logs_enabled: true
 process_config.enabled: true
+dogstatsd_stream_socket: /var/run/datadog/dsd-stream.socket
