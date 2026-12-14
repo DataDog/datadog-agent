@@ -2667,6 +2667,14 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 // The dump of an image tag holds a DNS node only with requests of the image tag: a DNS node without any carries no
 // activity of the image tag.
 func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
+	//	* docker-entrypoint.sh                7.2 7.4
+	//	└─ * redis-server                     7.2 7.4
+	//	   ├─ ? replica.redis.local           7.2 7.4    in the dump of 7.2 only
+	//	   │  └─ A                            7.2
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb                7.4
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
