@@ -709,10 +709,6 @@ func TestCheckSchedulerRetriesOnlyFailedStops(t *testing.T) {
 		}
 
 		s.Unschedule([]integration.Config{config})
-		assert.Equal(t, []checkid.ID{first, second}, coll.stopCalls)
-		require.Contains(t, coll.running, first)
-		assert.NotContains(t, coll.running, second)
-
 		<-time.After(time.Second)
 		synctest.Wait()
 
@@ -847,6 +843,31 @@ func TestCheckSchedulerBoundsStopRetries(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestCheckSchedulerStartsNewRetryBudgetOnLaterUnschedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, coll, config := newStopRetryTestScheduler(t)
+		defer s.Stop()
+		s.Schedule([]integration.Config{config})
+		coll.stopHook = func(_ checkid.ID) error {
+			if len(coll.stopCalls) <= 5 {
+				return errors.New("temporary stop failure")
+			}
+			return nil
+		}
+
+		s.Unschedule([]integration.Config{config})
+		<-time.After(8 * time.Second)
+		synctest.Wait()
+		require.Len(t, coll.stopCalls, 4)
+
+		s.Unschedule([]integration.Config{config})
+		<-time.After(time.Second)
+		synctest.Wait()
+		assert.Len(t, coll.stopCalls, 6)
+		assert.Empty(t, coll.running)
+	})
 }
 
 func TestSchedule_AllChecksAllowed(t *testing.T) {

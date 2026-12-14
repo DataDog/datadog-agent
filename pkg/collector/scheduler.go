@@ -197,7 +197,7 @@ func (s *CheckScheduler) updateTrackedChecks(digest string, remaining []checkid.
 }
 
 func (s *CheckScheduler) queueStopRetry(coll collectorcomp.Component, digest string, id checkid.ID) {
-	if s.pendingStops[id] != nil {
+	if pending := s.pendingStops[id]; pending != nil && pending.timer != nil {
 		return
 	}
 	if s.pendingStops == nil {

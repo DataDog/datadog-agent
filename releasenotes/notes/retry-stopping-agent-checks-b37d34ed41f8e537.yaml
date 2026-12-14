@@ -1,4 +1,4 @@
 ---
 fixes:
   - |
-    The Agent retries transient errors when stopping integration checks, reducing the chance that checks keep running after their configurations are removed or excluded.
+    When an integration check keeps running after a stop error, the Agent retries stopping it.
