@@ -34,7 +34,7 @@ const (
 
 // groupablePackages are the suites supporting listGroupsFlag; the others are
 // not launched just to reject it. KMT deploys CWS as pkg/security, not
-// pkg/security/tests (tasks/kmt.py, kmt_secagent_prepare).
+// pkg/security/tests (bazel/kmt/BUILD.bazel, secagent_testsuite).
 var groupablePackages = regexp.MustCompile(`^pkg/security(/|$)`)
 
 // discoverTestGroups asks a suite how it wants to be partitioned. A nil slice
