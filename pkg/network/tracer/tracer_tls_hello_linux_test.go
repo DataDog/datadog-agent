@@ -464,8 +464,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag, otherCipherTag}, cipherPresent),
 		},
 		{
-			// The same, with a view that has the other handshake's version and group but no cipher suite, as when its
-			// ServerHello was malformed after key_share: only the version tells the handshakes apart.
+			// The same, with a view that has the other handshake's version and group but no cipher suite, so only the
+			// version tells the handshakes apart. parse_server_hello never writes a version without a cipher suite, so
+			// this view is made up to test the version check alone, which matters for real views where only the
+			// version differs: TLS 1.0, 1.1 and 1.2 can negotiate the same CBC suite.
 			name: "View-Of-Another-Handshake-Without-ClientHello-Or-Cipher-Suite",
 			run: func(t *testing.T) uint16 {
 				other := otherHandshakeTLS13Tags
@@ -473,6 +475,15 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 				return otherHandshakeViewWithoutClientHello(t, tr, other)
 			},
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, otherGroupTag}, cipherPresent),
+		},
+		{
+			// The same, with a view that has only another handshake's fatal alert, as a tuple that saw no ClientHello
+			// records when the server rejects that handshake: the connection's completed handshake must not take it.
+			name: "View-Of-Another-Handshake-Without-ClientHello-With-Alert",
+			run: func(t *testing.T) uint16 {
+				return otherHandshakeViewWithoutClientHello(t, tr, netebpf.TLSTags{Alert_description: leakedAlertDescription})
+			},
+			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{leakedAlertTag}, cipherPresent),
 		},
 		{
 			// The leaked protocol stack also has an application layer, set by USM on the decrypted traffic.

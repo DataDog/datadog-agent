@@ -68,7 +68,8 @@ static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
 // The version, cipher suite and key exchange group come from a ServerHello, so they are filled only when `that` has
 // none from another ServerHello: a view of another handshake, such as that of a tuple that saw no ClientHello, must not
-// give a TLS 1.2 connection a TLS 1.3 key exchange group.
+// give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is recorded only before a ServerHello, so it is
+// filled only while `this` has no ServerHello tags: an alert after them is from another handshake.
 static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     if (!this || !that) {
         return;
@@ -89,8 +90,7 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         }
     }
 
-    // Merge alert_description if not already set
-    if (this->alert_description == 0 && that->alert_description != 0) {
+    if (this->alert_description == 0 && this->cipher_suite == 0 && this->chosen_version == 0) {
         this->alert_description = that->alert_description;
     }
 
@@ -102,8 +102,8 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
 // connection has no tags from, told by its ClientHello random, replaces them: a new connection on a reused tuple must
 // not keep the previous one's tags. A view of the same handshake, such as the NAT'd tuple's, or one without a
 // ClientHello, only fills what the connection lacks (see merge_tls_info), so tags the connection already reported are
-// not lost when another view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into map values that clang
-// computes for a merge of two map values.
+// not lost when another view has fewer. Both are copied to the stack, as old verifiers (4.4) reject the pointers into
+// map values that clang computes for a merge of two map values.
 static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapper_t *view) {
     tls_info_t view_tags = view->info;
     __u32 client_random = view->client_random;

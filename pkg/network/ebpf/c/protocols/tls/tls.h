@@ -695,7 +695,7 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
 
         tls_hello_resume_t unused_resume = {0};
         tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, &unused_resume);
-        // Like the cipher suite, the group is published once read, unless the hello is malformed.
+        // The group goes into hello once read; parse_server_hello publishes nothing for a malformed hello.
         hello->key_exchange_group = found.key_exchange_group;
         if (hello_status != TLS_HELLO_PARSED) {
             return hello_status;
@@ -809,8 +809,8 @@ static __always_inline void count_tls_hello_status(tls_hello_status_t status) {
 // A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
 // connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
 // HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello publishes its version,
-// cipher suite and key exchange group (see parse_server_hello). resume is filled if a ClientHello continues in the next segment and its parse
-// can resume there; the outcome is then counted once that segment is parsed.
+// cipher suite and key exchange group (see parse_server_hello). resume is filled if a ClientHello continues in the
+// next segment and its parse can resume there; the outcome is then counted once that segment is parsed.
 static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
