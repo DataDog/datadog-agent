@@ -956,9 +956,14 @@ func (pn *ProcessNode) evictBefore(before time.Time) (bool, int, int64) {
 		// no tag below it either once the tree is synced
 		return pn.removeSubtree()
 	}
+	expired := pn.expiredImageTags(before)
+	if len(expired) == pn.SeenLen() {
+		// once the tree is synced, the nodes below carry only these image tags: they all go, in one walk
+		return pn.removeSubtree()
+	}
 	var evicted int
 	var removed int64
-	for _, imageTagID := range pn.expiredImageTags(before) {
+	for _, imageTagID := range expired {
 		empty, processes, bytes := pn.EvictImageTag(imageTagID)
 		evicted += processes
 		removed += bytes

@@ -1516,8 +1516,8 @@ func TestWorkloadProfile_EvictionRefreshesRunningProcesses(t *testing.T) {
 func TestWorkloadProfile_EvictionRefreshesRunningProcessesOnTheSyncedTree(t *testing.T) {
 	// Only the file holds 7.4 before the tick, redis-server runs under 7.4, with a threshold of 50s at t1000:
 	//
-	//	* docker-entrypoint.sh          7.2[t1-t1]               → 7.4[now-now], above a running process
-	//	└─ * redis-server               7.2[t1-t1]               → 7.4[now-now], gets 7.4 at the sync, then running
+	//	* docker-entrypoint.sh          7.2[t1-t1]               → 7.4[t1-now], above a running process
+	//	└─ * redis-server               7.2[t1-t1]               → 7.4[t1-now], gets 7.4[t1-t1] at the sync, then running
 	//	   └─ / data
 	//	      └─ / redis
 	//	         └─ / dump.rdb          7.2[t1-t1] 7.4[t1-t1]    evicted
@@ -1636,9 +1636,9 @@ func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
 	//	   ├─ & AF_INET                     7.2 7.4      → 7.4
 	//	   │  ├─ > 0.0.0.0:6379             7.2[t1-t1]           evicted
 	//	   │  └─ < 10.0.1.8:6379            7.4[t100-t100]
-	//	   ├─ ? replica.redis.local         7.2 7.4      → 7.4
-	//	   │  ├─ A                          7.2[t1-t1]           evicted
-	//	   │  └─ AAAA                       7.4[t100-t100]
+	//	   ├─ ? replica.redis.local         7.2[t1-t1] 7.4[t100-t100]   → 7.4
+	//	   │  ├─ A                          no seen of its own, stays with the DNS node
+	//	   │  └─ AAAA                       no seen of its own, stays with the DNS node
 	//	   ├─ / data                        7.2 7.4      → 7.4
 	//	   │  └─ / redis                    7.2 7.4      → 7.4
 	//	   │     ├─ / dump.rdb              7.2[t1-t1]           evicted
