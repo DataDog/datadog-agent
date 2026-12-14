@@ -108,6 +108,8 @@ var ErrNoCGroupMountpoint = errors.New("no cgroup mount point found")
 type CGroupFS struct {
 	cGroupMountPoints []string
 	rootCGroupPath    string
+	inCGroupNamespace bool // set once by detectCGroupNamespace
+	procfsMembership  bool // set once by detectCGroupNamespace: checkPidExists may be used
 }
 
 func isRelativeCGroupPath(path string) bool {
@@ -119,6 +121,16 @@ func (cfs *CGroupFS) sysFSCGroupPath(mountpoint, ctrl, path string) string {
 		return filepath.Join(cfs.rootCGroupPath, path)
 	}
 	return filepath.Join(mountpoint, strings.TrimPrefix(ctrl, "name="), path)
+}
+
+// mapsToHost reports whether sysFSCGroupPath turns path into the task's host directory.
+func (cfs *CGroupFS) mapsToHost(path string) bool {
+	if isRelativeCGroupPath(path) {
+		// When rootCGroupPath is set, a path with a leading /.. is joined to it, the
+		// host directory of the namespace root.
+		return cfs.rootCGroupPath != ""
+	}
+	return !cfs.inCGroupNamespace
 }
 
 var defaultCGroupFS *CGroupFS
@@ -143,8 +155,7 @@ func newCGroupFS() *CGroupFS {
 		}
 	}
 
-	// detect the current cgroup path in the pid namespace
-	cfs.detectCurrentCgroupPath(Getpid(), uint32(os.Getpid()))
+	cfs.detectCGroupNamespace(Getpid(), uint32(os.Getpid()))
 
 	return cfs
 }
@@ -188,12 +199,15 @@ func (cfs *CGroupFS) FindCGroupContext(tgid, pid uint32) (containerutils.Contain
 
 		for _, mountpoint := range cfs.cGroupMountPoints {
 			cgroupPath = cfs.sysFSCGroupPath(mountpoint, ctrl, path)
-			// A relative path that resolves to the mount point is our own cgroup.
-			if isRelativeCGroupPath(path) && mountpoint == cgroupPath {
+			switch {
+			case isRelativeCGroupPath(path) && mountpoint == cgroupPath:
+				// A relative path that resolves to the mount point is our own cgroup.
+				// procfs names the mount root for it, so read the agent's list.
 				cgroupPath = cfs.rootCGroupPath
-				// The remapped path needs the agent's list, since procfs names the mount root.
 				exists, err = pidInCGroupProcs(cgroupPath, pid)
-			} else {
+			case !cfs.procfsMembership || !cfs.mapsToHost(path):
+				exists, err = pidInCGroupProcs(cgroupPath, pid)
+			default:
 				exists, err = cfs.checkPidExists(cgroupPath, pid)
 			}
 
@@ -292,6 +306,10 @@ func (cfs *CGroupFS) checkPidExists(cgroupPath string, pid uint32) (bool, error)
 	var member bool
 	err = parseProcControlGroups(pid, pid, func(id, ctrl, path string) (bool, error) {
 		if id != "0" || ctrl != "" {
+			return false, nil
+		}
+		// The task may have moved since FindCGroupContext read its line.
+		if !cfs.mapsToHost(path) {
 			return false, nil
 		}
 		for _, mountpoint := range cfs.cGroupMountPoints {
@@ -410,6 +428,49 @@ func isInCGroupNamespace(pid uint32) (bool, error) {
 	}
 
 	return false, nil
+}
+
+// cgroupNSDiffersFromHost reports whether pid's cgroup namespace is not the host
+// init's, or whether either namespace cannot be read.
+func cgroupNSDiffersFromHost(pid uint32) bool {
+	own, err := os.Readlink(kernel.HostProc(strconv.FormatUint(uint64(pid), 10), "ns", "cgroup"))
+	if err != nil {
+		return true
+	}
+	host, err := os.Readlink(kernel.HostProc("1", "ns", "cgroup"))
+	return err != nil || own != host
+}
+
+// detectCGroupNamespace detects the current cgroup path in the pid namespace, and
+// whether the agent runs in a cgroup namespace. An unreadable link counts as one.
+// The procfs check is used only when the mount is the agent's own view.
+func (cfs *CGroupFS) detectCGroupNamespace(currentPid, currentNSPid uint32) {
+	cfs.detectCurrentCgroupPath(currentPid, currentNSPid)
+	cfs.inCGroupNamespace = cfs.rootCGroupPath != "" || cgroupNSDiffersFromHost(currentPid)
+	cfs.procfsMembership = cfs.mountListsAgent(currentPid, currentNSPid)
+}
+
+// mountListsAgent reports whether the agent's own cgroup, found from its 0:: line
+// under a mount point (or under rootCGroupPath in a namespace), lists the agent.
+func (cfs *CGroupFS) mountListsAgent(currentPid, currentNSPid uint32) bool {
+	var listed bool
+	_ = parseProcControlGroups(currentPid, currentPid, func(id, ctrl, path string) (bool, error) {
+		if id != "0" || ctrl != "" {
+			return false, nil
+		}
+		for _, mountpoint := range cfs.cGroupMountPoints {
+			dir := filepath.Join(mountpoint, path)
+			if cfs.rootCGroupPath != "" {
+				dir = filepath.Join(cfs.rootCGroupPath, path)
+			}
+			if ok, err := pidInCGroupProcs(dir, currentNSPid); err == nil && ok {
+				listed = true
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return listed
 }
 
 // DetectCurrentCgroupPath returns the cgroup path of the current process

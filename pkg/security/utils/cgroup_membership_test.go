@@ -10,6 +10,7 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -31,49 +32,200 @@ func TestFindCGroupContextWithoutReadingV2ProcessList(t *testing.T) {
 	writeFile(t, filepath.Join(mount, "a", "cgroup.type"), "domain\n")
 	writeFile(t, filepath.Join(proc, "100", "status"), "Name:\ttest\nState:\tS (sleeping)\nTgid:\t100\nThreads:\t1\n")
 	writeFile(t, filepath.Join(proc, "100", "task", "100", "cgroup"), "0::/a\n")
-	cfs := &CGroupFS{cGroupMountPoints: []string{mount}}
+	cfs := &CGroupFS{cGroupMountPoints: []string{mount}, procfsMembership: true}
 	_, _, got, err := cfs.FindCGroupContext(100, 100)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(mount, "a"), got)
 }
 
-func TestFindCGroupContextRelativePathAtMount(t *testing.T) {
+// namespaceFixture fakes /proc and a host cgroup mount for an agent whose cgroup
+// namespace root is <mount>/a/b, and writes task 100 with the given Tgid and cgroup file.
+func namespaceFixture(t *testing.T, tgid, cgroupFile string) (*CGroupFS, string) {
 	root := t.TempDir()
-	proc := filepath.Join(root, "proc")
-	kernel.WithFakeProcFS(t, proc)
+	kernel.WithFakeProcFS(t, filepath.Join(root, "proc"))
 	mount := filepath.Join(root, "cgroup")
-	agentCgroup := filepath.Join(mount, "a", "b")
-	writeFile(t, filepath.Join(mount, "cgroup.procs"), "100\n")
-	writeFile(t, filepath.Join(agentCgroup, "cgroup.type"), "domain\n")
-	writeFile(t, StatusPath(100), "State:\tS\nTgid:\t100\nThreads:\t1\n")
-	writeFile(t, CgroupTaskPath(100, 100), "0::/../..\n")
-	cfs := &CGroupFS{cGroupMountPoints: []string{mount}, rootCGroupPath: agentCgroup}
+	writeFile(t, StatusPath(100), "State:\tS\nTgid:\t"+tgid+"\nThreads:\t1\n")
+	writeFile(t, CgroupTaskPath(100, 100), cgroupFile)
+	return &CGroupFS{cGroupMountPoints: []string{mount}, rootCGroupPath: filepath.Join(mount, "a", "b"), inCGroupNamespace: true, procfsMembership: true}, mount
+}
+
+func TestFindCGroupContextRelativePathAtMount(t *testing.T) {
 	t.Run("listed in agent cgroup", func(t *testing.T) {
-		writeFile(t, filepath.Join(agentCgroup, "cgroup.procs"), "100\n")
+		cfs, mount := namespaceFixture(t, "100", "0::/../..\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.procs"), "100\n")
+		writeFile(t, filepath.Join(mount, "cgroup.procs"), "100\n")
 		_, context, path, err := cfs.FindCGroupContext(100, 100)
 		require.NoError(t, err)
-		require.Equal(t, agentCgroup, path)
+		require.Equal(t, cfs.rootCGroupPath, path)
 		require.Equal(t, "/a/b", string(context.CGroupID))
 	})
 	t.Run("not listed in agent cgroup", func(t *testing.T) {
-		writeFile(t, filepath.Join(agentCgroup, "cgroup.procs"), "")
+		cfs, mount := namespaceFixture(t, "100", "0::/../..\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.procs"), "")
+		writeFile(t, filepath.Join(mount, "cgroup.procs"), "100\n")
 		_, _, _, err := cfs.FindCGroupContext(100, 100)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("host root list is not read", func(t *testing.T) {
-		rootList := filepath.Join(mount, "cgroup.procs")
-		require.NoError(t, os.Remove(rootList))
-		require.NoError(t, os.Mkdir(rootList, 0o755))
+		cfs, mount := namespaceFixture(t, "100", "0::/../..\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.procs"), "")
+		require.NoError(t, os.MkdirAll(filepath.Join(mount, "cgroup.procs"), 0o755))
 		_, _, _, err := cfs.FindCGroupContext(100, 100)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("host root task is not attributed to agent", func(t *testing.T) {
-		const hostRootPid = 101
-		writeFile(t, StatusPath(hostRootPid), "State:\tS\nTgid:\t101\nThreads:\t1\n")
-		writeFile(t, CgroupTaskPath(hostRootPid, hostRootPid), "0::/../..\n")
-		got, err := cfs.checkPidExists(agentCgroup, hostRootPid)
+		cfs, _ := namespaceFixture(t, "100", "0::/../..\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.type"), "domain\n")
+		got, err := cfs.checkPidExists(cfs.rootCGroupPath, 100)
 		require.NoError(t, err)
 		require.False(t, got)
+	})
+}
+
+func TestFindCGroupContextInCGroupNamespace(t *testing.T) {
+	t.Run("plain path reads host list", func(t *testing.T) {
+		// As on main, a path without "/.." is joined to the host mount, whose list
+		// does not hold the task.
+		cfs, mount := namespaceFixture(t, "100", "0::/x\n")
+		writeFile(t, filepath.Join(mount, "x", "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(mount, "x", "cgroup.procs"), "")
+		_, _, _, err := cfs.FindCGroupContext(100, 100)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+	t.Run("relative path listed", func(t *testing.T) {
+		cfs, mount := namespaceFixture(t, "100", "0::/../y\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.procs"), "100\n")
+		_, _, path, err := cfs.FindCGroupContext(100, 100)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(mount, "a", "y"), path)
+	})
+	t.Run("relative path not listed", func(t *testing.T) {
+		cfs, mount := namespaceFixture(t, "90", "0::/../y\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.procs"), "90\n")
+		_, _, _, err := cfs.FindCGroupContext(100, 100)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+	t.Run("relative path keeps procfs check", func(t *testing.T) {
+		cfs, mount := namespaceFixture(t, "100", "0::/../y\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
+		_, _, path, err := cfs.FindCGroupContext(100, 100)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(mount, "a", "y"), path)
+	})
+	t.Run("no namespace keeps procfs check", func(t *testing.T) {
+		cfs, mount := namespaceFixture(t, "100", "0::/x\n")
+		cfs.rootCGroupPath, cfs.inCGroupNamespace = "", false
+		writeFile(t, filepath.Join(mount, "x", "cgroup.type"), "domain\n")
+		_, _, path, err := cfs.FindCGroupContext(100, 100)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(mount, "x"), path)
+	})
+}
+
+func TestFindCGroupContextDetectsNamespace(t *testing.T) {
+	const agentPid = 4242
+	// setup fakes /proc with the host init's cgroup namespace link, the agent's
+	// link and cgroup file when given, and a host cgroup /x that does not list task 100.
+	setup := func(t *testing.T, agentNS, agentCgroupFile, taskCgroupFile string) (*CGroupFS, string, string) {
+		root := t.TempDir()
+		proc := filepath.Join(root, "proc")
+		kernel.WithFakeProcFS(t, proc)
+		mount := filepath.Join(root, "cgroup")
+		require.NoError(t, os.MkdirAll(filepath.Join(proc, "1", "ns"), 0o755))
+		require.NoError(t, os.Symlink("cgroup:[1]", filepath.Join(proc, "1", "ns", "cgroup")))
+		if agentNS != "" {
+			agentNSDir := filepath.Join(proc, strconv.Itoa(agentPid), "ns")
+			require.NoError(t, os.MkdirAll(agentNSDir, 0o755))
+			require.NoError(t, os.Symlink(agentNS, filepath.Join(agentNSDir, "cgroup")))
+		}
+		if agentCgroupFile != "" {
+			writeFile(t, CgroupTaskPath(agentPid, agentPid), agentCgroupFile)
+		}
+		writeFile(t, StatusPath(100), "State:\tS\nTgid:\t100\nThreads:\t1\n")
+		writeFile(t, CgroupTaskPath(100, 100), taskCgroupFile)
+		writeFile(t, filepath.Join(mount, "x", "cgroup.type"), "domain\n")
+		return &CGroupFS{cGroupMountPoints: []string{mount}}, mount, root
+	}
+	notFound := func(t *testing.T, cfs *CGroupFS) {
+		t.Helper()
+		cfs.detectCGroupNamespace(agentPid, agentPid)
+		require.Empty(t, cfs.rootCGroupPath)
+		_, _, _, err := cfs.FindCGroupContext(100, 100)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	for _, tc := range []struct {
+		name, agentNS, agentCgroupFile string
+		agentListed                    bool // <mount>/sub lists the agent
+	}{
+		{"not at namespace root", "cgroup:[2]", "0::/sub\n", true},
+		{"agent cgroup file unreadable", "cgroup:[2]", "", true},
+		{"agent pid in no list", "cgroup:[2]", "0::/\n", false},
+		{"namespace link unreadable", "", "0::/sub\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfs, mount, _ := setup(t, tc.agentNS, tc.agentCgroupFile, "0::/x\n")
+			writeFile(t, filepath.Join(mount, "x", "cgroup.procs"), "")
+			if tc.agentListed {
+				writeFile(t, filepath.Join(mount, "sub", "cgroup.procs"), strconv.Itoa(agentPid)+"\n")
+			}
+			notFound(t, cfs)
+		})
+	}
+	t.Run("relative path without namespace root", func(t *testing.T) {
+		// With no rootCGroupPath, a path with a leading /.. names a directory on
+		// the agent's own root filesystem.
+		cfs, mount, root := setup(t, "cgroup:[2]", "0::/sub\n", "")
+		writeFile(t, filepath.Join(mount, "sub", "cgroup.procs"), strconv.Itoa(agentPid)+"\n")
+		agentFSDir := filepath.Join(root, "agentfs", "x")
+		writeFile(t, CgroupTaskPath(100, 100), "0::/.."+agentFSDir+"\n")
+		writeFile(t, filepath.Join(agentFSDir, "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(agentFSDir, "cgroup.procs"), "")
+		notFound(t, cfs)
+	})
+	t.Run("relative path in host namespace", func(t *testing.T) {
+		// The links read equal and procfs is on, but a path with a leading /.. has
+		// no rootCGroupPath to join, as with 0::/../sys/fs/cgroup/system.slice.
+		cfs, mount, root := setup(t, "cgroup:[1]", "0::/sub\n", "")
+		writeFile(t, filepath.Join(mount, "sub", "cgroup.procs"), strconv.Itoa(agentPid)+"\n")
+		agentFSDir := filepath.Join(root, "agentfs", "sys", "fs", "cgroup", "system.slice")
+		writeFile(t, CgroupTaskPath(100, 100), "0::/.."+agentFSDir+"\n")
+		writeFile(t, filepath.Join(agentFSDir, "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(agentFSDir, "cgroup.procs"), "")
+		notFound(t, cfs)
+		require.True(t, cfs.procfsMembership)
+	})
+	t.Run("task moved between reads", func(t *testing.T) {
+		// The caller checks host /a/y from /../y; the re-read line /a/y is really
+		// host /a/b/a/y, below the namespace root.
+		cfs, mount := namespaceFixture(t, "100", "0::/a/y\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
+		got, err := cfs.checkPidExists(filepath.Join(mount, "a", "y"), 100)
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+	t.Run("mount not agent's view", func(t *testing.T) {
+		cfs, mount, _ := setup(t, "cgroup:[1]", "0::/sub\n", "0::/x\n")
+		writeFile(t, filepath.Join(mount, "x", "cgroup.procs"), "")
+		writeFile(t, filepath.Join(mount, "sub", "cgroup.procs"), "1\n")
+		notFound(t, cfs)
+	})
+	t.Run("agent cgroup list unreadable", func(t *testing.T) {
+		cfs, mount, _ := setup(t, "cgroup:[1]", "0::/sub\n", "0::/x\n")
+		writeFile(t, filepath.Join(mount, "x", "cgroup.procs"), "")
+		notFound(t, cfs)
+	})
+	t.Run("host namespace keeps procfs check", func(t *testing.T) {
+		cfs, mount, _ := setup(t, "cgroup:[1]", "0::/sub\n", "0::/x\n")
+		writeFile(t, filepath.Join(mount, "sub", "cgroup.procs"), strconv.Itoa(agentPid)+"\n")
+		cfs.detectCGroupNamespace(agentPid, agentPid)
+		_, _, path, err := cfs.FindCGroupContext(100, 100)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(mount, "x"), path)
 	})
 }
 
