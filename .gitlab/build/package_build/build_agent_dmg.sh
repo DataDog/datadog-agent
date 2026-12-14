@@ -209,6 +209,9 @@ if [ "${SIGN:-false}" = true ]; then
         exit 1
     fi
     pkgutil --expand-full "${OCI_PKGS[0]}" "$OCI_WORK_DIR/pkg"
+    OCI_PKG_DIR="$OCI_WORK_DIR/pkg-only"
+    mkdir -p "$OCI_PKG_DIR"
+    cp "${OCI_PKGS[0]}" "$OCI_PKG_DIR/"
     hdiutil detach "$OCI_DMG_MOUNT"
     OCI_PAYLOAD="$OCI_WORK_DIR/pkg/datadog-agent-core.pkg/Payload"
     if [ ! -d "$OCI_PAYLOAD" ]; then
@@ -236,7 +239,11 @@ if [ "${SIGN:-false}" = true ]; then
     OCI_ARCHIVE="$OMNIBUS_PACKAGE_DIR/datadog-agent-$PACKAGE_VERSION-darwin-$OCI_ARCH.oci.tar"
     datadog-package create --version "$PACKAGE_VERSION" --package datadog-agent --os darwin --arch "$OCI_ARCH" \
         --archive --archive-path "$OCI_ARCHIVE" "$OCI_PAYLOAD/"
-    ls -l "$OCI_ARCHIVE"
+    # A second package carries the notarized .pkg itself, the way the Windows package carries the MSI.
+    OCI_PKG_ARCHIVE="$OMNIBUS_PACKAGE_DIR/datadog-agent-$PACKAGE_VERSION-darwin-$OCI_ARCH-pkg.oci.tar"
+    datadog-package create --version "$PACKAGE_VERSION" --package datadog-agent --os darwin --arch "$OCI_ARCH" \
+        --archive --archive-path "$OCI_PKG_ARCHIVE" "$OCI_PKG_DIR/"
+    ls -l "$OCI_ARCHIVE" "$OCI_PKG_ARCHIVE"
     printf "\033[0Ksection_end:%s:oci_package\r\033[0K\n" "$(date +%s)"
 fi
 
