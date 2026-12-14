@@ -16,6 +16,10 @@ import (
 	"testing"
 )
 
+func isBazelTest() bool {
+	return os.Getenv("TEST_SRCDIR") != "" || os.Getenv("RUNFILES_DIR") != "" || os.Getenv("RUNFILES_MANIFEST_FILE") != ""
+}
+
 func runfilePath(t *testing.T, envVar string) string {
 	t.Helper()
 	rel := os.Getenv(envVar)
@@ -51,6 +55,9 @@ func minLoadVaddr(t *testing.T, path string) uint64 {
 }
 
 func TestLowVaddrExecPatched(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //deps/patchelf:patchelf_test)")
+	}
 	origMin := minLoadVaddr(t, runfilePath(t, "ORIG_BIN"))
 	patched := runfilePath(t, "PATCHED_BIN")
 	wantRpath := os.Getenv("EXPECTED_RPATH")
