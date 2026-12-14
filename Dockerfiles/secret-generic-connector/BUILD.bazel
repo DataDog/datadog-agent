@@ -20,6 +20,7 @@ image_layer(
     srcs = {"/secret-generic-connector": ":secret-generic-connector"},
     default_metadata = file_metadata(mode = "0755"),
     include_runfiles = False,
+    tags = ["no-remote-exec"],
 )
 
 image_manifest(
@@ -36,6 +37,7 @@ image_manifest(
     layers = [":layer"],
     stamp = "force",  # expands BUILD_TIMESTAMP_RFC3339 even without --stamp
     stamp_created = "enabled",
+    tags = ["no-remote"],
     target_compatible_with = ["@platforms//os:linux"],
     user = "1000",
 )
