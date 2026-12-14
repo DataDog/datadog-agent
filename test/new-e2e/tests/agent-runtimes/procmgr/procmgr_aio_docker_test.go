@@ -110,7 +110,7 @@ func TestProcmgrAIODockerSuite(t *testing.T) {
 	e2e.Run(t, &procmgrAIODockerSuite{}, e2e.WithProvisioner(awsdocker.Provisioner()))
 }
 
-// BeforeTest starts the opt-in container again when an earlier test stopped it.
+// BeforeTest starts the suite container again when an earlier test stopped it.
 func (s *procmgrAIODockerSuite) BeforeTest(suiteName, testName string) {
 	s.BaseSuite.BeforeTest(suiteName, testName)
 	if s.containerStatus(s.T()) == "running" {
@@ -1210,6 +1210,13 @@ func (s *procmgrAIODockerSuite) TestOptInEntrypointRunsProcmgrd() {
 
 	t := s.T()
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
+				t.Logf("logs for %s:\n%s", name, logs)
+			}
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
 		shSingleQuote(name),
@@ -1225,6 +1232,38 @@ func (s *procmgrAIODockerSuite) TestOptInEntrypointRunsProcmgrd() {
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
 		assert.Equal(c, "dd-procmgrd", comm, "ENTRYPOINT=procmgr-all-in-one should exec dd-procmgrd")
+	}, 2*time.Minute, 2*time.Second)
+}
+
+// The rollback path: ENTRYPOINT=s6-all-in-one must keep s6 as the supervisor.
+func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
+	image := s.agentImage(s.T())
+	name := "aio-rollback-entrypoint"
+
+	t := s.T()
+	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
+				t.Logf("logs for %s:\n%s", name, logs)
+			}
+		}
+	})
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s -e ENTRYPOINT=s6-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		svscan := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx s6-svscan /proc/[0-9]*/comm 2>/dev/null >/dev/null && echo yes || echo no'"))
+		assert.Equal(c, "yes", svscan, "ENTRYPOINT=s6-all-in-one should run s6-svscan")
+		procmgr := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx dd-procmgrd /proc/[0-9]*/comm 2>/dev/null >/dev/null && echo yes || echo no'"))
+		assert.Equal(c, "no", procmgr, "ENTRYPOINT=s6-all-in-one should not run dd-procmgrd")
 	}, 2*time.Minute, 2*time.Second)
 }
 
