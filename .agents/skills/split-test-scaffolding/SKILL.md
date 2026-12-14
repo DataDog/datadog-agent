@@ -141,7 +141,10 @@ compile it. After the rename gazelle moves it, and its deps, into the `go_test`.
 
 ### Motivation
 
-Test scaffolding in the Bazel graph of shipped libraries (license inventory, SBOM). One package per PR.
+An audit of open source licenses found chokepoints in the dependency graph where libraries mixed
+functional and test code. That is both inefficient at build time and leads to false attribution of
+the dependencies that go into the product (impacting SBOMs). This PR is part of the automated cleanup
+process, one package per PR.
 
 ### Describe how you validated your changes
 
