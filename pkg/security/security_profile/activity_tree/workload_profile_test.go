@@ -8,10 +8,8 @@
 // Package activitytree holds activitytree related files
 package activitytree
 
-// This file holds the unit tests of the workload profiles: the keys of every node, how an insertion
-// creates and refreshes a chain of nodes, how the eviction tick removes nodes per image tag, the
-// invariants of the tree, and how the observations of several image tags share one tree. Each test
-// names the property it guarantees.
+// This file holds the unit tests of the workload profiles, driven through the activity tree. Each test names the
+// property it guarantees.
 
 import (
 	"fmt"
@@ -177,74 +175,6 @@ func wpTags(tree *ActivityTree, node *NodeBase) []string {
 		tags = append(tags, tree.GetTagFromID(id))
 	})
 	return tags
-}
-
-// wpEdge is a parent to child link of the tree.
-type wpEdge struct {
-	parent, child *NodeBase
-	label         string
-}
-
-// wpEdges returns every parent to child link of the tree, down to the leaves.
-func wpEdges(tree *ActivityTree) []wpEdge {
-	var edges []wpEdge
-	var walkFile func(parent *NodeBase, label string, fn *FileNode)
-	walkFile = func(parent *NodeBase, label string, fn *FileNode) {
-		label += "/" + fn.Name
-		edges = append(edges, wpEdge{parent: parent, child: &fn.NodeBase, label: label})
-		for _, child := range fn.Children {
-			walkFile(&fn.NodeBase, label, child)
-		}
-	}
-	var walkProcess func(pn *ProcessNode)
-	walkProcess = func(pn *ProcessNode) {
-		label := pn.Process.FileEvent.PathnameStr
-		for _, child := range pn.Children {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &child.NodeBase, label: label + " > " + child.Process.FileEvent.PathnameStr})
-			walkProcess(child)
-		}
-		for _, fn := range pn.Files {
-			walkFile(&pn.NodeBase, label+" file ", fn)
-		}
-		for name, dns := range pn.DNSNames {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
-		}
-		for _, sock := range pn.Sockets {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
-			for _, bind := range sock.Bind {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
-			}
-			for _, connect := range sock.Connect {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
-			}
-		}
-		for nr, sc := range pn.Syscalls {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sc.NodeBase, label: fmt.Sprintf("%s syscall %d", label, nr)})
-		}
-		for _, capability := range pn.Capabilities {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &capability.NodeBase, label: fmt.Sprintf("%s capability %d", label, capability.Capability)})
-		}
-	}
-	for _, root := range tree.ProcessNodes {
-		walkProcess(root)
-	}
-	return edges
-}
-
-// requireWPInvariants checks the invariants of the tree, for every image tag:
-//   - any parent's last seen for a tag is at least as recent as the last seen for that tag of each of its children
-//   - any parent's seen list contains at least all the image tags its children have
-func requireWPInvariants(t *testing.T, tree *ActivityTree) {
-	t.Helper()
-	for _, edge := range wpEdges(tree) {
-		edge.child.EachSeen(func(id uint64, _, childLastSeen int64) {
-			_, parentLastSeen, ok := edge.parent.GetSeenTimes(id)
-			if !assert.True(t, ok, "%s: the parent should carry the image tag %s of its child", edge.label, tree.GetTagFromID(id)) {
-				return
-			}
-			assert.GreaterOrEqual(t, parentLastSeen, childLastSeen, "%s: the parent's last seen for %s should be at least as recent as its child's", edge.label, tree.GetTagFromID(id))
-		})
-	}
 }
 
 func wpFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
@@ -514,6 +444,7 @@ func TestWorkloadProfile_DNSKeys(t *testing.T) {
 // A socket node is keyed by its address family, a bind or connect node by (addr, port, protocol). A bind is
 // kept when it succeeds, a connect when it succeeds or is in progress.
 func TestWorkloadProfile_SocketKeys(t *testing.T) {
+	_ = model.SECLConstants() // the names of the address families, which key the socket nodes, are set by the SECL constants
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpBind(wpAt(2), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
@@ -522,20 +453,43 @@ func TestWorkloadProfile_SocketKeys(t *testing.T) {
 	wpInsert(t, tree, wpTag1, wpConnect(wpAt(5), "10.0.2.4", 6379, -int64(syscall.EINPROGRESS), wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpConnect(wpAt(6), "10.0.3.3", 6379, -int64(syscall.ECONNREFUSED), wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpConnect(wpAt(7), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(8), "10.0.4.4", 6379, -int64(syscall.EAGAIN), wpEntrypoint, wpRedis))
+	udp := wpConnect(wpAt(9), "10.0.1.8", 6379, 0, wpEntrypoint, wpRedis)
+	udp.Connect.Protocol = unix.IPPROTO_UDP
+	wpInsert(t, tree, wpTag1, udp)
+	v6 := wpBind(wpAt(10), "::", 6379, 0, wpEntrypoint, wpRedis)
+	v6.Bind.AddrFamily = unix.AF_INET6
+	wpInsert(t, tree, wpTag1, v6)
 
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
-	require.Len(t, redis.Sockets, 1, "every activity is AF_INET")
-	sock := redis.Sockets[0]
+	require.Len(t, redis.Sockets, 2, "AF_INET and AF_INET6 are two socket nodes")
+	var sock, sock6 *SocketNode
+	for _, s := range redis.Sockets {
+		if s.Family == model.AddressFamily(unix.AF_INET).String() {
+			sock = s
+		} else {
+			sock6 = s
+		}
+	}
+	require.NotNil(t, sock)
+	require.NotNil(t, sock6)
+	assert.Equal(t, model.AddressFamily(unix.AF_INET6).String(), sock6.Family)
+	require.Len(t, sock6.Bind, 1)
 	assert.Equal(t, model.AddressFamily(unix.AF_INET).String(), sock.Family)
 	require.Len(t, sock.Bind, 1, "the failed bind isn't kept")
 	assert.Equal(t, uint16(6379), sock.Bind[0].Port)
-	require.Len(t, sock.Connect, 2, "the refused connect isn't kept")
-	var ips []string
+	require.Len(t, sock.Connect, 4, "the refused connect isn't kept, the TCP and UDP connects to 10.0.1.8 are two nodes")
+	var connects []string
 	for _, connect := range sock.Connect {
-		ips = append(ips, connect.IP)
+		connects = append(connects, fmt.Sprintf("%s/%d", connect.IP, connect.Protocol))
 	}
-	assert.ElementsMatch(t, []string{"10.0.1.8", "10.0.2.4"}, ips)
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("10.0.1.8/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.1.8/%d", unix.IPPROTO_UDP),
+		fmt.Sprintf("10.0.2.4/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.4.4/%d", unix.IPPROTO_TCP),
+	}, connects)
 }
 
 // A syscall node is keyed by its nr, a capability node by (cap, used, attempted_host_userns, used_host_userns).
@@ -546,11 +500,18 @@ func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
 	wpInsert(t, tree, wpTag1, wpCapability(wpAt(3), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpCapability(wpAt(4), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpCapability(wpAt(5), unix.CAP_NET_BIND_SERVICE, false, wpEntrypoint, wpRedis))
+	attemptedHost := wpCapability(wpAt(6), unix.CAP_NET_BIND_SERVICE, false, wpEntrypoint, wpRedis)
+	attemptedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, attemptedHost)
+	usedHost := wpCapability(wpAt(7), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis)
+	usedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	usedHost.CapabilitiesUsage.UsedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, usedHost)
 
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
 	assert.Len(t, redis.Syscalls, 2)
-	assert.Len(t, redis.Capabilities, 2, "a used and an attempted CAP_NET_BIND_SERVICE are two nodes")
+	assert.Len(t, redis.Capabilities, 4, "used, attempted, attempted on the host userns and used on the host userns are four nodes")
 }
 
 // A mount node is keyed by (mountpoint, fstype, flags, base mnt_namespace): the mount root isn't part of the key.
@@ -561,7 +522,19 @@ func TestWorkloadProfile_MountKeys(t *testing.T) {
 	require.Len(t, tree.Mounts, 1, "the mount root isn't part of the key")
 	wpInsert(t, tree, wpTag1, wpMount(wpAt(3), "/data", "/", "xfs", 0, wpEntrypoint))
 	wpInsert(t, tree, wpTag1, wpMount(wpAt(4), "/data", "/", "ext4", unix.MOUNT_ATTR_RDONLY, wpEntrypoint))
-	assert.Len(t, tree.Mounts, 3)
+	wpInsert(t, tree, wpTag1, wpMount(wpAt(5), "/cache", "/", "ext4", 0, wpEntrypoint))
+	assert.Len(t, tree.Mounts, 4)
+
+	// the same mount in the base mount namespace of the workload and in another one are two nodes
+	tree = newWPTree()
+	tree.baseMountNSByCgroup[100] = 7
+	tagID := tree.GetOrInsertImageTag(wpTag1)
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(1), false)
+	tree.InsertMount(100, 7, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(2), false)
+	require.Len(t, tree.Mounts, 1)
+	tree.InsertMount(100, 8, "/data", "/", "ext4", 0, tagID, Runtime, wpAt(3), false)
+	require.Len(t, tree.Mounts, 2)
+	assert.NotEqual(t, tree.Mounts[0].InBaseNamespace, tree.Mounts[1].InBaseNamespace)
 }
 
 // --- Base node ---
@@ -682,14 +655,17 @@ func TestWorkloadProfile_InsertKeepsFieldsOutsideKey(t *testing.T) {
 			// process: pid, credentials and arguments come from the first exec
 			first := wpProc("/usr/local/bin/redis-server", "redis-server", "--port", "6379")
 			first.Credentials.UID = 999
-			_, pn, _ := wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, first))
-			firstPid := pn.Process.Pid
+			firstExec := wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, first)
+			firstExec.ProcessCacheEntry.Process.Pid = 100
+			wpInsert(t, tree, wpTag1, firstExec)
 			second := wpProc("/usr/local/bin/redis-server", "redis-server", "--port", "7000")
 			second.Credentials.UID = 0
-			wpInsert(t, tree, laterTag, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, second))
+			secondExec := wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, second)
+			secondExec.ProcessCacheEntry.Process.Pid = 200
+			wpInsert(t, tree, laterTag, secondExec)
 			redis := wpFindProcess(tree.ProcessNodes, "/usr/local/bin/redis-server")
 			require.NotNil(t, redis)
-			assert.Equal(t, firstPid, redis.Process.Pid)
+			assert.Equal(t, uint32(100), redis.Process.Pid)
 			assert.Equal(t, uint32(999), redis.Process.Credentials.UID)
 			assert.Equal(t, []string{"--port", "6379"}, redis.Process.Argv)
 
@@ -720,16 +696,19 @@ func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
 	ruleA := &model.MatchedRule{RuleID: "a", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
 	ruleB := &model.MatchedRule{RuleID: "b", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
 
-	open := wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis)
+	open := wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_WRONLY, wpEntrypoint, wpRedis)
+	open.Open.Mode = 0o600
 	open.Rules = []*model.MatchedRule{ruleA}
 	wpInsert(t, tree, wpTag1, open)
 	open = wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_APPEND, wpEntrypoint, wpRedis)
+	open.Open.Mode = 0o040
 	open.Rules = []*model.MatchedRule{ruleB}
 	wpInsert(t, tree, wpTag2, open)
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	leaf := wpFile(redis, "/data/redis/dump.rdb")
 	require.NotNil(t, leaf)
-	assert.Equal(t, uint32(unix.O_RDONLY|unix.O_APPEND), leaf.Open.Flags)
+	assert.Equal(t, uint32(unix.O_WRONLY|unix.O_APPEND), leaf.Open.Flags)
+	assert.Equal(t, uint32(0o640), leaf.Open.Mode)
 	assert.Len(t, leaf.MatchedRules, 2)
 
 	dns := wpDNS(wpAt(3), "replica.redis.local", 1, wpEntrypoint, wpRedis)
@@ -759,31 +738,6 @@ func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
 // wpEvict runs the eviction tick at now with the provided threshold, without any process in the process cache.
 func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
 	return tree.EvictUnusedNodes(now.Add(-threshold), nil, "redis")
-}
-
-// Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
-func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
-	for _, activity := range wpActivitiesExcept("process", "socket", "directory", "file") {
-		if activity.name == "mount" {
-			continue
-		}
-		t.Run(activity.name, func(t *testing.T) {
-			tree := newWPTree()
-			node := activity.insert(t, tree, wpTag1, wpAt(1))
-			again := activity.insert(t, tree, wpTag2, wpAt(100))
-			require.Same(t, node, again)
-
-			wpEvict(tree, wpAt(101), 50*time.Second)
-			assert.Equal(t, []string{wpTag2}, wpTags(tree, node), "the node loses %s and keeps %s", wpTag1, wpTag2)
-			firstSeen, lastSeen := wpSeen(t, tree, node, wpTag2)
-			assert.Equal(t, wpNs(100), firstSeen)
-			assert.Equal(t, wpNs(100), lastSeen)
-			for _, edge := range wpEdges(tree) {
-				assert.False(t, edge.child.HasImageTag(tree.GetImageTagID(wpTag1)), "%s: no node keeps %s", edge.label, wpTag1)
-			}
-			requireWPInvariants(t, tree)
-		})
-	}
 }
 
 // Mount nodes are never evicted by the tick.

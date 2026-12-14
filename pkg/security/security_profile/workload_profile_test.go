@@ -8,27 +8,19 @@
 // Package securityprofile holds security profiles related files
 package securityprofile
 
-// This file holds the functional tests of the workload profiles, driven through the security profile
-// manager: one profile per image name x image tag
-// with its header, one security profile per image name holding every profile of the image, the
-// eviction tick, the per tag anomaly cooldown, and the activity dumps sent to the backend, one per
-// profile.
+// This file holds the functional tests of the workload profiles, driven through the security profile manager.
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
-	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
-	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
-	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 )
 
 const (
@@ -37,31 +29,8 @@ const (
 	wpHost = "wp-host"
 )
 
-// wpDump is an activity dump the manager sent to the backend.
-type wpDump struct {
-	imageName string
-	imageTag  string
-	header    map[string]any
-	dump      *adproto.SecDump
-}
-
-type wpDumpHandler struct {
-	t     *testing.T
-	dumps []wpDump
-}
-
-func (h *wpDumpHandler) HandleActivityDump(imageName string, imageTag string, header []byte, data []byte) error {
-	dump := &adproto.SecDump{}
-	require.NoError(h.t, dump.UnmarshalVT(data))
-	var decodedHeader map[string]any
-	require.NoError(h.t, json.Unmarshal(header, &decodedHeader))
-	h.dumps = append(h.dumps, wpDump{imageName: imageName, imageTag: imageTag, header: decodedHeader, dump: dump})
-	return nil
-}
-
-// newWPManager returns a manager tracking every event type of a workload profile, that sends its dumps to the
-// returned handler.
-func newWPManager(t *testing.T) (*ManagerV2, *wpDumpHandler, *[]*model.Event) {
+// newWPManager returns a manager tracking every event type of a workload profile, and the anomalies it sends.
+func newWPManager(t *testing.T) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 	m, anomalies := newInsertionTestManagerV2(t)
 	m.config.RuntimeSecurity.SecurityProfileV2EventTypes = []model.EventType{
@@ -84,14 +53,7 @@ func newWPManager(t *testing.T) (*ManagerV2, *wpDumpHandler, *[]*model.Event) {
 	require.NoError(t, err)
 	m.resolvers.MountResolver = mr
 
-	handler := &wpDumpHandler{t: t}
-	remote, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
-	require.NoError(t, err)
-	m.remoteStorage = remote
-	m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
-		config.NewStorageRequest(config.RemoteStorage, config.Protobuf, false, ""),
-	})
-	return m, handler, anomalies
+	return m, anomalies
 }
 
 // wpEvent returns an event of the test container running the image tag, at the provided time.
@@ -122,7 +84,7 @@ func wpHeader(t *testing.T, p *profile.Profile, tag string) *profile.VersionCont
 
 // The security profile is one per image name: it holds one header per image tag, and the profile of each tag.
 func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
-	m, _, _ := newWPManager(t)
+	m, _ := newWPManager(t)
 	now := time.Now()
 	p1 := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, now))
 	p2 := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, now))
@@ -135,7 +97,7 @@ func TestWorkloadProfile_OneSecurityProfilePerImageName(t *testing.T) {
 
 // A workload image that carries no tag is stored under latest.
 func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
-	m, _, _ := newWPManager(t)
+	m, _ := newWPManager(t)
 	event := wpEvent(model.ExecEventType, wpTag1, time.Now())
 	event.ProcessCacheEntry.ContainerContext.Tags = []string{"image_name:" + testImageName}
 	p := wpInsert(t, m, event)
@@ -145,7 +107,7 @@ func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
 // The tags of a header are the tags of the workloads that ran this profile. A string already present is not added
 // again, two values of the same name are both kept, and short_image is one of these tags.
 func TestWorkloadProfile_HeaderTags(t *testing.T) {
-	m, _, _ := newWPManager(t)
+	m, _ := newWPManager(t)
 	now := time.Now()
 	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, now, "short_image:redis", "env:prod"))
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, now, "short_image:redis", "env:prod"))
@@ -156,11 +118,3 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "short_image:redis", "env:prod", "env:staging"}, tags)
 	assert.NotContains(t, tags, "env:dev", "a header only holds the tags of the workloads of its tag")
 }
-
-// --- Eviction tick ---
-
-// --- Last anomaly sent, per image tag ---
-
-// --- What we send to the backend ---
-
-// --- Syscalls of the header come from the syscall nodes only ---
