@@ -80,9 +80,7 @@ job-owners:
     - go_mod_tidy_check
     - go_tools_deps
     - go_tools_deps_arm64
-    - installer-amd64
     - installer-amd64-oci
-    - installer-arm64
     - installer-arm64-oci
     - installer-fips-amd64-oci
     - installer-fips-arm64-oci

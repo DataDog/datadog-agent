@@ -421,7 +421,6 @@
   ],
   "new-e2e-discovery": [
     "TestConfigDiscoverySuite",
-    "TestConfigFilesDiscoveryDockerSuite",
     "TestDockerTestSuite",
     "TestK8sTestSuite",
     "TestLinuxTestSuite",
@@ -496,7 +495,10 @@
   "new-e2e-installer-script": [
     "TestScripts"
   ],
-  "new-e2e-installer-windows: [--run \"TestAPMInjectInstall/TestInstallUninstallAPMInjectPackage$\"]": [
+  "new-e2e-installer-windows: [--run \"TestAPMInjectInstalls$/TestExperiment$\"]": [
+    "TestAPMInjectInstalls"
+  ],
+  "new-e2e-installer-windows: [--run \"TestAPMInjectInstalls$/TestStopExperiment$\"]": [
     "TestAPMInjectInstalls"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestApplicationMonitoringGlobalRead$\"]": [
@@ -521,9 +523,6 @@
     "TestAgentConfig"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestConfigUpgradeSuccessful$\"]": [
-    "TestAgentConfig"
-  ],
-  "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestManagedConfigActiveAfterUpgrade$\"]": [
     "TestAgentConfig"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentConfig$/TestRevertsConfigExperimentWhenServiceDies$\"]": [
@@ -565,6 +564,9 @@
   "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIPurge$\"]": [
     "TestAgentMSIInstallsDotnetLibrary"
   ],
+  "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIPurgeDisabled$\"]": [
+    "TestAgentMSIInstallsDotnetLibrary"
+  ],
   "new-e2e-installer-windows: [--run \"TestAgentMSIInstallsDotnetLibrary/TestMSIRollbackRemovesLibrary$\"]": [
     "TestAgentMSIInstallsDotnetLibrary"
   ],
@@ -587,9 +589,6 @@
     "TestAgentScriptInstallsDotnetLibrary"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestDowngradeAgentPackage$\"]": [
-    "TestAgentUpgrades"
-  ],
-  "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestDowngradeWithMissingInstallSource$\"]": [
     "TestAgentUpgrades"
   ],
   "new-e2e-installer-windows: [--run \"TestAgentUpgrades$/TestExperimentCurrentVersionFails$\"]": [
@@ -695,6 +694,9 @@
     "TestInstallExe"
   ],
   "new-e2e-installer-windows: [--run \"TestInstallExe$/TestReinstallAfterMSIUninstall$\"]": [
+    "TestInstallExe"
+  ],
+  "new-e2e-installer-windows: [--run \"TestInstallExe$/TestSetupHandoffToStableVersion$\"]": [
     "TestInstallExe"
   ],
   "new-e2e-installer-windows: [--run \"TestInstallExeWithAgentUser$/TestInstallExeChangesAgentUser$\"]": [
@@ -1054,6 +1056,9 @@
   ],
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaSubcommand$/TestInstallDDOTSubcommand$\"]": [
     "TestDDOTExtensionViaSubcommand"
+  ],
+  "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaSubcommandProcessManagerDisabled$/TestInstallSkipsFleetProcmgrConfigAndUsesLegacySCM$\"]": [
+    "TestDDOTExtensionViaSubcommandProcessManagerDisabled"
   ],
   "new-e2e-windows-eudm-package-a7-x86_64: [--run \"TestEUDMExtensionViaMSI$/TestInstallAndUninstallEUDMExtension$\"]": [
     "TestEUDMExtensionViaMSI"

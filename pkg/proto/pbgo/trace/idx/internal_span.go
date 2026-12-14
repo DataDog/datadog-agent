@@ -13,9 +13,15 @@ import (
 	"math/rand/v2"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tinylib/msgp/msgp"
 )
+
+// ErrDuplicateStreamingString is returned, wrapped, when a v1 payload sends a string inline that
+// is already in its string table. Strings that only became equal through UTF-8 repair are not
+// duplicates. Callers can match it with errors.Is.
+var ErrDuplicateStreamingString = errors.New("duplicate streaming string")
 
 // StringTable is a table of strings that is used to store the de-duplicated strings in a trace
 // Strings are not garbage collected automatically, they will be compacted and unused strings will be removed when the tracer payload is serialized.
@@ -26,6 +32,15 @@ type StringTable struct {
 	// index of its first occurrence. It is nil unless a decoded payload repeats
 	// a string, which happens when UTF-8 repair makes distinct strings equal.
 	aliases map[uint32]uint32
+	// repairedRaw maps the raw bytes of each decoded string that UTF-8 repair
+	// changed to the wire index it took, so a re-sent invalid string is still
+	// caught as a duplicate. It is nil unless a decoded payload needed repair.
+	repairedRaw map[string]uint32
+	// repairedFirst holds values whose first copy was repaired, mapped to the
+	// wire index of their first valid copy, or 0 if the payload has not sent
+	// one yet. The first valid copy is a collision, not a re-send. Repair never
+	// produces "", the only string at index 0, so 0 is free to mean "none".
+	repairedFirst map[string]uint32
 }
 
 // NewStringTable creates a new string table, always starts with an empty string at index 0
@@ -82,30 +97,10 @@ func (s *StringTable) Clone() *StringTable {
 		lookup:  make(map[string]uint32, len(s.lookup)),
 	}
 	maps.Copy(clone.lookup, s.lookup)
-	if s.aliases != nil {
-		clone.aliases = maps.Clone(s.aliases)
-	}
+	clone.aliases = maps.Clone(s.aliases)
+	clone.repairedRaw = maps.Clone(s.repairedRaw)
+	clone.repairedFirst = maps.Clone(s.repairedFirst)
 	return clone
-}
-
-// addWire appends a string decoded from the wire and returns the index callers
-// should store for it. Every decoded string takes the next wire index, so later
-// references stay aligned with the producer. If the string is already in the
-// table, the new wire index becomes an alias and the first index is returned,
-// so lookups by value find every use of the string.
-func (s *StringTable) addWire(str string) uint32 {
-	wire := uint32(len(s.strings))
-	s.strings = append(s.strings, str)
-	first, ok := s.lookup[str]
-	if !ok {
-		s.lookup[str] = wire
-		return wire
-	}
-	if s.aliases == nil {
-		s.aliases = make(map[uint32]uint32)
-	}
-	s.aliases[wire] = first
-	return first
 }
 
 // resolveWire maps an index read from the wire to the index used for storage.
@@ -124,6 +119,62 @@ func (s *StringTable) addUnchecked(str string) uint32 {
 	s.strings = append(s.strings, str)
 	s.lookup[str] = uint32(len(s.strings) - 1)
 	return uint32(len(s.strings) - 1)
+}
+
+// addStreaming adds a raw string read from a v1 payload and returns the index callers should
+// store for it. v1 streaming-string indices are positional, so a producer must send each string
+// only once. A re-sent string is rejected, because accepting it would shift every later reference
+// to the wrong string.
+//
+// Invalid UTF-8 is repaired first, which can make distinct raw strings equal. Such a collision is
+// not a re-send: the string still takes the next wire index, so later references stay aligned
+// with the producer, and that index becomes an alias of the first copy, so lookups by value find
+// every use of the string.
+func (s *StringTable) addStreaming(raw string) (uint32, error) {
+	wire := uint32(len(s.strings))
+	str := raw
+	repaired := !utf8.ValidString(raw)
+	if repaired {
+		if idx, ok := s.repairedRaw[raw]; ok {
+			return 0, duplicateStreamingString(wire, idx)
+		}
+		if s.repairedRaw == nil {
+			s.repairedRaw = make(map[string]uint32)
+		}
+		s.repairedRaw[raw] = wire
+		str = repairUTF8(raw)
+	}
+	first, ok := s.lookup[str]
+	if !ok {
+		if repaired {
+			if s.repairedFirst == nil {
+				s.repairedFirst = make(map[string]uint32)
+			}
+			s.repairedFirst[str] = 0
+		}
+		return s.addUnchecked(str), nil
+	}
+	if !repaired {
+		valid, ok := s.repairedFirst[str]
+		if !ok {
+			// The first copy was valid, so this is a re-send of it.
+			return 0, duplicateStreamingString(wire, first)
+		}
+		if valid != 0 {
+			return 0, duplicateStreamingString(wire, valid)
+		}
+		s.repairedFirst[str] = wire
+	}
+	s.strings = append(s.strings, str)
+	if s.aliases == nil {
+		s.aliases = make(map[uint32]uint32)
+	}
+	s.aliases[wire] = first
+	return first, nil
+}
+
+func duplicateStreamingString(wire, first uint32) error {
+	return fmt.Errorf("%w at index %d (first seen at index %d)", ErrDuplicateStreamingString, wire, first)
 }
 
 // Add adds a string to the string table if it doesn't already exist and returns the index of the string

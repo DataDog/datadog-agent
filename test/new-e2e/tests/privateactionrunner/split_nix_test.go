@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentparams"
@@ -34,6 +36,9 @@ const (
 	procmgrSocket      = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	parIdentityPath    = "/etc/datadog-agent/privateactionrunner_private_identity.json"
 	parConfigStaging   = "/tmp/par-e2e-datadog.yaml"
+	parLogFile         = "/var/log/datadog/private-action-runner.log"
+	// Lowers PAR's 60s shutdown drain through DD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS.
+	parDrainTimeout = 10 * time.Second
 )
 
 //go:embed fixtures/self-enroll.yaml.tmpl
@@ -49,6 +54,38 @@ type linuxPARSplitSuite struct {
 	persistedKey   string
 	signingKey1    testSigningKey
 	signingKey2    testSigningKey
+
+	provisionedConfig string
+	configBase        map[string]interface{} // provisionedConfig without private_action_runner
+}
+
+func (s *linuxPARSplitSuite) SetupSuite() {
+	s.BaseSuite.SetupSuite()
+	s.provisionedConfig = s.Env().RemoteHost.MustExecute("sudo cat " + privateActionRunnerConfigPath)
+	s.Require().NoError(yaml.Unmarshal([]byte(s.provisionedConfig), &s.configBase))
+	s.Require().Contains(s.configBase, "dd_url", "provisioned datadog.yaml should point at fakeintake")
+	delete(s.configBase, "private_action_runner")
+}
+
+// BeforeTest resets host state that tests change over SSH, which the framework does not track.
+func (s *linuxPARSplitSuite) BeforeTest(suiteName, testName string) {
+	s.BaseSuite.BeforeTest(suiteName, testName)
+	host := s.Env().RemoteHost
+
+	_, _ = host.Execute("sudo systemctl kill --kill-who=main --signal=SIGCONT " + coreAgentServiceName)
+	_, _ = host.Execute("sudo systemctl stop " + privateActionRunnerServiceName)
+	_ = s.runProcmgr("stop", parControlProcess)
+	s.waitForProcessInactive(parControlProcess, 90*time.Second)
+	_ = s.runProcmgr("stop", parExecutorProcess)
+	s.waitForProcessInactive(parExecutorProcess, 90*time.Second)
+
+	s.Require().NoError(s.installConfig(s.provisionedConfig))
+	host.MustExecute("sudo rm -f " + parIdentityPath)
+	s.Require().NoError(s.Env().FakeIntake.Client().FlushPAR())
+	s.resetSigningKeyState()
+
+	s.startControl()
+	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
 }
 
 func TestLinuxPARSplitSuite(t *testing.T) {
@@ -72,7 +109,10 @@ func TestLinuxPARSplitSuite(t *testing.T) {
 				scenec2.WithFakeIntakeOptions(awsfakeintake.WithLoadBalancer()),
 				scenec2.WithAgentOptions(
 					agentparams.WithAgentConfig(config),
-					agentparams.WithFile("/etc/datadog-agent/environment", "DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS=true\n", true),
+					agentparams.WithFile("/etc/datadog-agent/environment", fmt.Sprintf(
+						"DD_INTERNAL_PAR_USE_DD_URL_FOR_OPMS=true\nDD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS=%d\n",
+						int(parDrainTimeout.Seconds()),
+					), true),
 				),
 			),
 		),
@@ -82,26 +122,11 @@ func TestLinuxPARSplitSuite(t *testing.T) {
 func (s *linuxPARSplitSuite) TestMonolithToSplitMigration() {
 	host := s.Env().RemoteHost
 	client := s.Env().FakeIntake.Client()
-	backup := privateActionRunnerConfigPath + ".migration-backup"
-	host.MustExecute("sudo cp -p " + privateActionRunnerConfigPath + " " + backup)
-	s.T().Cleanup(func() {
-		_, _ = host.Execute("sudo systemctl stop " + privateActionRunnerServiceName)
-		_ = s.runProcmgr("stop", parExecutorProcess)
-		_ = s.runProcmgr("stop", parControlProcess)
-		host.MustExecute("sudo mv " + backup + " " + privateActionRunnerConfigPath)
-		host.MustExecute("sudo rm -f " + parIdentityPath)
-		s.startControl()
-		s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
-	})
 
 	_ = s.runProcmgr("stop", parControlProcess)
 	s.waitForProcessInactive(parControlProcess, 30*time.Second)
 	_ = s.runProcmgr("stop", parExecutorProcess)
-	s.waitForProcessStates(parExecutorProcess, []string{"Created", "Skipped", "Stopped", "Exited", "Failed"}, 30*time.Second)
-	host.MustExecute("sudo rm -f " + parIdentityPath)
-	s.Require().NoError(client.FlushPAR())
-	s.resetSigningKeyState()
-	s.T().Cleanup(s.resetSigningKeyState)
+	s.waitForProcessInactive(parExecutorProcess, 30*time.Second)
 	s.Require().NoError(s.writeConfig(selfEnrollConfig(client.URL(), false)))
 	host.MustExecute("sudo systemctl restart " + privateActionRunnerServiceName)
 	s.waitForSystemdState(privateActionRunnerServiceName, "active", 2*time.Minute)
@@ -144,13 +169,11 @@ func (s *linuxPARSplitSuite) TestMonolithToSplitMigration() {
 
 func (s *linuxPARSplitSuite) TestSplitControlPlaneEndToEnd() {
 	client := s.Env().FakeIntake.Client()
-	s.Require().NoError(client.FlushPAR(), "reset PAR state so same-host retries are independent")
-	s.resetSigningKeyState()
-	s.T().Cleanup(s.resetSigningKeyState)
 	s.Require().NoError(client.RCAddConfig("", runnerKeysRCProduct, s.signingKey1.id, s.signingKey1.id, s.signingKey1.config))
 
 	s.waitForStableProcessState(parControlProcess, "Running", 5*time.Second, 2*time.Minute)
 	// Confirm the monolith exits.
+	s.Env().RemoteHost.MustExecute("sudo systemctl start " + privateActionRunnerServiceName)
 	s.waitForSystemdState(privateActionRunnerServiceName, "inactive", 2*time.Minute)
 	s.Require().EventuallyWithT(func(c *assert.CollectT) {
 		count, err := client.GetPARDequeueCount()
@@ -193,6 +216,66 @@ func (s *linuxPARSplitSuite) TestSplitControlPlaneEndToEnd() {
 	// datadog.yaml and the persisted identity file.
 	s.testBootstrapIdentityScenarios()
 
+}
+
+// TestStopInterruptsRunningAction stops par-control while an action runs and checks that par-control
+// reports it as interrupted and that the executor stops running it.
+func (s *linuxPARSplitSuite) TestStopInterruptsRunningAction() {
+	client := s.Env().FakeIntake.Client()
+	// par-control's startup also boots the executor; wait until it is idle so the next run is ours.
+	s.waitForProcessState(parExecutorProcess, "Exited", 3*time.Minute)
+
+	logOffset := s.parLogSize()
+	setPARTaskSigningKey(s.T(), client, s.signingKey1)
+	taskID := uuid.New().String()
+	s.Require().NoError(client.EnqueuePARTask(taskID, runCommandAction, map[string]interface{}{
+		"command":         "while true; do true; done",
+		"allowedCommands": []string{"rshell:true"},
+	}))
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		output, err := s.Env().RemoteHost.Execute("sudo journalctl -u datadog-agent-procmgr.service --no-pager --output=cat --since=-10min")
+		require.NoError(c, err)
+		require.Contains(c, output, "dequeued task "+taskID)
+	}, 2*time.Minute, 2*time.Second, "par-control should dequeue the task")
+	s.waitForProcessState(parExecutorProcess, "Running", 2*time.Minute)
+	s.deliverSigningKeyAfterSubscription(s.signingKey1)
+	s.waitForPARLog(logOffset, "Running private action")
+	_, err := client.GetPARTaskResult(taskID, time.Second)
+	s.Require().Error(err, "the action must still be running")
+
+	start := time.Now()
+	s.Require().NoError(s.runProcmgr("stop", parControlProcess))
+	s.waitForProcessInactive(parControlProcess, 90*time.Second)
+	// par-control exits on its own after its drain, well before procmgr's 70s stop_timeout.
+	elapsed := time.Since(start)
+	s.Require().GreaterOrEqual(elapsed, parDrainTimeout, "par-control did not wait for its drain")
+	s.Require().Less(elapsed, parDrainTimeout+20*time.Second, "par-control did not exit after its drain")
+
+	result, err := client.GetPARTaskResult(taskID, 30*time.Second)
+	s.Require().NoError(err)
+	s.Require().False(result.Success, "interrupted action reported as successful: %+v", result)
+	s.Require().Equal("runner stopped before the action completed", result.ErrorDetails)
+
+	// Logged only once the action itself returns, so the cancellation reached it.
+	s.waitForPARLog(logOffset, "Private actions completed with failure")
+}
+
+// parLogSize returns the size of the PAR log, so later reads only see new lines.
+func (s *linuxPARSplitSuite) parLogSize() int {
+	output := s.Env().RemoteHost.MustExecute("sudo stat -c %s " + parLogFile + " 2>/dev/null || echo 0")
+	size, err := strconv.Atoi(strings.TrimSpace(output))
+	s.Require().NoError(err, output)
+	return size
+}
+
+// waitForPARLog waits for message in the PAR log after offset.
+func (s *linuxPARSplitSuite) waitForPARLog(offset int, message string) {
+	s.T().Helper()
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		output, err := s.Env().RemoteHost.Execute(fmt.Sprintf("sudo tail -c +%d %s", offset+1, parLogFile))
+		require.NoError(c, err)
+		require.Contains(c, output, message)
+	}, 2*time.Minute, 2*time.Second, "%s should log %q", parExecutorProcess, message)
 }
 
 func (s *linuxPARSplitSuite) testCoreAgentUnavailableRecovery() {
@@ -316,10 +399,6 @@ func (s *linuxPARSplitSuite) deleteSigningKey(id string) {
 
 func (s *linuxPARSplitSuite) testBootstrapIdentityScenarios() {
 	host := s.Env().RemoteHost
-
-	// Restore the provisioned inline configuration for same-host retries.
-	s.T().Cleanup(s.restoreBaseline)
-
 	client := s.Env().FakeIntake.Client()
 	selfEnrollConfig := selfEnrollConfig(client.URL(), true)
 	_, _ = host.Execute("sudo rm -f " + parIdentityPath)
@@ -379,18 +458,6 @@ func (s *linuxPARSplitSuite) testBootstrapIdentityScenarios() {
 
 }
 
-func (s *linuxPARSplitSuite) restoreBaseline() {
-	host := s.Env().RemoteHost
-	_ = s.runProcmgr("stop", parControlProcess)
-	s.waitForProcessInactive(parControlProcess, 10*time.Second)
-	_ = s.runProcmgr("stop", parExecutorProcess)
-	s.waitForProcessInactive(parExecutorProcess, 30*time.Second)
-	s.Require().NoError(s.writeConfig(s.baselineConfig))
-	_, _ = host.Execute("sudo rm -f " + parIdentityPath)
-	s.startControl()
-	s.waitForProcessState(parControlProcess, "Running", 2*time.Minute)
-}
-
 func selfEnrollConfig(fakeintakeURL string, splitEnabled bool) string {
 	return fmt.Sprintf(selfEnrollConfigTemplate, fakeintakeURL, splitEnabled, runCommandAction)
 }
@@ -431,7 +498,27 @@ func (s *linuxPARSplitSuite) startControl() {
 	}
 }
 
-func (s *linuxPARSplitSuite) writeConfig(config string) error {
+// writeConfig writes the provisioned datadog.yaml with override's top-level keys applied.
+func (s *linuxPARSplitSuite) writeConfig(override string) error {
+	var overrides map[string]interface{}
+	if err := yaml.Unmarshal([]byte(override), &overrides); err != nil {
+		return fmt.Errorf("parsing config override: %w", err)
+	}
+	merged := make(map[string]interface{}, len(s.configBase)+len(overrides))
+	for k, v := range s.configBase {
+		merged[k] = v
+	}
+	for k, v := range overrides {
+		merged[k] = v
+	}
+	config, err := yaml.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	return s.installConfig(string(config))
+}
+
+func (s *linuxPARSplitSuite) installConfig(config string) error {
 	host := s.Env().RemoteHost
 	if _, err := host.WriteFile(parConfigStaging, []byte(config)); err != nil {
 		return err

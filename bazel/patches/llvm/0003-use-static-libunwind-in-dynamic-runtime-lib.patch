@@ -1,0 +1,57 @@
+diff --git a/runtimes/cxxstdlib/BUILD.bazel b/runtimes/cxxstdlib/BUILD.bazel
+--- a/runtimes/cxxstdlib/BUILD.bazel
++++ b/runtimes/cxxstdlib/BUILD.bazel
+@@ -231,7 +231,7 @@ filegroup(
+ filegroup(
+     name = "dynamic_unwind_runtime_lib",
+     srcs = select({
+-        ":libstdcxx_linux": ["//runtimes/libunwind:libunwind.shared"],
++        ":libstdcxx_linux": [],
+         ":libcxx_linux": ["@llvm-project//libunwind:libunwind.shared"],
+         "//conditions:default": [],
+     }),
+diff --git a/toolchain/args/linux/BUILD.bazel b/toolchain/args/linux/BUILD.bazel
+--- a/toolchain/args/linux/BUILD.bazel
++++ b/toolchain/args/linux/BUILD.bazel
+@@ -200,11 +200,40 @@ cc_args(
+     target_compatible_with = ["@platforms//os:linux"],
+ )
+ 
++# Link libunwind statically for Linux GNU libstdc++ targets so dynamic links
++# resolve _Unwind_* without DT_NEEDED libunwind.so.1 (Bazel dynamic_runtime_lib
++# drops static archives) and without exporting unwind symbols.
++cc_args(
++    name = "static_libunwind_gnu",
++    actions = [
++        "@rules_cc//cc/toolchains/actions:link_actions",
++    ],
++    args = [
++        "{libunwind_static}",
++        "-Wl,--exclude-libs,libunwind.a",
++    ],
++    data = [
++        "@llvm-project//libunwind:libunwind.static.gnu_link_name",
++    ],
++    format = {
++        "libunwind_static": "@llvm-project//libunwind:libunwind.static.gnu_link_name",
++    },
++    target_compatible_with = ["@platforms//os:linux"],
++)
++
++cc_args_list(
++    name = "default_libs_gnu_all",
++    args = select({
++        "//runtimes/cxxstdlib:libstdcxx_linux": [":static_libunwind_gnu"],
++        "//conditions:default": [],
++    }) + [":default_libs_gnu"],
++)
++
+ alias(
+     name = "default_libs",
+     actual = select({
+         "//platforms/config:musl": ":default_libs_musl",
+-        "//platforms/config:gnu": ":default_libs_gnu",
++        "//platforms/config:gnu": ":default_libs_gnu_all",
+     }),
+     target_compatible_with = ["@platforms//os:linux"],
+ )
