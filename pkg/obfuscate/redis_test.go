@@ -83,6 +83,18 @@ func TestRedisQuantizer(t *testing.T) {
 
 		{"UNKNOWN 123",
 			"UNKNOWN"},
+
+		{"AUTH\tmy-secret-password",
+			"AUTH"},
+
+		{"CLIENT\tKILL\tid 5",
+			"CLIENT KILL"},
+
+		{"AUTH\rmy-secret-password",
+			"AUTH"},
+
+		{"MULTI\r\nAUTH pw\r\nEXEC",
+			"MULTI AUTH EXEC ..."},
 	}
 
 	for _, testCase := range queryToExpected {
@@ -108,6 +120,30 @@ func TestRedisObfuscator(t *testing.T) {
 		{
 			"AUTH",
 			"AUTH",
+		},
+		{
+			"AUTH\tmy-secret-password",
+			"AUTH ?",
+		},
+		{
+			"SET\tkey\tvalue",
+			"SET key ?",
+		},
+		{
+			"SET key \"a\tb\" EX 10",
+			"SET key ? EX 10",
+		},
+		{
+			"AUTH\rmy-secret-password",
+			"AUTH ?",
+		},
+		{
+			"SET key\rvalue",
+			"SET key ?",
+		},
+		{
+			"MULTI\r\nAUTH pw\r\nEXEC",
+			"MULTI\nAUTH ?\nEXEC",
 		},
 		{
 			"MIGRATE host port key destination-db timeout",
