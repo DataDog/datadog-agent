@@ -22,6 +22,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 )
 
+// ErrNoActivityDumpHandler is returned when there is no activity dump handler to forward a dump to: nothing is sent
+var ErrNoActivityDumpHandler = errors.New("no activity dump handler")
+
 // ActivityDumpRemoteStorageForwarder is a remote storage that forwards dumps to the security-agent
 type ActivityDumpRemoteStorageForwarder struct {
 	activityDumpHandler backend.ActivityDumpHandler
@@ -80,12 +83,14 @@ func (storage *ActivityDumpRemoteStorageForwarder) PersistImageTag(request confi
 	}
 
 	if storage.activityDumpHandler == nil {
-		return nil
+		return ErrNoActivityDumpHandler
 	}
 
-	err = storage.activityDumpHandler.HandleActivityDump(selector.Image, dump.ImageTag, headerData, dump.Data.Bytes())
+	if err := storage.activityDumpHandler.HandleActivityDump(selector.Image, dump.ImageTag, headerData, dump.Data.Bytes()); err != nil {
+		return err
+	}
 	seclog.Infof("[%s] file for activity dump [%s] of image tag %s was forwarded to the activity dump handler", request.Format, selector, dump.ImageTag)
-	return err
+	return nil
 }
 
 // SendTelemetry sends telemetry for the current storage
