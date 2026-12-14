@@ -47,7 +47,7 @@ var packetSourceTelemetry = struct {
 	telemetry.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), telemetryModuleName, "dropped_packets", []string{}, "Counter measuring the number of dropped packets"),
 }
 
-// AFPacketSource provides a RAW_SOCKET attached to an eBPF SOCKET_FILTER
+// AFPacketSource provides a packet socket attached to an eBPF SOCKET_FILTER
 type AFPacketSource struct {
 	*afpacket.TPacket
 	// store AFPacketInfo used to visit packets to avoid malloc on a per-packet basis
@@ -132,6 +132,8 @@ func OptSnapLen(v uint16) Option {
 // tun), on which a SOCK_RAW socket would also deliver packets starting at the
 // network header.
 //
+// The lengths in AFPacketInfo then exclude the link-layer header too.
+//
 // Socket filters attached to such a source must read the network protocol from
 // skb->protocol and the network header from offset 0, and AFPacketInfo's
 // LinkLayerType reports LayerTypeIPv4 or LayerTypeIPv6 for each packet.
@@ -174,7 +176,7 @@ func NewAFPacketSource(size uint32, opts ...Option) (*AFPacketSource, error) {
 		afpacket.OptSocketType(socketType),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("error creating raw socket: %s", err)
+		return nil, fmt.Errorf("error creating packet socket: %s", err)
 	}
 
 	ps := &AFPacketSource{
@@ -191,7 +193,7 @@ func NewAFPacketSource(size uint32, opts ...Option) (*AFPacketSource, error) {
 // SetEbpf attaches an eBPF socket filter to the AFPacketSource
 func (p *AFPacketSource) SetEbpf(filter *manager.Probe) error {
 	// The underlying socket file descriptor is private, hence the use of reflection
-	// Point socket filter program to the RAW_SOCKET file descriptor
+	// Point socket filter program to the packet socket file descriptor
 	// Note the filter attachment itself is triggered by the ebpf.Manager
 	f := reflect.ValueOf(p.TPacket).Elem().FieldByName("fd")
 	if !f.IsValid() {
