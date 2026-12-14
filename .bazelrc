@@ -223,6 +223,8 @@ common:e2e-coverage --instrumentation_filter=^//(cmd|comp|pkg)/,-/rust([/:]|$),-
 # Opt in with --config=release for builds meant to be released as a product. Optimizations do not depend on it (see
 # "Common options"), so CI and local builds are optimized either way.
 common:release --//:release
+common:release --stamp
+common:release --workspace_status_command=bazel/tools/workspace-status.bat
 
 # Local development options --------------------------------------------------------------------------------------------
 try-import %workspace%/user.bazelrc
