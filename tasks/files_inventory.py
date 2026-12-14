@@ -208,11 +208,6 @@ def check(ctx, branch_name, reports_folder):
                 debug=True,
                 filter=_filter_files,
             )
-            # Upload the report to S3
-            bucket_base_path = "s3://dd-ci-artefacts-build-stable/datadog-agent/static_quality_gates/GATE_REPORTS/"
-            ctx.run(
-                f'aws s3 cp --only-show-errors --region us-east-1 --sse AES256 {report_filename} {bucket_base_path}/{report_filename}'
-            )
 
             parent_report_file = tempfile.NamedTemporaryFile()
             _get_parent_report(ctx, parent_sha, gate_short_name, parent_report_file.file.name)
