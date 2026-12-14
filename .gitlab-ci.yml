@@ -152,6 +152,7 @@
 
 include:
   - local: .gitlab/common/checkout.yml
+  - local: .gitlab/deploy/conditions.yml
   - local: .adms/**/*.yaml
   - local: .gitlab/revert/revert_noop.yml
     rules:

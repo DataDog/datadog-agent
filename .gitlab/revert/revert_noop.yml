@@ -4,7 +4,7 @@
 # Trigger a full pipeline manually (e.g. via Doggo "trigger all jobs" or `dda inv pipeline.run --here`)
 # whenever full CI validation is needed on a revert PR.
 revert_pr_noop:
-  stage: .pre
+  stage: setup
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
   tags: ["arch:arm64", "specific:true"]
   needs: []
