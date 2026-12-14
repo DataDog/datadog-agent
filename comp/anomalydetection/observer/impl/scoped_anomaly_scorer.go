@@ -37,9 +37,10 @@ type ScopedAnomalyScorerConfig struct {
 	HostScorer AnomalyScorerConfig
 	// WorkloadScorer configures the untagged workload scorer (inherits Scorer when zero-valued).
 	WorkloadScorer AnomalyScorerConfig
-	// HostAndWorkloadEnabled enables dedicated host and untagged-workload scorers
-	// for anomalies without a service tag.
-	HostAndWorkloadEnabled bool
+	// HostScoringEnabled enables the dedicated host scorer for unscoped host metrics.
+	HostScoringEnabled bool
+	// WorkloadScoringEnabled enables the dedicated untagged-workload scorer.
+	WorkloadScoringEnabled bool
 	// MaxScopes caps active per-service scorers (<= 0 uses defaultScopedScorerMaxScopes).
 	MaxScopes int
 	// IdleEvictionSec sets idle TTL in data-time seconds after returning to Low (<= 0 uses default).
@@ -55,9 +56,10 @@ type ScopedAnomalyScorerConfig struct {
 func readScopedAnomalyScorerConfig(r ConfigReader, prefix string, scorerCfg AnomalyScorerConfig) (ScopedAnomalyScorerConfig, bool) {
 	cfg := ScopedAnomalyScorerConfig{
 		Scorer:                 scorerCfg,
-		HostScorer:             readScorerOverrides(r, prefix+"host_and_workload.host.", scorerCfg),
-		WorkloadScorer:         readScorerOverrides(r, prefix+"host_and_workload.workload.", scorerCfg),
-		HostAndWorkloadEnabled: r.GetBool(prefix + "host_and_workload.enabled"),
+		HostScorer:             readScorerOverrides(r, prefix+"host_scoring.", scorerCfg),
+		WorkloadScorer:         readScorerOverrides(r, prefix+"workload_scoring.", scorerCfg),
+		HostScoringEnabled:     r.GetBool(prefix + "host_scoring.enabled"),
+		WorkloadScoringEnabled: r.GetBool(prefix + "workload_scoring.enabled"),
 		MaxScopes:              defaultScopedScorerMaxScopes,
 		IdleEvictionSec:        defaultScopedScorerIdleEvictionSec,
 	}
@@ -270,12 +272,17 @@ func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, w
 
 // ProcessAnomaly implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
-	kind, service, ignore := classifyAnomalyScope(anomaly, router.cfg.HostAndWorkloadEnabled)
+	checkWorkloadTags := router.cfg.HostScoringEnabled || router.cfg.WorkloadScoringEnabled
+	kind, service, ignore := classifyAnomalyScope(anomaly, checkWorkloadTags)
 	if ignore {
 		router.ignoredAnomalies.Add(1)
 		return
 	}
-	if kind != severityeventsdef.ScopeKindService && !router.cfg.HostAndWorkloadEnabled {
+	if kind == severityeventsdef.ScopeKindHost && !router.cfg.HostScoringEnabled {
+		router.unscopedAnomalies.Add(1)
+		return
+	}
+	if kind == severityeventsdef.ScopeKindWorkload && !router.cfg.WorkloadScoringEnabled {
 		router.unscopedAnomalies.Add(1)
 		return
 	}

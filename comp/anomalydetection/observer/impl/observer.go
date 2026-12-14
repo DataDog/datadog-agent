@@ -683,8 +683,8 @@ func NewComponent(deps Requires) (Provides, error) {
 				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
 			}
 			scopedScorer = newScopedAnomalyScorer(scopedCfg)
-			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v, host_and_workload_enabled=%v)",
-				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry, scopedCfg.HostAndWorkloadEnabled)
+			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v, host_scoring_enabled=%v, workload_scoring_enabled=%v)",
+				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry, scopedCfg.HostScoringEnabled, scopedCfg.WorkloadScoringEnabled)
 		}
 	}
 

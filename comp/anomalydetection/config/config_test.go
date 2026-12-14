@@ -215,7 +215,8 @@ func TestAnomalyScorerScopedEnabled(t *testing.T) {
 
 func TestAnomalyScorerScopedHostMaxSeverity(t *testing.T) {
 	cfg := compconfig.NewMockFromYAML(t, "")
-	assert.True(t, cfg.GetBool(AnomalyScorerScopedHostAndWorkloadEnabledConfigKey))
+	assert.True(t, cfg.GetBool(AnomalyScorerScopedHostScoringEnabledConfigKey))
+	assert.True(t, cfg.GetBool(AnomalyScorerScopedWorkloadScoringEnabledConfigKey))
 	maxSev, ok := AnomalyScorerScopedHostMaxSeverity(cfg)
 	assert.True(t, ok)
 	assert.Equal(t, "high", maxSev)
@@ -224,11 +225,14 @@ func TestAnomalyScorerScopedHostMaxSeverity(t *testing.T) {
 anomaly_detection:
   anomaly_scorer:
     scoped:
-      host_and_workload:
-        enabled: true
-        host_max_severity: "  MEDIUM "
+      host_scoring:
+        enabled: false
+        max_severity: "  MEDIUM "
+      workload_scoring:
+        enabled: false
 `)
-	assert.True(t, cfgMedium.GetBool(AnomalyScorerScopedHostAndWorkloadEnabledConfigKey))
+	assert.False(t, cfgMedium.GetBool(AnomalyScorerScopedHostScoringEnabledConfigKey))
+	assert.False(t, cfgMedium.GetBool(AnomalyScorerScopedWorkloadScoringEnabledConfigKey))
 	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgMedium)
 	assert.True(t, ok)
 	assert.Equal(t, "medium", maxSev)
@@ -237,14 +241,14 @@ anomaly_detection:
 anomaly_detection:
   anomaly_scorer:
     scoped:
-      host_and_workload:
-        host_max_severity: low
+      host_scoring:
+        max_severity: low
 `)
 	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgInvalid)
 	assert.False(t, ok)
 	assert.Equal(t, "high", maxSev)
 
-	t.Setenv("DD_ANOMALY_DETECTION_ANOMALY_SCORER_SCOPED_HOST_AND_WORKLOAD_HOST_MAX_SEVERITY", "medium")
+	t.Setenv("DD_ANOMALY_DETECTION_ANOMALY_SCORER_SCOPED_HOST_SCORING_MAX_SEVERITY", "medium")
 	cfgEnv := compconfig.NewMockFromYAML(t, "")
 	maxSev, ok = AnomalyScorerScopedHostMaxSeverity(cfgEnv)
 	assert.True(t, ok)

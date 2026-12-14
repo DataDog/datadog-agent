@@ -679,7 +679,8 @@ func TestReadScopedAnomalyScorerConfig(t *testing.T) {
 	parsed, perServiceTelemetry := readScopedAnomalyScorerConfig(defaultCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, defaultScopedScorerMaxScopes, parsed.MaxScopes)
 	require.Equal(t, int64(defaultScopedScorerIdleEvictionSec), parsed.IdleEvictionSec)
-	require.True(t, parsed.HostAndWorkloadEnabled)
+	require.True(t, parsed.HostScoringEnabled)
+	require.True(t, parsed.WorkloadScoringEnabled)
 	require.False(t, perServiceTelemetry)
 	require.Equal(t, defaultScopedScorerMaxScopes, defaultCfg.GetInt(scopedScorerConfigPrefix+"max_scopes"))
 	require.Equal(t, time.Duration(defaultScopedScorerIdleEvictionSec)*time.Second, defaultCfg.GetDuration(scopedScorerConfigPrefix+"idle_eviction_ttl"))
@@ -690,8 +691,10 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_workload:
+      host_scoring:
         enabled: false
+      workload_scoring:
+        enabled: true
       max_scopes: 42
       idle_eviction_ttl: 15m
       per_service_telemetry: true
@@ -699,7 +702,8 @@ anomaly_detection:
 	parsed, perServiceTelemetry = readScopedAnomalyScorerConfig(customCfg, scopedScorerConfigPrefix, base)
 	require.Equal(t, 42, parsed.MaxScopes)
 	require.Equal(t, int64(900), parsed.IdleEvictionSec)
-	require.False(t, parsed.HostAndWorkloadEnabled)
+	require.False(t, parsed.HostScoringEnabled)
+	require.True(t, parsed.WorkloadScoringEnabled)
 	require.True(t, perServiceTelemetry)
 	require.Equal(t, base.LowThreshold, parsed.HostScorer.LowThreshold)
 	require.Equal(t, base.HighThreshold, parsed.HostScorer.HighThreshold)
@@ -713,16 +717,16 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_workload:
-        enabled: true
-        host:
-          low_threshold: 0.25
-          saturation_k: 0
-        workload:
-          high_threshold: 0.55
-          margin_pct: 0.1
+      host_scoring:
+        low_threshold: 0.25
+        saturation_k: 0
+      workload_scoring:
+        high_threshold: 0.55
+        margin_pct: 0.1
 `)
 	parsed, _ = readScopedAnomalyScorerConfig(overrideCfg, scopedScorerConfigPrefix, base)
+	require.True(t, parsed.HostScoringEnabled)
+	require.True(t, parsed.WorkloadScoringEnabled)
 	require.Equal(t, 0.25, parsed.HostScorer.LowThreshold)
 	require.Equal(t, base.HighThreshold, parsed.HostScorer.HighThreshold)
 	require.Equal(t, base.SaturationK, parsed.HostScorer.SaturationK)
@@ -772,8 +776,6 @@ anomaly_detection:
       enabled: true
     scoped:
       enabled: true
-      host_and_workload:
-        enabled: true
       max_scopes: 32
       idle_eviction_ttl: 5m
       per_service_telemetry: true
@@ -786,7 +788,8 @@ anomaly_detection:
 		require.NoError(t, err)
 		obs := provides.Comp.(*observerImpl)
 		require.NotNil(t, obs.engine.scopedScorer)
-		require.True(t, obs.engine.scopedScorer.cfg.HostAndWorkloadEnabled)
+		require.True(t, obs.engine.scopedScorer.cfg.HostScoringEnabled)
+		require.True(t, obs.engine.scopedScorer.cfg.WorkloadScoringEnabled)
 		require.Equal(t, 32, obs.engine.scopedScorer.cfg.MaxScopes)
 		require.Equal(t, int64(300), obs.engine.scopedScorer.cfg.IdleEvictionSec)
 		require.True(t, obs.engine.scopedScorer.cfg.Gauges.enabled())
@@ -840,7 +843,8 @@ func TestScopedAnomalyScorer_ClassifyAnomalyScope(t *testing.T) {
 
 func TestScopedAnomalyScorer_HostAndWorkloadRoutingAndLifecycle(t *testing.T) {
 	cfg := fastScopedScorerConfig()
-	cfg.HostAndWorkloadEnabled = true
+	cfg.HostScoringEnabled = true
+	cfg.WorkloadScoringEnabled = true
 	cfg.IdleEvictionSec = 5
 	cfg.Scorer.ReorderingWindowSecs = 2
 	cfg.Scorer.LateAnomalyBehavior = lateAnomalyClamp
@@ -913,7 +917,8 @@ func TestScopedAnomalyScorer_HostAndWorkloadRoutingAndLifecycle(t *testing.T) {
 
 func TestScopedAnomalyScorer_HostAndWorkloadThresholdOverrides(t *testing.T) {
 	cfg := fastScopedScorerConfig()
-	cfg.HostAndWorkloadEnabled = true
+	cfg.HostScoringEnabled = true
+	cfg.WorkloadScoringEnabled = true
 	cfg.HostScorer = cfg.Scorer
 	cfg.HostScorer.HighThreshold = 0.99
 	cfg.WorkloadScorer = cfg.Scorer
@@ -944,4 +949,21 @@ func TestScopedAnomalyScorer_HostAndWorkloadThresholdOverrides(t *testing.T) {
 	}
 	require.Less(t, hostMax, severityeventsdef.SeverityHigh)
 	require.Equal(t, severityeventsdef.SeverityHigh, workloadMax)
+}
+
+func TestScopedAnomalyScorer_IndependentHostAndWorkloadGating(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.HostScoringEnabled = true
+	cfg.WorkloadScoringEnabled = false
+
+	router := newScopedAnomalyScorer(cfg)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 100, "host:web-1"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 100, "container_id:abc"))
+
+	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	require.Zero(t, scoped)
+	require.EqualValues(t, 1, host)
+	require.Zero(t, workload)
+	require.Zero(t, ignored)
+	require.EqualValues(t, 1, unscoped)
 }

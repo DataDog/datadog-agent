@@ -435,9 +435,8 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_workload:
-        enabled: true
-        host_max_severity: medium
+      host_scoring:
+        max_severity: medium
 `)
 	obs := &fakeObserverComponent{
 		scopedInitial: []severityeventsdef.ScopedSeverityEvent{
@@ -519,9 +518,8 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_workload:
-        enabled: true
-        host_max_severity: invalid
+      host_scoring:
+        max_severity: invalid
 `)
 	obs := &fakeObserverComponent{}
 	lc := compdef.NewTestLifecycle(t)
@@ -555,8 +553,6 @@ anomaly_detection:
   anomaly_scorer:
     scoped:
       enabled: true
-      host_and_workload:
-        enabled: true
 `)
 	obs := &fakeObserverComponent{}
 	lc := compdef.NewTestLifecycle(t)

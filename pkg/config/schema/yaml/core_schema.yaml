@@ -5538,7 +5538,7 @@ properties:
                 description: >
                   Enables per-service EWMA and severity telemetry gauges on the
                   scoped anomaly scorer.
-              host_and_workload:
+              host_scoring:
                 node_type: section
                 type: object
                 properties:
@@ -5547,9 +5547,9 @@ properties:
                     type: boolean
                     default: true
                     description: >
-                      Enables host and untagged-workload scorers inside the
-                      scoped anomaly scorer for anomalies without a service tag.
-                  host_max_severity:
+                      Enables the shared host-level scorer inside the scoped
+                      anomaly scorer for unscoped host metrics.
+                  max_severity:
                     node_type: setting
                     type: string
                     default: high
@@ -5559,70 +5559,74 @@ properties:
                     description: >
                       Maximum severity level that host anomalies can apply to
                       tagged services ("medium" or "high").
-                  host:
-                    node_type: section
-                    type: object
-                    properties:
-                      low_threshold:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional Low threshold override for the host scorer.
-                          Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
-                      high_threshold:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional High threshold override for the host scorer.
-                          Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
-                      saturation_k:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional saturation_k override for the host scorer.
-                          Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
-                      margin_pct:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional margin_pct override for the host scorer.
-                          Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
-                  workload:
-                    node_type: section
-                    type: object
-                    properties:
-                      low_threshold:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional Low threshold override for the workload scorer.
-                          Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
-                      high_threshold:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional High threshold override for the workload scorer.
-                          Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
-                      saturation_k:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional saturation_k override for the workload scorer.
-                          Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
-                      margin_pct:
-                        node_type: setting
-                        type: number
-                        default: 0
-                        description: >
-                          Optional margin_pct override for the workload scorer.
-                          Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
+              workload_scoring:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    description: >
+                      Enables the untagged-workload scorer inside the scoped
+                      anomaly scorer for container, pod, and log anomalies
+                      without a service tag.
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
           window:
             node_type: setting
             type: string
