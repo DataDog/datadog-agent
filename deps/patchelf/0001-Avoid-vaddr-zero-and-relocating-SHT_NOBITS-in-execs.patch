@@ -1,20 +1,21 @@
 From: Alex Lopez <alex.lopez@datadoghq.com>
-Subject: [PATCH] rewriteSectionsExecutable: skip SHT_NOBITS and avoid vaddr 0
+Subject: [PATCH] rewriteSectionsExecutable: skip SHT_NOBITS and never lower PT_LOAD vaddr
 
 1. Skip SHT_NOBITS sections (such as Go's .tbss at sh_offset 0) in the
    "in the way" loop so they are not spuriously relocated into the header
    area or counted toward needWritable.
-2. When shifting the header page downward would underflow or map a PT_LOAD
-   segment at virtual address 0 (violating Linux vm.mmap_min_addr, e.g.
-   linux/arm64 Go internal-linker binaries with firstPage == pageSize ==
-   0x10000), restore phdrs/replacedSections and fall back to
-   rewriteSectionsLibrary() to append a new RW PT_LOAD at the end of the
-   file instead of emitting a vaddr-0 segment or W+X mapping.
+2. Whenever rewriting an ET_EXEC binary would require shifting the header
+   LOAD downward (neededPages != 0), restore phdrs/replacedSections and
+   fall back to rewriteSectionsLibrary() to append a new RW PT_LOAD at
+   the end of the file. This guarantees PT_LOAD virtual addresses never
+   drop below the original binary's lowest mapping (avoiding vaddr 0 and
+   vm.mmap_min_addr violations on arm64/x86_64/armhf/riscv64) and avoids
+   W+X text segments.
 
 Related upstream issues: NixOS/patchelf#146, #404, #446, #622, #685.
 ---
 diff --git a/src/patchelf.cc b/src/patchelf.cc
-index 1e55df0..ee9149f 100644
+index 1e55df0..13e996d 100644
 --- a/src/patchelf.cc
 +++ b/src/patchelf.cc
 @@ -1095,8 +1095,11 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
@@ -62,27 +63,30 @@ index 1e55df0..ee9149f 100644
          neededSpace += sizeof(Elf_Phdr);
          /* The loader rounds the remaining LOAD down to the page containing
             startOffset, so the new header LOAD must end below that page. */
-@@ -1200,9 +1205,20 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+@@ -1198,17 +1203,15 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+     }
+ 
      if (neededPages != 0) {
-         debug("needed space is %d\n", neededSpace);
-         debug("needed pages is %d\n", neededPages);
+-        debug("needed space is %d\n", neededSpace);
+-        debug("needed pages is %d\n", neededPages);
 -        if (neededPages * getPageSize() > firstPage ||
 -            (reuseHeaderLoad && neededPages * getPageSize() > originalHeaderBase))
 -            error("virtual address space underrun!");
-+        const uint64_t shiftBytes = static_cast<uint64_t>(neededPages) * getPageSize();
-+        if (shiftBytes >= firstPage ||
-+            (reuseHeaderLoad && shiftBytes >= originalHeaderBase))
-+        {
-+            /* Not enough virtual address space below firstPage (shifting would
-+               underflow or map a PT_LOAD at vaddr 0, violating mmap_min_addr).
-+               Fall back to appending a new PT_LOAD at the end of the file. */
-+            phdrs = std::move(savedPhdrs);
-+            hdr()->e_phnum = savedPhnum;
-+            for (const auto & name : addedInTheWay)
-+                replacedSections.erase(name);
-+            rewriteSectionsLibrary();
-+            return;
-+        }
+-
+-        size_t extraSpace = neededSpace > startOffset ? neededSpace - startOffset : 0;
+-        shiftFile(neededPages, startOffset, extraSpace);
+-
+-        firstPage -= neededPages * getPageSize();
+-        startOffset += neededPages * getPageSize();
++        /* Never lower PT_LOAD virtual addresses below the original binary's
++           lowest mapping (NixOS/patchelf#404, #622). Append a new RW PT_LOAD
++           at the end of the file instead of shifting downward. */
++        phdrs = std::move(savedPhdrs);
++        hdr()->e_phnum = savedPhnum;
++        for (const auto & name : addedInTheWay)
++            replacedSections.erase(name);
++        rewriteSectionsLibrary();
++        return;
+     }
  
-         size_t extraSpace = neededSpace > startOffset ? neededSpace - startOffset : 0;
-         shiftFile(neededPages, startOffset, extraSpace);
+     Elf_Off curOff = sizeof(Elf_Ehdr) + phdrs.size() * sizeof(Elf_Phdr);
