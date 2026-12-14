@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -49,6 +50,11 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 		namer := e.Namer.WithPrefix("fakeintake").WithPrefix(name)
 		opts := []pulumi.ResourceOption{pulumi.Parent(fi)}
 
+		port, err := fakeintake.NewRandomPort(&e, name, opts...)
+		if err != nil {
+			return err
+		}
+
 		apiKeyParam, err := ssm.NewParameter(e.Ctx(), namer.ResourceName("agent", "apikey"), &ssm.ParameterArgs{
 			Name:      e.CommonNamer().DisplayName(1011, pulumi.String(name), pulumi.String("apikey")),
 			Type:      ssm.ParameterTypeSecureString,
@@ -63,7 +69,7 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 			namer.ResourceName("taskdef"),
 			pulumi.String(params.TaskFamilyName),
 			params.CPU, params.Memory,
-			map[string]awsxEcs.TaskDefinitionContainerDefinitionArgs{"fakeintake": *fargateLinuxContainerDefinition(apiKeyParam.Name, params)},
+			map[string]awsxEcs.TaskDefinitionContainerDefinitionArgs{"fakeintake": *fargateLinuxContainerDefinition(apiKeyParam.Name, params, port)},
 			apiKeyParam.Name,
 			nil,
 			// Pulled by the ECS control plane along with the task definition, so the
@@ -85,9 +91,9 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 		}
 
 		if useLoadBalancer {
-			err = fargateSvcLB(e, namer, taskDef, fi, opts...)
+			err = fargateSvcLB(e, namer, taskDef, fi, port, opts...)
 		} else {
-			err = fargateSvcNoLB(e, namer, taskDef, fi, opts...)
+			err = fargateSvcNoLB(e, namer, taskDef, fi, port, opts...)
 		}
 		if err != nil {
 			return err
@@ -99,7 +105,7 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 
 // fargateSvcNoLB deploys one fakeintake container to a dedicated Fargate cluster
 // Hardcoded on sandbox
-func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.FargateTaskDefinition, fi *fakeintake.Fakeintake, opts ...pulumi.ResourceOption) error {
+func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.FargateTaskDefinition, fi *fakeintake.Fakeintake, port pulumi.IntOutput, opts ...pulumi.ResourceOption) error {
 	fargateService, err := ecs.FargateService(e, namer.ResourceName("srv"), e.ECSFargateFakeintakeClusterArn(), taskDef.TaskDefinition.Arn(), nil, opts...)
 	if err != nil {
 		return err
@@ -107,9 +113,10 @@ func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Farga
 
 	// Hack passing taskDef.TaskDefinition.Arn() to execute apply function
 	// when taskDef has an ARN, thus it is defined on AWS side
-	output := pulumi.All(taskDef.TaskDefinition.Arn(), fargateService.Service.Name(), e.ECSFargateFakeintakeClusterArn()).ApplyT(func(args []any) ([]string, error) {
+	output := pulumi.All(taskDef.TaskDefinition.Arn(), fargateService.Service.Name(), e.ECSFargateFakeintakeClusterArn(), port).ApplyT(func(args []any) ([]string, error) {
 		serviceName := args[1].(string)
 		fakeintakeECSArn := args[2].(string)
+		fiPort := args[3].(int)
 		ctx := context.Background()
 		ipAddress, err := backoff.Retry(ctx, func() (string, error) {
 			e.Ctx().Log.Debug("waiting for fakeintake task private ip", nil)
@@ -130,8 +137,8 @@ func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Farga
 		}
 
 		// fail the deployment if the fakeintake is not healthy
-		e.Ctx().Log.Info(fmt.Sprintf("waiting for fakeintake at %s to be healthy", ipAddress), nil)
-		healthURL := buildFakeIntakeURL("http", ipAddress, "/fakeintake/health", httpPort)
+		e.Ctx().Log.Info(fmt.Sprintf("waiting for fakeintake at %s:%d to be healthy", ipAddress, fiPort), nil)
+		healthURL := buildFakeIntakeURL("http", ipAddress, "/fakeintake/health", fiPort)
 		_, err = backoff.Retry(ctx, func() (any, error) {
 			e.Ctx().Log.Debug(fmt.Sprintf("getting fakeintake health at %s", healthURL), nil)
 			resp, err := http.Get(healthURL)
@@ -146,25 +153,25 @@ func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Farga
 			return nil, nil
 		}, backoff.WithBackOff(backoff.NewConstantBackOff(sleepInterval)), backoff.WithMaxTries(maxRetries))
 		if err != nil {
-			e.Ctx().Log.Warn(fmt.Sprintf("error while waiting for fakeintake at %s: %v", ipAddress, err), nil)
+			e.Ctx().Log.Warn(fmt.Sprintf("error while waiting for fakeintake at %s:%d: %v", ipAddress, fiPort, err), nil)
 			return nil, err
 		}
-		e.Ctx().Log.Info(fmt.Sprintf("fakeintake healthy at %s", ipAddress), nil)
+		e.Ctx().Log.Info(fmt.Sprintf("fakeintake healthy at %s:%d", ipAddress, fiPort), nil)
 
-		return []string{ipAddress, buildFakeIntakeURL("http", ipAddress, "", httpPort)}, nil
+		return []string{ipAddress, buildFakeIntakeURL("http", ipAddress, "", fiPort)}, nil
 	}).(pulumi.StringArrayOutput)
 
 	fi.Scheme = pulumi.Sprintf("%s", "http")
-	fi.Port = pulumi.Int(httpPort).ToIntOutput()
+	fi.Port = port
 	fi.Host = output.Index(pulumi.Int(0))
 	fi.URL = output.Index(pulumi.Int(1))
 
 	return err
 }
 
-func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.FargateTaskDefinition, fi *fakeintake.Fakeintake, opts ...pulumi.ResourceOption) error {
+func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.FargateTaskDefinition, fi *fakeintake.Fakeintake, port pulumi.IntOutput, opts ...pulumi.ResourceOption) error {
 	targetGroup, err := clb.NewTargetGroup(e.Ctx(), namer.ResourceName("target-group"), &clb.TargetGroupArgs{
-		Port:          pulumi.Int(80),
+		Port:          port,
 		Protocol:      pulumi.String("HTTP"),
 		TargetType:    pulumi.String("ip"),
 		IpAddressType: pulumi.String("ipv4"),
@@ -204,7 +211,7 @@ func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Fargate
 	balancerArray := classicECS.ServiceLoadBalancerArray{
 		&classicECS.ServiceLoadBalancerArgs{
 			ContainerName:  pulumi.String(containerName),
-			ContainerPort:  pulumi.Int(httpPort),
+			ContainerPort:  port,
 			TargetGroupArn: targetGroup.Arn,
 		},
 	}
@@ -221,14 +228,16 @@ func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Fargate
 	return nil
 }
 
-func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, params *Params) *awsxEcs.TaskDefinitionContainerDefinitionArgs {
+func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, params *Params, port pulumi.IntOutput) *awsxEcs.TaskDefinitionContainerDefinitionArgs {
 	command := serverArgs(params)
 
 	return &awsxEcs.TaskDefinitionContainerDefinitionArgs{
-		Name:        pulumi.String(containerName),
-		Image:       pulumi.String(params.ImageURL),
-		Essential:   pulumi.BoolPtr(true),
-		Command:     pulumi.ToStringArray(command),
+		Name:      pulumi.String(containerName),
+		Image:     pulumi.String(params.ImageURL),
+		Essential: pulumi.BoolPtr(true),
+		Command: port.ApplyT(func(p int) []string {
+			return append(slices.Clone(command), fmt.Sprintf("-port=%d", p))
+		}).(pulumi.StringArrayOutput),
 		MountPoints: awsxEcs.TaskDefinitionMountPointArray{},
 		Environment: awsxEcs.TaskDefinitionKeyValuePairArray{
 			awsxEcs.TaskDefinitionKeyValuePairArgs{
@@ -248,13 +257,15 @@ func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, para
 		},
 		PortMappings: awsxEcs.TaskDefinitionPortMappingArray{
 			awsxEcs.TaskDefinitionPortMappingArgs{
-				ContainerPort: pulumi.Int(httpPort),
-				HostPort:      pulumi.Int(httpPort),
+				ContainerPort: port,
+				HostPort:      port,
 				Protocol:      pulumi.StringPtr("tcp"),
 			},
 		},
 		HealthCheck: &awsxEcs.TaskDefinitionHealthCheckArgs{
-			Command: pulumi.ToStringArray([]string{"CMD-SHELL", "wget --quiet --spider http://localhost/fakeintake/health"}),
+			Command: port.ApplyT(func(p int) []string {
+				return []string{"CMD-SHELL", fmt.Sprintf("wget --quiet --spider http://localhost:%d/fakeintake/health", p)}
+			}).(pulumi.StringArrayOutput),
 			// Explicitly set the following 3 parameters to their default values.
 			// Because otherwise, `pulumi up` wants to recreate the task definition even when it is not needed.
 			Interval: pulumi.IntPtr(30),
@@ -262,39 +273,40 @@ func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, para
 			Timeout:  pulumi.IntPtr(5),
 		},
 		DockerLabels: pulumi.StringMap{
-			"com.datadoghq.ad.checks": pulumi.String(utils.JSONMustMarshal(
-				map[string]interface{}{
-					"openmetrics": map[string]interface{}{
-						"init_config": map[string]interface{}{},
-						"instances": []map[string]interface{}{
-							{
-								"openmetrics_endpoint": "http://%%host%%/metrics",
-								"namespace":            "fakeintake",
-								"metrics": []string{
-									".*",
+			"com.datadoghq.ad.checks": port.ApplyT(func(p int) string {
+				return utils.JSONMustMarshal(
+					map[string]interface{}{
+						"openmetrics": map[string]interface{}{
+							"init_config": map[string]interface{}{},
+							"instances": []map[string]interface{}{
+								{
+									"openmetrics_endpoint": fmt.Sprintf("http://%%%%host%%%%:%d/metrics", p),
+									"namespace":            "fakeintake",
+									"metrics": []string{
+										".*",
+									},
 								},
 							},
 						},
-					},
-					"http_check": map[string]interface{}{
-						"init_config": map[string]interface{}{},
-						"instances": []map[string]interface{}{
-							{
-								"name": "health",
-								"url":  "http://%%host%%/fakeintake/health",
-							},
-							{
-								"name": "metrics query",
-								"url":  "http://%%host%%/fakeintake/payloads?endpoint=/api/v2/series",
-							},
-							{
-								"name": "logs query",
-								"url":  "http://%%host%%/fakeintake/payloads?endpoint=/api/v2/logs",
+						"http_check": map[string]interface{}{
+							"init_config": map[string]interface{}{},
+							"instances": []map[string]interface{}{
+								{
+									"name": "health",
+									"url":  fmt.Sprintf("http://%%%%host%%%%:%d/fakeintake/health", p),
+								},
+								{
+									"name": "metrics query",
+									"url":  fmt.Sprintf("http://%%%%host%%%%:%d/fakeintake/payloads?endpoint=/api/v2/series", p),
+								},
+								{
+									"name": "logs query",
+									"url":  fmt.Sprintf("http://%%%%host%%%%:%d/fakeintake/payloads?endpoint=/api/v2/logs", p),
+								},
 							},
 						},
-					},
-				}),
-			),
+					})
+			}).(pulumi.StringOutput),
 		},
 		LogConfiguration: ecs.GetFirelensLogConfiguration(pulumi.String("fakeintake"), pulumi.String("fakeintake"), apiKeySSMParamName),
 	}
