@@ -3,6 +3,7 @@ load("@rules_img//img:image.bzl", "image_index", "image_manifest")
 load("@rules_img//img:layer.bzl", "file_metadata", "image_layer")
 load("@rules_img//img:load.bzl", "image_load")
 load("@rules_img//img:push.bzl", "image_push")
+load("@rules_img_images.bzl", "image")
 
 go_library(
     name = "fakeintake",
@@ -24,7 +25,7 @@ image_layer(
 
 image_manifest(
     name = "manifest",
-    base = "@busybox",
+    base = image("busybox"),
     entrypoint = ["/fakeintake"],
     layers = [":layer"],
 )

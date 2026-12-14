@@ -1,13 +1,15 @@
-pull = use_repo_rule("@rules_img//img:pull.bzl", "pull")
+images = use_extension("@rules_img//img:extensions.bzl", "images")
 
-pull(
+REGISTRIES = [
+    "registry.ddbuild.io/images/mirror",
+    "index.docker.io",
+]
+
+images.pull(
     name = "busybox",
     digest = "sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6",
-    platforms = [
-        "linux/amd64",
-        "linux/arm64",
-    ],
-    registry = "index.docker.io",
+    registries = REGISTRIES,
     repository = "library/busybox",
     tag = "1.38.0-musl",
 )
+use_repo(images, "rules_img_images.bzl")
