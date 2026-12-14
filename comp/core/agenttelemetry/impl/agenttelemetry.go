@@ -72,7 +72,7 @@ type atel struct {
 	// errLogsCh is allocated only while errortracking is on, so deployments
 	// that don't opt in pay no buffer. It is switched at runtime by
 	// setErrortracking, which serializes with start and stop on
-	// errortrackingMu and guards the fields below it.
+	// lifecycleMu and guards the lifecycle fields below it.
 	errLogsCh            atomic.Pointer[chan errortracking.ErrorLog]
 	errLogsBufferSize    int
 	errLogsDropped       *atomic.Uint64
@@ -83,13 +83,22 @@ type atel struct {
 	// the health signal of the errortracking remote flag.
 	errLogsFlushFailures atomic.Uint32
 
-	errortrackingMu sync.Mutex
+	// lifecycleMu serializes component start/stop with errortracking switches
+	// and SubmitEvent queue admission/worker transitions.
+	lifecycleMu sync.Mutex
 	// errortrackingDrains tracks the flushes of queues released by a switch
 	// off, which stop waits for.
 	errortrackingDrains sync.WaitGroup
 	errortrackingJob    bool
 	started             bool
 	stopped             bool
+
+	// Async event queue for SubmitEvent: bounded buffer drained immediately by a
+	// lazily-started worker goroutine while running, and drained with a bounded
+	// timeout on stop. Admission and worker state are guarded by lifecycleMu.
+	eventsCh            chan queuedEvent
+	eventsWorkerRunning bool
+	eventsWorkerDone    sync.WaitGroup
 
 	// flag gates profiles carrying a `remote_flag`; nil means every gated profile is off.
 	flag *remoteFlagHandler
@@ -106,7 +115,14 @@ const (
 	defaultErrortrackingBufferSize               = 2048
 	defaultErrortrackingStartupJitterSeconds     = 0
 	defaultErrortrackingShutdownDrainTimeoutSecs = 5
+	defaultEventsBufferSize                      = 64
+	defaultEventsShutdownDrainTimeout            = 5 * time.Second
 )
+
+type queuedEvent struct {
+	eventInfo *Event
+	payload   map[string]interface{}
+}
 
 // Requires defines the dependencies for the agenttelemetry component
 type Requires struct {
@@ -270,6 +286,7 @@ func createAtel(
 		errLogsFlushInterval: time.Duration(flushIntervalSeconds) * time.Second,
 		errLogsStartupJitter: time.Duration(startupJitterSeconds) * time.Second,
 		shutdownDrainTimeout: time.Duration(shutdownDrainTimeoutSeconds) * time.Second,
+		eventsCh:             make(chan queuedEvent, defaultEventsBufferSize),
 	}
 	if errortrackingEnabled {
 		a.allocErrortrackingQueueLocked()
@@ -775,37 +792,140 @@ func (a *atel) getAsJSON() ([]byte, error) {
 	return prettyPayload.Bytes(), nil
 }
 
-func (a *atel) SendEvent(eventType string, eventPayload []byte) error {
-	// Check if the telemetry is enabled
+// prepareEvent validates that agent telemetry is enabled, eventType is
+// registered, and eventPayload decodes into a JSON object.
+func (a *atel) prepareEvent(eventType string, eventPayload []byte) (queuedEvent, error) {
 	if !a.enabled {
-		return errors.New("agent telemetry is not enabled")
+		return queuedEvent{}, errors.New("agent telemetry is not enabled")
 	}
 
-	// Check if the payload type is registered
 	eventInfo, ok := a.atelCfg.events[eventType]
 	if !ok {
-		a.logComp.Errorf("Payload type `%s` has to be registered to be sent", eventType)
-		return fmt.Errorf("Payload type `%s` is not registered", eventType)
+		return queuedEvent{}, fmt.Errorf("payload type %q is not registered", eventType)
 	}
 
-	// Convert payload to JSON
 	var eventPayloadJSON map[string]interface{}
-	err := json.Unmarshal(eventPayload, &eventPayloadJSON)
-	if err != nil {
-		a.logComp.Errorf("Failed to unmarshal payload: %s", err)
-		return fmt.Errorf("failed to unmarshal payload: %w", err)
+	if err := json.Unmarshal(eventPayload, &eventPayloadJSON); err != nil {
+		return queuedEvent{}, fmt.Errorf("failed to unmarshal payload: %w", err)
+	}
+	if eventPayloadJSON == nil {
+		return queuedEvent{}, errors.New("event payload must be a JSON object")
 	}
 
-	// Send the payload
-	ss := a.sender.startSession(a.cancelCtx)
-	a.sender.sendEventPayload(ss, eventInfo, eventPayloadJSON)
-	err = a.sender.flushSession(ss)
+	return queuedEvent{eventInfo: eventInfo, payload: eventPayloadJSON}, nil
+}
+
+// flushSingleEvent sends one prepared event over a single sender session.
+func (a *atel) flushSingleEvent(ctx context.Context, ev queuedEvent) error {
+	ss := a.sender.startSession(ctx)
+	a.sender.sendEventPayload(ss, ev.eventInfo, ev.payload)
+	return a.sender.flushSession(ss)
+}
+
+func (a *atel) SendEvent(eventType string, eventPayload []byte) error {
+	ev, err := a.prepareEvent(eventType, eventPayload)
 	if err != nil {
+		if a.enabled {
+			a.logComp.Errorf("failed to prepare event: %v", err)
+		}
+		return err
+	}
+
+	if err := a.flushSingleEvent(a.cancelCtx, ev); err != nil {
 		a.logComp.Errorf("failed to flush sent payload: %v", err)
 		return err
 	}
 
 	return nil
+}
+
+// SubmitEvent validates and enqueues an event payload into the bounded eventsCh
+// buffer, lazily starting the drain worker when running. Non-blocking: overflow
+// and post-stop events are dropped silently and permanently.
+//
+// Logging discipline: neither SubmitEvent nor its flush worker logs at Error or
+// above so transport failures do not flood the slog errortracking handler.
+func (a *atel) SubmitEvent(eventType string, eventPayload []byte) {
+	ev, err := a.prepareEvent(eventType, eventPayload)
+	if err != nil {
+		if a.enabled {
+			a.logComp.Debugf("dropping agent telemetry event %q: %v", eventType, err)
+		}
+		return
+	}
+
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.stopped {
+		return
+	}
+	select {
+	case a.eventsCh <- ev:
+	default:
+		a.logComp.Debugf("dropping agent telemetry event %q: queue full", eventType)
+		return
+	}
+	if a.started && !a.eventsWorkerRunning {
+		a.startEventsWorkerLocked()
+	}
+}
+
+// startEventsWorkerLocked starts the async event drain worker. Caller must hold lifecycleMu.
+func (a *atel) startEventsWorkerLocked() {
+	a.eventsWorkerRunning = true
+	a.eventsWorkerDone.Add(1)
+	go a.runEventsWorker()
+}
+
+// runEventsWorker drains eventsCh one event at a time until empty or stopped,
+// then exits so idle nodes carry no permanent goroutine.
+func (a *atel) runEventsWorker() {
+	defer a.eventsWorkerDone.Done()
+	for {
+		a.lifecycleMu.Lock()
+		if a.stopped {
+			a.eventsWorkerRunning = false
+			a.lifecycleMu.Unlock()
+			return
+		}
+		select {
+		case ev := <-a.eventsCh:
+			a.lifecycleMu.Unlock()
+			if err := a.flushSingleEvent(a.cancelCtx, ev); err != nil {
+				a.logComp.Debugf("async agent telemetry event flush failed (%s): %v", ev.eventInfo.RequestType, err)
+			}
+		default:
+			a.eventsWorkerRunning = false
+			a.lifecycleMu.Unlock()
+			return
+		}
+	}
+}
+
+// drainEvents flushes events still buffered in eventsCh during shutdown using
+// a fresh background context bounded by shutdownDrainTimeout (default 5s).
+func (a *atel) drainEvents() {
+	timeout := a.shutdownDrainTimeout
+	if timeout <= 0 {
+		timeout = defaultEventsShutdownDrainTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	n := len(a.eventsCh)
+	for range n {
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case ev := <-a.eventsCh:
+			if err := a.flushSingleEvent(ctx, ev); err != nil {
+				a.logComp.Debugf("shutdown agent telemetry event drain failed (%s): %v", ev.eventInfo.RequestType, err)
+			}
+		default:
+			return
+		}
+	}
 }
 
 // SubmitErrorLog is the per-log entry point. Non-blocking: enqueues
@@ -864,10 +984,10 @@ func (a *atel) flushErrortracking(ctx context.Context) {
 	}
 	// Only the live queue feeds the health signal: a switch off or on while
 	// this flush ran makes its outcome irrelevant. The check and the update
-	// share errortrackingMu with the switch, so a new activation cannot reset
+	// share lifecycleMu with the switch, so a new activation cannot reset
 	// the counter in between.
-	a.errortrackingMu.Lock()
-	defer a.errortrackingMu.Unlock()
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if a.errLogsCh.Load() != ch {
 		return
 	}
@@ -923,7 +1043,7 @@ func (a *atel) isErrortrackingHealthy() bool {
 }
 
 // allocErrortrackingQueueLocked allocates the bounded queue; the caller holds
-// errortrackingMu or has exclusive access to a.
+// lifecycleMu or has exclusive access to a.
 func (a *atel) allocErrortrackingQueueLocked() {
 	ch := make(chan errortracking.ErrorLog, a.errLogsBufferSize)
 	a.errLogsCh.Store(&ch)
@@ -961,18 +1081,18 @@ func (a *atel) setErrortracking(on bool) bool {
 }
 
 // setErrortrackingFrom is setErrortracking with the target state read under
-// errortrackingMu, so concurrent configuration changes apply the latest value
+// lifecycleMu, so concurrent configuration changes apply the latest value
 // in order.
 func (a *atel) setErrortrackingFrom(wanted func() bool) bool {
-	a.errortrackingMu.Lock()
+	a.lifecycleMu.Lock()
 	on := wanted()
 	if !a.enabled || a.stopped || (a.errLogsCh.Load() != nil) == on {
-		a.errortrackingMu.Unlock()
+		a.lifecycleMu.Unlock()
 		return false
 	}
 
 	if on {
-		defer a.errortrackingMu.Unlock()
+		defer a.lifecycleMu.Unlock()
 		a.errLogsFlushFailures.Store(0)
 		a.allocErrortrackingQueueLocked()
 		a.addErrortrackingJobLocked()
@@ -983,7 +1103,7 @@ func (a *atel) setErrortrackingFrom(wanted func() bool) bool {
 	unpublishErrortracking()
 	ch := a.errLogsCh.Swap(nil)
 	a.errortrackingDrains.Add(1)
-	a.errortrackingMu.Unlock()
+	a.lifecycleMu.Unlock()
 
 	go func() {
 		defer a.errortrackingDrains.Done()
@@ -1001,7 +1121,7 @@ func (a *atel) drainErrortracking(ch chan errortracking.ErrorLog) {
 }
 
 // addErrortrackingJobLocked schedules the errortracking flush on the runner
-// once the runner is started. The caller holds errortrackingMu.
+// once the runner is started. The caller holds lifecycleMu.
 func (a *atel) addErrortrackingJobLocked() {
 	if !a.started || a.errortrackingJob {
 		return
@@ -1075,12 +1195,15 @@ func (a *atel) start() error {
 	// The errortracking flush is a runner job too, scheduled when the
 	// feature is on at start or the first time it is switched on. profiles==nil
 	// is the discriminator the job's Run dispatches on.
-	a.errortrackingMu.Lock()
-	defer a.errortrackingMu.Unlock()
+	a.lifecycleMu.Lock()
 	a.started = true
 	if a.errLogsCh.Load() != nil {
 		a.addErrortrackingJobLocked()
 	}
+	if !a.stopped && len(a.eventsCh) > 0 && !a.eventsWorkerRunning {
+		a.startEventsWorkerLocked()
+	}
+	a.lifecycleMu.Unlock()
 
 	return nil
 }
@@ -1101,10 +1224,10 @@ func (a *atel) start() error {
 //     context + shutdownDrainTimeout, so records buffered between the
 //     last tick and the slot-clear are still sent.
 func (a *atel) stop() error {
-	a.errortrackingMu.Lock()
+	a.lifecycleMu.Lock()
 	a.stopped = true
 	unpublishErrortracking()
-	a.errortrackingMu.Unlock()
+	a.lifecycleMu.Unlock()
 
 	if a.startupSpan != nil {
 		a.startupSpan.Finish(nil)
@@ -1120,12 +1243,33 @@ func (a *atel) stop() error {
 	runnerCtx := a.runner.stop()
 	<-runnerCtx.Done()
 
-	// Final errortracking drain. Uses a fresh background-derived ctx
-	// because a.cancelCtx is already done; the bounded timeout caps the
-	// budget so a hung intake cannot block shutdown.
+	// Wait for any in-flight flag-off drains and the canceled event worker
+	// before starting the final shutdown drains.
 	a.errortrackingDrains.Wait()
-	if ch := a.errLogsCh.Load(); ch != nil {
-		a.drainErrortracking(*ch)
+	a.eventsWorkerDone.Wait()
+
+	// Final drain for errortracking logs and queued events. Each uses a fresh
+	// background-derived context (a.cancelCtx is already canceled) and both run
+	// concurrently when pending so shutdown stays within one bounded budget.
+	errCh := a.errLogsCh.Load()
+	hasEvents := len(a.eventsCh) > 0
+	switch {
+	case errCh != nil && hasEvents:
+		var drainWg sync.WaitGroup
+		drainWg.Add(2)
+		go func() {
+			defer drainWg.Done()
+			a.drainErrortracking(*errCh)
+		}()
+		go func() {
+			defer drainWg.Done()
+			a.drainEvents()
+		}()
+		drainWg.Wait()
+	case errCh != nil:
+		a.drainErrortracking(*errCh)
+	case hasEvents:
+		a.drainEvents()
 	}
 
 	a.logComp.Info("Agent telemetry is stopped")

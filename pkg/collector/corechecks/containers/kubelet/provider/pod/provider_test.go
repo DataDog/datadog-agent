@@ -8,6 +8,7 @@
 package pod
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"go.uber.org/fx"
 
 	"github.com/DataDog/datadog-agent/comp/core"
+	agenttelemetry "github.com/DataDog/datadog-agent/comp/core/agenttelemetry/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/common/types"
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -97,7 +99,7 @@ func (suite *ProviderTestSuite) SetupTest() {
 	mockConfig.SetInTest("container_exclude", []string{"name:agent-excluded"})
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(suite.T())
 
-	suite.provider = NewProvider(mockFilterStore, wmeta, config, common.NewPodUtils(fakeTagger), fakeTagger, nil)
+	suite.provider = NewProvider(mockFilterStore, wmeta, config, common.NewPodUtils(fakeTagger), fakeTagger, nil, nil)
 }
 
 func TestProviderTestSuite(t *testing.T) {
@@ -214,6 +216,126 @@ func (suite *ProviderTestSuite) TestAgentTerminationExitCode() {
 		exitCodes[metric.Tags()["exit_code"]] = metric.Value()
 	}
 	assert.Equal(suite.T(), map[string]float64{"1": 1, "137": 1}, exitCodes)
+}
+
+type stubAgentTelemetry struct {
+	agenttelemetry.Component
+	t      *testing.T
+	events []map[string]any
+}
+
+func (s *stubAgentTelemetry) SubmitEvent(eventType string, payload []byte) {
+	assert.Equal(s.t, "agentterminations", eventType)
+	var evt map[string]any
+	require.NoError(s.t, json.Unmarshal(payload, &evt))
+	s.events = append(s.events, evt)
+}
+
+func (suite *ProviderTestSuite) TestAgentTerminationEventEmittedFromKubelet() {
+	stubAtel := &stubAgentTelemetry{t: suite.T()}
+	suite.provider.terminationReporter = agentperformance.NewTerminationReporter(stubAtel)
+
+	fakeTagger := taggerfxmock.SetupFakeTagger(suite.T())
+	containerID := taggertypes.NewEntityID("container_id", "test-container")
+	fakeTagger.SetTags(containerID, "foo", []string{"kube_namespace:default"}, nil, nil, nil)
+	suite.provider.tagger = fakeTagger
+
+	suite.provider.store.(workloadmetamock.Mock).Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "test-container"},
+		Resources: workloadmeta.ContainerResources{
+			RawLimits: map[string]string{"memory": "512Mi"},
+		},
+	})
+
+	lastStarted := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	lastFinished := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	curStarted := time.Date(2026, 12, 8, 9, 0, 10, 0, time.UTC)
+	curFinished := time.Date(2026, 12, 8, 9, 10, 0, 0, time.UTC)
+
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-uid-dca"},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:   "cluster-agent-pod",
+			Labels: map[string]string{kubernetes.KubeAppComponentLabelKey: "cluster-agent"},
+		},
+		// Pod-level limit must NOT overwrite container-level limit.
+		Resources: workloadmeta.ContainerResources{
+			RawLimits: map[string]string{"memory": "4Gi"},
+		},
+	}
+	status := &workloadmeta.KubernetesContainerStatus{
+		Name:         "cluster-agent",
+		RestartCount: 4,
+		State: workloadmeta.KubernetesContainerState{
+			Terminated: &workloadmeta.KubernetesContainerStateTerminated{
+				Reason:     "OOMKilled",
+				ExitCode:   137,
+				StartedAt:  curStarted,
+				FinishedAt: curFinished,
+			},
+		},
+		LastTerminationState: workloadmeta.KubernetesContainerState{
+			Terminated: &workloadmeta.KubernetesContainerStateTerminated{
+				Reason:     "Error",
+				ExitCode:   2,
+				StartedAt:  lastStarted,
+				FinishedAt: lastFinished,
+			},
+		},
+	}
+
+	// Running twice must emit the two distinct abnormal terminations once each (deduplicated across 15s check runs).
+	suite.provider.generateContainerStatusMetrics(suite.mockSender, pod, status, containerID)
+	suite.provider.generateContainerStatusMetrics(suite.mockSender, pod, status, containerID)
+
+	require.Len(suite.T(), stubAtel.events, 2)
+	assert.Equal(suite.T(), map[string]any{
+		"source":             "kubelet",
+		"kind":               "cluster-agent",
+		"pod_name":           "cluster-agent-pod",
+		"pod_uid":            "pod-uid-dca",
+		"container_name":     "cluster-agent",
+		"reason":             "oomkilled",
+		"exit_code":          float64(137),
+		"state":              string(agentperformance.TerminationStateCurrent),
+		"finished_at":        float64(curFinished.Unix()),
+		"started_at":         float64(curStarted.Unix()),
+		"restarts":           float64(4),
+		"memory_limit_bytes": float64(512 * 1024 * 1024),
+	}, stubAtel.events[0])
+	assert.Equal(suite.T(), map[string]any{
+		"source":             "kubelet",
+		"kind":               "cluster-agent",
+		"pod_name":           "cluster-agent-pod",
+		"pod_uid":            "pod-uid-dca",
+		"container_name":     "cluster-agent",
+		"reason":             "error",
+		"exit_code":          float64(2),
+		"state":              string(agentperformance.TerminationStateLast),
+		"finished_at":        float64(lastFinished.Unix()),
+		"started_at":         float64(lastStarted.Unix()),
+		"restarts":           float64(4),
+		"memory_limit_bytes": float64(512 * 1024 * 1024),
+	}, stubAtel.events[1])
+
+	// When the container entity has no limit, pod-level limits must not be misattributed as container limit.
+	missingContainerID := taggertypes.NewEntityID("container_id", "container-without-limit")
+	fakeTagger.SetTags(missingContainerID, "foo", []string{"kube_namespace:default"}, nil, nil, nil)
+	statusNoLimit := &workloadmeta.KubernetesContainerStatus{
+		Name:         "sidecar",
+		RestartCount: 1,
+		State: workloadmeta.KubernetesContainerState{
+			Terminated: &workloadmeta.KubernetesContainerStateTerminated{
+				Reason:     "OOMKilled",
+				ExitCode:   137,
+				FinishedAt: curFinished,
+			},
+		},
+	}
+	suite.provider.generateContainerStatusMetrics(suite.mockSender, pod, statusNoLimit, missingContainerID)
+	require.Len(suite.T(), stubAtel.events, 3)
+	_, hasLimit := stubAtel.events[2]["memory_limit_bytes"]
+	assert.False(suite.T(), hasLimit, "pod-level limit must not be reported as container memory_limit_bytes")
 }
 
 func (suite *ProviderTestSuite) TestTransformCrashedPods() {

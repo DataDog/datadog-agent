@@ -17,10 +17,21 @@ import (
 
 // Component is the component type
 type Component interface {
-	// SendEvent sends event payload.
-	//    payloadType - should be registered in datadog-agent\comp\core\agenttelemetry\impl\config.go
-	//    payload     - de-serializable into JSON
+	// SendEvent sends an event payload synchronously.
+	//    eventType    - registered under an events[] profile in comp/core/agenttelemetry/impl/defaultProfiles.yaml
+	//    eventPayload - JSON-encoded object
 	SendEvent(eventType string, eventPayload []byte) error
+
+	// SubmitEvent enqueues an event payload for asynchronous, non-blocking flush
+	// to the internal agent telemetry intake.
+	//    eventType    - registered under an events[] profile in comp/core/agenttelemetry/impl/defaultProfiles.yaml
+	//    eventPayload - JSON-encoded object
+	//
+	// Unlike SendEvent, SubmitEvent never blocks the caller on network I/O.
+	// Invalid, unregistered, disabled, post-stop, or overflow events are dropped
+	// silently and permanently. Use SendEvent when the caller needs synchronous
+	// delivery feedback.
+	SubmitEvent(eventType string, eventPayload []byte)
 
 	// SubmitErrorLog accepts a single error log record from the
 	// pkg/util/log slog handler and enqueues it for asynchronous flush

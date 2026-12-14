@@ -11,6 +11,7 @@ package kubelet
 import (
 	"fmt"
 
+	agenttelemetry "github.com/DataDog/datadog-agent/comp/core/agenttelemetry/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -48,29 +49,31 @@ type Provider interface {
 // KubeletCheck wraps the config and the metric stores needed to run the check
 type KubeletCheck struct {
 	core.CheckBase
-	instance         *common.KubeletConfig
-	providers        []Provider
-	podUtils         *common.PodUtils
-	filterStore      workloadfilter.Component
-	store            workloadmeta.Component
-	tagger           tagger.Component
-	agentPerformance *agentperformance.Recorder
+	instance            *common.KubeletConfig
+	providers           []Provider
+	podUtils            *common.PodUtils
+	filterStore         workloadfilter.Component
+	store               workloadmeta.Component
+	tagger              tagger.Component
+	agentPerformance    *agentperformance.Recorder
+	terminationReporter *agentperformance.TerminationReporter
 }
 
 // NewKubeletCheck returns a new KubeletCheck
-func NewKubeletCheck(base core.CheckBase, instance *common.KubeletConfig, store workloadmeta.Component, filterStore workloadfilter.Component, tagger tagger.Component, agentPerformance *agentperformance.Recorder) *KubeletCheck {
+func NewKubeletCheck(base core.CheckBase, instance *common.KubeletConfig, store workloadmeta.Component, filterStore workloadfilter.Component, tagger tagger.Component, agentPerformance *agentperformance.Recorder, terminationReporter *agentperformance.TerminationReporter) *KubeletCheck {
 	return &KubeletCheck{
-		CheckBase:        base,
-		instance:         instance,
-		filterStore:      filterStore,
-		store:            store,
-		tagger:           tagger,
-		agentPerformance: agentPerformance,
+		CheckBase:           base,
+		instance:            instance,
+		filterStore:         filterStore,
+		store:               store,
+		tagger:              tagger,
+		agentPerformance:    agentPerformance,
+		terminationReporter: terminationReporter,
 	}
 }
 
-func initProviders(filterStore workloadfilter.Component, config *common.KubeletConfig, podUtils *common.PodUtils, store workloadmeta.Component, tagger tagger.Component, agentPerformance *agentperformance.Recorder) []Provider {
-	podProvider := pod.NewProvider(filterStore, store, config, podUtils, tagger, agentPerformance)
+func initProviders(filterStore workloadfilter.Component, config *common.KubeletConfig, podUtils *common.PodUtils, store workloadmeta.Component, tagger tagger.Component, agentPerformance *agentperformance.Recorder, terminationReporter *agentperformance.TerminationReporter) []Provider {
+	podProvider := pod.NewProvider(filterStore, store, config, podUtils, tagger, agentPerformance, terminationReporter)
 	// nodeProvider collects from the /spec endpoint, which was hidden by default in k8s 1.18 and removed in k8s 1.19.
 	// It is here for backwards compatibility.
 	nodeProvider := node.NewProvider(config)
@@ -110,10 +113,11 @@ func initProviders(filterStore workloadfilter.Component, config *common.KubeletC
 }
 
 // Factory returns a new KubeletCheck factory
-func Factory(store workloadmeta.Component, filterStore workloadfilter.Component, tagger tagger.Component, telemetry telemetry.Component) option.Option[func() check.Check] {
+func Factory(store workloadmeta.Component, filterStore workloadfilter.Component, tagger tagger.Component, telemetry telemetry.Component, agentTelemetry agenttelemetry.Component) option.Option[func() check.Check] {
 	agentPerformance := agentperformance.NewRecorder(telemetry)
+	terminationReporter := agentperformance.NewTerminationReporter(agentTelemetry)
 	return option.New(func() check.Check {
-		return NewKubeletCheck(core.NewCheckBase(CheckName), &common.KubeletConfig{}, store, filterStore, tagger, agentPerformance)
+		return NewKubeletCheck(core.NewCheckBase(CheckName), &common.KubeletConfig{}, store, filterStore, tagger, agentPerformance, terminationReporter)
 	})
 }
 
@@ -146,7 +150,7 @@ func (k *KubeletCheck) Configure(senderManager sender.SenderManager, _ uint64, c
 	}
 
 	k.podUtils = common.NewPodUtils(k.tagger)
-	k.providers = initProviders(k.filterStore, k.instance, k.podUtils, k.store, k.tagger, k.agentPerformance)
+	k.providers = initProviders(k.filterStore, k.instance, k.podUtils, k.store, k.tagger, k.agentPerformance, k.terminationReporter)
 
 	return nil
 }

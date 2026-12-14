@@ -3,10 +3,14 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "agentperformance",
-    srcs = ["telemetry.go"],
+    srcs = [
+        "telemetry.go",
+        "termination_event.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/containers/agentperformance",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/agenttelemetry/def",
         "//comp/core/tagger/tags",
         "//comp/core/telemetry/def",
         "//comp/core/workloadmeta/def",
@@ -16,14 +20,19 @@ go_library(
 
 dd_agent_go_test(
     name = "agentperformance_test",
-    srcs = ["telemetry_test.go"],
+    srcs = [
+        "telemetry_test.go",
+        "termination_event_test.go",
+    ],
     embed = [":agentperformance"],
     deps = [
+        "//comp/core/agenttelemetry/def",
         "//comp/core/tagger/tags",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/mock",
         "//comp/core/workloadmeta/def",
         "//pkg/util/kubernetes",
         "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

@@ -358,6 +358,10 @@ profiles:
       request_type: agent-bsod
       payload_key: agent_bsod
       message: 'Agent BSOD'
+    - name: agentterminations
+      request_type: agent-terminations
+      payload_key: agent_termination
+      message: 'Agent termination'
 - name: service-discovery
   metric:
     metrics:
