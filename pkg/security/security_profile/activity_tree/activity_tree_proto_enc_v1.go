@@ -178,7 +178,7 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 			continue
 		}
 		// a DNS node without any request of the image tag carries no activity of it
-		if pdn := dnsNodeToProto(dns, tagIDToImageTag); len(pdn.Requests) > 0 || len(dns.Requests) == 0 {
+		if pdn := dnsNodeToProto(dns, tagIDToImageTag); len(pdn.Requests) > 0 {
 			ppan.DnsNames = append(ppan.DnsNames, pdn)
 		}
 	}
@@ -206,8 +206,9 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 		}
 	}
 
+	// a network device without any flow of the image tag carries no activity of it, as a socket without bind or connect
 	for _, networkDevice := range pan.NetworkDevices {
-		if pnd := networkDeviceToProto(networkDevice, tagIDToImageTag); len(pnd.FlowNodes) > 0 || len(networkDevice.FlowNodes) == 0 {
+		if pnd := networkDeviceToProto(networkDevice, tagIDToImageTag); len(pnd.FlowNodes) > 0 {
 			ppan.NetworkDevices = append(ppan.NetworkDevices, pnd)
 		}
 	}

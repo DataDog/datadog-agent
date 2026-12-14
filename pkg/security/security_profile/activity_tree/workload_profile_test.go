@@ -2690,3 +2690,31 @@ func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
 	walk(ToProtoForImageTag(tree, wpTag1))
 	assert.Equal(t, 1, dnsNodes, "the dump of %s should hold its DNS node", wpTag1)
 }
+
+// A network device without any flow of the image tag carries no activity of it: it is left out of the dump of the tag,
+// as a socket without bind or connect.
+func TestWorkloadProfile_DumpSkipsNetworkDeviceWithoutFlow(t *testing.T) {
+	//	* docker-entrypoint.sh                7.2
+	//	└─ * redis-server                     7.2
+	//	   ├─ network device eth0             no flow: in no dump
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb                7.2
+
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	device := model.NetworkDeviceContext{IfIndex: 2, IfName: "eth0"}
+	redis.NetworkDevices = map[model.NetworkDeviceContext]*NetworkDeviceNode{device: {Context: device}}
+
+	var devices int
+	var walk func(nodes []*adproto.ProcessActivityNode)
+	walk = func(nodes []*adproto.ProcessActivityNode) {
+		for _, node := range nodes {
+			devices += len(node.GetNetworkDevices())
+			walk(node.GetChildren())
+		}
+	}
+	walk(ToProtoForImageTag(tree, wpTag1))
+	assert.Zero(t, devices, "the dump of %s should hold no network device without flow", wpTag1)
+}
