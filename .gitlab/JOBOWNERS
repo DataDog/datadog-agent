@@ -231,6 +231,7 @@ new-e2e-remote-config                   @DataDog/remote-config
 # --- Containers / orchestration / SSI ---
 new-e2e-autoscaling*                    @DataDog/container-autoscaling
 new-e2e-containers*                     @DataDog/container-integrations @DataDog/container-platform
+new-e2e-containers-readonly-rootfs      @DataDog/container-platform
 new-e2e-ddi                             @DataDog/container-platform
 new-e2e-orchestrator*                   @DataDog/kubernetes-experiences
 new-e2e-orchestrator-ecs                @DataDog/ecs-experiences

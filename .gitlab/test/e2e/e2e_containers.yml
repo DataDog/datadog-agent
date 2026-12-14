@@ -77,7 +77,21 @@ new-e2e-containers:
       - EXTRA_PARAMS: "--run TestKindSuite -c ddinfra:osDescriptor=ubuntu:22-04"
       - EXTRA_PARAMS: --run TestDockerSuite
       - EXTRA_PARAMS: --run "TestK8S(CEL|Legacy)FilteringSuite"
-      - EXTRA_PARAMS: --skip "Test(Kind|EKS|BenchmarkEKS|OpenShiftVM|ECS|Docker|K8SCELFiltering|K8SLegacyFiltering)Suite"
+      - EXTRA_PARAMS: --skip "Test(Kind|EKS|BenchmarkEKS|OpenShiftVM|ECS|Docker|K8SCELFiltering|K8SLegacyFiltering|ReadOnlyRootfs)Suite"
+
+# Agent container with a read-only root filesystem and DD_COMMON_ROOT="" (CONTP-2201).
+# Not gated on pull requests: it runs on main, release branches, RCs and e2e framework
+# changes, and is manual everywhere else.
+new-e2e-containers-readonly-rootfs:
+  extends:
+    - .new_e2e_template_needs_container_deploy_linux
+  rules:
+    - !reference [.on_e2e_main_release_or_rc]
+    - !reference [.manual]
+  variables:
+    TARGETS: ./tests/containers
+    TEAM: container-platform
+    EXTRA_PARAMS: --run TestReadOnlyRootfsSuite
 
 new-e2e-containers-k8s-latest:
   extends:
