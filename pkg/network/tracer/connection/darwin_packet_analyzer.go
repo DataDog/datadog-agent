@@ -30,6 +30,7 @@ const (
 	tlsAlertLevelFatal  = 2
 	tlsClientHello      = 1
 	tlsServerHello      = 2
+	tlsSupportedGroups  = 10
 	tlsSupportedVersion = 43
 	tlsKeyShare         = 51
 )
@@ -352,7 +353,25 @@ func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
 			}
 		}
 	}
+	tags.OfferedPQGroups = offeredDarwinPQGroups(extensions[tlsSupportedGroups])
 	return tags, true
+}
+
+// offeredDarwinPQGroups returns the post-quantum and hybrid groups of a ClientHello supported_groups extension, as
+// tlstags.OfferedPQGroup* bits, or 0 if the extension is absent or malformed.
+func offeredDarwinPQGroups(supported []byte) uint8 {
+	if len(supported) < 2 {
+		return 0
+	}
+	length := int(binary.BigEndian.Uint16(supported[:2]))
+	if length != len(supported)-2 || length%2 != 0 {
+		return 0
+	}
+	var groups uint8
+	for pos := 2; pos < len(supported); pos += 2 {
+		groups |= tlstags.OfferedPQGroupBit(binary.BigEndian.Uint16(supported[pos : pos+2]))
+	}
+	return groups
 }
 
 func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {

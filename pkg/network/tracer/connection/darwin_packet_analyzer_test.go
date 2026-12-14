@@ -221,6 +221,49 @@ func TestClassifyDarwinTLSClientHelloOfferedVersions(t *testing.T) {
 	require.Equal(t, tlstags.OfferedTLSVersion12, tags.OfferedVersions)
 }
 
+func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		extensions [][]byte
+		offered    uint8
+	}{
+		{
+			name:       "X25519MLKEM768-Before-Supported-Versions",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x0a0a, 0x11EC, uint16(tls.X25519), uint16(tls.CurveP256)), testDarwinClientSupportedVersionsExtension()},
+			offered:    tlstags.OfferedPQGroupX25519MLKEM768,
+		},
+		{
+			name:       "Several-After-Supported-Versions",
+			extensions: [][]byte{testDarwinClientSupportedVersionsExtension(), testDarwinSupportedGroupsExtension(0x11EB, 0x6399, uint16(tls.X25519), 0x0201)},
+			offered:    tlstags.OfferedPQGroupSecP256r1MLKEM768 | tlstags.OfferedPQGroupX25519Kyber768Draft00 | tlstags.OfferedPQGroupMLKEM768,
+		},
+		{
+			name:       "Classical-Only",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(uint16(tls.X25519), uint16(tls.CurveP256)), testDarwinClientSupportedVersionsExtension()},
+		},
+		{
+			name:       "No-Supported-Groups",
+			extensions: [][]byte{testDarwinClientSupportedVersionsExtension()},
+		},
+		{
+			// The list length says more than the extension holds
+			name:       "List-Length-Too-Long",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x04, 0x11, 0xEC}), testDarwinClientSupportedVersionsExtension()},
+		},
+		{
+			name:       "Odd-List-Length",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x03, 0x11, 0xEC, 0x00}), testDarwinClientSupportedVersionsExtension()},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(testDarwinClientHelloWithExtensions(tt.extensions...))
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, tlstags.OfferedTLSVersion13, tags.OfferedVersions)
+			require.Equal(t, tt.offered, tags.OfferedPQGroups)
+		})
+	}
+}
+
 func TestClassifyDarwinTLSRejectsTruncation(t *testing.T) {
 	hello := testDarwinClientHello()
 	for length := 0; length < len(hello); length++ {
@@ -265,6 +308,37 @@ func testDarwinClientHelloOffering(versions ...uint16) []byte {
 	body = binary.BigEndian.AppendUint16(body, uint16(len(extensions)))
 	body = append(body, extensions...)
 	return testDarwinTLSRecord(tlsClientHello, body)
+}
+
+// testDarwinClientHelloWithExtensions builds a ClientHello record with the given encoded extensions, in order.
+func testDarwinClientHelloWithExtensions(extensions ...[]byte) []byte {
+	body := make([]byte, 0, 64)
+	body = binary.BigEndian.AppendUint16(body, tls.VersionTLS12)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0) // session ID
+	body = binary.BigEndian.AppendUint16(body, 2)
+	body = binary.BigEndian.AppendUint16(body, tls.TLS_AES_128_GCM_SHA256)
+	body = append(body, 1, 0) // one null compression method
+	var encoded []byte
+	for _, extension := range extensions {
+		encoded = append(encoded, extension...)
+	}
+	body = binary.BigEndian.AppendUint16(body, uint16(len(encoded)))
+	body = append(body, encoded...)
+	return testDarwinTLSRecord(tlsClientHello, body)
+}
+
+// testDarwinClientSupportedVersionsExtension builds a ClientHello supported_versions offering TLS 1.3 only.
+func testDarwinClientSupportedVersionsExtension() []byte {
+	return testDarwinExtension(tlsSupportedVersion, []byte{2, 0x03, 0x04})
+}
+
+func testDarwinSupportedGroupsExtension(groups ...uint16) []byte {
+	data := binary.BigEndian.AppendUint16(nil, uint16(2*len(groups)))
+	for _, group := range groups {
+		data = binary.BigEndian.AppendUint16(data, group)
+	}
+	return testDarwinExtension(tlsSupportedGroups, data)
 }
 
 func testDarwinServerHello() []byte {

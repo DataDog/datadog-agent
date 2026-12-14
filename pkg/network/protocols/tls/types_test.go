@@ -193,7 +193,7 @@ func TestTagsKeyExchangeGroup(t *testing.T) {
 	if onlyGroup.IsEmpty() {
 		t.Errorf("IsEmpty() = true for %v", &onlyGroup)
 	}
-	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23, AlertDescription: 0"; got != want {
+	if got, want := onlyGroup.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 23, AlertDescription: 0, OfferedPQGroups: 0x0"; got != want {
 		t.Errorf("String() = %q; want %q", got, want)
 	}
 
@@ -227,5 +227,105 @@ func TestTagsAlertDescription(t *testing.T) {
 	merged.MergeWith(Tags{AlertDescription: 71})
 	if merged.AlertDescription != 40 {
 		t.Errorf("MergeWith replaced AlertDescription with %d", merged.AlertDescription)
+	}
+}
+
+func TestClientOfferedGroupTags(t *testing.T) {
+	tests := []struct {
+		name     string
+		offered  uint8
+		expected []string
+	}{
+		{
+			name:     "X25519MLKEM768",
+			offered:  OfferedPQGroupX25519MLKEM768,
+			expected: []string{"tls.client_offered_group:0x11EC"},
+		},
+		{
+			name:     "Padded_To_Four_Digits",
+			offered:  OfferedPQGroupMLKEM512,
+			expected: []string{"tls.client_offered_group:0x0200"},
+		},
+		{
+			name:    "Hybrids_And_Draft",
+			offered: OfferedPQGroupX25519MLKEM768 | OfferedPQGroupSecP256r1MLKEM768 | OfferedPQGroupX25519Kyber768Draft00,
+			expected: []string{
+				"tls.client_offered_group:0x11EC",
+				"tls.client_offered_group:0x11EB",
+				"tls.client_offered_group:0x6399",
+			},
+		},
+		{
+			// At most four tags, the most widely deployed groups first
+			name:    "Capped_At_Four",
+			offered: 0x7F,
+			expected: []string{
+				"tls.client_offered_group:0x11EC",
+				"tls.client_offered_group:0x11EB",
+				"tls.client_offered_group:0x11ED",
+				"tls.client_offered_group:0x6399",
+			},
+		},
+		{
+			name:     "Undefined_Bits_Ignored",
+			offered:  0x80 | OfferedPQGroupMLKEM1024,
+			expected: []string{"tls.client_offered_group:0x0202"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tags := Tags{OfferedPQGroups: tt.offered}
+			expected := make(map[string]struct{}, len(tt.expected))
+			for _, tag := range tt.expected {
+				expected[tag] = struct{}{}
+			}
+			if got := tags.GetDynamicTags(); !reflect.DeepEqual(got, expected) {
+				t.Errorf("GetDynamicTags() = %v; want %v", got, expected)
+			}
+		})
+	}
+}
+
+func TestTagsOfferedPQGroups(t *testing.T) {
+	onlyGroups := Tags{OfferedPQGroups: OfferedPQGroupX25519MLKEM768}
+	if onlyGroups.IsEmpty() {
+		t.Errorf("IsEmpty() = true for %v", &onlyGroups)
+	}
+	if got, want := onlyGroups.String(), "ChosenVersion: 0, CipherSuite: 0, OfferedVersions: 0, KeyExchangeGroup: 0, AlertDescription: 0, OfferedPQGroups: 0x2"; got != want {
+		t.Errorf("String() = %q; want %q", got, want)
+	}
+
+	// A connection seen without its ClientHello takes the groups of one that saw it.
+	merged := Tags{KeyExchangeGroup: uint16(tls.X25519)}
+	merged.MergeWith(Tags{OfferedPQGroups: OfferedPQGroupX25519MLKEM768})
+	if merged.OfferedPQGroups != OfferedPQGroupX25519MLKEM768 {
+		t.Errorf("MergeWith set OfferedPQGroups to 0x%X; want 0x%X", merged.OfferedPQGroups, OfferedPQGroupX25519MLKEM768)
+	}
+
+	// Groups already set are kept.
+	merged.MergeWith(Tags{OfferedPQGroups: OfferedPQGroupMLKEM768})
+	if merged.OfferedPQGroups != OfferedPQGroupX25519MLKEM768 {
+		t.Errorf("MergeWith replaced OfferedPQGroups with 0x%X", merged.OfferedPQGroups)
+	}
+}
+
+func TestOfferedPQGroupBit(t *testing.T) {
+	for group, bit := range map[uint16]uint8{
+		0x11EC: OfferedPQGroupX25519MLKEM768,
+		0x11EB: OfferedPQGroupSecP256r1MLKEM768,
+		0x11ED: OfferedPQGroupSecP384r1MLKEM1024,
+		0x6399: OfferedPQGroupX25519Kyber768Draft00,
+		0x0200: OfferedPQGroupMLKEM512,
+		0x0201: OfferedPQGroupMLKEM768,
+		0x0202: OfferedPQGroupMLKEM1024,
+		// Classical groups and GREASE
+		uint16(tls.X25519):    0,
+		uint16(tls.CurveP256): 0,
+		0x0100:                0,
+		0x0a0a:                0,
+	} {
+		if got := OfferedPQGroupBit(group); got != bit {
+			t.Errorf("OfferedPQGroupBit(0x%04X) = 0x%X; want 0x%X", group, got, bit)
+		}
 	}
 }

@@ -18,6 +18,9 @@ const (
 	TagTLSClientVersion = "tls.client_version:"
 	// TagTLSKeyExchangeGroup is the TLS 1.3 key exchange group, as a NamedGroup code point
 	TagTLSKeyExchangeGroup = "tls.key_exchange_group:"
+	// TagTLSClientOfferedGroup is a post-quantum or hybrid group the client offered in its ClientHello
+	// supported_groups extension, as a NamedGroup code point
+	TagTLSClientOfferedGroup = "tls.client_offered_group:"
 	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
 	version30   = "ssl_3.0"
@@ -29,6 +32,45 @@ const (
 
 // VersionSSL30 is SSL 3.0, which crypto/tls deprecates, but which servers can still negotiate
 const VersionSSL30 uint16 = 0x0300
+
+// MaxClientOfferedGroupTags is the most tls.client_offered_group tags reported for a connection
+const MaxClientOfferedGroupTags = 4
+
+// Bitmask constants for OfferedPQGroups matching kernelspace definitions (TLS_PQ_GROUP_*_BIT)
+const (
+	OfferedPQGroupSecP256r1MLKEM768     uint8 = 1 << 0
+	OfferedPQGroupX25519MLKEM768        uint8 = 1 << 1
+	OfferedPQGroupSecP384r1MLKEM1024    uint8 = 1 << 2
+	OfferedPQGroupMLKEM512              uint8 = 1 << 3
+	OfferedPQGroupMLKEM768              uint8 = 1 << 4
+	OfferedPQGroupMLKEM1024             uint8 = 1 << 5
+	OfferedPQGroupX25519Kyber768Draft00 uint8 = 1 << 6
+)
+
+// PQGroups maps each OfferedPQGroups bit to its NamedGroup code point, in the order the tags are reported in,
+// most widely deployed first.
+var PQGroups = []struct {
+	Bit   uint8
+	Group uint16
+}{
+	{OfferedPQGroupX25519MLKEM768, 0x11EC},
+	{OfferedPQGroupSecP256r1MLKEM768, 0x11EB},
+	{OfferedPQGroupSecP384r1MLKEM1024, 0x11ED},
+	{OfferedPQGroupX25519Kyber768Draft00, 0x6399},
+	{OfferedPQGroupMLKEM512, 0x0200},
+	{OfferedPQGroupMLKEM768, 0x0201},
+	{OfferedPQGroupMLKEM1024, 0x0202},
+}
+
+// OfferedPQGroupBit returns the OfferedPQGroups bit of a post-quantum or hybrid group, or 0 for any other group.
+func OfferedPQGroupBit(group uint16) uint8 {
+	for _, g := range PQGroups {
+		if g.Group == group {
+			return g.Bit
+		}
+	}
+	return 0
+}
 
 // Bitmask constants for Offered_versions matching kernelspace definitions
 const (
@@ -79,6 +121,9 @@ type Tags struct {
 	KeyExchangeGroup uint16
 	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
 	AlertDescription uint8
+	// OfferedPQGroups holds the post-quantum and hybrid groups of the ClientHello supported_groups extension, as
+	// OfferedPQGroup* bits
+	OfferedPQGroups uint8
 }
 
 // MergeWith fills the fields of t that are not set with those of that. It is meant for two views of the same
@@ -99,6 +144,9 @@ func (t *Tags) MergeWith(that Tags) {
 	if t.AlertDescription == 0 {
 		t.AlertDescription = that.AlertDescription
 	}
+	if t.OfferedPQGroups == 0 {
+		t.OfferedPQGroups = that.OfferedPQGroups
+	}
 }
 
 // IsEmpty returns true if all fields are zero
@@ -106,12 +154,12 @@ func (t *Tags) IsEmpty() bool {
 	if t == nil {
 		return true
 	}
-	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0
+	return t.ChosenVersion == 0 && t.CipherSuite == 0 && t.OfferedVersions == 0 && t.KeyExchangeGroup == 0 && t.AlertDescription == 0 && t.OfferedPQGroups == 0
 }
 
 // String returns a string representation of the Tags struct
 func (t *Tags) String() string {
-	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, AlertDescription: %d", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.AlertDescription)
+	return fmt.Sprintf("ChosenVersion: %d, CipherSuite: %d, OfferedVersions: %d, KeyExchangeGroup: %d, AlertDescription: %d, OfferedPQGroups: 0x%X", t.ChosenVersion, t.CipherSuite, t.OfferedVersions, t.KeyExchangeGroup, t.AlertDescription, t.OfferedPQGroups)
 }
 
 // parseOfferedVersions parses the Offered_versions bitmask into a slice of version strings
@@ -137,6 +185,10 @@ func hexKeyExchangeGroupTag(group uint16) string {
 
 func hexAlertTag(description uint8) string {
 	return fmt.Sprintf("%s0x%02X", TagTLSAlert, description)
+}
+
+func hexClientOfferedGroupTag(group uint16) string {
+	return fmt.Sprintf("%s0x%04X", TagTLSClientOfferedGroup, group)
 }
 
 // GetDynamicTags generates dynamic tags based on TLS information
@@ -169,6 +221,18 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 	// Pre-ServerHello alert description as hex string
 	if t.AlertDescription != 0 {
 		tags[hexAlertTag(t.AlertDescription)] = struct{}{}
+	}
+
+	// Post-quantum groups the client offered, as hex strings
+	offered := 0
+	for _, g := range PQGroups {
+		if offered == MaxClientOfferedGroupTags {
+			break
+		}
+		if t.OfferedPQGroups&g.Bit != 0 {
+			tags[hexClientOfferedGroupTag(g.Group)] = struct{}{}
+			offered++
+		}
 	}
 
 	return tags
