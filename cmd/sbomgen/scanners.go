@@ -141,7 +141,9 @@ func outputReport(report sbom.Report) error {
 		return err
 	}
 
-	fmt.Printf("sbom: %+v\n", string(bomJSON))
+	if _, err := fmt.Printf("sbom: %+v\n", string(bomJSON)); err != nil {
+		return err
+	}
 	if index := sbom.UsageIndexOf(report); index != nil {
 		fmt.Fprintf(os.Stderr, "usage index: %d components, %d anchors, %d bytes\n", index.Len(), index.Anchors(), index.Size())
 	}
