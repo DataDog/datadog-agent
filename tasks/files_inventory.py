@@ -198,7 +198,7 @@ def check(ctx, branch_name, reports_folder):
             if 'aarch64' in artifact or 'arm64' in artifact:
                 arch = "arm64"
             gate_short_name = f'{product["gate_prefix"]}_deb_{arch}'
-            report_filename = f'{gate_short_name}_{arch}_size_report_{os.environ["CI_COMMIT_SHORT_SHA"]}.yml'
+            report_filename = f'{gate_short_name}_size_report_{os.environ["CI_COMMIT_SHORT_SHA"]}.yml'
             _measure_package_local(
                 ctx=ctx,
                 package_path=artifact,
