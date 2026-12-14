@@ -73,6 +73,41 @@ metrics:
     tags:
       interface: name
     value_map: *ethernet_speed_to_bps
+  # NDM reads the interface max speed from ifHighSpeed, in Mbps like IF-MIB.
+  - path: /openconfig/interfaces/interface/ethernet/state/port-speed
+    metric: snmp.ifHighSpeed
+    type: gauge
+    tags:
+      interface: name
+    value_map:
+      SPEED_10MB: 10
+      SPEED_100MB: 100
+      SPEED_1GB: 1000
+      SPEED_2500MB: 2500
+      SPEED_5GB: 5000
+      SPEED_10GB: 10000
+      SPEED_25GB: 25000
+      SPEED_40GB: 40000
+      SPEED_50GB: 50000
+      SPEED_100GB: 100000
+      SPEED_200GB: 200000
+      SPEED_400GB: 400000
+      SPEED_600GB: 600000
+      SPEED_800GB: 800000
+      "openconfig-if-ethernet:SPEED_10MB": 10
+      "openconfig-if-ethernet:SPEED_100MB": 100
+      "openconfig-if-ethernet:SPEED_1GB": 1000
+      "openconfig-if-ethernet:SPEED_2500MB": 2500
+      "openconfig-if-ethernet:SPEED_5GB": 5000
+      "openconfig-if-ethernet:SPEED_10GB": 10000
+      "openconfig-if-ethernet:SPEED_25GB": 25000
+      "openconfig-if-ethernet:SPEED_40GB": 40000
+      "openconfig-if-ethernet:SPEED_50GB": 50000
+      "openconfig-if-ethernet:SPEED_100GB": 100000
+      "openconfig-if-ethernet:SPEED_200GB": 200000
+      "openconfig-if-ethernet:SPEED_400GB": 400000
+      "openconfig-if-ethernet:SPEED_600GB": 600000
+      "openconfig-if-ethernet:SPEED_800GB": 800000
   - path: /openconfig/components/component/cpu/utilization/state/instant
     metric: snmp.cpu.usage
     type: gauge
