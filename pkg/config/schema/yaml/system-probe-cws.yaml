@@ -398,6 +398,10 @@ properties:
         node_type: section
         type: object
         properties:
+          boost_factor:
+            node_type: setting
+            type: integer
+            default: 4
           enabled:
             node_type: setting
             type: boolean
@@ -417,7 +421,7 @@ properties:
           threshold:
             node_type: setting
             type: integer
-            default: 80
+            default: 25
   event_server:
     node_type: section
     type: object

@@ -51,12 +51,13 @@ func TestEventSamplingEnabledFor(t *testing.T) {
 
 func TestEventSamplingSanitize(t *testing.T) {
 	valid := RuntimeSecurityConfig{
-		EventSamplingOpenRate:         500,
-		EventSamplingOpenThreshold:    80,
-		EventSamplingConnectRate:      500,
-		EventSamplingConnectThreshold: 40,
-		EventSamplingBindRate:         500,
-		EventSamplingBindThreshold:    60,
+		EventSamplingOpenRate:           500,
+		EventSamplingOpenThreshold:      25,
+		EventSamplingConnectRate:        500,
+		EventSamplingConnectThreshold:   40,
+		EventSamplingBindRate:           500,
+		EventSamplingBindThreshold:      60,
+		EventSamplingDynamicBoostFactor: 4,
 	}
 	require.NoError(t, valid.sanitize())
 
@@ -71,6 +72,7 @@ func TestEventSamplingSanitize(t *testing.T) {
 			c.EventSamplingOpenThreshold = 0
 			c.EventSamplingConnectThreshold = 0
 			c.EventSamplingBindThreshold = 0
+			c.EventSamplingDynamicBoostFactor = 0
 		}},
 		{"max valid rates and thresholds", func(c *RuntimeSecurityConfig) {
 			c.EventSamplingOpenRate = 65534
@@ -79,6 +81,7 @@ func TestEventSamplingSanitize(t *testing.T) {
 			c.EventSamplingOpenThreshold = samplingPressureCritical - 1
 			c.EventSamplingConnectThreshold = samplingPressureCritical - 1
 			c.EventSamplingBindThreshold = samplingPressureCritical - 1
+			c.EventSamplingDynamicBoostFactor = 65534
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,6 +107,8 @@ func TestEventSamplingSanitize(t *testing.T) {
 		{"critical connect threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingConnectThreshold = samplingPressureCritical }},
 		{"negative bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = -1 }},
 		{"critical bind threshold", func(c *RuntimeSecurityConfig) { c.EventSamplingBindThreshold = samplingPressureCritical }},
+		{"negative boost factor", func(c *RuntimeSecurityConfig) { c.EventSamplingDynamicBoostFactor = -1 }},
+		{"overflow boost factor", func(c *RuntimeSecurityConfig) { c.EventSamplingDynamicBoostFactor = 65535 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := valid
