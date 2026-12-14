@@ -66,17 +66,12 @@ const DockerCollector = "docker"
 func convertDockerImage(ctx context.Context, client client.ImageAPIClient, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*image, func(), error) {
 	cleanup := func() {}
 
-	// <image_name>:<tag> pattern like "alpine:3.15"
-	// or
-	// <image_name>@<digest> pattern like "alpine@sha256:21a3deaa0d32a8057914f36584b5288d2e5ecc984380bc0118285c70fa8c9300"
-	imageID := imgMeta.Name
+	// A name can name another image: the bare repository name of a
+	// digest-only image names the one tagged latest.
+	imageID := imgMeta.ID
 	inspectResult, err := client.ImageInspect(ctx, imageID)
 	if err != nil {
-		imageID = imgMeta.ID // <image_id> pattern like `5ac716b05a9c`
-		inspectResult, err = client.ImageInspect(ctx, imageID)
-		if err != nil {
-			return nil, cleanup, fmt.Errorf("unable to inspect the image (%s): %w", imageID, err)
-		}
+		return nil, cleanup, fmt.Errorf("unable to inspect the image (%s): %w", imageID, err)
 	}
 
 	historyResult, err := client.ImageHistory(ctx, imageID)
