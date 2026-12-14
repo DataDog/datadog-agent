@@ -504,11 +504,9 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 	DNSNames.Insert(evt.DNS.Question.Name)
 	dnsNode, ok := pn.DNSNames[evt.DNS.Question.Name]
 	if ok {
-		if !dryRun {
-			// update matched rules
-			dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
-			stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
-		}
+		// update matched rules
+		dnsNode.MatchedRules = model.AppendMatchedRule(dnsNode.MatchedRules, evt.Rules)
+		stats.SizeBytes += dnsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
 
 		// look for the DNS request type
 		for i := range dnsNode.Requests {
@@ -701,7 +699,7 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 		delta += pn.syncSeenFrom(&child.NodeBase)
 	}
 	for _, file := range pn.Files {
-		delta += file.syncLastSeen(stats)
+		delta += file.syncLastSeen()
 		delta += pn.syncSeenFrom(&file.NodeBase)
 	}
 	for _, dns := range pn.DNSNames {

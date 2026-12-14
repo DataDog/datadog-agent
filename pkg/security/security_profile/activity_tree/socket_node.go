@@ -111,7 +111,7 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 
 // evictImageTag removes the imageTag from the socket and from each owned bind and connect node,
 // dropping the ones that have no remaining tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
-// of bindSize() for every dropped BindNode — the caller subtracts this from Stats.SizeBytes
+// of bindSize() and connectSize() for every dropped BindNode and ConnectNode — the caller subtracts this from Stats.SizeBytes
 // and additionally subtracts sn.size() if the socket itself ends up empty.
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	var removed int64
