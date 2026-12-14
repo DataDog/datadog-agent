@@ -128,7 +128,10 @@ type Event struct {
 // Every emitted metric includes the mandatory system tag "emitter". preserve_tags allowlists
 // additional user labels to keep during aggregation. If omitted or empty, timeseries aggregate
 // by emitter alone. If specified, only emitter and the listed labels are emitted; timeseries
-// missing every listed label are removed from the metric's JSON object. Listing emitter remains
+// missing every listed label are removed from the metric's JSON object. A listed label with an
+// empty value is not emitted (Prometheus treats an empty label value as unset), so a label that
+// only some timeseries define is sent only by them. A timeseries whose listed labels are all
+// empty is still emitted, tagged with emitter alone. Listing emitter remains
 // accepted for compatibility but is a no-op because emitter is always included.
 // The primary goal is to prevent accidental privacy leaks by requiring explicit tag allowlists.
 //
