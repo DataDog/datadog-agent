@@ -33,6 +33,15 @@ const (
 	wpTag2 = "7.4"
 )
 
+// The comment at the start of a test draws the tree it builds, one node per line below its parent:
+//
+//	* process          / file or directory   ? DNS name, with its request types below
+//	& socket family    > bind                < connect
+//	# syscall          ^ capability          ~ mount (a mount is not below a process)
+//
+// When the test checks them, a node carries the seen entry of each image tag it holds, as tag[first seen-last seen],
+// tN being N seconds after wpT0.
+
 // wpT0 is the origin of the timestamps of the tests: wpAt(n) is n seconds after it.
 var wpT0 = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 
@@ -233,6 +242,11 @@ var (
 // A process node is keyed by its parent and the path of its binary: the same binary under the same
 // parent reaches the same node, under another parent it gets its own node.
 func TestWorkloadProfile_ProcessKeyParentAndPath(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	├─ * redis-server           t1 and t2: one node
+	//	└─ * redis-sentinel         t3
+	//	   └─ * redis-server        t4: another parent, its own node
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpRedis))
@@ -254,6 +268,10 @@ func TestWorkloadProfile_ProcessKeyParentAndPath(t *testing.T) {
 // segments, the first and the last segments are equal, at most 3 segments differ, and each differing
 // segment of the incoming path is at least 8 characters.
 func TestWorkloadProfile_ProcessKeyPathPattern(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	├─ * /opt/app/release-20240101/v1-abcdefgh/bin/server
+	//	└─ * <incoming path>        only when it doesn't match the path above
+
 	const known = "/opt/app/release-20240101/v1-abcdefgh/bin/server"
 	tests := []struct {
 		name     string
@@ -286,6 +304,10 @@ func TestWorkloadProfile_ProcessKeyPathPattern(t *testing.T) {
 
 // argv[0] is part of the key of a process only when the filename is busybox.
 func TestWorkloadProfile_ProcessKeyArgv0OnlyForBusybox(t *testing.T) {
+	//	* docker-entrypoint.sh      * docker-entrypoint.sh
+	//	├─ * busybox sh             └─ * python3            argv[0] python3, then python: one node
+	//	└─ * busybox ls
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(1), wpEntrypoint, wpProc("/bin/busybox", "sh")))
 	wpInsert(t, tree, wpTag1, wpEvent(model.ExecEventType, wpAt(2), wpEntrypoint, wpProc("/bin/busybox", "ls")))
@@ -302,6 +324,11 @@ func TestWorkloadProfile_ProcessKeyArgv0OnlyForBusybox(t *testing.T) {
 
 // argv[1:] is part of the key of a process only when argument differentiation is enabled.
 func TestWorkloadProfile_ProcessKeyArgsOnlyWhenDifferentiated(t *testing.T) {
+	//	differentiate=false         differentiate=true
+	//	* docker-entrypoint.sh      * docker-entrypoint.sh
+	//	└─ * curl                   ├─ * curl -s a
+	//	                            └─ * curl -v b
+
 	for _, differentiate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("differentiate=%v", differentiate), func(t *testing.T) {
 			tree := newWPTree()
@@ -322,6 +349,13 @@ func TestWorkloadProfile_ProcessKeyArgsOnlyWhenDifferentiated(t *testing.T) {
 
 // A file node is keyed by its parent and its name: a path is a chain of file nodes, one per component.
 func TestWorkloadProfile_FileKeyChainOfComponents(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / data
+	//	      └─ / redis
+	//	         ├─ / dump.rdb          t1 and t3: one node
+	//	         └─ / appendonly.aof    t2
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(2), "/data/redis/appendonly.aof", unix.O_RDONLY, wpEntrypoint, wpRedis))
@@ -342,6 +376,14 @@ func TestWorkloadProfile_FileKeyChainOfComponents(t *testing.T) {
 
 // The name in the key of a file node is the component after reduction.
 func TestWorkloadProfile_FileKeyReducedName(t *testing.T) {
+	// For example, for /proc/4242/status:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / proc
+	//	      └─ / <num>
+	//	         └─ / status
+
 	containerID := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	tests := []struct {
 		name       string
@@ -385,6 +427,13 @@ func TestWorkloadProfile_FileKeyReducedName(t *testing.T) {
 // match a directory-only pattern. If two patterns are equally specific, the lexicographically smaller
 // name wins.
 func TestWorkloadProfile_FileKeyPatternLookup(t *testing.T) {
+	// For example, for the most specific pattern:
+	//
+	//	/ parent
+	//	├─ / log-<num>.txt          log-13.txt reaches this node
+	//	├─ / log-<alnum>.txt
+	//	└─ / <alnum>
+
 	stats := NewActivityTreeNodeStats()
 	stats.SetPathPatternConfig(DefaultPathPatternConfig())
 	newPattern := func(name string) *FileNode {
@@ -428,6 +477,14 @@ func TestWorkloadProfile_FileKeyPatternLookup(t *testing.T) {
 
 // A DNS node is keyed by its qname, a DNS request by its qtype.
 func TestWorkloadProfile_DNSKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ ? replica.redis.local
+	//	   │  ├─ A                  t1 and t3: one request
+	//	   │  └─ AAAA               t2
+	//	   └─ ? backup.redis.local
+	//	      └─ A                  t4
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 28, wpEntrypoint, wpRedis))
@@ -444,6 +501,17 @@ func TestWorkloadProfile_DNSKeys(t *testing.T) {
 // A socket node is keyed by its address family, a bind or connect node by (addr, port, protocol). A bind is
 // kept when it succeeds, a connect when it succeeds or is in progress.
 func TestWorkloadProfile_SocketKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ & AF_INET
+	//	   │  ├─ > 0.0.0.0:6379 tcp        t1 and t2 (the bind of t3 failed: not kept)
+	//	   │  ├─ < 10.0.1.8:6379 tcp       t4 and t7
+	//	   │  ├─ < 10.0.2.4:6379 tcp       t5, in progress (the connect of t6 was refused: not kept)
+	//	   │  ├─ < 10.0.4.4:6379 tcp       t8, EAGAIN
+	//	   │  └─ < 10.0.1.8:6379 udp       t9
+	//	   └─ & AF_INET6
+	//	      └─ > [::]:6379 tcp           t10
+
 	_ = model.SECLConstants() // the names of the address families, which key the socket nodes, are set by the SECL constants
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpBind(wpAt(1), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
@@ -494,6 +562,15 @@ func TestWorkloadProfile_SocketKeys(t *testing.T) {
 
 // A syscall node is keyed by its nr, a capability node by (cap, used, attempted_host_userns, used_host_userns).
 func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ # openat                                        t1 and t2
+	//	   ├─ # write                                         t1
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used                     t3 and t4
+	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted                t5
+	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted, host userns   t6
+	//	   └─ ^ CAP_NET_BIND_SERVICE used, host userns        t7
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(1), []model.Syscall{model.SysOpenat, model.SysWrite}, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(2), []model.Syscall{model.SysOpenat}, wpEntrypoint, wpRedis))
@@ -516,6 +593,16 @@ func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
 
 // A mount node is keyed by (mountpoint, fstype, flags, base mnt_namespace): the mount root isn't part of the key.
 func TestWorkloadProfile_MountKeys(t *testing.T) {
+	//	~ /data ext4                root / at t1, /sub at t2: one node
+	//	~ /data xfs                 t3
+	//	~ /data ext4 read-only      t4
+	//	~ /cache ext4               t5
+	//
+	// and, in another tree, the same mount in two mount namespaces:
+	//
+	//	~ /data ext4                in the base mount namespace of the workload
+	//	~ /data ext4                in another mount namespace
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
 	wpInsert(t, tree, wpTag1, wpMount(wpAt(2), "/data", "/sub", "ext4", 0, wpEntrypoint))
@@ -545,6 +632,22 @@ type wpActivity struct {
 	name   string
 	insert func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase
 }
+
+// The node of each activity, in the tree it is inserted in:
+//
+//	* docker-entrypoint.sh
+//	└─ * redis-server                process
+//	   ├─ / data
+//	   │  └─ / redis                 directory
+//	   │     └─ / dump.rdb           file
+//	   ├─ ? replica.redis.local      dns
+//	   │  └─ A
+//	   ├─ & AF_INET                  socket
+//	   │  ├─ > 0.0.0.0:6379          bind
+//	   │  └─ < 10.0.1.8:6379         connect
+//	   ├─ # openat                   syscall
+//	   └─ ^ CAP_NET_BIND_SERVICE     capability
+//	~ /data                          mount
 
 var wpActivities = []wpActivity{
 	{"process", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
@@ -591,6 +694,10 @@ var wpActivities = []wpActivity{
 
 // The last anomaly sent of a node is unset until an anomaly is sent, and it is not the last seen.
 func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
+	// For each activity (see wpActivities):
+	//
+	//	<node of the activity>      7.2[t10-t20], last anomaly sent at t15
+
 	for _, activity := range wpActivitiesExcept("directory", "socket") {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
@@ -615,6 +722,23 @@ func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 // merged into is empty while the node is in the tree. When a merge folds a node into another, it points at the
 // node that kept the observations.
 func TestWorkloadProfile_BaseNodeMergedInto(t *testing.T) {
+	// Before the merge:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / var
+	//	      └─ / log
+	//	         └─ / redis
+	//	            ├─ / session-1000.log    7.2[t1-t1]
+	//	            ├─ / session-1001.log    7.2[t2-t2]
+	//	            ├─ / session-1002.log    7.2[t3-t3]
+	//	            └─ / session-1003.log    7.2[t4-t4]
+	//
+	// After it, the four files point at the pattern node that replaces them:
+	//
+	//	         └─ / redis
+	//	            └─ / <pattern>           7.2[t1-t4]
+
 	tree := newWPTree()
 	var folded []*NodeBase
 	for i := range 4 {
@@ -647,6 +771,12 @@ func TestWorkloadProfile_BaseNodeMergedInto(t *testing.T) {
 // A field that is not part of the key keeps the value of the first insert: a later event, of any image tag,
 // does not overwrite it.
 func TestWorkloadProfile_InsertKeepsFieldsOutsideKey(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server           pid 100, uid 999, --port 6379 from t1 (7.2); kept by the exec of t2
+	//	   └─ / data
+	//	      └─ / redis
+	//	         └─ / dump.rdb      mode 0640, uid 999 from t3 (7.2); kept by the open of t4
+
 	tags := []string{wpTag1, wpTag2}
 	for _, laterTag := range tags {
 		t.Run("later event of "+laterTag, func(t *testing.T) {
@@ -692,6 +822,15 @@ func TestWorkloadProfile_InsertKeepsFieldsOutsideKey(t *testing.T) {
 // the exit time of a process is set by its exit event, and the mount root of a mount node is refreshed by a later
 // mount with the same key (the root is often per run).
 func TestWorkloadProfile_InsertEnrichesSomeFieldsOutsideKey(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server                exit time t5
+	//	   ├─ / data
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb           O_WRONLY|O_APPEND, mode 0640, rules a and b (t1 7.2, t2 7.4)
+	//	   └─ ? replica.redis.local
+	//	      └─ A                       10.0.1.8, 10.0.1.9, CNAME redis.local (t3 7.2, t4 7.4)
+	//	~ /data ext4                     root /run/a at t6, then /run/b at t7
+
 	tree := newWPTree()
 	ruleA := &model.MatchedRule{RuleID: "a", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
 	ruleB := &model.MatchedRule{RuleID: "b", RuleVersion: "1", PolicyName: "p", PolicyVersion: "1"}
@@ -742,6 +881,11 @@ func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
 
 // Mount nodes are never evicted by the tick.
 func TestWorkloadProfile_EvictionNeverEvictsMounts(t *testing.T) {
+	//	~ /data ext4                7.2[t1-t1] 7.4[t1-t1]
+	//	~ /cache tmpfs              7.2[t1-t1]
+	//
+	// The tick at t10000, with a threshold of 1s, keeps both.
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
 	wpInsert(t, tree, wpTag2, wpMount(wpAt(1), "/data", "/", "ext4", 0, wpEntrypoint))
@@ -759,6 +903,10 @@ func TestWorkloadProfile_EvictionNeverEvictsMounts(t *testing.T) {
 
 // A node reached by several tags keeps one seen entry per tag, each with its own first and last seen.
 func TestWorkloadProfile_MultiTagSeenPerTag(t *testing.T) {
+	// For each activity (see wpActivities):
+	//
+	//	<node of the activity>      7.2[t1-t4] 7.4[t5-t6]
+
 	for _, activity := range wpActivitiesExcept("bind", "connect", "directory", "process", "socket") {
 		t.Run(activity.name, func(t *testing.T) {
 			tree := newWPTree()
