@@ -10,24 +10,23 @@
 # `${run_path}`, `${log_path}` / `${install_path}` schema macros. Add an entry
 # only when the literal must stay as is, under the category explaining why.
 #
-# `stale: warn`: when a ceiling is higher than what the tree has (e.g. a pending
-# entry got fixed), `dda inv linter.ast-grep` prints a non-fatal "stale allowlist
-# entry" warning naming the category, instead of failing. That lets the fixes
-# for the pending entries land in any order; lower or remove such entries when
-# you see the warning.
+# Ceilings only go down: when a fix removes a literal, `dda inv linter.ast-grep`
+# fails until the entry is lowered or removed, so freed room can't be reused by
+# a new hard-coded path.
 #
 # Generated settings (`pkg/config/setup/generatedsettings/*.go`) are listed under
 # the category of each default they contain; change them in
 # `pkg/config/schema/yaml` and regenerate, never by hand.
-stale: warn
 categories:
   # Socket paths the Agent shares with application pods/containers through a
-  # host mount, so apps and the admission controller can find them at a fixed
-  # location independent of DD_COMMON_ROOT: `dogstatsd_socket`,
-  # `apm_config.receiver_socket`, `dogstatsd_host_socket_path`,
-  # `trace_agent_host_socket_path`, `gpu.nccl.*`, and the admission controller's
-  # `inject_config.socket_path`, `nccl_profiler.socket_dir` and
-  # `appsec.sidecar.uds_path`.
+  # host mount: `dogstatsd_host_socket_path`, `trace_agent_host_socket_path`,
+  # `gpu.nccl.*`, and the admission controller's `inject_config.socket_path`,
+  # `nccl_profiler.socket_dir` and `appsec.sidecar.uds_path`, which stay at a
+  # fixed location independent of DD_COMMON_ROOT. The schema defaults of
+  # `dogstatsd_socket` and `apm_config.receiver_socket` are also listed, but
+  # `fixupLinuxSockets` (pkg/config/setup/fixup_init.go) rewrites them through
+  # defaultpaths, so they DO move to {root}/run with DD_COMMON_ROOT: deployments
+  # sharing those sockets with apps must set them explicitly.
   host-socket-defaults:
     pkg/config/setup/generatedsettings/all_settings.go: 11
 
