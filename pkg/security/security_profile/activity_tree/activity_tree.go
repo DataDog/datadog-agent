@@ -1067,7 +1067,7 @@ func (at *ActivityTree) forgetEvictedProcessNodes() {
 func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
 	for i, branchCursor := range slices.Backward(branch) {
 		// look for branchCursor in the children
-		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor)
+		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor, nil)
 
 		if matchingNode != nil {
 			// if this is the first iteration, we've just identified a direct match without looking for execs in the event.
@@ -1097,7 +1097,9 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 		if siblings := parent.GetSiblings(); branchCursor.IsExecExec && siblings != nil {
 
 			// if yes, then look for branchCursor in the siblings of the parent of children
-			matchingNode, treeNodeToRebaseIndex = at.findProcessCacheEntryInTree(*siblings, branchCursor)
+			// the siblings hold the parent itself: an exec back into the binary of the parent (sh -> env -> sh) is not
+			// the parent, and rebasing the parent below itself would make a cycle
+			matchingNode, treeNodeToRebaseIndex = at.findProcessCacheEntryInTree(*siblings, branchCursor, parent)
 			if treeNodeToRebaseIndex >= 0 {
 
 				// We're about to rebase part of the tree, exit early if this is a dry run.
@@ -1162,6 +1164,10 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 	}
 
 	childToRebase := (*parent.GetChildren())[childIndexToRebase]
+	if ProcessNodeParent(childToRebase) == newParent {
+		// rebasing a node below itself would make a cycle: keep the tree as it is
+		return childToRebase
+	}
 
 	// create the new branch
 	var rebaseRoot, childrenCursor *ProcessNode
@@ -1211,9 +1217,13 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 }
 
 // findProcessCacheEntryInTree looks for the provided entry in the list of process nodes, returns the node (if
-// found) and the index of the top level child that lead to the matching node (or -1 if not found).
-func (at *ActivityTree) findProcessCacheEntryInTree(tree []*ProcessNode, entry *model.ProcessCacheEntry) (*ProcessNode, int) {
+// found) and the index of the top level child that lead to the matching node (or -1 if not found). The excluded node,
+// if any, is skipped.
+func (at *ActivityTree) findProcessCacheEntryInTree(tree []*ProcessNode, entry *model.ProcessCacheEntry, excluded ProcessNodeParent) (*ProcessNode, int) {
 	for i, child := range tree {
+		if excluded != nil && ProcessNodeParent(child) == excluded {
+			continue
+		}
 		if child.Matches(&entry.Process, at.differentiateArgs, true) {
 			return child, i
 		}
