@@ -886,7 +886,7 @@ func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTa
 }
 
 // RecordVersionSeen records that nodes of the version were seen at the given time: the first seen of the version
-// is set once, its last seen only moves forward. It keeps the last seen of the version at least as recent as the
+// is the earliest time recorded, its last seen only moves forward. It keeps the last seen of the version at least as recent as the
 // last seen of every node of the version. Returns false if the version has already been evicted.
 func (p *Profile) RecordVersionSeen(imageTag string, seenAt time.Time) bool {
 	p.Lock()
@@ -909,7 +909,8 @@ func (p *Profile) recordVersionSeenLocked(imageTag string, seenAt time.Time) boo
 	if !ok {
 		return false
 	}
-	if seenAt.UnixNano() <= 0 {
+	// the UnixNano of the zero time is undefined: check it apart
+	if seenAt.IsZero() || seenAt.UnixNano() <= 0 {
 		return true
 	}
 	ns := uint64(seenAt.UnixNano())
