@@ -84,6 +84,14 @@ func TestFindCGroupContextRelativePathAtMount(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, got)
 	})
+	t.Run("agent task at the namespace root", func(t *testing.T) {
+		cfs, _ := namespaceFixture(t, "100", "0::/\n")
+		writeFile(t, filepath.Join(cfs.rootCGroupPath, "cgroup.type"), "domain\n")
+		_, context, path, err := cfs.FindCGroupContext(100, 100)
+		require.NoError(t, err)
+		require.Equal(t, cfs.rootCGroupPath, path)
+		require.Equal(t, "/a/b", string(context.CGroupID))
+	})
 }
 
 func TestFindCGroupContextInCGroupNamespace(t *testing.T) {
@@ -290,18 +298,24 @@ func TestSameMount(t *testing.T) {
 	})
 }
 
-func TestCheckPidExistsV2(t *testing.T) {
+// v2Fixture fakes /proc and a cgroup v2 mount with domain, threaded and v1-named
+// directories, and returns the CGroupFS, the mount and the fake /proc.
+func v2Fixture(t *testing.T) (*CGroupFS, string, string) {
 	root := t.TempDir()
 	proc := filepath.Join(root, "proc")
 	kernel.WithFakeProcFS(t, proc)
 	mount := filepath.Join(root, "cgroup")
 	for path, kind := range map[string]string{
-		"a": "domain", "b": "domain", "t": "domain threaded",
-		"t/t1": "threaded", "memory/x": "domain",
+		"a": "domain", "a/c": "domain", "b": "domain", "t": "domain threaded",
+		"t/t1": "threaded", "t/t1/t2": "threaded", "memory/x": "domain",
 	} {
 		writeFile(t, filepath.Join(mount, path, "cgroup.type"), kind+"\n")
 	}
-	cfs := &CGroupFS{cGroupMountPoints: []string{mount}}
+	return &CGroupFS{cGroupMountPoints: []string{mount}}, mount, proc
+}
+
+func TestCheckPidExistsV2(t *testing.T) {
+	cfs, mount, proc := v2Fixture(t)
 	tests := []struct {
 		name, target, tgid, state, threads, membership string
 		want                                           bool
@@ -313,6 +327,9 @@ func TestCheckPidExistsV2(t *testing.T) {
 		{"threaded subtree leader", "t", "100", "S", "1", "0::/t/t1\n", true},
 		{"threaded subtree thread", "t", "90", "S", "2", "0::/t/t1\n", false},
 		{"unrelated sibling", "t", "100", "S", "1", "0::/t2\n", false},
+		{"child domain is not its parent", "a", "100", "S", "1", "0::/a/c\n", false},
+		{"threaded child is not its threaded parent", "t/t1", "90", "S", "2", "0::/t/t1/t2\n", false},
+		{"leader in domain threaded root", "t", "100", "S", "1", "0::/t\n", true},
 		{"v1 line is not v2 membership", "memory/x", "100", "S", "1", "4:memory:/x\n0::/a\n", false},
 		{"zombie leader", "a", "100", "Z", "1", "0::/a\n", false},
 		{"dead leader", "a", "100", "X", "1", "0::/a\n", false},
@@ -367,6 +384,18 @@ func TestCheckPidExistsV2(t *testing.T) {
 		got, err := cfs.checkPidExists(filepath.Join(mount, "a"), 999)
 		require.NoError(t, err)
 		require.False(t, got)
+	})
+	t.Run("reaped between reads", func(t *testing.T) {
+		writeFile(t, StatusPath(104), "State:\tS\nTgid:\t104\nThreads:\t1\n")
+		got, err := cfs.checkPidExists(filepath.Join(mount, "a"), 104)
+		require.NoError(t, err)
+		require.False(t, got)
+	})
+	t.Run("status without Tgid", func(t *testing.T) {
+		writeFile(t, StatusPath(105), "State:\tS\nThreads:\t1\n")
+		writeFile(t, CgroupTaskPath(105, 105), "0::/a\n")
+		_, err := cfs.checkPidExists(filepath.Join(mount, "a"), 105)
+		require.Error(t, err)
 	})
 	t.Run("missing cgroup", func(t *testing.T) {
 		got, err := cfs.checkPidExists(filepath.Join(mount, "missing"), 100)

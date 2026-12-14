@@ -255,13 +255,17 @@ func (cfs *CGroupFS) FindCGroupContext(tgid, pid uint32) (containerutils.Contain
 }
 
 // checkPidExists uses the task's procfs files for non-root cgroup v2 directories,
-// avoiding a kernel walk of every task when reading cgroup.procs. The kernel's
-// css_task_iter_advance lists leaders in cgroup.procs, including leaders in a
-// domain threaded cgroup's subtree, and tasks in cgroup.threads. State, Tgid
-// and Threads approximate those lists. A task can be missing from the kernel
-// list for a short time after it starts to exit and before procfs shows it as a
-// zombie. Linux 7.0 makes this time longer. During exit, the answer can differ
-// from the kernel's list in either direction, depending on the kernel version.
+// avoiding a kernel walk of every task when reading cgroup.procs. It reads the
+// list of a directory with no cgroup.type file: cgroup v1, the cgroup v2 root, or
+// no cgroup. The kernel's css_task_iter_advance lists thread group leaders (Tgid
+// is the pid) in cgroup.procs, including the leaders in a domain threaded cgroup's
+// subtree, and the tasks of a threaded cgroup in cgroup.threads. A task that has
+// exited (State Z or X) is in neither, except a leader in cgroup.procs while a
+// thread of its group lives, which Threads above 1 approximates. A task can be
+// missing from the kernel list for a short time after it starts to exit and
+// before procfs shows it as a zombie. Linux 7.0 makes this time longer. During
+// exit, the answer can differ from the kernel's list in either direction,
+// depending on the kernel version.
 func (cfs *CGroupFS) checkPidExists(cgroupPath string, pid uint32) (bool, error) {
 	data, err := os.ReadFile(filepath.Join(cgroupPath, "cgroup.type"))
 	if errors.Is(err, fs.ErrNotExist) {
