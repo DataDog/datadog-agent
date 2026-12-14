@@ -14,13 +14,13 @@ This skill runs in **two environments** with different Atlassian MCP servers. De
 |---|---|---|
 | Fetch issue | `jira_get_issue`: `issue_key`, `fields` (CSV), `comment_limit` | `mcp__atlassian__getJiraIssue`: `cloudId`, `issueIdOrKey`, `fields` (array), `view:"evidence"`, `responseContentFormat:"markdown"` |
 | Search children | `jira_search` — `jql`, `fields` (CSV), `limit` | `mcp__atlassian__searchJiraIssuesUsingJql` — `cloudId`, `jql`, `fields` (array), `maxResults` |
-| PR detail / Tier 0 | `jira_get_issue_development_info` — `issue_key`, `application_type:"GitHub"`, `data_type:"pullrequest"` | **NOT AVAILABLE** — skip Phase A1 entirely (see *Claude Code capability gap* in `references/pr-discovery.md`) |
+| PR detail / Tier 0 | `jira_get_issue_development_info`: `issue_key`, `application_type:"GitHub"`, `data_type:"pullrequest"` | **No dev-status tool**: skip Phase A1 entirely (see *Claude Code capability gap* in `references/pr-discovery.md`) |
 | Post comment | `jira_add_comment`: `issue_key`, `body` | `mcp__atlassian__addOrEditJiraIssueComment`: `cloudId`, `issueIdOrKey`, `commentBody`, `contentFormat:"markdown"` |
 
 ## Key runtime differences
 
 - **Cursor** — no `cloudId` needed; `fields` is CSV; has full Jira Development panel access (Tier 0 PRs).
-- **Claude Code** — `cloudId` required on every call; `fields` is a JSON array; **no dev-status endpoint** — Phase A1/Tier 0 is unavailable, all PR URLs come from GitHub search (Phase B).
+- **Claude Code**: `cloudId` required on every call, and `fields` is a JSON array. With **no dev-status endpoint**, the skill skips Phase A1/Tier 0 and takes all PR URLs from GitHub search (Phase B).
 
 ## Reading comments
 

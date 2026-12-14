@@ -8,7 +8,7 @@ Two phases run for **all** keys: Phase A reads Jira's Development panel (Cursor 
 
 ### A1 — Detail endpoint (full PR info) — Cursor only
 
-> **Claude Code (Rovo): SKIP A1 entirely.** This server has no dev-status / Development-panel tool, so Tier 0 PR URLs cannot be read from Jira. Go straight to A2 (counts) and rely on Phase B for URLs.
+> **Claude Code (Rovo): SKIP A1 entirely.** This server has no dev-status / Development-panel tool. Its Teamwork Graph can list linked PRs, but at a cost in Rovo credits (see *Claude Code capability gap*). Go straight to A2 (counts) and rely on Phase B for URLs.
 
 For each key, call `jira_get_issue_development_info` on the `user-atlassian` server with:
 - `issue_key`: `<KEY>`
@@ -120,13 +120,13 @@ Rendered in Step 9 inside the *Linked PRs & release notes* section, right after 
 - **Quiet footnote** — when Tier 0 (Phase A1) was unavailable this run (always on Claude Code/Rovo) **and** `pr_shortfall` is empty:
 
   ```
-  > ℹ️ _PR discovery was GitHub-search-only: this MCP server has no dev-status endpoint, so PRs attached only in Jira's Development panel can't be read. The list above may be incomplete._
+  > ℹ️ _PR discovery was GitHub-search-only, so PRs attached only in Jira's Development panel may be missing from the list above._
   ```
 
 - **Loud warning** — whenever `pr_shortfall` is non-empty (proof that attached PRs were missed). One `- <KEY>: Jira <n>, found <m>` line per entry, then the MCP-install recommendation:
 
   ```
-  > ⚠️ **Some Jira-attached PRs could not be retrieved due to MCP server limitations.**
+  > ⚠️ **Some Jira-attached PRs are missing from this list.**
   > Jira's Development panel reports more linked PRs than GitHub search found:
   > - OTAGENT-307: Jira 4, found 2
   > These PRs are attached in Jira, but their URLs live in the dev-status endpoint, which this MCP server (official Atlassian Rovo) does not expose.
@@ -141,8 +141,9 @@ Keep the tone neutral — it is PM-facing. The MCP-install recommendation appear
 
 The Rovo server exposes **no Development/dev-status endpoint**, so on Claude Code:
 
-- **Phase A1 / Tier 0 is unavailable**: you cannot read linked-PR **URLs** from Jira. Do **not** use remote links as a substitute: `listJiraIssueRemoteIssueLinks` does **not** return GitHub PRs (the integration stores them in dev-status, not remote links. Verified empty on OTAGENT-304.)
-- The only Jira-side PR signal is **Phase A2** (`customfield_10000`): counts + state, never URLs.
+- **Phase A1 / Tier 0 is skipped.** v2's Teamwork Graph does list a work item's linked PRs: `getGraphContext` on the work item (`objectType: "JiraWorkItem"`, the issue key as `objectIdentifier`) lists them, and `getGraphObject` returns each one's `url` and `pullRequestStatus`. A `getGraphContext` call can cost up to 10 Rovo credits, so this skill keeps GitHub search as its source of PR URLs.
+- Do **not** use remote links as a substitute: `listJiraIssueRemoteIssueLinks` does **not** return GitHub PRs (the integration stores them in dev-status, not remote links. Verified empty on OTAGENT-304.)
+- The Jira-side PR signal the skill reads is **Phase A2** (`customfield_10000`): counts + state, never URLs.
 - Therefore **all PR URLs come from Phase B (`gh search prs`)**; A2 counts are a weak cross-check. `gh search prs <KEY>` over-matches body/cross-reference mentions, so a count can coincide while the actual PRs differ (e.g. OTAGENT-307: Jira count 4, `gh` also returns 4, but two carry a *different* key in their title). Lean on the Tier 1/2/4 classification and surface Tier 3 in preview rather than trusting a count match.
 - **Surface this limitation in the recap itself** via `{{pr_discovery_note}}` (Step 9), not just in the preview.
 
