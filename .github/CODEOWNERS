@@ -222,7 +222,6 @@
 /.gitlab/test/e2e/e2e_privateactionrunner.yml                             @DataDog/action-platform @DataDog/agent-devx
 /.gitlab/test/e2e/e2e_ebpf.yml                                            @DataDog/ebpf-platform @DataDog/agent-devx
 /.gitlab/test/e2e/e2e_gpu.yml                                             @DataDog/accelerator-telemetry @DataDog/agent-devx
-/.gitlab/deploy/container_build/fakeintake.yml                            @DataDog/agent-devx
 /.gitlab/build/binary_build/fakeintake.yml                                @DataDog/agent-devx
 /.gitlab/test/functional_test/oracle.yml                                  @DataDog/agent-devx @DataDog/database-monitoring
 /.gitlab/windows/deploy/choco_build/windows.yml                           @DataDog/agent-build @DataDog/windows-products
@@ -231,6 +230,7 @@
 /.gitlab/test/kernel_matrix_testing/security_agent.yml                    @DataDog/agent-security
 /.gitlab/.pre/common/container_publish_job_templates.yml                  @DataDog/container-integrations @DataDog/agent-delivery
 /.gitlab/deploy/container_build/                                          @DataDog/container-platform @DataDog/agent-build
+/.gitlab/deploy/container_build/fakeintake.yml                            @DataDog/agent-devx
 /.gitlab/windows/deploy/container_build/*                                 @DataDog/agent-build @DataDog/windows-products
 /.gitlab/deploy/dev_container_deploy/                                     @DataDog/container-integrations @DataDog/agent-delivery
 /.gitlab/deploy/dev_container_deploy/fakeintake.yml                       @DataDog/agent-devx
