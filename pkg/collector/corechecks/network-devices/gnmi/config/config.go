@@ -50,6 +50,10 @@ type InstanceConfig struct {
 type CheckConfig struct {
 	Instance InstanceConfig
 	Profile  ProfileDefinition
+	// DeviceIP pins the device IP for one collection, so every series and the
+	// metadata of a run share the same device_ip. Set by report.CollectSnapshot
+	// on a per-run copy; empty means resolve it from the snapshot.
+	DeviceIP string
 }
 
 // NewCheckConfig parses instance YAML, validates it, and loads the referenced profile.

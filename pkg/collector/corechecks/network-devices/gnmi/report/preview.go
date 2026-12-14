@@ -89,6 +89,12 @@ func CollectSnapshot(
 		return lastMetadataReport, errors.New("bandwidth state is nil")
 	}
 
+	// Resolve the device IP once from the full snapshot: report functions get
+	// either the full or the staleness-filtered snapshot, and must not disagree.
+	runCfg := *cfg
+	runCfg.DeviceIP = resolveDeviceIP(cfg, snapshot)
+	cfg = &runCfg
+
 	interval := time.Duration(cfg.Instance.MinCollectionInterval) * time.Second
 	freshSnapshot := FilterStale(snapshot, DefaultStalenessThreshold(interval), now)
 

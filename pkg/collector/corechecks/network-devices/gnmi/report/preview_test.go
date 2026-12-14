@@ -380,3 +380,40 @@ func TestPreviewExplicitOriginsIncludeMetadataAndTopology(t *testing.T) {
 		})
 	}
 }
+
+// The device IP is resolved once per collection from the full snapshot, so a
+// loopback sample older than the staleness threshold does not split device_ip
+// between series built from the fresh and the full snapshot.
+func TestCollectSnapshotUsesOneDeviceIPPerCollection(t *testing.T) {
+	now := time.Unix(10_000, 0)
+	stale := now.Add(-time.Hour)
+	cfg := &config.CheckConfig{
+		Instance: config.InstanceConfig{Address: "dc-edge.gnmi-lab", MinCollectionInterval: 15},
+		Profile:  config.ProfileDefinition{Metadata: config.DefaultOpenConfigMetadata()},
+	}
+	md := cfg.Profile.Metadata
+	lo := map[string]string{"name": "Loopback0"}
+	snapshot := []client.CachedValue{
+		{Key: client.CacheKey{Path: md.Interface.Type, Keys: lo}, Entry: client.CacheEntry{Value: "iana-if-type:softwareLoopback", Timestamp: stale}},
+		{Key: client.CacheKey{Path: md.IPAddress.IP, Keys: map[string]string{"name": "Loopback0", "index": "0", "ip": "10.255.0.1"}}, Entry: client.CacheEntry{Value: "10.255.0.1", Timestamp: stale}},
+		{Key: client.CacheKey{Path: md.Device.UpTime}, Entry: client.CacheEntry{Value: uint64(time.Hour), Timestamp: now}},
+	}
+
+	capture := NewCaptureSender()
+	_, err := CollectSnapshot(capture, cfg, newPreviewTestClient(snapshot), snapshot, NewBandwidthState(), time.Time{}, now, DefaultPreviewOptions())
+	require.NoError(t, err)
+
+	deviceIPs := map[string]bool{}
+	names := map[string]bool{}
+	for _, metric := range capture.Metrics() {
+		names[metric.Name] = true
+		for _, tag := range metric.Tags {
+			if strings.HasPrefix(tag, "device_ip:") {
+				deviceIPs[tag] = true
+			}
+		}
+	}
+	require.True(t, names[metricSysUpTime], "derived metric from the fresh snapshot must be emitted")
+	assert.Equal(t, map[string]bool{"device_ip:10.255.0.1": true}, deviceIPs)
+	assert.Empty(t, cfg.DeviceIP, "the caller's config must not be mutated")
+}

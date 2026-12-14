@@ -23,7 +23,13 @@ const ifTypeSoftwareLoopback = 24
 // (oper-up first, then by name, e.g. Loopback0 or system0). It falls back to the
 // configured address when no such address is in the snapshot. The device ID is
 // never derived from it.
+//
+// Until the loopback is first received (for example right after the Agent
+// starts), series are tagged with the configured address.
 func resolveDeviceIP(cfg *config.CheckConfig, snapshot []client.CachedValue) string {
+	if cfg.DeviceIP != "" {
+		return cfg.DeviceIP
+	}
 	if ip := deviceIPFromInterfaces(cfg, snapshot); ip != "" {
 		return ip
 	}
