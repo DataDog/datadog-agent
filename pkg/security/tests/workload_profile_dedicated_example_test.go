@@ -684,19 +684,19 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedExampleEviction)
 
-// TestWorkloadProfileDedicatedExampleEviction runs a first process, waits longer than the node eviction timeout, then
-// runs the rest of the workload in both image tags. The eviction removes the first process only: the rest of the
-// tree, the headers and the mounts stay, the invariants hold, and the dump of the image tag doesn't hold the evicted
-// process anymore.
+// TestWorkloadProfileDedicatedExampleEviction runs a first process, then the rest of the workload in both image tags,
+// and evicts what was last seen before the rest, as the eviction ticker does once the node eviction timeout has passed.
+// The eviction removes the first process only: the rest of the tree, the headers and the mounts stay, the invariants
+// hold, and the dump of the image tag doesn't hold the evicted process anymore.
 func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
-	// With an eviction timeout of 1 minute: the first process runs, the test waits 65s, then the rest runs.
+	// The first process runs, then the rest runs, and the eviction evicts what was last seen before the rest.
 	//
 	//	security profile of the image
 	//	├─ header 7.2                                   kept
 	//	├─ header 7.4                                   kept
 	//	└─ tree
 	//	   ├─ * <container shim>                        7.2 7.4
-	//	   │  ├─ * wp-exec-args (the first process)     7.2   too old: evicted with its file
+	//	   │  ├─ * wp-exec-args (the first process)     7.2   last seen before the cutoff: evicted with its file
 	//	   │  │  └─ / tmp / wp-example-first            7.2
 	//	   │  ├─ * wp-exec-known (the server)           7.2
 	//	   │  │  ├─ / tmp / wp-example-data             7.2
@@ -710,12 +710,9 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 
 	skipIfNoWorkloadProfileEnv(t)
 
-	const evictionTimeout = time.Minute
-
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
 	opts.disableEventSampling = true
-	opts.securityProfileNodeEvictionTimeout = evictionTimeout
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
@@ -747,7 +744,9 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	time.Sleep(evictionTimeout + 5*time.Second)
+	// everything seen from now on is recent: the eviction below evicts what was last seen before, as the eviction
+	// ticker does once the node eviction timeout has passed since then
+	cutoff := time.Now()
 
 	runUntilSentinel(t, test, tag1Instance, func() error {
 		wpExampleRun(t, tag1Instance, server, "open", "/tmp/wp-example-data")
@@ -770,15 +769,15 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m.EvictUnusedNodes()
+	m.EvictUnusedNodesBefore(cutoff)
 
 	p := getWorkloadProfile(t, test, selector)
 	require.NotNil(t, p, "the node eviction doesn't remove the security profile")
-	assert.False(t, profileHasProcess(p, firstName), "the first process is older than the eviction timeout")
+	assert.False(t, profileHasProcess(p, firstName), "the first process was last seen before the cutoff")
 	assert.False(t, profileHasFile(p, "wp-example-first"), "the file of the first process goes with it")
-	assert.True(t, wpExampleHasFile(p, serverName, "wp-example-data"), "the server ran after the timeout")
-	assert.True(t, profileHasSocket(p, wpExampleBindPort, true), "the server listened after the timeout")
-	assert.True(t, wpExampleHasFile(p, sentinelName, "wp-example-sentinel.log"), "the sentinel ran after the timeout")
+	assert.True(t, wpExampleHasFile(p, serverName, "wp-example-data"), "the server ran after the cutoff")
+	assert.True(t, profileHasSocket(p, wpExampleBindPort, true), "the server listened after the cutoff")
+	assert.True(t, wpExampleHasFile(p, sentinelName, "wp-example-sentinel.log"), "the sentinel ran after the cutoff")
 	assert.ElementsMatch(t, wpExampleTags, p.GetVersions(), "the headers survive the node eviction")
 	assert.Len(t, p.ActivityTree.Mounts, len(before.ActivityTree.Mounts), "the mounts are never evicted by the tick")
 	requireWPExampleInvariants(t, p)
