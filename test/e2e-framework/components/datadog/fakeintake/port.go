@@ -7,6 +7,7 @@ package fakeintake
 
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/pulumi/pulumi-random/sdk/v4/go/random"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
@@ -27,7 +28,7 @@ func NewRandomPort(e config.Env, name string, opts ...pulumi.ResourceOption) (pu
 	port, err := random.NewRandomInteger(e.Ctx(), e.CommonNamer().ResourceName(name, "port"), &random.RandomIntegerArgs{
 		Min: pulumi.Int(randomPortMin),
 		Max: pulumi.Int(randomPortMax),
-	}, opts...)
+	}, utils.MergeOptions(opts, e.WithProviders(config.ProviderRandom))...)
 	if err != nil {
 		return pulumi.IntOutput{}, err
 	}
