@@ -1362,6 +1362,17 @@ func TestAWSCredentialsYAML(t *testing.T) {
 	assert.Contains(t, string(cleaned), "region: us-east-1")
 }
 
+func TestContainsFoldLargeInput(t *testing.T) {
+	// The first character of the hint is everywhere in one case, nowhere in the other: the search must stay linear,
+	// as on a large JSON value scrubbed with ScrubJSON
+	data := []byte(strings.Repeat("a", 4*1024*1024))
+	assert.False(t, containsFold(data, "aws"))
+	assert.True(t, containsFold(append(data, "AwS"...), "aws"))
+	upper := []byte(strings.Repeat("A", 4*1024*1024))
+	assert.False(t, containsFold(upper, "aws"))
+	assert.True(t, containsFold(append(upper, "aWs"...), "aws"))
+}
+
 func TestHintsIgnoreCaseAreLowerCase(t *testing.T) {
 	// containsFold only finds hints given in lower case
 	found := false
