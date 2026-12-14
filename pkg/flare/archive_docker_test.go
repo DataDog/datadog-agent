@@ -8,9 +8,12 @@
 package flare
 
 import (
+	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTrimCommand(t *testing.T) {
@@ -26,4 +29,26 @@ func TestTrimCommand(t *testing.T) {
 			assert.Equal(t, out, trimCommand(in))
 		})
 	}
+}
+
+func TestResolveImageIDs(t *testing.T) {
+	const id = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	inspect := []byte("{\n\t\"Image\": \"" + id + "\",\n\t\"Config\": {\n\t\t\"Image\": \"datadog/agent:7\"\n\t}\n}")
+
+	resolved := resolveImageIDs(inspect, func(ref string) (string, error) {
+		assert.Equal(t, id, ref)
+		return "datadog/agent:7.60.0", nil
+	})
+	var co struct {
+		Image  string
+		Config struct{ Image string }
+	}
+	require.NoError(t, json.Unmarshal(resolved, &co), "%s", resolved)
+	assert.Equal(t, "datadog/agent:7.60.0", co.Image)
+	assert.Equal(t, "datadog/agent:7", co.Config.Image)
+
+	unresolved := resolveImageIDs(inspect, func(string) (string, error) {
+		return "", errors.New("no such image")
+	})
+	assert.Equal(t, string(inspect), string(unresolved))
 }
