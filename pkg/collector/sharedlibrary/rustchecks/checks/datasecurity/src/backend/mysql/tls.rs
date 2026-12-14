@@ -26,9 +26,12 @@ pub(super) fn ssl_opts(conn: &Connection) -> Result<Option<SslOpts>> {
         ssl => ssl,
     };
     let root = conn.ssl_root_cert.as_deref().unwrap_or_default();
-    let has_root_file = !root.is_empty() && Path::new(root).exists();
     let check_hostname = ssl == SslMode::VerifyFull;
     let opts = SslOpts::default().with_client_identity(client_identity(conn)?);
+    let has_root_file = !root.is_empty()
+        && Path::new(root)
+            .try_exists()
+            .with_context(|| format!("inspecting root certificate file {root}"))?;
     let opts = if ssl == SslMode::Require && !has_root_file {
         // Encrypted, not verified.
         opts.with_danger_accept_invalid_certs(true)
