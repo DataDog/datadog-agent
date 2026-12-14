@@ -748,8 +748,11 @@ func TestQuotaMatchesRemappedSource(t *testing.T) {
 	}
 }
 
-func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
-	forwarded := []byte("<14>1 2026-12-08T00:00:00Z origin-host app - - - hello")
+func TestQuotaSkipsRawRFC5424Passthrough(t *testing.T) {
+	forwarded := []byte(`<14>1 2026-12-08T00:00:00Z origin-host app - - [dd ddtags="team:payments"] hello`)
+	src := func() *sources.LogSource {
+		return sources.NewLogSource("", &config.LogsConfig{Source: "syslog", Service: "relaysvc", Tags: []string{"team:relay"}})
+	}
 	for _, c := range []struct {
 		name    string
 		encoder Encoder
@@ -757,17 +760,26 @@ func TestQuotaUsesRawRFC5424Hostname(t *testing.T) {
 		scope   string
 		dropped bool
 	}{
-		{"raw forwarded line has no relay host tags", NewRawEncoder(false), forwarded, "team:relay", false},
-		{"raw forwarded line matches its own host", NewRawEncoder(false), forwarded, "host:origin-host", true},
-		{"raw forwarded line kept by negated host", NewRawEncoder(false), forwarded, "NOT host:origin-host", false},
+		{"raw forwarded line is not matched on relay config tags", NewRawEncoder(false), forwarded, "team:relay", false},
+		{"raw forwarded line is not matched on relay service", NewRawEncoder(false), forwarded, "service:relaysvc", false},
+		{"raw forwarded line is not matched on relay source", NewRawEncoder(false), forwarded, "source:syslog", false},
+		{"raw forwarded line is not matched on relay host tags", NewRawEncoder(false), forwarded, "env:relay", false},
+		{"raw forwarded line is not matched on its own tags", NewRawEncoder(false), forwarded, "team:payments", false},
+		{"raw forwarded line is not matched on its own host", NewRawEncoder(false), forwarded, "host:origin-host", false},
+		{"raw forwarded line is not matched by an empty scope", NewRawEncoder(false), forwarded, "", false},
 		{"raw line without header is local", NewRawEncoder(false), []byte("hello"), "team:relay", true},
 		{"json forwarded line is local", NewJSONEncoder(false), forwarded, "team:relay", true},
 		{"json forwarded line does not match its header host", NewJSONEncoder(false), forwarded, "host:origin-host", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p, out := quotaProcessor(t, nil, c.encoder, c.scope, []string{"team:relay"}, "relay-host")
-			p.processMessage(newMessage(c.line, sources.NewLogSource("", &config.LogsConfig{Source: "syslog"}), ""))
-			assert.Equal(t, c.dropped, len(out) == 0)
+			p, out := quotaProcessor(t, nil, c.encoder, c.scope, []string{"env:relay"}, "relay-host")
+			p.processMessage(newMessage(c.line, src(), ""))
+			require.Equal(t, c.dropped, len(out) == 0)
+			if !c.dropped {
+				if _, raw := c.encoder.(*rawEncoder); raw && string(c.line) == string(forwarded) {
+					assert.Equal(t, forwarded, (<-out).GetContent())
+				}
+			}
 		})
 	}
 }
@@ -805,20 +817,6 @@ func TestQuotaDroppedBytesAreSentSize(t *testing.T) {
 			assert.EqualValues(t, want, configs[0].Quotas[0].DroppedBytes)
 			assert.NotEqualValues(t, len(dockerLine), configs[0].Quotas[0].DroppedBytes)
 		})
-	}
-}
-
-func TestRFC5424Hostname(t *testing.T) {
-	for line, want := range map[string]string{
-		"<14>1 2026-12-08T00:00:00Z origin-host app - - - hello": "origin-host",
-		"<14>1 2026-12-08T00:00:00Z origin-host":                 "origin-host",
-		"<14>1 2026-12-08T00:00:00Z - app - - - hello":           "",
-		"<14>1 2026-12-08T00:00:00Z":                             "",
-		"hello world, not syslog":                                "",
-	} {
-		h, ok := rfc5424Hostname([]byte(line))
-		assert.Equal(t, want, h, line)
-		assert.Equal(t, want != "", ok, line)
 	}
 }
 

@@ -444,16 +444,13 @@ func (p *Processor) dropByQuota(msg *message.Message) bool {
 	if p.quotaEnforcer == nil || !p.quotaEnforcer.Active() {
 		return false
 	}
-	hostname := msg.Hostname
 	if _, raw := p.encoder.(*rawEncoder); raw {
-		// The raw encoder sends an RFC5424 line with its own header, so intake reads the host from it.
-		if rendered, err := msg.Render(); err == nil {
-			if h, ok := rfc5424Hostname(rendered); ok {
-				hostname = h
-			}
+		// The raw encoder sends an RFC5424 line as is, without the tags, service or source a quota matches on.
+		if rendered, err := msg.Render(); err == nil && isRFC5424Formatted(rendered) {
+			return false
 		}
 	}
-	return p.quotaEnforcer.CheckAs(msg, hostname, func() int64 { return p.sentSize(msg) })
+	return p.quotaEnforcer.CheckAs(msg, msg.Hostname, func() int64 { return p.sentSize(msg) })
 }
 
 // sentSize returns the uncompressed size msg would have been sent with, the size logs.bytes_sent counts. Other
