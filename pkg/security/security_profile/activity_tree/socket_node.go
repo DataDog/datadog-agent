@@ -109,12 +109,13 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 	return sn.Family == toMatch.Family
 }
 
-// evictImageTag removes the imageTag from each owned BindNode, dropping binds that have
-// no remaining tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
+// evictImageTag removes the imageTag from the socket and from each owned bind and connect node,
+// dropping the ones that have no remaining tags. Returns (socketIsEmpty, bytesRemoved) where bytesRemoved is the sum
 // of bindSize() for every dropped BindNode — the caller subtracts this from Stats.SizeBytes
 // and additionally subtracts sn.size() if the socket itself ends up empty.
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	var removed int64
+	sn.EvictImageTag(imageTagID)
 	// Filter in place, then clear the tail so we don't pin evicted *BindNode pointers in the
 	// backing array (they'd otherwise stay alive until the SocketNode itself is GC'd).
 	newBind := sn.Bind[:0]
@@ -142,9 +143,7 @@ func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	return len(newBind) == 0 && len(newConnect) == 0, removed
 }
 
-// evictBeforeTimestamp evicts bind/connect children by their own NodeBase timestamps (a
-// SocketNode's base is only stamped by TagAllNodes, not on insert, so it can't drive child
-// eviction). Returns (socketIsEmpty, bytesRemoved): the caller subtracts bytesRemoved and, when
+// evictBeforeTimestamp evicts bind/connect children by their own NodeBase timestamps. Returns (socketIsEmpty, bytesRemoved): the caller subtracts bytesRemoved and, when
 // empty, sn.size(). A childless socket carries no info, so it's reported empty regardless of base.
 func (sn *SocketNode) evictBeforeTimestamp(before time.Time) (bool, int64) {
 	var removed int64
