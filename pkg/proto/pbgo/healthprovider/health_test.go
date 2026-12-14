@@ -13,13 +13,13 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-func TestHealthPlatformProviderGeneratedTypes(t *testing.T) {
-	require.Implements(t, (*HealthPlatformProviderServer)(nil), UnimplementedHealthPlatformProviderServer{})
-	require.Implements(t, (*HealthPlatformProviderClient)(nil), NewHealthPlatformProviderClient(nil))
+func TestProviderGeneratedTypes(t *testing.T) {
+	require.Implements(t, (*ProviderServer)(nil), UnimplementedProviderServer{})
+	require.Implements(t, (*ProviderClient)(nil), NewProviderClient(nil))
 	require.IsType(t, []*healthplatform.Issue(nil), (&GetHealthIssuesResponse{}).Issues)
 }
 
-func TestHealthPlatformProviderMessageDescriptors(t *testing.T) {
+func TestProviderMessageDescriptors(t *testing.T) {
 	request := (&GetHealthIssuesRequest{}).ProtoReflect().Descriptor()
 	require.Zero(t, request.Fields().Len())
 
@@ -33,11 +33,11 @@ func TestHealthPlatformProviderMessageDescriptors(t *testing.T) {
 	require.Equal(t, protoreflect.FullName("datadog.healthplatform.Issue"), issues.Message().FullName())
 }
 
-func TestHealthPlatformProviderServiceDescriptor(t *testing.T) {
-	const serviceName = "datadog.remoteagent.health.v1.HealthPlatformProvider"
-	require.Equal(t, serviceName, HealthPlatformProvider_ServiceDesc.ServiceName)
+func TestProviderServiceDescriptor(t *testing.T) {
+	const serviceName = "datadog.remoteagent.health.v1.Provider"
+	require.Equal(t, serviceName, Provider_ServiceDesc.ServiceName)
 
-	service := File_datadog_remoteagent_health_health_proto.Services().ByName("HealthPlatformProvider")
+	service := File_datadog_remoteagent_health_health_proto.Services().ByName("Provider")
 	require.NotNil(t, service)
 	require.Equal(t, protoreflect.FullName(serviceName), service.FullName())
 	require.Equal(t, 1, service.Methods().Len())

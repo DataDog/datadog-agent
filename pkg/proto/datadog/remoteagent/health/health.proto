@@ -5,8 +5,8 @@ option go_package = "pkg/proto/pbgo/healthprovider"; // golang
 
 import "datadog/healthplatform/healthplatform.proto";
 
-// HealthPlatformProvider returns authoritative snapshots of a remote agent's active health issues.
-service HealthPlatformProvider {
+// Provider returns authoritative snapshots of a remote agent's active health issues.
+service Provider {
   // A successful response is complete; an empty response means no active issues, while an error does not mean absence.
   rpc GetHealthIssues(datadog.remoteagent.health.v1.GetHealthIssuesRequest) returns (datadog.remoteagent.health.v1.GetHealthIssuesResponse);
 }

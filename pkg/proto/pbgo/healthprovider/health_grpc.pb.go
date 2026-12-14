@@ -19,108 +19,107 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	HealthPlatformProvider_GetHealthIssues_FullMethodName = "/datadog.remoteagent.health.v1.HealthPlatformProvider/GetHealthIssues"
+	Provider_GetHealthIssues_FullMethodName = "/datadog.remoteagent.health.v1.Provider/GetHealthIssues"
 )
 
-// HealthPlatformProviderClient is the client API for HealthPlatformProvider service.
+// ProviderClient is the client API for Provider service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// HealthPlatformProvider returns authoritative snapshots of a remote agent's active health issues.
-type HealthPlatformProviderClient interface {
+// Provider returns authoritative snapshots of a remote agent's active health issues.
+type ProviderClient interface {
 	// A successful response is complete; an empty response means no active issues, while an error does not mean absence.
 	GetHealthIssues(ctx context.Context, in *GetHealthIssuesRequest, opts ...grpc.CallOption) (*GetHealthIssuesResponse, error)
 }
 
-type healthPlatformProviderClient struct {
+type providerClient struct {
 	cc grpc.ClientConnInterface
 }
 
-func NewHealthPlatformProviderClient(cc grpc.ClientConnInterface) HealthPlatformProviderClient {
-	return &healthPlatformProviderClient{cc}
+func NewProviderClient(cc grpc.ClientConnInterface) ProviderClient {
+	return &providerClient{cc}
 }
 
-func (c *healthPlatformProviderClient) GetHealthIssues(ctx context.Context, in *GetHealthIssuesRequest, opts ...grpc.CallOption) (*GetHealthIssuesResponse, error) {
+func (c *providerClient) GetHealthIssues(ctx context.Context, in *GetHealthIssuesRequest, opts ...grpc.CallOption) (*GetHealthIssuesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetHealthIssuesResponse)
-	err := c.cc.Invoke(ctx, HealthPlatformProvider_GetHealthIssues_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, Provider_GetHealthIssues_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// HealthPlatformProviderServer is the server API for HealthPlatformProvider service.
-// All implementations must embed UnimplementedHealthPlatformProviderServer
+// ProviderServer is the server API for Provider service.
+// All implementations must embed UnimplementedProviderServer
 // for forward compatibility.
 //
-// HealthPlatformProvider returns authoritative snapshots of a remote agent's active health issues.
-type HealthPlatformProviderServer interface {
+// Provider returns authoritative snapshots of a remote agent's active health issues.
+type ProviderServer interface {
 	// A successful response is complete; an empty response means no active issues, while an error does not mean absence.
 	GetHealthIssues(context.Context, *GetHealthIssuesRequest) (*GetHealthIssuesResponse, error)
-	mustEmbedUnimplementedHealthPlatformProviderServer()
+	mustEmbedUnimplementedProviderServer()
 }
 
-// UnimplementedHealthPlatformProviderServer must be embedded to have
+// UnimplementedProviderServer must be embedded to have
 // forward compatible implementations.
 //
 // NOTE: this should be embedded by value instead of pointer to avoid a nil
 // pointer dereference when methods are called.
-type UnimplementedHealthPlatformProviderServer struct{}
+type UnimplementedProviderServer struct{}
 
-func (UnimplementedHealthPlatformProviderServer) GetHealthIssues(context.Context, *GetHealthIssuesRequest) (*GetHealthIssuesResponse, error) {
+func (UnimplementedProviderServer) GetHealthIssues(context.Context, *GetHealthIssuesRequest) (*GetHealthIssuesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetHealthIssues not implemented")
 }
-func (UnimplementedHealthPlatformProviderServer) mustEmbedUnimplementedHealthPlatformProviderServer() {
-}
-func (UnimplementedHealthPlatformProviderServer) testEmbeddedByValue() {}
+func (UnimplementedProviderServer) mustEmbedUnimplementedProviderServer() {}
+func (UnimplementedProviderServer) testEmbeddedByValue()                  {}
 
-// UnsafeHealthPlatformProviderServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to HealthPlatformProviderServer will
+// UnsafeProviderServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ProviderServer will
 // result in compilation errors.
-type UnsafeHealthPlatformProviderServer interface {
-	mustEmbedUnimplementedHealthPlatformProviderServer()
+type UnsafeProviderServer interface {
+	mustEmbedUnimplementedProviderServer()
 }
 
-func RegisterHealthPlatformProviderServer(s grpc.ServiceRegistrar, srv HealthPlatformProviderServer) {
-	// If the following call panics, it indicates UnimplementedHealthPlatformProviderServer was
+func RegisterProviderServer(s grpc.ServiceRegistrar, srv ProviderServer) {
+	// If the following call panics, it indicates UnimplementedProviderServer was
 	// embedded by pointer and is nil.  This will cause panics if an
 	// unimplemented method is ever invoked, so we test this at initialization
 	// time to prevent it from happening at runtime later due to I/O.
 	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
 		t.testEmbeddedByValue()
 	}
-	s.RegisterService(&HealthPlatformProvider_ServiceDesc, srv)
+	s.RegisterService(&Provider_ServiceDesc, srv)
 }
 
-func _HealthPlatformProvider_GetHealthIssues_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _Provider_GetHealthIssues_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetHealthIssuesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(HealthPlatformProviderServer).GetHealthIssues(ctx, in)
+		return srv.(ProviderServer).GetHealthIssues(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: HealthPlatformProvider_GetHealthIssues_FullMethodName,
+		FullMethod: Provider_GetHealthIssues_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(HealthPlatformProviderServer).GetHealthIssues(ctx, req.(*GetHealthIssuesRequest))
+		return srv.(ProviderServer).GetHealthIssues(ctx, req.(*GetHealthIssuesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-// HealthPlatformProvider_ServiceDesc is the grpc.ServiceDesc for HealthPlatformProvider service.
+// Provider_ServiceDesc is the grpc.ServiceDesc for Provider service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
-var HealthPlatformProvider_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "datadog.remoteagent.health.v1.HealthPlatformProvider",
-	HandlerType: (*HealthPlatformProviderServer)(nil),
+var Provider_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "datadog.remoteagent.health.v1.Provider",
+	HandlerType: (*ProviderServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
 			MethodName: "GetHealthIssues",
-			Handler:    _HealthPlatformProvider_GetHealthIssues_Handler,
+			Handler:    _Provider_GetHealthIssues_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
