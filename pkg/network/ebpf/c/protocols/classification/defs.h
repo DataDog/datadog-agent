@@ -116,8 +116,9 @@ typedef struct {
     // be followed by one (an HTTP CONNECT, a MySQL server greeting). It uses the struct's padding, so the map value
     // size doesn't change; it lives here rather than in protocol_stack_t so conn_stats_t doesn't grow.
     __u8 tls_upgrade_budget;
-    // TLS_SIDE_* bits of the sides that sent an application data record, so the socket filter sends only the first one
-    // of each side to the TLS server program. Also in the padding.
+    // TLS_SIDE_* bits of the sides that sent an application data record, so the socket filter stops sending that
+    // side's application data to the TLS server program. Until a side is marked, a segment whose ciphertext happens to
+    // start like an application data record header can also be sent there, which is rare. Also in the padding.
     __u8 tls_encrypted_sides;
 } protocol_stack_wrapper_t;
 

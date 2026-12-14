@@ -158,11 +158,12 @@ static __always_inline bool read_tls_record_header(struct __sk_buff *skb, __u32 
     tls_hdr->version = bpf_ntohs(tls_hdr->version);
     tls_hdr->length = bpf_ntohs(tls_hdr->length);
 
-    // Validate version and length
-    if (!is_valid_tls_version(tls_hdr->version)) {
+    // Validate version and length. On failure, content_type is cleared so callers can't mistake the bytes for a record.
+    if (!is_valid_tls_version(tls_hdr->version) || tls_hdr->length > TLS_MAX_PAYLOAD_LENGTH) {
+        tls_hdr->content_type = 0;
         return false;
     }
-    return tls_hdr->length <= TLS_MAX_PAYLOAD_LENGTH;
+    return true;
 }
 
 // TLS Handshake Message Header (RFC 5246 Section 7.4), followed by the version that starts every Client/Server Hello

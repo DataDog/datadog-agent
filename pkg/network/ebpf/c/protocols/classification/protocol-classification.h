@@ -193,16 +193,18 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // Parse the TLS record header once, up front, for both checks below (a second inlined copy costs program size).
     if (encryption_layer_known || app_layer_may_be_tls) {
         // On a TLS connection, an application data record is often larger than its segment, which is_tls rejects. Its
-        // header is enough to send it to the TLS server program, which validates it, so that its sender is marked
-        // encrypted even if it never sends a record that fits.
+        // validated header is enough (read_tls_record_header clears content_type otherwise) to send it to the TLS
+        // server program, so that its sender is marked encrypted even if it never sends a record that fits.
         is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr) ||
             (encryption_layer_known && tls_hdr.content_type == TLS_APPLICATION_DATA);
     }
 
     // Records for the TLS server program: alerts, ChangeCipherSpec records, and each side's first application data
     // record, which tells it that the side's records are encrypted from then on. It checks their lengths: checks here
-    // would cost this program's size (see classification_progs).
-    const bool tls_server_record = tls_hdr.content_type != TLS_HANDSHAKE &&
+    // would cost this program's size (see classification_progs). A segment of a ClientHello that continues from an
+    // earlier one is never one of them, even if its bytes look like a record header.
+    const bool hello_continues = stack.flags & FLAG_TLS_HELLO_CONTINUATION;
+    const bool tls_server_record = tls_hdr.content_type != TLS_HANDSHAKE && !hello_continues &&
         !(tls_hdr.content_type == TLS_APPLICATION_DATA && (tls_encrypted_sides & tls_sender));
     bool continues_tls_hello = false;
     if (encryption_layer_known) {
@@ -214,7 +216,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // each side's first application data record, after which that side's alerts are encrypted, and the segments of
         // a connection with a ClientHello that continues in a later segment.
         if (!is_tls_record || (tls_hdr.content_type != TLS_HANDSHAKE && !tls_server_record)) {
-            if (!(stack.flags & FLAG_TLS_HELLO_CONTINUATION)) {
+            if (!hello_continues) {
                 return;
             }
             continues_tls_hello = true;
@@ -573,12 +575,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (bpf_skb_load_bytes(skb, skb_info.data_off, &tls_hdr, sizeof(tls_hdr)) < 0) {
         return;
     }
-    // The entry program's is_tls validated the record header, except for application data on a TLS connection, which
-    // it sends here on its content type alone.
+    // The entry program validated the record header, but not the length of application data on a TLS connection.
     if (tls_hdr.content_type == TLS_APPLICATION_DATA) {
-        if (!is_valid_tls_version(bpf_ntohs(tls_hdr.version))) {
-            return;
-        }
         // Marked even without tags, such as on a connection that started before the tracer, so the entry program stops
         // sending this side's records here. It isn't cleared for a new handshake on a reused tuple, whose alerts are
         // then only closed by a ChangeCipherSpec.

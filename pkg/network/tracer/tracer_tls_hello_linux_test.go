@@ -41,6 +41,7 @@ import (
 	ddtls "github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 	tracertestutil "github.com/DataDog/datadog-agent/pkg/network/tracer/testutil"
+	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
 const (
@@ -253,6 +254,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	keyShareStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtKeyShare)
 	supportedVersionsStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtSupportedVersions)
 	// A TLS 1.2 ClientHello without supported_versions whose last extension is padding
+	// The same ClientHello, with key share bytes where the split below falls that look like a valid application data
+	// record header that fits in the segment
+	pqClientHelloAppDataSplit := slices.Clone(pqClientHello)
+	copy(pqClientHelloAppDataSplit[keyShareStart+600:], []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x10})
 	paddedTLS12Hello := tls12ClientHelloEndingInPadding(1216, 8)
 	paddingStart, _ := findHelloExtension(paddedTLS12Hello, tlsHandshakeClientHello, tlsExtPadding)
 	at := func(offsets ...int) func([]byte) []int { return func([]byte) []int { return offsets } }
@@ -290,6 +295,14 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The rest of the key share is skipped in the next segment.
 			name:     "ClientHello-Split-Inside-Key-Share",
 			run:      rawSplitClientHello(pqClientHello, at(keyShareStart+600)),
+			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// A continuation segment that starts like an application data record is still parsed as the rest of the
+			// ClientHello, not sent to the TLS server program.
+			name:     "ClientHello-Split-Before-Application-Data-Lookalike",
+			run:      rawSplitClientHello(pqClientHelloAppDataSplit, at(keyShareStart+600)),
 			validate: expectTLS([]string{offeredTLS12, offeredTLS13}, nil, cipherAny),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
@@ -870,6 +883,8 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256))))
 	applicationData := []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb}
 	// The start of a 16 KiB application data record, as in bulk transfers: the record doesn't fit in its segment.
+	// Ciphertext that starts like an application data record, but with an invalid version
+	invalidApplicationData := []byte{tlsContentApplicationData, 0xff, 0xff, 0x00, 0x02, 0xaa, 0xbb}
 	largeApplicationData := append([]byte{tlsContentApplicationData, 0x03, 0x03, 0x40, 0x00}, bytes.Repeat([]byte{0xaa}, 64)...)
 	// handshakeRecord builds a handshake record holding one message of msgType with a zeroed body of bodyLen bytes.
 	handshakeRecord := func(msgType byte, bodyLen int) []byte {
@@ -1068,6 +1083,40 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			validate: expectAlert(0),
 		},
 		{
+			// A segment that only looks like application data doesn't mark its sender encrypted.
+			name: "TLS12-Alert-After-Invalid-Application-Data-Header",
+			run: exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromServer(invalidApplicationData),
+				fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// The server's first application data record sets only the server's bit of the entry program's hint.
+			name: "Encrypted-Sides-Hint-After-Server-Application-Data",
+			run: func(t *testing.T) uint16 {
+				recs := []tlsTestRecord{fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData)}
+				addr, done := startExchangeServer(t, recs)
+				conn, err := tracertestutil.DialTCP("tcp", addr)
+				require.NoError(t, err)
+				defer tracertestutil.GracefulCloseTCP(conn)
+				tracertestutil.SetTestDeadline(conn)
+				require.NoError(t, runExchangeSide(conn, recs, false))
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "server didn't finish the exchange")
+				}
+				client, server := conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr)
+				require.EventuallyWithT(t, func(ct *assert.CollectT) {
+					sides, serverBit, ok := tlsEncryptedSidesHint(tr, client, server)
+					require.True(ct, ok, "no connection_protocol entry")
+					require.Equal(ct, serverBit, sides)
+				}, 3*time.Second, 100*time.Millisecond)
+				return portOf(t, addr)
+			},
+			validate: expectAlert(0),
+		},
+		{
 			// A TLS 1.2 client sending application data before the server's Finished (False Start) doesn't encrypt
 			// what the server sends.
 			name:     "Server-Alert-After-Client-Application-Data",
@@ -1164,6 +1213,36 @@ func completeHandshake(t *testing.T, version uint16) uint16 {
 	require.NoError(t, tlsConn.Handshake())
 	require.NoError(t, tlsConn.Close())
 	return portOf(t, addr)
+}
+
+// tlsEncryptedSidesHint returns the encrypted sides hint of the connection_protocol entry of a loopback IPv4 TCP
+// connection, and the TLS_SIDE_* bit the server's segments set, which depends on which orientation is the normalized
+// key. ok is false if there is no entry.
+func tlsEncryptedSidesHint(tr *Tracer, client, server *net.TCPAddr) (sides uint8, serverBit uint8, ok bool) {
+	m, err := tr.GetMap(probes.ConnectionProtocolMap)
+	if err != nil {
+		return 0, 0, false
+	}
+	clientLow, clientHigh := util.ToLowHigh(util.AddressFromNetIP(client.IP))
+	serverLow, serverHigh := util.ToLowHigh(util.AddressFromNetIP(server.IP))
+	metadata := uint32(netebpf.TCP) | uint32(netebpf.IPv4)
+	// The key in the server's orientation: its segments then aren't flipped and set TLS_SIDE_SOURCE (1).
+	keys := []struct {
+		key       netebpf.ConnTuple
+		serverBit uint8
+	}{
+		{netebpf.ConnTuple{Saddr_h: serverHigh, Saddr_l: serverLow, Daddr_h: clientHigh, Daddr_l: clientLow,
+			Sport: uint16(server.Port), Dport: uint16(client.Port), Metadata: metadata}, 1},
+		{netebpf.ConnTuple{Saddr_h: clientHigh, Saddr_l: clientLow, Daddr_h: serverHigh, Daddr_l: serverLow,
+			Sport: uint16(client.Port), Dport: uint16(server.Port), Metadata: metadata}, 2},
+	}
+	for _, k := range keys {
+		var value netebpf.ProtocolStackWrapper
+		if m.Lookup(unsafe.Pointer(&k.key), unsafe.Pointer(&value)) == nil {
+			return value.Encrypted_sides, k.serverBit, true
+		}
+	}
+	return 0, 0, false
 }
 
 func readTracerTelemetry(t *testing.T, tr *Tracer) netebpf.Telemetry {
