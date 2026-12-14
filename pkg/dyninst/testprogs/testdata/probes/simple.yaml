@@ -846,44 +846,84 @@ probes:
   tags:
     - "issue:UnsupportedFeature"
 
-- id: condErr_startsWith
+# Dynamic comparison binds both entry arguments, not just the left operand.
+- id: condString_dynamic_gt
   type: LOG_PROBE
   captureSnapshot: true
   where:
     methodName: main.condString
   when:
-    dsl: "startsWith(tag, \"pre\")"
-    json: {startsWith: [{ref: "tag"}, "pre"]}
+    dsl: 'x > tag'
+    json: {gt: [{ref: "x"}, {ref: "tag"}]}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
 
-- id: condErr_endsWith
+# All string operations in template position, including substring results.
+- id: templateString_operations
   type: LOG_PROBE
-  captureSnapshot: true
+  captureSnapshot: false
   where:
     methodName: main.condString
-  when:
-    dsl: "endsWith(tag, \"post\")"
-    json: {endsWith: [{ref: "tag"}, "post"]}
+  template: 'tag={tag} starts={startsWith(tag,"ma")} ends={endsWith(tag,"ss")} contains={contains(tag,"at")} matches={matches(tag,"^m")} sub={substring(tag,0,2)} greater={x > tag}'
+  segments:
+    - str: "tag="
+    - dsl: "tag"
+      json: {ref: "tag"}
+    - str: " starts="
+    - dsl: 'startsWith(tag,"ma")'
+      json: {startsWith: [{ref: "tag"}, "ma"]}
+    - str: " ends="
+    - dsl: 'endsWith(tag,"ss")'
+      json: {endsWith: [{ref: "tag"}, "ss"]}
+    - str: " contains="
+    - dsl: 'contains(tag,"at")'
+      json: {contains: [{ref: "tag"}, "at"]}
+    - str: " matches="
+    - dsl: 'matches(tag,"^m")'
+      json: {matches: [{ref: "tag"}, "^m"]}
+    - str: " sub="
+    - dsl: "substring(tag,0,2)"
+      json: {substring: [{ref: "tag"}, 0, 2]}
+    - str: " greater="
+    - dsl: "x > tag"
+      json: {gt: [{ref: "x"}, {ref: "tag"}]}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
 
-- id: condErr_matches
+# Prefix/suffix tests also match strings longer than the read budget.
+# In particular, the suffix must be read from the actual end, not byte 255.
+- id: condString_startsWith
   type: LOG_PROBE
   captureSnapshot: true
   where:
     methodName: main.condString
   when:
-    dsl: "matches(tag, \"[0-9]+\")"
-    json: {matches: [{ref: "tag"}, "[0-9]+"]}
+    dsl: 'startsWith(x, "a")'
+    json: {startsWith: [{ref: "x"}, "a"]}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
+
+- id: condString_endsWith
+  type: LOG_PROBE
+  captureSnapshot: true
+  where:
+    methodName: main.condString
+  when:
+    dsl: 'endsWith(x, "b")'
+    json: {endsWith: [{ref: "x"}, "b"]}
+  sampling:
+    snapshotsPerSecond: 10
+
+- id: condString_matches
+  type: LOG_PROBE
+  captureSnapshot: true
+  where:
+    methodName: main.condString
+  when:
+    dsl: 'matches(tag, "^ma.*$")'
+    json: {matches: [{ref: "tag"}, "^ma.*$"]}
+  sampling:
+    snapshotsPerSecond: 10
 
 - id: condErr_isDefined
   type: LOG_PROBE
@@ -911,31 +951,27 @@ probes:
   tags:
     - "issue:UnsupportedFeature"
 
-- id: condErr_not_startsWith
+- id: condString_not_startsWith
   type: LOG_PROBE
   captureSnapshot: true
   where:
     methodName: main.condString
   when:
-    dsl: "!startsWith(tag, \"pre\")"
-    json: {not: {startsWith: [{ref: "tag"}, "pre"]}}
+    dsl: '!startsWith(tag, "mi")'
+    json: {not: {startsWith: [{ref: "tag"}, "mi"]}}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
 
-- id: condErr_substring_operand
+- id: condString_substring_operand
   type: LOG_PROBE
   captureSnapshot: true
   where:
     methodName: main.condString
   when:
-    dsl: "substring(tag, 0, 3) == \"abc\""
-    json: {eq: [{substring: [{ref: "tag"}, 0, 3]}, "abc"]}
+    dsl: 'substring(tag, 0, 3) == "mat"'
+    json: {eq: [{substring: [{ref: "tag"}, 0, 3]}, "mat"]}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
 
 - id: condErr_count_operand
   type: LOG_PROBE
@@ -1020,7 +1056,7 @@ probes:
   tags:
     - "issue:ConditionExpressionUnresolvable"
 
-# RHS is a variable reference instead of a literal (unsupported).
+# Non-literal numeric comparisons remain unsupported (strings are allowed).
 - id: condErr_rhs_ref
   type: LOG_PROBE
   captureSnapshot: true
@@ -3924,10 +3960,8 @@ probes:
   sampling:
     snapshotsPerSecond: 10
 
-# Negative: contains(string, string) is substring containment, which is a
-# recognised future feature but not implemented today. Surfaces
-# IssueKindUnsupportedFeature with a forward-looking message rather than a
-# generic resolve failure.
+# String contains is a substring search, distinct from map key membership.
+# No tag in condContainsMap contains "x", so this probe must never fire.
 - id: condContains_string_substring
   type: LOG_PROBE
   captureSnapshot: true
@@ -3938,8 +3972,6 @@ probes:
     json: {contains: [{ref: "tag"}, "x"]}
   sampling:
     snapshotsPerSecond: 10
-  tags:
-    - "issue:UnsupportedFeature"
 
 # Negative: contains(string, null). null is not a string literal, so this is
 # a type mismatch — IssueKindConditionExpressionUnresolvable.
@@ -5561,9 +5593,7 @@ probes:
   sampling:
     snapshotsPerSecond: 10
 
-# Template: contains(stringArg, "x") — substring containment is not yet
-# implemented. Segment renders as {error: ...substring...} but does NOT
-# escalate to a probe-level Issue in template/capture position.
+# Template: contains(stringArg, "x") renders a boolean, not an error.
 - id: templateContains_substring_string
   type: LOG_PROBE
   captureSnapshot: false

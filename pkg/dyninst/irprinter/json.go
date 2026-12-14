@@ -399,6 +399,13 @@ func makeOperationMarshaler(
 			toMarshal = newWithKind(op)
 		case *ir.ExprLoadLiteralOp:
 			toMarshal = newWithKind(op)
+		case *ir.ExprStringPredicateOp:
+			toMarshal = newWithKind(op)
+		case *ir.ExprSaveStringLHSOp:
+		case *ir.ExprCmpDynamicStringOp:
+			toMarshal = newWithKind(op)
+		case *ir.ExprSubstringOp:
+			toMarshal = newWithKind(op)
 		case *ir.ExprReadStringOp:
 			toMarshal = newWithKind(op)
 		case *ir.ExprCmpBaseOp:

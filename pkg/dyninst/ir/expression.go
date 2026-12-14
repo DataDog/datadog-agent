@@ -123,6 +123,52 @@ type ExprReadStringOp struct {
 
 func (*ExprReadStringOp) irOp() {}
 
+// StringPredicate identifies a bounded string operation in the stack machine.
+type StringPredicate uint8
+
+const (
+	StringStartsWith StringPredicate = iota + 1
+	StringEndsWith
+	StringContains
+	StringMatches
+)
+
+// ExprStringPredicateOp consumes a Go string header at the current offset and
+// replaces it with a boolean. Data is a literal needle or a compiled regex DFA.
+// Prefix/suffix tests read only the compared region; contains/matches require
+// the entire source to fit MaxStringLiteralLength, otherwise evaluation fails.
+type ExprStringPredicateOp struct {
+	Kind StringPredicate
+	Data []byte
+}
+
+func (*ExprStringPredicateOp) irOp() {}
+
+// ExprSaveStringLHSOp saves the LHS header offset in a dedicated temporary
+// and advances by 16 bytes. String operands cannot contain comparisons, so
+// this temporary never nests. It does not push the data stack: an abort while
+// resolving the RHS must not leave a stack entry behind.
+type ExprSaveStringLHSOp struct{}
+
+func (*ExprSaveStringLHSOp) irOp() {}
+
+// ExprCmpDynamicStringOp compares the saved LHS Go string header
+// with the RHS header at the current offset. If a bounded read cannot
+// establish the result, evaluation fails rather than comparing truncated data.
+type ExprCmpDynamicStringOp struct {
+	Op CmpOp
+}
+
+func (*ExprCmpDynamicStringOp) irOp() {}
+
+// ExprSubstringOp rewrites a Go string header to the byte range [Start, End).
+// The range is checked against the runtime length before changing the header.
+type ExprSubstringOp struct {
+	Start, End uint32
+}
+
+func (*ExprSubstringOp) irOp() {}
+
 // ExprCmpBaseOp pops the LHS offset from the data stack, compares ByteSize
 // bytes at LHS vs RHS (current offset) using Op + Kind, and writes a bool
 // result (0 or 1) at the current offset. Used both for base-type comparison

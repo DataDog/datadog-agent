@@ -1,11 +1,17 @@
 {
-  "type": "unsupported",
-  "operation": "matches",
-  "argument": [
-    {
-      "ref": "payload"
-    },
-    "[0-9]+"
-  ],
+  "type": "matches",
+  "operation": "",
+  "left": {
+    "type": "ref",
+    "ref": "payload",
+    "operation": "",
+    "error": ""
+  },
+  "right": {
+    "type": "literal",
+    "operation": "",
+    "value": "[0-9]+",
+    "error": ""
+  },
   "error": ""
 }

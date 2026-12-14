@@ -100,6 +100,10 @@ const (
 	// Metric probe opcodes — see MetricCondErrorCheckOp and MetricUpdateOp.
 	OpcodeMetricCondErrorCheck
 	OpcodeMetricUpdate
+	OpcodeExprStringPredicate
+	OpcodeExprSubstring
+	OpcodeExprCmpDynamicString
+	OpcodeExprSaveStringLHS
 )
 
 //revive:enable:exported

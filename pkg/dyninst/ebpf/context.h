@@ -143,6 +143,9 @@ typedef struct stack_machine {
   // Data about currently evaluated expression results set.
   buf_offset_t expr_results_offset;
   buf_offset_t expr_results_end_offset;
+  // A string operand cannot itself contain a comparison. This single
+  // temporary avoids leaking data-stack entries when RHS evaluation aborts.
+  buf_offset_t dynamic_string_lhs_offset;
   enum {
     FRAME,
     POINTER,

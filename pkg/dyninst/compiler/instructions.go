@@ -267,6 +267,25 @@ func makeInstruction(functionID FunctionID, op Op) codeFragment {
 			bytes:  bytes,
 		}
 
+	case ExprStringPredicateOp:
+		data := []byte{byte(op.Kind)}
+		data = binary.LittleEndian.AppendUint32(data, op.ExprStatusIdx)
+		data = binary.LittleEndian.AppendUint16(data, uint16(len(op.Data)))
+		return staticInstruction{opcode: OpcodeExprStringPredicate, bytes: append(data, op.Data...)}
+
+	case ExprSaveStringLHSOp:
+		return staticInstruction{opcode: OpcodeExprSaveStringLHS}
+
+	case ExprCmpDynamicStringOp:
+		data := binary.LittleEndian.AppendUint32([]byte{byte(op.Op)}, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprCmpDynamicString, bytes: data}
+
+	case ExprSubstringOp:
+		data := binary.LittleEndian.AppendUint32(nil, op.Start)
+		data = binary.LittleEndian.AppendUint32(data, op.End)
+		data = binary.LittleEndian.AppendUint32(data, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprSubstring, bytes: data}
+
 	case ExprReadStringOp:
 		return staticInstruction{
 			opcode: OpcodeExprReadString,

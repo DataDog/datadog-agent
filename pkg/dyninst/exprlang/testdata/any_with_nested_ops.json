@@ -13,19 +13,25 @@
     "error": ""
   },
   "right": {
-    "type": "unsupported",
-    "operation": "startsWith",
-    "argument": [
-      {
-        "getmember": [
-          {
-            "ref": "@it"
-          },
-          "name"
-        ]
-      },
-      "foo"
-    ],
+    "type": "startsWith",
+    "operation": "",
+    "left": {
+      "type": "unsupported",
+      "operation": "getmember",
+      "argument": [
+        {
+          "Ref": "@it"
+        },
+        "name"
+      ],
+      "error": ""
+    },
+    "right": {
+      "type": "literal",
+      "operation": "",
+      "value": "foo",
+      "error": ""
+    },
     "error": ""
   },
   "error": ""

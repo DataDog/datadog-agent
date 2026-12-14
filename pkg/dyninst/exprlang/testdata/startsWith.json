@@ -1,11 +1,17 @@
 {
-  "type": "unsupported",
-  "operation": "startsWith",
-  "argument": [
-    {
-      "ref": "local_string"
-    },
-    "hello"
-  ],
+  "type": "startsWith",
+  "operation": "",
+  "left": {
+    "type": "ref",
+    "ref": "local_string",
+    "operation": "",
+    "error": ""
+  },
+  "right": {
+    "type": "literal",
+    "operation": "",
+    "value": "hello",
+    "error": ""
+  },
   "error": ""
 }

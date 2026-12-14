@@ -14,6 +14,7 @@ import (
 	"math"
 	"reflect"
 
+	"github.com/DataDog/datadog-agent/pkg/dyninst/exprlang"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/gotype"
 	"github.com/DataDog/datadog-agent/pkg/dyninst/ir"
 )
@@ -30,6 +31,9 @@ func (a *idAllocator[I]) next() I {
 }
 
 type typeCatalog struct {
+	// AST references are bound per probe instance, after @return rewriting.
+	// This lets comparisons resolve both operands without assuming one root.
+	expressionVariables  map[*exprlang.RefExpr]*ir.Variable
 	ptrSize              uint8
 	boolType             ir.TypeID
 	uint64Type           ir.TypeID

@@ -84,6 +84,14 @@ func opcodeByte(opcode compiler.Opcode) uint8 {
 		return C.SM_OP_EXPR_PUSH_OFFSET
 	case compiler.OpcodeExprLoadLiteral:
 		return C.SM_OP_EXPR_LOAD_LITERAL
+	case compiler.OpcodeExprStringPredicate:
+		return C.SM_OP_EXPR_STRING_PREDICATE
+	case compiler.OpcodeExprSaveStringLHS:
+		return C.SM_OP_EXPR_SAVE_STRING_LHS
+	case compiler.OpcodeExprCmpDynamicString:
+		return C.SM_OP_EXPR_CMP_DYNAMIC_STRING
+	case compiler.OpcodeExprSubstring:
+		return C.SM_OP_EXPR_SUBSTRING
 	case compiler.OpcodeExprReadString:
 		return C.SM_OP_EXPR_READ_STRING
 	case compiler.OpcodeExprCmpBase:

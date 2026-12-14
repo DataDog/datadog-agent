@@ -123,6 +123,14 @@ func opcodeByte(opcode compiler.Opcode) uint8 {
 		return 0x18
 	case compiler.OpcodeExprLoadLiteral:
 		return 0x19
+	case compiler.OpcodeExprStringPredicate:
+		return 0x46
+	case compiler.OpcodeExprSaveStringLHS:
+		return 0x49
+	case compiler.OpcodeExprCmpDynamicString:
+		return 0x48
+	case compiler.OpcodeExprSubstring:
+		return 0x47
 	case compiler.OpcodeExprReadString:
 		return 0x1a
 	case compiler.OpcodeExprCmpBase:
