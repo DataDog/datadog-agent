@@ -1,0 +1,88 @@
+From: Alex Lopez <alex.lopez@datadoghq.com>
+Subject: [PATCH] rewriteSectionsExecutable: skip SHT_NOBITS and avoid vaddr 0
+
+1. Skip SHT_NOBITS sections (such as Go's .tbss at sh_offset 0) in the
+   "in the way" loop so they are not spuriously relocated into the header
+   area or counted toward needWritable.
+2. When shifting the header page downward would underflow or map a PT_LOAD
+   segment at virtual address 0 (violating Linux vm.mmap_min_addr, e.g.
+   linux/arm64 Go internal-linker binaries with firstPage == pageSize ==
+   0x10000), restore phdrs/replacedSections and fall back to
+   rewriteSectionsLibrary() to append a new RW PT_LOAD at the end of the
+   file instead of emitting a vaddr-0 segment or W+X mapping.
+
+Related upstream issues: NixOS/patchelf#146, #404, #446, #622, #685.
+---
+diff --git a/src/patchelf.cc b/src/patchelf.cc
+index 1e55df0..ee9149f 100644
+--- a/src/patchelf.cc
++++ b/src/patchelf.cc
+@@ -1095,8 +1095,11 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+     size_t startOffset = rdi(shdrs.at(lastReplaced + 1).sh_offset);
+     Elf_Addr startAddr = rdi(shdrs.at(lastReplaced + 1).sh_addr);
+     std::string prevSection;
++    std::vector<std::string> addedInTheWay;
+     for (unsigned int i = 1; i <= lastReplaced; ++i) {
+         Elf_Shdr & shdr(shdrs.at(i));
++        if (rdi(shdr.sh_type) == SHT_NOBITS)
++            continue;
+         std::string sectionName = getSectionName(shdr);
+         debug("looking at section '%s'\n", sectionName.c_str());
+         /* !!! Why do we stop after a .dynstr section? I can't
+@@ -1112,6 +1115,7 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+         if (!replacedSections.count(sectionName)) {
+             debug("replacing section '%s' which is in the way\n", sectionName.c_str());
+             replaceSection(sectionName, rdi(shdr.sh_size));
++            addedInTheWay.push_back(sectionName);
+         }
+         prevSection = std::move(sectionName);
+     }
+@@ -1141,6 +1145,9 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+     }
+ 
+ 
++    auto savedPhdrs = phdrs;
++    auto savedPhnum = hdr()->e_phnum;
++
+     normalizeNoteSegments();
+ 
+     bool reuseHeaderLoad = false;
+@@ -1183,12 +1190,10 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+         if (growth != 0)
+             neededPages = roundUp(growth, getPageSize()) / getPageSize();
+     } else if (neededSpace > startOffset ||
+-        (needWritable && (originalHeaderFlags & PF_X) != 0 &&
+-         neededSpace + sizeof(Elf_Phdr) <= startOffset && firstPage >= getPageSize()))
++        (needWritable && (originalHeaderFlags & PF_X) != 0))
+     {
+         /* Split the header area into its own R/W LOAD when more space is
+-           needed, or to avoid making an executable LOAD writable. For the
+-           latter, fall back to W+X if the extra header or page cannot fit. */
++           needed, or to avoid making an executable LOAD writable. */
+         neededSpace += sizeof(Elf_Phdr);
+         /* The loader rounds the remaining LOAD down to the page containing
+            startOffset, so the new header LOAD must end below that page. */
+@@ -1200,9 +1205,20 @@ void ElfFile<ElfFileParamNames>::rewriteSectionsExecutable()
+     if (neededPages != 0) {
+         debug("needed space is %d\n", neededSpace);
+         debug("needed pages is %d\n", neededPages);
+-        if (neededPages * getPageSize() > firstPage ||
+-            (reuseHeaderLoad && neededPages * getPageSize() > originalHeaderBase))
+-            error("virtual address space underrun!");
++        const uint64_t shiftBytes = static_cast<uint64_t>(neededPages) * getPageSize();
++        if (shiftBytes >= firstPage ||
++            (reuseHeaderLoad && shiftBytes >= originalHeaderBase))
++        {
++            /* Not enough virtual address space below firstPage (shifting would
++               underflow or map a PT_LOAD at vaddr 0, violating mmap_min_addr).
++               Fall back to appending a new PT_LOAD at the end of the file. */
++            phdrs = std::move(savedPhdrs);
++            hdr()->e_phnum = savedPhnum;
++            for (const auto & name : addedInTheWay)
++                replacedSections.erase(name);
++            rewriteSectionsLibrary();
++            return;
++        }
+ 
+         size_t extraSpace = neededSpace > startOffset ? neededSpace - startOffset : 0;
+         shiftFile(neededPages, startOffset, extraSpace);

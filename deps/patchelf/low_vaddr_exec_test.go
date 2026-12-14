@@ -1,0 +1,108 @@
+//go:build linux
+
+package patchelf_test
+
+import (
+	"debug/elf"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runfilePath(t *testing.T, envVar string) string {
+	t.Helper()
+	rel := os.Getenv(envVar)
+	if rel == "" {
+		t.Fatalf("missing required env var %s", envVar)
+	}
+	if filepath.IsAbs(rel) {
+		return rel
+	}
+	return filepath.Join(os.Getenv("TEST_SRCDIR"), os.Getenv("TEST_WORKSPACE"), rel)
+}
+
+func minLoadVaddr(t *testing.T, path string) uint64 {
+	t.Helper()
+	f, err := elf.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer f.Close()
+
+	var minVaddr uint64
+	found := false
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && (!found || p.Vaddr < minVaddr) {
+			minVaddr = p.Vaddr
+			found = true
+		}
+	}
+	if !found || minVaddr == 0 {
+		t.Fatalf("%s: expected non-zero PT_LOAD vaddr, got found=%v min=0x%x", path, found, minVaddr)
+	}
+	return minVaddr
+}
+
+func TestLowVaddrExecPatched(t *testing.T) {
+	origMin := minLoadVaddr(t, runfilePath(t, "ORIG_BIN"))
+	patched := runfilePath(t, "PATCHED_BIN")
+	wantRpath := os.Getenv("EXPECTED_RPATH")
+
+	f, err := elf.Open(patched)
+	if err != nil {
+		t.Fatalf("open %s: %v", patched, err)
+	}
+	defer f.Close()
+
+	var dynProg *elf.Prog
+	for _, p := range f.Progs {
+		switch p.Type {
+		case elf.PT_LOAD:
+			if p.Vaddr < origMin {
+				t.Errorf("PT_LOAD vaddr 0x%x < original min 0x%x", p.Vaddr, origMin)
+			}
+			// Reject patchelf's W+X fallback of marking the R-X text LOAD writable.
+			if p.Flags&(elf.PF_W|elf.PF_X) == (elf.PF_W | elf.PF_X) {
+				t.Errorf("W+X PT_LOAD at 0x%x (%v)", p.Vaddr, p.Flags)
+			}
+		case elf.PT_DYNAMIC:
+			dynProg = p
+		}
+	}
+	if dynProg == nil || dynProg.Memsz == 0 {
+		t.Fatalf("missing PT_DYNAMIC")
+	}
+
+	// ld.so writes DT_DEBUG into .dynamic at startup; PT_DYNAMIC's own flags
+	// don't control mmap permissions, so a writable PT_LOAD must cover it (NixOS/patchelf#146).
+	dynStart := dynProg.Vaddr
+	dynEnd := dynProg.Vaddr + dynProg.Memsz
+	writable := false
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && p.Flags&elf.PF_W != 0 && p.Vaddr <= dynStart && p.Vaddr+p.Memsz >= dynEnd {
+			writable = true
+			break
+		}
+	}
+	if !writable {
+		t.Errorf("PT_DYNAMIC [0x%x, 0x%x) is not covered by a writable PT_LOAD", dynStart, dynEnd)
+	}
+
+	vals, err := f.DynString(elf.DT_RPATH)
+	if err != nil {
+		t.Fatalf("DynString(DT_RPATH): %v", err)
+	}
+	if len(vals) != 1 || vals[0] != wantRpath {
+		t.Errorf("DT_RPATH = %q, want %q", vals, wantRpath)
+	}
+
+	out, err := exec.Command(patched).CombinedOutput()
+	if err != nil {
+		t.Fatalf("execution failed: %v (output: %q)", err, string(out))
+	}
+	if strings.TrimSpace(string(out)) != "ok" {
+		t.Errorf("output = %q, want %q", string(out), "ok")
+	}
+}

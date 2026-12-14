@@ -4,7 +4,7 @@ This macro centralizes the standard treatment a binary gets on its way into
 a distributable package.  For one binary it generates a three-target chain:
 
     <binary>
-      -> <name>_rpath      rewrite_rpath; only when patch_rpath = True
+      -> <name>_rpath      rewrite_rpath; enabled by default (patch_rpath = True)
       -> <name>_stripped   dd_strip_symbols: split into a stripped binary and
                            a debug-symbols file
       -> <name>            pkg_files installing the stripped binary
@@ -30,7 +30,7 @@ def _agent_binary_for_package_impl(
         target,
         prefix,
         attributes = None,
-        patch_rpath = False,
+        patch_rpath = True,
         use_relative_rpaths = False,
         target_compatible_with = None,
         visibility = None):
@@ -93,7 +93,7 @@ The chain is: rpath rewrite (opt-in) -> strip/symbol-split -> pkg_files.
         ),
         "patch_rpath": attr.bool(
             doc = "Whether to rewrite the binary's rpath for its install location.",
-            default = False,
+            default = True,
             configurable = False,
         ),
         "use_relative_rpaths": attr.bool(
