@@ -33,7 +33,7 @@ If A1 failed (fail-fast) or returned zero Tier 0 PRs for any key, fetch the cach
 
 Call the **Fetch issue** tool (see `references/runtime-tooling.md`) requesting only `customfield_10000` (the "Development" field):
 - **Cursor:** `jira_get_issue` — `fields: "customfield_10000"`, `comment_limit: 0`. Value under `customfield_10000.value`.
-- **Claude Code:** `mcp__atlassian__getJiraIssue` — `fields: ["customfield_10000"]`. Value is a **string** (see *customfield_10000 shape* below), not an object — extract the embedded `json={…}` first.
+- **Claude Code:** `mcp__atlassian__getJiraIssue` with `fields: ["customfield_10000"]`. The value is a **string** at `fields.customFields.Development.value` (see *customfield_10000 shape* below). Extract the embedded `json={…}` first.
 
 In both cases the embedded JSON holds `cachedValue.summary.pullrequest.overall.count` (total linked PRs in **any** state) and `…overall.state` (`MERGED`, `OPEN`, etc.).
 
@@ -141,13 +141,13 @@ Keep the tone neutral — it is PM-facing. The MCP-install recommendation appear
 
 The Rovo server exposes **no Development/dev-status endpoint**, so on Claude Code:
 
-- **Phase A1 / Tier 0 is unavailable** — you cannot read linked-PR **URLs** from Jira. Do **not** use remote links as a substitute: `getJiraIssueRemoteIssueLinks` does **not** return GitHub PRs (the integration stores them in dev-status, not remote links — verified empty on OTAGENT-304).
+- **Phase A1 / Tier 0 is unavailable**: you cannot read linked-PR **URLs** from Jira. Do **not** use remote links as a substitute: `listJiraIssueRemoteIssueLinks` does **not** return GitHub PRs (the integration stores them in dev-status, not remote links. Verified empty on OTAGENT-304.)
 - The only Jira-side PR signal is **Phase A2** (`customfield_10000`): counts + state, never URLs.
 - Therefore **all PR URLs come from Phase B (`gh search prs`)**; A2 counts are a weak cross-check. `gh search prs <KEY>` over-matches body/cross-reference mentions, so a count can coincide while the actual PRs differ (e.g. OTAGENT-307: Jira count 4, `gh` also returns 4, but two carry a *different* key in their title). Lean on the Tier 1/2/4 classification and surface Tier 3 in preview rather than trusting a count match.
 - **Surface this limitation in the recap itself** via `{{pr_discovery_note}}` (Step 9), not just in the preview.
 
 ### customfield_10000 shape (A2)
 
-On Rovo, `customfield_10000` comes back as a **single string**, e.g. `{pullrequest={dataType=pullrequest, state=MERGED, stateCount=4}, json={"cachedValue":{…}}}`. Extract the embedded `json={…}` object and read `cachedValue.summary.pullrequest.overall.count` and `…overall.state`. Keys whose dev field has no `pullrequest` block (or is null) have count 0.
+On Rovo, `customfield_10000` comes back as a **single string** in `fields.customFields.Development.value` (`issues[].fields.customFields` in a search), e.g. `{pullrequest={dataType=pullrequest, state=MERGED, stateCount=4}, json={"cachedValue":{…}}}`. Extract the embedded `json={…}` object and read `cachedValue.summary.pullrequest.overall.count` and `…overall.state`. Keys whose dev field has no `pullrequest` block (or is null) have count 0.
 
 Remember `overall.count` totals **all** linked PRs, not just merged ones. The summary-prefix `state`/`stateCount` pair (`state=MERGED, stateCount=4` above) is the merged-only count when present; otherwise only trust `overall.count` as a merged count when `overall.state == "MERGED"`. When the state is `OPEN`/mixed, treat the merged count as unknown and skip the shortfall comparison for that key.

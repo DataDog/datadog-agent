@@ -60,7 +60,7 @@ ancestor = 5996904656 AND type = page ORDER BY created DESC
 
 ### 2b. Fetch each page body
 
-For every page returned, call `getConfluencePage` with `contentFormat=markdown` to extract:
+For every page returned, call `getConfluenceContent` with `content_format=markdown` and `detail=full` (the default `detail=summary` returns only the title and an excerpt) to extract:
 
 - **Decision status**: Approved / Pending / Declined
 - **Disk size increase**: the number in the "Measures" or "Bounds Granted" row
@@ -144,7 +144,6 @@ Write a markdown report to the repository root (e.g. `quality_gate_size_analysis
 
 - The `relative_on_disk_size` metric uses `ci_commit_ref_slug` (not `git_ref`) for branch filtering.
 - The `package.size` metric uses `git_ref` for branch filtering — branch names use hyphens (e.g. `7-77-x`).
-- The Confluence folder `5996904656` is a **folder**, not a page — use CQL `ancestor =` to search, not `getConfluencePageDescendants`.
 - PR **milestones** determine release attribution, not labels. Use `gh pr view --json milestone`.
 - The `gate_name` tag values look like `static_quality_gate_docker_agent_amd64` — use these to distinguish between agent variants (docker, MSI, DCA, dogstatsd, IoT, heroku, FIPS).
 - Some exceptions cover multiple PRs across multiple releases (e.g. PAR landed in 7.76, with follow-on work in 7.77 and 7.78).

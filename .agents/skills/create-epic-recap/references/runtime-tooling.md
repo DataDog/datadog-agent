@@ -12,10 +12,10 @@ This skill runs in **two environments** with different Atlassian MCP servers. De
 
 | Logical operation | Cursor (`mcp-atlassian`) | Claude Code (Atlassian Rovo) |
 |---|---|---|
-| Fetch issue | `jira_get_issue` — `issue_key`, `fields` (CSV), `comment_limit` | `mcp__atlassian__getJiraIssue` — `cloudId`, `issueIdOrKey`, `fields` (array), `responseContentFormat:"markdown"` |
+| Fetch issue | `jira_get_issue`: `issue_key`, `fields` (CSV), `comment_limit` | `mcp__atlassian__getJiraIssue`: `cloudId`, `issueIdOrKey`, `fields` (array), `view:"evidence"`, `responseContentFormat:"markdown"` |
 | Search children | `jira_search` — `jql`, `fields` (CSV), `limit` | `mcp__atlassian__searchJiraIssuesUsingJql` — `cloudId`, `jql`, `fields` (array), `maxResults` |
 | PR detail / Tier 0 | `jira_get_issue_development_info` — `issue_key`, `application_type:"GitHub"`, `data_type:"pullrequest"` | **NOT AVAILABLE** — skip Phase A1 entirely (see *Claude Code capability gap* in `references/pr-discovery.md`) |
-| Post comment | `jira_add_comment` — `issue_key`, `body` | `mcp__atlassian__addCommentToJiraIssue` — `cloudId`, `issueIdOrKey`, `commentBody`, `contentFormat:"markdown"` |
+| Post comment | `jira_add_comment`: `issue_key`, `body` | `mcp__atlassian__addOrEditJiraIssueComment`: `cloudId`, `issueIdOrKey`, `commentBody`, `contentFormat:"markdown"` |
 
 ## Key runtime differences
 
@@ -27,8 +27,8 @@ This skill runs in **two environments** with different Atlassian MCP servers. De
 Comments carry context that is not in the description or PRs, so this skill reads them on the Epic (Step 2) and on relevant child issues (Step 3).
 
 - **Cursor** — pass `comment_limit: <N>` (e.g. `20`) to `jira_get_issue`; the comments come back on the issue payload.
-- **Claude Code** — add `"comment"` to the `fields` array of `getJiraIssue` and set `responseContentFormat: "markdown"` so the bodies are readable.
-- **Never request the `comment` field in the bulk *Search children* call** — it explodes the response size (see *Large responses*). Fetch comments per issue with individual *Fetch issue* calls instead, and cap how many issues / comments you pull.
+- **Claude Code**: call `mcp__atlassian__listJiraIssueComments` with `cloudId`, `issueIdOrKey`, `orderBy: "-created"` and `maxResults`. The bodies come back as markdown. `getJiraIssue` reports only the comment count (`comment.total`).
+- **Never request the `comment` field in the bulk *Search children* call**: it explodes the response size (see *Large responses*). Read comments per issue instead, and cap how many issues / comments you pull.
 
 ## JQL for Epic children
 
