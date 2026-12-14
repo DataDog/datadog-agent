@@ -113,16 +113,6 @@ func ValidateAllowedMetricTypes(raw []string) error {
 	return err
 }
 
-// CanonicalAllowedMetricTypes validates raw metric type names and returns them
-// deduplicated in canonical ValidMetricTypeNames order. An empty input returns nil.
-func CanonicalAllowedMetricTypes(raw []string) ([]string, error) {
-	mask, err := parseAllowedMetricTypes(raw)
-	if err != nil {
-		return nil, err
-	}
-	return mask.canonicalNames(), nil
-}
-
 // canonicalNames returns the allowed metric type names in canonical
 // ValidMetricTypeNames order, or nil when f allows all metric types.
 func (f metricTypeFilter) canonicalNames() []string {

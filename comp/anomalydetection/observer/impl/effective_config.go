@@ -93,15 +93,9 @@ func buildEffectiveObserverConfig(
 	}
 	if eng.baseline != nil {
 		eff.Baseline = eng.baseline.config
-		eff.Baseline.Verbose = false
 	}
-	if eng.storage != nil {
-		eff.Storage = eng.storage.cfg
-	}
-
-	if metricFilter != nil {
-		eff.AllowedMetricTypes = metricFilter.typeFilter.canonicalNames()
-	}
+	eff.Storage = eng.storage.cfg
+	eff.AllowedMetricTypes = metricFilter.typeFilter.canonicalNames()
 
 	return eff, nil
 }
@@ -160,9 +154,6 @@ func structToJSONMap(v any) (map[string]any, error) {
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("failed to decode %T: %w", v, err)
-	}
-	if m == nil {
-		return map[string]any{}, nil
 	}
 	return m, nil
 }
