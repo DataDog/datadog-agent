@@ -66,6 +66,7 @@ entrypoints_dirname = select({
 install_wheels(
     name = "integrations",
     srcs = [
+        "//deps/cryptography:wheel",
         "@integration_source_packages//:all_wheels",
         "@pip//file",
     ] + dependency_wheels(),

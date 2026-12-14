@@ -574,6 +574,13 @@ pip.parse(
     hub_name = "py_agent_integrations_tool_requirements",
     python_version = PYTHON_VERSION,
     requirements_lock = "//deps:py_agent_integrations_tool_requirements_lock.txt",
+    target_platforms = [
+        "linux_aarch64",
+        "linux_x86_64",
+        "osx_aarch64",
+        "osx_x86_64",
+        "windows_x86_64",
+    ],
 )
 use_repo(pip, "py_agent_integrations_tool_requirements", "py_dev_requirements")
 
@@ -593,7 +600,10 @@ register_toolchains("@default_rust_toolchains//...")
 
 rules_rust_shim = use_extension("@rules_rs//rs:rules_rust.bzl", "rules_rust")
 rules_rust_shim.patch(
-    patches = ["//bazel/patches:rules_rust-cdylib-lib-name.patch"],
+    patches = [
+        "//bazel/patches:rules_rust-cdylib-lib-name.patch",
+        "//bazel/patches:rules_rust-windows-gnu-cdylib-implib.patch",
+    ],
     strip = 1,
 )
 use_repo(rules_rust_shim, "rules_rust")
@@ -649,6 +659,9 @@ include("//deps/compile_policy:compile_policy.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/cpython:cpython.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/cryptography:cryptography.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/curl:curl.MODULE.bazel")

@@ -1,0 +1,282 @@
+load("@@//deps/cryptography:wheel.bzl", "cdylib_output")
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_shared_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+    "LICENSE",
+    "LICENSE.APACHE",
+    "LICENSE.BSD",
+    "PKG-INFO",
+    "constants.bzl",
+    "pyproject.toml",
+])
+
+filegroup(
+    name = "python_srcs",
+    srcs = glob(["src/cryptography/**"]),
+)
+
+filegroup(
+    name = "license_files",
+    srcs = [
+        "LICENSE",
+        "LICENSE.APACHE",
+        "LICENSE.BSD",
+    ],
+)
+
+run_binary(
+    name = "_openssl_c",
+    srcs = glob(["src/_cffi_src/**/*.py"]) + [
+        "src/cryptography/__about__.py",
+    ],
+    outs = ["_openssl.c"],
+    args = [
+        "$(execpath src/_cffi_src/build_openssl.py)",
+        "$(execpath _openssl.c)",
+    ],
+    tool = "@@//deps/cryptography:emit_openssl_c",
+)
+
+cc_library(
+    name = "openssl_cffi",
+    srcs = [":_openssl_c"],
+    copts = [
+        "-ffile-prefix-map=bazel-out=.",
+        "-Wno-unused-parameter",
+        "-Wno-sign-conversion",
+        "-Wno-deprecated-declarations",
+    ] + select({
+        # MinGW GCC omits -fdebug-prefix-map for the execroot; suppress DWARF so _openssl.o does not trip rules_rust's working-dir check.
+        "@platforms//os:windows": ["-g0"],
+        "//conditions:default": [],
+    }),
+    local_defines = [
+        "Py_LIMITED_API=0x030900f0",
+    ] + select({
+        "@platforms//os:windows": ["WIN32_LEAN_AND_MEAN"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@openssl",
+    ] + select({
+        "@platforms//os:windows": ["@cpython//:lib_win_abi3"],
+        "//conditions:default": ["@cpython//:headers"],
+    }),
+)
+
+rust_library(
+    name = "cryptography_crypto",
+    srcs = glob(["src/rust/cryptography-crypto/src/**/*.rs"]),
+    crate_name = "cryptography_crypto",
+    crate_root = "src/rust/cryptography-crypto/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        "@cryptography_crates//:openssl",
+    ],
+)
+
+rust_library(
+    name = "cryptography_keepalive",
+    srcs = glob(["src/rust/cryptography-keepalive/src/**/*.rs"]),
+    crate_name = "cryptography_keepalive",
+    crate_root = "src/rust/cryptography-keepalive/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        "@cryptography_crates//:pyo3",
+    ],
+)
+
+rust_library(
+    name = "cryptography_x509",
+    srcs = glob(["src/rust/cryptography-x509/src/**/*.rs"]),
+    crate_name = "cryptography_x509",
+    crate_root = "src/rust/cryptography-x509/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        "@cryptography_crates//:asn1",
+    ],
+)
+
+rust_library(
+    name = "cryptography_x509_verification",
+    srcs = glob(["src/rust/cryptography-x509-verification/src/**/*.rs"]),
+    crate_name = "cryptography_x509_verification",
+    crate_root = "src/rust/cryptography-x509-verification/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        ":cryptography_x509",
+        "@cryptography_crates//:asn1",
+    ],
+)
+
+cargo_build_script(
+    name = "cryptography_openssl_build_script",
+    srcs = ["src/rust/cryptography-openssl/build.rs"],
+    crate_root = "src/rust/cryptography-openssl/build.rs",
+    edition = "2021",
+    link_deps = [
+        "@cryptography_crates//:openssl-sys",
+    ],
+    pkg_name = "cryptography-openssl",
+    rustc_flags = ["--cap-lints=allow"],
+)
+
+rust_library(
+    name = "cryptography_openssl",
+    srcs = glob(["src/rust/cryptography-openssl/src/**/*.rs"]),
+    crate_name = "cryptography_openssl",
+    crate_root = "src/rust/cryptography-openssl/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        ":cryptography_openssl_build_script",
+        "@cryptography_crates//:cfg-if",
+        "@cryptography_crates//:foreign-types",
+        "@cryptography_crates//:foreign-types-shared",
+        "@cryptography_crates//:openssl",
+        "@cryptography_crates//:openssl-sys",
+    ],
+)
+
+cargo_build_script(
+    name = "cryptography_key_parsing_build_script",
+    srcs = ["src/rust/cryptography-key-parsing/build.rs"],
+    crate_root = "src/rust/cryptography-key-parsing/build.rs",
+    edition = "2021",
+    link_deps = [
+        "@cryptography_crates//:openssl-sys",
+    ],
+    pkg_name = "cryptography-key-parsing",
+    rustc_flags = ["--cap-lints=allow"],
+)
+
+rust_library(
+    name = "cryptography_key_parsing",
+    srcs = glob(["src/rust/cryptography-key-parsing/src/**/*.rs"]),
+    crate_name = "cryptography_key_parsing",
+    crate_root = "src/rust/cryptography-key-parsing/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        ":cryptography_crypto",
+        ":cryptography_key_parsing_build_script",
+        ":cryptography_openssl",
+        ":cryptography_x509",
+        "@cryptography_crates//:asn1",
+        "@cryptography_crates//:cfg-if",
+        "@cryptography_crates//:openssl",
+        "@cryptography_crates//:openssl-sys",
+        "@cryptography_crates//:pem",
+    ],
+)
+
+rust_library(
+    name = "cryptography_cffi",
+    srcs = glob(["src/rust/cryptography-cffi/src/**/*.rs"]),
+    crate_name = "cryptography_cffi",
+    crate_root = "src/rust/cryptography-cffi/src/lib.rs",
+    edition = "2021",
+    rustc_flags = [
+        "--cap-lints=allow",
+        '--cfg=python_implementation="CPython"',
+    ],
+    deps = [
+        ":openssl_cffi",
+        "@cryptography_crates//:openssl-sys",
+        "@cryptography_crates//:pyo3",
+    ],
+)
+
+cc_library(
+    name = "platform_linkopts",
+    linkopts = select({
+        "@platforms//os:macos": [
+            "-Wl,-install_name,@rpath/_rust.abi3.so",
+            "-Wl,-undefined,dynamic_lookup",
+            "-Wl,-headerpad_max_install_names",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+cargo_build_script(
+    name = "cryptography_rust_build_script",
+    srcs = ["src/rust/build.rs"],
+    crate_root = "src/rust/build.rs",
+    edition = "2021",
+    link_deps = [
+        "@cryptography_crates//:openssl-sys",
+        "@cryptography_crates//:pyo3",
+    ],
+    pkg_name = "cryptography-rust",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        "@cryptography_crates//:pyo3-build-config",
+    ],
+)
+
+rust_shared_library(
+    name = "cryptography_rust",
+    srcs = glob(["src/rust/src/**/*.rs"]),
+    crate_name = "cryptography_rust",
+    crate_root = "src/rust/src/lib.rs",
+    edition = "2021",
+    rustc_flags = ["--cap-lints=allow"],
+    deps = [
+        ":cryptography_cffi",
+        ":cryptography_crypto",
+        ":cryptography_keepalive",
+        ":cryptography_key_parsing",
+        ":cryptography_openssl",
+        ":cryptography_rust_build_script",
+        ":cryptography_x509",
+        ":cryptography_x509_verification",
+        ":platform_linkopts",
+        "@cryptography_crates//:asn1",
+        "@cryptography_crates//:base64",
+        "@cryptography_crates//:cfg-if",
+        "@cryptography_crates//:foreign-types-shared",
+        "@cryptography_crates//:openssl",
+        "@cryptography_crates//:openssl-sys",
+        "@cryptography_crates//:pem",
+        "@cryptography_crates//:pyo3",
+        "@cryptography_crates//:self_cell",
+    ],
+)
+
+cdylib_output(
+    name = "cryptography_rust_lib",
+    src = ":cryptography_rust",
+)
+
+copy_file(
+    name = "_rust_abi3_so",
+    src = ":cryptography_rust_lib",
+    out = "_rust.abi3.so",
+)
+
+copy_file(
+    name = "_rust_pyd",
+    src = ":cryptography_rust_lib",
+    out = "_rust.pyd",
+)
+
+alias(
+    name = "rust_extension",
+    actual = select({
+        "@platforms//os:windows": ":_rust_pyd",
+        "//conditions:default": ":_rust_abi3_so",
+    }),
+)

@@ -24,29 +24,34 @@ http_file(
 integration_dependency_wheels(
     name = "integration_dependency_wheels_linux_x86_64",
     arch = "x86_64",
+    exclude_packages = ["cryptography"],
     os = "linux",
 )
 
 integration_dependency_wheels(
     name = "integration_dependency_wheels_linux_aarch64",
     arch = "aarch64",
+    exclude_packages = ["cryptography"],
     os = "linux",
 )
 
 integration_dependency_wheels(
     name = "integration_dependency_wheels_macos_x86_64",
     arch = "x86_64",
+    exclude_packages = ["cryptography"],
     os = "macos",
 )
 
 integration_dependency_wheels(
     name = "integration_dependency_wheels_macos_aarch64",
     arch = "aarch64",
+    exclude_packages = ["cryptography"],
     os = "macos",
 )
 
 integration_dependency_wheels(
     name = "integration_dependency_wheels_windows_x86_64",
     arch = "x86_64",
+    exclude_packages = ["cryptography"],
     os = "windows",
 )
