@@ -70,8 +70,10 @@ func (h *Handler) HandlePRMMetrics(w http.ResponseWriter, req *http.Request) {
 			switch {
 			case err == nil:
 				response.Counters = counters
-			case safenvml.IsUnsupported(err) || safenvml.IsNoPermission(err):
+			case safenvml.IsUnsupported(err):
 				// Expected on drivers without typed PRM counters; report no metrics instead of an error.
+				// NO_PERMISSION is reported as an error: system-probe runs privileged, so a denial
+				// points to a misconfiguration such as a missing capability or device mount.
 				if typedCounterDebugLog.ShouldLog() {
 					log.Debugf("NVLink recovery counters unavailable for %s port %d: %v", request.DeviceUUID, request.Port, err)
 				}

@@ -123,7 +123,7 @@ func TestPRMMetricsEndpoint(t *testing.T) {
 			})
 
 			require.Len(t, response, 1)
-			if ret == nvml.ERROR_UNKNOWN {
+			if ret == nvml.ERROR_NO_PERMISSION || ret == nvml.ERROR_UNKNOWN {
 				require.NotEmpty(t, response[0].Error)
 			} else {
 				require.Empty(t, response[0].Error)
