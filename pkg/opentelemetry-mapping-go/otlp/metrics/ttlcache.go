@@ -102,7 +102,7 @@ func (t *ttlCache) putAndGetMonotonic(
 		firstPoint = !isNotFirstPoint(startTs, ts, cnt.startTs) || dx < 0
 	}
 
-	if !t.cache.set(
+	t.cache.set(
 		key,
 		numberCounter{
 			startTs: startTs,
@@ -110,10 +110,7 @@ func (t *ttlCache) putAndGetMonotonic(
 			value:   val,
 		},
 		gocache.DefaultExpiration,
-	) {
-		// An untracked series is a first point on every call; reporting it would repeat its total.
-		return 0, false, true
-	}
+	)
 	return
 }
 

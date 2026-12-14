@@ -144,11 +144,11 @@ func NewDefaultTranslator(set component.TelemetrySettings, attributesTranslator 
 		return nil, errors.New(errNoBucketsNoSumCount)
 	}
 
-	logger := set.Logger.With(zap.String("component", "metrics translator"))
-	cache, err := newDeltaCache(cfg, set.MeterProvider, logger)
+	cache, err := newDeltaCache(cfg, set.MeterProvider)
 	if err != nil {
 		return nil, err
 	}
+	logger := set.Logger.With(zap.String("component", "metrics translator"))
 
 	t := &defaultTranslator{
 		prevPts:              cache,
@@ -326,7 +326,7 @@ func (t *defaultTranslator) mapNumberMonotonicMetrics(
 		if _, ok := rateAsGaugeMetrics[pointDims.name]; ok {
 			dx, isFirstPoint, shouldDropPoint := t.prevPts.MonotonicRate(pointDims, startTs, ts, val)
 			if shouldDropPoint {
-				t.logger.Debug("Dropping point: timestamp is older or equal to timestamp of previous point received, or the delta cache is full", zap.String(metricName, pointDims.name))
+				t.logger.Debug("Dropping point: timestamp is older or equal to timestamp of previous point received", zap.String(metricName, pointDims.name))
 			} else if !isFirstPoint {
 				consumer.ConsumeTimeSeries(ctx, pointDims, Gauge, ts, 0, dx)
 			}
@@ -335,7 +335,7 @@ func (t *defaultTranslator) mapNumberMonotonicMetrics(
 
 		dx, isFirstPoint, shouldDropPoint := t.prevPts.MonotonicDiff(pointDims, startTs, ts, val)
 		if shouldDropPoint {
-			t.logger.Debug("Dropping point: timestamp is older or equal to timestamp of previous point received, or the delta cache is full", zap.String(metricName, pointDims.name))
+			t.logger.Debug("Dropping point: timestamp is older or equal to timestamp of previous point received", zap.String(metricName, pointDims.name))
 			continue
 		}
 

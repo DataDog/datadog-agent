@@ -401,7 +401,6 @@ func (m *defaultMapper) getSketchBuckets(
 	// the loop runs on, so that every bucket's delta cache entry stays up to date.
 	var dropSketch bool
 	var inserted float64
-	var contributed int // buckets that gave a count or a delta
 
 	for j := 0; j < bucketCounts.Len(); j++ {
 		lowerBound, upperBound := getBounds(explicitBounds, j)
@@ -441,7 +440,6 @@ func (m *defaultMapper) getSketchBuckets(
 				continue
 			}
 		}
-		contributed++
 
 		if !dropSketch {
 			inserted += count
@@ -459,11 +457,6 @@ func (m *defaultMapper) getSketchBuckets(
 			}
 			maxBound = originalUpperBound
 		}
-	}
-
-	// A full cache keeps refusing the buckets that gave no delta, so the sketch would misreport the distribution.
-	if contributed < bucketCounts.Len() && m.prevPts.full() {
-		return nil
 	}
 
 	if dropSketch {
