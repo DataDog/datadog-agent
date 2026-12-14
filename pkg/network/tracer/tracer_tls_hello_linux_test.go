@@ -57,14 +57,18 @@ const (
 	tlsAlertBadCertificate     = 42
 	tlsAlertUnknownCA          = 48
 	// no_application_protocol (RFC 7301 Section 3.2)
-	tlsAlertNoApplicationProtocol = 120
-	tlsHandshakeClientHello       = 1
-	tlsHandshakeServerHello       = 2
-	tlsHandshakeServerHelloDone   = 14
-	tlsExtSupportedVersions       = 0x002b
-	tlsExtKeyShare                = 0x0033
-	tlsExtPadding                 = 0x0015
-	tlsVersionGrease              = 0x3a3a
+	tlsAlertNoApplicationProtocol  = 120
+	tlsHandshakeClientHello        = 1
+	tlsHandshakeServerHello        = 2
+	tlsHandshakeServerHelloDone    = 14
+	tlsHandshakeNewSessionTicket   = 4
+	tlsHandshakeCertificate        = 11
+	tlsHandshakeCertificateRequest = 13
+	tlsHandshakeClientKeyExchange  = 16
+	tlsExtSupportedVersions        = 0x002b
+	tlsExtKeyShare                 = 0x0033
+	tlsExtPadding                  = 0x0015
+	tlsVersionGrease               = 0x3a3a
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
 )
@@ -826,9 +830,11 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			return portOf(t, addr)
 		}
 	}
-	// exchange sends each record in its own TCP segment, as the socket filter reads only a segment's first record,
-	// from the client or from the server. Each side waits for the other to read a record before going on, so two
-	// records can't share a segment.
+	// exchange sends each entry of recs in its own TCP segment, from the client or from the server, as the socket
+	// filter reads only a segment's first record. The peer acknowledges each entry, and when the next entry comes from
+	// the other side, that side waits for its acknowledgment to be read before writing (see runExchangeSide). An entry
+	// can hold several records, as in a real flight. Most cases send each ChangeCipherSpec as its own entry, which real
+	// TLS 1.2 flights rarely do; the Coalesced cases cover that.
 	exchange := func(recs ...tlsTestRecord) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
 			addr, done := startExchangeServer(t, recs)
@@ -863,6 +869,22 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)),
 		tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256))))
 	applicationData := []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb}
+	// handshakeRecord builds a handshake record holding one message of msgType with a zeroed body of bodyLen bytes.
+	handshakeRecord := func(msgType byte, bodyLen int) []byte {
+		rec := []byte{tlsContentHandshake, 0x03, 0x03, 0x00, byte(tlsHandshakeHeaderLen + bodyLen), msgType, 0x00, 0x00, byte(bodyLen)}
+		return append(rec, make([]byte, bodyLen)...)
+	}
+	// An encrypted Finished, as sent right after ChangeCipherSpec
+	encryptedFinished := append([]byte{tlsContentHandshake, 0x03, 0x03, 0x00, 0x28}, bytes.Repeat([]byte{0x5c}, 0x28)...)
+	// Realistic TLS 1.2 flights, each in one segment, where ChangeCipherSpec never starts the segment.
+	// ServerHello, Certificate, CertificateRequest, ServerHelloDone
+	tls12ServerFlight := slices.Concat(tls12ServerHello, handshakeRecord(tlsHandshakeCertificate, 64),
+		handshakeRecord(tlsHandshakeCertificateRequest, 8), handshakeRecord(tlsHandshakeServerHelloDone, 0))
+	// Certificate (empty), ClientKeyExchange, ChangeCipherSpec, Finished
+	tls12ClientFlight := slices.Concat(handshakeRecord(tlsHandshakeCertificate, 3), handshakeRecord(tlsHandshakeClientKeyExchange, 66),
+		changeCipherSpec, encryptedFinished)
+	// NewSessionTicket, ChangeCipherSpec, Finished
+	tls12ServerFinishFlight := slices.Concat(handshakeRecord(tlsHandshakeNewSessionTicket, 32), changeCipherSpec, encryptedFinished)
 	// Two ClientHellos with different randoms start different handshakes.
 	helloA := withClientRandom(tls12Hello, 0xa1)
 	helloB := withClientRandom(tls12Hello, 0xb2)
@@ -1012,6 +1034,23 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			run:      exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromClient(fatalAlert(tlsAlertBadCertificate))),
 			validate: expectAlert(tlsAlertBadCertificate),
 			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// A TLS 1.2 server refusing the client's flight, which carries the client's ChangeCipherSpec after other
+			// records, with a plaintext alert.
+			name: "TLS12-Server-Alert-After-Coalesced-Client-Flight",
+			run: exchange(fromClient(tls12Hello), fromServer(tls12ServerFlight), fromClient(tls12ClientFlight),
+				fromServer(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// Neither ChangeCipherSpec starts a segment, so neither side is marked encrypted: only the record length
+			// keeps the encrypted alerts from being tagged.
+			name: "TLS12-Encrypted-Alerts-After-Coalesced-ChangeCipherSpecs",
+			run: exchange(fromClient(tls12Hello), fromServer(tls12ServerFlight), fromClient(tls12ClientFlight),
+				fromServer(tls12ServerFinishFlight), fromClient(encryptedAlert), fromServer(encryptedAlert)),
+			validate: expectAlert(0),
 		},
 		{
 			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
@@ -1302,16 +1341,24 @@ func startExchangeServer(t *testing.T, recs []tlsTestRecord) (string, <-chan str
 }
 
 // runExchangeSide plays one side of recs on conn: it writes its own records and reads the peer's. After each write,
-// the peer sends one byte once it has read the record, so the next record leaves in a segment of its own.
+// the peer sends one byte once it has read the record, so the writer's next record leaves in a segment of its own.
+// When the next record comes from the peer, the writer also acknowledges that ack, and the peer waits for that before
+// writing, so its ack and its record can't be merged into one segment (by autocorking, for example).
 func runExchangeSide(conn net.Conn, recs []tlsTestRecord, server bool) error {
 	ack := make([]byte, 1)
-	for _, rec := range recs {
+	for i, rec := range recs {
+		turnPasses := i+1 < len(recs) && recs[i+1].fromServer != rec.fromServer
 		if rec.fromServer == server {
 			if _, err := conn.Write(rec.data); err != nil {
 				return err
 			}
 			if _, err := io.ReadFull(conn, ack); err != nil {
 				return err
+			}
+			if turnPasses {
+				if _, err := conn.Write(ack); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -1320,6 +1367,11 @@ func runExchangeSide(conn net.Conn, recs []tlsTestRecord, server bool) error {
 		}
 		if _, err := conn.Write(ack); err != nil {
 			return err
+		}
+		if turnPasses {
+			if _, err := io.ReadFull(conn, ack); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

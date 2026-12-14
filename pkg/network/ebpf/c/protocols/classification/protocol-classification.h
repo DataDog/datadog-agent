@@ -589,6 +589,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
         parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, tls_info, sender);
         return;
     case TLS_CHANGE_CIPHER_SPEC:
+        // Best effort: a TLS 1.2 ChangeCipherSpec rarely starts a segment, so this and the application data case below
+        // only narrow the window. The 2-byte length check in parse_tls_alert keeps encrypted alerts out.
         if (bpf_ntohs(tls_hdr.length) != TLS_CHANGE_CIPHER_SPEC_LENGTH) {
             return;
         }

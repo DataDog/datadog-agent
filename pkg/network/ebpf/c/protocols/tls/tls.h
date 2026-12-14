@@ -249,10 +249,12 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
 // refusing the ClientHello that answers a HelloRetryRequest.
 // Reference: RFC 8446 Section 6, https://tools.ietf.org/html/rfc8446#section-6
 // A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them
-// longer, and TLS 1.3 sends them as application data. As a second guard, alerts are ignored once their sender is in
-// encrypted_sides, so that ciphertext that happens to start a segment like an alert isn't read as one for the rest of
-// the connection. offset points at the alert, after the record header, and sender is the TLS_SIDE_* bit of the side
-// that sent it.
+// longer, and TLS 1.3 sends them as application data. This length check is the guard that matters: the socket filter
+// reads only a segment's first record, and a TLS 1.2 ChangeCipherSpec rarely starts one (the client's follows
+// ClientKeyExchange, the server's follows NewSessionTicket or, on resumption, the ServerHello), so encrypted_sides is
+// often not set when the sender's records are encrypted. It is a best-effort second guard against ciphertext that
+// happens to start a segment like an alert. offset points at the alert, after the record header, and sender is the
+// TLS_SIDE_* bit of the side that sent it.
 static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_wrapper_t *wrapper, __u8 sender) {
     if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
         return;
