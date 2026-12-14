@@ -23,11 +23,14 @@ import (
 )
 
 const (
-	tlsHandshakeRecord  = 22
-	tlsClientHello      = 1
-	tlsServerHello      = 2
-	tlsSupportedVersion = 43
-	tlsKeyShare         = 51
+	tlsHandshakeRecord   = 22
+	tlsClientHello       = 1
+	tlsServerHello       = 2
+	tlsServerKeyExchange = 12
+	tlsServerHelloDone   = 14
+	tlsNamedCurve        = 3
+	tlsSupportedVersion  = 43
+	tlsKeyShare          = 51
 )
 
 func TestDarwinPacketAnalyzerDerivesOnlyPacketEvidence(t *testing.T) {
