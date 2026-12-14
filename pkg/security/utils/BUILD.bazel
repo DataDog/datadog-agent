@@ -34,6 +34,7 @@ go_library(
     srcs = [
         "arch.go",
         "cgroup.go",
+        "cgroup_testing.go",
         "cidr.go",
         "dev.go",
         "endpoint.go",

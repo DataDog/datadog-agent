@@ -110,6 +110,7 @@ type CGroupFS struct {
 	rootCGroupPath    string
 	inCGroupNamespace bool // set once by detectCGroupNamespace
 	procfsMembership  bool // set once by detectCGroupNamespace: checkPidExists may be used
+	hostRootMount     bool // set once by detectCGroupNamespace: rootCGroupPath is set and its mount is a hierarchy root
 }
 
 func isRelativeCGroupPath(path string) bool {
@@ -126,9 +127,9 @@ func (cfs *CGroupFS) sysFSCGroupPath(mountpoint, ctrl, path string) string {
 // mapsToHost reports whether sysFSCGroupPath turns path into the task's host directory.
 func (cfs *CGroupFS) mapsToHost(path string) bool {
 	if isRelativeCGroupPath(path) {
-		// When rootCGroupPath is set, a path with a leading /.. is joined to it, the
-		// host directory of the namespace root.
-		return cfs.rootCGroupPath != ""
+		// When rootCGroupPath's mount shows the host's root cgroup, a path with a
+		// leading /.. is joined to rootCGroupPath, the host directory of the namespace root.
+		return cfs.hostRootMount
 	}
 	return !cfs.inCGroupNamespace
 }
@@ -448,6 +449,37 @@ func (cfs *CGroupFS) detectCGroupNamespace(currentPid, currentNSPid uint32) {
 	cfs.detectCurrentCgroupPath(currentPid, currentNSPid)
 	cfs.inCGroupNamespace = cfs.rootCGroupPath != "" || cgroupNSDiffersFromHost(currentPid)
 	cfs.procfsMembership = cfs.mountListsAgent(currentPid, currentNSPid)
+	for _, mountpoint := range cfs.cGroupMountPoints {
+		if cfs.rootCGroupPath == mountpoint || strings.HasPrefix(cfs.rootCGroupPath, mountpoint+"/") {
+			cfs.hostRootMount = isHierarchyRoot(mountpoint) && sameMount(mountpoint, cfs.rootCGroupPath)
+			break
+		}
+	}
+}
+
+// isHierarchyRoot reports whether dir is the root directory of the cgroup v2
+// hierarchy: a cgroup2 filesystem whose directory has inode 1, which kernfs gives
+// a hierarchy's root node. A cgroup2 mount made in a cgroup namespace is rooted at
+// the namespace's cgroup instead, and the roots of other filesystems, such as
+// procfs, have inode 1 too. A directory that cannot be read is not a root.
+func isHierarchyRoot(dir string) bool {
+	var st unix.Stat_t
+	if unix.Stat(dir, &st) != nil || st.Ino != 1 {
+		return false
+	}
+	var sfs unix.Statfs_t
+	return unix.Statfs(dir, &sfs) == nil && sfs.Type == unix.CGROUP2_SUPER_MAGIC
+}
+
+// sameMount reports whether a and b are on the same mount, so that a mount stacked
+// below a cannot hold b. A path that cannot be read, or a kernel without
+// STATX_MNT_ID (before 5.8), gives false.
+func sameMount(a, b string) bool {
+	var sa, sb unix.Statx_t
+	if unix.Statx(unix.AT_FDCWD, a, 0, unix.STATX_MNT_ID, &sa) != nil || unix.Statx(unix.AT_FDCWD, b, 0, unix.STATX_MNT_ID, &sb) != nil {
+		return false
+	}
+	return sa.Mask&unix.STATX_MNT_ID != 0 && sb.Mask&unix.STATX_MNT_ID != 0 && sa.Mnt_id == sb.Mnt_id
 }
 
 // mountListsAgent reports whether the agent's own cgroup, found from its 0:: line

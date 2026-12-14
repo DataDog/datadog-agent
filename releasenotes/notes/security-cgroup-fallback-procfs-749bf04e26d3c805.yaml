@@ -3,5 +3,6 @@ fixes:
   - |
     Reduce the time Workload Protection spends finding the cgroup of a process
     in a large cgroup v2 cgroup, when the Agent can locate its own cgroup. In a
-    private cgroup namespace, this does not apply to cgroups below the namespace
+    private cgroup namespace, this needs Linux 5.8 or later and the host's
+    cgroup v2 root mounted, and does not apply to cgroups below the namespace
     root.

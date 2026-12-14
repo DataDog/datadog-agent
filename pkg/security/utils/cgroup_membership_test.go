@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
@@ -46,7 +47,7 @@ func namespaceFixture(t *testing.T, tgid, cgroupFile string) (*CGroupFS, string)
 	mount := filepath.Join(root, "cgroup")
 	writeFile(t, StatusPath(100), "State:\tS\nTgid:\t"+tgid+"\nThreads:\t1\n")
 	writeFile(t, CgroupTaskPath(100, 100), cgroupFile)
-	return &CGroupFS{cGroupMountPoints: []string{mount}, rootCGroupPath: filepath.Join(mount, "a", "b"), inCGroupNamespace: true, procfsMembership: true}, mount
+	return &CGroupFS{cGroupMountPoints: []string{mount}, rootCGroupPath: filepath.Join(mount, "a", "b"), inCGroupNamespace: true, procfsMembership: true, hostRootMount: true}, mount
 }
 
 func TestFindCGroupContextRelativePathAtMount(t *testing.T) {
@@ -110,16 +111,26 @@ func TestFindCGroupContextInCGroupNamespace(t *testing.T) {
 		_, _, _, err := cfs.FindCGroupContext(100, 100)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
-	t.Run("relative path keeps procfs check", func(t *testing.T) {
+	t.Run("relative path on host-root mount keeps procfs check", func(t *testing.T) {
 		cfs, mount := namespaceFixture(t, "100", "0::/../y\n")
 		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
 		_, _, path, err := cfs.FindCGroupContext(100, 100)
 		require.NoError(t, err)
 		require.Equal(t, filepath.Join(mount, "a", "y"), path)
 	})
+	t.Run("relative path on other mount reads list", func(t *testing.T) {
+		// The mount is not known to show the host's root cgroup, so the joined path
+		// may not be the task's host directory.
+		cfs, mount := namespaceFixture(t, "100", "0::/../y\n")
+		cfs.hostRootMount = false
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(mount, "a", "y", "cgroup.procs"), "90\n")
+		_, _, _, err := cfs.FindCGroupContext(100, 100)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 	t.Run("no namespace keeps procfs check", func(t *testing.T) {
 		cfs, mount := namespaceFixture(t, "100", "0::/x\n")
-		cfs.rootCGroupPath, cfs.inCGroupNamespace = "", false
+		cfs.rootCGroupPath, cfs.inCGroupNamespace, cfs.hostRootMount = "", false, false
 		writeFile(t, filepath.Join(mount, "x", "cgroup.type"), "domain\n")
 		_, _, path, err := cfs.FindCGroupContext(100, 100)
 		require.NoError(t, err)
@@ -208,6 +219,19 @@ func TestFindCGroupContextDetectsNamespace(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, got)
 	})
+	t.Run("relative path on a namespace-rooted mount", func(t *testing.T) {
+		// The agent is at its namespace root and the mount was made in the namespace,
+		// so the mount is the namespace root, not the host's root cgroup. The task
+		// is in host cgroup <root>/cgroup/z, which is not the agent's child z.
+		cfs, mount, _ := setup(t, "cgroup:[2]", "0::/\n", "0::/../cgroup/z\n")
+		writeFile(t, filepath.Join(mount, "cgroup.procs"), strconv.Itoa(agentPid)+"\n")
+		writeFile(t, filepath.Join(mount, "z", "cgroup.type"), "domain\n")
+		writeFile(t, filepath.Join(mount, "z", "cgroup.procs"), "")
+		cfs.detectCGroupNamespace(agentPid, agentPid)
+		require.Equal(t, mount, cfs.rootCGroupPath)
+		_, _, _, err := cfs.FindCGroupContext(100, 100)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 	t.Run("mount not agent's view", func(t *testing.T) {
 		cfs, mount, _ := setup(t, "cgroup:[1]", "0::/sub\n", "0::/x\n")
 		writeFile(t, filepath.Join(mount, "x", "cgroup.procs"), "")
@@ -226,6 +250,43 @@ func TestFindCGroupContextDetectsNamespace(t *testing.T) {
 		_, _, path, err := cfs.FindCGroupContext(100, 100)
 		require.NoError(t, err)
 		require.Equal(t, filepath.Join(mount, "x"), path)
+	})
+}
+
+func TestIsHierarchyRoot(t *testing.T) {
+	t.Run("unreadable directory", func(t *testing.T) {
+		require.False(t, isHierarchyRoot(filepath.Join(t.TempDir(), "missing")))
+	})
+	t.Run("directory that is not a hierarchy root", func(t *testing.T) {
+		require.False(t, isHierarchyRoot(t.TempDir()))
+	})
+	t.Run("root of another filesystem", func(t *testing.T) {
+		// The root of procfs has inode 1 too.
+		var st unix.Stat_t
+		if err := unix.Stat("/proc", &st); err != nil || st.Ino != 1 {
+			t.Skip("/proc is not a procfs root with inode 1")
+		}
+		require.False(t, isHierarchyRoot("/proc"))
+	})
+}
+
+func TestSameMount(t *testing.T) {
+	t.Run("one mount", func(t *testing.T) {
+		dir := t.TempDir()
+		var stx unix.Statx_t
+		if err := unix.Statx(unix.AT_FDCWD, dir, 0, unix.STATX_MNT_ID, &stx); err != nil || stx.Mask&unix.STATX_MNT_ID == 0 {
+			t.Skip("the kernel does not report STATX_MNT_ID")
+		}
+		sub := filepath.Join(dir, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o755))
+		require.True(t, sameMount(dir, sub))
+	})
+	t.Run("two mounts", func(t *testing.T) {
+		require.False(t, sameMount("/proc", t.TempDir()))
+	})
+	t.Run("unreadable path", func(t *testing.T) {
+		dir := t.TempDir()
+		require.False(t, sameMount(dir, filepath.Join(dir, "missing")))
 	})
 }
 
