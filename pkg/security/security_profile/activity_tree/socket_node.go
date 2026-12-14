@@ -116,7 +116,6 @@ func (sn *SocketNode) Matches(toMatch *SocketNode) bool {
 func (sn *SocketNode) evictImageTag(imageTagID uint64) (bool, int64) {
 	sn.EvictImageTag(imageTagID)
 	var removed int64
-	sn.EvictImageTag(imageTagID)
 	// Filter in place, then clear the tail so we don't pin evicted *BindNode pointers in the
 	// backing array (they'd otherwise stay alive until the SocketNode itself is GC'd).
 	newBind := sn.Bind[:0]
