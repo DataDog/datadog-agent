@@ -610,7 +610,11 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	return newEntry, node, activityNodes, err
 }
 
-// Contains looks up the event in the activity tree
+// Contains looks up the event in the activity tree.
+//
+// Contains is only used by the security profiles v1, which are deprecated. Known limitations, left as is until the v1
+// is removed: insertMissingProcesses has no effect (the lookup never inserts a process), and the dry run still
+// increments the processed event counters and the matched rules of the network devices.
 func (at *ActivityTree) Contains(event *model.Event, insertMissingProcesses bool, imageTag string, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (bool, error) {
 	imageTagID := at.GetImageTagID(imageTag)
 	if imageTagID == 0 {
@@ -1157,6 +1161,8 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 		}
 	}
 
+	childToRebase := (*parent.GetChildren())[childIndexToRebase]
+
 	// create the new branch
 	var rebaseRoot, childrenCursor *ProcessNode
 	for i := len(branchToInsert) - 1; i >= 1; i-- {
@@ -1194,6 +1200,9 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 
 	// break the link between the parent and the node to rebase
 	*parent.GetChildren() = append((*parent.GetChildren())[0:childIndexToRebase], (*parent.GetChildren())[childIndexToRebase+1:]...)
+
+	// the rebased node keeps its image tags: give them to the nodes created above it and to its new ancestors
+	childToRebase.syncSeenToLineage(at.Stats)
 
 	// now that the tree is ready, call the validator on the first node
 	at.validator.NewProcessNodeCallback(rebaseRoot)
@@ -1424,6 +1433,10 @@ func (at *ActivityTree) EvictImageTag(imageTag string) {
 	if imageTagID == 0 {
 		return
 	}
+
+	// the eviction skips the subtrees whose root doesn't have the tag: restore the invariants first, so that no node
+	// keeps the tag (and passes it to the next tag that reuses its ID)
+	at.SyncLastSeen()
 
 	// recompute also the full list of DNSNames and Syscalls when evicting nodes
 	DNSNames := utils.NewStringKeys(nil)

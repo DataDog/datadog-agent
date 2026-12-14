@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
 
+	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
@@ -139,4 +140,34 @@ func TestWorkloadProfile_HeaderTags(t *testing.T) {
 	tags := wpHeader(t, p, wpTag1).Tags
 	assert.ElementsMatch(t, []string{"image_name:" + testImageName, "image_tag:" + wpTag1, "short_image:redis", "env:prod", "env:staging"}, tags)
 	assert.NotContains(t, tags, "env:dev", "a header only holds the tags of the workloads of its tag")
+}
+
+// The persisted profiles and the dumps are encoded from a tree that holds the invariants: the encoding syncs the
+// last seen of the nodes, under the same lock.
+func TestWorkloadProfile_EncodingSyncsLastSeen(t *testing.T) {
+	for _, format := range []config.StorageFormat{config.Profile, config.Protobuf, config.JSON} {
+		t.Run(format.String(), func(t *testing.T) {
+			m, _ := newWPManager(t)
+			p := wpInsert(t, m, wpEvent(model.FileOpenEventType, wpTag1, time.Unix(1, 0)))
+
+			// the file is refreshed alone, as the kernel sampling does: its process lags behind until the next sync
+			p.Lock()
+			leaf := findTestEventNode(p, model.FileOpenEventType, "known")
+			require.NotNil(t, leaf)
+			tagID := p.ActivityTree.GetImageTagID(wpTag1)
+			leaf.AppendImageTagID(tagID, time.Unix(100, 0))
+			root := &p.ActivityTree.ProcessNodes[0].NodeBase
+			_, lastSeen, _ := root.GetSeenTimes(tagID)
+			p.Unlock()
+			require.Less(t, lastSeen, time.Unix(100, 0).UnixNano())
+
+			_, err := p.Encode(format)
+			require.NoError(t, err)
+
+			p.Lock()
+			defer p.Unlock()
+			_, lastSeen, _ = root.GetSeenTimes(tagID)
+			assert.Equal(t, time.Unix(100, 0).UnixNano(), lastSeen, "the encoding should sync the last seen of the process")
+		})
+	}
 }

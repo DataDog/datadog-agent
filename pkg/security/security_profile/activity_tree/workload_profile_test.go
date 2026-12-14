@@ -234,6 +234,11 @@ func wpEdges(tree *ActivityTree) []wpEdge {
 		for _, capability := range pn.Capabilities {
 			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &capability.NodeBase, label: fmt.Sprintf("%s capability %d", label, capability.Capability)})
 		}
+		for _, device := range pn.NetworkDevices {
+			for _, flow := range device.FlowNodes {
+				edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &flow.NodeBase, label: fmt.Sprintf("%s flow %s", label, device.Context.IfName)})
+			}
+		}
 	}
 	for _, root := range tree.ProcessNodes {
 		walkProcess(root)
@@ -1512,6 +1517,103 @@ func TestWorkloadProfile_MultiTagEvictImageTag(t *testing.T) {
 		assert.Equal(t, []string{wpTag2}, wpTags(tree, edge.child), edge.label)
 	}
 	assert.Equal(t, uint64(0), tree.GetImageTagID(wpTag1))
+}
+
+// A rebase inserts the processes of an exec chain above a process of the profile, or moves a process below another
+// one: the rebased process keeps its image tags, and its new ancestors get them too.
+func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
+	t.Run("processes-inserted-above", func(t *testing.T) {
+		tree := newWPTree()
+		parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
+		_, _, err := tree.CreateProcessNode(newCookieTestEntry(12, "/bin/baz", parent), wpTag2, Runtime, false, nil)
+		require.NoError(t, err)
+
+		// /bin/baz turns out to be executed by /bin/bar, seen under the other tag: /bin/bar is inserted above it
+		execed := newCookieTestEntry(13, "/bin/baz", newCookieTestEntry(11, "/bin/bar", parent))
+		execed.IsExecExec = true
+		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, false, nil)
+		require.NoError(t, err)
+		require.Len(t, tree.ProcessNodes, 1)
+		require.Len(t, tree.ProcessNodes[0].Children, 1)
+		bar := tree.ProcessNodes[0].Children[0]
+		require.Equal(t, "/bin/bar", bar.Process.FileEvent.PathnameStr)
+		require.Len(t, bar.Children, 1)
+		assert.Contains(t, wpTags(tree, &bar.Children[0].NodeBase), wpTag2, "the rebased process keeps its tags")
+		assert.ElementsMatch(t, []string{wpTag1, wpTag2}, wpTags(tree, &bar.NodeBase), "the inserted process gets the tags of the rebased one")
+		requireWPTagInvariant(t, tree)
+
+		// the eviction of the tag of the rebased process removes it from the whole lineage
+		tree.EvictImageTag(wpTag2)
+		require.Len(t, tree.ProcessNodes, 1)
+		assert.Equal(t, []string{wpTag1}, wpTags(tree, &tree.ProcessNodes[0].NodeBase))
+		requireWPTagInvariant(t, tree)
+	})
+
+	t.Run("process-moved-below", func(t *testing.T) {
+		tree := newWPTree()
+		parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
+		bar := newCookieTestEntry(11, "/bin/bar", parent)
+		_, _, err := tree.CreateProcessNode(bar, wpTag1, Runtime, false, nil)
+		require.NoError(t, err)
+		execed := newCookieTestEntry(12, "/bin/qux", newCookieTestEntry(12, "/bin/baz", parent))
+		execed.IsExecExec = true
+		_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, false, nil)
+		require.NoError(t, err)
+		require.Len(t, tree.ProcessNodes[0].Children, 2)
+		baz := tree.ProcessNodes[0].Children[1]
+		require.Equal(t, "/bin/baz", baz.Process.FileEvent.PathnameStr)
+
+		// /bin/baz turns out to be a child of /bin/bar, seen under the other tag: /bin/baz is moved below /bin/bar
+		execed = newCookieTestEntry(14, "/bin/qux", newCookieTestEntry(13, "/bin/baz", bar))
+		execed.IsExecExec = true
+		_, _, err = tree.CreateProcessNode(execed, wpTag1, Runtime, false, nil)
+		require.NoError(t, err)
+		require.Len(t, tree.ProcessNodes[0].Children, 1)
+		barNode := tree.ProcessNodes[0].Children[0]
+		require.Len(t, barNode.Children, 1)
+		require.Same(t, baz, barNode.Children[0])
+		assert.ElementsMatch(t, []string{wpTag1, wpTag2}, wpTags(tree, &barNode.NodeBase), "the new parent gets the tags of the moved process")
+		requireWPTagInvariant(t, tree)
+	})
+}
+
+// The eviction of an image tag removes it from every node, even a node whose ancestors don't carry it yet, so
+// that no node passes it to the next tag that reuses its ID.
+func TestWorkloadProfile_EvictImageTagRemovesTagEverywhere(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	leaf := wpFile(redis, "/data/redis/dump.rdb")
+	tag2ID := tree.GetOrInsertImageTag(wpTag2)
+	leaf.AppendImageTagID(tag2ID, wpAt(2))
+
+	tree.EvictImageTag(wpTag2)
+	require.Len(t, tree.ProcessNodes, 1)
+	assert.False(t, tree.ProcessNodes[0].HasImageTag(tag2ID))
+	for _, edge := range wpEdges(tree) {
+		assert.False(t, edge.child.HasImageTag(tag2ID), "%s: the evicted tag should be removed", edge.label)
+	}
+}
+
+// The network flows are children of their process, like the other activities: the sync brings the process up to
+// their last seen.
+func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
+	tree := newWPTree()
+	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
+	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
+	flow := &FlowNode{}
+	flow.AppendImageTagID(tree.GetImageTagID(wpTag1), wpAt(100))
+	flow.AppendImageTagID(tree.GetOrInsertImageTag(wpTag2), wpAt(200))
+	redis.NetworkDevices = map[model.NetworkDeviceContext]*NetworkDeviceNode{
+		{IfName: "eth0"}: {Context: model.NetworkDeviceContext{IfName: "eth0"}, FlowNodes: map[model.FiveTuple]*FlowNode{{}: flow}},
+	}
+
+	tree.SyncLastSeen()
+	requireWPInvariants(t, tree)
+	_, lastSeen := wpSeen(t, tree, &redis.NodeBase, wpTag1)
+	assert.Equal(t, wpNs(100), lastSeen)
+	_, lastSeen = wpSeen(t, tree, &tree.ProcessNodes[0].NodeBase, wpTag2)
+	assert.Equal(t, wpNs(200), lastSeen)
 }
 
 // wpActivitiesExcept returns the activities of wpActivities, without the named ones.
