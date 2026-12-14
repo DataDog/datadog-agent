@@ -1606,6 +1606,12 @@ func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
 
 // The node of a DNS event is its request: each question type has its own last anomaly sent.
 func TestWorkloadProfile_DNSRequestIsTheNodeOfTheEvent(t *testing.T) {
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ ? replica.redis.local     7.2[t1-t4]
+	//	      ├─ A                      7.2[t1-t1]
+	//	      └─ TXT                    7.2[t2-t4]   anomaly sent at t3, only on this request
+
 	tree := newWPTree()
 	_, _, a := wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
 	_, _, txt := wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 16, wpEntrypoint, wpRedis))
@@ -1619,6 +1625,14 @@ func TestWorkloadProfile_DNSRequestIsTheNodeOfTheEvent(t *testing.T) {
 
 // A DNS request too old is evicted, a recent one of the same DNS node is kept.
 func TestWorkloadProfile_EvictionRemovesOldDNSRequests(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ ? replica.redis.local     7.2[t1-t100]
+	//	      ├─ A                      7.2[t1-t1]       evicted
+	//	      └─ AAAA                   7.2[t100-t100]
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpDNS(wpAt(100), "replica.redis.local", 28, wpEntrypoint, wpRedis))
