@@ -40,4 +40,4 @@ expected:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-multi-statement
             status: ERROR
-            failureReason: 'fetching sub task data: preparing mysql query: MySqlError { ERROR 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near ''DELETE FROM accounts'' at line 1 }'
+            failureReason: 'fetching sub task data: preparing mysql query: mysql server error: ERROR 1064 (42000)'

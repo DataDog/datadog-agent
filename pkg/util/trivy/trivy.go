@@ -16,7 +16,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -352,9 +354,55 @@ func (u *unreadablePaths) summary(root string) string {
 	return msg
 }
 
-// ScanFilesystem scans the specified directory and logs detailed scan steps.
+// ErrRootUnreadable reports that the Agent cannot list the root of a
+// filesystem scan, which would scan as an empty filesystem. A retry finds the
+// same root, so the error wraps sbom.ErrScanNotSupported.
+var ErrRootUnreadable = fmt.Errorf("%w: cannot read scan root", sbom.ErrScanNotSupported)
+
+// openScanRoot opens the root of a filesystem scan. Tests replace it.
+var openScanRoot = os.Open
+
+// checkRoot returns an error when root is not a directory the Agent can open,
+// list and search. The error wraps ErrRootUnreadable when root is missing or
+// closed.
+func checkRoot(root string) error {
+	err := listDir(openScanRoot, root)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %w", ErrRootUnreadable, err)
+	}
+	if err != nil {
+		return fmt.Errorf("unable to read scan root: %w", err)
+	}
+	return nil
+}
+
+// listDir opens dir with open, lists its first entry and reaches it, as a scan
+// of dir needs both to list and to search dir.
+func listDir(open func(string) (*os.File, error), dir string) error {
+	f, err := open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(1)
+	if err != nil && err != io.EOF {
+		return err
+	}
+	if len(entries) > 0 {
+		if _, err := os.Lstat(filepath.Join(dir, entries[0].Name())); errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ScanFilesystem scans the directory path. It fails with an error wrapping
+// ErrRootUnreadable, before any scan, when the Agent cannot list path.
 func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*Report, error) {
 	start := time.Now()
+	if err := checkRoot(path); err != nil {
+		return nil, err
+	}
 	trivyReport, fb, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
 	if err != nil {
 		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
@@ -364,7 +412,7 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 	if err != nil {
 		return nil, err
 	}
-	return c.buildReport(trivyReport, hash, fb, start)
+	return c.buildReport(trivyReport, hash, fb, start, mergesSbin(path))
 }
 
 // reportHash returns the ID of a filesystem report listing results. The sbom
@@ -401,9 +449,9 @@ func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applie
 }
 
 // buildReport turns trivyReport into a Report with id, from a scan that
-// started at scanStart. fb tells why the report lists the OS packages alone,
-// if it does.
-func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback, scanStart time.Time) (*Report, error) {
+// started at scanStart, of a root that links usr/sbin to bin when mergedSbin
+// is set. fb tells why the report lists the OS packages alone, if it does.
+func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallback, scanStart time.Time, mergedSbin bool) (*Report, error) {
 	log.Debugf("Found OS: %+v", trivyReport.Metadata.OS)
 	pkgCount := 0
 	for _, results := range trivyReport.Results {
@@ -417,5 +465,6 @@ func (c *Collector) buildReport(trivyReport *types.Report, id string, fb fallbac
 		fallback:        fb,
 		usageIndex:      c.config.usageIndex,
 		scanStart:       scanStart,
+		mergedSbin:      mergedSbin,
 	})
 }

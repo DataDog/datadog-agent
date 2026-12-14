@@ -20,9 +20,11 @@ Read the [schema overview](../../architecture/agent-schema/index.md) for node ty
 
 1. **Add optional keywords** as appropriate:
 
-    - `description` — strongly encouraged for all settings.
+    - `description` or `comment` — every setting should eventually have one. Use `description` for text meant for users, and `comment` for notes meant for Agent developers.
     - `env_vars` — list explicit env var names if the default (`DD_` + uppercase path) is wrong or if aliases are needed.
     - `visibility: public` — add when the setting should appear in configuration examples and public documentation (see [How do I make a setting public?](#how-do-i-make-a-setting-public)).
+
+1. **Name the setting** in snake_case, after what it does. Name a boolean after what `true` enables (`x_enabled`), not with a negation (`disable_x`, `no_x`, `skip_x`), which `schema.lint` rejects. Give the unit of a number holding a duration in its name (`flush_timeout_seconds`) or its description, or make it a string with `format: duration`.
 
 Minimal example:
 

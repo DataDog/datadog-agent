@@ -278,7 +278,8 @@ type engine struct {
 
 	// metricFilter provides package-wide metric-type filtering for both external
 	// and log-derived metrics.
-	metricFilter *metricsFilterRules
+	metricFilter       *metricsFilterRules
+	pipelineTypeFilter atomic.Uint32
 	// normalizeCounters is enabled only for the opt-in metric pipeline.
 	normalizeCounters bool
 }
@@ -370,6 +371,7 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	if cfg.baseline.Enabled {
 		e.baseline = newBaselineController(cfg.baseline, baselineDetectorNames(cfg.detectors))
 	}
+	e.syncPipelineTypeFilter(cfg.detectors)
 
 	// Cache log observers from detectors.
 	for _, registration := range e.detectors {
@@ -490,7 +492,10 @@ func (e *engine) sourceTagForIngest(source string) cachedSourceTag {
 
 // isMetricTypeAllowed reports whether mt is permitted by the configured metric-type filter.
 func (e *engine) isMetricTypeAllowed(mt metrics.MetricType) bool {
-	return e.metricFilter.isMetricTypeAllowed(mt)
+	if e.metricFilter != nil {
+		return e.metricFilter.isMetricTypeAllowed(mt)
+	}
+	return metricTypeFilter(e.pipelineTypeFilter.Load()).isTypeAllowed(mt)
 }
 
 // IngestMetric stores a metric observation and consults the scheduler policy
@@ -1325,6 +1330,43 @@ func usesMetricPipeline(detectors []detectorRegistration) bool {
 	return false
 }
 
+func pipelineMetricTypeFilter(detectors []detectorRegistration) metricTypeFilter {
+	var mask metricTypeFilter
+	hasPipeline := false
+	hasLogFailure := false
+	for _, registration := range detectors {
+		switch d := registration.detector.(type) {
+		case *MetricPipeline:
+			hasPipeline = true
+			supported := d.supportedMetricTypes()
+			if supported == 0 {
+				return 0
+			}
+			mask |= supported
+		case *LogFailureDetector:
+			hasLogFailure = true
+		default:
+			// Legacy or custom detectors do not declare a per-type allowlist.
+			return 0
+		}
+	}
+	if !hasPipeline {
+		return 0
+	}
+	if hasLogFailure {
+		if bit, ok := metricTypeBit(metrics.CountType); ok {
+			mask |= metricTypeFilter(bit)
+		}
+	}
+	return mask
+}
+
+func (e *engine) syncPipelineTypeFilter(detectors []detectorRegistration) {
+	mask := pipelineMetricTypeFilter(detectors)
+	e.pipelineTypeFilter.Store(uint32(mask))
+	e.metricFilter.setPipelineTypeFilter(mask)
+}
+
 // SetDetectors replaces the engine's detectors. Used when testbench components
 // are toggled. Also refreshes the cached log observers list.
 func (e *engine) SetDetectors(detectors []detectorRegistration) {
@@ -1336,6 +1378,7 @@ func (e *engine) SetDetectors(detectors []detectorRegistration) {
 	}
 	e.detectors = withLogFailureFilters(detectors)
 	e.normalizeCounters = usesMetricPipeline(detectors)
+	e.syncPipelineTypeFilter(detectors)
 	e.emissionCounts = make(map[emissionKey]uint64)
 	e.logObservers = nil
 	for _, registration := range e.detectors {

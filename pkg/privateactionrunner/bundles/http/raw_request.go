@@ -89,10 +89,10 @@ type RawRequestHandler struct {
 	encryptionStore    *encryptioncontext.Store
 }
 
-func NewRawRequestAction(cfg *config.Config, encryptionStore *encryptioncontext.Store) *RawRequestHandler {
+func NewRawRequestAction(cfg config.Config, encryptionStore *encryptioncontext.Store) *RawRequestHandler {
 	return &RawRequestHandler{
-		allowIMDSEndpoints: cfg.AllowIMDSEndpoint,
-		httpTimeout:        cfg.HTTPTimeout,
+		allowIMDSEndpoints: cfg.AllowIMDSEndpoint(),
+		httpTimeout:        cfg.HTTPTimeout(),
 		httpClientProvider: httpclient.NewDefaultProvider(cfg),
 		encryptionStore:    encryptionStore,
 	}
