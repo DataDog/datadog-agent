@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/atomic"
@@ -161,8 +162,9 @@ func TestWorkloadProfile_HeaderImageTagDefaultsToLatest(t *testing.T) {
 	assert.Equal(t, []string{"latest"}, p.GetVersions())
 }
 
-// The first seen of a header is set once, to the timestamp of the first event that created the profile. Its last
-// seen is the timestamp of the most recent event inserted into the profile, or that refreshed a node already in it.
+// The first seen of a header is the timestamp of the earliest event inserted into the profile: a later event doesn't
+// move it, an event delivered out of order moves it back. Its last seen is the timestamp of the most recent event
+// inserted into the profile, or that refreshed a node already in it.
 func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
@@ -189,6 +191,49 @@ func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base.Add(4*time.Minute)))
 	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), wpHeader(t, p, wpTag1).LastSeenNano)
 	assert.Equal(t, uint64(base.Add(4*time.Minute).UnixNano()), wpHeader(t, p, wpTag2).FirstSeenNano)
+
+	// an event delivered out of order moves the first seen back, never the last seen
+	wpInsert(t, m, wpOpen(wpTag1, base.Add(-time.Minute), "/tmp/early"))
+	header = wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.Add(-time.Minute).UnixNano()), header.FirstSeenNano, "the first seen is the earliest event")
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano)
+
+	// an unset time doesn't move the header
+	require.True(t, p.RecordVersionSeen(wpTag1, time.Time{}))
+	assert.Equal(t, uint64(base.Add(-time.Minute).UnixNano()), wpHeader(t, p, wpTag1).FirstSeenNano)
+}
+
+// A kernel sample refresh moves the last seen of the header with the nodes it refreshes, and doesn't move it when the
+// cookie points at nodes that were evicted.
+func TestWorkloadProfile_HeaderFollowsSampleRefresh(t *testing.T) {
+	m, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpOpen(wpTag1, base, "/tmp/a"))
+	pn, nodes := wpEventNodes(t, p, wpTag1, wpOpen(wpTag1, base, "/tmp/a"))
+
+	m.sampleCookieMap.Add(1, sampleCookieEntry{profile: p, processNode: pn, eventNodeBase: nodes[0], imageTag: wpTag1})
+	m.HandleSampleRefresh(1)
+	refreshed := wpHeader(t, p, wpTag1).LastSeenNano
+	assert.Greater(t, refreshed, uint64(base.UnixNano()), "a refresh moves the last seen of the header")
+
+	p.ActivityTree.EvictImageTag(wpTag1)
+	p.ActivityTree.GetOrInsertImageTag(wpTag1)
+	m.sampleCookieMap.Add(2, sampleCookieEntry{profile: p, processNode: pn, eventNodeBase: nodes[0], imageTag: wpTag1})
+	m.HandleSampleRefresh(2)
+	assert.Equal(t, refreshed, wpHeader(t, p, wpTag1).LastSeenNano, "the refresh of an orphaned cookie doesn't move the header")
+	_, ok := m.sampleCookieMap.Peek(2)
+	assert.False(t, ok, "an orphaned cookie is removed")
+}
+
+// wpEventNodes returns the process node and the activity nodes of an event already in the profile.
+func wpEventNodes(t *testing.T, p *profile.Profile, tag string, event *model.Event) (*activity_tree.ProcessNode, []*activity_tree.NodeBase) {
+	t.Helper()
+	p.Lock()
+	defer p.Unlock()
+	_, pn, nodes, err := p.ActivityTree.Insert(event, true, tag, activity_tree.Runtime, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, nodes)
+	return pn, nodes
 }
 
 // The last seen of a header stays at least as recent as the last seen of every node of its profile.
@@ -196,7 +241,7 @@ func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Hour)
 	var p *profile.Profile
-	for i, event := range []*model.Event{
+	for _, event := range []*model.Event{
 		wpEvent(model.ExecEventType, wpTag1, base),
 		wpOpen(wpTag1, base.Add(time.Second), "/tmp/a"),
 		wpDNS(wpTag1, base.Add(2*time.Second), "replica.redis.local", 1),
@@ -206,7 +251,6 @@ func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
 		wpOpen(wpTag2, base.Add(6*time.Second), "/tmp/b"),
 	} {
 		p = wpInsert(t, m, event)
-		_ = i
 	}
 	for _, tag := range []string{wpTag1, wpTag2} {
 		header := wpHeader(t, p, tag)

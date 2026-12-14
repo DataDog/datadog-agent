@@ -414,7 +414,7 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 	}
 
 	inserted, processNode, activityNodes, err := p.ActivityTree.Insert(event, insertMissingProcesses, imageTag, generationType, resolvers)
-	if err == nil && p.observedRollups && event != nil {
+	if err == nil && processNode != nil && p.observedRollups && event != nil {
 		// the header of the version follows the nodes the event created or refreshed
 		p.recordVersionSeenLocked(imageTag, event.ResolveEventTime())
 		if event.GetEventType() == model.SyscallsEventType {
@@ -654,7 +654,7 @@ func (p *Profile) AddSnapshotAncestors(ancestors []*model.ProcessCacheEntry, res
 		if err != nil {
 			continue
 		}
-		if node != nil {
+		if node != nil && p.observedRollups {
 			p.recordVersionSeenLocked(imageTag, time.Now())
 		}
 		if node != nil && callback != nil {
@@ -895,13 +895,25 @@ func (p *Profile) RecordVersionSeen(imageTag string, seenAt time.Time) bool {
 	return p.recordVersionSeenLocked(imageTag, seenAt)
 }
 
+// RecordVersionSeenLocked is RecordVersionSeen for a caller that already holds p's lock.
+func (p *Profile) RecordVersionSeenLocked(imageTag string, seenAt time.Time) bool {
+	return p.recordVersionSeenLocked(imageTag, seenAt)
+}
+
+// recordVersionSeenLocked moves the first seen of the version back and its last seen forward to cover seenAt. The
+// first seen is the earliest time seen: the mounts of a workload are seeded when it is first seen, before its
+// first event is inserted with the time of the event, and events can be delivered out of order. A time before the
+// epoch, such as an unset one, is ignored.
 func (p *Profile) recordVersionSeenLocked(imageTag string, seenAt time.Time) bool {
 	ctx, ok := p.versionContexts[imageTag]
 	if !ok {
 		return false
 	}
+	if seenAt.UnixNano() <= 0 {
+		return true
+	}
 	ns := uint64(seenAt.UnixNano())
-	if ctx.FirstSeenNano == 0 {
+	if ctx.FirstSeenNano == 0 || ns < ctx.FirstSeenNano {
 		ctx.FirstSeenNano = ns
 	}
 	ctx.LastSeenNano = max(ctx.LastSeenNano, ns)
@@ -915,12 +927,19 @@ func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.
 	if !ok {
 		return
 	}
+	added := false
 	for _, syscall := range syscalls {
+		if syscall < 0 {
+			continue
+		}
 		if nr := uint32(syscall); !slices.Contains(ctx.Syscalls, nr) {
 			ctx.Syscalls = append(ctx.Syscalls, nr)
+			added = true
 		}
 	}
-	slices.Sort(ctx.Syscalls)
+	if added {
+		slices.Sort(ctx.Syscalls)
+	}
 }
 
 // EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
