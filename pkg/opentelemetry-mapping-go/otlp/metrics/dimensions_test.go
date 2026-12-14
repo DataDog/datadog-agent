@@ -15,9 +15,14 @@
 package metrics
 
 import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 )
 
@@ -77,6 +82,136 @@ func TestMetricDimensionsStringNoTagsChange(t *testing.T) {
 	_ = dims.String()
 	assert.Equal(t, []string{"key1:val1", "key2:val2"}, originalTags)
 
+}
+
+// testSeries builds point dimensions as the translator does, with point attributes as tags.
+type testSeries struct {
+	name, host, originID string
+	attrs                map[string]any
+}
+
+func (s testSeries) dims(t *testing.T) *Dimensions {
+	attrs := pcommon.NewMap()
+	require.NoError(t, attrs.FromRaw(s.attrs))
+	return (&Dimensions{name: s.name, host: s.host, originID: s.originID}).WithAttributeMap(attrs)
+}
+
+func TestMetricDimensionsStringDistinctSeries(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b testSeries
+	}{
+		{
+			name: "host attribute",
+			a:    testSeries{name: "m", host: "A", attrs: map[string]any{"host": "B"}},
+			b:    testSeries{name: "m", host: "B", attrs: map[string]any{"host": "A"}},
+		},
+		{
+			name: "name attribute",
+			a:    testSeries{name: "a", attrs: map[string]any{"name": "b"}},
+			b:    testSeries{name: "b", attrs: map[string]any{"name": "a"}},
+		},
+		{
+			name: "originID attribute",
+			a:    testSeries{name: "m", originID: "x", attrs: map[string]any{"originID": "y"}},
+			b:    testSeries{name: "m", originID: "y", attrs: map[string]any{"originID": "x"}},
+		},
+		{
+			name: "NUL in attribute value",
+			a:    testSeries{name: "m", attrs: map[string]any{"k": "x\x00l:y"}},
+			b:    testSeries{name: "m", attrs: map[string]any{"k": "x", "l": "y"}},
+		},
+		{
+			name: "NUL in metric name",
+			a:    testSeries{name: "m\x00nb:v"},
+			b:    testSeries{name: "m", attrs: map[string]any{"nb": "v"}},
+		},
+		{
+			name: "NUL in host",
+			a:    testSeries{name: "m", host: "h\x00i:v"},
+			b:    testSeries{name: "m", host: "h", attrs: map[string]any{"i": "v"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.NotEqual(t, tt.a.dims(t).String(), tt.b.dims(t).String())
+		})
+	}
+}
+
+func TestMetricDimensionsStringTagOrder(t *testing.T) {
+	tags := []string{"b:2", "host:h", "a:1", "k:x\x00l:y", "", "a:1", "name:m"}
+	want := (&Dimensions{name: "m", host: "h", originID: "o", tags: tags}).String()
+	for i := range tags {
+		rotated := append(slices.Clone(tags[i:]), tags[:i]...)
+		assert.Equal(t, want, (&Dimensions{name: "m", host: "h", originID: "o", tags: rotated}).String())
+		slices.Reverse(rotated)
+		assert.Equal(t, want, (&Dimensions{name: "m", host: "h", originID: "o", tags: rotated}).String())
+	}
+}
+
+// Keys must match exactly when (name, host, originID, tag multiset) match, whatever the field contents.
+func TestMetricDimensionsStringInjective(t *testing.T) {
+	frags := []string{"", "a", "b", ":", "\x00", "host:", "name:", "originID:"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	field := func() string {
+		var sb strings.Builder
+		for range rng.IntN(4) {
+			sb.WriteString(frags[rng.IntN(len(frags))])
+		}
+		return sb.String()
+	}
+
+	seen := make(map[string]string)
+	for range 50000 {
+		d := Dimensions{name: field(), host: field(), originID: field()}
+		for range rng.IntN(4) {
+			d.tags = append(d.tags, field())
+		}
+		id := fmt.Sprintf("%q", append([]string{d.name, d.host, d.originID}, slices.Sorted(slices.Values(d.tags))...))
+		key := d.String()
+		if prev, ok := seen[key]; ok {
+			require.Equal(t, prev, id, "distinct series share a key")
+		}
+		seen[key] = id
+
+		rng.Shuffle(len(d.tags), func(i, j int) { d.tags[i], d.tags[j] = d.tags[j], d.tags[i] })
+		require.Equal(t, key, d.String(), "tag order changed the key of %s", id)
+	}
+}
+
+func TestDistinctSeriesKeepSeparateDeltaState(t *testing.T) {
+	seriesA := testSeries{name: "m", host: "A", attrs: map[string]any{"host": "B"}}.dims(t)
+	seriesB := testSeries{name: "m", host: "B", attrs: map[string]any{"host": "A"}}.dims(t)
+	cache := newTestCache()
+
+	_, first, drop := cache.MonotonicDiff(seriesA, 1, 2, 10)
+	require.True(t, first)
+	require.False(t, drop)
+	_, first, drop = cache.MonotonicDiff(seriesB, 1, 2, 100)
+	require.True(t, first, "series B read the state of series A")
+	require.False(t, drop, "series B read the state of series A")
+
+	dx, _, _ := cache.MonotonicDiff(seriesA, 1, 3, 15)
+	assert.Equal(t, 5.0, dx)
+	dx, _, _ = cache.MonotonicDiff(seriesB, 1, 3, 130)
+	assert.Equal(t, 30.0, dx)
+}
+
+func BenchmarkDimensionsString(b *testing.B) {
+	for _, n := range []int{0, 8, 16, 32} {
+		tags := make([]string, n)
+		for i := range tags {
+			tags[i] = fmt.Sprintf("attribute.key.%02d:attribute-value-%02d", n-i, i)
+		}
+		d := Dimensions{name: "otel.system.cpu.time", host: "ip-10-0-0-1.ec2.internal", tags: tags}
+		b.Run(fmt.Sprintf("tags=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = d.String()
+			}
+		})
+	}
 }
 
 var testDims = Dimensions{

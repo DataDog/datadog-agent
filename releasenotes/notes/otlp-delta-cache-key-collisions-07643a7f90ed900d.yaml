@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    Fix cumulative OTLP metrics having their deltas computed against the values
+    of another series. This could happen when a point's attributes included keys
+    such as ``host`` or ``name``, or when its metric name, host or attribute
+    values contained NUL characters, and could produce wrong values, spurious
+    resets and dropped points.
