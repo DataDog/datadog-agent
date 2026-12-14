@@ -46,5 +46,9 @@ image_push(
     name = "push",
     image = ":image",
     registry = "registry.ddbuild.io",
-    repository = "ci/datadog-agent/secret-generic-connector",
+    repository = select({
+        "//:is_release_channel_nightly": "ci/datadog-agent/secret-generic-connector-nightly",
+        "//:is_release_channel_release": "ci/datadog-agent/secret-generic-connector-release",
+        "//conditions:default": "ci/datadog-agent/secret-generic-connector",
+    }),
 )
