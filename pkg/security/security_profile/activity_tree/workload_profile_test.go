@@ -928,6 +928,15 @@ func TestWorkloadProfile_BaseNodeMergedInto(t *testing.T) {
 // A missing node along the chain is created with the tag of the event and first seen = last seen = the
 // timestamp of the event, from the parent down to the activity.
 func TestWorkloadProfile_InsertCreatesChainWithEventTime(t *testing.T) {
+	// One open at t7 creates the whole chain (redis-sentinel was executed at t1):
+	//
+	//	* docker-entrypoint.sh          7.2[t7-t7]
+	//	└─ * redis-sentinel             7.2[t7-t7]
+	//	   └─ / var                     7.2[t7-t7]
+	//	      └─ / log                  7.2[t7-t7]
+	//	         └─ / redis             7.2[t7-t7]
+	//	            └─ / sentinel.log   7.2[t7-t7]
+
 	sentinel := wpProc("/usr/local/bin/redis-sentinel")
 	sentinel.ExecTime = wpAt(1)
 
@@ -954,6 +963,15 @@ func TestWorkloadProfile_InsertCreatesChainWithEventTime(t *testing.T) {
 // encoding of the profile. After it, every node along the chain, from the root of the tree down to the activity, has
 // the last seen of the event.
 func TestWorkloadProfile_InsertRefreshesChain(t *testing.T) {
+	// For each activity, inserted at t1 then at t50, for example a file:
+	//
+	//	* docker-entrypoint.sh            7.2[t1-t1]    catches up at the next sync
+	//	└─ * redis-server                 7.2[t1-t1]
+	//	   └─ * redis-check-aof           7.2[t1-t50]   refreshed with its activity
+	//	      └─ / data                   7.2[t1-t1]
+	//	         └─ / redis               7.2[t1-t1]
+	//	            └─ / appendonly.aof   7.2[t1-t50]   the node of the event
+
 	type chainCase struct {
 		name   string
 		insert func(at time.Time) *model.Event
@@ -1038,6 +1056,25 @@ func TestWorkloadProfile_InsertRefreshesChain(t *testing.T) {
 // After any sequence of insertions, of several image tags, every node carries the tags of its children, and the
 // invariants on the last seen hold once SyncLastSeen ran.
 func TestWorkloadProfile_InsertKeepsInvariants(t *testing.T) {
+	// 60 events, alternately 7.2 and 7.4, synced every 10 events, build:
+	//
+	//	* docker-entrypoint.sh
+	//	├─ * redis-server
+	//	│  ├─ / data
+	//	│  │  └─ / redis
+	//	│  │     └─ / part-<0..2>
+	//	│  │        └─ / dump.rdb
+	//	│  ├─ # openat, # read, # write...
+	//	│  └─ * redis-check-aof
+	//	│     ├─ & AF_INET
+	//	│     │  └─ > 0.0.0.0:6379, 0.0.0.0:6380
+	//	│     └─ ^ CAP_NET_BIND_SERVICE (used or attempted)
+	//	└─ * redis-sentinel
+	//	   ├─ ? replica.redis.local
+	//	   │  └─ A, AAAA
+	//	   └─ & AF_INET
+	//	      └─ < 10.0.1.8:6379
+
 	tree := newWPTree()
 	worker := wpProc("/usr/local/bin/redis-check-aof")
 	tags := []string{wpTag1, wpTag2}
@@ -1072,6 +1109,18 @@ func TestWorkloadProfile_InsertKeepsInvariants(t *testing.T) {
 // refreshes the node of the activity and its process. The eviction tick runs it first, so the nodes above an
 // activity that is still refreshed are not evicted with their stale last seen.
 func TestWorkloadProfile_SyncLastSeenRestoresInvariants(t *testing.T) {
+	// The file and its process are refreshed alone at t100, as the kernel sampling does:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1]     → 7.2[t1-t100] after the sync
+	//	└─ * redis-server               7.2[t1-t100]
+	//	   └─ / data                    7.2[t1-t1]     → 7.2[t1-t100]
+	//	      └─ / redis                7.2[t1-t1]     → 7.2[t1-t100]
+	//	         └─ / dump.rdb          7.2[t1-t100]
+	//
+	// then for 7.4 at t200, only on the file and its process: the sync gives 7.4[t200-t200] to every node above.
+	//
+	// Last, with the file refreshed alone at t100, an eviction at t120 with a threshold of 50s keeps the whole chain.
+
 	refreshAlone := func(tree *ActivityTree, tag string, at time.Time) *FileNode {
 		redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 		leaf := wpFile(redis, "/data/redis/dump.rdb")
@@ -1269,6 +1318,19 @@ func wpSnapshot(tree *ActivityTree) []string {
 // A lookup (Contains, a dry run of the insertion) never modifies the profile: no node, no image tag, no last seen
 // and no counter changes, whether or not the lookup would insert the missing processes.
 func TestWorkloadProfile_DryRunDoesNotModifyTree(t *testing.T) {
+	//	* docker-entrypoint.sh          7.2 7.4
+	//	├─ * redis-server               7.2
+	//	│  ├─ / data
+	//	│  │  └─ / redis
+	//	│  │     └─ / dump.rdb          7.2[t1-t1]
+	//	│  ├─ # openat                  7.2[t1-t1]
+	//	│  ├─ ^ CAP_NET_ADMIN           7.2[t1-t1]
+	//	│  └─ ? replica.redis.local
+	//	│     └─ A                      7.2[t1-t1]
+	//	└─ * redis-sentinel             7.4[t2-t2]
+	//
+	// Each lookup at t5 leaves this tree as it is.
+
 	sentinel := wpProc("/usr/local/bin/redis-sentinel")
 	cli := wpProc("/usr/local/bin/redis-cli")
 
@@ -1334,6 +1396,14 @@ func wpEvict(tree *ActivityTree, now time.Time, threshold time.Duration) int {
 
 // A node too old for a tag loses that tag, with every node under it. A node whose tag list is then empty is removed.
 func TestWorkloadProfile_EvictionRemovesOldNodes(t *testing.T) {
+	// For each activity (see wpActivities), with a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ <node of the activity>    7.2[t1-t1]       evicted
+	//	   └─ / tmp
+	//	      └─ / alive                7.2[t100-t100]   keeps the processes
+
 	for _, activity := range wpActivities {
 		if activity.name == "mount" || activity.name == "process" || activity.name == "directory" || activity.name == "socket" {
 			continue
@@ -1358,6 +1428,18 @@ func TestWorkloadProfile_EvictionRemovesOldNodes(t *testing.T) {
 
 // A process node too old for a tag is removed with its whole subtree.
 func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	├─ * redis-server               7.2[t1-t1]       evicted with its subtree
+	//	│  └─ / data
+	//	│     └─ / redis
+	//	│        └─ / dump.rdb          7.2[t1-t1]
+	//	└─ * redis-sentinel             7.2[t100-t100]
+	//	   └─ / var
+	//	      └─ / log
+	//	         └─ / sentinel.log      7.2[t100-t100]
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/var/log/sentinel.log", unix.O_RDONLY, wpEntrypoint, wpSentinel))
@@ -1371,6 +1453,16 @@ func TestWorkloadProfile_EvictionRemovesOldProcessSubtree(t *testing.T) {
 
 // A directory whose files are all too old is evicted with them.
 func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
+	// With a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   ├─ / data                    7.2[t1-t1]       evicted with its subtree
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb          7.2[t1-t1]
+	//	   └─ / tmp
+	//	      └─ / alive                7.2[t100-t100]
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(100), "/tmp/alive", unix.O_RDONLY, wpEntrypoint, wpRedis))
@@ -1384,6 +1476,12 @@ func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
 
 // Eviction works per image tag: a node too old for a tag loses that tag and keeps the others.
 func TestWorkloadProfile_EvictionIsPerTag(t *testing.T) {
+	// For each activity (see wpActivities), with a threshold of 50s at t101:
+	//
+	//	* docker-entrypoint.sh          7.2[t1-t1] 7.4[t100-t100]   → 7.4[t100-t100]
+	//	└─ ...
+	//	   └─ <node of the activity>    7.2[t1-t1] 7.4[t100-t100]   → 7.4[t100-t100]
+
 	for _, activity := range wpActivitiesExcept("directory", "file") {
 		if activity.name == "mount" {
 			continue
@@ -1461,6 +1559,23 @@ func TestWorkloadProfile_MultiTagSeenPerTag(t *testing.T) {
 // merged into is one pointer shared by every tag. A merge looks only at the dedup key, the seen entries of the
 // folded node move onto the survivor, and the fields outside the key stay the survivor's first values.
 func TestWorkloadProfile_MultiTagMerge(t *testing.T) {
+	// Before the merge:
+	//
+	//	* docker-entrypoint.sh
+	//	└─ * redis-server
+	//	   └─ / var
+	//	      └─ / log
+	//	         └─ / redis
+	//	            ├─ / session-1000.log    7.2[t1-t1]   uid 1000
+	//	            ├─ / session-1001.log    7.2[t2-t2]   uid 1001
+	//	            ├─ / session-1002.log    7.4[t3-t3]   uid 1002
+	//	            └─ / session-1003.log    7.4[t4-t4]   uid 1003
+	//
+	// After it, the four files of both tags point at the pattern node that replaces them:
+	//
+	//	         └─ / redis
+	//	            └─ / <pattern>           7.2[t1-t2] 7.4[t3-t4]   uid 1000
+
 	tree := newWPTree()
 	var folded []*NodeBase
 	for i := range 4 {
@@ -1499,6 +1614,17 @@ func TestWorkloadProfile_MultiTagMerge(t *testing.T) {
 // Evicting an image tag from the tree removes it from every node; a node left without any tag is removed,
 // mounts included.
 func TestWorkloadProfile_MultiTagEvictImageTag(t *testing.T) {
+	//	* docker-entrypoint.sh          7.2 7.4
+	//	└─ * redis-server               7.2 7.4
+	//	   └─ / data                    7.2 7.4
+	//	      └─ / redis                7.2 7.4
+	//	         ├─ / dump.rdb          7.2 7.4
+	//	         └─ / v1-only           7.2          removed with 7.2
+	//	~ /v1-only                      7.2          removed with 7.2
+	//	~ /data                         7.4
+	//
+	// After the eviction of 7.2, every node left only holds 7.4.
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
@@ -1522,6 +1648,19 @@ func TestWorkloadProfile_MultiTagEvictImageTag(t *testing.T) {
 // A rebase inserts the processes of an exec chain above a process of the profile, or moves a process below another
 // one: the rebased process keeps its image tags, and its new ancestors get them too.
 func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
+	// processes-inserted-above: /bin/baz, seen under 7.4, turns out to be executed by /bin/bar under 7.2:
+	//
+	//	* /bin/foo                      * /bin/foo                7.2 7.4
+	//	└─ * /bin/baz      7.4    →     └─ * /bin/bar             7.2 7.4   inserted above
+	//	                                   └─ * /bin/baz          7.2 7.4
+	//
+	// process-moved-below: /bin/baz, seen under 7.4, turns out to be a child of /bin/bar under 7.2:
+	//
+	//	* /bin/foo                      * /bin/foo                7.2 7.4
+	//	├─ * /bin/bar      7.2    →     └─ * /bin/bar             7.2 7.4   the new parent
+	//	└─ * /bin/baz      7.4             └─ * /bin/baz          7.2 7.4
+	//	   └─ * /bin/qux                      └─ * /bin/qux
+
 	t.Run("processes-inserted-above", func(t *testing.T) {
 		tree := newWPTree()
 		parent := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
@@ -1580,6 +1719,14 @@ func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
 // The eviction of an image tag removes it from every node, even a node whose ancestors don't carry it yet, so
 // that no node passes it to the next tag that reuses its ID.
 func TestWorkloadProfile_EvictImageTagRemovesTagEverywhere(t *testing.T) {
+	// Only the file holds 7.4, before any sync:
+	//
+	//	* docker-entrypoint.sh          7.2
+	//	└─ * redis-server               7.2
+	//	   └─ / data                    7.2
+	//	      └─ / redis                7.2
+	//	         └─ / dump.rdb          7.2 7.4      loses 7.4 with the eviction of 7.4
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
@@ -1598,6 +1745,13 @@ func TestWorkloadProfile_EvictImageTagRemovesTagEverywhere(t *testing.T) {
 // The network flows are children of their process, like the other activities: the sync brings the process up to
 // their last seen.
 func TestWorkloadProfile_SyncLastSeenIncludesNetworkFlows(t *testing.T) {
+	//	* docker-entrypoint.sh          7.2[t1-t1]                → 7.2[t1-t100] 7.4[t200-t200] after the sync
+	//	└─ * redis-server               7.2[t1-t1]                → 7.2[t1-t100] 7.4[t200-t200]
+	//	   ├─ / data
+	//	   │  └─ / redis
+	//	   │     └─ / dump.rdb          7.2[t1-t1]
+	//	   └─ flow on eth0              7.2[t100-t100] 7.4[t200-t200]
+
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
