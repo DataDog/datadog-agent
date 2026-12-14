@@ -366,10 +366,11 @@ func (o *Obfuscator) obfuscateSQLString(in string, opts *SQLConfig) (*Obfuscated
 		// The first attempt succeeded, but a misread backslash escape may have
 		// shifted a string boundary so that the rest of a string literal was
 		// scanned as a comment, leaking its contents. If the other escape mode
-		// also succeeds without seeing a comment, prefer that reading.
+		// also succeeds but without seeing a comment, both readings are valid
+		// and either one may leak string contents: fail closed.
 		tok2 := NewSQLTokenizer(in, !lesc, opts)
-		if out2, err2 := attemptObfuscation(tok2); err2 == nil && !tok2.SeenComment() {
-			return out2, nil
+		if _, err2 := attemptObfuscation(tok2); err2 == nil && !tok2.SeenComment() {
+			return nil, errors.New("ambiguous backslash escape in string literal")
 		}
 	}
 	return out, err

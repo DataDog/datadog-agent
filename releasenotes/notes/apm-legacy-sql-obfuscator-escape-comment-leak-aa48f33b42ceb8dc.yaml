@@ -1,6 +1,7 @@
 ---
 fixes:
   - |
-    APM: Fix the legacy SQL obfuscator leaking string literal contents when it
-    misreads a backslash inside a string as an escape, or as a literal character,
-    and the rest of the string is then read as a comment.
+    APM: The legacy SQL obfuscator no longer leaks string literal contents when a
+    backslash inside a string could be read either as an escape or as a literal
+    character, and one of the readings turns the rest of the string into a comment.
+    Such queries are now reported as non-parsable.

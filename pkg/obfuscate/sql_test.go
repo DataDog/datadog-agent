@@ -3250,6 +3250,9 @@ func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 }
 
 func TestLiteralEscapesCommentLeak(t *testing.T) {
+	// When both backslash readings tokenize and only one of them sees a
+	// comment, either reading may leak string contents, so obfuscation fails.
+	// An empty want means an error is expected.
 	for _, c := range []struct {
 		initial bool
 		query   string
@@ -3258,15 +3261,21 @@ func TestLiteralEscapesCommentLeak(t *testing.T) {
 		{
 			false,
 			`SELECT * FROM t WHERE path = 'C:\' AND note = 'password hunter2 -- do not share'`,
-			`SELECT * FROM t WHERE path = ? AND note = ?`,
+			"",
 		},
 		{
 			true,
 			`UPDATE users SET name = 'O\'Brien', address = '12 Main St Apt #5' WHERE id = 1`,
-			`UPDATE users SET name = ? address = ? WHERE id = ?`,
+			"",
 		},
 		{
-			// a real comment after a backslash must still be removed
+			false,
+			`SELECT 'O\'Brien' -- user's lookup`,
+			"",
+		},
+		{
+			// a real comment after a backslash is still removed when the
+			// other reading does not tokenize
 			false,
 			`SELECT * FROM t WHERE name = 'O\'Brien' -- lookup`,
 			`SELECT * FROM t WHERE name = ?`,
@@ -3276,6 +3285,10 @@ func TestLiteralEscapesCommentLeak(t *testing.T) {
 			o := NewObfuscator(Config{})
 			o.setSQLLiteralEscapes(c.initial)
 			oq, err := o.ObfuscateSQLString(c.query)
+			if c.want == "" {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, c.want, oq.Query)
 		})
