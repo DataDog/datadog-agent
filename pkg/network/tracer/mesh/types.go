@@ -193,11 +193,17 @@ type BPFStats struct {
 	ZtunnelOpen       uint64 `json:"ztunnel_open"`
 	ZtunnelBound      uint64 `json:"ztunnel_bound"`
 	ZtunnelUnbound    uint64 `json:"ztunnel_unbound"`
-	TxFPMatched       uint64 `json:"tx_fp_matched"`
-	RxFPMatched       uint64 `json:"rx_fp_matched"`
-	Truncated         uint64 `json:"truncated"`
+	// TxFPMatched and RxFPMatched count fingerprint matches that created or changed a
+	// binding; a match that confirms the current binding is not counted.
+	TxFPMatched uint64 `json:"tx_fp_matched"`
+	RxFPMatched uint64 `json:"rx_fp_matched"`
+	Truncated   uint64 `json:"truncated"`
 	// HandleRebinds counts bindings replaced because the handle now belongs to a different socket.
 	HandleRebinds uint64 `json:"handle_rebinds"`
 	// SockCloseUnbinds counts bindings dropped by tcp_close on the bound socket.
 	SockCloseUnbinds uint64 `json:"sock_close_unbinds"`
+	// SockCloseUnindexed counts ztunnel HBONE socket closes with no TX handle indexed: the
+	// socket never sealed a record, or its index entry was evicted and the TX handle stays
+	// bound to the closed tuple. An upper bound on missed unbinds.
+	SockCloseUnindexed uint64 `json:"sock_close_unindexed"`
 }

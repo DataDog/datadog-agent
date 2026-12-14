@@ -196,14 +196,19 @@ static __always_inline void mesh_bind_envoy_sock(struct sock *sk, __u64 pid_tgid
         return;
     }
 
-    // Always re-read the socket: an SSL* address can be reused by a new connection
-    // before SSL_free is seen, and the sock in hand is the live one.
+    // Re-read the socket once per SSL_* call: an SSL* address can be reused by a new
+    // connection before SSL_free is seen, and the sock in hand is the live one. This also
+    // means a stale stash (missed uretprobe) can rebind an already bound SSL*.
+    if (call->bound_sk == (__u64)sk) {
+        return;
+    }
     mesh_handle_key_t hk = { .handle_ptr = call->ssl_ptr, .tgid = tgid };
     conn_tuple_t tuple = {};
     if (!read_conn_tuple(&tuple, sk, pid_tgid, CONN_TYPE_TCP)) {
         return;
     }
-    mesh_bind_handle(&hk, &tuple, MESH_SLOT_ENVOY);
+    mesh_bind_handle(&hk, &tuple, MESH_SLOT_ENVOY, (__u64)sk);
+    call->bound_sk = (__u64)sk;
 }
 
 static __always_inline bool mesh_is_hbone_port(__u16 sport, __u16 dport) {
@@ -269,7 +274,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_sendmsg, struct sock *sk, struct msgh
 
         mesh_handle_key_t key = *hk;
         bpf_map_delete_elem(&mesh_tx_fp_to_handle, &fp);
-        if (!mesh_bind_handle(&key, &tuple, MESH_DIR_TX)) {
+        if (!mesh_bind_handle(&key, &tuple, MESH_DIR_TX, (__u64)sk)) {
             return 0;
         }
         mesh_bump_stat(MESH_STAT_TX_FP_MATCHED);
@@ -338,6 +343,7 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_recvmsg, struct sock *sk, struct msgh
 
         mesh_tcp_recv_call_t rc = {};
         rc.tuple = tuple;
+        rc.sk = (__u64)sk;
         rc.proxy_type = MESH_PROXY_ZTUNNEL;
         if (mesh_extract_iov_spans(msg, &rc.buf0, &rc.len0, &rc.buf1, &rc.len1)) {
             rc.valid = 1;
@@ -403,23 +409,28 @@ int BPF_BYPASSABLE_KRETPROBE(kretprobe__mesh_tcp_recvmsg, int ret) {
         return 0;
     }
 
-    bpf_map_update_elem(&mesh_rx_fp_to_tuple, &fp, &local.tuple, BPF_ANY);
+    mesh_rx_fp_val_t fv = { .tuple = local.tuple, .sk = local.sk };
+    bpf_map_update_elem(&mesh_rx_fp_to_tuple, &fp, &fv, BPF_ANY);
     return 0;
 }
 
 // Drops the binding recorded for (socket, slot) if the handle still points at this socket.
-static __always_inline void mesh_unbind_sock_slot(mesh_sock_handle_key_t *sk_key, __u8 slot, __u64 pid_tgid, __u8 ptype) {
+// Returns false when nothing is indexed for (socket, slot).
+static __always_inline bool mesh_unbind_sock_slot(mesh_sock_handle_key_t *sk_key, __u8 slot, __u64 sk, __u64 pid_tgid, __u8 ptype) {
     sk_key->slot = slot;
-    mesh_handle_key_t *hkp = bpf_map_lookup_elem(&mesh_sock_handles, sk_key);
-    if (!hkp) {
-        return;
+    mesh_sock_handle_t *val = bpf_map_lookup_elem(&mesh_sock_handles, sk_key);
+    if (!val) {
+        return false;
     }
-    mesh_handle_key_t hk = *hkp;
+    if (val->sk != sk) {
+        return true; // Indexed by a newer socket with the same tuple.
+    }
+    mesh_handle_key_t hk = val->hk;
     bpf_map_delete_elem(&mesh_sock_handles, sk_key);
 
     conn_tuple_t *cur = bpf_map_lookup_elem(&mesh_handle_tuples, &hk);
     if (!cur || !mesh_tuple_same_conn(cur, &sk_key->tuple)) {
-        return; // Already closed or rebound to another socket.
+        return true; // Already closed or rebound to another socket.
     }
 
     mesh_event_hdr_t hdr = {};
@@ -433,10 +444,13 @@ static __always_inline void mesh_unbind_sock_slot(mesh_sock_handle_key_t *sk_key
     hdr.dir = slot;
     hdr.flags = MESH_FLAG_TUPLE_BOUND | MESH_FLAG_SOCK_CLOSE;
 
+    // Delete before emitting: a seal racing this close is then emitted unbound and
+    // buffered for its own BIND (userspace keeps pending data on a socket close).
     bpf_map_delete_elem(&mesh_handle_tuples, &hk);
     mesh_emit_hdr_event(&hdr);
     mesh_bump_stat(MESH_STAT_SOCK_CLOSE_UNBIND);
     mesh_bump_stat(MESH_STAT_CLOSE_EVENTS);
+    return true;
 }
 
 // Covers closes without close_notify / SSL_free (RST, idle drop, peer gone, proxy exit).
@@ -456,14 +470,18 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_close, struct sock *sk) {
     sk_key.tuple.pid = 0;
 
     if (ptype == MESH_PROXY_ENVOY) {
-        mesh_unbind_sock_slot(&sk_key, MESH_SLOT_ENVOY, pid_tgid, ptype);
+        mesh_unbind_sock_slot(&sk_key, MESH_SLOT_ENVOY, (__u64)sk, pid_tgid, ptype);
         return 0;
     }
     if (!mesh_is_hbone_port(sk_key.tuple.sport, sk_key.tuple.dport)) {
         return 0;
     }
-    mesh_unbind_sock_slot(&sk_key, MESH_DIR_TX, pid_tgid, ptype);
-    mesh_unbind_sock_slot(&sk_key, MESH_DIR_RX, pid_tgid, ptype);
+    // An HBONE socket with no TX index never sealed a record or lost its entry to LRU
+    // eviction; the latter leaves the TX handle bound to this tuple.
+    if (!mesh_unbind_sock_slot(&sk_key, MESH_DIR_TX, (__u64)sk, pid_tgid, ptype)) {
+        mesh_bump_stat(MESH_STAT_SOCK_CLOSE_UNINDEXED);
+    }
+    mesh_unbind_sock_slot(&sk_key, MESH_DIR_RX, (__u64)sk, pid_tgid, ptype);
     return 0;
 }
 

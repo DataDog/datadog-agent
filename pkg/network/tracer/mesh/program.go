@@ -42,7 +42,7 @@ const (
 	defaultRingBufferSize = 8 * 1024 * 1024 // 8 MiB
 	defaultChannelSize    = 4096
 	defaultScanInterval   = 30 * time.Second
-	bpfStatCount          = 18
+	bpfStatCount          = 19
 )
 
 // CaptureConfig configures the eBPF mesh capture manager.
@@ -448,23 +448,24 @@ func (cm *CaptureManager) Stats() BPFStats {
 		}
 	}
 	return BPFStats{
-		EventsEmitted:     vals[0],
-		EventsDropped:     vals[1],
-		BindEventsEmitted: vals[2],
-		CloseEvents:       vals[3],
-		EnvoyRead:         vals[4],
-		EnvoyWrite:        vals[5],
-		EnvoyBound:        vals[6],
-		EnvoyUnbound:      vals[7],
-		ZtunnelSeal:       vals[8],
-		ZtunnelScatter:    vals[9],
-		ZtunnelOpen:       vals[10],
-		ZtunnelBound:      vals[11],
-		ZtunnelUnbound:    vals[12],
-		TxFPMatched:       vals[13],
-		RxFPMatched:       vals[14],
-		Truncated:         vals[15],
-		HandleRebinds:     vals[16],
-		SockCloseUnbinds:  vals[17],
+		EventsEmitted:      vals[0],
+		EventsDropped:      vals[1],
+		BindEventsEmitted:  vals[2],
+		CloseEvents:        vals[3],
+		EnvoyRead:          vals[4],
+		EnvoyWrite:         vals[5],
+		EnvoyBound:         vals[6],
+		EnvoyUnbound:       vals[7],
+		ZtunnelSeal:        vals[8],
+		ZtunnelScatter:     vals[9],
+		ZtunnelOpen:        vals[10],
+		ZtunnelBound:       vals[11],
+		ZtunnelUnbound:     vals[12],
+		TxFPMatched:        vals[13],
+		RxFPMatched:        vals[14],
+		Truncated:          vals[15],
+		HandleRebinds:      vals[16],
+		SockCloseUnbinds:   vals[17],
+		SockCloseUnindexed: vals[18],
 	}
 }

@@ -174,8 +174,11 @@ func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
 }
 
 func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
-	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	delete(d.pending, hk)
+	// A socket close only ends the handle's old binding: anything pending on the handle
+	// was sealed after the kernel unbound it, so it belongs to the next connection.
+	if (hdr.Flags & mesh.FlagSockClose) == 0 {
+		delete(d.pending, handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr})
+	}
 
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
 		return

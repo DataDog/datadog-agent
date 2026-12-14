@@ -17,7 +17,11 @@ BPF_ARRAY_MAP(mesh_stats, __u64, MESH_STAT_MAX)
 BPF_LRU_MAP(mesh_handle_tuples, mesh_handle_key_t, conn_tuple_t, 65536)
 
 // Socket -> handle reverse index, used to drop bindings when the socket closes.
-BPF_LRU_MAP(mesh_sock_handles, mesh_sock_handle_key_t, mesh_handle_key_t, 65536)
+// Sized like mesh_handle_tuples; about 9 MiB of locked memory (~128 B per element plus
+// buckets). Common LRU on purpose: BPF_F_NO_COMMON_LRU splits capacity per CPU and
+// evicts sooner. An evicted entry leaves its handle bound after close (see
+// MESH_STAT_SOCK_CLOSE_UNINDEXED).
+BPF_LRU_MAP(mesh_sock_handles, mesh_sock_handle_key_t, mesh_sock_handle_t, 65536)
 
 // Per-TID in-flight call stashes (cleaned up on return or sched_process_exit).
 BPF_HASH_MAP(mesh_envoy_calls, __u64, mesh_envoy_call_t, 16384)
@@ -27,7 +31,7 @@ BPF_HASH_MAP(mesh_tcp_recv_calls, __u64, mesh_tcp_recv_call_t, 16384)
 
 // Short-lived ztunnel TLS 1.3 ciphertext fingerprint -> ctx/tuple correlation maps.
 BPF_LRU_MAP(mesh_tx_fp_to_handle, mesh_fp_key_t, mesh_handle_key_t, 16384)
-BPF_LRU_MAP(mesh_rx_fp_to_tuple, mesh_fp_key_t, conn_tuple_t, 16384)
+BPF_LRU_MAP(mesh_rx_fp_to_tuple, mesh_fp_key_t, mesh_rx_fp_val_t, 16384)
 
 static __always_inline void mesh_bump_stat(__u32 idx) {
     __u64 *val = bpf_map_lookup_elem(&mesh_stats, &idx);
@@ -45,35 +49,48 @@ static __always_inline bool mesh_tuple_same_conn(const conn_tuple_t *a, const co
 }
 
 // Binds a handle to the live connection's tuple. Replaces a binding that points at a
-// different socket (handle address reused after a close we did not observe).
-// Returns true when the binding was created or changed.
-static __always_inline bool mesh_bind_handle(const mesh_handle_key_t *hk, const conn_tuple_t *tuple, __u8 slot) {
+// different socket (handle address reused after a close we did not observe), and
+// records (tuple, slot) -> (handle, sk) so tcp_close can drop it.
+// Returns true when the tuple binding was created or changed.
+static __always_inline bool mesh_bind_handle(const mesh_handle_key_t *hk, const conn_tuple_t *tuple, __u8 slot, __u64 sk) {
+    bool changed = true;
     conn_tuple_t *cur = bpf_map_lookup_elem(&mesh_handle_tuples, hk);
     if (cur) {
         if (mesh_tuple_same_conn(cur, tuple)) {
-            return false;
+            changed = false;
+        } else {
+            mesh_bump_stat(MESH_STAT_HANDLE_REBIND);
         }
-        mesh_bump_stat(MESH_STAT_HANDLE_REBIND);
     }
-    bpf_map_update_elem(&mesh_handle_tuples, hk, tuple, BPF_ANY);
+    if (changed) {
+        bpf_map_update_elem(&mesh_handle_tuples, hk, tuple, BPF_ANY);
+    }
 
     mesh_sock_handle_key_t sk_key = {};
     sk_key.tuple = *tuple;
     sk_key.tuple.pid = 0;
     sk_key.slot = slot;
 
-    // One live handle per socket and slot: a new one (e.g. after a TLS 1.3 KeyUpdate)
-    // supersedes the old, which would otherwise keep this tuple after the socket closes.
-    mesh_handle_key_t *prev = bpf_map_lookup_elem(&mesh_sock_handles, &sk_key);
-    if (prev && (prev->handle_ptr != hk->handle_ptr || prev->tgid != hk->tgid)) {
-        mesh_handle_key_t old = *prev;
-        conn_tuple_t *old_tuple = bpf_map_lookup_elem(&mesh_handle_tuples, &old);
-        if (old_tuple && mesh_tuple_same_conn(old_tuple, tuple)) {
-            bpf_map_delete_elem(&mesh_handle_tuples, &old);
+    mesh_sock_handle_t *prev = bpf_map_lookup_elem(&mesh_sock_handles, &sk_key);
+    if (prev) {
+        if (prev->hk.handle_ptr == hk->handle_ptr && prev->hk.tgid == hk->tgid) {
+            if (prev->sk == sk) {
+                return changed;
+            }
+            // Same handle on a newer socket with the same tuple: refresh sk below.
+        } else {
+            // One live handle per socket and slot: a new one (e.g. after a TLS 1.3
+            // KeyUpdate) supersedes the old, which would otherwise keep this tuple.
+            mesh_handle_key_t old = prev->hk;
+            conn_tuple_t *old_tuple = bpf_map_lookup_elem(&mesh_handle_tuples, &old);
+            if (old_tuple && mesh_tuple_same_conn(old_tuple, tuple)) {
+                bpf_map_delete_elem(&mesh_handle_tuples, &old);
+            }
         }
     }
-    bpf_map_update_elem(&mesh_sock_handles, &sk_key, hk, BPF_ANY);
-    return true;
+    mesh_sock_handle_t val = { .hk = *hk, .sk = sk };
+    bpf_map_update_elem(&mesh_sock_handles, &sk_key, &val, BPF_ANY);
+    return changed;
 }
 
 static __always_inline __u8 mesh_lookup_proxy_type(__u32 tgid) {

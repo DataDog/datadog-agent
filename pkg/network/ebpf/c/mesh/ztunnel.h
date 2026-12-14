@@ -254,11 +254,11 @@ int uprobe__mesh_aead_open(struct pt_regs *ctx) {
         mesh_fp_key_t fp = {};
         mesh_copy_ad(fp.bytes, ad);
         if (bpf_probe_read_user(fp.bytes + 5, 11, in_ptr) == 0) {
-            conn_tuple_t *tp = bpf_map_lookup_elem(&mesh_rx_fp_to_tuple, &fp);
-            if (tp) {
-                conn_tuple_t matched = *tp;
+            mesh_rx_fp_val_t *fv = bpf_map_lookup_elem(&mesh_rx_fp_to_tuple, &fp);
+            if (fv) {
+                mesh_rx_fp_val_t matched = *fv;
                 bpf_map_delete_elem(&mesh_rx_fp_to_tuple, &fp);
-                if (mesh_bind_handle(&hk, &matched, MESH_DIR_RX)) {
+                if (mesh_bind_handle(&hk, &matched.tuple, MESH_DIR_RX, matched.sk)) {
                     mesh_bump_stat(MESH_STAT_RX_FP_MATCHED);
                 }
             }

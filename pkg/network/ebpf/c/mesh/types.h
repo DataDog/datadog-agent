@@ -65,7 +65,8 @@ typedef enum {
     MESH_STAT_TRUNCATED           = 15,
     MESH_STAT_HANDLE_REBIND       = 16,
     MESH_STAT_SOCK_CLOSE_UNBIND   = 17,
-    MESH_STAT_MAX                 = 18,
+    MESH_STAT_SOCK_CLOSE_UNINDEXED = 18,
+    MESH_STAT_MAX                 = 19,
 } mesh_stat_idx_t;
 
 // Naturally 8-byte aligned header (88 bytes) preceding payload in ringbuf events.
@@ -98,6 +99,13 @@ typedef struct {
     __u8 _pad[7];
 } mesh_sock_handle_key_t;
 
+// The handle bound on a socket, plus the struct sock* so a late tcp_close on a dead
+// socket cannot unbind a newer socket that has the same tuple.
+typedef struct {
+    mesh_handle_key_t hk;
+    __u64 sk;
+} mesh_sock_handle_t;
+
 #define MESH_SLOT_ENVOY 0
 
 typedef struct {
@@ -105,8 +113,14 @@ typedef struct {
 } mesh_fp_key_t;
 
 typedef struct {
+    conn_tuple_t tuple;
+    __u64 sk;
+} mesh_rx_fp_val_t;
+
+typedef struct {
     __u64 ssl_ptr;
     __u64 buf_ptr;
+    __u64 bound_sk; // socket already bound during this call
     __u32 func;
     __u32 _pad;
 } mesh_envoy_call_t;
@@ -130,6 +144,7 @@ typedef struct {
 
 typedef struct {
     conn_tuple_t tuple;
+    __u64 sk;
     __u64 buf0;
     __u64 len0;
     __u64 buf1;

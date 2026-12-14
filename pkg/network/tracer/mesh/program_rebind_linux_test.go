@@ -93,31 +93,73 @@ int SSL_shutdown(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); return 1
 __attribute__((noinline))
 void SSL_free(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); }
 
+// Reconnects to the listener from the given local port, while an earlier socket that
+// used it may still be open.
+static void open_conn_from(int *cli, int *peer, uint16_t port) {
+	*cli = socket(AF_INET, SOCK_STREAM, 0);
+	int one = 1;
+	setsockopt(*cli, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	struct sockaddr_in laddr = {0};
+	laddr.sin_family = AF_INET;
+	laddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	laddr.sin_port = htons(port);
+	if (bind(*cli, (struct sockaddr *)&laddr, sizeof(laddr)) != 0) exit(6);
+	if (connect(*cli, (struct sockaddr *)&srv_addr, sizeof(srv_addr)) != 0) exit(7);
+	*peer = accept(srv, NULL, NULL);
+	if (*peer < 0) exit(8);
+}
+
+static void ssl_write_on(fake_ssl_t *ssl, int cli, int peer, const char *msg) {
+	char tmp[64];
+	ssl->fd = cli;
+	int n = (int)strlen(msg);
+	SSL_write(ssl, msg, n);
+	recv(peer, tmp, (size_t)n, 0);
+}
+
 int main(void) {
 	// One SSL* address reused by a second connection without SSL_shutdown/SSL_free.
-	fake_ssl_t ssl = { .fd = -1 };
+	fake_ssl_t ssl = { .fd = -1 }, ssl_m = { .fd = -1 }, ssl1 = { .fd = -1 }, ssl2 = { .fd = -1 };
 	setup_listener();
-	int cli_a, peer_a, cli_b, peer_b;
+	int cli_a, peer_a, cli_b, peer_b, cli_m, peer_m;
 	uint16_t sport_a = open_conn(&cli_a, &peer_a);
 	uint16_t sport_b = open_conn(&cli_b, &peer_b);
+	open_conn(&cli_m, &peer_m);
 	printf("READY %u %u %u\n", sport_a, sport_b, ntohs(srv_addr.sin_port));
 	fflush(stdout);
 	wait_go();
 
-	char tmp[64];
-	ssl.fd = cli_a;
-	SSL_write(&ssl, "ENVOY_ON_A", 10);
-	recv(peer_a, tmp, 10, 0);
+	ssl_write_on(&ssl, cli_a, peer_a, "ENVOY_ON_A");
+	ssl_write_on(&ssl, cli_b, peer_b, "ENVOY_ON_B");
 
-	ssl.fd = cli_b;
-	SSL_write(&ssl, "ENVOY_ON_B", 10);
-	recv(peer_b, tmp, 10, 0);
+	// A closes first while its index still names the SSL* now bound to B: B stays bound.
+	close(cli_a);
+	close(peer_a);
+	ssl_write_on(&ssl_m, cli_m, peer_m, "MARKER_A_CLOSED");
 
 	// Socket closes with no SSL_free: tcp_close must drop the binding.
 	close(cli_b);
 	close(peer_b);
-	close(cli_a);
-	close(peer_a);
+
+	// S1 is reset but its fd stays open; S2 reconnects on the same 4-tuple. The late
+	// close of S1 must not unbind S2.
+	int cli_s1, peer_s1, cli_s2, peer_s2;
+	uint16_t sport_s = open_conn(&cli_s1, &peer_s1);
+	ssl_write_on(&ssl1, cli_s1, peer_s1, "LATE_ON_S1");
+	struct linger lg = { .l_onoff = 1, .l_linger = 0 };
+	setsockopt(peer_s1, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+	close(peer_s1);
+	char tmp[16];
+	while (recv(cli_s1, tmp, sizeof(tmp), 0) > 0) {}
+	open_conn_from(&cli_s2, &peer_s2, sport_s);
+	ssl_write_on(&ssl2, cli_s2, peer_s2, "LATE_ON_S2");
+	close(cli_s1);
+	ssl_write_on(&ssl2, cli_s2, peer_s2, "MARKER_S1_CLOSED");
+	close(cli_s2);
+	close(peer_s2);
+
+	close(cli_m);
+	close(peer_m);
 	close(srv);
 	return 0;
 }
@@ -198,7 +240,8 @@ int main(void) {
 	recv_open(&rx_ctx, cli_a, peer_a, "ZT_RX_ON_A\x17");
 	recv_open(&rx_ctx, cli_b, peer_b, "ZT_RX_ON_B\x17");
 
-	// TX: ctx bound to A, A closes without close_notify, ctx reused on B.
+	// TX: ctx bound to A, A closes without close_notify, ctx reused on B. Closing A must
+	// leave rx_ctx (now bound to B) alone; TX_ON_B1 marks that point in the stream.
 	seal_send(&tx_ctx, cli_a, peer_a, "ZT_TX_ON_A\x17");
 	close(cli_a);
 	close(peer_a);
@@ -303,8 +346,16 @@ func TestCaptureManagerEnvoyHandleReuse(t *testing.T) {
 
 	pid, sportA, sportB := runReuseMock(t, cm, pm, binPath, ProxyTypeEnvoy, 8)
 
-	require.Eventually(t, func() bool {
-		var gotA, gotB, gotSockClose bool
+	type envoyReuseState struct {
+		A, B, BClosedAfterMarker, S2Bound, S2ClosedAfterMarker bool
+		// A socket close that unbound a live socket: these must stay false.
+		BClosedEarly, S2ClosedEarly bool
+	}
+	check := func() envoyReuseState {
+		var st envoyReuseState
+		var markerA, markerS1 bool
+		var sportS uint16
+		var s2Handle uint64
 		for _, ev := range rec.snapshot() {
 			if ev.Header.Pid != pid {
 				continue
@@ -313,22 +364,69 @@ func TestCaptureManagerEnvoyHandleReuse(t *testing.T) {
 			case EventTypeData:
 				switch string(ev.Payload) {
 				case "ENVOY_ON_A":
-					gotA = boundToSport(ev, sportA)
+					st.A = boundToSport(ev, sportA)
 				case "ENVOY_ON_B":
-					gotB = boundToSport(ev, sportB)
+					st.B = boundToSport(ev, sportB)
+				case "MARKER_A_CLOSED":
+					markerA = true
+				case "LATE_ON_S1":
+					sportS = ev.Header.Tuple.ToConnKey().Sport
+				case "LATE_ON_S2":
+					s2Handle = ev.Header.HandlePtr
+				case "MARKER_S1_CLOSED":
+					markerS1 = true
+					st.S2Bound = sportS != 0 && boundToSport(ev, sportS)
 				}
 			case EventTypeClose:
-				if (ev.Header.Flags&FlagSockClose) != 0 && boundToSport(ev, sportB) {
-					gotSockClose = true
+				if (ev.Header.Flags & FlagSockClose) == 0 {
+					continue
+				}
+				if boundToSport(ev, sportB) {
+					if markerA {
+						st.BClosedAfterMarker = true
+					} else {
+						st.BClosedEarly = true
+					}
+				}
+				if s2Handle != 0 && ev.Header.HandlePtr == s2Handle {
+					if markerS1 {
+						st.S2ClosedAfterMarker = true
+					} else {
+						st.S2ClosedEarly = true
+					}
 				}
 			}
 		}
-		return gotA && gotB && gotSockClose
+		return st
+	}
+	ok := assert.Eventually(t, func() bool {
+		st := check()
+		return st.A && st.B && st.BClosedAfterMarker && st.S2Bound && st.S2ClosedAfterMarker
 	}, 5*time.Second, 25*time.Millisecond, "reused SSL* must follow the live socket and unbind on tcp_close")
+	st := check()
+	if !ok {
+		t.Logf("state: %+v (sport A=%d B=%d)", st, sportA, sportB)
+		logEvents(t, rec, pid)
+		t.FailNow()
+	}
+	assert.False(t, st.BClosedEarly, "closing A must not unbind the SSL* now bound to B")
+	assert.False(t, st.S2ClosedEarly, "a late close of reset S1 must not unbind S2 on the same tuple")
 
 	stats := cm.Stats()
 	assert.GreaterOrEqual(t, stats.HandleRebinds, uint64(1))
 	assert.GreaterOrEqual(t, stats.SockCloseUnbinds, uint64(1))
+}
+
+func logEvents(t *testing.T, rec *eventRecorder, pid uint32) {
+	t.Helper()
+	for _, ev := range rec.snapshot() {
+		if ev.Header.Pid != pid {
+			continue
+		}
+		t.Logf("event type=%d dir=%d flags=%#x handle=%#x sport=%d dport=%d payload=%q",
+			ev.Header.EventType, ev.Header.Dir, ev.Header.Flags, ev.Header.HandlePtr,
+			ev.Header.Tuple.Sport, ev.Header.Tuple.Dport, ev.Payload)
+	}
 }
 
 func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
@@ -354,10 +452,13 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 
 	type ztunnelReuseState struct {
 		RxA, RxB, TxClosedA, TxBindB, TxB2, KeyUpdateB bool
+		// Closing A unbound rx_ctx while it was bound to B: must stay false.
+		RxBClosedEarly bool
 	}
 	check := func() ztunnelReuseState {
 		var st ztunnelReuseState
 		var txCtx uint64
+		var markerB1 bool
 		for _, ev := range rec.snapshot() {
 			if ev.Header.Pid != pid {
 				continue
@@ -371,6 +472,8 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 					st.RxB = boundToSport(ev, sportB)
 				case "ZT_TX_ON_A":
 					txCtx = ev.Header.HandlePtr
+				case "ZT_TX_ON_B1":
+					markerB1 = true
 				case "ZT_TX_ON_B2":
 					st.TxB2 = boundToSport(ev, sportB)
 				case "ZT_KU1_ON_B2":
@@ -380,6 +483,9 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 			case EventTypeClose:
 				if (ev.Header.Flags&FlagSockClose) != 0 && ev.Header.Dir == DirectionTX && boundToSport(ev, sportA) {
 					st.TxClosedA = true
+				}
+				if (ev.Header.Flags&FlagSockClose) != 0 && ev.Header.Dir == DirectionRX && boundToSport(ev, sportB) && !markerB1 {
+					st.RxBClosedEarly = true
 				}
 			case EventTypeBind:
 				if txCtx != 0 && ev.Header.HandlePtr == txCtx && boundToSport(ev, sportB) {
@@ -396,16 +502,10 @@ func TestCaptureManagerZtunnelHandleReuse(t *testing.T) {
 	if !ok {
 		t.Logf("state: %+v (sport A=%d B=%d)", check(), sportA, sportB)
 		t.Logf("stats: %+v", cm.Stats())
-		for _, ev := range rec.snapshot() {
-			if ev.Header.Pid != pid {
-				continue
-			}
-			t.Logf("event type=%d dir=%d flags=%#x handle=%#x sport=%d dport=%d payload=%q",
-				ev.Header.EventType, ev.Header.Dir, ev.Header.Flags, ev.Header.HandlePtr,
-				ev.Header.Tuple.Sport, ev.Header.Tuple.Dport, ev.Payload)
-		}
+		logEvents(t, rec, pid)
 		t.FailNow()
 	}
+	assert.False(t, check().RxBClosedEarly, "closing A must not unbind the RX ctx now bound to B")
 
 	stats := cm.Stats()
 	assert.GreaterOrEqual(t, stats.HandleRebinds, uint64(1))

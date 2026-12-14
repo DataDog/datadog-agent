@@ -1,6 +1,8 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//bazel/rules/ebpf:ebpf.bzl", "ebpf_program_suite")
 
+exports_files(["types.h"])
+
 cc_library(
     name = "ebpf_c_network_mesh",
     hdrs = glob(["*.h"]),
