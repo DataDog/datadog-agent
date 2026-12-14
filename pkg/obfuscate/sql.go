@@ -66,6 +66,11 @@ func (f *metadataFinderFilter) Filter(token, lastToken TokenKind, buffer []byte)
 				// query like SELECT * FROM (SELECT ...)
 				break
 			}
+			if token != ID && token != DoubleQuotedString {
+				// not an identifier but a literal, e.g. IS DISTINCT FROM 'x' or
+				// TRIM(... FROM 'x'), whose quotes the tokenizer has already stripped
+				break
+			}
 			fallthrough
 		case Update, Into:
 			// UPDATE [tableName]
