@@ -54,21 +54,31 @@ type cacheOptions struct {
 	On      bool
 	Statsd  StatsClient
 	MaxSize int64
+	Log     FullLogger
 }
 
 // newMeasuredCache returns a new measuredCache.
 func newMeasuredCache(opts cacheOptions) *measuredCache {
-	if !opts.On || opts.MaxSize <= 0 {
+	if !opts.On {
 		// a nil *ristretto.Cache is a no-op cache
 		return &measuredCache{}
 	}
+	if opts.MaxSize <= 0 {
+		opts.Log.Warnf("Obfuscation query cache disabled: max_size must be positive, got %d", opts.MaxSize)
+		return &measuredCache{}
+	}
+	// Assuming the minimum query size is 10 bytes , the maximum number of queries
+	// that can be stored is calculated as opts.MaxSize / (10 + 320).
+	// The 320 bytes is the fixed size of the ObfuscatedQuery struct which is stored in the cache.
+	// Multiplying this maximum number by 10 (opts.MaxSize / 330 * 10) as per the ristretto documentation.
+	numCounters := opts.MaxSize / 330 * 10
+	if numCounters < 1 {
+		opts.Log.Warnf("Obfuscation query cache max_size %d is below the 330 bytes needed to hold a single query, using the minimum number of counters", opts.MaxSize)
+		numCounters = 1
+	}
 	cfg := &ristretto.Config{
-		MaxCost: opts.MaxSize,
-		// Assuming the minimum query size is 10 bytes , the maximum number of queries
-		// that can be stored is calculated as opts.MaxSize / (10 + 320).
-		// The 320 bytes is the fixed size of the ObfuscatedQuery struct which is stored in the cache.
-		// Multiplying this maximum number by 10 (opts.MaxSize / 330 * 10) as per the ristretto documentation.
-		NumCounters: max(opts.MaxSize/330*10, 1),
+		MaxCost:     opts.MaxSize,
+		NumCounters: numCounters,
 		BufferItems: 64,   // default recommended value
 		Metrics:     true, // enable hit/miss counters
 	}
