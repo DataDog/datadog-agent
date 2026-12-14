@@ -72,6 +72,7 @@ func main() {
 	}
 	rootCmd.AddCommand(fsCmd)
 
+	var dockerStrategy string
 	var dockerCmd = &cobra.Command{
 		Use:  "docker",
 		Args: cobra.MinimumNArgs(1),
@@ -81,9 +82,10 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return runScanDocker(imageMeta, analyzers, fast, usageIndex)
+			return runScanDocker(imageMeta, analyzers, fast, dockerStrategy, usageIndex)
 		},
 	}
+	dockerCmd.Flags().StringVar(&dockerStrategy, "strategy", "image", "strategy to use (overlayfs or image)")
 	rootCmd.AddCommand(dockerCmd)
 
 	var containerdStrategy string
