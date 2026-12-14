@@ -142,7 +142,11 @@ writable and executable when custom services are present (so `noexec` mounts fal
 `dd-procmgrd` removes it on a graceful stop when its parent is owned by the daemon user or
 `root` and is private or sticky (for example, a sticky `/tmp`). On a non-sticky `emptyDir`
 `/tmp`, a non-sticky group-writable fallback parent (such as the image's `/var/run/s6`), or
-after a `SIGKILL`, it stays until the filesystem or volume is removed.
+after a `SIGKILL`, it stays until the filesystem or volume is removed. When running as `root`
+(including with `--read-only`), keep `/tmp` or `TMPDIR` on a root-owned sticky writable mount
+(executable for custom services) so staging does not fall back to the `dd-agent`-owned
+`/var/run/s6` or `/opt/datadog-agent/run` volumes, where a process running as `dd-agent` could
+rename the staged directory.
 
 ### Cont-init scripts
 

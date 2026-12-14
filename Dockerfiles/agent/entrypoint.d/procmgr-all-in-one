@@ -204,7 +204,7 @@ stage_for_configs() {
         stage_writable "$1"
         return
     fi
-    chmod 0755 -- "$1" 2>/dev/null && stage_executes "$1"
+    stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null
 }
 is_valid_process_name() {
     local LC_ALL=C
@@ -283,7 +283,8 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
     # would abort startup on the shipped catalog, which has no .yml file.
     for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do
         [[ -f "$catalog_yaml" ]] || continue
-        cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}"
+        (umask 077 && cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}")
+        chmod 0600 -- "$processes_dir/${catalog_yaml##*/}"
     done
     for shipped in "${shipped_down[@]}"; do
         read -r -a catalog_stems <<<"$(shipped_catalog_stems "$shipped")"
@@ -330,7 +331,7 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
             # Links inside the service are kept as links, so one pointing at a large or stalled tree is
             # not copied. -H still follows a service directory that is itself a link. run is replaced by
             # a dereferenced copy, so chmod 0755 never reaches the source.
-            if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod u+rwX -- "$stage" \
+            if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod -R u+rwX -- "$stage" \
                 || ! rm -f "$stage/run" || ! cp -L --preserve=mode -- "$service_dir/run" "$stage/run"; then
                 echo "skipping /etc/services.d/$service_name: copy failed" >&2
                 remove_tree "$private_dir" 2>/dev/null || true
@@ -358,7 +359,7 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
             # granted (for example 0777): otherwise an unprivileged process could replace the staged run
             # that the supervisor executes as root. ug-s strips setuid and setgid. The tree leaves the
             # private directory only after all of this.
-            if ! chmod -R u+rwX,go+rX,go-w,ug-s "$stage" || ! chmod 0755 -- "$stage/run"; then
+            if ! chmod -R u+rwX,go+rX,go-w,ug-s -- "$stage" || ! chmod 0755 -- "$stage/run"; then
                 echo "skipping /etc/services.d/$service_name: could not secure the staged copy" >&2
                 remove_tree "$private_dir" 2>/dev/null || true
                 continue
@@ -380,7 +381,9 @@ if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
             fi
             printf '===== ADDING custom service /etc/services.d/%s =====\n' "$service_name"
             # The escaped placeholders stay literal in the file. dd-procmgrd expands them at spawn.
-            cat >"$processes_dir/$service_name.yaml" <<EOF
+            (
+                umask 077
+                cat >"$processes_dir/$service_name.yaml" <<EOF
 description: Custom service /etc/services.d/$service_name
 command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'
 working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'
@@ -394,6 +397,8 @@ stderr: inherit
 env:
   S6_KEEP_ENV: "1"
 EOF
+            )
+            chmod 0600 -- "$processes_dir/$service_name.yaml"
         done
     fi
     export DD_PM_CONFIG_DIR=$processes_dir

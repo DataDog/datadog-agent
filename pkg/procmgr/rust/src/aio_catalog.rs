@@ -870,6 +870,10 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "a custom service runs from a staged copy of its directory that keeps inner links and source modes"
     );
     assert!(
+        script.contains(r#"chmod -R u+rwX -- "$stage""#),
+        "the private copy must grant owner access recursively before find inspects nested directories"
+    );
+    assert!(
         script.contains(r#"cp -L --preserve=mode -- "$service_dir/run" "$stage/run""#),
         "run is a real copy, so its chmod never follows a link into the source"
     );
@@ -1039,11 +1043,11 @@ fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
         "mktemp makes the directory 0700, so the custom-service directory must go through stage_for_configs"
     );
     assert!(
-        script.contains(r#"chmod 0755 -- "$1" 2>/dev/null && stage_executes "$1""#),
-        "a service that drops privileges must be able to search the staged directory"
+        script.contains(r#"stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null"#),
+        "a service that drops privileges must be able to search the staged directory, after the exec probe completes"
     );
     assert!(
-        script.contains(r#"chmod -R u+rwX,go+rX,go-w,ug-s "$stage""#),
+        script.contains(r#"chmod -R u+rwX,go+rX,go-w,ug-s -- "$stage""#),
         "staging must keep the copy owner-writable and strip setuid/setgid bits"
     );
     assert!(
@@ -1582,6 +1586,10 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
     fs::create_dir(&services_d).expect("services.d");
     fs::create_dir(&catalog_src).expect("catalog");
     fs::create_dir(&staging_parent).expect("staging");
+    // World-writable catalog YAML: the staged copy must be locked down to 0600 even under umask 0000.
+    let shipped_yaml = catalog_src.join("shipped.yaml");
+    fs::write(&shipped_yaml, "command: /bin/true\nauto_start: true\n").expect("shipped yaml");
+    fs::set_permissions(&shipped_yaml, fs::Permissions::from_mode(0o666)).expect("chmod 0666");
 
     // Owner-only file (0600) inside an otherwise readable service.
     let private_file_svc = services_d.join("private-file");
@@ -1646,7 +1654,9 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
     let entrypoint = root.path().join("procmgr-all-in-one");
     fs::write(&entrypoint, script).expect("write entrypoint");
 
+    // Run under a permissive umask (0000) to verify staged YAMLs stay 0600.
     let output = Command::new("bash")
+        .args(["-c", "umask 0000; exec bash \"$1\"", "_"])
         .arg(&entrypoint)
         .env_remove("BASH_ENV")
         .env_remove("ENV")
@@ -1729,6 +1739,18 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
         0,
         "staged file must not be group- or other-writable, got {staged_writable:o}"
     );
+    // Staged catalog YAMLs must be 0600 (no group or other access) even under umask 0000.
+    for yaml_name in ["readable.yaml", "shipped.yaml"] {
+        let yaml_mode = fs::metadata(staged_dir.join(yaml_name))
+            .expect("staged yaml")
+            .permissions()
+            .mode();
+        assert_eq!(
+            yaml_mode & 0o077,
+            0,
+            "{yaml_name} must not grant group or other access, got {yaml_mode:o}"
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1952,4 +1974,136 @@ fn procmgr_all_in_one_stages_custom_services_and_loads_catalog() {
     );
     // A colliding custom service must not replace the shipped catalog entry.
     assert_eq!(by_name["existing-proc"].command, "/bin/true");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
+    use nix::unistd::Uid;
+    use std::os::unix::fs::{PermissionsExt, chown};
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    let is_root = Uid::effective().is_root();
+    // Under Bazel's processwrapper-sandbox, TEST_TMPDIR can sit beneath a 0700 _bazel_root
+    // ancestor that uid 65534 cannot traverse. Prefer /tmp when root so nobody can reach it.
+    let root = if is_root {
+        tempfile::tempdir_in("/tmp").unwrap_or_else(|_| tempfile::tempdir().expect("tempdir"))
+    } else {
+        tempfile::tempdir().expect("tempdir")
+    };
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).expect("chmod root");
+    let services_d = root.path().join("services.d");
+    let catalog_src = root.path().join("catalog");
+    let staging_parent = root.path().join("staging");
+    fs::create_dir(&services_d).expect("services.d");
+    fs::create_dir(&catalog_src).expect("catalog");
+    fs::create_dir(&staging_parent).expect("staging");
+    fs::set_permissions(&services_d, fs::Permissions::from_mode(0o755)).expect("chmod services.d");
+    fs::set_permissions(&catalog_src, fs::Permissions::from_mode(0o755))
+        .expect("chmod catalog_src");
+
+    let svc = services_d.join("other-only-nested");
+    fs::create_dir(&svc).expect("service dir");
+    fs::write(svc.join("run"), "#!/bin/sh\nexec /bin/true\n").expect("run");
+    fs::set_permissions(svc.join("run"), fs::Permissions::from_mode(0o755)).expect("chmod run");
+    let nested = svc.join("nested");
+    fs::create_dir(&nested).expect("nested dir");
+    let data = nested.join("data.conf");
+    fs::write(&data, "k=v\n").expect("data");
+
+    // Restore owner permissions before tempdir drops, even if the test panics.
+    struct RestoreTree<'a>(&'a Path, &'a Path, &'a Path);
+    impl Drop for RestoreTree<'_> {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+            let _ = fs::set_permissions(self.1, fs::Permissions::from_mode(0o755));
+            let _ = fs::set_permissions(self.2, fs::Permissions::from_mode(0o644));
+        }
+    }
+    let _restore = RestoreTree(&svc, &nested, &data);
+
+    // Single-UID user namespaces (such as Bazel's linux-sandbox) report uid 0 but reject
+    // uid/gid 65534 with EINVAL, and a private TMPDIR ancestor can block traversal. Probe
+    // before dropping privileges so the test only takes the nobody path where supported.
+    let drop_to_nobody = is_root
+        && Command::new("test")
+            .arg("-x")
+            .arg(root.path())
+            .uid(65534)
+            .gid(65534)
+            .status()
+            .is_ok_and(|status| status.success())
+        && chown(&staging_parent, Some(65534), Some(65534)).is_ok();
+
+    if drop_to_nobody {
+        // Own the source as root with 0055/0044 (zero owner bits, readable/searchable via group
+        // and other bits so inheriting supplementary gid 0 still allows cp to read the source)
+        // and run the entrypoint as nobody (65534). cp --preserve=mode copies nested as owned
+        // by 65534 with mode 0055; without recursive chmod u+rwX on the private copy, find
+        // cannot descend into nested and skips the service.
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o044)).expect("chmod 0044");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o055)).expect("chmod 0055");
+        fs::set_permissions(&staging_parent, fs::Permissions::from_mode(0o700))
+            .expect("chmod staging_parent");
+    } else {
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o444)).expect("chmod 0444");
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+    }
+    // Read-only 0555 service directory must still stage for a non-root caller.
+    fs::set_permissions(&svc, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE
+        .replace("/etc/cont-init.d", "/nonexistent-cont-init-dir")
+        .replace("/etc/services.d", &services_d.to_string_lossy())
+        .replace(
+            "/opt/datadog-agent/processes.d/aio",
+            &catalog_src.to_string_lossy(),
+        )
+        .replace(
+            "exec /opt/datadog-agent/embedded/bin/dd-procmgrd",
+            "printf 'STAGED_DIR=%s\\n' \"$DD_PM_CONFIG_DIR\"; cleanup_dir=\"\"; exit 0",
+        );
+    let entrypoint = root.path().join("procmgr-all-in-one");
+    fs::write(&entrypoint, script).expect("write entrypoint");
+    fs::set_permissions(&entrypoint, fs::Permissions::from_mode(0o755)).expect("chmod entrypoint");
+
+    // Also set a restrictive umask (0077) to verify cp -L --preserve=mode keeps run readable.
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", "umask 0077; exec bash \"$1\"", "_"])
+        .arg(&entrypoint)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env("TMPDIR", &staging_parent);
+    if drop_to_nobody {
+        cmd.uid(65534).gid(65534);
+    }
+    let output = cmd.output().expect("run entrypoint");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "entrypoint failed: {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status.code()
+    );
+    let staged_dir = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("STAGED_DIR="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| panic!("missing STAGED_DIR in stdout:\n{stdout}\nstderr:\n{stderr}"));
+
+    assert!(
+        !stderr.contains("services.d/other-only-nested:"),
+        "service with other-readable/searchable nested dir must not be skipped\nstderr:\n{stderr}"
+    );
+    assert!(
+        staged_dir.join("services/other-only-nested/run").is_file(),
+        "service run file must be staged"
+    );
+    assert!(
+        staged_dir
+            .join("services/other-only-nested/nested/data.conf")
+            .is_file(),
+        "nested file must be staged"
+    );
 }

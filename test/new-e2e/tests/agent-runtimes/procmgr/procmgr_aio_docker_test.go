@@ -932,7 +932,8 @@ func (s *procmgrAIODockerSuite) TestCustomServiceWithContenvRunsWhenS6KeepEnvIsZ
 	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
 set -euo pipefail
 dir=$(mktemp -d)
-mkdir "$dir/service" "$dir/marker"
+mkdir -m 0755 "$dir/service"
+mkdir "$dir/marker"
 cat > "$dir/service/run" <<'EOF'
 #!/usr/bin/with-contenv sh
 printf '%s' "$AIO_CONTENV_VALUE" > /marker/value.tmp
