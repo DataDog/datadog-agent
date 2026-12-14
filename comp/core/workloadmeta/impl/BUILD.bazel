@@ -62,6 +62,7 @@ dd_agent_go_test(
         "//pkg/errors",
         "//pkg/languagedetection/languagemodels",
         "//pkg/util/kubernetes",
+        "//pkg/util/retry",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

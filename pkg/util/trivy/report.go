@@ -50,9 +50,11 @@ type reportOptions struct {
 	fallback        fallback
 
 	// usageIndex builds the usage index of the SBOM, from a scan that started
-	// at scanStart.
+	// at scanStart, of a root that links usr/sbin to bin when mergedSbin is
+	// set.
 	usageIndex bool
 	scanStart  time.Time
+	mergedSbin bool
 }
 
 func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, opts reportOptions) (*Report, error) {
@@ -84,7 +86,7 @@ func newReport(id string, report *types.Report, marshaler cyclonedx.Marshaler, o
 
 	var index *usage.Index
 	if opts.usageIndex {
-		index = buildUsageIndex(report, refs, convertedRef, bom14.GetSerialNumber(), opts.scanStart, time.Now())
+		index = buildUsageIndex(report, refs, convertedRef, bom14.GetSerialNumber(), opts.scanStart, time.Now(), opts.mergedSbin)
 		telemetry.SBOMUsageIndexSize.Observe(float64(index.Size()))
 	}
 

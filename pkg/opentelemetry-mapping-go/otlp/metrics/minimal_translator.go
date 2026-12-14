@@ -156,6 +156,7 @@ func (t *minimalTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})

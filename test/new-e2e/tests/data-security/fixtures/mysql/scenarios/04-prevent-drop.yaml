@@ -1,0 +1,43 @@
+name: prevent-drop
+scan_data:
+  - sub_task_id: mysql-prevent-drop
+    connection:
+      host: 127.0.0.1
+      port: 3306
+      dbname: labdb
+      username: root
+      password: mysql_root_pw
+    entity:
+      platform: mysql
+      database_cluster_name: e2e-cluster
+      database_instance_name: e2e-instance
+      database: labdb
+      schema: labdb
+      table: accounts
+    query: "DROP TABLE accounts"
+    timeout_seconds: 30
+# DDL prepares, then the read-only session refuses it when it runs.
+expected:
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 0
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: e2e-datasec-mysql
+            subTaskId: mysql-prevent-drop
+            status: ERROR
+            failureReason: 'fetching sub task data: running mysql query: MySqlError { ERROR 1792 (25006): Cannot execute statement in a READ ONLY transaction. }'

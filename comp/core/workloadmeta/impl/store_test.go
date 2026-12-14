@@ -27,6 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/errors"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
+	"github.com/DataDog/datadog-agent/pkg/util/retry"
 )
 
 const (
@@ -2212,7 +2213,7 @@ func TestHandleEvents_completeness(t *testing.T) {
 	// Enable Kubernetes and Containerd features to simulate a Kubernetes environment
 	env.SetFeatures(t, env.Kubernetes, env.Containerd)
 
-	s := newWorkloadmetaObject(t)
+	s := newWorkloadmetaWithCollectors(t, &failingCollector{id: "kube_metadata"})
 
 	container := &wmdef.Container{
 		EntityID: wmdef.EntityID{
@@ -2320,6 +2321,89 @@ func TestHandleEvents_completeness(t *testing.T) {
 	}
 
 	assert.Equal(t, expected, actual)
+}
+
+func TestHandleEvents_completenessWithoutKubeMetadataCollector(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaObject(t)
+
+	assert.True(t, s.completeness.isComplete(wmdef.KindKubernetesPod, []wmdef.Source{wmdef.SourceNodeOrchestrator}))
+}
+
+func TestStartCandidates_kubeMetadataRetriableFailureKeepsSource(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaWithCollectors(t, &retryingCollector{failingCollector{id: "kube_metadata"}})
+
+	assert.False(t, s.startCandidates(t.Context()))
+	assert.Empty(t, s.unexpectedSourceCh)
+	assert.False(t, s.completeness.isComplete(wmdef.KindKubernetesPod, []wmdef.Source{wmdef.SourceNodeOrchestrator}))
+}
+
+func TestStartCandidates_kubeMetadataPermanentFailure(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	s := newWorkloadmetaWithCollectors(t, &failingCollector{id: "kube_metadata"})
+
+	kubeletOnlyPod := &wmdef.KubernetesPod{
+		EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesPod, ID: "kubelet-only"},
+	}
+	fullPod := &wmdef.KubernetesPod{
+		EntityID: wmdef.EntityID{Kind: wmdef.KindKubernetesPod, ID: "full"},
+	}
+	s.handleEvents([]wmdef.CollectorEvent{
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceNodeOrchestrator, Entity: kubeletOnlyPod},
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceNodeOrchestrator, Entity: fullPod},
+		{Type: wmdef.EventTypeSet, Source: wmdef.SourceClusterOrchestrator, Entity: fullPod},
+	})
+
+	ch := s.Subscribe(dummySubscriber, wmdef.NormalPriority, nil)
+	var actual []wmdef.EventBundle
+	doneCh := make(chan struct{})
+	go func() {
+		for bundle := range ch {
+			close(bundle.Ch)
+			actual = append(actual, wmdef.EventBundle{Events: bundle.Events})
+		}
+		close(doneCh)
+	}()
+
+	kubeletFilter := wmdef.NewFilterBuilder().SetSource(wmdef.SourceNodeOrchestrator).Build()
+	kubeletCh := s.Subscribe("kubelet-subscriber", wmdef.NormalPriority, kubeletFilter)
+	close((<-kubeletCh).Ch)
+
+	assert.True(t, s.startCandidates(t.Context()))
+	require.Len(t, s.unexpectedSourceCh, 1)
+	s.stopExpectingSource(<-s.unexpectedSourceCh)
+
+	assert.Empty(t, kubeletCh)
+	s.Unsubscribe(kubeletCh)
+	s.Unsubscribe(ch)
+	<-doneCh
+
+	expected := []wmdef.EventBundle{
+		{
+			Events: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: fullPod, IsComplete: true},
+				{Type: wmdef.EventTypeSet, Entity: kubeletOnlyPod, IsComplete: false},
+			},
+		},
+		{
+			Events: []wmdef.Event{
+				{Type: wmdef.EventTypeSet, Entity: kubeletOnlyPod, IsComplete: true},
+			},
+		},
+	}
+	assert.Equal(t, expected, actual)
+}
+
+type retryingCollector struct {
+	failingCollector
+}
+
+func (c *retryingCollector) Start(context.Context, wmdef.Component) error {
+	return &retry.Error{RessourceName: c.id, RetryStatus: retry.FailWillRetry}
 }
 
 // failingCollector is a workloadmeta collector that always fails to start with a

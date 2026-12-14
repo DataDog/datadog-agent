@@ -7,11 +7,14 @@ package packages
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -102,9 +105,8 @@ func postInstallDatadogAgent(ctx HookContext) error {
 
 		// remove the Agent if it is installed
 		// if nothing is installed this will return without an error
-		err = removeAgentIfInstalledAndRestartOnFailure(ctx)
+		err = removeAgentAndRecoverOnFailure(ctx)
 		if err != nil {
-			// failed to remove the Agent
 			return fmt.Errorf("failed to remove Agent: %w", err)
 		}
 
@@ -187,7 +189,7 @@ func preRemoveDatadogAgent(ctx HookContext) (err error) {
 
 	// OCI path: Run MSI to uninstall
 	if !ctx.Upgrade {
-		return removeAgentIfInstalledAndRestartOnFailure(ctx, ctx.WindowsArgs...)
+		return removeAgentAndRecoverOnFailure(ctx, ctx.WindowsArgs...)
 	}
 	return nil
 }
@@ -252,15 +254,34 @@ func preStartExperimentDatadogAgent(_ HookContext) error {
 	// Reject a cross-flavor update before the experiment is recorded or any services
 	// are stopped. The downloader selects the experiment flavor using FIPSMode.
 	// A FIPS installation may otherwise be upgraded with a standard Agent package.
+	// Detailed MSI registration is recorded at the removal boundary instead.
 	if err := checkAgentFlavorForExperiment(env.FIPSMode); err != nil {
 		return fmt.Errorf("cannot start remote update: %w", err)
 	}
-	err := windowsuser.ValidateAgentUserRemoteUpdatePrerequisites(env.MsiParams.AgentUserName)
-	if err != nil {
+	if err := windowsuser.ValidateAgentUserRemoteUpdatePrerequisites(env.MsiParams.AgentUserName); err != nil {
 		return fmt.Errorf("cannot start remote update: %w", err)
 	}
-
 	return nil
+}
+
+// observeAgentMSIInventory adds current-flavor details only for an anomaly.
+// Diagnostic reads must not prevent an MSI operation. No raw registry values,
+// source paths or credentials are included in the snapshot.
+func observeAgentMSIInventory(span *telemetry.Span, phase string, fipsMode bool) {
+	inventory, err := msi.InspectAgentMSIInventory(fipsMode)
+	if err != nil {
+		span.SetTag("msi_registration_"+phase+"_inspection_error", "inventory_unavailable")
+		log.Warnf("Could not inspect Agent MSI registration (%s): %v", phase, err)
+		return
+	}
+	data, err := json.Marshal(inventory)
+	if err != nil {
+		span.SetTag("msi_registration_"+phase+"_inspection_error", "encoding_failed")
+		log.Warnf("Could not encode Agent MSI inventory (%s): %v", phase, err)
+		return
+	}
+	span.SetTag("msi_registration_"+phase+"_products", string(data))
+	log.Warnf("Unusual Agent MSI inventory (%s): %s", phase, data)
 }
 
 // postStartExperimentDatadogAgent stops the watchdog and launches a new process to start the experiment in the background.
@@ -312,7 +333,7 @@ func postStartExperimentDatadogAgentBackground(ctx context.Context) error {
 	// if nothing is installed this will return without an error
 	removeCtx, cancelRemoveCtx := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancelRemoveCtx()
-	err := removeAgentIfInstalledAndRestartOnFailure(removeCtx)
+	err := removeAgentAndRecoverOnFailure(removeCtx)
 	if err != nil {
 		return err
 	}
@@ -395,10 +416,8 @@ func postStopExperimentDatadogAgentBackground(ctx context.Context) (err error) {
 	}
 
 	// remove the Agent
-	err = removeAgentIfInstalledAndRestartOnFailure(ctx)
+	err = removeAgentAndRecoverOnFailure(ctx)
 	if err != nil {
-		// we failed to remove the Agent
-		// we can't do much here
 		return fmt.Errorf("failed to remove Agent: %w", err)
 	}
 
@@ -553,6 +572,7 @@ func installAgentPackage(ctx context.Context, env *env.Env, target string, args 
 		msi.Install(),
 		msi.WithMsiFromPackagePath(target, agentPackage, env.FIPSMode),
 		msi.WithLogFile(logFile),
+		msi.WithAgentInventoryOnError(env.FIPSMode),
 	}
 	// msi.Cmd() places typed properties after raw args on the command line regardless of
 	// option order, so a getenv() fallback (AgentUserName, AgentUserKeepRights) would
@@ -599,60 +619,252 @@ func argsHaveProperty(args []string, property string) bool {
 	return false
 }
 
-func removeProductIfInstalled(ctx context.Context, product string, windowsArgs ...string) (err error) {
-	if msi.IsProductInstalled(product) {
-		span, ctx := telemetry.StartSpanFromContext(ctx, "remove_agent")
-		defer func() {
-			if err != nil {
-				// removal failed, this should rarely happen.
-				// Rollback might have restored the Agent, but we can't be sure.
-				log.Errorf("failed to remove agent: %s", err)
-			}
-			span.Finish(err)
-		}()
-		err := msi.RemoveProduct(ctx, product,
-			msi.WithProperties(map[string]string{"FLEET_INSTALL": "1"}),
-			msi.WithAdditionalArgs(windowsArgs),
-		)
+// uninstallProduct handles the shared Fleet /x properties and telemetry.
+// The caller chooses whether the target comes from an Uninstall name lookup
+// or an already-selected MSI ProductCode.
+func uninstallProduct(ctx context.Context, target msi.MsiexecOption, windowsArgs []string, extra ...msi.MsiexecOption) (err error) {
+	span, ctx := telemetry.StartSpanFromContext(ctx, "remove_agent")
+	defer func() { span.Finish(err) }()
+	options := []msi.MsiexecOption{
+		msi.WithProperties(map[string]string{"FLEET_INSTALL": "1"}),
+		msi.WithAdditionalArgs(windowsArgs),
+	}
+	return msi.RemoveProduct(ctx, target, append(options, extra...)...)
+}
+
+// agentRemovalPlan keeps the read-only MSI state-5 lookup separate from
+// stopping services, invoking msiexec, and reconciling registry entries.
+// An empty installedCodes list is a normal not-installed case, not an anomaly.
+type agentRemovalPlan struct {
+	fipsMode       bool
+	installedCodes []string
+	code           string
+}
+
+// planAgentRemoval chooses at most one installed Agent ProductCode for /x,
+// or none if no Agent MSI reports installed.
+//
+// Uninstall registry entries and MSI's installed-product state can disagree.
+// An MSI bug can also make multiple Agent products report as installed. Running
+// /x for each might work, but it would run our custom actions multiple times
+// and could cause undefined or undesirable behavior.
+//
+// For now, when multiple products report installed, we select one target
+// rather than attempting to uninstall them all. The later reconciliation can
+// unregister another state-5 code after that single successful /x; this is an
+// intentional tradeoff until repeated Agent custom actions can be made safe.
+func planAgentRemoval(fipsMode bool) (agentRemovalPlan, error) {
+	plan := agentRemovalPlan{fipsMode: fipsMode}
+	var err error
+	// Step 1: Collect all installed Agent MSI ProductCodes.
+	plan.installedCodes, err = msi.InstalledAgentProductCodes(fipsMode)
+	if err != nil {
+		return plan, err
+	}
+	// Step 2: Select at most one Agent MSI ProductCode to remove.
+	// Short path: no Agent is installed, or only one code needs removal.
+	switch len(plan.installedCodes) {
+	case 0:
+		return plan, nil // No Agent installed; no /x needed.
+	case 1:
+		plan.code = plan.installedCodes[0]
+		return plan, nil
+	}
+	// Long path: prefer the stable package MSI if it is among the installed codes.
+	// If it is missing, unreadable, or not installed, use version evidence instead.
+	stableCode := ""
+	if filename, findErr := msi.FindAgentMSI(filepath.Join(paths.PackagesPath, agentPackage, "stable"), fipsMode); findErr == nil {
+		stableCode, _ = msi.ReadMSIProductCode(filename)
+	}
+	binaryVersion := ""
+	if executable, executableErr := os.Executable(); executableErr == nil {
+		if info, infoErr := winutil.GetFileVersionInfoStrings(executable); infoErr == nil {
+			binaryVersion = info.FileVersionNumeric
+		}
+	}
+	uninstall, _ := msi.FindUninstallRegistryProductCodes(msi.AgentProductName(fipsMode))
+	plan.code = selectAgentRemovalCode(plan.installedCodes, stableCode, binaryVersion, msi.AgentMSIProductVersion, uninstall)
+	return plan, nil
+}
+
+// compareMSIVersions compares numeric MSI version components, never strings.
+func compareMSIVersions(left, right string) int {
+	l, lOK := parseMSIVersion(left)
+	r, rOK := parseMSIVersion(right)
+	if !lOK || !rOK {
+		return 0
+	}
+	for i := range l {
+		if l[i] < r[i] {
+			return -1
+		}
+		if l[i] > r[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseMSIVersion(version string) ([4]uint64, bool) {
+	var result [4]uint64
+	parts := strings.Split(version, ".")
+	if len(parts) < 3 || len(parts) > 4 {
+		return result, false
+	}
+	for i, part := range parts {
+		number, err := strconv.ParseUint(part, 10, 32)
 		if err != nil {
-			return err
+			return result, false
+		}
+		result[i] = number
+	}
+	return result, true
+}
+
+// selectAgentRemovalCode chooses one /x target when multiple Agent ProductCodes
+// report installed. Prefer the stable package's code if it is installed, then
+// a product whose MSI version matches the running binary, then the highest
+// readable MSI version. Codes are sorted to break version ties deterministically.
+//
+// If no version is readable, prefer the first Uninstall entry whose code is
+// confirmed installed. Only when none matches do we preserve the legacy first
+// Uninstall entry (or skip /x when none exists).
+func selectAgentRemovalCode(codes []string, stableCode, binaryVersion string, productVersion func(string) (string, error), uninstall []*msi.Product) string {
+	for _, code := range codes {
+		if stableCode != "" && strings.EqualFold(code, stableCode) {
+			return code
+		}
+	}
+	ordered := append([]string(nil), codes...)
+	sort.Strings(ordered) // deterministic tie-breaking
+	bestCode, bestVersion := "", ""
+	for _, code := range ordered {
+		v, err := productVersion(code)
+		if err != nil {
+			continue
+		}
+		if _, valid := parseMSIVersion(v); !valid {
+			continue
+		}
+		if _, valid := parseMSIVersion(binaryVersion); valid && compareMSIVersions(v, binaryVersion) == 0 {
+			return code
+		}
+		if bestCode == "" || compareMSIVersions(v, bestVersion) > 0 {
+			bestCode, bestVersion = code, v
+		}
+	}
+	if bestCode != "" {
+		return bestCode
+	}
+	for _, product := range uninstall {
+		guid, err := windows.GUIDFromString(product.Code)
+		if err != nil {
+			continue
+		}
+		for _, code := range codes {
+			if strings.EqualFold(code, guid.String()) {
+				return code
+			}
+		}
+	}
+	if len(uninstall) > 0 {
+		return uninstall[0].Code // Legacy fallback when no Uninstall entry matches an installed product.
+	}
+	return "" // Legacy behavior when no Uninstall entry is available.
+}
+
+// Record one full inventory for unusual removals that did not fail msiexec.
+// Failed /x and /i commands capture their own inventory in the msiexec span.
+func recordAgentRemovalAnomaly(ctx context.Context, plan agentRemovalPlan) {
+	span, _ := telemetry.StartSpanFromContext(ctx, "agent_msi_registration_anomaly")
+	span.SetTag("msi_uninstall_installed_product_codes", strings.Join(plan.installedCodes, ","))
+	if len(plan.installedCodes) > 1 {
+		if plan.code == "" {
+			span.SetTag("msi_uninstall_selection", "no_target")
+		} else {
+			span.SetTag("msi_uninstall_selection", "selected_target")
 		}
 	} else {
-		log.Debugf("%s not installed", product)
+		span.SetTag("msi_uninstall_selection", "single_installed_product")
 	}
-	return nil
+	if plan.code != "" {
+		span.SetTag("msi_uninstall_selected_product_code", plan.code)
+	}
+	observeAgentMSIInventory(span, "after_removal", plan.fipsMode)
+	span.Finish(nil)
 }
 
-func removeAgentIfInstalled(ctx context.Context, windowsArgs ...string) (err error) {
-	// Stop all Datadog Agent services before trying to remove the Agent
-	// This helps reduce the chance that we run into the InstallValidate
-	// delay issue from msi.dll.
-	err = windowssvc.NewWinServiceManager().StopAllAgentServices(ctx)
+// removeAgentAndRecoverOnFailure plans, uninstalls and reconciles the Agent.
+// If stopping services or /x fails, it restarts services. Registration cleanup
+// is best-effort; the caller can proceed with installation or removal.
+func removeAgentAndRecoverOnFailure(ctx context.Context, windowsArgs ...string) (err error) {
+	// Capture MSI settings before uninstalling: /x can erase their registry values.
+	previousEnv := getenv()
+
+	// Step 1: Resolve ambiguous selection before stopping services. A read-only
+	// preflight error must not trigger either recovery path.
+	plan, err := planAgentRemoval(previousEnv.FIPSMode)
 	if err != nil {
+		return err
+	}
+
+	// Service stop or /x failure needs recovery. /x should have rolled back,
+	// so restart services (including after a partial stop).
+	defer func() {
+		if err != nil {
+			if startErr := windowssvc.NewWinServiceManager().StartAgentServices(ctx); startErr != nil {
+				err = errors.Join(err, startErr)
+			}
+		}
+	}()
+
+	// Step 2: Stop all Agent services only after read-only preflight. This helps
+	// avoid the InstallValidate delay in msi.dll. Even a partial stop needs a
+	// restart if the service manager returns an error.
+	if err := windowssvc.NewWinServiceManager().StopAllAgentServices(ctx); err != nil {
 		return fmt.Errorf("failed to stop all Agent services: %w", err)
 	}
-	return removeProductIfInstalled(ctx, msi.AgentProductName(getenv().FIPSMode), windowsArgs...)
-}
 
-func removeAgentIfInstalledAndRestartOnFailure(ctx context.Context, windowsArgs ...string) (err error) {
-	err = removeAgentIfInstalled(ctx, windowsArgs...)
-	if err != nil {
-		// failed to remove existing Agent, try to restart it if we can.
-		// If MSI failed it should rollback to a working state.
-		serviceManager := windowssvc.NewWinServiceManager()
-		startErr := serviceManager.StartAgentServices(ctx)
-		if startErr != nil {
-			err = fmt.Errorf("%w, %w", err, startErr)
+	// Step 3: Run /x at most once. If multiple products report installed but no
+	// target can be selected, preserve the legacy skip of /x and let /i decide.
+	if len(plan.installedCodes) > 1 && plan.code == "" {
+		log.Warnf("Multiple %s MSIs report installed (%s), but no uninstall target could be selected; preserving the legacy skip of /x", msi.AgentProductName(plan.fipsMode), strings.Join(plan.installedCodes, ", "))
+		recordAgentRemovalAnomaly(ctx, plan)
+		return nil // Legacy behavior: no selected Uninstall code means no /x.
+	}
+	if plan.code != "" {
+		if err := uninstallProduct(ctx, msi.WithProductCode(plan.code), windowsArgs,
+			msi.WithAgentInventoryOnError(plan.fipsMode),
+		); err != nil {
+			return err // In particular, do not hide a missing-source 1612.
 		}
-		return err
+		if len(plan.installedCodes) > 1 {
+			recordAgentRemovalAnomaly(ctx, plan)
+		}
+	}
+	// Step 4: A successful /x (or no installed Agent) is the cleanup boundary.
+	// Reconciliation may also unregister a second state-5 product: we deliberately
+	// avoid running /x twice and repeating Agent custom actions. Cleanup is
+	// best-effort: leftover entries may cause an MSI install to fail, but after
+	// removing the Agent we must run an MSI to install the experiment or restore
+	// stable anyway. For explicit removal, finish without reinstalling. Do not
+	// restart services after /x has removed them.
+	cleanup, cleanupErr := msi.CleanAgentRegistration(ctx, plan.fipsMode)
+	if cleanupErr != nil {
+		log.Warnf("Could not reconcile Agent MSI registration after uninstall: %v", cleanupErr)
+	}
+	if cleanup.Repaired > 0 {
+		log.Infof("Removed %d stale Agent MSI registration entries; retained backups at %v", cleanup.Repaired, cleanup.BackupPaths)
 	}
 	return nil
 }
 
 func removeInstallerIfInstalled(ctx context.Context) (err error) {
-	if msi.IsProductInstalled("Datadog Installer") {
-		err := removeProductIfInstalled(ctx, "Datadog Installer")
-		if err != nil {
+	const productName = "Datadog Installer"
+	if msi.IsProductInstalled(productName) {
+		if err := uninstallProduct(ctx, msi.WithProductName(productName), nil); err != nil {
+			// MSI rollback might have restored the Installer, but we cannot be sure.
+			log.Errorf("failed to remove product %s: %s", productName, err)
 			return err
 		}
 		// remove the old installer directory

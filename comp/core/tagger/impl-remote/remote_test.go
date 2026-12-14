@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -109,56 +110,60 @@ func TestNewComponentWithOverride(t *testing.T) {
 	defer server.Close()
 
 	t.Run("auth token getter blocks 2s and succeeds", func(t *testing.T) {
-		start := time.Now()
-		req := Requires{
-			Lc:     compdef.NewTestLifecycle(t),
-			Config: configmock.New(t),
-			Log:    logmock.New(t),
-			Params: tagger.NewRemoteParams(
-				tagger.WithRemoteTarget(func(config.Component) (string, error) { return server.URL, nil }),
-				tagger.WithOverrideTLSConfigGetter(func() (*tls.Config, error) {
-					return &tls.Config{
-						InsecureSkipVerify: true,
-					}, nil
-				}),
-				tagger.WithOverrideAuthTokenGetter(func(_ configmodel.Reader) (string, error) {
-					time.Sleep(2 * time.Second)
-					return "test-token", nil
-				}),
-			),
-			Telemetry: nooptelemetry.GetCompatComponent(),
-			IPC:       ipcComp,
-		}
-		_, err := NewComponent(req)
-		elapsed := time.Since(start)
-		require.NoError(t, err)
-		assert.GreaterOrEqual(t, elapsed, 2*time.Second, "NewComponent should wait for auth token getter")
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			req := Requires{
+				Lc:     compdef.NewTestLifecycle(t),
+				Config: configmock.New(t),
+				Log:    logmock.New(t),
+				Params: tagger.NewRemoteParams(
+					tagger.WithRemoteTarget(func(config.Component) (string, error) { return server.URL, nil }),
+					tagger.WithOverrideTLSConfigGetter(func() (*tls.Config, error) {
+						return &tls.Config{
+							InsecureSkipVerify: true,
+						}, nil
+					}),
+					tagger.WithOverrideAuthTokenGetter(func(_ configmodel.Reader) (string, error) {
+						time.Sleep(2 * time.Second)
+						return "test-token", nil
+					}),
+				),
+				Telemetry: nooptelemetry.GetCompatComponent(),
+				IPC:       ipcComp,
+			}
+			_, err := NewComponent(req)
+			elapsed := time.Since(start)
+			require.NoError(t, err)
+			assert.GreaterOrEqual(t, elapsed, 2*time.Second, "NewComponent should wait for auth token getter")
+		})
 	})
 
 	t.Run("auth token getter blocks >10s and fails", func(t *testing.T) {
-		start := time.Now()
-		req := Requires{
-			Lc:     compdef.NewTestLifecycle(t),
-			Config: configmock.New(t),
-			Log:    logmock.New(t),
-			Params: tagger.NewRemoteParams(
-				tagger.WithRemoteTarget(func(config.Component) (string, error) { return server.URL, nil }),
-				tagger.WithOverrideTLSConfigGetter(func() (*tls.Config, error) {
-					return &tls.Config{
-						InsecureSkipVerify: true,
-					}, nil
-				}),
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			req := Requires{
+				Lc:     compdef.NewTestLifecycle(t),
+				Config: configmock.New(t),
+				Log:    logmock.New(t),
+				Params: tagger.NewRemoteParams(
+					tagger.WithRemoteTarget(func(config.Component) (string, error) { return server.URL, nil }),
+					tagger.WithOverrideTLSConfigGetter(func() (*tls.Config, error) {
+						return &tls.Config{
+							InsecureSkipVerify: true,
+						}, nil
+					}),
 
-				tagger.WithOverrideAuthTokenGetter(func(_ configmodel.Reader) (string, error) {
-					return "", errors.New("auth token getter always fails")
-				})),
-			Telemetry: nooptelemetry.GetCompatComponent(),
-			IPC:       ipcComp,
-		}
-		_, err := NewComponent(req)
-		elapsed := time.Since(start)
-		assert.Error(t, err, "NewComponent should fail if auth token getter blocks too long")
-		assert.GreaterOrEqual(t, elapsed, 10*time.Second, "Should wait at least 10s before failing")
-		assert.Less(t, elapsed, 15*time.Second, "Should not wait excessively long")
+					tagger.WithOverrideAuthTokenGetter(func(_ configmodel.Reader) (string, error) {
+						return "", errors.New("auth token getter always fails")
+					})),
+				Telemetry: nooptelemetry.GetCompatComponent(),
+				IPC:       ipcComp,
+			}
+			_, err := NewComponent(req)
+			elapsed := time.Since(start)
+			assert.Error(t, err, "NewComponent should fail if auth token getter blocks too long")
+			assert.GreaterOrEqual(t, elapsed, 10*time.Second, "Should wait at least 10s before failing")
+			assert.Less(t, elapsed, 15*time.Second, "Should not wait excessively long")
+		})
 	})
 }

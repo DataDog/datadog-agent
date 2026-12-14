@@ -54,6 +54,7 @@ dd_agent_go_test(
         "azure_functions_test.go",
         "consume_host_test.go",
         "consumer_test.go",
+        "container_test.go",
         "dimensions_test.go",
         "expo_bucket_converter_test.go",
         "gcp_serverless_test.go",
