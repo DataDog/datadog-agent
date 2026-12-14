@@ -544,6 +544,102 @@ func TestUnboundedBucketMinMax(t *testing.T) {
 	}
 }
 
+func TestCumulativeHistogramWithoutBuckets(t *testing.T) {
+	ptr := func(f float64) *float64 { return &f }
+	type point struct {
+		count          uint64
+		minVal, maxVal *float64
+	}
+	tests := []struct {
+		name   string
+		points []point
+		// wantCounts holds the count of the sketch each point emits, 0 meaning no sketch.
+		wantCounts []int64
+	}{
+		{
+			name:       "no min or max",
+			points:     []point{{count: 10}, {count: 20}, {count: 35}, {count: 47}},
+			wantCounts: []int64{0, 10, 15, 12},
+		},
+		{
+			name:       "steady rate",
+			points:     []point{{count: 10}, {count: 20}, {count: 30}, {count: 40}},
+			wantCounts: []int64{0, 10, 10, 10},
+		},
+		{
+			name: "min and max",
+			points: []point{
+				{count: 10, minVal: ptr(5), maxVal: ptr(20)},
+				{count: 20, minVal: ptr(3), maxVal: ptr(20)},
+				{count: 35, minVal: ptr(3), maxVal: ptr(40)},
+				{count: 47, minVal: ptr(1), maxVal: ptr(50)},
+			},
+			wantCounts: []int64{0, 10, 15, 12},
+		},
+		{
+			name:       "reset",
+			points:     []point{{count: 10}, {count: 20}, {count: 5}, {count: 12}},
+			wantCounts: []int64{0, 10, 0, 7},
+		},
+	}
+
+	type sketchCounts struct {
+		Timestamp uint64
+		Cnt       int64  // Basic.Cnt
+		Bins      uint64 // total of the bin counts
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTranslator(t, zap.NewNop())
+			consumer := newTestConsumer()
+			var want []sketchCounts
+			for i, pt := range tt.points {
+				md := pmetric.NewMetrics()
+				m := md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()
+				m.SetName("test")
+				m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+				p := m.Histogram().DataPoints().AppendEmpty()
+				ts := pcommon.Timestamp(uint64(i+2) * 1e9)
+				p.SetStartTimestamp(1e9)
+				p.SetTimestamp(ts)
+				p.SetCount(pt.count)
+				p.SetSum(10 * float64(pt.count))
+				if pt.minVal != nil {
+					p.SetMin(*pt.minVal)
+				}
+				if pt.maxVal != nil {
+					p.SetMax(*pt.maxVal)
+				}
+				_, err := tr.MapMetrics(t.Context(), md, &consumer, nil)
+				require.NoError(t, err)
+				if c := tt.wantCounts[i]; c > 0 {
+					want = append(want, sketchCounts{Timestamp: uint64(ts), Cnt: c, Bins: uint64(c)})
+				}
+			}
+
+			var got []sketchCounts
+			for _, sk := range consumer.data.Metrics.Sketches {
+				var bins uint64
+				for _, n := range sk.Counts {
+					bins += uint64(n)
+				}
+				got = append(got, sketchCounts{Timestamp: sk.Timestamp, Cnt: sk.Summary.Cnt, Bins: bins})
+			}
+			assert.Equal(t, want, got)
+
+			// Only the series' .count, .sum, .min and .max are cached, never a synthetic bucket.
+			wantEntries := 2
+			if tt.points[0].minVal != nil {
+				wantEntries++
+			}
+			if tt.points[0].maxVal != nil {
+				wantEntries++
+			}
+			assert.Equal(t, wantEntries, tr.prevPts.cache.cache.ItemCount())
+		})
+	}
+}
+
 // fromGoExpoHisto builds a delta exponential histogram from a go-expohisto.
 // Adapted from https://github.com/open-telemetry/opentelemetry-collector-contrib/commit/a2f9e1
 func fromGoExpoHisto(name string, agg *structure.Histogram[float64], startTime, timeNow time.Time) (md pmetric.Metrics) {
