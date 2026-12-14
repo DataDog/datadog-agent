@@ -251,10 +251,11 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
 // A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them
 // longer, and TLS 1.3 sends them as application data. This length check is the guard that matters: the socket filter
 // reads only a segment's first record, and a TLS 1.2 ChangeCipherSpec rarely starts one (the client's follows
-// ClientKeyExchange, the server's follows NewSessionTicket or, on resumption, the ServerHello), so encrypted_sides is
-// often not set when the sender's records are encrypted. It is a best-effort second guard against ciphertext that
-// happens to start a segment like an alert. offset points at the alert, after the record header, and sender is the
-// TLS_SIDE_* bit of the side that sent it.
+// ClientKeyExchange; the server's follows NewSessionTicket when it issues a ticket, or the ServerHello on resumption,
+// and starts the server's final flight only otherwise). encrypted_sides is then set by the sender's first application
+// data record that starts a segment, and stays clear for a side that never starts one with a record header. It is a
+// best-effort second guard against ciphertext that happens to start a segment like an alert. offset points at the
+// alert, after the record header, and sender is the TLS_SIDE_* bit of the side that sent it.
 static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_wrapper_t *wrapper, __u8 sender) {
     if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
         return;

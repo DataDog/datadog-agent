@@ -869,6 +869,8 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)),
 		tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.CurveP256))))
 	applicationData := []byte{tlsContentApplicationData, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb}
+	// The start of a 16 KiB application data record, as in bulk transfers: the record doesn't fit in its segment.
+	largeApplicationData := append([]byte{tlsContentApplicationData, 0x03, 0x03, 0x40, 0x00}, bytes.Repeat([]byte{0xaa}, 64)...)
 	// handshakeRecord builds a handshake record holding one message of msgType with a zeroed body of bodyLen bytes.
 	handshakeRecord := func(msgType byte, bodyLen int) []byte {
 		rec := []byte{tlsContentHandshake, 0x03, 0x03, 0x00, byte(tlsHandshakeHeaderLen + bodyLen), msgType, 0x00, 0x00, byte(bodyLen)}
@@ -1056,6 +1058,13 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
 			name:     "Alert-After-Sender-Application-Data",
 			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// An application data record larger than its segment marks its sender encrypted too.
+			name: "TLS12-Alert-After-Sender-Large-Application-Data",
+			run: exchange(fromClient(tls12Hello), fromServer(tls12ServerHello), fromServer(largeApplicationData),
+				fromServer(fatalAlert(tlsAlertHandshakeFailure))),
 			validate: expectAlert(0),
 		},
 		{

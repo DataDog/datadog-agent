@@ -192,7 +192,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 
     // Parse the TLS record header once, up front, for both checks below (a second inlined copy costs program size).
     if (encryption_layer_known || app_layer_may_be_tls) {
-        is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr);
+        // On a TLS connection, an application data record is often larger than its segment, which is_tls rejects. Its
+        // header is enough to send it to the TLS server program, which validates it, so that its sender is marked
+        // encrypted even if it never sends a record that fits.
+        is_tls_record = is_tls(skb, skb_info.data_off, skb_info.data_end, &tls_hdr) ||
+            (encryption_layer_known && tls_hdr.content_type == TLS_APPLICATION_DATA);
     }
 
     // Records for the TLS server program: alerts, ChangeCipherSpec records, and each side's first application data
@@ -569,8 +573,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     if (bpf_skb_load_bytes(skb, skb_info.data_off, &tls_hdr, sizeof(tls_hdr)) < 0) {
         return;
     }
-    // The entry program's is_tls validated the record header.
+    // The entry program's is_tls validated the record header, except for application data on a TLS connection, which
+    // it sends here on its content type alone.
     if (tls_hdr.content_type == TLS_APPLICATION_DATA) {
+        if (!is_valid_tls_version(bpf_ntohs(tls_hdr.version))) {
+            return;
+        }
         // Marked even without tags, such as on a connection that started before the tracer, so the entry program stops
         // sending this side's records here. It isn't cleared for a new handshake on a reused tuple, whose alerts are
         // then only closed by a ChangeCipherSpec.
