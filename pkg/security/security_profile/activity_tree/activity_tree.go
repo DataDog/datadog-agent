@@ -1659,6 +1659,9 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 			imageTags[uint64(i)+1] = entry.tag
 		}
 	}
+	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
+	// process cache is looked up once the tree is synced, for the image tags that would really expire.
+	at.SyncLastSeen()
 	if len(filepathsInProcessCache) > 0 {
 		key := ImageProcessKey{ImageName: profileImageName}
 		now := time.Now()
@@ -1666,8 +1669,6 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 			node.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, at.Stats)
 		}
 	}
-	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first
-	at.SyncLastSeen()
 
 	totalEvicted := 0
 	at.ProcessNodes = slices.DeleteFunc(at.ProcessNodes, func(node *ProcessNode) bool {
