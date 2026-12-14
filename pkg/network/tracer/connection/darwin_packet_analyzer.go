@@ -345,7 +345,7 @@ func darwinTLSRecordVersion(data []byte) (uint16, bool) {
 }
 
 func parseDarwinTLSHandshake(data []byte) (tlstags.Tags, bool) {
-	if len(data) < 9 || data[0] != tlsHandshakeRecord {
+	if len(data) < 9 || data[0] != tlsHandshakeRecord || !isDarwinTLSVersion(binary.BigEndian.Uint16(data[1:3])) {
 		return tlstags.Tags{}, false
 	}
 	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
@@ -375,6 +375,9 @@ func parseDarwinClientHello(body []byte) (tlstags.Tags, bool) {
 		return tlstags.Tags{}, false
 	}
 	legacyVersion := binary.BigEndian.Uint16(body[:2])
+	if !isDarwinTLSVersion(legacyVersion) {
+		return tlstags.Tags{}, false
+	}
 	offset := 34
 	sessionLength := int(body[offset])
 	offset++
@@ -439,6 +442,10 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 		return tlstags.Tags{}, false
 	}
 	chosenVersion := binary.BigEndian.Uint16(body[:2])
+	// TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3).
+	if !isDarwinTLSVersion(chosenVersion) || chosenVersion == tls.VersionTLS13 {
+		return tlstags.Tags{}, false
+	}
 	offset := 34
 	sessionLength := int(body[offset])
 	offset++
@@ -448,21 +455,32 @@ func parseDarwinServerHello(body []byte) (tlstags.Tags, bool) {
 	offset += sessionLength
 	cipherSuite := binary.BigEndian.Uint16(body[offset : offset+2])
 	offset += 3 // cipher suite plus compression method
-	var keyExchangeGroup uint16
-	if extensions, ok := darwinTLSExtensions(body, offset); ok {
-		if supported := extensions[tlsSupportedVersion]; len(supported) == 2 {
-			chosenVersion = binary.BigEndian.Uint16(supported)
-		}
-		// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
-		if keyShare := extensions[tlsKeyShare]; len(keyShare) >= 2 {
-			keyExchangeGroup = binary.BigEndian.Uint16(keyShare)
-		}
+	tags := tlstags.Tags{ChosenVersion: chosenVersion, CipherSuite: cipherSuite}
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version in the extensions, and a ServerHello
+	// whose extensions don't parse publishes nothing.
+	if chosenVersion != tls.VersionTLS12 || offset == len(body) {
+		return tags, true
 	}
-	return tlstags.Tags{
-		ChosenVersion:    chosenVersion,
-		CipherSuite:      cipherSuite,
-		KeyExchangeGroup: keyExchangeGroup,
-	}, true
+	extensions, ok := darwinTLSExtensions(body, offset)
+	if !ok {
+		return tlstags.Tags{}, false
+	}
+	if supported, found := extensions[tlsSupportedVersion]; found {
+		// A ServerHello can only select TLS 1.3 here (RFC 8446 Section 4.2.1). Like the socket filter, read the first
+		// two bytes of a longer extension.
+		if len(supported) < 2 || binary.BigEndian.Uint16(supported) != tls.VersionTLS13 {
+			return tlstags.Tags{}, false
+		}
+		tags.ChosenVersion = tls.VersionTLS13
+	}
+	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
+	if keyShare, found := extensions[tlsKeyShare]; found {
+		if len(keyShare) < 2 {
+			return tlstags.Tags{}, false
+		}
+		tags.KeyExchangeGroup = binary.BigEndian.Uint16(keyShare)
+	}
+	return tags, true
 }
 
 func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
@@ -478,7 +496,8 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		return nil, false
 	}
 	extensions := make(map[uint16][]byte)
-	for end := offset + length; offset+4 <= end; {
+	end := offset + length
+	for offset+4 <= end {
 		typ := binary.BigEndian.Uint16(body[offset : offset+2])
 		extensionLength := int(binary.BigEndian.Uint16(body[offset+2 : offset+4]))
 		offset += 4
@@ -488,7 +507,17 @@ func darwinTLSExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
 		extensions[typ] = body[offset : offset+extensionLength]
 		offset += extensionLength
 	}
+	// Bytes left over that can't hold an extension header
+	if offset != end {
+		return nil, false
+	}
 	return extensions, true
+}
+
+// isDarwinTLSVersion reports whether version is SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record format,
+// so a TLS record never carries it.
+func isDarwinTLSVersion(version uint16) bool {
+	return version >= tlstags.VersionSSL30 && version <= tls.VersionTLS13
 }
 
 func offeredDarwinTLSVersion(version uint16) uint8 {
