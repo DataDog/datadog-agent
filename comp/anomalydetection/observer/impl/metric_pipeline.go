@@ -114,6 +114,7 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 	}
 	metricAggregations := map[metrics.MetricType]observer.Aggregate{
 		metrics.GaugeType:          observer.AggregateAverage,
+		metrics.RateType:           observer.AggregateAverage,
 		metrics.CountType:          observer.AggregateSum,
 		metrics.CounterType:        observer.AggregateSum,
 		metrics.MonotonicCountType: observer.AggregateSum,
