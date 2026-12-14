@@ -335,6 +335,7 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 		} else {
 			// written before DNS requests had a base node: the request was seen with its DNS node
 			request.copySeenFrom(&pdn.NodeBase)
+			request.lastAnomalySent = pdn.lastAnomalySent
 		}
 		pdn.Requests = append(pdn.Requests, request)
 	}

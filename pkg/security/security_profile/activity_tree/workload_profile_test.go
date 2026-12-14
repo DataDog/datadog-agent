@@ -791,12 +791,14 @@ var wpActivities = []wpActivity{
 		return &wpFile(pn, "/data/redis").NodeBase
 	}},
 	{"dns", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, _, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
-		return nodes[0]
+		_, pn, _ := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
+		tree.SyncLastSeen() // a DNS node catches up with the last seen of its requests at the sync
+		return &pn.DNSNames["replica.redis.local"].NodeBase
 	}},
 	{"dns request", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, pn, _ := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
-		return &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase
+		_, pn, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
+		require.Same(t, &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase, nodes[0], "the node of a DNS event is its request")
+		return nodes[0]
 	}},
 	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, pn, _ := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
@@ -1602,6 +1604,19 @@ func TestWorkloadProfile_EvictionRemovesOldDirectories(t *testing.T) {
 	assert.NotNil(t, wpFile(redis, "/tmp/alive"))
 }
 
+// The node of a DNS event is its request: each question type has its own last anomaly sent.
+func TestWorkloadProfile_DNSRequestIsTheNodeOfTheEvent(t *testing.T) {
+	tree := newWPTree()
+	_, _, a := wpInsert(t, tree, wpTag1, wpDNS(wpAt(1), "replica.redis.local", 1, wpEntrypoint, wpRedis))
+	_, _, txt := wpInsert(t, tree, wpTag1, wpDNS(wpAt(2), "replica.redis.local", 16, wpEntrypoint, wpRedis))
+	require.NotSame(t, a[0], txt[0], "each question type is its own node")
+	txt[0].RecordAnomalySent(wpAt(3))
+	_, sent := a[0].GetLastAnomalySent()
+	assert.False(t, sent, "an anomaly on the TXT request doesn't start the cooldown of the A request")
+	_, _, again := wpInsert(t, tree, wpTag1, wpDNS(wpAt(4), "replica.redis.local", 16, wpEntrypoint, wpRedis))
+	assert.Same(t, txt[0], again[0])
+}
+
 // A DNS request too old is evicted, a recent one of the same DNS node is kept.
 func TestWorkloadProfile_EvictionRemovesOldDNSRequests(t *testing.T) {
 	tree := newWPTree()
@@ -2343,6 +2358,7 @@ func TestWorkloadProfile_ExampleSecurityProfile(t *testing.T) {
 	for _, e := range wpExampleEvents() {
 		wpInsert(t, tree, e.tag, e.event)
 	}
+	tree.SyncLastSeen() // the tree as the eviction tick and the dumps see it
 
 	expected := `* docker-entrypoint.sh 7.2[t0-t4] 7.4[t5-t6]
   * redis-sentinel 7.2[t4-t4] 7.4[t5-t6]
@@ -2394,6 +2410,7 @@ func TestWorkloadProfile_ExampleProfile(t *testing.T) {
 	for _, e := range wpExampleEvents() {
 		wpInsert(t, tree, e.tag, e.event)
 	}
+	tree.SyncLastSeen()
 	tree.EvictImageTag(wpTag2)
 
 	expected := `* docker-entrypoint.sh 7.2[t0-t4]
