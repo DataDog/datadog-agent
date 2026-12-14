@@ -93,7 +93,7 @@ func testCommandNCM(t *testing.T, rollbackEnabled, lockDatabase bool) {
 			err := run(cfg, cliParams, logger, demux, nil, nil, nil,
 				registrationAutodiscovery{err: stopErr}, nil, nil, nil,
 				option.None[collector.Component](), nil, noopsimpl.NewComponent(),
-				option.None[integrations.Component](), nil, nil, ncmComp, nil)
+				option.None[integrations.Component](), nil, nil, ncmComp, nil, nil)
 			require.ErrorIs(t, err, stopErr)
 
 			loader, err := corechecks.NewGoCheckLoader()
