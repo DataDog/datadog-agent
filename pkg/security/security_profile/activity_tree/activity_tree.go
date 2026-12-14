@@ -325,11 +325,6 @@ func (at *ActivityTree) AppendChild(node *ProcessNode) {
 	node.Parent = at
 }
 
-// AppendImageTagID appends the given image tag
-func (at *ActivityTree) AppendImageTagID(_ uint64, _ time.Time) int64 {
-	return 0
-}
-
 // GetParent returns nil for the ActivityTree
 func (at *ActivityTree) GetParent() ProcessNodeParent {
 	return nil
@@ -686,7 +681,9 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, event *model.Event, imageTagID uint64, generationType NodeGenerationType, dryRun bool, resolvers *resolvers.EBPFResolvers) (bool, []*NodeBase) {
 	switch event.GetEventType() {
 	case model.ExecEventType:
-		node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
+		if !dryRun {
+			node.MatchedRules = model.AppendMatchedRule(node.MatchedRules, event.Rules)
+		}
 		return newProcessNode, nodeList(&node.NodeBase)
 	case model.FileOpenEventType:
 		newEntry, eventNode := node.InsertFileEvent(&event.Open.File, event, imageTagID, generationType, at.Stats, dryRun, at.pathsReducer, resolvers)
@@ -712,7 +709,9 @@ func (at *ActivityTree) insertActivity(node *ProcessNode, newProcessNode bool, e
 		newEntry, eventNode := at.insertMountEvent(event, imageTagID, generationType, resolvers, dryRun)
 		return newEntry, nodeList(eventNode)
 	case model.ExitEventType:
-		node.Process.ExitTime = event.Timestamp
+		if !dryRun {
+			node.Process.ExitTime = event.Timestamp
+		}
 	}
 	return false, nil
 }
@@ -1186,11 +1185,12 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 
 	if childrenCursor != nil {
 		// attach the head of to the last newly inserted child
-		childrenCursor.Children = append(childrenCursor.Children, (*parent.GetChildren())[childIndexToRebase])
+		childrenCursor.AppendChild((*parent.GetChildren())[childIndexToRebase])
 	}
 
 	// rebase the node onto treeToRebaseOnto
 	*newParent.GetChildren() = append(*newParent.GetChildren(), rebaseRoot)
+	rebaseRoot.Parent = newParent
 
 	// break the link between the parent and the node to rebase
 	*parent.GetChildren() = append((*parent.GetChildren())[0:childIndexToRebase], (*parent.GetChildren())[childIndexToRebase+1:]...)
@@ -1605,9 +1605,23 @@ type ImageProcessKey struct {
 	Filepath  string
 }
 
+// SyncLastSeen restores the invariants of the tree: every node carries the image tags of its children, with a last
+// seen at least as recent as theirs. An insertion only refreshes the node of the activity and its process, and a
+// sample refresh only the node it targets, so the last seen of the nodes above them can lag behind until this runs.
+// It runs before any operation that relies on the invariants: the eviction tick and the encoding of the profile.
+func (at *ActivityTree) SyncLastSeen() {
+	for _, root := range at.ProcessNodes {
+		root.syncLastSeen(at.Stats)
+	}
+	if at.UnattributedActivity != nil {
+		at.UnattributedActivity.syncLastSeen(at.Stats)
+	}
+}
+
 // EvictUnusedNodes evicts all nodes that haven't been touched since the given timestamp
 // and returns the total number of nodes evicted
 func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) int {
+	at.SyncLastSeen()
 	totalEvicted := 0
 
 	// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
