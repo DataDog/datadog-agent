@@ -496,18 +496,15 @@ func (h *Host) DialPort(port uint16) (net.Conn, error) {
 }
 
 // DialUnix creates a connection from the remote host to its unix socket at `path`.
-func (h *Host) DialUnix(path string) (net.Conn, error) {
+func (h *Host) DialUnix(ctx context.Context, path string) (net.Conn, error) {
 	h.context.Logf("Creating connection to host unix socket %s", path)
-	protocol := "unix"
-	// TODO add context to host
-	context := context.Background()
-	connection, err := h.client.DialContext(context, protocol, path)
+	connection, err := h.client.DialContext(ctx, "unix", path)
 	if err != nil {
 		err = h.Reconnect()
 		if err != nil {
 			return nil, err
 		}
-		connection, err = h.client.DialContext(context, protocol, path)
+		connection, err = h.client.DialContext(ctx, "unix", path)
 	}
 	return connection, err
 }

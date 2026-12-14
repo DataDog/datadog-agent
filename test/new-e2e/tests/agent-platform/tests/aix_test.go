@@ -210,7 +210,7 @@ func (s *aixFunctionalSuite) TestCustomDogstatsdMetric() {
 	binary.LittleEndian.PutUint32(frame, uint32(len(payload)))
 	copy(frame[4:], payload)
 
-	conn, err := s.Env().RemoteHost.DialUnix(aixDogstatsdStreamSocket)
+	conn, err := s.Env().RemoteHost.DialUnix(s.T().Context(), aixDogstatsdStreamSocket)
 	require.NoError(s.T(), err, "dialing the dogstatsd socket")
 	_, err = conn.Write(frame)
 	require.NoError(s.T(), err, "sending the metric")
