@@ -21,8 +21,9 @@ type Scheduler interface {
 	// Schedule zero or more new configurations.
 	Schedule([]integration.Config)
 
-	// Unschedule zero or more configurations that were previously scheduled.
-	Unschedule([]integration.Config)
+	// Unschedule removes configurations that were previously scheduled. It
+	// returns true if the controller should retry a failed stop on removal.
+	Unschedule([]integration.Config) bool
 
 	// Stop the scheduler.  This method is called from the Controller's Stop
 	// method.  Note that currently-scheduled configs are _not_ unscheduled when
@@ -33,12 +34,6 @@ type Scheduler interface {
 	// scheduling a config. An exclusion in any of these scopes prevents
 	// scheduling and unschedules a config that was previously included.
 	ExclusionScopes() []workloadfilter.Scope
-}
-
-// UnscheduleRetrier retries cleanup by Config.Digest when a config is removed
-// after it was excluded. Only work left over from a failed stop is retried.
-type UnscheduleRetrier interface {
-	RetryUnschedule(digest string)
 }
 
 // ExclusionChangeObserver is implemented by schedulers that forward configs and

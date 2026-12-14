@@ -42,12 +42,13 @@ func (s *scheduler) Schedule(configs []integration.Config) {
 	}
 }
 
-func (s *scheduler) Unschedule(configs []integration.Config) {
+func (s *scheduler) Unschedule(configs []integration.Config) bool {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	for _, config := range configs {
 		s.events = append(s.events, event{false, config.Name})
 	}
+	return false
 }
 
 func (s *scheduler) Stop() {}
@@ -196,6 +197,56 @@ func TestControllerExclusionChange(t *testing.T) {
 	})
 }
 
+type pendingStopScheduler struct {
+	exclusionAwareScheduler
+	unscheduled []integration.Config
+}
+
+func (s *pendingStopScheduler) Unschedule(configs []integration.Config) bool {
+	s.unscheduled = append(s.unscheduled, configs...)
+	s.exclusionAwareScheduler.Unschedule(configs)
+	return len(s.unscheduled) == 1
+}
+
+func TestControllerRetriesOnlyPendingUnschedules(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		controller := NewControllerAndStart()
+		defer controller.Stop()
+
+		retry := &pendingStopScheduler{exclusionAwareScheduler: exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}}
+		success := &exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}
+		logs := &exclusionAwareScheduler{scope: workloadfilter.LogsFilter}
+		controller.Register("retry", retry, false)
+		controller.Register("success", success, false)
+		controller.Register("logs", logs, false)
+
+		included := makeConfig("one")
+		alwaysExcluded := makeConfig("two")
+		alwaysExcluded.MetricsExcluded = true
+		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included, alwaysExcluded}})
+		synctest.Wait()
+
+		excluded := included
+		excluded.MetricsExcluded = true
+		controller.ApplyChanges(integration.ConfigChanges{
+			Unschedule: []integration.Config{included},
+			Schedule:   []integration.Config{excluded},
+		})
+		synctest.Wait()
+		assert.Equal(t, []integration.Config{included}, retry.unscheduled)
+
+		late := &pendingStopScheduler{exclusionAwareScheduler: exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}}
+		controller.Register("late", late, true)
+		controller.ApplyChanges(integration.ConfigChanges{Unschedule: []integration.Config{excluded, alwaysExcluded}})
+		synctest.Wait()
+
+		assert.Equal(t, []integration.Config{included, included}, retry.unscheduled)
+		assert.Equal(t, []event{{true, "one"}, {false, "one"}}, success.events)
+		assert.Empty(t, late.events)
+		assert.ElementsMatch(t, []event{{true, "one"}, {true, "two"}, {false, "one"}, {false, "two"}}, logs.events)
+	})
+}
+
 func TestControllerExclusionChangeAfterStop(t *testing.T) {
 	ms := NewController()
 	sch := &exclusionAwareScheduler{scope: workloadfilter.MetricsFilter}
@@ -280,13 +331,14 @@ func (s *trackingScheduler) Schedule(configs []integration.Config) {
 	}
 }
 
-func (s *trackingScheduler) Unschedule(configs []integration.Config) {
+func (s *trackingScheduler) Unschedule(configs []integration.Config) bool {
 	for _, c := range configs {
 		delete(s.active, c.Name)
 	}
 	if s.onUnschedule != nil {
 		s.onUnschedule()
 	}
+	return false
 }
 
 func (s *trackingScheduler) Stop() {}

@@ -22,13 +22,18 @@ import (
 
 const schedulersTimeout = 5 * time.Minute
 
+type schedulerRegistration struct {
+	Scheduler
+	pendingUnschedules map[Digest]*integration.Config
+}
+
 // Controller is a scheduler dispatching to all its registered schedulers
 type Controller struct {
 	// m protects all fields in this struct.
 	m sync.Mutex
 
 	// activeSchedulers is the set of schedulers currently subscribed to configs.
-	activeSchedulers map[string]Scheduler
+	activeSchedulers map[string]*schedulerRegistration
 
 	// scheduledConfigs contains the set of configs that have been scheduled
 	// via the schedulerController, but not subsequently unscheduled.
@@ -63,7 +68,7 @@ func NewControllerAndStart() *Controller {
 func NewController() *Controller {
 	return &Controller{
 		scheduledConfigs: make(map[Digest]*integration.Config),
-		activeSchedulers: make(map[string]Scheduler),
+		activeSchedulers: make(map[string]*schedulerRegistration),
 		// No delay for adding items to the queue first time
 		// Add a delay for subsequent retries if check fails
 		queue: workqueue.NewTypedDelayingQueueWithConfig(workqueue.TypedDelayingQueueConfig[Digest]{
@@ -99,7 +104,7 @@ func (ms *Controller) Register(name string, s Scheduler, replayConfigs bool) {
 	if _, ok := ms.activeSchedulers[name]; ok {
 		log.Warnf("Scheduler %s already registered, overriding it", name)
 	}
-	ms.activeSchedulers[name] = s
+	ms.activeSchedulers[name] = &schedulerRegistration{Scheduler: s}
 
 	// if replaying configs, replay the currently-scheduled configs; note that
 	// this occurs under the protection of `ms.m`, so no config may be double-
@@ -209,16 +214,18 @@ func (ms *Controller) processNextWorkItem() bool {
 		config = ms.scheduledConfigs[configDigest]
 	}
 	for _, scheduler := range ms.activeSchedulers {
-		excluded := isExcluded(scheduler, config)
-		switch {
-		case desiredState == Scheduled && !excluded:
-			scheduler.Schedule([]integration.Config{*config})
-		case desiredState == Unscheduled && !excluded:
-			scheduler.Unschedule([]integration.Config{*config})
-		case desiredState == Unscheduled:
-			if retrier, ok := scheduler.(UnscheduleRetrier); ok {
-				retrier.RetryUnschedule(config.Digest())
+		if desiredState == Scheduled {
+			if !isExcluded(scheduler, config) {
+				scheduler.Schedule([]integration.Config{*config})
 			}
+			continue
+		}
+
+		if pending := scheduler.pendingUnschedules[configDigest]; pending != nil {
+			scheduler.Unschedule([]integration.Config{*pending})
+			delete(scheduler.pendingUnschedules, configDigest)
+		} else if !isExcluded(scheduler, config) {
+			scheduler.Unschedule([]integration.Config{*config})
 		}
 	}
 	if desiredState == Scheduled {
@@ -245,15 +252,21 @@ func (ms *Controller) applyExclusionChange(configDigest Digest, desired *integra
 	}
 
 	for _, s := range ms.activeSchedulers {
-		if observer, ok := s.(ExclusionChangeObserver); ok {
+		if observer, ok := s.Scheduler.(ExclusionChangeObserver); ok {
 			observer.OnExclusionChange(*scheduled, *desired)
 		}
 		wasExcluded := isExcluded(s, scheduled)
 		nowExcluded := isExcluded(s, desired)
 		switch {
 		case !wasExcluded && nowExcluded:
-			s.Unschedule([]integration.Config{*scheduled})
+			if s.Unschedule([]integration.Config{*scheduled}) {
+				if s.pendingUnschedules == nil {
+					s.pendingUnschedules = make(map[Digest]*integration.Config)
+				}
+				s.pendingUnschedules[configDigest] = scheduled
+			}
 		case wasExcluded && !nowExcluded:
+			delete(s.pendingUnschedules, configDigest)
 			s.Schedule([]integration.Config{*desired})
 		}
 	}
@@ -267,6 +280,7 @@ func (ms *Controller) Stop() {
 
 	for _, scheduler := range ms.activeSchedulers {
 		scheduler.Stop()
+		scheduler.pendingUnschedules = nil
 	}
 
 	if err := ms.healthProbe.Deregister(); err != nil {

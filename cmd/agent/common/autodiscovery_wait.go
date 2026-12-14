@@ -30,8 +30,8 @@ func (sf schedulerFunc) Schedule(configs []integration.Config) {
 }
 
 // Unschedule implements scheduler.Scheduler#Unschedule.
-func (sf schedulerFunc) Unschedule(_ []integration.Config) {
-	// (do nothing)
+func (sf schedulerFunc) Unschedule(_ []integration.Config) bool {
+	return false
 }
 
 // Stop implements scheduler.Scheduler#Stop.

@@ -52,8 +52,9 @@ func (s *scheduler) Schedule(config []integration.Config) {
 	s.handleEvent(config, pb.ConfigEventType_SCHEDULE)
 }
 
-func (s *scheduler) Unschedule(configs []integration.Config) {
+func (s *scheduler) Unschedule(configs []integration.Config) bool {
 	s.handleEvent(configs, pb.ConfigEventType_UNSCHEDULE)
+	return false
 }
 
 func (s *scheduler) ExclusionScopes() []workloadfilter.Scope {

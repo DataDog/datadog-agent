@@ -127,28 +127,20 @@ func (s *CheckScheduler) Schedule(configs []integration.Config) {
 }
 
 // Unschedule unschedules checks matching configs
-func (s *CheckScheduler) Unschedule(configs []integration.Config) {
+func (s *CheckScheduler) Unschedule(configs []integration.Config) bool {
 	s.m.Lock()
 	defer s.m.Unlock()
 
+	pending := false
 	for _, config := range configs {
-		if !config.IsCheckConfig() {
-			// skip non check
-			continue
+		if config.IsCheckConfig() && s.unscheduleChecks(config.Digest()) {
+			pending = true
 		}
-		s.unscheduleChecks(config.Digest())
 	}
+	return pending
 }
 
-// RetryUnschedule retries stopping checks still tracked for a removed config.
-func (s *CheckScheduler) RetryUnschedule(digest string) {
-	s.m.Lock()
-	defer s.m.Unlock()
-
-	s.unscheduleChecks(digest)
-}
-
-func (s *CheckScheduler) unscheduleChecks(digest string) {
+func (s *CheckScheduler) unscheduleChecks(digest string) bool {
 	ids := s.configToChecks[digest]
 	stopped := map[checkid.ID]struct{}{}
 	for _, id := range ids {
@@ -181,6 +173,7 @@ func (s *CheckScheduler) unscheduleChecks(digest string) {
 		}
 		s.configToChecks[digest] = dangling
 	}
+	return len(s.configToChecks[digest]) > 0
 }
 
 // Stop satisfies the autodiscovery scheduler interface.

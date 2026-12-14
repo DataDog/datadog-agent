@@ -72,7 +72,7 @@ func (s *JmxScheduler) Schedule(configs []integration.Config) {
 }
 
 // Unschedule removes check configurations from jmxfetch state.
-func (s *JmxScheduler) Unschedule(configs []integration.Config) {
+func (s *JmxScheduler) Unschedule(configs []integration.Config) bool {
 	for _, config := range configs {
 		digest := config.Digest()
 		for _, id := range s.configs[digest] {
@@ -81,6 +81,7 @@ func (s *JmxScheduler) Unschedule(configs []integration.Config) {
 		}
 		delete(s.configs, digest)
 	}
+	return false
 }
 
 // Stop implements Scheduler#Stop.

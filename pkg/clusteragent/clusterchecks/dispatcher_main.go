@@ -290,7 +290,7 @@ func (d *dispatcher) Schedule(configs []integration.Config) {
 }
 
 // Unschedule implements the scheduler.Scheduler interface
-func (d *dispatcher) Unschedule(configs []integration.Config) {
+func (d *dispatcher) Unschedule(configs []integration.Config) bool {
 	var failedConfigs int
 	span := tracer.StartSpan("cluster_checks.dispatcher.unschedule",
 		tracer.ResourceName("unscheduleConfigs"),
@@ -339,6 +339,7 @@ func (d *dispatcher) Unschedule(configs []integration.Config) {
 		}
 		d.removeConfig(patched.Digest())
 	}
+	return false
 }
 
 // dispatchDangling places dangling configs on eligible nodes. The store stays
