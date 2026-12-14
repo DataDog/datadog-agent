@@ -284,6 +284,9 @@ the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
 submissions rather than event values. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments before
 bucketing. First readings and resets seed a baseline without a point; unchanged

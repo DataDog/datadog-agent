@@ -12,11 +12,13 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	recorderdef "github.com/DataDog/datadog-agent/comp/anomalydetection/recorder/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
+	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1646,6 +1648,152 @@ anomaly_detection:
 	require.NoError(t, err)
 	assert.True(t, fallbackFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"service:other"})}, 1))
 	assert.True(t, fallbackFilter.isServiceAllowed("dogstatsd", &metricObs{tags: tagset.CompositeTagsFromSlice([]string{"env:prod"})}, 2))
+}
+
+func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
+	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	require.NoError(t, err)
+	pipelineMask := pipeline.supportedMetricTypes()
+
+	t.Run("default pipeline with empty allowed_types drops unsupported types", func(t *testing.T) {
+		filter, err := newDefaultMetricsFilterRules()
+		require.NoError(t, err)
+		filter.setPipelineTypeFilter(pipelineMask)
+
+		for _, mt := range []metrics.MetricType{
+			metrics.GaugeType,
+			metrics.CountType,
+			metrics.CounterType,
+			metrics.MonotonicCountType,
+		} {
+			assert.True(t, filter.isMetricTypeAllowed(mt), "expected %s to be allowed", mt)
+		}
+		for _, mt := range []metrics.MetricType{
+			observerdef.UnknownType,
+			metrics.RateType,
+			metrics.HistogramType,
+			metrics.HistorateType,
+			metrics.SetType,
+			metrics.DistributionType,
+			metrics.GaugeWithTimestampType,
+			metrics.CountWithTimestampType,
+			metrics.HistogramBucketType,
+		} {
+			assert.False(t, filter.isMetricTypeAllowed(mt), "expected %s to be dropped", mt)
+		}
+	})
+
+	t.Run("intersects explicit allowed_types with pipeline mask", func(t *testing.T) {
+		cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metrics:
+    allowed_types:
+      - Gauge
+      - Histogram
+`)
+		filter, err := loadMetricFilter(cfg)
+		require.NoError(t, err)
+		filter.setPipelineTypeFilter(pipelineMask)
+
+		assert.True(t, filter.isMetricTypeAllowed(metrics.GaugeType))
+		assert.False(t, filter.isMetricTypeAllowed(metrics.CountType))
+		assert.False(t, filter.isMetricTypeAllowed(metrics.HistogramType))
+	})
+
+	t.Run("disjoint allowed_types and pipeline mask drops all types", func(t *testing.T) {
+		cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metrics:
+    allowed_types:
+      - Histogram
+`)
+		filter, err := loadMetricFilter(cfg)
+		require.NoError(t, err)
+		filter.setPipelineTypeFilter(pipelineMask)
+
+		assert.False(t, filter.isMetricTypeAllowed(observerdef.UnknownType))
+		for mt := metrics.MetricType(0); mt < metrics.NumMetricTypes; mt++ {
+			assert.False(t, filter.isMetricTypeAllowed(mt), "expected %s to be dropped", mt)
+		}
+	})
+}
+
+type typedTagsTrackingMetric struct {
+	tagsTrackingMetric
+	metricType metrics.MetricType
+}
+
+func (m *typedTagsTrackingMetric) GetMetricType() metrics.MetricType { return m.metricType }
+
+func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
+	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	require.NoError(t, err)
+	filter.setPipelineTypeFilter(pipeline.supportedMetricTypes())
+
+	telComp := telemetryimpl.NewMock(t)
+	obsTel := newObserverTelemetry(telComp)
+	metricsCh := make(chan observation, 2)
+	h := &handle{metricsCh: metricsCh, source: "dogstatsd", telemetry: obsTel, filter: filter}
+
+	sample := &typedTagsTrackingMetric{
+		tagsTrackingMetric: tagsTrackingMetric{
+			name:      "http.request.duration",
+			value:     12.5,
+			tags:      []string{"service:api"},
+			timestamp: 1000,
+		},
+		metricType: metrics.HistogramType,
+	}
+	assert.False(t, h.ObserveMetricAndReportDrop(sample, 42))
+	assert.Empty(t, metricsCh)
+	assert.Zero(t, sample.tagsRead, "rejected metric type must drop before reading tags for service filtering")
+	h.forcePublishFilteredMetrics()
+	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
+
+	decision := prepareMetricIngest("dogstatsd", 42, sample, filter)
+	assert.Nil(t, decision.metric)
+	assert.Zero(t, sample.tagsRead, "sync ingest must drop rejected metric type before service filtering")
+}
+
+func TestMetricPipelineRecorderStillRecordsDroppedTypes(t *testing.T) {
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+  recording:
+    enabled: true
+    only: false
+    output_dir: ""
+  reporting:
+    events:
+      enabled: true
+  logs:
+    internal:
+      enabled: false
+`)
+	rec := &recordingOnlyTestRecorder{}
+	provides, err := NewComponent(Requires{
+		Lifecycle: &testLifecycle{},
+		Config:    cfg,
+		Telemetry: telemetryimpl.NewMock(t),
+		Recorder:  option.New[recorderdef.Component](rec),
+	})
+	require.NoError(t, err)
+	obs := provides.Comp.(*observerImpl)
+	t.Cleanup(func() { close(obs.metricsCh); close(obs.logsCh) })
+
+	h := obs.GetHandle("dogstatsd")
+	h.ObserveMetric(&metricObs{name: "cpu.user", value: 10, metricType: metrics.GaugeType, timestamp: 1000}, 1)
+	h.ObserveMetric(&metricObs{name: "req.latency", value: 25, metricType: metrics.HistogramType, timestamp: 1000}, 2)
+	obs.Flush()
+
+	assert.Equal(t, 2, rec.metrics, "recorder must receive both supported and dropped metric types")
+	series := obs.engine.Storage().ListSeries(observerdef.SeriesFilter{})
+	require.Len(t, series, 1)
+	assert.Equal(t, "cpu.user", series[0].Name)
 }
 
 func TestObserverImplSetServiceFilterLogsAndTap(t *testing.T) {
