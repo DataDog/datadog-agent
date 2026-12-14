@@ -933,12 +933,17 @@ func (pn *ProcessNode) clearSubtreeSeen() {
 // foo->bar->foo, the second foo is refreshed by the first one.
 func (pn *ProcessNode) refreshFromProcessCache(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, key ImageProcessKey, imageTags map[uint64]string, stats *Stats) {
 	key.Filepath = pn.Process.FileEvent.PathnameStr
+	refreshed := false
 	for _, imageTagID := range pn.expiredImageTags(before) {
 		key.ImageTag = imageTags[imageTagID]
 		if key.ImageTag != "" && filepathsInProcessCache[key] {
 			pn.refreshImageTag(imageTagID, now, stats)
-			pn.syncSeenToLineage(stats)
+			refreshed = true
 		}
+	}
+	if refreshed {
+		// one walk up the lineage gives the ancestors every refreshed seen entry
+		pn.syncSeenToLineage(stats)
 	}
 	for _, child := range pn.Children {
 		child.refreshFromProcessCache(before, now, filepathsInProcessCache, key, imageTags, stats)
