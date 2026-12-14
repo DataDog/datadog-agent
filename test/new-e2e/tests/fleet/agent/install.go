@@ -388,7 +388,7 @@ func macOSPipelineArch(arch e2eos.Architecture) string {
 // the installer daemon all live under the single install root on this platform
 // (pkg/fleet/installer/paths/installer_paths_darwin.go), and both the Agent and the daemon read
 // their configuration from the same datadog.yaml -- the daemon's launchd definition passes
-// `-c /opt/datadog-agent/etc` (embedded/tmpl/com.datadoghq.installer.plist.tmpl).
+// `-c /opt/datadog-agent/etc` (units/generator/tmpl/darwin/com.datadoghq.installer.plist.tmpl).
 const (
 	macOSAgentConfigFile   = "/opt/datadog-agent/etc/datadog.yaml"
 	macOSInstallerRCDB     = "/opt/datadog-agent/run/remote-config-installer.db"

@@ -27,9 +27,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/env"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/fixtures"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/oci"
-	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages"
 	extensionsPkg "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/extensions"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/repository"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
 )
 
 var testCtx = context.TODO()
@@ -77,7 +77,7 @@ type testHooks struct {
 	agentPreRemoveWindowsArgs []string
 }
 
-func (h *testHooks) PreInstall(ctx context.Context, pkg string, pkgType packages.PackageType, upgrade bool) error {
+func (h *testHooks) PreInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool) error {
 	if h.noop {
 		return nil
 	}
@@ -85,7 +85,7 @@ func (h *testHooks) PreInstall(ctx context.Context, pkg string, pkgType packages
 	return nil
 }
 
-func (h *testHooks) PostInstall(ctx context.Context, pkg string, pkgType packages.PackageType, upgrade bool, winArgs []string) error {
+func (h *testHooks) PostInstall(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, winArgs []string) error {
 	if h.noop {
 		return nil
 	}
@@ -93,7 +93,7 @@ func (h *testHooks) PostInstall(ctx context.Context, pkg string, pkgType package
 	return nil
 }
 
-func (h *testHooks) PreRemove(ctx context.Context, pkg string, pkgType packages.PackageType, upgrade bool, windowsArgs ...string) error {
+func (h *testHooks) PreRemove(ctx context.Context, pkg string, pkgType units.PackageType, upgrade bool, windowsArgs ...string) error {
 	if pkg == packageDatadogAgent {
 		h.agentPreRemoveWindowsArgs = append([]string(nil), windowsArgs...)
 	}
@@ -210,8 +210,8 @@ func TestInstallStable(t *testing.T) {
 		installer := newTestPackageManager(t, s, t.TempDir())
 		defer installer.db.Close()
 
-		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false).Return(nil)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false).Return(nil)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
 
 		err := instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV1), nil)
 		assert.NoError(t, err)
@@ -231,15 +231,15 @@ func TestInstallUpgrade(t *testing.T) {
 		installer := newTestPackageManager(t, s, t.TempDir())
 		defer installer.db.Close()
 
-		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false).Return(nil)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false).Return(nil)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
 
 		err := instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV1), nil)
 		assert.NoError(t, err)
 
-		preRemoveCall := installer.testHooks.On("PreRemove", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, true).Return(nil)
-		preInstallCall = installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, true).Return(nil).NotBefore(preRemoveCall)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, true, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preRemoveCall := installer.testHooks.On("PreRemove", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, true).Return(nil)
+		preInstallCall = installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, true).Return(nil).NotBefore(preRemoveCall)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, true, mock.Anything).Return(nil).NotBefore(preInstallCall)
 
 		err = instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV2), nil)
 		assert.NoError(t, err)
@@ -256,8 +256,8 @@ func TestInstallExperiment(t *testing.T) {
 		installer := newTestPackageManager(t, s, t.TempDir())
 		defer installer.db.Close()
 
-		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false).Return(nil)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false).Return(nil)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
 		err := instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV1), nil)
 		assert.NoError(t, err)
 		preStartExperimentCall := installer.testHooks.On("PreStartExperiment", testCtx, fixtures.FixtureSimpleV1.Package).Return(nil)
@@ -280,8 +280,8 @@ func TestInstallPromoteExperiment(t *testing.T) {
 		installer := newTestPackageManager(t, s, t.TempDir())
 		defer installer.db.Close()
 
-		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false).Return(nil)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false).Return(nil)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
 		err := instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV1), nil)
 		assert.NoError(t, err)
 		preStartExperimentCall := installer.testHooks.On("PreStartExperiment", testCtx, fixtures.FixtureSimpleV1.Package).Return(nil)
@@ -307,8 +307,8 @@ func TestUninstallExperiment(t *testing.T) {
 		installer := newTestPackageManager(t, s, t.TempDir())
 		defer installer.db.Close()
 
-		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false).Return(nil)
-		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, packages.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
+		preInstallCall := installer.testHooks.On("PreInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false).Return(nil)
+		installer.testHooks.On("PostInstall", testCtx, fixtures.FixtureSimpleV1.Package, units.PackageTypeOCI, false, mock.Anything).Return(nil).NotBefore(preInstallCall)
 		err := instFactory(installer)(testCtx, s.PackageURL(fixtures.FixtureSimpleV1), nil)
 		assert.NoError(t, err)
 		preStartExperimentCall := installer.testHooks.On("PreStartExperiment", testCtx, fixtures.FixtureSimpleV1.Package).Return(nil)

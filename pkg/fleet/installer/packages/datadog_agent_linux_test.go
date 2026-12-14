@@ -8,6 +8,7 @@ package packages
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,8 @@ import (
 
 	installerFile "github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/file"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/service"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/units/linuxunits"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -131,19 +134,19 @@ private_action_runner:
 }
 
 func TestInstallableUnitsFiltersPrivilegedRshell(t *testing.T) {
-	units := []string{
-		"datadog-agent.service",
-		"datadog-agent-rshell-privileged.service",
-		privilegedRshellSocketStable,
-		"datadog-agent-action.service",
+	all := []units.Unit{
+		linuxunits.Systemd.Agent,
+		linuxunits.Systemd.RshellService,
+		linuxunits.Systemd.RshellSocket,
+		linuxunits.Systemd.Action,
 	}
 
 	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir()}
-	assert.Equal(t, []string{"datadog-agent.service", "datadog-agent-action.service"}, installableUnits(ctx, units))
-	assert.Len(t, units, 4, "filtering must not mutate the lifecycle cleanup list")
+	assert.Equal(t, []units.Unit{linuxunits.Systemd.Agent, linuxunits.Systemd.Action}, installableUnits(ctx, all))
+	assert.Len(t, all, 4, "filtering must not mutate the lifecycle cleanup list")
 }
 
-func TestExperimentStartUnits(t *testing.T) {
+func TestStartedUnits(t *testing.T) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		t.Skip("privileged rshell is supported only on amd64 and arm64")
 	}
@@ -156,26 +159,32 @@ func TestExperimentStartUnits(t *testing.T) {
 	originalGetLandlockABIVersion := getLandlockABIVersion
 	t.Cleanup(func() { getLandlockABIVersion = originalGetLandlockABIVersion })
 
+	started := func() []string {
+		ctx := HookContext{Context: context.Background(), PackagePath: packagePath}
+		return serviceNames(startedUnits(ctx, agentService.systemd), true)
+	}
+
 	getLandlockABIVersion = func() (int, error) { return privilegedRshellMinLandlockABI, nil }
 	t.Setenv(privilegedRshellEnabledEnv, "true")
-	ctx := HookContext{Context: context.Background(), PackagePath: packagePath}
-	assert.Equal(t,
-		[]string{"datadog-agent-exp.service", privilegedRshellSocketExp},
-		experimentStartUnits(ctx, "datadog-agent-exp.service"),
-	)
+	assert.Equal(t, []string{"datadog-agent-exp.service", "datadog-agent-rshell-privileged-exp.socket"}, started())
 
 	t.Setenv(privilegedRshellEnabledEnv, "false")
-	assert.Equal(t,
-		[]string{"datadog-agent-exp.service"},
-		experimentStartUnits(ctx, "datadog-agent-exp.service"),
-	)
+	assert.Equal(t, []string{"datadog-agent-exp.service"}, started())
 
 	t.Setenv(privilegedRshellEnabledEnv, "true")
 	getLandlockABIVersion = func() (int, error) { return 0, errors.New("landlock unavailable") }
-	assert.Equal(t,
-		[]string{"datadog-agent-exp.service"},
-		experimentStartUnits(ctx, "datadog-agent-exp.service"),
-	)
+	assert.Equal(t, []string{"datadog-agent-exp.service"}, started())
+}
+
+// TestAgentUnitSetsDifferOnlyByManagerSpecificUnits pins the agent unit sets: the procmgr service
+// manager swaps the main unit content and runs procmgr instead of the DDOT unit.
+func TestAgentUnitSetsDifferOnlyByManagerSpecificUnits(t *testing.T) {
+	common := []string{"datadog-agent-installer.service", "datadog-agent-trace.service", "datadog-agent-process.service", "datadog-agent-sysprobe.service", "datadog-agent-security.service", "datadog-agent-data-plane.service", "datadog-agent-action.service", "datadog-agent-rshell-privileged.service", "datadog-agent-rshell-privileged.socket"}
+	assert.Equal(t, append(append([]string{"datadog-agent.service"}, common...), "datadog-agent-ddot.service"), serviceNames(agentService.systemd.units, false))
+	assert.Equal(t, append(append([]string{"datadog-agent.service"}, common...), "datadog-agent-procmgr.service"), serviceNames(agentService.procmgr.units, false))
+	assert.Equal(t, []units.Unit{linuxunits.Systemd.AgentProcmgr, linuxunits.Systemd.InstallerProcmgr}, agentService.procmgr.units[:2])
+	assert.Equal(t, "datadog-agent-ddot-exp.service", agentDDOTService.systemd.main.ServiceName(true))
+	assert.Equal(t, []string{"datadog-agent-ddot"}, serviceNames(agentDDOTService.upstart.units, false))
 }
 
 func TestStopProcmgrOnOptOut(t *testing.T) {
@@ -232,7 +241,7 @@ func TestOnlyOwnerOfProcmgrStopsItOnOptOut(t *testing.T) {
 		return nil
 	}
 	t.Setenv("DD_PROCESS_MANAGER_ENABLED", "false")
-	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
+	ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: units.PackageTypeDEB}
 
 	require.NoError(t, agentDDOTService.EnableStable(ctx))
 	assert.Empty(t, stopped)
@@ -259,7 +268,7 @@ func TestProcmgrOnSysVAndUpstartKeepsPlainResults(t *testing.T) {
 	for _, initSystem := range []service.Type{service.UpstartType, service.SysvinitType} {
 		t.Run(string(initSystem), func(t *testing.T) {
 			stubServiceManager(t, service.ProcmgrType, initSystem)
-			ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: PackageTypeDEB}
+			ctx := HookContext{Context: context.Background(), PackagePath: t.TempDir(), PackageType: units.PackageTypeDEB}
 
 			assert.NoError(t, agentService.WriteStable(ctx))
 			assert.NoError(t, agentService.RemoveStable(ctx))
@@ -276,37 +285,33 @@ func TestProcmgrOnSysVAndUpstartKeepsPlainResults(t *testing.T) {
 }
 
 func TestWriteProcessesOnlyUnderProcmgr(t *testing.T) {
-	require.NotEmpty(t, agentService.ProcmgrProcesses)
+	var calls []string
+	record := func(action string) func(units.Unit, units.PackageType, bool) error {
+		return func(u units.Unit, pkg units.PackageType, exp bool) error {
+			calls = append(calls, fmt.Sprintf("%s %s %s exp=%t", action, u.ServiceName(false), pkg, exp))
+			return nil
+		}
+	}
+	originalWrite, originalRemove := writeUnit, removeUnit
+	writeUnit, removeUnit = record("write"), record("remove")
+	t.Cleanup(func() { writeUnit, removeUnit = originalWrite, originalRemove })
+	expected := func(action string, pkg units.PackageType, exp bool) []string {
+		var lines []string
+		for _, process := range agentService.processes {
+			lines = append(lines, fmt.Sprintf("%s %s %s exp=%t", action, process.ServiceName(false), pkg, exp))
+		}
+		return lines
+	}
+	require.NotEmpty(t, agentService.processes)
+
 	stubServiceManager(t, service.UpstartType, service.UpstartType)
-	packagePath := t.TempDir()
-	require.NoError(t, agentService.WriteProcesses(packagePath))
-	_, err := os.Stat(service.ConfigDir(packagePath))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, agentService.WriteProcesses(HookContext{PackagePath: "/opt/datadog-agent", PackageType: units.PackageTypeDEB}))
+	assert.Equal(t, expected("remove", units.PackageTypeDEB, false), calls)
 
-	dir := service.ConfigDir(packagePath)
-	require.NoError(t, os.MkdirAll(dir, 0755))
-	for _, process := range agentService.ProcmgrProcesses {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, process), []byte("managed"), 0644))
-	}
-	custom := filepath.Join(dir, "custom.yaml")
-	require.NoError(t, os.WriteFile(custom, []byte("admin"), 0644))
-	require.NoError(t, agentService.WriteProcesses(packagePath))
-	for _, process := range agentService.ProcmgrProcesses {
-		_, err := os.Stat(filepath.Join(dir, process))
-		assert.ErrorIs(t, err, os.ErrNotExist)
-	}
-	assert.FileExists(t, custom)
-
-	stubServiceManager(t, service.ProcmgrType, service.UpstartType)
-	require.NoError(t, agentService.WriteProcesses(packagePath))
-	for _, process := range agentService.ProcmgrProcesses {
-		path := filepath.Join(dir, process)
-		assert.FileExists(t, path)
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0644), info.Mode().Perm())
-	}
-	assert.FileExists(t, custom)
+	calls = nil
+	stubServiceManager(t, service.ProcmgrType, service.SystemdType)
+	require.NoError(t, agentService.WriteProcesses(HookContext{PackagePath: "/opt/datadog-packages/datadog-agent/experiment", PackageType: units.PackageTypeOCI}))
+	assert.Equal(t, expected("write", units.PackageTypeOCI, true), calls)
 }
 
 // TestSysVAndUpstartServicesStartProcmgr checks the SysV and Upstart lists include procmgr
@@ -314,6 +319,6 @@ func TestWriteProcessesOnlyUnderProcmgr(t *testing.T) {
 func TestSysVAndUpstartServicesStartProcmgr(t *testing.T) {
 	upstart := []string{"datadog-agent", "datadog-agent-trace", "datadog-agent-process", "datadog-agent-sysprobe", "datadog-agent-security", "datadog-agent-data-plane", "datadog-agent-procmgr", "datadog-agent-action"}
 	sysvinit := []string{"datadog-agent", "datadog-agent-trace", "datadog-agent-process", "datadog-agent-security", "datadog-agent-data-plane", "datadog-agent-procmgr", "datadog-agent-action"}
-	assert.Equal(t, upstart, agentService.UpstartServices)
-	assert.Equal(t, sysvinit, agentService.SysvinitServices)
+	assert.Equal(t, upstart, serviceNames(agentService.upstart.units, false))
+	assert.Equal(t, sysvinit, serviceNames(agentService.sysvinit.units, false))
 }

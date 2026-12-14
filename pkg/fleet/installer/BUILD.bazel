@@ -20,6 +20,7 @@ go_library(
         "//pkg/fleet/installer/paths",
         "//pkg/fleet/installer/repository",
         "//pkg/fleet/installer/telemetry",
+        "//pkg/fleet/installer/units",
         "//pkg/util/log",
         "//pkg/version",
     ],
@@ -39,9 +40,9 @@ dd_agent_go_test(
         "//pkg/fleet/installer/env",
         "//pkg/fleet/installer/fixtures",
         "//pkg/fleet/installer/oci",
-        "//pkg/fleet/installer/packages",
         "//pkg/fleet/installer/packages/extensions",
         "//pkg/fleet/installer/repository",
+        "//pkg/fleet/installer/units",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//mock",
     ] + select({
