@@ -1938,20 +1938,24 @@ func TestRefreshScanRescansHost(t *testing.T) {
 }
 
 // TestKeepUsageKeepsObservationStart checks that the usage a rescan keeps keeps
-// the time it started being recorded and the time it was last forwarded, and
-// that the data of a first scan starts recording its own.
+// the time it started being recorded, the time it was last forwarded and
+// whether a forward copied it, and that the data of a first scan starts
+// recording its own, not forwarded yet.
 func TestKeepUsageKeepsObservationStart(t *testing.T) {
 	since := time.Unix(1700000000, 0)
 	report := []sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "bash", Version: "5.2"}}}
 
 	forwarded := since.Add(time.Hour)
 	rescan := newData(report, false)
-	rescan.keepUsage(&Data{packages: []sbomtypes.Package{{Name: "bash", Version: "5.1"}}, observedSince: since, forwardedAt: forwarded})
+	rescan.keepUsage(&Data{packages: []sbomtypes.Package{{Name: "bash", Version: "5.1"}}, observedSince: since, forwardedAt: forwarded, forwarded: true})
 	if !rescan.observedSince.Equal(since) {
 		t.Errorf("observation start = %v, want %v, that of the usage kept", rescan.observedSince, since)
 	}
 	if !rescan.forwardedAt.Equal(forwarded) {
 		t.Errorf("last forward = %v, want %v, that of the usage kept", rescan.forwardedAt, forwarded)
+	}
+	if !rescan.forwarded {
+		t.Errorf("the rescan lost the forward of the usage kept, which its replay waits for")
 	}
 
 	first := newData(report, false)
@@ -1959,6 +1963,9 @@ func TestKeepUsageKeepsObservationStart(t *testing.T) {
 	first.keepUsage(&Data{})
 	if start.IsZero() || !first.observedSince.Equal(start) {
 		t.Errorf("observation start = %v, want %v, that of the first scan", first.observedSince, start)
+	}
+	if first.forwarded {
+		t.Errorf("the first scan counts as forwarded before any forward")
 	}
 }
 
@@ -3378,8 +3385,9 @@ func TestTriggerScanRetriesOnFullChan(t *testing.T) {
 }
 
 // TestReplay checks that a replay hands over the current report of every SBOM
-// with packages, the one of the host included, each while the lock of its SBOM
-// is held, and leaves the time of the last forward as it is.
+// with packages forwarded at least once, the one of the host included, each
+// while the lock of its SBOM is held, and leaves the time of the last forward
+// as it is.
 func TestReplay(t *testing.T) {
 	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](10, nil)
 	if err != nil {
@@ -3393,12 +3401,21 @@ func TestReplay(t *testing.T) {
 		return sbom
 	}
 	running := withPackages(NewSBOM("running", nil, "image:tag"))
+	unforwarded := withPackages(NewSBOM("unforwarded", nil, "other:tag"))
 	stopped := withPackages(NewSBOM("stopped", nil, "image:tag"))
-	stopped.stop()
-	for _, sbom := range []*SBOM{running, stopped, NewSBOM("empty", nil, "image:tag")} {
+	for _, sbom := range []*SBOM{running, unforwarded, stopped, NewSBOM("empty", nil, "image:tag")} {
 		sboms.Add(sbom.ContainerID, sbom)
 	}
-	r := &Resolver{sboms: sboms, hostSBOM: withPackages(NewSBOM("", nil, ""))}
+	r := &Resolver{
+		Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult](),
+		sboms:    sboms,
+		hostSBOM: withPackages(NewSBOM("", nil, "")),
+	}
+	for _, sbom := range []*SBOM{running, stopped, r.hostSBOM} {
+		r.forward(sbom)
+	}
+	stopped.stop()
+	forwardedAt := running.data.forwardedAt
 	byID := map[string]*SBOM{"running": running, "": r.hostSBOM}
 
 	var pushed, flushed []string
@@ -3421,8 +3438,75 @@ func TestReplay(t *testing.T) {
 	if want := []string{"running", ""}; !slices.Equal(pushed, want) || !slices.Equal(flushed, want) {
 		t.Errorf("pushed %q and flushed %q, want %q for both", pushed, flushed, want)
 	}
-	if !running.data.forwardedAt.IsZero() {
-		t.Errorf("forwardedAt = %v, want the zero time the replay leaves", running.data.forwardedAt)
+	if !running.data.forwardedAt.Equal(forwardedAt) {
+		t.Errorf("forwardedAt = %v, want %v, that of the forward the replay leaves", running.data.forwardedAt, forwardedAt)
+	}
+	if !unforwarded.data.forwardedAt.IsZero() || unforwarded.data.forwarded {
+		t.Errorf("the replay counted as a forward of the SBOM it skipped")
+	}
+}
+
+// TestReplayWaitsForTheFirstHostForward checks that a stream that opens between
+// the scan of the host and its first forward gets no host report, even once a
+// repeated access claims that forward, so that the replay cannot release the
+// host SBOM the core agent holds without the usage of the processes running
+// before the scan. The forward goes out with that usage, and the replays after
+// it hand over the host report.
+func TestReplayWaitsForTheFirstHostForward(t *testing.T) {
+	r := newHostSBOMResolver(t)
+	sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](1, nil)
+	if err != nil {
+		t.Fatalf("NewLRU: %v", err)
+	}
+	r.sboms = sboms
+	var forwarded []*sbompkg.ScanResult
+	if err := r.RegisterListener(SBOMComputed, func(result *sbompkg.ScanResult) {
+		forwarded = append(forwarded, result)
+	}); err != nil {
+		t.Fatalf("RegisterListener: %v", err)
+	}
+	replay := func() []*sbompkg.ScanResult {
+		t.Helper()
+		var reports []*sbompkg.ScanResult
+		if err := r.Replay(func(report *sbompkg.ScanResult) {
+			reports = append(reports, report)
+		}, func() error { return nil }); err != nil {
+			t.Fatalf("Replay: %v", err)
+		}
+		return reports
+	}
+	seenRunning := func(report *sbompkg.ScanResult) bool {
+		components := report.Report.ToCycloneDX().GetComponents()
+		if len(components) != 1 {
+			t.Fatalf("report holds %d components, want 1", len(components))
+		}
+		seen, _ := propertyValue(components[0], LastAccessProperty)
+		return seen != "" && seen != "0"
+	}
+
+	if reports := replay(); len(reports) != 0 {
+		t.Fatalf("replay after the scan handed over %d reports, want none before the first forward", len(reports))
+	}
+
+	// A second access within the enrichment interval claims the forward,
+	// which sets forwardedAt ahead of it.
+	pc, file := hostAccess()
+	r.ResolvePackage(pc, file)
+	r.ResolvePackage(pc, file)
+	if r.hostSBOM.data.forwardedAt.IsZero() {
+		t.Fatalf("the repeated access left forwardedAt unset, want it claimed")
+	}
+	if reports := replay(); len(reports) != 0 {
+		t.Fatalf("replay after a claim handed over %d reports, want none before the first forward", len(reports))
+	}
+
+	r.forward(r.hostSBOM)
+	if len(forwarded) != 1 || !seenRunning(forwarded[0]) {
+		t.Fatalf("forwarded %d host reports, want 1 with util-linux seen running", len(forwarded))
+	}
+	reports := replay()
+	if len(reports) != 1 || reports[0].RequestID != "" || !seenRunning(reports[0]) {
+		t.Fatalf("replay after the forward handed over %d reports, want the host report with util-linux seen running", len(reports))
 	}
 }
 
@@ -3433,12 +3517,13 @@ func TestReplayStopsOnFlushError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLRU: %v", err)
 	}
+	r := &Resolver{Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult](), sboms: sboms}
 	for _, id := range []containerutils.ContainerID{"first", "second"} {
 		sbom := NewSBOM(id, nil, "image:tag")
 		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{Package: sbomtypes.Package{Name: "bash"}}})
 		sboms.Add(id, sbom)
+		r.forward(sbom)
 	}
-	r := &Resolver{sboms: sboms}
 
 	broken := errors.New("broken stream")
 	flushes := 0
