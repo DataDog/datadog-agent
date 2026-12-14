@@ -16,7 +16,6 @@ import (
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
 	authoredscriptsoci "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts/oci"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -62,14 +61,10 @@ func (h *RunAuthoredScriptHandler) Run(
 		return nil, errors.New("authored-script task is required")
 	}
 	audit := authoredScriptAudit{Stage: "configuration"}
-	// run returns only after its session cleanup. The shared executor owns
-	// lifecycle reporting; the action only contributes safe metadata.
+	// run returns only after its session cleanup, so the audit record reflects
+	// the final stage, including cleanup failures.
 	output, err = h.run(ctx, task, &audit)
-	fields := append(audit.Fields(),
-		log.String("execution_fqn", task.GetExecutionFQN()),
-		log.String("execution_kind", "authored_script"),
-	)
-	observability.SetExecutionDetails(ctx, audit.Stage, fields...)
+	reportAudit(log.FromContext(ctx), task.GetExecutionFQN(), audit, err)
 	return output, err
 }
 

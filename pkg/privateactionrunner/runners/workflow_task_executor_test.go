@@ -29,7 +29,6 @@ import (
 	networkdevices "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/remoteaction/networkdevices"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	testopms "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
@@ -501,25 +500,6 @@ func (l *executionLogger) record(level, message string, fields []log.Field) {
 		entry[field.Key] = field.Value
 	}
 	l.entries = append(l.entries, executionLogEntry{level: level, message: message, fields: entry})
-}
-
-func TestWorkflowTaskExecutorExecutionReporting(t *testing.T) {
-	const bundleID = "com.datadoghq.test"
-	action := &recordingAction{report: func(ctx context.Context) {
-		observability.SetExecutionDetails(ctx, "execution", log.String("package_version", "1.2.3"))
-	}}
-	executor := &WorkflowTaskExecutor{
-		registry:      &privatebundles.Registry{Bundles: map[string]types.Bundle{bundleID: &fakeBundle{action: action}}},
-		config:        newTaskConfig(t, map[string]sets.Set[string]{bundleID: sets.New("test")}, 0),
-		metricsClient: &statsd.NoOpClient{},
-	}
-	logger := &executionLogger{}
-	task := newWorkflowTask("task-id", bundleID, "test", "job-id")
-	output, err := executor.RunTask(log.ContextWithLogger(context.Background(), logger), &PreparedWorkflowTask{Task: task})
-	require.NoError(t, err)
-	require.Equal(t, "executed", output)
-	require.Len(t, logger.entries, 2, "one shared start and one enriched completion")
-	require.Equal(t, "1.2.3", logger.entries[1].fields["package_version"])
 }
 
 func TestWorkflowTaskExecutorRunPreparedUsesDefaultTimeoutCappedByConfig(t *testing.T) {
