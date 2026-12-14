@@ -829,6 +829,15 @@ func (p *Profile) GetVersionContext(imageTag string) (*VersionContext, bool) {
 	return ctx, ok
 }
 
+// HasVersionBeenSeen returns whether a node was seen for the version: its first seen is set.
+func (p *Profile) HasVersionBeenSeen(imageTag string) bool {
+	p.Lock()
+	defer p.Unlock()
+
+	ctx, ok := p.versionContexts[imageTag]
+	return ok && ctx.FirstSeenNano != 0
+}
+
 // GetVersionContextTags returns the tags of the given version if any. They grow as new workloads are seen.
 func (p *Profile) GetVersionContextTags(imageTag string) ([]string, bool) {
 	p.Lock()
