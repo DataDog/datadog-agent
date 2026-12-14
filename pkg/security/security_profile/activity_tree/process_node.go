@@ -439,8 +439,11 @@ func (pn *ProcessNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.
 			stats.FilePatternLookupHits++
 		}
 		if !dryRun {
+			// only the file itself counts as an added node: a directory gains the tag of its files
 			if len(filePath) <= nextParentIndex+1 {
-				child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+				if child.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+					stats.markTagAdded()
+				}
 			} else {
 				child.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 			}

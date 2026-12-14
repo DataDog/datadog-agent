@@ -250,14 +250,13 @@ func (fn *FileNode) InsertFileEvent(fileEvent *model.FileEvent, event *model.Eve
 			currentPath = currentPath[nextParentIndex:]
 			currentRawPath = currentRawPath[nextRawParentIndex:]
 			if !dryRun {
-				var added bool
+				// only the file itself counts as an added node: a directory gains the tag of its files
 				if lastComponent {
-					added = currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats)
+					if currentFn.refreshImageTag(imageTagID, event.ResolveEventTime(), stats) {
+						stats.markTagAdded()
+					}
 				} else {
-					added = currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
-				}
-				if added {
-					stats.markTagAdded()
+					currentFn.ensureImageTag(imageTagID, event.ResolveEventTime(), stats)
 				}
 			}
 			continue
