@@ -22,6 +22,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
 	awshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/fakeintake/aggregator"
 	fakeintakeclient "github.com/DataDog/datadog-agent/test/fakeintake/client"
 )
@@ -140,11 +142,19 @@ func (v *rcPrioritySuite) deleteNDMConfigs() {
 	}
 }
 
-// setupTwoDevices runs the SNMP simulator on rcOwnedIP and yamlOnlyIP.
+// setupTwoDevices runs the SNMP simulator on rcOwnedIP and yamlOnlyIP, pulling its image from the
+// ECR Docker Hub pull-through cache when the runner configures one.
 func setupTwoDevices(r *require.Assertions, vm *components.RemoteHost) {
+	registry, err := runner.GetProfile().ParamStore().GetWithDefault(parameters.ImagePullRegistry, "")
+	r.NoError(err)
+	env := ""
+	if registry != "" {
+		env = "DD_REGISTRY=" + strings.SplitN(registry, ",", 2)[0] + "/dockerhub "
+	}
+
 	r.NoError(vm.CopyFolder("compose/data", "/tmp/data"))
 	vm.CopyFile("compose-vm/snmpComposeTwoDevices.yaml", "/tmp/snmpComposeTwoDevices.yaml")
-	_, err := vm.Execute("docker-compose -f /tmp/snmpComposeTwoDevices.yaml up -d")
+	_, err = vm.Execute(env + "docker-compose -f /tmp/snmpComposeTwoDevices.yaml up -d")
 	r.NoError(err)
 }
 
