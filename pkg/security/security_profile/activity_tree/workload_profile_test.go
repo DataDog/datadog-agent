@@ -914,6 +914,14 @@ func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 // The encoding of a node carries the last anomaly sent of each image tag: once decoded, the cooldown of a tag still
 // doesn't apply to the others. A node written when the last anomaly sent was a single value keeps it for every tag.
 func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
+	//	<node>     7.2[t1-t2] last anomaly sent t5
+	//	           7.4[t3-t4] no anomaly sent
+	//	   ↓ encoded, then decoded
+	//	<node>     7.2: last anomaly sent t5    7.4: none
+	//
+	// Written by an older agent, with a single last anomaly sent t5:
+	//	<node>     7.2: t5    7.4: t5    a tag seen after the loading: none
+
 	tags := map[uint64]string{1: wpTag1, 2: wpTag2}
 	ids := map[string]uint64{wpTag1: 1, wpTag2: 2}
 	node := NewNodeBase()

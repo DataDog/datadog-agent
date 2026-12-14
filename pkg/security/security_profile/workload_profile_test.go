@@ -620,6 +620,11 @@ func TestWorkloadProfile_EncodingSyncsLastSeen(t *testing.T) {
 // when the cooldown of an image tag expires, only the sample keys of that image tag are released. The cooldown of
 // another image tag of the same node neither delays nor anticipates it.
 func TestWorkloadProfile_AnomalyCooldownReleasesSampleKeysPerTag(t *testing.T) {
+	// One file node, seen by a process of each tag, with one sample cookie per tag:
+	//
+	//	<file node>     7.2   anomaly at t0                 → cookie 72 released at t0 + cooldown
+	//	                7.4   anomaly at t0 + cooldown/2    → cookie 74 released at t0 + cooldown/2 + cooldown
+
 	m, _ := newWPManager(t)
 	cooldown := m.config.RuntimeSecurity.AnomalyDetectionEventCooldown
 	m.sampleMaps = map[model.EventType]*ebpf.Map{model.FileOpenEventType: nil}
