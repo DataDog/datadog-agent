@@ -158,6 +158,7 @@ var DefaultFieldValues = map[uint32]MockFieldValue{
 	nvml.FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS:               NewFieldValue(12),
 	nvml.FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS:              NewFieldValue(13),
 	nvml.FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS:     NewFieldValue(14),
+	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS:            NewFieldValue(24),
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS: NewFieldValue(15),
 	nvml.FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS:     NewFieldValue(16),
 	nvml.FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS:                NewFieldValue(17),

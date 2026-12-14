@@ -100,9 +100,11 @@ shared storage series budget remains separate.
 `anomaly_detection.detectors.log_metrics_extractor` separately configures the
 shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
 (default 0.6) within each source/service/env/host group. Internal limits are 3,000
-patterns globally, 1,024 per group and 256 groups. Patterns expire on the next
-ingested log after four hours of data-time inactivity. Evictions clear the
-associated storage, detector and bucketizer state.
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
 The log metrics extractor's pattern-count gauge is separate from the log pattern
 extractor's gauge. Both extractors remain enabled by default.
 
@@ -282,6 +284,9 @@ the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
 submissions rather than event values. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
 
 With the pipeline enabled, storage converts `MonotonicCount` to increments and
 `Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before

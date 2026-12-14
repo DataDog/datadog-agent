@@ -1687,14 +1687,14 @@ type metricIngestDecision struct {
 func prepareMetricIngest(source string, contextKey uint64, sample observerdef.MetricView, filter *metricsFilterRules) metricIngestDecision {
 	name := sample.GetName()
 	normalizedSource := normalizeMetricSource(name, source)
-	if !filter.isServiceAllowed(source, sample, contextKey) {
-		return metricIngestDecision{source: normalizedSource}
-	}
-	host := sample.GetHost()
 	metricType := sample.GetMetricType()
 	if !filter.isMetricTypeAllowed(metricType) {
 		return metricIngestDecision{source: normalizedSource}
 	}
+	if !filter.isServiceAllowed(source, sample, contextKey) {
+		return metricIngestDecision{source: normalizedSource}
+	}
+	host := sample.GetHost()
 	precheck := filter.precheck(name, normalizedSource, host)
 	if precheck.reject {
 		return metricIngestDecision{source: normalizedSource}
@@ -1855,7 +1855,7 @@ func (h *handle) ObserveMetricAndReportDrop(sample observerdef.MetricView, conte
 // backpressure. Service-filter and non-tag prechecks run before enqueueing;
 // processing_rules tag matching runs after enqueueing.
 func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, contextKey uint64) bool {
-	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
+	if !h.filter.isMetricTypeAllowed(sample.GetMetricType()) {
 		if h.telemetry != nil {
 			source := normalizeMetricSource(sample.GetName(), h.source)
 			h.recordFilteredMetric(source, contextKey)
@@ -1864,13 +1864,13 @@ func (h *handle) observeMetricAndReportDrop(sample observerdef.MetricView, conte
 	}
 	name := sample.GetName()
 	source := normalizeMetricSource(name, h.source)
-	host := sample.GetHost()
-	if !h.filter.isMetricTypeAllowed(sample.GetMetricType()) {
+	if !h.filter.isServiceAllowed(h.source, sample, contextKey) {
 		if h.telemetry != nil {
 			h.recordFilteredMetric(source, contextKey)
 		}
 		return false
 	}
+	host := sample.GetHost()
 	precheck := h.filter.precheck(name, source, host)
 	if precheck.reject {
 		if h.telemetry != nil {
