@@ -100,9 +100,11 @@ shared storage series budget remains separate.
 `anomaly_detection.detectors.log_metrics_extractor` separately configures the
 shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
 (default 0.6) within each source/service/env/host group. Internal limits are 3,000
-patterns globally, 1,024 per group and 256 groups. Patterns expire on the next
-ingested log after four hours of data-time inactivity. Evictions clear the
-associated storage, detector and bucketizer state.
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
 The log metrics extractor's pattern-count gauge is separate from the log pattern
 extractor's gauge. Both extractors remain enabled by default.
 
@@ -277,17 +279,22 @@ The default pipeline routes `STABLE` series to the configured stable pipeline.
 (`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
 overrides (`warmup_points`, `residual_window`).
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
-`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
+`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
 
-With the pipeline enabled, storage converts `MonotonicCount` to increments before
-bucketing. First readings and resets seed a baseline without a point; unchanged
-totals emit zero. Conversion state belongs to the series, survives analysis resets,
-and is removed on eviction. Older readings cannot rewind it. Unequal reporting
-intervals and DogStatsD sampling probabilities are not corrected.
+With the pipeline enabled, storage converts `MonotonicCount` to increments and
+`Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before
+bucketing. First readings, resets, and same-second `Rate` readings (`dt == 0`)
+seed or update the reference without a point; unchanged totals emit zero.
+Conversion state belongs to the series, survives analysis resets, and is removed
+on eviction. Older readings cannot rewind it. Unequal reporting intervals for
+non-`Rate` counters and DogStatsD sampling probabilities are not corrected.
 
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default

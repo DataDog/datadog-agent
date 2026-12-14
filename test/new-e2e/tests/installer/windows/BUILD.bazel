@@ -65,6 +65,7 @@ dd_agent_go_test(
         "agent_gmsa_test.go",
         "agent_install_test.go",
         "agent_keep_rights_fleet_test.go",
+        "agent_registration_recovery_test.go",
         "agent_upgrade_test.go",
         "apm_inject_injector_stats_test.go",
         "apm_inject_install_script_test.go",
@@ -94,6 +95,7 @@ dd_agent_go_test(
     ],
     embed = [":windows"],
     embedsrcs = [
+        "fixtures/msi_registration_snapshot.ps1",
         "resources/apm-inject/DummyApp.java",
         "resources/apm-inject/index.aspx",
         "resources/apm-inject/web.config",
