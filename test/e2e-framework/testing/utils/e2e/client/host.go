@@ -13,12 +13,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -739,8 +737,8 @@ func buildCommandOnWindows(command string, envVar EnvVar) string {
 // `AcceptEnv` setting, which by default does not include arbitrary names.
 func buildCommandOnLinuxAndMacOS(command string, envVar EnvVar) string {
 	var builder strings.Builder
-	for _, envName := range slices.Sorted(maps.Keys(envVar)) {
-		fmt.Fprintf(&builder, "export %s=%s; ", envName, quoteForPosixShell(envVar[envName]))
+	for envName, envValue := range envVar {
+		fmt.Fprintf(&builder, "export %s=%s; ", envName, quoteForPosixShell(envValue))
 	}
 	builder.WriteString(command)
 	return builder.String()

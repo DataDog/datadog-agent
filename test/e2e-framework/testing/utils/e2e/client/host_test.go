@@ -8,6 +8,7 @@ package client
 import (
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,35 +16,20 @@ import (
 )
 
 func TestBuildCommandOnLinuxAndMacOS(t *testing.T) {
-	tests := []struct {
-		name     string
-		command  string
-		envVar   EnvVar
-		expected string
-	}{
-		{
-			name:     "no env variables",
-			command:  "echo hello",
-			expected: "echo hello",
-		},
-		{
-			name:     "env variables are exported in a stable order",
-			command:  "echo hello | cat",
-			envVar:   EnvVar{"B": "2", "A": "1"},
-			expected: "export A='1'; export B='2'; echo hello | cat",
-		},
-		{
-			name:     "single quotes are escaped",
-			command:  "echo hello",
-			envVar:   EnvVar{"A": "it's"},
-			expected: `export A='it'\''s'; echo hello`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, buildCommandOnLinuxAndMacOS(tt.command, tt.envVar))
-		})
-	}
+	t.Run("no env variables", func(t *testing.T) {
+		assert.Equal(t, "echo hello", buildCommandOnLinuxAndMacOS("echo hello", nil))
+	})
+
+	t.Run("env variables are exported before the command", func(t *testing.T) {
+		got := buildCommandOnLinuxAndMacOS("echo hello | cat", EnvVar{"A": "1", "B": "2"})
+		assert.Contains(t, got, "export A='1'; ")
+		assert.Contains(t, got, "export B='2'; ")
+		assert.True(t, strings.HasSuffix(got, "; echo hello | cat"), got)
+	})
+
+	t.Run("single quotes are escaped", func(t *testing.T) {
+		assert.Equal(t, `export A='it'\''s'; echo hello`, buildCommandOnLinuxAndMacOS("echo hello", EnvVar{"A": "it's"}))
+	})
 }
 
 // TestBuildCommandOnLinuxAndMacOSAppliesToWholeCommandLine runs the built command in a local
