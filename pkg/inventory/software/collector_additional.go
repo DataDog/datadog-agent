@@ -8,12 +8,14 @@
 package software
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -42,7 +44,8 @@ type pathScanner interface {
 	// be a reportable executable. Other files get no further check.
 	candidate(path string, info fs.FileInfo) bool
 	// executableEntry builds the entry for a candidate file, or returns nil when
-	// the file is not a reportable executable. It never runs the file.
+	// the file is not a reportable executable. It never runs the file. The read
+	// can outlive the walk, so it must not modify the scanner or its entries.
 	executableEntry(path string, info fs.FileInfo) *Entry
 	// owned applies the costlier rules to an executable that ownedByPath did not
 	// claim. Data these rules load stops loading at the scan deadline.
@@ -57,8 +60,8 @@ type pathScanner interface {
 	// accessWarning builds the warning for a configured path that cannot be read.
 	accessWarning(path string, err error) *Warning
 	// finish completes the kept entries (for example publisher lookups) once the
-	// walk is over, so the cost is only paid for reported items. No read outlives
-	// deadline (see readBefore); it returns how many entries it left incomplete.
+	// walk is over. It stops waiting at deadline and returns the number of entries
+	// left incomplete because a read timed out or a previous read was still running.
 	finish(entries []*Entry, deadline time.Time) int
 }
 
@@ -93,11 +96,14 @@ func (c *additionalPathsCollector) setExistingEntries(entries []Entry) {
 func (c *additionalPathsCollector) Collect() ([]*Entry, []*Warning, error) {
 	start := c.now()
 	deadline := start.Add(additionalPathsScanBudget)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	w := &pathWalk{
 		scanner:  c.newScanner(c.existing, deadline),
 		seen:     make(map[string]struct{}),
 		now:      c.now,
 		deadline: deadline,
+		done:     ctx.Done(),
 	}
 	for _, spec := range c.paths {
 		if w.stopped {
@@ -105,8 +111,16 @@ func (c *additionalPathsCollector) Collect() ([]*Entry, []*Warning, error) {
 		}
 		w.scanSpec(spec)
 	}
-	if incomplete := w.scanner.finish(w.entries, start.Add(additionalPathsFinishBudget)); incomplete > 0 {
-		w.warnings = append(w.warnings, warnf("additional paths scan ran out of time; version and publisher were not read for %d entries", incomplete))
+	if w.skippedHeaders > 0 {
+		w.warnings = append(w.warnings, warnf("additional paths scan skipped %d executable candidates because a previous header read was still running; results are partial", w.skippedHeaders))
+	}
+	finishDeadline := start.Add(additionalPathsFinishBudget)
+	if incomplete := w.scanner.finish(w.entries, finishDeadline); incomplete > 0 {
+		reason := "ran out of time"
+		if c.now().Before(finishDeadline) {
+			reason = "skipped metadata because a previous read was still running"
+		}
+		w.warnings = append(w.warnings, warnf("additional paths scan %s; version and publisher were not read for %d entries", reason, incomplete))
 	}
 	return w.entries, w.warnings, nil
 }
@@ -120,7 +134,10 @@ type pathWalk struct {
 	stopped  bool
 	now      func() time.Time
 	deadline time.Time
+	done     <-chan struct{}
 	spec     PathSpec
+
+	skippedHeaders int
 }
 
 func (w *pathWalk) scanSpec(spec PathSpec) {
@@ -129,16 +146,13 @@ func (w *pathWalk) scanSpec(spec PathSpec) {
 		return
 	}
 	matches, accessErr := expandGlob(spec.Path, w.pastDeadline)
-	if len(matches) == 0 {
-		if w.overBudget() {
-			return
-		}
-		if accessErr != nil {
-			w.warnings = append(w.warnings, w.scanner.accessWarning(spec.Path, accessErr))
-		} else {
-			w.warnings = append(w.warnings, warnf("additional path %s: no such file or directory", spec.Path))
-		}
+	if w.overBudget() {
 		return
+	}
+	if accessErr != nil {
+		w.warnings = append(w.warnings, w.scanner.accessWarning(spec.Path, accessErr))
+	} else if len(matches) == 0 {
+		w.warnings = append(w.warnings, warnf("additional path %s: no such file or directory", spec.Path))
 	}
 	for _, match := range matches {
 		if w.stopped || w.overBudget() {
@@ -254,20 +268,34 @@ func (w *pathWalk) walkDir(root string, rootInfo fs.FileInfo) {
 	}
 }
 
-// readBefore returns what read returns, or false when done closes first. read runs
-// in its own goroutine because the calls behind it cannot be cancelled (plutil
-// under its own timeout, a version resource read waiting on an antivirus scan, a
-// receipt index build); an abandoned read exits by itself and its result is
-// dropped, so read must not change shared state.
-func readBefore[T any](done <-chan struct{}, read func() T) (T, bool) {
+// Collectors are recreated on every request, but a native read can outlive
+// Collect. Keep one slot per phase across requests so a stuck version lookup
+// cannot prevent subsequent scans from identifying executables.
+var (
+	headerReadInFlight   atomic.Bool
+	metadataReadInFlight atomic.Bool
+)
+
+// readBefore returns false if the deadline passes or a previous read is still
+// running. Only the worker releases the slot: the underlying I/O cannot be
+// cancelled. An abandoned read must not modify shared state.
+func readBefore[T any](done <-chan struct{}, inFlight *atomic.Bool, read func() T) (T, bool) {
 	var zero T
 	select {
 	case <-done:
 		return zero, false
 	default:
 	}
+	if !inFlight.CompareAndSwap(false, true) {
+		return zero, false
+	}
 	result := make(chan T, 1)
-	go func() { result <- read() }()
+	go func() {
+		v := read()
+		// Release before publishing the result so the next file can start immediately.
+		inFlight.Store(false)
+		result <- v
+	}()
 	select {
 	case r := <-result:
 		return r, true
@@ -329,8 +357,18 @@ func (w *pathWalk) addFile(resolved string, info fs.FileInfo) {
 	if claimed := w.scanner.ownedByPath(resolved, false); w.overBudget() || claimed {
 		return
 	}
-	e := w.scanner.executableEntry(resolved, info)
-	if w.overBudget() || e == nil {
+	scanner := w.scanner
+	e, ok := readBefore(w.done, &headerReadInFlight, func() *Entry {
+		return scanner.executableEntry(resolved, info)
+	})
+	if w.overBudget() {
+		return
+	}
+	if !ok {
+		w.skippedHeaders++
+		return
+	}
+	if e == nil {
 		return
 	}
 	if claimed := w.scanner.owned(resolved); w.overBudget() || claimed {

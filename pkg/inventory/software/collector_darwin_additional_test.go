@@ -339,6 +339,28 @@ func TestDarwinAdditionalPathsCollect(t *testing.T) {
 	assert.Equal(t, "Acme, Inc.", vendorTool.Publisher, "from the embedded Info.plist")
 }
 
+func TestDarwinAdditionalPathsHomebrewBundles(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	formula := filepath.Join(root, "Cellar", "tool", "1.0")
+	cask := filepath.Join(root, "Caskroom", "tool", "2.0")
+	unreported := filepath.Join(root, "Caskroom", "tool", "2.1", "Tool.app")
+	writeApp(t, filepath.Join(formula, "Tool.app"))
+	writeApp(t, filepath.Join(cask, "Tool.app"))
+	writeApp(t, unreported)
+
+	c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 4}})
+	c.setExistingEntries([]Entry{
+		{Source: softwareTypeHomebrew, InstallPath: formula},
+		{Source: softwareTypeHomebrew, InstallPath: cask},
+	})
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
+	assert.Empty(t, warnings)
+	require.Len(t, entries, 1)
+	assert.Equal(t, unreported, entries[0].InstallPath)
+}
+
 func TestDarwinAdditionalPathsPermissionWarning(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")

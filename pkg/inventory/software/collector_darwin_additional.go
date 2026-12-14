@@ -47,8 +47,8 @@ func newPlatformPathScanner(existing []Entry, deadline time.Time) pathScanner {
 type darwinPathScanner struct {
 	// appPaths holds the install paths of reported apps, as reported and resolved.
 	appPaths map[string]struct{}
-	// homebrewDirs holds the resolved install paths (Cellar directories) of
-	// Homebrew entries.
+	// homebrewDirs holds the resolved Cellar and Caskroom directories of
+	// reported Homebrew entries.
 	homebrewDirs []string
 	// macPorts holds the MacPorts installations that existing entries come from.
 	macPorts []*macPortsFiles
@@ -154,9 +154,8 @@ func (s *darwinPathScanner) ownedByPath(resolvedPath string, bundle bool) bool {
 	if hasBundleAncestor(resolvedPath, ".app") {
 		return true
 	}
-	if bundle {
-		_, reported := s.appPaths[resolvedPath]
-		return reported
+	if _, reported := s.appPaths[resolvedPath]; bundle && reported {
+		return true
 	}
 	for _, dir := range s.homebrewDirs {
 		if isUnderDir(resolvedPath, dir) {
@@ -219,7 +218,7 @@ func (s *darwinPathScanner) finish(entries []*Entry, deadline time.Time) int {
 		path := e.InstallPath
 		plistData, isBundle := s.plistData[e]
 		if !isBundle {
-			embedded, ok := readBefore(ctx.Done(), func() map[string]string { return readEmbeddedInfoPlist(path) })
+			embedded, ok := readBefore(ctx.Done(), &metadataReadInFlight, func() map[string]string { return readEmbeddedInfoPlist(path) })
 			if !ok {
 				incomplete++
 			} else if embedded != nil {

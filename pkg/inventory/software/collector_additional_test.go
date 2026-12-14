@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -122,6 +123,26 @@ func TestAdditionalPathsGlobAppliesSameDepth(t *testing.T) {
 	assert.Equal(t, []string{"one.bin", "three.bin"}, entryNames(entries))
 }
 
+func TestAdditionalPathsGlobPartialAccess(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory mode bits do not deny access on Windows or for root")
+	}
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "alice", "Apps", "tool.bin"))
+	for _, name := range []string{"bob", "carol"} {
+		locked := filepath.Join(root, name)
+		require.NoError(t, os.Mkdir(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	}
+
+	pattern := filepath.Join(root, "*", "Apps")
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: pattern, MaxDepth: 1})
+	assert.Equal(t, []string{"tool.bin"}, entryNames(entries))
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "additional path "+pattern)
+	assert.Contains(t, warnings[0].Message, filepath.Join(root, "bob", "Apps"))
+}
+
 func TestAdditionalPathsSingleFileIgnoresDepth(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "tool.bin")
@@ -209,7 +230,18 @@ func TestAdditionalPathsFinishOutOfTime(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a.bin"))
 
-	entries, warnings := collectWith(t, &fakeScanner{incomplete: 1}, PathSpec{Path: root, MaxDepth: 1})
+	scanner := &fakeScanner{incomplete: 1}
+	c := newAdditionalPathsCollector([]PathSpec{{Path: root, MaxDepth: 1}})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	start := time.Now()
+	c.now = func() time.Time {
+		if scanner.finished > 0 {
+			return start.Add(additionalPathsFinishBudget)
+		}
+		return start
+	}
+	entries, warnings, err := c.Collect()
+	require.NoError(t, err)
 	assert.Len(t, entries, 1, "entries are kept without version and publisher")
 	require.Len(t, warnings, 1)
 	assert.Equal(t, "additional paths scan ran out of time; version and publisher were not read for 1 entries", warnings[0].Message)
@@ -217,25 +249,76 @@ func TestAdditionalPathsFinishOutOfTime(t *testing.T) {
 
 func TestReadBefore(t *testing.T) {
 	open := make(chan struct{})
-	v, ok := readBefore(open, func() int { return 7 })
+	v, ok := readBefore(open, &metadataReadInFlight, func() int { return 7 })
 	assert.True(t, ok)
 	assert.Equal(t, 7, v)
 
-	release := make(chan struct{})
-	defer close(release)
 	done := make(chan struct{})
-	started := make(chan struct{})
-	go func() {
-		<-started
-		close(done)
-	}()
-	_, ok = readBefore(done, func() int { close(started); <-release; return 1 })
-	assert.False(t, ok, "a blocked read is abandoned at the deadline")
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		_, ok := readBefore(done, &metadataReadInFlight, func() int { close(done); <-release; return 1 })
+		assert.False(t, ok, "a blocked read is abandoned at the deadline")
+
+		_, ok = readBefore(open, &metadataReadInFlight, func() int { return 2 })
+		assert.False(t, ok, "the next collection cannot start a second metadata read")
+		_, ok = readBefore(open, &headerReadInFlight, func() int { return 3 })
+		assert.True(t, ok, "a blocked metadata read must not block header reads")
+	})
+
+	v, ok = readBefore(open, &metadataReadInFlight, func() int { return 3 })
+	assert.True(t, ok, "the slot is released when the abandoned read returns")
+	assert.Equal(t, 3, v)
 
 	called := false
-	_, ok = readBefore(done, func() int { called = true; return 1 })
+	_, ok = readBefore(done, &metadataReadInFlight, func() int { called = true; return 1 })
 	assert.False(t, ok)
 	assert.False(t, called, "no read starts after the deadline")
+}
+
+type blockedHeaderScanner struct {
+	fakeScanner
+	release <-chan struct{}
+}
+
+func (s *blockedHeaderScanner) executableEntry(path string, info fs.FileInfo) *Entry {
+	if filepath.Base(path) == "b.bin" {
+		<-s.release
+	}
+	return s.fakeScanner.executableEntry(path, info)
+}
+
+func TestAdditionalPathsBlockedHeader(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.bin"))
+	writeFile(t, filepath.Join(root, "b.bin"))
+	paths := []PathSpec{{Path: root, MaxDepth: 1}}
+
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release)
+		c := newAdditionalPathsCollector(paths)
+		c.newScanner = func([]Entry, time.Time) pathScanner { return &blockedHeaderScanner{release: release} }
+
+		start := time.Now()
+		entries, warnings, err := runCollectorWithDeadline(c, defaultCollectorTimeout)
+		require.NoError(t, err)
+		assert.Equal(t, additionalPathsScanBudget, time.Since(start))
+		assert.Equal(t, []string{"a.bin"}, entryNames(entries))
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0].Message, "results are partial")
+
+		next := &fakeScanner{}
+		entries, warnings = collectWith(t, next, paths...)
+		assert.Empty(t, entries)
+		assert.Empty(t, next.read, "a new collector must not stack reads behind the blocked one")
+		require.Len(t, warnings, 1)
+		assert.Contains(t, warnings[0].Message, "previous")
+	})
+
+	entries, warnings := collectWith(t, &fakeScanner{}, paths...)
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"a.bin", "b.bin"}, entryNames(entries), "the next scan can read headers again")
 }
 
 func TestAdditionalPathsSymlinks(t *testing.T) {

@@ -165,7 +165,7 @@ func (s *windowsPathScanner) finish(entries []*Entry, deadline time.Time) int {
 	defer cancel()
 	for i, e := range entries {
 		path := e.InstallPath
-		info, ok := readBefore(ctx.Done(), func() *winutil.FileVersionInfo {
+		info, ok := readBefore(ctx.Done(), &metadataReadInFlight, func() *winutil.FileVersionInfo {
 			info, err := winutil.GetFileVersionInfoStrings(path)
 			if err != nil {
 				return nil
@@ -219,8 +219,10 @@ func (s *windowsPathScanner) expired() bool {
 }
 
 // loadProductDirs keeps the specific, existing directories of the DisplayIcon and
-// uninstaller files that the registry collector read for the existing entries. It
-// checks no directory after the scan deadline: the walk stops there anyway.
+// uninstaller files that the registry collector read for the existing entries.
+// As with MSI components, matching the directory also covers helpers and updaters
+// not named in the registry. A custom shared directory can hide unrelated tools
+// even after isSpecificWindowsDir excludes known shared roots.
 func (s *windowsPathScanner) loadProductDirs() {
 	seen := make(map[string]struct{})
 	for _, e := range s.existing {
