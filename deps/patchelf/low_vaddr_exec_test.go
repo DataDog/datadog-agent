@@ -54,13 +54,8 @@ func minLoadVaddr(t *testing.T, path string) uint64 {
 	return minVaddr
 }
 
-func TestLowVaddrExecPatched(t *testing.T) {
-	if !isBazelTest() {
-		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //deps/patchelf:patchelf_test)")
-	}
-	origMin := minLoadVaddr(t, runfilePath(t, "ORIG_BIN"))
-	patched := runfilePath(t, "PATCHED_BIN")
-	wantRpath := os.Getenv("EXPECTED_RPATH")
+func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string) {
+	t.Helper()
 
 	f, err := elf.Open(patched)
 	if err != nil {
@@ -117,4 +112,18 @@ func TestLowVaddrExecPatched(t *testing.T) {
 	if strings.TrimSpace(string(out)) != "ok" {
 		t.Errorf("output = %q, want %q", string(out), "ok")
 	}
+}
+
+func TestLowVaddrExecPatched(t *testing.T) {
+	if !isBazelTest() {
+		t.Skip("requires Bazel-built ELF fixtures (run via bazel test //deps/patchelf:patchelf_test)")
+	}
+	origMin := minLoadVaddr(t, runfilePath(t, "ORIG_BIN"))
+
+	t.Run("first_patch", func(t *testing.T) {
+		verifyPatchedBinary(t, origMin, runfilePath(t, "PATCHED_BIN"), os.Getenv("EXPECTED_RPATH"))
+	})
+	t.Run("repeated_patch", func(t *testing.T) {
+		verifyPatchedBinary(t, origMin, runfilePath(t, "REPATCHED_BIN"), os.Getenv("EXPECTED_LONG_RPATH"))
+	})
 }
