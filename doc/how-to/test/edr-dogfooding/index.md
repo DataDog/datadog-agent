@@ -2,7 +2,7 @@
 
 Use this checklist to decide whether a candidate endpoint detection and response (EDR) build is ready for an opt-in workstation pilot. Start with macOS and define the supported OS versions, hardware, and network setups before selecting participants.
 
-Keep this checklist as the reusable standard. For each candidate, record the build, pilot scope, owners, and evidence in a separate run record. Use the [verification guide](verification.md) to collect and score evidence.
+Keep this checklist as the reusable standard. For each candidate, record the build, pilot scope, owners, and evidence. Keep the verification checklist in the candidate pull request and add a follow-up comment for each run.
 
 ## Before inviting participants
 

@@ -35,6 +35,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var (
 		hostname    = flag.String("hostname", "", "hostname to report (required)")
 		site        = flag.String("site", "", "Datadog site (required when sending events)")
@@ -46,23 +50,20 @@ func main() {
 	)
 	flag.Parse()
 
-	events := flag.Args()
-	if len(events) == 0 {
-		events = []string{"exec", "fork", "exit"}
-	}
+	events := eventSubscriptions(flag.Args(), *localOnly)
 
 	// Without an explicit hostname the intake cannot attribute events, and there
 	// is no core agent here to resolve one.
 	if *hostname == "" {
 		fmt.Fprintln(os.Stderr, "-hostname is required: without it the intake cannot attribute events")
-		os.Exit(2)
+		return 2
 	}
 
 	var pktap *darwin.PktapConfig
 	if *pktapIfaces != "" || *pktapFilter != "" {
 		if !*localOnly || *pktapIfaces == "" || *pktapFilter == "" {
 			fmt.Fprintln(os.Stderr, "pktap requires -local-only, -pktap-interfaces, and -pktap-filter")
-			os.Exit(2)
+			return 2
 		}
 		needed := map[string]bool{"exec": true, "fork": true, "exit": true}
 		for _, event := range events {
@@ -70,7 +71,7 @@ func main() {
 		}
 		if len(needed) != 0 {
 			fmt.Fprintln(os.Stderr, "pktap requires exec, fork, and exit events")
-			os.Exit(2)
+			return 2
 		}
 		pktap = &darwin.PktapConfig{Interfaces: *pktapIfaces, Filter: *pktapFilter}
 	}
@@ -78,7 +79,7 @@ func main() {
 	apiKey := os.Getenv("DD_API_KEY")
 	if !*localOnly && (*site == "" || apiKey == "") {
 		fmt.Fprintln(os.Stderr, "-site and DD_API_KEY are required when sending events")
-		os.Exit(2)
+		return 2
 	}
 
 	cfg := pkgconfigsetup.Datadog()
@@ -91,8 +92,9 @@ func main() {
 
 	if err := logsetup.SetupLogger("CWS-MACOS-POC", *logLevel, "", "", false, true, false, cfg); err != nil {
 		fmt.Fprintf(os.Stderr, "logger: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
+	defer log.Flush()
 
 	stopper := startstop.NewSerialStopper()
 	defer stopper.Stop()
@@ -108,7 +110,7 @@ func main() {
 		)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "sender: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		for _, status := range directSender.GetEndpointsStatus() {
 			log.Info(status)
@@ -125,7 +127,7 @@ func main() {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "collector: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -133,6 +135,19 @@ func main() {
 
 	if err := collector.Run(ctx); err != nil {
 		log.Errorf("collector: %v", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
+}
+
+func eventSubscriptions(events []string, localOnly bool) []string {
+	if len(events) != 0 {
+		return events
+	}
+	events = []string{"exec", "fork", "exit"}
+	if !localOnly {
+		// The bundled file rules use open and create events.
+		events = append(events, "open", "create")
+	}
+	return events
 }

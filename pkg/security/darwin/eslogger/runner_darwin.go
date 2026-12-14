@@ -6,7 +6,7 @@
 package eslogger
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Path is the system eslogger binary. It ships pre-entitled for Endpoint
@@ -25,9 +26,7 @@ const Path = "/usr/bin/eslogger"
 type Runner struct {
 	events []string
 	cmd    *exec.Cmd
-
-	mu     sync.Mutex
-	stderr []string
+	stderr stderrBuffer
 }
 
 // NewRunner returns a Runner subscribing to the given ES event names.
@@ -49,47 +48,50 @@ func (r *Runner) Start(ctx context.Context) (io.ReadCloser, error) {
 		return nil, errors.New("no events requested")
 	}
 
-	r.cmd = exec.CommandContext(ctx, Path, r.events...)
+	return r.start(exec.CommandContext(ctx, Path, r.events...))
+}
 
-	stdout, err := r.cmd.StdoutPipe()
+func (r *Runner) start(cmd *exec.Cmd) (io.ReadCloser, error) {
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
 
-	stderr, err := r.cmd.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("stderr pipe: %w", err)
+	// A writer lets Cmd.Wait drain stderr before returning. With StderrPipe,
+	// Wait can close the pipe before a separate reader sees the final error.
+	cmd.Stderr = &r.stderr
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start %s: %w", cmd.Path, err)
 	}
-
-	if err := r.cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start %s: %w", Path, err)
-	}
-
-	go r.drainStderr(stderr)
-
+	r.cmd = cmd
 	return stdout, nil
 }
 
-// drainStderr accumulates eslogger's diagnostics so a permission failure can be
-// reported instead of looking like an empty event stream.
-func (r *Runner) drainStderr(stderr io.Reader) {
-	scanner := bufio.NewScanner(stderr)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		r.mu.Lock()
-		r.stderr = append(r.stderr, line)
-		r.mu.Unlock()
-	}
+type stderrBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(p)
 }
 
 // Stderr returns whatever eslogger wrote to stderr so far.
 func (r *Runner) Stderr() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.stderr...)
+	r.stderr.mu.Lock()
+	raw := r.stderr.buffer.String()
+	r.stderr.mu.Unlock()
+
+	var lines []string
+	for line := range strings.Lines(raw) {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // Wait waits for eslogger to exit.

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/security/darwin/eslogger"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/serializers"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
@@ -29,6 +30,54 @@ func testScrubber(t *testing.T) *utils.Scrubber {
 	s, err := utils.NewScrubber(nil, nil)
 	require.NoError(t, err)
 	return s
+}
+
+func TestSerializeFilePaths(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		message func(t *testing.T) *eslogger.Message
+		file    string
+	}{
+		{
+			name: "unlink",
+			message: func(t *testing.T) *eslogger.Message {
+				return unlinkMessage(t, 600, "/tmp/removed")
+			},
+			file: `{"path":"/tmp/removed","name":"removed"}`,
+		},
+		{
+			name: "rename onto existing file",
+			message: func(t *testing.T) *eslogger.Message {
+				return renameExistingMessage(t, 600, "/tmp/old", "/tmp/existing")
+			},
+			file: `{"path":"/tmp/old","name":"old","destination":{"path":"/tmp/existing","name":"existing"}}`,
+		},
+		{
+			name: "rename to new path",
+			message: func(t *testing.T) *eslogger.Message {
+				return renameNewPathMessage(t, 600, "/tmp/old", "/tmp/sub", "new")
+			},
+			file: `{"path":"/tmp/old","name":"old","destination":{"path":"/tmp/sub/new","name":"new"}}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestTranslator(t)
+			_, err := tr.Translate(execMessage(t, 600, 1, "/bin/sh", []string{"sh"}))
+			require.NoError(t, err)
+			event, err := tr.Translate(tt.message(t))
+			require.NoError(t, err)
+			require.NotNil(t, event)
+
+			raw, err := serializers.MarshalEvent(event, testScrubber(t))
+			require.NoError(t, err)
+			var payload struct {
+				File json.RawMessage `json:"file"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &payload))
+			require.NotEmpty(t, payload.File)
+			assert.JSONEq(t, tt.file, string(payload.File))
+		})
+	}
 }
 
 // TestSerializeExecProducesLinuxShapedPayload guards the backend contract: the

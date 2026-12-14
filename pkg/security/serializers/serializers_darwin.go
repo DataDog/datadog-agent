@@ -33,8 +33,7 @@ import (
 // mirror the ones the Linux serializer emits: an "evt" context, a "date", and
 // "process"/"file"/"exit" sections, with Linux-identical field names wherever
 // the concept exists on both platforms. Fields with no macOS meaning are
-// omitted rather than reported as zero, and the macOS-specific code-signing
-// identity is added under the executable.
+// omitted rather than reported as zero.
 //
 // easyjson is not used: it is a //go:generate performance optimisation, and
 // serializers_others.go already demonstrates plain encoding/json is sufficient.
@@ -47,11 +46,11 @@ import (
 // is_platform_binary per executable, which is macOS's answer to "is this binary
 // trustworthy" and has no Linux counterpart. They are not serialized because
 // model.FileEvent has nowhere to carry them, and inventing always-empty JSON
-// keys would be worse than omitting them. Surfacing that identity needs the
-// SECL model extensions described in RFC 5.3.
+// keys would be worse than omitting them.
 type darwinFileSerializer struct {
-	Path string `json:"path,omitempty"`
-	Name string `json:"name,omitempty"`
+	Path        string                `json:"path,omitempty"`
+	Name        string                `json:"name,omitempty"`
+	Destination *darwinFileSerializer `json:"destination,omitempty"`
 }
 
 // darwinProcessSerializer serializes a process. Field names match the Linux
@@ -133,8 +132,7 @@ func MarshalCustomEvent(event *events.CustomEvent) ([]byte, error) {
 	return json.Marshal(event)
 }
 
-// newDarwinFileSerializer serializes a file event, adding the code-signing
-// identity of the process when the file is that process's executable.
+// newDarwinFileSerializer serializes the path and basename of a file.
 func newDarwinFileSerializer(fe *model.FileEvent, event *model.Event) *darwinFileSerializer {
 	if fe == nil {
 		return nil
@@ -245,6 +243,11 @@ func NewEventSerializer(event *model.Event, _ *rules.Rule, _ *utils.Scrubber) *E
 		}
 	case model.FileOpenEventType:
 		s.FileEventSerializer = newDarwinFileSerializer(&event.Open.File, event)
+	case model.FileUnlinkEventType:
+		s.FileEventSerializer = newDarwinFileSerializer(&event.Unlink.File, event)
+	case model.FileRenameEventType:
+		s.FileEventSerializer = newDarwinFileSerializer(&event.Rename.Old, event)
+		s.FileEventSerializer.Destination = newDarwinFileSerializer(&event.Rename.New, event)
 	}
 
 	return s

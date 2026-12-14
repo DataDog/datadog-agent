@@ -14,7 +14,10 @@ go_library(
 
 dd_agent_go_test(
     name = "eslogger_test",
-    srcs = ["decode_test.go"],
+    srcs = [
+        "decode_test.go",
+        "runner_darwin_test.go",
+    ],
     data = glob(["testdata/**"]),
     embed = [":eslogger"],
     deps = [
