@@ -944,7 +944,7 @@ func (c *AgentConfig) AllFeatures() []string {
 	return feats
 }
 
-// mrfFailoverAPMMu protects AgentConfig.MRFFailoverAPMRC. It is a package-level
+// mrfFailoverAPMMu protects AgentConfig.MRFFailoverAPMRC and MRFFailoverAPMDefault. It is a package-level
 // lock, not a field, because AgentConfig is copied by value (for example to
 // publish a scrubbed copy of the config).
 var mrfFailoverAPMMu sync.RWMutex
@@ -952,12 +952,19 @@ var mrfFailoverAPMMu sync.RWMutex
 // MRFFailoverAPM determines whether APM data should be failed over to the secondary (MRF) DC.
 func (c *AgentConfig) MRFFailoverAPM() bool {
 	mrfFailoverAPMMu.RLock()
-	rc := c.MRFFailoverAPMRC
-	mrfFailoverAPMMu.RUnlock()
-	if rc != nil {
-		return *rc
+	defer mrfFailoverAPMMu.RUnlock()
+	if c.MRFFailoverAPMRC != nil {
+		return *c.MRFFailoverAPMRC
 	}
 	return c.MRFFailoverAPMDefault
+}
+
+// SetMRFFailoverAPMDefault sets the configured failover_apm value. It is safe to call while
+// MRFFailoverAPM runs on other goroutines.
+func (c *AgentConfig) SetMRFFailoverAPMDefault(v bool) {
+	mrfFailoverAPMMu.Lock()
+	c.MRFFailoverAPMDefault = v
+	mrfFailoverAPMMu.Unlock()
 }
 
 // SetMRFFailoverAPMRC sets the failover_apm value received through remote config.
