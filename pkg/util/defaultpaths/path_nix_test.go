@@ -67,17 +67,7 @@ func TestCommonRootOrPath(t *testing.T) {
 			expected: "/opt/datadog-agent/run",
 		},
 		{
-			name:     "/run/datadog path is transformed",
-			path:     "/run/datadog/rshell-privileged.sock",
-			expected: "/opt/datadog-agent/run/rshell-privileged.sock",
-		},
-		{
-			name:     "/run/datadog is transformed",
-			path:     "/run/datadog",
-			expected: "/opt/datadog-agent/run",
-		},
-		{
-			name:     "other /run paths are not transformed",
+			name:     "/run paths are not transformed",
 			path:     "/run/datadog-procmgrd/dd-procmgrd.sock",
 			expected: "/run/datadog-procmgrd/dd-procmgrd.sock",
 		},
@@ -110,7 +100,6 @@ func TestGettersWithCommonRoot(t *testing.T) {
 		assert.Equal(t, "/var/log/datadog/dogstatsd_info/dogstatsd-stats.log", GetDefaultDogstatsDProtocolLogFile())
 		assert.Equal(t, "/opt/datadog-agent/checks.d", GetDefaultPyChecksPath())
 		assert.Equal(t, "/opt/datadog-agent/run", GetDefaultRunPath())
-		assert.Equal(t, "/run/datadog/rshell-privileged.sock", GetDefaultRShellPrivilegedSocket())
 		assert.Equal(t, "/var/run/datadog/anomaly_detection", GetDefaultAnomalyDetectionRecordingDir())
 		assert.False(t, CommonRootEnabled())
 	})
@@ -163,7 +152,6 @@ func TestGettersWithCommonRoot(t *testing.T) {
 		assert.Equal(t, "/custom/path/checks.d", GetDefaultPyChecksPath())
 		// runPath /var/run/datadog transforms to {root}/run
 		assert.Equal(t, "/custom/path/run", GetDefaultRunPath())
-		assert.Equal(t, "/custom/path/run/rshell-privileged.sock", GetDefaultRShellPrivilegedSocket())
 		assert.Equal(t, "/custom/path/run/anomaly_detection", GetDefaultAnomalyDetectionRecordingDir())
 		assert.True(t, CommonRootEnabled())
 	})

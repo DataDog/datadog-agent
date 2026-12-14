@@ -20,5 +20,4 @@ func fixupCommonRootPaths(config pkgconfigmodel.Config) {
 		return
 	}
 	config.Set("anomaly_detection.recording.output_dir", defaultpaths.GetDefaultAnomalyDetectionRecordingDir(), pkgconfigmodel.SourceDefault)
-	config.Set("private_action_runner.restricted_shell.privileged.socket", defaultpaths.GetDefaultRShellPrivilegedSocket(), pkgconfigmodel.SourceDefault)
 }

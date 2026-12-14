@@ -17,17 +17,13 @@ import (
 )
 
 func TestFixupCommonRootPaths(t *testing.T) {
-	const (
-		recordingDir = "anomaly_detection.recording.output_dir"
-		rshellSocket = "private_action_runner.restricted_shell.privileged.socket"
-	)
+	const recordingDir = "anomaly_detection.recording.output_dir"
 
 	t.Run("without common root keeps schema defaults", func(t *testing.T) {
 		defaultpaths.SetCommonRootForTest(t, "")
 		config := newTestConf(t)
 		fixupCommonRootPaths(config)
 		assert.Equal(t, "/var/run/datadog/anomaly_detection", config.GetString(recordingDir))
-		assert.Equal(t, "/run/datadog/rshell-privileged.sock", config.GetString(rshellSocket))
 	})
 
 	t.Run("with common root moves defaults under the root", func(t *testing.T) {
@@ -35,10 +31,7 @@ func TestFixupCommonRootPaths(t *testing.T) {
 		config := newTestConf(t)
 		fixupCommonRootPaths(config)
 		assert.Equal(t, "/opt/datadog-agent/run/anomaly_detection", config.GetString(recordingDir))
-		assert.Equal(t, "/opt/datadog-agent/run/rshell-privileged.sock", config.GetString(rshellSocket))
-		for _, key := range []string{recordingDir, rshellSocket} {
-			assert.Equal(t, pkgconfigmodel.SourceDefault, config.GetSource(key), key)
-		}
+		assert.Equal(t, pkgconfigmodel.SourceDefault, config.GetSource(recordingDir))
 	})
 
 	t.Run("with common root keeps user settings", func(t *testing.T) {
