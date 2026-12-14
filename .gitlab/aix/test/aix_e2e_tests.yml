@@ -1,4 +1,17 @@
 ---
+# Path-trigger rules shared with the AIX packaging job (package_aix-ppc64 in
+# .gitlab/aix/aix.yml): the e2e job installs the .bff built by the packaging
+# job, so both must run under the same conditions. Keep in sync by
+# referencing this block from both jobs.
+.aix_e2e_paths:
+  - changes:
+      paths:
+        - .gitlab/aix/common/**/*
+        - .gitlab/aix/test/aix_e2e_tests.yml
+        - test/new-e2e/tests/agent-platform/tests/aix*
+        - test/new-e2e/tests/agent-platform/tests/fixtures/aix/*
+      compare_to: $COMPARE_TO_BRANCH
+
 # AIX e2e tests: runs the agent-platform AIX suites on the pre-existing
 # SiteOX AIX VM.
 #
