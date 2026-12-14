@@ -55,6 +55,7 @@ dd_agent_go_test(
         "//test/new-e2e/tests/agent-platform/platforms",
         "//test/new-e2e/tests/installer/host",
         "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_datadog_agent_payload_v5//gogen",
         "@com_github_datadog_agent_payload_v5//process",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
