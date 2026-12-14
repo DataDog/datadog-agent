@@ -849,6 +849,11 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 // each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. The security
 // profile itself isn't changed. Returns the number of dumps sent.
 func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) (int, error) {
+	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
+	if !m.remoteStorage.HasHandler() {
+		return 0, storage.ErrNoActivityDumpHandler
+	}
+
 	dumps, errs := p.EncodeImageTagDumps(request.Format)
 	if errs != nil {
 		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
