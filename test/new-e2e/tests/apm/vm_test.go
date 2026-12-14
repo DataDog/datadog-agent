@@ -533,8 +533,7 @@ func waitRemotePort(v *VMFakeintakeSuite, port uint16) error {
 
 	v.Eventually(func() bool {
 		v.T().Logf("Waiting for remote:%v", port)
-		// TODO: Use the e2e context
-		c, err = v.Env().RemoteHost.DialPort(port)
+		c, err = v.Env().RemoteHost.DialPort(v.T().Context(), "tcp", port)
 		if err != nil {
 			v.T().Logf("Failed to dial remote:%v: %s\n", port, err)
 			return false
