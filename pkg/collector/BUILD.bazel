@@ -49,7 +49,6 @@ dd_agent_go_test(
     deps = [
         "//comp/collector/collector/def",
         "//comp/core/autodiscovery/integration",
-        "//comp/core/autodiscovery/scheduler",
         "//comp/core/tagger/impl-noop",
         "//comp/core/workloadfilter/fx-mock",
         "//comp/logs/integrations/def",

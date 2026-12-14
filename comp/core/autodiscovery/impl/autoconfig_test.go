@@ -155,13 +155,12 @@ func (ms *MockScheduler) Schedule(configs []integration.Config) {
 }
 
 // Unchedule implements scheduler.Scheduler#Unchedule.
-func (ms *MockScheduler) Unschedule(configs []integration.Config) bool {
+func (ms *MockScheduler) Unschedule(configs []integration.Config) {
 	ms.mutex.Lock()
 	defer ms.mutex.Unlock()
 	for _, cfg := range configs {
 		delete(ms.scheduled, cfg.Digest())
 	}
-	return false
 }
 
 // Stop implements scheduler.Scheduler#Stop.
@@ -1011,11 +1010,11 @@ type recordingScheduler struct {
 	unscheduled int
 }
 
-func (s *recordingScheduler) Unschedule(configs []integration.Config) bool {
+func (s *recordingScheduler) Unschedule(configs []integration.Config) {
 	s.mutex.Lock()
 	s.unscheduled += len(configs)
 	s.mutex.Unlock()
-	return s.MockScheduler.Unschedule(configs)
+	s.MockScheduler.Unschedule(configs)
 }
 
 func (s *recordingScheduler) unscheduledCount() int {

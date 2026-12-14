@@ -450,13 +450,12 @@ func (s *recordingScheduler) Schedule(configs []integration.Config) {
 	}
 }
 
-func (s *recordingScheduler) Unschedule(configs []integration.Config) bool {
+func (s *recordingScheduler) Unschedule(configs []integration.Config) {
 	s.m.Lock()
 	defer s.m.Unlock()
 	for _, c := range configs {
 		delete(s.configs, c.Digest())
 	}
-	return false
 }
 
 func (*recordingScheduler) Stop() {}

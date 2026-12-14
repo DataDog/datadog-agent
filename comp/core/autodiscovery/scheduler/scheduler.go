@@ -21,9 +21,8 @@ type Scheduler interface {
 	// Schedule zero or more new configurations.
 	Schedule([]integration.Config)
 
-	// Unschedule removes configurations that were previously scheduled. It
-	// returns true if the controller should retry a failed stop on removal.
-	Unschedule([]integration.Config) bool
+	// Unschedule zero or more configurations that were previously scheduled.
+	Unschedule([]integration.Config)
 
 	// Stop the scheduler.  This method is called from the Controller's Stop
 	// method.  Note that currently-scheduled configs are _not_ unscheduled when

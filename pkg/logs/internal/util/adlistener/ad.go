@@ -64,9 +64,8 @@ func (l *ADListener) Schedule(configs []integration.Config) {
 }
 
 // Unschedule implements comp/core/autodiscovery/scheduler.Scheduler#Unschedule.
-func (l *ADListener) Unschedule(configs []integration.Config) bool {
+func (l *ADListener) Unschedule(configs []integration.Config) {
 	l.unschedule(configs)
-	return false
 }
 
 // ExclusionScopes implements scheduler.Scheduler#ExclusionScopes.

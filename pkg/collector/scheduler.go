@@ -127,53 +127,50 @@ func (s *CheckScheduler) Schedule(configs []integration.Config) {
 }
 
 // Unschedule unschedules checks matching configs
-func (s *CheckScheduler) Unschedule(configs []integration.Config) bool {
+func (s *CheckScheduler) Unschedule(configs []integration.Config) {
 	s.m.Lock()
 	defer s.m.Unlock()
 
-	pending := false
 	for _, config := range configs {
-		if config.IsCheckConfig() && s.unscheduleChecks(config.Digest()) {
-			pending = true
+		if !config.IsCheckConfig() {
+			// skip non check
+			continue
 		}
-	}
-	return pending
-}
-
-func (s *CheckScheduler) unscheduleChecks(digest string) bool {
-	ids := s.configToChecks[digest]
-	stopped := map[checkid.ID]struct{}{}
-	for _, id := range ids {
-		if coll, ok := s.collector.Get(); ok {
-			// `StopCheck` might time out so we don't risk to block
-			// the polling loop forever
-			err := coll.StopCheck(id)
-			if err != nil {
-				log.Errorf("Error stopping check %s: %s", id, err)
-				errorStats.setRunError(id, err.Error())
+		// unschedule all the possible checks corresponding to this config
+		digest := config.Digest()
+		ids := s.configToChecks[digest]
+		stopped := map[checkid.ID]struct{}{}
+		for _, id := range ids {
+			if coll, ok := s.collector.Get(); ok {
+				// `StopCheck` might time out so we don't risk to block
+				// the polling loop forever
+				err := coll.StopCheck(id)
+				if err != nil {
+					log.Errorf("Error stopping check %s: %s", id, err)
+					errorStats.setRunError(id, err.Error())
+				} else {
+					stopped[id] = struct{}{}
+				}
 			} else {
-				stopped[id] = struct{}{}
+				log.Errorf("Collector not available, unable to stop check %s", id)
 			}
-		} else {
-			log.Errorf("Collector not available, unable to stop check %s", id)
 		}
-	}
 
-	// remove the entry from `configToChecks`
-	if len(stopped) == len(s.configToChecks[digest]) {
-		// we managed to stop all the checks for this config
-		delete(s.configToChecks, digest)
-	} else {
-		// keep the checks we failed to stop in `configToChecks`
-		dangling := []checkid.ID{}
-		for _, id := range s.configToChecks[digest] {
-			if _, found := stopped[id]; !found {
-				dangling = append(dangling, id)
+		// remove the entry from `configToChecks`
+		if len(stopped) == len(s.configToChecks[digest]) {
+			// we managed to stop all the checks for this config
+			delete(s.configToChecks, digest)
+		} else {
+			// keep the checks we failed to stop in `configToChecks`
+			dangling := []checkid.ID{}
+			for _, id := range s.configToChecks[digest] {
+				if _, found := stopped[id]; !found {
+					dangling = append(dangling, id)
+				}
 			}
+			s.configToChecks[digest] = dangling
 		}
-		s.configToChecks[digest] = dangling
 	}
-	return len(s.configToChecks[digest]) > 0
 }
 
 // Stop satisfies the autodiscovery scheduler interface.

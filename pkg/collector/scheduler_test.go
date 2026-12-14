@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"errors"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -17,7 +16,6 @@ import (
 
 	collectorcomp "github.com/DataDog/datadog-agent/comp/collector/collector/def"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
-	adscheduler "github.com/DataDog/datadog-agent/comp/core/autodiscovery/scheduler"
 	nooptagger "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	workloadfilterfxmock "github.com/DataDog/datadog-agent/comp/core/workloadfilter/fx-mock"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
@@ -489,7 +487,6 @@ func TestShadowLoaderForCoreReusesShadowLoader(t *testing.T) {
 type MockCollector struct {
 	RunCheckCalls []check.Check // Track which checks were run
 	RunCheckError error         // Error to return from RunCheck
-	stopCheck     func(checkid.ID) error
 }
 
 type schedulerLoadCall struct {
@@ -616,10 +613,7 @@ func (m *MockCollector) RunCheck(c check.Check) (checkid.ID, error) {
 	return c.ID(), nil
 }
 
-func (m *MockCollector) StopCheck(id checkid.ID) error {
-	if m.stopCheck != nil {
-		return m.stopCheck(id)
-	}
+func (m *MockCollector) StopCheck(_ checkid.ID) error {
 	return nil
 }
 
@@ -636,60 +630,6 @@ func (m *MockCollector) MapOverChecks(cb func([]check.Info)) {
 }
 
 func (m *MockCollector) AddEventReceiver(_ collectorcomp.EventReceiver) {
-}
-
-func TestRemovalRetriesFailedStopAfterMetricsExclusion(t *testing.T) {
-	const id checkid.ID = "cpu:retry-after-exclusion"
-	t.Cleanup(func() {
-		errorStats.m.Lock()
-		defer errorStats.m.Unlock()
-		delete(errorStats.run, id)
-	})
-
-	synctest.Test(t, func(t *testing.T) {
-		var stops []checkid.ID
-		collector := &MockCollector{
-			stopCheck: func(id checkid.ID) error {
-				stops = append(stops, id)
-				if len(stops) == 1 {
-					return errors.New("temporary stop failure")
-				}
-				return nil
-			},
-		}
-		s := &CheckScheduler{
-			collector:      option.New[collectorcomp.Component](collector),
-			senderManager:  &recordingSchedulerSenderManager{},
-			configToChecks: make(map[string][]checkid.ID),
-		}
-		s.addLoader(&recordingSchedulerLoader{name: "core", normalCheckID: id})
-
-		controller := adscheduler.NewControllerAndStart()
-		defer controller.Stop()
-		controller.Register("checks", s, false)
-
-		included := integration.Config{Name: "cpu", Instances: []integration.Data{integration.Data("{}")}}
-		excluded := included
-		excluded.MetricsExcluded = true
-
-		controller.ApplyChanges(integration.ConfigChanges{Schedule: []integration.Config{included}})
-		synctest.Wait()
-		require.Len(t, collector.RunCheckCalls, 1)
-
-		controller.ApplyChanges(integration.ConfigChanges{
-			Unschedule: []integration.Config{included},
-			Schedule:   []integration.Config{excluded},
-		})
-		synctest.Wait()
-		require.Equal(t, []checkid.ID{id}, stops)
-		require.Equal(t, []checkid.ID{id}, s.configToChecks[included.Digest()])
-
-		controller.ApplyChanges(integration.ConfigChanges{Unschedule: []integration.Config{excluded}})
-		synctest.Wait()
-		assert.Equal(t, []checkid.ID{id, id}, stops)
-		assert.Empty(t, s.configToChecks)
-		assert.Len(t, collector.RunCheckCalls, 1)
-	})
 }
 
 func TestSchedule_AllChecksAllowed(t *testing.T) {

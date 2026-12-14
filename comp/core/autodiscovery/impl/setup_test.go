@@ -93,8 +93,8 @@ func (s *preparationTestScheduler) Schedule(configs []integration.Config) {
 		}
 	}
 }
-func (*preparationTestScheduler) Unschedule([]integration.Config) bool { return false }
-func (*preparationTestScheduler) Stop()                                {}
+func (*preparationTestScheduler) Unschedule([]integration.Config) {}
+func (*preparationTestScheduler) Stop()                           {}
 func (*preparationTestScheduler) ExclusionScopes() []workloadfilter.Scope {
 	return nil
 }
