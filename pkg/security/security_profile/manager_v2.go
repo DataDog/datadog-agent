@@ -788,7 +788,8 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	p.Unlock()
 
 	var errs error
-	persistedAny := false
+	// when the backend is configured, the profile is sent once one of its dumps reached it, whatever the local storage
+	remoteConfigured, remoteSent, localPersisted := false, false, false
 	encoded := make(map[config.StorageFormat]*bytes.Buffer)
 	for format, requests := range m.configuredStorageRequests {
 		for _, request := range requests {
@@ -803,11 +804,16 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 			// The backend receives one activity dump per profile: one per image tag of the security profile
 			if request.Type == config.RemoteStorage {
 				sent, err := m.persistImageTagsToRemoteStorage(p, request)
+				if errors.Is(err, storage.ErrNoActivityDumpHandler) {
+					// nothing to forward the dumps to: the backend isn't configured
+					continue
+				}
+				remoteConfigured = true
 				if err != nil {
 					errs = errors.Join(errs, err)
 				}
 				// the profile has been sent as soon as one of its image tags reached the backend
-				persistedAny = persistedAny || sent > 0
+				remoteSent = remoteSent || sent > 0
 				continue
 			}
 
@@ -826,12 +832,13 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 			if err := m.persistProfileToStorage(p, request, data); err != nil {
 				errs = errors.Join(errs, err)
 			} else {
-				persistedAny = true
+				localPersisted = true
 			}
 		}
 	}
 
-	if markSent && enabled && persistedAny {
+	persisted := remoteSent || (!remoteConfigured && localPersisted)
+	if markSent && enabled && persisted {
 		p.SetHasAlreadyBeenSent()
 		p.MarkVersionsSent(sentVersions)
 	}
@@ -850,6 +857,9 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 	sent := 0
 	for _, dump := range dumps {
 		if err := m.remoteStorage.PersistImageTag(request, p, dump); err != nil {
+			if errors.Is(err, storage.ErrNoActivityDumpHandler) {
+				return 0, err
+			}
 			seclog.Errorf("couldn't persist the image tag %s of [%s] to %s storage: %v", dump.ImageTag, p.GetSelectorStr(), request.Type, err)
 			errs = errors.Join(errs, err)
 			continue
@@ -2338,10 +2348,14 @@ func (m *ManagerV2) incrementEventWithError(event *model.Event, outcome string) 
 
 // evictUnusedNodes performs periodic eviction of non-touched nodes from all active profiles
 func (m *ManagerV2) evictUnusedNodes() {
+	m.evictUnusedNodesBefore(time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout))
+}
+
+// evictUnusedNodesBefore runs one node eviction cycle that evicts the image tags last seen before evictionTime
+func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 	// Accumulate eviction run count; flushed in SendStats
 	m.evictionRuns.Inc()
 
-	evictionTime := time.Now().Add(-m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout)
 	totalEvicted := 0
 
 	containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups

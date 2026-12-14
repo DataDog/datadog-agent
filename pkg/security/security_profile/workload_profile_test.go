@@ -36,6 +36,7 @@ import (
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage/backend"
 )
 
 const (
@@ -989,6 +990,75 @@ func TestWorkloadProfile_DumpPersistenceMetrics(t *testing.T) {
 	require.Len(t, handler.dumps, 2)
 	assert.Equal(t, uint64(2), metrics.persistedProfiles.Load(), "each dump is a persisted profile")
 	assert.NotZero(t, metrics.sizeInBytes.Load())
+}
+
+type wpFailingDumpHandler struct{}
+
+func (wpFailingDumpHandler) HandleActivityDump(string, string, []byte, []byte) error {
+	return errors.New("backend unavailable")
+}
+
+// When the backend is configured, a security profile is marked as sent once one of its dumps reached it: persisting it
+// locally isn't enough. Without any activity dump handler, nothing is forwarded, the backend isn't configured, and
+// the local storage marks it as before.
+func TestWorkloadProfile_SentOnceADumpReachedTheBackend(t *testing.T) {
+	// The local storage always succeeds, only the backend changes:
+	//
+	//	security profile of the image     local storage ok
+	//	├─ header 7.6                      no node seen yet: no dump
+	//	└─ tree
+	//	   └─ * /usr/bin/proc             (7.2 inserted, then evicted from the versions in the first case)
+
+	withLocal := func(t *testing.T, m *ManagerV2, handler backend.ActivityDumpHandler) *persistenceMetrics {
+		local, err := storage.NewDirectory(t.TempDir(), 10)
+		require.NoError(t, err)
+		remote, err := storage.NewActivityDumpRemoteStorageForwarder(handler)
+		require.NoError(t, err)
+		m.localStorage, m.remoteStorage = local, remote
+		m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
+			config.NewStorageRequest(config.LocalStorage, config.Protobuf, false, ""),
+			config.NewStorageRequest(config.RemoteStorage, config.Protobuf, false, ""),
+		})
+		metrics := &persistenceMetrics{sizeInBytes: atomic.NewUint64(0), persistedProfiles: atomic.NewUint64(0)}
+		m.persistenceMetrics = map[persistenceMetricsKey]*persistenceMetrics{
+			{format: config.Protobuf, storageType: config.RemoteStorage}: metrics,
+		}
+		return metrics
+	}
+
+	t.Run("no dump to send", func(t *testing.T) {
+		m, _ := newWPManager(t)
+		handler := &wpDumpHandler{t: t}
+		withLocal(t, m, handler)
+		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+		p.EnsureVersion("7.6", nil, 1) // 7.6 is the only version left, no node was seen for it yet
+		m.persistAllProfiles()
+		assert.Empty(t, handler.dumps)
+		assert.False(t, p.HasAlreadyBeenSent(), "persisting the profile locally isn't sending it")
+
+		wpInsert(t, m, wpOpen("7.6", time.Now(), "/tmp/b"))
+		m.persistAllProfiles()
+		require.Len(t, handler.dumps, 1)
+		assert.True(t, p.HasAlreadyBeenSent())
+	})
+
+	t.Run("backend failing", func(t *testing.T) {
+		m, _ := newWPManager(t)
+		metrics := withLocal(t, m, wpFailingDumpHandler{})
+		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+		m.persistAllProfiles()
+		assert.False(t, p.HasAlreadyBeenSent(), "no dump reached the backend")
+		assert.Zero(t, metrics.persistedProfiles.Load())
+	})
+
+	t.Run("no activity dump handler", func(t *testing.T) {
+		m, _ := newWPManager(t)
+		metrics := withLocal(t, m, nil)
+		p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+		m.persistAllProfiles()
+		assert.True(t, p.HasAlreadyBeenSent(), "without any handler, the backend isn't configured")
+		assert.Zero(t, metrics.persistedProfiles.Load(), "nothing was forwarded")
+	})
 }
 
 // A version that no node was seen for yet has no profile to send: it gets no dump, and a security profile without
