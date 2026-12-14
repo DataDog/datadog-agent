@@ -59,7 +59,7 @@ func snapshotComponentConfigs(components map[string]*componentInstance) map[stri
 
 // buildEffectiveObserverConfig reads the effective config from the snapshotted
 // component configs and live engine state. The result shares no mutable memory
-// with them. Callers must hold eng.mu (at least RLock) when eng is non-nil.
+// with them. Callers must hold eng.mu (at least RLock).
 func buildEffectiveObserverConfig(
 	componentConfigs map[string]resolvedComponentConfig,
 	eng *engine,
@@ -78,27 +78,25 @@ func buildEffectiveObserverConfig(
 		eff.Components[name] = fields
 	}
 
-	if eng != nil {
-		for _, reg := range eng.detectors {
-			if pipeline, ok := reg.detector.(*MetricPipeline); ok {
-				cutoff := pipeline.anomalyCutoff
-				eff.UseMetricPipeline = true
-				eff.MetricPipelineAnomalyCutoff = &cutoff
-				eff.StablePipeline = resolveEffectiveStablePipeline(pipeline)
-				eff.LinearPipeline = resolveEffectiveLinearPipeline(pipeline)
-				break
-			}
+	for _, reg := range eng.detectors {
+		if pipeline, ok := reg.detector.(*MetricPipeline); ok {
+			cutoff := pipeline.anomalyCutoff
+			eff.UseMetricPipeline = true
+			eff.MetricPipelineAnomalyCutoff = &cutoff
+			eff.StablePipeline = resolveEffectiveStablePipeline(pipeline)
+			eff.LinearPipeline = resolveEffectiveLinearPipeline(pipeline)
+			break
 		}
-		if eng.logCounts != nil {
-			eff.LogCountBuckets = eng.logCounts.config
-		}
-		if eng.baseline != nil {
-			eff.Baseline = eng.baseline.config
-			eff.Baseline.Verbose = false
-		}
-		if eng.storage != nil {
-			eff.Storage = eng.storage.cfg
-		}
+	}
+	if eng.logCounts != nil {
+		eff.LogCountBuckets = eng.logCounts.config
+	}
+	if eng.baseline != nil {
+		eff.Baseline = eng.baseline.config
+		eff.Baseline.Verbose = false
+	}
+	if eng.storage != nil {
+		eff.Storage = eng.storage.cfg
 	}
 
 	if metricFilter != nil {
