@@ -281,9 +281,9 @@ const (
 	ClassificationTLSClient                  ClassificationTLSProgram = 0x0
 	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
 	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
+	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x8
 	ClassificationQUIC                       ClassificationTLSProgram = 0x6
 	ClassificationTLSServerFlight            ClassificationTLSProgram = 0x7
-	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x8
 	ClassificationQueues                     ClassificationProgram    = 0x2
 	ClassificationDBs                        ClassificationProgram    = 0x3
 	ClassificationGRPC                       ClassificationProgram    = 0x5
