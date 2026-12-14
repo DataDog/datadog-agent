@@ -1,9 +1,5 @@
 ---
 features:
   - |
-    GPU Monitoring: add the per-port NVLink recovery timing metrics
-    ``gpu.nvlink.recovery.time_since_last`` and ``gpu.nvlink.recovery.time_between_last_two``,
-    both in seconds, for NVIDIA Blackwell and newer GPUs. They are collected through
-    system-probe GPU monitoring, enabled with ``datadog.gpuMonitoring.privilegedMode`` in the
-    Helm chart or the equivalent Datadog Operator setting, and need an NVIDIA driver that
-    supports typed PRM counter reads.
+    GPU Monitoring: add NVLink recovery timing metrics for NVIDIA Blackwell and newer GPUs.
+    Requires system-probe GPU monitoring.
