@@ -721,13 +721,9 @@ docker_build_cws_instrumentation_arm64:
 
 docker_build_secret_generic_connector_amd64:
   extends: [.docker_build_secret_generic_connector, .docker_build_amd64]
-  variables:
-    STATIC_QUALITY_GATE_NAME: "static_quality_gate_docker_secret_generic_connector_amd64"
 
 docker_build_secret_generic_connector_arm64:
   extends: [.docker_build_secret_generic_connector, .docker_build_arm64]
-  variables:
-    STATIC_QUALITY_GATE_NAME: "static_quality_gate_docker_secret_generic_connector_arm64"
 
 # FIPS variant: the FIPS binary is CGO/boringcrypto, so it is dynamically linked and needs glibc at
 # runtime - it cannot run on scratch. Build it against the public Ubuntu glibc base via a dedicated build
