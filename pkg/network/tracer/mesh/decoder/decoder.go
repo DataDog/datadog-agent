@@ -67,6 +67,11 @@ type streamState struct {
 	h2         *h2Stream
 	http1      http1ParserState
 	probeBytes int // bytes seen before deciding opaque TCP
+
+	// Sidecar Leg 1 pairing state (plaintext RX streams only).
+	leg1L4Recorded bool        // the first fingerprintable chunk was indexed
+	leg1LastReadNs uint64      // timestamp of the read that carried leg1LastReqs
+	leg1LastReqs   []*L7Record // HTTP/1.1 requests indexed from that read
 }
 
 type tunnelState struct {
@@ -487,7 +492,9 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 				XRequestID:  req.xRequestID,
 				TsNs:        hdr.TsNs,
 			}
-			d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+			d.retirePreviousLeg1ReadLocked(st, hdr.TsNs)
+			st.leg1LastReqs = append(st.leg1LastReqs, rec)
+			d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc, leg1FallbackMaxAgeNs)
 		}
 
 	case ProtocolHTTP2:
@@ -524,16 +531,40 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 					XRequestID:  xReqID,
 					TsNs:        hdr.TsNs,
 				}
-				d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+				d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc, leg1FallbackMaxAgeNs)
 			},
 		})
 
 	case ProtocolOpaqueTCP:
+		// Only the first chunk of a Leg 1 connection is fingerprinted: Leg 2 pairs on its
+		// first write, and later chunks (keepalives, pings) would linger in the FIFO for
+		// another connection's Leg 2 to take.
+		if st.leg1L4Recorded {
+			return
+		}
 		// Wildcard dstPort=0 distinguishes sidecar Leg 1 L4 from waypoint HBONE L4 (dstPort > 0).
-		d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, tunnelKey{conn: ck, streamID: 0}, &TunnelRecord{
-			OriginalSource: origSrc,
-		}, payload)
+		st.leg1L4Recorded = d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, leg1FallbackMaxAgeNs,
+			tunnelKey{conn: ck, streamID: 0}, &TunnelRecord{OriginalSource: origSrc}, payload)
 	}
+}
+
+// retirePreviousLeg1ReadLocked retires the Leg 1 HTTP/1.1 requests indexed from an
+// earlier read on this connection. Envoy stops reading an HTTP/1.1 downstream
+// connection while a request is in progress, so a later read means the earlier
+// requests were answered. Requests that arrived together in one read share a
+// timestamp and stay indexed.
+func (d *Decoder) retirePreviousLeg1ReadLocked(st *streamState, tsNs uint64) {
+	if st.leg1LastReadNs == tsNs {
+		if len(st.leg1LastReqs) < maxHTTP1PendingPerConn {
+			return
+		}
+	}
+	for _, r := range st.leg1LastReqs {
+		d.waypointL7.retire(r)
+	}
+	clear(st.leg1LastReqs)
+	st.leg1LastReqs = st.leg1LastReqs[:0]
+	st.leg1LastReadNs = tsNs
 }
 
 func (d *Decoder) processEnvoySidecarTCPLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
@@ -766,7 +797,7 @@ func (d *Decoder) feedInnerHBONEL7Locked(ts *tunnelState, tk tunnelKey, ck mesh.
 		// Outbound HBONE client->server DATA leaves when ts.rec.Dir == TX && hdr.Dir == TX.
 		dstPort := extractPort(ts.rec.TunnelDestination)
 		if ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionRX && ts.rec.PeerStreamID == 0 && ts.rec.OriginalSource != "" {
-			d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, tk, &ts.rec, data)
+			d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, waypointCorrFallbackMaxAgeNs, tk, &ts.rec, data)
 		} else if ts.rec.Dir == mesh.DirectionTX && hdr.Dir == mesh.DirectionTX && ts.rec.OriginalSource == "" {
 			if matched, ok := d.waypointL4.matchOutbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, data); ok {
 				ts.rec.OriginalSource = matched.originalSource
@@ -809,7 +840,11 @@ func (d *Decoder) feedInnerHBONEL7Locked(ts *tunnelState, tk tunnelKey, ck mesh.
 				}
 			},
 			onRSTStream: func(innerSID uint32) {
-				d.completeH2L7Locked(h2L7Key{conn: ck, outerStreamID: outerStreamID, streamID: innerSID})
+				k := h2L7Key{conn: ck, outerStreamID: outerStreamID, streamID: innerSID}
+				if rec, ok := d.h2L7InFlight[k]; ok {
+					d.waypointL7.retire(rec)
+				}
+				d.completeH2L7Locked(k)
 			},
 		})
 	}
@@ -867,6 +902,11 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
+			// The final response HEADERS on the inbound inner stream mean Envoy answered
+			// this request downstream; 1xx informational headers do not.
+			if !strings.HasPrefix(status, "1") {
+				d.waypointL7.retire(rec)
+			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
 				d.completeH2L7Locked(k)
@@ -880,7 +920,7 @@ func (d *Decoder) correlateWaypointL7Locked(ts *tunnelState, hdr mesh.EventHeade
 		return
 	}
 	if ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionRX && ts.rec.OriginalSource != "" {
-		d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, ts.rec.OriginalSource)
+		d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, ts.rec.OriginalSource, waypointCorrFallbackMaxAgeNs)
 	} else if ts.rec.Dir == mesh.DirectionTX && hdr.Dir == mesh.DirectionTX && rec.OriginalSource == "" {
 		if origSrc, peerOuterSID, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
 			rec.OriginalSource = origSrc
@@ -1082,6 +1122,8 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			} else {
 				d.http1InFlight[qk] = q[1:]
 			}
+			// For an inbound waypoint request this is Envoy answering it downstream.
+			d.waypointL7.retire(req)
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.appendL7RecordLocked(*req)
@@ -1147,6 +1189,8 @@ func (d *Decoder) closeTunnelLocked(ck mesh.ConnKey, streamID uint32, tsNs uint6
 	}
 	delete(d.tunnels, tk)
 	d.stats.TunnelCloses++
+	// An inbound waypoint tunnel that closes cannot be forwarded any more.
+	d.waypointL4.retire(tk)
 
 	rec := ts.rec
 	rec.Closed = true
@@ -1272,5 +1316,6 @@ func (d *Decoder) Stats() Stats {
 	s.ActiveStreams = len(d.streams)
 	s.ActiveTunnels = len(d.tunnels)
 	s.PendingBindHandles = len(d.pending)
+	s.WaypointAmbiguousPicks = d.waypointL4.ambiguousPicks + d.waypointL7.ambiguousPicks
 	return s
 }

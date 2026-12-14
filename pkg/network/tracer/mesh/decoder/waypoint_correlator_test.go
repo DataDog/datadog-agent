@@ -6,11 +6,16 @@
 package decoder
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
+
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/mesh"
 )
 
 const (
@@ -31,13 +36,22 @@ func l7Req(tsNs uint64) *L7Record {
 	}
 }
 
-func l7In(c *waypointL7Correlator, tid uint32, tsNs uint64, src string) {
-	c.recordInbound(corrTestPid, tid, l7Req(tsNs), src)
+// l7In records a waypoint inbound request. The returned record is the handle a
+// response retires.
+func l7In(c *waypointL7Correlator, tid uint32, tsNs uint64, src string) *L7Record {
+	rec := l7Req(tsNs)
+	c.recordInbound(corrTestPid, tid, rec, src, waypointCorrFallbackMaxAgeNs)
+	return rec
 }
 
 func l7Out(t *testing.T, c *waypointL7Correlator, tid uint32, tsNs uint64) string {
 	t.Helper()
-	src, _, ok := c.matchOutbound(corrTestPid, tid, l7Req(tsNs))
+	return l7OutRec(t, c, tid, l7Req(tsNs))
+}
+
+func l7OutRec(t *testing.T, c *waypointL7Correlator, tid uint32, rec *L7Record) string {
+	t.Helper()
+	src, _, ok := c.matchOutbound(corrTestPid, tid, rec)
 	if !ok {
 		return ""
 	}
@@ -68,6 +82,17 @@ func TestWaypointL7TupleFIFOTwoTIDsInterleaved(t *testing.T) {
 	assert.Equal(t, "B20", l7Out(t, c, 20, base+490*us))
 }
 
+// Two same-TID inbounds parsed from one read share a timestamp; arrival order wins.
+func TestWaypointL7TupleEqualTimestampKeepsArrivalOrder(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000)
+	l7In(c, 10, base, "A")
+	l7In(c, 10, base, "B")
+
+	assert.Equal(t, "A", l7Out(t, c, 10, base+300*us))
+	assert.Equal(t, "B", l7Out(t, c, 10, base+600*us))
+}
+
 func TestWaypointL7TupleIgnoresLaterInbound(t *testing.T) {
 	c := newWaypointL7Correlator()
 	base := uint64(1_000_000)
@@ -75,47 +100,215 @@ func TestWaypointL7TupleIgnoresLaterInbound(t *testing.T) {
 
 	// Only a later inbound exists: no match, and the entry stays available.
 	assert.Equal(t, "", l7Out(t, c, 10, base))
-
-	// A later same-TID entry must not beat an earlier other-TID entry.
-	l7In(c, 20, base+50*us, "earlier-other-tid")
-	assert.Equal(t, "earlier-other-tid", l7Out(t, c, 10, base+80*us))
-
-	// The later entry is still there for an outbound that follows it.
 	assert.Equal(t, "later", l7Out(t, c, 10, base+200*us))
 }
 
-func TestWaypointL7TupleTTL(t *testing.T) {
-	c := newWaypointL7Correlator()
-	base := uint64(10_000_000_000)
-	l7In(c, 10, base, "expired")
-	l7In(c, 10, base+waypointCorrTTLNs, "live")
-
-	// At base+TTL+1, the first entry is past the TTL and must be skipped even though it is older.
-	assert.Equal(t, "live", l7Out(t, c, 10, base+waypointCorrTTLNs+1))
-	assert.Equal(t, "", l7Out(t, c, 10, base+waypointCorrTTLNs+2))
-}
-
-// An inbound that never gets its outbound must not shift every later pair by one.
-func TestWaypointL7TupleOrphanDoesNotCascade(t *testing.T) {
+// An outbound whose own inbound was missed must not take another worker's entry.
+func TestWaypointL7TupleRequiresSameTID(t *testing.T) {
 	c := newWaypointL7Correlator()
 	base := uint64(1_000_000_000)
-	l7In(c, 10, base, "orphan")
+	l7In(c, 20, base, "B-on-w2")
 
-	start := base + 60*ms
-	for i := 0; i < 20; i++ {
-		in := start + uint64(i)*5*ms
-		src := fmt.Sprintf("req-%d", i)
-		l7In(c, 10, in, src)
-		assert.Equal(t, src, l7Out(t, c, 10, in+400*us), "outbound %d", i)
+	assert.Equal(t, "", l7Out(t, c, 10, base+500*us))
+	assert.Equal(t, "B-on-w2", l7Out(t, c, 20, base+1*ms))
+}
+
+// The fallback age bound is below the TTL, so the TTL only matters for exact-ID
+// matches; test it through traceparent.
+func TestWaypointL7TTL(t *testing.T) {
+	require.Less(t, waypointCorrFallbackMaxAgeNs, waypointCorrTTLNs)
+	c := newWaypointL7Correlator()
+	base := uint64(10_000_000_000)
+
+	withTP := func(ts uint64, tp string) *L7Record {
+		r := l7Req(ts)
+		r.Path = "/other"
+		r.Traceparent = tp
+		return r
 	}
+	c.recordInbound(corrTestPid, 10, withTP(base, "tp-expired"), "expired", waypointCorrFallbackMaxAgeNs)
+	c.recordInbound(corrTestPid, 10, withTP(base, "tp-live"), "live", waypointCorrFallbackMaxAgeNs)
+
+	assert.Equal(t, "", l7OutRec(t, c, 10, withTP(base+waypointCorrTTLNs+1, "tp-expired")))
+	assert.Equal(t, "live", l7OutRec(t, c, 10, withTP(base+waypointCorrTTLNs, "tp-live")))
+}
+
+// One local reply (an inbound answered without an outbound) under steady load must
+// not shift every later same-tuple pair.
+func TestWaypointL7LocalReplyDoesNotCascade(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	denied := l7In(c, 10, base, "denied")
+	c.retire(denied) // Envoy writes the 403 downstream
+
+	wrong := 0
+	for i := 0; i < 200; i++ {
+		in := base + 10*ms + uint64(i)*10*ms
+		src := fmt.Sprintf("req-%d", i)
+		rec := l7In(c, 10, in, src)
+		if l7Out(t, c, 10, in+400*us) != src {
+			wrong++
+		}
+		c.retire(rec)
+	}
+	assert.Zero(t, wrong)
+}
+
+// 10% local replies at 200 rps.
+func TestWaypointL7PeriodicLocalReplies(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	wrong, unpaired := 0, 0
+	for i := 0; i < 1000; i++ {
+		in := base + uint64(i)*5*ms
+		src := fmt.Sprintf("req-%d", i)
+		rec := l7In(c, 10, in, src)
+		if i%10 == 0 {
+			c.retire(rec)
+			continue
+		}
+		switch l7Out(t, c, 10, in+400*us) {
+		case "":
+			unpaired++
+		case src:
+		default:
+			wrong++
+		}
+		c.retire(rec)
+	}
+	assert.Zero(t, wrong)
+	assert.Zero(t, unpaired)
+}
+
+// A retry is a second outbound for one inbound. Envoy reuses the x-request-id it put
+// on the first attempt, so the retry pairs with the same inbound and does not take
+// the next request's.
+func TestWaypointL7RetryPairsWithSameInbound(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	withID := func(ts uint64, id string) *L7Record {
+		r := l7Req(ts)
+		r.XRequestID = id
+		return r
+	}
+
+	l7In(c, 10, base, "A")
+	assert.Equal(t, "A", l7OutRec(t, c, 10, withID(base+1*ms, "rid-a")))
+	l7In(c, 10, base+20*ms, "B")
+	assert.Equal(t, "A", l7OutRec(t, c, 10, withID(base+20*ms+500*us, "rid-a")), "retry")
+	assert.Equal(t, "B", l7OutRec(t, c, 10, withID(base+21*ms, "rid-b")))
+}
+
+// Dispatch slower than 50 ms (ext_authz, cold upstream pool, CPU throttling) still pairs.
+func TestWaypointL7SlowDispatchPairs(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	l7In(c, 10, base, "solo")
+	assert.Equal(t, "solo", l7Out(t, c, 10, base+60*ms))
+
+	// 50 rps with a constant 60 ms dispatch delay: three requests in flight.
+	c = newWaypointL7Correlator()
+	recs := make([]*L7Record, 100)
+	wrong, unpaired := 0, 0
+	for i := 0; i < 100; i++ {
+		recs[i] = l7In(c, 10, base+uint64(i)*20*ms, fmt.Sprintf("r%d", i))
+		if i < 3 {
+			continue
+		}
+		j := i - 3
+		switch l7Out(t, c, 10, base+uint64(j)*20*ms+60*ms+1) {
+		case "":
+			unpaired++
+		case fmt.Sprintf("r%d", j):
+		default:
+			wrong++
+		}
+		c.retire(recs[j])
+	}
+	assert.Zero(t, wrong)
+	assert.Zero(t, unpaired)
+}
+
+// Residual: when one worker reads inA, inB and writes outB before outA (B's upstream
+// pool is warm, A's is cold), FIFO swaps the two sources. Exact IDs avoid this; the
+// tuple fallback has nothing to tell them apart.
+func TestWaypointL7OutOfOrderDispatchSwaps(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	l7In(c, 10, base, "A")
+	l7In(c, 10, base+1*ms, "B")
+
+	assert.Equal(t, "A", l7Out(t, c, 10, base+2*ms), "outB takes A")
+	assert.Equal(t, "B", l7Out(t, c, 10, base+5*ms), "outA takes B")
+	assert.Equal(t, uint64(1), c.ambiguousPicks, "only the first pick saw two sources")
+}
+
+// Sidecar Leg 1 entries cannot be retired by a response, so they keep a short bound.
+func TestWaypointL7Leg1KeepsShortBound(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	c.recordInbound(corrTestPid, 10, l7Req(base), "leg1", leg1FallbackMaxAgeNs)
+	assert.Equal(t, "", l7Out(t, c, 10, base+leg1FallbackMaxAgeNs+1))
+	c.recordInbound(corrTestPid, 10, l7Req(base+100*ms), "leg1-fresh", leg1FallbackMaxAgeNs)
+	assert.Equal(t, "leg1-fresh", l7Out(t, c, 10, base+100*ms+leg1FallbackMaxAgeNs))
+}
+
+// Filling the correlator drops consumed entries instead of wiping in-flight ones.
+func TestWaypointL7CompactionKeepsInFlight(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	var prev *L7Record
+	wrong, unpaired := 0, 0
+	for i := 0; i < 5*waypointCorrMaxEntries; i++ {
+		in := base + uint64(i)*200*us
+		rec := l7In(c, 10, in, fmt.Sprintf("s%d", i))
+		if prev != nil {
+			// The outbound for request i-1 follows inbound i.
+			switch l7Out(t, c, 10, in+100*us) {
+			case "":
+				unpaired++
+			case fmt.Sprintf("s%d", i-1):
+			default:
+				wrong++
+			}
+			c.retire(prev)
+		}
+		prev = rec
+		require.LessOrEqual(t, len(c.order), waypointCorrMaxEntries)
+	}
+	assert.Zero(t, wrong)
+	assert.Zero(t, unpaired)
+}
+
+func TestWaypointL7AmbiguousPicksStat(t *testing.T) {
+	c := newWaypointL7Correlator()
+	base := uint64(1_000_000_000)
+	l7In(c, 10, base, "same")
+	l7In(c, 10, base+1*ms, "same")
+	l7In(c, 20, base+1*ms, "other-worker")
+	assert.Equal(t, "same", l7Out(t, c, 10, base+2*ms))
+	assert.Zero(t, c.ambiguousPicks, "one distinct source on this worker")
+
+	l7In(c, 10, base+3*ms, "different")
+	assert.Equal(t, "same", l7Out(t, c, 10, base+4*ms))
+	assert.Equal(t, uint64(1), c.ambiguousPicks)
 }
 
 // --- L4 fingerprint ---
 
 var l4Payload = []byte("ping 0\n")
 
-func l4In(c *waypointL4Correlator, tid uint32, tsNs uint64, src string) {
-	c.recordInbound(corrTestPid, tid, 8078, tsNs, tunnelKey{}, &TunnelRecord{OriginalSource: src}, l4Payload)
+var l4TestStreamID uint32
+
+// l4In records the first chunk of a new inbound stream and returns the stream's key.
+func l4In(c *waypointL4Correlator, tid uint32, tsNs uint64, src string) tunnelKey {
+	l4TestStreamID++
+	return l4InKey(c, tid, tsNs, src, tunnelKey{streamID: l4TestStreamID})
+}
+
+func l4InKey(c *waypointL4Correlator, tid uint32, tsNs uint64, src string, inKey tunnelKey) tunnelKey {
+	c.recordInbound(corrTestPid, tid, 8078, tsNs, waypointCorrFallbackMaxAgeNs, inKey, &TunnelRecord{OriginalSource: src}, l4Payload)
+	return inKey
 }
 
 func l4Out(t *testing.T, c *waypointL4Correlator, tid uint32, tsNs uint64) string {
@@ -151,7 +344,7 @@ func TestWaypointL4FIFOTwoTIDsInterleaved(t *testing.T) {
 	assert.Equal(t, "B20", l4Out(t, c, 20, base+490*us))
 }
 
-func TestWaypointL4IgnoresLaterInbound(t *testing.T) {
+func TestWaypointL4IgnoresLaterInboundAndOtherTID(t *testing.T) {
 	c := newWaypointL4Correlator()
 	base := uint64(1_000_000)
 	l4In(c, 10, base+100*us, "later")
@@ -160,34 +353,281 @@ func TestWaypointL4IgnoresLaterInbound(t *testing.T) {
 	require.Equal(t, 1, c.count)
 
 	l4In(c, 20, base+50*us, "earlier-other-tid")
-	assert.Equal(t, "earlier-other-tid", l4Out(t, c, 10, base+80*us))
 	assert.Equal(t, "later", l4Out(t, c, 10, base+200*us))
-	assert.Equal(t, 0, c.count)
-}
-
-func TestWaypointL4OrphanDoesNotCascade(t *testing.T) {
-	c := newWaypointL4Correlator()
-	base := uint64(1_000_000_000)
-	l4In(c, 10, base, "orphan")
-
-	start := base + 60*ms
-	for i := 0; i < 20; i++ {
-		in := start + uint64(i)*5*ms
-		src := fmt.Sprintf("req-%d", i)
-		l4In(c, 10, in, src)
-		assert.Equal(t, src, l4Out(t, c, 10, in+400*us), "outbound %d", i)
-	}
-	// The orphan is left for the TTL to prune.
+	assert.Equal(t, "", l4Out(t, c, 10, base+300*us))
 	assert.Equal(t, 1, c.count)
 }
 
-func TestWaypointL4TTL(t *testing.T) {
+// An inbound tunnel closed without being forwarded is retired and cannot shift later pairs.
+func TestWaypointL4ClosedTunnelDoesNotCascade(t *testing.T) {
+	c := newWaypointL4Correlator()
+	base := uint64(1_000_000_000)
+	orphan := l4In(c, 10, base, "orphan")
+	c.retire(orphan)
+
+	for i := 0; i < 200; i++ {
+		in := base + 5*ms + uint64(i)*5*ms
+		src := fmt.Sprintf("conn-%d", i)
+		l4In(c, 10, in, src)
+		assert.Equal(t, src, l4Out(t, c, 10, in+400*us), "outbound %d", i)
+	}
+	assert.Equal(t, 0, c.count)
+}
+
+// Pairing drops the inbound stream's other entries, so chunks it sent before Envoy
+// forwarded the first cannot pair with another stream's outbound.
+func TestWaypointL4PairRetiresSiblingChunks(t *testing.T) {
+	c := newWaypointL4Correlator()
+	base := uint64(1_000_000_000)
+	x := tunnelKey{streamID: 3}
+	l4InKey(c, 10, base, "podX", x)
+	l4InKey(c, 10, base+1*ms, "podX", x)
+	assert.Equal(t, "podX", l4Out(t, c, 10, base+2*ms))
+	assert.Equal(t, 0, c.count)
+
+	l4In(c, 10, base+5*ms, "podY")
+	assert.Equal(t, "podY", l4Out(t, c, 10, base+5*ms+300*us))
+}
+
+func TestWaypointL4SlowConnectPairs(t *testing.T) {
+	c := newWaypointL4Correlator()
+	base := uint64(1_000_000_000)
+	l4In(c, 10, base, "client")
+	assert.Equal(t, "client", l4Out(t, c, 10, base+70*ms))
+}
+
+func TestWaypointL4TTLPrunes(t *testing.T) {
 	c := newWaypointL4Correlator()
 	base := uint64(10_000_000_000)
 	l4In(c, 10, base, "expired")
-	l4In(c, 10, base+waypointCorrTTLNs, "live")
+	require.Equal(t, 1, c.count)
 
-	assert.Equal(t, "live", l4Out(t, c, 10, base+waypointCorrTTLNs+1))
-	assert.Equal(t, "", l4Out(t, c, 10, base+waypointCorrTTLNs+2))
+	assert.Equal(t, "", l4Out(t, c, 10, base+waypointCorrTTLNs+1))
 	assert.Equal(t, 0, c.count)
+	assert.Empty(t, c.entries)
+}
+
+// Fingerprint keys deleted and re-added must not grow the order slice without bound.
+func TestWaypointL4OrderStaysBounded(t *testing.T) {
+	c := newWaypointL4Correlator()
+	for i := 0; i < 200_000; i++ {
+		data := []byte(fmt.Sprintf("unique-%08d-payload", i))
+		ts := uint64(i) * us
+		inKey := tunnelKey{streamID: uint32(i + 1)}
+		require.True(t, c.recordInbound(corrTestPid, 10, 443, ts, waypointCorrFallbackMaxAgeNs, inKey, &TunnelRecord{OriginalSource: "x"}, data))
+		_, ok := c.matchOutbound(corrTestPid, 10, 443, ts+100, data)
+		require.True(t, ok)
+	}
+	assert.Equal(t, 0, c.count)
+	assert.LessOrEqual(t, len(c.order), 2*len(c.entries)+orderCompactBase+1)
+	assert.Empty(t, c.byIn)
+}
+
+// --- Decoder paths that retire inbound entries ---
+
+func wpEvent(tuple mesh.RawConnTuple, dir mesh.Direction, tid uint32, ts uint64, payload []byte) mesh.Event {
+	ev := dataEvent(tuple, mesh.ProxyTypeEnvoy, dir, uint64(tid), ts, payload, true)
+	ev.Header.Pid = corrTestPid
+	ev.Header.Tid = tid
+	return ev
+}
+
+// hboneFrames builds outer HBONE frames: an optional client preface, a CONNECT for
+// sid (when auth is set) and one DATA frame carrying inner.
+func hboneFrames(t *testing.T, preface bool, sid uint32, auth, fwd string, inner []byte) []byte {
+	t.Helper()
+	var out []byte
+	if preface {
+		out = append(out, h2Preface...)
+	}
+	return append(out, buildH2Frames(t, func(fr *http2.Framer) {
+		if auth != "" {
+			var hb bytes.Buffer
+			hdrs := [][2]string{{":method", "CONNECT"}, {":authority", auth}}
+			if fwd != "" {
+				hdrs = append(hdrs, [2]string{"forwarded", fwd})
+			}
+			block := encodeHPACK(t, hpack.NewEncoder(&hb), &hb, hdrs...)
+			require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: sid, BlockFragment: block, EndHeaders: true}))
+		}
+		require.NoError(t, fr.WriteData(sid, false, inner))
+	})...)
+}
+
+// innerH2Headers builds inner HTTP/2 HEADERS for inner stream 1, with the client
+// preface when preface is set.
+func innerH2Headers(t *testing.T, preface bool, endStream bool, fields ...[2]string) []byte {
+	t.Helper()
+	var hb bytes.Buffer
+	block := encodeHPACK(t, hpack.NewEncoder(&hb), &hb, fields...)
+	var out []byte
+	if preface {
+		out = append(out, h2Preface...)
+	}
+	return append(out, buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block, EndHeaders: true, EndStream: endStream}))
+	})...)
+}
+
+func pairedOutboundSource(t *testing.T, res DrainResult, outerStreamID uint32) string {
+	t.Helper()
+	for _, r := range res.L7Records {
+		if r.Dir == mesh.DirectionTX && r.OuterStreamID == outerStreamID {
+			return r.OriginalSource
+		}
+	}
+	require.Failf(t, "no outbound record", "outer stream %d", outerStreamID)
+	return ""
+}
+
+var (
+	// One ztunnel HBONE connection into the waypoint carries every inbound request.
+	wpInTuple  = makeTuple("100.64.132.21", 15008, "100.64.69.242", 45836, 500)
+	wpOutTuple = makeTuple("100.64.132.21", 56942, "100.64.131.20", 15008, 500)
+)
+
+const (
+	fwdDenied = `for="100.64.69.10:40000";host=sb2-server.sb2-servers.svc.cluster.local`
+	fwdAllow  = `for="100.64.69.20:40000";host=sb2-server.sb2-servers.svc.cluster.local`
+)
+
+// A local reply on an inner HTTP/1.1 request (Envoy writes the 403 back into the
+// inbound tunnel) retires that inbound, so the next request's outbound pairs with
+// its own inbound.
+func TestWaypointInnerHTTP1LocalReplyRetiresInbound(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, base+1*ms,
+		hboneFrames(t, false, 3, "", "", []byte("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))))
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base+10*ms,
+		hboneFrames(t, false, 5, "172.20.24.198:8080", fwdAllow, req)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+		hboneFrames(t, true, 7, "100.64.131.20:8080", "",
+			[]byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\nX-Request-Id: rid-1\r\n\r\n"))))
+
+	assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, dec.Drain(base+20*ms), 7))
+}
+
+// Same for inner HTTP/2: the final response HEADERS on the inbound inner stream
+// retire it.
+func TestWaypointInnerHTTP2LocalReplyRetiresInbound(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	reqFields := [][2]string{{":method", "POST"}, {":authority", "sb2-server:8079"}, {":path", "/fortio.Echo/Echo"}}
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8079", fwdDenied, innerH2Headers(t, true, false, reqFields...))))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, base+1*ms,
+		hboneFrames(t, false, 3, "", "", innerH2Headers(t, false, true, [2]string{":status", "403"}))))
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base+10*ms,
+		hboneFrames(t, false, 5, "172.20.24.198:8079", fwdAllow, innerH2Headers(t, true, false, reqFields...))))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+		hboneFrames(t, true, 7, "100.64.131.20:8079", "", innerH2Headers(t, true, false, reqFields...))))
+
+	assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, dec.Drain(base+20*ms), 7))
+}
+
+// 1xx informational headers do not answer the request, so the inbound stays pairable.
+func TestWaypointInnerHTTP2InformationalKeepsInbound(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	reqFields := [][2]string{{":method", "POST"}, {":authority", "sb2-server:8079"}, {":path", "/upload"}}
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8079", fwdAllow, innerH2Headers(t, true, false, reqFields...))))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, base+1*ms,
+		hboneFrames(t, false, 3, "", "", innerH2Headers(t, false, false, [2]string{":status", "100"}))))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8079", "", innerH2Headers(t, true, false, reqFields...))))
+
+	assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, dec.Drain(base+20*ms), 7))
+}
+
+var (
+	leg1X = makeTuple("127.0.0.1", 15001, "100.64.6.6", 51774, 200)
+	leg1Y = makeTuple("127.0.0.1", 15001, "100.64.6.7", 51788, 200)
+)
+
+func leg1Event(tuple mesh.RawConnTuple, tid uint32, ts uint64, payload []byte) mesh.Event {
+	ev := wpEvent(tuple, mesh.DirectionRX, tid, ts, payload)
+	ev.Header.Flags |= mesh.FlagPlaintext
+	return ev
+}
+
+func tunnelSourceByDest(res DrainResult) map[string]string {
+	m := map[string]string{}
+	for _, r := range res.Tunnels {
+		m[r.TunnelDestination] = r.OriginalSource
+	}
+	return m
+}
+
+// Only the first chunk of a Leg 1 opaque TCP connection is indexed: keepalives that
+// a long-lived connection sends after its Leg 2 paired must not be handed to a new
+// connection from another pod.
+func TestSidecarLeg1L4KeepaliveDoesNotSteal(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	ping := []byte("ping 0\n")
+	leg2A := makeTuple("100.64.6.6", 47676, "100.64.1.68", 8078, 200)
+	leg2B := makeTuple("100.64.6.6", 47680, "100.64.1.69", 8078, 200)
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, ping))
+	dec.HandleEvent(wpEvent(leg2A, mesh.DirectionTX, 10, base+300*us, ping))
+	for i := uint64(1); i <= 10; i++ {
+		dec.HandleEvent(leg1Event(leg1X, 10, base+i*10*ms, ping))
+	}
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+105*ms, ping))
+	dec.HandleEvent(wpEvent(leg2B, mesh.DirectionTX, 10, base+105*ms+300*us, ping))
+
+	src := tunnelSourceByDest(dec.Drain(base + 200*ms))
+	assert.Equal(t, "100.64.6.6:51774", src["100.64.1.68:8078"])
+	assert.Equal(t, "100.64.6.7:51788", src["100.64.1.69:8078"])
+}
+
+// A later read on a Leg 1 HTTP/1.1 connection retires the requests from the earlier
+// read: Envoy reads the next request only after answering the previous one.
+func TestSidecarLeg1HTTP1NextReadRetiresPrevious(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n")
+	leg2 := makeTuple("100.64.6.6", 48966, "100.64.1.68", 8080, 200)
+
+	// X's first request gets a local reply (no Leg 2 write); X sends its next request.
+	dec.HandleEvent(leg1Event(leg1X, 10, base, req))
+	dec.HandleEvent(leg1Event(leg1X, 10, base+5*ms, append(append([]byte(nil), req...), req...)))
+	// Y sends one request; then three Leg 2 writes follow, for X, X and Y.
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+6*ms, req))
+	dec.HandleEvent(wpEvent(leg2, mesh.DirectionTX, 10, base+7*ms, append(append([]byte(nil), req...), req...)))
+	dec.HandleEvent(wpEvent(leg2, mesh.DirectionTX, 10, base+8*ms, req))
+
+	res := dec.Drain(base + 20*ms)
+	var got []string
+	for _, r := range res.L7Records {
+		got = append(got, r.OriginalSource)
+	}
+	assert.Equal(t, []string{"100.64.6.6:51774", "100.64.6.6:51774", "100.64.6.7:51788"}, got)
+}
+
+func TestDecoderStatsExposeAmbiguousPicks(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base+1*ms,
+		hboneFrames(t, false, 5, "172.20.24.198:8080", fwdAllow, req)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8080", "", req)))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.WaypointL7Pairs)
+	assert.Equal(t, uint64(1), st.WaypointAmbiguousPicks)
 }

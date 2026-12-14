@@ -7,22 +7,71 @@ package decoder
 
 import (
 	"time"
-
-	"github.com/DataDog/datadog-agent/pkg/network/tracer/mesh"
 )
 
 const (
 	waypointCorrMaxEntries = 4096
 	waypointCorrTTLNs      = uint64(2 * time.Second)
 	// waypointCorrFallbackMaxAgeNs bounds how much older than the outbound an inbound
-	// entry may be to qualify for fallback (tuple or fingerprint) pairing. Without it,
-	// one inbound that never gets its outbound stays the oldest entry and every later
-	// outbound takes the previous request's source until the TTL expires it. Envoy's
-	// inbound-to-outbound dispatch latency is well under this bound.
-	waypointCorrFallbackMaxAgeNs = uint64(50 * time.Millisecond)
-	l4FPMaxPrefixBytes           = 32
-	l4FPMinBytes                 = 4
+	// entry may be to qualify for fallback (tuple or fingerprint) pairing, for entries
+	// the decoder retires once the inbound side writes the response (waypoint inner
+	// HBONE requests) or the inbound stream closes. Retirement keeps unpaired inbounds
+	// (local replies, lost outbounds) out of the FIFO, so the bound only has to cover
+	// slow dispatch: ext_authz, cold upstream pools and CPU throttling can push
+	// inbound-to-outbound latency past 50 ms.
+	waypointCorrFallbackMaxAgeNs = uint64(time.Second)
+	// leg1FallbackMaxAgeNs is the bound for sidecar Leg 1 entries. Leg 1 is captured
+	// on receive only, so the decoder never sees Envoy write the Leg 1 response and
+	// cannot retire a local reply. A short bound limits how long such an orphan can
+	// take later same-tuple outbounds.
+	leg1FallbackMaxAgeNs = uint64(50 * time.Millisecond)
+	l4FPMaxPrefixBytes   = 32
+	l4FPMinBytes         = 4
 )
+
+// fifoCandidate is one live inbound entry offered to pickFIFO.
+type fifoCandidate struct {
+	tid      uint32
+	tsNs     uint64
+	maxAgeNs uint64
+	source   string
+}
+
+// pickFIFO returns the index of the inbound entry an outbound event at outTsNs on
+// worker outTID should pair with, or -1 if none qualifies. Callers pass only live
+// (unconsumed, unretired, unexpired) entries, in arrival order. ambiguous reports
+// whether the qualifying entries carried more than one distinct source.
+//
+// An entry qualifies when it is on the outbound's worker TID and was read no later
+// than the outbound and at most its maxAgeNs earlier. Envoy runs a downstream
+// connection, the internal listener and the upstream pools for a request on one
+// worker, so an entry from another worker cannot be the cause. Among qualifying
+// entries the oldest wins (FIFO), ties keep arrival order. Picking the closest
+// timestamp instead swaps sources when one worker reads inA, inB and writes outA,
+// outB. FIFO still swaps when the worker writes outB before outA.
+func pickFIFO(n int, outTID uint32, outTsNs uint64, at func(i int) fifoCandidate) (best int, ambiguous bool) {
+	best = -1
+	var bestTs uint64
+	var firstSrc string
+	for i := 0; i < n; i++ {
+		c := at(i)
+		if c.tid != outTID || c.tsNs > outTsNs || outTsNs-c.tsNs > c.maxAgeNs {
+			continue
+		}
+		if best < 0 {
+			firstSrc = c.source
+		} else if c.source != firstSrc {
+			ambiguous = true
+		}
+		if best < 0 || c.tsNs < bestTs {
+			best = i
+			bestTs = c.tsNs
+		}
+	}
+	return best, ambiguous
+}
+
+// --- L4 fingerprint pairing ---
 
 type l4FPKey struct {
 	pid     uint32
@@ -34,6 +83,7 @@ type l4FPKey struct {
 type l4InEntry struct {
 	tid                uint32
 	tsNs               uint64
+	maxAgeNs           uint64
 	inKey              tunnelKey
 	originalSource     string
 	destinationService string
@@ -42,18 +92,36 @@ type l4InEntry struct {
 	sourceCluster      string
 }
 
-// waypointL4Correlator pairs inbound and outbound L4 (opaque_tcp) HBONE tunnels inside
-// an Envoy waypoint by fingerprinting the first bytes of forwarded inner DATA frames.
-// Identical payloads collide on one fingerprint; those are paired by pickFIFO.
+type l4List struct {
+	gen   uint64
+	items []l4InEntry
+}
+
+type l4OrderEntry struct {
+	key l4FPKey
+	gen uint64
+}
+
+// waypointL4Correlator pairs inbound and outbound L4 (opaque_tcp) streams inside
+// Envoy, for waypoint HBONE tunnels and for sidecar Leg 1 to Leg 2, by fingerprinting
+// the first bytes of forwarded payload chunks. Identical payloads collide on one
+// fingerprint; those are paired by pickFIFO. Once an inbound stream pairs, or its
+// tunnel closes, all of its entries are dropped.
 type waypointL4Correlator struct {
-	entries map[l4FPKey][]l4InEntry
-	order   []l4FPKey
-	count   int
+	entries map[l4FPKey]*l4List
+	// byIn lists the fingerprints that may hold entries for an inbound stream.
+	byIn  map[tunnelKey][]l4FPKey
+	order []l4OrderEntry
+	gen   uint64
+	count int
+
+	ambiguousPicks uint64
 }
 
 func newWaypointL4Correlator() *waypointL4Correlator {
 	return &waypointL4Correlator{
-		entries: make(map[l4FPKey][]l4InEntry),
+		entries: make(map[l4FPKey]*l4List),
+		byIn:    make(map[tunnelKey][]l4FPKey),
 	}
 }
 
@@ -73,25 +141,34 @@ func makeL4FPKey(pid uint32, dstPort uint16, data []byte) (l4FPKey, bool) {
 	}, true
 }
 
-func (c *waypointL4Correlator) recordInbound(pid, tid uint32, dstPort uint16, tsNs uint64, inKey tunnelKey, rec *TunnelRecord, data []byte) {
+// recordInbound indexes one inbound chunk. It reports whether the chunk was long
+// enough to fingerprint.
+func (c *waypointL4Correlator) recordInbound(pid, tid uint32, dstPort uint16, tsNs, maxAgeNs uint64, inKey tunnelKey, rec *TunnelRecord, data []byte) bool {
 	fk, ok := makeL4FPKey(pid, dstPort, data)
 	if !ok {
-		return
+		return false
 	}
 	for c.count >= waypointCorrMaxEntries && len(c.order) > 0 {
 		oldest := c.order[0]
 		c.order = c.order[1:]
-		if list, exists := c.entries[oldest]; exists {
-			c.count -= len(list)
-			delete(c.entries, oldest)
+		if l, exists := c.entries[oldest.key]; exists && l.gen == oldest.gen {
+			c.count -= len(l.items)
+			delete(c.entries, oldest.key)
 		}
 	}
-	if _, exists := c.entries[fk]; !exists {
-		c.order = append(c.order, fk)
+
+	l, exists := c.entries[fk]
+	if !exists {
+		c.gen++
+		l = &l4List{gen: c.gen}
+		c.entries[fk] = l
+		c.order = append(c.order, l4OrderEntry{key: fk, gen: l.gen})
+		c.compactOrder()
 	}
-	c.entries[fk] = append(c.entries[fk], l4InEntry{
+	l.items = append(l.items, l4InEntry{
 		tid:                tid,
 		tsNs:               tsNs,
+		maxAgeNs:           maxAgeNs,
 		inKey:              inKey,
 		originalSource:     rec.OriginalSource,
 		destinationService: rec.DestinationService,
@@ -100,6 +177,73 @@ func (c *waypointL4Correlator) recordInbound(pid, tid uint32, dstPort uint16, ts
 		sourceCluster:      rec.SourceCluster,
 	})
 	c.count++
+
+	fks := c.byIn[inKey]
+	for _, k := range fks {
+		if k == fk {
+			return true
+		}
+	}
+	if len(c.byIn) >= 2*waypointCorrMaxEntries {
+		c.rebuildByIn()
+	}
+	c.byIn[inKey] = append(fks, fk)
+	return true
+}
+
+// compactOrder drops order entries whose fingerprint list was deleted or recreated,
+// so the slice stays proportional to the live lists.
+func (c *waypointL4Correlator) compactOrder() {
+	if len(c.order) <= 2*len(c.entries)+orderCompactBase {
+		return
+	}
+	kept := c.order[:0]
+	for _, o := range c.order {
+		if l, ok := c.entries[o.key]; ok && l.gen == o.gen {
+			kept = append(kept, o)
+		}
+	}
+	c.order = kept
+}
+
+// rebuildByIn drops byIn entries for streams that no longer hold entries.
+func (c *waypointL4Correlator) rebuildByIn() {
+	c.byIn = make(map[tunnelKey][]l4FPKey, len(c.byIn)/2)
+	for fk, l := range c.entries {
+		for _, e := range l.items {
+			fks := c.byIn[e.inKey]
+			if len(fks) == 0 || fks[len(fks)-1] != fk {
+				c.byIn[e.inKey] = append(fks, fk)
+			}
+		}
+	}
+}
+
+// retire drops every entry recorded for an inbound stream.
+func (c *waypointL4Correlator) retire(inKey tunnelKey) {
+	fks, ok := c.byIn[inKey]
+	if !ok {
+		return
+	}
+	delete(c.byIn, inKey)
+	for _, fk := range fks {
+		l, exists := c.entries[fk]
+		if !exists {
+			continue
+		}
+		kept := l.items[:0]
+		for _, e := range l.items {
+			if e.inKey == inKey {
+				c.count--
+				continue
+			}
+			kept = append(kept, e)
+		}
+		l.items = kept
+		if len(kept) == 0 {
+			delete(c.entries, fk)
+		}
+	}
 }
 
 func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, tsNs uint64, data []byte) (l4InEntry, bool) {
@@ -107,71 +251,38 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 	if !ok {
 		return l4InEntry{}, false
 	}
-	list := c.entries[fk]
-	if len(list) == 0 {
+	l := c.entries[fk]
+	if l == nil {
 		return l4InEntry{}, false
 	}
 
-	// Prune expired entries while picking the candidate. See pickFIFO for the policy.
-	kept := list[:0]
-	for _, e := range list {
+	// Prune expired entries, then pick the candidate. See pickFIFO for the policy.
+	kept := l.items[:0]
+	for _, e := range l.items {
 		if tsNs > e.tsNs && tsNs-e.tsNs > waypointCorrTTLNs {
 			c.count--
 			continue
 		}
 		kept = append(kept, e)
 	}
-	bestIdx := pickFIFO(len(kept), tid, tsNs, func(i int) (uint32, uint64) {
-		return kept[i].tid, kept[i].tsNs
-	})
-
-	if bestIdx < 0 {
-		if len(kept) == 0 {
-			delete(c.entries, fk)
-		} else {
-			c.entries[fk] = kept
-		}
+	l.items = kept
+	if len(kept) == 0 {
+		delete(c.entries, fk)
 		return l4InEntry{}, false
 	}
 
+	bestIdx, ambiguous := pickFIFO(len(kept), tid, tsNs, func(i int) fifoCandidate {
+		return fifoCandidate{tid: kept[i].tid, tsNs: kept[i].tsNs, maxAgeNs: kept[i].maxAgeNs, source: kept[i].originalSource}
+	})
+	if bestIdx < 0 {
+		return l4InEntry{}, false
+	}
+	if ambiguous {
+		c.ambiguousPicks++
+	}
 	matched := kept[bestIdx]
-	kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
-	c.count--
-	if len(kept) == 0 {
-		delete(c.entries, fk)
-	} else {
-		c.entries[fk] = kept
-	}
+	c.retire(matched.inKey)
 	return matched, true
-}
-
-// pickFIFO returns the index of the inbound entry an outbound event at outTsNs on
-// worker outTID should pair with, or -1 if none qualifies. Callers pass only live
-// (unconsumed, unexpired) entries, in arrival order.
-//
-// Only entries with outTsNs-waypointCorrFallbackMaxAgeNs <= tsNs <= outTsNs qualify: an
-// inbound read after the outbound write cannot be its cause, and one older than the
-// bound is treated as orphaned (it stays in the list until the TTL prunes it). Entries on the same worker TID are preferred, since Envoy
-// handles a downstream request and its upstream write on one worker. Within the
-// preferred set the oldest entry wins (FIFO). Picking the closest timestamp instead
-// swaps sources when one worker reads inA, inB and then writes outA, outB.
-func pickFIFO(n int, outTID uint32, outTsNs uint64, at func(i int) (tid uint32, tsNs uint64)) int {
-	bestIdx := -1
-	bestSameTID := false
-	var bestTs uint64
-	for i := 0; i < n; i++ {
-		tid, ts := at(i)
-		if ts > outTsNs || outTsNs-ts > waypointCorrFallbackMaxAgeNs {
-			continue
-		}
-		sameTID := tid == outTID
-		if bestIdx < 0 || (sameTID && !bestSameTID) || (sameTID == bestSameTID && ts < bestTs) {
-			bestIdx = i
-			bestSameTID = sameTID
-			bestTs = ts
-		}
-	}
-	return bestIdx
 }
 
 // --- L7 cross-waypoint pairing ---
@@ -192,136 +303,203 @@ type l7IDKey struct {
 type l7InEntry struct {
 	tid               uint32
 	tsNs              uint64
+	maxAgeNs          uint64
 	originalSource    string
 	peerOuterStreamID uint32
-	peerConn          mesh.ConnKey
+	traceparent       string
+	xRequestID        string
+	tuple             l7TupleKey
+	req               *L7Record
 	consumed          bool
 }
 
-// waypointL7Correlator pairs inbound and outbound inner-HBONE L7 requests inside
-// an Envoy waypoint by traceparent, then x-request-id, then the (proto, method, host,
-// path) tuple. Plain clients send neither ID (Envoy adds x-request-id after the inbound
-// read), so identical concurrent requests share one tuple list and are paired by pickFIFO.
+// waypointL7Correlator pairs inbound and outbound L7 requests inside Envoy, for
+// waypoint inner HBONE requests and for sidecar Leg 1 to Leg 2, by traceparent, then
+// x-request-id, then the (proto, method, host, path) tuple. Plain clients send
+// neither ID (Envoy adds x-request-id after the inbound read), so identical
+// concurrent requests share one tuple list and are paired by pickFIFO. The decoder
+// retires an inbound entry when the inbound side writes its response, so a request
+// answered without an outbound (a local reply) leaves the FIFO instead of taking the
+// next request's outbound.
 type waypointL7Correlator struct {
 	byTraceparent map[l7IDKey]*l7InEntry
 	byReqID       map[l7IDKey]*l7InEntry
-	byTuple       map[l7TupleKey][]*l7InEntry
-	order         []*l7InEntry
+	// byOutReqID maps the x-request-id Envoy put on a paired outbound to its inbound
+	// entry, so a retry of that outbound pairs with the same inbound.
+	byOutReqID map[l7IDKey]*l7InEntry
+	byTuple    map[l7TupleKey][]*l7InEntry
+	byReq      map[*L7Record]*l7InEntry
+	order      []*l7InEntry
+
+	ambiguousPicks uint64
 }
 
 func newWaypointL7Correlator() *waypointL7Correlator {
 	return &waypointL7Correlator{
 		byTraceparent: make(map[l7IDKey]*l7InEntry),
 		byReqID:       make(map[l7IDKey]*l7InEntry),
+		byOutReqID:    make(map[l7IDKey]*l7InEntry),
 		byTuple:       make(map[l7TupleKey][]*l7InEntry),
+		byReq:         make(map[*L7Record]*l7InEntry),
 	}
 }
 
-func (c *waypointL7Correlator) recordInbound(pid, tid uint32, rec *L7Record, originalSource string) {
+func l7TupleOf(pid uint32, rec *L7Record) l7TupleKey {
+	return l7TupleKey{pid: pid, proto: rec.Protocol, method: rec.Method, host: rec.Host, path: rec.Path}
+}
+
+func expired(nowNs, tsNs uint64) bool {
+	return nowNs > tsNs && nowNs-tsNs > waypointCorrTTLNs
+}
+
+// recordInbound indexes an inbound request. rec also serves as the handle passed to
+// retire when the inbound side writes the response.
+func (c *waypointL7Correlator) recordInbound(pid, tid uint32, rec *L7Record, originalSource string, maxAgeNs uint64) {
 	if originalSource == "" {
 		return
 	}
 	if len(c.order) >= waypointCorrMaxEntries {
-		// Evict oldest half when full so memory stays strictly bounded.
-		c.byTraceparent = make(map[l7IDKey]*l7InEntry)
-		c.byReqID = make(map[l7IDKey]*l7InEntry)
-		c.byTuple = make(map[l7TupleKey][]*l7InEntry)
-		c.order = c.order[:0]
+		c.compact(rec.TsNs)
 	}
 
 	e := &l7InEntry{
 		tid:               tid,
 		tsNs:              rec.TsNs,
+		maxAgeNs:          maxAgeNs,
 		originalSource:    originalSource,
 		peerOuterStreamID: rec.OuterStreamID,
-		peerConn:          rec.Conn,
+		traceparent:       rec.Traceparent,
+		xRequestID:        rec.XRequestID,
+		tuple:             l7TupleOf(pid, rec),
+		req:               rec,
 	}
 	c.order = append(c.order, e)
-	if rec.Traceparent != "" {
-		c.byTraceparent[l7IDKey{pid: pid, id: rec.Traceparent}] = e
+	c.index(pid, e)
+}
+
+func (c *waypointL7Correlator) index(pid uint32, e *l7InEntry) {
+	if e.traceparent != "" {
+		c.byTraceparent[l7IDKey{pid: pid, id: e.traceparent}] = e
 	}
-	if rec.XRequestID != "" {
-		c.byReqID[l7IDKey{pid: pid, id: rec.XRequestID}] = e
+	if e.xRequestID != "" {
+		c.byReqID[l7IDKey{pid: pid, id: e.xRequestID}] = e
 	}
-	tk := l7TupleKey{
-		pid:    pid,
-		proto:  rec.Protocol,
-		method: rec.Method,
-		host:   rec.Host,
-		path:   rec.Path,
+	c.byTuple[e.tuple] = append(c.byTuple[e.tuple], e)
+	c.byReq[e.req] = e
+}
+
+// compact drops consumed and expired entries. If more than half the capacity is
+// still live, it also evicts the oldest live entries down to half, so memory stays
+// bounded and the next compaction is at least half the capacity away.
+func (c *waypointL7Correlator) compact(nowNs uint64) {
+	kept := make([]*l7InEntry, 0, len(c.order))
+	for _, e := range c.order {
+		if !e.consumed && !expired(nowNs, e.tsNs) {
+			kept = append(kept, e)
+		}
 	}
-	c.byTuple[tk] = append(c.byTuple[tk], e)
+	if half := waypointCorrMaxEntries / 2; len(kept) > half {
+		kept = kept[len(kept)-half:]
+	}
+
+	c.byTraceparent = make(map[l7IDKey]*l7InEntry)
+	c.byReqID = make(map[l7IDKey]*l7InEntry)
+	c.byTuple = make(map[l7TupleKey][]*l7InEntry)
+	c.byReq = make(map[*L7Record]*l7InEntry, len(kept))
+	for _, e := range kept {
+		c.index(e.tuple.pid, e)
+	}
+	if len(c.byOutReqID) >= waypointCorrMaxEntries {
+		c.byOutReqID = make(map[l7IDKey]*l7InEntry)
+	} else {
+		for k, e := range c.byOutReqID {
+			if expired(nowNs, e.tsNs) {
+				delete(c.byOutReqID, k)
+			}
+		}
+	}
+	c.order = kept
+}
+
+// retire marks the inbound entry recorded for req as done: the inbound side wrote
+// the response, so no further outbound can belong to it.
+func (c *waypointL7Correlator) retire(req *L7Record) {
+	if e, ok := c.byReq[req]; ok {
+		e.consumed = true
+		delete(c.byReq, req)
+	}
 }
 
 func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (originalSource string, peerOuterSID uint32, ok bool) {
-	tryEntry := func(e *l7InEntry) bool {
+	matched := c.matchEntry(pid, tid, rec)
+	if matched == nil {
+		return "", 0, false
+	}
+	if rec.XRequestID != "" {
+		c.byOutReqID[l7IDKey{pid: pid, id: rec.XRequestID}] = matched
+	}
+	return matched.originalSource, matched.peerOuterStreamID, true
+}
+
+func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) *l7InEntry {
+	take := func(e *l7InEntry) bool {
 		if e == nil || e.consumed {
 			return false
 		}
-		if rec.TsNs > e.tsNs && rec.TsNs-e.tsNs > waypointCorrTTLNs {
-			e.consumed = true
-			return false
-		}
 		e.consumed = true
-		originalSource = e.originalSource
-		peerOuterSID = e.peerOuterStreamID
-		return true
+		return !expired(rec.TsNs, e.tsNs)
 	}
 
 	if rec.Traceparent != "" {
 		k := l7IDKey{pid: pid, id: rec.Traceparent}
-		if tryEntry(c.byTraceparent[k]) {
+		if e := c.byTraceparent[k]; take(e) {
 			delete(c.byTraceparent, k)
-			return originalSource, peerOuterSID, true
+			return e
 		}
 	}
 	if rec.XRequestID != "" {
 		k := l7IDKey{pid: pid, id: rec.XRequestID}
-		if tryEntry(c.byReqID[k]) {
+		if e := c.byReqID[k]; take(e) {
 			delete(c.byReqID, k)
-			return originalSource, peerOuterSID, true
+			return e
+		}
+		// A retry carries the x-request-id of the attempt that already paired.
+		if e := c.byOutReqID[k]; e != nil && !expired(rec.TsNs, e.tsNs) {
+			return e
 		}
 	}
 
-	tk := l7TupleKey{
-		pid:    pid,
-		proto:  rec.Protocol,
-		method: rec.Method,
-		host:   rec.Host,
-		path:   rec.Path,
-	}
+	tk := l7TupleOf(pid, rec)
 	list := c.byTuple[tk]
 	if len(list) == 0 {
-		return "", 0, false
+		return nil
 	}
 
 	// Drop consumed and expired entries, then pick the candidate. See pickFIFO for the policy.
 	kept := list[:0]
 	for _, e := range list {
-		if e.consumed || (rec.TsNs > e.tsNs && rec.TsNs-e.tsNs > waypointCorrTTLNs) {
+		if e.consumed || expired(rec.TsNs, e.tsNs) {
 			continue
 		}
 		kept = append(kept, e)
 	}
-	bestIdx := pickFIFO(len(kept), tid, rec.TsNs, func(i int) (uint32, uint64) {
-		return kept[i].tid, kept[i].tsNs
+	bestIdx, ambiguous := pickFIFO(len(kept), tid, rec.TsNs, func(i int) fifoCandidate {
+		return fifoCandidate{tid: kept[i].tid, tsNs: kept[i].tsNs, maxAgeNs: kept[i].maxAgeNs, source: kept[i].originalSource}
 	})
 
-	if bestIdx < 0 {
-		if len(kept) == 0 {
-			delete(c.byTuple, tk)
-		} else {
-			c.byTuple[tk] = kept
+	var matched *l7InEntry
+	if bestIdx >= 0 {
+		if ambiguous {
+			c.ambiguousPicks++
 		}
-		return "", 0, false
+		matched = kept[bestIdx]
+		matched.consumed = true
+		kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
 	}
-	matched := kept[bestIdx]
-	matched.consumed = true
-	kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
 	if len(kept) == 0 {
 		delete(c.byTuple, tk)
 	} else {
 		c.byTuple[tk] = kept
 	}
-	return matched.originalSource, matched.peerOuterStreamID, true
+	return matched
 }

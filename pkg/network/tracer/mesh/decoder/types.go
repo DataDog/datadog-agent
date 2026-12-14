@@ -174,8 +174,11 @@ type Stats struct {
 	HTTP1ResponsesMatched uint64 `json:"http1_responses_matched"`
 	WaypointL4Pairs       uint64 `json:"waypoint_l4_pairs"`
 	WaypointL7Pairs       uint64 `json:"waypoint_l7_pairs"`
-	OpaqueTCPBypassed     uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams         int    `json:"active_streams"`
-	ActiveTunnels         int    `json:"active_tunnels"`
-	PendingBindHandles    int    `json:"pending_bind_handles"`
+	// WaypointAmbiguousPicks counts fallback (tuple or fingerprint) pairs chosen among
+	// candidates from more than one distinct source.
+	WaypointAmbiguousPicks uint64 `json:"waypoint_ambiguous_picks"`
+	OpaqueTCPBypassed      uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams          int    `json:"active_streams"`
+	ActiveTunnels          int    `json:"active_tunnels"`
+	PendingBindHandles     int    `json:"pending_bind_handles"`
 }
