@@ -9,7 +9,7 @@ _RPATH = "/opt/datadog-agent/embedded/lib"
 cc_binary(
     name = "low_vaddr_exec",
     testonly = True,
-    srcs = ["low_vaddr_exec.c"],
+    srcs = ["testdata/low_vaddr_exec.c"],
     copts = ["-fno-pie"],
     linkopts = [
         "-no-pie",
