@@ -197,6 +197,37 @@ func (s *cumulativeCounterState) observe(value float64, timestamp int64) (float6
 	return increment, increment >= 0
 }
 
+// observeRate returns the per-second rate since the previous reading.
+// Same-second samples update the reference value without dividing by zero.
+func (s *cumulativeCounterState) observeRate(value float64, timestamp int64) (float64, bool) {
+	dt := timestamp - s.timestamp
+	if dt < 0 {
+		return 0, false
+	}
+	if dt == 0 {
+		s.value = value
+		return 0, false
+	}
+	increment := value - s.value
+	s.value, s.timestamp = value, timestamp
+	if increment < 0 {
+		return 0, false
+	}
+	rate := increment / float64(dt)
+	if math.IsInf(rate, 0) || math.IsNaN(rate) {
+		return 0, false
+	}
+	return rate, true
+}
+
+func isCumulativeNormalizedType(metricType metrics.MetricType) bool {
+	return metricType == metrics.MonotonicCountType || metricType == metrics.RateType
+}
+
+func isNormalizedMetricType(metricType metrics.MetricType) bool {
+	return counterMetricType(metricType) || metricType == metrics.RateType
+}
+
 func counterMetricType(metricType metrics.MetricType) bool {
 	switch metricType {
 	case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
@@ -433,7 +464,7 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		return AddResult{Ref: -1}
 	}
 	// Reject invalid cumulative totals before admission can evict a valid series.
-	if normalizeCounters && metricType == metrics.MonotonicCountType && value < 0 {
+	if normalizeCounters && isCumulativeNormalizedType(metricType) && value < 0 {
 		return AddResult{Ref: -1}
 	}
 	stats, exists := s.series[key]
@@ -475,20 +506,24 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		s.seriesGen++
 	}
 	res := AddResult{IsNew: !exists, Ref: stats.ref, CapacityEvictedRefs: capacityEvictedRefs}
-	if normalizeCounters && (counterMetricType(metricType) || counterMetricType(stats.MetricType)) && stats.MetricType != metricType {
+	if normalizeCounters && (isNormalizedMetricType(metricType) || isNormalizedMetricType(stats.MetricType)) && stats.MetricType != metricType {
 		// A conflicting type cannot share cumulative conversion state.
 		return res
 	}
-	if normalizeCounters && metricType == metrics.MonotonicCountType {
+	if normalizeCounters && isCumulativeNormalizedType(metricType) {
 		if stats.counter == nil {
 			stats.counter = &cumulativeCounterState{value: value, timestamp: timestamp}
-			// Unknown historical values cannot be interpreted as increments.
+			// Unknown historical values cannot be interpreted as increments or rates.
 			stats.buckets, stats.counts = nil, nil
 			stats.lastActivityTimestamp = timestamp
 			return res
 		}
 		var accepted bool
-		value, accepted = stats.counter.observe(value, timestamp)
+		if metricType == metrics.RateType {
+			value, accepted = stats.counter.observeRate(value, timestamp)
+		} else {
+			value, accepted = stats.counter.observe(value, timestamp)
+		}
 		if !accepted {
 			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, stats.counter.timestamp)
 			return res
@@ -1874,7 +1909,7 @@ func (s *timeSeriesStorage) SeriesCountByKind() [metricKindCount]uint64 {
 	defer s.mu.RUnlock()
 	var counts [metricKindCount]uint64
 	for _, stats := range s.series {
-		if stats.Namespace != observer.TelemetryNamespace && (stats.MetricType == metrics.GaugeType || counterMetricType(stats.MetricType)) && stats.MetricKind < metricKindCount {
+		if stats.Namespace != observer.TelemetryNamespace && (stats.MetricType == metrics.GaugeType || isNormalizedMetricType(stats.MetricType)) && stats.MetricKind < metricKindCount {
 			counts[stats.MetricKind]++
 		}
 	}

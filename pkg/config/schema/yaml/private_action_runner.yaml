@@ -18,7 +18,6 @@ properties:
     default: false
     visibility: public
     description: Set to true to enable the Private Action Runner.
-    example: 'true'
   api_key:
     node_type: setting
     type: string
