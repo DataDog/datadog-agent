@@ -9,6 +9,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -576,4 +577,50 @@ func TestInteractiveCommand_WrongDialectTimesOut(t *testing.T) {
 	assert.ErrorContains(t, err, "waiting for pan-os prompt")
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.Empty(t, srv.Received())
+}
+
+// blockingClient is an sshClient whose NewSession doesn't return until released.
+type blockingClient struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingClient) NewSession() (*ssh.Session, error) {
+	close(b.started)
+	<-b.release
+	return nil, errors.New("released")
+}
+
+func TestRunMain_NewSessionHonorsContext(t *testing.T) {
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-c.started
+		cancel()
+	}()
+	_, err := runMain(ctx, c, &profile.PlainCommand{Command: "show run"})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestRunMain_NewSessionHonorsTimeout(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	_, err := runMain(t.Context(), c, &profile.PlainCommand{Command: "show run"})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestExecuteSCP_NewSessionHonorsContext(t *testing.T) {
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-c.started
+		cancel()
+	}()
+	_, err := ExecuteSCP(ctx, c, &profile.SCPCommand{Filepath: "x.cfg", RemoteCommand: "scp"}, "data")
+	assert.ErrorIs(t, err, context.Canceled)
 }
