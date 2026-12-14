@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 	"time"
 
 	cyclonedx_v1_4 "github.com/DataDog/agent-payload/v5/cyclonedx_v1_4"
@@ -59,14 +60,17 @@ func (r *PackagesReport) ToCycloneDX() *cyclonedx_v1_4.Bom {
 			version += "-" + pkg.Release
 		}
 
-		purl := "pkg:" + pkg.Name + "@" + version
+		// proto3 refuses invalid UTF-8, which a package database can hold.
+		name := strings.ToValidUTF8(pkg.Name, "\uFFFD")
+		version = strings.ToValidUTF8(version, "\uFFFD")
+		purl := "pkg:" + name + "@" + version
 		if pkg.Arch != "" {
-			purl += "?arch=" + pkg.Arch
+			purl += "?arch=" + strings.ToValidUTF8(pkg.Arch, "\uFFFD")
 		}
 
 		component := &cyclonedx_v1_4.Component{
 			Type:    cyclonedx_v1_4.Classification_CLASSIFICATION_LIBRARY,
-			Name:    pkg.Name,
+			Name:    name,
 			Version: version,
 			Purl:    pointer.Ptr(purl),
 		}

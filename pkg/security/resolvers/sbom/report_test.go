@@ -126,3 +126,15 @@ func TestToCycloneDXArch(t *testing.T) {
 		}
 	}
 }
+
+// TestToCycloneDXValidUTF8 checks that the report replaces the invalid UTF-8
+// that a package database can hold, which proto3 refuses to marshal.
+func TestToCycloneDXValidUTF8(t *testing.T) {
+	c := NewPackagesReport([]sbomtypes.Package{
+		{Name: "caf\xe9", Version: "1.0\xff", Release: "1", Arch: "x86_64"},
+	}, "").ToCycloneDX().Components[0]
+
+	if c.GetName() != "caf\uFFFD" || c.GetVersion() != "1.0\uFFFD-1" || c.GetPurl() != "pkg:caf\uFFFD@1.0\uFFFD-1?arch=x86_64" {
+		t.Errorf("component = %q %q %q", c.GetName(), c.GetVersion(), c.GetPurl())
+	}
+}
