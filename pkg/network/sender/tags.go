@@ -158,6 +158,12 @@ func (d *directSender) addTags(builder *model.ConnectionBuilder, nc *network.Con
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
 	}
+	if marshal.IsPreexistingTLS(nc, nc.StaticTags|staticTags) {
+		if dynamicTags == nil {
+			dynamicTags = make(map[string]struct{}, 1)
+		}
+		dynamicTags[tls.TagTLSPreexisting] = struct{}{}
+	}
 
 	// nc points into the shared connections buffer, so the encoder tags are merged locally
 	tagIndexes, tagChecksum := formatTags(nc, nc.StaticTags|staticTags, tagsSet, dynamicTags)

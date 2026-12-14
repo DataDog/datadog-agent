@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -39,6 +40,8 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/dns"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 	"github.com/DataDog/datadog-agent/pkg/process/util/api"
 	evmodel "github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -453,6 +456,37 @@ func TestNetworkConnectionTags(t *testing.T) {
 	}
 
 	require.EqualValues(t, expectedTags, foundTags)
+}
+
+func TestNetworkConnectionTagsTLSPreexisting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pre-existing connections are not detected on Windows")
+	}
+
+	p := makeConnections(3)
+	for i := range p {
+		p[i].Type = network.TCP
+		p[i].ProtocolStack = protocols.Stack{Encryption: protocols.TLS}
+	}
+	// p[0] was already established when first seen and has no hello tags
+	p[1].Monotonic.TCPEstablished = 1
+	p[1].TLSTags = tls.Tags{ChosenVersion: 0x0304}
+	// p[2] is new and still mid-handshake
+	p[2].Monotonic.TCPEstablished = 1
+
+	d := mockDirectSender(t, nil)
+	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
+	payloads := slices.Collect(d.batches(conns, 1))
+	require.Len(t, payloads, 1)
+	m, err := model.DecodeMessage(payloads[0])
+	require.NoError(t, err)
+	c, ok := m.Body.(*model.CollectorConnections)
+	require.True(t, ok)
+	require.Len(t, c.Connections, 3)
+
+	assert.Contains(t, c.GetConnectionsTags(c.Connections[0].TagsIdx), tls.TagTLSPreexisting)
+	assert.NotContains(t, c.GetConnectionsTags(c.Connections[1].TagsIdx), tls.TagTLSPreexisting)
+	assert.NotContains(t, c.GetConnectionsTags(c.Connections[2].TagsIdx), tls.TagTLSPreexisting)
 }
 
 type fakeEventMonitor struct{}
