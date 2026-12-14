@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+dd_seed_conf_dir
+
 readonly install_dir="/opt/datadog-agent"
 readonly par="${install_dir}/embedded/bin/privateactionrunner"
 readonly procmgrd="${install_dir}/embedded/bin/dd-procmgrd"
 readonly processes_dir="${DD_PM_CONFIG_DIR:-${install_dir}/processes.d}"
-readonly config_file="/etc/datadog-agent/datadog.yaml"
+readonly config_file="${DD_CONF_DIR}/datadog.yaml"
 readonly inherited_env_names="DOCKER_DD_AGENT,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy"
 
 if [[ ! -x "${par}" ]]; then
@@ -18,6 +22,8 @@ case "${DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED:-false}" in
         ;;
     true)
         export DD_PM_CONFIG_DIR="${processes_dir}"
+        # The process definitions read the Agent configuration from ${DD_CONF_DIR}.
+        export DD_CONF_DIR
         export DD_PM_INHERIT_ENV_PREFIXES="DD_${DD_PM_INHERIT_ENV_PREFIXES:+,${DD_PM_INHERIT_ENV_PREFIXES}}"
         export DD_PM_INHERIT_ENV_NAMES="${inherited_env_names}${DD_PM_INHERIT_ENV_NAMES:+,${DD_PM_INHERIT_ENV_NAMES}}"
         exec "${procmgrd}"

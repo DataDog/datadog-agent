@@ -6,3 +6,6 @@
 # shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
 . /common-root.sh
 dd_seed_conf_dir
+if [ -n "${DD_COMMON_ROOT+x}" ]; then
+    mkdir -p "$DD_LOG_DIR" "$DD_RUN_DIR"
+fi

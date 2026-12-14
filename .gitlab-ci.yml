@@ -1635,6 +1635,9 @@ workflow:
         - tasks/**/*
         - .gitlab-ci.yml # A buildimage bump can also affect the invoke tasks
         - packages/agent/dependencies/**/* # Some bazel files are read from invoke unit tests
+        - Dockerfiles/agent/common-root.sh # Tested by tasks/unit_tests/docker_common_root_tests.py
+        - Dockerfiles/agent/initlog.sh
+        - Dockerfiles/agent/cont-init.d/**/*
       compare_to: $COMPARE_TO_BRANCH
 
 .on_gpu_integration_tests:

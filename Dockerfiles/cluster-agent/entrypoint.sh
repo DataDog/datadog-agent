@@ -25,9 +25,11 @@ if [[ -n "${DD_COMMON_ROOT+x}" ]]; then
     done
     DD_CONF_DIR=$dd_common_root/etc
     unset dd_common_root
-    # Copy the configuration the image ships, once, keeping any file already there (the user may
-    # have mounted it). A file that cannot be written, for example in a read-only mount, only warns.
-    if [[ ! -e "$DD_CONF_DIR/.common-root-seeded" ]]; then
+    # Copy the configuration the image ships, once per shipped configuration (see dd_seed_conf_dir
+    # in Dockerfiles/agent/common-root.sh), keeping any file already there (the user may have
+    # mounted it). A file that cannot be written, for example in a read-only mount, only warns.
+    dd_seed_stamp=$(cd /etc/datadog-agent && find . -type f -exec cksum {} + 2>/dev/null | sort | cksum)
+    if [[ "$(cat "$DD_CONF_DIR/.common-root-seeded" 2>/dev/null)" != "$dd_seed_stamp" ]]; then
         mkdir -p "$DD_CONF_DIR"
         if [[ ! -w "$DD_CONF_DIR" ]]; then
             echo "DD_COMMON_ROOT is set but $DD_CONF_DIR is not writable"
@@ -36,7 +38,7 @@ if [[ -n "${DD_COMMON_ROOT+x}" ]]; then
         if ! tar -C /etc/datadog-agent -cf - . | tar -C "$DD_CONF_DIR" -xpf - --skip-old-files; then
             echo "warning: could not copy every file from /etc/datadog-agent to $DD_CONF_DIR" >&2
         fi
-        touch "$DD_CONF_DIR/.common-root-seeded" || true
+        printf '%s\n' "$dd_seed_stamp" >"$DD_CONF_DIR/.common-root-seeded" || true
     fi
 fi
 

@@ -37,12 +37,19 @@ fi
 # Agent finds it under the common root. Files already in DD_CONF_DIR are kept, since the user may
 # have mounted them. Does nothing when DD_COMMON_ROOT is unset. A file that cannot be written, for
 # example in a read-only mount, only warns, so the rest of the configuration is still copied.
-# The copy happens once per DD_CONF_DIR, like the image layer it replaces: a shipped file that a
-# cont-init script removed must not come back when a persistent DD_CONF_DIR is reused.
+# The copy happens once per shipped configuration: the marker records a checksum of the shipped
+# tree, so a restart reusing a persistent DD_CONF_DIR doesn't bring back shipped files a cont-init
+# script removed, while a new image adds the files it ships. Files that already exist in
+# DD_CONF_DIR are never replaced, so a changed shipped file is only picked up with a fresh
+# DD_CONF_DIR (an emptyDir is fresh for every pod).
 dd_seed_conf_dir() {
     dd_seed_from=${1:-/etc/datadog-agent}
-    if [ -z "${DD_COMMON_ROOT+x}" ] || [ "$DD_CONF_DIR" = "$dd_seed_from" ] || [ ! -d "$dd_seed_from" ] ||
-        [ -e "$DD_CONF_DIR/.common-root-seeded" ]; then
+    if [ -z "${DD_COMMON_ROOT+x}" ] || [ "$DD_CONF_DIR" = "$dd_seed_from" ] || [ ! -d "$dd_seed_from" ]; then
+        return 0
+    fi
+    dd_seed_stamp=$(cd "$dd_seed_from" && find . -type f -exec cksum {} + 2>/dev/null | sort | cksum)
+    if [ -f "$DD_CONF_DIR/.common-root-seeded" ] &&
+        [ "$(cat "$DD_CONF_DIR/.common-root-seeded" 2>/dev/null)" = "$dd_seed_stamp" ]; then
         return 0
     fi
     mkdir -p "$DD_CONF_DIR" || return 1
@@ -56,7 +63,7 @@ dd_seed_conf_dir() {
     if ! tar -C "$dd_seed_from" -cf - . | tar -C "$DD_CONF_DIR" -xpf - --skip-old-files; then
         echo "warning: could not copy every file from $dd_seed_from to $DD_CONF_DIR" >&2
     fi
-    touch "$DD_CONF_DIR/.common-root-seeded" || true
+    printf '%s\n' "$dd_seed_stamp" >"$DD_CONF_DIR/.common-root-seeded" || true
 }
 
 case "${0##*/}" in

@@ -117,6 +117,19 @@ class TestSeedConfDir(unittest.TestCase):
         # A shipped file that a cont-init script removed stays removed, as in the image layer.
         self.assertFalse((conf / 'conf.d/disk.d/conf.yaml.default').exists())
 
+    def test_new_shipped_files_arrive_after_an_image_change(self):
+        conf = self.root / 'etc'
+        self.seed(DD_COMMON_ROOT=str(self.root))
+        (conf / 'datadog-kubernetes.yaml').write_text('edited\n')
+        # A newer image ships another integration.
+        (self.shipped / 'conf.d/new.d').mkdir()
+        (self.shipped / 'conf.d/new.d/conf.yaml.default').write_text('new integration\n')
+
+        self.seed(DD_COMMON_ROOT=str(self.root))
+
+        self.assertEqual((conf / 'conf.d/new.d/conf.yaml.default').read_text(), 'new integration\n')
+        self.assertEqual((conf / 'datadog-kubernetes.yaml').read_text(), 'edited\n')
+
 
 class TestContInitScripts(unittest.TestCase):
     """Runs cont-init scripts with /common-root.sh pointing at the repository copy."""
