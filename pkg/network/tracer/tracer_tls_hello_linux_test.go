@@ -529,8 +529,8 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
 		},
 		{
-			// As in one segment: the cipher suite and the group that the first segment published are cleared when
-			// the second segment shows the hello is malformed.
+			// As in one segment, a malformed hello publishes no tag: the cipher suite and the group read in the first
+			// segment are held until the second one shows the hello is malformed.
 			name:     "ServerHello-Malformed-In-Second-Segment",
 			run:      rawSplitClientHello(malformedKeyShareFirstHello, at(keyShareFirstStart+600)),
 			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, pqGroupTag}, cipherAbsent),
