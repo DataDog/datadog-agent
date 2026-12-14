@@ -597,19 +597,18 @@ func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptr
 // decisions as createChunks, and the chunk fields promoted from the spans the same way as
 // ConvertToIdx. The fields promoted from the chunks to the payload are set in chunkConvertedFields.
 func (o *OTLPReceiver) createChunksIdx(builders []*idxChunkBuilder, strs *idx.StringTable, chunkConvertedFields *idx.ChunkConvertedFields) []*idx.InternalTraceChunk {
+	if len(builders) == 0 {
+		return nil
+	}
 	chunks := make([]*idx.InternalTraceChunk, 0, len(builders))
 	rateRef := strs.Add(strconv.FormatFloat(o.samplingRate(), 'f', 2, 64))
 	srKeyRef := strs.Add("_dd.otlp_sr")
-	chunkBacking := make([]idx.InternalTraceChunk, len(builders))
-	srVals := make([]idx.AnyValue, len(builders))
-	srRefs := make([]idx.AnyValue_StringValueRef, len(builders))
-	for i, b := range builders {
-		srRefs[i].StringValueRef = rateRef
-		srVals[i].Value = &srRefs[i]
-		chunk := &chunkBacking[i]
-		chunk.Strings = strs
-		chunk.Attributes = map[uint32]*idx.AnyValue{srKeyRef: &srVals[i]}
-		chunk.Spans = b.spans
+	for _, b := range builders {
+		chunk := &idx.InternalTraceChunk{
+			Strings:    strs,
+			Attributes: map[uint32]*idx.AnyValue{srKeyRef: {Value: &idx.AnyValue_StringValueRef{StringValueRef: rateRef}}},
+			Spans:      b.spans,
+		}
 		decided := int32(sampler.PriorityNone)
 		if !o.conf.ProbabilisticSamplerEnabled {
 			// Otherwise SamplingPriority is not related to the decision of ProbabilisticSampler and

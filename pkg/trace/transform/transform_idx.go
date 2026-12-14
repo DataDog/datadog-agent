@@ -81,25 +81,20 @@ func OtelSpanToIdxSpanWithConvertedFields(
 	return sink.finish(fields)
 }
 
-// Bounds for shared slab chunks in IdxSpanConverter. Keeping chunks small limits memory
+// Bound for shared value slab chunks in IdxSpanConverter. Keeping chunks small limits memory
 // pinned if a single trace from a large ResourceSpans is retained after other traces are dropped.
-const (
-	maxValueSlabChunk = 128
-	maxSpanSlabChunk  = 64
-)
+const maxValueSlabChunk = 128
 
 // IdxSpanConverter converts the spans of a single OTLP ResourceSpans into idx spans, reusing
-// the sink, bounded value/span slabs, and pre-resolved resource/scope attribute metadata across
+// the sink, bounded value slabs, and pre-resolved resource/scope attribute metadata across
 // spans. It is not safe for concurrent use.
 type IdxSpanConverter struct {
 	otelres        pcommon.Resource
 	lib            pcommon.InstrumentationScope
 	conf           *config.AgentConfig
-	remainingSpans int
 	batchMode      bool
 	topLevelByKind bool
 
-	spanSlab []idx.Span
 	sink     idxSpanSink
 	resCache idxResourceCache
 	scCache  idxScopeCache
@@ -114,8 +109,8 @@ func NewIdxSpanConverter(
 ) *IdxSpanConverter {
 	c := &IdxSpanConverter{
 		otelres:        otelres,
+		lib:            pcommon.NewInstrumentationScope(),
 		conf:           conf,
-		remainingSpans: numSpans,
 		batchMode:      numSpans > 1,
 		topLevelByKind: conf.HasFeature("enable_otlp_compute_top_level_by_span_kind"),
 		sink: idxSpanSink{
@@ -156,10 +151,13 @@ func (c *IdxSpanConverter) ConvertSpan(
 	spanAccessor := semantics.NewOTelSpanAccessor(otelspan.Attributes(), c.otelres.Attributes())
 	numAttrs := otelspan.Attributes().Len() + c.otelres.Attributes().Len() + c.lib.Attributes().Len() + extraAttrEstimate(c.lib)
 
-	sp := c.allocSpan()
-	sp.SpanID = OTelSpanIDToUint64(otelspan.SpanID())
-	sp.ParentID = OTelSpanIDToUint64(otelspan.ParentSpanID())
-	sp.Attributes = make(map[uint32]*idx.AnyValue, numAttrs)
+	// Allocate each idx.Span independently so a kept span never pins dropped spans'
+	// Attributes/Events/Links graphs across sampling decisions.
+	sp := &idx.Span{
+		SpanID:     OTelSpanIDToUint64(otelspan.SpanID()),
+		ParentID:   OTelSpanIDToUint64(otelspan.ParentSpanID()),
+		Attributes: make(map[uint32]*idx.AnyValue, numAttrs),
+	}
 
 	c.sink.resetForSpan(sp, numAttrs, c.batchMode)
 	start, duration := convertOTelSpanMinimal(&c.sink, otelspan, c.otelres, c.lib, isTopLevel, c.topLevelByKind, c.conf, spanAccessor, OTelSpanTagKeys{})
@@ -169,27 +167,24 @@ func (c *IdxSpanConverter) ConvertSpan(
 	return c.sink.finish(fields)
 }
 
-func (c *IdxSpanConverter) allocSpan() *idx.Span {
-	if !c.batchMode {
-		return &idx.Span{}
-	}
-	if len(c.spanSlab) == cap(c.spanSlab) {
-		chunk := min(max(c.remainingSpans, 1), maxSpanSlabChunk)
-		c.spanSlab = make([]idx.Span, 0, chunk)
-	}
-	c.remainingSpans--
-	c.spanSlab = append(c.spanSlab, idx.Span{})
-	return &c.spanSlab[len(c.spanSlab)-1]
+type idxPreResolvedAttr struct {
+	key          string
+	val          string
+	rawVal       pcommon.Value
+	valFormatted bool
+	keyRef       uint32
+	valRef       uint32
+	interned     bool
+	promotedIdx  int8
+	isSpecial    bool
 }
 
-type idxPreResolvedAttr struct {
-	key         string
-	val         string
-	keyRef      uint32
-	valRef      uint32
-	interned    bool
-	promotedIdx int8
-	isSpecial   bool
+func (a *idxPreResolvedAttr) stringVal() string {
+	if !a.valFormatted {
+		a.val = a.rawVal.AsString()
+		a.valFormatted = true
+	}
+	return a.val
 }
 
 type idxResourceCache struct {
@@ -203,18 +198,19 @@ func (rc *idxResourceCache) init(otelres pcommon.Resource) {
 		if mappedKey == "" {
 			return true
 		}
-		var val string
-		if v.Type() == pcommon.ValueTypeStr {
-			val = v.Str()
-		} else {
-			val = v.AsString()
-		}
-		rc.attrs = append(rc.attrs, idxPreResolvedAttr{
+		entry := idxPreResolvedAttr{
 			key:         mappedKey,
-			val:         val,
 			promotedIdx: int8(promotedIndex(mappedKey)),
 			isSpecial:   mappedKey == "analytics.event",
-		})
+		}
+		if v.Type() == pcommon.ValueTypeStr {
+			entry.val = v.Str()
+			entry.valFormatted = true
+		} else {
+			// Defer formatting non-string values (e.g. maps/slices) until a span actually uses them.
+			entry.rawVal = v
+		}
+		rc.attrs = append(rc.attrs, entry)
 		return true
 	})
 }
@@ -670,7 +666,7 @@ func (s *idxSpanSink) applyResourceAttrs() {
 			if cur, _ := s.meta(ra.key); cur != "" {
 				continue
 			}
-			setMetaOTLPIfEmpty(s, ra.key, ra.val)
+			setMetaOTLPIfEmpty(s, ra.key, ra.stringVal())
 			continue
 		}
 		if ra.promotedIdx >= 0 {
@@ -683,7 +679,7 @@ func (s *idxSpanSink) applyResourceAttrs() {
 				}
 			}
 			if s.promoted[ra.promotedIdx].value == "" {
-				s.promoted[ra.promotedIdx] = promotedMeta{value: ra.val, ok: true}
+				s.promoted[ra.promotedIdx] = promotedMeta{value: ra.stringVal(), ok: true}
 			}
 			continue
 		}
@@ -696,13 +692,13 @@ func (s *idxSpanSink) applyResourceAttrs() {
 			ra.keyRef = s.strings.Add(ra.key)
 			if cur, ok := attrs[ra.keyRef]; ok {
 				if sv, isStr := cur.Value.(*idx.AnyValue_StringValueRef); isStr && sv.StringValueRef == 0 {
-					ra.valRef = s.strings.Add(ra.val)
+					ra.valRef = s.strings.Add(ra.stringVal())
 					ra.interned = true
 					sv.StringValueRef = ra.valRef
 				}
 				continue
 			}
-			ra.valRef = s.strings.Add(ra.val)
+			ra.valRef = s.strings.Add(ra.stringVal())
 			ra.interned = true
 			attrs[ra.keyRef] = s.newStringValue(ra.valRef)
 			continue
@@ -922,13 +918,11 @@ func (s *idxSpanSink) otelSpanEventsToIdx(events ptrace.SpanEventSlice) []*idx.S
 		ev := &backing[i]
 		ev.Time = uint64(e.Timestamp())
 		ev.NameRef = s.strings.Add(e.Name())
-		if attrLen := e.Attributes().Len(); attrLen > 0 {
-			ev.Attributes = make(map[uint32]*idx.AnyValue, attrLen)
-			e.Attributes().Range(func(k string, v pcommon.Value) bool {
-				s.setIdxEventAttribute(ev.Attributes, k, v)
-				return true
-			})
-		}
+		ev.Attributes = make(map[uint32]*idx.AnyValue, e.Attributes().Len())
+		e.Attributes().Range(func(k string, v pcommon.Value) bool {
+			s.setIdxEventAttribute(ev.Attributes, k, v)
+			return true
+		})
 		idxEvents[i] = ev
 	}
 	return idxEvents
@@ -1017,13 +1011,11 @@ func (s *idxSpanSink) otelSpanLinksToIdx(links ptrace.SpanLinkSlice) []*idx.Span
 			// high bit marks the flags as set, telling "not sampled" apart from "unknown".
 			lk.Flags = flags&0xff | 1<<31
 		}
-		if attrLen := l.Attributes().Len(); attrLen > 0 {
-			lk.Attributes = make(map[uint32]*idx.AnyValue, attrLen)
-			l.Attributes().Range(func(k string, v pcommon.Value) bool {
-				s.flattenIdxLinkAttribute(lk.Attributes, k, v)
-				return true
-			})
-		}
+		lk.Attributes = make(map[uint32]*idx.AnyValue, l.Attributes().Len())
+		l.Attributes().Range(func(k string, v pcommon.Value) bool {
+			s.flattenIdxLinkAttribute(lk.Attributes, k, v)
+			return true
+		})
 		idxLinks[i] = lk
 	}
 	return idxLinks
