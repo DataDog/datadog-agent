@@ -588,7 +588,12 @@ func protoDecodeNodeBase(nb *NodeBase, pnb *adproto.NodeBase, getIDFromImageTag 
 		}
 	}
 	if !perImageTag && pnb.LastAnomalySent != 0 {
-		nb.RecordAnomalySent(ProtoDecodeTimestamp(pnb.LastAnomalySent))
+		// written before the last anomaly sent was per image tag: it applies to the image tags the node was seen
+		// with, never to an image tag seen later
+		lastAnomalySent := ProtoDecodeTimestamp(pnb.LastAnomalySent)
+		nb.EachSeen(func(id uint64, _, _ int64) {
+			nb.RecordAnomalySentForImageTag(id, lastAnomalySent)
+		})
 	}
 }
 

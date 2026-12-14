@@ -934,7 +934,8 @@ func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 	_, sent = decoded.GetLastAnomalySentForImageTag(2)
 	assert.False(t, sent, "the cooldown of %s doesn't apply to %s once decoded", wpTag1, wpTag2)
 
-	// written when the last anomaly sent was a single value: it applies to every tag
+	// written when the last anomaly sent was a single value: it applies to every tag the node was seen with, and
+	// never to a tag seen later
 	for _, times := range encoded.GetSeen() {
 		times.LastAnomalySent = 0
 	}
@@ -945,6 +946,14 @@ func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 		require.True(t, sent, tags[id])
 		assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano())
 	}
+	legacy.AppendImageTagID(3, wpAt(6))
+	_, sent = legacy.GetLastAnomalySentForImageTag(3)
+	assert.False(t, sent, "the cooldown of an old profile doesn't apply to an image tag seen after it was loaded")
+
+	// the last anomaly sent of a tag never moves back
+	decoded.RecordAnomalySentForImageTag(1, wpAt(2))
+	lastAnomalySent, _ = decoded.GetLastAnomalySentForImageTag(1)
+	assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano(), "an older anomaly doesn't move the last anomaly sent back")
 }
 
 // merged into is empty while the node is in the tree. When a merge folds a node into another, it points at the
