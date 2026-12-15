@@ -9,8 +9,10 @@ package secretsimpl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -53,6 +55,56 @@ func commandContext(ctx context.Context, name string, arg ...string) (*exec.Cmd,
 	}
 
 	return cmd, done, nil
+}
+
+// runCommand opens the backend image as the same user that will execute it.
+// CreateProcessAsUser (used by exec.Cmd with a Token) otherwise opens the image
+// as the caller, which can be SYSTEM even when only the Agent user has access.
+func runCommand(cmd *exec.Cmd) error {
+	if cmd.SysProcAttr == nil || cmd.SysProcAttr.Token == 0 {
+		return cmd.Run()
+	}
+
+	if err := startCommandAsUser(cmd); err != nil {
+		// Reverting impersonation can fail after Start succeeded. Reap the child
+		// and its IO goroutines before returning that error.
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		return err
+	}
+	return cmd.Wait()
+}
+
+func startCommandAsUser(cmd *exec.Cmd) error {
+	var token windows.Token
+	if err := windows.DuplicateTokenEx(windows.Token(cmd.SysProcAttr.Token), windows.TOKEN_IMPERSONATE|windows.TOKEN_QUERY,
+		nil, windows.SecurityImpersonation, windows.TokenImpersonation, &token); err != nil {
+		return fmt.Errorf("could not duplicate secret backend impersonation token: %w", err)
+	}
+	defer token.Close()
+
+	started := make(chan error)
+	go func() {
+		// Impersonation is thread-local. Use a dedicated goroutine so that if
+		// RevertToSelf fails, exiting without UnlockOSThread destroys the thread
+		// instead of returning an impersonated thread to the runtime's pool.
+		runtime.LockOSThread()
+		if err := windows.SetThreadToken(nil, token); err != nil {
+			runtime.UnlockOSThread()
+			started <- fmt.Errorf("could not impersonate secret backend user: %w", err)
+			return
+		}
+		err := cmd.Start()
+		if revertErr := windows.RevertToSelf(); revertErr != nil {
+			started <- errors.Join(err, fmt.Errorf("could not revert secret backend impersonation: %w", revertErr))
+			return
+		}
+		runtime.UnlockOSThread()
+		started <- err
+	}()
+	return <-started
 }
 
 // getDDAgentServiceToken retrieves token from the running Datadog Agent service

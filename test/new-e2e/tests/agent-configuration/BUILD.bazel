@@ -47,6 +47,8 @@ dd_agent_go_test(
     embedsrcs = [
         "secret/fixtures/metadata-configs.yaml",
         "secret/fixtures/metadata-secrets.py",
+        "secret/fixtures/privileged-secret-backend.ps1",
+        "secret/fixtures/privileged-secret-command.ps1",
         "secret/fixtures/secret_script.py",
         "//test/new-e2e/tests/agent-configuration/sgc-embedded:fixtures/secrets.yaml",
     ],
@@ -65,6 +67,7 @@ dd_agent_go_test(
         "//test/e2e-framework/testing/utils/e2e/client/agentclientparams",
         "//test/fakeintake/aggregator",
         "//test/new-e2e/tests/agent-configuration/secretsutils",
+        "//test/new-e2e/tests/windows/common/agent",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@in_yaml_go_yaml_v3//:yaml",

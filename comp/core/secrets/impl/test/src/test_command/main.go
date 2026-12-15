@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"time"
 )
@@ -20,6 +21,20 @@ func main() {
 	if len(os.Args) == 2 {
 		subcommand := os.Args[1]
 		switch subcommand {
+		case "stdio":
+			input, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				os.Exit(2)
+			}
+			fmt.Printf("received: %s", input)
+			fmt.Fprint(os.Stderr, "backend diagnostic")
+			return
+		case "exit23":
+			os.Exit(23)
+		case "wait_stdin":
+			fmt.Print("ready")
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			return
 		case "response_too_long":
 			// 50 characters
 			fmt.Printf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
