@@ -125,6 +125,20 @@ properties:
         node_type: setting
         type: boolean
         default: true
+      dedicated_pipeline:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            description: |
+              Sends the manifests from a dedicated pipeline of the orchestrator checks. The existing
+              pipeline then sends the structured payloads only. It needs the manifest collection.
+              With it, the checks always batch the manifests and collect the deleted resources,
+              whatever buffer_manifest and terminated_resources.enabled say. Set it on the Cluster
+              Agent, the Cluster Check Runners and the node Agents together. The kubelet configuration check keeps sending its own manifests.
       enabled:
         node_type: setting
         type: boolean
