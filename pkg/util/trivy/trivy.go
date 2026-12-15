@@ -435,13 +435,34 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 // replace the fallback.
 func reportHash(results types.Results, osFallback bool) (string, error) {
 	hasher := sha256.New()
-	if err := json.NewEncoder(hasher).Encode(results); err != nil {
+	if err := encodeResults(hasher, results); err != nil {
 		return "", fmt.Errorf("unable to compute hash for report: err: %w", err)
 	}
 	if osFallback {
 		hasher.Write([]byte(sbom.OSFallbackProperty))
 	}
 	return "sha256:" + base64.StdEncoding.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// encodeResults writes results to w as JSON, each result without its
+// packages, then each package without its installed files, which the SBOM
+// leaves out, so the heap holds the JSON of one package at a time.
+func encodeResults(w io.Writer, results types.Results) error {
+	enc := json.NewEncoder(w)
+	for _, r := range results {
+		packages := r.Packages
+		r.Packages = nil
+		if err := enc.Encode(&r); err != nil {
+			return err
+		}
+		for _, pkg := range packages {
+			pkg.InstalledFiles = nil
+			if err := enc.Encode(&pkg); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applier applier.Applier) (*types.Report, error) {
