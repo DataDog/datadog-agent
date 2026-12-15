@@ -1136,9 +1136,10 @@ func openSSLDHEHandshake(dhParams string, version uint16) func(t *testing.T) uin
 		var messages []byte
 		for !hasServerHelloDone(messages) {
 			_, err := io.ReadFull(conn, header[:])
-			if version < tls.VersionTLS12 && len(messages) == 0 && (err != nil || header[0] == tlsContentAlert) {
-				// Some distributions' crypto policies keep OpenSSL from serving TLS 1.0 and 1.1 at all.
-				t.Skipf("openssl s_server refused TLS 0x%04X (read error %v, record type %d)", version, err, header[0])
+			if version < tls.VersionTLS12 && (err != nil || header[0] == tlsContentAlert) {
+				// Some distributions' crypto policies keep OpenSSL from serving TLS 1.0 and 1.1, or from signing their
+				// ServerKeyExchange with MD5 and SHA-1, so the server ends the handshake before ServerHelloDone.
+				t.Skipf("openssl s_server ended the TLS 0x%04X handshake (read error %v, record type %d)", version, err, header[0])
 			}
 			require.NoError(t, err, "reading the server flight")
 			require.Equal(t, byte(tlsContentHandshake), header[0], "record type before ServerHelloDone")
