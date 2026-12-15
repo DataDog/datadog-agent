@@ -21,6 +21,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 
@@ -92,6 +93,7 @@ func TestGetResource(t *testing.T) {
 type fakeK8sCollector struct {
 	metadata      *collectors.CollectorMetadata
 	processResult *collectors.CollectorRunResult
+	source        collectors.EventSource
 }
 
 func (f *fakeK8sCollector) Init(*collectors.CollectorRunConfig) {}
@@ -104,7 +106,10 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Source() collectors.EventSource { return nil }
+func (f *fakeK8sCollector) Source() collectors.EventSource { return f.source }
+func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
+	return schema.GroupVersionResource{}
+}
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.

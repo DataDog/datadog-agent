@@ -764,6 +764,8 @@ func (fakeEventSource) AddEventHandler(cache.ResourceEventHandler) (cache.Resour
 
 func (fakeEventSource) Run(<-chan struct{}) {}
 
+func (fakeEventSource) GetStore() cache.Store { return nil }
+
 type terminatedPodsTestSuite struct {
 	suite.Suite
 	collector *ResourceCollector

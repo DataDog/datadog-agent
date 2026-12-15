@@ -68,7 +68,43 @@ func (w *PodDeletionSource) AddEventHandler(handler cache.ResourceEventHandler) 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.handlers = append(w.handlers, handler)
-	return nil, nil
+	return syncedRegistration{}, nil
+}
+
+// GetStore returns nil: the source does not store the pods.
+func (w *PodDeletionSource) GetStore() cache.Store {
+	return nil
+}
+
+// syncedRegistration is the registration of a handler of a source that stores nothing, so it has no initial events to
+// deliver and has always synced.
+type syncedRegistration struct{}
+
+// closedChannel is the channel of an activity that is done.
+var closedChannel = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+// HasSynced returns true.
+func (syncedRegistration) HasSynced() bool {
+	return true
+}
+
+// HasSyncedChecker returns the registration, whose activity is done.
+func (r syncedRegistration) HasSyncedChecker() cache.DoneChecker {
+	return r
+}
+
+// Name describes the handler of deleted pods.
+func (syncedRegistration) Name() string {
+	return "pod deletion handler"
+}
+
+// Done returns a closed channel.
+func (syncedRegistration) Done() <-chan struct{} {
+	return closedChannel
 }
 
 // getInitialResourceVersion gets the current resource version using a cheap List operation.

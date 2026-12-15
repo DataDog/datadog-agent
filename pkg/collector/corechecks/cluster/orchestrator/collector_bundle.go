@@ -11,6 +11,7 @@ package orchestrator
 import (
 	"context"
 	"expvar"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -374,9 +375,13 @@ func (cb *CollectorBundle) Initialize() {
 		cb.addEventHandlers(collector, source)
 
 		// An event source that does not store the resources has nothing to sync.
-		informer, stored := source.(cache.SharedInformer)
-		if !stored {
+		if source.GetStore() == nil {
 			go source.Run(cb.stopCh)
+			continue
+		}
+		informer, ok := source.(cache.SharedInformer)
+		if !ok {
+			cb.skipCollector(apiserver.InformerName(collectorFullName), fmt.Errorf("the source of %s is not an informer", collectorFullName))
 			continue
 		}
 
@@ -544,7 +549,11 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 		log.Debugf("Collector %s run stats: listed=%d processed=%d messages=%d duration=%s", collector.Metadata().FullName(), result.ResourcesListed, result.ResourcesProcessed, len(result.Result.MetadataMessages), runDuration)
 
 		nt := collector.Metadata().NodeType
-		orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		// A collector that stores nothing lists nothing, and would reset the stats of its node type, like the terminated
+		// pods those of the pods.
+		if collector.Source().GetStore() != nil {
+			orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
+		}
 
 		if collector.Metadata().IsMetadataProducer { // for CR and CRD we don't have metadata but only manifests
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))

@@ -19,6 +19,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -110,10 +111,11 @@ func (p *APIServerDiscoveryProvider) walkAPIResources(inventory *inventory.Colle
 				continue
 			}
 
-			// Enable the cluster collector when the node resource is discovered.
+			// The cluster is not an API resource: its collector comes with the nodes, when the inventory has one.
 			if collector.Metadata().NodeType == orchestrator.K8sNode {
-				clusterCollector, _ := inventory.CollectorForDefaultVersion("clusters")
-				p.addCollector(clusterCollector)
+				if clusterCollector, err := inventory.CollectorForDefaultVersion(utilTypes.ClusterName); err == nil {
+					p.addCollector(clusterCollector)
+				}
 			}
 
 			p.addCollector(collector)

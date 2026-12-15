@@ -16,7 +16,6 @@ go_library(
         "//pkg/orchestrator",
         "//pkg/util/log",
         "@io_k8s_apimachinery//pkg/runtime/schema",
-        "@io_k8s_client_go//tools/cache",
     ],
 )
 
@@ -24,6 +23,7 @@ dd_agent_go_test(
     name = "k8s_test",
     srcs = [
         "helpers_test.go",
+        "resource_collector_run_test.go",
         "resource_collector_test.go",
     ],
     embed = [":k8s"],

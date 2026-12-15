@@ -10,6 +10,7 @@ package collectors
 import (
 	"github.com/benbjohnson/clock"
 	"k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	vpai "k8s.io/autoscaler/vertical-pod-autoscaler/pkg/client/informers/externalversions"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
@@ -26,13 +27,17 @@ type K8sCollector interface {
 	// Source returns what reports the events of the resources: their informer, which also stores them, or the event
 	// source of resources that are not stored. It is nil before Init, and after Init fails.
 	Source() EventSource
+	// GVR returns the API resource that the collector watches, which discovery checks.
+	GVR() schema.GroupVersionResource
 }
 
-// EventSource reports the events of resources. The collector bundle adds the handlers of each collector to its source
-// and runs it. An informer is an event source that also stores the resources.
+// EventSource reports the events of resources, and stores them when it is an informer. The collector bundle adds the
+// handlers of each collector to its source and runs it.
 type EventSource interface {
 	AddEventHandler(handler cache.ResourceEventHandler) (cache.ResourceEventHandlerRegistration, error)
 	Run(stopCh <-chan struct{})
+	// GetStore returns the store of the resources, or nil for a source that does not store them.
+	GetStore() cache.Store
 }
 
 // CollectorVersions represents the list of collector implementations that are

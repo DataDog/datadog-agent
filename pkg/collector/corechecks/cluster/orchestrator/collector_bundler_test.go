@@ -1718,6 +1718,8 @@ func (r *recordingEventSource) AddEventHandler(handler cache.ResourceEventHandle
 
 func (r *recordingEventSource) Run(<-chan struct{}) { r.runs++ }
 
+func (r *recordingEventSource) GetStore() cache.Store { return nil }
+
 // TestInitializeHandlesEventSources checks that the bundle adds the handler of deleted resources to the event source of
 // a collector and runs it, like an informer.
 func TestInitializeHandlesEventSources(t *testing.T) {

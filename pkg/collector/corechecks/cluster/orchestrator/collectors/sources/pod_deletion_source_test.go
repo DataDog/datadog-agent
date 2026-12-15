@@ -359,6 +359,14 @@ func (s *PodDeletionSourceTestSuite) TestResourceVersionAdvances() {
 	s.Require().Equal(p.getFakeStore().ResourceVersion(), action.GetWatchRestrictions().ResourceVersion)
 }
 
+// TestRegistrationHasSynced verifies that a handler registration can be used like the registration of an informer.
+func (s *PodDeletionSourceTestSuite) TestRegistrationHasSynced() {
+	registration, err := NewPodDeletionSource(fake.NewSimpleClientset()).AddEventHandler(cache.ResourceEventHandlerFuncs{})
+	s.Require().NoError(err)
+	s.True(registration.HasSynced())
+	s.True(cache.IsDone(registration.HasSyncedChecker()))
+}
+
 func (s *PodDeletionSourceTestSuite) assertNoPod(p *testParams) {
 	select {
 	case <-p.podChan:

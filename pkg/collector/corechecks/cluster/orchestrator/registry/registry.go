@@ -65,6 +65,7 @@ type Resource struct {
 // source, which only reports their events.
 type Watch struct {
 	// GVR, when set, is the API resource that the collector watches instead of its own, like the nodes for the cluster.
+	// Discovery supports the collector when the API server serves that resource.
 	GVR *schema.GroupVersionResource
 	// Informer returns the informer that stores the resources. Nil uses the typed informer factory for a resource with
 	// a processor, and the dynamic informer factory for an unstructured resource.
@@ -130,6 +131,11 @@ func (r Resource) GVR(version string) schema.GroupVersionResource {
 		return *r.Watch.GVR
 	}
 	return schema.GroupVersionResource{Group: r.Group, Version: version, Resource: r.Resource}
+}
+
+// Stored reports whether the source of the resource stores it: an informer stores it, an event source does not.
+func (r Resource) Stored() bool {
+	return r.Watch.EventSource == nil
 }
 
 // IsEnabled reports whether the resource is collected when the check configuration does not select collectors.

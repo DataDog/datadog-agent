@@ -13,7 +13,6 @@ import (
 	"slices"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
@@ -88,7 +87,7 @@ func (c *ResourceCollector) Source() collectors.EventSource {
 
 // Init gets the source of the resource: its event source, or its informer.
 func (c *ResourceCollector) Init(rcfg *collectors.CollectorRunConfig) {
-	if c.resource.Watch.EventSource != nil {
+	if !c.resource.Stored() {
 		c.source = c.resource.Watch.EventSource(rcfg)
 		return
 	}
@@ -111,10 +110,14 @@ func (c *ResourceCollector) Run(rcfg *collectors.CollectorRunConfig) (*collector
 	if c.initErr != nil {
 		return nil, c.initErr
 	}
+	// A collector without a source was not initialized, and would otherwise send nothing without an error.
+	if c.source == nil {
+		return nil, fmt.Errorf("collector %s has no source: it was not initialized", c.metadata.FullName())
+	}
 	// A resource that is not stored lists nothing.
 	list := []interface{}{}
-	if informer, ok := c.source.(cache.SharedInformer); ok {
-		list = informer.GetStore().List()
+	if store := c.source.GetStore(); store != nil {
+		list = store.List()
 	}
 	if maxCount := c.resource.MaxCount; maxCount != nil && len(list) > *maxCount {
 		return nil, collectors.NewListingError(fmt.Errorf("crd collector %s/%s has reached to the limit %d, skipping it", c.metadata.GroupVersion(), c.metadata.Name, *maxCount))

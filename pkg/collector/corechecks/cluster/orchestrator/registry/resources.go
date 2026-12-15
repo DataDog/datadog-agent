@@ -48,7 +48,7 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sStorageClass, utilTypes.StorageClassGroup, utilTypes.StorageClassName, utilTypes.StorageClassVersion, withHandlers(k8sProcessors.NewStorageClassHandlers)),
 		// The Cluster Agent only collects unassigned pods. The node Agents collect the others.
 		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.PodName, utilTypes.PodVersion, withHandlerFunc(podHandlers), withInformer(unassignedPodInformer), withoutDeletions()),
-		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.TerminatedPodName, utilTypes.PodVersion, withEventSource(podDeletionSource), withHandlerFunc(podHandlers), enabledBy(setting("orchestrator_explorer.terminated_pods.enabled"))),
+		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.TerminatedPodName, utilTypes.PodVersion, watching(utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.PodName), withEventSource(podDeletionSource), withHandlerFunc(podHandlers), enabledBy(setting("orchestrator_explorer.terminated_pods.enabled"))),
 		resource(orchestrator.K8sVerticalPodAutoscaler, utilTypes.VpaGroup, utilTypes.VpaName, utilTypes.VpaVersion, withHandlers(k8sProcessors.NewVerticalPodAutoscalerHandlers), withInformer(vpaInformer)),
 		resource(orchestrator.K8sEndpointSlice, "discovery.k8s.io", "endpointslices", "v1"),
 

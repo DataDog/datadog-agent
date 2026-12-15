@@ -65,6 +65,7 @@ go_library(
 dd_agent_go_test(
     name = "orchestrator_test",
     srcs = [
+        "collector_bundle_stats_test.go",
         "collector_bundler_test.go",
         "manifest_buffer_test.go",
         "orchestrator_test.go",
@@ -102,6 +103,7 @@ dd_agent_go_test(
         "//pkg/config/setup",
         "//pkg/orchestrator",
         "//pkg/orchestrator/config",
+        "//pkg/orchestrator/model",
         "//pkg/util/fxutil",
         "//pkg/util/kubernetes/apiserver",
         "//pkg/util/kubernetes/clustername",
