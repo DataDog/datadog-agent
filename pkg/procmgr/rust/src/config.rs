@@ -175,8 +175,8 @@ impl YamlConfigLoader {
         Self { dir: config_dir() }
     }
 
-    /// `transient_is_fatal` makes a timed-out, refused or lease-held read fail the scan instead of
-    /// becoming an invalid entry, so a reload keeps the current catalog.
+    /// `transient_is_fatal` makes a transient read error (see [`is_transient_read_error`]) fail
+    /// the scan instead of becoming an invalid entry, so a reload keeps the current catalog.
     fn scan(&self, transient_is_fatal: bool) -> Result<LoadedCatalog> {
         let entries = match read_config_dir(&self.dir) {
             Ok(entries) => entries,
