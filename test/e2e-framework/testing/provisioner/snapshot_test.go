@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,10 +30,14 @@ func TestWriteSnapshotFileRoundtrip(t *testing.T) {
 	}
 	require.NoError(t, WriteSnapshotFile(path, resources, meta))
 
-	// The snapshot is private: it can carry credentials.
-	fi, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	// The snapshot is private: it can carry credentials. Windows has no POSIX
+	// file modes (os.Stat reports the read-only bit only), so the permission
+	// is asserted on unix alone.
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
 
 	readResources, readMeta, err := ReadSnapshotFile(path)
 	require.NoError(t, err)
@@ -77,9 +82,11 @@ func TestWriteSnapshotFileReplacesPermissiveFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"old":{}}`), 0o644))
 
 	require.NoError(t, WriteSnapshotFile(path, RawResources{"new": []byte(`{}`)}, nil))
-	fi, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	}
 }
 
 // canonical compares resources by value: WriteSnapshotFile may re-indent the
