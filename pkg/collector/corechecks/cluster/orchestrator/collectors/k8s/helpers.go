@@ -11,12 +11,11 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 )
 
 // MustBuiltinCollector builds the collector of a built-in resource of the registry, and panics when it is unknown.
-func MustBuiltinCollector(name, version string, deps registry.Dependencies) collectors.K8sCollector {
+func MustBuiltinCollector(name, version string, deps registry.Dependencies) Collector {
 	for _, resource := range registry.Resources() {
 		if resource.Resource == name && !resource.IsCustomResource() && slices.Contains(resource.Versions, version) {
 			return NewResourceCollector(resource, version, deps)

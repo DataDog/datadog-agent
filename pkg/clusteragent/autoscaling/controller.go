@@ -158,6 +158,9 @@ func (c *Controller) Run(ctx context.Context, numWorkers int) {
 	}
 	c.context = ctx
 
+	// The delaying queue runs a goroutine since its creation, stop it however Run returns.
+	defer c.Workqueue.ShutDown()
+
 	if preStart, ok := c.processor.(ProcessorPreStart); ok {
 		preStart.PreStart(c.context)
 		log.Debugf("PreStart done for controller id: %s", c.ID)
@@ -182,9 +185,8 @@ func (c *Controller) Run(ctx context.Context, numWorkers int) {
 	<-ctx.Done()
 	log.Infof("Stopping controller id: %s", c.ID)
 	if c.IsLeader() {
+		// ShutDownWithDrain does not stop the goroutine of the delaying queue, the deferred ShutDown does.
 		c.Workqueue.ShutDownWithDrain()
-	} else {
-		c.Workqueue.ShutDown()
 	}
 	log.Infof("Controller stopped: %s", c.ID)
 }

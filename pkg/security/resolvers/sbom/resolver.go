@@ -414,6 +414,11 @@ type Resolver struct {
 	loadedModules func() ([]string, error)
 	// scanWorkload reads the packages installed in the root of a workload.
 	scanWorkload func(*SBOM) ([]sbomtypes.PackageWithInstalledFiles, error)
+	// snapshot closes once the probe has played its snapshot, the processes
+	// that ran before it started, so that the reports carry their usage. It
+	// stays nil, and waits for nothing, unless the probe calls AwaitSnapshot.
+	snapshot     chan struct{}
+	snapshotOnce sync.Once
 
 	sbomGenerations       *atomic.Uint64
 	failedSBOMGenerations *atomic.Uint64
@@ -955,12 +960,60 @@ func (r *Resolver) triggerForwarding(sbom *SBOM) {
 	sbom.forwarder.Call()
 }
 
+// closedChan is the channel Ready returns when nothing is awaited.
+var closedChan = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+// AwaitSnapshot makes the reports wait for SnapshotPlayed. The probe that plays
+// a snapshot calls it before the resolver starts.
+func (r *Resolver) AwaitSnapshot() {
+	r.snapshot = make(chan struct{})
+}
+
+// SnapshotPlayed records that the probe played its snapshot, the processes that
+// ran before it started, which the reports wait for so that they carry their
+// usage.
+func (r *Resolver) SnapshotPlayed() {
+	if r.snapshot != nil {
+		r.snapshotOnce.Do(func() { close(r.snapshot) })
+	}
+}
+
+// Ready returns a channel that closes once the probe has played its snapshot.
+func (r *Resolver) Ready() <-chan struct{} {
+	if r.snapshot == nil {
+		return closedChan
+	}
+	return r.snapshot
+}
+
+// ready reports whether the probe has played its snapshot.
+func (r *Resolver) ready() bool {
+	select {
+	case <-r.Ready():
+		return true
+	default:
+		return false
+	}
+}
+
 // forward hands the current SBOM data with LastAccess to the listeners, which
 // send it to the remote collector. The core agent keeps the report until the
-// SBOM it enriches is ready. It returns at once for a stopped SBOM.
+// SBOM it enriches is ready. It returns at once for a stopped SBOM, and waits
+// for the next tick until the probe has played its snapshot.
 func (r *Resolver) forward(sbom *SBOM) {
 	sbom.Lock()
 	defer sbom.Unlock()
+
+	if !r.ready() {
+		if sbom.forwarder != nil {
+			sbom.forwarder.Call()
+		}
+		return
+	}
 
 	report := sbom.report(true)
 	if report == nil {
@@ -1184,10 +1237,14 @@ var codeSuffixes = []string{
 var sharedLibrary = regexp.MustCompile(`\.so(\.[0-9][0-9A-Za-z_]*)*$`)
 
 // holdsCode reports whether file can hold code that a process runs: an
-// executable, a shared library, a kernel module or a module of an interpreter.
+// executable, a shared library, a kernel module or a module of an interpreter,
+// all regular files, as the mode of the event tells when it names a kind.
 // Files under /etc hold configuration, the shell snippets of profile.d that
 // every login sources included.
 func holdsCode(file *model.FileEvent) bool {
+	if kind := file.Mode & syscall.S_IFMT; kind != 0 && kind != syscall.S_IFREG {
+		return false
+	}
 	if strings.HasPrefix(file.PathnameStr, "/etc/") {
 		return false
 	}
@@ -1207,7 +1264,8 @@ func codeName(name string) bool {
 
 // holdsHostCode reports whether the host file of an open holds code, as its
 // name tells or its start as an ELF file or a script does. Some packages give
-// data files the mode of an executable. On a read error, the mode decides.
+// data files the mode of an executable. For a file other than a regular one,
+// and on a read error, the mode decides.
 func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 	if codeName(path.Base(file.PathnameStr)) {
 		return true
@@ -1217,6 +1275,11 @@ func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 		return true
 	}
 	defer f.Close()
+	// A read of a FIFO or a device waits for data in the runtime poller,
+	// whatever O_NONBLOCK says.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	head := make([]byte, 4)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {

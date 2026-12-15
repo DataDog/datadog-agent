@@ -30,7 +30,6 @@ type pendingKind int
 const (
 	pendingReport pendingKind = iota
 	pendingResolve
-	pendingResolveAll
 	pendingBarrier // only tests add it, through afterPendingApplied
 )
 
@@ -54,13 +53,11 @@ type pendingChange struct {
 // starts a new lifecycle then. Resolutions that may change nothing have a bound of their own.
 type pendingState struct {
 	changes []*pendingChange
-	// last maps an issue id to its latest pending change, to spot repeats. ResolveAllIssues clears it.
+	// last maps an issue id to its latest pending change, to spot repeats.
 	last map[string]*pendingChange
 	// activeAfterPending maps all active issues ids to their names, including pending issues.
 	// It allows seeing the status of the store while the queue is pending, without waiting on the store lock.
 	activeAfterPending map[string]string
-	// resolveAllPending keeps restored issues out of activeAfterPending while a ResolveAllIssues is pending.
-	resolveAllPending bool
 	// restoreSavedIssuesCompleted tells that the store restored its saved issues.
 	// Until then activeAfterPending lacks them.
 	restoreSavedIssuesCompleted bool
@@ -218,8 +215,7 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	last := s.last[issueID]
 	_, active := s.activeAfterPending[issueID]
 	now := time.Now()
-	// While a ResolveAllIssues is pending, a retry counts, so that alternating both can't grow without bound.
-	retry := !active && last == nil && !s.resolveAllPending && s.recentlyResolved(issueID, now)
+	retry := !active && last == nil && s.recentlyResolved(issueID, now)
 	change := &pendingChange{kind: pendingResolve, issueID: issueID}
 	repeat := last != nil && last.kind == pendingResolve
 	if !s.restoreSavedIssuesCompleted && repeat {
@@ -241,26 +237,8 @@ func (h *healthPlatformImpl) admitResolution(issueID string) bool {
 	return true
 }
 
-// admitResolveAll records the resolution of every active issue. It returns false only when the store is stopping.
-func (h *healthPlatformImpl) admitResolveAll() bool {
-	h.pendingMu.Lock()
-	defer h.pendingMu.Unlock()
-	if h.closing {
-		return false
-	}
-	s := &h.pendingState
-	if n := len(s.changes); n == 0 || s.changes[n-1].kind != pendingResolveAll {
-		s.push(&pendingChange{kind: pendingResolveAll})
-	}
-	s.last = make(map[string]*pendingChange)
-	s.activeAfterPending = make(map[string]string) // every issue will be resolved; a later report adds it again
-	s.resolveAllPending = true
-	h.wakeWorker()
-	return true
-}
-
 // markRestored adds the restored issues to activeAfterPending and resolved, except those with a pending change, which already
-// decided their state, and the active ones when a ResolveAllIssues is pending.
+// decided their state.
 func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map[string]time.Time) {
 	h.pendingMu.Lock()
 	defer h.pendingMu.Unlock()
@@ -269,9 +247,6 @@ func (h *healthPlatformImpl) markRestored(active map[string]string, resolved map
 		if _, ok := s.resolved[id]; !ok && s.last[id] == nil {
 			s.resolved[id] = at
 		}
-	}
-	if s.resolveAllPending {
-		return
 	}
 	for id, name := range active {
 		if s.last[id] == nil {
@@ -314,7 +289,6 @@ func (h *healthPlatformImpl) applyPending() bool {
 	}
 	s.changes = nil
 	s.last = make(map[string]*pendingChange)
-	s.resolveAllPending = false
 	s.pruneResolved(time.Now())
 	h.pendingMu.Unlock()
 
@@ -324,8 +298,6 @@ func (h *healthPlatformImpl) applyPending() bool {
 			h.apply(func() { h.applyReport(change.issue) })
 		case pendingResolve:
 			h.apply(func() { h.resolveIssue(change.issueID) })
-		case pendingResolveAll:
-			h.apply(h.resolveAllIssues)
 		case pendingBarrier:
 			change.fn()
 		}
