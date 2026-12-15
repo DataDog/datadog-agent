@@ -16,7 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -67,7 +67,7 @@ func TestExtensionPersistence(t *testing.T) {
 // runInstallerCommand runs a datadog-installer.exe command on the remote host.
 func (s *testExtensionsSuite) runInstallerCommand(args string) (string, error) {
 	binaryPath := fmt.Sprintf(`%s\%s`, consts.Path, consts.BinaryName)
-	envVars := fmt.Sprintf(`$env:DD_API_KEY='%s'; $env:DD_SITE='datadoghq.com'; `, installer.GetAPIKey())
+	envVars := fmt.Sprintf(`$env:DD_API_KEY='%s'; $env:DD_SITE='datadoghq.com'; `, packages.APIKey())
 	cmd := fmt.Sprintf(`%s& "%s" %s`, envVars, binaryPath, args)
 	return s.Env().RemoteHost.Execute(cmd)
 }
@@ -140,7 +140,7 @@ func (s *testExtensionsSuite) verifyServiceNotFound(serviceName string) {
 func (s *testExtensionsSuite) setAgentConfig(registryURL string) {
 	configPath := `C:\ProgramData\Datadog\datadog.yaml`
 	s.Env().RemoteHost.MkdirAll(`C:\ProgramData\Datadog`)
-	apiKey := installer.GetAPIKey()
+	apiKey := packages.APIKey()
 	registryBlock := ""
 	if registryURL != "" {
 		registryBlock = `
@@ -227,7 +227,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1", "DD_INSTALLER_REGISTRY_URL=" + consts.PipelineOCIRegistry})
 
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
 
 		// Set installer.registry.url to BetaS3OCIRegistry so that restoreAgentExtensions
@@ -238,7 +238,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 		// The stable MSI's postinst has no DD_INSTALLER_REGISTRY_URL, so it reads from datadog.yaml
 		// and uses BetaS3OCIRegistry to download agent-package:<stableVersion>.
 		s.setAgentConfig(consts.BetaS3OCIRegistry)
-	})
+	}, 30, 30*time.Second)
 
 	err := s.WaitForInstallerService("Running")
 	s.Require().NoError(err)

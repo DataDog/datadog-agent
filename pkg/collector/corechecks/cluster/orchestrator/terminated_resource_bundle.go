@@ -13,7 +13,6 @@ import (
 	"reflect"
 	"sync"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
@@ -124,7 +123,7 @@ func (tb *TerminatedResourceBundle) flush(useBuffer bool) {
 			continue
 		}
 
-		result, err := collector.Process(tb.runCfg, toTypedSlice(collector, tb.terminatedResources[collector]))
+		result, err := collector.Process(tb.runCfg, tb.terminatedResources[collector])
 		if err != nil {
 			log.Warnf("Failed to process deletion event: %s", err)
 			return
@@ -147,33 +146,6 @@ func (tb *TerminatedResourceBundle) flush(useBuffer bool) {
 
 		tb.terminatedResources[collector] = make([]interface{}, 0, tb.runCfg.Config.MaxPerMessage)
 	}
-}
-
-func toTypedSlice(k8sCollector collectors.K8sCollector, list []interface{}) interface{} {
-	if len(list) == 0 {
-		return nil
-	}
-
-	if k8sCollector.Metadata().NodeType == orchestrator.K8sCR || k8sCollector.Metadata().NodeType == orchestrator.K8sCRD || k8sCollector.Metadata().IsGenericCollector {
-		typedList := make([]runtime.Object, 0, len(list))
-		for i := range list {
-			if _, ok := list[i].(runtime.Object); !ok {
-				log.Warnf("failed to cast object to runtime.Object, got type: %T", list[i])
-				continue
-			}
-			typedList = append(typedList, list[i].(runtime.Object))
-		}
-		return typedList
-	}
-
-	// Create a new slice with the type of the object
-	objType := reflect.TypeOf(list[0])
-	typedList := reflect.MakeSlice(reflect.SliceOf(objType), 0, len(list))
-
-	for i := range list {
-		typedList = reflect.Append(typedList, reflect.ValueOf(list[i]))
-	}
-	return typedList.Interface()
 }
 
 // getResource checks if the resource is of type DeletedFinalStateUnknown

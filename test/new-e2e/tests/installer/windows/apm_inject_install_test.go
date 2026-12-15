@@ -37,8 +37,8 @@ func (s *testAPMInjectInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testAPMInjectInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallAPMInjectPackage tests the usage of the Datadog installer to install the apm-inject package.
@@ -64,8 +64,8 @@ func (s *testAPMInjectInstallSuite) TestExperiment() {
 	s.Require().NoError(err, "failed to start the apm-inject experiment: %s", output)
 
 	// promote experiment
-	output, err = s.Installer().PromoteExperiment("datadog-apm-inject")
-	s.Require().NoError(err, "failed to promote the apm-inject experiment: %s", output)
+	err = s.Daemon().PromoteExperiment("datadog-apm-inject")
+	s.Require().NoError(err, "failed to promote the apm-inject experiment")
 
 	// verify the driver is running post promote
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
@@ -94,8 +94,8 @@ func (s *testAPMInjectInstallSuite) TestStopExperiment() {
 	s.Require().NoError(err, "failed to start the apm-inject experiment: %s", output)
 
 	// stop experiment
-	output, err = s.Installer().StopExperiment("datadog-apm-inject")
-	s.Require().NoError(err, "failed to stop the apm-inject experiment: %s", output)
+	err = s.Daemon().StopExperiment("datadog-apm-inject")
+	s.Require().NoError(err, "failed to stop the apm-inject experiment")
 
 	// verify the driver is running as we should be on stable now
 	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"ddinjector"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))

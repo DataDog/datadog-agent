@@ -23,7 +23,7 @@ Path B — external reporters (direct)                                          
                                                                                    agenthealth-intake.<site>
 ```
 
-> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, queue and return without waiting; a single worker applies them in call order, and drops (and counts) them when its queue is full. `ReportIssue` and `ResolveIssue` then return `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
+> **Store mutations are asynchronous.** `store.ReportIssue`, `ResolveIssue` and `ResolveAllIssues` validate, record the change and return without waiting; a single worker applies the pending changes in call order, merging a repeated report into the pending one (see `store/impl/pending.go`). Changes to issues the store holds, or resolved within the last day, are only dropped while the store stops. Reports of new issues are bounded per `IssueType`, whatever their ID (overridable with a `NewIssueLimits` map keyed by issue type), and in total, and resolutions that may change nothing (unknown issue, or repeating a pending resolution) have a bound of their own: over a bound, `ReportIssue` or `ResolveIssue` returns `ErrQueueFull`. Nothing retries a dropped change, and in-process callers of `ResolveIssue` ignore the error: the store already logs the drop and counts it. A query right after a call may not reflect it yet, so tests against the real store must wait for the change: `require.Eventually` in general, `flush` inside `store/impl`, or, for tests of the whole bundle in this package, a `testing/synctest` bubble with the in-memory fakeintake and `waitForReports` (see `store_integration_test.go`).
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`, or when reporting from another process (system-probe).
 
@@ -337,6 +337,12 @@ The pattern:
 - Assert only via `fakeIntake.GetAgentHealth()` — never via `agent diagnose`
 - See `docker_permission_test.go` and `admission_probe_test.go` for the full pattern
 - Use the `/write-agent-health-e2e` skill (invoked from `test/new-e2e/tests/agent-health/`) to scaffold the test file
+
+### Committed tests vs the staging QA
+
+The integration and E2E tests above run on a fakeintake. They guard the reported payload against regressions in CI. They do not prove that the issue is served, calibrated or fixable. That is the staging QA in [QA: Verify Each Hop](https://datadoghq.atlassian.net/wiki/spaces/FRM/pages/7445480972/QA+Verify+Each+Hop), run once per PR with `/fr:verify-agent-health-issue`. You need both.
+
+The CI job `new-e2e-agent-health` inherits the shared E2E triggers of `.on_e2e_main_release_or_rc` in `.gitlab-ci.yml`: main, release and RC pipelines, and changes to the shared E2E framework. It also runs when `comp/healthplatform/**` or `test/new-e2e/tests/agent-health/**` change. Otherwise it is manual on a regular PR pipeline, for example when your reporter lives in the admission probe or the DogStatsD drop detector — start it by hand, or add your path to `.on_healthplatform_or_e2e_changes` in `.gitlab/test/e2e/e2e_agent_health.yml`. The manual fallback is unavailable in light pipelines and in pipelines with E2E disabled: `.on_e2e_main_release_or_rc` applies `when: never` in both cases before the `.manual` rule is reached, so the job does not show up at all.
 
 ### Running tests
 
