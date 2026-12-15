@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -80,6 +82,7 @@ type MockConnection struct {
 	Closed    bool
 	Calls     []string
 	Profile   *profile.NCMProfile
+	PushCtx   context.Context // the ctx passed to the last PushConfig
 }
 
 var _ ncmremote.Connection = (*MockConnection)(nil)
@@ -111,7 +114,8 @@ func (m *MockConnection) Verify(_ context.Context) error {
 	return err
 }
 
-func (m *MockConnection) PushConfig(_ context.Context, _ string) (*types.PushResult, types.TypedError) {
+func (m *MockConnection) PushConfig(ctx context.Context, _ string) (*types.PushResult, types.TypedError) {
+	m.PushCtx = ctx
 	return nil, types.InternalError(errors.New("not implemented"))
 }
 
@@ -670,4 +674,65 @@ func TestRetrieveConfig_HashWithoutStore(t *testing.T) {
 	assert.Equal(t, a.Content, b.Content, "redacted content should be identical")
 	assert.NotEmpty(t, a.ConfigHash)
 	assert.NotEqual(t, a.ConfigHash, b.ConfigHash, "hash must reflect redacted values")
+}
+
+// countingConn is a Connection that counts how often it is closed.
+type countingConn struct {
+	ncmremote.Connection
+	closes atomic.Int32
+}
+
+func (c *countingConn) Close() error {
+	c.closes.Add(1)
+	return nil
+}
+
+func TestCloseOnDone_ClosesWhenContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := &countingConn{}
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := newCloseOnDone(ctx, inner)
+		synctest.Wait()
+		assert.Zero(t, inner.closes.Load(), "connection closed before ctx ended")
+
+		cancel()
+		synctest.Wait()
+		assert.EqualValues(t, 1, inner.closes.Load())
+
+		// A later Close doesn't close the connection again.
+		assert.NoError(t, conn.Close())
+		assert.EqualValues(t, 1, inner.closes.Load())
+	})
+}
+
+func TestCloseOnDone_CloseBeforeContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		inner := &countingConn{}
+		ctx, cancel := context.WithCancel(t.Context())
+		conn := newCloseOnDone(ctx, inner)
+		assert.NoError(t, conn.Close())
+		assert.NoError(t, conn.Close())
+		cancel()
+		synctest.Wait()
+		assert.EqualValues(t, 1, inner.closes.Load())
+	})
+}
+
+func TestRollbackConfig_HasDeadline(t *testing.T) {
+	comp, reqs := createTestComponent(t)
+	device := createTestDevice()
+	require.NoError(t, comp.RegisterDevice(device))
+	raw := "interface GigabitEthernet0/1"
+	version, _, err := reqs.store.StoreConfig(device.DeviceID(), types.RUNNING, raw, ncmstore.HashConfig(raw))
+	require.NoError(t, err)
+
+	start := time.Now()
+	_, rberr := comp.RollbackConfig(t.Context(), device.DeviceID(), version, ncmstore.HashConfig(raw))
+	// The mock connection can't push, so the rollback fails after connecting.
+	require.Error(t, rberr)
+	require.NotNil(t, reqs.connFactory.conn.PushCtx, "rollback should have tried to push")
+	deadline, ok := reqs.connFactory.conn.PushCtx.Deadline()
+	require.True(t, ok, "rollback should run with a deadline")
+	assert.WithinDuration(t, start.Add(rollbackTimeout), deadline, time.Minute)
+	assert.True(t, reqs.connFactory.conn.Closed)
 }

@@ -91,7 +91,7 @@ var (
 	// a large running config.
 	interactiveCommandTimeout = 5 * time.Minute
 	// nonInteractiveCommandTimeout bounds opening a session and running a
-	// non-interactive command.
+	// non-interactive command or an SCP copy.
 	nonInteractiveCommandTimeout = 5 * time.Minute
 )
 
@@ -211,6 +211,8 @@ func ExecuteSCP(ctx context.Context, client sshClient, cmd *profile.SCPCommand, 
 	if !filenameRE.MatchString(cmd.Filepath) {
 		return nil, fmt.Errorf("bad filename for scp: %q", cmd.Filepath)
 	}
+	ctx, cancel := context.WithTimeout(ctx, nonInteractiveCommandTimeout)
+	defer cancel()
 	session, err := newSessionCtx(ctx, client)
 	if err != nil {
 		return nil, err

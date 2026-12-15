@@ -62,6 +62,10 @@ const deviceTimeout = time.Second * 30
 // config check.
 const checkTimeout = time.Minute * 5
 
+// rollbackTimeout is the maximum time to wait across every step of a
+// rollback: pushing the config and then reporting it.
+const rollbackTimeout = time.Minute * 10
+
 type networkDeviceConfigImpl struct {
 	log    log.Component
 	store  ncmstore.ConfigStore
@@ -225,14 +229,48 @@ func (n *networkDeviceConfigImpl) buildInventoryReport() ([]ncmreport.InventoryE
 	return entries, nil
 }
 
-// connectAndEnsureProfile connects to dc.device and sets the profile on the connection, calling findMatchingProfile if dc.profile is not yet set.
+// closeOnDone wraps a Connection so that it is closed when ctx ends, as well
+// as when Close is called.
+//
+// Canceling a step doesn't always unblock it: closing an SSH session sends a
+// message to the device, and that waits behind any write already stuck on a
+// device that stopped reading. Closing the connection fails those writes.
+type closeOnDone struct {
+	ncmremote.Connection
+	stop     func() bool
+	once     sync.Once
+	closeErr error
+}
+
+func newCloseOnDone(ctx context.Context, conn ncmremote.Connection) *closeOnDone {
+	c := &closeOnDone{Connection: conn}
+	c.stop = context.AfterFunc(ctx, func() { _ = c.closeInner() })
+	return c
+}
+
+func (c *closeOnDone) closeInner() error {
+	c.once.Do(func() { c.closeErr = c.Connection.Close() })
+	return c.closeErr
+}
+
+// Close closes the connection. It is safe to call more than once.
+func (c *closeOnDone) Close() error {
+	c.stop()
+	return c.closeInner()
+}
+
+// connectAndEnsureProfile connects to dc.device and sets the profile on the
+// connection, calling findMatchingProfile if dc.profile is not yet set. The
+// connection is closed when ctx ends, so the caller must not use it after
+// that.
 func (n *networkDeviceConfigImpl) connectAndEnsureProfile(ctx context.Context, dc *DeviceContext) (ncmremote.Connection, types.TypedError) {
 	log := LoggerFromContext(ctx)
-	conn, err := n.connect(ctx, dc.device)
+	rawConn, err := n.connect(ctx, dc.device)
 	if err != nil {
 		log.Errorf("unable to connect to device: %s", err)
 		return nil, types.WrapErrorf(types.ErrCannotConnect, "unable to connect to %s: %w", dc.device.DeviceID(), err)
 	}
+	conn := newCloseOnDone(ctx, rawConn)
 	if dc.profile == nil {
 		log.Debug("No profile specified, testing known profiles")
 		prof, ok, retryErr := n.findMatchingProfile(ctx, conn)

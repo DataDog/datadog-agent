@@ -631,3 +631,13 @@ type plainClient struct{ *ssh.Client }
 func (p plainClient) NewSessionContext(context.Context) (*ssh.Session, error) {
 	return p.Client.NewSession()
 }
+
+func TestExecuteSCP_NewSessionHonorsTimeout(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+	c := &blockingClient{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	_, err := ExecuteSCP(t.Context(), c, &profile.SCPCommand{Filepath: "x.cfg", RemoteCommand: "scp"}, "data")
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
