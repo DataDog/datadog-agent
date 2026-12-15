@@ -20,7 +20,7 @@ import (
 	gocache "github.com/patrickmn/go-cache"
 )
 
-// cacheNamespace identifies the OTLP metric type that owns a cache entry.
+// cacheNamespace identifies the group of series that owns a cache entry: an OTLP metric type, or histogram buckets.
 type cacheNamespace byte
 
 const (
