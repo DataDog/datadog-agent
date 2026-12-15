@@ -40,8 +40,9 @@ typedef enum {
     MESH_FLAG_TRUNCATED    = 1 << 1,
     MESH_FLAG_CLOSE_NOTIFY = 1 << 2,
     MESH_FLAG_PLAINTEXT    = 1 << 3,
+    // 1 << 4 is reserved for the socket-close flag.
     // Plaintext Leg 1 response Envoy writes back on its sidecar capture listener.
-    MESH_FLAG_PLAINTEXT_RESPONSE = 1 << 4,
+    MESH_FLAG_PLAINTEXT_RESPONSE = 1 << 5,
 } mesh_event_flags_t;
 
 typedef enum {
