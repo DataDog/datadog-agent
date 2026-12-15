@@ -147,6 +147,12 @@ go_shim(
     tool = "@multitool//tools/buildozer",
 )
 
+# bazel run //:crane -- ...
+go_shim(
+    name = "crane",
+    tool = "@com_github_google_go_containerregistry//cmd/crane",
+)
+
 # bazel run //:go -- ...
 alias(
     name = "go",
