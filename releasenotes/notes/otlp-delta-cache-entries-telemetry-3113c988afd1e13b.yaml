@@ -1,0 +1,8 @@
+---
+enhancements:
+  - |
+    The DDOT Collector now reports how many entries the Datadog exporter keeps
+    to convert the cumulative metrics it receives, such as summaries, to deltas.
+    Its internal telemetry exposes the count as
+    ``datadog_otlp_translator_metrics_delta_cache_entries``, which DDOT forwards
+    to Datadog as ``otelcol_datadog_otlp_translator_metrics_delta_cache_entries``.

@@ -144,7 +144,10 @@ func NewDefaultTranslator(set component.TelemetrySettings, attributesTranslator 
 		return nil, errors.New(errNoBucketsNoSumCount)
 	}
 
-	cache := newTTLCache(cfg.sweepInterval, cfg.deltaTTL)
+	cache, err := newDeltaCache(cfg, set.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
 	logger := set.Logger.With(zap.String("component", "metrics translator"))
 
 	t := &defaultTranslator{
