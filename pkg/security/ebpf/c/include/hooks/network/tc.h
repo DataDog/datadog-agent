@@ -28,25 +28,40 @@ int classifier_egress(struct __sk_buff *skb) {
     return route_pkt(skb, pkt, EGRESS);
 };
 
-// RAW_PACKET_COPY_SIZE sets size to len, which must be in [1, max] with max a constant not above the size of the raw
-// packet data, with instructions the verifier can bound to [1, max] on their own. Written in C, the compiler is free to
-// test the bounds on a copy of the length, which the verifier can't relate to the length passed to bpf_skb_load_bytes.
-// It uses __asm__ __volatile__ since asm_goto_workaround.h turns asm volatile(...) into an empty statement.
-#define RAW_PACKET_COPY_SIZE(size, len, max)                                                  \
-    do {                                                                                     \
-        size = len;                                                                          \
-        __asm__ __volatile__(                                                                \
-            /* equals len, and in [1, sizeof(data)] for the verifier */                      \
-            "%[size] += -1\n\t"                                                              \
-            "%[size] &= %[mask]\n\t"                                                         \
-            "%[size] += 1\n\t"                                                               \
-            "if %[size] > %[max_size] goto +1\n\t"                                           \
-            "goto +1\n\t"                                                                    \
-            "%[size] = %[max_size]\n\t"                                                      \
-            : [size] "+r"(size)                                                              \
-            : [mask] "i"(sizeof(((struct raw_packet_event_t *)0)->data) - 1),                \
-              [max_size] "i"(max));                                                          \
+// RAW_PACKET_COPY_SIZE sets size to len, the number of bytes to copy into the raw packet data with
+// bpf_skb_load_bytes. len must already be in [1, max], max being a constant not above the size of the data.
+//
+// bpf_skb_load_bytes requires a length that the verifier can prove to be in [1, room left in the buffer]. Checking
+// len in C isn't enough: the compiler is free to test a copy of len (for instance a zero extended one) and to pass
+// the original register to the helper. The check is then valid C, but the verifier can't relate the two registers
+// and rejects the program with "invalid zero-sized read". Whether this happens depends on the code generation, which
+// changes with unrelated edits of the surrounding code.
+//
+// The length is therefore computed in assembly, on the register handed to the helper, with instructions that the
+// verifier bounds on their own whatever the bounds checks done before:
+//   - ((len - 1) & mask) + 1 is in [1, sizeof(data)] for the verifier, and equals len since len is in [1, max]. This
+//     requires the size of the data to be a power of two, which the static assertion below enforces.
+//   - the final clamp brings the upper bound down to max, for the copies that don't start at the beginning of the data.
+//
+// It uses __asm__ __volatile__ because asm_goto_workaround.h redefines volatile(...) so that asm volatile(...)
+// compiles to an empty statement.
+#define RAW_PACKET_COPY_SIZE(size, len, max)                                    \
+    do {                                                                        \
+        size = len;                                                             \
+        __asm__ __volatile__(                                                   \
+            "%[size] += -1\n\t"                                                 \
+            "%[size] &= %[mask]\n\t" /* [0, sizeof(data) - 1] */                \
+            "%[size] += 1\n\t" /* [1, sizeof(data)] */                          \
+            "if %[size] > %[max_size] goto +1\n\t"                              \
+            "goto +1\n\t"                                                       \
+            "%[size] = %[max_size]\n\t" /* [1, max] */                          \
+            : [size] "+r"(size)                                                 \
+            : [mask] "i"(sizeof(((struct raw_packet_event_t *)0)->data) - 1),   \
+              [max_size] "i"(max));                                             \
     } while (0)
+
+_Static_assert((sizeof(((struct raw_packet_event_t *)0)->data) & (sizeof(((struct raw_packet_event_t *)0)->data) - 1)) == 0,
+    "RAW_PACKET_COPY_SIZE requires the size of the raw packet data to be a power of two");
 
 static __always_inline int prepare_raw_packet_event(struct __sk_buff *skb, struct packet_t *pkt) {
     struct raw_packet_event_t *evt = get_raw_packet_event();
