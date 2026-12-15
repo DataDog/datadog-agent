@@ -11,9 +11,11 @@ package tests
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/security/ebpf/kernel"
 	"github.com/DataDog/datadog-agent/pkg/security/proto/api"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 	securityprofile "github.com/DataDog/datadog-agent/pkg/security/security_profile"
 	activity_tree "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree"
@@ -522,10 +525,6 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
-	// every event reaches the profile: neither the kernel sampling nor the kernel filters, which drop the opens and
-	// the binds when no rule asks for them, are tested here
-	opts.disableEventSampling = true
-	opts.disableFilters = true
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
@@ -572,7 +571,7 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 		return nil
 	}, nil)
 
-	if _, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
+	if last, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
 		versions := p.GetVersions()
 		return slices.Contains(versions, wpExampleTag1) && slices.Contains(versions, wpExampleTag2) &&
 			wpExampleHasFile(p, serverName, "appendonly.aof") &&
@@ -580,6 +579,7 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 			profileHasSocket(p, wpExampleSentinelBindPort, true) &&
 			(!dnsSupported || profileHasDNS(p, wpExampleDomain))
 	}); err != nil {
+		wpLogProfileMismatch(t, last, wpExampleExpectedProfile)
 		t.Fatal(err)
 	}
 
@@ -589,6 +589,11 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 	require.NotNil(t, p)
 
 	t.Run("profile", func(t *testing.T) {
+		defer func() {
+			if t.Failed() {
+				wpLogProfileMismatch(t, p, wpExampleExpectedProfile)
+			}
+		}()
 		assert.ElementsMatch(t, wpExampleTags, p.GetVersions(), "the security profile holds one header per image tag")
 		requireWPExampleInvariants(t, p)
 
@@ -741,8 +746,6 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
-	opts.disableEventSampling = true
-	opts.disableFilters = true
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
@@ -819,4 +822,206 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 	assert.Nil(t, dumpProcess(tag1.GetTree(), firstName), "the dump of %s doesn't hold the evicted process", wpExampleTag1)
 	assert.NotNil(t, dumpProcess(tag1.GetTree(), serverName), "the dump of %s holds the server", wpExampleTag1)
 	assert.NotNil(t, dumpProcess(dumps[wpExampleTag2].dump.GetTree(), sentinelName), "the dump of %s holds the sentinel", wpExampleTag2)
+}
+
+// Drawing of a profile
+
+// wpExampleExpectedProfile is the tree that TestWorkloadProfileDedicatedExample expects, in the notation of
+// wpDrawProfile without the times. The nodes that the test doesn't check (the container init, the sentinel commands of
+// the harness, the files and sockets of nslookup, most syscalls, ...) are left out.
+const wpExampleExpectedProfile = `* mkdir                                 7.2 7.4
+* wp-exec-known                         7.2
+├─ / tmp                                7.2
+│  └─ / wp-example                      7.2
+│     └─ / redis                        7.2
+│        ├─ / appendonly.aof            7.2
+│        └─ / dump.rdb                  7.2
+├─ & AF_INET                            7.2
+│  ├─ > 0.0.0.0:4261 udp                7.2
+│  └─ < 0.0.0.0:4262 udp                7.2
+└─ # bind, connect, openat, ...         7.2
+* nslookup                              7.2   (when the kernel captures DNS)
+└─ ? one.one.one.one                    7.2
+   ├─ ? A                               7.2
+   └─ ? AAAA                            7.2
+* wp-exec-new                           7.2 7.4
+├─ / tmp                                7.2 7.4
+│  └─ / wp-example                      7.2 7.4
+│     └─ / sentinel.log                 7.2 7.4
+├─ & AF_INET                            7.4
+│  └─ > 0.0.0.0:4263 udp                7.4
+└─ # bind, openat, ...                  7.2 7.4
+~ <mounts>                              7.2 7.4`
+
+// wpDrawProfile draws the tree of a profile in the notation of the workload profiles (* process, / file, ? DNS, & socket,
+// > bind, < connect, # syscall, ^ capability, ~ mount), each node followed by its seen element per image tag, as
+// "tag[first→last]" in seconds since the first event of the profile.
+func wpDrawProfile(p *profile.Profile) string {
+	if p == nil || p.ActivityTree == nil {
+		return "<no profile>"
+	}
+	var origin int64
+	for _, imageTag := range p.GetVersions() {
+		if ctx, ok := p.GetVersionContext(imageTag); ok && ctx.FirstSeenNano != 0 && (origin == 0 || int64(ctx.FirstSeenNano) < origin) {
+			origin = int64(ctx.FirstSeenNano)
+		}
+	}
+	imageTags := p.GetVersions()
+	slices.Sort(imageTags)
+	seen := func(node *activity_tree.NodeBase) string {
+		var parts []string
+		for _, imageTag := range imageTags {
+			id := p.ActivityTree.GetImageTagID(imageTag)
+			if first, last, ok := node.GetSeenTimes(id); id != 0 && ok {
+				parts = append(parts, fmt.Sprintf("%s[%+.1fs→%+.1fs]", imageTag, float64(first-origin)/1e9, float64(last-origin)/1e9))
+			}
+		}
+		if len(parts) == 0 {
+			return "<no seen>"
+		}
+		return strings.Join(parts, " ")
+	}
+
+	// seenUnion returns the seen elements of several nodes merged per image tag
+	seenUnion := func(nodes []*activity_tree.NodeBase) string {
+		var parts []string
+		for _, imageTag := range imageTags {
+			id := p.ActivityTree.GetImageTagID(imageTag)
+			var first, last int64
+			for _, node := range nodes {
+				if f, l, ok := node.GetSeenTimes(id); id != 0 && ok {
+					if first == 0 || f < first {
+						first = f
+					}
+					last = max(last, l)
+				}
+			}
+			if first != 0 {
+				parts = append(parts, fmt.Sprintf("%s[%+.1fs→%+.1fs]", imageTag, float64(first-origin)/1e9, float64(last-origin)/1e9))
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+
+	type drawNode struct {
+		label    string
+		node     *activity_tree.NodeBase
+		seenText string
+		children []drawNode
+	}
+	var fileNodes func(files map[string]*activity_tree.FileNode) []drawNode
+	fileNodes = func(files map[string]*activity_tree.FileNode) []drawNode {
+		var out []drawNode
+		for _, name := range slices.Sorted(maps.Keys(files)) {
+			file := files[name]
+			out = append(out, drawNode{label: "/ " + name, node: &file.NodeBase, children: fileNodes(file.Children)})
+		}
+		return out
+	}
+	var processNode func(pn *activity_tree.ProcessNode) drawNode
+	processNode = func(pn *activity_tree.ProcessNode) drawNode {
+		name := filepath.Base(pn.Process.FileEvent.PathnameStr)
+		if name == "busybox" && pn.Process.Argv0 != "" {
+			name = filepath.Base(pn.Process.Argv0)
+		}
+		d := drawNode{label: "* " + name, node: &pn.NodeBase}
+		d.children = append(d.children, fileNodes(pn.Files)...)
+		for _, socket := range pn.Sockets {
+			s := drawNode{label: "& " + socket.Family, node: &socket.NodeBase}
+			for _, bind := range socket.Bind {
+				s.children = append(s.children, drawNode{label: fmt.Sprintf("> %s:%d %s", bind.IP, bind.Port, wpProtocol(bind.Protocol)), node: &bind.NodeBase})
+			}
+			for _, connect := range socket.Connect {
+				s.children = append(s.children, drawNode{label: fmt.Sprintf("< %s:%d %s", connect.IP, connect.Port, wpProtocol(connect.Protocol)), node: &connect.NodeBase})
+			}
+			d.children = append(d.children, s)
+		}
+		for _, domain := range slices.Sorted(maps.Keys(pn.DNSNames)) {
+			dns := pn.DNSNames[domain]
+			n := drawNode{label: "? " + domain, node: &dns.NodeBase}
+			for _, request := range dns.Requests {
+				n.children = append(n.children, drawNode{label: "? " + model.QType(request.Question.Type).String(), node: &request.NodeBase})
+			}
+			d.children = append(d.children, n)
+		}
+		if len(pn.Syscalls) > 0 {
+			// the syscall nodes are drawn as one line, with the union of their seen elements
+			var names []string
+			bases := make([]*activity_tree.NodeBase, 0, len(pn.Syscalls))
+			for nr, syscall := range pn.Syscalls {
+				names = append(names, strings.ToLower(strings.TrimPrefix(model.Syscall(nr).String(), "Sys")))
+				bases = append(bases, &syscall.NodeBase)
+			}
+			slices.Sort(names)
+			d.children = append(d.children, drawNode{label: "# " + strings.Join(names, ", "), node: bases[0], seenText: seenUnion(bases)})
+		}
+		for _, capability := range pn.Capabilities {
+			d.children = append(d.children, drawNode{label: fmt.Sprintf("^ %s capable:%v", model.KernelCapability(uint64(1)<<capability.Capability).String(), capability.Capable), node: &capability.NodeBase})
+		}
+		children := slices.Clone(pn.Children)
+		slices.SortFunc(children, func(a, b *activity_tree.ProcessNode) int {
+			return strings.Compare(a.Process.FileEvent.PathnameStr+a.Process.Argv0, b.Process.FileEvent.PathnameStr+b.Process.Argv0)
+		})
+		for _, child := range children {
+			d.children = append(d.children, processNode(child))
+		}
+		return d
+	}
+
+	var roots []drawNode
+	processes := slices.Clone(p.ActivityTree.ProcessNodes)
+	slices.SortFunc(processes, func(a, b *activity_tree.ProcessNode) int {
+		return strings.Compare(a.Process.FileEvent.PathnameStr+a.Process.Argv0, b.Process.FileEvent.PathnameStr+b.Process.Argv0)
+	})
+	for _, pn := range processes {
+		roots = append(roots, processNode(pn))
+	}
+	for _, mount := range p.ActivityTree.Mounts {
+		roots = append(roots, drawNode{label: fmt.Sprintf("~ %s (%s)", mount.MountPoint, mount.Filesystem), node: &mount.NodeBase})
+	}
+
+	var sb strings.Builder
+	var draw func(d drawNode, prefix string, branch string)
+	draw = func(d drawNode, prefix string, branch string) {
+		line := prefix + branch + d.label
+		text := d.seenText
+		if text == "" {
+			text = seen(d.node)
+		}
+		fmt.Fprintf(&sb, "%-48s %s\n", line, text)
+		childPrefix := prefix
+		switch branch {
+		case "├─ ":
+			childPrefix += "│  "
+		case "└─ ":
+			childPrefix += "   "
+		}
+		for i, child := range d.children {
+			b := "├─ "
+			if i == len(d.children)-1 {
+				b = "└─ "
+			}
+			draw(child, childPrefix, b)
+		}
+	}
+	for _, root := range roots {
+		draw(root, "", "")
+	}
+	for _, imageTag := range imageTags {
+		if ctx, ok := p.GetVersionContext(imageTag); ok {
+			fmt.Fprintf(&sb, "header %s: first seen %+.1fs, last seen %+.1fs, syscalls %v\n", imageTag, float64(int64(ctx.FirstSeenNano)-origin)/1e9, float64(int64(ctx.LastSeenNano)-origin)/1e9, ctx.Syscalls)
+		}
+	}
+	return sb.String()
+}
+
+// wpProtocol returns the short name of a layer 4 protocol
+func wpProtocol(protocol uint16) string {
+	return strings.TrimPrefix(strings.ToLower(model.L4Protocol(protocol).String()), "ip_proto_")
+}
+
+// wpLogProfileMismatch logs the profile that the agent built next to the expected one
+func wpLogProfileMismatch(t *testing.T, got *profile.Profile, expected string) {
+	t.Helper()
+	t.Logf("the profile doesn't match the expected one\n\n--- got:\n%s\n--- expected:\n%s\n", wpDrawProfile(got), expected)
 }
