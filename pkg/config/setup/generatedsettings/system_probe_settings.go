@@ -451,6 +451,11 @@ func InitMainSystemProbeConfig(config pkgconfigmodel.Setup) {
 		"OTEL_SERVICE_NAME",
 		"CLAUDECODE",
 		"RUNNER_TRACKING_ID",
+		"npm_lifecycle_event",
+		"npm_package_version",
+		"npm_package_name",
+		"npm_package_integrity",
+		"npm_config_registry",
 	}, "DD_EVENT_MONITORING_CONFIG_ENVS_WITH_VALUE", "DD_RUNTIME_SECURITY_CONFIG_ENVS_WITH_VALUE")
 	config.BindEnvAndSetDefault("event_monitoring_config.erpc_dentry_resolution_enabled", true, "DD_EVENT_MONITORING_CONFIG_ERPC_DENTRY_RESOLUTION_ENABLED", "DD_RUNTIME_SECURITY_CONFIG_ERPC_DENTRY_RESOLUTION_ENABLED")
 	config.BindEnvAndSetDefault("event_monitoring_config.event_stream.buffer_size", 0, "DD_EVENT_MONITORING_CONFIG_EVENT_STREAM_BUFFER_SIZE", "DD_RUNTIME_SECURITY_CONFIG_EVENT_STREAM_BUFFER_SIZE")
