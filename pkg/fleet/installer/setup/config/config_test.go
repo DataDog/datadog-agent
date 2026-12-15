@@ -285,6 +285,24 @@ func TestApplicationMonitoring(t *testing.T) {
 	assert.Equal(t, *config.ApplicationMonitoringYAML, cfgres)
 }
 
+func TestApplicationMonitoringKeepsExplicitFalse(t *testing.T) {
+	tempDir := t.TempDir()
+	config := Config{
+		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
+			Default: APMConfigurationDefault{
+				DataJobsSparkSpanLinksEnabled: BoolToPtr(false),
+			},
+		},
+	}
+
+	err := WriteConfigs(config, tempDir)
+	assert.NoError(t, err)
+
+	configYAML, err := os.ReadFile(filepath.Join(tempDir, "application_monitoring.yaml"))
+	assert.NoError(t, err)
+	assert.Contains(t, string(configYAML), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: false")
+}
+
 func TestRemoteUpdatesTrue(t *testing.T) {
 	tempDir := t.TempDir()
 	existing := `---

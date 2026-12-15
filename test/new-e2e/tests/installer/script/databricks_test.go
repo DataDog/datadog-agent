@@ -34,13 +34,16 @@ func testDatabricksScript(os e2eos.Descriptor, arch e2eos.Architecture) installe
 
 func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 	defer s.Purge()
-	s.RunInstallScript(s.url)
+	s.RunInstallScript(s.url, "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=false")
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
 	state.AssertDirExists(agentPath, 0755, "dd-agent", "dd-agent")
 	state.AssertSymlinkExists("/opt/datadog-packages/datadog-agent/stable", agentPath, "root", "root")
 
 	state.AssertFileExists("/etc/datadog-agent/datadog.yaml", 0640, "dd-agent", "dd-agent")
+	appMonitoring, err := s.host.ReadFile("/etc/datadog-agent/application_monitoring.yaml")
+	s.Require().NoError(err)
+	s.Contains(string(appMonitoring), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: false")
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
