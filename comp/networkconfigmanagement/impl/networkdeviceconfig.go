@@ -29,7 +29,7 @@ import (
 // connFn is a function that gets a connection to a device; it is an argument
 // instead of a baked-in method so that A) it is easier to test, and B) it will
 // be easy to swap out for non-ssh connections if we ever need to.
-type connFn = func(device *ncmconfig.DeviceInstance) (ncmremote.Connection, error)
+type connFn = func(ctx context.Context, device *ncmconfig.DeviceInstance) (ncmremote.Connection, error)
 
 func newNetworkDeviceConfigImpl(
 	log log.Component,
@@ -228,7 +228,7 @@ func (n *networkDeviceConfigImpl) buildInventoryReport() ([]ncmreport.InventoryE
 // connectAndEnsureProfile connects to dc.device and sets the profile on the connection, calling findMatchingProfile if dc.profile is not yet set.
 func (n *networkDeviceConfigImpl) connectAndEnsureProfile(ctx context.Context, dc *DeviceContext) (ncmremote.Connection, types.TypedError) {
 	log := LoggerFromContext(ctx)
-	conn, err := n.connect(dc.device)
+	conn, err := n.connect(ctx, dc.device)
 	if err != nil {
 		log.Errorf("unable to connect to device: %s", err)
 		return nil, types.WrapErrorf(types.ErrCannotConnect, "unable to connect to %s: %w", dc.device.DeviceID(), err)

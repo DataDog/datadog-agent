@@ -22,7 +22,7 @@ import (
 
 // sshClient is a common interface between ssh.Client and RetryingSSHClient
 type sshClient interface {
-	NewSession() (*ssh.Session, error)
+	NewSessionContext(ctx context.Context) (*ssh.Session, error)
 }
 
 // errorStr converts an error to a string. It's just like e.Error() except that
@@ -45,7 +45,7 @@ func newSessionCtx(ctx context.Context, client sshClient) (*ssh.Session, error) 
 	// Buffered so the goroutine never blocks.
 	ch := make(chan result, 1)
 	go func() {
-		s, err := client.NewSession()
+		s, err := client.NewSessionContext(ctx)
 		ch <- result{s, err}
 	}()
 	select {

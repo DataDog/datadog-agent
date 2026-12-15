@@ -168,7 +168,7 @@ func TestSCPCommand(t *testing.T) {
 				Filepath:      "/mnt/flash/backup.txt",
 				Validator:     tc.validator,
 			}
-			response, err := ExecuteSCP(t.Context(), client, cmd, "this is the data")
+			response, err := ExecuteSCP(t.Context(), plainClient{client}, cmd, "this is the data")
 			if tc.expectErr != "" {
 				assert.ErrorContains(t, err, tc.expectErr)
 			} else {
@@ -192,7 +192,7 @@ func TestSCPCommand_Timeout(t *testing.T) {
 	client := MustConnect(t, srv)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Microsecond)
 	defer cancel()
-	_, err := ExecuteSCP(ctx, client, &profile.SCPCommand{
+	_, err := ExecuteSCP(ctx, plainClient{client}, &profile.SCPCommand{
 		RemoteCommand: "scp",
 		Filepath:      "/ignored.txt",
 	}, "this is the data")
@@ -309,11 +309,11 @@ func TestPagerCommand_ReconnectRerunsSetup(t *testing.T) {
 	}, WithPrompt("fw01# "), WithEcho())
 	config, err := srv.MakeConfig(MakeKnownHostsFile(t, srv))
 	require.NoError(t, err)
-	reconnect := func() (*ssh.Client, error) {
+	reconnect := func(_ context.Context) (*ssh.Client, error) {
 		return ssh.Dial("tcp", srv.Addr(), config)
 	}
 
-	r, err := NewRetryingSSHClient(reconnect)
+	r, err := NewRetryingSSHClient(t.Context(), reconnect)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Close() })
 
@@ -585,7 +585,7 @@ type blockingClient struct {
 	release chan struct{}
 }
 
-func (b *blockingClient) NewSession() (*ssh.Session, error) {
+func (b *blockingClient) NewSessionContext(_ context.Context) (*ssh.Session, error) {
 	close(b.started)
 	<-b.release
 	return nil, errors.New("released")
@@ -623,4 +623,11 @@ func TestExecuteSCP_NewSessionHonorsContext(t *testing.T) {
 	}()
 	_, err := ExecuteSCP(ctx, c, &profile.SCPCommand{Filepath: "x.cfg", RemoteCommand: "scp"}, "data")
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// plainClient adapts an *ssh.Client, which has no reconnection, to sshClient.
+type plainClient struct{ *ssh.Client }
+
+func (p plainClient) NewSessionContext(context.Context) (*ssh.Session, error) {
+	return p.Client.NewSession()
 }

@@ -133,7 +133,7 @@ type MockConnFactory struct {
 	conn            *MockConnection
 }
 
-func (m *MockConnFactory) Connect(_ *ncmconfig.DeviceInstance) (ncmremote.Connection, error) {
+func (m *MockConnFactory) Connect(_ context.Context, _ *ncmconfig.DeviceInstance) (ncmremote.Connection, error) {
 	if m.connectionError != nil {
 		return nil, m.connectionError
 	}
@@ -625,7 +625,7 @@ func TestCheck_FindMatchingProfile(t *testing.T) {
 	err := comp.RegisterDevice(device)
 	assert.NoError(t, err)
 
-	conn, err := reqs.connFactory.Connect(device)
+	conn, err := reqs.connFactory.Connect(t.Context(), device)
 	require.NoError(t, err)
 
 	// Run the profile matching function
@@ -644,7 +644,7 @@ func TestCheck_FindMatchingProfile_Failure(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Remove the version command for the test to fail
-	conn, err := reqs.connFactory.Connect(device)
+	conn, err := reqs.connFactory.Connect(t.Context(), device)
 	require.NoError(t, err)
 
 	// Run the profile matching function
