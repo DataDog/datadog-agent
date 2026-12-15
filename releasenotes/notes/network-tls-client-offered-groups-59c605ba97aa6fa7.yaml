@@ -15,4 +15,6 @@ other:
   - |
     On Linux and macOS, Cloud Network Monitoring no longer reports the offered TLS versions of a
     ClientHello with a malformed extension after supported_versions, such as one whose length
-    runs past the end of the extensions, like other malformed hellos.
+    runs past the end of the extensions, like other malformed hellos, when the malformed
+    extension is in the same packet as supported_versions. A malformed extension in a later
+    packet, or on Linux past the extensions the parser walks, still leaves the versions reported.

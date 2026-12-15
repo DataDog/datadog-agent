@@ -1326,6 +1326,20 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:  &helloParsedCounter,
 		},
 		{
+			// The first and last ML-KEM code points, without the hybrids that rank before them
+			name:     "MLKEM512-And-MLKEM1024",
+			run:      raw(clientHelloWithEncodedExtensions(supportedGroups(mlkem512, x25519, mlkem1024), supportedVersions)),
+			validate: expectOffered([]uint16{mlkem512, mlkem1024}, 0, true),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			// The first and last hybrid code points, without X25519MLKEM768
+			name:     "SecP256r1MLKEM768-And-SecP384r1MLKEM1024",
+			run:      raw(clientHelloWithEncodedExtensions(supportedGroups(secp256r1MLKEM768, p256, secp384r1MLKEM1024), supportedVersions)),
+			validate: expectOffered([]uint16{secp256r1MLKEM768, secp384r1MLKEM1024}, 0, true),
+			outcome:  &helloParsedCounter,
+		},
+		{
 			// Only the first sixteen groups are read, and those read are reported.
 			name:     "PQ-Group-Is-16th-Of-20",
 			run:      raw(clientHelloWithEncodedExtensions(pqAfter15, supportedVersions)),
