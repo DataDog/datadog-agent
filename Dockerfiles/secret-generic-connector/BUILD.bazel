@@ -31,7 +31,7 @@ image_manifest(
         "org.opencontainers.image.source": "https://github.com/DataDog/datadog-agent",
         "org.opencontainers.image.vendor": "Datadog, Inc.",
         "org.opencontainers.image.version": compute_version_variables()["agent_version"],
-        "target": "none",  # not to be replicated
+        "target": "none",  # prevent registry.ddbuild.io from replicating this image
     },
     layers = [":layer"],
     stamp = "force",  # expands BUILD_TIMESTAMP_RFC3339 even without --stamp
