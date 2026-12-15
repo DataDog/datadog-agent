@@ -88,10 +88,12 @@ fn remove_checked_staging_dir(
 
 /// Runs `work` on a helper thread and waits at most `deadline` for its result. A stalled
 /// filesystem then holds only that thread, and the caller gives up. The work is not cancelled, so
-/// it may still finish after the caller has given up. `what` names the step in the error.
+/// it may still finish after the caller has given up. `what` names the step in the error, and
+/// `late_note` is appended to the timeout error.
 fn within_deadline<T: Send + 'static>(
     deadline: std::time::Duration,
     what: &str,
+    late_note: &str,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -104,7 +106,7 @@ fn within_deadline<T: Send + 'static>(
     match rx.recv_timeout(deadline) {
         Ok(value) => Ok(value),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
-            "{what} did not finish within {}s, continuing in background",
+            "{what} did not finish within {}s{late_note}",
             deadline.as_secs_f64()
         )),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -133,7 +135,7 @@ fn open_checked_staging_dir(path: &Path, token: &str) -> Result<OpenedStaging, S
 pub(crate) fn staging_cleanup_refusal(deadline: std::time::Duration) -> Option<String> {
     let raw = std::env::var("DD_PM_CLEANUP_DIR").unwrap_or_default();
     let token = std::env::var("DD_PM_CLEANUP_TOKEN").unwrap_or_default();
-    within_deadline(deadline, "eligibility check", move || {
+    within_deadline(deadline, "eligibility check", "", move || {
         open_checked_staging_dir(Path::new(&raw), &token).map(|_| ())
     })
     .and_then(|checked| checked)
@@ -158,12 +160,17 @@ fn remove_staging_dir_within(
     }
     let owned = path.to_path_buf();
     let token = token.to_string();
-    let result = within_deadline(deadline, "removal", move || {
-        open_checked_staging_dir(&owned, &token).and_then(|staging| {
-            remove(&staging.dir)?;
-            unlink_staging_dir(&staging)
-        })
-    })?;
+    let result = within_deadline(
+        deadline,
+        "removal",
+        ", continuing in background",
+        move || {
+            open_checked_staging_dir(&owned, &token).and_then(|staging| {
+                remove(&staging.dir)?;
+                unlink_staging_dir(&staging)
+            })
+        },
+    )?;
     result?;
     log::info!("removed staging directory {}", path.display());
     Ok(())
@@ -820,10 +827,12 @@ mod startup_staging_tests {
     use std::fs;
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     #[test]
     fn a_removal_with_no_time_left_never_starts() {
         let root = tempfile::tempdir().unwrap();
+        make_private_root(root.path());
         let ours = root.path().join(staging_name());
         fs::create_dir_all(&ours).unwrap();
         let token = "0123456789abcdef0123456789abcdef";
@@ -840,7 +849,6 @@ mod startup_staging_tests {
             "a zero-budget removal must leave the directory alone"
         );
     }
-    use std::path::Path;
 
     /// Create a test root that only its owner can write, whatever the caller's umask is. The
     /// parent check refuses a group-writable parent, so a 0775 root from a permissive umask

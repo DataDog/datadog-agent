@@ -38,6 +38,7 @@ const MIN_STAGING_REMOVAL: Duration = Duration::from_millis(100);
 /// `MIN_STAGING_REMOVAL` remains. `clock` reads the time, so tests can drive the budget without
 /// sleeping.
 fn run_staging_cleanup(
+    dir: &str,
     groups: &[u32],
     budget: Duration,
     clock: impl Fn() -> Instant,
@@ -51,13 +52,13 @@ fn run_staging_cleanup(
     if !groups.is_empty()
         && let Some(reason) = precheck(budget)
     {
-        warn!("staging cleanup skipped: {reason}");
+        warn!("staging cleanup skipped for {dir}: {reason}");
         return;
     }
     let after_precheck = budget.saturating_sub(clock().duration_since(started));
     if after_precheck < MIN_STAGING_REMOVAL {
         warn!(
-            "staging cleanup skipped: the cleanup time budget ran out before the removal could start"
+            "staging cleanup skipped for {dir}: the cleanup time budget ran out before the removal could start"
         );
         return;
     }
@@ -73,11 +74,11 @@ fn run_staging_cleanup(
     let left = budget.saturating_sub(clock().duration_since(started));
     if !remaining.is_empty() {
         warn!(
-            "staging cleanup skipped: process group(s) {remaining:?} still had members after shutdown"
+            "staging cleanup skipped for {dir}: process group(s) {remaining:?} still had members after shutdown"
         );
     } else if left < MIN_STAGING_REMOVAL {
         warn!(
-            "staging cleanup skipped: the cleanup time budget ran out waiting for process groups"
+            "staging cleanup skipped for {dir}: the cleanup time budget ran out waiting for process groups"
         );
     } else {
         remove(left);
@@ -101,6 +102,7 @@ mod staging_cleanup_budget_tests {
     ) {
         let now = Cell::new(Instant::now());
         run_staging_cleanup(
+            "/tmp/staging",
             groups,
             BUDGET,
             || now.get(),
@@ -133,18 +135,6 @@ mod staging_cleanup_budget_tests {
         run(
             &[],
             |_, _| panic!("with no groups the removal makes the check itself"),
-            |_, _, _| panic!("no group to wait for"),
-            |left| removed.set(Some(left)),
-        );
-        assert_eq!(removed.get(), Some(BUDGET));
-    }
-
-    #[test]
-    fn no_groups_skips_the_wait_and_gets_the_full_budget() {
-        let removed = Cell::new(None);
-        run(
-            &[],
-            |_, _| None,
             |_, _, _| panic!("no group to wait for"),
             |left| removed.set(Some(left)),
         );
@@ -402,8 +392,12 @@ impl ProcessManager {
     /// earlier Ctrl+C is not caught. A recorded stop ends startup (via the stop flag on Unix, and
     /// via `shutdown_notify` on Windows), and the start pass for create and reload skips spawning
     /// once a stop is requested. On Unix, the flag is never cleared, so a stop recorded by an
-    /// earlier run also ends this one. Both the pre-startup early return and the normal shutdown
-    /// path remove the startup staging directory (best effort, up to 5 seconds) when configured.
+    /// earlier run also ends this one. When staging cleanup is requested, the normal shutdown path
+    /// first waits, within one shared 5 second budget, for the launched process groups to empty,
+    /// and then removes the startup staging directory. It keeps the directory when the eligibility
+    /// check refuses it, when a group still has members, or when the budget runs out. The
+    /// pre-startup early return launched nothing, so it only attempts the removal, within the same
+    /// 5 seconds.
     pub async fn run_with_shutdown(&self, shutdown: impl Future<Output = ()>) -> Result<i32> {
         self.run_with_shutdown_inner(shutdown, true).await
     }
@@ -500,8 +494,10 @@ impl ProcessManager {
             // The path is the one directory this start created, never a glob of the volume. The
             // wait and the removal can block for their deadlines, so keep them off the runtime
             // workers. It is best effort: a panic in them must not stop the shutdown.
+            let dir = std::env::var("DD_PM_CLEANUP_DIR").unwrap_or_default();
             let _ = tokio::task::spawn_blocking(move || {
                 run_staging_cleanup(
+                    &dir,
                     &groups,
                     platform::STAGING_CLEANUP_BUDGET,
                     Instant::now,
@@ -2022,6 +2018,53 @@ mod tests {
             mgr.processes().await[0].state(),
             ProcessState::Stopped,
             "the replacement must not be started on the way out"
+        );
+        Ok(())
+    }
+
+    /// A reload that removes a running process drops its group from the ledger once the stop has
+    /// finished, not at the next launch or shutdown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_reload_removal_prunes_the_removed_group() -> anyhow::Result<()> {
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
+        }
+
+        let config_loader = Arc::new(MutableConfigLoader::new(vec![sleep_def("svc")]));
+        let mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+        mgr.start(&exit_tx).await;
+        let pid = mgr.processes().await[0].pid().expect("spawned pid");
+        assert!(
+            mgr.launched_groups.recorded().contains(&pid),
+            "the launch should record the child's group"
+        );
+
+        config_loader.set(vec![]);
+        let result = mgr.handle_reload_config(&exit_tx).await?;
+        assert!(result.removed.contains(&"svc".to_string()));
+        assert!(
+            !mgr.launched_groups.recorded().contains(&pid),
+            "the reload should prune the removed child's group"
         );
         Ok(())
     }
@@ -4014,6 +4057,50 @@ mod tests {
         assert!(
             !mgr.launched_groups.recorded().contains(&pid),
             "the exit should prune the child's emptied group"
+        );
+        Ok(())
+    }
+
+    /// A stop drops the stopped child's group from the ledger once the stop has finished, not at
+    /// the next launch or shutdown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_stop_prunes_the_stopped_group() -> anyhow::Result<()> {
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
+        }
+
+        let mgr = ProcessManager::new(loader(vec![sleep_def_secs("svc", 30)]), uuid_gen());
+        let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(8);
+        mgr.handle_start("svc", &exit_tx).await?;
+        let pid = mgr.processes().await[0].pid().expect("spawned pid");
+        assert!(
+            mgr.launched_groups.recorded().contains(&pid),
+            "the launch should record the child's group"
+        );
+
+        mgr.handle_stop("svc").await?;
+        assert!(
+            !mgr.launched_groups.recorded().contains(&pid),
+            "the stop should prune the stopped child's group"
         );
         Ok(())
     }
