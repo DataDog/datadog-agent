@@ -10,8 +10,8 @@ from invoke.exceptions import Exit
 import tasks.schema.review as review
 
 
-def warning(message, path="a", **fields):
-    return review.ReviewWarning("check", review.Change("added", "core", path, "setting"), message, **fields)
+def warning(message, path="a", kind="added", **fields):
+    return review.ReviewWarning("check", review.Change(kind, "core", path, "setting"), message, **fields)
 
 
 def setting(**fields):
@@ -157,14 +157,14 @@ def description_warnings_between(base, head):
 
 
 class TestReviewWarnings(unittest.TestCase):
-    def test_only_changed_nodes_are_checked(self):
+    def test_every_change_is_checked(self):
         checked = []
         changes = review.compare_schemas(
             {"core": schema(same=setting(), changed=setting(), gone=setting())},
             {"core": schema(same=setting(), changed=setting(default=True), new=setting())},
         )
         review.review_warnings(changes, [lambda c: checked.append(c.path) or []])
-        self.assertEqual(checked, ["changed", "new"])
+        self.assertEqual(checked, ["changed", "new", "gone"])
 
     def test_existing_settings_raise_no_warning(self):
         s = schema(a=setting(description="d"))
@@ -241,6 +241,49 @@ class TestWarnNewSettingWithoutDocumentation(unittest.TestCase):
         self.assertEqual(self.warned(schema(), schema(logs=section(a=setting(comment="c")))), [])
 
 
+class TestWarnRemovedSetting(unittest.TestCase):
+    def warned(self, base, head):
+        return warnings_between(base, head, [review.warn_removed_setting])
+
+    def test_removed_private_setting(self):
+        (warning,) = self.warned(schema(logs=section(a=setting(), b=setting())), schema(logs=section(b=setting())))
+        self.assertTrue(warning.startswith("Setting 'logs.a' is removed."))
+        self.assertIn("is accepted: resolve this comment.", warning)
+        self.assertNotIn("cannot be removed", warning)
+
+    def test_removed_public_setting(self):
+        (warning,) = self.warned(schema(a=setting(visibility="public")), schema())
+        self.assertIn("  - This setting is public (`visibility: public`): it cannot be removed.\n", warning)
+        self.assertNotIn("resolve this comment", warning)
+
+    def test_removed_section_warns_about_its_settings_only(self):
+        self.assertEqual(len(self.warned(schema(logs=section(a=setting(), b=setting())), schema())), 2)
+
+    def test_renamed_and_kept_settings(self):
+        self.assertEqual(self.warned(schema(old=setting()), schema(new=setting(renamed_from={"old": "7.80.0"}))), [])
+        self.assertEqual(self.warned(schema(a=setting()), schema(a=setting(default=True))), [])
+
+    def test_message(self):
+        (warning,) = self.warned(schema(a=setting()), schema())
+        self.assertEqual(
+            warning,
+            "Setting 'a' is removed. Removing a setting that customers use, or that is publicly documented, is a "
+            "backward-incompatible change and is not accepted: configurations that set it would stop working as "
+            "expected.\n"
+            "  - Removing an experimental setting, or a private setting that customers never used, is accepted: "
+            "resolve this comment.\n"
+            "  - Renaming or moving a setting is natively supported by the schema: list its old name in `renamed_from` "
+            "on the new setting, and the Agent keeps reading it from configuration files and environment variables "
+            "with a deprecation warning. See the [schema documentation for `renamed_from`]"
+            "(https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from).",
+        )
+
+    def test_other_checks_ignore_removed_settings(self):
+        base = schema(a=setting(description="d"), b=setting())
+        checks = [review.warn_description_without_public_visibility, review.warn_new_setting_without_documentation]
+        self.assertEqual(warnings_between(base, schema(), checks), [])
+
+
 class TestRenderWarnings(unittest.TestCase):
     def test_multi_line_warning_stays_in_its_list_item(self):
         body = review.render_report([], [warning("first\n  - sub")], "abc")
@@ -285,16 +328,16 @@ class TestWarningLocation(unittest.TestCase):
         return review.warning_location(w, self.dir)
 
     def test_setting_line(self):
-        self.assertEqual(self.locate("top"), (os.path.join(self.dir, "core_schema.yaml"), 2))
+        self.assertEqual(self.locate("top"), ("core_schema.yaml", 2))
 
     def test_setting_in_a_sub_file(self):
-        self.assertEqual(self.locate("logs_config.a"), (os.path.join(self.dir, "logs.yaml"), 3))
+        self.assertEqual(self.locate("logs_config.a"), ("logs.yaml", 3))
 
     def test_key_line(self):
-        self.assertEqual(self.locate("logs_config.a", "description"), (os.path.join(self.dir, "logs.yaml"), 7))
+        self.assertEqual(self.locate("logs_config.a", "description"), ("logs.yaml", 7))
 
     def test_missing_key_falls_back_to_the_setting_line(self):
-        self.assertEqual(self.locate("logs_config.a", "comment"), (os.path.join(self.dir, "logs.yaml"), 3))
+        self.assertEqual(self.locate("logs_config.a", "comment"), ("logs.yaml", 3))
 
     def test_unknown_setting_or_schema(self):
         self.assertIsNone(self.locate("logs_config.b"))
@@ -329,26 +372,50 @@ diff --git a/pkg/empty.yaml b/pkg/empty.yaml
 
 class TestDiffLines(unittest.TestCase):
     def test_new_side_lines_of_the_hunks(self):
-        self.assertEqual(review.diff_lines(DIFF), {"pkg/a.yaml": {10, 11, 12, 41}, "pkg/empty.yaml": set()})
+        self.assertEqual(
+            review.diff_lines(DIFF),
+            {
+                "LEFT": {"pkg/a.yaml": {10, 11, 40}, "pkg/gone.yaml": {1, 2}, "pkg/empty.yaml": {3}},
+                "RIGHT": {"pkg/a.yaml": {10, 11, 12, 41}, "pkg/empty.yaml": set()},
+            },
+        )
 
 
 class TestReviewComments(unittest.TestCase):
     def test_only_warnings_on_a_changed_line_are_posted(self):
         on_diff, off_diff, unknown = warning("w1", "on"), warning("w2", "off"), warning("w3", "unknown")
         locations = {"on": ("f.yaml", 3), "off": ("f.yaml", 9)}
+        file = os.path.join(review.SCHEMA_DIR, "f.yaml")
         with patch.object(review, "warning_location", lambda w, _: locations.get(w.change.path)):
-            review.anchor_warnings([on_diff, off_diff, unknown], {"f.yaml": {3, 4}})
-        self.assertEqual((on_diff.file, on_diff.line), ("f.yaml", 3))
+            review.anchor_warnings([on_diff, off_diff, unknown], {"LEFT": {}, "RIGHT": {file: {3, 4}}})
+        self.assertEqual((on_diff.file, on_diff.line), (file, 3))
         self.assertEqual([w.line for w in (off_diff, unknown)], [0, 0])
 
         (comment,) = review.review_comments([on_diff, off_diff, unknown])
-        self.assertEqual((comment["id"], comment["path"], comment["line"]), ("check:core:on", "f.yaml", 3))
+        self.assertEqual(
+            (comment["id"], comment["path"], comment["line"], comment["side"]), ("check:core:on", file, 3, "RIGHT")
+        )
         self.assertTrue(comment["body"].startswith("<!-- config-schema-review-warning: check:core:on -->\n"))
         self.assertTrue(comment["body"].endswith("> **Config schema review**: w1"))
 
+    def test_removed_node_is_found_in_the_merge_base_and_posted_on_its_old_line(self):
+        removed = warning("w", "gone", kind="removed")
+        file = os.path.join(review.SCHEMA_DIR, "f.yaml")
+        dirs = []
+        with patch.object(review, "warning_location", lambda w, d: dirs.append(d) or ("f.yaml", 5)):
+            review.anchor_warnings([removed], {"LEFT": {file: {5}}, "RIGHT": {file: {5}}}, base_dir="base")
+        self.assertEqual(dirs, ["base"])
+        (comment,) = review.review_comments([removed])
+        self.assertEqual((comment["path"], comment["line"], comment["side"]), (file, 5, "LEFT"))
 
-def posted_comment(warning_id, path, line, body=None, reply=None):
-    comment = MagicMock(path=path, raw_data={"line": line}, in_reply_to_id=reply)
+    def test_removed_node_without_merge_base_is_not_posted(self):
+        removed = warning("w", "gone", kind="removed")
+        review.anchor_warnings([removed], {"LEFT": {}, "RIGHT": {}})
+        self.assertEqual(review.review_comments([removed]), [])
+
+
+def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT"):
+    comment = MagicMock(path=path, raw_data={"line": line, "side": side}, in_reply_to_id=reply)
     comment.body = body or f"{review._COMMENT_MARKER.format(warning_id)}\nold"
     return comment
 
@@ -370,24 +437,30 @@ class TestPostReviewComments(unittest.TestCase):
         return pr
 
     def test_new_comment(self):
-        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "body": "b"}], [])
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"}], [])
         pr.create_review_comment.assert_called_once()
         self.assertEqual(pr.create_review_comment.call_args.args[2], "f.yaml")
         self.assertEqual(pr.create_review_comment.call_args.kwargs, {"line": 3, "side": "RIGHT"})
 
     def test_comment_on_the_same_line_is_updated(self):
         old = posted_comment("x", "f.yaml", 3)
-        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "body": "new"}], [old])
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "new"}], [old])
         old.edit.assert_called_once_with("new")
         old.delete.assert_not_called()
         pr.create_review_comment.assert_not_called()
+
+    def test_comment_on_the_other_side_is_replaced(self):
+        old = posted_comment("x", "f.yaml", 3, side="LEFT")
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"}], [old])
+        old.delete.assert_called_once()
+        self.assertEqual(pr.create_review_comment.call_args.kwargs, {"line": 3, "side": "RIGHT"})
 
     def test_moved_or_outdated_comment_is_replaced(self):
         moved, outdated = posted_comment("x", "f.yaml", 3), posted_comment("y", "f.yaml", None)
         pr = self.post(
             [
-                {"id": "x", "path": "f.yaml", "line": 4, "body": "b"},
-                {"id": "y", "path": "f.yaml", "line": 5, "body": "b"},
+                {"id": "x", "path": "f.yaml", "line": 4, "side": "RIGHT", "body": "b"},
+                {"id": "y", "path": "f.yaml", "line": 5, "side": "RIGHT", "body": "b"},
             ],
             [moved, outdated],
         )
@@ -406,7 +479,9 @@ class TestPostReviewComments(unittest.TestCase):
 
     def test_older_pipeline_posts_nothing(self):
         old = posted_comment("x", "f.yaml", 3)
-        pr = self.post([{"id": "y", "path": "f.yaml", "line": 3, "body": "b"}], [old], head_sha="newer")
+        pr = self.post(
+            [{"id": "y", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"}], [old], head_sha="newer"
+        )
         pr.create_review_comment.assert_not_called()
         old.delete.assert_not_called()
 
@@ -415,7 +490,7 @@ class TestPostReviewComments(unittest.TestCase):
 
         pr = MagicMock()
         pr.create_review_comment.side_effect = GithubException(422, "line not in diff", None)
-        comments = [{"id": i, "path": "f.yaml", "line": 3, "body": "b"} for i in ("x", "y")]
+        comments = [{"id": i, "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"} for i in ("x", "y")]
         with self.assertRaises(Exit):
             self.post(comments, [], pr=pr)
         self.assertEqual(pr.create_review_comment.call_count, 2)
