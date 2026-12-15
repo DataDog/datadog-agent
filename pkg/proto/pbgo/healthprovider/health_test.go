@@ -8,7 +8,6 @@ package healthprovider
 import (
 	"testing"
 
-	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -16,7 +15,7 @@ import (
 func TestProviderGeneratedTypes(t *testing.T) {
 	require.Implements(t, (*ProviderServer)(nil), UnimplementedProviderServer{})
 	require.Implements(t, (*ProviderClient)(nil), NewProviderClient(nil))
-	require.IsType(t, []*healthplatform.Issue(nil), (&GetHealthIssuesResponse{}).Issues)
+	require.IsType(t, []*HealthIssueReport(nil), (&GetHealthIssuesResponse{}).Reports)
 }
 
 func TestProviderMessageDescriptors(t *testing.T) {
@@ -25,12 +24,19 @@ func TestProviderMessageDescriptors(t *testing.T) {
 
 	response := (&GetHealthIssuesResponse{}).ProtoReflect().Descriptor()
 	require.Equal(t, 1, response.Fields().Len())
-	issues := response.Fields().ByNumber(1)
-	require.NotNil(t, issues)
-	require.Equal(t, protoreflect.Name("issues"), issues.Name())
-	require.Equal(t, protoreflect.Repeated, issues.Cardinality())
-	require.Equal(t, protoreflect.MessageKind, issues.Kind())
-	require.Equal(t, protoreflect.FullName("datadog.healthplatform.Issue"), issues.Message().FullName())
+	reports := response.Fields().ByNumber(1)
+	require.NotNil(t, reports)
+	require.Equal(t, protoreflect.Name("reports"), reports.Name())
+	require.Equal(t, protoreflect.Repeated, reports.Cardinality())
+	require.Equal(t, protoreflect.FullName("datadog.remoteagent.health.v1.HealthIssueReport"), reports.Message().FullName())
+
+	report := (&HealthIssueReport{}).ProtoReflect().Descriptor()
+	require.Equal(t, 3, report.Fields().Len())
+	require.Equal(t, protoreflect.Name("issue_name"), report.Fields().ByNumber(1).Name())
+	require.True(t, report.Fields().ByNumber(2).IsMap())
+	require.Equal(t, protoreflect.Name("context"), report.Fields().ByNumber(2).Name())
+	require.Equal(t, protoreflect.Name("tags"), report.Fields().ByNumber(3).Name())
+	require.Equal(t, protoreflect.Repeated, report.Fields().ByNumber(3).Cardinality())
 }
 
 func TestProviderServiceDescriptor(t *testing.T) {

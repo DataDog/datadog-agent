@@ -21,7 +21,6 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider",
     visibility = ["//visibility:public"],
     deps = [
-        "@com_github_datadog_agent_payload_v5//healthplatform",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",
@@ -35,7 +34,6 @@ dd_agent_go_test(
     srcs = ["health_test.go"],
     embed = [":healthprovider"],
     deps = [
-        "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_stretchr_testify//require",
         "@org_golang_google_protobuf//reflect/protoreflect",
     ],

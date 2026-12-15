@@ -6,7 +6,6 @@ proto_library(
     srcs = ["health.proto"],
     strip_import_prefix = "/pkg/proto",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_datadog_agent_payload_v5//proto/healthplatform:healthplatform_proto"],
 )
 
 go_proto_library(
@@ -18,5 +17,4 @@ go_proto_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider",  # keep: Use the canonical import path while preserving the proto's short go_package.
     proto = ":health_proto",
     visibility = ["//visibility:public"],
-    deps = ["@com_github_datadog_agent_payload_v5//healthplatform"],
 )

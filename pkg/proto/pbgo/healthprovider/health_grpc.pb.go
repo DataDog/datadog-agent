@@ -26,7 +26,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Provider returns authoritative snapshots of a remote agent's active health issues.
+// Provider returns a remote agent's current health issue reports; the Core Agent builds the issues from its registered templates.
 type ProviderClient interface {
 	// A successful response is complete; an empty response means no active issues, while an error does not mean absence.
 	GetHealthIssues(ctx context.Context, in *GetHealthIssuesRequest, opts ...grpc.CallOption) (*GetHealthIssuesResponse, error)
@@ -54,7 +54,7 @@ func (c *providerClient) GetHealthIssues(ctx context.Context, in *GetHealthIssue
 // All implementations must embed UnimplementedProviderServer
 // for forward compatibility.
 //
-// Provider returns authoritative snapshots of a remote agent's active health issues.
+// Provider returns a remote agent's current health issue reports; the Core Agent builds the issues from its registered templates.
 type ProviderServer interface {
 	// A successful response is complete; an empty response means no active issues, while an error does not mean absence.
 	GetHealthIssues(context.Context, *GetHealthIssuesRequest) (*GetHealthIssuesResponse, error)
