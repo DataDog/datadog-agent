@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc"
 
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/remoteownership"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -30,16 +30,13 @@ func (ra *remoteAgentRegistry) healthEnabled() bool {
 }
 
 func (ra *remoteAgentRegistry) getRegisteredAgentHealth(ctx context.Context) []remoteHealth {
-	filter := func(agent remoteagentregistry.RegisteredAgent) bool {
-		return remoteownership.HasIssues(agent.Flavor)
-	}
 	client := func(ctx context.Context, agent *remoteAgentClient, opts ...grpc.CallOption) (*healthprovider.GetHealthIssuesResponse, error) {
 		return agent.GetHealthIssues(ctx, &healthprovider.GetHealthIssuesRequest{}, opts...)
 	}
 	processor := func(agent remoteagentregistry.RegisteredAgent, response *healthprovider.GetHealthIssuesResponse, err error) remoteHealth {
 		return remoteHealth{agent, response.GetReports(), err}
 	}
-	return callAgentsForServiceFiltered(ctx, ra, HealthProviderServiceName, filter, ra.conf.GetDuration("remote_agent.registry.query_timeout"), client, processor)
+	return callAgentsForServiceFiltered(ctx, ra, HealthProviderServiceName, nil, ra.conf.GetDuration("remote_agent.registry.query_timeout"), client, processor)
 }
 
 func (ra *remoteAgentRegistry) pollHealthIfDue(now time.Time) {
@@ -114,24 +111,25 @@ func (ra *remoteAgentRegistry) pollHealth(ctx context.Context) {
 
 func (ra *remoteAgentRegistry) reportRemoteHealth(result remoteHealth, host string, reported map[string]struct{}) {
 	for _, report := range result.reports {
-		policy, allowed := remoteownership.Lookup(result.Flavor, report.GetIssueName())
-		if !allowed {
-			log.Warnf("Ignoring remote health issue %q from %s", report.GetIssueName(), result.Flavor)
+		name := report.GetIssueName()
+		template, found := ra.issueRegistry.GetTemplate(name)
+		if !found {
+			log.Warnf("No template for remote health issue %q from %s", name, result.Flavor)
 			continue
 		}
-		id := remoteownership.HostScopedIssueID(policy.IDPrefix, host)
+		prefixer, ok := template.(issues.IDPrefixer)
+		if !ok {
+			log.Warnf("Remote health issue %q from %s has no ID prefix", name, result.Flavor)
+			continue
+		}
+		id := issues.HostScopedIssueID(prefixer.IDPrefix(), host)
 		if _, owned := ra.healthReported[result.Flavor][id]; owned {
 			// A report that cannot be built or stored is still a report, not a recovery.
 			reported[id] = struct{}{}
 		}
-		template, found := ra.issueRegistry.GetTemplate(policy.IssueName)
-		if !found {
-			log.Warnf("No template for remote health issue %q", policy.IssueName)
-			continue
-		}
 		issue, err := template.BuildIssue(report.GetContext())
 		if err != nil {
-			log.Warnf("Failed to build remote health issue %q: %v", policy.IssueName, err)
+			log.Warnf("Failed to build remote health issue %q: %v", name, err)
 			continue
 		}
 		for _, tag := range report.GetTags() {
@@ -141,7 +139,7 @@ func (ra *remoteAgentRegistry) reportRemoteHealth(result remoteHealth, host stri
 		}
 		issue.Id = id
 		if err := ra.healthStore.ReportIssue(issue); err != nil {
-			log.Warnf("Failed to report remote health issue %q: %v", policy.IssueName, err)
+			log.Warnf("Failed to report remote health issue %q: %v", name, err)
 			continue
 		}
 		reported[id] = struct{}{}

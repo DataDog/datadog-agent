@@ -26,8 +26,8 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	registrymock "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/mock"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/remoteownership"
 	storemock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
 	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
@@ -106,7 +106,7 @@ func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
 	registry, store, _, _ := newHealthTestRegistry(t)
 	report := healthTestReport()
 	client := addHealthTestAgent(t, registry, flavor.SystemProbe, report)
-	id := remoteownership.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 	for _, otherID := range []string{gpuenvironment.SystemProbeDataIssueID, "another-host"} {
 		require.NoError(t, store.ReportIssue(&healthplatform.Issue{Id: otherID, IssueName: report.IssueName}))
 	}
@@ -137,7 +137,7 @@ func TestHealthPollReportsAndResolvesOnlyPreviouslyReported(t *testing.T) {
 }
 
 func TestHealthPollSkipsInvalidReports(t *testing.T) {
-	for _, scenario := range []string{"unknown name", "invalid context", "missing template", "unknown flavor", "no service"} {
+	for _, scenario := range []string{"unknown name", "invalid context", "missing template", "no service"} {
 		t.Run(scenario, func(t *testing.T) {
 			registry, store, _, _ := newHealthTestRegistry(t)
 			report := healthTestReport()
@@ -149,8 +149,6 @@ func TestHealthPollSkipsInvalidReports(t *testing.T) {
 				report.Context = nil
 			case "missing template":
 				registry.issueRegistry = registrymock.New(t)
-			case "unknown flavor":
-				owner = flavor.ProcessAgent
 			}
 			client := addHealthTestAgent(t, registry, owner, report)
 			if scenario == "no service" {
@@ -160,7 +158,7 @@ func TestHealthPollSkipsInvalidReports(t *testing.T) {
 			count, _ := store.GetAllIssues()
 			require.Zero(t, count)
 			require.Empty(t, store.ResolvedIDs())
-			if scenario == "unknown flavor" || scenario == "no service" {
+			if scenario == "no service" {
 				require.Zero(t, client.calls.Load())
 			}
 		})
@@ -246,7 +244,7 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 }
 
 func TestHealthPollDoesNotOwnRejectedReport(t *testing.T) {
-	id := remoteownership.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 	registry, store, _, _ := newHealthTestRegistry(t,
 		storemock.WithIssue(&healthplatform.Issue{Id: id, IssueName: gpuenvironment.SystemProbeDataIssueName}),
 		storemock.WithReportIssueError(id, errors.New("report rejected")),
@@ -264,7 +262,7 @@ func TestHealthPollAggregatesSessionsOfAFlavor(t *testing.T) {
 	report := healthTestReport()
 	reporting := addHealthTestAgent(t, registry, flavor.SystemProbe, report)
 	empty := addHealthTestAgent(t, registry, flavor.SystemProbe)
-	id := remoteownership.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 
 	for range 3 {
 		registry.pollHealth(context.Background())
@@ -287,7 +285,7 @@ func TestHealthPollAggregatesSessionsOfAFlavor(t *testing.T) {
 func TestHealthPollKeepsOwnedIssueWhenReportCannotBeBuilt(t *testing.T) {
 	registry, store, _, _ := newHealthTestRegistry(t)
 	client := addHealthTestAgent(t, registry, flavor.SystemProbe, healthTestReport())
-	id := remoteownership.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 	registry.pollHealth(context.Background())
 	require.NotNil(t, store.GetIssue(id))
 

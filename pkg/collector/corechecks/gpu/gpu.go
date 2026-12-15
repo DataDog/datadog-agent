@@ -26,8 +26,8 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/remoteownership"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -687,7 +687,7 @@ func (c *Check) syncSysprobeDataHealthIssue(now time.Time) {
 
 // scopedIssueID scopes health issues to their host or Agent deployment.
 func scopedIssueID(base, scope string) string {
-	return remoteownership.HostScopedIssueID(base, scope)
+	return issues.HostScopedIssueID(base, scope)
 }
 
 // agentHostname returns the Agent hostname, or the OS hostname if it cannot be
