@@ -865,12 +865,13 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
     return status;
 }
 
-// TLS 1.2 ServerKeyExchange
+// TLS 1.0 to 1.2 ServerKeyExchange
 //
-// In TLS 1.2 the key exchange parameters of a (EC)DHE cipher suite are in the ServerKeyExchange, which follows the
-// ServerHello and the Certificate (RFC 5246 Section 7.3), usually a few KB into the server flight. The walk below
-// reads only record and handshake headers and skips everything else, so it works whether the server sends one
-// record per message or several messages per record, and whatever the segment boundaries split.
+// In TLS 1.0 to 1.2 the key exchange parameters of a (EC)DHE cipher suite are in the ServerKeyExchange, which follows
+// the ServerHello and the Certificate (RFC 2246, RFC 4346 and RFC 5246 Section 7.3, RFC 4492 Section 5.4), usually
+// a few KB into the server flight. The walk below reads only record and handshake headers and skips everything else,
+// so it works whether the server sends one record per message or several messages per record, and whatever the
+// segment boundaries split.
 
 #define TLS_HANDSHAKE_SERVER_KEY_EXCHANGE 12
 #define TLS_HANDSHAKE_SERVER_HELLO_DONE   14
@@ -929,8 +930,8 @@ typedef enum {
     TLS_FLIGHT_OUT_OF_STEPS,
 } tls_flight_status_t;
 
-// tls12_key_exchange tells whether a TLS 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange. PSK suites are
-// left out, as their ServerKeyExchange starts with a PSK identity hint. A static (EC)DH suite in the list would
+// tls12_key_exchange tells whether a TLS 1.0 to 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange. PSK suites
+// are left out, as their ServerKeyExchange starts with a PSK identity hint. A static (EC)DH suite in the list would
 // only make the walk end at ServerHelloDone.
 static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite) {
     switch (cipher_suite) {

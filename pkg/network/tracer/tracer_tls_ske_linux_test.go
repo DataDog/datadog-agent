@@ -52,6 +52,8 @@ const (
 	tlsRSAWithAES128GCMSHA256       = 0x009C
 	tlsECDHEPSKWithAES128CBCSHA256  = 0xC037
 	tlsDHERSAWithAES128GCMSHA256    = 0x009E
+	tlsDHERSAWithAES128CBCSHA       = 0x0033
+	tlsDHERSAWithAES256CBCSHA       = 0x0039
 	tlsFlightMaxBytes               = 16384
 	tlsFlightMaxSegments            = 16
 	tlsFlightMaxStepsPerSegment     = 12
@@ -476,7 +478,7 @@ func skeWalkTests() []skeWalkTest {
 			name:         "Tuple-Reuse-With-A-Walk-Pending",
 			flight:       slices.Concat(dheFlight, perMessage),
 			segments:     [][2]int{{0, firstCut}, {dheFlightLen, dheFlightLen + len(perMessage)}},
-			clientHellos: map[int][]byte{0: dheClientHello(0x3e), 1: dheClientHello(0x3f)},
+			clientHellos: map[int][]byte{0: dheClientHello(0x3e, tls.VersionTLS12), 1: dheClientHello(0x3f, tls.VersionTLS12)},
 			group:        uint16(tls.CurveP256),
 			outcome:      parsed,
 		},
@@ -486,7 +488,7 @@ func skeWalkTests() []skeWalkTest {
 			name:         "Tuple-Reuse-DHE-Then-ECDHE",
 			flight:       slices.Concat(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done), perMessage),
 			segments:     [][2]int{{0, dheFlightLen}, {dheFlightLen, dheFlightLen + len(perMessage)}},
-			clientHellos: map[int][]byte{0: dheClientHello(0x3c), 1: dheClientHello(0x3d)},
+			clientHellos: map[int][]byte{0: dheClientHello(0x3c, tls.VersionTLS12), 1: dheClientHello(0x3d, tls.VersionTLS12)},
 			group:        uint16(tls.CurveP256),
 			outcome:      parsed,
 			walks:        2,
@@ -504,6 +506,42 @@ func skeWalkTests() []skeWalkTest {
 			notWalked: true,
 			flight:    recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done),
 			segments:  whole(recordPerMessage(tls12ServerHello(tlsECDHEPSKWithAES128CBCSHA256), p256, done)),
+		},
+		{
+			// TLS 1.0 and 1.1 send the same ServerKeyExchange prefix as TLS 1.2, in records of their own version.
+			name:      "TLS10-DHE-1024",
+			flight:    legacyFlight(tls.VersionTLS10, tlsDHERSAWithAES128CBCSHA, cert, dheServerKeyExchange(128), done),
+			segments:  whole(legacyFlight(tls.VersionTLS10, tlsDHERSAWithAES128CBCSHA, cert, dheServerKeyExchange(128), done)),
+			primeSize: 16,
+			outcome:   parsed,
+		},
+		{
+			name:     "TLS10-ECDHE-P256",
+			flight:   legacyFlight(tls.VersionTLS10, tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, cert, p256, done),
+			segments: whole(legacyFlight(tls.VersionTLS10, tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, cert, p256, done)),
+			group:    uint16(tls.CurveP256),
+			outcome:  parsed,
+		},
+		{
+			name:      "TLS11-DHE-2048",
+			flight:    legacyFlight(tls.VersionTLS11, tlsDHERSAWithAES256CBCSHA, cert, dheServerKeyExchange(256), done),
+			segments:  whole(legacyFlight(tls.VersionTLS11, tlsDHERSAWithAES256CBCSHA, cert, dheServerKeyExchange(256), done)),
+			primeSize: 32,
+			outcome:   parsed,
+		},
+		{
+			name:     "TLS11-ECDHE-X25519",
+			flight:   legacyFlight(tls.VersionTLS11, tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, cert, x25519, done),
+			segments: whole(legacyFlight(tls.VersionTLS11, tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, cert, x25519, done)),
+			group:    uint16(tls.X25519),
+			outcome:  parsed,
+		},
+		{
+			// SSL 3.0 is left out. Cut in the Certificate, so a walk started by mistake would still be pending.
+			name:      "SSL30-Not-Walked",
+			notWalked: true,
+			flight:    legacyFlight(ddtls.VersionSSL30, tlsDHERSAWithAES128CBCSHA, cert, dheServerKeyExchange(128), done),
+			segments:  [][2]int{{0, firstCut}},
 		},
 		{
 			// TLS 1.3 has no ServerKeyExchange; the group comes from the ServerHello key_share.
@@ -731,6 +769,30 @@ func tls12ServerHello(cipherSuite uint16) []byte {
 	return handshakeMessage(tlsHandshakeServerHello, hello)
 }
 
+// legacyServerHello returns a ServerHello message choosing version, without extensions, as TLS 1.0 and 1.1
+// servers send it.
+func legacyServerHello(version, cipherSuite uint16) []byte {
+	var hello []byte
+	hello = binary.BigEndian.AppendUint16(hello, version)
+	hello = append(hello, bytes.Repeat([]byte{0x5a}, 32)...) // random
+	hello = append(hello, 0)                                 // session_id
+	hello = binary.BigEndian.AppendUint16(hello, cipherSuite)
+	hello = append(hello, 0) // compression_method
+	return handshakeMessage(tlsHandshakeServerHello, hello)
+}
+
+// legacyFlight returns a server flight for version, with one record per message, each with version as its record
+// version: a ServerHello choosing cipherSuite, then messages.
+func legacyFlight(version, cipherSuite uint16, messages ...[]byte) []byte {
+	var flight []byte
+	for _, m := range append([][]byte{legacyServerHello(version, cipherSuite)}, messages...) {
+		record := tlsRecordOf(tlsContentHandshake, m)
+		binary.BigEndian.PutUint16(record[1:], version)
+		flight = append(flight, record...)
+	}
+	return flight
+}
+
 // certificateMessage returns a Certificate message holding one certificate of certLen bytes.
 func certificateMessage(certLen int) []byte {
 	u24 := func(n int) []byte { return []byte{byte(n >> 16), byte(n >> 8), byte(n)} }
@@ -826,6 +888,8 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 		return fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(group))
 	}
 	bitsTag := func(bits int) string { return ddtls.TagTLSDHEPrimeBits + strconv.Itoa(bits) }
+	chosenTLS10 := ddtls.VersionTags[tls.VersionTLS10]
+	chosenTLS11 := ddtls.VersionTags[tls.VersionTLS11]
 	chosenTLS12 := ddtls.VersionTags[tls.VersionTLS12]
 	chosenTLS13 := ddtls.VersionTags[tls.VersionTLS13]
 
@@ -868,14 +932,39 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 		},
 		{
 			name:     "OpenSSL-DHE-2048",
-			run:      openSSLDHEHandshake(dhParams2048),
+			run:      openSSLDHEHandshake(dhParams2048, tls.VersionTLS12),
 			present:  []string{chosenTLS12, bitsTag(2048)},
 			counters: []tlsTelemetryCounter{skeParsedCounter},
 		},
 		{
 			name:     "OpenSSL-DHE-1024",
-			run:      openSSLDHEHandshake(dhParams1024),
+			run:      openSSLDHEHandshake(dhParams1024, tls.VersionTLS12),
 			present:  []string{chosenTLS12, bitsTag(1024)},
+			counters: []tlsTelemetryCounter{skeParsedCounter},
+		},
+		{
+			// TLS 1.0 and 1.1 servers send the same ServerKeyExchange prefix as TLS 1.2.
+			name:     "Go-TLS10-ECDHE-P256",
+			run:      goTLSHandshake(tls.VersionTLS10, tls.CurveP256, 0),
+			present:  []string{chosenTLS10, groupTag(tls.CurveP256)},
+			counters: []tlsTelemetryCounter{skeParsedCounter},
+		},
+		{
+			name:     "Go-TLS11-ECDHE-X25519",
+			run:      goTLSHandshake(tls.VersionTLS11, tls.X25519, 0),
+			present:  []string{chosenTLS11, groupTag(tls.X25519)},
+			counters: []tlsTelemetryCounter{skeParsedCounter},
+		},
+		{
+			name:     "OpenSSL-TLS10-DHE-1024",
+			run:      openSSLDHEHandshake(dhParams1024, tls.VersionTLS10),
+			present:  []string{chosenTLS10, bitsTag(1024)},
+			counters: []tlsTelemetryCounter{skeParsedCounter},
+		},
+		{
+			name:     "OpenSSL-TLS11-DHE-2048",
+			run:      openSSLDHEHandshake(dhParams2048, tls.VersionTLS11),
+			present:  []string{chosenTLS11, bitsTag(2048)},
 			counters: []tlsTelemetryCounter{skeParsedCounter},
 		},
 		{
@@ -935,6 +1024,11 @@ func (s *TracerSuite) TestTLSServerKeyExchange() {
 // returns the server's port. With chunk, the server sends a chain of five certificates and writes its first flight
 // in TCP segments of chunk bytes.
 func goTLS12Handshake(curve tls.CurveID, chunk int) func(t *testing.T) uint16 {
+	return goTLSHandshake(tls.VersionTLS12, curve, chunk)
+}
+
+// goTLSHandshake is goTLS12Handshake for the given TLS version, 1.0 to 1.2.
+func goTLSHandshake(version uint16, curve tls.CurveID, chunk int) func(t *testing.T) uint16 {
 	return func(t *testing.T) uint16 {
 		crtPath, keyPath, err := usmtestutil.GetCertsPaths()
 		require.NoError(t, err)
@@ -948,8 +1042,8 @@ func goTLS12Handshake(curve tls.CurveID, chunk int) func(t *testing.T) uint16 {
 		}
 		addr := serveTLSChunked(t, &tls.Config{
 			Certificates:     []tls.Certificate{cert},
-			MinVersion:       tls.VersionTLS12,
-			MaxVersion:       tls.VersionTLS12,
+			MinVersion:       version,
+			MaxVersion:       version,
 			CurvePreferences: []tls.CurveID{curve},
 		}, chunk)
 
@@ -958,12 +1052,13 @@ func goTLS12Handshake(curve tls.CurveID, chunk int) func(t *testing.T) uint16 {
 		defer conn.Close()
 		tracertestutil.SetTestDeadline(conn)
 		tlsConn := tls.Client(conn, &tls.Config{
-			MinVersion:             tls.VersionTLS12,
-			MaxVersion:             tls.VersionTLS12,
+			MinVersion:             version,
+			MaxVersion:             version,
 			InsecureSkipVerify:     true,
 			SessionTicketsDisabled: true,
 		})
 		require.NoError(t, tlsConn.Handshake())
+		require.Equal(t, version, tlsConn.ConnectionState().Version, "negotiated version")
 		require.Equal(t, curve, tlsConn.ConnectionState().CurveID, "negotiated curve")
 		return portOf(t, addr)
 	}
@@ -1019,26 +1114,32 @@ func (c *chunkFirstWriteConn) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-// openSSLDHEHandshake returns a function that sends a TLS 1.2 ClientHello offering only DHE suites to an OpenSSL
-// server using the given DH parameters, reads the server's first flight, and returns the server's port. Go's
-// crypto/tls has no DHE suites.
-func openSSLDHEHandshake(dhParams string) func(t *testing.T) uint16 {
+// openSSLDHEHandshake returns a function that sends a ClientHello for version, 1.0 to 1.2, offering only DHE suites
+// to an OpenSSL server limited to that version and using the given DH parameters, reads the server's first flight,
+// and returns the server's port. Go's crypto/tls has no DHE suites.
+func openSSLDHEHandshake(dhParams string, version uint16) func(t *testing.T) uint16 {
 	return func(t *testing.T) uint16 {
 		paramsPath := filepath.Join(t.TempDir(), "dhparams.pem")
 		require.NoError(t, os.WriteFile(paramsPath, []byte(dhParams), 0o600))
-		addr, _ := startOpenSSLServer(t, "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES128-SHA", "-dhparam", paramsPath)
+		protocol := map[uint16]string{tls.VersionTLS10: "-tls1", tls.VersionTLS11: "-tls1_1", tls.VersionTLS12: "-tls1_2"}[version]
+		require.NotEmpty(t, protocol, "TLS version 0x%04X", version)
+		addr, _ := startOpenSSLServer(t, protocol, "DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES128-SHA", "-dhparam", paramsPath)
 
 		conn, err := tracertestutil.DialTCP("tcp", addr)
 		require.NoError(t, err)
 		defer tracertestutil.GracefulCloseTCP(conn)
 		tracertestutil.SetTestDeadline(conn)
 
-		_, err = conn.Write(dheClientHello(0x3c))
+		_, err = conn.Write(dheClientHello(0x3c, version))
 		require.NoError(t, err)
 		var header [tlsRecordHeaderLen]byte
 		var messages []byte
 		for !hasServerHelloDone(messages) {
 			_, err := io.ReadFull(conn, header[:])
+			if version < tls.VersionTLS12 && len(messages) == 0 && (err != nil || header[0] == tlsContentAlert) {
+				// Some distributions' crypto policies keep OpenSSL from serving TLS 1.0 and 1.1 at all.
+				t.Skipf("openssl s_server refused TLS 0x%04X (read error %v, record type %d)", version, err, header[0])
+			}
 			require.NoError(t, err, "reading the server flight")
 			require.Equal(t, byte(tlsContentHandshake), header[0], "record type before ServerHelloDone")
 			body := make([]byte, binary.BigEndian.Uint16(header[3:]))
@@ -1061,7 +1162,7 @@ func openSSLShortRecordsHandshake(t *testing.T) uint16 {
 	// The client skips verification, so the chain can repeat the certificate.
 	chainPath := filepath.Join(t.TempDir(), "chain.pem")
 	require.NoError(t, os.WriteFile(chainPath, bytes.Repeat(crt, 4), 0o600))
-	addr, openSSL10 := startOpenSSLServer(t, "ECDHE-RSA-AES128-GCM-SHA256", "-cert_chain", chainPath, "-max_send_frag", "512")
+	addr, openSSL10 := startOpenSSLServer(t, "-tls1_2", "ECDHE-RSA-AES128-GCM-SHA256", "-cert_chain", chainPath, "-max_send_frag", "512")
 	if openSSL10 {
 		t.Skip("-max_send_frag needs OpenSSL 1.1.0")
 	}
@@ -1082,10 +1183,10 @@ func openSSLShortRecordsHandshake(t *testing.T) uint16 {
 	return portOf(t, addr)
 }
 
-// startOpenSSLServer starts a TLS 1.2 openssl s_server with the test certificate, the given ciphers and extra
-// arguments, and returns its address once it accepts connections, and whether it is OpenSSL 1.0. It skips the test
-// if openssl isn't installed.
-func startOpenSSLServer(t *testing.T, ciphers string, args ...string) (string, bool) {
+// startOpenSSLServer starts an openssl s_server with the test certificate, the given protocol flag (such as -tls1_2),
+// ciphers and extra arguments, and returns its address once it accepts connections, and whether it is OpenSSL 1.0.
+// It skips the test if openssl isn't installed.
+func startOpenSSLServer(t *testing.T, protocol string, ciphers string, args ...string) (string, bool) {
 	openssl, err := exec.LookPath("openssl")
 	if err != nil {
 		t.Skipf("openssl not found: %s", err)
@@ -1112,7 +1213,7 @@ func startOpenSSLServer(t *testing.T, ciphers string, args ...string) (string, b
 	}
 
 	cmd := exec.Command(openssl, append([]string{"s_server", "-accept", accept, "-cert", crtPath, "-key", keyPath,
-		"-cipher", ciphers, "-tls1_2", "-quiet"}, args...)...)
+		"-cipher", ciphers, protocol, "-quiet"}, args...)...)
 	// s_server stops at the end of its input.
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
@@ -1138,19 +1239,25 @@ func startOpenSSLServer(t *testing.T, ciphers string, args ...string) (string, b
 	return addr, openSSL10
 }
 
-// dheClientHello returns a TLS 1.2 ClientHello record offering DHE_RSA suites and SHA-256 and SHA-1 RSA signatures,
-// with a random of the given byte repeated.
-func dheClientHello(random byte) []byte {
-	sigAlgs := []byte{0, 6, 0x04, 0x01, 0x08, 0x04, 0x02, 0x01}
-	extensions := slices.Concat(tlsExtension(0x000d, sigAlgs), tlsExtension(0xff01, []byte{0}))
+// dheClientHello returns a ClientHello record for version offering DHE_RSA suites, with a random of the given byte
+// repeated. For TLS 1.2 it also offers an AES-GCM suite and SHA-256 and SHA-1 RSA signatures.
+func dheClientHello(random byte, version uint16) []byte {
+	extensions := tlsExtension(0xff01, []byte{0})
+	suites := []uint16{tlsDHERSAWithAES128CBCSHA}
+	if version == tls.VersionTLS12 {
+		sigAlgs := []byte{0, 6, 0x04, 0x01, 0x08, 0x04, 0x02, 0x01}
+		extensions = slices.Concat(tlsExtension(0x000d, sigAlgs), extensions)
+		suites = append([]uint16{tlsDHERSAWithAES128GCMSHA256}, suites...)
+	}
 	var hello []byte
-	hello = binary.BigEndian.AppendUint16(hello, tls.VersionTLS12)
+	hello = binary.BigEndian.AppendUint16(hello, version)
 	hello = append(hello, bytes.Repeat([]byte{random}, 32)...)
-	hello = append(hello, 0)    // session_id
-	hello = append(hello, 0, 4) // cipher_suites
-	hello = binary.BigEndian.AppendUint16(hello, tlsDHERSAWithAES128GCMSHA256)
-	hello = binary.BigEndian.AppendUint16(hello, 0x0033) // TLS_DHE_RSA_WITH_AES_128_CBC_SHA
-	hello = append(hello, 1, 0)                          // compression_methods: null
+	hello = append(hello, 0) // session_id
+	hello = binary.BigEndian.AppendUint16(hello, uint16(2*len(suites)))
+	for _, suite := range suites {
+		hello = binary.BigEndian.AppendUint16(hello, suite)
+	}
+	hello = append(hello, 1, 0) // compression_methods: null
 	hello = binary.BigEndian.AppendUint16(hello, uint16(len(extensions)))
 	hello = append(hello, extensions...)
 	record := tlsRecordOf(tlsContentHandshake, handshakeMessage(tlsHandshakeClientHello, hello))

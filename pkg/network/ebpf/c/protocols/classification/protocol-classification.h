@@ -640,9 +640,11 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     tls_hello_bounds_t bounds = {0};
     tls_hello_status_t status = parse_tls_hello(skb, classification_ctx->skb_info.data_off, classification_ctx->skb_info.data_end, tls_info, false, &resume, &bounds);
 
-    // Only a TLS 1.2 (EC)DHE key exchange has its parameters in a ServerKeyExchange. The ServerHello must end in its
-    // record, which the next handshake message then starts or follows.
-    if (status != TLS_HELLO_PARSED || tls_info->info.chosen_version != TLS_VERSION12 || bounds.hello_end > bounds.record_end) {
+    // An (EC)DHE key exchange has its parameters in a ServerKeyExchange in TLS 1.0 to 1.2, which start it with the
+    // same ServerDHParams or ServerECDHParams. TLS 1.3 has none. The ServerHello must end in its record, which the
+    // next handshake message then starts or follows.
+    __u16 version = tls_info->info.chosen_version;
+    if (status != TLS_HELLO_PARSED || version < TLS_VERSION10 || version > TLS_VERSION12 || bounds.hello_end > bounds.record_end) {
         return;
     }
     __u8 key_exchange = tls12_key_exchange(tls_info->info.cipher_suite);
