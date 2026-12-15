@@ -61,6 +61,46 @@ func (o *Origin) TransportTags() []string {
 	return f.Keep(o.tagsToStringArray())
 }
 
+// TransportTagsLen returns len(strings.Join(o.TransportTags(), ",")) with each tag measured by tagLen, without
+// allocating.
+func (o *Origin) TransportTagsLen(tagLen func(string) int) int {
+	if o == nil || o.LogSource == nil {
+		return 0
+	}
+	f, _ := o.LogSource.TagFilter()
+	total := sharedTagsLen(f, tagLen, o.LogSource.Config.SourceCategory, o.tags, o.LogSource.Config.Tags)
+	if total.count > 1 {
+		total.n += total.count - 1
+	}
+	return total.n
+}
+
+type tagsLen struct{ n, count int }
+
+func sharedTagsLen(f sources.TagFilter, tagLen func(string) int, sourceCategory string, groups ...[]string) tagsLen {
+	var l tagsLen
+	for _, g := range groups {
+		l.add(f, tagLen, g)
+	}
+	if sourceCategory != "" && (f == nil || f.RetainsTag("sourcecategory", sourceCategory)) {
+		l.n += tagLen("sourcecategory:") + tagLen(sourceCategory)
+		l.count++
+	}
+	return l
+}
+
+func (l *tagsLen) add(f sources.TagFilter, tagLen func(string) int, tags []string) {
+	for _, t := range tags {
+		if f != nil {
+			if key, value, ok := strings.Cut(t, ":"); ok && !f.RetainsTag(key, value) {
+				continue
+			}
+		}
+		l.n += tagLen(t)
+		l.count++
+	}
+}
+
 // TagsPayload returns the raw tag payload of the origin.
 func (o *Origin) TagsPayload(processingTags []string) []byte {
 	return o.tagsPayload(nil, processingTags)
