@@ -33,6 +33,8 @@ _MAX_UNFOLDED_ROWS = 30
 # Values longer than this are named but not shown, like descriptions.
 _MAX_VALUE_LENGTH = 40
 
+_RENAMED_FROM_DOC = "https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from"
+
 # Identifies the review comments of a warning: the comments without it are never edited or deleted.
 _COMMENT_MARKER = "<!-- config-schema-review-warning: {} -->"
 
@@ -56,9 +58,14 @@ class ReviewWarning:
     message: str
     # The key of the node the warning is about (description), or None for the node itself.
     key: str | None = None
-    # The line raising the warning in the PR diff, when the warning is posted as a review comment on it.
+    # The line raising the warning in the PR diff, when the warning is posted as a review comment on it: a line of
+    # the merge base (LEFT) for a removed node, of HEAD (RIGHT) otherwise.
     file: str = ""
     line: int = 0
+
+    @property
+    def side(self):
+        return "LEFT" if self.change.kind == "removed" else "RIGHT"
 
     @property
     def id(self):
@@ -121,14 +128,19 @@ def compare_schemas(base_schemas, head_schemas):
 
 
 # ---------------------------------------------------------------------------
-# Warnings: each check takes a Change that isn't a removal, and returns a list of warning strings.
+# Warnings: each check takes a Change, and returns a list of warning strings.
 # ---------------------------------------------------------------------------
 
 
 def warn_description_without_public_visibility(change):
     """Warn when a setting that isn't public gets a description, as it is added or later."""
     node, base = change.head, change.base or {}
-    if node.get("node_type") != "setting" or node.get("visibility") == "public" or not node.get("description"):
+    if (
+        change.kind == "removed"
+        or node.get("node_type") != "setting"
+        or node.get("visibility") == "public"
+        or not node.get("description")
+    ):
         return []
     if base.get("description"):
         return []
@@ -155,26 +167,55 @@ def warn_new_setting_without_documentation(change):
     ]
 
 
-WARNING_CHECKS = [warn_description_without_public_visibility, warn_new_setting_without_documentation]
+def warn_removed_setting(change):
+    """Warn when a setting is removed: it breaks the configurations of the customers who set it."""
+    node = change.base
+    if change.kind != "removed" or node.get("node_type") != "setting":
+        return []
+    if node.get("visibility") == "public":
+        exception = "  - This setting is public (`visibility: public`): it cannot be removed.\n"
+    else:
+        exception = (
+            "  - Removing an experimental setting, or a private setting that customers never used, is accepted: "
+            "resolve this comment.\n"
+        )
+    return [
+        f"Setting '{change.path}' is removed. Removing a setting that customers use, or that is publicly documented, "
+        "is a backward-incompatible change and is not accepted: configurations that set it would stop working as "
+        "expected.\n"
+        f"{exception}"
+        "  - Renaming or moving a setting is natively supported by the schema: list its old name in `renamed_from` on "
+        "the new setting, and the Agent keeps reading it from configuration files and environment variables with a "
+        f"deprecation warning. See the [schema documentation for `renamed_from`]({_RENAMED_FROM_DOC})."
+    ]
+
+
+WARNING_CHECKS = [
+    warn_description_without_public_visibility,
+    warn_new_setting_without_documentation,
+    warn_removed_setting,
+]
 
 # The key whose line a check's review comment goes on. The comment of the other checks goes on the node's own line.
 _WARNING_KEYS = {warn_description_without_public_visibility: "description"}
 
 
 def review_warnings(changes, checks=None):
-    """Return the warnings of *checks* (WARNING_CHECKS by default) about the nodes added, renamed or changed."""
+    """Return the warnings of *checks* (WARNING_CHECKS by default) about the *changes*."""
     checks = WARNING_CHECKS if checks is None else checks
     return [
         ReviewWarning(check.__name__, c, message, _WARNING_KEYS.get(check))
         for c in changes
-        if c.kind != "removed"
         for check in checks
         for message in check(c)
     ]
 
 
 def warning_location(warning, schema_dir=SCHEMA_DIR):
-    """Return the ``(file, line)`` of the schema source raising *warning*, or None if it can't be found."""
+    """Return the ``(file, line)`` of the schema source raising *warning* in *schema_dir*, or None if it isn't there.
+
+    The file is relative to *schema_dir*.
+    """
     top_file = os.path.join(schema_dir, f"{warning.change.schema}_schema.yaml")
     if not os.path.isfile(top_file):
         return None
@@ -185,45 +226,59 @@ def warning_location(warning, schema_dir=SCHEMA_DIR):
     entry = _mapping_entry(value_node, warning.key) if warning.key else None
     if entry is not None:
         key_node = entry[0]
-    return os.path.normpath(file), key_node.start_mark.line + 1
+    return os.path.relpath(file, schema_dir), key_node.start_mark.line + 1
 
 
-_HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def diff_lines(diff):
-    """Return the lines of the new side of the unified *diff* by file: the lines a review comment can go on."""
-    lines = {}
-    file = None
+    """Return the lines of the unified *diff* that a review comment can go on, by side (LEFT, RIGHT) and file."""
+    lines = {"LEFT": {}, "RIGHT": {}}
+    files = {}
     for row in diff.splitlines():
-        if row.startswith("+++ "):
-            file = row[len("+++ b/") :] if row.startswith("+++ b/") else None
-            continue
+        for prefix, side in (("--- ", "LEFT"), ("+++ ", "RIGHT")):
+            if row.startswith(prefix):
+                path = row[len(prefix) :]
+                files[side] = path[2:] if path.startswith(("a/", "b/")) else None
         match = _HUNK_HEADER.match(row)
-        if match and file:
-            start, count = int(match.group(1)), int(match.group(2) or 1)
-            lines.setdefault(file, set()).update(range(start, start + count))
+        if not match:
+            continue
+        for side, start, count in (("LEFT", *match.group(1, 2)), ("RIGHT", *match.group(3, 4))):
+            if files.get(side):
+                start, count = int(start), int(count or 1)
+                lines[side].setdefault(files[side], set()).update(range(start, start + count))
     return lines
 
 
-def anchor_warnings(warnings, changed_lines, schema_dir=SCHEMA_DIR):
-    """Set the file and line of the *warnings* raised by a line of *changed_lines* (file -> set of lines)."""
+def anchor_warnings(warnings, changed_lines, base_dir=None, head_dir=SCHEMA_DIR):
+    """Set the file and line of the *warnings* raised by a line of *changed_lines* (see diff_lines).
+
+    A removed node is found in the schemas of the merge base, extracted to *base_dir*, the others in *head_dir*.
+    """
     for warning in warnings:
-        location = warning_location(warning, schema_dir)
-        if location and location[1] in changed_lines.get(location[0], ()):
-            warning.file, warning.line = location
+        schema_dir = base_dir if warning.side == "LEFT" else head_dir
+        location = schema_dir and warning_location(warning, schema_dir)
+        if not location:
+            continue
+        file = os.path.join(SCHEMA_DIR, location[0])
+        if location[1] in changed_lines[warning.side].get(file, ()):
+            warning.file, warning.line = file, location[1]
 
 
 def review_comment_body(warning):
-    return (
-        f"{_COMMENT_MARKER.format(warning.id)}\n"
-        "> [!WARNING]\n> **Config schema review**: " + "\n> ".join(warning.message.splitlines())
+    return f"{_COMMENT_MARKER.format(warning.id)}\n" "> [!WARNING]\n> **Config schema review**: " + "\n> ".join(
+        warning.message.splitlines()
     )
 
 
 def review_comments(warnings):
     """Return the review comments to post for the *warnings* anchored on a line of the PR diff."""
-    return [{"id": w.id, "path": w.file, "line": w.line, "body": review_comment_body(w)} for w in warnings if w.line]
+    return [
+        {"id": w.id, "path": w.file, "line": w.line, "side": w.side, "body": review_comment_body(w)}
+        for w in warnings
+        if w.line
+    ]
 
 
 def _value(value):
@@ -351,12 +406,12 @@ def review(ctx, report_file="", comments_file="", baseline_ref=""):
         else:
             changes = compare_schemas(load_schemas(base_dir), load_schemas(SCHEMA_DIR))
 
-    warnings = review_warnings(changes)
-    if comments_file:
-        diff = ctx.run(f"git diff --no-color --no-ext-diff -U3 {baseline_ref} -- {SCHEMA_DIR}", hide=True).stdout
-        anchor_warnings(warnings, diff_lines(diff))
-        with open(comments_file, "w") as f:
-            json.dump(review_comments(warnings), f, indent=2)
+        warnings = review_warnings(changes)
+        if comments_file:
+            diff = ctx.run(f"git diff --no-color --no-ext-diff -U3 {baseline_ref} -- {SCHEMA_DIR}", hide=True).stdout
+            anchor_warnings(warnings, diff_lines(diff), base_dir)
+            with open(comments_file, "w") as f:
+                json.dump(review_comments(warnings), f, indent=2)
 
     body = render_report(changes, warnings, baseline_ref)
     print(body or f"No config schema change to report against the merge base {baseline_ref}")
@@ -406,7 +461,12 @@ def post_review_comments(_, comments_file, pr_id=0):
     failed = 0
     for comment in comments:
         old = posted.pop(comment["id"], None)
-        if old and old.path == comment["path"] and old.raw_data.get("line") == comment["line"]:
+        if (
+            old
+            and old.path == comment["path"]
+            and old.raw_data.get("line") == comment["line"]
+            and old.raw_data.get("side") == comment["side"]
+        ):
             if old.body != comment["body"]:
                 old.edit(comment["body"])
             continue
@@ -414,7 +474,9 @@ def post_review_comments(_, comments_file, pr_id=0):
             # Outdated, or on another line now.
             old.delete()
         try:
-            pr.create_review_comment(comment["body"], commit, comment["path"], line=comment["line"], side="RIGHT")
+            pr.create_review_comment(
+                comment["body"], commit, comment["path"], line=comment["line"], side=comment["side"]
+            )
         except GithubException as e:
             failed += 1
             print(f"Could not comment on {comment['path']} line {comment['line']}: {e}")
