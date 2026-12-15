@@ -37,7 +37,8 @@ type ObserverMetadata struct {
 	TotalAnomalyPeriods int      `json:"total_anomaly_periods"`
 	// TotalDetectorAnomalies is present when detector output recording was requested.
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
-	// GitCommit is the Git commit SHA stamped into the testbench binary at build time.
+	// GitCommit is the Git commit SHA stamped into the testbench binary at build time
+	// (suffixed with "-dirty" for local builds with uncommitted changes).
 	GitCommit string `json:"git_commit,omitempty"`
 	// EffectiveConfig is the complete, directly runnable --config snapshot
 	// capturing every Observer and replay setting that produced this output.

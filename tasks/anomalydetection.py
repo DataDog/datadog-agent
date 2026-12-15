@@ -103,6 +103,9 @@ def _build_testbench(ctx, *, env: dict[str, str] | None = None):
         result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
         if result and result.ok:
             commit = result.stdout.strip()
+            status = ctx.run("git status --porcelain", hide=True, warn=True)
+            if commit and status and status.ok and status.stdout.strip():
+                commit = f"{commit}-dirty"
     cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
     if commit:
         cmd.extend(["-ldflags", f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}"])
