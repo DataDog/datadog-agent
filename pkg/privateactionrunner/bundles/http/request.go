@@ -8,6 +8,7 @@ package com_datadoghq_http
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/httpclient"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
@@ -77,6 +79,8 @@ type RequestInputs struct {
 	ErrorOnStatus           []string        `json:"errorOnStatus,omitempty"`
 	ResponseParsing         *string         `json:"responseParsing,omitempty"`
 	ResponseEncoding        *string         `json:"responseEncoding,omitempty"`
+	// EncryptResponseTo seals the response body to this key, for responses that carry secrets.
+	EncryptResponseTo *encryptioncontext.ResponseKey `json:"encryptResponseTo,omitempty"`
 }
 
 var allowedVerbs = []string{
@@ -102,9 +106,11 @@ func normalizeVerb(verb string) (string, error) {
 }
 
 type RequestOutputs struct {
-	Status  int         `json:"status"`
-	Body    interface{} `json:"body,omitempty"`
-	Headers http.Header `json:"headers"`
+	Status        int         `json:"status"`
+	Body          interface{} `json:"body,omitempty"`
+	Headers       http.Header `json:"headers"`
+	EncryptedBody string      `json:"encryptedBody,omitempty"`
+	BodyTruncated bool        `json:"bodyTruncated,omitempty"`
 }
 
 func (h *Handler) Run(
@@ -119,6 +125,13 @@ func (h *Handler) Run(
 	verb, err := normalizeVerb(inputs.Verb)
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, err.Error())
+	}
+	var responseKey hpke.PublicKey
+	if inputs.EncryptResponseTo != nil {
+		if responseKey, err = encryptioncontext.ParseResponseKey(*inputs.EncryptResponseTo); err != nil {
+			e := fmt.Errorf("invalid encryptResponseTo: %w", err)
+			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+		}
 	}
 
 	if err := validateHeaders(inputs.RequestHeaders); err != nil {
@@ -168,7 +181,7 @@ func (h *Handler) Run(
 	// BUILD REQUEST
 	var req *http.Request
 	if body != nil && body != "" {
-		reqBody, err := json.Marshal(body)
+		reqBody, err := encodeRequestBody(body, headers, credential)
 		if err != nil {
 			return nil, util.DefaultActionErrorWithDisplayError(err, "error encoding JSON request body")
 		}
@@ -225,6 +238,9 @@ func (h *Handler) Run(
 			)
 		}
 	}
+	if responseKey != nil {
+		return encryptedRequestOutputs(resp, responseKey)
+	}
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, util.DefaultActionError(errors.New("failed to read response body"))
@@ -251,6 +267,43 @@ func (h *Handler) Run(
 		Status:  resp.StatusCode,
 		Body:    parsedBody,
 		Headers: resp.Header,
+	}
+	return output, nil
+}
+
+// encodeRequestBody sends a form body as is: JSON-encoding it would quote it.
+func encodeRequestBody(body interface{}, headers map[string]string, credential *privateconnection.PrivateCredentials) ([]byte, error) {
+	if text, ok := body.(string); ok {
+		contentType := headers["Content-Type"]
+		if contentType == "" && credential != nil {
+			contentType = credential.HttpDetails.Body.ContentType
+		}
+		if isFormURLEncoded(contentType) {
+			headers["Content-Type"] = contentType
+			return []byte(text), nil
+		}
+	}
+	return json.Marshal(body)
+}
+
+// encryptedRequestOutputs returns the response for every status, its body sealed, so no part of
+// it reaches Datadog in plain text, error messages included.
+func encryptedRequestOutputs(resp *http.Response, responseKey hpke.PublicKey) (*RequestOutputs, error) {
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxRawResponseBodyBytes+1))
+	if err != nil {
+		return nil, util.DefaultActionError(errors.New("failed to read response body"))
+	}
+	truncated := len(respBody) > MaxRawResponseBodyBytes
+	if truncated {
+		respBody = respBody[:MaxRawResponseBodyBytes]
+	}
+	headers := resp.Header.Clone()
+	for name := range rawStrippedResponseHeaders {
+		headers.Del(name)
+	}
+	output := &RequestOutputs{Status: resp.StatusCode, Headers: headers, BodyTruncated: truncated}
+	if output.EncryptedBody, err = encryptioncontext.SealResponse(responseKey, respBody); err != nil {
+		return nil, util.DefaultActionError(err)
 	}
 	return output, nil
 }

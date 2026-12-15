@@ -31,6 +31,7 @@ dd_agent_go_test(
         "basic_runner_credential_smoke_test.go",
         "helper_test.go",
         "raw_request_test.go",
+        "request_encrypt_response_test.go",
         "request_test.go",
     ],
     embed = [":http"],

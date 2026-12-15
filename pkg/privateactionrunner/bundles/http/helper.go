@@ -142,7 +142,11 @@ func buildBody(
 				inputContentType,
 				credentialContentType)
 		}
-		evalBodyFromConnection, err := EvaluateVariable(credentials, credentialBody)
+		evaluate := EvaluateVariable
+		if isFormURLEncoded(credentialContentType) {
+			evaluate = evaluateFormVariable
+		}
+		evalBodyFromConnection, err := evaluate(credentials, credentialBody)
 		if err != nil {
 			return nil, err
 		}
@@ -446,6 +450,29 @@ func EvaluateVariable(
 		return "", err
 	}
 	return rendered, nil
+}
+
+// evaluateFormVariable renders a form body defined in the connection, escaping each token value so
+// a value can't add or change form fields.
+func evaluateFormVariable(
+	credential *privateconnection.PrivateCredentials,
+	value string,
+) (string, error) {
+	contextMap := prepContextMap(credential)
+	if credential != nil {
+		for _, t := range credential.Tokens {
+			contextMap[t.Name] = url.QueryEscape(t.Value)
+		}
+	}
+	template, err := tmpl.Parse(value)
+	if err != nil {
+		return "", err
+	}
+	return template.Render(contextMap)
+}
+
+func isFormURLEncoded(contentType string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "application/x-www-form-urlencoded")
 }
 
 func prepContextMap(credential *privateconnection.PrivateCredentials) map[string]interface{} {
