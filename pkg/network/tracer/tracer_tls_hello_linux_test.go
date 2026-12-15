@@ -215,6 +215,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	tls12CipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)
 	leakedGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, leakedKeyExchangeGroup)
 	leakedAlertTag := fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, leakedAlertDescription)
+	leakedOfferedGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSClientOfferedGroup, 0x11EC)
 	ssl30CipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, ssl30CipherSuite)
 	offeredSSL30 := ddtls.ClientVersionTags[ddtls.VersionSSL30]
 	offeredTLS10 := ddtls.ClientVersionTags[tls.VersionTLS10]
@@ -437,7 +438,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The first connection's tags entry leaks, so the second one, on the same 5-tuple, finds it.
 			name:     "Tuple-Reuse-Leaked-Tags",
 			run:      func(t *testing.T) uint16 { return reuseTupleAfterLeak(t, tr, nil) },
-			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12, offeredTLS10, offeredTLS11, tls12CipherTag, leakedGroupTag, leakedAlertTag}, cipherPresent),
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12, offeredTLS10, offeredTLS11, tls12CipherTag, leakedGroupTag, leakedAlertTag, leakedOfferedGroupTag}, cipherPresent),
 		},
 		{
 			// A TLS 1.2 handshake has no key_share, so only the new ClientHello can clear the leaked group.
@@ -445,7 +446,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run: func(t *testing.T) uint16 {
 				return reuseTupleAfterLeakVersions(t, tr, nil, tls.VersionTLS13, tls.VersionTLS12)
 			},
-			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, offeredTLS13, offeredTLS10, offeredTLS11, leakedGroupTag, leakedAlertTag}, cipherPresent),
+			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{chosenTLS13, offeredTLS13, offeredTLS10, offeredTLS11, leakedGroupTag, leakedAlertTag, leakedOfferedGroupTag}, cipherPresent),
 		},
 		{
 			// Another view of the same handshake, such as a NAT'd tuple's, has fewer tags: the connection keeps its own.
@@ -1332,11 +1333,23 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:  &helloParsedCounter,
 		},
 		{
-			// A malformed hello publishes nothing.
+			// A malformed supported_groups is skipped: the versions are still reported, with no group.
 			name:     "Odd-Supported-Groups-Length",
 			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedGroups, []byte{0x00, 0x03, 0x11, 0xec, 0x00}), supportedVersions)),
-			validate: expectOffered(nil, 0, false),
-			outcome:  &helloMalformedCounter,
+			validate: expectOffered(nil, 0, true),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			name:     "Supported-Groups-List-Past-Extension",
+			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedGroups, []byte{0x00, 0x04, 0x11, 0xec}), supportedVersions)),
+			validate: expectOffered(nil, 0, true),
+			outcome:  &helloParsedCounter,
+		},
+		{
+			name:     "Supported-Groups-Shorter-Than-Length",
+			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedGroups, []byte{0x00}), supportedVersions)),
+			validate: expectOffered(nil, 0, true),
+			outcome:  &helloParsedCounter,
 		},
 		{
 			// The list continues in the next packet, so none of its groups is reported, not even the first one, which
@@ -2020,7 +2033,8 @@ func reuseTupleAfterLeak(t *testing.T, tr *Tracer, leakedStack *netebpf.Protocol
 }
 
 // reuseTupleAfterLeakVersions is reuseTupleAfterLeak with the first and second connections negotiating first and
-// second. The leaked entry also gets leakedKeyExchangeGroup and leakedAlertDescription.
+// second. The leaked entry also gets leakedKeyExchangeGroup, leakedAlertDescription and X25519MLKEM768 as an offered
+// group.
 func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.ProtocolStack, first, second uint16) uint16 {
 	addr := startTLSServerWithConfig(t, tls.VersionTLS12, func(cfg *tls.Config) {
 		cfg.MaxVersion = tls.VersionTLS13
@@ -2059,6 +2073,8 @@ func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.
 			InsecureSkipVerify:     true,
 			SessionTicketsDisabled: true,
 			CipherSuites:           []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256},
+			// Classical groups only, so a post-quantum group offered can only come from the leaked entry
+			CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
 		})
 		require.NoError(t, tlsConn.Handshake())
 		return conn.(*net.TCPConn)
@@ -2078,6 +2094,7 @@ func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.
 	leaked.Info.Offered_versions |= ddtls.OfferedTLSVersion10 | ddtls.OfferedTLSVersion11
 	leaked.Info.Key_exchange_group = leakedKeyExchangeGroup
 	leaked.Info.Alert_description = leakedAlertDescription
+	leaked.Info.Offered_pq_groups = ddtls.OfferedPQGroupX25519MLKEM768
 
 	// Close with a reset, so neither end lingers in TIME_WAIT and the 5-tuple can be reused at once.
 	require.NoError(t, firstConn.SetLinger(0))
