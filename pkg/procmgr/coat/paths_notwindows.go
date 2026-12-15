@@ -26,12 +26,16 @@ func procmgrConfigPath(installRoot, configFile string) string {
 //
 // On Linux the daemon writes to /var/log/datadog/dd-procmgr.log (unless disabled or moved) and
 // stdout goes to the journal on systemd hosts along with supervised process output.
+// On macOS launchd captures stdout and stderr to <install root>/logs/launchd_procmgr.log.
 //
 // The journal is named as a command to run rather than collected into the flare on purpose. The
 // provider runs inside the core agent, which systemd starts as User=dd-agent, and packaging does
 // not put that user in systemd-journal or adm. Collecting it here would usually yield an empty file
 // or a permission error, which misleads a reader as surely as a path that does not exist.
 func daemonLogLocation() string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(agentInstallRoot(), "logs", "launchd_procmgr.log") + " (captured by launchd)"
+	}
 	const journal = "the journal, via: journalctl -u datadog-agent-procmgr (or -exp for the experiment unit)"
 	if runtime.GOOS != "linux" {
 		return journal

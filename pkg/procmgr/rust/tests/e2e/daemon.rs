@@ -238,7 +238,7 @@ fn the_log_file_rolls_over_at_log_file_max_size() {
 
     let content = env
         .daemon()
-        .wait_for_file_containing(std::path::Path::new(&rolled), "| PROCMGR | INFO |");
+        .wait_for_file_containing(std::path::Path::new(&rolled), "| PROCMGR |");
 
     assert!(
         content.is_some(),

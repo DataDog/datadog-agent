@@ -62,7 +62,8 @@ struct LogFile {
     rotation: Option<Rotation>,
 }
 
-/// Opens `path` for appending, refusing symlinks, FIFOs (`O_NONBLOCK`), and non-regular or multi-linked files.
+/// Opens `path` for appending, refusing symlinks, FIFOs (`O_NONBLOCK`), controlling-tty
+/// acquisition (`O_NOCTTY`), and non-regular or multi-linked files.
 #[cfg(unix)]
 fn open_append(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -70,7 +71,7 @@ fn open_append(path: &Path) -> std::io::Result<File> {
     let file = OpenOptions::new()
         .append(true)
         .create(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)?;
     confirm_named(&file, path)?;
     Ok(file)
@@ -160,19 +161,20 @@ impl LogFile {
     fn ensure_named(&mut self) {}
 
     fn write(&mut self, bytes: &[u8]) -> bool {
-        if let Some(rotation) = self.rotation
-            && rotation.max_size > 0
-            && self.size > 0
-            && self.size.saturating_add(bytes.len() as u64) > rotation.max_size
-        {
-            self.rotate(rotation);
-        }
         self.ensure_named();
         if self.file.is_none() {
             self.file = open_append(&self.path).ok();
             if let Some(file) = self.file.as_ref() {
                 self.size = file.metadata().map_or(0, |m| m.len());
             }
+        }
+        if self.file.is_some()
+            && let Some(rotation) = self.rotation
+            && rotation.max_size > 0
+            && self.size > 0
+            && self.size.saturating_add(bytes.len() as u64) > rotation.max_size
+        {
+            self.rotate(rotation);
         }
         if let Some(file) = self.file.as_mut()
             && file.write_all(bytes).is_ok()
@@ -684,7 +686,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn test_a_symlink_planted_before_a_roll_is_moved_aside_not_followed() {
+    fn test_a_symlink_planted_before_a_roll_is_refused_and_not_rolled() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dd.log");
         let target = dir.path().join("target");
@@ -698,10 +700,70 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
 
-        assert!(file.write(b"after\n"));
+        assert!(!file.write(b"after\n"));
 
         assert_eq!(std::fs::read(&target).unwrap(), b"untouched\n");
-        assert_eq!(std::fs::read(&path).unwrap(), b"after\n");
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "planted symlink must stay refused rather than being promoted to .1"
+        );
+        assert!(
+            std::fs::symlink_metadata(numbered(&path, 1)).is_err(),
+            "planted symlink must not be moved into the rolled log set"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_external_replacement_with_empty_file_before_roll_preserves_existing_roll() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let roll1 = numbered(&path, 1);
+        std::fs::write(&roll1, b"previous roll\n").unwrap();
+        let rotation = Some(Rotation {
+            max_size: 10,
+            max_rolls: 1,
+        });
+        let mut file = LogFile::open(path.clone(), rotation).unwrap();
+        assert!(file.write(b"0123456789"));
+        // Simulate the live file being replaced by a fresh empty one, as an external rotator leaves it.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"").unwrap();
+
+        assert!(file.write(b"fresh\n"));
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"fresh\n");
+        assert_eq!(
+            std::fs::read(&roll1).unwrap(),
+            b"previous roll\n",
+            "reopening the fresh 0-byte file must reset size instead of rolling it over .1"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_external_removal_before_roll_recreates_empty_file_with_reset_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dd.log");
+        let rotation = Some(Rotation {
+            max_size: 10,
+            max_rolls: 1,
+        });
+        let mut file = LogFile::open(path.clone(), rotation).unwrap();
+        assert!(file.write(b"0123456789"));
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(file.write(b"12345"));
+        assert!(file.write(b"67890"));
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"1234567890");
+        assert!(
+            std::fs::symlink_metadata(numbered(&path, 1)).is_err(),
+            "recreated file starts at size 0 and must not roll prematurely"
+        );
     }
 
     #[cfg(unix)]
