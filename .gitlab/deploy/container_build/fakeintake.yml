@@ -27,5 +27,28 @@ docker_sign_fakeintake:
   variables:
     TARGET: !reference [docker_build_fakeintake, variables, TARGET]
   script:
-    - DIGEST=$(crane digest ${TARGET})
-    - ddsign sign ${TARGET}@${DIGEST}
+    # Sign both the OCI image index root and every per-arch child platform
+    # manifest; artifact-gateway verifies ddsign provenance on each child.
+    - |
+      set -euo pipefail
+      TARGET_REPO="${TARGET%:*}"
+      INDEX_DIGEST="$(crane digest "${TARGET}")"
+      INDEX_MANIFEST="$(crane manifest "${TARGET_REPO}@${INDEX_DIGEST}")"
+      RAW_CHILD_DIGESTS="$(jq -r '.manifests // empty | map(select(.platform.architecture != "unknown") | .digest) | .[]' <<<"${INDEX_MANIFEST}")"
+      CHILD_DIGESTS=()
+      while IFS= read -r digest; do
+        [[ -n "${digest}" ]] || continue
+        if [[ "${digest}" != sha256:* ]]; then
+          echo "Invalid child manifest digest in ${TARGET}@${INDEX_DIGEST}: ${digest}" >&2
+          exit 1
+        fi
+        CHILD_DIGESTS+=("${digest}")
+      done <<<"${RAW_CHILD_DIGESTS}"
+      if [[ ${#CHILD_DIGESTS[@]} -eq 0 ]]; then
+        echo "No child platform manifests found in ${TARGET}@${INDEX_DIGEST}" >&2
+        exit 1
+      fi
+      ddsign sign "${TARGET}@${INDEX_DIGEST}"
+      for digest in "${CHILD_DIGESTS[@]}"; do
+        ddsign sign "${TARGET_REPO}@${digest}"
+      done
