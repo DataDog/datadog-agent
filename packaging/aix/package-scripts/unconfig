@@ -30,4 +30,12 @@ rm -f /opt/datadog-agent/.profile 2>/dev/null || true
 rm -f /usr/bin/datadog-agent 2>/dev/null || true
 # Python stdlib __pycache__ .pyc files created at runtime (not in package).
 find /opt/datadog-agent -name "*.pyc" -type f -exec rm -f {} \; 2>/dev/null || true
+# Remove payload files extracted by postinst (untracked by installp).
+SPACEFILES_LIST=/opt/datadog-agent/embedded/share/installp/space-files.txt
+if [ -f "$SPACEFILES_LIST" ]; then
+    # Reverse order: contents before their parent directories.
+    awk '{l[NR]=$0} END{for(i=NR;i>=1;i--) print l[i]}' "$SPACEFILES_LIST" | while IFS= read -r f; do
+        rm -f "$f" 2>/dev/null || rmdir "$f" 2>/dev/null || true
+    done
+fi
 rm -rf /opt/datadog-agent/run 2>/dev/null || true

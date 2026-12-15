@@ -116,6 +116,15 @@ mkitab "datadog-agent:2:once:startsrc -g datadog-agent >/dev/console 2>&1"
 # owned by the base AIX filesets, not this package.
 ln -sf /opt/datadog-agent/bin/agent/agent /usr/bin/datadog-agent 2>/dev/null || true
 
+# Extract the payload of space/paren-named files (see package.sh) — installp
+# can't track them, and Python source builds fail without them (jaraco reads
+# setuptools' "Lorem ipsum.txt" at import time).
+SPACEFILES_TAR=/opt/datadog-agent/embedded/share/installp/space-files.tar
+if [ -f "$SPACEFILES_TAR" ] && ! (cd / && tar -xf "$SPACEFILES_TAR"); then
+    echo "datadog-agent: failed to extract $SPACEFILES_TAR" >&2
+    exit 1
+fi
+
 # Compile Python bytecode.
 # LIBPATH must include the embedded Python libs; the installp shell context does not
 # set LIBPATH, so we set it explicitly here.

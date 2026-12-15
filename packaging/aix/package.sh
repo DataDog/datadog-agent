@@ -87,12 +87,55 @@ log "Generating gen.template with VRMF=${AGENT_VRMF}"
 
 FILELIST="$BUILD_DIR/.pkg_filelist.tmp"
 : > "$FILELIST"
+
+# ─── Step 2a: Payload for paths installp cannot represent ─────────────────────
+# mkinstallp splits file-list lines on whitespace, so files with spaces/parens
+# in their names can't be tracked — but they're load-bearing (setuptools' vendored
+# "Lorem ipsum.txt" is read at import time). Ship them as a tar payload that
+# postinst extracts; prerm/unconfig remove them via the manifest since installp
+# doesn't track them. Payload and manifest have space-free names, so the find
+# walk below includes them like any other file.
+
+SPACEFILES_DIR="$STAGING/opt/datadog-agent/embedded/share/installp"
+SPACEFILES_LIST="$SPACEFILES_DIR/space-files.txt"
+SPACEFILES_TAR="$SPACEFILES_DIR/space-files.tar"
+EXCLUDED="$BUILD_DIR/.pkg_excluded.tmp"
+: > "$EXCLUDED"
 for pkg_dir in opt/datadog-agent etc/datadog-agent var/log/datadog var/run/datadog; do
     if [ -d "$STAGING/$pkg_dir" ]; then
-        # Filter out paths with spaces or parentheses: AIX mkinstallp splits USRFiles lines
-        # on whitespace, so filenames containing spaces cause checksum errors and are skipped.
-        # Files like "Lorem ipsum.txt" and "launcher manifest.xml" (setuptools vendor docs)
-        # are documentation only and not needed at runtime.
+        find "$STAGING/$pkg_dir" -print | sed "s|^$STAGING/||" | grep '[ ()]' >> "$EXCLUDED" || true
+    fi
+done
+
+if [ -s "$EXCLUDED" ]; then
+    log "Packaging $(wc -l < "$EXCLUDED" | tr -d ' ') space/paren-named files via postinst payload:"
+    sed 's/^/  /' "$EXCLUDED" >&2
+    mkdir -p "$SPACEFILES_DIR"
+    # Manifest of installed (absolute) paths; prerm/unconfig use it for removal.
+    sed 's|^|/|' "$EXCLUDED" > "$SPACEFILES_LIST"
+    # Create the tar with the embedded Python: AIX tar has no files-from option
+    # and rejects PAX headers, so force plain ustar via tarfile.
+    SPACEFILES_TAR="$SPACEFILES_TAR" STAGING="$STAGING" EXCLUDED="$EXCLUDED" \
+        "$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" - <<'PYEOF'
+import os
+import tarfile
+
+with open(os.environ["EXCLUDED"]) as f:
+    paths = [line.rstrip("\n") for line in f if line.strip()]
+with tarfile.open(os.environ["SPACEFILES_TAR"], "w", format=tarfile.USTAR_FORMAT) as tar:
+    for path in paths:
+        # find already enumerates every path; don't recurse into directories.
+        tar.add(os.path.join(os.environ["STAGING"], path), arcname=path, recursive=False)
+PYEOF
+else
+    log "No space/paren-named files to payload"
+    # Remove any stale payload from a previous package.sh run.
+    rm -f "$SPACEFILES_LIST" "$SPACEFILES_TAR"
+fi
+
+for pkg_dir in opt/datadog-agent etc/datadog-agent var/log/datadog var/run/datadog; do
+    if [ -d "$STAGING/$pkg_dir" ]; then
+        # Paths with spaces or parentheses are shipped via the payload above.
         find "$STAGING/$pkg_dir" -print | sed "s|^$STAGING||" | grep -v '[ ()]' >> "$FILELIST"
     fi
 done
