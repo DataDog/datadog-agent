@@ -673,7 +673,7 @@ func TestRefreshCertTimestamp(t *testing.T) {
 
 	before, err := ddebpf.NowNanoseconds()
 	require.NoError(t, err)
-	require.NoError(t, tr.refreshCertTimestamp(7))
+	require.NoError(t, tr.refreshCertTimestamp(7, false))
 	after, err := ddebpf.NowNanoseconds()
 	require.NoError(t, err)
 
@@ -684,5 +684,5 @@ func TestRefreshCertTimestamp(t *testing.T) {
 	assert.LessOrEqual(t, lastSeen, uint64(after))
 
 	// a tracer without the map, as when cert collection is off, does nothing
-	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7))
+	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7, false))
 }
