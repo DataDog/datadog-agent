@@ -1003,6 +1003,19 @@ func (r *Resolver) ready() bool {
 	}
 }
 
+// forwardUnforwarded triggers the forwarding of the cached data sbom acquired,
+// if it holds packages no forward copied yet. The workload that scanned the
+// data may have stopped before its first forward, and a replay skips the data
+// until one. Must be called with sbom.Lock() already held.
+func (r *Resolver) forwardUnforwarded(sbom *SBOM) {
+	sbom.data.mu.RLock()
+	unforwarded := len(sbom.data.packages) > 0 && !sbom.data.forwarded
+	sbom.data.mu.RUnlock()
+	if unforwarded {
+		r.triggerForwarding(sbom)
+	}
+}
+
 // forward hands the current SBOM data with LastAccess to the listeners, which
 // send it to the remote collector. The core agent keeps the report until the
 // SBOM it enriches is ready. It returns at once for a stopped SBOM, and waits
@@ -1468,6 +1481,7 @@ func (r *Resolver) analyzeWorkload(sb *SBOM) error {
 
 		r.removePendingScan(sb.ContainerID)
 		r.processPendingFileEvents(sb)
+		r.forwardUnforwarded(sb)
 
 		return nil
 	}
@@ -1920,6 +1934,7 @@ func (r *Resolver) queueWorkload(sbom *SBOM) {
 		// file accesses are queued from the moment a container ID resolves, which
 		// happens before the workload selector that got us here.
 		r.processPendingFileEvents(sbom)
+		r.forwardUnforwarded(sbom)
 
 		return
 	}

@@ -3510,6 +3510,78 @@ func TestReplayWaitsForTheFirstHostForward(t *testing.T) {
 	}
 }
 
+// TestCacheHitForwardsUnforwardedData checks that a workload that takes cached
+// data no forward copied yet, as that of a workload that stopped before its
+// first forward, forwards it with no access of its own, so that the replays
+// after hand it over, and that a workload that takes forwarded data leaves its
+// forwards to its accesses.
+func TestCacheHitForwardsUnforwardedData(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		admit func(*testing.T, *Resolver, *SBOM)
+	}{
+		{"queued", func(_ *testing.T, r *Resolver, sbom *SBOM) { r.queueWorkload(sbom) }},
+		{"analyzed", func(t *testing.T, r *Resolver, sbom *SBOM) {
+			if err := r.analyzeWorkload(sbom); err != nil {
+				t.Fatalf("analyzeWorkload: %v", err)
+			}
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newScanResolver(t)
+				r.cfg.SBOMResolverForwardInterval = 10 * time.Millisecond
+				reports := make(chan *sbompkg.ScanResult, 1)
+				if err := r.RegisterListener(SBOMComputed, func(result *sbompkg.ScanResult) {
+					select {
+					case reports <- result:
+					default:
+					}
+				}); err != nil {
+					t.Fatalf("RegisterListener: %v", err)
+				}
+				scan := func() *Data {
+					return newData([]sbomtypes.PackageWithInstalledFiles{{
+						Package:        sbomtypes.Package{Name: "shadow-utils"},
+						InstalledFiles: []string{"/usr/bin/su"},
+					}}, false)
+				}
+
+				r.dataCache.unused.Add("image:tag", scan())
+				sbom := r.newSBOM("container-id", nil, "image:tag")
+				t.Cleanup(sbom.stop)
+				tt.admit(t, r, sbom)
+
+				select {
+				case report := <-reports:
+					if report.RequestID != "container-id" {
+						t.Errorf("forwarded %q, want container-id", report.RequestID)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("the unforwarded cached data was not forwarded")
+				}
+				replayed := 0
+				if err := r.Replay(func(*sbompkg.ScanResult) { replayed++ }, func() error { return nil }); err != nil {
+					t.Fatalf("Replay: %v", err)
+				}
+				if replayed != 1 {
+					t.Errorf("replay after the forward handed over %d reports, want 1", replayed)
+				}
+
+				forwarded := scan()
+				forwarded.forwarded = true
+				r.dataCache.unused.Add("other:tag", forwarded)
+				replica := r.newSBOM("replica-id", nil, "other:tag")
+				t.Cleanup(replica.stop)
+				tt.admit(t, r, replica)
+				if replica.forwarder != nil {
+					t.Errorf("a workload that took forwarded data scheduled a forward with no access")
+				}
+			})
+		})
+	}
+}
+
 // TestReplayStopsOnFlushError checks that a replay stops at the first report
 // that its stream fails to send.
 func TestReplayStopsOnFlushError(t *testing.T) {
