@@ -126,7 +126,8 @@ func createProcessKey(p *Process) processCacheKey {
 }
 
 // ScrubProcessCommand uses a cache memory to avoid scrubbing already known
-// process' cmdlines
+// process' cmdlines. On Linux, a command line of several arguments keeps them,
+// scrubbed argument by argument.
 func (ds *DataScrubber) ScrubProcessCommand(p *Process) []string {
 	if ds.StripAllArguments {
 		return ds.stripArguments(p.Cmdline)
@@ -139,7 +140,11 @@ func (ds *DataScrubber) ScrubProcessCommand(p *Process) []string {
 	pKey := createProcessKey(p)
 	if _, ok := ds.seenProcess[pKey]; !ok {
 		ds.seenProcess[pKey] = struct{}{}
-		if scrubbed, changed := ds.ScrubCommand(p.Cmdline); changed {
+		scrub := ds.ScrubCommand
+		if exactArguments && len(p.Cmdline) > 1 {
+			scrub = ds.scrubArgs
+		}
+		if scrubbed, changed := scrub(p.Cmdline); changed {
 			ds.scrubbedCmdlines[pKey] = scrubbed
 		}
 	}
