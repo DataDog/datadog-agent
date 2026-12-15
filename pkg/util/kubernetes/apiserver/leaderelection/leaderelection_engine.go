@@ -36,7 +36,6 @@ import (
 
 const (
 	podDeletionCostAnnotation = "controller.kubernetes.io/pod-deletion-cost"
-	leaderPodDeletionCost     = "1000"
 
 	podDeletionCostResetTimeout = 2 * time.Second
 )
@@ -170,7 +169,7 @@ func (le *LeaderEngine) newElection() (*ld.LeaderElector, error) {
 			le.reportLeaderMetric(true)
 			le.notify() // current process gained leadership
 			log.Infof("Started leading as %q...", le.HolderIdentity)
-			le.setPodDeletionCost(leadingCtx, true)
+			le.queuePodDeletionCost(leadingCtx, true)
 		},
 		// OnStoppedLeading shouldn't be called unless the election is lost. This could happen if
 		// we lose connection to the apiserver for the duration of the lease.
@@ -233,9 +232,27 @@ func (le *LeaderEngine) onStoppedLeading() {
 	le.notify() // current process lost leadership
 	log.Infof("Stopped leading %q", le.HolderIdentity)
 	// Also runs on shutdown: the container may restart in the same pod as a follower.
-	ctx, cancel := context.WithTimeout(context.Background(), podDeletionCostResetTimeout)
-	defer cancel()
-	le.setPodDeletionCost(ctx, false)
+	le.queuePodDeletionCost(context.Background(), false)
+}
+
+func (le *LeaderEngine) queuePodDeletionCost(ctx context.Context, leader bool) {
+	if !pkgconfigsetup.Datadog().GetBool("leader_election_set_pod_deletion_cost") {
+		return
+	}
+	le.podCostMutex.Lock()
+	previous := le.podCostDone
+	done := make(chan struct{})
+	le.podCostDone = done
+	le.podCostMutex.Unlock()
+	go func() {
+		defer close(done)
+		if previous != nil {
+			<-previous
+		}
+		ctx, cancel := context.WithTimeout(ctx, podDeletionCostResetTimeout)
+		defer cancel()
+		le.setPodDeletionCost(ctx, leader)
+	}()
 }
 
 // setPodDeletionCost marks the leader pod with a high pod-deletion-cost so that a ReplicaSet
@@ -247,7 +264,21 @@ func (le *LeaderEngine) setPodDeletionCost(ctx context.Context, leader bool) {
 	}
 	value := "null"
 	if leader {
-		value = strconv.Quote(leaderPodDeletionCost)
+		lock, err := newReleaseLock(le.lockType, le.LeaderNamespace, le.LeaseName, le.coreClient, le.coordClient, rl.ResourceLockConfig{Identity: le.HolderIdentity})
+		if err != nil {
+			log.Warnf("Could not read leader election record: %v", err)
+			return
+		}
+		record, _, err := lock.Get(ctx)
+		if err != nil || record.HolderIdentity != le.HolderIdentity {
+			log.Warnf("Could not confirm leader election record for %s: %v", le.HolderIdentity, err)
+			return
+		}
+		if record.LeaderTransitions < 0 || int64(record.LeaderTransitions) >= 2147483647 {
+			log.Warnf("Cannot derive pod deletion cost from leader transitions %d", record.LeaderTransitions)
+			return
+		}
+		value = strconv.Quote(strconv.FormatInt(int64(record.LeaderTransitions)+1, 10))
 	}
 	patch := fmt.Sprintf(`{"metadata":{"annotations":{%q:%s}}}`, podDeletionCostAnnotation, value)
 	ns := namespace.GetMyNamespace()

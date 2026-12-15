@@ -68,6 +68,8 @@ type LeaderEngine struct {
 	coordClient         coordinationv1.CoordinationV1Interface
 	discoveryClient     discv1typed.DiscoveryV1Interface
 	ServiceName         string
+	podCostMutex        sync.Mutex
+	podCostDone         <-chan struct{}
 	leaderIdentityMutex sync.RWMutex
 	leaderElector       *leaderelection.LeaderElector
 	lockType            string
