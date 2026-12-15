@@ -1,0 +1,212 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package scoring
+
+import (
+	"fmt"
+	"math"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func makeServices(count int) []string {
+	out := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		out = append(out, fmt.Sprintf("svc-%02d", i))
+	}
+	return out
+}
+
+func TestScoreScopedFaults_BlastRadiusAndHostMaxSeverity(t *testing.T) {
+	services := makeServices(10)
+	baselineStart := int64(1000)
+	disruptionStart := int64(1600)
+	cooldownStart := int64(1900)
+	cooldownEnd := int64(2500)
+
+	// Single-service baseline FP across N=10 yields FP = 0.1.
+	res, err := ScoreScopedFaults(ScopedInput{
+		Services:        services,
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   baselineStart,
+		TimelineEnd:     cooldownEnd,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindService, Service: "svc-00", Timestamp: 1100, HistoricalTimestamp: 1100, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-00", Timestamp: 1160, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedFaults: %v", err)
+	}
+	if res.ServiceCount != 10 || res.BaselineServiceFPs != 1 {
+		t.Fatalf("unexpected counts: %+v", res)
+	}
+	if math.Abs(res.FP-0.1) > 1e-9 || math.Abs(res.TP-1.0) > 1e-5 {
+		t.Fatalf("unexpected TP/FP: %+v", res)
+	}
+	if res.OnsetService != "svc-01" {
+		t.Fatalf("expected onset svc-01, got %q", res.OnsetService)
+	}
+
+	// Host baseline FP with host_max_severity=high elevates all 10 services -> FP = 1.0.
+	hostHighRes, err := ScoreScopedFaults(ScopedInput{
+		Services:        services,
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   baselineStart,
+		TimelineEnd:     cooldownEnd,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindHost, Timestamp: 1100, HistoricalTimestamp: 1100, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindHost, Timestamp: 1160, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("hostHighRes: %v", err)
+	}
+	if hostHighRes.BaselineServiceFPs != 10 || math.Abs(hostHighRes.FP-1.0) > 1e-9 {
+		t.Fatalf("expected 10 baseline FPs / FP=1.0, got %+v", hostHighRes)
+	}
+
+	// Host baseline FP with host_max_severity=medium never reaches High -> FP = 0.0.
+	hostMedRes, err := ScoreScopedFaults(ScopedInput{
+		Services:        services,
+		HostMaxSeverity: SeverityMedium,
+		TimelineStart:   baselineStart,
+		TimelineEnd:     cooldownEnd,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindHost, Timestamp: 1100, HistoricalTimestamp: 1100, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindHost, Timestamp: 1160, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindService, Service: "svc-01", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("hostMedRes: %v", err)
+	}
+	if hostMedRes.BaselineServiceFPs != 0 || math.Abs(hostMedRes.FP-0.0) > 1e-9 {
+		t.Fatalf("expected 0 baseline FPs / FP=0.0, got %+v", hostMedRes)
+	}
+}
+
+func TestBuildEffectiveServiceTimelines_NoDoubleCountOnOverlap(t *testing.T) {
+	timelines := BuildEffectiveServiceTimelines(ScopedInput{
+		Services:        []string{"svc-a", "svc-b"},
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   1000,
+		TimelineEnd:     1500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1100, HistoricalTimestamp: 1090, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindHost, Timestamp: 1120, HistoricalTimestamp: 1110, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1150, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindHost, Timestamp: 1200, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	})
+	if len(timelines) != 2 {
+		t.Fatalf("expected 2 timelines, got %d", len(timelines))
+	}
+	// svc-a stays High continuously from 1100 to 1200 with a single start.
+	if timelines[0].Service != "svc-a" || len(timelines[0].Starts) != 1 {
+		t.Fatalf("unexpected svc-a timeline: %+v", timelines[0])
+	}
+	if timelines[0].Starts[0] != (EffectiveEpisodeStart{TriggerTimestamp: 1100, HistoricalTimestamp: 1090}) {
+		t.Fatalf("unexpected svc-a start: %+v", timelines[0].Starts[0])
+	}
+	if !reflect.DeepEqual(timelines[0].Intervals, []EffectiveInterval{{Start: 1100, End: 1200}}) {
+		t.Fatalf("unexpected svc-a intervals: %+v", timelines[0].Intervals)
+	}
+
+	// Quiet svc-b is included and inherits host High from 1120 to 1200.
+	if timelines[1].Service != "svc-b" || len(timelines[1].Starts) != 1 {
+		t.Fatalf("unexpected svc-b timeline: %+v", timelines[1])
+	}
+	if timelines[1].Starts[0] != (EffectiveEpisodeStart{TriggerTimestamp: 1120, HistoricalTimestamp: 1110}) {
+		t.Fatalf("unexpected svc-b start: %+v", timelines[1].Starts[0])
+	}
+	if !reflect.DeepEqual(timelines[1].Intervals, []EffectiveInterval{{Start: 1120, End: 1200}}) {
+		t.Fatalf("unexpected svc-b intervals: %+v", timelines[1].Intervals)
+	}
+}
+
+func TestScoreScopedFaults_ZeroServicesFallbackAndTimeModes(t *testing.T) {
+	res, err := ScoreScopedFaults(ScopedInput{
+		Services:        nil,
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   1000,
+		TimelineEnd:     2500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindHost, Timestamp: 1630, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindHost, Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	}, 1000, 1600, 1900, 2500, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedFaults: %v", err)
+	}
+	if res.ServiceCount != 1 || res.OnsetService != "_host" || res.OnsetTimestamp != 1600 || math.Abs(res.TP-1.0) > 1e-5 {
+		t.Fatalf("unexpected historical result: %+v", res)
+	}
+
+	trigRes, err := ScoreScopedFaults(ScopedInput{
+		Services:        nil,
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   1000,
+		TimelineEnd:     2500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindHost, Timestamp: 1630, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindHost, Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	}, 1000, 1600, 1900, 2500, 30.0, "trigger")
+	if err != nil {
+		t.Fatalf("ScoreScopedFaults trigger: %v", err)
+	}
+	if trigRes.OnsetTimestamp != 1630 || trigRes.TP >= 1.0 {
+		t.Fatalf("unexpected trigger result: %+v", trigRes)
+	}
+}
+
+func TestScoreScopedNoFaults_WarmupOpenIntervalAndAvgFP(t *testing.T) {
+	start := time.Unix(1000, 0).UTC()
+	end := time.Unix(1600, 0).UTC()
+	episode := HealthyEpisode{
+		Mode:        "healthy-control",
+		Expectation: "healthy",
+		EvaluationWindow: &Window{
+			Start: start.Format(time.RFC3339),
+			End:   end.Format(time.RFC3339),
+		},
+	}
+
+	res, err := ScoreScopedNoFaults(ScopedInput{
+		Services:        []string{"svc-a", "svc-b", "svc-c", "svc-d"},
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   800,
+		TimelineEnd:     1700,
+		Transitions: []ScopedTransition{
+			// Warmup start before 1000, stays open until 1150 -> 150s elevated in window, 0 FP starts.
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 900, HistoricalTimestamp: 900, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1150, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			// In-window FP on svc-b for 60s.
+			{ScopeKind: ScopeKindService, Service: "svc-b", Timestamp: 1200, HistoricalTimestamp: 1200, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-b", Timestamp: 1260, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			// Post-window start filtered.
+			{ScopeKind: ScopeKindService, Service: "svc-c", Timestamp: 1600, HistoricalTimestamp: 1600, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	}, episode, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedNoFaults: %v", err)
+	}
+	if res.ServiceCount != 4 || res.TotalServiceFalsePositives != 1 || math.Abs(res.AvgFalsePositivesPerService-0.25) > 1e-9 {
+		t.Fatalf("unexpected no-fault counts: %+v", res)
+	}
+	if res.NumFilteredWarmup != 1 || res.NumFilteredOutsideScenario != 1 {
+		t.Fatalf("unexpected filter counts: %+v", res)
+	}
+	// Total elevated seconds = 150 + 60 = 210 across 4 * 600 = 2400 service-seconds -> 8.75%.
+	if math.Abs(res.ElevatedServiceTimePct-8.75) > 1e-9 {
+		t.Fatalf("expected 8.75%% elevated, got %.4f", res.ElevatedServiceTimePct)
+	}
+}
