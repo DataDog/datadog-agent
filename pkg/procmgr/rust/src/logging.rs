@@ -590,6 +590,28 @@ mod tests {
     }
 
     #[test]
+    fn parse_errors_do_not_echo_values_from_datadog_yaml() {
+        let _env = config_gate::test_env_guard();
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("datadog.yaml");
+        let secret = "super-secret-api-key-value";
+        std::fs::write(&broken, format!("api_key: !!int {secret}\n")).unwrap();
+
+        let err = crate::agent_yaml::load(&format!("api_key: !!int {secret}\n")).unwrap_err();
+        assert!(
+            !format!("{err:#}").contains(secret),
+            "agent_yaml::load error echoed raw YAML scalar: {err:#}"
+        );
+
+        let (_settings, problems) = resolve(&broken);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            !problems[0].contains(secret),
+            "logging problem echoed raw value from datadog.yaml: {problems:?}"
+        );
+    }
+
+    #[test]
     fn env_overrides_the_file() {
         let _env = config_gate::test_env_guard();
         let dir = tempfile::tempdir().unwrap();
