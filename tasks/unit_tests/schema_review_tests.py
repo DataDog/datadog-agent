@@ -436,14 +436,51 @@ class TestReviewComments(unittest.TestCase):
         self.assertEqual(review.review_comments([removed]), [])
 
 
-def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT"):
-    comment = MagicMock(path=path, raw_data={"line": line, "side": side}, in_reply_to_id=reply)
+def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT", comment_id=0):
+    comment = MagicMock(id=comment_id, path=path, raw_data={"line": line, "side": side}, in_reply_to_id=reply)
     comment.body = body or f"{review._COMMENT_MARKER.format(warning_id)}\nold"
     return comment
 
 
+class TestResolvedCommentIds(unittest.TestCase):
+    def test_first_comments_of_the_resolved_threads_on_every_page(self):
+        def page(threads, cursor=None):
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "nodes": [
+                                    {"isResolved": r, "comments": {"nodes": [{"databaseId": i}] if i else []}}
+                                    for r, i in threads
+                                ],
+                                "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+                            }
+                        }
+                    }
+                }
+            }
+
+        github = MagicMock()
+        github.repo.full_name = "DataDog/datadog-agent"
+        github.graphql.side_effect = [page([(True, 1), (False, 2)], "c1"), page([(True, 3), (True, None)])]
+        self.assertEqual(review.resolved_comment_ids(github, MagicMock(number=7)), {1, 3})
+        queries = [call.args[0] for call in github.graphql.call_args_list]
+        self.assertIn('owner: "DataDog", name: "datadog-agent"', queries[0])
+        self.assertIn("pullRequest(number: 7)", queries[0])
+        self.assertNotIn("after:", queries[0])
+        self.assertIn('after: "c1"', queries[1])
+
+    def test_graphql_errors_fail(self):
+        github = MagicMock()
+        github.repo.full_name = "DataDog/datadog-agent"
+        github.graphql.return_value = {"errors": [{"message": "nope"}]}
+        with self.assertRaises(RuntimeError):
+            review.resolved_comment_ids(github, MagicMock(number=7))
+
+
 class TestPostReviewComments(unittest.TestCase):
-    def post(self, comments, posted, head_sha="sha", pr=None, report_file=""):
+    def post(self, comments, posted, head_sha="sha", pr=None, report_file="", resolved=()):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(comments, f)
         pr = pr or MagicMock()
@@ -454,6 +491,7 @@ class TestPostReviewComments(unittest.TestCase):
         with (
             patch("tasks.libs.ciproviders.github_api.GithubAPI", return_value=github),
             patch.dict(os.environ, {"CI_COMMIT_SHA": "sha"}),
+            patch.object(review, "resolved_comment_ids", return_value=set(resolved)),
         ):
             review.post_review_comments(Context(), f.name, report_file=report_file, pr_id=1)
         return pr
@@ -470,6 +508,30 @@ class TestPostReviewComments(unittest.TestCase):
         old.edit.assert_called_once_with("new")
         old.delete.assert_not_called()
         pr.create_review_comment.assert_not_called()
+
+    def test_resolved_comment_is_kept_when_its_line_moves(self):
+        resolved, unresolved = (
+            posted_comment("x", "f.yaml", None, comment_id=1),
+            posted_comment("y", "f.yaml", 3, comment_id=2),
+        )
+        pr = self.post(
+            [
+                {"id": "x", "path": "f.yaml", "line": 4, "side": "RIGHT", "body": "b"},
+                {"id": "y", "path": "f.yaml", "line": 5, "side": "RIGHT", "body": "b"},
+            ],
+            [resolved, unresolved],
+            resolved={1},
+        )
+        resolved.delete.assert_not_called()
+        resolved.edit.assert_not_called()
+        unresolved.delete.assert_called_once()
+        self.assertEqual(pr.create_review_comment.call_count, 1)
+        self.assertEqual(pr.create_review_comment.call_args.kwargs, {"line": 5, "side": "RIGHT"})
+
+    def test_resolved_comment_of_a_fixed_warning_is_deleted(self):
+        fixed = posted_comment("x", "f.yaml", 3, comment_id=1)
+        self.post([], [fixed], resolved={1})
+        fixed.delete.assert_called_once()
 
     def test_comment_on_the_other_side_is_replaced(self):
         old = posted_comment("x", "f.yaml", 3, side="LEFT")
