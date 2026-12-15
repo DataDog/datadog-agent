@@ -4918,21 +4918,6 @@
           "version": "v2.30.0+incompatible"
         },
         {
-          "importpath": "go.etcd.io/etcd/api/v3",
-          "sha256": "2f14e1f71df648979ac0eadd128c4cf894136d17521ca9a7f91bd15652fbca75",
-          "version": "v3.7.0"
-        },
-        {
-          "importpath": "go.etcd.io/etcd/client/pkg/v3",
-          "sha256": "4bf074304513366fd2e546ca51c304a39e0a018beb225057ad27b12ad35cdedb",
-          "version": "v3.7.0"
-        },
-        {
-          "importpath": "go.etcd.io/etcd/client/v3",
-          "sha256": "dcc87747b2776ac50840045942e1d0ca6726d4b0e4947bf8531866a835ccf3df",
-          "version": "v3.7.0"
-        },
-        {
           "importpath": "go.opentelemetry.io/auto/sdk",
           "sha256": "6c4d2df014d59fd6555897fd4e5bbc0316e8df4c737fbfdde5cd119fdefeeea9",
           "version": "v1.2.1"
