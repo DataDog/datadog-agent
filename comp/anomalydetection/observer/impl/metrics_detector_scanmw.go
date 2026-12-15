@@ -348,6 +348,24 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 		return observer.Anomaly{}, 0, false
 	}
 
+	// Refine the changepoint boundary with capped CUSUM.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
+	}
+
 	changePtTime := points[bestK].Timestamp
 	score := -math.Log10(bestPValue)
 	if math.IsInf(score, 1) {

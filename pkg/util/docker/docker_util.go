@@ -224,6 +224,8 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 			return image, err
 		}
 		d.imageNameBySha[image] = image
+		d.Unlock()
+		return image, nil
 	}
 
 	d.Unlock()

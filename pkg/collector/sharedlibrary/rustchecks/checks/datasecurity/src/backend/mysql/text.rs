@@ -5,8 +5,8 @@
 
 //! Converts mysql cells to text for scanning, and names the scanned column types.
 
-use mysql::consts::ColumnType::*;
-use mysql::{Column, Value};
+use mysql_async::consts::ColumnType::*;
+use mysql_async::{Column, Value};
 
 /// SQL type name of a scannable column, from its wire type; `None` for unsupported types.
 /// Binary strings and blobs share the wire types of character strings and are read the same way.
@@ -68,7 +68,7 @@ pub(super) fn cell(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use mysql::consts::{ColumnFlags, ColumnType};
+    use mysql_async::consts::{ColumnFlags, ColumnType};
 
     use super::*;
 

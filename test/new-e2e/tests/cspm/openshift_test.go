@@ -8,6 +8,7 @@ package cspm
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,6 +95,73 @@ func (s *openShiftTestSuite) TestManifests() {
 	} {
 		assertFileMeta(s.T(), statFile(s.T(), s.Env(), pod, "/etc/kubernetes/manifests/"+name), got)
 	}
+}
+
+// TestContainerPaths checks that the node reports the files etcd, the
+// controller manager and the scheduler name by their paths in their
+// containers, as the files on the host that the static pods mount there, and
+// the files of the kubelet, which runs on the host, at their own paths.
+func (s *openShiftTestSuite) TestContainerPaths() {
+	pod, node := s.loadControlPlaneNode()
+
+	// The etcd static pod mounts /etc/kubernetes/static-pod-resources/etcd-certs
+	// at /etc/kubernetes/static-pod-certs.
+	etcd := node.Components.Etcd
+	require.NotNil(s.T(), etcd, "etcd missing from the node configuration")
+	require.NotNil(s.T(), etcd.KeyFile)
+	const certs = "/etc/kubernetes/static-pod-certs/"
+	require.True(s.T(), strings.HasPrefix(etcd.KeyFile.Path, certs), etcd.KeyFile.Path)
+	want := statFile(s.T(), s.Env(), pod, "/etc/kubernetes/static-pod-resources/etcd-certs/"+strings.TrimPrefix(etcd.KeyFile.Path, certs))
+	want.Path = etcd.KeyFile.Path
+	assertFileMeta(s.T(), want, etcd.KeyFile)
+
+	scheduler := node.Components.KubeScheduler
+	require.NotNil(s.T(), scheduler, "kube-scheduler missing from the node configuration")
+	require.NotNil(s.T(), scheduler.Config)
+	assert.Equal(s.T(), "KubeSchedulerConfiguration", scheduler.Config.Content["kind"])
+	assert.NotZero(s.T(), scheduler.Config.Mode)
+
+	kcm := node.Components.KubeControllerManager
+	require.NotNil(s.T(), kcm, "kube-controller-manager missing from the node configuration")
+	require.NotNil(s.T(), kcm.Kubeconfig)
+	assert.NotZero(s.T(), kcm.Kubeconfig.Mode)
+
+	kubelet := node.Components.Kubelet
+	require.NotNil(s.T(), kubelet, "kubelet missing from the node configuration")
+	assertFileMeta(s.T(), statFile(s.T(), s.Env(), pod, "/etc/kubernetes/kubelet.conf"), kubelet.Config)
+}
+
+// TestOpenShiftConfig checks that the node reports the kube-apiserver flags
+// that OpenShift keeps in the file given to --openshift-config, and the files
+// they name as the files on the host. The kube-apiserver static pod mounts
+// /etc/kubernetes/static-pod-resources/kube-apiserver-certs at
+// /etc/kubernetes/static-pod-certs.
+func (s *openShiftTestSuite) TestOpenShiftConfig() {
+	pod, node := s.loadControlPlaneNode()
+	api := node.Components.KubeApiserver
+	require.NotNil(s.T(), api, "kube-apiserver missing from the node configuration")
+	assert.Contains(s.T(), api.SkippedFlags, "--openshift-config")
+	assert.Subset(s.T(), api.AuthorizationMode, []string{"RBAC", "Node"})
+	assert.Contains(s.T(), api.EnableAdmissionPlugins, "NodeRestriction")
+	if assert.NotNil(s.T(), api.AuditLogPath) {
+		assert.Equal(s.T(), "/var/log/kube-apiserver/audit.log", *api.AuditLogPath)
+	}
+
+	// OpenShift lists directories of service account public keys, and
+	// kube-apiserver reads the regular files in them.
+	key := api.ServiceAccountKeyFile
+	if assert.NotNil(s.T(), key, "service-account-key-file missing from the kube-apiserver configuration") {
+		assert.True(s.T(), strings.HasPrefix(key.Path, "/etc/kubernetes/static-pod-resources/configmaps/"), key.Path)
+		assert.NotZero(s.T(), key.Mode, "%s missing", key.Path)
+		assert.Zero(s.T(), fs.FileMode(key.Mode)&fs.ModeType, "%s is not a regular file", key.Path)
+	}
+
+	require.NotNil(s.T(), api.TLSCertFile)
+	const certs = "/etc/kubernetes/static-pod-certs/"
+	require.True(s.T(), strings.HasPrefix(api.TLSCertFile.Path, certs), api.TLSCertFile.Path)
+	want := statFile(s.T(), s.Env(), pod, "/etc/kubernetes/static-pod-resources/kube-apiserver-certs/"+strings.TrimPrefix(api.TLSCertFile.Path, certs))
+	want.Path = api.TLSCertFile.Path
+	assertFileMeta(s.T(), want, api.TLSCertFile)
 }
 
 // processIDs returns the PIDs of the processes of the node whose command line

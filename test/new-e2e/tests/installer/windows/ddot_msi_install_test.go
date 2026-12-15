@@ -16,7 +16,6 @@ import (
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
-	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
 type testDDOTExtensionMSI struct {
@@ -116,11 +115,6 @@ func (s *testDDOTExtensionMSI) installPreviousAgentVersion(opts ...MsiOption) {
 		})
 }
 
-const (
-	stableDDOTVersion      = "7.78.0-rc.4-1"
-	stableDDOTAgentVersion = "7.78.0-rc.4"
-)
-
 type testDDOTExtensionMSIUpgrade struct {
 	testDDOTExtensionMSI
 }
@@ -128,28 +122,7 @@ type testDDOTExtensionMSIUpgrade struct {
 // TestDDOTExtensionMSIUpgrade verifies that the DDOT extension persists
 // through an MSI upgrade from the previous stable version to the current pipeline version.
 func TestDDOTExtensionMSIUpgrade(t *testing.T) {
-	s := &testDDOTExtensionMSIUpgrade{}
-	s.CreateStableAgent = func() (*AgentVersionManager, error) {
-		oci, err := NewPackageConfig(
-			WithName(consts.AgentPackage),
-			WithVersion(stableDDOTVersion),
-			WithRegistry(consts.BetaS3OCIRegistry),
-		)
-		if err != nil {
-			return nil, err
-		}
-		msi, err := windowsagent.NewPackage(
-			windowsagent.WithProduct("datadog-agent"),
-			windowsagent.WithArch("x86_64"),
-			windowsagent.WithChannel("beta"),
-			windowsagent.WithVersion(stableDDOTVersion),
-		)
-		if err != nil {
-			return nil, err
-		}
-		return NewAgentVersionManager(stableDDOTAgentVersion, stableDDOTVersion, oci, msi)
-	}
-	e2e.Run(t, s,
+	e2e.Run(t, &testDDOTExtensionMSIUpgrade{},
 		e2e.WithProvisioner(
 			winawshost.ProvisionerNoAgentNoFakeIntake(),
 		))
@@ -161,14 +134,13 @@ func TestDDOTExtensionMSIUpgrade(t *testing.T) {
 func (s *testDDOTExtensionMSIUpgrade) TestUpgradePreservesDDOTExtension() {
 	// Arrange: install previous stable Agent with DDOT enabled
 	s.installPreviousAgentVersion(
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.BetaS3OCIRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	)
 
 	// Sanity: DDOT is running after the initial install
 	ddotExtDir := filepath.Join(consts.GetStableDirFor(consts.AgentPackage), "ext", "ddot")
 	s.Require().Host(s.Env().RemoteHost).DirExists(ddotExtDir, "ddot extension directory should exist after initial install")
-	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"datadog-otel-agent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertManagedByProcmgr(ddotProcmgrProcess)
 
 	// Act: upgrade to current version without DD_OTELCOLLECTOR_ENABLED
 	s.Require().NoError(s.Installer().Install(

@@ -34,7 +34,7 @@ func (c *Collector) scanImage(ctx context.Context, fanalImage ftypes.Image, scan
 		return c.scan(ctx, imageArtifact, applier.NewApplier(cache))
 	})
 	if err != nil {
-		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
+		return nil, fmt.Errorf("unable to scan image, err: %w", err)
 	}
 
 	// An image scan reads its layers from archives, so the sbin alias stays

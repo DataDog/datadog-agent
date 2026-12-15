@@ -179,9 +179,8 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
-// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
-// open in a directory it can list, and checks the log names both.
+// TestCheckRoot checks the roots checkRoot accepts and refuses, and which of its
+// refusals stop the retries.
 func TestCheckRoot(t *testing.T) {
 	empty := t.TempDir()
 	full := writeAlpineRoot(t)
@@ -218,6 +217,34 @@ func TestScanFilesystemRootUnreadable(t *testing.T) {
 	for _, analyzers := range [][]string{{OSAnalyzers}, {OSAnalyzers, LanguagesAnalyzers}} {
 		_, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: analyzers}, true)
 		assert.ErrorIsf(t, err, ErrRootUnreadable, "analyzers %v", analyzers)
+	}
+}
+
+// TestScanFilesystemRootClosesDuringScan checks that a scan whose root closes
+// before it ends fails, as the packages under the root went missing from its
+// report, the OS scan that follows a timeout included.
+func TestScanFilesystemRootClosesDuringScan(t *testing.T) {
+	root := writeAlpineRoot(t)
+	open := openScanRoot
+	t.Cleanup(func() { openScanRoot = open })
+	for name, opts := range map[string]sbom.ScanOptions{
+		"os":            {Analyzers: []string{OSAnalyzers}},
+		"after timeout": {Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}, AfterTimeout: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opened := false
+			openScanRoot = func(name string) (*os.File, error) {
+				if opened {
+					return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+				}
+				opened = true
+				return open(name)
+			}
+
+			_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, opts, true)
+			assert.ErrorIs(t, err, ErrRootUnreadable)
+			assert.ErrorContains(t, err, "closed during the scan")
+		})
 	}
 }
 
@@ -276,6 +303,9 @@ func closeRoot(t *testing.T, root string) {
 	}
 }
 
+// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
+// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
+// open in a directory it can list, and checks the log names both.
 func TestScanFilesystemUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")
@@ -301,6 +331,37 @@ func TestScanFilesystemUnreadable(t *testing.T) {
 	require.NoError(t, err)
 	log.Flush()
 	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 2 paths: %q, %q", root, oracle, status))
+}
+
+// TestScanFilesystemHiddenStaticPath checks that an OS scan logs the directory
+// that hides a static path of the OS analyzers from the Agent.
+func TestScanFilesystemHiddenStaticPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches every directory")
+	}
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.20.0\n",
+		"lib/apk/db/installed": "P:musl\nV:1.2.5-r0\nA:x86_64\no:musl\n\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	apk := filepath.Join(root, "lib", "apk")
+	require.NoError(t, os.Chmod(apk, 0))
+	t.Cleanup(func() { os.Chmod(apk, 0o755) })
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	_, err = NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 1 path: %q", root, apk))
 }
 
 func TestUnreadablePaths(t *testing.T) {
@@ -751,24 +812,105 @@ func TestScanFilesystemAnalyzers(t *testing.T) {
 	}
 }
 
-// TestReportHash checks that the ID of a fallback differs from the ID of a full
-// scan listing the same results, for the sbom check to send the full scan in
-// full after the fallback rather than as a heartbeat.
+// TestReportHash checks that the ID of a filesystem report follows its
+// packages, their grouping into results and their fields, and the fallback
+// marker, for the sbom check to send a changed host SBOM in full rather than
+// as a heartbeat.
 func TestReportHash(t *testing.T) {
-	results := types.Results{{
-		Target:   "root",
-		Class:    types.ClassOSPkg,
-		Packages: []ftypes.Package{{Name: "musl", Version: "1.2.5-r0"}},
-	}}
-	full, err := reportHash(results, false)
+	musl := ftypes.Package{Name: "musl", Version: "1.2.5-r0"}
+	zlib := ftypes.Package{Name: "zlib", Version: "1.3.1-r0"}
+	results := func(root, app []ftypes.Package) types.Results {
+		return types.Results{
+			{Target: "root", Class: types.ClassOSPkg, Packages: root},
+			{Target: "app", Class: types.ClassLangPkg, Packages: app},
+		}
+	}
+	base := results([]ftypes.Package{musl, zlib}, nil)
+
+	full, err := reportHash(base, false)
 	require.NoError(t, err)
-	again, err := reportHash(results, false)
+	again, err := reportHash(base, false)
 	require.NoError(t, err)
-	fallback, err := reportHash(results, true)
+	assert.Equal(t, full, again)
+
+	upgraded := musl
+	upgraded.Version = "1.2.5-r1"
+	relocated := zlib
+	relocated.FilePath = "app/lib/libz.so.1"
+	renamed := results([]ftypes.Package{musl, zlib}, nil)
+	renamed[1].Target = "srv"
+	listed := musl
+	listed.InstalledFiles = []string{"lib/ld-musl-x86_64.so.1"}
+	id, err := reportHash(results([]ftypes.Package{listed, zlib}, nil), false)
+	require.NoError(t, err)
+	assert.Equal(t, full, id, "the installed files stay out of the SBOM and of the ID")
+	for name, tt := range map[string]struct {
+		results  types.Results
+		fallback bool
+	}{
+		"fallback": {base, true},
+		"upgraded": {results([]ftypes.Package{upgraded, zlib}, nil), false},
+		"moved":    {results([]ftypes.Package{musl}, []ftypes.Package{zlib}), false},
+		"path":     {results([]ftypes.Package{musl, relocated}, nil), false},
+		"target":   {renamed, false},
+	} {
+		id, err := reportHash(tt.results, tt.fallback)
+		require.NoError(t, err)
+		assert.NotEqual(t, full, id, name)
+	}
+}
+
+// TestScanFilesystemIDStable checks that two scans of an unchanged root give
+// the same ID, which lets the sbom check send a heartbeat.
+func TestScanFilesystemIDStable(t *testing.T) {
+	root := writeAlpineRoot(t)
+	distInfo := filepath.Join(root, "usr", "lib", "python3", "dist-packages", "example-1.0.0.dist-info")
+	require.NoError(t, os.MkdirAll(distInfo, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(distInfo, "METADATA"), []byte("Metadata-Version: 2.1\nName: example\nVersion: 1.0.0\n"), 0o644))
+
+	c := NewCollectorForCLI()
+	opts := sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}
+	first, err := c.ScanFilesystem(t.Context(), root, opts, true)
+	require.NoError(t, err)
+	second, err := c.ScanFilesystem(t.Context(), root, opts, true)
 	require.NoError(t, err)
 
-	assert.Equal(t, full, again)
-	assert.NotEqual(t, full, fallback)
+	found := false
+	for _, c := range first.ToCycloneDX().GetComponents() {
+		found = found || strings.HasPrefix(c.GetPurl(), "pkg:pypi/example@")
+	}
+	assert.True(t, found, "the scan reads a language package")
+	assert.Equal(t, first.ID(), second.ID())
+}
+
+// recordingWriter keeps each write it gets.
+type recordingWriter struct{ writes []string }
+
+func (w *recordingWriter) Write(p []byte) (int, error) {
+	w.writes = append(w.writes, string(p))
+	return len(p), nil
+}
+
+// TestEncodeResults checks that encodeResults writes each result without its
+// packages, then each package, one value per write, so the heap holds the JSON
+// of one package at a time, and leaves the results as they were.
+func TestEncodeResults(t *testing.T) {
+	results := types.Results{
+		{Target: "root", Packages: []ftypes.Package{{Name: "musl", InstalledFiles: []string{"lib/libc.musl-x86_64.so.1"}}, {Name: "zlib"}}},
+		{Target: "app"},
+	}
+	var w recordingWriter
+	require.NoError(t, encodeResults(&w, results))
+
+	want := []string{`"Target":"root"`, `"Name":"musl"`, `"Name":"zlib"`, `"Target":"app"`}
+	require.Len(t, w.writes, len(want))
+	for i, s := range want {
+		assert.Contains(t, w.writes[i], s)
+		assert.NotContains(t, w.writes[i], `"Packages"`)
+		assert.NotContains(t, w.writes[i], `"InstalledFiles"`)
+	}
+	assert.Len(t, results[0].Packages, 2)
+	assert.Len(t, results[0].Packages[0].InstalledFiles, 1)
 }
 
 // TestReportOSFallback checks that a report built from a fallback tells so,
