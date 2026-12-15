@@ -785,7 +785,12 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     offset += COMPRESSION_METHODS_LENGTH;
 
     tls_hello_status_t hello_status = parse_server_hello_version(skb, offset, hello_end, data_end, server_version, tags, resume);
-    // A malformed hello publishes nothing, its cipher suite included.
+    // A malformed hello publishes nothing, its cipher suite included. A ServerHello that continues in the next segment
+    // publishes its cipher suite, and its group if key_share is in this segment, right away, so that a handshake whose
+    // next segment never arrives (a PMTU blackhole, a timeout) still reports them: the continuation state is dropped at
+    // close without publishing. The accepted limitation is that a continued ServerHello found malformed in a later
+    // segment keeps them. Clearing them then would be too late, as the next packet copies them to the connection stats
+    // (take_tls_tags), whose merge only fills fields that are not set.
     if (hello_status != TLS_HELLO_MALFORMED) {
         tags->cipher_suite = bpf_ntohs(cipher_suite);
     }

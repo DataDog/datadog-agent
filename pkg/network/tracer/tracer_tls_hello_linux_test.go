@@ -255,6 +255,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	retryRequest := serverHelloWithExtensions(true, selectedVersion, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
 	keyShareFirstHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), selectedVersion)
 	keyShareFirstStart, _ := findHelloExtension(keyShareFirstHello, tlsHandshakeServerHello, tlsExtKeyShare)
+	pqGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tls.X25519MLKEM768))
 	hrrNeverCompleted := slices.Concat(randomClientHello, retryRequest, randomClientHello, keyShareFirstHello[:keyShareFirstStart+600])
 	hrrNeverCompletedSplits := []int{
 		len(randomClientHello),
@@ -496,6 +497,15 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter},
 		},
 		{
+			// Only the first segment of a ServerHello is sent, cut inside its key share, as when the next one is lost to a
+			// PMTU blackhole. With no HelloRetryRequest before it, the cipher suite and the group come from that segment,
+			// published before the continuation state is dropped at close.
+			name:     "ServerHello-First-Segment-Only",
+			run:      rawClientHello(keyShareFirstHello[:keyShareFirstStart+600]),
+			validate: expectTLS([]string{pqGroupTag}, []string{chosenTLS12, chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter},
+		},
+		{
 			// A continued ServerHello whose extensions end without supported_versions chose TLS 1.2.
 			name:     "TLS12-ServerHello-Split-Without-Supported-Versions",
 			run:      rawSplitClientHello(tls12ServerHello, at(tls12ServerHelloPaddingStart+600)),
@@ -677,10 +687,11 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			return portOf(t, addr)
 		}
 	}
-	// expectGroupAndVersion checks that the connection is classified as TLS with the key exchange group tag for group,
-	// or with no key exchange group tag if group is 0, and with the TLS 1.3 version tag if version is set, or with no
-	// version tag otherwise.
-	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+	// expectGroupVersionAndCipher checks that the connection is classified as TLS with the key exchange group tag for
+	// group, or with no key exchange group tag if group is 0, with the TLS 1.3 version tag if version is set, or with no
+	// version tag otherwise, and with the TLS_AES_128_GCM_SHA256 cipher suite tag if cipher is set.
+	aes128GCMTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256)
+	expectGroupVersionAndCipher := func(group tls.CurveID, version, cipher bool) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			found := false
 			tags := make(map[string]struct{})
@@ -696,6 +707,9 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 				if group != 0 {
 					require.Contains(ct, tags, fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(group)))
 				}
+				if cipher {
+					require.Contains(ct, tags, aes128GCMTag)
+				}
 			}, 3*time.Second, 100*time.Millisecond)
 			if group == 0 {
 				for tag := range tags {
@@ -708,6 +722,15 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 				}
 			}
 		}
+	}
+
+	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+		return expectGroupVersionAndCipher(group, version, false)
+	}
+	// expectGroupAndCipher checks the group and version as expectGroupAndVersion does, and that the connection has the
+	// cipher suite tag of the raw ServerHellos, TLS_AES_128_GCM_SHA256.
+	expectGroupAndCipher := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+		return expectGroupVersionAndCipher(group, version, true)
 	}
 
 	// expectGroup checks the group as expectGroupAndVersion does, and that the connection has the TLS 1.3 version tag.
@@ -858,7 +881,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// supported_versions.
 			name:     "Split-After-Key-Share-Before-Supported-Versions",
 			run:      rawSplit(serverHelloWithExtensions(false, x25519Share, supportedVersions), tlsExtSupportedVersions),
-			validate: expectGroup(tls.X25519),
+			validate: expectGroupAndCipher(tls.X25519, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
@@ -866,14 +889,14 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// of the key share is skipped in the next segment.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+600),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The second segment is all key share.
 			name:     "X25519MLKEM768-Key-Share-First-Over-Three-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+300, pqKeyShareStart+900),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
@@ -881,7 +904,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// no version is reported.
 			name:     "X25519MLKEM768-Key-Share-First-Over-Too-Many-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+100, pqKeyShareStart+300, pqKeyShareStart+500, pqKeyShareStart+700),
-			validate: expectGroupAndVersion(tls.X25519MLKEM768, false),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, false),
 			outcome:  &helloTruncatedCounter,
 		},
 		{
@@ -889,7 +912,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// segments, before supported_versions: the group carried so far is still reported.
 			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Segment-Over-Too-Many-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+300, pqKeyShareStart+600, pqKeyShareStart+900),
-			validate: expectGroupAndVersion(tls.X25519MLKEM768, false),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, false),
 			outcome:  &helloTruncatedCounter,
 		},
 		{
@@ -897,42 +920,42 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// third: the group is kept until the parse ends.
 			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Of-Three-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+600),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The walk resumes at key_share, so the group is read in the second segment.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Before-Key-Share",
 			run:      rawSegments(pqServerHello, pqKeyShareStart),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The first bytes of the key_share header are carried over, and the group is read after the rest of it.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share-Header",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+2),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The next segment starts with the group.
 			name:     "X25519MLKEM768-Key-Share-First-Split-After-Key-Share-Header",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+4),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The first byte of the group is carried over.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Group",
 			run:      rawSegments(pqServerHello, pqKeyShareStart+5),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The walk resumes at key_share in the second segment, which ends inside the group.
 			name:     "X25519MLKEM768-Key-Share-First-Group-Split-Between-Second-And-Third-Segments",
 			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+5),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
@@ -940,35 +963,35 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			// ServerHello continues went by unparsed: the ClientHello ends as truncated, and the ServerHello resumes.
 			name:     "ServerHello-Continues-While-ClientHello-Pending",
 			run:      interleavedHellos(true),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloTruncatedCounter,
 		},
 		{
 			// A ClientHello doesn't take the place of the peer's pending ServerHello, which still resumes.
 			name:     "ClientHello-While-ServerHello-Pending",
 			run:      interleavedHellos(false),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloTruncatedCounter,
 		},
 		{
 			// The first bytes of the supported_versions header are carried over.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Supported-Versions-Header",
 			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+2),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The next segment starts with the selected_version.
 			name:     "X25519MLKEM768-Key-Share-First-Split-After-Supported-Versions-Header",
 			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+4),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
 			// The first byte of the selected_version is carried over.
 			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Selected-Version",
 			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+5),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
@@ -976,7 +999,7 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			name: "HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
 			run: rawSegments(slices.Concat(pqHelloRetryRequest, pqServerHello),
 				len(pqHelloRetryRequest), len(pqHelloRetryRequest)+pqKeyShareStart+600),
-			validate: expectGroup(tls.X25519MLKEM768),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
 		{
