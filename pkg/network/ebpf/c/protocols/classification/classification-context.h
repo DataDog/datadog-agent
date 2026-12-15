@@ -28,6 +28,10 @@ typedef struct {
     __u32 tls_flight_offset;
     // How many times the server flight walk tail-called itself on this packet
     __u8 tls_flight_reentries;
+    // The entry program's snapshot of the connection's TLS upgrade budget, and whether the encryption layer was known,
+    // for the TLS program it sends the packet to (see classify_tls_layer)
+    __u8 tls_upgrade_budget;
+    bool tls_layer_known;
 } classification_context_t;
 
 // Kernels before 4.7 do not know about per-cpu array maps.

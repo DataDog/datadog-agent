@@ -262,21 +262,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     }
 
     if ((app_layer_may_be_tls || encryption_layer_known) && is_tls_record) {
-        // A known encryption layer is TLS, the only one, so there is nothing to set unless a budget is still open.
-        if (!encryption_layer_known || tls_upgrade_budget > 0) {
-            protocol_stack_t *protocol_stack = __get_or_create_protocol_stack(&normalized_tup);
-            if (!protocol_stack) {
-                return;
-            }
-            // TLS classification. The routing cache isn't updated: the TLS programs don't route.
-            set_protocol(protocol_stack, PROTOCOL_TLS);
-            if (tls_upgrade_budget > 0) {
-                // The budget may have run out on another CPU since the snapshot; keep the entry open for the
-                // ServerHello. The barrier keeps the compiler from moving this before the layer is set.
-                barrier();
-                unmark_as_fully_classified(protocol_stack);
-            }
-        }
+        // The TLS program sets the encryption layer (see classify_tls_layer), to keep this program within its size
+        // budget.
+        classification_ctx->tls_upgrade_budget = tls_upgrade_budget;
+        classification_ctx->tls_layer_known = encryption_layer_known;
         // The packet is a TLS handshake, so trigger tail calls to extract metadata from the payload. Those programs
         // create the tags entry, to keep this program within its size budget. is_tls accepts a handshake record only
         // if it starts with a ClientHello or a ServerHello.
@@ -431,6 +420,30 @@ __maybe_unused static __always_inline tls_hello_status_t parse_tls_hello_segment
     return status;
 }
 
+// classify_tls_layer classifies the connection of a TLS record that the entry program sent to the TLS client or server
+// program as TLS, before the program parses the record. It returns false if the connection_protocol entry can't be
+// created, and the record is then left alone. The entry program's snapshot of the stack decides what to do: a known
+// encryption layer is TLS, the only one, so there is nothing to set unless an upgrade budget is still open.
+__maybe_unused static __always_inline bool classify_tls_layer(classification_context_t *classification_ctx, conn_tuple_t *normalized_tup) {
+    const __u8 tls_upgrade_budget = classification_ctx->tls_upgrade_budget;
+    if (classification_ctx->tls_layer_known && tls_upgrade_budget == 0) {
+        return true;
+    }
+    protocol_stack_t *protocol_stack = __get_or_create_protocol_stack(normalized_tup);
+    if (!protocol_stack) {
+        return false;
+    }
+    // The routing cache isn't updated: the TLS programs don't route.
+    set_protocol(protocol_stack, PROTOCOL_TLS);
+    if (tls_upgrade_budget > 0) {
+        // The budget may have run out on another CPU since the snapshot; keep the entry open for the ServerHello.
+        // The barrier keeps the compiler from moving this before the layer is set.
+        barrier();
+        unmark_as_fully_classified(protocol_stack);
+    }
+    return true;
+}
+
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
@@ -438,6 +451,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
+    if (!classify_tls_layer(classification_ctx, &normalized_tup)) {
+        return;
+    }
     tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
         return;
@@ -737,6 +753,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     // The side that sent this segment, as in protocol_classifier_entrypoint
     const __u8 sender = 1 << normalize_tuple(&normalized_tup);
+    if (!classify_tls_layer(classification_ctx, &normalized_tup)) {
+        return;
+    }
     skb_info_t skb_info = classification_ctx->skb_info;
     tls_record_header_t tls_hdr;
     if (bpf_skb_load_bytes(skb, skb_info.data_off, &tls_hdr, sizeof(tls_hdr)) < 0) {

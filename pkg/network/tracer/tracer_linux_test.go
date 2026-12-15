@@ -4895,6 +4895,7 @@ func (s *TracerSuite) TestProtocolClassifierEntrySize() {
 	}
 
 	require.NotZero(t, size, "%s not loaded", entryName)
+	t.Logf("%s is %d bytes after constant blinding (budget %d)", entryName, size, classifierEntryMaxSize)
 	if ebpftest.GetBuildMode() == ebpftest.CORE && kv < kernel.VersionCode(5, 0, 0) {
 		// The CO-RE program comes out larger on older kernels (19,920 bytes on Ubuntu 18.04's 4.18 and 20,408 on Amazon
 		// Linux 2's 4.14), too close to the limit for a budget meant to leave room for newer kernels like GKE COS's.
