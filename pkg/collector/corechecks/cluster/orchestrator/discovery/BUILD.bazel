@@ -12,7 +12,6 @@ go_library(
     deps = [
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/inventory",
-        "//pkg/collector/corechecks/cluster/orchestrator/collectors/k8s",
         "//pkg/collector/corechecks/cluster/orchestrator/registry",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
         "//pkg/orchestrator",
