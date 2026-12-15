@@ -60,6 +60,9 @@ const (
 	FlagCloseNotify EventFlags = 1 << 2
 	// FlagPlaintext indicates a plaintext Leg 1 capture on Envoy's inbound sidecar listener (e.g., port 15001).
 	FlagPlaintext EventFlags = 1 << 3
+	// FlagPlaintextResponse indicates the head of a plaintext Leg 1 response Envoy writes
+	// back on its inbound sidecar listener.
+	FlagPlaintextResponse EventFlags = 1 << 4
 )
 
 // MaxPayload matches MESH_MAX_PAYLOAD in pkg/network/ebpf/c/mesh/types.h.

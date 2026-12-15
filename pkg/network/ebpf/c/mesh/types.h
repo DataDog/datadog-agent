@@ -6,6 +6,9 @@
 
 #define MESH_MAX_PAYLOAD 16384
 #define MESH_PLAINTEXT_CAP 1024
+// Leg 1 responses only need an HTTP/1.1 status line or HTTP/2 frame headers and
+// HEADERS blocks; bodies are not used.
+#define MESH_PLAINTEXT_RESPONSE_CAP 1024
 #define MESH_HBONE_PORT 15008
 #define MESH_ENVOY_CAPTURE_PORT 15001
 
@@ -37,6 +40,8 @@ typedef enum {
     MESH_FLAG_TRUNCATED    = 1 << 1,
     MESH_FLAG_CLOSE_NOTIFY = 1 << 2,
     MESH_FLAG_PLAINTEXT    = 1 << 3,
+    // Plaintext Leg 1 response Envoy writes back on its sidecar capture listener.
+    MESH_FLAG_PLAINTEXT_RESPONSE = 1 << 4,
 } mesh_event_flags_t;
 
 typedef enum {
