@@ -1,18 +1,4 @@
 ---
-build_fakeintake:
-  extends: .bazel:defs:cache:progressive
-  stage: binary_build
-  timeout: 15m
-  rules:
-    - !reference [.except_light_pipeline]
-    - !reference [.except_fakeintake_off_main]
-    - !reference [.on_fakeintake_changes]
-  needs: []
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  tags: ["arch:amd64", "specific:true"]
-  script:
-    - dda inv -- fakeintake.build
-
 # Runs in the merge queue (no .except_light_pipeline) on purpose: the queue rebases each PR
 # onto up-to-date main before running this, so two PRs that bumped VERSION to the same
 # value will have the second one fail here and be forced to re-bump. See

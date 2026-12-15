@@ -77,26 +77,37 @@ def license_identifier(attr):
       - @package_metadata 0.0.15: 'kind': {'identifier': 'Zlib', ...}
       - @package_metadata with expressions: 'expression': {'operator': 'OR', 'operands': [...]}
     """
-    if attr.get("expression"):
-        return _render_expression(attr["expression"])
-    if isinstance(attr.get("kind"), dict):
-        return attr["kind"]["identifier"]
-    return "+".join(k["identifier"].replace(_RULES_LICENSE_SPDX_PREFIX, "") for k in attr.get("license_kinds", []))
+    match attr:
+        case {"expression": dict() as expression}:
+            return _render_expression(expression)
+        case {"kind": {"identifier": identifier}}:
+            return identifier
+        case {"license_kinds": list() as kinds}:
+            return "+".join(k["identifier"].replace(_RULES_LICENSE_SPDX_PREFIX, "") for k in kinds)
+        case _:
+            raise ValueError(f"License attribute has no license kind or expression: {attr}")
 
 
 def _render_expression(node):
-    if "kind" in node:
-        return node["kind"]["identifier"] + ("+" if node.get("or_later") else "")
-    operator = node["operator"]
-    if operator == "WITH":
-        return f"{_render_expression(node['operands'][0])} WITH {node['exception']['identifier']}"
-    parts = []
-    for operand in node["operands"]:
-        part = _render_expression(operand)
-        if operand.get("operator") in ("AND", "OR") and operand["operator"] != operator:
-            part = f"({part})"
-        parts.append(part)
-    return f" {operator} ".join(parts)
+    match node:
+        case {"kind": {"identifier": identifier}, "or_later": True}:
+            return f"{identifier}+"
+        case {"kind": {"identifier": identifier}}:
+            return identifier
+        case {"operator": "WITH", "operands": [base], "exception": {"identifier": exception}}:
+            return f"{_render_expression(base)} WITH {exception}"
+        case {"operator": ("AND" | "OR") as operator, "operands": [_, *_] as operands}:
+            return f" {operator} ".join(_render_operand(o, operator) for o in operands)
+        case _:
+            raise ValueError(f"Unsupported license expression node: {node}")
+
+
+def _render_operand(node, parent_operator):
+    """Renders an operand of AND or OR, in parentheses when it is the other one of the two."""
+    rendered = _render_expression(node)
+    if node.get("operator") in ("AND", "OR") and node["operator"] != parent_operator:
+        return f"({rendered})"
+    return rendered
 
 
 def repo_of_target(target):

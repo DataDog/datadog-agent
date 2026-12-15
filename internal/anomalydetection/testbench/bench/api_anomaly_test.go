@@ -7,8 +7,10 @@ package bench
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -17,7 +19,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/stretchr/testify/require"
-	"strings"
 )
 
 type anomalyAPIDebugView struct {
@@ -610,4 +611,40 @@ func TestHandleScoresScoped(t *testing.T) {
 	require.Equal(t, 1, resp.Rows[1].AnomalyCount)
 	require.Equal(t, "service:checkout", resp.Rows[2].ID)
 	require.Equal(t, 1, resp.Rows[2].AnomalyCount)
+}
+
+func TestScoresReplayScoringAlgorithm(t *testing.T) {
+	anomalies := []observerdef.Anomaly{
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.high"}, DetectorName: "bocpd"},
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.high2"}, DetectorName: "bocpd"},
+		{Timestamp: 1000, Source: observerdef.SeriesDescriptor{Name: "m.weak"}, DetectorName: "holt_residual", Score: func() *float64 { v := 1.0; return &v }()},
+	}
+	state := anomalyAPIStateView{
+		anomalies: anomalies,
+		scorer: observerimpl.ScorerHistory{
+			Available: true,
+			Arrivals:  anomalies,
+			Advances:  []observerimpl.ScorerHistoryAdvance{{DataTime: 1005, ArrivalEnd: len(anomalies)}},
+		},
+	}
+	api := NewBenchAPI(&Bench{debug: anomalyAPIDebugView{state: state}})
+
+	for _, algo := range []string{
+		observerimpl.ScoringAlgorithmMeanSaturation,
+		observerimpl.ScoringAlgorithmMaxWeightSaturation,
+	} {
+		for _, mode := range []string{"reordered", "change-point"} {
+			recorder := httptest.NewRecorder()
+			body := fmt.Sprintf(`{"mode":%q,"scoring_algorithm":%q}`, mode, algo)
+			api.handleScoresReplay(recorder, httptest.NewRequest(http.MethodPost, "/api/scores/replay", strings.NewReader(body)))
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var resp scorerScoreResponse
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+			require.Equal(t, algo, resp.Config.ScoringAlgorithm)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	api.handleScoresReplay(recorder, httptest.NewRequest(http.MethodPost, "/api/scores/replay", strings.NewReader(`{"mode":"reordered","scoring_algorithm":"bad_algo"}`)))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
 }
