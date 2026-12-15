@@ -1183,6 +1183,11 @@
           "version": "v5.0.217"
         },
         {
+          "importpath": "github.com/DataDog/datadog-api-client-go/v2",
+          "sha256": "5186fa4c61df3db903dbc499726736a0563a3d9a9adce118794459d5886ef19a",
+          "version": "v2.68.1-0.20261210211406-b98623aac068"
+        },
+        {
           "importpath": "github.com/DataDog/datadog-go/v5",
           "sha256": "87238654255a112ea40e95eb00fcb599250752b1433a3881de990f6a361797cb",
           "version": "v5.9.2-0.20261118144720-1114bfec5a3d"
@@ -1296,6 +1301,11 @@
           "importpath": "github.com/DataDog/aptly",
           "sha256": "853af88c5a5dcb7e2387ec3e0b396b818816e1e1776bf07dfa1999bfd0550d79",
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
+        },
+        {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261215091602-54a39cc348ae"
         },
         {
           "importpath": "github.com/0intro/trivy-db",
@@ -2194,8 +2204,8 @@
         },
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
-          "sha256": "4013a4991b6f0ea1b4ba6a0349546225c080c1e5623e66715c8e1f2856c6e73c",
-          "version": "v3.62.0"
+          "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
+          "version": "v3.63.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -4911,6 +4921,21 @@
           "importpath": "github.com/zorkian/go-datadog-api",
           "sha256": "e5c43860b069446405bea74ac297bcb620799c830493caf745af8adb16c4fc8c",
           "version": "v2.30.0+incompatible"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/api/v3",
+          "sha256": "97856fea81c3e83a9084c23b3e88590e9cd6c0b4021b38dd4d3a63ebad5a975f",
+          "version": "v3.7.1"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/client/pkg/v3",
+          "sha256": "4bf074304513366fd2e546ca51c304a39e0a018beb225057ad27b12ad35cdedb",
+          "version": "v3.7.1"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/client/v3",
+          "sha256": "3947aa98abf56e58ed169b95db80c568ae651b5a429768f82850104878d1ee81",
+          "version": "v3.7.1"
         },
         {
           "importpath": "go.opentelemetry.io/auto/sdk",
