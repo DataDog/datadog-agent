@@ -54,6 +54,7 @@ const (
 	tlsExtKeyShare              = 0x0033
 	tlsExtSupportedGroups       = 0x000a
 	tlsExtPadding               = 0x0015
+	tlsExtRenegotiationInfo     = 0xff01
 	tlsVersionGrease            = 0x3a3a
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
@@ -241,6 +242,27 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	paddedTLS12Hello := tls12ClientHelloEndingInPadding(1216, 8)
 	paddingStart, _ := findHelloExtension(paddedTLS12Hello, tlsHandshakeClientHello, tlsExtPadding)
 	at := func(offsets ...int) func([]byte) []int { return func([]byte) []int { return offsets } }
+	// A ServerHello without supported_versions, as a TLS 1.2 server writes it, whose first extension is long enough
+	// to be split
+	tls12ServerHello := serverHelloWithExtensions(false, tlsExtension(tlsExtPadding, make([]byte, 1200)), tlsExtension(tlsExtRenegotiationInfo, []byte{0}))
+	tls12ServerHelloPaddingStart, _ := findHelloExtension(tls12ServerHello, tlsHandshakeServerHello, tlsExtPadding)
+
+	// hrrNeverCompleted holds a ClientHello with a non-zero random, a HelloRetryRequest, the same ClientHello again,
+	// and the start of a ServerHello that ends inside its key share, before supported_versions. hrrNeverCompletedSplits
+	// puts each in its own segment.
+	randomClientHello := clientHelloWithExtensions(4, []uint16{tls.VersionTLS13})
+	copy(randomClientHello[tlsRecordHeaderLen+tlsHandshakeHeaderLen+2:], bytes.Repeat([]byte{0x5a}, 32))
+	selectedVersion := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
+	retryRequest := serverHelloWithExtensions(true, selectedVersion, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
+	keyShareFirstHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), selectedVersion)
+	keyShareFirstStart, _ := findHelloExtension(keyShareFirstHello, tlsHandshakeServerHello, tlsExtKeyShare)
+	pqGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tls.X25519MLKEM768))
+	hrrNeverCompleted := slices.Concat(randomClientHello, retryRequest, randomClientHello, keyShareFirstHello[:keyShareFirstStart+600])
+	hrrNeverCompletedSplits := []int{
+		len(randomClientHello),
+		len(randomClientHello) + len(retryRequest),
+		2*len(randomClientHello) + len(retryRequest),
+	}
 
 	tests := []tlsHelloTest{
 		{
@@ -334,11 +356,12 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
-			// The legacy version alone would wrongly report TLS 1.2 for a TLS 1.3 connection.
+			// The parse resumes in the next segment, which starts with supported_versions. The legacy version alone would
+			// wrongly report TLS 1.2 for a TLS 1.3 connection.
 			name:     "TLS13-ServerHello-Split-Before-Supported-Versions",
 			run:      tls13Handshake(nil, splitBeforeExtension(tlsHandshakeServerHello, tlsExtSupportedVersions)),
-			validate: expectTLS([]string{offeredTLS13}, []string{chosenTLS12, chosenTLS13}, cipherPresent),
-			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
 			// supported_versions is in the first packet, before the ServerHello's other extensions.
@@ -455,8 +478,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 		},
 		{
 			// The server only accepts P-256 key shares, so it answers the first ClientHello with a HelloRetryRequest.
-			// The real ServerHello is split before supported_versions, so only the HelloRetryRequest gives the version:
-			// the second ClientHello must not clear it.
+			// The real ServerHello is split before supported_versions, and its parse resumes in the next segment.
 			name: "HelloRetryRequest",
 			run: func(t *testing.T) uint16 {
 				return tls13HandshakeWithServerConfig(t, func(cfg *tls.Config) {
@@ -464,7 +486,32 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 				}, splitServerHelloBeforeSupportedVersions)
 			},
 			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12}, cipherPresent),
-			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// A ClientHello, a HelloRetryRequest, the second ClientHello, and the first segment of a ServerHello whose
+			// supported_versions never arrives. Only the HelloRetryRequest gives the version, so the second ClientHello,
+			// which has the same random, must not clear it.
+			name:     "HelloRetryRequest-Then-ServerHello-Never-Completed",
+			run:      rawSplitClientHello(hrrNeverCompleted, at(hrrNeverCompletedSplits...)),
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter},
+		},
+		{
+			// Only the first segment of a ServerHello is sent, cut inside its key share, as when the next one is lost to a
+			// PMTU blackhole. With no HelloRetryRequest before it, the cipher suite and the group come from that segment,
+			// published before the continuation state is dropped at close.
+			name:     "ServerHello-First-Segment-Only",
+			run:      rawClientHello(keyShareFirstHello[:keyShareFirstStart+600]),
+			validate: expectTLS([]string{pqGroupTag}, []string{chosenTLS12, chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter},
+		},
+		{
+			// A continued ServerHello whose extensions end without supported_versions chose TLS 1.2.
+			name:     "TLS12-ServerHello-Split-Without-Supported-Versions",
+			run:      rawSplitClientHello(tls12ServerHello, at(tls12ServerHelloPaddingStart+600)),
+			validate: expectTLS([]string{chosenTLS12}, []string{chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
 			// No crypto/tls or OpenSSL server negotiates SSL 3.0 anymore, so the hellos are sent raw.
@@ -593,10 +640,19 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			return portOf(t, addr)
 		}
 	}
-	// expectGroupAndVersion checks that the connection is classified as TLS with the key exchange group tag for group,
-	// or with no key exchange group tag if group is 0, and with the TLS 1.3 version tag if version is set, or with no
-	// version tag otherwise.
-	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+	// rawSegments sends payload in one TCP segment per piece, split at offsets.
+	rawSegments := func(payload []byte, offsets ...int) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			addr := startSinkServer(t)
+			sendRawSegments(t, addr, payload, offsets)
+			return portOf(t, addr)
+		}
+	}
+	// expectGroupVersionAndCipher checks that the connection is classified as TLS with the key exchange group tag for
+	// group, or with no key exchange group tag if group is 0, with the TLS 1.3 version tag if version is set, or with no
+	// version tag otherwise, and with the TLS_AES_128_GCM_SHA256 cipher suite tag if cipher is set.
+	aes128GCMTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, tls.TLS_AES_128_GCM_SHA256)
+	expectGroupVersionAndCipher := func(group tls.CurveID, version, cipher bool) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			found := false
 			tags := make(map[string]struct{})
@@ -612,6 +668,9 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 				if group != 0 {
 					require.Contains(ct, tags, fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(group)))
 				}
+				if cipher {
+					require.Contains(ct, tags, aes128GCMTag)
+				}
 			}, 3*time.Second, 100*time.Millisecond)
 			if group == 0 {
 				for tag := range tags {
@@ -626,6 +685,15 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 		}
 	}
 
+	expectGroupAndVersion := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+		return expectGroupVersionAndCipher(group, version, false)
+	}
+	// expectGroupAndCipher checks the group and version as expectGroupAndVersion does, and that the connection has the
+	// cipher suite tag of the raw ServerHellos, TLS_AES_128_GCM_SHA256.
+	expectGroupAndCipher := func(group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+		return expectGroupVersionAndCipher(group, version, true)
+	}
+
 	// expectGroup checks the group as expectGroupAndVersion does, and that the connection has the TLS 1.3 version tag.
 	expectGroup := func(group tls.CurveID) func(t *testing.T, port uint16) {
 		return expectGroupAndVersion(group, true)
@@ -633,6 +701,70 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 
 	supportedVersions := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
 	x25519Share := serverKeyShare(tls.X25519, 32)
+	// A ServerHello as BoringSSL and rustls write it, with key_share before supported_versions, and an
+	// X25519MLKEM768 key share: 1,120 bytes, the ML-KEM-768 ciphertext and the X25519 share.
+	pqServerHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), supportedVersions)
+	pqKeyShareStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtKeyShare)
+	pqSupportedVersionsStart, _ := findHelloExtension(pqServerHello, tlsHandshakeServerHello, tlsExtSupportedVersions)
+	pqHelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
+	// A ClientHello with a key share of the X25519MLKEM768 size before supported_versions
+	pqClientHello := clientHelloWithKeyShareFirst(1216, []uint16{tls.VersionTLS13, tls.VersionTLS12})
+	pqClientKeyShareStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtKeyShare)
+
+	// interleavedHellos sends, on one connection, the first segment of a hello that continues in a second segment,
+	// then the peer's hello in two segments, then the second segment of the first hello. Both hellos are split inside
+	// their key share. With clientFirst, the ClientHello is the one interrupted; otherwise the ServerHello is. Each
+	// segment is read by the peer before the next one is sent, so they reach the socket filter in this order.
+	interleavedHellos := func(clientFirst bool) func(t *testing.T) uint16 {
+		return func(t *testing.T) uint16 {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { ln.Close() })
+			accepted := make(chan net.Conn, 1)
+			go func() {
+				defer close(accepted)
+				if c, err := ln.Accept(); err == nil {
+					accepted <- c
+				}
+			}()
+			client, err := tracertestutil.DialTCP("tcp", ln.Addr().String())
+			require.NoError(t, err)
+			server, ok := <-accepted
+			if !ok {
+				client.Close()
+				require.FailNow(t, "accept failed")
+			}
+			// Each side reads until the other one shuts down its write end, so they close concurrently.
+			defer func() {
+				closed := make(chan struct{})
+				go func() {
+					defer close(closed)
+					_ = tracertestutil.GracefulCloseTCP(server)
+				}()
+				_ = tracertestutil.GracefulCloseTCP(client)
+				<-closed
+			}()
+			tracertestutil.SetTestDeadline(client)
+			tracertestutil.SetTestDeadline(server)
+
+			first, firstHello, firstSplit := client, pqClientHello, pqClientKeyShareStart+600
+			second, secondHello, secondSplit := server, pqServerHello, pqKeyShareStart+600
+			if !clientFirst {
+				first, firstHello, firstSplit, second, secondHello, secondSplit = second, secondHello, secondSplit, first, firstHello, firstSplit
+			}
+			send := func(from, to net.Conn, segment []byte) {
+				_, err := from.Write(segment)
+				require.NoError(t, err)
+				_, err = io.ReadFull(to, make([]byte, len(segment)))
+				require.NoError(t, err)
+			}
+			send(first, second, firstHello[:firstSplit])
+			send(second, first, secondHello[:secondSplit])
+			send(second, first, secondHello[secondSplit:])
+			send(first, second, firstHello[firstSplit:])
+			return portOf(t, ln.Addr().String())
+		}
+	}
 
 	tests := []struct {
 		name     string
@@ -706,11 +838,130 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			outcome:  &helloMalformedCounter,
 		},
 		{
-			// Like the cipher suite, the group is reported even though supported_versions is in the next packet.
+			// The group is read in the first segment, and the parse resumes in the next one, which starts with
+			// supported_versions.
 			name:     "Split-After-Key-Share-Before-Supported-Versions",
 			run:      rawSplit(serverHelloWithExtensions(false, x25519Share, supportedVersions), tlsExtSupportedVersions),
-			validate: expectGroupAndVersion(tls.X25519, false),
+			validate: expectGroupAndCipher(tls.X25519, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The segment ends inside the key share, as when a post-quantum ServerHello is longer than the MSS. The rest
+			// of the key share is skipped in the next segment.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+600),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The second segment is all key share.
+			name:     "X25519MLKEM768-Key-Share-First-Over-Three-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+300, pqKeyShareStart+900),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The parse gives up after TLS_HELLO_MAX_CONTINUATION_SEGMENTS segments, here before supported_versions, so
+			// no version is reported.
+			name:     "X25519MLKEM768-Key-Share-First-Over-Too-Many-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+100, pqKeyShareStart+300, pqKeyShareStart+500, pqKeyShareStart+700),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, false),
 			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// The group is read in the second segment, and the parse gives up after TLS_HELLO_MAX_CONTINUATION_SEGMENTS
+			// segments, before supported_versions: the group carried so far is still reported.
+			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Segment-Over-Too-Many-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+300, pqKeyShareStart+600, pqKeyShareStart+900),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, false),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// The group is read in the second segment, which ends inside the key share, and supported_versions is in the
+			// third: the group is kept until the parse ends.
+			name:     "X25519MLKEM768-Key-Share-First-Group-In-Second-Of-Three-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+600),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The walk resumes at key_share, so the group is read in the second segment.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Before-Key-Share",
+			run:      rawSegments(pqServerHello, pqKeyShareStart),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The first bytes of the key_share header are carried over, and the group is read after the rest of it.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share-Header",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+2),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The next segment starts with the group.
+			name:     "X25519MLKEM768-Key-Share-First-Split-After-Key-Share-Header",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+4),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The first byte of the group is carried over.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Group",
+			run:      rawSegments(pqServerHello, pqKeyShareStart+5),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The walk resumes at key_share in the second segment, which ends inside the group.
+			name:     "X25519MLKEM768-Key-Share-First-Group-Split-Between-Second-And-Third-Segments",
+			run:      rawSegments(pqServerHello, pqKeyShareStart, pqKeyShareStart+5),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// A server answers once it has the whole ClientHello, so the rest of a ClientHello still pending when the
+			// ServerHello continues went by unparsed: the ClientHello ends as truncated, and the ServerHello resumes.
+			name:     "ServerHello-Continues-While-ClientHello-Pending",
+			run:      interleavedHellos(true),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// A ClientHello doesn't take the place of the peer's pending ServerHello, which still resumes.
+			name:     "ClientHello-While-ServerHello-Pending",
+			run:      interleavedHellos(false),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloTruncatedCounter,
+		},
+		{
+			// The first bytes of the supported_versions header are carried over.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Supported-Versions-Header",
+			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+2),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The next segment starts with the selected_version.
+			name:     "X25519MLKEM768-Key-Share-First-Split-After-Supported-Versions-Header",
+			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+4),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The first byte of the selected_version is carried over.
+			name:     "X25519MLKEM768-Key-Share-First-Split-Inside-Selected-Version",
+			run:      rawSegments(pqServerHello, pqSupportedVersionsStart+5),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// The HelloRetryRequest gives the version too, and the split ServerHello that follows it must not lose it.
+			name: "HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
+			run: rawSegments(slices.Concat(pqHelloRetryRequest, pqServerHello),
+				len(pqHelloRetryRequest), len(pqHelloRetryRequest)+pqKeyShareStart+600),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
 		},
 		{
 			// A PSK-only resumption has no key_share.

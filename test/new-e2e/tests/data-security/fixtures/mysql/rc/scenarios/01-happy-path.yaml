@@ -19,6 +19,44 @@ rc:
         database: labdb
         schema: labdb
         table: accounts
-# The provider subscribes to the product only when a postgres integration is configured, so a
-# MySQL-only host never receives the task.
-delivery: not_received
+apply_state: acknowledged
+flare:
+  absent:
+    - mysql_root_pw
+    - 'owner_[0-9]+'
+  present:
+    - '=== datasecurity check ==='
+    - 'task_id: ${TASK_ID}'
+    - 'sub_task_id: ${SUB_TASK_ID}'
+    - 'platform: mysql'
+expected:
+  - resource:
+      type: mysql_table
+      name: e2e-instance.labdb.labdb.accounts
+    ruleIds:
+      - e2e-owner-pattern
+    scanningSource:
+      agent: {}
+    scanResults:
+      - tableMatches:
+          - ruleId: e2e-owner-pattern
+            columnName: owner
+            countMatchedRows: 200
+            countMatches: 200
+        location:
+          mysqlTable:
+            databaseClusterName: e2e-cluster
+            databaseInstanceName: e2e-instance
+            databaseHostName: 127.0.0.1
+            databaseName: labdb
+            schemaName: labdb
+            tableName: accounts
+            scannedRowCount: 200
+            scannedColumns:
+              - name: owner
+                dataType: varchar
+        scanMetadata:
+          scanTaskMetadata:
+            taskId: ${TASK_ID}
+            subTaskId: ${SUB_TASK_ID}
+            status: SUCCESS

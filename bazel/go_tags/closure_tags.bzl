@@ -1616,6 +1616,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/pkg/process/util/status": None,
     "github.com/DataDog/datadog-agent/pkg/procmgr/coat": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core": ["grpcnotrace"],
+    "github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/mocks/core": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/executor": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/pkg/proto/pbgo/process": ["grpcnotrace"],
