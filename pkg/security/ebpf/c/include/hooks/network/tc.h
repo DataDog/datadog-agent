@@ -28,6 +28,26 @@ int classifier_egress(struct __sk_buff *skb) {
     return route_pkt(skb, pkt, EGRESS);
 };
 
+// RAW_PACKET_COPY_SIZE sets size to len, which must be in [1, max] with max a constant not above the size of the raw
+// packet data, with instructions the verifier can bound to [1, max] on their own. Written in C, the compiler is free to
+// test the bounds on a copy of the length, which the verifier can't relate to the length passed to bpf_skb_load_bytes.
+// It uses __asm__ __volatile__ since asm_goto_workaround.h turns asm volatile(...) into an empty statement.
+#define RAW_PACKET_COPY_SIZE(size, len, max)                                                  \
+    do {                                                                                     \
+        size = len;                                                                          \
+        __asm__ __volatile__(                                                                \
+            /* equals len, and in [1, sizeof(data)] for the verifier */                      \
+            "%[size] += -1\n\t"                                                              \
+            "%[size] &= %[mask]\n\t"                                                         \
+            "%[size] += 1\n\t"                                                               \
+            "if %[size] > %[max_size] goto +1\n\t"                                           \
+            "goto +1\n\t"                                                                    \
+            "%[size] = %[max_size]\n\t"                                                      \
+            : [size] "+r"(size)                                                              \
+            : [mask] "i"(sizeof(((struct raw_packet_event_t *)0)->data) - 1),                \
+              [max_size] "i"(max));                                                          \
+    } while (0)
+
 static __always_inline int prepare_raw_packet_event(struct __sk_buff *skb, struct packet_t *pkt) {
     struct raw_packet_event_t *evt = get_raw_packet_event();
     if (evt == NULL) {
@@ -53,7 +73,9 @@ static __always_inline int prepare_raw_packet_event(struct __sk_buff *skb, struc
         }
 
         if (len > 1) {
-            if (bpf_skb_load_bytes(skb, 0, evt->data + sizeof(eth), len) < 0) {
+            u64 size;
+            RAW_PACKET_COPY_SIZE(size, len, sizeof(evt->data) - sizeof(eth));
+            if (bpf_skb_load_bytes(skb, 0, evt->data + sizeof(eth), size) < 0) {
                 return 0;
             }
             evt->len = skb->len + sizeof(eth);
@@ -69,7 +91,9 @@ static __always_inline int prepare_raw_packet_event(struct __sk_buff *skb, struc
     }
 
     if (len > 1) {
-        if (bpf_skb_load_bytes(skb, 0, evt->data, len) < 0) {
+        u64 size;
+        RAW_PACKET_COPY_SIZE(size, len, sizeof(evt->data));
+        if (bpf_skb_load_bytes(skb, 0, evt->data, size) < 0) {
             return 0;
         }
         evt->len = skb->len;
