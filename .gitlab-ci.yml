@@ -486,8 +486,7 @@ variables:
 
 # fakeintake changes that rebuild the published image (server binary only).
 # Client/CLI/docs changes don't. Keep in sync with _is_server_file() in tasks/fakeintake.py.
-# Only `.go` files under the server paths matter: the image is built from the Go sources
-# via test/fakeintake/Dockerfile, so BUILD.bazel and test fixtures don't affect it
+# Only `.go` files under the server paths matter: test fixtures don't affect the image
 # (rules:changes has no exclusion syntax, hence the extension in the glob).
 .fakeintake_server_paths: &fakeintake_server_paths
   paths:
@@ -500,7 +499,9 @@ variables:
     - pkg/zstd/**/*.go
     - pkg/zstd/go.mod
     - pkg/zstd/go.sum
-    - test/fakeintake/Dockerfile
+    - test/fakeintake/BUILD.bazel
+    - deps/cacerts/cacerts.MODULE.bazel
+    - deps/images/images.MODULE.bazel
     - test/fakeintake/version/VERSION
     - .gitlab/build/binary_build/fakeintake.yml
     - .gitlab/deploy/container_build/fakeintake.yml
@@ -935,7 +936,7 @@ workflow:
   - when: manual
     allow_failure: true
 
-.if_windows_installer_changes: &if_windows_installer_changes
+.if_windows_msi_changes: &if_windows_msi_changes
   changes:
     paths:
       - tools/windows/DatadogAgentInstaller/**/*
@@ -959,8 +960,8 @@ workflow:
       - cmd/agent/subcommands/run/dependent_services_windows.go
     compare_to: $COMPARE_TO_BRANCH
 
-.except_windows_installer_changes:
-  - <<: *if_windows_installer_changes
+.except_windows_msi_changes:
+  - <<: *if_windows_msi_changes
     when: never
 
 .system_probe_change_paths: &system_probe_change_paths
@@ -1097,11 +1098,11 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
-.on_e2e_or_windows_installer_changes:
+.on_e2e_or_windows_msi_changes:
   - !reference [.except_e2e_disabled]
   - !reference [.on_e2e_infra_changes]
-  # Test definitions (also listed in .if_windows_installer_changes, which is shared with
-  # .except_windows_installer_changes, hence not removed there).
+  # Test definitions (also listed in .if_windows_msi_changes, which is shared with
+  # .except_windows_msi_changes, hence not removed there).
   - changes:
       paths:
         - test/new-e2e/tests/windows/install-test/**/*
@@ -1109,7 +1110,21 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
   - !reference [.on_e2e_default]
-  - <<: *if_windows_installer_changes
+  - <<: *if_windows_msi_changes
+    when: on_success
+
+.on_e2e_or_windows_msi_or_installer_test_changes:
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/install-test/**/*
+        - test/new-e2e/tests/windows/domain-test/**/*
+        - test/new-e2e/tests/installer/windows/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
+  - <<: *if_windows_msi_changes
     when: on_success
 
 # fakeintake changes (and the override) are handled by .on_e2e_default.

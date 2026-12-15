@@ -179,9 +179,8 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
-// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
-// open in a directory it can list, and checks the log names both.
+// TestCheckRoot checks the roots checkRoot accepts and refuses, and which of its
+// refusals stop the retries.
 func TestCheckRoot(t *testing.T) {
 	empty := t.TempDir()
 	full := writeAlpineRoot(t)
@@ -218,6 +217,34 @@ func TestScanFilesystemRootUnreadable(t *testing.T) {
 	for _, analyzers := range [][]string{{OSAnalyzers}, {OSAnalyzers, LanguagesAnalyzers}} {
 		_, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: analyzers}, true)
 		assert.ErrorIsf(t, err, ErrRootUnreadable, "analyzers %v", analyzers)
+	}
+}
+
+// TestScanFilesystemRootClosesDuringScan checks that a scan whose root closes
+// before it ends fails, as the packages under the root went missing from its
+// report, the OS scan that follows a timeout included.
+func TestScanFilesystemRootClosesDuringScan(t *testing.T) {
+	root := writeAlpineRoot(t)
+	open := openScanRoot
+	t.Cleanup(func() { openScanRoot = open })
+	for name, opts := range map[string]sbom.ScanOptions{
+		"os":            {Analyzers: []string{OSAnalyzers}},
+		"after timeout": {Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}, AfterTimeout: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opened := false
+			openScanRoot = func(name string) (*os.File, error) {
+				if opened {
+					return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+				}
+				opened = true
+				return open(name)
+			}
+
+			_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, opts, true)
+			assert.ErrorIs(t, err, ErrRootUnreadable)
+			assert.ErrorContains(t, err, "closed during the scan")
+		})
 	}
 }
 
@@ -276,6 +303,9 @@ func closeRoot(t *testing.T, root string) {
 	}
 }
 
+// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
+// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
+// open in a directory it can list, and checks the log names both.
 func TestScanFilesystemUnreadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every file")

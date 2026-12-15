@@ -756,6 +756,74 @@ func TestForwardSkipsStoppedSBOM(t *testing.T) {
 	}
 }
 
+// TestSnapshotPlayed checks that the reports of a resolver that awaits the
+// snapshot of the probe are ready once the probe plays it, and that the reports
+// of a resolver that awaits nothing are ready at once.
+func TestSnapshotPlayed(t *testing.T) {
+	ready := func(r *Resolver) bool {
+		select {
+		case <-r.Ready():
+			return true
+		default:
+			return false
+		}
+	}
+
+	if !ready(&Resolver{}) {
+		t.Errorf("a resolver without a snapshot to wait for is not ready")
+	}
+
+	r := &Resolver{}
+	r.AwaitSnapshot()
+	if ready(r) {
+		t.Errorf("the resolver is ready before the probe plays its snapshot")
+	}
+	r.SnapshotPlayed()
+	r.SnapshotPlayed()
+	if !ready(r) {
+		t.Errorf("the resolver is not ready once the probe played its snapshot")
+	}
+}
+
+// TestForwardWaitsForSnapshot checks that a forward due before the probe plays
+// its snapshot waits for the next tick, so that the report carries the usage
+// of the processes that ran before the probe started.
+func TestForwardWaitsForSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &Resolver{Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult]()}
+		r.AwaitSnapshot()
+		forwards := atomic.NewInt32(0)
+		if err := r.RegisterListener(SBOMComputed, func(*sbompkg.ScanResult) {
+			forwards.Inc()
+		}); err != nil {
+			t.Fatalf("RegisterListener: %v", err)
+		}
+
+		sbom := NewSBOM("", nil, "")
+		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+			Package:        sbomtypes.Package{Name: "kubernetes"},
+			InstalledFiles: []string{"/usr/bin/kubelet"},
+		}})
+		sbom.forwarder = debouncer.New(time.Minute, func() { r.forward(sbom) })
+		sbom.forwarder.Start()
+		defer sbom.forwarder.Stop()
+
+		sbom.forwarder.Call()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := forwards.Load(); n != 0 {
+			t.Fatalf("%d forwards before the snapshot, want 0", n)
+		}
+
+		r.SnapshotPlayed()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := forwards.Load(); n != 1 {
+			t.Errorf("%d forwards on the tick after the snapshot, want 1", n)
+		}
+	})
+}
+
 // TestRefreshScanKeepsStoppedSBOM checks that a refresh still running after its
 // workload was deleted keeps the SBOM stopped and out of the scan queue, and
 // keeps the cached data of the image for its other containers.
