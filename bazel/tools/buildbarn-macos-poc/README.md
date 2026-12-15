@@ -41,7 +41,7 @@ and `dataIntegrityValidationCache`.
 
 - `light` (default `//bazel/tests:does_python_work`): runfiles-heavy Python test target.
 - `compile` / `warm` (default `//pkg/util/log:log_test` with `--@rules_go//go/config:pure`): pure-Go macOS compile-and-link binary target. `warm` always runs an identical per-mode preconditioning pass before the measured run, independent of scenario order.
-- Isolation: `bench.sh` uses `--output_base="$WORK_DIR/bazel-output-base"` and resets only that isolated output base's `action_cache/` and `execroot/*/bazel-out/` after `bazel shutdown` (never calls `bazel clean`).
+- Isolation: `bench.sh` uses `--output_base="$WORK_DIR/bazel-output-base"` and resets only that isolated output base's `action_cache/` and `execroot/*/bazel-out/` after `bazel shutdown` (never calls `bazel clean`). Each `run-*.json` records the effective `sandbox` state from `state.env` (surfaced in `analyze_bench.py`'s `Sandbox` column); pass `bench.sh --no-sandbox` for an apples-to-apples filesystem-only comparison between `nfsv4.*` and unisolated `native-*`.
 - Reported metrics (`analyze_bench.py`):
   - Stage timings from Bazel 9.3.3 compact execution logs: worker-side `Queue` (`queue_time`), `Worker Setup+Fetch` (`setup_time` — Bazel 9.3.3 folds REv2 worker input fetch and build-dir setup into `setup_time` without emitting separate `input_fetch_*` timestamps), `Worker Exec` (`execution_wall_time`), and `Worker OutUp` (`process_outputs_time` — worker output upload); plus client-side `Client InUp` (`upload_time`) and `Client DL` (`fetch_time` — client output download).
   - Sampled process CPU% (mean) and RSS MiB (peak) for `kernel_task` (CPU only via `top -pid 0`), `bb_worker`, `bb_runner`, and `bb_storage`.

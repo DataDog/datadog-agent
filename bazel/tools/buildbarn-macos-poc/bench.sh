@@ -20,7 +20,7 @@ SCENARIOS_CSV="light,compile,warm"
 # light: runfiles-heavy Python test action; compile/warm: pure-Go macOS compile-and-link binary target.
 LIGHT_TARGET="//bazel/tests:does_python_work"
 COMPILE_TARGET="//pkg/util/log:log_test"
-SANDBOX=""
+BENCH_NO_SANDBOX=0
 ENABLE_FALLBACK=0
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
 
@@ -53,7 +53,7 @@ while [[ $# -gt 0 ]]; do
     --compile-target) COMPILE_TARGET="$2"; shift 2 ;;
     --work-dir) WORK_DIR="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
-    --no-sandbox) SANDBOX=0; shift ;;
+    --no-sandbox) BENCH_NO_SANDBOX=1; shift ;;
     --enable-fallback) ENABLE_FALLBACK=1; shift ;;
     --upstream) UPSTREAM_FRONTEND="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -98,7 +98,7 @@ cleanup() {
     wait "$SAMPLER_PID" 2>/dev/null || true
   fi
   DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null 2>&1 || true
-  "$STACK_SH" stop --work-dir "$WORK_DIR" >/dev/null 2>&1 || true
+  env -u SANDBOX "$STACK_SH" stop --work-dir "$WORK_DIR" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
 
@@ -224,16 +224,41 @@ reset_isolated_action_cache() {
   safe_rm_under_output_base "${targets[@]}"
 }
 
+# Always unset inherited SANDBOX so stack.sh cleanly applies per-mode defaults
+# (SANDBOX=1 on nfsv4.*, SANDBOX=0 on native-*) or explicit --no-sandbox.
+invoke_stack() {
+  env -u SANDBOX "$STACK_SH" "$@"
+}
+
+read_effective_sandbox() {
+  local state_file="$WORK_DIR/run/state.env"
+  local val="" key raw
+  if [[ ! -f "$state_file" ]]; then
+    >&2 echo "Error: missing $state_file after stack start/reset."
+    return 1
+  fi
+  while IFS='=' read -r key raw; do
+    if [[ "$key" == "SANDBOX" ]]; then
+      val="$raw"
+    fi
+  done <"$state_file"
+  if [[ "$val" != "0" && "$val" != "1" ]]; then
+    >&2 echo "Error: unexpected SANDBOX='$val' in $state_file."
+    return 1
+  fi
+  printf '%s' "$val"
+}
+
 STACK_EXTRA_ARGS=()
-if [[ "$SANDBOX" == "0" ]]; then
+if [[ "$BENCH_NO_SANDBOX" -eq 1 ]]; then
   STACK_EXTRA_ARGS+=(--no-sandbox)
 fi
 if [[ "$ENABLE_FALLBACK" -eq 1 ]]; then
   STACK_EXTRA_ARGS+=(--enable-fallback --upstream "$UPSTREAM_FRONTEND")
 fi
 
-echo "Starting Buildbarn stack (initial mode=${MODES[0]}, slots=$SLOTS, fallback=$ENABLE_FALLBACK)..."
-"$STACK_SH" start --mode "${MODES[0]}" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+echo "Starting Buildbarn stack (initial mode=${MODES[0]}, slots=$SLOTS, no_sandbox=$BENCH_NO_SANDBOX, fallback=$ENABLE_FALLBACK)..."
+invoke_stack start --mode "${MODES[0]}" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
 
 echo "Pre-warming isolated output base and local bb_storage..."
 for scenario in "${SCENARIOS[@]}"; do
@@ -255,24 +280,25 @@ for ((run = 1; run <= RUNS; run++)); do
       case "$scenario" in
         light)
           tgt="$LIGHT_TARGET"
-          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          invoke_stack reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
           reset_isolated_action_cache
           ;;
         compile)
           tgt="$COMPILE_TARGET"
-          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          invoke_stack reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
           reset_isolated_action_cache
           ;;
         warm)
           tgt="$COMPILE_TARGET"
           # Always run an identical preconditioning pass on the active mode regardless of scenario order.
-          "$STACK_SH" reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
+          invoke_stack reset-worker --mode "$mode" --slots "$SLOTS" --work-dir "$WORK_DIR" ${STACK_EXTRA_ARGS[@]+"${STACK_EXTRA_ARGS[@]}"}
           reset_isolated_action_cache
           run_bazel_isolated "$scenario" "$tgt" "$OUT_DIR/prewarm-$mode-$scenario-r$run.binpb.zst" "$OUT_DIR/prewarm-$mode-$scenario-r$run.profile.gz" >/dev/null
           reset_isolated_action_cache
           ;;
       esac
 
+      effective_sandbox=$(read_effective_sandbox)
       stem="$scenario-$mode-r$run"
       exec_log="$OUT_DIR/$stem.binpb.zst"
       profile="$OUT_DIR/$stem.profile.gz"
@@ -294,13 +320,14 @@ for ((run = 1; run <= RUNS; run++)); do
       wall_ms=$(python3 -c "print(round(($t1 - $t0) / 1e6, 2))")
       echo "    wall_ms=$wall_ms"
 
-      python3 - "$OUT_DIR/run-$stem.json" "$scenario" "$mode" "$run" "$wall_ms"         "$(basename "$exec_log")" "$(basename "$profile")" "$(basename "$cpu_csv")"         "$(basename "$prom_before")" "$(basename "$prom_after")" <<'PY'
+      python3 - "$OUT_DIR/run-$stem.json" "$scenario" "$mode" "$run" "$wall_ms"         "$effective_sandbox" "$(basename "$exec_log")" "$(basename "$profile")" "$(basename "$cpu_csv")"         "$(basename "$prom_before")" "$(basename "$prom_after")" <<'PY'
 import json, sys
-out, scenario, mode, run, wall_ms, exec_log, profile, cpu_csv, pb, pa = sys.argv[1:11]
+out, scenario, mode, run, wall_ms, effective_sandbox, exec_log, profile, cpu_csv, pb, pa = sys.argv[1:12]
 payload = {
     "scenario": scenario,
     "mode": mode,
     "run": int(run),
+    "sandbox": effective_sandbox == "1",
     "wall_ms": float(wall_ms),
     "exec_log": exec_log,
     "profile": profile,

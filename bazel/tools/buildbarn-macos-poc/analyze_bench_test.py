@@ -118,6 +118,7 @@ def _write_run_fixture(
     prom_before: str | None = "",
     prom_after: str | None = "",
     symlink_actions: list[tuple[str, str, str, str]] | None = None,
+    sandbox: bool | None = None,
 ) -> None:
     stem = f"{scenario}-{mode}-r{run}"
     exec_path = root / f"{stem}.binpb"
@@ -152,6 +153,8 @@ def _write_run_fixture(
         "profile": profile_path.name,
         "cpu_rss_csv": csv_path.name,
     }
+    if sandbox is not None:
+        meta["sandbox"] = sandbox
     if prom_before is not None and prom_after is not None:
         before_path = root / f"{stem}.storage.before.prom"
         after_path = root / f"{stem}.storage.after.prom"
@@ -685,6 +688,37 @@ class AnalyzeBenchTest(unittest.TestCase):
                     [str(root), "--markdown-out", str(root / "r.md"), "--check-zero-upstream-writes"]
                 )
                 self.assertNotEqual(rc, 0, f"Expected rejection for process_start_time_seconds={bad_ts}")
+
+    def test_sandbox_metadata_and_legacy_backward_compat(self) -> None:
+        spawns = [
+            {
+                "target": "//pkg:a",
+                "mnemonic": "Genrule",
+                "runner": "remote",
+                "outputs": [("bazel-out/a.txt", "aaaa1111", 10)],
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_run_fixture(root, "compile", "native-4dir", 1, spawns, 500.0, sandbox=False)
+            _write_run_fixture(root, "compile", "nfsv4.1-4dir", 1, spawns, 600.0, sandbox=True)
+            _write_run_fixture(root, "compile", "native-1dir", 1, spawns, 480.0, sandbox=None)
+            _write_run_fixture(root, "compile", "nfsv4.0-4dir", 1, spawns, 610.0, sandbox=True)
+            _write_run_fixture(root, "compile", "nfsv4.0-4dir", 2, spawns, 620.0, sandbox=False)
+
+            report, errors = analyze_bench.analyze_runs(root)
+            self.assertEqual(errors, [])
+            by_mode = {row["mode"]: row for row in report["summary"]}
+            self.assertIs(by_mode["native-4dir"]["sandbox"], False)
+            self.assertIs(by_mode["nfsv4.1-4dir"]["sandbox"], True)
+            self.assertIsNone(by_mode["native-1dir"]["sandbox"])
+            self.assertEqual(by_mode["nfsv4.0-4dir"]["sandbox"], "mixed")
+
+            md = analyze_bench.render_markdown(report)
+            self.assertIn("| compile | native-4dir | off |", md)
+            self.assertIn("| compile | nfsv4.1-4dir | on |", md)
+            self.assertIn("| compile | native-1dir | n/a |", md)
+            self.assertIn("| compile | nfsv4.0-4dir | mixed |", md)
 
 
 if __name__ == "__main__":

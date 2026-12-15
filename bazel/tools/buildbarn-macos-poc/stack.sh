@@ -130,6 +130,14 @@ if [[ "$SANDBOX" != "0" && "$SANDBOX" != "1" ]]; then
 fi
 
 if [[ "$SUBCMD" == "start" || "$SUBCMD" == "reset-worker" ]]; then
+  if [[ -n "$RUNNER_UID_BASE" ]] && ! [[ "$RUNNER_UID_BASE" =~ ^[1-9][0-9]*$ ]]; then
+    >&2 echo "Error: RUNNER_UID_BASE must be a positive integer >= 1 (got: '$RUNNER_UID_BASE'; UID 0 is rejected)."
+    exit 2
+  fi
+  if [[ -n "$RUNNER_GID" ]] && ! [[ "$RUNNER_GID" =~ ^[0-9]+$ ]]; then
+    >&2 echo "Error: RUNNER_GID must be a non-negative integer (got: '$RUNNER_GID')."
+    exit 2
+  fi
   if [[ "$MODE" == native-* && "$SANDBOX" == "1" ]]; then
     >&2 echo "Error: --sandbox (SANDBOX=1) is not supported with '$MODE'."
     >&2 echo "Buildbarn's native build directory hardlinks shared CAS cache inodes under one UID, so Seatbelt cannot prevent actions from chmodding/mutating cached inputs."
@@ -387,12 +395,43 @@ acquire_socket_owner() {
 }
 
 is_socket_owner() {
+  if [[ -L "$SOCKET_DIR" ]]; then
+    >&2 echo "Error: refusing symlinked socket directory: $SOCKET_DIR"
+    return 1
+  fi
+  if [[ -e "$SOCKET_DIR" ]]; then
+    validate_owned_dir "$SOCKET_DIR" || return 1
+  fi
+  if [[ -L "$OWNER_FILE" ]]; then
+    >&2 echo "Error: refusing symlinked owner file: $OWNER_FILE"
+    return 1
+  fi
   if [[ ! -f "$OWNER_FILE" ]]; then
     return 0
   fi
   local owner
   owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
   [[ -z "$owner" || "$owner" == "$WORK_DIR" ]]
+}
+
+safe_clean_socket_dir() {
+  local dir="$1"
+  shift
+  if [[ -L "$dir" ]]; then
+    >&2 echo "Error: refusing symlinked socket directory during cleanup: $dir"
+    return 1
+  fi
+  if [[ ! -e "$dir" ]]; then
+    return 0
+  fi
+  validate_owned_dir "$dir" || return 1
+  local pat f
+  for pat in "$@"; do
+    for f in "$dir"/$pat; do
+      [[ -e "$f" || -L "$f" ]] || continue
+      rm -f "$f"
+    done
+  done
 }
 
 # Parse macOS `mount` output without splitting mountpoints on whitespace.
@@ -744,6 +783,10 @@ start_runners_and_worker() {
 
     local runner_tmp="$WORK_DIR/worker/tmp-$i"
     mkdir -p "$runner_tmp"
+    if [[ -n "$RUNNER_UID_BASE" ]]; then
+      chown "$uid_val:$gid_val" "$runner_tmp"
+      chmod 700 "$runner_tmp"
+    fi
 
     sb_profile="$RUN_DIR/sandbox-slot-$i.sb"
     local -a runner_cmd=("$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet")
@@ -846,6 +889,7 @@ print(f"{status} workers={len(workers)} expected_slots={exp_s} seen_slots={seen_
 }
 
 stop_worker_and_scheduler() {
+  local rc=0
   # Stop bb_worker first so in-process NFSv4 servers cleanly unmount.
   stop_pidfile "$RUN_DIR/bb_worker.pid"
   local pf
@@ -855,11 +899,17 @@ stop_worker_and_scheduler() {
   done
   stop_pidfile "$RUN_DIR/bb_scheduler.pid"
   rm -f "$RUN_DIR"/sandbox-slot-*.sb "$RUN_DIR"/sandbox-slot-*.sb.tmp.*
-  unmount_stale_builds
-  if is_socket_owner; then
-    rm -f "$RUNNER_SOCKET_DIR"/runner-*.sock "$NFS_SOCKET_DIR"/nfs-*.sock \
-      "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock
+  unmount_stale_builds || rc=$?
+  if [[ -L "$SOCKET_DIR" || -L "$OWNER_FILE" ]]; then
+    >&2 echo "Error: refusing symlinked socket dir or owner file during cleanup."
+    return 1
   fi
+  if is_socket_owner; then
+    safe_clean_socket_dir "$RUNNER_SOCKET_DIR" "runner-*.sock" || rc=$?
+    safe_clean_socket_dir "$NFS_SOCKET_DIR" "nfs-*.sock" || rc=$?
+    safe_clean_socket_dir "$SOCKET_DIR" "runner-*.sock" "nfs-*.sock" || rc=$?
+  fi
+  return "$rc"
 }
 
 _stop_stack_locked() {
@@ -871,10 +921,21 @@ _stop_stack_locked() {
   rm -f "$RUN_DIR/state.env"
   rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
   unmount_stale_builds || rc=$?
+  if [[ -L "$SOCKET_DIR" || -L "$OWNER_FILE" ]]; then
+    >&2 echo "Error: refusing symlinked socket dir or owner file during stop."
+    return 1
+  fi
   if is_socket_owner; then
-    rm -f "$RUNNER_SOCKET_DIR"/runner-*.sock "$NFS_SOCKET_DIR"/nfs-*.sock \
-      "$SOCKET_DIR"/runner-*.sock "$SOCKET_DIR"/nfs-*.sock "$OWNER_FILE"
-    rmdir "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" 2>/dev/null || true
+    local clean_rc=0
+    safe_clean_socket_dir "$RUNNER_SOCKET_DIR" "runner-*.sock" || clean_rc=$?
+    safe_clean_socket_dir "$NFS_SOCKET_DIR" "nfs-*.sock" || clean_rc=$?
+    safe_clean_socket_dir "$SOCKET_DIR" "runner-*.sock" "nfs-*.sock" || clean_rc=$?
+    if [[ "$clean_rc" -ne 0 ]]; then
+      rc="$clean_rc"
+    else
+      rm -f "$OWNER_FILE"
+      rmdir "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" 2>/dev/null || true
+    fi
   else
     echo "Note: leaving $SOCKET_DIR intact (owned by $(cat "$OWNER_FILE" 2>/dev/null || echo unknown))."
   fi
@@ -949,12 +1010,16 @@ _start_stack_locked() {
 }
 
 write_state_env() {
+  local effective_gid=""
+  if [[ -n "$RUNNER_UID_BASE" ]]; then
+    effective_gid="${RUNNER_GID:-$(id -g)}"
+  fi
   cat >"$RUN_DIR/state.env" <<EOF
 MODE=$MODE
 SLOTS=$SLOTS
 SANDBOX=$SANDBOX
 RUNNER_UID_BASE=$RUNNER_UID_BASE
-RUNNER_GID=$RUNNER_GID
+RUNNER_GID=$effective_gid
 ENABLE_FALLBACK=$ENABLE_FALLBACK
 FALLBACK_AC=$FALLBACK_AC
 UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND
@@ -1100,6 +1165,24 @@ import sys
 st_slots = int(st_slots_str or "0")
 worker_pid = int(worker_pid_str)
 failed = 0
+drop_uid = None
+drop_gid = None
+
+if st_uid_base:
+    if not st_uid_base.isdigit() or int(st_uid_base) < 1:
+        sys.stderr.write(f"Error: invalid RUNNER_UID_BASE='{st_uid_base}' in state.env.\n")
+        sys.exit(1)
+    if not st_gid or not st_gid.isdigit():
+        sys.stderr.write(f"Error: missing or invalid effective RUNNER_GID='{st_gid}' in state.env.\n")
+        sys.exit(1)
+    if os.geteuid() != 0:
+        sys.stderr.write(
+            f"Error: RUNNER_UID_BASE={st_uid_base} (effective GID {st_gid}) recorded in state.env; "
+            "run verify-isolation as root so action-facing probes can drop to slot-0 credentials.\n"
+        )
+        sys.exit(1)
+    drop_uid = int(st_uid_base)
+    drop_gid = int(st_gid)
 
 
 def ok(msg: str) -> None:
@@ -1113,10 +1196,14 @@ def bad(msg: str) -> None:
 
 
 def run_in_sandbox(code: str, *args: str) -> subprocess.CompletedProcess:
+    kwargs = {"capture_output": True, "text": True}
+    if drop_uid is not None:
+        kwargs["user"] = drop_uid
+        kwargs["group"] = drop_gid
+        kwargs["extra_groups"] = []
     return subprocess.run(
         ["/usr/bin/sandbox-exec", "-f", sb_profile, sys.executable, "-c", code, *args],
-        capture_output=True,
-        text=True,
+        **kwargs,
     )
 
 
@@ -1189,6 +1276,16 @@ def check_unix_connect_denied(sock_path: str, label: str, expected_mode=None) ->
             ok(f"{label} permissions are {mode:04o}")
         else:
             bad(f"{label} permissions expected {expected_mode:04o}, got {mode:04o}")
+    # Unconfined liveness precheck: confirm a live listener accepts connections outside sandbox.
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(1.0)
+    try:
+        probe.connect(sock_path)
+    except OSError as exc:
+        bad(f"precheck failed: {label} is not accepting connections outside sandbox ({exc})")
+        return
+    finally:
+        probe.close()
     res = run_in_sandbox(
         """
 import errno, socket, sys
@@ -1297,9 +1394,8 @@ try:
 except OSError as exc:
     bad(f"precheck failed: bb_worker (pid={worker_pid}) not signalable outside sandbox ({exc})")
 else:
-    if not st_uid_base:
-        res = run_in_sandbox(
-            """
+    res = run_in_sandbox(
+        """
 import errno, os, sys
 try:
     os.kill(int(sys.argv[1]), 0)
@@ -1308,39 +1404,10 @@ except OSError as e:
     print(errno.errorcode.get(e.errno, str(e.errno)))
     sys.exit(42 if e.errno == errno.EPERM else 43)
 """,
-            str(worker_pid),
-        )
-        assert_denied(res, f"signaling bb_worker (pid={worker_pid})", allowed_errnos=("EPERM",))
-    else:
-        if os.geteuid() != 0:
-            bad(
-                f"RUNNER_UID_BASE={st_uid_base} recorded in state.env; run verify-isolation as root "
-                "to verify slot-0 UID cannot signal bb_worker"
-            )
-        else:
-            slot_uid = int(st_uid_base)
-            slot_gid = int(st_gid) if st_gid else slot_uid
-            res = run_in_sandbox(
-                """
-import errno, os, sys
-os.setgid(int(sys.argv[3]))
-os.setuid(int(sys.argv[2]))
-try:
-    os.kill(int(sys.argv[1]), 0)
-    sys.exit(0)
-except OSError as e:
-    print(errno.errorcode.get(e.errno, str(e.errno)))
-    sys.exit(42 if e.errno == errno.EPERM else 43)
-""",
-                str(worker_pid),
-                str(slot_uid),
-                str(slot_gid),
-            )
-            assert_denied(
-                res,
-                f"signaling bb_worker (pid={worker_pid}) as slot-0 UID {slot_uid}",
-                allowed_errnos=("EPERM",),
-            )
+        str(worker_pid),
+    )
+    cred_note = f" as slot-0 uid={drop_uid} gid={drop_gid}" if drop_uid is not None else ""
+    assert_denied(res, f"signaling bb_worker (pid={worker_pid}){cred_note}", allowed_errnos=("EPERM",))
 
 # 7. Positive NFSv4 mount check: slot-0 build-0 is backed by nfs-0.sock and readable inside sandbox.
 if st_mode.startswith("nfsv4."):

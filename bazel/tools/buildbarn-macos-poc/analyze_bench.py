@@ -550,6 +550,17 @@ def analyze_runs(
         mode = str(meta["mode"])
         run_idx = int(meta["run"])
         wall_ms = float(meta.get("wall_ms", 0.0))
+        raw_sandbox = meta.get("sandbox")
+        sandbox_val: bool | None
+        if isinstance(raw_sandbox, bool):
+            sandbox_val = raw_sandbox
+        elif isinstance(raw_sandbox, int) and raw_sandbox in (0, 1):
+            sandbox_val = bool(raw_sandbox)
+        elif raw_sandbox is None:
+            sandbox_val = None
+        else:
+            errors.append(f"Invalid sandbox metadata '{raw_sandbox}' in scenario={scenario} mode={mode} run={run_idx}")
+            sandbox_val = None
 
         exec_log_path = Path(meta["exec_log"])
         if not exec_log_path.is_absolute():
@@ -666,6 +677,7 @@ def analyze_runs(
         stage_spawns = remote_spawns if remote_spawns else exec_summary.spawns
         entry = {
             "run": run_idx,
+            "sandbox": sandbox_val,
             "wall_ms": wall_ms if wall_ms > 0 else profile_stats["profile_wall_ms"],
             "critical_path_ms": profile_stats["critical_path_ms"],
             "spawn_count": len(exec_summary.spawns),
@@ -726,10 +738,21 @@ def analyze_runs(
             vals = [r["cpu_rss"][proc_name][key] for r in mode_runs if proc_name in r["cpu_rss"]]
             return median_and_iqr(vals)[0] if vals else 0.0
 
+        sandbox_vals = {r["sandbox"] for r in runs}
+        if sandbox_vals == {True}:
+            sandbox_summary: bool | str | None = True
+        elif sandbox_vals == {False}:
+            sandbox_summary = False
+        elif sandbox_vals == {None}:
+            sandbox_summary = None
+        else:
+            sandbox_summary = "mixed"
+
         summary_rows.append(
             {
                 "scenario": scenario,
                 "mode": mode,
+                "sandbox": sandbox_summary,
                 "runs": len(runs),
                 "spawns": int(median_and_iqr([float(r["spawn_count"]) for r in runs])[0]),
                 "max_concurrency_overlap": max(r["max_concurrency_overlap"] for r in runs),
@@ -775,12 +798,14 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## Worker Stage & Client Transfer Timings (median / IQR in ms)",
         "",
-        "| Scenario | Mode | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Worker Setup+Fetch p50/p95 | Worker Exec p50/p95 | Worker OutUp p50/p95 | Client InUp p50/p95 | Client DL p50/p95 |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Scenario | Mode | Sandbox | Runs | Spawns | Peak Conc. | Wall ms (IQR) | Crit Path ms (IQR) | Queue p50/p95 | Worker Setup+Fetch p50/p95 | Worker Exec p50/p95 | Worker OutUp p50/p95 | Client InUp p50/p95 | Client DL p50/p95 |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in report.get("summary", []):
+        sb = row.get("sandbox")
+        sb_label = "on" if sb is True else "off" if sb is False else ("mixed" if sb == "mixed" else "n/a")
         lines.append(
-            f"| {row['scenario']} | {row['mode']} | {row['runs']} | {row['spawns']} | "
+            f"| {row['scenario']} | {row['mode']} | {sb_label} | {row['runs']} | {row['spawns']} | "
             f"{row['max_concurrency_overlap']} | "
             f"{row['wall_median_ms']:.1f} ({row['wall_iqr_ms']:.1f}) | "
             f"{row['critical_path_median_ms']:.1f} ({row['critical_path_iqr_ms']:.1f}) | "
