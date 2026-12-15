@@ -58,8 +58,8 @@ func NewVMInstance(e azure.Environment, option ...Option) (*fakeintake.Fakeintak
 		}
 
 		_, err = vm.OS.Runner().Command("docker_run_fakeintake", &command.Args{
-			Create: pulumi.Sprintf("docker run --restart unless-stopped --name fakeintake -d -p %[1]d:%[1]d -e DD_API_KEY=%[2]s %[3]s %[4]s -port=%[1]d", port, e.AgentAPIKey(), params.ImageURL, strings.Join(cmdArgs, " ")),
-			Delete: pulumi.String("docker stop fakeintake"),
+			Create: pulumi.Sprintf("docker rm -f fakeintake 2>/dev/null || true && docker run --restart unless-stopped --name fakeintake -d -p %[1]d:%[1]d -e DD_API_KEY=%[2]s %[3]s %[4]s -port=%[1]d", port, e.AgentAPIKey(), params.ImageURL, strings.Join(cmdArgs, " ")),
+			Delete: pulumi.String("docker rm -f fakeintake"),
 		}, utils.PulumiDependsOn(manager), pulumi.DeleteBeforeReplace(true))
 		if err != nil {
 			return err

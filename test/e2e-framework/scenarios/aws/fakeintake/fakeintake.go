@@ -177,7 +177,7 @@ func fargateSvcNoLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.Farga
 
 func fargateSvcLB(e aws.Environment, namer namer.Namer, taskDef *awsxEcs.FargateTaskDefinition, fi *fakeintake.Fakeintake, port pulumi.IntOutput, opts ...pulumi.ResourceOption) error {
 	targetGroup, err := clb.NewTargetGroup(e.Ctx(), namer.ResourceName("target-group"), &clb.TargetGroupArgs{
-		Port:          port,
+		Port:          pulumi.Int(httpPort),
 		Protocol:      pulumi.String("HTTP"),
 		TargetType:    pulumi.String("ip"),
 		IpAddressType: pulumi.String("ipv4"),
