@@ -37,13 +37,16 @@ eBPF changes).
     fallback setting, leaving only a `verifier rejected ... retrying with the raw tracepoint` warning.
   - SK tracer (`ebpf/c/sk/`, direct loads without `BTF_OR_PROBE_READ`): no fallback; the network
     tracer doesn't start.
-- **Load the changed tracer on a real kernel.** Both are off by default: set
-  `network_config.enable_fentry` or `network_config.enable_sk_tracer` to `true`, then look for
-  `fentry tracer loaded successfully` or `sk tracer loaded successfully` in the log.
+- **Load the changed tracer on a real kernel.** The kprobe tracer loads by default; for the fentry or
+  SK tracer, set `network_config.enable_fentry` or `network_config.enable_sk_tracer` to `true`, then
+  look for `fentry tracer loaded successfully` or `sk tracer loaded successfully` in the log. Neither
+  tracer loads `net_dev_queue` while it shares the eBPF conntracker's NAT map (the default), so when
+  it can reach your change (a shared `*_btf` reader), also set
+  `network_config.share_conntrack_nat_map: false` and check for no `verifier rejected` warning.
 - **Prove the objects you didn't mean to change didn't.** Disassemble (`llvm-objdump -d`) the prebuilt
   and CO-RE kprobe tracers, the SK tracer and USM before and after, and diff the runtime tracer's
   flattened `pkg/ebpf/bytecode/build/runtime/tracer.c`. A `tracer-fentry.c`-only change leaves all of
-  them identical; a change to a shared `*_btf` reader changes only the kprobe CO-RE tracer's
+  them identical; a change to a shared `*_btf` reader changes at most the kprobe CO-RE tracer's
   `tp_btf/net_dev_queue`. Neutral-looking refactors can still shuffle clang's stack slots and branch
   order.
 
