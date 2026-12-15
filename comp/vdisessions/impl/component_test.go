@@ -232,14 +232,16 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	var rendered bool
 	var before string
 	var readErr error
+	var firstRunGaps int
 	query := fmt.Sprintf("*[System[Provider[@Name='%s'] and EventID=1000]]", provider)
 	eventLogSource(api, channel, query)(ctx, func(raw []byte) error {
 		rendered = len(raw) != 0
 		before, readErr = persistentcache.Read(bookmarkKey)
 		cancel()
 		return nil
-	}, func() {})
+	}, func() { firstRunGaps++ })
 	require.True(t, rendered, "oldest matching test event must be rendered")
+	require.Zero(t, firstRunGaps, "the first run has no saved bookmark to lose")
 	require.NoError(t, readErr)
 	require.Empty(t, before)
 	after, err := persistentcache.Read(bookmarkKey)
@@ -263,4 +265,24 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	resumed, err := persistentcache.Read(bookmarkKey)
 	require.NoError(t, err)
 	require.NotEqual(t, after, resumed)
+
+	t.Run("malformed bookmark marks a gap before replay", func(t *testing.T) {
+		const malformedBookmark = "<BookmarkList><"
+		require.NoError(t, persistentcache.WriteAtomic(bookmarkKey, malformedBookmark))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		gapCount, gapsAtVisit := 0, 0
+		var visited bool
+		eventLogSource(api, channel, query)(ctx, func(raw []byte) error {
+			visited = len(raw) != 0
+			gapsAtVisit = gapCount
+			cancel()
+			return nil
+		}, func() { gapCount++ })
+		require.True(t, visited, "the subscription must replay after a malformed bookmark")
+		require.Equal(t, 1, gapsAtVisit, "the gap must be marked before replay")
+		saved, err := persistentcache.Read(bookmarkKey)
+		require.NoError(t, err)
+		require.Equal(t, resumed, saved, "replay must replace the malformed bookmark")
+	})
 }

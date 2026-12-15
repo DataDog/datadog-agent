@@ -36,6 +36,29 @@ func (cacheBookmark) Load() (string, error) {
 	return persistentcache.Read(bookmarkKey)
 }
 
+// resumeBookmark reports load and parse failures before the subscription falls back to oldest.
+type resumeBookmark struct {
+	evtapi.API
+	cacheBookmark
+	onFailure func()
+}
+
+func (b resumeBookmark) Load() (string, error) {
+	data, err := b.cacheBookmark.Load()
+	if err != nil {
+		b.onFailure()
+	}
+	return data, err
+}
+
+func (b resumeBookmark) EvtCreateBookmark(data string) (evtapi.EventBookmarkHandle, error) {
+	handle, err := b.API.EvtCreateBookmark(data)
+	if err != nil && data != "" {
+		b.onFailure()
+	}
+	return handle, err
+}
+
 func localSessionEventLog() observationSource {
 	provider := workspaces.LocalSessionManager
 	query := fmt.Sprintf("*[System[Provider[@Name='%s'] and (EventID=21 or EventID=23 or EventID=24 or EventID=25)]]", provider)
@@ -51,17 +74,21 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 		delay.InitialInterval = time.Second
 		delay.MaxInterval = time.Minute
 		resumeAtOldest := false
+		resume := resumeBookmark{API: api, cacheBookmark: saver, onFailure: func() {
+			gap()
+			resumeAtOldest = true
+		}}
 		_, _ = backoff.Retry(ctx, func() (struct{}, error) {
 			if ctx.Err() != nil {
 				return struct{}{}, ctx.Err()
 			}
 			options := []evtsubscribe.PullSubscriptionOption{
-				evtsubscribe.WithWindowsEventLogAPI(api),
+				evtsubscribe.WithWindowsEventLogAPI(resume),
 				evtsubscribe.WithStartMode("oldest"),
 				evtsubscribe.WithSubscribeFlags(evtapi.EvtSubscribeStrict),
 			}
 			if !resumeAtOldest {
-				options = append(options, evtsubscribe.WithBookmarkSaver(saver))
+				options = append(options, evtsubscribe.WithBookmarkSaver(resume))
 			}
 			sub := evtsubscribe.NewPullSubscription(channel, query, options...)
 			err := readEvents(ctx, api, sub, bookmark, visit, func() {
