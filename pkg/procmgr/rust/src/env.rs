@@ -148,7 +148,7 @@ pub(crate) fn expand_env_vars(input: &str) -> String {
     expand_vars_with(input, lookup_env)
 }
 
-pub(crate) fn try_expand_env_vars(input: &str) -> Option<String> {
+fn try_expand_env_vars(input: &str) -> Option<String> {
     try_expand_vars_with(input, lookup_env)
 }
 

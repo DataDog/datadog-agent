@@ -575,6 +575,11 @@ mod startup_stop {
             0,
             "a stop is not a start failure"
         );
+        assert_eq!(
+            daemon.count_log_matches("stop requested during startup"),
+            1,
+            "the pending stop should end the start pass"
+        );
     }
 }
 

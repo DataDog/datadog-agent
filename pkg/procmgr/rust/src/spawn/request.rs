@@ -343,6 +343,7 @@ mod tests {
 
     #[test]
     fn from_config_fails_when_env_references_unresolvable_ipc_cert_path() {
+        // Relies on no test in the crate filling the process-wide cache through the real resolver.
         let _env = IpcCertEnv::set(None, Some("ENC[cert_path]"));
 
         let cases = [
@@ -350,6 +351,14 @@ mod tests {
                 ProcessConfig {
                     command: "/bin/true".to_string(),
                     environment_file: Some("${DD_PM_IPC_CERT_FILE_PATH}".to_string()),
+                    ..Default::default()
+                },
+                "failed to resolve environment_file path",
+            ),
+            (
+                ProcessConfig {
+                    command: "/bin/true".to_string(),
+                    environment_file: Some("-${DD_PM_IPC_CERT_FILE_PATH}".to_string()),
                     ..Default::default()
                 },
                 "failed to resolve environment_file path",
@@ -409,6 +418,27 @@ mod tests {
             format!("{err:#}").contains("failed to read environment file"),
             "{err:#}"
         );
+
+        #[cfg(unix)]
+        {
+            // A symlink loop makes Path::exists() return false even as root, so it verifies that
+            // only ErrorKind::NotFound skips an optional environment file.
+            let a = dir.path().join("a");
+            let b = dir.path().join("b");
+            std::os::unix::fs::symlink(&b, &a).unwrap();
+            std::os::unix::fs::symlink(&a, &b).unwrap();
+            let config = ProcessConfig {
+                environment_file: Some(format!("-{}", a.display())),
+                ..Default::default()
+            };
+            let Err(err) = SpawnRequest::from_config("opt-loop", &config, false) else {
+                panic!("a symlink loop in an optional file must fail the spawn");
+            };
+            assert!(
+                format!("{err:#}").contains("failed to read environment file"),
+                "{err:#}"
+            );
+        }
     }
 
     #[test]
@@ -422,7 +452,16 @@ mod tests {
         let Err(err) = SpawnRequest::from_config("stalled", &config, false) else {
             panic!("a stalled read must fail the spawn");
         };
-        assert!(format!("{err:#}").contains("no result within"), "{err:#}");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == ErrorKind::TimedOut),
+            "{err:#}"
+        );
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("failed to read environment file"),
+            "{message}"
+        );
+        assert!(message.contains("no result within"), "{message}");
     }
 
     fn par_config() -> ProcessConfig {
