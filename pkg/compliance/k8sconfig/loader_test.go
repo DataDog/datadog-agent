@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/sys/mountinfo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1178,6 +1179,148 @@ func TestEtcdProxies(t *testing.T) {
 			assert.Equal(t, &enabled, etcd.PeerClientCertAuth)
 			require.NotNil(t, etcd.CertFile)
 			assert.Equal(t, "/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0.crt", etcd.CertFile.Path)
+		})
+	}
+}
+
+// testCertificate returns a PEM certificate from the EKS fixtures.
+func testCertificate(t *testing.T) string {
+	for _, f := range eksFs {
+		if f.name == "/etc/kubernetes/pki/ca.crt" {
+			return f.content
+		}
+	}
+	t.Fatal("no certificate in the EKS fixtures")
+	return ""
+}
+
+// The etcd of OpenShift names its certificates and keys by their paths in its
+// container, where hostPath volumes mount them. The node reports them with the
+// ownership and permissions of the files on the host.
+func TestContainerPaths(t *testing.T) {
+	cert := testCertificate(t)
+	const (
+		inContainer = "/etc/kubernetes/static-pod-certs/secrets/etcd-all-certs/etcd-serving-master-0"
+		onHost      = "/etc/kubernetes/static-pod-resources/etcd-certs/secrets/etcd-all-certs/etcd-serving-master-0"
+	)
+	tmpDir := t.TempDir()
+	(&mockFile{name: onHost + ".crt", mode: 0640, content: cert}).create(t, tmpDir)
+	(&mockFile{name: onHost + ".key", mode: 0600, content: "key"}).create(t, tmpDir)
+
+	tests := []struct {
+		name              string
+		mounts            []*mountinfo.Info
+		certMode, keyMode uint32
+	}{
+		{"mounts of etcd", openshiftEtcdMounts, 0640, 0600},
+		// The loader falls back to the paths under the host root.
+		{"mounts unknown", nil, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			procs := procTable(openshiftEtcdServer)
+			procs[0].mounts = tt.mounts
+			l := &loader{hostroot: tmpDir, agentMounts: rhcosAgentMounts(tmpDir)}
+			_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+			assert.Empty(t, node.Errors)
+			etcd := node.Components.Etcd
+			require.NotNil(t, etcd)
+			require.NotNil(t, etcd.CertFile)
+			require.NotNil(t, etcd.KeyFile)
+			assert.Equal(t, inContainer+".crt", etcd.CertFile.Path)
+			assert.Equal(t, tt.certMode, etcd.CertFile.Mode)
+			assert.Equal(t, inContainer+".key", etcd.KeyFile.Path)
+			assert.Equal(t, tt.keyMode, etcd.KeyFile.Mode)
+		})
+	}
+}
+
+// A zombie keeps its name with an empty command line. The node reports the
+// live process of that name.
+func TestBareCommand(t *testing.T) {
+	procs := procTable(openshiftEtcdServer + "etcd\n")
+	l := &loader{hostroot: t.TempDir()}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+	require.NotNil(t, node.Components.Etcd)
+	assert.Equal(t, new(true), node.Components.Etcd.ClientCertAuth)
+}
+
+// Two kubelets can name the same --config-dir in different mount namespaces.
+// Each one reads the drop-ins its own mounts reach.
+func TestDropinsPerProcess(t *testing.T) {
+	const dir = "/etc/kubernetes/kubelet.conf.d"
+	tmpDir := t.TempDir()
+	for _, f := range []*mockFile{
+		{name: dir + "/10-host.conf", mode: 0644, content: "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nreadOnlyPort: 10255\n"},
+		{name: "/nested" + dir + "/10-nested.conf", mode: 0644, content: "apiVersion: kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nreadOnlyPort: 0\n"},
+	} {
+		f.create(t, tmpDir)
+	}
+	procs := procTable("kubelet --config-dir=" + dir + "\nkubelet --config-dir=" + dir + "\n")
+	procs[0].mounts = []*mountinfo.Info{mnt(1, 0, 8, 1, "/", "/")}
+	procs[1].mounts = []*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, "/nested"+dir, dir)}
+	l := &loader{hostroot: tmpDir, agentMounts: []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir)}}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+	kubelet := node.Components.Kubelet
+	require.NotNil(t, kubelet)
+	require.NotNil(t, kubelet.ConfigDir)
+	require.Len(t, kubelet.ConfigDir.Files, 1)
+	assert.Equal(t, dir+"/10-nested.conf", kubelet.ConfigDir.Files[0].Path)
+}
+
+// A certificate lives in a directory of the host. A pod with a subPath has the
+// kubelet bind the file itself below /var/lib/kubelet, where the agent reaches
+// it too, and RKE2 mounts each certificate file into its static pods, in a
+// directory that runc makes in the container. The node reports the directory of
+// the host either way.
+func TestCertificateDirectory(t *testing.T) {
+	const (
+		cert   = "/etc/kubernetes/pki/apiserver.crt"
+		bind   = "/var/lib/kubelet/pods/u/volume-subpaths/pki/c/0"
+		rootfs = "/run/containerd/io.containerd.runtime.v2.task/k8s.io/c/rootfs"
+	)
+	tests := []struct {
+		name        string
+		mounts      []*mountinfo.Info
+		agentMounts func(tmpDir string) []*mountinfo.Info
+	}{
+		{
+			"subPath bind",
+			[]*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, "/etc/kubernetes/pki", "/etc/kubernetes/pki")},
+			func(tmpDir string) []*mountinfo.Info {
+				return []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir), mnt(302, 301, 8, 1, cert, tmpDir+bind)}
+			},
+		},
+		{
+			"file mount",
+			[]*mountinfo.Info{mnt(50, 49, 0, 99, "/", "/"), mnt(51, 50, 8, 1, cert, cert)},
+			func(tmpDir string) []*mountinfo.Info {
+				return []*mountinfo.Info{mnt(300, 299, 0, 300, "/", "/"), mnt(301, 300, 8, 1, "/", tmpDir), mnt(302, 301, 0, 99, "/", tmpDir+rootfs)}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for _, f := range []*mockFile{
+				{name: cert, mode: 0644, content: testCertificate(t)},
+				{name: bind, mode: 0644, content: testCertificate(t)},
+				{name: filepath.Dir(cert), isDir: true, mode: 0755},
+				{name: filepath.Dir(bind), isDir: true, mode: 0700},
+				{name: rootfs + filepath.Dir(cert), isDir: true, mode: 0700},
+			} {
+				f.create(t, tmpDir)
+			}
+			procs := procTable("kube-apiserver --tls-cert-file=" + cert)
+			procs[0].mounts = tt.mounts
+			l := &loader{hostroot: tmpDir, agentMounts: tt.agentMounts(tmpDir)}
+			_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+			assert.Empty(t, node.Errors)
+			api := node.Components.KubeApiserver
+			require.NotNil(t, api)
+			require.NotNil(t, api.TlsCertFile)
+			assert.Equal(t, uint32(0644), api.TlsCertFile.Mode)
+			assert.Equal(t, uint32(fs.ModeDir|0755), api.TlsCertFile.DirMode)
 		})
 	}
 }

@@ -482,7 +482,7 @@ scan_data:
     connection: {host: localhost, port: 3306, dbname: shop, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/mysql/ca.pem}
 `
 	rc, provider := newTestController(t, []integration.Config{postgresIntegration(), mysqlIntegration()})
-	changes := provider.(types.StreamingConfigProvider).Stream(context.Background())
+	changes := provider.(types.StreamingConfigProvider).Stream(t.Context())
 	receiveChanges(t, changes)
 
 	statuses := map[string]state.ApplyStatus{}

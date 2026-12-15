@@ -61,7 +61,7 @@ var (
 	SBOMExportSize = telemetryimpl.GetCompatComponent().NewHistogramWithOpts(
 		Subsystem,
 		"export_size",
-		[]string{"source", "scan_ref"},
+		[]string{"source"},
 		"Size of the archive written on disk",
 		[]float64{10_000_000, 50_000_000, 100_000_000, 200_000_000, 400_000_000, 600_000_000, 800_000_000, 1_000_000_000, 1_500_000_000},
 		commonOpts,

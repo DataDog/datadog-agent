@@ -454,7 +454,7 @@ anomaly_detection:
 	})
 	require.NoError(t, err)
 	comp := provides.Comp.(*component)
-	require.NoError(t, lc.Start(context.Background()))
+	require.NoError(t, lc.Start(t.Context()))
 
 	// Untagged logs (getScope == nil or key == 0) see uncapped host High.
 	sev, ok := comp.CurrentForScope(nil)
@@ -530,7 +530,7 @@ anomaly_detection:
 	})
 	require.NoError(t, err)
 	comp := provides.Comp.(*component)
-	require.NoError(t, lc.Start(context.Background()))
+	require.NoError(t, lc.Start(t.Context()))
 
 	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
 		ScopeKind: severityeventsdef.ScopeKindHost,
@@ -563,7 +563,7 @@ anomaly_detection:
 	})
 	require.NoError(t, err)
 	comp := provides.Comp.(*component)
-	require.NoError(t, lc.Start(context.Background()))
+	require.NoError(t, lc.Start(t.Context()))
 
 	serviceKey := severityeventsdef.ScopeKeyForService("checkout")
 	var wg sync.WaitGroup

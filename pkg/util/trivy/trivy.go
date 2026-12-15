@@ -405,7 +405,9 @@ func listDir(open func(string) (*os.File, error), dir string) error {
 }
 
 // ScanFilesystem scans the directory path. It fails with an error wrapping
-// ErrRootUnreadable, before any scan, when the Agent cannot list path.
+// ErrRootUnreadable when the Agent cannot list path, before the scan or once
+// it ends: the scan passes over what it cannot read, so a root that closed
+// during it, as before the OS scan that follows a timeout, leaves packages out.
 func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*Report, error) {
 	start := time.Now()
 	if err := checkRoot(path); err != nil {
@@ -413,7 +415,10 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 	}
 	trivyReport, fb, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
 	if err != nil {
-		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
+		return nil, err
+	}
+	if err := checkRoot(path); err != nil {
+		return nil, fmt.Errorf("scan root closed during the scan: %w", err)
 	}
 
 	hash, err := reportHash(trivyReport.Results, fb != noFallback)
