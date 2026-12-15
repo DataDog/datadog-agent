@@ -88,6 +88,14 @@ if [ "${SIGN:-false}" = true ]; then
     security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_NAME" &>/dev/null
 fi
 
+# --- Throwaway experiment: versioned layout ---
+# The build bakes /opt/datadog-packages/datadog-agent/<version> and the pkg stages its payload in
+# /opt/datadog-packages/tmp/datadog-agent-<version>; the pkg postinstall registers it.
+OCI_PACKAGE_VERSION="$(dda inv agent.version --url-safe)-1" || exit 1
+export MACOS_BAKED_INSTALL_DIR="/opt/datadog-packages/datadog-agent/$OCI_PACKAGE_VERSION"
+export MACOS_PKG_INSTALL_LOCATION="/opt/datadog-packages/tmp/datadog-agent-$OCI_PACKAGE_VERSION"
+echo "Versioned layout: baked $MACOS_BAKED_INSTALL_DIR, staged in $MACOS_PKG_INSTALL_LOCATION"
+
 # --- Build ---
 echo Launching omnibus build
 rm -rf "$INSTALL_DIR" "$CONFIG_DIR"
@@ -193,6 +201,72 @@ if [ "${SIGN:-false}" = true ]; then
     echo "Stapling notarization ticket to DMG"
     xcrun stapler staple "$LATEST_DMG"
     printf "\033[0Ksection_end:%s:notarization\r\033[0K\n" "$(date +%s)"
+
+    # --- Throwaway experiment: test artifacts ---
+    # Keep the notary result, a signed receipt pkg and an OCI package that wraps the notarized pkg.
+    EXP_DIR="$OMNIBUS_PACKAGE_DIR/experiment"
+    rm -rf "$EXP_DIR" && mkdir -p "$EXP_DIR"
+    echo "$SUBMISSION_ID" > "$EXP_DIR/notary-submission-id.txt"
+    xcrun notarytool log --apple-id "$APPLE_ACCOUNT" --password "$NOTARIZATION_PWD" --team-id "$TEAM_ID" \
+        "$SUBMISSION_ID" "$EXP_DIR/notary-log.json" || echo "WARNING: could not save the notary log"
+
+    EXP_WORK="$(mktemp -d)"
+    trap 'hdiutil detach "$EXP_WORK/mnt" >/dev/null 2>&1 || true; rm -rf "$EXP_WORK"; security delete-keychain "$KEYCHAIN_NAME" 2>/dev/null || true' EXIT
+    mkdir -p "$EXP_WORK/mnt" "$EXP_WORK/pkg-only" "$EXP_WORK/receipt-root/marker"
+    hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$EXP_WORK/mnt" "$LATEST_DMG"
+    PKGS=("$EXP_WORK"/mnt/*.pkg)
+    if [ "${#PKGS[@]}" -ne 1 ] || [ ! -f "${PKGS[0]}" ]; then
+        echo "ERROR: expected exactly one pkg in $LATEST_DMG"; exit 1
+    fi
+    PKG_NAME="$(basename "${PKGS[0]}")"
+    cp "${PKGS[0]}" "$EXP_WORK/pkg-only/$PKG_NAME"
+    cp "${PKGS[0]}" "$EXP_DIR/$PKG_NAME"
+    hdiutil detach "$EXP_WORK/mnt"
+
+    # Receipt pkg: identifier com.datadoghq.agent, this version, a one-file payload, no scripts.
+    echo "$OCI_PACKAGE_VERSION" > "$EXP_WORK/receipt-root/marker/version"
+    RECEIPT_VERSION="$(dda inv agent.version --url-safe)"
+    pkgbuild --identifier com.datadoghq.agent --version "$RECEIPT_VERSION" \
+        --root "$EXP_WORK/receipt-root/marker" \
+        --install-location /opt/datadog-packages/run/datadog-agent/receipt \
+        "$EXP_WORK/receipt-unsigned.pkg"
+    security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_NAME"
+    INSTALLER_IDENTITY='Developer ID Installer: Datadog, Inc. (JKFCB4CN7C)'
+    productbuild --sign "$INSTALLER_IDENTITY" --package "$EXP_WORK/receipt-unsigned.pkg" \
+        "$EXP_DIR/datadog-agent-receipt-$OCI_PACKAGE_VERSION.pkg"
+    # Same identifier without a payload, to see whether it leaves a receipt.
+    pkgbuild --identifier com.datadoghq.agent --version "$RECEIPT_VERSION" --nopayload \
+        "$EXP_WORK/receipt-nopayload-unsigned.pkg"
+    productbuild --sign "$INSTALLER_IDENTITY" --package "$EXP_WORK/receipt-nopayload-unsigned.pkg" \
+        "$EXP_DIR/datadog-agent-receipt-nopayload-$OCI_PACKAGE_VERSION.pkg"
+    security lock-keychain "$KEYCHAIN_NAME"
+    pkgutil --check-signature "$EXP_DIR/datadog-agent-receipt-$OCI_PACKAGE_VERSION.pkg" || true
+
+    # Option 2 archive: the OCI layer carries only the notarized pkg.
+    if ! command -v datadog-package >/dev/null 2>&1; then
+        GOBIN="$EXP_WORK/bin" GOPRIVATE=github.com/DataDog/datadog-packages GOFLAGS=-mod=mod \
+            GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="url.https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.ddbuild.io/DataDog/.insteadOf" \
+            GIT_CONFIG_VALUE_0="https://github.com/DataDog/" \
+            go install github.com/DataDog/datadog-packages/cmd/datadog-package@v0.0.0-20261211112718-792b5ce40af3
+        export PATH="$EXP_WORK/bin:$PATH"
+    fi
+    case "$(uname -m)" in arm64) OCI_ARCH=arm64 ;; *) OCI_ARCH=amd64 ;; esac
+    datadog-package create --package datadog-agent --version "$OCI_PACKAGE_VERSION" --os darwin --arch "$OCI_ARCH" \
+        --archive --archive-path "$EXP_DIR/datadog-agent-$OCI_PACKAGE_VERSION-darwin-$OCI_ARCH-pkg.oci.tar" \
+        "$EXP_WORK/pkg-only/"
+    # Parity: the pkg inside the archive is the notarized pkg.
+    mkdir -p "$EXP_WORK/oci" && tar -xf "$EXP_DIR/datadog-agent-$OCI_PACKAGE_VERSION-darwin-$OCI_ARCH-pkg.oci.tar" -C "$EXP_WORK/oci"
+    for BLOB in "$EXP_WORK"/oci/blobs/sha256/*; do
+        if /usr/bin/tar -tf "$BLOB" 2>/dev/null | grep -qx "$PKG_NAME"; then
+            mkdir -p "$EXP_WORK/layer" && /usr/bin/tar -xf "$BLOB" -C "$EXP_WORK/layer"
+        fi
+    done
+    WANT="$(shasum -a 256 "$EXP_DIR/$PKG_NAME" | awk '{print $1}')"
+    GOT="$(shasum -a 256 "$EXP_WORK/layer/$PKG_NAME" | awk '{print $1}')"
+    echo "pkg sha256: dmg $WANT, OCI layer $GOT"
+    [ "$WANT" = "$GOT" ] || { echo "ERROR: the OCI layer pkg differs from the notarized pkg"; exit 1; }
+    (cd "$EXP_DIR" && shasum -a 256 ./* > SHA256SUMS)
 fi
 
 if [ "${SIGN:-false}" = true ]; then

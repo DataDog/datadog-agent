@@ -209,6 +209,8 @@ func postInstallDatadogAgent(ctx HookContext) error {
 	switch ctx.PackageType {
 	case PackageTypeDMG:
 		return postInstallDMG(ctx)
+	case PackageTypeOCI:
+		return postInstallOCI(ctx)
 	default:
 		return fmt.Errorf("unsupported package type for %s on macOS: %s", ctx.Package, ctx.PackageType)
 	}
@@ -225,6 +227,11 @@ func postInstallDatadogAgent(ctx HookContext) error {
 // directories and the package registered when it starts: a failed registration only leaves Fleet
 // without the Agent's version, and must not also leave the Agent stopped.
 func postInstallDMG(ctx HookContext) error {
+	if staged := os.Getenv(stagedTreeEnv); staged != "" {
+		if err := registerStagedTree(ctx, defaultDmgLayout, staged); err != nil {
+			return fmt.Errorf("failed to register %s: %w", staged, err)
+		}
+	}
 	var errs []error
 	collapseConfigExperiment(ctx)
 	// Whatever the rest of the set-up does: the experiment's deadline and supervisor are gone, so

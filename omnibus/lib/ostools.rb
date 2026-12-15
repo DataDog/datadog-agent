@@ -70,7 +70,9 @@ def omnibazel_flags()
     flags << "--//packages/agent:flavor=#{ENV['AGENT_FLAVOR']}"
   end
   # In macos, omnibus install_dir is the build location, which is different from the expected install location
-  flags << (osx_target? ? "--//:install_dir=/opt/datadog-agent" : "--//:install_dir=#{install_dir}")
+  # Throwaway experiment: MACOS_BAKED_INSTALL_DIR bakes a versioned path into the macOS build.
+  macos_install_dir = ENV['MACOS_BAKED_INSTALL_DIR'] || '/opt/datadog-agent'
+  flags << (osx_target? ? "--//:install_dir=#{macos_install_dir}" : "--//:install_dir=#{install_dir}")
   flags << "--//:output_config_dir=#{ENV['OUTPUT_CONFIG_DIR']}"
   flags << "--config=e2e-coverage" if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
   flags.join(' ')

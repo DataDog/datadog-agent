@@ -49,6 +49,7 @@
     paths:
       - omnibus/pkg/*.dmg
       - omnibus/pkg/version-manifest.json
+      - omnibus/pkg/experiment/
   id_tokens:
     CI_IDENTITIES_GITLAB_ID_TOKEN:
       aud: ci-identities

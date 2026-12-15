@@ -177,7 +177,8 @@ package :pkg do
   skip_packager BUILD_OCIRU
   identifier 'com.datadoghq.agent'
   # This defines where the package will be installed in the target system
-  install_location "/opt/datadog-agent"
+  # Throwaway experiment: MACOS_PKG_INSTALL_LOCATION stages the payload outside the install root.
+  install_location ENV['MACOS_PKG_INSTALL_LOCATION'] || "/opt/datadog-agent"
   if ENV['SIGN_MAC'] == 'true'
     signing_identity 'Developer ID Installer: Datadog, Inc. (JKFCB4CN7C)'
   end

@@ -26,6 +26,22 @@ $INSTALL_DIR/bin/agent/agent version || true
 # picks up from there.
 status=0
 INSTALLER_BIN="$INSTALL_DIR/embedded/bin/installer"
+# Throwaway experiment: a payload staged outside the install root ($2 is the install location) is
+# registered as a package by its own installer.
+echo "# Script arguments: $*"
+STAGED=""
+if [ -n "$2" ] && [ "$2" != "$INSTALL_DIR" ] && [ -x "$2/embedded/bin/installer" ]; then
+    STAGED="$2"
+else
+    for dir in /opt/datadog-packages/tmp/datadog-agent-*; do
+        [ -x "$dir/embedded/bin/installer" ] && STAGED="$dir"
+    done
+fi
+if [ -n "$STAGED" ]; then
+    INSTALLER_BIN="$STAGED/embedded/bin/installer"
+    export DD_DMG_STAGED_TREE="$STAGED"
+    echo "# Registering the staged payload $STAGED"
+fi
 if [ ! -x "$INSTALLER_BIN" ]; then
     echo "ERROR: $INSTALLER_BIN is missing; the Agent was not set up."
     status=1

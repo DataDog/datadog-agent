@@ -349,7 +349,7 @@ func TestPostInstallDMGLoadsTheStableSet(t *testing.T) {
 }
 
 func TestPostInstallDatadogAgentRejectsOtherPackageTypes(t *testing.T) {
-	for _, packageType := range []PackageType{PackageTypeOCI, PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
+	for _, packageType := range []PackageType{PackageTypeDEB, PackageTypeRPM, PackageTypeMSI} {
 		calls := stubLaunchd(t)
 		ctx := testHookContext(t)
 		ctx.PackageType = packageType
