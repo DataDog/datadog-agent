@@ -19,9 +19,9 @@
 
 // Points the connection's slot for the side at the flight in its handshake state. The first
 // flight of an SSL is a new handshake and replaces what the slot held, which can be another
-// connection's on a reused tuple. A later flight on the same SSL (a certificate serialized for
-// another purpose, such as into a session ticket) only fills an empty slot, so it can't replace
-// the handshake's. That holds while the handshake's state lasts, which is until it is both
+// connection's on a reused tuple, even with cert ID 0 when its leaf couldn't be parsed. A later
+// flight on the same SSL (a certificate serialized for another purpose, such as into a session
+// ticket) only fills an empty slot, so it can't replace the handshake's. That holds while the handshake's state lasts, which is until it is both
 // reported and published, so within the call that sent it.
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack and
 // values too large for the stack can't be written, so publishing is left to the uprobes.
@@ -34,7 +34,8 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
 
     cert_id_t cert_id = state->cert_id;
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
-    if (cert_id && !state->reported && (!*slot || !state->successor)) {
+    bool take = state->successor ? (cert_id && !*slot) : true;
+    if (!state->reported && take) {
         *slot = cert_id;
         log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
     }
@@ -44,8 +45,8 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
         bpf_map_delete_elem(&ssl_handshake_state, &key);
     } else if (!state->reported) {
         state->reported = 1;
-        // the map cleaner gives a reported state longer, until the call that sent it returns.
-        // Only the first report counts, so a state whose call never returns still expires.
+        // the flight is complete now. If the call that sent it hasn't returned by the TTL, the map
+        // cleaner publishes it. Only the first report counts, so the TTL runs from it.
         state->cert_item.timestamp = bpf_ktime_get_ns();
     }
 }
@@ -119,13 +120,14 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         new_state->cert_item.aki = cert->aki;
         new_state->cert_item.top_aki = cert->aki;
 
-        if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
-            increment_telemetry_count(tls_cert_handshake_update_failed);
-        }
         // store the leaf as soon as it arrives, so a call that blocks after the handshake still
         // leaves it readable. This only fills an empty entry: another flight with the same leaf
         // may have stored its complete chain there.
-        SSL_store_flight(new_state, false);
+        new_state->stored = SSL_store_flight(new_state, false) == 0;
+
+        if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
+            increment_telemetry_count(tls_cert_handshake_update_failed);
+        }
         return;
     }
 

@@ -21,6 +21,7 @@ go_library(
             "//pkg/network/usm/sharedlibraries",
             "//pkg/process/monitor",
             "//pkg/util/kernel",
+            "//pkg/util/log",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//features",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
@@ -36,6 +37,7 @@ go_library(
             "//pkg/network/usm/sharedlibraries",
             "//pkg/process/monitor",
             "//pkg/util/kernel",
+            "//pkg/util/log",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//features",
             "@com_github_datadog_ebpf_manager//:ebpf-manager",
@@ -53,11 +55,15 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/network/ebpf",
+            "@com_github_cilium_ebpf//:ebpf",
             "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network/ebpf",
+            "@com_github_cilium_ebpf//:ebpf",
             "@com_github_stretchr_testify//assert",
+            "@com_github_stretchr_testify//require",
         ],
         "//conditions:default": [],
     }),

@@ -162,7 +162,10 @@ typedef struct {
     __u8 reported;
     // the flight replaced an earlier one on the same SSL, so it isn't a new handshake
     __u8 successor;
-    __u8 _pad[5];
+    // the leaf's write on arrival created the ssl_cert_info entry, so the flight's publish may
+    // replace it even for a successor
+    __u8 stored;
+    __u8 _pad[4];
 } ssl_handshake_state_t;
 
 // per-CPU scratch space for parsing, since these structs don't fit on the eBPF stack

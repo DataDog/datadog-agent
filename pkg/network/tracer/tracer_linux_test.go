@@ -5378,10 +5378,12 @@ type tlsCertTestCase struct {
 	keyFile    string
 	// clientCAFile makes the server require a client certificate, which the client sends
 	clientCAFile string
-	// lateCertFile is a DER certificate the server serializes later in the same handshake
-	lateCertFile string
-	// lateCertSerial, when set, is the serial of lateCertFile, which must be stored under its own ID
+	// lateCertFiles are DER certificates the server serializes, in order, later in the same handshake
+	lateCertFiles []string
+	// lateCertSerial, when set, is the serial of the first of lateCertFiles, which must be stored as
+	// a flight of its own, with lateCertDepth certificates after it
 	lateCertSerial string
+	lateCertDepth  uint8
 	// expectNoCert means the connection must have no certificate
 	expectNoCert bool
 	expected     network.CertInfo
@@ -5602,8 +5604,9 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			},
 		},
 		// mTLS server issuing session tickets (TLS 1.3 where the server's OpenSSL has it): the
-		// tickets and the client's certificate come after the server's flight, and the connection
-		// keeps the server's own leaf
+		// connection keeps the server's own leaf, whatever the server does after its flight. The
+		// server's OpenSSL may not serialize the client's certificate here (OpenSSL 3 doesn't), so
+		// the late-certificate cases below cover that path.
 		"mtls server with tickets": {
 			serverAddr:   "127.0.0.1:8008",
 			certFile:     "example.com.crt",
@@ -5632,7 +5635,7 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			serverAddr:     "127.0.0.1:8010",
 			certFile:       "example.com.crt",
 			keyFile:        "example.com.key",
-			lateCertFile:   "late-v1.der",
+			lateCertFiles:  []string{"late-v1.der"},
 			lateCertSerial: "1007",
 			expected: network.CertInfo{
 				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
@@ -5654,10 +5657,36 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 		// after sending its certificate, the server serializes one the parser rejects (its notAfter
 		// is a GeneralizedTime) in the same handshake call: it must not join the reported flight
 		"unparseable certificate after the flight": {
-			serverAddr:   "127.0.0.1:8011",
-			certFile:     "example.com.crt",
-			keyFile:      "example.com.key",
-			lateCertFile: "late-gentime.der",
+			serverAddr:    "127.0.0.1:8011",
+			certFile:      "example.com.crt",
+			keyFile:       "example.com.key",
+			lateCertFiles: []string{"late-gentime.der"},
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
+		},
+		// after sending its certificate, the server serializes another leaf and its intermediate in
+		// the same handshake call: that flight is stored with its chain, under its own ID
+		"leaf and intermediate after the flight": {
+			serverAddr:     "127.0.0.1:8018",
+			certFile:       "example.com.crt",
+			keyFile:        "example.com.key",
+			lateCertFiles:  []string{"late-chain-leaf.der", "late-chain-int.der"},
+			lateCertSerial: "0c04",
+			lateCertDepth:  1,
 			expected: network.CertInfo{
 				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
 				Domain:       "example.com",
@@ -5678,10 +5707,10 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 		// after sending its chain, the server serializes its own leaf again in the same handshake
 		// call: that flight has the same ID and no chain, and must not replace the stored chain
 		"leaf serialized again after the flight": {
-			serverAddr:   "127.0.0.1:8015",
-			certFile:     "deep-chain.crt",
-			keyFile:      "deep-chain.key",
-			lateCertFile: "late-deep-leaf.der",
+			serverAddr:    "127.0.0.1:8015",
+			certFile:      "deep-chain.crt",
+			keyFile:       "deep-chain.key",
+			lateCertFiles: []string{"late-deep-leaf.der"},
 			expected: network.CertInfo{
 				SerialNumber: "0a03",
 				Domain:       "chain.example.com",
@@ -5777,12 +5806,16 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 	if tc.clientCAFile != "" {
 		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
 	}
-	if tc.lateCertFile != "" {
+	if len(tc.lateCertFiles) > 0 {
 		// the server serializes the certificate from SSLContext._msg_callback, new in Python 3.8
 		if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
 			t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
 		}
-		opts.LateCertPath = certTestdataPath(t, tc.lateCertFile)
+		var paths []string
+		for _, f := range tc.lateCertFiles {
+			paths = append(paths, certTestdataPath(t, f))
+		}
+		opts.LateCertPath = strings.Join(paths, ",")
 	}
 	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
 
@@ -5833,17 +5866,18 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 		// the late certificate was seen, as a flight of its own
 		certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
 		require.NoError(t, err)
-		var serials []string
+		depths := map[string]uint8{}
 		var id uint64
 		var item netebpf.CertItem
 		it := certInfoMap.Iterate()
 		for it.Next(&id, &item) {
 			var ci network.CertInfo
 			ci.FromCertItem(&item)
-			serials = append(serials, ci.SerialNumber)
+			depths[ci.SerialNumber] = ci.ChainDepth
 		}
 		require.NoError(t, it.Err())
-		assert.Contains(t, serials, tc.lateCertSerial)
+		require.Contains(t, depths, tc.lateCertSerial)
+		assert.Equal(t, tc.lateCertDepth, depths[tc.lateCertSerial], "the late flight's chain")
 	}
 
 	tags := cert.GetDynamicTags()
@@ -5904,6 +5938,17 @@ func (s *TracerSuite) TestTLSCertParsing() {
 // that outlived its connection, which a new connection on the same tuple then reuses
 func (s *TracerSuite) TestTLSCertReusedTuple() {
 	t := s.T()
+	cases := tlsCertTestCases(t)
+	t.Run("parsed leaf", func(t *testing.T) {
+		testTLSCertReusedTuple(t, "127.0.0.1:8014", cases["rsa"])
+	})
+	// the new handshake's leaf can't be parsed, so the connection must end up without a cert
+	t.Run("unparseable leaf", func(t *testing.T) {
+		testTLSCertReusedTuple(t, "127.0.0.1:8019", cases["unparseable leaf"])
+	})
+}
+
+func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase) {
 	cfg := testConfig()
 	cfg.EnableCertCollection = true
 	if isPrebuilt(cfg) {
@@ -5918,8 +5963,7 @@ func (s *TracerSuite) TestTLSCertReusedTuple() {
 	}
 
 	tr := setupTracer(t, cfg)
-	const serverAddr = "127.0.0.1:8014"
-	tc := tlsCertTestCases(t)["rsa"]
+	server := netip.MustParseAddrPort(serverAddr)
 	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
 		EnableTLS: true,
 		CertPath:  certTestdataPath(t, tc.certFile),
@@ -5964,29 +6008,37 @@ func (s *TracerSuite) TestTLSCertReusedTuple() {
 		found := false
 		it := connMap.Iterate()
 		for it.Next(&k, &v) {
-			if k.Sport == 8014 && int(k.Dport) == clientPort && v.Cert_id != 0 {
+			if k.Sport == server.Port() && int(k.Dport) == clientPort {
 				key, stats, found = k, v, true
 			}
 		}
-		assert.True(collect, found, "no server-side conn_stats entry with a cert")
+		assert.True(collect, found, "no server-side conn_stats entry")
 	}, 5*time.Second, 100*time.Millisecond)
 	reset(first)
 
 	// wait for the server to close its end, which removes the entry, then put it back as if its
-	// removal had been missed, with a cert ID that isn't in ssl_cert_info
+	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		var v netebpf.ConnStats
 		assert.Error(collect, connMap.Lookup(&key, &v))
 	}, 5*time.Second, 100*time.Millisecond)
 	_, cleanup := getConnections(t, tr)
 	cleanup()
-	stats.Cert_id = 0xdead
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	now, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	staleID := uint64(0xdead)
+	stale := netebpf.CertItem{Timestamp: uint64(now)}
+	stale.Serial.Len = 2
+	stale.Serial.Data[0], stale.Serial.Data[1] = 0xde, 0xad
+	require.NoError(t, certInfoMap.Put(&staleID, &stale))
+	stats.Cert_id = staleID
 	require.NoError(t, connMap.Put(&key, &stats))
 
 	second := request()
 	t.Cleanup(func() { reset(second) })
 
-	server := netip.MustParseAddrPort(serverAddr)
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		conns, cleanup := getConnections(collect, tr)
 		defer cleanup()
@@ -5994,8 +6046,12 @@ func (s *TracerSuite) TestTLSCertReusedTuple() {
 			return server.Addr() == c.Source.Addr && server.Port() == c.SPort && int(c.DPort) == clientPort && !c.IsClosed
 		})
 		require.NotNil(collect, c)
-		require.True(collect, c.HasCertInfo(), "the connection kept the stale cert ID")
-		assert.Equal(collect, tc.expected, c.CertInfo.Value())
+		if tc.expectNoCert {
+			assert.False(collect, c.HasCertInfo(), "the connection kept the stale cert ID")
+			return
+		}
+		require.True(collect, c.HasCertInfo())
+		assert.Equal(collect, tc.expected, c.CertInfo.Value(), "the connection kept the stale cert ID")
 	}, 5*time.Second, 200*time.Millisecond)
 }
 

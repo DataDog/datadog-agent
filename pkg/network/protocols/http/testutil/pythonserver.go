@@ -68,17 +68,21 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
         crypto.d2i_X509.restype = ctypes.c_void_p
         crypto.d2i_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_long]
         crypto.i2d_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-        der = open(sys.argv[3], 'rb').read()
-        der_buf = ctypes.create_string_buffer(der, len(der))
-        der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
-        late_cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
-        if not late_cert:
-            raise ValueError('cannot load ' + sys.argv[3])
+        late_certs = []
+        for path in sys.argv[3].split(','):
+            der = open(path, 'rb').read()
+            der_buf = ctypes.create_string_buffer(der, len(der))
+            der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
+            late_cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
+            if not late_cert:
+                raise ValueError('cannot load ' + path)
+            late_certs.append(late_cert)
         def serialize_late_cert(conn, direction, version, content_type, msg_type, data):
             # handshake message 20 is Finished
             if direction == 'read' and int(content_type) == 22 and int(msg_type) == 20:
-                out = ctypes.c_void_p()
-                crypto.i2d_X509(late_cert, ctypes.byref(out))
+                for late_cert in late_certs:
+                    out = ctypes.c_void_p()
+                    crypto.i2d_X509(late_cert, ctypes.byref(out))
         context._msg_callback = serialize_late_cert
     # with the handshake left to the first read, it completes inside SSL_read
     handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)

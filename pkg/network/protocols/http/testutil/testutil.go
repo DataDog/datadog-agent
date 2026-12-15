@@ -42,8 +42,9 @@ type Options struct {
 	KeyPath             string
 	// ClientCAPath makes the Python TLS server require a client certificate issued by this CA
 	ClientCAPath string
-	// LateCertPath makes the Python TLS server serialize this DER certificate with i2d_X509 while
-	// it reads the client's Finished, inside the handshake but after its own certificates
+	// LateCertPath makes the Python TLS server serialize these DER certificates (comma-separated
+	// paths), in order, with i2d_X509 while it reads the client's Finished, inside the handshake but
+	// after its own certificates
 	LateCertPath string
 	// HandshakeInRead makes the Python TLS server complete the handshake inside its first SSL_read
 	// instead of on accept

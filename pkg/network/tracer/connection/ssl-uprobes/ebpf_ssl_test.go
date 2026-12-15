@@ -10,17 +10,17 @@ package ssluprobes
 import (
 	"testing"
 	"time"
+	"unsafe"
 
+	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 )
 
 func TestHandshakeStateExpired(t *testing.T) {
-	const (
-		ttl         = time.Second
-		reportedTTL = 3 * time.Second
-	)
+	const ttl = time.Second
 	now := int64(100 * time.Second)
 	state := func(age time.Duration, reported, published uint8) netebpf.SSLHandshakeState {
 		var s netebpf.SSLHandshakeState
@@ -38,15 +38,97 @@ func TestHandshakeStateExpired(t *testing.T) {
 		{"new", state(500*time.Millisecond, 0, 0), false},
 		{"idle past ttl", state(2*time.Second, 0, 0), true},
 		{"published, not reported, idle past ttl", state(2*time.Second, 0, 1), true},
-		// the call that sent the flight is still running: a connection points at it, so it must
-		// survive until the flight is published
-		{"reported, not published, within reportedTTL", state(2*time.Second, 1, 0), false},
-		{"reported, not published, idle past reportedTTL", state(4*time.Second, 1, 0), true},
+		// the call that sent the flight still blocks: the cleaner publishes the flight as it removes it
+		{"reported, not published, within ttl", state(500*time.Millisecond, 1, 0), false},
+		{"reported, not published, idle past ttl", state(2*time.Second, 1, 0), true},
 		{"no timestamp", netebpf.SSLHandshakeState{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expired, handshakeStateExpired(now, tt.state, ttl, reportedTTL))
+			assert.Equal(t, tt.expired, handshakeStateExpired(now, tt.state, ttl))
+		})
+	}
+}
+
+func TestPublishExpiredHandshakeState(t *testing.T) {
+	const now = int64(100 * time.Second)
+	newMaps := func(t *testing.T) (*ebpf.Map, *ebpf.Map) {
+		certInfo, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: uint32(unsafe.Sizeof(netebpf.CertItem{})), MaxEntries: 4})
+		require.NoError(t, err)
+		t.Cleanup(func() { certInfo.Close() })
+		lastSeen, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: 8, MaxEntries: 4})
+		require.NoError(t, err)
+		t.Cleanup(func() { lastSeen.Close() })
+		return certInfo, lastSeen
+	}
+	// state is a reported, unpublished flight of id with the given chain depth
+	state := func(depth uint8) netebpf.SSLHandshakeState {
+		var s netebpf.SSLHandshakeState
+		s.Id = 7
+		s.Reported = 1
+		s.Item.Timestamp = 1
+		s.Item.Chain_depth = depth
+		return s
+	}
+	stored := netebpf.CertItem{Timestamp: 2, Chain_depth: 2}
+
+	tests := []struct {
+		name      string
+		state     func() netebpf.SSLHandshakeState
+		existing  *netebpf.CertItem
+		wantDepth uint8
+		// the flight isn't written, and no last-seen entry is either
+		wantNothing bool
+	}{
+		{"new handshake, empty entry", func() netebpf.SSLHandshakeState { return state(1) }, nil, 1, false},
+		{"new handshake replaces the entry", func() netebpf.SSLHandshakeState { return state(1) }, &stored, 1, false},
+		{"successor keeps another flight's entry", func() netebpf.SSLHandshakeState {
+			s := state(0)
+			s.Successor = 1
+			return s
+		}, &stored, 2, false},
+		{"successor replaces the entry its leaf created", func() netebpf.SSLHandshakeState {
+			s := state(1)
+			s.Successor, s.Stored = 1, 1
+			return s
+		}, &netebpf.CertItem{Timestamp: 2}, 1, false},
+		{"not reported", func() netebpf.SSLHandshakeState {
+			s := state(1)
+			s.Reported = 0
+			return s
+		}, nil, 0, true},
+		{"already published", func() netebpf.SSLHandshakeState {
+			s := state(1)
+			s.Published = 1
+			return s
+		}, nil, 0, true},
+		{"unparseable leaf", func() netebpf.SSLHandshakeState {
+			s := state(1)
+			s.Id = 0
+			return s
+		}, nil, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			certInfo, lastSeen := newMaps(t)
+			s := tt.state()
+			certID := s.Id
+			if tt.existing != nil {
+				require.NoError(t, certInfo.Put(&certID, tt.existing))
+			}
+			require.NoError(t, publishExpiredHandshakeState(now, &s, certInfo, lastSeen))
+
+			var item netebpf.CertItem
+			var seen uint64
+			if tt.wantNothing {
+				assert.ErrorIs(t, certInfo.Lookup(&certID, &item), ebpf.ErrKeyNotExist)
+				assert.ErrorIs(t, lastSeen.Lookup(&certID, &seen), ebpf.ErrKeyNotExist)
+				return
+			}
+			require.NoError(t, certInfo.Lookup(&certID, &item))
+			assert.Equal(t, tt.wantDepth, item.Chain_depth)
+			require.NoError(t, lastSeen.Lookup(&certID, &seen))
+			assert.Equal(t, uint64(now), seen)
 		})
 	}
 }

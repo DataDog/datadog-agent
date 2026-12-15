@@ -45,11 +45,12 @@ static __always_inline long SSL_store_flight(ssl_handshake_state_t *state, bool 
 }
 
 // Writes the complete flight to ssl_cert_info, unless that is already done. A new handshake's
-// flight replaces the entry; a successor's only fills an empty one, so a certificate serialized
-// for another purpose can't replace a handshake's chain. A failed write isn't retried.
+// flight replaces the entry; a successor's only fills an empty one or the one its own leaf
+// created, so a certificate serialized for another purpose can't replace a handshake's chain.
+// A failed write isn't retried.
 static __always_inline void SSL_publish_state(ssl_handshake_state_t *state) {
     if (!state->published) {
-        long err = SSL_store_flight(state, !state->successor);
+        long err = SSL_store_flight(state, !state->successor || state->stored);
         if (err && err != -EEXIST) {
             increment_telemetry_count(tls_cert_info_update_failed);
         }

@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/usm/sharedlibraries"
 	"github.com/DataDog/datadog-agent/pkg/process/monitor"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // ValidateSupported returns an error if TLS cert collection can't be supported
@@ -222,11 +223,13 @@ func NewSSLCertsProgram(mgr *manager.Manager, cfg *config.Config) (*SSLCertsProg
 
 const (
 	defaultMapCleanerBatchSize = 100
-	// handshakes should finish quickly, ten seconds is fine.
+	// handshakes should finish quickly, ten seconds is fine. A reported flight is complete, but is
+	// published only when the call into the state machine that sent it returns, which can block for
+	// a long time (an SSL_read that waits for the request); past the TTL, the cleaner publishes it
+	// instead, so a blocked call doesn't hold a handshake state entry.
 	handshakeStateTTL = 10 * time.Second
-	// a reported flight is published when the call into the state machine that sent it returns,
-	// which can block for a long time, for instance waiting for the peer's Finished
-	reportedHandshakeStateTTL = 2 * time.Minute
+	// how often the handshake state map is cleaned, at most, so a state outlives its TTL briefly
+	maxHandshakeCleanerInterval = 5 * time.Second
 	// certs need to hang around for a while until connections aren't referencing its ID anymore.
 	// the connections check renews the last-seen time for long-lived connections every 30s
 	certItemTTL = 2 * time.Minute
@@ -237,28 +240,66 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 	if err != nil {
 		return fmt.Errorf("setupHandshakeStateMapCleaner failed to get map: %w", err)
 	}
+	certInfoMap, _, err := p.ebpfManager.GetMap(probes.SSLCertInfoMap)
+	if err != nil {
+		return fmt.Errorf("setupHandshakeStateMapCleaner failed to get cert info map: %w", err)
+	}
+	lastSeenMap, _, err := p.ebpfManager.GetMap(probes.SSLCertLastSeenMap)
+	if err != nil {
+		return fmt.Errorf("setupHandshakeStateMapCleaner failed to get last seen map: %w", err)
+	}
 
 	p.handshakeStateMapCleaner, err = ddebpf.NewMapCleaner[netebpf.SSLHandshakeKey, netebpf.SSLHandshakeState](mapObj, defaultMapCleanerBatchSize, probes.SSLHandshakeStateMap, CNMModuleName)
 	if err != nil {
 		return fmt.Errorf("setupHandshakeStateMapCleaner failed to create cleaner: %w", err)
 	}
 
-	p.handshakeStateMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
-		return handshakeStateExpired(now, val, handshakeStateTTL, reportedHandshakeStateTTL)
+	interval := min(cfg.CertCollectionMapCleanerInterval, maxHandshakeCleanerInterval)
+	p.handshakeStateMapCleaner.Start(interval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
+		if !handshakeStateExpired(now, val, handshakeStateTTL) {
+			return false
+		}
+		if err := publishExpiredHandshakeState(now, &val, certInfoMap, lastSeenMap); err != nil {
+			log.Debugf("failed to publish an expired TLS handshake state: %s", err)
+		}
+		return true
 	})
 
 	return nil
 }
 
-// handshakeStateExpired reports whether a handshake state has been idle for longer than ttl, or
-// reportedTTL once a connection points at its flight but the flight isn't published yet. The
+// handshakeStateExpired reports whether a handshake state has been idle for longer than ttl. The
 // state's timestamp is its last activity: its creation, a report, or a publish.
-func handshakeStateExpired(now int64, state netebpf.SSLHandshakeState, ttl, reportedTTL time.Duration) bool {
-	if state.Reported != 0 && state.Published == 0 {
-		ttl = reportedTTL
-	}
+func handshakeStateExpired(now int64, state netebpf.SSLHandshakeState, ttl time.Duration) bool {
 	ts := int64(state.Item.Timestamp)
 	return ts > 0 && now-ts > ttl.Nanoseconds()
+}
+
+// mapUpdater is the part of *ebpf.Map that publishing a handshake state writes with
+type mapUpdater interface {
+	Update(key, value any, flags ebpf.MapUpdateFlags) error
+}
+
+// publishExpiredHandshakeState writes the flight of a handshake state that is being removed to
+// ssl_cert_info, as the uprobes would have when its call returned, if a connection points at it
+// and it isn't published yet. Like the uprobes, it replaces the entry only for a new handshake or
+// a successor whose leaf created it, and fills an empty entry otherwise.
+func publishExpiredHandshakeState(now int64, state *netebpf.SSLHandshakeState, certInfoMap, lastSeenMap mapUpdater) error {
+	if state.Reported == 0 || state.Published != 0 || state.Id == 0 {
+		return nil
+	}
+	certID := state.Id
+	item := state.Item
+	item.Timestamp = uint64(now)
+	flags := ebpf.UpdateNoExist
+	if state.Successor == 0 || state.Stored != 0 {
+		flags = ebpf.UpdateAny
+	}
+	if err := certInfoMap.Update(&certID, &item, flags); err != nil && !errors.Is(err, ebpf.ErrKeyExist) {
+		return fmt.Errorf("cert %x: %w", certID, err)
+	}
+	lastSeen := uint64(now)
+	return lastSeenMap.Update(&certID, &lastSeen, ebpf.UpdateAny)
 }
 
 func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
