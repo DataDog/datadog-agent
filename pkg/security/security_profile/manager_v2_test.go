@@ -3016,3 +3016,44 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 		"source:runtime,event_type:open,resolution:delayed":   2,
 	}, got)
 }
+
+// A profile the manager didn't track yet is counted once in created_profiles, with source:runtime when it starts empty
+// and source:disk when it is reloaded from the local storage. A profile already tracked isn't counted.
+func TestManagerV2_createdProfilesMetric(t *testing.T) {
+	m, _ := newInsertionTestManagerV2(t)
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	metric := metrics.MetricSecurityProfileV2CreatedProfiles
+	sourceTags := func() []string {
+		var sources []string
+		for _, tags := range recorder.tags[metric] {
+			for _, tag := range tags {
+				if strings.HasPrefix(tag, "source:") {
+					sources = append(sources, tag)
+				}
+			}
+		}
+		return sources
+	}
+
+	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	require.True(t, inserted)
+	require.NotNil(t, p)
+	assert.Equal(t, []string{"source:runtime"}, sourceTags(), "a profile started empty should be counted as runtime")
+	assert.Equal(t, []float64{1}, recorder.values[metric])
+	assert.Contains(t, recorder.tags[metric][0], "profile_image_name:"+testImageName)
+	assert.Contains(t, recorder.tags[metric][0], "profile_image_tag:"+testSelector.Tag)
+
+	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
+	assert.Equal(t, []string{"source:runtime"}, sourceTags(), "a profile already tracked shouldn't be counted again")
+
+	encoded, err := p.Encode(config.Profile)
+	require.NoError(t, err)
+	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, encoded))
+	delete(m.profiles, testSelector)
+
+	reloaded, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	require.NotNil(t, reloaded)
+	require.NotSame(t, p, reloaded)
+	assert.Equal(t, []string{"source:runtime", "source:disk"}, sourceTags(), "a profile reloaded from the local storage should be counted as disk")
+}

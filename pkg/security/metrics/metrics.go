@@ -697,6 +697,12 @@ var (
 	// (omitted when unknown).
 	MetricSecurityProfileV2EvictionNodesEvictedPerProfile = newRuntimeMetric(".security_profile_v2.eviction.nodes_evicted_per_profile")
 
+	// MetricSecurityProfileV2CreatedProfiles is the name of the metric used to report the profiles that the manager
+	// creates for a workload it doesn't track yet, whether reloaded from the local storage or started empty.
+	// Tags: profile_image_name, profile_image_tag, source (disk: reloaded from the local storage, runtime: started
+	// empty and learned from the events), status (enabled|disabled), profile_short_image (omitted when unknown)
+	MetricSecurityProfileV2CreatedProfiles = newRuntimeMetric(".security_profile_v2.created_profiles")
+
 	// Profile cleanup metrics
 
 	// MetricSecurityProfileV2CleanupProfilesRemoved is the name of the metric used to report profiles removed after cleanup delay
