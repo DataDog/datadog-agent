@@ -228,15 +228,6 @@ build do
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
       command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      # //cmd/system-probe does not yet wire E2E coverage instrumentation (-cover / e2ecoverage).
-      if ENV['E2E_COVERAGE_PIPELINE'] == 'true'
-        # build-sysprobe-binary does not build the archive, the gitignored runtime files, or the embedded kernelbugs objects.
-        command "bazel run #{omnibazel_flags} #{host_distribution} -- //pkg/discovery/module/rust:install_libs --destdir=\"#{project_dir}/pkg/discovery/module/rust\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-        command "bazel run #{omnibazel_flags} #{host_distribution} -- //pkg/ebpf:install_object_files --destdir=\"#{project_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-        command "dda inv -- -e system-probe.build-sysprobe-binary #{fips_args} --install-path=#{install_dir}", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-        delete "#{install_dir}/embedded/bin/system-probe"
-        copy "bin/system-probe/system-probe", "#{install_dir}/embedded/bin"
-      end
       # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
       command "out=$(objdump -p #{install_dir}/embedded/bin/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
       unless fips_mode?
