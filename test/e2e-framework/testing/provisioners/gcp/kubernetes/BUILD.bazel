@@ -4,7 +4,6 @@ go_library(
     name = "kubernetes",
     srcs = [
         "gke.go",
-        "kubernetes_dump.go",
         "params.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes",
@@ -21,13 +20,8 @@ go_library(
         "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/provisioners",
         "//test/e2e-framework/testing/runner",
-        "//test/e2e-framework/testing/utils/k8s",
         "//test/e2e-framework/testing/utils/optional",
-        "//test/e2e-framework/testing/utils/ssh",
         "@com_github_pulumi_pulumi_kubernetes_sdk_v4//go/kubernetes",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
-        "@com_google_cloud_go_compute//apiv1",
-        "@com_google_cloud_go_compute//apiv1/computepb",
-        "@io_k8s_client_go//tools/clientcmd",
     ],
 )
