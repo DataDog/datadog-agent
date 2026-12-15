@@ -294,6 +294,10 @@ class TestRenderWarnings(unittest.TestCase):
         self.assertIn("> - `a`: see the review comment on `f.yaml` line 3.", body)
         self.assertNotIn("long message", body)
 
+    def test_removed_node_pointer_is_a_line_of_the_merge_base(self):
+        body = review.render_report([], [warning("m", kind="removed", file="f.yaml", line=3)], "abc")
+        self.assertIn("> - `a`: see the review comment on `f.yaml` line 3 of the merge base.", body)
+
 
 CORE_SCHEMA = """\
 properties:
