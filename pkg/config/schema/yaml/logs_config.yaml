@@ -270,10 +270,12 @@ properties:
     default: []
     items:
       type: object
-  aggregation_timeout:
+  aggregation_timeout_ms:
     node_type: setting
     type: integer
     default: 1000
+    renamed_from:
+      logs_config.aggregation_timeout: "7.88.0"
     comment: |-
       Timeout in milliseonds used when performing agreggation operations,
       including multi-line log processing rules and chunked line reaggregation.
