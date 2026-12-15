@@ -355,7 +355,7 @@ func newHarness(t *testing.T, mode string, tweak func(pkgconfigmodel.Config)) *h
 	t.Helper()
 	useFakeDataPlane(t, mode)
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	// The real window is 90s; every lifecycle test would pay that in wall clock.
 	setPreflightModeDuration(t, cfg, 3*time.Second)
 	cfg.Set("run_path", shortTempDir(t), pkgconfigmodel.SourceAgentRuntime)
@@ -875,7 +875,7 @@ func TestPreflightModeInertWhenBinaryMissing(t *testing.T) {
 	resolveDataPlanePath = func() string { return missing }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)
@@ -944,7 +944,7 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 	resolveDataPlanePath = func() string { return notExecutable }
 	t.Cleanup(func() { resolveDataPlanePath = old })
 
-	cfg := configmock.New(t)
+	cfg := newPreflightConfig(t)
 	cfg.Set("run_path", t.TempDir(), pkgconfigmodel.SourceAgentRuntime)
 	lc := &testLifecycle{}
 	tlm := telemetrymock.New(t)

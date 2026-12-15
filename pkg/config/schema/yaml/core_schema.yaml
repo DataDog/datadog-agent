@@ -6981,9 +6981,11 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        platform_default:
-          aix: true
-          other: false
+        default: true
+        comment: |-
+          Defaults to true. The Agent still forces this to false where ADP cannot run: unsupported platforms,
+          Windows without process_manager.enabled, and installs that do not ship the ADP binary (IoT, Heroku,
+          standalone DogStatsD). See sanitizeDataPlaneConfig in pkg/config/setup.
       experimental:
         node_type: section
         type: object

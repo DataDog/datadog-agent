@@ -1,0 +1,12 @@
+---
+upgrade:
+  - |
+    The Agent Data Plane (ADP) is now enabled by default on Linux, macOS and
+    Windows: ``data_plane.enabled`` defaults to ``true``. ADP takes over
+    DogStatsD handling from the core Agent. To keep DogStatsD in the core Agent, set
+    ``data_plane.enabled: false`` (or ``DD_DATA_PLANE_ENABLED=false``).
+
+    On Windows, ADP still requires ``process_manager.enabled`` (on by default).
+    Installs that do not ship the ADP binary, such as the IoT Agent, the Heroku
+    buildpack and the standalone DogStatsD package, keep DogStatsD in the core
+    Agent unless ``data_plane.enabled`` is set explicitly.

@@ -30,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/setup/generatedsettings"
 	"github.com/DataDog/datadog-agent/pkg/config/structure"
 	pkgfips "github.com/DataDog/datadog-agent/pkg/fips"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
 	"github.com/DataDog/datadog-agent/pkg/util/system"
@@ -803,13 +804,22 @@ func sanitizeAPIKeyConfig(config pkgconfigmodel.Config, key string) {
 // so tests can inject a stub without touching global state.
 // When DD_DATA_PLANE_FORCE_ENABLE=true the OS gate is skipped entirely; this
 // is intended for local development on unsupported platforms only.
-func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLookup func(string) string) {
+//
+// The dataPlaneInstalled parameter reports whether the ADP binary ships next to
+// this Agent. It is normally dataPlaneBinaryInstalled and is exposed so tests
+// can exercise both branches. See defaultDataPlaneWhenNotInstalled.
+func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLookup func(string) string, dataPlaneInstalled func() bool) {
 	if envLookup("DD_DATA_PLANE_FORCE_ENABLE") == "true" {
 		return
 	}
 
 	switch {
-	case goos == "linux", goos == "darwin", goos == "aix":
+	case goos == "linux", goos == "darwin":
+		defaultDataPlaneWhenNotInstalled(config, dataPlaneInstalled)
+		return
+	case goos == "aix":
+		// AIX defaulted to true before every other platform and packages ADP outside
+		// this repository, so it keeps that behaviour and skips the binary check.
 		return
 	case goos == "windows":
 		if config.GetBool("process_manager.enabled") {
@@ -819,6 +829,7 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			if config.GetSource(DataPlaneEnabled) == pkgconfigmodel.SourceAgentRuntime {
 				config.UnsetForSource(DataPlaneEnabled, pkgconfigmodel.SourceAgentRuntime)
 			}
+			defaultDataPlaneWhenNotInstalled(config, dataPlaneInstalled)
 			return
 		}
 		if config.GetBool(DataPlaneEnabled) {
@@ -837,7 +848,34 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 // It is also called after fleet policy merging because fleet policies may set
 // process_manager.enabled or data_plane.enabled after the initial LoadDatadog pass.
 func SanitizeDataPlaneConfig(config pkgconfigmodel.Config) {
-	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv)
+	sanitizeDataPlaneConfig(config, runtime.GOOS, os.Getenv, dataPlaneBinaryInstalled)
+}
+
+// defaultDataPlaneWhenNotInstalled turns the data_plane.enabled default off when
+// the ADP binary does not ship with this Agent.
+//
+// data_plane.enabled defaults to true, and when it is true the core Agent hands
+// DogStatsD to ADP and stops listening itself. Some installs share the core
+// Agent's binary and configuration but do not ship ADP: the IoT Agent, the
+// Heroku buildpack and the standalone DogStatsD package. Without this, a default
+// install of one of those would silently stop accepting DogStatsD traffic.
+//
+// Only the default is changed, and it is changed at SourceDefault, so that:
+//   - an explicit true from file, env, fleet policy or remote config still wins.
+//     That covers ADP running in a separate container next to the core Agent,
+//     where the binary is legitimately absent from the core Agent's filesystem.
+//   - the value still reads as a default to everything that inspects the source.
+func defaultDataPlaneWhenNotInstalled(config pkgconfigmodel.Config, dataPlaneInstalled func() bool) {
+	if config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault || dataPlaneInstalled() {
+		return
+	}
+	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
+}
+
+// dataPlaneBinaryInstalled reports whether the ADP binary exists where the
+// packaging puts it, relative to the running executable.
+func dataPlaneBinaryInstalled() bool {
+	return pathExists(defaultpaths.GetDefaultDataPlaneBin())
 }
 
 // sanitizeExternalMetricsProviderChunkSize ensures the value of `external_metrics_provider.chunk_size` is within an acceptable range
