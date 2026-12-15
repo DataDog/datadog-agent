@@ -522,8 +522,10 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
-	// every event reaches the profile: the kernel sampling isn't tested here
+	// every event reaches the profile: neither the kernel sampling nor the kernel filters, which drop the opens and
+	// the binds when no rule asks for them, are tested here
 	opts.disableEventSampling = true
+	opts.disableFilters = true
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
@@ -740,6 +742,7 @@ func TestWorkloadProfileDedicatedExampleEviction(t *testing.T) {
 	tagger := NewFakeManualTagger()
 	opts := workloadProfileTestOpts(t.TempDir(), tagger)
 	opts.disableEventSampling = true
+	opts.disableFilters = true
 	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
