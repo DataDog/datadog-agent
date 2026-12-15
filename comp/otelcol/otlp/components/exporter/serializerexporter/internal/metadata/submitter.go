@@ -124,12 +124,19 @@ func NewSubmitter(set component.TelemetrySettings, clientCfg confighttp.ClientCo
 // Submit queues each metadata in ms that changed since it was last sent,
 // unless its metric is pending or was sent less than updateCooldown ago.
 // It never blocks: it drops metadata if the queue is full.
+// It starts at a random metric in ms, so Collectors receiving the same
+// payloads don't all send the same metrics first.
 func (s *Submitter) Submit(ms ...Metadata) {
+	if len(ms) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	var dropped int
-	for _, m := range ms {
+	start := rand.N(len(ms))
+	for i := range ms {
+		m := ms[(start+i)%len(ms)]
 		if _, ok := s.pending[m.Name]; ok {
 			continue
 		}

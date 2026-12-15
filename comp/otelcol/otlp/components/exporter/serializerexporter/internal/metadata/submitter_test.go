@@ -286,7 +286,7 @@ func TestSubmitConflictingMetadata(t *testing.T) {
 	a := Metadata{Name: "test.metric", Description: "A"}
 	b := Metadata{Name: "test.metric", Description: "B"}
 	s.Submit(a, b)
-	assert.JSONEq(t, `{"description":"A"}`, receive(t, requests).body)
+	assert.Contains(t, []string{`{"description":"A"}`, `{"description":"B"}`}, receive(t, requests).body)
 	waitUntilIdle(t, s)
 	for range 10 {
 		s.Submit(a, b)
@@ -388,6 +388,26 @@ func TestSubmitResubmitsDroppedMetadata(t *testing.T) {
 	assert.Equal(t, dropped, <-s.queue)
 }
 
+func TestSubmitRandomStart(t *testing.T) {
+	s := newSubmitter(t, "http://localhost")
+	s.queue = make(chan Metadata, 1)
+	ms := make([]Metadata, 10)
+	for i := range ms {
+		ms[i] = Metadata{Name: fmt.Sprintf("metric.%d", i), Description: "A metric."}
+	}
+	want := slices.Clone(ms)
+
+	// The chance that 100 random starts are all the same metric is 10^-99.
+	queued := make(map[string]bool)
+	for range 100 {
+		s.Submit(ms...)
+		queued[(<-s.queue).Name] = true
+		clear(s.pending)
+	}
+	assert.Greater(t, len(queued), 1)
+	assert.Equal(t, want, ms)
+}
+
 func TestSubmitAfterFailure(t *testing.T) {
 	tests := []struct {
 		status          int
@@ -411,11 +431,13 @@ func TestSubmitAfterFailure(t *testing.T) {
 
 			s.Submit(first, Metadata{Name: "second.metric", Description: "Second."})
 
-			wantNext := "/api/v1/metrics/second.metric"
-			if tt.wantResubmitted {
-				wantNext = "/api/v1/metrics/first.metric"
+			if !tt.wantResubmitted {
+				assert.Equal(t, "/api/v1/metrics/second.metric", receive(t, requests).path)
+				assertNoMoreRequests(t, s, requests)
+				return
 			}
-			assert.Equal(t, wantNext, receive(t, requests).path)
+			paths := []string{receive(t, requests).path, receive(t, requests).path}
+			assert.ElementsMatch(t, []string{"/api/v1/metrics/first.metric", "/api/v1/metrics/second.metric"}, paths)
 		})
 	}
 }
