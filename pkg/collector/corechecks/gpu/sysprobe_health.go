@@ -28,10 +28,6 @@ func classifySysprobeError(source string, err error) string {
 		case http.StatusNotImplemented:
 			return gpuenvironment.SystemProbeErrorSourceDisabled
 		case http.StatusServiceUnavailable:
-			// System-probe does not report PRM health, so the Core check owns its unavailable state.
-			if source == gpuenvironment.SystemProbeSourcePRM {
-				return gpuenvironment.SystemProbeErrorSourceUnavailable
-			}
 			return ""
 		case http.StatusInternalServerError:
 			if source == gpuenvironment.SystemProbeSourceEBPF {

@@ -49,7 +49,7 @@ func TestClassifySysprobeError(t *testing.T) {
 	}{
 		{"module not loaded", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotFound}), gpuenvironment.SystemProbeErrorModuleNotLoaded, gpuenvironment.SystemProbeErrorModuleNotLoaded, gpuenvironment.SystemProbeErrorModuleNotLoaded},
 		{"source disabled", &sysprobeclient.StatusCodeError{StatusCode: http.StatusNotImplemented}, gpuenvironment.SystemProbeErrorSourceDisabled, gpuenvironment.SystemProbeErrorSourceDisabled, gpuenvironment.SystemProbeErrorSourceDisabled},
-		{"source unavailable", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusServiceUnavailable}), "", "", gpuenvironment.SystemProbeErrorSourceUnavailable},
+		{"source unavailable", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusServiceUnavailable}), "", "", ""},
 		{"server error", fmt.Errorf("refresh: %w", &sysprobeclient.StatusCodeError{StatusCode: http.StatusInternalServerError}), "", gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther},
 		{"other HTTP error", &sysprobeclient.StatusCodeError{StatusCode: http.StatusBadGateway}, gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther, gpuenvironment.SystemProbeErrorOther},
 		{"deadline exceeded", fmt.Errorf("get: %w", context.DeadlineExceeded), gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout, gpuenvironment.SystemProbeErrorTimeout},
