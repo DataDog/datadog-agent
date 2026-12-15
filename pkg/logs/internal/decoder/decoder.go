@@ -73,6 +73,7 @@ type decoderImpl struct {
 	// pass a multiline pattern up from the line handler in order to surface it to the tailer.
 	// The tailer uses this to determine if a pattern should be reused when a file rotates.
 	detectedPattern *DetectedPattern
+	onStart         func() func()
 	onStop          func()
 }
 
@@ -141,7 +142,7 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 	baseBytes := message.TagMetadataBytes(source.Config().Tags, sourceCategory)
 	tokenizerMaxInputBytes, labelerMaxBytes := resolveTokenizerAndLabelerMaxInputBytes(source.Config().AutoMultiLineOptions, source.Config().ExperimentalAdaptiveSampling, source.Config().ExperimentalNoisyLogDetection)
 	tok := preprocessor.NewTokenizer(tokenizerMaxInputBytes)
-	lineHandler, releaseScope := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
+	lineHandler, acquireScope := buildLineHandler(source, multiLinePattern, tailerInfo, outputChan, detectedPattern, tok, labelerMaxBytes, baseBytes)
 
 	var lineParser LineParser
 	if parser.SupportsPartialLine() {
@@ -153,7 +154,7 @@ func NewDecoderWithFraming(source *sources.ReplaceableSource, parser parsers.Par
 	framer := framer.NewFramer(lineParser.process, framing, maxMessageSize)
 
 	dec := New(inputChan, outputChan, framer, lineParser, lineHandler, detectedPattern).(*decoderImpl)
-	dec.onStop = releaseScope
+	dec.onStart = acquireScope
 	return dec
 }
 
@@ -486,17 +487,16 @@ func buildSourceTag(source *sources.ReplaceableSource) func() string {
 	}
 }
 
-// buildSeverityProvider returns a zero-alloc closure reading scoped severity for source.Config().Service.
+// buildSeverityProvider returns a zero-alloc closure reading scoped severity for the initial source.Config().Service.
 func buildSeverityProvider(source *sources.ReplaceableSource) func() (severityeventsdef.SeverityLevel, bool) {
+	var key severityeventsdef.ScopeKey
+	if source != nil {
+		if cfg := source.Config(); cfg != nil {
+			key = severityeventsdef.ScopeKeyForService(cfg.Service)
+		}
+	}
 	getScope := func() severityeventsdef.ScopeKey {
-		if source == nil {
-			return 0
-		}
-		cfg := source.Config()
-		if cfg == nil {
-			return 0
-		}
-		return severityeventsdef.ScopeKeyForService(cfg.Service)
+		return key
 	}
 	return func() (severityeventsdef.SeverityLevel, bool) {
 		return severityprovider.CurrentForScope(getScope)
@@ -693,7 +693,7 @@ func resolveAdaptiveSamplerFilters(rules []*config.AdaptiveSamplingRule, tok *pr
 	return filters
 }
 
-func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, source *sources.ReplaceableSource) func() {
+func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, source *sources.ReplaceableSource) func() func() {
 	if !cfg.SmartSeverityProfilesEnabled {
 		return nil
 	}
@@ -706,13 +706,15 @@ func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, s
 			return nil
 		}
 		cfg.SeverityProvider = buildSeverityProvider(source)
-		return severityprovider.AcquireScope(key)
+		return func() func() {
+			return severityprovider.AcquireScope(key)
+		}
 	}
 	cfg.SeverityProvider = buildSeverityProvider(source)
 	return nil
 }
 
-func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) (LineHandler, func()) {
+func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regexp.Regexp, tailerInfo *status.InfoRegistry, outputChan chan *message.Message, detectedPattern *DetectedPattern, tok *preprocessor.Tokenizer, labelerMaxBytes int, baseBytesEstimate int) (LineHandler, func() func()) {
 	maxContentSize := config.MaxMessageSizeBytes(pkgconfigsetup.Datadog())
 	flushTimeout := config.AggregationTimeout(pkgconfigsetup.Datadog())
 
@@ -732,17 +734,17 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	}
 
 	var sampler preprocessor.Sampler
-	var releaseScope func()
+	var acquireScope func() func()
 	switch resolveSamplerMode(sourceConfig.ExperimentalAdaptiveSampling, sourceConfig.ExperimentalNoisyLogDetection) {
 	case samplerAdaptiveSampling:
 		cfg := resolveAdaptiveSamplerConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(source.UnderlyingSource()))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
-		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
+		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	case samplerNoisyLogDetection:
 		cfg := resolveNoisyLogDetectionConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service)
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
-		releaseScope = configureAdaptiveSamplerSeverity(&cfg, source)
+		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	default:
 		sampler = preprocessor.NewNoopSampler()
@@ -760,7 +762,7 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 	}
 
 	if lineHandler != nil {
-		return lineHandler, releaseScope
+		return lineHandler, acquireScope
 	}
 
 	// Priority order when no user-configured regex rule was set:
@@ -783,9 +785,9 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 		stackTraceParsers := resolveStackTraceParsers(source)
 		stackTraceAgg := preprocessor.NewStackTraceAggregatorFromNames(stackTraceParsers, maxContentSize,
 			pkgconfigsetup.Datadog().GetBool("logs_config.tag_multi_line_logs"))
-		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes), releaseScope
+		return newPreprocessorHandler(combiningAggregator, tok, labeler, sampler, outputChan, jsonAgg, stackTraceAgg, flushTimeout, labelerMaxBytes), acquireScope
 	}
-	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0), releaseScope
+	return newPreprocessorHandler(preprocessor.NewPassThroughAggregator(maxContentSize), tok, preprocessor.NewNoopLabeler(), sampler, outputChan, preprocessor.NewNoopJSONAggregator(), preprocessor.NewNoopStackTraceAggregator(), flushTimeout, 0), acquireScope
 }
 
 // resolveStackTraceParsers returns the list of enabled stack trace parser
@@ -881,6 +883,10 @@ func New(InputChan chan *message.Message, OutputChan chan *message.Message, fram
 
 // Start starts the Decoder
 func (d *decoderImpl) Start() {
+	if d.onStart != nil {
+		d.onStop = d.onStart()
+		d.onStart = nil
+	}
 	go d.run()
 }
 

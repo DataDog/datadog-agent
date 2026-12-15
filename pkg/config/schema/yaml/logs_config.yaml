@@ -664,8 +664,10 @@ properties:
             default: false
             comment: >-
               When true alongside smart_severity_profiles.enabled, only sources
-              with smart_severity_profiles.enabled: true use smart severity
-              profiles and only their services are scored by scopedAnomalyScorer.
+              opted in via smart_severity_profiles.enabled: true or listed in
+              smart_severity_profiles.allow_services (without an explicit false
+              override) use smart severity profiles and only their services are
+              scored by scopedAnomalyScorer.
       tag_pattern_hash:
         node_type: setting
         type: boolean

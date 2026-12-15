@@ -1791,7 +1791,7 @@ func TestBuildSeverityProvider(t *testing.T) {
 	src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
 	lvl, ok = provider()
 	require.True(t, ok)
-	assert.Equal(t, severityeventsdef.SeverityMedium, lvl)
+	assert.Equal(t, severityeventsdef.SeverityHigh, lvl)
 }
 
 func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
@@ -1956,14 +1956,48 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 
 		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
 		wantKey := severityeventsdef.ScopeKeyForService("checkout")
-		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
+		assert.Empty(t, *acquired)
 		assert.Empty(t, *released)
 
 		d.Start()
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
 		d.Stop()
 		for range d.OutputChan() {
 		}
 		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *released)
+	})
+
+	t.Run("unstarted decoder does not acquire scope", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		enabled := true
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{
+			Service: "checkout",
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled},
+			},
+		}))
+
+		_ = NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		assert.Empty(t, *acquired)
+		assert.Empty(t, *released)
+	})
+
+	t.Run("buildSeverityProvider keeps initial scope after ReplaceSource", func(t *testing.T) {
+		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
+		provider := buildSeverityProvider(src)
+		src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+
+		var lookedUp []severityeventsdef.ScopeKey
+		severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+			lookedUp = append(lookedUp, getScope())
+			return severityeventsdef.SeverityMedium, true
+		})
+		t.Cleanup(func() { severityprovider.SetScopedSeverityProvider(nil) })
+
+		level, ok := provider()
+		assert.True(t, ok)
+		assert.Equal(t, severityeventsdef.SeverityMedium, level)
+		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("checkout")}, lookedUp)
 	})
 
 	t.Run("opt_in_only with enabled=true and empty service skips and does not acquire", func(t *testing.T) {
@@ -2073,9 +2107,10 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
 		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
 		wantKey := severityeventsdef.ScopeKeyForService("checkout")
-		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
+		assert.Empty(t, *acquired)
 		assert.Empty(t, *released)
 		d.Start()
+		assert.Equal(t, []severityeventsdef.ScopeKey{wantKey}, *acquired)
 		d.Stop()
 		for range d.OutputChan() {
 		}

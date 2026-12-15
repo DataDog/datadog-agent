@@ -488,3 +488,75 @@ func TestAcquireScopeRefCountingAndPreStartReplay(t *testing.T) {
 
 	require.NoError(t, lc.Stop(t.Context()))
 }
+
+type concurrentWatchObserver struct {
+	fakeObserverComponent
+	mu      sync.Mutex
+	watched map[severityeventsdef.ScopeKey]bool
+}
+
+func (o *concurrentWatchObserver) WatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	o.watched[key] = true
+	o.mu.Unlock()
+}
+
+func (o *concurrentWatchObserver) UnwatchScope(key severityeventsdef.ScopeKey) {
+	o.mu.Lock()
+	delete(o.watched, key)
+	listener := o.scopedListener
+	o.mu.Unlock()
+
+	if listener != nil {
+		listener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+			ScopeKey: key,
+			Event: severityeventsdef.SeverityEvent{
+				FromLevel: severityeventsdef.SeverityHigh,
+				ToLevel:   severityeventsdef.SeverityLow,
+			},
+		})
+	}
+}
+
+func TestAcquireScopeConcurrentWatchUnwatch(t *testing.T) {
+	obs := &concurrentWatchObserver{watched: make(map[severityeventsdef.ScopeKey]bool)}
+	lc := compdef.NewTestLifecycle(t)
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	require.NoError(t, lc.Start(t.Context()))
+	defer func() { require.NoError(t, lc.Stop(t.Context())) }()
+
+	key := severityeventsdef.ScopeKeyForService("checkout")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				release := provides.Comp.AcquireScope(key)
+				release()
+			}
+		}()
+	}
+	wg.Wait()
+
+	assert.False(t, obs.watched[key])
+
+	// Re-acquiring after concurrent churn leaves the observer watching the key.
+	release := provides.Comp.AcquireScope(key)
+	assert.True(t, obs.watched[key])
+	release()
+	assert.False(t, obs.watched[key])
+}

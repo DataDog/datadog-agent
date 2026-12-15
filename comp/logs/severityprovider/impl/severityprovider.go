@@ -48,6 +48,7 @@ type scopedState struct {
 type component struct {
 	reader   atomic.Pointer[readerState]
 	scoped   atomic.Pointer[scopedState]
+	watchMu  sync.Mutex
 	mu       sync.Mutex
 	active   bool
 	staging  map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
@@ -88,6 +89,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 			useScoped := anomalydetectionconfig.AnomalyScorerScopedEnabled(reqs.Config) || anomalydetectionconfig.SmartSeverityProfilesOptInOnly(reqs.Config)
 			if useScoped {
+				comp.watchMu.Lock()
 				comp.mu.Lock()
 				comp.active = true
 				comp.observer = observer
@@ -101,6 +103,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 				for _, key := range preWatched {
 					observer.WatchScope(key)
 				}
+				comp.watchMu.Unlock()
 
 				subscription, err := observer.SubscribeScopedSeverityEvents(smartSeverityProfilesSubscriptionConfig(reqs.Config), comp)
 				if err != nil {
@@ -144,12 +147,14 @@ func NewComponent(reqs Requires) (Provides, error) {
 				unsubscribe()
 				unsubscribe = nil
 			}
+			comp.watchMu.Lock()
 			comp.mu.Lock()
 			comp.active = false
 			comp.observer = nil
 			comp.staging = nil
 			comp.scoped.Store(nil)
 			comp.mu.Unlock()
+			comp.watchMu.Unlock()
 			comp.reader.Store(nil)
 			return nil
 		},
@@ -164,6 +169,7 @@ func (c *component) AcquireScope(key severityeventsdef.ScopeKey) func() {
 		return func() {}
 	}
 
+	c.watchMu.Lock()
 	c.mu.Lock()
 	c.watched[key]++
 	first := c.watched[key] == 1
@@ -173,10 +179,12 @@ func (c *component) AcquireScope(key severityeventsdef.ScopeKey) func() {
 	if first && obs != nil {
 		obs.WatchScope(key)
 	}
+	c.watchMu.Unlock()
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			c.watchMu.Lock()
 			c.mu.Lock()
 			c.watched[key]--
 			last := c.watched[key] <= 0
@@ -189,6 +197,7 @@ func (c *component) AcquireScope(key severityeventsdef.ScopeKey) func() {
 			if last && obs != nil {
 				obs.UnwatchScope(key)
 			}
+			c.watchMu.Unlock()
 		})
 	}
 }
