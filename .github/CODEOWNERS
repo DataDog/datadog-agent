@@ -1123,6 +1123,7 @@
 /tasks/libs/build/                                              @DataDog/agent-build
 /tasks/libs/cws/                                                @DataDog/agent-security
 /tasks/libs/gpu/                                                @DataDog/accelerator-telemetry
+/tasks/unit_tests/libs/gpu/                                     @DataDog/accelerator-telemetry
 /tasks/libs/trace_dupcheck.py                                   @DataDog/agent-apm
 /tasks/systray.py                                               @DataDog/windows-products
 /tasks/winbuildscripts/                                         @DataDog/windows-products
