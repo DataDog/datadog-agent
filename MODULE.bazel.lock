@@ -6253,11 +6253,6 @@
           "version": "v0.8.0"
         },
         {
-          "importpath": "github.com/ldez/usetesting",
-          "sha256": "7ddd3a49a241ffcd0842bba28890b7fbd5988efbfb9a91ac6afeb731437f2a44",
-          "version": "v0.5.0"
-        },
-        {
           "importpath": "github.com/leonklingele/grouper",
           "sha256": "2ed89159b6cb807f7b8e91fa69c3ec74e418c11668c9ab4bc9df5a01d68dfc84",
           "version": "v1.1.2"

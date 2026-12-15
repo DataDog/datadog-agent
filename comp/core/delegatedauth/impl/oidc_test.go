@@ -124,6 +124,8 @@ func TestOIDCExchangeRotationAndRefusal(t *testing.T) {
 	// A token scoped elsewhere is refused locally and never reaches the exchange.
 	writeOIDCToken(t, path, oidcTestJWT(t, "https://other.example", "unscoped"))
 	_, _, err = comp.refreshAndWriteAPIKey(t.Context(), instance)
+	require.ErrorContains(t, err, "not scoped to Datadog")
+	require.Len(t, server.received(), 2)
 	require.Equal(t, "second-key", config.GetString("api_key"))
 	// A denied exchange (mapping removed) keeps the last fetched key.
 	denied := oidcTestJWT(t, "datadog/"+oidcTestOrgUUID, "denied")

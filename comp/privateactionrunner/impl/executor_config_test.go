@@ -121,7 +121,10 @@ func TestExecutorSnapshotUsesMonolithPersistedIdentity(t *testing.T) {
 	hostname, _ := hostnamemock.NewMock("test-host")
 	runner := &PrivateActionRunner{coreConfig: cfg, hostnameGetter: hostname, identityStorage: storage}
 	resolved, err := runner.getRunnerIdentity(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, persisted.URN, resolved.urn)
 	snapshot, err := runner.controlPlaneConfig(resolved)
+	require.NoError(t, err)
 	require.Equal(t, persisted.URN, snapshot.Identity.Urn)
 	snapshotKey, err := util.Base64ToJWK(snapshot.Identity.PrivateKey)
 	require.NoError(t, err)
