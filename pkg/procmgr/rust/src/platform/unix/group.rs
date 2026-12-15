@@ -74,6 +74,20 @@ impl GroupLedger {
         groups.clone()
     }
 
+    /// Drop the groups that have no members left. A child's exit or stop calls this, so an emptied
+    /// group does not stay recorded until the next launch or shutdown, where its ID may by then name
+    /// an unrelated group.
+    pub(crate) fn prune_emptied(&self) {
+        prune(&mut self.lock());
+    }
+
+    /// The recorded groups as they are, without pruning, so a test can tell a prune that ran
+    /// from one that did not.
+    #[cfg(test)]
+    pub(crate) fn recorded(&self) -> Vec<u32> {
+        self.lock().clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<u32>> {
         self.groups.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -190,6 +204,26 @@ mod tests {
         // Once the busy group empties, `snapshot` drops it.
         drop(busy);
         assert_eq!(ledger.snapshot(), vec![new.pid]);
+    }
+
+    /// Pruning on a child's exit drops the group that has emptied and keeps the one still busy, so
+    /// the list does not wait for the next launch or shutdown to shed an emptied group.
+    #[test]
+    fn prune_emptied_drops_emptied_groups_and_keeps_busy_ones() {
+        let mut finished = std::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let finished_pid = finished.id();
+        finished.wait().unwrap();
+
+        let busy = busy_group();
+        let ledger = GroupLedger::default();
+        *ledger.lock() = vec![finished_pid, busy.pid];
+
+        ledger.prune_emptied();
+        assert_eq!(*ledger.lock(), vec![busy.pid]);
     }
 
     /// A group with no members at all reports exited straight away.

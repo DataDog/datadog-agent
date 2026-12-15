@@ -698,6 +698,7 @@ fn staging_dir_in_a_writable_parent_is_refused_before_the_group_wait() {
     let status = procmgr
         .wait_for_daemon_exit(PROBE_TIMEOUT)
         .expect("the daemon should exit once the refused directory is skipped");
+    procmgr.drain_daemon_output();
     assert_eq!(
         status.code(),
         Some(0),
@@ -777,7 +778,7 @@ fn staging_dir_is_left_alone_without_the_opt_in() {
         .expect("staging_probe should be running");
     wait_for_probe_ready(&procmgr);
 
-    let status = procmgr.stop_daemon();
+    let status = procmgr.stop_daemon_and_drain_output();
     assert_eq!(
         status.code(),
         Some(0),
@@ -857,7 +858,7 @@ fn staging_path_without_token_does_not_wait_for_surviving_member() {
     procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
     wait_for_file(&procmgr.env_root().join("staging-member-ready"));
 
-    let status = procmgr.stop_daemon();
+    let status = procmgr.stop_daemon_and_drain_output();
     assert_eq!(
         status.code(),
         Some(0),

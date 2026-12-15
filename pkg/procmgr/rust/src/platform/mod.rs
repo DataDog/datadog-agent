@@ -77,4 +77,6 @@ impl GroupLedger {
     pub(crate) fn snapshot(&self) -> Vec<u32> {
         Vec::new()
     }
+
+    pub(crate) fn prune_emptied(&self) {}
 }

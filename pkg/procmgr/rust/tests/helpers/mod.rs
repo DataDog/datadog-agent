@@ -905,11 +905,22 @@ impl DaemonHandle {
     /// [`captured_logs`](Self::captured_logs) and [`count_log_matches`](Self::count_log_matches)
     /// hold everything the daemon wrote.
     ///
-    /// Only for daemons with no child processes: a child holding the daemon's pipes open
-    /// would keep the readers from reaching end of file, which fails the test after
-    /// `DEFAULT_TIMEOUT` instead of hanging it.
+    /// Only when no surviving child holds the daemon's pipes open: such a child would keep the
+    /// readers from reaching end of file, which fails the test after `DEFAULT_TIMEOUT` instead
+    /// of hanging it.
     pub fn stop_and_drain_output(&mut self) -> ExitStatus {
         let status = self.stop();
+        self.drain_output();
+        status
+    }
+
+    /// Wait until both output readers have seen end of file, for a daemon that has already
+    /// exited. The limits are those of [`stop_and_drain_output`](Self::stop_and_drain_output).
+    pub fn drain_output(&mut self) {
+        assert!(
+            self.try_exit_status().is_some(),
+            "drain_output needs a daemon that has already exited"
+        );
         let deadline = Instant::now() + DEFAULT_TIMEOUT;
         // A waiter per reader reports when it has joined, so the wait is event-driven.
         let waiters: Vec<_> = [self.stdout_reader.take(), self.stderr_reader.take()]
@@ -934,7 +945,6 @@ impl DaemonHandle {
                 });
             outcome.expect("daemon output reader panicked");
         }
-        status
     }
 
     /// Wait for the daemon to exit within the given timeout.
@@ -1872,6 +1882,16 @@ impl TestEnv {
             .as_mut()
             .expect("daemon not started")
             .stop_and_drain_output()
+    }
+
+    /// Wait until the daemon's output is fully captured, for a daemon that has already exited.
+    /// See [`DaemonHandle::drain_output`].
+    #[cfg(unix)]
+    pub fn drain_daemon_output(&mut self) {
+        self.daemon
+            .as_mut()
+            .expect("daemon not started")
+            .drain_output();
     }
 
     /// Send SIGTERM to the daemon and return at once, so a test can act while it shuts down.

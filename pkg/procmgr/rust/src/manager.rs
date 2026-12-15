@@ -30,7 +30,7 @@ use tonic::Status;
 /// off almost at once and could leave the directory partly removed, so it is skipped instead.
 const MIN_STAGING_REMOVAL: Duration = Duration::from_millis(100);
 
-/// Stops the staging cleanup after the children have stopped, within one `budget`. The check
+/// Runs the staging cleanup after the children have stopped, within one `budget`. The check
 /// comes first: if the directory would be refused, nothing waits on process groups. Otherwise it
 /// waits for the process `groups` to empty and removes the staging directory with whatever time is
 /// left. The wait is skipped when less than `MIN_STAGING_REMOVAL` remains after the check. The
@@ -543,7 +543,20 @@ impl ProcessManager {
         self.config_loader.location()
     }
 
+    /// Drops the recorded process groups that have emptied. A child's exit or stop calls this, so an
+    /// emptied group does not stay recorded until the next launch or shutdown. Skipped when staging
+    /// cleanup is off, the same as recording in `spawn_process`.
+    fn prune_launched_groups(&self) {
+        if platform::staging_cleanup_requested() {
+            self.launched_groups.prune_emptied();
+        }
+    }
+
     pub(crate) async fn handle_exit(&self, event: ExitEvent, restart_tx: &mpsc::Sender<String>) {
+        // The exit watcher sends this event only after the child is reaped, so its group can be
+        // pruned here. Pruning before the early returns also covers a late exit after a stop
+        // gave up at FORCE_KILL_TIMEOUT.
+        self.prune_launched_groups();
         let mut procs = self.processes.write().await;
         let Some(proc) = procs.iter_mut().find(|p| p.name() == event.name) else {
             warn!("exit event for unknown process '{}'", event.name);
@@ -756,6 +769,7 @@ impl ProcessManager {
         drop(invalid);
         let proc = &mut procs[idx];
         proc.finish_stop();
+        self.prune_launched_groups();
         let state = proc.state();
         if critical {
             self.request_supervisor_exit(proc.name(), 0);
@@ -878,6 +892,7 @@ impl ProcessManager {
         for proc in &mut stopped_procs {
             proc.wait_for_stop().await;
         }
+        self.prune_launched_groups();
 
         // The stub takes over the name once the child is down, keeping the uuid
         // so clients holding it can still describe the row. The lock goes back
@@ -902,6 +917,7 @@ impl ProcessManager {
             };
             let mut proc = procs.remove(idx);
             proc.finish_stop();
+            self.prune_launched_groups();
             invalid.retain(|e| e.name != name);
             invalid.push(InvalidProcess::from_entry(entry, proc.uuid().to_owned()));
         }
@@ -1030,6 +1046,7 @@ impl ProcessManager {
                 continue;
             };
             proc.finish_stop();
+            self.prune_launched_groups();
             let holds = proc.evaluate_respawn();
             if !holds.is_empty() {
                 info!("[{name}] not restarting after reload: start conditions not met");
@@ -3949,6 +3966,56 @@ mod tests {
             );
             Ok(())
         }
+    }
+
+    /// A child's exit drops its group from the ledger when the exit is handled, not at the next
+    /// launch or shutdown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_exit_prunes_the_emptied_group() -> anyhow::Result<()> {
+        struct StagingEnvGuard {
+            _env: crate::config_gate::TestEnvGuard,
+        }
+        impl Drop for StagingEnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+                unsafe {
+                    std::env::remove_var("DD_PM_CLEANUP_DIR");
+                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
+                }
+            }
+        }
+
+        let _guard = StagingEnvGuard {
+            _env: crate::config_gate::test_env_guard(),
+        };
+        // The ledger is recorded and pruned only when staging cleanup is requested, and the
+        // directory itself is never touched by these paths.
+        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
+        unsafe {
+            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
+            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
+        }
+
+        let mgr = ProcessManager::new(loader(vec![true_def("svc")]), uuid_gen());
+        let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(8);
+        mgr.handle_start("svc", &exit_tx).await?;
+        let event = tokio::time::timeout(std::time::Duration::from_secs(10), exit_rx.recv())
+            .await?
+            .expect("exit event for the child");
+        let pid = event.pid;
+        assert!(
+            mgr.launched_groups.recorded().contains(&pid),
+            "the launch should record the child's group"
+        );
+
+        let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+        mgr.handle_exit(event, &restart_tx).await;
+        assert!(
+            !mgr.launched_groups.recorded().contains(&pid),
+            "the exit should prune the child's emptied group"
+        );
+        Ok(())
     }
 
     #[cfg(unix)]
