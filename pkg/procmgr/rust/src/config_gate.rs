@@ -24,7 +24,9 @@
 //! 1. The deprecated `process_config.enabled` transform, which writes at
 //!    `SourceAgentRuntime` and so outranks fleet policy. See
 //!    [`GatedKeySpec::legacy_transform_value`].
-//! 2. Fleet policy (`<fleet_policies_dir>/{datadog,system-probe}.yaml`).
+//! 2. Fleet policy (`<fleet_policies_dir>/{datadog,security-agent,system-probe}.yaml`, with
+//!    `security-agent.yaml` overriding `datadog.yaml` for Security Agent gates; see
+//!    [`GatedKeySpec::fleet_policy_files`]).
 //! 3. Environment variables, resolved through [`env_bindings`].
 //! 4. The gated YAML file itself.
 //! 5. `infrastructure_mode: end_user_device`, which enables process collection and
@@ -135,12 +137,17 @@ struct GatedKeySpec {
     kind: GatedKey,
     key: &'static str,
     default: bool,
-    /// Basename under `fleet_policies_dir` that can override this key.
+    /// Default basename under `fleet_policies_dir` that can override this key when
+    /// [`Self::fleet_policy_files`] does not return a custom policy list.
     fleet_policy_file: &'static str,
 }
 
 const AGENT_POLICY: &str = "datadog.yaml";
+const SECURITY_AGENT_POLICY: &str = "security-agent.yaml";
 const SYSPROBE_POLICY: &str = "system-probe.yaml";
+/// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
+/// (`comp/core/config/setup.go`), so `security-agent.yaml` has higher priority.
+const SECURITY_AGENT_POLICIES: &[&str] = &[SECURITY_AGENT_POLICY, AGENT_POLICY];
 
 const LEGACY_PROCESS_ENABLED_KEY: &str = "process_config.enabled";
 const PROCESS_COLLECTION_KEY: &str = "process_config.process_collection.enabled";
@@ -481,7 +488,9 @@ impl GatedKeySpec {
             // the runtime value is module-derived, not the literal YAML/env knob alone.
             return system_probe::derived_enabled(base_path, yaml, os);
         }
-        if let Some(enabled) = yaml.resolve_bool(base_path, self.key, self.fleet_policy_file) {
+        let fleet_policies = self.fleet_policy_files(base_path);
+        if let Some(enabled) = yaml.resolve_bool_with_policies(base_path, self.key, fleet_policies)
+        {
             return enabled;
         }
         // `applyInfrastructureModeOverrides` turns both of these on for `end_user_device`
@@ -494,6 +503,26 @@ impl GatedKeySpec {
             return true;
         }
         self.default
+    }
+
+    /// Fleet policy files to check in priority order (highest first) for `base_path`.
+    ///
+    /// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
+    /// (`comp/core/config/setup.go`), so `compliance_config.enabled` and non-sysprobe
+    /// `runtime_security_config.enabled` gates consult both. When `runtime_security_config.enabled`
+    /// is gated on `system-probe.yaml` (system-probe and the Windows SCM template), it keeps
+    /// consulting only `system-probe.yaml`.
+    fn fleet_policy_files(&self, base_path: &str) -> &[&'static str] {
+        match self.kind {
+            GatedKey::ComplianceConfig => SECURITY_AGENT_POLICIES,
+            GatedKey::RuntimeSecurity
+                if Path::new(base_path).file_name().and_then(|n| n.to_str())
+                    != Some(SYSPROBE_POLICY) =>
+            {
+                SECURITY_AGENT_POLICIES
+            }
+            _ => std::slice::from_ref(&self.fleet_policy_file),
+        }
     }
 
     /// `loadProcessTransforms`: the deprecated `process_config.enabled` fills collection
@@ -679,10 +708,23 @@ impl YamlCache {
         key: &str,
         fleet_policy_file: &str,
     ) -> Option<bool> {
-        if let Some(path) = self.fleet_policy_path(fleet_policy_file, base_path)
-            && let Some(enabled) = self.bool_at(&path, key)
-        {
-            return Some(enabled);
+        self.resolve_bool_with_policies(base_path, key, &[fleet_policy_file])
+    }
+
+    /// Fleet policies (highest priority first), then env, then the gated file itself.
+    /// `None` when no source sets `key`.
+    fn resolve_bool_with_policies(
+        &mut self,
+        base_path: &str,
+        key: &str,
+        fleet_policy_files: &[&str],
+    ) -> Option<bool> {
+        for policy_file in fleet_policy_files {
+            if let Some(path) = self.fleet_policy_path(policy_file, base_path)
+                && let Some(enabled) = self.bool_at(&path, key)
+            {
+                return Some(enabled);
+            }
         }
         if let Some(enabled) = env_bool_for_key(key) {
             return Some(enabled);
@@ -2663,6 +2705,84 @@ process_config:
         let agent = fx.agent("compliance_config:\n  enabled: false\n");
         fx.env("DD_COMPLIANCE_CONFIG_ENABLED", "true");
         fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+    }
+
+    #[test]
+    fn compliance_config_enabled_resolves_from_security_agent_fleet_policy() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("compliance_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: false\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // security-agent.yaml is merged after datadog.yaml, so false there wins too.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("compliance_config:\n  enabled: true\n");
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+    }
+
+    #[test]
+    fn runtime_security_enabled_resolves_from_agent_yaml() {
+        let fx = Gate::new();
+        let agent = fx.agent("runtime_security_config:\n  enabled: true\n");
+        fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+    }
+
+    #[test]
+    fn runtime_security_enabled_resolves_from_agent_and_security_agent_fleet_policies() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+        }
+
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: false\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, true);
+        }
+
+        // security-agent.yaml overrides datadog.yaml in fleet_policies_dir.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("runtime_security_config:\n  enabled: true\n");
+            fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, false);
+        }
+    }
+
+    #[test]
+    fn runtime_security_on_sysprobe_yaml_ignores_security_agent_fleet_policy() {
+        let fx = Gate::new();
+        let sysprobe = fx.sysprobe("runtime_security_config:\n  enabled: false\n");
+        fx.fleet(AGENT_POLICY, "runtime_security_config:\n  enabled: true\n");
+        fx.fleet(
+            SECURITY_AGENT_POLICY,
+            "runtime_security_config:\n  enabled: true\n",
+        );
+        fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
     }
 
     #[test]
