@@ -659,7 +659,7 @@ func (c *fakeDockerClient) ContainerLogs(context.Context, string, dockerclient.C
 
 func TestBuildMessageMessageTagsAliasEncodedTags(t *testing.T) {
 	source := sources.NewLogSource("foo", &config.LogsConfig{Tags: []string{"env:prod"}})
-	tailer := &Tailer{ContainerID: "test", Source: source, tagProvider: tag.NewLocalProvider([]string{"container_name:a"})}
+	tailer := &Tailer{ContainerID: "test", Source: source, tagProvider: tag.NewLocalProvider([]string{"container_name:a"}), tagSnapshots: message.NewTagSnapshotter(true)}
 	output := message.NewMessageWithParsingExtra([]byte("hello"), message.NewOrigin(source), message.StatusInfo, 0,
 		message.ParsingExtra{Tags: []string{"stream:stdout"}})
 

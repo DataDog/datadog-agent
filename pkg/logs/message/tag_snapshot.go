@@ -83,10 +83,18 @@ type TagSnapshotter struct {
 	last *TagSnapshot
 }
 
-// Get returns a snapshot of source's config tags plus static and dynamic, or nil without a source config.
-// static is compared by identity and dynamic by content; neither may be modified afterwards.
+// NewTagSnapshotter returns a TagSnapshotter, or nil when enabled is false.
+func NewTagSnapshotter(enabled bool) *TagSnapshotter {
+	if !enabled {
+		return nil
+	}
+	return &TagSnapshotter{}
+}
+
+// Get returns a snapshot of source's config tags plus static and dynamic, or nil if s is nil or there is no source
+// config. static is compared by identity and dynamic by content; neither may be modified afterwards.
 func (s *TagSnapshotter) Get(source *sources.LogSource, static, dynamic []string) *TagSnapshot {
-	if source == nil || source.Config == nil {
+	if s == nil || source == nil || source.Config == nil {
 		return nil
 	}
 	if l := s.last; l != nil && l.describes(source) && sameSlice(l.static, static) && slices.Equal(l.dynamic, dynamic) {

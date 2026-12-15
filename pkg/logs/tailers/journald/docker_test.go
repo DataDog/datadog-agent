@@ -19,6 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditorMock "github.com/DataDog/datadog-agent/comp/logs/auditor/mock"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
@@ -43,6 +44,7 @@ func TestIsContainerEntry(t *testing.T) {
 }
 
 func TestGetOriginSharesSnapshotAcrossContainers(t *testing.T) {
+	configmock.New(t).SetInTest("logs_config.quota_enforcement.enabled", true)
 	source := sources.NewLogSource("", &config.LogsConfig{Tags: []string{"env:prod"}})
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	fakeTagger.SetTags(types.NewEntityID(types.ContainerID, "a"), "test", []string{"container_name:a"}, nil, nil, nil)

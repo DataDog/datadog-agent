@@ -22,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/tag"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -63,7 +64,7 @@ type Tailer struct {
 	// tagProvider provides additional tags to be attached to each log message.  It
 	// is called once for each log message.
 	tagProvider            tag.Provider
-	tagSnapshots           message.TagSnapshotter
+	tagSnapshots           *message.TagSnapshotter
 	tagger                 tagger.Component
 	registry               auditor.Registry
 	defaultApplicationName *string
@@ -91,6 +92,7 @@ func NewTailer(source *sources.LogSource, outputChan chan *message.Message, jour
 		done:                   make(chan struct{}, 1),
 		processRawMessage:      processRawMessage,
 		tagProvider:            tag.NewLocalProvider(source.Config.Tags),
+		tagSnapshots:           message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		tagger:                 tagger,
 		registry:               registry,
 		defaultApplicationName: source.Config.DefaultApplicationName,

@@ -78,7 +78,7 @@ type Tailer struct {
 	// is called once for each log message.
 	tagProvider tag.Provider
 
-	tagSnapshots message.TagSnapshotter
+	tagSnapshots *message.TagSnapshotter
 
 	// outputChan is the channel to which fully-decoded messages are written.
 	outputChan chan *message.Message
@@ -216,6 +216,7 @@ func NewTailer(opts *TailerOptions) *Tailer {
 		outputChan:                   opts.OutputChan,
 		decoder:                      opts.Decoder,
 		tagProvider:                  tagProvider,
+		tagSnapshots:                 message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		lastReadOffset:               atomic.NewInt64(0),
 		decodedOffset:                atomic.NewInt64(0),
 		sleepDuration:                opts.SleepDuration,

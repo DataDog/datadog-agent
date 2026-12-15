@@ -19,8 +19,10 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
+	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditor "github.com/DataDog/datadog-agent/comp/logs/auditor/def"
 	publishermetadatacache "github.com/DataDog/datadog-agent/comp/publishermetadatacache/def"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
@@ -78,7 +80,7 @@ type Tailer struct {
 	systemRenderContext    evtapi.EventRenderContextHandle
 	registry               auditor.Registry
 	publisherMetadataCache publishermetadatacache.Component
-	tagSnapshots           message.TagSnapshotter
+	tagSnapshots           *message.TagSnapshotter
 }
 
 // NewTailer returns a new tailer.
@@ -99,6 +101,7 @@ func NewTailer(evtapi evtapi.API, source *sources.LogSource, config *Config, out
 		outputChan:             outputChan,
 		registry:               registry,
 		publisherMetadataCache: publisherMetadataCache,
+		tagSnapshots:           message.NewTagSnapshotter(logconfig.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 	}
 }
 
