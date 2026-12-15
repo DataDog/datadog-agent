@@ -16,7 +16,8 @@ enhancements:
     map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
     setting (default 4096) instead of ``network_config.max_tracked_connections``
     divided by 32. Each tracked connection takes 8 more bytes of kernel memory,
-    for a slot that holds the certificate the process receives.
+    for a slot reserved for the certificate the process receives, which nothing
+    fills yet.
 fixes:
   - |
     TLS certificate collection in Cloud Network Monitoring no longer drops the

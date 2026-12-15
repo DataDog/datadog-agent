@@ -80,7 +80,9 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
                 out = ctypes.c_void_p()
                 crypto.i2d_X509(late_cert, ctypes.byref(out))
         context._msg_callback = serialize_late_cert
-    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    # with the handshake left to the first read, it completes inside SSL_read
+    handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=handshake_on_accept)
 try:
     print(f"Server running at https://{server_address[0]}:{server_address[1]}/")
     httpd.serve_forever()
@@ -107,7 +109,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath)
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead))
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

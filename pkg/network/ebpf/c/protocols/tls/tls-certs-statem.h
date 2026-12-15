@@ -24,28 +24,35 @@ static __always_inline void enter_state_machine(const char *probe, void *ssl_ctx
     bpf_map_update_with_telemetry(ssl_certs_statem_args, &pid_tgid, &ssl_ctx, BPF_ANY);
 }
 
-// Writes the flight as it stands to ssl_cert_info, where userspace reads it.
-static __always_inline void SSL_store_flight(ssl_handshake_state_t *state) {
+// Writes the flight to ssl_cert_info, where userspace reads it. Flights with the same leaf share
+// an entry, so only the complete rewrite of a new handshake's flight replaces one; other writes
+// only fill an empty entry and return -EEXIST otherwise.
+static __always_inline long SSL_store_flight(ssl_handshake_state_t *state, bool replace) {
     cert_id_t cert_id = state->cert_id;
     if (!cert_id) {
-        return;
+        return 0;
     }
     __u64 now = bpf_ktime_get_ns();
     state->cert_item.timestamp = now;
-    if (bpf_map_update_with_telemetry(ssl_cert_info, &cert_id, &state->cert_item, BPF_ANY)) {
-        increment_telemetry_count(tls_cert_info_update_failed);
-    } else {
+    __u64 flags = replace ? BPF_ANY : BPF_NOEXIST;
+    long err = bpf_map_update_with_telemetry(ssl_cert_info, &cert_id, &state->cert_item, flags, -EEXIST);
+    if (!err || err == -EEXIST) {
         // only certs in ssl_cert_info get a last-seen entry, so a full ssl_cert_info can't fill
         // ssl_cert_last_seen with entries nothing reads
         bpf_map_update_with_telemetry(ssl_cert_last_seen, &cert_id, &now, BPF_ANY);
     }
+    return err;
 }
 
-// Writes the complete flight to ssl_cert_info, over what was stored as its certificates arrived,
-// unless that is already done. A failed write isn't retried.
+// Writes the complete flight to ssl_cert_info, unless that is already done. A new handshake's
+// flight replaces the entry; a successor's only fills an empty one, so a certificate serialized
+// for another purpose can't replace a handshake's chain. A failed write isn't retried.
 static __always_inline void SSL_publish_state(ssl_handshake_state_t *state) {
     if (!state->published) {
-        SSL_store_flight(state);
+        long err = SSL_store_flight(state, !state->successor);
+        if (err && err != -EEXIST) {
+            increment_telemetry_count(tls_cert_info_update_failed);
+        }
     }
     state->published = 1;
 }

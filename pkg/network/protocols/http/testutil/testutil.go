@@ -45,6 +45,9 @@ type Options struct {
 	// LateCertPath makes the Python TLS server serialize this DER certificate with i2d_X509 while
 	// it reads the client's Finished, inside the handshake but after its own certificates
 	LateCertPath string
+	// HandshakeInRead makes the Python TLS server complete the handshake inside its first SSL_read
+	// instead of on accept
+	HandshakeInRead bool
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

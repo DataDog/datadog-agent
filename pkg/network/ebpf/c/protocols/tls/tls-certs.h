@@ -74,11 +74,11 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
 
 // Records a DER certificate that one side of the handshake of ssl_ctx sent, in wire order.
 // The first certificate of a flight is the leaf and starts the handshake state; the following
-// ones are its chain. A flight is sent whole, so once it is reported or published it is
-// complete, and a later certificate (serialized for another purpose, or a new handshake on a
-// reused SSL address) starts a new flight. So does a certificate that says it is not a CA,
-// since it can't be part of the chain. Callable from any probe that sees certificate DER, local or peer, inside
-// a call into the state machine; the flight is published when that call returns.
+// ones are its chain, whatever they say about being a CA. A flight is sent whole, so once it is
+// reported or published it is complete, and a later certificate (serialized for another
+// purpose, or a new handshake on a reused SSL address) starts a new flight. Callable from any
+// probe that sees certificate DER, local or peer, inside a call into the state machine; the
+// flight is published when that call returns.
 static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t data) {
     __u32 zero = 0;
     ssl_cert_scratch_t *scratch = bpf_map_lookup_elem(&ssl_cert_scratch, &zero);
@@ -97,7 +97,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
 
     ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
-    if (!state || state->reported || state->published || cert->ca_status == CERT_CA_NO) {
+    if (!state || state->reported || state->published) {
         bool successor = state != NULL;
         if (state) {
             // a connection may already point at the flight this one replaces
@@ -122,8 +122,10 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         if (bpf_map_update_with_telemetry(ssl_handshake_state, &key, new_state, BPF_ANY)) {
             increment_telemetry_count(tls_cert_handshake_update_failed);
         }
-        // store the flight as it stands, so a call that never returns still leaves it readable
-        SSL_store_flight(new_state);
+        // store the leaf as soon as it arrives, so a call that blocks after the handshake still
+        // leaves it readable. This only fills an empty entry: another flight with the same leaf
+        // may have stored its complete chain there.
+        SSL_store_flight(new_state, false);
         return;
     }
 
@@ -138,7 +140,6 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     if (cert->aki.len) {
         state->cert_item.top_aki = cert->aki;
     }
-    SSL_store_flight(state);
 }
 
 SEC("uprobe/i2d_X509")

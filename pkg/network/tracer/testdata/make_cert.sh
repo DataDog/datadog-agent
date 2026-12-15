@@ -97,6 +97,16 @@ mv gtleaf-leaf.key gentime-leaf-chain.key
 cat gtleaf-leaf.crt gtleaf-int.crt gtleaf-root.crt > gentime-leaf-chain.crt
 rm gtleaf-root.* gtleaf-int.* gtleaf-leaf.crt
 
+# two leaves, both CA:FALSE, then their intermediate: the second leaf is sent in the first one's
+# chain, so it is reported as a chain entry, not as the leaf
+issue twoleaf-root "/CN=Example Two Leaf Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1301 "$CA_EXT"
+issue twoleaf-int "/CN=Example Two Leaf Int" "ec -pkeyopt ec_paramgen_curve:P-256" twoleaf-root -sha384 0x1302 "$CA_EXT"
+issue twoleaf-a "/CN=twoleaf-a.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" twoleaf-int -sha256 0x1303 "$(leaf_ext twoleaf-a.example.com)"
+issue twoleaf-b "/CN=twoleaf-b.example.com" rsa:2048 twoleaf-int -sha256 0x1304 "$(leaf_ext twoleaf-b.example.com)"
+mv twoleaf-a.key two-leaf-chain.key
+cat twoleaf-a.crt twoleaf-b.crt twoleaf-int.crt > two-leaf-chain.crt
+rm twoleaf-root.* twoleaf-int.* twoleaf-a.crt twoleaf-b.*
+
 # CA that issues the client certificate of the mTLS test
 issue mtls-client-ca "/CN=Example mTLS Client CA" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0e01 "$CA_EXT"
 issue mtls-client "/CN=client.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" mtls-client-ca -sha256 0x0e02 \
@@ -107,11 +117,13 @@ rm chain-*.crt chain-*.key
 rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf.crt
 
 # certificates the server serializes after its own: late-v1.der is the v1 certificate of the
-# parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), and late-gentime.der
-# has a GeneralizedTime notAfter, which the parser rejects
+# parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-gentime.der
+# has a GeneralizedTime notAfter, which the parser rejects, and late-deep-leaf.der is the leaf of
+# deep-chain.crt
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout late.key -subj "/CN=late.example" -out late.csr
 printf "subjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n" > late.ext
 openssl x509 -req -in late.csr -key late.key -set_serial 0x1010 -sha256 -not_before 20260101000000Z \
   -not_after 20510101000000Z -extfile late.ext -outform DER -out late-gentime.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/v1.der late-v1.der
+openssl x509 -in deep-chain.crt -outform DER -out late-deep-leaf.der
 rm late.key late.csr late.ext
