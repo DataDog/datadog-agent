@@ -30,9 +30,10 @@ type LogFailureConfig struct {
 }
 
 const (
-	// defaultLogFailureWeight floors fresh evidence above the scorer's High
-	// threshold: 3 × (1 − e^(−1/5)) ≈ 0.54 > 0.40.
-	defaultLogFailureWeight        = 3.0
+	// defaultLogFailureWeight floors fresh evidence at Medium on its own
+	// (1.5 × (1 − e^(−1/5)) ≈ 0.27, between Low 0.15 and High 0.40) while
+	// combining with statistical anomalies to reach High.
+	defaultLogFailureWeight        = 1.5
 	maxLogFailureWeight            = 6.0
 	defaultLogFailureMinErrors     = 10
 	defaultLogFailureMinIntervals  = 3

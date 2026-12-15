@@ -5767,11 +5767,13 @@ properties:
               failure_weight:
                 node_type: setting
                 type: number
-                default: 3
+                default: 1.5
                 description: |
-                  Non-stacking anomaly-scorer floor weight while this detector's evidence is fresh. The default
-                  lets sustained repeated errors reach High on their own. 0 disables scorer contribution
-                  (shadow/telemetry only); maximum 6.
+                  Scorer weight while this detector's evidence is fresh. All fresh failure evidence in
+                  a scorer counts as at most one entry so multiple failing services cannot stack on
+                  their own, while still combining with statistical anomalies. The default (1.5) holds
+                  standalone repeated errors at Medium and corroborates statistical anomalies to High.
+                  0 disables scorer contribution (shadow/telemetry only); maximum 6.
               min_errors:
                 node_type: setting
                 type: integer

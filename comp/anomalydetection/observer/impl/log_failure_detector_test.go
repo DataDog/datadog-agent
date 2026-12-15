@@ -171,7 +171,7 @@ func TestLogFailureReportsBurstFirstSeenAfterQuietGap(t *testing.T) {
 
 func TestLogFailureCustomThresholds(t *testing.T) {
 	cfg := LogFailureConfig{
-		FailureWeight: 1.5,
+		FailureWeight: 2.5,
 		MinErrors:     5,
 		MinIntervals:  2,
 		WindowSeconds: 15,
@@ -201,7 +201,7 @@ func TestLogFailureCustomThresholds(t *testing.T) {
 	ingest(120, 3)
 	a := e.Advance(124).anomalies
 	require.Len(t, a, 1)
-	require.Equal(t, 1.5, a[0].FailureWeight)
+	require.Equal(t, 2.5, a[0].FailureWeight)
 	require.Equal(t, 5.0, a[0].DebugInfo.CurrentValue)
 	require.Equal(t, 5.0, a[0].DebugInfo.Threshold)
 	require.Equal(t, 2, a[0].DebugInfo.FailureMinIntervals)

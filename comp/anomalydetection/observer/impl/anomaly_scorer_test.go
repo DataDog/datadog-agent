@@ -2700,9 +2700,84 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		"multiple failing services at weight=1 cannot stack above the floor to reach High")
 	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
 		"more failing series cannot raise the floor")
-	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil), failureAnomaly(LogFailureDetectorName, 1, 1000, 1)), 1000)[0], 1e-4,
-		"failure evidence acts as a floor rather than adding an extra series to the window")
 	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+
+	// Failure evidence counts as at most one entry per scorer and combines with
+	// statistical anomalies, without stacking across multiple failing services.
+	statSeries := func(detector string, name string, score *float64) observer.Anomaly {
+		a := makeAnomaly(detector, 1000, score)
+		a.Source.Name = name
+		return a
+	}
+	twoSeries := 1 - math.Exp(-2.0/5)
+	threeSeries := 1 - math.Exp(-3.0/5)
+	require.InDelta(t, twoSeries, inputs(at(
+		statSeries("bocpd", "m1", nil),
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+	), 1000)[0], 1e-4,
+		"failure evidence combines with a statistical anomaly as one additional entry")
+	require.InDelta(t, twoSeries, inputs(at(
+		statSeries("bocpd", "m1", nil),
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 2, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 3, 1000, 1),
+	), 1000)[0], 1e-4,
+		"multiple failing services still add only one entry when combined with statistical anomalies")
+	corroboratedTwoMed := inputs(at(
+		statSeries("bocpd", "m1", nil),
+		statSeries("bocpd", "m2", nil),
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+	), 1000)[0]
+	require.InDelta(t, threeSeries, corroboratedTwoMed, 1e-4)
+	require.Greater(t, corroboratedTwoMed, cfg.HighThreshold,
+		"weight=1 failure evidence + 2 Medium metrics crosses High")
+	corroboratedHighMetric := inputs(at(
+		statSeries("tukey_biweight", "m1", scorePtr(20)), // level 3 = High (weight 2.0)
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+	), 1000)[0]
+	require.InDelta(t, 2.0*(1-math.Exp(-3.0/(2.0*5))), corroboratedHighMetric, 1e-4)
+	require.Greater(t, corroboratedHighMetric, cfg.HighThreshold,
+		"weight=1 failure evidence + 1 High metric crosses High")
+
+	// Non-dilution guards under default max_weight_saturation and legacy mean_saturation:
+	// 1) A low failure_weight must not dilute strong statistical anomalies.
+	fiveXHigh := make([]observer.Anomaly, 0, 6)
+	for i := 0; i < 5; i++ {
+		fiveXHigh = append(fiveXHigh, statSeries("tukey_biweight", fmt.Sprintf("xh_%d", i), scorePtr(40))) // XHigh = 3.0
+	}
+	fiveXHighNormal := 3.0 * (1 - math.Exp(-5.0/5))
+	fiveXHigh = append(fiveXHigh, failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5))
+	require.InDelta(t, 3.0*(1-math.Exp(-15.5/(3.0*5))), inputs(at(fiveXHigh...), 1000)[0], 1e-4,
+		"max_weight_saturation combines low failure_weight monotonically without dilution")
+	require.GreaterOrEqual(t, inputs(at(fiveXHigh...), 1000)[0], fiveXHighNormal,
+		"low failure_weight must not dilute stronger statistical anomalies")
+
+	// 2) Many VeryLow statistical anomalies must not pull a high failure_weight below its standalone floor.
+	manyVeryLow := make([]observer.Anomaly, 0, 13)
+	for i := 0; i < 12; i++ {
+		manyVeryLow = append(manyVeryLow, statSeries("tukey_biweight", fmt.Sprintf("vl_%d", i), scorePtr(4))) // VeryLow = 0.2
+	}
+	manyVeryLow = append(manyVeryLow, failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
+	require.InDelta(t, 3.0*(1-math.Exp(-5.4/(3.0*5))), inputs(at(manyVeryLow...), 1000)[0], 1e-4,
+		"max_weight_saturation keeps strong failure weight above its standalone floor")
+	require.GreaterOrEqual(t, inputs(at(manyVeryLow...), 1000)[0], 3*medium,
+		"weak statistical anomalies must not pull a strong failure weight below its standalone floor")
+
+	// 3) Under mean_saturation, the 3-way max protects against both dilution directions.
+	meanCfg := cfg
+	meanCfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
+	meanInput := func(anomalies ...observer.Anomaly) float64 {
+		s := newAnomalyScorerBase(meanCfg)
+		for _, a := range anomalies {
+			s.ProcessAnomaly(a)
+		}
+		s.Advance(1000)
+		return s.buckets[0].Ewma
+	}
+	require.InDelta(t, fiveXHighNormal, meanInput(fiveXHigh...), 1e-4,
+		"mean_saturation: low failure_weight must not dilute stronger statistical anomalies")
+	require.InDelta(t, 3*medium, meanInput(manyVeryLow...), 1e-4,
+		"mean_saturation: weak statistical anomalies must not pull a strong failure weight below its standalone floor")
 
 	// Contributor weight tracks FailureWeight directly; zero-weight shadow anomalies
 	// are excluded from top contributors.
@@ -2750,7 +2825,7 @@ func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
 	late.Advance(1004)
 
 	want := scores(chronological)
-	require.InDelta(t, 3*(1-math.Exp(-1.0/5)), want[1003], 1e-4, "the floor is active")
+	require.InDelta(t, 3.0*(1-math.Exp(-4.0/(3.0*5))), want[1003], 1e-4, "failure evidence combines with bocpd as one entry")
 	got := scores(late)
 	for sec := int64(1000); sec <= 1004; sec++ {
 		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)

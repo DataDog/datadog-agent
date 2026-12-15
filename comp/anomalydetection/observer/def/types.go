@@ -270,10 +270,11 @@ type Anomaly struct {
 	MetricKind   MetricKind // Registration kind; legacy detectors leave UNSET.
 	// Evidence marks qualified failure evidence independently of statistical confidence.
 	Evidence EvidenceKind
-	// FailureWeight is the scorer floor weight while this failure evidence is
-	// fresh. Failure evidence contributes solely via this non-stacking floor
-	// rather than stacking per-series in the scorer window; zero disables its
-	// scorer contribution (shadow/telemetry only).
+	// FailureWeight is the scorer weight while this failure evidence is fresh.
+	// All fresh failure evidence in a scorer counts as at most one entry (using
+	// the largest active weight) so multiple failing services cannot stack on
+	// their own, while still combining with statistical anomalies. Zero disables
+	// its scorer contribution (shadow/telemetry only).
 	FailureWeight float64
 	// Context carries optional enrichment about the originating signal, such as
 	// a synthesized pattern and example source data.

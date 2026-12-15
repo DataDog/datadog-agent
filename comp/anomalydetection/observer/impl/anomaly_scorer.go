@@ -1359,10 +1359,11 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, algorithm)
 	}
 
-	// Fresh failure evidence sets a floor rather than adding to the input, so
-	// overlapping log-pattern and failure detections are not double counted.
-	// The largest fresh weight applies; more failing series or detectors cannot
-	// raise the floor further.
+	// Fresh failure evidence counts as at most one entry per scorer (using the
+	// largest active weight) so multiple failing services cannot stack on their
+	// own, while still combining with statistical anomalies. The 3-way max keeps
+	// low failure weights from diluting strong statistical signals and keeps weak
+	// statistical signals from pulling failure evidence below its standalone floor.
 	var floorWeight float64
 	for name, floor := range floors {
 		if floor.lastSec < windowStart {
@@ -1372,7 +1373,9 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 		floorWeight = math.Max(floorWeight, floor.weight)
 	}
 	if floorWeight > 0 {
-		input = math.Max(input, floorWeight*(1-math.Exp(-1/cfg.SaturationK)))
+		floorAlone := floorWeight * (1 - math.Exp(-1/cfg.SaturationK))
+		withFailure := computeScoreInputWithFailure(bins, count, weightSum, floorWeight, cfg.SaturationK, algorithm)
+		input = math.Max(input, math.Max(floorAlone, withFailure))
 	}
 
 	ewma := cfg.Alpha*input + (1-cfg.Alpha)*previous.ewma
@@ -1445,6 +1448,27 @@ func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK fl
 	default:
 		meanWeight := weightSum / float64(count)
 		return meanWeight * (1 - math.Exp(-float64(count)/saturationK))
+	}
+}
+
+func computeScoreInputWithFailure(bins [5]int, count int, weightSum, failureWeight, saturationK float64, algorithm scoringAlgorithm) float64 {
+	if saturationK <= 0 || failureWeight <= 0 {
+		return computeScoreInput(bins, count, weightSum, saturationK, algorithm)
+	}
+	totalWeight := weightSum + failureWeight
+	switch algorithm {
+	case scoringAlgoMaxWeightSaturation:
+		maxWeight := failureWeight
+		for level := len(bins) - 1; level >= 0; level-- {
+			if bins[level] > 0 {
+				maxWeight = math.Max(maxWeight, levelWeights[level])
+				break
+			}
+		}
+		return maxWeight * (1 - math.Exp(-totalWeight/(maxWeight*saturationK)))
+	default:
+		totalCount := float64(count + 1)
+		return (totalWeight / totalCount) * (1 - math.Exp(-totalCount/saturationK))
 	}
 }
 
