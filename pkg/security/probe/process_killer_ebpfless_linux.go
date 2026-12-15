@@ -11,6 +11,7 @@ package probe
 import (
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 	"github.com/DataDog/datadog-agent/pkg/security/utils"
+	cgutil "github.com/DataDog/datadog-agent/pkg/security/utils/cgroup"
 )
 
 const (
@@ -30,6 +32,13 @@ const (
 
 type ebpflessKillScope struct {
 	nsID        uint64
+	containerID containerutils.ContainerID
+	cgroupID    containerutils.CGroupID
+}
+
+type ebpflessProcInfo struct {
+	createdAt   uint64
+	exe         string
 	containerID containerutils.ContainerID
 	cgroupID    containerutils.CGroupID
 }
@@ -45,7 +54,7 @@ type ProcessKillerEBPFLess struct {
 	selfPID       uint32
 	fallbackDelay time.Duration
 
-	getProcInfoFn       func(pid uint32) (createdAt uint64, exe string, err error)
+	getProcInfoFn       func(pid uint32) (ebpflessProcInfo, error)
 	getProcCreateTimeFn func(pid uint32) (uint64, error)
 	killProcessFn       func(sig uint32, pc *killContext) error
 	killTracerFn        func(pid uint32, expectedCreateTime uint64) error
@@ -85,20 +94,61 @@ func getProcCreateTimeFromProcFS(pid uint32) (uint64, error) {
 	return uint64(createdAt), nil
 }
 
-func getProcInfoFromProcFS(pid uint32) (uint64, string, error) {
+func getProcInfoFromProcFS(pid uint32) (ebpflessProcInfo, error) {
 	proc, err := psutil.NewProcess(int32(pid))
 	if err != nil {
-		return 0, "", err
+		return ebpflessProcInfo{}, err
 	}
 	createdAt, err := proc.CreateTime()
 	if err != nil || createdAt <= 0 {
-		return 0, "", errors.New("process create time unavailable")
+		return ebpflessProcInfo{}, errors.New("process create time unavailable")
 	}
+	cgroupData, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		return ebpflessProcInfo{}, err
+	}
+	containerID, cgroupID := cgutil.ContainerContextFromProcCgroupData(cgroupData)
 	exe, err := proc.Exe()
 	if err != nil {
-		return 0, "", err
+		return ebpflessProcInfo{}, err
 	}
-	return uint64(createdAt), exe, nil
+	return ebpflessProcInfo{
+		createdAt:   uint64(createdAt),
+		exe:         exe,
+		containerID: containerID,
+		cgroupID:    cgroupID,
+	}, nil
+}
+
+func entryCreateTimeMillis(e *model.ProcessCacheEntry) uint64 {
+	if e == nil {
+		return 0
+	}
+	ts := e.ForkTime
+	if ts.IsZero() {
+		ts = e.ExecTime
+	}
+	if ts.IsZero() {
+		return 0
+	}
+	ms := ts.UnixMilli()
+	if ms <= 0 {
+		return 0
+	}
+	return uint64(ms)
+}
+
+// procMatchesTarget verifies that the live process read from procfs still belongs to the
+// target container/cgroup before signaling it, preventing kills on recycled PIDs.
+// When /proc/<pid>/cgroup exposes container/cgroup identity, it is authoritative; otherwise
+// (e.g. private cgroup namespace showing only "/"), fall back to verifying against the
+// cached/reported process creation time.
+func procMatchesTarget(info ebpflessProcInfo, target ebpflessKillScope, expectedCreateTime uint64) bool {
+	if info.containerID != "" || info.cgroupID != "" {
+		return (target.containerID != "" && info.containerID == target.containerID) ||
+			(target.cgroupID != "" && info.cgroupID == target.cgroupID)
+	}
+	return expectedCreateTime != 0 && createTimeMatches(expectedCreateTime, info.createdAt)
 }
 
 func createTimeMatches(expected, actual uint64) bool {
@@ -218,7 +268,7 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 
 		tracerPID := p.probe.getClientTracerPID(nsID, containerID, cgroupID)
 
-		pids := make(map[uint32]struct{})
+		pids := make(map[uint32]uint64)
 		p.probe.Resolvers.ProcessResolver.Walk(func(e *model.ProcessCacheEntry) {
 			if e.Pid <= 1 || e.Pid == p.selfPID || (tracerPID != 0 && e.Pid == tracerPID) {
 				return
@@ -228,12 +278,14 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 			}
 			if (containerID != "" && e.ContainerContext.ContainerID == containerID) ||
 				(cgroupID != "" && e.CGroup.CGroupID == cgroupID) {
-				pids[e.Pid] = struct{}{}
+				pids[e.Pid] = entryCreateTimeMillis(e)
 			}
 		})
 
 		if evPid := ev.ProcessContext.Pid; evPid > 1 && evPid != p.selfPID && (tracerPID == 0 || evPid != tracerPID) {
-			pids[evPid] = struct{}{}
+			if _, ok := pids[evPid]; !ok {
+				pids[evPid] = entryCreateTimeMillis(entry)
+			}
 		}
 
 		scopeTarget := &ebpflessKillScope{
@@ -243,15 +295,20 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 		}
 
 		pcs := make([]killContext, 0, len(pids))
-		for pid := range pids {
-			createdAt, exe, err := p.getProcInfoFn(pid)
-			if err != nil || createdAt == 0 {
+		for pid, expectedCreateTime := range pids {
+			info, err := p.getProcInfoFn(pid)
+			if err != nil || info.createdAt == 0 {
+				continue
+			}
+			if !procMatchesTarget(info, *scopeTarget, expectedCreateTime) {
+				seclog.Debugf("skipping pid %d: live procfs context (container=%q, cgroup=%q) does not match target (container=%q, cgroup=%q)",
+					pid, info.containerID, info.cgroupID, scopeTarget.containerID, scopeTarget.cgroupID)
 				continue
 			}
 			pcs = append(pcs, killContext{
 				pid:           int(pid),
-				path:          exe,
-				createdAt:     createdAt,
+				path:          info.exe,
+				createdAt:     info.createdAt,
 				ebpflessScope: scopeTarget,
 			})
 		}
@@ -277,20 +334,25 @@ func (p *ProcessKillerEBPFLess) getProcesses(scope string, ev *model.Event, entr
 }
 
 // killRacingProcess kills a process that forked or execed while a container/cgroup kill is in progress.
-func (p *ProcessKillerEBPFLess) killRacingProcess(nsID uint64, pid uint32) {
-	if pid <= 1 || pid == p.selfPID || !p.samePIDNamespace(nsID) {
+func (p *ProcessKillerEBPFLess) killRacingProcess(target ebpflessKillScope, pid uint32, expectedCreateTime uint64) {
+	if pid <= 1 || pid == p.selfPID || !p.samePIDNamespace(target.nsID) {
 		return
 	}
 
-	createdAt, exe, err := p.getProcInfoFn(pid)
-	if err != nil || createdAt == 0 {
+	info, err := p.getProcInfoFn(pid)
+	if err != nil || info.createdAt == 0 {
+		return
+	}
+	if !procMatchesTarget(info, target, expectedCreateTime) {
+		seclog.Debugf("skipping racing process kill for pid %d: live procfs context (container=%q, cgroup=%q) does not match target (container=%q, cgroup=%q)",
+			pid, info.containerID, info.cgroupID, target.containerID, target.cgroupID)
 		return
 	}
 
 	kc := killContext{
 		pid:       int(pid),
-		path:      exe,
-		createdAt: createdAt,
+		path:      info.exe,
+		createdAt: info.createdAt,
 	}
 
 	if allowed, err := p.probe.processKiller.isKillAllowed([]killContext{kc}); !allowed {
