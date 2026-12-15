@@ -21,6 +21,7 @@ dd_agent_go_test(
     deps = [
         "//test/e2e-framework/cmd/e2ectl/internal/config",
         "//test/e2e-framework/cmd/e2ectl/internal/envstore",
+        "//test/e2e-framework/cmd/internal/envconfig/kind",
         "//test/e2e-framework/testing/provisioner",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
