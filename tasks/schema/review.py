@@ -509,7 +509,8 @@ def post_review_comments(_, comments_file, report_file="", pr_id=0):
     posted = {}
     for comment in pr.get_review_comments():
         match = re.search(_COMMENT_MARKER.format(r"(\S+)"), comment.body or "")
-        if match and comment.in_reply_to_id is None:
+        # Only the comments of a bot: a human comment pasting a warning holds its marker too.
+        if match and comment.in_reply_to_id is None and comment.user and comment.user.type == "Bot":
             posted[match.group(1)] = comment
 
     commit = github.repo.get_commit(sha)

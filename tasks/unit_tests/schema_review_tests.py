@@ -436,8 +436,9 @@ class TestReviewComments(unittest.TestCase):
         self.assertEqual(review.review_comments([removed]), [])
 
 
-def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT", comment_id=0):
+def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT", comment_id=0, user_type="Bot"):
     comment = MagicMock(id=comment_id, path=path, raw_data={"line": line, "side": side}, in_reply_to_id=reply)
+    comment.user.type = user_type
     comment.body = body or f"{review._COMMENT_MARKER.format(warning_id)}\nold"
     return comment
 
@@ -560,6 +561,13 @@ class TestPostReviewComments(unittest.TestCase):
         fixed.delete.assert_called_once()
         reply.delete.assert_not_called()
         human.delete.assert_not_called()
+
+    def test_human_comment_holding_a_marker_is_left(self):
+        pasted = posted_comment("x", "f.yaml", 3, user_type="User")
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 4, "side": "RIGHT", "body": "b"}], [pasted])
+        pasted.delete.assert_not_called()
+        pasted.edit.assert_not_called()
+        self.assertEqual(pr.create_review_comment.call_count, 1)
 
     def test_older_pipeline_posts_nothing(self):
         old = posted_comment("x", "f.yaml", 3)
