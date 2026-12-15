@@ -2,7 +2,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@@//compliance/rules:purl.bzl", "purl_for_generic")
 load("@libpcap_constants//:constants.bzl", "URL", "VERSION")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
-load("@rules_license//rules:license.bzl", "license")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_files", "strip_prefix")
 
@@ -22,8 +22,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:BSD-3-Clause"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 

@@ -37,7 +37,7 @@ func newGPUTarget(tracing gpuconfig.TracingConfig, jobs gpuconfig.JobsConfig) *T
 
 	tracerConfigs := []TracerConfig{
 		{Name: "DD_INJECT_NATIVE", Value: "always"},
-		{Name: "DD_TRACE_HOOK_MODULES", Value: "gpu"},
+		{Name: "DD_GPU_ENABLED", Value: "true"},
 	}
 	tracerConfigs = appendJobTracerConfig(tracerConfigs, trainingRunIDEnvVar, jobs.Run)
 	tracerConfigs = appendJobTracerConfig(tracerConfigs, trainingGroupIDEnvVar, jobs.Group)

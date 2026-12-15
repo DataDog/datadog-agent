@@ -227,7 +227,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 	s.setExperimentMSIArgs([]string{"WIXFAILWHENDEFERRED=1", "DD_INSTALLER_REGISTRY_URL=" + consts.PipelineOCIRegistry})
 
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
 
 		// Set installer.registry.url to BetaS3OCIRegistry so that restoreAgentExtensions
@@ -238,7 +238,7 @@ func (s *testExtensionsSuite) TestExtensionRestoredOnMSIRollback() {
 		// The stable MSI's postinst has no DD_INSTALLER_REGISTRY_URL, so it reads from datadog.yaml
 		// and uses BetaS3OCIRegistry to download agent-package:<stableVersion>.
 		s.setAgentConfig(consts.BetaS3OCIRegistry)
-	})
+	}, 30, 30*time.Second)
 
 	err := s.WaitForInstallerService("Running")
 	s.Require().NoError(err)

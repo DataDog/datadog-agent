@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	oidctoken "github.com/DataDog/datadog-api-client-go/v2/auth/oidc/token"
+
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
 	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
 )
@@ -99,7 +101,7 @@ func TestGenerateAuthProofRereadsRotatedFile(t *testing.T) {
 	assert.Equal(t, "oidc-"+second, proof)
 }
 
-// Every reason is pinned so a change to the ported check shows up here.
+// Every reason is pinned so an upstream oidctoken change shows up here.
 func TestProofRefusals(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	encode := func(v any) string {
@@ -154,7 +156,7 @@ func TestProofRefusals(t *testing.T) {
 		"non-printable":                         {"abc\x01def", "workload token contains whitespace or non-printable characters"},
 		"empty":                                 {"", "workload token is empty"},
 		"whitespace only":                       {" \n\t", "workload token is empty"},
-		"oversized":                             {strings.Repeat("a", maxTokenSize+1), "workload token exceeds 65536 bytes"},
+		"oversized":                             {strings.Repeat("a", 64*1024+1), "workload token exceeds 65536 bytes"},
 	}
 	dir := t.TempDir()
 	for name, tt := range tests {
@@ -170,7 +172,7 @@ func TestProofRefusals(t *testing.T) {
 			}
 			assert.Empty(t, got)
 			assert.EqualError(t, err, tt.wantErr)
-			var scopeErr *TokenScopeError
+			var scopeErr *oidctoken.TokenScopeError
 			assert.Equal(t, strings.HasPrefix(tt.wantErr, scope("")), errors.As(err, &scopeErr))
 			if token := strings.TrimSpace(tt.content); token != "" {
 				assert.NotContains(t, err.Error(), token)

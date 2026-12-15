@@ -95,13 +95,18 @@ func TestObserverResetConfiguresLogTimeBuckets(t *testing.T) {
 	t.Cleanup(func() { close(obs.metricsCh); close(obs.logsCh); <-done })
 	buckets := DefaultLogCountBucketConfig()
 	buckets.Enabled = true
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
 	for _, test := range []struct {
 		config  *LogCountBucketConfig
 		enabled bool
 	}{
 		{&buckets, true}, {nil, true}, {&LogCountBucketConfig{}, false},
 	} {
-		require.NoError(t, obs.Reset(ComponentSettings{LogCountBuckets: test.config}, StorageConfig{}))
+		require.NoError(t, obs.Reset(ComponentSettings{
+			LogCountBuckets: test.config,
+			configs:         map[string]any{LogMetricsExtractorName: lmeCfg},
+		}, StorageConfig{}))
 		obs.engine.IngestLog("logs", &logObs{timestampMs: 1000, content: "error request failed"})
 		obs.engine.Advance(10)
 		series := obs.engine.storage.AllSeries("log_metrics_extractor", observerdef.AggregateAverage)
@@ -351,7 +356,9 @@ func TestHandleQueuesIsolateMetricAndLogBursts(t *testing.T) {
 
 func TestObserverFlushProcessesBothQueues(t *testing.T) {
 	storage := newTimeSeriesStorage()
-	extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+	lmeCfg := DefaultLogMetricsExtractorConfig()
+	lmeCfg.MinClusterSizeBeforeEmit = 1
+	extractor := NewLogMetricsExtractor(lmeCfg)
 	obs := &observerImpl{
 		engine: mustNewEngine(engineConfig{
 			storage:    storage,
@@ -386,7 +393,9 @@ func TestObserverRunDrainsRemainingQueue(t *testing.T) {
 		for _, remainingKind := range []string{"metrics", "logs"} {
 			t.Run(remainingKind+"_with_"+otherQueueState+"_other_queue", func(t *testing.T) {
 				storage := newTimeSeriesStorage()
-				extractor := NewLogMetricsExtractor(DefaultLogMetricsExtractorConfig())
+				lmeCfg := DefaultLogMetricsExtractorConfig()
+				lmeCfg.MinClusterSizeBeforeEmit = 1
+				extractor := NewLogMetricsExtractor(lmeCfg)
 				obs := &observerImpl{
 					engine: mustNewEngine(engineConfig{
 						storage:    storage,

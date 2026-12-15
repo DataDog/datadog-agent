@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "generate-scenario-imports_lib",
@@ -11,4 +12,11 @@ go_binary(
     name = "generate-scenario-imports",
     embed = [":generate-scenario-imports_lib"],
     visibility = ["//visibility:public"],
+)
+
+dd_agent_go_test(
+    name = "generate-scenario-imports_test",
+    srcs = ["main_test.go"],
+    embed = [":generate-scenario-imports_lib"],
+    deps = ["@com_github_stretchr_testify//require"],
 )

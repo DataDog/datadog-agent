@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Single Step Instrumentation no longer breaks pod creation when another
+    mutating webhook, such as another APM vendor's injector, also mounts
+    ``/etc/ld.so.preload`` in the same container. The Datadog mount is removed
+    from that container, and the Datadog injector is still loaded through
+    ``LD_PRELOAD``. Previously, the API server rejected the pod because two
+    volume mounts used the same path.
