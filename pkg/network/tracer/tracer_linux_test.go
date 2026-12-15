@@ -5629,9 +5629,9 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 		// after sending its certificate, the server serializes a v1 certificate, which doesn't say
 		// whether it is a CA, in the same handshake call: it must not join the reported flight
 		"v1 certificate after the flight": {
-			serverAddr:   "127.0.0.1:8010",
-			certFile:     "example.com.crt",
-			keyFile:      "example.com.key",
+			serverAddr:     "127.0.0.1:8010",
+			certFile:       "example.com.crt",
+			keyFile:        "example.com.key",
 			lateCertFile:   "late-v1.der",
 			lateCertSerial: "1007",
 			expected: network.CertInfo{
