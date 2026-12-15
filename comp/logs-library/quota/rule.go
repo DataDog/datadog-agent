@@ -32,6 +32,7 @@ type quota struct {
 	scope    string
 	index    int
 	deadline time.Time
+	stats    *quotaStats
 }
 
 type rejectedQuota struct {
