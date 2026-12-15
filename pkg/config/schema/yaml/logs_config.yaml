@@ -10,6 +10,11 @@ description: |-
 tags:
 - template_section:LogsAgent
 properties:
+  test_inline_review_shift:
+    node_type: setting
+    type: boolean
+    default: false
+    comment: Test setting that moves the lines of the schema review comments below it.
   test_inline_review_described:
     node_type: setting
     type: boolean
@@ -262,7 +267,7 @@ properties:
             * Windows: c:\\programdata\\datadog\\logs\\streamlogs_info\\streamlogs.log
             * Darwin: /opt/datadog-agent/logs/streamlogs_info/streamlogs.log
             * Linux: /var/log/datadog/streamlogs_info/streamlogs.log
-        comment: Control how the stream-logs log file is managed
+        comment: Controls how the stream-logs log file is managed
   additional_endpoints:
     node_type: setting
     sensitive: true
