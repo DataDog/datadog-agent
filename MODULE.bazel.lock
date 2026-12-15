@@ -2204,8 +2204,8 @@
         },
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
-          "sha256": "4013a4991b6f0ea1b4ba6a0349546225c080c1e5623e66715c8e1f2856c6e73c",
-          "version": "v3.62.0"
+          "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
+          "version": "v3.63.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
