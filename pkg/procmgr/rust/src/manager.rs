@@ -46,7 +46,11 @@ fn run_staging_cleanup(
     remove: impl FnOnce(Duration),
 ) {
     let started = clock();
-    if let Some(reason) = precheck(budget) {
+    // With no group to wait for, the removal makes the same checks itself. Checking here too would
+    // spend the budget twice, and on a slow volume the removal could then run out of time.
+    if !groups.is_empty()
+        && let Some(reason) = precheck(budget)
+    {
         warn!("staging cleanup skipped: {reason}");
         return;
     }
@@ -121,6 +125,18 @@ mod staging_cleanup_budget_tests {
             |left| removed.set(Some(left)),
         );
         assert_eq!(removed.get(), Some(Duration::from_secs(4)));
+    }
+
+    #[test]
+    fn no_groups_leaves_the_check_to_the_removal() {
+        let removed = Cell::new(None);
+        run(
+            &[],
+            |_, _| panic!("with no groups the removal makes the check itself"),
+            |_, _, _| panic!("no group to wait for"),
+            |left| removed.set(Some(left)),
+        );
+        assert_eq!(removed.get(), Some(BUDGET));
     }
 
     #[test]
