@@ -6055,6 +6055,7 @@ properties:
                 default: 0.05
                 comment: Minimum relative change between pre/post medians required for
                   stable-series ScanMW anomalies. 0 disables the gate.
+                minimum: 0
               scanmw:
                 node_type: section
                 type: object
@@ -6063,14 +6064,17 @@ properties:
                     node_type: setting
                     type: integer
                     default: 30
+                    minimum: 1
                   max_points:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
                   min_segment:
                     node_type: setting
                     type: integer
                     default: 12
+                    minimum: 1
               scanwelch:
                 node_type: section
                 type: object
@@ -6079,14 +6083,17 @@ properties:
                     node_type: setting
                     type: integer
                     default: 30
+                    minimum: 1
                   max_points:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
                   min_segment:
                     node_type: setting
                     type: integer
                     default: 12
+                    minimum: 1
               bocpd:
                 node_type: section
                 type: object
@@ -6095,10 +6102,12 @@ properties:
                     node_type: setting
                     type: integer
                     default: 60
+                    minimum: 1
                   max_run_length:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
           linear:
             node_type: section
             type: object
@@ -6112,7 +6121,9 @@ properties:
                 node_type: setting
                 type: number
                 default: 0.25
-                comment: Minimum relative change in slope required for slope ScanMW linear anomalies. Zero disables the gate.
+                comment: Minimum relative change in slope required for slope ScanMW linear
+                  anomalies. Zero disables the gate. Ignored when holt_residual is set.
+                minimum: 0
               scanmw:
                 node_type: section
                 type: object
@@ -6121,14 +6132,17 @@ properties:
                     node_type: setting
                     type: integer
                     default: 30
+                    minimum: 1
                   max_points:
                     node_type: setting
                     type: integer
                     default: 120
+                    minimum: 1
                   min_segment:
                     node_type: setting
                     type: integer
                     default: 12
+                    minimum: 1
               holt_residual:
                 node_type: section
                 type: object
@@ -6137,10 +6151,12 @@ properties:
                     node_type: setting
                     type: integer
                     default: 24
+                    minimum: 1
                   residual_window:
                     node_type: setting
                     type: integer
                     default: 60
+                    minimum: 1
           enabled:
             node_type: setting
             type: boolean
