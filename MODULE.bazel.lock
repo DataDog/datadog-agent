@@ -1213,11 +1213,6 @@
           "version": "v0.0.0-20261211154134-442327f05e2a"
         },
         {
-          "importpath": "github.com/DataDog/ebpf-manager",
-          "sha256": "04c31c381c4d141cbca23cb420d980557f6167a46f9dd11633d97d0e71bdce3b",
-          "version": "v0.9.0"
-        },
-        {
           "importpath": "github.com/DataDog/go-acl",
           "sha256": "fc82d00c67fdf10d6f32a40c61f345e63d0a89d20bb6d6dc1346341099e523f2",
           "version": "v1.0.1"
