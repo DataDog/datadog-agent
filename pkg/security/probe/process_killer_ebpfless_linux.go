@@ -45,21 +45,23 @@ type ProcessKillerEBPFLess struct {
 	selfPID       uint32
 	fallbackDelay time.Duration
 
-	getProcInfoFn func(pid uint32) (createdAt uint64, exe string, err error)
-	killProcessFn func(sig uint32, pc *killContext) error
-	killTracerFn  func(pid uint32, expectedCreateTime uint64) error
+	getProcInfoFn       func(pid uint32) (createdAt uint64, exe string, err error)
+	getProcCreateTimeFn func(pid uint32) (uint64, error)
+	killProcessFn       func(sig uint32, pc *killContext) error
+	killTracerFn        func(pid uint32, expectedCreateTime uint64) error
 }
 
 // NewProcessKillerEBPFLess returns a ProcessKillerOS for the eBPF-less probe.
 func NewProcessKillerEBPFLess(probe *EBPFLessProbe) *ProcessKillerEBPFLess {
 	return &ProcessKillerEBPFLess{
-		probe:         probe,
-		selfNSID:      getSelfPIDNSID(),
-		selfPID:       utils.Getpid(),
-		fallbackDelay: ebpflessTracerKillFallbackDelay,
-		getProcInfoFn: getProcInfoFromProcFS,
-		killProcessFn: killProcessFromProcFS,
-		killTracerFn:  killTracerFromProcFS,
+		probe:               probe,
+		selfNSID:            getSelfPIDNSID(),
+		selfPID:             utils.Getpid(),
+		fallbackDelay:       ebpflessTracerKillFallbackDelay,
+		getProcInfoFn:       getProcInfoFromProcFS,
+		getProcCreateTimeFn: getProcCreateTimeFromProcFS,
+		killProcessFn:       killProcessFromProcFS,
+		killTracerFn:        killTracerFromProcFS,
 	}
 }
 
@@ -71,13 +73,25 @@ func getSelfPIDNSID() uint64 {
 	return stat.Ino
 }
 
+func getProcCreateTimeFromProcFS(pid uint32) (uint64, error) {
+	proc, err := psutil.NewProcess(int32(pid))
+	if err != nil {
+		return 0, err
+	}
+	createdAt, err := proc.CreateTime()
+	if err != nil || createdAt <= 0 {
+		return 0, errors.New("process create time unavailable")
+	}
+	return uint64(createdAt), nil
+}
+
 func getProcInfoFromProcFS(pid uint32) (uint64, string, error) {
 	proc, err := psutil.NewProcess(int32(pid))
 	if err != nil {
 		return 0, "", err
 	}
 	createdAt, err := proc.CreateTime()
-	if err != nil || createdAt == 0 {
+	if err != nil || createdAt <= 0 {
 		return 0, "", errors.New("process create time unavailable")
 	}
 	exe, err := proc.Exe()
@@ -113,6 +127,9 @@ func killProcessFromProcFS(sig uint32, pc *killContext) error {
 }
 
 func killTracerFromProcFS(pid uint32, expectedCreateTime uint64) error {
+	if expectedCreateTime == 0 {
+		return errors.New("tracer create time unavailable")
+	}
 	proc, err := psutil.NewProcess(int32(pid))
 	if err != nil {
 		return errors.New("tracer process not found in procfs")
@@ -121,7 +138,7 @@ func killTracerFromProcFS(pid uint32, expectedCreateTime uint64) error {
 	if err != nil {
 		return errors.New("tracer process not found in procfs")
 	}
-	if expectedCreateTime != 0 && (createdAt < 0 || !createTimeMatches(expectedCreateTime, uint64(createdAt))) {
+	if createdAt <= 0 || !createTimeMatches(expectedCreateTime, uint64(createdAt)) {
 		return errors.New("tracer create at timestamps don't match")
 	}
 	if err := syscall.Kill(int(pid), syscall.SIGKILL); err != nil {
@@ -131,10 +148,10 @@ func killTracerFromProcFS(pid uint32, expectedCreateTime uint64) error {
 }
 
 func (p *ProcessKillerEBPFLess) getProcCreateTime(pid uint32) uint64 {
-	if pid <= 1 || p.getProcInfoFn == nil {
+	if pid <= 1 || p.getProcCreateTimeFn == nil {
 		return 0
 	}
-	createdAt, _, err := p.getProcInfoFn(pid)
+	createdAt, err := p.getProcCreateTimeFn(pid)
 	if err != nil {
 		return 0
 	}
@@ -289,6 +306,9 @@ func (p *ProcessKillerEBPFLess) killRacingProcess(nsID uint64, pid uint32) {
 func (p *ProcessKillerEBPFLess) killTracer(pid uint32, expectedCreateTime uint64) error {
 	if pid <= 1 || pid == p.selfPID {
 		return fmt.Errorf("refusing to kill tracer pid %d", pid)
+	}
+	if expectedCreateTime == 0 {
+		return fmt.Errorf("refusing to kill tracer pid %d without verified create time", pid)
 	}
 	return p.killTracerFn(pid, expectedCreateTime)
 }

@@ -114,6 +114,15 @@ func newEBPFLessKillTestHarness(t *testing.T, selfNSID uint64, fallbackDelay tim
 		}
 		return info.createdAt, info.exe, nil
 	}
+	k.getProcCreateTimeFn = func(pid uint32) (uint64, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		info, ok := h.procs[pid]
+		if !ok {
+			return 0, assert.AnError
+		}
+		return info.createdAt, nil
+	}
 	k.killProcessFn = func(sig uint32, pc *killContext) error {
 		h.mu.Lock()
 		h.killed = append(h.killed, recordedKill{pid: pc.pid, sig: sig})
@@ -703,6 +712,9 @@ func TestKillProcessFromProcFSCreateTimeSkew(t *testing.T) {
 
 	err = killTracerFromProcFS(uint32(pid), actualCreateTime+killWithinMillis+1)
 	assert.ErrorContains(t, err, "tracer create at timestamps don't match")
+
+	err = killTracerFromProcFS(uint32(pid), 0)
+	assert.ErrorContains(t, err, "tracer create time unavailable")
 }
 
 func TestProcessKillerEBPFLessZeroPIDNamespaceRejected(t *testing.T) {
@@ -816,19 +828,23 @@ func TestProcessKillerEBPFLessFailedKillDoesNotArmFallback(t *testing.T) {
 
 func TestProcessKillerEBPFLessFallbackFailureClearsKilling(t *testing.T) {
 	cases := []struct {
-		name      string
-		tracerPID uint32
-		failKill  bool
+		name            string
+		tracerPID       uint32
+		failKill        bool
+		missingCreateAt bool
 	}{
 		{name: "kill_tracer_error", tracerPID: 100, failKill: true},
-		{name: "zero_tracer_pid", tracerPID: 0, failKill: false},
+		{name: "zero_tracer_pid", tracerPID: 0},
+		{name: "zero_tracer_create_time", tracerPID: 100, missingCreateAt: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
-				h.setProc(100, "/cws-instrumentation-volume/cws-instrumentation", 1000)
+				if !tc.missingCreateAt {
+					h.setProc(100, "/cws-instrumentation-volume/cws-instrumentation", 1000)
+				}
 				h.setProc(200, "/usr/bin/caddy", 2000)
 				h.setProc(202, "/bin/sh", 3000)
 
@@ -865,6 +881,9 @@ func TestProcessKillerEBPFLessFallbackFailureClearsKilling(t *testing.T) {
 
 				time.Sleep(100 * time.Millisecond)
 				synctest.Wait()
+				if tc.missingCreateAt {
+					assert.Empty(t, h.tracerKilled())
+				}
 
 				// After fallback fails (or cannot run), killing state must be cleared so future forks are not probed/killed.
 				h.probe.handleClientMsg(h.client, &ebpfless.Message{
@@ -882,4 +901,15 @@ func TestProcessKillerEBPFLessFallbackFailureClearsKilling(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestProcessKillerEBPFLessGetProcCreateTimeDoesNotRequireExe(t *testing.T) {
+	h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
+	h.setProc(100, "", 12345)
+	h.killer.getProcInfoFn = func(_ uint32) (uint64, string, error) {
+		return 0, "", assert.AnError
+	}
+
+	assert.EqualValues(t, 12345, h.killer.getProcCreateTime(100))
+	assert.ErrorContains(t, h.killer.killTracer(100, 0), "without verified create time")
 }

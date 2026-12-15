@@ -299,7 +299,7 @@ func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client) {
 	containerID := cl.containerID
 	nsID := cl.nsID
 	cl.killTimer = nil
-	if tracerPID == 0 || p.ebpfLessKiller == nil || !p.ebpfLessKiller.samePIDNamespace(nsID) {
+	if tracerPID == 0 || tracerCreateTime == 0 || p.ebpfLessKiller == nil || !p.ebpfLessKiller.samePIDNamespace(nsID) {
 		cl.killing = false
 		p.Unlock()
 		return
