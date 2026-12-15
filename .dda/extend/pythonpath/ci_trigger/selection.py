@@ -15,8 +15,8 @@ from ci_trigger.plan import Selector, glob_match
 from ci_trigger.rules import Context, Pipeline, RulesError
 
 # The pipeline `--changed` evaluates: the same PR pipeline with pre-merge tests enabled, i.e. the jobs
-# that ran before E2E and KMT jobs became manual on PRs (DISABLE_PRE_MERGE_TESTS_AGENT, ACIX-2276).
-PRE_MERGE_ENABLED = {"DISABLE_PRE_MERGE_TESTS_AGENT": "false"}
+# that ran before E2E jobs became manual on PRs (DDCI_DISABLE_PRE_MERGE_TESTS_AGENT, ACIX-2276).
+PRE_MERGE_ENABLED = {"DDCI_DISABLE_PRE_MERGE_TESTS_AGENT": "false"}
 
 GROUPS_PATH = "test-groups.yaml"
 

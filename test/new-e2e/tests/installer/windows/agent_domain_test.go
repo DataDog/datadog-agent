@@ -103,7 +103,7 @@ func (s *testAgentUpgradeOnDCSuite) TestUpgradeAgentPackage() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -196,11 +196,11 @@ func (s *testUpgradeWithMissingPasswordSuite) TestUpgradeWithMissingPassword() {
 	// before the background worker stops any services.
 	// This should allow the daemon to return the error to the user, too.
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().ErrorContains(err, "the Agent user password is not available. The password is required for domain accounts. Please reinstall the Agent with the password provided")
 		// I'm not sure if backend sends stop-experiment here, but if it does
 		// we want to make sure we assert it's a no-op.
-		_, err = s.Installer().StopExperiment(consts.AgentPackage)
+		err = s.Daemon().StopExperiment(consts.AgentPackage)
 		s.Require().NoError(err)
 		s.assertSuccessfulAgentStopExperiment(secondVersion.PackageVersion())
 	})
@@ -287,7 +287,7 @@ func (s *testAgentUpgradesAfterDCPromotionSuite) TestUpgradeAfterDCPromotion() {
 	// start experiment
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 }

@@ -6,6 +6,7 @@
 package installer
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,22 +33,16 @@ import (
 type DatadogInstallerRunner interface {
 	// type  helpers
 	SetBinaryPath(path string)
+	BinaryPath() string
 
 	// subcommands
 	Version() (string, error)
-	SetCatalog(newCatalog daemon.Catalog) (string, error)
-	StartExperiment(packageName string, packageVersion string) (string, error)
-	PromoteExperiment(packageName string) (string, error)
-	StopExperiment(packageName string) (string, error)
 	InstallPackage(packageName string, opts ...installer.PackageOption) (string, error)
 	InstallExperiment(packageName string, opts ...installer.PackageOption) (string, error)
 	RemovePackage(packageName string) (string, error)
 	Status() (string, error)
 	Purge() (string, error)
 	GarbageCollect() (string, error)
-	StartConfigExperiment(packageName string, config ConfigExperiment) (string, error)
-	PromoteConfigExperiment(packageName string) (string, error)
-	StopConfigExperiment(packageName string) (string, error)
 
 	// MSI commands
 	// TODO: we should separate installation from the command line interface
@@ -83,15 +78,21 @@ func (d *DatadogInstaller) SetBinaryPath(path string) {
 	d.binaryPath = path
 }
 
-func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
-	// Ensure the API key and site are set for telemetry
-	envVars := map[string]string{
+// BinaryPath returns the path to the Datadog Installer binary.
+func (d *DatadogInstaller) BinaryPath() string {
+	return d.binaryPath
+}
+
+// telemetryEnv sets the API key and site the installer sends its telemetry with.
+func telemetryEnv() map[string]string {
+	return map[string]string{
 		"DD_API_KEY": packages.APIKey(),
 		"DD_SITE":    "datadoghq.com",
 	}
+}
 
-	// Append the environment variables to any existing options
-	options = append(options, client.WithEnvVariables(envVars))
+func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
+	options = append(options, client.WithEnvVariables(telemetryEnv()))
 
 	output, err := d.env.RemoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), options...)
 	if err != nil {
@@ -160,46 +161,6 @@ func (d *DatadogInstaller) runCommand(command, packageName string, opts ...insta
 	packageURL := fmt.Sprintf("oci://%s/%s:%s", packageConfig.Registry, registryTag, packageConfig.Version)
 
 	return d.execute(fmt.Sprintf("%s %s", command, packageURL), client.WithEnvVariables(envVars))
-}
-
-// SetCatalog configures the catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetCatalog(newCatalog daemon.Catalog) (string, error) {
-	serializedCatalog, err := json.Marshal(newCatalog)
-	if err != nil {
-		return "", err
-	}
-	// s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
-	// escaping the quotes really shouldn't be necessary because powershell will not parse them
-	// when inside the single quotes but it seems like Golang is doing something weird with the
-	// quotes, but only on Windows since this works fine on Linux without escaping.
-	catalog := strings.ReplaceAll(string(serializedCatalog), `"`, `\"`)
-	return d.execute(fmt.Sprintf("daemon set-catalog '%s'", catalog))
-}
-
-// ignoreEOF ignores EOF errors
-//
-// Prior to 7.68, the daemon kills the connection for daemon commands that restart the daemon.
-// Starting with 7.68, the daemon responds properly so the tests assert for it
-func ignoreEOF(err error) error {
-	if err != nil && strings.Contains(err.Error(), "EOF") {
-		return nil
-	}
-	return err
-}
-
-// StartExperiment will use the Datadog Installer service to start an experiment.
-func (d *DatadogInstaller) StartExperiment(packageName string, packageVersion string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon start-experiment '%s' '%s'", packageName, packageVersion))
-}
-
-// PromoteExperiment will use the Datadog Installer service to promote an experiment.
-func (d *DatadogInstaller) PromoteExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon promote-experiment '%s'", packageName))
-}
-
-// StopExperiment will use the Datadog Installer service to stop an experiment.
-func (d *DatadogInstaller) StopExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon stop-experiment '%s'", packageName))
 }
 
 // InstallPackage will attempt to use the Datadog Installer to install the package given in parameter.
@@ -581,36 +542,6 @@ func WithDevEnvOverrides(prefix string) PackageOption {
 	}
 }
 
-// StartConfigExperiment starts a config experiment using the provided InstallerConfig through the daemon.
-// It first sets the config catalog and then starts the experiment.
-func (d *DatadogInstaller) StartConfigExperiment(packageName string, config ConfigExperiment) (string, error) {
-	// Convert ConfigExperiment to installerConfig format
-	operations := map[string]interface{}{
-		"deployment_id":   config.ID,
-		"file_operations": convertFilesToOperations(config.Files),
-	}
-
-	serializedOps, err := json.Marshal(operations)
-	if err != nil {
-		return "", err
-	}
-	// Escape quotes in the JSON string to handle PowerShell quoting properly
-	opsStr := strings.ReplaceAll(string(serializedOps), `"`, `\"`)
-
-	// Then start the config experiment
-	return d.execute(fmt.Sprintf("daemon start-config-experiment %s '%s'", packageName, opsStr))
-}
-
-// PromoteConfigExperiment promotes a config experiment through the daemon.
-func (d *DatadogInstaller) PromoteConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon promote-config-experiment " + packageName)
-}
-
-// StopConfigExperiment stops a config experiment through the daemon.
-func (d *DatadogInstaller) StopConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon stop-config-experiment " + packageName)
-}
-
 // ConfigExperiment represents a configuration experiment for the Datadog Installer.
 type ConfigExperiment struct {
 	ID    string                 `json:"id"`
@@ -624,69 +555,16 @@ type ConfigExperimentFile struct {
 	FileOperation string          `json:"file_op,omitempty"`
 }
 
-// DatadogInstallerGA represents an interface to the Datadog Installer on the remote host for GA versions (7.65.x).
-// It handles special cases for the 7.65.x versions of the installer.
-//
-// We still check the version because the version may change during the test run, e.g. during MustStartExperiment,
-// so this type mainly serves to keep the special case logic out of the normal DatadogInstaller type so we don't
-// unintentially apply it to other tests.
-type DatadogInstallerGA struct {
-	*DatadogInstaller
-}
-
-// StartExperiment will use the Datadog Installer service to start an experiment.
-// For 7.65.x versions, it uses the start-installer-experiment subcommand.
-func (d *DatadogInstallerGA) StartExperiment(packageName string, packageVersion string) (string, error) {
-	if packageName == consts.AgentPackage {
-		ver, err := d.Version()
-		if err != nil {
-			return "", err
+// operations returns the daemon payload that applies the config experiment, merge-patching the
+// files that set no operation.
+func (c ConfigExperiment) operations() daemon.ConfigOperations {
+	operations := daemon.ConfigOperations{DeploymentID: c.ID, FileOperations: make([]daemon.FileOperation, len(c.Files))}
+	for i, file := range c.Files {
+		operations.FileOperations[i] = daemon.FileOperation{
+			FileOperationType: daemon.FileOperationType(cmp.Or(file.FileOperation, string(daemon.FileOperationMergePatch))),
+			FilePath:          file.Path,
+			Patch:             file.Contents,
 		}
-		if strings.HasPrefix(ver, "7.65.") {
-			return d.StartInstallerExperiment(consts.AgentPackage, packageVersion)
-		}
-		out, err := d.DatadogInstaller.StartExperiment(packageName, packageVersion)
-		return out, ignoreEOF(err)
-	}
-	return d.DatadogInstaller.StartExperiment(packageName, packageVersion)
-}
-
-// StartInstallerExperiment will use the Datadog Installer service to start an experiment for the Agent package.
-//
-// Only needed for 7.65, future versions use the start-experiment subcommand instead.
-func (d *DatadogInstallerGA) StartInstallerExperiment(packageName string, packageVersion string) (string, error) {
-	out, err := d.execute(fmt.Sprintf("daemon start-installer-experiment '%s' '%s'", packageName, packageVersion))
-	return out, ignoreEOF(err)
-}
-
-// StopExperiment will use the Datadog Installer service to stop an experiment for the Agent package.
-//
-// Workarounds:
-// - ignore EOF errors
-func (d *DatadogInstallerGA) StopExperiment(packageName string) (string, error) {
-	out, err := d.DatadogInstaller.StopExperiment(packageName)
-	if packageName == consts.AgentPackage {
-		return out, ignoreEOF(err)
-	}
-	return out, err
-}
-
-// convertFilesToOperations converts ConfigExperimentFiles to file operations
-func convertFilesToOperations(files []ConfigExperimentFile) []map[string]interface{} {
-	operations := make([]map[string]interface{}, len(files))
-	for i, file := range files {
-		fileOp := file.FileOperation
-		if fileOp == "" {
-			fileOp = "merge-patch"
-		}
-		operation := map[string]interface{}{
-			"file_op":   fileOp,
-			"file_path": file.Path,
-		}
-		if file.Contents != nil {
-			operation["patch"] = file.Contents
-		}
-		operations[i] = operation
 	}
 	return operations
 }
