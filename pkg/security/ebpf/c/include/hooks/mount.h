@@ -264,7 +264,9 @@ static __always_inline void handle_new_mount_impl(void *ctx, struct syscall_cach
     bpf_probe_read(&syscall->mount.fstype, sizeof(syscall->mount.fstype), &s_type->name);
 
     if (syscall->mount.root_key.mount_id == 0 || (!detached && syscall->mount.mountpoint_key.mount_id == 0) || syscall->mount.device == 0) {
-        pop_syscall(syscall->type);
+        if (syscall->type == EVENT_MOUNT) {
+            pop_syscall(EVENT_MOUNT);
+        }
         return;
     }
 
@@ -279,8 +281,9 @@ static __always_inline void handle_new_mount_impl(void *ctx, struct syscall_cach
 
         resolve_dentry(ctx, prog_type);
 
-        // if the tail call fails, we need to pop the syscall cache entry
-        pop_syscall(syscall->type);
+        if (syscall->type == EVENT_MOUNT) {
+            pop_syscall(EVENT_MOUNT);
+        }
     } else {
         send_detached_event(ctx, syscall, prog_type);
     }
@@ -305,8 +308,9 @@ static __always_inline int dr_mount_stage_one_callback(void *ctx, enum TAIL_CALL
     syscall->resolver.ret = 0;
 
     resolve_dentry(ctx, prog_type);
-    // if the tail call fails, we need to pop the syscall cache entry
-    pop_syscall(syscall->type);
+    if (syscall->type == EVENT_MOUNT) {
+        pop_syscall(EVENT_MOUNT);
+    }
 
     return 0;
 }
@@ -384,23 +388,24 @@ TAIL_CALL_TRACEPOINT_FNC(dr_mount_stage_two_callback, struct tracepoint_syscalls
 HOOK_ENTRY("mnt_change_mountpoint")
 int hook_mnt_change_mountpoint(ctx_t *ctx)
 {
-    struct syscall_cache_t *syscall = peek_syscall(EVENT_MOVE_MOUNT);
-    if(!syscall) {
+    struct syscall_cache_t *syscall = peek_syscall_with(move_mount_or_pivot_root);
+    if (!syscall) {
         return 0;
     }
 
-     struct mount *newmnt = (struct mount *)CTX_PARM3(ctx);
-     if (syscall->mount.newmnt == newmnt) {
-         return 0;
-     }
+    struct mount *parent = (struct mount *)CTX_PARM1(ctx);
+    struct mount *newmnt = (struct mount *)CTX_PARM3(ctx);
+    if (parent == newmnt || (syscall->mount.newmnt == newmnt && syscall->mount.parent == parent)) {
+        return 0;
+    }
 
-     syscall->mount.ns_inum = get_mount_mount_ns_inum(newmnt);
-     syscall->mount.newmnt = newmnt;
-     syscall->mount.parent = (struct mount *)CTX_PARM1(ctx);
-     struct mountpoint *mp = (struct mountpoint *)CTX_PARM2(ctx);
-     syscall->mount.mountpoint_dentry = get_mountpoint_dentry(mp);
+    syscall->mount.ns_inum = get_mount_mount_ns_inum(newmnt);
+    syscall->mount.newmnt = newmnt;
+    syscall->mount.parent = parent;
+    struct mountpoint *mp = (struct mountpoint *)CTX_PARM2(ctx);
+    syscall->mount.mountpoint_dentry = get_mountpoint_dentry(mp);
 
-     handle_new_mount(ctx, syscall, false);
+    handle_new_mount(ctx, syscall, false);
 
     return 0;
 }
@@ -455,14 +460,14 @@ int hook_attach_mnt(ctx_t *ctx) {
     }
 
     struct mount *newmnt = (struct mount *)CTX_PARM1(ctx);
-        // check if this mount has already been processed by another hook
-    if (syscall->mount.newmnt == newmnt) {
+    struct mount *parent = (struct mount *)CTX_PARM2(ctx);
+    if (parent == newmnt || (syscall->mount.newmnt == newmnt && syscall->mount.parent == parent)) {
         return 0;
     }
 
     syscall->mount.ns_inum = get_mount_mount_ns_inum(newmnt);
     syscall->mount.newmnt  = newmnt;
-    syscall->mount.parent  = (struct mount *)CTX_PARM2(ctx);
+    syscall->mount.parent  = parent;
     struct mountpoint *mp  = (struct mountpoint *)CTX_PARM3(ctx);
     syscall->mount.mountpoint_dentry = get_mountpoint_dentry(mp);
 
@@ -479,14 +484,14 @@ int hook___attach_mnt(ctx_t *ctx) {
     }
 
     struct mount *newmnt = (struct mount *)CTX_PARM1(ctx);
-        // check if this mount has already been processed by another hook
-    if (syscall->mount.newmnt == newmnt) {
+    struct mount *parent = (struct mount *)CTX_PARM2(ctx);
+    if (parent == newmnt || (syscall->mount.newmnt == newmnt && syscall->mount.parent == parent)) {
         return 0;
     }
 
     syscall->mount.ns_inum = get_mount_mount_ns_inum(newmnt);
     syscall->mount.newmnt  = newmnt;
-    syscall->mount.parent  = (struct mount *)CTX_PARM2(ctx);
+    syscall->mount.parent  = parent;
     syscall->mount.mountpoint_dentry = get_mount_mountpoint_dentry(newmnt);
 
     handle_new_mount(ctx, syscall, false);
@@ -501,16 +506,16 @@ int hook_mnt_set_mountpoint(ctx_t *ctx) {
         return 0;
     }
 
+    struct mount *parent = (struct mount *)CTX_PARM1(ctx);
     struct mount *newmnt = (struct mount *)CTX_PARM3(ctx);
-        // check if this mount has already been processed by another hook
-    if (syscall->mount.newmnt == newmnt) {
+    if (parent == newmnt || (syscall->mount.newmnt == newmnt && syscall->mount.parent == parent)) {
         return 0;
     }
 
     syscall->mount.ns_inum = get_mount_mount_ns_inum(newmnt);
 
     syscall->mount.newmnt  = newmnt;
-    syscall->mount.parent  = (struct mount *)CTX_PARM1(ctx);
+    syscall->mount.parent  = parent;
     struct mountpoint *mp  = (struct mountpoint *)CTX_PARM2(ctx);
     syscall->mount.mountpoint_dentry = get_mountpoint_dentry(mp);
 
@@ -696,7 +701,7 @@ HOOK_SYSCALL_EXIT(fsmount) {
         return 0;
     }
 
-    if(syscall->retval >= 0) {
+    if ((int)SYSCALL_PARMRET(ctx) >= 0) {
         handle_new_mount(ctx, syscall, true);
     }
 
