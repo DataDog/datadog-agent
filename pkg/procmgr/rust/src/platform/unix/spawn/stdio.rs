@@ -13,8 +13,9 @@ use std::process::Stdio;
 
 use crate::spawn::StdioSetting;
 
-/// Fails the spawn on any [`crate::stop::bounded`] failure (timeout, refusal, stop, thread spawn
-/// failure, or helper panic). Any other open error falls back to inherit.
+/// Refuses the spawn on a stop (`ErrorKind::Interrupted`). Any other [`crate::stop::bounded`]
+/// failure (timeout, refusal, thread spawn failure, or helper panic) or open error warns and
+/// falls back to inherit.
 ///
 /// Returns the [`Stdio`] along with the path if a file was actually opened.
 pub(crate) fn to_command_stdio(
@@ -37,8 +38,13 @@ pub(crate) fn to_command_stdio(
 
 fn file_to_stdio(path: &Path) -> io::Result<(Stdio, Option<&Path>)> {
     let owned = path.to_path_buf();
-    let opened = crate::stop::bounded(path, move || open_stdio_file(&owned))
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    let opened = match crate::stop::bounded(path, move || open_stdio_file(&owned)) {
+        Ok(opened) => opened,
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+            return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display())));
+        }
+        Err(e) => Err(e),
+    };
     match opened {
         Ok(f) => Ok((f.into(), Some(path))),
         Err(e) => {
@@ -115,14 +121,24 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_stdio_open_fails_the_spawn() {
+    fn a_stalled_stdio_open_falls_back_to_inherit() {
         let path = Path::new("/unused/stalled-stdio.log");
         let _stall = crate::stop::testing::stall(path);
+        let setting = StdioSetting::File(path.to_path_buf());
+        let (_, opened) = to_command_stdio(&setting, true)
+            .expect("a stalled stdio open must fall back to inherit");
+        assert!(opened.is_none());
+    }
+
+    #[test]
+    fn a_stopped_stdio_open_fails_the_spawn() {
+        let path = Path::new("/unused/stopped-stdio.log");
+        let _stop = crate::stop::testing::force_stop();
         let Err(err) = to_command_stdio(&StdioSetting::File(path.to_path_buf()), true) else {
-            panic!("a stalled open must fail the spawn");
+            panic!("a stop must refuse the stdio open");
         };
-        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
-        assert!(err.to_string().contains("stalled-stdio.log"), "{err}");
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(err.to_string().contains("stopped-stdio.log"), "{err}");
     }
 
     fn assert_append_and_blocking(file: &File) {

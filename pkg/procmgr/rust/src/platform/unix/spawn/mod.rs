@@ -49,17 +49,19 @@ impl ManagedProcess {
             crate::stop::refuse_if_requested("starting the process")?;
             cmd.spawn()
         });
-        if spawned.is_err() {
-            drop_command(&opened_files, cmd);
-        }
+        // `Command::spawn` borrows `cmd`, so `cmd` still owns the parent's copies of the opened
+        // stdio descriptors on both `Ok` and `Err`. Drop it off this thread in either case.
+        drop_command(&opened_files, cmd);
         let child = spawned.with_context(spawn_failed)?;
         Ok(child.into_process_handle())
     }
 }
 
-/// Drops `cmd` after a failed or refused spawn. A command that opened stdio files drops on a
-/// detached thread, since closing one can block on a stalled mount. A command with no opened files
-/// drops here, because nothing in it can block, and it takes no discard slot.
+/// Drops `cmd` after a spawn attempt. A command that opened stdio files is handed to
+/// [`crate::stop::drop_detached`], which closes it on a detached thread (or leaks it if discard
+/// capacity is full or no thread can start), since closing a file can block on a stalled mount.
+/// A command with no opened files drops here, because nothing in it can block, and it takes no
+/// discard slot.
 fn drop_command(opened_files: &[&Path], cmd: Command) {
     if opened_files.is_empty() {
         return;
@@ -176,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stalled_stderr_open_fails_after_stdout_opened() {
+    fn a_stalled_stderr_open_falls_back_after_stdout_opened() {
         let dir = tempfile::tempdir().unwrap();
         let stdout = dir.path().join("out.log");
         let stderr = dir.path().join("missing").join("stalled-err.log");
@@ -190,22 +192,16 @@ mod tests {
         let request = SpawnRequest::from_config("two-stream", &config, true).unwrap();
 
         let detached = crate::stop::testing::record_detached();
-        let err = request.to_command(true, true).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+        let (_cmd, opened_files) = request.to_command(true, true).unwrap();
         assert!(
             stdout.exists(),
             "stdout must have opened before stderr stalled"
         );
-        assert_eq!(
-            detached.names(),
-            [std::any::type_name::<std::process::Stdio>()],
-            "the opened stdout must be closed off this thread"
-        );
-        let files: Vec<_> = detached.values().into_iter().map(|v| v.files).collect();
-        assert_eq!(
-            files,
-            vec![vec![stdout.clone()]],
-            "the discard must name stdout"
+        assert_eq!(opened_files, vec![stdout.as_path()]);
+        assert!(
+            detached.names().is_empty(),
+            "stdout stays attached to the command when stderr falls back: {:?}",
+            detached.names()
         );
     }
 
@@ -213,12 +209,15 @@ mod tests {
     fn a_failed_stderr_open_detaches_only_a_stdout_file() {
         let dir = tempfile::tempdir().unwrap();
         let stdout_file = dir.path().join("out.log");
+        let unopenable_stdout = dir.path().join("missing").join("out.log");
+        // (stdout setting, bounded checks before stderr open, expected detached count)
         let cases = [
-            (stdout_file.display().to_string(), 1),
-            ("null".to_string(), 0),
-            ("inherit".to_string(), 0),
+            (stdout_file.display().to_string(), 1u32, 1usize),
+            (unopenable_stdout.display().to_string(), 1u32, 0usize),
+            ("null".to_string(), 0u32, 0usize),
+            ("inherit".to_string(), 0u32, 0usize),
         ];
-        for (stdout, expected) in cases {
+        for (stdout, checks, expected) in cases {
             let config = ProcessConfig {
                 command: "/bin/true".to_string(),
                 stdout: stdout.clone(),
@@ -227,8 +226,8 @@ mod tests {
             };
             let request = SpawnRequest::from_config("two-stream", &config, true).unwrap();
 
-            // A stdout file takes one check to open, so the stop is seen by the stderr open.
-            let checks = u32::try_from(expected).unwrap();
+            // A file stdout takes one check to open (whether it opens or falls back), so the stop
+            // is seen by the stderr open.
             let _stop = crate::stop::testing::stop_after(checks);
             let detached = crate::stop::testing::record_detached();
             let err = request.to_command(true, true).unwrap_err();
@@ -249,6 +248,81 @@ mod tests {
                 "stdout {stdout}"
             );
         }
+    }
+
+    #[test]
+    fn to_command_deduplicates_same_stdout_and_stderr_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.log");
+        let config = ProcessConfig {
+            command: "/bin/true".to_string(),
+            stdout: shared.display().to_string(),
+            stderr: shared.display().to_string(),
+            ..Default::default()
+        };
+        let request = SpawnRequest::from_config("shared-stream", &config, true).unwrap();
+
+        let (_cmd, opened_files) = request.to_command(true, true).unwrap();
+        assert_eq!(opened_files, vec![shared.as_path()]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_spawn_detaches_the_command_holding_the_stdio_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out_path, err_path) = (dir.path().join("out.log"), dir.path().join("err.log"));
+        let missing_cmd = dir.path().join("does-not-exist");
+        let config = ProcessConfig {
+            command: missing_cmd.display().to_string(),
+            stdout: out_path.display().to_string(),
+            stderr: err_path.display().to_string(),
+            ..Default::default()
+        };
+        let mut process =
+            ManagedProcess::new_config("missing-bin".to_string(), "uuid".to_string(), config);
+
+        let detached = crate::stop::testing::record_detached();
+        let err = process
+            .spawn_child_handle()
+            .err()
+            .expect("a missing binary must fail the spawn");
+        assert!(
+            crate::stop::io_kinds(&err).any(|k| k == std::io::ErrorKind::NotFound),
+            "{err:#}"
+        );
+        assert_eq!(
+            detached.names(),
+            [std::any::type_name::<Command>()],
+            "the command must be dropped off this thread"
+        );
+        let files: Vec<_> = detached.values().into_iter().map(|v| v.files).collect();
+        assert_eq!(files, vec![vec![out_path, err_path]]);
+    }
+
+    #[tokio::test]
+    async fn a_successful_spawn_detaches_the_command_holding_the_stdio_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (out_path, err_path) = (dir.path().join("out.log"), dir.path().join("err.log"));
+        let config = ProcessConfig {
+            command: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "exit 0".to_string()],
+            stdout: out_path.display().to_string(),
+            stderr: err_path.display().to_string(),
+            ..Default::default()
+        };
+        let mut process =
+            ManagedProcess::new_config("ok-spawn".to_string(), "uuid".to_string(), config);
+
+        let detached = crate::stop::testing::record_detached();
+        let mut handle = process.spawn_child_handle().expect("spawn must succeed");
+        assert_eq!(
+            detached.names(),
+            [std::any::type_name::<Command>()],
+            "the command holding the parent stdio fds must be dropped off this thread"
+        );
+        let files: Vec<_> = detached.values().into_iter().map(|v| v.files).collect();
+        assert_eq!(files, vec![vec![out_path, err_path]]);
+        let status = handle.wait().await.expect("wait on child");
+        assert!(status.success(), "{status:?}");
     }
 
     #[tokio::test]

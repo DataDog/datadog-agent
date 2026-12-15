@@ -8,8 +8,8 @@
 //! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
-//! On Unix, stdio files opened for a spawn are closed on a detached thread when the spawn fails
-//! or is refused.
+//! On Unix, stdio files opened for a spawn are closed through the detached discard path (or leaked
+//! if capacity is full or no thread can start), so closing them never blocks the manager thread.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -591,13 +591,14 @@ pub(crate) mod testing {
     thread_local! {
         /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
-        /// The type name and files of each value passed to [`drop_detached`] on this thread, while a
-        /// [`DetachedValues`] guard is alive.
+        /// The type name and files of each value passed to [`drop_detached_in`] on this thread
+        /// (both [`drop_detached`] and [`stopped_or`], including values that are leaked instead of
+        /// closed on a thread), while a [`DetachedValues`] guard is alive.
         #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
-    /// One value passed to [`drop_detached`]: its type name and the files it holds.
+    /// One value passed to [`drop_detached_in`]: its type name and the files it holds.
     #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
@@ -605,8 +606,9 @@ pub(crate) mod testing {
         pub(crate) files: Vec<PathBuf>,
     }
 
-    /// Records the values this thread passes to [`drop_detached`] until it drops. Thread-local, so
-    /// tests running beside this one do not add to it.
+    /// Records every value this thread passes to [`drop_detached_in`] (including [`stopped_or`]
+    /// and values that end up leaked) until it drops. Thread-local, so tests running beside this
+    /// one do not add to it.
     #[cfg(unix)]
     #[must_use = "recording stops when the guard drops"]
     pub(crate) struct DetachedValues {
