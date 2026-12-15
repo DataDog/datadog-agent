@@ -245,4 +245,22 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	after, err := persistentcache.Read(bookmarkKey)
 	require.NoError(t, err)
 	require.Contains(t, after, "BookmarkList")
+
+	require.NoError(t, api.EvtClearLog(channel))
+	require.NoError(t, api.ReportEvent(handle, windows.EVENTLOG_INFORMATION_TYPE, 0, 1000, nil, nil, nil))
+	recoveryCtx, cancelRecovery := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelRecovery()
+	var gaps, gapsBeforeVisit int
+	var recovered bool
+	eventLogSource(api, channel, query)(recoveryCtx, func(raw []byte) error {
+		recovered = len(raw) != 0
+		gapsBeforeVisit = gaps
+		cancelRecovery()
+		return nil
+	}, func() { gaps++ })
+	require.True(t, recovered, "the subscription must resume without the expired bookmark")
+	require.Equal(t, 1, gapsBeforeVisit, "the gap must be marked before the recovered event")
+	resumed, err := persistentcache.Read(bookmarkKey)
+	require.NoError(t, err)
+	require.NotEqual(t, after, resumed)
 }

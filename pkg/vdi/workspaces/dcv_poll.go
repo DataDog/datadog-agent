@@ -119,7 +119,7 @@ func (t *Tracker) startDCV(log DCVLog) error {
 	if err != nil || !validDCVChunk(head, 0) {
 		return ErrDCVRead
 	}
-	st := &dcvState{File: head.File, Offset: head.Size, Untrusted: t.state.DCVStartUntrusted}
+	st := &dcvState{File: head.File, Offset: head.Size, Untrusted: t.dcvStartUntrusted}
 	if head.Size > 0 {
 		last, err := log.ReadFrom(head.Size-1, 1)
 		if err != nil || !validDCVChunk(last, 1) || last.File != head.File || len(last.Data) != 1 {
@@ -128,7 +128,7 @@ func (t *Tracker) startDCV(log DCVLog) error {
 		st.SkipLine = last.Data[0] != '\n'
 	}
 	t.state.DCV = st
-	t.state.DCVStartUntrusted = false
+	t.dcvStartUntrusted = false
 	return nil
 }
 
@@ -141,7 +141,9 @@ func (t *Tracker) applyDCVLine(st *dcvState, line []byte, enqueue func(lifecycle
 		st.Untrusted, poll.Gap = true, true
 		return
 	case rec.Kind == DCVAgentBinding:
-		st.bind(rec)
+		if st.bind(rec) {
+			poll.Gap = true
+		}
 		return
 	}
 	ev, ok := t.dcvEvent(st, rec, poll)
@@ -156,7 +158,7 @@ func (t *Tracker) applyDCVLine(st *dcvState, line []byte, enqueue func(lifecycle
 }
 
 // bind keeps one binding per Windows session and disables attribution for this boot on conflict or eviction.
-func (s *dcvState) bind(rec DCVRecord) {
+func (s *dcvState) bind(rec DCVRecord) (evicted bool) {
 	if s.Bindings == nil {
 		s.Bindings = make(map[uint32]dcvBindingRef)
 	}
@@ -177,7 +179,9 @@ func (s *dcvState) bind(rec DCVRecord) {
 		}
 		delete(s.Bindings, oldest)
 		s.Untrusted = true
+		return true
 	}
+	return false
 }
 
 func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycleevents.Event, bool) {

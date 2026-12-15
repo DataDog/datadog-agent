@@ -17,9 +17,10 @@ import (
 // Tracker owns one ordered LocalSessionManager stream and its checkpoint.
 // Its methods must not be called concurrently.
 type Tracker struct {
-	state   checkpoint
-	bootUID string
-	now     func() time.Time
+	state             checkpoint
+	bootUID           string
+	now               func() time.Time
+	dcvStartUntrusted bool
 }
 
 // MarkGap marks open lifetimes partial and clears accounts because a gap can hide session ID reuse.
@@ -35,7 +36,7 @@ func (t *Tracker) MarkGap() {
 
 func (t *Tracker) markDCVUntrusted() {
 	if t.state.DCV == nil {
-		t.state.DCVStartUntrusted = true
+		t.dcvStartUntrusted = true
 		return
 	}
 	t.state.DCV.Untrusted = true

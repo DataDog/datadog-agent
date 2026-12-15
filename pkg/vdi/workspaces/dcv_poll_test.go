@@ -239,7 +239,19 @@ func TestDCVAttributionIsNeutral(t *testing.T) {
 			session := applyAll(t, tracker, logon)[0]
 			require.Equal(t, "session.started", session.EventType)
 			require.Equal(t, &lifecycleevents.User{Name: logon.Account.Name, Domain: logon.Account.Domain, Verified: true}, session.User)
-			tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+			state := tracker.state
+			legacy, err := json.Marshal(struct {
+				Incarnation string              `json:"incarnation"`
+				BootTimes   []int64             `json:"boot_times"`
+				LastRecord  uint64              `json:"last_record"`
+				Open        map[uint32]lifetime `json:"open"`
+				Closed      map[uint32]lifetime `json:"closed"`
+				Seen        []string            `json:"seen"`
+			}{state.Incarnation, state.BootTimes, state.LastRecord, state.Open, state.Closed, state.Seen})
+			require.NoError(t, err)
+			cached := snapshot(t, tracker)
+			require.Equal(t, string(legacy), cached)
+			tracker = newTracker(t, cached, fixtureBoot)
 			log := &fixtureDCVLog{file: "fixture-log"}
 			fwd := boundedForwarder{queue: make(chan *message.Message, 16)}
 			enqueue := dcvSubmit(fwd)
@@ -268,12 +280,12 @@ func TestDCVAttributionIsNeutral(t *testing.T) {
 			line := strings.Replace(dcvBindingLine, dcvSession, fmt.Sprintf("00000000-0000-4000-8000-%012x", 100+i), 1)
 			log.add(strings.Replace(line, "windows-session-id: 2", "windows-session-id: "+strconv.Itoa(100+i), 1))
 		}
-		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Empty(t, fwd.queue)
 		require.Len(t, tracker.state.DCV.Bindings, maxSessions)
 		require.NotContains(t, tracker.state.DCV.Bindings, uint32(2))
 		log.add(otherBinding, dcvOldConnect)
-		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+		require.Equal(t, DCVPoll{Gap: true}, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, fwd.queue, 1)
 		attrs, vdi := decode(t, <-fwd.queue)
 		require.NotContains(t, vdi, "user")

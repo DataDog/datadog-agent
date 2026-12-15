@@ -50,18 +50,31 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 		delay := backoff.NewExponentialBackOff()
 		delay.InitialInterval = time.Second
 		delay.MaxInterval = time.Minute
+		resumeAtOldest := false
 		_, _ = backoff.Retry(ctx, func() (struct{}, error) {
 			if ctx.Err() != nil {
 				return struct{}{}, ctx.Err()
 			}
-			sub := evtsubscribe.NewPullSubscription(channel, query,
+			options := []evtsubscribe.PullSubscriptionOption{
 				evtsubscribe.WithWindowsEventLogAPI(api),
-				evtsubscribe.WithBookmarkSaver(saver),
 				evtsubscribe.WithStartMode("oldest"),
-			)
-			err := readEvents(ctx, api, sub, bookmark, visit, delay.Reset)
+				evtsubscribe.WithSubscribeFlags(evtapi.EvtSubscribeStrict),
+			}
+			if !resumeAtOldest {
+				options = append(options, evtsubscribe.WithBookmarkSaver(saver))
+			}
+			sub := evtsubscribe.NewPullSubscription(channel, query, options...)
+			err := readEvents(ctx, api, sub, bookmark, visit, func() {
+				resumeAtOldest = false
+				delay.Reset()
+			})
 			if err != nil {
 				gap()
+				if errors.Is(err, windows.ERROR_NOT_FOUND) || errors.Is(err, windows.ERROR_EVT_QUERY_RESULT_STALE) ||
+					errors.Is(err, windows.ERROR_EVT_QUERY_RESULT_INVALID_POSITION) {
+					// Ignore the stale bookmark until a recovered record replaces it.
+					resumeAtOldest = true
+				}
 			}
 			return struct{}{}, err
 		}, backoff.WithBackOff(delay), backoff.WithMaxElapsedTime(0))
@@ -79,6 +92,9 @@ func readEvents(ctx context.Context, api evtapi.API, sub evtsubscribe.PullSubscr
 			return nil
 		case records, ok := <-sub.GetEvents():
 			if !ok {
+				if err := sub.Error(); err != nil {
+					return err
+				}
 				return errors.New("WorkSpaces Event Log subscription ended")
 			}
 			for _, record := range records {

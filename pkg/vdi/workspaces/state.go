@@ -21,14 +21,13 @@ const (
 )
 
 type checkpoint struct {
-	Incarnation       string              `json:"incarnation"`
-	BootTimes         []int64             `json:"boot_times"`
-	LastRecord        uint64              `json:"last_record"`
-	Open              map[uint32]lifetime `json:"open"`
-	Closed            map[uint32]lifetime `json:"closed"`
-	Seen              []string            `json:"seen"`
-	DCV               *dcvState           `json:"dcv,omitempty"`
-	DCVStartUntrusted bool                `json:"dcv_start_untrusted,omitempty"`
+	Incarnation string              `json:"incarnation"`
+	BootTimes   []int64             `json:"boot_times"`
+	LastRecord  uint64              `json:"last_record"`
+	Open        map[uint32]lifetime `json:"open"`
+	Closed      map[uint32]lifetime `json:"closed"`
+	Seen        []string            `json:"seen"`
+	DCV         *dcvState           `json:"dcv,omitempty"`
 }
 
 type lifetime struct {
@@ -56,7 +55,8 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		state.Incarnation = newIncarnation()
 	}
 
-	if len(state.BootTimes) == 0 || boot.Sub(time.UnixMilli(state.BootTimes[0])).Abs() > bootJitter {
+	sameBoot := len(state.BootTimes) != 0 && boot.Sub(time.UnixMilli(state.BootTimes[0])).Abs() <= bootJitter
+	if !sameBoot {
 		state = checkpoint{
 			Incarnation: state.Incarnation,
 			BootTimes:   slices.Insert(state.BootTimes, 0, boot.UnixMilli()),
@@ -84,7 +84,13 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 			state.Closed[id] = s
 		}
 	}
-	return &Tracker{state: state, bootUID: uid("boot_", millisKey(state.BootTimes[0])), now: now}, nil
+	return &Tracker{
+		state:   state,
+		bootUID: uid("boot_", millisKey(state.BootTimes[0])),
+		now:     now,
+		// An LSM-only checkpoint cannot rule out an earlier gap or session ID reuse.
+		dcvStartUntrusted: sameBoot && state.DCV == nil,
+	}, nil
 }
 
 // Checkpoint encodes the tracker state for an atomic write before advancing the bookmark.
