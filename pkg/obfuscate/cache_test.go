@@ -55,3 +55,12 @@ func TestNewObfuscatorCacheSmallMaxSizeWarns(t *testing.T) {
 	NewObfuscator(Config{Cache: CacheConfig{Enabled: false}, FullLogger: log}).Stop()
 	assert.Empty(t, log.warnings, "disabled cache should not warn")
 }
+
+func TestNewMeasuredCacheNilLogger(t *testing.T) {
+	assert.NotPanics(t, func() {
+		c := newMeasuredCache(cacheOptions{On: true, MaxSize: 0})
+		if c != nil {
+			c.Close()
+		}
+	})
+}
