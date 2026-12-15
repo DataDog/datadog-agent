@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -41,6 +42,9 @@ type recordingKind struct {
 
 func newRecordingKind(t *testing.T) recordingKind {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake kind CLI is a #!/bin/sh script; kind itself does not run on Windows hosts")
+	}
 	binDir := t.TempDir()
 	logPath := filepath.Join(binDir, "kind-calls.log")
 	rk := recordingKind{binDir: binDir, logPath: logPath}
