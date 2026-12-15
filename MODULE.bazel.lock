@@ -1183,11 +1183,6 @@
           "version": "v5.0.217"
         },
         {
-          "importpath": "github.com/DataDog/datadog-api-client-go/v2",
-          "sha256": "a6438ffd406e9fd492b57331197175ca5166dd35bf06f347a081579ff0de7135",
-          "version": "v2.67.0"
-        },
-        {
           "importpath": "github.com/DataDog/datadog-go/v5",
           "sha256": "87238654255a112ea40e95eb00fcb599250752b1433a3881de990f6a361797cb",
           "version": "v5.9.2-0.20261118144720-1114bfec5a3d"
