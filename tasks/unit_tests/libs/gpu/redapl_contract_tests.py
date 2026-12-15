@@ -181,74 +181,52 @@ class TestSyncRedaplContractTask(unittest.TestCase):
         ctx = MagicMock(spec=Context)
 
         def run(cmd, **_):
-            if "rev-parse" in cmd:
+            if "/commits/" in cmd:
                 return MagicMock(ok=True, stdout=REF + "\n")
             return MagicMock(ok=True, stdout=spec)
 
         ctx.run.side_effect = run
         return ctx
 
-    def test_check_fails_on_stale_fixture_and_passes_when_current(self):
+    def _sync(self, ctx, current: str | None, **kwargs):
+        """Run the task on the gpu_widget fixture holding current; return what it wrote, or None."""
         from tasks.gpu import sync_redapl_contract
 
-        with patch("tasks.gpu.Path") as path_cls:
+        with patch("tasks.gpu.RESOURCE_TYPES", ("gpu_widget",)), patch("tasks.gpu.Path") as path_cls:
             target = path_cls.return_value
-            target.exists.return_value = True
-            target.read_text.return_value = "{}\n"
-            with self.assertRaises(Exit) as raised:
-                sync_redapl_contract(self._ctx(), ref="main", dd_source="/dd-source", types="gpu_widget", check=True)
-            self.assertEqual(raised.exception.code, 1)
-            target.write_text.assert_not_called()
+            target.exists.return_value = current is not None
+            target.read_text.return_value = current
+            sync_redapl_contract(ctx, **kwargs)
+            return target.write_text.call_args.args[0] if target.write_text.called else None
 
-            target.read_text.return_value = render(build_contract(SPEC, REF, "gpu_widget"))
-            sync_redapl_contract(self._ctx(), ref="main", dd_source="/dd-source", types="gpu_widget", check=True)
-            target.write_text.assert_not_called()
+    def test_defaults_to_main_and_writes_the_resolved_sha(self):
+        ctx = self._ctx()
+        written = self._sync(ctx, None)
+        self.assertIn("repos/ddoghq/dd-source/commits/main", ctx.run.call_args_list[0].args[0])
+        self.assertEqual(json.loads(written)["dd_source_ref"], REF)
 
-    def test_check_accepts_same_contract_at_a_later_commit(self):
-        from tasks.gpu import sync_redapl_contract
-
+    def test_keeps_a_fixture_whose_contract_is_unchanged(self):
         pinned = render(build_contract(SPEC, "a" * 40, "gpu_widget"))
-        with patch("tasks.gpu.Path") as path_cls:
-            target = path_cls.return_value
-            target.exists.return_value = True
-            target.read_text.return_value = pinned
-            # main resolves to REF, a later commit with the same spec apart from documentation.
-            later = SPEC.replace("Not copied either.", "Reworded.")
-            sync_redapl_contract(self._ctx(later), ref="main", dd_source="/dd-source", types="gpu_widget", check=True)
-            target.write_text.assert_not_called()
+        # The ref resolves to REF, a later commit whose spec differs only in documentation.
+        later = SPEC.replace("Not copied either.", "Reworded.")
+        self.assertIsNone(self._sync(self._ctx(later), pinned))
 
-            changed = SPEC.replace("type: int32", "type: int64")
-            with self.assertRaises(Exit):
-                sync_redapl_contract(
-                    self._ctx(changed), ref="main", dd_source="/dd-source", types="gpu_widget", check=True
-                )
-
-    def test_writes_pinned_sha(self):
-        from tasks.gpu import sync_redapl_contract
-
-        with patch("tasks.gpu.Path") as path_cls:
-            target = path_cls.return_value
-            target.exists.return_value = False
-            sync_redapl_contract(self._ctx(), ref="main", dd_source="/dd-source", types="gpu_widget")
-            written = json.loads(target.write_text.call_args.args[0])
-            self.assertEqual(written["dd_source_ref"], REF)
+    def test_rewrites_a_fixture_whose_contract_changed(self):
+        pinned = render(build_contract(SPEC, "a" * 40, "gpu_widget"))
+        changed = SPEC.replace("type: int32", "type: int64")
+        written = self._sync(self._ctx(changed), pinned, ref="some-branch")
+        self.assertEqual(written, render(build_contract(changed, REF, "gpu_widget")))
 
     def test_unresolvable_ref_fails(self):
-        from tasks.gpu import sync_redapl_contract
-
         ctx = MagicMock(spec=Context)
         ctx.run.return_value = MagicMock(ok=False, stdout="")
         with self.assertRaises(Exit) as raised:
-            sync_redapl_contract(ctx, ref="nope", dd_source="/dd-source", types="gpu_widget")
+            self._sync(ctx, None, ref="nope")
         self.assertEqual(raised.exception.code, 1)
 
     def test_invalid_spec_fails(self):
-        from tasks.gpu import sync_redapl_contract
-
-        with patch("tasks.gpu.Path"), self.assertRaises(Exit) as raised:
-            sync_redapl_contract(
-                self._ctx("name: gpu_widget\nkind: resource\n"), ref="main", dd_source="/dd-source", types="gpu_widget"
-            )
+        with self.assertRaises(Exit) as raised:
+            self._sync(self._ctx("name: gpu_widget\nkind: resource\n"), None)
         self.assertEqual(raised.exception.code, 1)
 
 

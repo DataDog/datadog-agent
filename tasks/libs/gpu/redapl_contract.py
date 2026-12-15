@@ -25,6 +25,10 @@ DD_SOURCE_REPO = "ddoghq/dd-source"
 SPEC_DIR = "domains/redapl/shared/udm/specs/resources/generic"
 FIXTURE_DIR = "pkg/gpu/resources/testdata"
 FIXTURE_SUFFIX = "_contract.json"
+
+# Resource types the Agent publishes, one fixture each. Add a type here in the PR that starts
+# publishing it.
+RESOURCE_TYPES = ("gpu_device",)
 GENERATED_BY = "dda inv gpu.sync-redapl-contract"
 CONTENT_HASH_KEY = "content_sha256"
 
@@ -138,7 +142,6 @@ def build_contract(spec_text: str, ref: str, resource_type: str) -> dict[str, An
         "generated_by": GENERATED_BY,
         "dd_source_ref": ref,
         "schema_path": spec_path(resource_type),
-        "schema_sha256": hashlib.sha256(spec_text.encode("utf-8")).hexdigest(),
         "resource_type": resource_type,
         "relationships": [
             _convert_relationship(r, f"{resource_type}.relationships[{i}]") for i, r in enumerate(relationships)
@@ -154,7 +157,7 @@ def build_contract(spec_text: str, ref: str, resource_type: str) -> dict[str, An
 
 
 # Keys that record where a fixture came from rather than what the schema says.
-PROVENANCE_KEYS = frozenset({"dd_source_ref", "schema_sha256", CONTENT_HASH_KEY})
+PROVENANCE_KEYS = frozenset({"dd_source_ref", CONTENT_HASH_KEY})
 
 
 def same_schema(current_text: str | None, contract: dict[str, Any]) -> bool:
