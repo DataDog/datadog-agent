@@ -412,6 +412,7 @@
 /cmd/system-probe/modules/noisy_neighbor*           @DataDog/container-experiences
 /cmd/system-probe/modules/gpu*                      @DataDog/accelerator-telemetry
 /cmd/system-probe/modules/privileged_logs*          @DataDog/agent-log-pipelines
+/cmd/system-probe/modules/software_inventory*       @DataDog/windows-products
 /cmd/system-probe/windows/                          @DataDog/windows-products
 /cmd/system-probe/windows_resources/                @DataDog/windows-products
 /cmd/system-probe/main_windows*.go                  @DataDog/windows-products
