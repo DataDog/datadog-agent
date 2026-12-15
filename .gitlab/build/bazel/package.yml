@@ -13,6 +13,7 @@
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
     - if [ "${E2E_COVERAGE_PIPELINE:-}" = "true" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=e2e-coverage"; fi
+    - if [ "${DEPLOY_AGENT:-}" = "true" ] || [ -n "${DDR_WORKFLOW_ID:-}" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=release"; fi
     - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
     - mkdir -p "$BAZEL_PACKAGE_DIR"
     - EXECUTION_ROOT="$(bazel info execution_root)"
@@ -74,28 +75,49 @@ bazel:package:fips:linux-amd64:
 
 .bazel:package:iot:
   extends: .bazel:package
+  rules:
+    - when: on_success
+  after_script:
+    - !reference [.static_quality_gate_package]
+  artifacts:
+    paths:
+      - $BAZEL_PACKAGE_DIR/
+      - !reference [.static_quality_gate_report_path]
   variables:
+    BAZEL_PACKAGE_DIR: omnibus/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot"
     BAZEL_PACKAGE_TARGETS: "//packages/iot:debian //packages/iot:debian_dbg //packages/iot:rpm //packages/iot:rpm_dbg"
     BAZEL_PACKAGE_REQUIRED_FILES: test/required_files/iot-agent
+    DD_PROJECT: iot-agent
 
 bazel:package:iot:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
+  variables:
+    PACKAGE_ARCH: amd64
+    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_amd64"
 
 bazel:package:iot:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
+  variables:
+    PACKAGE_ARCH: arm64
+    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_arm64"
 
 bazel:package:iot:linux-armhf:
   extends: [.bazel:runner:linux-arm64, .bazel:package:iot]
   variables:
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --platforms=//bazel/platforms:linux_armv7"
+    PACKAGE_ARCH: armhf
+    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_deb_armhf"
 
 bazel:package:iot:suse-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package:iot]
   variables:
-    BAZEL_PACKAGE_DIR: bazel-packages/suse
+    BAZEL_PACKAGE_DIR: omnibus/suse/pkg
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=iot --//packages/agent:host_distribution=suse"
     BAZEL_PACKAGE_TARGETS: "//packages/iot:rpm //packages/iot:rpm_dbg"
+    PACKAGE_ARCH: amd64
+    STATIC_QUALITY_GATE_NAME: "static_quality_gate_iot_agent_suse_amd64"
+    STATIC_QUALITY_GATE_ARCH: x86_64
 
 bazel:package:heroku:linux-amd64:
   extends: [.bazel:runner:linux-amd64, .bazel:package]
