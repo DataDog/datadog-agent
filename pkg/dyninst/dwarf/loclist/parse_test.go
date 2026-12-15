@@ -8,6 +8,7 @@
 package loclist
 
 import (
+	"encoding/hex"
 	"fmt"
 	"reflect"
 	"testing"
@@ -105,7 +106,7 @@ func TestParseInstructionsDerefMalformed(t *testing.T) {
 		{0x91, 0, 0x94, 4},             // deref_size is not DW_OP_deref
 		{0x91, 0xff, 0xff, 0xff, 0xff, 0x77, 0x06}, // frame offset below MinInt32
 	} {
-		t.Run(fmt.Sprintf("%x", expr), func(t *testing.T) {
+		t.Run(hex.EncodeToString(expr), func(t *testing.T) {
 			if pieces, err := ParseInstructions(expr, 8, 8); err == nil {
 				t.Fatalf("accepted malformed/unsupported expression: %#v", pieces)
 			}
