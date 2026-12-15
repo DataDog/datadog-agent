@@ -3090,5 +3090,6 @@ func TestMapCumulativeCrossTypeCounterIsolation(t *testing.T) {
 		assert.Equal(t, int64(3), foo.basic.Cnt)
 		assert.Equal(t, 15.0, foo.basic.Sum)
 		assert.Equal(t, int64(50), sketchNamed(t, c, "foo.count").basic.Cnt)
+		assert.Equal(t, []float64{3}, vals(c, "foo.count", false))
 	})
 }
