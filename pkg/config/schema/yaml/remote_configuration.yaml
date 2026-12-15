@@ -153,12 +153,12 @@ properties:
         node_type: setting
         type: boolean
         default: false
-        description: |-
+        comment: |-
           Set to true to enable the experimental x509 Remote Configuration client.
       debug_ping_enabled:
         node_type: setting
         type: boolean
         default: false
-        description: |-
+        comment: |-
           Register the x509 DebugService/Ping handler for manual staging validation. Do not enable in production.
 comment: Delegated authentication for remote_configuration
