@@ -69,6 +69,20 @@ static __always_inline __maybe_unused u32 pktbuf_data_offset(pktbuf_t pkt)
     return 0;
 }
 
+// Returns the TCP sequence number of the packet, or 0 for TLS buffers, which have none.
+static __always_inline __maybe_unused u32 pktbuf_tcp_seq(pktbuf_t pkt)
+{
+    switch (pkt.type) {
+    case PKTBUF_SKB:
+        return pkt.skb_info->tcp_seq;
+    case PKTBUF_TLS:
+        return 0;
+    }
+
+    pktbuf_invalid_operation();
+    return 0;
+}
+
 static __always_inline __maybe_unused u32 pktbuf_data_end(pktbuf_t pkt)
 {
     switch (pkt.type) {

@@ -38,11 +38,26 @@ static __always_inline bool is_static_table_entry(const __u64 index) {
     return index <= MAX_STATIC_TABLE_INDEX;
 }
 
+// get_connection_start returns when the current connection on the normalized tuple started, or 0 if unknown.
+static __always_inline __u64 get_connection_start(const conn_tuple_t *normalized_tup) {
+    dynamic_counter_t *ptr = bpf_map_lookup_elem(&http2_dynamic_counter_table, normalized_tup);
+    return ptr == NULL ? 0 : ptr->conn_start;
+}
+
+// stream_predates_connection returns true if the stream was created before the current connection on its tuple
+// started. Stream keys carry no connection identity, so such a stream was left by an earlier connection.
+static __always_inline bool stream_predates_connection(const http2_stream_t *stream, __u64 conn_start) {
+    return stream->request_started < conn_start;
+}
+
 // http2_fetch_stream returns the current http2 in flight stream.
-static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key_t *http2_stream_key) {
+static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key_t *http2_stream_key, __u64 conn_start) {
     http2_stream_t *http2_stream_ptr = bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
     if (http2_stream_ptr != NULL) {
-        return http2_stream_ptr;
+        if (!stream_predates_connection(http2_stream_ptr, conn_start)) {
+            return http2_stream_ptr;
+        }
+        bpf_map_delete_elem(&http2_in_flight, http2_stream_key);
     }
 
     const __u32 zero = 0;
@@ -56,11 +71,16 @@ static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key
     return bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
 }
 
-// get_dynamic_counter returns the current dynamic counter by the conn tuple.
-static __always_inline __u64 *get_dynamic_counter(conn_tuple_t *tup) {
+// get_dynamic_counter_entry returns the dynamic counter entry of the conn tuple, creating it if missing.
+static __always_inline dynamic_counter_t *get_dynamic_counter_entry(conn_tuple_t *tup) {
     dynamic_counter_t empty = {0};
     bpf_map_update_elem(&http2_dynamic_counter_table, tup, &empty, BPF_NOEXIST);
-    dynamic_counter_t *ptr = bpf_map_lookup_elem(&http2_dynamic_counter_table, tup);
+    return bpf_map_lookup_elem(&http2_dynamic_counter_table, tup);
+}
+
+// get_dynamic_counter returns the current dynamic counter by the conn tuple.
+static __always_inline __u64 *get_dynamic_counter(conn_tuple_t *tup) {
+    dynamic_counter_t *ptr = get_dynamic_counter_entry(tup);
     if (ptr == NULL) {
         return NULL;
     }

@@ -91,14 +91,32 @@ static __always_inline bool pktbuf_read_hpack_int(pktbuf_t pkt, __u64 max_number
 }
 
 // A helper function to check for the HTTP2 magic sent at the beginning
-// of an HTTP2 connection, and skip it if present.
-static __always_inline void pktbuf_skip_preface(pktbuf_t pkt) {
+// of an HTTP2 connection, and skip it if present. Returns true if it was present.
+static __always_inline bool pktbuf_skip_preface(pktbuf_t pkt) {
     char preface[HTTP2_MARKER_SIZE];
     bpf_memset((char *)preface, 0, HTTP2_MARKER_SIZE);
     pktbuf_read_into_buffer_http2_preface(preface, pkt, pktbuf_data_offset(pkt));
     if (is_http2_preface(preface, HTTP2_MARKER_SIZE)) {
         pktbuf_advance(pkt, HTTP2_MARKER_SIZE);
+        return true;
     }
+    return false;
+}
+
+// mark_connection_start records that a new connection started on the tuple. Streams created before that belong to an
+// earlier connection on the same tuple (see stream_predates_connection). A preface in a segment with the recorded
+// sequence number is a retransmission and does not move the start; any other preface starts a new connection, even
+// if the end of the previous one was not seen. TLS buffers have no sequence number, so there only the first preface
+// after TCP termination (which deletes the entry) counts.
+static __always_inline void mark_connection_start(const conn_tuple_t *tup, __u32 tcp_seq) {
+    conn_tuple_t normalized_tup = *tup;
+    normalize_tuple(&normalized_tup);
+    dynamic_counter_t *counter = get_dynamic_counter_entry(&normalized_tup);
+    if (counter == NULL || (counter->conn_start != 0 && counter->preface_seq == tcp_seq)) {
+        return;
+    }
+    counter->conn_start = bpf_ktime_get_ns();
+    counter->preface_seq = tcp_seq;
 }
 
 // Returns the telemetry pointer from the relevant map.
@@ -668,7 +686,9 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
     iteration_value->data_off = 0;
 
     // skip HTTP2 magic, if present
-    pktbuf_skip_preface(pkt);
+    if (pktbuf_skip_preface(pkt)) {
+        mark_connection_start(tup, pktbuf_tcp_seq(pkt));
+    }
     if (pktbuf_data_offset(pkt) == pktbuf_data_end(pkt)) {
         // Abort early if we reached to the end of the frame (a.k.a having only the HTTP2 magic in the packet).
         return;
@@ -951,6 +971,7 @@ static __always_inline void headers_parser(pktbuf_t pkt, void *map_key, conn_tup
     if (global_dynamic_counter == NULL) {
         goto delete_iteration;
     }
+    const __u64 conn_start = get_connection_start(&http2_ctx->http2_stream_key.tup);
 
     #pragma unroll(HTTP2_MAX_FRAMES_FOR_HEADERS_PARSER_PER_TAIL_CALL)
     for (__u16 index = 0; index < HTTP2_MAX_FRAMES_FOR_HEADERS_PARSER_PER_TAIL_CALL; index++) {
@@ -969,7 +990,7 @@ static __always_inline void headers_parser(pktbuf_t pkt, void *map_key, conn_tup
         }
 
         http2_ctx->http2_stream_key.stream_id = current_frame.frame.stream_id;
-        current_stream = http2_fetch_stream(&http2_ctx->http2_stream_key);
+        current_stream = http2_fetch_stream(&http2_ctx->http2_stream_key, conn_start);
         if (current_stream == NULL) {
             continue;
         }
@@ -1154,6 +1175,7 @@ static __always_inline void eos_parser(pktbuf_t pkt, void *map_key, conn_tuple_t
     bpf_memset(http2_ctx, 0, sizeof(http2_ctx_t));
     http2_ctx->http2_stream_key.tup = *tup;
     normalize_tuple(&http2_ctx->http2_stream_key.tup);
+    const __u64 conn_start = get_connection_start(&http2_ctx->http2_stream_key.tup);
 
     bool is_rst = false, is_end_of_stream = false;
     http2_stream_t *current_stream = NULL;
@@ -1181,6 +1203,10 @@ static __always_inline void eos_parser(pktbuf_t pkt, void *map_key, conn_tuple_t
         // A new stream must start with a request, so if it does not exist, we should not process it.
         current_stream = bpf_map_lookup_elem(&http2_in_flight, &http2_ctx->http2_stream_key);
         if (current_stream == NULL) {
+            continue;
+        }
+        if (stream_predates_connection(current_stream, conn_start)) {
+            bpf_map_delete_elem(&http2_in_flight, &http2_ctx->http2_stream_key);
             continue;
         }
 

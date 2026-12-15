@@ -265,6 +265,10 @@ typedef struct {
 typedef struct {
     __u64 value;
     __u64 previous;
+    // Time the client preface of the current connection was seen, or 0 if it was not.
+    __u64 conn_start;
+    // TCP sequence number of the segment that carried that preface; 0 for TLS.
+    __u32 preface_seq;
 } dynamic_counter_t;
 
 #endif
