@@ -989,7 +989,7 @@
 /pkg/network/ebpf/c/runtime/shared-libraries*                         @DataDog/ebpf-platform
 /pkg/network/ebpf/c/shared-libraries/                                 @DataDog/ebpf-platform
 /pkg/network/ebpf/c/protocols/                                        @DataDog/ebpf-platform
-/pkg/network/ebpf/c/protocols/tls                                     @DataDog/cloud-network-monitoring @DataDog/ebpf-platform
+/pkg/network/ebpf/c/protocols/tls/                                    @DataDog/cloud-network-monitoring
 /pkg/network/ebpf/c/protocols/classification/                         @DataDog/cloud-network-monitoring
 /pkg/network/ebpf/c/protocols/http/classification-*.h                 @DataDog/cloud-network-monitoring
 /pkg/network/ebpf/c/protocols/kafka/kafka-classification.h            @DataDog/cloud-network-monitoring
@@ -998,6 +998,7 @@
 /pkg/network/encoding/marshal/*usm*windows*.go                        @DataDog/windows-products @DataDog/ebpf-platform
 /pkg/network/go/                                                      @DataDog/ebpf-platform
 /pkg/network/protocols/                                               @DataDog/ebpf-platform
+/pkg/network/protocols/tls/                                           @DataDog/cloud-network-monitoring
 /pkg/network/protocols/http/driver_*.go                               @DataDog/windows-products @DataDog/ebpf-platform
 /pkg/network/protocols/http/etw*.go                                   @DataDog/windows-products @DataDog/ebpf-platform
 /pkg/network/protocols/http/*_windows*.go                             @DataDog/windows-products @DataDog/ebpf-platform

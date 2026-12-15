@@ -184,7 +184,12 @@ func TestOnStoppedLeading(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, &corev1.Pod{}, nil
+			})
 			le := &LeaderEngine{
+				coreClient:     client.CoreV1(),
 				HolderIdentity: "self",
 				leaderMetric:   &dummyGauge{},
 			}

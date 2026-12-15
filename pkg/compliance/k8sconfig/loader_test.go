@@ -1390,16 +1390,102 @@ func TestOpenShiftConfig(t *testing.T) {
 	})
 }
 
-// Every list in the kube-apiserver configuration is a flag of several values.
-func TestAPIServerListFlags(t *testing.T) {
-	typ := reflect.TypeFor[K8sKubeApiserverConfig]()
-	for i := range typ.NumField() {
-		f := typ.Field(i)
-		if f.Type.Kind() != reflect.Slice {
-			continue
+// The generated types hold list flags in slices, and map and first-value
+// flags in strings, except etcd's, whose list flags keep their last value.
+func TestComponentFlags(t *testing.T) {
+	for name, config := range map[string]any{
+		"kube-apiserver":          K8sKubeApiserverConfig{},
+		"kube-controller-manager": K8sKubeControllerManagerConfig{},
+		"kube-scheduler":          K8sKubeSchedulerConfig{},
+		"kubelet":                 K8sKubeletConfig{},
+		"kube-proxy":              K8sKubeProxyConfig{},
+	} {
+		require.Contains(t, componentFlags, name)
+		kinds := componentFlags[name]
+		typ := reflect.TypeOf(config)
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			flag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			flag = "--" + flag
+			switch kind := kinds[flag]; {
+			case f.Type.Kind() == reflect.Slice:
+				assert.Equal(t, listValues, kind, "%s %s", name, flag)
+			case kind == listValues:
+				t.Errorf("%s %s: list held in %s", name, flag, f.Type)
+			case kind != lastValue:
+				assert.Equal(t, reflect.TypeFor[*string](), f.Type, "%s %s", name, flag)
+			}
 		}
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		assert.True(t, apiserverListFlags["--"+name], "--%s", name)
+	}
+	for name, kinds := range componentFlags {
+		assert.Equal(t, mapValues, kinds["--feature-gates"], name)
+	}
+}
+
+// The loader reads the process of each component under each of its names.
+func TestProcessComponents(t *testing.T) {
+	for _, name := range []string{"etcd", "kube-apiserver", "apiserver", "kube-controller-manager", "kube-controller", "controller-manager", "kube-scheduler", "kubelet", "kube-proxy"} {
+		assert.Contains(t, componentFlags, processComponents[name], name)
+	}
+}
+
+func TestCombine(t *testing.T) {
+	tests := []struct {
+		kind   flagKind
+		values []string
+		want   string
+	}{
+		{lastValue, []string{"a", "b"}, "b"},
+		{firstValue, []string{"a", "b"}, "a"},
+		{listValues, []string{"a,b", "", "c"}, "a,b,c"},
+		{listValues, []string{""}, ""},
+		{mapValues, []string{"a=1,b=2", "a=3"}, "a=3,b=2"},
+		{mapValues, []string{"a<1,,b<2", "b<3"}, "a<1,b<3"},
+		{mapValues, []string{"a=1, b=2", "b=3"}, "a=1,b=3"},
+		{mapValues, []string{"a=1, ,b=2"}, "a=1,b=2"},
+		{mapValues, []string{"api/all", "api/all=false"}, "api/all=false"},
+		{mapValues, []string{""}, ""},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, tt.kind.combine(tt.values), "%d.combine(%q)", tt.kind, tt.values)
+	}
+}
+
+// The node combines the values of a repeated flag as the component does. The
+// kube-controller-manager operator of OpenShift gives one flag per value.
+func TestRepeatedFlags(t *testing.T) {
+	procs := procTable(`kube-apiserver --authorization-mode=Node --authorization-mode=RBAC --feature-gates=A=true --feature-gates=B=true,A=false --service-account-issuer=https://a --service-account-issuer=https://b --runtime-config=api/all=false,batch/v1=true --runtime-config=api/all=true --tls-sni-cert-key=/a.crt,/a.key:a --tls-sni-cert-key=/b.crt,/b.key
+kube-controller-manager --controllers=* --controllers -bootstrapsigner --controllers=-ttl --feature-gates=AdminNetworkPolicy=true --feature-gates=RotateKubeletServerCertificate=true --profiling=true --profiling=false --tls-cipher-suites=TLS_AES_128_GCM_SHA256 --tls-cipher-suites=TLS_AES_256_GCM_SHA384 --tls-cipher-suites=
+kubelet --node-labels=eks.amazonaws.com/nodegroup=ng --node-labels=node-role.kubernetes.io/worker=a --node-labels=node-role.kubernetes.io/worker=b --authorization-mode=Webhook --authorization-mode=AlwaysAllow --register-with-taints=a=b:NoSchedule --register-with-taints=c:NoExecute --eviction-hard=memory.available<100Mi,nodefs.available<10% --eviction-hard=memory.available<200Mi
+`)
+	l := &loader{hostroot: t.TempDir()}
+	_, node := l.load(t.Context(), func(context.Context) []proc { return procs })
+
+	api := node.Components.KubeApiserver
+	require.NotNil(t, api)
+	assert.Equal(t, []string{"Node", "RBAC"}, api.AuthorizationMode)
+	assert.Equal(t, new("A=false,B=true"), api.FeatureGates)
+	assert.Equal(t, new("https://a"), api.ServiceAccountIssuer)
+	assert.Equal(t, "api/all=true,batch/v1=true", api.SkippedFlags["--runtime-config"])
+	// The node keeps the last --tls-sni-cert-key, whose values hold commas.
+	assert.Equal(t, "/b.crt,/b.key", api.SkippedFlags["--tls-sni-cert-key"])
+
+	kcm := node.Components.KubeControllerManager
+	require.NotNil(t, kcm)
+	assert.Equal(t, new("AdminNetworkPolicy=true,RotateKubeletServerCertificate=true"), kcm.FeatureGates)
+	assert.Equal(t, "*,-bootstrapsigner,-ttl", kcm.SkippedFlags["--controllers"])
+	assert.Equal(t, []string{"TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384"}, kcm.TlsCipherSuites)
+	assert.Equal(t, new(false), kcm.Profiling)
+
+	kubelet := node.Components.Kubelet
+	require.NotNil(t, kubelet)
+	assert.Equal(t, new("AlwaysAllow"), kubelet.AuthorizationMode)
+	assert.Equal(t, "c:NoExecute", kubelet.SkippedFlags["--register-with-taints"])
+	assert.Equal(t, "memory.available<200Mi,nodefs.available<10%", kubelet.SkippedFlags["--eviction-hard"])
+	assert.Equal(t, "eks.amazonaws.com/nodegroup=ng,node-role.kubernetes.io/worker=b", kubelet.SkippedFlags["--node-labels"])
+	// The EKS label sits in the first --node-labels.
+	if assert.NotNil(t, node.ManagedEnvironment) {
+		assert.Equal(t, "eks", node.ManagedEnvironment.Name)
 	}
 }
 
@@ -2077,6 +2163,13 @@ func TestBuildProc(t *testing.T) {
 		{"kubelet --config /a --rotate-certificates", map[string]string{"--config": "/a", "--rotate-certificates": "true"}},
 		{"kubelet --rotate-certificates --config /a", map[string]string{"--rotate-certificates": "true", "--config": "/a"}},
 		{"kubelet --config /a run", map[string]string{"--config": "/a", "run": ""}},
+		{"kubelet --rotate-certificates --config=/a run", map[string]string{"--rotate-certificates": "true", "--config": "/a", "run": ""}},
+		{"kubelet --config=/a --config /b", map[string]string{"--config": "/b"}},
+		{"kube-controller --controllers=a --controllers=b", map[string]string{"--controllers": "a,b"}},
+		{"controller-manager --controllers=a --controllers=b", map[string]string{"--controllers": "a,b"}},
+		{"kube-scheduler --authorization-always-allow-paths=/a --authorization-always-allow-paths=/b", map[string]string{"--authorization-always-allow-paths": "/a,/b"}},
+		{"kube-proxy --nodeport-addresses=a --nodeport-addresses=b", map[string]string{"--nodeport-addresses": "a,b"}},
+		{"apiserver --authorization-mode=Node --authorization-mode=RBAC", map[string]string{"--authorization-mode": "Node,RBAC"}},
 	}
 	for _, tt := range tests {
 		args := strings.Fields(tt.cmdline)

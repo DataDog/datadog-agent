@@ -9,11 +9,16 @@ package docker
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestResolveImageName(t *testing.T) {
@@ -52,6 +57,29 @@ func TestResolveImageName(t *testing.T) {
 			assert.Equal(tc.expected, name, "test %s failed", i)
 			assert.Nil(err, "test %s failed", i)
 		})
+	}
+}
+
+// TestResolveImageNameMissingImage checks that ResolveImageName resolves an
+// image the daemon no longer has to its own reference, from the first call.
+func TestResolveImageNameMissingImage(t *testing.T) {
+	const image = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/images/"+image+"/json") {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	cli, err := client.New(client.WithHost(dockerHostFromTestServer(srv.URL)), client.WithAPIVersion("1.54"))
+	require.NoError(t, err)
+	d := &DockerUtil{cli: cli, queryTimeout: 30 * time.Second, imageNameBySha: make(map[string]string)}
+
+	for i := range 2 {
+		name, err := d.ResolveImageName(t.Context(), image)
+		require.NoErrorf(t, err, "call %d", i)
+		assert.Equalf(t, image, name, "call %d", i)
 	}
 }
 
