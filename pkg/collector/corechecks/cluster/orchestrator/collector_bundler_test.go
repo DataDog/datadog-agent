@@ -330,7 +330,9 @@ func TestGetDatadogCustomResourceCollectors(t *testing.T) {
 	}
 }
 
-func TestGetTerminatedPodCollector(t *testing.T) {
+// TestTerminatedPodCompanionCollector checks that the terminated pod collector comes with the unassigned pod collector,
+// when it is enabled.
+func TestTerminatedPodCompanionCollector(t *testing.T) {
 	cfg := mockconfig.New(t)
 
 	// add pod to discovery cache to ensure that pod collector is supported
@@ -346,25 +348,23 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 		name                  string
 		terminatedPodsEnabled bool
 		unassignedPod         bool
-		expected              k8s.Collector
+		expected              []string
 	}{
 		{
 			name:                  "Terminated pods collector disabled",
 			terminatedPodsEnabled: false,
 			unassignedPod:         true,
-			expected:              nil,
 		},
 		{
 			name:                  "Terminated pods collector enabled",
 			terminatedPodsEnabled: true,
 			unassignedPod:         true,
-			expected:              k8s.MustBuiltinCollector(utilTypes.TerminatedPodName, utilTypes.PodVersion, registry.Dependencies{}),
+			expected:              []string{"v1/terminated-pods"},
 		},
 		{
 			name:                  "Terminated pods collector enabled without unassigned pod collector",
 			terminatedPodsEnabled: true,
 			unassignedPod:         false,
-			expected:              nil,
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -380,12 +380,11 @@ func TestGetTerminatedPodCollector(t *testing.T) {
 				cb.collectors = []k8s.Collector{k8s.MustBuiltinCollector(utilTypes.PodName, utilTypes.PodVersion, registry.Dependencies{})}
 			}
 
-			collector := cb.getTerminatedPodCollector()
-			if testCase.expected == nil {
-				require.Nil(t, collector)
-			} else {
-				require.Equal(t, testCase.expected.Metadata().FullName(), collector.Metadata().FullName())
+			var names []string
+			for _, collector := range cb.companionCollectors() {
+				names = append(names, collector.Metadata().FullName())
 			}
+			require.Equal(t, testCase.expected, names)
 		})
 	}
 }

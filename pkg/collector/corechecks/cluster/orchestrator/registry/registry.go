@@ -52,6 +52,9 @@ type Resource struct {
 	// Enabled reports whether the resource is collected when the check configuration does not select collectors. Nil
 	// means always.
 	Enabled func() bool
+	// AddedWith, when set, is the collector that brings this one: the check that collects it also collects this one,
+	// when it is enabled, like the terminated pods with the pods.
+	AddedWith string
 
 	// IgnoreDeletions disables the collection of deleted resources.
 	IgnoreDeletions bool
@@ -242,6 +245,11 @@ func watching(group, version, resource string) resourceOption {
 // enabledBy sets the function that reports whether the resource is collected by default.
 func enabledBy(enabled func() bool) resourceOption {
 	return func(r *Resource) { r.Enabled = enabled }
+}
+
+// addedWith sets the collector that brings this one.
+func addedWith(collector string) resourceOption {
+	return func(r *Resource) { r.AddedWith = collector }
 }
 
 // withExtraVersions adds older versions, each collected by its own collector.

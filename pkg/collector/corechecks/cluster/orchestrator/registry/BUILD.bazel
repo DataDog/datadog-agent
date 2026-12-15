@@ -37,7 +37,10 @@ go_library(
 
 dd_agent_go_test(
     name = "registry_test",
-    srcs = ["informers_test.go"],
+    srcs = [
+        "informers_test.go",
+        "registry_test.go",
+    ],
     embed = [":registry"],
     gotags_sets = [[
         "cel",

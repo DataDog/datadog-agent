@@ -641,16 +641,8 @@ func (cb *CollectorBundle) importBuiltinCollectors() {
 	// add builtin CR collectors
 	builtinCollectors := cb.getBuiltinCustomResourceCollectors()
 
-	// add terminated pod collector
-	terminatedPodCollector := cb.getTerminatedPodCollector()
-	if terminatedPodCollector != nil {
-		builtinCollectors = append(builtinCollectors, terminatedPodCollector)
-	}
-
-	// add Helm release ConfigMap collector
-	if helmReleaseConfigMapCollector := cb.getHelmReleaseConfigMapCollector(); helmReleaseConfigMapCollector != nil {
-		builtinCollectors = append(builtinCollectors, helmReleaseConfigMapCollector)
-	}
+	// add the collectors that come with the selected ones, like the terminated pods with the pods
+	builtinCollectors = append(builtinCollectors, cb.companionCollectors()...)
 
 	// add builtin collectors and check if they are already activated
 	for _, collector := range builtinCollectors {
@@ -761,56 +753,31 @@ func (cb *CollectorBundle) hasCRDCollector() bool {
 	return false
 }
 
-// getTerminatedPodCollector returns the terminated pod collector if the unassigned pod collector is present and the terminated pod collector is stable.
-func (cb *CollectorBundle) getTerminatedPodCollector() k8s.Collector {
-	hasUnassignedPodCollector := false
-	hasTerminatedPodCollector := false
+// companionCollectors returns the enabled collectors that come with a selected collector, like the terminated pods
+// with the pods, when the API server serves the resource that they watch.
+func (cb *CollectorBundle) companionCollectors() []k8s.Collector {
+	selected := make(map[string]struct{}, len(cb.collectors))
 	for _, collector := range cb.collectors {
-		if collector.Metadata().Name == utilTypes.PodName {
-			hasUnassignedPodCollector = true
-		}
-		if collector.Metadata().Name == utilTypes.TerminatedPodName {
-			hasTerminatedPodCollector = true
-		}
+		selected[collector.Metadata().Name] = struct{}{}
 	}
 
-	// add terminated pod collector if unassigned pod collector is added and terminated pod collector is stable
-	if hasUnassignedPodCollector && !hasTerminatedPodCollector {
-		terminatedPodCollector, err := cb.collectorDiscovery.VerifyForInventory(utilTypes.TerminatedPodName, "", cb.inventory)
+	var companions []k8s.Collector
+	for _, resource := range registry.Resources() {
+		_, withBase := selected[resource.AddedWith]
+		_, alreadySelected := selected[resource.Resource]
+		if resource.AddedWith == "" || !withBase || alreadySelected {
+			continue
+		}
+		collector, err := cb.collectorDiscovery.VerifyForInventory(resource.Resource, "", cb.inventory)
 		if err != nil {
-			log.Warnf("Unabled to add terminated pod collector: %s", err)
-			return nil
+			log.Warnf("Unable to add the %s collector: %s", resource.Resource, err)
+			continue
 		}
-		if terminatedPodCollector.Metadata().IsStable {
-			return terminatedPodCollector
-		}
-	}
-	return nil
-}
-
-// getHelmReleaseConfigMapCollector returns the Helm release ConfigMap collector if the ConfigMap collector is present and
-// the Helm release ConfigMap collector is stable, which its setting controls.
-func (cb *CollectorBundle) getHelmReleaseConfigMapCollector() k8s.Collector {
-	hasConfigMapCollector := false
-	for _, collector := range cb.collectors {
-		if collector.Metadata().Name == utilTypes.ConfigMapName {
-			hasConfigMapCollector = true
-			break
+		if collector.Metadata().IsStable {
+			companions = append(companions, collector)
 		}
 	}
-	if !hasConfigMapCollector {
-		return nil
-	}
-
-	collector, err := cb.collectorDiscovery.VerifyForInventory(utilTypes.HelmReleaseConfigMapName, "", cb.inventory)
-	if err != nil {
-		log.Warnf("Unable to add the Helm release ConfigMap collector: %s", err)
-		return nil
-	}
-	if collector.Metadata().IsStable {
-		return collector
-	}
-	return nil
+	return companions
 }
 
 // isForbidden runs a single List request to check if cluster agent is forbidden to list the given resource
