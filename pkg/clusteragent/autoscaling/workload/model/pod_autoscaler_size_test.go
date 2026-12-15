@@ -55,10 +55,7 @@ func withContainerNameLength(length int) sizeTestOption {
 	return func(o *sizeTestOptions) {
 		o.containerNameFn = func(i int) string {
 			suffix := fmt.Sprintf("-%d", i)
-			padLen := length - len(suffix)
-			if padLen < 1 {
-				padLen = 1
-			}
+			padLen := max(length-len(suffix), 1)
 			name := make([]byte, padLen)
 			for j := range name {
 				name[j] = 'a' + byte(j%26)
