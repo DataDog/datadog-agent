@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
+	"github.com/DataDog/datadog-agent/pkg/version"
 	"github.com/stretchr/testify/require"
 )
 
@@ -322,4 +323,20 @@ func jsonFieldNames(rt reflect.Type) map[string]bool {
 		}
 	}
 	return names
+}
+
+func TestResolvedGitCommit(t *testing.T) {
+	origFull, origShort := version.FullCommit, version.Commit
+	t.Cleanup(func() {
+		version.FullCommit, version.Commit = origFull, origShort
+	})
+
+	version.FullCommit, version.Commit = "0123456789abcdef0123456789abcdef01234567", "01234567"
+	require.Equal(t, "0123456789abcdef0123456789abcdef01234567", resolvedGitCommit())
+
+	version.FullCommit, version.Commit = "", "01234567"
+	require.Equal(t, "01234567", resolvedGitCommit())
+
+	version.FullCommit, version.Commit = "", ""
+	require.Empty(t, resolvedGitCommit())
 }

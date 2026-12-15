@@ -98,10 +98,16 @@ def build_testbench(ctx):
 def _build_testbench(ctx, *, env: dict[str, str] | None = None):
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
-    ctx.run(
-        "go build -C internal/anomalydetection/testbench -tags python,anomalydetectiontestbench -o ../../../bin/anomalydetection-testbench .",
-        env=env or {},
-    )
+    commit = os.environ.get("CI_COMMIT_SHA", "").strip()
+    if not commit:
+        result = ctx.run("git rev-parse HEAD", hide=True, warn=True)
+        if result and result.ok:
+            commit = result.stdout.strip()
+    cmd = ["go", "build", "-C", "internal/anomalydetection/testbench", "-tags", "python,anomalydetectiontestbench"]
+    if commit:
+        cmd.extend(["-ldflags", f"-X github.com/DataDog/datadog-agent/pkg/version.FullCommit={commit}"])
+    cmd.extend(["-o", "../../../bin/anomalydetection-testbench", "."])
+    ctx.run(join_command(cmd), env=env or {})
 
 
 # --- Run ---

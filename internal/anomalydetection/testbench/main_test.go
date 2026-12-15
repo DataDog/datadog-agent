@@ -28,6 +28,7 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
+	"github.com/DataDog/datadog-agent/pkg/version"
 	"github.com/stretchr/testify/require"
 )
 
@@ -356,6 +357,8 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 
 					out2 := readObserverOutput(t, out2Path)
 					require.Equal(t, out1.AnomalyPeriods, out2.AnomalyPeriods)
+					require.Equal(t, version.FullCommit, out1.Metadata.GitCommit)
+					require.Equal(t, out1.Metadata.GitCommit, out2.Metadata.GitCommit)
 					require.Equal(t, out1.Metadata.EffectiveConfig, out2.Metadata.EffectiveConfig)
 					require.Equal(t, out1.Metadata.EffectiveConfigSHA256, out2.Metadata.EffectiveConfigSHA256)
 				})

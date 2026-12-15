@@ -14,6 +14,7 @@ import (
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	reporterimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 // ObserverOutput is the top-level JSON structure produced by headless mode.
@@ -36,6 +37,8 @@ type ObserverMetadata struct {
 	TotalAnomalyPeriods int      `json:"total_anomaly_periods"`
 	// TotalDetectorAnomalies is present when detector output recording was requested.
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
+	// GitCommit is the Git commit SHA stamped into the testbench binary at build time.
+	GitCommit string `json:"git_commit,omitempty"`
 	// EffectiveConfig is the complete, directly runnable --config snapshot
 	// capturing every Observer and replay setting that produced this output.
 	EffectiveConfig *EffectiveConfig `json:"effective_config,omitempty"`
@@ -205,6 +208,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		DetectorsEnabled:      detectorNames,
 		CorrelatorsEnabled:    correlatorNames,
 		TotalAnomalyPeriods:   len(outCorrelations),
+		GitCommit:             resolvedGitCommit(),
 		EffectiveConfig:       effectiveConfig,
 		EffectiveConfigSHA256: effectiveConfigSHA256,
 		Stats:                 replayStats,
@@ -243,4 +247,11 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	return nil
+}
+
+func resolvedGitCommit() string {
+	if version.FullCommit != "" {
+		return version.FullCommit
+	}
+	return version.Commit
 }
