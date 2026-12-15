@@ -88,7 +88,7 @@ if [ "${SIGN:-false}" = true ]; then
     security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PWD" "$KEYCHAIN_NAME" &>/dev/null
 fi
 
-# --- Throwaway experiment: versioned layout ---
+# --- Throwaway experiment: versioned layout (V2 rebuild) ---
 # The build bakes /opt/datadog-packages/datadog-agent/<version> and the pkg stages its payload in
 # /opt/datadog-packages/tmp/datadog-agent-<version>; the pkg postinstall registers it.
 OCI_PACKAGE_VERSION="$(dda inv agent.version --url-safe)-1" || exit 1
