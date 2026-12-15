@@ -1646,7 +1646,9 @@ func (c *heldFirstWriteConn) Write(b []byte) (int, error) {
 // negotiates serverVersion, and returns the server's port. The server holds its ServerHello until the ClientHello is in
 // the tuple's TLS tags entry, and the test then puts other's ServerHello tags there, as when another handshake's
 // ServerHello reaches a tuple that doesn't see its ClientHello. With split, the server sends its ServerHello in two
-// TCP segments, split at the offset split returns.
+// TCP segments, split at the offset split returns. Once the ServerHello is parsed, the entry itself must have dropped
+// other's alert: a connection that replaces its tags with the entry's, as it does for a ClientHello random it hasn't
+// seen, doesn't go through merge_tls_info's alert guard.
 func serverHelloAfterOtherHandshake(t *testing.T, tr *Tracer, serverVersion uint16, split func([]byte) int, other netebpf.TLSTags) uint16 {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -1690,6 +1692,12 @@ func serverHelloAfterOtherHandshake(t *testing.T, tr *Tracer, serverVersion uint
 	releaseServer()
 	require.NoError(t, <-handshakeErr)
 	require.Equal(t, serverVersion, tlsConn.ConnectionState().Version)
+	ownCipherSuite := tlsConn.ConnectionState().CipherSuite
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+		require.Equal(ct, ownCipherSuite, view.Info.Cipher_suite)
+	}, 3*time.Second, 100*time.Millisecond, "the ServerHello is not in the TLS tags entry")
+	require.Zero(t, view.Info.Alert_description, "the TLS tags entry kept another handshake's alert after the ServerHello")
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
