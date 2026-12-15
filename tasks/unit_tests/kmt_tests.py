@@ -187,7 +187,7 @@ class TestHostWantsRemoteCache(unittest.TestCase):
 
 class TestCompilerExecBuildbarnToken(unittest.TestCase):
     def setUp(self):
-        env = {k: v for k, v in os.environ.items() if k != "DD_BAZEL_REMOTE_CACHE"}
+        env = {k: v for k, v in os.environ.items() if k not in ("DD_BAZEL_REMOTE_CACHE", "DD_BAZEL_ADMS")}
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.ctx = MagicMock()
         self.cc = compiler.CompilerImage(self.ctx, Arch.local())
@@ -221,6 +221,13 @@ class TestCompilerExecBuildbarnToken(unittest.TestCase):
         self.assertIn("-e DD_BAZEL_REMOTE_CACHE ", self.ctx.run.call_args.args[0])
         self.cc.exec("true", user="dev")
         self.assertNotIn("DD_BAZEL_REMOTE_CACHE", self.ctx.run.call_args.args[0])
+
+    def test_adms_policy_is_forwarded_to_builds(self):
+        os.environ["DD_BAZEL_ADMS"] = "off"
+        self.cc.exec("bazel build //...", user="dev", buildbarn_token=True)
+        self.assertIn("-e DD_BAZEL_ADMS ", self.ctx.run.call_args.args[0])
+        self.cc.exec("true", user="dev")
+        self.assertNotIn("DD_BAZEL_ADMS", self.ctx.run.call_args.args[0])
 
 
 class TestCompilerUser(unittest.TestCase):

@@ -276,6 +276,7 @@ class TestRemoteGrpcServiceConfig(unittest.TestCase):
                 "BAZEL_REAL": str(fake_bazel),
                 "BAZELISK_SKIP_WRAPPER": "true",
                 "DD_BAZEL_REMOTE_CACHE": "off",
+                "DD_BAZEL_ADMS": "off",
             }
             res = subprocess.run(
                 [str(TOOLS_BAZEL), *argv],

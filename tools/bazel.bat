@@ -60,8 +60,9 @@ if defined XDG_CACHE_HOME (
 if defined extra_args (set extra_args=!extra_args! "--remote_grpc_service_config=!_grpc_cfg!") else set extra_args="--remote_grpc_service_config=!_grpc_cfg!"
 set "_grpc_cfg="
 
-:: Local developer remote cache selection (CI selects its own endpoint above).
+:: Local developer remote cache and ADMS mirror selection (CI selects its own config above).
 if not defined CI call :remote_cache_select
+if not defined CI call :adms_select %*
 
 :: Check legacy max path length of 260 characters got lifted, or fail with instructions
 for %%i in ("%~dp0..\.cache") do if defined XDG_CACHE_HOME (set "more_than_260_chars=!XDG_CACHE_HOME!") else set "more_than_260_chars=%%~fi"
@@ -197,6 +198,37 @@ exit /b %errorlevel%
 :remote_cache_reachable
 call :host_reachable remote-cache buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io forever 60
 exit /b !errorlevel!
+
+:: ADMS dependency mirror auto-selection (mirrors adms-select.sh). Policy via
+:: DD_BAZEL_ADMS: auto (default) | on | off. Appends --config=adms to extra_args when enabled.
+:adms_select
+:: An explicit downloader config on the command line, or in an rc file, wins.
+echo %* | findstr /C:"--config=adms" /C:"--downloader_config" >nul && goto :eof
+call :adms_rc_opts_out && goto :eof
+if not defined DD_BAZEL_ADMS set "DD_BAZEL_ADMS=auto"
+if /i "%DD_BAZEL_ADMS%"=="off" goto :eof
+:: The mirror blocks every other host, so a wrong positive result breaks all
+:: downloads: require a non-error response for a path it serves, and only cache
+:: it for 60s. A negative result is cached for 10min since downloading from
+:: upstream works anyway.
+if /i "%DD_BAZEL_ADMS%"=="auto" (
+  call :host_reachable adms depot-read-api-bzl.us1.ddbuild.io 60 600 bcr.bazel.build/bazel_registry.json fail || goto :eof
+) else if /i not "%DD_BAZEL_ADMS%"=="on" (
+  >&2 echo 🔴 Unknown DD_BAZEL_ADMS=%DD_BAZEL_ADMS%, expected auto^|on^|off
+  goto :eof
+)
+if defined extra_args (set "extra_args=!extra_args! --config=adms") else set "extra_args=--config=adms"
+goto :eof
+
+:: True (exit 0) when a user rc file sets its own downloader config. The wrapper
+:: injects --config=adms on the command line, which would otherwise beat it. Only
+:: lines for a plain command count: a named config (`common:foo`) applies only
+:: when selected, and anything after `#` is a comment.
+:adms_rc_opts_out
+for %%R in ("%~dp0..\user.bazelrc" "%USERPROFILE%\.bazelrc") do (
+  if exist "%%~R" findstr /R /C:"^[ 	]*[a-z][a-z-]*[ 	][^#]*--downloader_config" "%%~R" >nul 2>&1 && exit /b 0
+)
+exit /b 1
 
 :: Cached HTTPS reachability probe (mirrors probe.sh).
 :: Usage: call :host_reachable <name> <host> <ok_ttl> <no_ttl> [<path> [fail]]
