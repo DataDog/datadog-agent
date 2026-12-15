@@ -3,8 +3,10 @@ Review of the Agent config schema changes of a PR, posted as a PR comment by CI.
 
 ``dda inv schema.review`` compares the settings and sections of the schemas of
 HEAD with the ones of its merge base (added, removed, renamed and changed
-nodes), and raises warnings about the nodes the PR changes. The report doesn't
-block the PR: errors are enforced by ``dda inv schema.lint``.
+nodes), and raises warnings about the nodes the PR changes. The warnings are
+posted as review comments on the schema lines that raise them, by
+``dda inv schema.post-review-comments``. The report doesn't block the PR: errors
+are enforced by ``dda inv schema.lint``.
 """
 
 from __future__ import annotations
@@ -12,12 +14,15 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass, field
 
 from invoke import task
+from invoke.exceptions import Exit
 
 from tasks.schema.lint import SCHEMA_DIR, walk_nodes
+from tasks.schema.locate import _mapping_entry, locate_composed
 from tasks.schema.merge_schema import resolve_schema
 
 _INTRO = "Changes to the Agent config schemas (`pkg/config/schema/yaml`). This report doesn't block the PR."
@@ -27,6 +32,9 @@ _MAX_UNFOLDED_ROWS = 30
 
 # Values longer than this are named but not shown, like descriptions.
 _MAX_VALUE_LENGTH = 40
+
+# Identifies the review comments of a warning: the comments without it are never edited or deleted.
+_COMMENT_MARKER = "<!-- config-schema-review-warning: {} -->"
 
 
 @dataclass
@@ -39,6 +47,22 @@ class Change:
     head: dict | None = None
     former_path: str = ""
     changed_keys: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ReviewWarning:
+    check: str
+    change: Change
+    message: str
+    # The key of the node the warning is about (description), or None for the node itself.
+    key: str | None = None
+    # The line raising the warning in the PR diff, when the warning is posted as a review comment on it.
+    file: str = ""
+    line: int = 0
+
+    @property
+    def id(self):
+        return f"{self.check}:{self.change.schema}:{self.change.path}"
 
 
 def schema_label(schema_file):
@@ -133,11 +157,74 @@ def warn_new_setting_without_documentation(change):
 
 WARNING_CHECKS = [warn_description_without_public_visibility, warn_new_setting_without_documentation]
 
+# The key whose line a check's review comment goes on. The comment of the other checks goes on the node's own line.
+_WARNING_KEYS = {warn_description_without_public_visibility: "description"}
+
 
 def review_warnings(changes, checks=None):
     """Return the warnings of *checks* (WARNING_CHECKS by default) about the nodes added, renamed or changed."""
     checks = WARNING_CHECKS if checks is None else checks
-    return [w for c in changes if c.kind != "removed" for check in checks for w in check(c)]
+    return [
+        ReviewWarning(check.__name__, c, message, _WARNING_KEYS.get(check))
+        for c in changes
+        if c.kind != "removed"
+        for check in checks
+        for message in check(c)
+    ]
+
+
+def warning_location(warning, schema_dir=SCHEMA_DIR):
+    """Return the ``(file, line)`` of the schema source raising *warning*, or None if it can't be found."""
+    top_file = os.path.join(schema_dir, f"{warning.change.schema}_schema.yaml")
+    if not os.path.isfile(top_file):
+        return None
+    located = locate_composed(top_file, warning.change.path.split("."))
+    if located is None:
+        return None
+    file, key_node, value_node = located
+    entry = _mapping_entry(value_node, warning.key) if warning.key else None
+    if entry is not None:
+        key_node = entry[0]
+    return os.path.normpath(file), key_node.start_mark.line + 1
+
+
+_HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def diff_lines(diff):
+    """Return the lines of the new side of the unified *diff* by file: the lines a review comment can go on."""
+    lines = {}
+    file = None
+    for row in diff.splitlines():
+        if row.startswith("+++ "):
+            file = row[len("+++ b/") :] if row.startswith("+++ b/") else None
+            continue
+        match = _HUNK_HEADER.match(row)
+        if match and file:
+            start, count = int(match.group(1)), int(match.group(2) or 1)
+            lines.setdefault(file, set()).update(range(start, start + count))
+    return lines
+
+
+def anchor_warnings(warnings, changed_lines, schema_dir=SCHEMA_DIR):
+    """Set the file and line of the *warnings* raised by a line of *changed_lines* (file -> set of lines)."""
+    for warning in warnings:
+        location = warning_location(warning, schema_dir)
+        if location and location[1] in changed_lines.get(location[0], ()):
+            warning.file, warning.line = location
+
+
+def review_comment_body(warning):
+    return (
+        f"{_COMMENT_MARKER.format(warning.id)}\n"
+        "> [!WARNING]\n> **Config schema review**: " + "\n> ".join(warning.message.splitlines()) + "\n\n"
+        "Posted by the `config_schema_review` job. It doesn't block the PR, and is deleted once fixed."
+    )
+
+
+def review_comments(warnings):
+    """Return the review comments to post for the *warnings* anchored on a line of the PR diff."""
+    return [{"id": w.id, "path": w.file, "line": w.line, "body": review_comment_body(w)} for w in warnings if w.line]
 
 
 def _value(value):
@@ -194,6 +281,12 @@ def _quote_lines(text):
     return "\n>   ".join(text.splitlines())
 
 
+def _warning_item(warning):
+    if warning.line:
+        return f"`{warning.change.path}`: see the review comment on `{warning.file}` line {warning.line}."
+    return _quote_lines(warning.message)
+
+
 def render_report(changes, warnings, baseline_ref):
     """Return the Markdown review, or an empty string when there is nothing to report."""
     # An added section always comes with the settings it contains, which the linter requires: they are its rows.
@@ -205,7 +298,7 @@ def render_report(changes, warnings, baseline_ref):
     if warnings:
         lines += [
             f"> [!WARNING]\n> {len(warnings)} schema warning{'s' if len(warnings) > 1 else ''}:",
-            *(f"> - {_quote_lines(w)}" for w in warnings),
+            *(f"> - {_warning_item(w)}" for w in warnings),
             "",
         ]
 
@@ -234,12 +327,14 @@ def _extract_schemas(ctx, ref, dest):
 
 
 @task
-def review(ctx, report_file="", baseline_ref=""):
+def review(ctx, report_file="", comments_file="", baseline_ref=""):
     """
     Compares the config schemas of HEAD with the ones of its merge base, and raises warnings about the changed nodes.
 
     The Markdown report is printed and, if --report-file is set, written to that file, which is left empty when there
-    is nothing to report. --baseline-ref overrides the merge base.
+    is nothing to report. --comments-file is set to write, as JSON, the review comments of the warnings raised by a
+    line of the diff with the merge base, for schema.post-review-comments; the report only points to them.
+    --baseline-ref overrides the merge base.
     """
     from tasks.git import get_ancestor
     from tasks.libs.common.git import get_commit_sha, get_current_branch
@@ -257,8 +352,74 @@ def review(ctx, report_file="", baseline_ref=""):
         else:
             changes = compare_schemas(load_schemas(base_dir), load_schemas(SCHEMA_DIR))
 
-    body = render_report(changes, review_warnings(changes), baseline_ref)
+    warnings = review_warnings(changes)
+    if comments_file:
+        diff = ctx.run(f"git diff --no-color --no-ext-diff -U3 {baseline_ref} -- {SCHEMA_DIR}", hide=True).stdout
+        anchor_warnings(warnings, diff_lines(diff))
+        with open(comments_file, "w") as f:
+            json.dump(review_comments(warnings), f, indent=2)
+
+    body = render_report(changes, warnings, baseline_ref)
     print(body or f"No config schema change to report against the merge base {baseline_ref}")
     if report_file:
         with open(report_file, "w") as f:
             f.write(body)
+
+
+@task
+def post_review_comments(_, comments_file, pr_id=0):
+    """
+    Posts the review comments written by schema.review --comments-file on the PR, at $CI_COMMIT_SHA.
+
+    The comment of a warning already posted on the same line is updated, and the comments of the warnings that are
+    gone are deleted. --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
+    """
+    from github import GithubException
+
+    from tasks.libs.ciproviders.github_api import GithubAPI
+
+    with open(comments_file) as f:
+        comments = json.load(f)
+
+    github = GithubAPI()
+    if pr_id:
+        pr = github.get_pr(pr_id)
+    else:
+        prs = list(github.get_pr_for_branch(os.environ["CI_COMMIT_BRANCH"]))
+        if len(prs) != 1:
+            print(f"Expected 1 PR for branch {os.environ['CI_COMMIT_BRANCH']}, found {len(prs)}: no review comment")
+            return
+        pr = prs[0]
+
+    sha = os.environ["CI_COMMIT_SHA"]
+    if pr.head.sha != sha:
+        # The lines are those of this commit: the pipeline of the PR head posts the comments.
+        print(f"The PR head is {pr.head.sha}, not {sha}: no review comment")
+        return
+
+    posted = {}
+    for comment in pr.get_review_comments():
+        match = re.search(_COMMENT_MARKER.format(r"(\S+)"), comment.body or "")
+        if match and comment.in_reply_to_id is None:
+            posted[match.group(1)] = comment
+
+    commit = github.repo.get_commit(sha)
+    failed = 0
+    for comment in comments:
+        old = posted.pop(comment["id"], None)
+        if old and old.path == comment["path"] and old.raw_data.get("line") == comment["line"]:
+            if old.body != comment["body"]:
+                old.edit(comment["body"])
+            continue
+        if old:
+            # Outdated, or on another line now.
+            old.delete()
+        try:
+            pr.create_review_comment(comment["body"], commit, comment["path"], line=comment["line"], side="RIGHT")
+        except GithubException as e:
+            failed += 1
+            print(f"Could not comment on {comment['path']} line {comment['line']}: {e}")
+    for old in posted.values():
+        old.delete()
+    if failed:
+        raise Exit(code=1)
