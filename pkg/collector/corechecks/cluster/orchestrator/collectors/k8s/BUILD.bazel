@@ -11,10 +11,12 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "//pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/registry",
         "//pkg/orchestrator",
         "//pkg/util/log",
+        "@com_github_benbjohnson_clock//:clock",
         "@io_k8s_apimachinery//pkg/runtime/schema",
     ],
 )
@@ -23,7 +25,6 @@ dd_agent_go_test(
     name = "k8s_test",
     srcs = [
         "helpers_test.go",
-        "resource_collector_run_test.go",
         "resource_collector_test.go",
     ],
     embed = [":k8s"],
@@ -42,6 +43,7 @@ dd_agent_go_test(
         "//comp/core/workloadmeta/fx-mock",
         "//comp/core/workloadmeta/mock",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "//pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/registry",
         "//pkg/collector/corechecks/cluster/orchestrator/util",

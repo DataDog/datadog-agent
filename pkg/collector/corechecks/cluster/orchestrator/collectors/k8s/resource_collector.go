@@ -12,14 +12,36 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/benbjohnson/clock"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
+
+// Collector collects one version of a Kubernetes resource. ResourceCollector implements it for every kind of the
+// registry.
+type Collector interface {
+	// Init gets the source of the resources.
+	Init(rcfg *collectors.CollectorRunConfig)
+	// Metadata describes the collector.
+	Metadata() *collectors.CollectorMetadata
+	// Run lists the stored resources and processes them.
+	Run(rcfg *collectors.CollectorRunConfig) (*collectors.CollectorRunResult, error)
+	// List returns the stored resources.
+	List() ([]interface{}, error)
+	// Process processes a list of resources, like the deleted resources that the collector bundle buffers.
+	Process(rcfg *collectors.CollectorRunConfig, list interface{}) (*collectors.CollectorRunResult, error)
+	// Source returns what reports the events of the resources: their informer, which also stores them, or the event
+	// source of resources that are not stored. It is nil before Init, and after Init fails.
+	Source() sources.EventSource
+	// GVR returns the group, version and API resource that the collector watches, which discovery checks.
+	GVR() schema.GroupVersionResource
+}
 
 // ResourceCollector collects one version of a resource of the registry, from its source.
 type ResourceCollector struct {
@@ -28,7 +50,7 @@ type ResourceCollector struct {
 	processor processors.ListProcessor
 	// source reports the events of the resources: their informer, which also stores them, or the event source of
 	// resources that are not stored. It is nil until Init, and after an informer error.
-	source collectors.EventSource
+	source sources.EventSource
 	// initErr is the informer error. The collector then sends nothing.
 	initErr error
 }
@@ -57,22 +79,19 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 	}
 }
 
-// NewResourceCollectorVersions returns the collectors of the built-in resources of the registry, one for each version.
-// API discovery selects custom resources.
-func NewResourceCollectorVersions(d registry.Dependencies) []collectors.CollectorVersions {
-	resources := registry.Resources()
-	versions := make([]collectors.CollectorVersions, 0, len(resources))
-	for _, resource := range resources {
+// NewResourceCollectors returns the collectors of the built-in resources of the registry, one for each version, in the
+// order of the registry. API discovery selects custom resources.
+func NewResourceCollectors(d registry.Dependencies) []Collector {
+	var resourceCollectors []Collector
+	for _, resource := range registry.Resources() {
 		if resource.IsCustomResource() {
 			continue
 		}
-		resourceCollectors := make([]collectors.K8sCollector, 0, len(resource.Versions))
 		for _, version := range resource.Versions {
 			resourceCollectors = append(resourceCollectors, NewResourceCollector(resource, version, d))
 		}
-		versions = append(versions, collectors.NewCollectorVersions(resourceCollectors...))
 	}
-	return versions
+	return resourceCollectors
 }
 
 // GVR returns the group, version and API resource that the collector watches.
@@ -81,7 +100,7 @@ func (c *ResourceCollector) GVR() schema.GroupVersionResource {
 }
 
 // Source returns the informer or the event source of the resource.
-func (c *ResourceCollector) Source() collectors.EventSource {
+func (c *ResourceCollector) Source() sources.EventSource {
 	return c.source
 }
 
@@ -100,6 +119,8 @@ func (c *ResourceCollector) Init(rcfg *collectors.CollectorRunConfig) {
 	c.source = informer
 }
 
+var _ Collector = (*ResourceCollector)(nil)
+
 // Metadata is used to access information about the collector.
 func (c *ResourceCollector) Metadata() *collectors.CollectorMetadata {
 	return c.metadata
@@ -107,6 +128,15 @@ func (c *ResourceCollector) Metadata() *collectors.CollectorMetadata {
 
 // Run lists the stored resources and processes them.
 func (c *ResourceCollector) Run(rcfg *collectors.CollectorRunConfig) (*collectors.CollectorRunResult, error) {
+	list, err := c.List()
+	if err != nil {
+		return nil, err
+	}
+	return c.Process(rcfg, list)
+}
+
+// List returns the stored resources.
+func (c *ResourceCollector) List() ([]interface{}, error) {
 	if c.initErr != nil {
 		return nil, c.initErr
 	}
@@ -122,7 +152,7 @@ func (c *ResourceCollector) Run(rcfg *collectors.CollectorRunConfig) (*collector
 	if maxCount := c.resource.MaxCount; maxCount != nil && len(list) > *maxCount {
 		return nil, collectors.NewListingError(fmt.Errorf("crd collector %s/%s has reached to the limit %d, skipping it", c.metadata.GroupVersion(), c.metadata.Name, *maxCount))
 	}
-	return c.Process(rcfg, list)
+	return list, nil
 }
 
 // Process is used to process the list of resources and return the result. The list is either the content of an
@@ -131,7 +161,7 @@ func (c *ResourceCollector) Process(rcfg *collectors.CollectorRunConfig, list in
 	if c.initErr != nil {
 		return nil, c.initErr
 	}
-	ctx := collectors.NewK8sProcessorContext(rcfg, c.metadata)
+	ctx := NewProcessorContext(rcfg, c.metadata)
 
 	processResult, listed, processed, err := c.processor.Process(ctx, list)
 	if processed == -1 {
@@ -147,4 +177,29 @@ func (c *ResourceCollector) Process(rcfg *collectors.CollectorRunConfig, list in
 		ResourcesListed:    listed,
 		ResourcesProcessed: processed,
 	}, nil
+}
+
+// NewProcessorContext creates the processor context of a run of a collector.
+func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collectors.CollectorMetadata) *processors.K8sProcessorContext {
+	return &processors.K8sProcessorContext{
+		BaseProcessorContext: processors.BaseProcessorContext{
+			Cfg:                 rcfg.Config,
+			MsgGroupID:          rcfg.MsgGroupRef.Inc(),
+			NodeType:            metadata.NodeType,
+			ManifestProducer:    true,
+			ClusterID:           rcfg.ClusterID,
+			Kind:                metadata.Kind,
+			APIVersion:          metadata.GroupVersion(),
+			CollectorGroup:      metadata.Group,
+			CollectorName:       metadata.Name,
+			CollectorTags:       metadata.CollectorTags(),
+			TerminatedResources: rcfg.TerminatedResources,
+			AgentVersion:        rcfg.AgentVersion,
+			Clock:               clock.New(),
+			MaxMessageBytes:     metadata.MaxMessageBytes,
+		},
+		APIClient: rcfg.APIClient,
+		Tagger:    rcfg.Tagger,
+		HostName:  rcfg.HostName,
+	}
 }

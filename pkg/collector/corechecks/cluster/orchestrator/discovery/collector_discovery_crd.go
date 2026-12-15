@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8sDiscovery "k8s.io/client-go/discovery"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
@@ -122,7 +121,7 @@ func (d *DiscoveryCollector) SetCache(cache DiscoveryCache) {
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string) (collectors.K8sCollector, error) {
+func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion string) (k8sCollectors.Collector, error) {
 	collector, err := d.DiscoverCRDResource(resource, groupVersion)
 	if err != nil {
 		return nil, err
@@ -131,7 +130,7 @@ func (d *DiscoveryCollector) VerifyForCRDInventory(resource string, groupVersion
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (collectors.K8sCollector, error) {
+func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (k8sCollectors.Collector, error) {
 	collector, err := d.DiscoverRegularResource(resource, groupVersion, collectorInventory)
 	if err != nil {
 		return nil, err
@@ -140,7 +139,7 @@ func (d *DiscoveryCollector) VerifyForInventory(resource string, groupVersion st
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (collectors.K8sCollector, error) {
+func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion string) (k8sCollectors.Collector, error) {
 	var kind string
 	for _, list := range d.cache.Resources {
 		if list.GroupVersion != groupVersion {
@@ -162,8 +161,8 @@ func (d *DiscoveryCollector) DiscoverCRDResource(resource string, groupVersion s
 }
 
 //nolint:revive // TODO(CAPP) Fix revive linter
-func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (collectors.K8sCollector, error) {
-	var collector collectors.K8sCollector
+func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersion string, collectorInventory *inventory.CollectorInventory) (k8sCollectors.Collector, error) {
+	var collector k8sCollectors.Collector
 	var err error
 
 	if groupVersion == "" {
@@ -179,7 +178,7 @@ func (d *DiscoveryCollector) DiscoverRegularResource(resource string, groupVersi
 
 // isSupportCollector reports whether the API server serves the resource that the collector watches, which is not its
 // own for a collector like the cluster, which watches the nodes.
-func (d *DiscoveryCollector) isSupportCollector(collector collectors.K8sCollector) (collectors.K8sCollector, error) {
+func (d *DiscoveryCollector) isSupportCollector(collector k8sCollectors.Collector) (k8sCollectors.Collector, error) {
 	gvr := collector.GVR()
 	if _, ok := d.cache.CollectorForVersion[CollectorVersion{GroupVersion: gvr.GroupVersion().String(), Kind: gvr.Resource}]; ok {
 		return collector, nil

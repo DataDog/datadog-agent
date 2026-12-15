@@ -60,6 +60,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -636,6 +637,8 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	}
 	collector := MustBuiltinCollector(utilTypes.SecretName, utilTypes.SecretVersion, registry.Dependencies{})
 	collector.Init(rcfg)
+	// Without a source, the collector bundle neither starts nor syncs anything for the collector.
+	assert.Nil(t, collector.Source())
 
 	result, err := collector.Run(rcfg)
 	assert.Error(t, err)
@@ -644,6 +647,17 @@ func TestSecretCollectorFailsClosed(t *testing.T) {
 	result, err = collector.Process(rcfg, []*metav1.PartialObjectMetadata{secret})
 	assert.Error(t, err)
 	assert.Nil(t, result)
+}
+
+// TestResourceCollectorRunWithoutInit checks that a collector without a source fails instead of sending nothing.
+func TestResourceCollectorRunWithoutInit(t *testing.T) {
+	collector := MustBuiltinCollector(utilTypes.DeploymentName, utilTypes.DeploymentVersion, registry.Dependencies{})
+	rcfg := &collectors.CollectorRunConfig{Config: orchestratorconfig.NewDefaultOrchestratorConfig(nil), MsgGroupRef: atomic.NewInt32(0)}
+
+	result, err := collector.Run(rcfg)
+
+	assert.Nil(t, result)
+	assert.EqualError(t, err, "collector apps/v1/deployments has no source: it was not initialized")
 }
 
 // TestClusterCollector checks that the cluster collector aggregates the nodes into one cluster.
@@ -703,6 +717,42 @@ func TestClusterCollector(t *testing.T) {
 				Major:      "1",
 				Minor:      "20",
 				GitVersion: "v1.20.0",
+			}
+		},
+		AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
+			// The cluster aggregates the nodes that the collector watches.
+			type aggregate struct {
+				NodeCount         int32
+				Nodes             []string
+				KubeletVersions   map[string]int32
+				PodCapacity       uint32
+				MemoryCapacity    uint64
+				CPUCapacity       uint64
+				CreationTimestamp int64
+			}
+			cluster := result.Result.MetadataMessages[0].(*model.CollectorCluster).Cluster
+			actual := aggregate{
+				NodeCount:         cluster.NodeCount,
+				KubeletVersions:   cluster.KubeletVersions,
+				PodCapacity:       cluster.PodCapacity,
+				MemoryCapacity:    cluster.MemoryCapacity,
+				CPUCapacity:       cluster.CpuCapacity,
+				CreationTimestamp: cluster.CreationTimestamp,
+			}
+			for _, node := range cluster.NodesInfo {
+				actual.Nodes = append(actual.Nodes, node.Name)
+			}
+			expected := aggregate{
+				NodeCount:         2,
+				Nodes:             []string{"node-1", "node-2"},
+				KubeletVersions:   map[string]int32{"v1.20.0": 2},
+				PodCapacity:       220,
+				MemoryCapacity:    uint64(2 * resourceMemory.Value()),
+				CPUCapacity:       uint64(2 * resourceCPU.MilliValue()),
+				CreationTimestamp: creationTime.Unix(),
+			}
+			if diff := cmp.Diff(expected, actual, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+				t.Errorf("cluster mismatch (-want +got):\n%s", diff)
 			}
 		},
 	}
@@ -785,7 +835,7 @@ func (s *terminatedPodsTestSuite) SetupTest() {
 	// TestPodDeletionSource tests the pod deletion source, so the collector gets a fake event source.
 	s.source = &fakeEventSource{}
 	resource := terminatedPodsResource(s.T())
-	resource.Watch.EventSource = func(*collectors.CollectorRunConfig) collectors.EventSource { return s.source }
+	resource.Watch.EventSource = func(*collectors.CollectorRunConfig) sources.EventSource { return s.source }
 	s.collector = NewResourceCollector(resource, utilTypes.PodVersion, deps)
 
 	orchestratorCfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)

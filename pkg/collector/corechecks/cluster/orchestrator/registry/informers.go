@@ -58,7 +58,7 @@ func unassignedPodInformer(f *collectors.OrchestratorInformerFactory, gvr schema
 
 // podDeletionSource reports the deleted pods without storing the pods, because an informer would store every pod of
 // the cluster.
-func podDeletionSource(rcfg *collectors.CollectorRunConfig) collectors.EventSource {
+func podDeletionSource(rcfg *collectors.CollectorRunConfig) sources.EventSource {
 	return sources.NewPodDeletionSource(rcfg.APIClient.Cl)
 }
 

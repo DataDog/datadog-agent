@@ -17,8 +17,8 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
 
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
+	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -32,7 +32,7 @@ const (
 // APIServerDiscoveryProvider is a discovery provider that selects collectors from
 // the groups and resources exposed by the Kubernetes API server.
 type APIServerDiscoveryProvider struct {
-	result []collectors.K8sCollector
+	result []k8sCollectors.Collector
 	seen   map[string]struct{}
 }
 
@@ -45,7 +45,7 @@ func NewAPIServerDiscoveryProvider() *APIServerDiscoveryProvider {
 }
 
 // Discover returns collectors to enable based on groups and resources exposed by the API server.
-func (p *APIServerDiscoveryProvider) Discover(inventory *inventory.CollectorInventory, groups []*v1.APIGroup, resources []*v1.APIResourceList) ([]collectors.K8sCollector, error) {
+func (p *APIServerDiscoveryProvider) Discover(inventory *inventory.CollectorInventory, groups []*v1.APIGroup, resources []*v1.APIResourceList) ([]k8sCollectors.Collector, error) {
 	if len(resources) == 0 {
 		return nil, errors.New("failed to discover resources from API groups")
 	}
@@ -87,7 +87,7 @@ func GetServerGroupsAndResources() ([]*v1.APIGroup, []*v1.APIResourceList, error
 	return groups, resources, err
 }
 
-func (p *APIServerDiscoveryProvider) addCollector(collector collectors.K8sCollector) {
+func (p *APIServerDiscoveryProvider) addCollector(collector k8sCollectors.Collector) {
 	// Make sure resource collectors are added at most once
 	if _, found := p.seen[collector.Metadata().Name]; found {
 		return

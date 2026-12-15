@@ -5,7 +5,6 @@
 
 //go:build kubeapiserver
 
-// Package sources provides the event sources of the resources that the orchestrator check does not store.
 package sources
 
 import (
@@ -32,10 +31,8 @@ const (
 	backoffResetInterval = 2 * time.Minute
 )
 
-// PodDeletionSource is the event source of the deleted pods. It watches for pod deletion events using the Kubernetes
-// watch API. It uses client-go's RetryWatcher for automatic retry handling and performs client-side
-// filtering to process only deletion events. This ensures complete coverage of all pod
-// deletions regardless of phase, including force-deleted pods.
+// PodDeletionSource is the event source of the deleted pods, which it watches with a RetryWatcher without storing the
+// pods. It filters the deletion events on the client, so it reports every deletion, including forced ones.
 type PodDeletionSource struct {
 	backoff  wait.Backoff
 	client   kubernetes.Interface
@@ -170,7 +167,7 @@ func (w *PodDeletionSource) runWatch(ctx context.Context, resourceVersion string
 	}
 }
 
-// Run runs the pod deletion event watch loop until stopCh is closed or an unhandled error occurs.
+// Run watches the pod deletions, and retries on every error, until stopCh is closed.
 func (w *PodDeletionSource) Run(stopCh <-chan struct{}) {
 	if err := w.watchLoop(wait.ContextForChannel(stopCh)); err != nil && err != context.Canceled {
 		log.Errorf("Watch loop exited with error: %v", err)

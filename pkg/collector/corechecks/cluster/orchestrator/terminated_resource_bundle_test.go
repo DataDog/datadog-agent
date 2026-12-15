@@ -31,6 +31,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -88,12 +89,12 @@ func TestGetResource(t *testing.T) {
 	}
 }
 
-// fakeK8sCollector is a minimal K8sCollector whose Process returns a
+// fakeK8sCollector is a minimal k8s.Collector whose Process returns a
 // fixed result containing manifest messages.
 type fakeK8sCollector struct {
 	metadata      *collectors.CollectorMetadata
 	processResult *collectors.CollectorRunResult
-	source        collectors.EventSource
+	source        sources.EventSource
 }
 
 func (f *fakeK8sCollector) Init(*collectors.CollectorRunConfig) {}
@@ -106,10 +107,11 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Source() collectors.EventSource { return f.source }
+func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
 func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
 	return schema.GroupVersionResource{}
 }
+func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.

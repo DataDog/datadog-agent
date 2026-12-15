@@ -19,6 +19,7 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	k8sProcessors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/k8s"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -26,7 +27,8 @@ import (
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 )
 
-// Resource is an entry of the registry. It describes one kind, for every version that the check collects.
+// Resource is an entry of the registry. It describes one kind, for every version that the check collects: what it is,
+// how its collector watches and processes it, when the check collects it, and what the collector sends.
 type Resource struct {
 	// Group is the API group.
 	Group string
@@ -40,9 +42,17 @@ type Resource struct {
 	Kind string
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
 	NodeType pkgorchestratormodel.NodeType
+
+	// Watch is how the collector receives the resources.
+	Watch Watch
+	// NewProcessor creates the processor of a version. Nil processes the resource as an unstructured object, which only
+	// has a manifest.
+	NewProcessor func(d Dependencies, version string) processors.ListProcessor
+
 	// Enabled reports whether the resource is collected when the check configuration does not select collectors. Nil
 	// means always.
 	Enabled func() bool
+
 	// IgnoreDeletions disables the collection of deleted resources.
 	IgnoreDeletions bool
 	// IgnoreManifestBuffer sends the manifests of each run directly instead of batching them with other collectors.
@@ -52,11 +62,6 @@ type Resource struct {
 	MaxMessageBytes *int
 	// ManifestOnly marks a resource that has a processor but no structured metadata payload.
 	ManifestOnly bool
-	// NewProcessor creates the processor of a version. Nil processes the resource as an unstructured object, which only
-	// has a manifest.
-	NewProcessor func(d Dependencies, version string) processors.ListProcessor
-	// Watch is how the collector receives the resources.
-	Watch Watch
 	// MaxCount, when set, is the maximum number of resources that a run lists. A run that lists more sends nothing.
 	MaxCount *int
 }
@@ -86,7 +91,7 @@ type Dependencies struct {
 type InformerFunc func(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error)
 
 // EventSourceFunc returns the event source of a resource.
-type EventSourceFunc func(rcfg *collectors.CollectorRunConfig) collectors.EventSource
+type EventSourceFunc func(rcfg *collectors.CollectorRunConfig) sources.EventSource
 
 // IsCustomResource reports whether the entry is a custom resource, selected through API discovery.
 func (r Resource) IsCustomResource() bool {
@@ -149,8 +154,8 @@ func Resources() []Resource {
 }
 
 // resource returns a registry entry. The payload type, group, resource name and version identify the kind;
-// orchestrator.K8sCR marks a custom resource. Options add the rest: the processor, the watch, and the setting that
-// enables the kind. An entry without a processor only has a manifest.
+// orchestrator.K8sCR marks a custom resource. Options add the rest: the watch, the processor, the selection and the
+// payload. An entry without a processor only has a manifest.
 func resource(nodeType pkgorchestratormodel.NodeType, group, name, version string, options ...resourceOption) Resource {
 	r := Resource{Group: group, Versions: []string{version}, Resource: name, NodeType: nodeType}
 	// Discovery sets the kind of custom resources.

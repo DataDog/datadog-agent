@@ -29,6 +29,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/inventory"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -55,7 +56,7 @@ var (
 // to easily run them all.
 type CollectorBundle struct {
 	check                 *OrchestratorCheck
-	collectors            []collectors.K8sCollector
+	collectors            []k8s.Collector
 	collectedGroups       map[string]struct{}
 	discoverCollectors    bool
 	discoveryRetrier      *retrier
@@ -177,7 +178,7 @@ func (cb *CollectorBundle) selectCollectors() {
 // mergeCollectors merges the newly selected collectors into the ones selected before, which take precedence. A newly
 // selected collector is dropped when one selected before collects the same group and resource, whatever their
 // versions.
-func (cb *CollectorBundle) mergeCollectors(previous []collectors.K8sCollector) {
+func (cb *CollectorBundle) mergeCollectors(previous []k8s.Collector) {
 	if len(previous) == 0 {
 		return
 	}
@@ -223,7 +224,7 @@ func (cb *CollectorBundle) skipImportingDefaultCollectors() bool {
 //   - <apigroup_and_version>/<collector_name> (e.g. "batch/v1/cronjobs")
 func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bool) {
 	var (
-		collector collectors.K8sCollector
+		collector k8s.Collector
 		err       error
 	)
 
@@ -408,8 +409,7 @@ func (cb *CollectorBundle) Initialize() {
 }
 
 // addEventHandlers adds the event handlers of a collector to its source.
-func (cb *CollectorBundle) addEventHandlers(collector collectors.K8sCollector, source collectors.EventSource) {
-	// add event handlers for terminated resources
+func (cb *CollectorBundle) addEventHandlers(collector k8s.Collector, source sources.EventSource) {
 	if collector.Metadata().SupportsTerminatedResourceCollection {
 		if _, err := source.AddEventHandler(cache.ResourceEventHandlerFuncs{
 			DeleteFunc: cb.terminatedResourceHandler(collector),
@@ -551,7 +551,7 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 		nt := collector.Metadata().NodeType
 		// A collector that stores nothing lists nothing, and would reset the stats of its node type, like the terminated
 		// pods those of the pods.
-		if collector.Source().GetStore() != nil {
+		if source := collector.Source(); source != nil && source.GetStore() != nil {
 			orchestrator.SetCacheStats(result.ResourcesListed, len(result.Result.MetadataMessages), nt)
 		}
 
@@ -618,7 +618,7 @@ func (cb *CollectorBundle) skipResources(groupVersion, resource string) bool {
 	return false
 }
 
-func (cb *CollectorBundle) terminatedResourceHandler(collector collectors.K8sCollector) func(obj interface{}) {
+func (cb *CollectorBundle) terminatedResourceHandler(collector k8s.Collector) func(obj interface{}) {
 	return func(obj interface{}) {
 		cb.terminatedResourceBundle.Add(collector, obj)
 	}
@@ -707,14 +707,14 @@ func newBuiltinCRDConfigs() []builtinCRDConfig {
 }
 
 // getBuiltinCustomResourceCollectors returns the list of builtin custom resource collectors.
-func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []collectors.K8sCollector {
+func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []k8s.Collector {
 	// Check if the CRD collector is present, if not, return an empty list
 	// This is to ensure that we only collect CRs if the CRD collector is present
 	if !cb.hasCRDCollector() {
-		return []collectors.K8sCollector{}
+		return []k8s.Collector{}
 	}
 
-	crCollectors := make([]collectors.K8sCollector, 0, 10)
+	crCollectors := make([]k8s.Collector, 0, 10)
 	for _, builtinCustomResource := range newBuiltinCRDConfigs() {
 		crCollectors = append(crCollectors, cb.collectorsForBuiltinCRD(builtinCustomResource)...)
 	}
@@ -725,7 +725,7 @@ func (cb *CollectorBundle) getBuiltinCustomResourceCollectors() []collectors.K8s
 }
 
 // collectorsForBuiltinCRD returns the list of collectors for a built-in CRD.
-func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtinCRDConfig) []collectors.K8sCollector {
+func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtinCRDConfig) []k8s.Collector {
 	if !builtinCustomResource.enabled {
 		return nil
 	}
@@ -737,7 +737,7 @@ func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtin
 		return nil
 	}
 
-	crCollectors := make([]collectors.K8sCollector, 0, 10)
+	crCollectors := make([]k8s.Collector, 0, 10)
 	crs := cb.collectorDiscovery.List(builtinCustomResource.group, version, builtinCustomResource.kind)
 	for _, c := range crs {
 		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion)
@@ -762,7 +762,7 @@ func (cb *CollectorBundle) hasCRDCollector() bool {
 }
 
 // getTerminatedPodCollector returns the terminated pod collector if the unassigned pod collector is present and the terminated pod collector is stable.
-func (cb *CollectorBundle) getTerminatedPodCollector() collectors.K8sCollector {
+func (cb *CollectorBundle) getTerminatedPodCollector() k8s.Collector {
 	hasUnassignedPodCollector := false
 	hasTerminatedPodCollector := false
 	for _, collector := range cb.collectors {
@@ -790,7 +790,7 @@ func (cb *CollectorBundle) getTerminatedPodCollector() collectors.K8sCollector {
 
 // getHelmReleaseConfigMapCollector returns the Helm release ConfigMap collector if the ConfigMap collector is present and
 // the Helm release ConfigMap collector is stable, which its setting controls.
-func (cb *CollectorBundle) getHelmReleaseConfigMapCollector() collectors.K8sCollector {
+func (cb *CollectorBundle) getHelmReleaseConfigMapCollector() k8s.Collector {
 	hasConfigMapCollector := false
 	for _, collector := range cb.collectors {
 		if collector.Metadata().Name == utilTypes.ConfigMapName {
@@ -820,21 +820,19 @@ func (cb *CollectorBundle) isForbidden(gvr schema.GroupVersionResource) bool {
 }
 
 // filterCRCollectorsByPermission filters collectors based on permissions, keeping only those with sufficient access.
-func filterCRCollectorsByPermission(crCollectors []collectors.K8sCollector, isForbidden func(gvr schema.GroupVersionResource) bool) []collectors.K8sCollector {
-	filteredCollectors := make([]collectors.K8sCollector, 0, len(crCollectors))
+func filterCRCollectorsByPermission(crCollectors []k8s.Collector, isForbidden func(gvr schema.GroupVersionResource) bool) []k8s.Collector {
+	filteredCollectors := make([]k8s.Collector, 0, len(crCollectors))
 	for _, c := range crCollectors {
-		if cr, ok := c.(*k8s.ResourceCollector); ok {
-			if isForbidden(cr.GVR()) {
-				log.Infof("Skipping built-in collector due to insufficient permissions: %s", cr.GVR().String())
-				continue
-			}
-			filteredCollectors = append(filteredCollectors, c)
+		if isForbidden(c.GVR()) {
+			log.Infof("Skipping built-in collector due to insufficient permissions: %s", c.GVR().String())
+			continue
 		}
+		filteredCollectors = append(filteredCollectors, c)
 	}
 	return filteredCollectors
 }
 
 // collectorResourceKey identifies the resource a collector collects, whatever its version.
-func collectorResourceKey(collector collectors.K8sCollector) string {
+func collectorResourceKey(collector k8s.Collector) string {
 	return collector.Metadata().Group + "/" + collector.Metadata().Name
 }

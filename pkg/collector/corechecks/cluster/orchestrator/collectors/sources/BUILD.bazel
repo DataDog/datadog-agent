@@ -3,7 +3,10 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "sources",
-    srcs = ["pod_deletion_source.go"],
+    srcs = [
+        "pod_deletion_source.go",
+        "source.go",
+    ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
     visibility = ["//visibility:public"],
     deps = [
