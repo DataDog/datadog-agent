@@ -218,7 +218,7 @@ class TestWarnDescriptionWithoutPublicVisibility(unittest.TestCase):
             "(datadog.yaml.example and system-probe.yaml.example).\n"
             "  - To make this setting public, add `visibility: public`.\n"
             "  - To leave a note for Agent developers, use the `comment` key instead of `description`.\n"
-            "  - To keep the description without making the setting public yet, ignore this warning.",
+            "  - To keep the description without making the setting public yet, resolve this comment.",
         )
 
 
@@ -344,7 +344,7 @@ class TestReviewComments(unittest.TestCase):
         (comment,) = review.review_comments([on_diff, off_diff, unknown])
         self.assertEqual((comment["id"], comment["path"], comment["line"]), ("check:core:on", "f.yaml", 3))
         self.assertTrue(comment["body"].startswith("<!-- config-schema-review-warning: check:core:on -->\n"))
-        self.assertIn("**Config schema review**: w1", comment["body"])
+        self.assertTrue(comment["body"].endswith("> **Config schema review**: w1"))
 
 
 def posted_comment(warning_id, path, line, body=None, reply=None):

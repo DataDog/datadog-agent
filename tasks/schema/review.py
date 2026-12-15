@@ -138,7 +138,7 @@ def warn_description_without_public_visibility(change):
         "(datadog.yaml.example and system-probe.yaml.example).\n"
         "  - To make this setting public, add `visibility: public`.\n"
         "  - To leave a note for Agent developers, use the `comment` key instead of `description`.\n"
-        "  - To keep the description without making the setting public yet, ignore this warning."
+        "  - To keep the description without making the setting public yet, resolve this comment."
     ]
 
 
@@ -217,8 +217,7 @@ def anchor_warnings(warnings, changed_lines, schema_dir=SCHEMA_DIR):
 def review_comment_body(warning):
     return (
         f"{_COMMENT_MARKER.format(warning.id)}\n"
-        "> [!WARNING]\n> **Config schema review**: " + "\n> ".join(warning.message.splitlines()) + "\n\n"
-        "Posted by the `config_schema_review` job. It doesn't block the PR, and is deleted once fixed."
+        "> [!WARNING]\n> **Config schema review**: " + "\n> ".join(warning.message.splitlines())
     )
 
 
