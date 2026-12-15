@@ -2,6 +2,34 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.2:
+
+7.86.2
+======
+
+.. _Release Notes_7.86.2_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-16
+Pinned to datadog-agent v7.86.2: `CHANGELOG <https://github.com/DataDog/datadog-agent/blob/main/CHANGELOG.rst#7862>`_.
+
+
+.. _Release Notes_7.86.2_New Features:
+
+New Features
+------------
+
+- Add ``admission_controller.auto_instrumentation.excluded_containers`` to
+  add to the built-in APM container exclusion list. The setting defaults to an
+  empty list; ``istio-proxy`` is always excluded.
+  Exact-name matches skip library and tracing configuration injection while
+  preserving Agent connection settings, socket mounts, and standard tags.
+  The comma-separated environment variable is
+  ``DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS``.
+
+
 .. _Release Notes_7.86.1:
 
 7.86.1
