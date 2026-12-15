@@ -1,6 +1,17 @@
+import json
+import os
+import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
+
+from invoke import Context
+from invoke.exceptions import Exit
 
 import tasks.schema.review as review
+
+
+def warning(message, path="a", **fields):
+    return review.ReviewWarning("check", review.Change("added", "core", path, "setting"), message, **fields)
 
 
 def setting(**fields):
@@ -119,9 +130,9 @@ class TestRenderReport(unittest.TestCase):
         self.assertIn("<details>", body)
 
     def test_warnings_only(self):
-        body = review.render_report([], ["core_schema.yaml: [a] w1", "core_schema.yaml: [b] w2"], "abc")
+        body = review.render_report([], [warning("w1"), warning("w2")], "abc")
         self.assertIn("> 2 schema warnings:", body)
-        self.assertIn("> - core_schema.yaml: [a] w1", body)
+        self.assertIn("> - w1", body)
         self.assertIn("No setting or section changes.", body)
 
     def test_backtick_in_value_keeps_the_code_span(self):
@@ -138,7 +149,7 @@ class TestRenderReport(unittest.TestCase):
 
 
 def warnings_between(base, head, checks=None):
-    return review.review_warnings(review.compare_schemas({"core": base}, {"core": head}), checks)
+    return [w.message for w in review.review_warnings(review.compare_schemas({"core": base}, {"core": head}), checks)]
 
 
 def description_warnings_between(base, head):
@@ -213,8 +224,7 @@ class TestWarnDescriptionWithoutPublicVisibility(unittest.TestCase):
 
 class TestWarnNewSettingWithoutDocumentation(unittest.TestCase):
     def warned(self, base, head):
-        changes = review.compare_schemas({"core": base}, {"core": head})
-        return review.review_warnings(changes, [review.warn_new_setting_without_documentation])
+        return warnings_between(base, head, [review.warn_new_setting_without_documentation])
 
     def test_new_setting_without_description_or_comment(self):
         (warning,) = self.warned(schema(), schema(logs=section(a=setting())))
@@ -233,8 +243,182 @@ class TestWarnNewSettingWithoutDocumentation(unittest.TestCase):
 
 class TestRenderWarnings(unittest.TestCase):
     def test_multi_line_warning_stays_in_its_list_item(self):
-        body = review.render_report([], ["first\n  - sub"], "abc")
+        body = review.render_report([], [warning("first\n  - sub")], "abc")
         self.assertIn("> - first\n>     - sub\n", body)
+
+    def test_warning_posted_as_a_review_comment_is_a_pointer(self):
+        body = review.render_report([], [warning("long message", file="f.yaml", line=3)], "abc")
+        self.assertIn("> - `a`: see the review comment on `f.yaml` line 3.", body)
+        self.assertNotIn("long message", body)
+
+
+CORE_SCHEMA = """\
+properties:
+  top:
+    node_type: setting
+    type: boolean
+    default: false
+  logs_config:
+    $ref: logs.yaml
+"""
+
+LOGS_SCHEMA = """\
+node_type: section
+properties:
+  a:
+    node_type: setting
+    type: boolean
+    default: false
+    description: d
+"""
+
+
+class TestWarningLocation(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        for name, content in (("core_schema.yaml", CORE_SCHEMA), ("logs.yaml", LOGS_SCHEMA)):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write(content)
+
+    def locate(self, path, key=None, schema="core"):
+        w = review.ReviewWarning("check", review.Change("added", schema, path, "setting"), "m", key)
+        return review.warning_location(w, self.dir)
+
+    def test_setting_line(self):
+        self.assertEqual(self.locate("top"), (os.path.join(self.dir, "core_schema.yaml"), 2))
+
+    def test_setting_in_a_sub_file(self):
+        self.assertEqual(self.locate("logs_config.a"), (os.path.join(self.dir, "logs.yaml"), 3))
+
+    def test_key_line(self):
+        self.assertEqual(self.locate("logs_config.a", "description"), (os.path.join(self.dir, "logs.yaml"), 7))
+
+    def test_missing_key_falls_back_to_the_setting_line(self):
+        self.assertEqual(self.locate("logs_config.a", "comment"), (os.path.join(self.dir, "logs.yaml"), 3))
+
+    def test_unknown_setting_or_schema(self):
+        self.assertIsNone(self.locate("logs_config.b"))
+        self.assertIsNone(self.locate("a", schema="system-probe"))
+
+
+DIFF = """\
+diff --git a/pkg/a.yaml b/pkg/a.yaml
+--- a/pkg/a.yaml
++++ b/pkg/a.yaml
+@@ -10,2 +10,3 @@ properties:
+   x:
++    y: 1
+   z:
+@@ -40 +41 @@
+-a
++b
+diff --git a/pkg/gone.yaml b/pkg/gone.yaml
+deleted file mode 100644
+--- a/pkg/gone.yaml
++++ /dev/null
+@@ -1,2 +0,0 @@
+-a
+-b
+diff --git a/pkg/empty.yaml b/pkg/empty.yaml
+--- a/pkg/empty.yaml
++++ b/pkg/empty.yaml
+@@ -3 +2,0 @@
+-a
+"""
+
+
+class TestDiffLines(unittest.TestCase):
+    def test_new_side_lines_of_the_hunks(self):
+        self.assertEqual(review.diff_lines(DIFF), {"pkg/a.yaml": {10, 11, 12, 41}, "pkg/empty.yaml": set()})
+
+
+class TestReviewComments(unittest.TestCase):
+    def test_only_warnings_on_a_changed_line_are_posted(self):
+        on_diff, off_diff, unknown = warning("w1", "on"), warning("w2", "off"), warning("w3", "unknown")
+        locations = {"on": ("f.yaml", 3), "off": ("f.yaml", 9)}
+        with patch.object(review, "warning_location", lambda w, _: locations.get(w.change.path)):
+            review.anchor_warnings([on_diff, off_diff, unknown], {"f.yaml": {3, 4}})
+        self.assertEqual((on_diff.file, on_diff.line), ("f.yaml", 3))
+        self.assertEqual([w.line for w in (off_diff, unknown)], [0, 0])
+
+        (comment,) = review.review_comments([on_diff, off_diff, unknown])
+        self.assertEqual((comment["id"], comment["path"], comment["line"]), ("check:core:on", "f.yaml", 3))
+        self.assertTrue(comment["body"].startswith("<!-- config-schema-review-warning: check:core:on -->\n"))
+        self.assertIn("**Config schema review**: w1", comment["body"])
+
+
+def posted_comment(warning_id, path, line, body=None, reply=None):
+    comment = MagicMock(path=path, raw_data={"line": line}, in_reply_to_id=reply)
+    comment.body = body or f"{review._COMMENT_MARKER.format(warning_id)}\nold"
+    return comment
+
+
+class TestPostReviewComments(unittest.TestCase):
+    def post(self, comments, posted, head_sha="sha", pr=None):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(comments, f)
+        pr = pr or MagicMock()
+        pr.head.sha = head_sha
+        pr.get_review_comments.return_value = posted
+        github = MagicMock()
+        github.get_pr.return_value = pr
+        with (
+            patch("tasks.libs.ciproviders.github_api.GithubAPI", return_value=github),
+            patch.dict(os.environ, {"CI_COMMIT_SHA": "sha"}),
+        ):
+            review.post_review_comments(Context(), f.name, pr_id=1)
+        return pr
+
+    def test_new_comment(self):
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "body": "b"}], [])
+        pr.create_review_comment.assert_called_once()
+        self.assertEqual(pr.create_review_comment.call_args.args[2], "f.yaml")
+        self.assertEqual(pr.create_review_comment.call_args.kwargs, {"line": 3, "side": "RIGHT"})
+
+    def test_comment_on_the_same_line_is_updated(self):
+        old = posted_comment("x", "f.yaml", 3)
+        pr = self.post([{"id": "x", "path": "f.yaml", "line": 3, "body": "new"}], [old])
+        old.edit.assert_called_once_with("new")
+        old.delete.assert_not_called()
+        pr.create_review_comment.assert_not_called()
+
+    def test_moved_or_outdated_comment_is_replaced(self):
+        moved, outdated = posted_comment("x", "f.yaml", 3), posted_comment("y", "f.yaml", None)
+        pr = self.post(
+            [
+                {"id": "x", "path": "f.yaml", "line": 4, "body": "b"},
+                {"id": "y", "path": "f.yaml", "line": 5, "body": "b"},
+            ],
+            [moved, outdated],
+        )
+        moved.delete.assert_called_once()
+        outdated.delete.assert_called_once()
+        self.assertEqual(pr.create_review_comment.call_count, 2)
+
+    def test_fixed_warning_comment_is_deleted_and_others_are_left(self):
+        fixed = posted_comment("x", "f.yaml", 3)
+        reply = posted_comment("x", "f.yaml", 3, reply=1)
+        human = posted_comment("", "f.yaml", 3, body="looks good")
+        self.post([], [fixed, reply, human])
+        fixed.delete.assert_called_once()
+        reply.delete.assert_not_called()
+        human.delete.assert_not_called()
+
+    def test_older_pipeline_posts_nothing(self):
+        old = posted_comment("x", "f.yaml", 3)
+        pr = self.post([{"id": "y", "path": "f.yaml", "line": 3, "body": "b"}], [old], head_sha="newer")
+        pr.create_review_comment.assert_not_called()
+        old.delete.assert_not_called()
+
+    def test_failed_comment_fails_the_task_after_the_others(self):
+        from github import GithubException
+
+        pr = MagicMock()
+        pr.create_review_comment.side_effect = GithubException(422, "line not in diff", None)
+        comments = [{"id": i, "path": "f.yaml", "line": 3, "body": "b"} for i in ("x", "y")]
+        with self.assertRaises(Exit):
+            self.post(comments, [], pr=pr)
+        self.assertEqual(pr.create_review_comment.call_count, 2)
 
 
 if __name__ == "__main__":
