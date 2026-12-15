@@ -111,6 +111,35 @@ func TestConnectClusterMergesKubeconfig(t *testing.T) {
 	assert.Equal(t, "other", merged.CurrentContext, "the current context is not changed")
 }
 
+// A same-named entry that differs from the environment's must be an error,
+// not a silent overwrite; a same-named identical one (re-connect) is fine.
+func TestConnectClusterRefusesCollidingEntries(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	kubecfg := filepath.Join(home, "kubeconfig")
+	t.Setenv("KUBECONFIG", kubecfg)
+
+	existing := api.NewConfig()
+	existing.Contexts["dev"] = &api.Context{Cluster: "prod-cluster", AuthInfo: "prod-user"}
+	existing.Clusters["prod-cluster"] = &api.Cluster{Server: "https://prod:6443"}
+	existing.AuthInfos["prod-user"] = &api.AuthInfo{}
+	existing.CurrentContext = "dev"
+	require.NoError(t, os.WriteFile(kubecfg, mustClientcmdBytes(t, existing), 0o600))
+
+	entry := newEnvWithSnapshot(t, "kind", provisioner.RawResources{
+		"kubernetesCluster": []byte(`{"clusterName":"dev","kubeConfig":` + jsonEscaped(t, kubeconfigYAML(t)) + `}`),
+	}, nil)
+	err := connectCluster(entry, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "differs from this environment's")
+
+	// The kubeconfig is untouched — the collision aborted before any write.
+	after, loadErr := clientcmd.LoadFromFile(kubecfg)
+	require.NoError(t, loadErr)
+	assert.Equal(t, "https://prod:6443", after.Clusters["prod-cluster"].Server)
+	assert.NotContains(t, after.Contexts, "kind-kind")
+}
+
 func TestReadHost(t *testing.T) {
 	resources, meta := hostSnapshot("/home/user/.ssh/e2e")
 	entry := newEnvWithSnapshot(t, "ec2-host", resources, meta)
@@ -162,7 +191,8 @@ func TestEnsureSSHInclude(t *testing.T) {
 
 	updated, added = ensureSSHInclude("Host x\n")
 	assert.True(t, added)
-	assert.Contains(t, updated, "Host x\n"+sshIncludeLine+"\n")
+	assert.Contains(t, updated, sshIncludeLine+"\n\nHost x", "the include is inserted in global scope, before the first Host section")
+	assert.True(t, strings.HasPrefix(updated, sshIncludeLine), "the include is inserted in global scope, before the first Host section")
 
 	_, added = ensureSSHInclude("Include ~/.ssh/config.d/*\n")
 	assert.False(t, added, "an existing include of the managed directory is not duplicated")
@@ -175,6 +205,17 @@ func TestEnsureSSHInclude(t *testing.T) {
 	// An absolute-path include of the same directory counts.
 	_, added = ensureSSHInclude(fmt.Sprintf("Include %s\n", filepath.Join(home, ".ssh", "config.d")))
 	assert.False(t, added, "an absolute include of the managed directory counts")
+
+	// An Include inside a Host section does not cover other hosts, so it does
+	// not count — and the new one is inserted before the section.
+	updated, added = ensureSSHInclude("Host github.com\n    Include ~/.ssh/config.d/*\n")
+	assert.True(t, added, "an include inside a Host section is not global scope")
+	assert.True(t, strings.HasPrefix(updated, sshIncludeLine), "the new include lands before the section")
+
+	// The same, with a Match section and a comment header first.
+	updated, added = ensureSSHInclude("# my config\nMatch host *.internal\n    Include ~/.ssh/config.d/*\n")
+	assert.True(t, added)
+	assert.Equal(t, "# my config\n"+sshIncludeLine+"\n\nMatch host *.internal\n    Include ~/.ssh/config.d/*\n", updated)
 }
 
 func TestWriteSSHConfig(t *testing.T) {

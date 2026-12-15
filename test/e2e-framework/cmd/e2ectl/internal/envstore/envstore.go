@@ -40,6 +40,12 @@ type Meta struct {
 	Base      string    `json:"base"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
+	// DriverMeta is opaque driver bookkeeping, decoded by the driver alone;
+	// the core never reads it. Prefer deriving bookkeeping from the snapshot
+	// — the single source of truth — before using this: it exists for the
+	// window between a step succeeding and the snapshot being written, when
+	// teardown must still find what the step created.
+	DriverMeta json.RawMessage `json:"driver_meta,omitempty"`
 }
 
 // Entry is a stored environment.

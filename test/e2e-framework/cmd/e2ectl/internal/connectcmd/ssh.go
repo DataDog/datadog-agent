@@ -109,29 +109,56 @@ func upsertSSHBlock(content, env, block string) (string, error) {
 	return content[:start] + block + content[stop:], nil
 }
 
-// ensureSSHInclude appends the managed-entries Include line unless an existing
-// Include already covers the managed directory itself — a narrower include
-// (`~/.ssh/config.d/work/*`) does NOT cover `~/.ssh/config.d/e2ectl`, so only
-// an include resolving to the managed directory (with or without a `/*`
-// glob) counts. It returns the updated content and whether the line was
-// added.
+// ensureSSHInclude makes sure a global-scope Include covers the managed
+// directory, and returns the updated content and whether it changed.
+//
+// ssh_config has no block end: a Host or Match line opens a section that runs
+// until the next Host or Match line, so the lines before the first section
+// are the only global scope. An Include inside a section does not cover other
+// hosts, so it never counts here — and a new line is inserted before the
+// first section, never appended after one. A narrower include
+// (`~/.ssh/config.d/work/*`) does not cover `~/.ssh/config.d/e2ectl` either:
+// only an argument resolving to the managed directory (with or without a
+// trailing `/*` glob) counts.
 func ensureSSHInclude(content string) (string, bool) {
-	for _, line := range strings.Split(content, "\n") {
+	lines := strings.Split(content, "\n")
+	covered := false
+	firstSection := len(lines)
+	for i, line := range lines {
 		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[0] != "Include" {
+		if len(fields) == 0 {
 			continue
 		}
-		for _, arg := range fields[1:] {
-			if includeCoversManagedDir(arg) {
-				return content, false
+		switch strings.ToLower(fields[0]) {
+		case "host", "match":
+			firstSection = min(firstSection, i)
+		case "include":
+			if i < firstSection { // global scope only
+				for _, arg := range fields[1:] {
+					if includeCoversManagedDir(arg) {
+						covered = true
+					}
+				}
 			}
 		}
+	}
+	if covered {
+		return content, false
 	}
 	sep := ""
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		sep = "\n"
 	}
-	return content + sep + sshIncludeLine + "\n", true
+	// No Host/Match section: the end of the file is still global scope.
+	if firstSection == len(lines) {
+		return content + sep + sshIncludeLine + "\n", true
+	}
+	prefix := strings.Join(lines[:firstSection], "\n")
+	rest := strings.Join(lines[firstSection:], "\n")
+	if prefix != "" {
+		prefix += "\n"
+	}
+	return prefix + sshIncludeLine + "\n\n" + rest, true
 }
 
 // includeCoversManagedDir reports whether one Include argument covers the

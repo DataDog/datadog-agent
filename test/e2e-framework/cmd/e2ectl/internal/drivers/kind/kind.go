@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	kindconfig "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/kind"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/config"
@@ -37,11 +38,32 @@ func (d *Driver) Decode(section []byte, path string) (kindconfig.Config, error) 
 	return kindconfig.Decode(section, path)
 }
 
+// clusterBookkeeping is the kind driver's DriverMeta: it records that e2ectl
+// itself created the cluster, so teardown never deletes a cluster that merely
+// shares the environment's name (e.g. one created before e2ectl, whose name
+// collision made `kind create` fail in the first place).
+type clusterBookkeeping struct {
+	KindClusterCreated bool `json:"kindClusterCreated"`
+}
+
 // Start creates the kind cluster (named after the environment) and writes the
 // snapshot: the single source of truth every later command re-attaches from.
 func (d *Driver) Start(params kindconfig.Config, _ *config.File, entry envstore.Entry, store *envstore.Store) error {
 	if err := createCluster(entry, params); err != nil {
 		return fmt.Errorf("creating kind cluster: %w", err)
+	}
+	// Record ownership immediately: a failure between here and the snapshot
+	// must leave teardown able to delete the cluster e2ectl created — and
+	// only that one.
+	bookkeeping, err := json.Marshal(clusterBookkeeping{KindClusterCreated: true})
+	if err != nil {
+		return err
+	}
+	meta := entry.Meta
+	meta.DriverMeta = bookkeeping
+	entry.Meta = meta
+	if err := store.UpdateMeta(entry); err != nil {
+		return err
 	}
 
 	kubeconfig, err := os.ReadFile(entry.KubeconfigPath())
@@ -58,7 +80,7 @@ func (d *Driver) Start(params kindconfig.Config, _ *config.File, entry envstore.
 	}
 	resources := provisioner.RawResources{"kubernetesCluster": clusterKey}
 
-	meta := entry.Meta
+	meta = entry.Meta
 	meta.Status = envstore.StatusReady
 	if err := provisioner.WriteSnapshotFile(entry.SnapshotPath(), resources, map[string]any{
 		"source": "e2ectl-kind",
@@ -69,21 +91,28 @@ func (d *Driver) Start(params kindconfig.Config, _ *config.File, entry envstore.
 	return store.UpdateMeta(entry)
 }
 
-// Stop tears the environment down. The cluster name is derived from the
-// snapshot (the single source of truth), so no driver bookkeeping lives in
-// the meta.
+// Stop tears the environment down. The cluster to delete is derived from the
+// snapshot (the single source of truth); the DriverMeta covers only the
+// window between the cluster's creation and the snapshot's writing.
 func (d *Driver) Stop(_ *config.File, entry envstore.Entry, store *envstore.Store) error {
 	var cluster struct {
 		ClusterName string `json:"clusterName"`
 	}
 	if err := provisioner.ReadSnapshotResource(entry.SnapshotPath(), "kubernetesCluster", &cluster); err != nil {
-		// Half-created environment: no snapshot was ever written, but a
-		// cluster may still exist — creation is deterministic, so the cluster
-		// is named after the environment. Best-effort delete (creation may
-		// have failed before the cluster existed), then always remove the
-		// entry: a failed start must be recoverable with plain `stop`.
-		if delErr := deleteKindCluster(entry.Name); delErr != nil {
-			fmt.Fprintf(os.Stderr, "warning: a kind cluster named %q may remain (delete it manually if it exists): %v\n", entry.Name, delErr)
+		// No snapshot: the start failed before one was written. Delete the
+		// cluster only if e2ectl itself created it (recorded right after
+		// creation) — a pre-existing cluster that merely shares the
+		// environment's name (and made `kind create` fail) must survive
+		// `stop`. The entry is always removed: a failed start must be
+		// recoverable with plain `stop`.
+		var bookkeeping clusterBookkeeping
+		_ = json.Unmarshal(entry.Meta.DriverMeta, &bookkeeping)
+		if bookkeeping.KindClusterCreated {
+			if delErr := deleteKindCluster(entry.Name); delErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: the kind cluster %q may remain (delete it manually): %v\n", entry.Name, delErr)
+			}
+		} else if nameTaken(entry.Name) {
+			fmt.Fprintf(os.Stderr, "note: a kind cluster named %q exists but e2ectl did not create it; it was left alone\n", entry.Name)
 		}
 		return store.Delete(entry.Name)
 	}
@@ -93,6 +122,21 @@ func (d *Driver) Stop(_ *config.File, entry envstore.Entry, store *envstore.Stor
 		}
 	}
 	return store.Delete(entry.Name)
+}
+
+// nameTaken reports whether `kind get clusters` lists a cluster with this
+// name — used only to make the pre-existing-cluster note honest.
+func nameTaken(name string) bool {
+	out, err := exec.Command("kind", "get", "clusters").Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // deleteKindCluster removes a kind cluster by its deterministic name.

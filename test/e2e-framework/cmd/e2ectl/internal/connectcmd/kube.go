@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/envstore"
@@ -59,7 +60,7 @@ func connectCluster(entry envstore.Entry, printOnly bool) error {
 	if err := writeFileAtomic(entry.KubeconfigPath(), data); err != nil {
 		return err
 	}
-	if err := mergeKubeconfig(dest, cfg); err != nil {
+	if err := mergeKubeconfig(dest, entry.Name, cfg); err != nil {
 		return err
 	}
 	fmt.Printf("wrote the kubeconfig (context %q) to %s\n", entry.Name, entry.KubeconfigPath())
@@ -115,8 +116,12 @@ func kubeconfigDestination() (string, error) {
 
 // mergeKubeconfig adds src's cluster, user and context entries to the
 // kubeconfig at destPath without touching anything else and without changing
-// its current context.
-func mergeKubeconfig(destPath string, src *api.Config) error {
+// its current context. A same-named entry that differs from ours is an
+// honest error rather than a silent overwrite: a context the operator named
+// like the environment (e.g. "prod") must not be redirected by connect.
+// Re-connecting the same environment is idempotent: identical entries are
+// rewritten with the same values.
+func mergeKubeconfig(destPath string, env string, src *api.Config) error {
 	dest := api.NewConfig()
 	if data, err := os.ReadFile(destPath); err == nil {
 		dest, err = clientcmd.Load(data)
@@ -127,12 +132,21 @@ func mergeKubeconfig(destPath string, src *api.Config) error {
 		return err
 	}
 	for name, cluster := range src.Clusters {
+		if existing, ok := dest.Clusters[name]; ok && !reflect.DeepEqual(existing, cluster) {
+			return collisionError(destPath, "cluster", name)
+		}
 		dest.Clusters[name] = cluster
 	}
 	for name, auth := range src.AuthInfos {
+		if existing, ok := dest.AuthInfos[name]; ok && !reflect.DeepEqual(existing, auth) {
+			return collisionError(destPath, "user", name)
+		}
 		dest.AuthInfos[name] = auth
 	}
 	for name, context := range src.Contexts {
+		if existing, ok := dest.Contexts[name]; ok && !reflect.DeepEqual(existing, context) {
+			return collisionError(destPath, "context", name)
+		}
 		dest.Contexts[name] = context
 	}
 	data, err := clientcmd.Write(*dest)
@@ -140,6 +154,10 @@ func mergeKubeconfig(destPath string, src *api.Config) error {
 		return err
 	}
 	return writeFileAtomic(destPath, data)
+}
+
+func collisionError(destPath, kind, name string) error {
+	return fmt.Errorf("%s already has a %s named %q that differs from this environment's; remove it or use another environment name (nothing was written)", destPath, kind, name)
 }
 
 // writeFileAtomic writes data through a temp file in the same directory and a
