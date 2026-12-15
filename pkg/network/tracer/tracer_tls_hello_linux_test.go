@@ -953,6 +953,10 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 	// handshake_failure, so only the record length keeps it from being read as a rejection.
 	encryptedAlert := append([]byte{tlsContentAlert, 0x03, 0x03, 0x00, 0x1a, tlsAlertLevelFatal, tlsAlertHandshakeFailure}, make([]byte, 0x1a-2)...)
 	tls12Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS12})
+	// A TLS 1.2 ServerHello with an empty session_id, in two segments split after the session_id.
+	tls12ServerHello := serverHelloWithVersions(tls.VersionTLS12, 0, tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)
+	const cipherSuiteOffset = 5 + 4 + 2 + 32 + 1 // record header, handshake header, legacy_version, random, session_id length
+	splitServerHello := [2][]byte{tls12ServerHello[:cipherSuiteOffset], tls12ServerHello[cipherSuiteOffset:]}
 	alertTag := func(description byte) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
 
 	// expectAlert checks that the connection is classified as TLS with the alert tag for description, or with no
@@ -1029,6 +1033,13 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		{
 			name:     "Alert-After-ServerHello",
 			run:      records(tls12Hello, serverHelloRecord(false), alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
+			validate: expectAlert(0),
+		},
+		{
+			// The ServerHello is split before its cipher suite, so it publishes neither a version nor a cipher suite,
+			// but the client's alert still follows a ServerHello.
+			name:     "Alert-After-Split-ServerHello",
+			run:      records(tls12Hello, splitServerHello[0], splitServerHello[1], alertRecord(tlsAlertLevelFatal, tlsAlertHandshakeFailure)),
 			validate: expectAlert(0),
 		},
 		{

@@ -257,9 +257,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
             unmark_as_fully_classified(protocol_stack);
         }
         if (tls_hdr.content_type == TLS_ALERT) {
-            tls_info_t *alert_tags = __get_tls_enhanced_tags(&normalized_tup);
-            if (alert_tags) {
-                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_tags);
+            tls_info_wrapper_t *alert_wrapper = __get_tls_enhanced_tags_wrapper(&normalized_tup);
+            if (alert_wrapper) {
+                parse_tls_alert(skb, classification_ctx->skb_info.data_off + sizeof(tls_record_header_t), classification_ctx->skb_info.data_end, &tls_hdr, alert_wrapper);
             }
             return;
         }

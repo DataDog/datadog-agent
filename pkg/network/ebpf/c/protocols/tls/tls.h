@@ -237,11 +237,11 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
 // Reference: RFC 8446 Section 6, https://tools.ietf.org/html/rfc8446#section-6
 // Only plaintext alerts are read: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them longer than 2 bytes,
 // and TLS 1.3 sends them as application data. offset points at the alert, after the record header.
-static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_t *tags) {
+static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_wrapper_t *wrapper) {
     if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
         return;
     }
-    if (tags->chosen_version != 0 || tags->cipher_suite != 0 || tags->alert_description != 0) {
+    if (wrapper->server_hello_seen || wrapper->info.alert_description != 0) {
         return;
     }
     __u8 alert[TLS_ALERT_LENGTH];
@@ -252,7 +252,7 @@ static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset,
     if (alert[0] != TLS_ALERT_LEVEL_FATAL || alert[1] == 0) {
         return;
     }
-    tags->alert_description = alert[1];
+    wrapper->info.alert_description = alert[1];
     increment_telemetry_count(tls_alert_before_server_hello);
 }
 
@@ -792,8 +792,9 @@ static __always_inline void count_tls_hello_status(tls_hello_status_t status) {
 // A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
 // connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
 // HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello overwrites the version,
-// cipher suite and key exchange group. resume is filled if a ClientHello continues in the next segment and its parse
-// can resume there; the outcome is then counted once that segment is parsed.
+// cipher suite and key exchange group, and marks the handshake as past its ServerHello. resume is filled if a
+// ClientHello continues in the next segment and its parse can resume there; the outcome is then counted once that
+// segment is parsed.
 static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
@@ -835,6 +836,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->info.offered_versions = 0;
             wrapper->info.key_exchange_group = 0;
             wrapper->info.alert_description = 0;
+            wrapper->server_hello_seen = 0;
             wrapper->client_random = client_random;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
@@ -849,6 +851,10 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         }
     } else {
         status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info);
+        // A hello that stops early is still a ServerHello; one with lengths that don't add up isn't.
+        if (status != TLS_HELLO_MALFORMED) {
+            wrapper->server_hello_seen = 1;
+        }
     }
     count_tls_hello_status(status);
 }

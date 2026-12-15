@@ -122,10 +122,11 @@ type TLSTags struct {
 	Key_exchange_group uint16
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated           uint64
+	Client_random     uint32
+	Info              TLSTags
+	Server_hello_seen uint8
+	Pad_cgo_0         [3]byte
 }
 type CertItem struct {
 	Timestamp uint64

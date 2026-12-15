@@ -49,6 +49,10 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // Set once a ServerHello of this handshake has been seen, even one whose parse stopped before its version (split
+    // across segments, or past the extension limit), so a later alert isn't read as a rejected ClientHello. Fills
+    // tail padding.
+    __u8 server_hello_seen;
 } tls_info_wrapper_t;
 
 // What a ClientHello parse resumes in the next segment
