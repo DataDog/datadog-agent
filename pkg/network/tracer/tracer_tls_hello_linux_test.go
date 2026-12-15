@@ -1358,6 +1358,14 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:  &helloParsedCounter,
 		},
 		{
+			// The walk goes on past supported_versions and supported_groups, so a malformed extension after them, whose
+			// length runs past the end of the extensions, makes the whole hello malformed: nothing is reported.
+			name:     "Malformed-Extension-After-Supported-Versions-And-Groups",
+			run:      raw(clientHelloWithEncodedExtensions(supportedVersions, supportedGroups(x25519MLKEM768), []byte{0xfe, 0x01, 0x00, 0xff})),
+			validate: expectOffered(nil, 0, false),
+			outcome:  &helloMalformedCounter,
+		},
+		{
 			// The list continues in the next packet, so none of its groups is reported, not even the first one, which
 			// is in this packet. The versions, read before it, are.
 			name: "Split-Inside-Supported-Groups",
