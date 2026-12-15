@@ -435,8 +435,8 @@ impl std::error::Error for BoundedCallError {
 }
 
 /// A read failure that may clear on its own: a [`crate::stop::bounded`] failure, a timed-out,
-/// interrupted, or `WouldBlock` I/O error, or a Windows sharing/lock violation. Bad files stay
-/// invalid entries.
+/// interrupted, `WouldBlock`, or stale network file handle I/O error, or a Windows sharing/lock
+/// violation. Bad files stay invalid entries.
 fn is_transient_read_error(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {
         cause.downcast_ref::<BoundedCallError>().is_some()
@@ -449,7 +449,10 @@ fn is_transient_read_error(err: &anyhow::Error) -> bool {
 fn is_transient_io_error(err: &io::Error) -> bool {
     matches!(
         err.kind(),
-        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+        ErrorKind::TimedOut
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::StaleNetworkFileHandle
     ) || is_sharing_violation(err)
 }
 
@@ -785,6 +788,7 @@ mod tests {
             ErrorKind::TimedOut,
             ErrorKind::Interrupted,
             ErrorKind::WouldBlock,
+            ErrorKind::StaleNetworkFileHandle,
         ] {
             let err: anyhow::Error = io::Error::new(kind, "transient").into();
             assert!(
