@@ -164,6 +164,21 @@ func (s *openShiftTestSuite) TestOpenShiftConfig() {
 	assertFileMeta(s.T(), want, api.TLSCertFile)
 }
 
+// TestControllerManagerFlags checks that the node reports several feature gates
+// and several entries of --controllers, * among them, which the
+// kube-controller-manager operator passes one flag per value.
+func (s *openShiftTestSuite) TestControllerManagerFlags() {
+	_, node := s.loadControlPlaneNode()
+	kcm := node.Components.KubeControllerManager
+	require.NotNil(s.T(), kcm, "kube-controller-manager missing from the node configuration")
+	if assert.NotNil(s.T(), kcm.FeatureGates) {
+		assert.Greater(s.T(), strings.Count(*kcm.FeatureGates, "="), 1, *kcm.FeatureGates)
+	}
+	controllers := strings.Split(kcm.SkippedFlags["--controllers"], ",")
+	assert.Contains(s.T(), controllers, "*")
+	assert.Greater(s.T(), len(controllers), 1, controllers)
+}
+
 // processIDs returns the PIDs of the processes of the node whose command line
 // starts with prefix, a basic regular expression, as /proc of the node lists
 // them in the security-agent container of pod.
