@@ -44,7 +44,7 @@ func New(cfg Config) (Pinger, error) {
 // or a raw socket
 func (p *LinuxPinger) Ping(ctx context.Context, host string) (*Result, error) {
 	if !p.cfg.UseRawSocket {
-		return RunPingContext(ctx, &p.cfg, host)
+		return RunPing(ctx, &p.cfg, host)
 	}
 
 	return getPing(ctx, p.sysprobeClient, clientID, host, p.cfg.Count, p.cfg.Interval, p.cfg.Timeout)

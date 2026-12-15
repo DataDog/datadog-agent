@@ -7,6 +7,8 @@
   - !reference [.on_e2e_infra_changes]
   - changes:
       paths:
+        - test/e2e-framework/components/datadog/apps/sbomtargets/**/*
+        - test/e2e-framework/scenarios/aws/kubeadm/**/*
         - test/fakeintake/aggregator/sbomAggregator.go
         - test/new-e2e/tests/sbom/**/*
       compare_to: $COMPARE_TO_BRANCH
