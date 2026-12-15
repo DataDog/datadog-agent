@@ -889,6 +889,7 @@ func TestWaitForRotationDrain(t *testing.T) {
 }
 
 func TestForwardMessagesMessageTagsAliasEncodedTags(t *testing.T) {
+	configmock.New(t).SetInTest("logs_config.quota_enforcement.enabled", true)
 	source := sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Tags: []string{"env:prod"}})
 	dec := decoder.NewMockDecoder()
 	outputChan := make(chan *message.Message, 1)
@@ -912,6 +913,31 @@ func TestForwardMessagesMessageTagsAliasEncodedTags(t *testing.T) {
 	require.NoError(t, message.CheckTagSnapshot(msg.Origin))
 	_, msgTags, _ := msg.Origin.TagSnapshot()
 	require.Equal(t, []string{"stream:stdout"}, msgTags)
+}
+
+func TestForwardMessagesWithoutSnapshotWhenQuotaEnforcementDisabled(t *testing.T) {
+	configmock.New(t)
+	source := sources.NewLogSource("", &config.LogsConfig{Type: config.FileType, Tags: []string{"env:prod"}})
+	dec := decoder.NewMockDecoder()
+	outputChan := make(chan *message.Message, 1)
+	tailer := NewTailer(&TailerOptions{
+		OutputChan:      outputChan,
+		File:            NewFile("/tmp/x.log", source, false),
+		Decoder:         dec,
+		Info:            status.NewInfoRegistry(),
+		CapacityMonitor: metrics.NewNoopPipelineMonitor("").GetCapacityMonitor("", ""),
+		Registry:        auditor.NewMockRegistry(),
+		FileOpener:      opener.NewFileOpener(),
+	})
+	dec.OutputChan() <- message.NewMessageWithParsingExtra([]byte("hello"), nil, message.StatusInfo, 0,
+		message.ParsingExtra{Tags: []string{"stream:stdout"}})
+	close(dec.OutputChan())
+	tailer.forwardMessages()
+
+	msg := <-outputChan
+	_, _, ok := msg.Origin.TagSnapshot()
+	require.False(t, ok)
+	require.Equal(t, []string{"stream:stdout", "env:prod"}, msg.Origin.Tags())
 }
 
 func TestAdaptiveSamplerFileCheckpoint(t *testing.T) {

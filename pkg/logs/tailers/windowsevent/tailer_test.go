@@ -22,6 +22,7 @@ import (
 
 	logconfig "github.com/DataDog/datadog-agent/comp/logs/agent/config"
 	auditormock "github.com/DataDog/datadog-agent/comp/logs/auditor/mock"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
@@ -68,6 +69,7 @@ func (s *ReadEventsSuite) SetupSuite() {
 }
 
 func (s *ReadEventsSuite) SetupTest() {
+	configmock.New(s.T()).SetInTest("logs_config.quota_enforcement.enabled", true)
 	err := s.ti.InstallChannel(s.channelPath)
 	s.Require().NoError(err)
 	s.T().Cleanup(func() {

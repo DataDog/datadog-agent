@@ -295,6 +295,11 @@ func UnreliableMountDrainTimeout(coreConfig pkgconfigmodel.Reader) time.Duration
 	return timeout
 }
 
+// QuotaEnforcementEnabled returns whether log quota enforcement is enabled.
+func QuotaEnforcementEnabled(coreConfig pkgconfigmodel.Reader) bool {
+	return coreConfig.GetBool("logs_config.quota_enforcement.enabled")
+}
+
 func buildTCPEndpoints(coreConfig pkgconfigmodel.Reader, logsConfig *LogsConfigKeys, registerCallback bool) (*Endpoints, error) {
 	useProto := logsConfig.devModeUseProto()
 	main := newTCPEndpoint(logsConfig, registerCallback)
