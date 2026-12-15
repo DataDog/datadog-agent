@@ -13,10 +13,22 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
+	"github.com/DataDog/datadog-agent/pkg/eventmonitor"
 	"github.com/DataDog/datadog-agent/pkg/process/procutil"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	ddos "github.com/DataDog/datadog-agent/pkg/util/os"
 )
+
+// NewDirectSenderConsumer creates the direct sender consumer and returns it for event monitor registration
+func NewDirectSenderConsumer(em EventConsumerRegistry, log log.Component, sysprobeconfig sysprobeconfig.Component) (eventmonitor.EventConsumer, error) {
+	dsc := newDirectSenderConsumer(log, sysprobeconfig)
+	err := em.AddEventConsumerHandler(dsc)
+	if err != nil {
+		return nil, err
+	}
+	directSenderConsumerInstance.Store(dsc)
+	return dsc, nil
+}
 
 type directSenderConsumer struct {
 	log       log.Component
