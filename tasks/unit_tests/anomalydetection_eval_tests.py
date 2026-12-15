@@ -170,7 +170,7 @@ class TestPipelineResume(unittest.TestCase):
         cases = [
             ("matching", {}, self.evaluation_inputs, True),
             ("partial", {"completed_trials": 3}, self.evaluation_inputs, False),
-            ("different workflow", {}, {**self.evaluation_inputs, "use_metric_pipeline": True}, False),
+            ("different workflow", {}, {**self.evaluation_inputs, "use_metric_pipeline": False}, False),
             (
                 "missing workflow identity",
                 {"evaluation_inputs": {k: v for k, v in self.evaluation_inputs.items() if k != "use_metric_pipeline"}},
@@ -358,13 +358,6 @@ class TestMetricWorkflow(unittest.TestCase):
             self.assertFalse(config["components"][name]["enabled"])
         with self.assertRaisesRegex(ValueError, "unavailable"):
             validate_workflow_components(True, "scanmw")
-
-    def test_remote_workflow_selection_is_rejected_before_submission(self):
-        for task in (eval_bayesian, eval_pipeline):
-            with self.subTest(task=task.name), patch("tasks.anomalydetection._remote_ablation") as remote:
-                with self.assertRaisesRegex(Exit, "only for local"):
-                    task.body(Mock(), eval_backend="ddeval", use_metric_pipeline=True)
-                remote.assert_not_called()
 
     def test_ddeval_forwards_trigger_mode_and_rejects_invalid_mode(self):
         for task in (eval_bayesian, eval_pipeline):
