@@ -50,11 +50,17 @@ config_schema_review_commenter:
         exit 0 ;
       fi
     # Review comments first: the summary gets the full text of the warnings whose comment can't be posted.
+    - COMMENTS_STATUS=0
     - dda inv -- -e schema.post-review-comments --comments-file=config-schema-review-comments.json
-        --report-file=config-schema-review.md || COMMENTS_FAILED=1
+        --report-file=config-schema-review.md || COMMENTS_STATUS=$?
+    # 3 (STALE_PIPELINE_EXIT_CODE in tasks/schema/review.py): the PR head is a newer commit, whose pipeline comments.
+    - if [ "$COMMENTS_STATUS" -eq 3 ]; then
+        echo "The PR head is a newer commit, leaving the PR comments as is" ;
+        exit 0 ;
+      fi
     - if [ ! -s config-schema-review.md ]; then
         dda inv -- -e github.pr-commenter --title="Config schema review" --force-delete ;
       else
         dda inv -- -e github.pr-commenter --title="Config schema review" --body-file=config-schema-review.md ;
       fi
-    - exit "${COMMENTS_FAILED:-0}"
+    - exit "$COMMENTS_STATUS"
