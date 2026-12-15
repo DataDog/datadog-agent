@@ -111,6 +111,7 @@ func TestStreamTailer_OnDoneCallbackFires(t *testing.T) {
 }
 
 func TestStreamTailer_Unstructured_SourceHostTag(t *testing.T) {
+	configmock.New(t).SetInTest("logs_config.quota_enforcement.enabled", true)
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()
 

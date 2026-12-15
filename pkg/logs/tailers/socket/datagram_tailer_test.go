@@ -77,6 +77,7 @@ func TestDatagramTailer_Syslog_EndToEnd(t *testing.T) {
 func TestDatagramTailer_Syslog_SourceHostTag(t *testing.T) {
 	mockConfig := configmock.New(t)
 	mockConfig.BindEnvAndSetDefault("logs_config.use_sourcehost_tag", true)
+	mockConfig.SetInTest("logs_config.quota_enforcement.enabled", true)
 
 	serverConn, serverAddr := newTestUDPConn(t)
 	defer serverConn.Close()

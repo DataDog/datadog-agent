@@ -30,6 +30,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/kubelet"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
+	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/decoder"
 	"github.com/DataDog/datadog-agent/pkg/logs/internal/tag"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
@@ -89,7 +90,7 @@ type Tailer struct {
 	unsafeLogReader func(context.Context, time.Time) (io.ReadCloser, error)
 	Source          *sources.LogSource
 	tagProvider     tag.Provider
-	tagSnapshots    message.TagSnapshotter
+	tagSnapshots    *message.TagSnapshotter
 
 	readTimeout   time.Duration
 	sleepDuration time.Duration
@@ -156,6 +157,7 @@ func NewAPITailer(
 		decoder:            decoder.NewDecoderWithFraming(sources.NewReplaceableSource(source), dockerstream.New(containerID), framer.DockerStream, nil, status.NewInfoRegistry()),
 		Source:             source,
 		tagProvider:        tag.NewProvider(types.NewEntityID(types.ContainerID, containerID), tagger),
+		tagSnapshots:       message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		unsafeLogReader:    newAPILogReader(client, podNamespace, podName, containerName),
 		readTimeout:        readTimeout,
 		sleepDuration:      defaultSleepDuration,
@@ -188,6 +190,7 @@ func NewDockerTailer(
 		decoder:            decoder.NewDecoderWithFraming(sources.NewReplaceableSource(source), dockerstream.New(containerID), framer.DockerStream, nil, status.NewInfoRegistry()),
 		Source:             source,
 		tagProvider:        tag.NewProvider(types.NewEntityID(types.ContainerID, containerID), tagger),
+		tagSnapshots:       message.NewTagSnapshotter(config.QuotaEnforcementEnabled(pkgconfigsetup.Datadog())),
 		unsafeLogReader:    newDockerLogReader(cli, containerID),
 		readTimeout:        readTimeout,
 		sleepDuration:      defaultSleepDuration,
