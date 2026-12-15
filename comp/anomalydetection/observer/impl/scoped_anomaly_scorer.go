@@ -163,12 +163,18 @@ var (
 	_ severityeventsdef.ScopedSubscriber = (*scopedAnomalyScorer)(nil)
 )
 
-func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
-	return NewScopedAnomalyScorer(cfg)
+// ScopedAnomalyScorer is the public interface for a scoped anomaly scorer router.
+type ScopedAnomalyScorer interface {
+	observerdef.Correlator
+	severityeventsdef.ScopedSubscriber
 }
 
 // NewScopedAnomalyScorer creates a scoped anomaly scorer router for live or testbench replay.
-func NewScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
+func NewScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) ScopedAnomalyScorer {
+	return newScopedAnomalyScorer(cfg)
+}
+
+func newScopedAnomalyScorer(cfg ScopedAnomalyScorerConfig) *scopedAnomalyScorer {
 	cfg.Scorer.CorrelationEvents = false
 	cfg.Scorer.Logs = false
 	cfg.Scorer.MaxBuckets = -1
