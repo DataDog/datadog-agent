@@ -14,7 +14,6 @@ import (
 
 // Error codes from the tag_scope_query spec, in its order of precedence.
 const (
-	codeTooLong             = "too_long"
 	codeEmpty               = "empty"
 	codeInvalidCharacter    = "invalid_character"
 	codeSyntax              = "syntax"
@@ -27,15 +26,13 @@ const (
 )
 
 var codeRank = map[string]int{
-	codeTooLong: 0, codeEmpty: 1, codeInvalidCharacter: 2, codeSyntax: 3, codeNotKeyValue: 4, codeInvalidKey: 5,
-	codeUnsupportedWildcard: 6, codeInvalidValue: 7, codeTooManyTerms: 8, codeTooDeep: 9,
+	codeEmpty: 0, codeInvalidCharacter: 1, codeSyntax: 2, codeNotKeyValue: 3, codeInvalidKey: 4,
+	codeUnsupportedWildcard: 5, codeInvalidValue: 6, codeTooManyTerms: 7, codeTooDeep: 8,
 }
 
 const (
-	// maxScopeBytes matches the AGENT_QUOTAS_LOGS producer's UTF-8 byte limit.
-	maxScopeBytes = 2048
-	maxTerms      = 20
-	maxDepth      = 4
+	maxTerms = 20
+	maxDepth = 4
 	// maxTableLeaves is the most distinct leaves an expression gets a truth table for (2^12 bits, 512 B). Past it,
 	// eval walks the tree, so a scope of 20 distinct filters doesn't cost 128 KiB.
 	maxTableLeaves = 12
@@ -106,9 +103,10 @@ func (n *scopeNode) write(b *strings.Builder) {
 	}
 }
 
-// writeIn writes n inside a parent, adding parentheses where precedence needs them.
+// writeIn writes n inside a parent, adding parentheses where precedence needs them, and around a negated NOT,
+// since the grammar rejects NOT NOT.
 func (n *scopeNode) writeIn(b *strings.Builder, parent scopeOp) {
-	if (n.op == opAnd || n.op == opOr) && n.op != parent {
+	if ((n.op == opAnd || n.op == opOr) && n.op != parent) || (n.op == opNot && parent == opNot) {
 		b.WriteByte('(')
 		n.write(b)
 		b.WriteByte(')')
@@ -142,44 +140,8 @@ func (n *scopeNode) depth() int {
 	return d + 1
 }
 
-// normalize merges nested groups of the same kind, removes double negation and duplicate children,
-// and replaces one-child groups by their child, so limits count what the spec's standard form counts.
-func normalize(n *scopeNode) *scopeNode {
-	switch n.op {
-	case opLeaf:
-		return n
-	case opNot:
-		k := normalize(n.kids[0])
-		if k.op == opNot {
-			return k.kids[0]
-		}
-		return &scopeNode{op: opNot, kids: []*scopeNode{k}}
-	}
-	var kids []*scopeNode
-	var seen []string
-	add := func(k *scopeNode) {
-		s := k.String()
-		if !slices.Contains(seen, s) {
-			seen = append(seen, s)
-			kids = append(kids, k)
-		}
-	}
-	for _, k := range n.kids {
-		k = normalize(k)
-		if k.op == n.op {
-			for _, kk := range k.kids {
-				add(kk)
-			}
-		} else {
-			add(k)
-		}
-	}
-	if len(kids) == 1 {
-		return kids[0]
-	}
-	return &scopeNode{op: n.op, kids: kids}
-}
-
+// checkLimits counts filters and nesting on the tree as parsed: duplicate filters count each time they appear,
+// and redundant parentheses around a group add a level.
 func checkLimits(n *scopeNode) error {
 	if c := n.terms(); c > maxTerms {
 		return errScope(codeTooManyTerms, "more than 20 filters")
@@ -367,9 +329,6 @@ func checkFilters(n *scopeNode) string {
 }
 
 func parseScope(s string) (*scopeNode, error) {
-	if len(s) > maxScopeBytes {
-		return nil, errScope(codeTooLong, "longer than 2048 bytes")
-	}
 	if strings.Trim(s, " ") == "" {
 		return nil, errScope(codeEmpty, "")
 	}
@@ -387,7 +346,6 @@ func parseScope(s string) (*scopeNode, error) {
 	if code := checkFilters(n); code != "" {
 		return nil, errScope(code, "")
 	}
-	n = normalize(n)
 	if err := checkLimits(n); err != nil {
 		return nil, err
 	}

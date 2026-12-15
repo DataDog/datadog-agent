@@ -22,13 +22,13 @@ func TestParseScope(t *testing.T) {
 		"(team:a OR team:b) AND env:prod":       "(team:a OR team:b) AND env:prod",
 		"NOT team:a AND env:prod":               "NOT team:a AND env:prod",
 		"NOT (team:a OR team:b)":                "NOT (team:a OR team:b)",
-		"NOT (NOT team:a)":                      "team:a",
+		"NOT (NOT team:a)":                      "NOT (NOT team:a)",
 		"NOT(team:a)":                           "NOT team:a",
 		"((team:a))":                            "team:a",
 		"(team:a)OR(team:b)":                    "team:a OR team:b",
 		"  team:a  AND   env:prod  ":            "team:a AND env:prod",
 		"(team:a AND env:prod) AND service:web": "team:a AND env:prod AND service:web",
-		"team:b OR team:a OR team:a":            "team:b OR team:a",
+		"team:b OR team:a OR team:a":            "team:b OR team:a OR team:a",
 		"env:or OR env:and OR env:not":          "env:or OR env:and OR env:not",
 		"k8s.cluster:eu-1 AND path:a/b":         "k8s.cluster:eu-1 AND path:a/b",
 		"équipe:données":                        "équipe:données",
@@ -41,42 +41,40 @@ func TestParseScope(t *testing.T) {
 
 func TestParseScopeErrors(t *testing.T) {
 	for in, code := range map[string]string{
-		"":                                   codeEmpty,
-		"   ":                                codeEmpty,
-		"team:a" + strings.Repeat(" ", 2043): codeTooLong,
-		"team:" + strings.Repeat("é", 1022):  codeTooLong,
-		"team:a\tAND env:prod":               codeInvalidCharacter,
-		"!team:a":                            codeInvalidCharacter,
-		"team:a,env:prod":                    codeInvalidCharacter,
-		`team:"a"`:                           codeInvalidCharacter,
-		`team:a\-b`:                          codeInvalidCharacter,
-		"team:a env:prod":                    codeSyntax,
-		"team:a and env:prod":                codeSyntax,
-		"team:a OR":                          codeSyntax,
-		"AND team:a":                         codeSyntax,
-		"(team:a":                            codeSyntax,
-		"team:a)":                            codeSyntax,
-		"()":                                 codeSyntax,
-		"NOT NOT team:a":                     codeSyntax,
-		"team:a NOT env:prod":                codeSyntax,
-		"team":                               codeNotKeyValue,
-		"not":                                codeNotKeyValue,
-		"*":                                  codeNotKeyValue,
-		":a":                                 codeNotKeyValue,
-		"team:":                              codeNotKeyValue,
-		"-team:a":                            codeInvalidKey,
-		"1team:a":                            codeInvalidKey,
-		"AND:a":                              codeInvalidKey,
-		"te*m:a":                             codeInvalidKey,
-		"team:pa?":                           codeUnsupportedWildcard,
-		"team:*a":                            codeUnsupportedWildcard,
-		"team:**":                            codeUnsupportedWildcard,
-		"team:pay*":                          codeUnsupportedWildcard,
-		"team:*":                             codeUnsupportedWildcard,
-		"image:nginx:1.25":                   codeInvalidValue,
-		"team:a:*":                           codeInvalidValue,
-		"team:-a":                            codeInvalidValue,
-		"team:AND":                           codeInvalidValue,
+		"":                     codeEmpty,
+		"   ":                  codeEmpty,
+		"team:a\tAND env:prod": codeInvalidCharacter,
+		"!team:a":              codeInvalidCharacter,
+		"team:a,env:prod":      codeInvalidCharacter,
+		`team:"a"`:             codeInvalidCharacter,
+		`team:a\-b`:            codeInvalidCharacter,
+		"team:a env:prod":      codeSyntax,
+		"team:a and env:prod":  codeSyntax,
+		"team:a OR":            codeSyntax,
+		"AND team:a":           codeSyntax,
+		"(team:a":              codeSyntax,
+		"team:a)":              codeSyntax,
+		"()":                   codeSyntax,
+		"NOT NOT team:a":       codeSyntax,
+		"team:a NOT env:prod":  codeSyntax,
+		"team":                 codeNotKeyValue,
+		"not":                  codeNotKeyValue,
+		"*":                    codeNotKeyValue,
+		":a":                   codeNotKeyValue,
+		"team:":                codeNotKeyValue,
+		"-team:a":              codeInvalidKey,
+		"1team:a":              codeInvalidKey,
+		"AND:a":                codeInvalidKey,
+		"te*m:a":               codeInvalidKey,
+		"team:pa?":             codeUnsupportedWildcard,
+		"team:*a":              codeUnsupportedWildcard,
+		"team:**":              codeUnsupportedWildcard,
+		"team:pay*":            codeUnsupportedWildcard,
+		"team:*":               codeUnsupportedWildcard,
+		"image:nginx:1.25":     codeInvalidValue,
+		"team:a:*":             codeInvalidValue,
+		"team:-a":              codeInvalidValue,
+		"team:AND":             codeInvalidValue,
 	} {
 		_, err := parseScope(in)
 		var se *scopeError
@@ -113,36 +111,20 @@ func TestParseScopeLimits(t *testing.T) {
 	assert.NoError(t, err, "20 filters across groups")
 	_, err = parseScope(strings.Join(groups, " AND ") + " AND z:1")
 	assert.ErrorContains(t, err, codeTooManyTerms)
+
+	// Limits count the scope as written: repeated filters each count, and redundant parentheses add a level.
+	_, err = parseScope(terms(20, "OR") + " OR a:v")
+	assert.ErrorContains(t, err, codeTooManyTerms, "repeated filter")
+	_, err = parseScope("((((team:a AND env:prod) AND service:web) AND host:h) AND region:r) AND zone:z")
+	assert.ErrorContains(t, err, codeTooDeep, "redundant parentheses")
+	_, err = parseScope("NOT (NOT (NOT (NOT team:a)))")
+	assert.NoError(t, err, "NOT adds no level")
 }
 
-// The AGENT_QUOTAS_LOGS producer permits queries up to 2048 UTF-8 bytes.
+// The Agent sets no limit on a scope's length; the producer bounds it.
 func TestParseScopeLength(t *testing.T) {
-	ascii := "team:" + strings.Repeat("a", 2043)
-	unicode := "team:" + strings.Repeat("é", 1021) + "a"
-	for _, tc := range []struct {
-		name, scope string
-		bytes       int
-		tooLong     bool
-	}{
-		{"query above old limit", "team:" + strings.Repeat("a", 96) + " OR team:" + strings.Repeat("b", 96), 206, false},
-		{"ASCII at limit", ascii, 2048, false},
-		{"ASCII over limit", ascii + "a", 2049, true},
-		{"UTF-8 at limit", unicode, 2048, false},
-		{"UTF-8 over limit", unicode + "a", 2049, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Len(t, tc.scope, tc.bytes)
-			_, err := parseScope(tc.scope)
-			if tc.tooLong {
-				var se *scopeError
-				require.ErrorAs(t, err, &se)
-				assert.Equal(t, codeTooLong, se.code)
-				assert.Contains(t, err.Error(), "2048 bytes")
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
+	_, err := parseScope("team:" + strings.Repeat("a", 4096))
+	assert.NoError(t, err)
 }
 
 func TestScopeErrorPriority(t *testing.T) {
