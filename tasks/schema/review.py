@@ -35,6 +35,9 @@ _MAX_VALUE_LENGTH = 40
 
 _RENAMED_FROM_DOC = "https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from"
 
+# Exit code of schema.post-review-comments when the PR head is a newer commit: its pipeline posts the comments.
+STALE_PIPELINE_EXIT_CODE = 3
+
 # Identifies the review comments of a warning: the comments without it are never edited or deleted.
 _COMMENT_MARKER = "<!-- config-schema-review-warning: {} -->"
 
@@ -47,7 +50,7 @@ class Change:
     node_type: str
     base: dict | None = None
     head: dict | None = None
-    former_path: str = ""
+    former_paths: list[str] = field(default_factory=list)
     changed_keys: list[str] = field(default_factory=list)
 
 
@@ -108,13 +111,13 @@ def compare_schemas(base_schemas, head_schemas):
 
         for path, node in head.items():
             node_type = node.get("node_type", "")
-            # A removed node listed in renamed_from is renamed, into a new node or merged into an existing one.
-            former = next((name for name in node.get("renamed_from") or {} if name in removed), None)
-            if former is not None:
-                removed.discard(former)
-                old = base.get(path, base[former])
+            # The removed nodes listed in renamed_from are renamed, into a new node or merged into an existing one.
+            formers = [name for name in node.get("renamed_from") or {} if name in removed]
+            if formers:
+                removed.difference_update(formers)
+                old = base.get(path, base[formers[0]])
                 keys = [key for key in _changed_keys(old, node) if key != "renamed_from"]
-                changes.append(Change("renamed", label, path, node_type, old, node, former, keys))
+                changes.append(Change("renamed", label, path, node_type, old, node, formers, keys))
             elif path in base:
                 keys = _changed_keys(base[path], node)
                 if keys:
@@ -184,9 +187,10 @@ def warn_removed_setting(change):
         "is a backward-incompatible change and is not accepted: configurations that set it would stop working as "
         "expected.\n"
         f"{exception}"
-        "  - Renaming or moving a setting is natively supported by the schema: list its old name in `renamed_from` on "
-        "the new setting, and the Agent keeps reading it from configuration files and environment variables with a "
-        f"deprecation warning. See the [schema documentation for `renamed_from`]({_RENAMED_FROM_DOC})."
+        "  - To rename or move a setting, please use the native solution provided by the schema: list the old name in "
+        "`renamed_from` on the new setting. The Agent keeps reading the old name from configuration files and "
+        "environment variables, with a deprecation warning. See the "
+        f"[schema documentation for `renamed_from`]({_RENAMED_FROM_DOC})."
     ]
 
 
@@ -330,7 +334,7 @@ def _details(change):
         return ", ".join(details)
     if change.kind == "removed":
         return ""
-    details = [f"from `{change.former_path}`"] if change.kind == "renamed" else []
+    details = ["from " + ", ".join(f"`{p}`" for p in change.former_paths)] if change.kind == "renamed" else []
     details += [_key_change(key, change.base, change.head) for key in change.changed_keys]
     return "<br>".join(details)
 
@@ -444,7 +448,8 @@ def post_review_comments(_, comments_file, report_file="", pr_id=0):
 
     The comment of a warning already posted on the same line is updated, and the comments of the warnings that are
     gone are deleted. When a comment can't be posted, the summary line pointing to it in --report-file is replaced by
-    the full warning. --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
+    the full warning. Exits with STALE_PIPELINE_EXIT_CODE, posting nothing, when the PR head isn't $CI_COMMIT_SHA.
+    --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
     """
     from github import GithubException
 
@@ -467,7 +472,7 @@ def post_review_comments(_, comments_file, report_file="", pr_id=0):
     if pr.head.sha != sha:
         # The lines are those of this commit: the pipeline of the PR head posts the comments.
         print(f"The PR head is {pr.head.sha}, not {sha}: no review comment")
-        return
+        raise Exit(code=STALE_PIPELINE_EXIT_CODE)
 
     posted = {}
     for comment in pr.get_review_comments():

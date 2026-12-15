@@ -59,7 +59,7 @@ class TestCompareSchemas(unittest.TestCase):
         changes = self.compare(schema(old=setting()), schema(new=setting(default=True, renamed_from={"old": "7.80.0"})))
         self.assertEqual(len(changes), 1)
         self.assertEqual(
-            (changes[0].kind, changes[0].former_path, changes[0].changed_keys), ("renamed", "old", ["default"])
+            (changes[0].kind, changes[0].former_paths, changes[0].changed_keys), ("renamed", ["old"], ["default"])
         )
 
     def test_removed_setting_merged_into_an_existing_one_is_renamed(self):
@@ -67,8 +67,17 @@ class TestCompareSchemas(unittest.TestCase):
             schema(old=setting(), new=setting()), schema(new=setting(default=True, renamed_from={"old": "7.80.0"}))
         )
         self.assertEqual(
-            [(c.kind, c.path, c.former_path, c.changed_keys) for c in changes], [("renamed", "new", "old", ["default"])]
+            [(c.kind, c.path, c.former_paths, c.changed_keys) for c in changes],
+            [("renamed", "new", ["old"], ["default"])],
         )
+        self.assertEqual(review.review_warnings(changes, [review.warn_removed_setting]), [])
+
+    def test_several_removed_settings_renamed_into_one(self):
+        changes = self.compare(
+            schema(a=setting(), b=setting()), schema(new=setting(renamed_from={"a": "7.80.0", "b": "7.80.0"}))
+        )
+        self.assertEqual([(c.kind, c.path, c.former_paths) for c in changes], [("renamed", "new", ["a", "b"])])
+        self.assertIn("| renamed | `new` | core | from `a`, `b` |", review.render_report(changes, [], "abc"))
         self.assertEqual(review.review_warnings(changes, [review.warn_removed_setting]), [])
 
     def test_renamed_from_a_setting_still_present_is_an_addition(self):
@@ -281,9 +290,9 @@ class TestWarnRemovedSetting(unittest.TestCase):
             "expected.\n"
             "  - Removing an experimental setting, or a private setting that customers never used, is accepted: "
             "resolve this comment.\n"
-            "  - Renaming or moving a setting is natively supported by the schema: list its old name in `renamed_from` "
-            "on the new setting, and the Agent keeps reading it from configuration files and environment variables "
-            "with a deprecation warning. See the [schema documentation for `renamed_from`]"
+            "  - To rename or move a setting, please use the native solution provided by the schema: list the old name "
+            "in `renamed_from` on the new setting. The Agent keeps reading the old name from configuration files and "
+            "environment variables, with a deprecation warning. See the [schema documentation for `renamed_from`]"
             "(https://datadoghq.dev/datadog-agent/reference/agent-schema/keywords/#renamed_from).",
         )
 
@@ -492,9 +501,10 @@ class TestPostReviewComments(unittest.TestCase):
 
     def test_older_pipeline_posts_nothing(self):
         old = posted_comment("x", "f.yaml", 3)
-        pr = self.post(
-            [{"id": "y", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"}], [old], head_sha="newer"
-        )
+        pr = MagicMock()
+        with self.assertRaises(Exit) as raised:
+            self.post([{"id": "y", "path": "f.yaml", "line": 3, "side": "RIGHT", "body": "b"}], [old], "newer", pr)
+        self.assertEqual(raised.exception.code, review.STALE_PIPELINE_EXIT_CODE)
         pr.create_review_comment.assert_not_called()
         old.delete.assert_not_called()
 
