@@ -13,7 +13,7 @@ mod windows;
 #[cfg(unix)]
 pub use self::staging::remove_startup_staging_dir;
 #[cfg(unix)]
-pub(crate) use self::staging::staging_cleanup_requested;
+pub(crate) use self::staging::{staging_cleanup_refusal, staging_cleanup_requested};
 #[cfg(unix)]
 pub use self::unix::*;
 
@@ -50,6 +50,12 @@ pub fn remove_startup_staging_dir(_deadline: Duration) {}
 #[cfg(not(unix))]
 pub(crate) fn staging_cleanup_requested() -> bool {
     false
+}
+
+/// Windows has no staging cleanup, so no directory can be refused.
+#[cfg(not(unix))]
+pub(crate) fn staging_cleanup_refusal(_deadline: Duration) -> Option<String> {
+    None
 }
 
 /// Windows has no process groups to wait for, so there is nothing to hold cleanup back.

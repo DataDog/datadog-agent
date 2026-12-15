@@ -672,6 +672,61 @@ fn staging_dir_is_kept_when_a_member_outlives_the_group_wait() {
     );
 }
 
+/// A staging directory whose parent other users can write is refused before the group wait starts.
+/// The daemon logs the refusal and does not wait, so the member still sees the directory and the
+/// directory is kept.
+#[cfg(unix)]
+#[test]
+fn staging_dir_in_a_writable_parent_is_refused_before_the_group_wait() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    // Writable by the group and not sticky, so the daemon must refuse the directory.
+    std::fs::set_permissions(env.env_root(), std::fs::Permissions::from_mode(0o775))
+        .expect("failed to make the parent writable by its group");
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[
+            ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
+            ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
+        ])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    procmgr.send_daemon_sigterm();
+    let status = procmgr
+        .wait_for_daemon_exit(PROBE_TIMEOUT)
+        .expect("the daemon should exit once the refused directory is skipped");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    procmgr
+        .assert_daemon_log_line_contains(&["staging cleanup skipped", "writable by other users"]);
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "a refused directory must not wait on process groups"
+    );
+    assert!(staging.exists(), "a refused directory must be kept");
+
+    // Let the member finish. It must still see the directory it was started in.
+    release_member(&procmgr);
+    let record = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record);
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("the member's record should be readable")
+            .trim(),
+        "present",
+        "the member should still see the refused staging directory"
+    );
+}
+
 /// With the opt-in, the child sees the staging directory while it stops, and the directory is
 /// gone once the daemon exits. The probe checks again after a wait, so the directory was still
 /// there while the child ran, which means it was removed after the children stopped.

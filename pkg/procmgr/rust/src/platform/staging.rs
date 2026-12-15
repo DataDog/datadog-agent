@@ -86,9 +86,62 @@ fn remove_checked_staging_dir(
     remove_staging_dir_within(path, token, deadline, remove_staging_dir_contents)
 }
 
-/// The checks and the removal both touch the filesystem, so they run together on a helper
-/// thread. A stalled filesystem then holds only that thread, and the caller gives up after
-/// `deadline`. `remove` empties the opened directory, and the directory is unlinked after it.
+/// Runs `work` on a helper thread and waits at most `deadline` for its result. A stalled
+/// filesystem then holds only that thread, and the caller gives up. The work is not cancelled, so
+/// it may still finish after the caller has given up. `what` names the step in the error.
+fn within_deadline<T: Send + 'static>(
+    deadline: std::time::Duration,
+    what: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("staging-cleanup".into())
+        .spawn(move || {
+            let _ = tx.send(work());
+        })
+        .map_err(|err| format!("cleanup thread could not start: {err}"))?;
+    match rx.recv_timeout(deadline) {
+        Ok(value) => Ok(value),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "{what} did not finish within {}s, continuing in background",
+            deadline.as_secs_f64()
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err(format!("{what} thread ended unexpectedly"))
+        }
+    }
+}
+
+/// Runs every check that must pass before anything inside the directory is touched, and returns
+/// the directory opened without following links. Nothing is removed here. The eligibility check
+/// and the removal both call this, so they cannot drift apart.
+fn open_checked_staging_dir(path: &Path, token: &str) -> Result<OpenedStaging, String> {
+    check_startup_staging_dir(path).map_err(str::to_string)?;
+    let staging = open_staging_dir(path)?;
+    check_parent_is_private(&staging.parent)?;
+    check_staging_dir_on_parent_mount(&staging)?;
+    check_staging_dir_owner(&staging.dir).map_err(str::to_string)?;
+    check_staging_launch_token(&staging.dir, token).map_err(str::to_string)?;
+    Ok(staging)
+}
+
+/// Why the staging directory named by `DD_PM_CLEANUP_DIR` would be refused, or `None` when the
+/// removal may proceed. The checks run within `deadline` and remove nothing. Shutdown calls this
+/// before it waits on process groups, so it does not wait for a directory that would be refused.
+/// The removal still makes every check when it runs.
+pub(crate) fn staging_cleanup_refusal(deadline: std::time::Duration) -> Option<String> {
+    let raw = std::env::var("DD_PM_CLEANUP_DIR").unwrap_or_default();
+    let token = std::env::var("DD_PM_CLEANUP_TOKEN").unwrap_or_default();
+    within_deadline(deadline, "eligibility check", move || {
+        open_checked_staging_dir(Path::new(&raw), &token).map(|_| ())
+    })
+    .and_then(|checked| checked)
+    .err()
+}
+
+/// Removes the staging directory on a helper thread within `deadline`. `remove` empties the
+/// opened directory, and the directory is unlinked after it.
 ///
 /// Giving up is best effort: the helper thread is not cancelled, and a removal that was cut
 /// off can leave the tree partly removed.
@@ -105,38 +158,15 @@ fn remove_staging_dir_within(
     }
     let owned = path.to_path_buf();
     let token = token.to_string();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("staging-cleanup".into())
-        .spawn(move || {
-            let result = check_startup_staging_dir(&owned)
-                .map_err(str::to_string)
-                .and_then(|()| open_staging_dir(&owned))
-                .and_then(|staging| {
-                    check_parent_is_private(&staging.parent)?;
-                    check_staging_dir_on_parent_mount(&staging)?;
-                    check_staging_dir_owner(&staging.dir).map_err(str::to_string)?;
-                    check_staging_launch_token(&staging.dir, &token).map_err(str::to_string)?;
-                    remove(&staging.dir)?;
-                    unlink_staging_dir(&staging)
-                });
-            let _ = tx.send(result);
+    let result = within_deadline(deadline, "removal", move || {
+        open_checked_staging_dir(&owned, &token).and_then(|staging| {
+            remove(&staging.dir)?;
+            unlink_staging_dir(&staging)
         })
-        .map_err(|err| format!("cleanup thread could not start: {err}"))?;
-    match rx.recv_timeout(deadline) {
-        Ok(result) => {
-            result?;
-            log::info!("removed staging directory {}", path.display());
-            Ok(())
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
-            "removal did not finish within {}s, continuing in background",
-            deadline.as_secs_f64()
-        )),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err("cleanup thread ended unexpectedly".into())
-        }
-    }
+    })?;
+    result?;
+    log::info!("removed staging directory {}", path.display());
+    Ok(())
 }
 
 fn cstring(bytes: &[u8]) -> io::Result<CString> {

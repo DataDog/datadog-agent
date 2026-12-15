@@ -30,18 +30,33 @@ use tonic::Status;
 /// off almost at once and could leave the directory partly removed, so it is skipped instead.
 const MIN_STAGING_REMOVAL: Duration = Duration::from_millis(100);
 
-/// Stops the staging cleanup after the children have stopped, within one `budget`. It waits for the
-/// process `groups` to empty and removes the staging directory with whatever time is left. The
-/// removal runs only when no group still has members and at least `MIN_STAGING_REMOVAL` remains.
-/// `clock` reads the time, so tests can drive the budget without sleeping.
+/// Stops the staging cleanup after the children have stopped, within one `budget`. The check
+/// comes first: if the directory would be refused, nothing waits on process groups. Otherwise it
+/// waits for the process `groups` to empty and removes the staging directory with whatever time is
+/// left. The wait is skipped when less than `MIN_STAGING_REMOVAL` remains after the check. The
+/// removal runs only when the check passed, no group still has members, and at least
+/// `MIN_STAGING_REMOVAL` remains. `clock` reads the time, so tests can drive the budget without
+/// sleeping.
 fn run_staging_cleanup(
     groups: &[u32],
     budget: Duration,
     clock: impl Fn() -> Instant,
+    precheck: impl FnOnce(Duration) -> Option<String>,
     wait: impl FnOnce(&[u32], Duration) -> Vec<u32>,
     remove: impl FnOnce(Duration),
 ) {
     let started = clock();
+    if let Some(reason) = precheck(budget) {
+        warn!("staging cleanup skipped: {reason}");
+        return;
+    }
+    let after_precheck = budget.saturating_sub(clock().duration_since(started));
+    if after_precheck < MIN_STAGING_REMOVAL {
+        warn!(
+            "staging cleanup skipped: the cleanup time budget ran out before the removal could start"
+        );
+        return;
+    }
     let remaining = if groups.is_empty() {
         Vec::new()
     } else {
@@ -49,7 +64,7 @@ fn run_staging_cleanup(
             "staging cleanup waiting for {} process group(s) to empty",
             groups.len()
         );
-        wait(groups, budget)
+        wait(groups, after_precheck)
     };
     let left = budget.saturating_sub(clock().duration_since(started));
     if !remaining.is_empty() {
@@ -70,29 +85,37 @@ mod staging_cleanup_budget_tests {
     use super::*;
     use std::cell::Cell;
 
-    /// A clock that reads `t0` on its first call and `t0 + elapsed` after, so the wait between the
-    /// two reads appears to take `elapsed`.
-    fn clock_after(t0: Instant, elapsed: Duration) -> impl Fn() -> Instant {
-        let calls = Cell::new(0);
-        move || {
-            let n = calls.get();
-            calls.set(n + 1);
-            if n == 0 { t0 } else { t0 + elapsed }
-        }
-    }
-
     const BUDGET: Duration = Duration::from_secs(5);
+
+    /// Runs the cleanup with a clock that moves only when a step advances it, so each step can
+    /// stand for the time it would take.
+    fn run(
+        groups: &[u32],
+        precheck: impl FnOnce(&Cell<Instant>, Duration) -> Option<String>,
+        wait: impl FnOnce(&Cell<Instant>, &[u32], Duration) -> Vec<u32>,
+        remove: impl FnOnce(Duration),
+    ) {
+        let now = Cell::new(Instant::now());
+        run_staging_cleanup(
+            groups,
+            BUDGET,
+            || now.get(),
+            |budget| precheck(&now, budget),
+            |pids, deadline| wait(&now, pids, deadline),
+            remove,
+        );
+    }
 
     #[test]
     fn removal_gets_the_budget_the_groups_left() {
         let removed = Cell::new(None);
-        run_staging_cleanup(
+        run(
             &[7],
-            BUDGET,
-            clock_after(Instant::now(), Duration::from_secs(1)),
-            |pids, deadline| {
+            |_, _| None,
+            |now, pids, deadline| {
                 assert_eq!(pids, &[7][..]);
                 assert_eq!(deadline, BUDGET);
+                now.set(now.get() + Duration::from_secs(1));
                 Vec::new()
             },
             |left| removed.set(Some(left)),
@@ -103,11 +126,10 @@ mod staging_cleanup_budget_tests {
     #[test]
     fn no_groups_skips_the_wait_and_gets_the_full_budget() {
         let removed = Cell::new(None);
-        run_staging_cleanup(
+        run(
             &[],
-            BUDGET,
-            clock_after(Instant::now(), Duration::ZERO),
-            |_, _| panic!("no group to wait for"),
+            |_, _| None,
+            |_, _, _| panic!("no group to wait for"),
             |left| removed.set(Some(left)),
         );
         assert_eq!(removed.get(), Some(BUDGET));
@@ -116,11 +138,13 @@ mod staging_cleanup_budget_tests {
     #[test]
     fn a_busy_group_always_skips_the_removal() {
         let removed = Cell::new(false);
-        run_staging_cleanup(
+        run(
             &[7],
-            BUDGET,
-            clock_after(Instant::now(), Duration::from_secs(1)),
-            |_, _| vec![7],
+            |_, _| None,
+            |now, _, _| {
+                now.set(now.get() + Duration::from_secs(1));
+                vec![7]
+            },
             |_| removed.set(true),
         );
         assert!(!removed.get(), "removal ran while a group was busy");
@@ -129,11 +153,13 @@ mod staging_cleanup_budget_tests {
     #[test]
     fn an_exhausted_budget_skips_the_removal() {
         let removed = Cell::new(false);
-        run_staging_cleanup(
+        run(
             &[7],
-            BUDGET,
-            clock_after(Instant::now(), BUDGET),
-            |_, _| Vec::new(),
+            |_, _| None,
+            |now, _, _| {
+                now.set(now.get() + BUDGET);
+                Vec::new()
+            },
             |_| removed.set(true),
         );
         assert!(!removed.get(), "removal ran with no budget left");
@@ -142,14 +168,63 @@ mod staging_cleanup_budget_tests {
     #[test]
     fn a_leftover_below_the_minimum_skips_the_removal() {
         let removed = Cell::new(false);
-        run_staging_cleanup(
+        run(
             &[7],
-            BUDGET,
-            clock_after(Instant::now(), BUDGET - Duration::from_millis(50)),
-            |_, _| Vec::new(),
+            |_, _| None,
+            |now, _, _| {
+                now.set(now.get() + BUDGET - Duration::from_millis(50));
+                Vec::new()
+            },
             |_| removed.set(true),
         );
         assert!(!removed.get(), "removal started with less than the minimum");
+    }
+
+    #[test]
+    fn a_check_leaving_less_than_the_minimum_skips_the_wait() {
+        let removed = Cell::new(false);
+        run(
+            &[7],
+            |now, _| {
+                now.set(now.get() + BUDGET - Duration::from_millis(50));
+                None
+            },
+            |_, _, _| panic!("no time is left to wait on process groups"),
+            |_| removed.set(true),
+        );
+        assert!(!removed.get(), "removal started with less than the minimum");
+    }
+
+    #[test]
+    fn a_refused_check_skips_the_wait_and_the_removal() {
+        let removed = Cell::new(false);
+        run(
+            &[7],
+            |_, _| Some("parent directory is writable by other users and is not sticky".into()),
+            |_, _, _| panic!("a refused directory must not wait on process groups"),
+            |_| removed.set(true),
+        );
+        assert!(!removed.get(), "removal ran after a refused check");
+    }
+
+    #[test]
+    fn the_check_time_comes_out_of_the_budget() {
+        let waited = Cell::new(None);
+        let removed = Cell::new(None);
+        run(
+            &[7],
+            |now, _| {
+                now.set(now.get() + Duration::from_secs(1));
+                None
+            },
+            |_, _, deadline| {
+                waited.set(Some(deadline));
+                Vec::new()
+            },
+            |left| removed.set(Some(left)),
+        );
+        assert_eq!(waited.get(), Some(Duration::from_secs(4)));
+        assert_eq!(removed.get(), Some(Duration::from_secs(4)));
     }
 }
 
@@ -414,6 +489,7 @@ impl ProcessManager {
                     &groups,
                     platform::STAGING_CLEANUP_BUDGET,
                     Instant::now,
+                    platform::staging_cleanup_refusal,
                     platform::remaining_process_groups,
                     platform::remove_startup_staging_dir,
                 )
