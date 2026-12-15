@@ -30,9 +30,15 @@ func (t *Tracker) MarkGap() {
 		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
 	}
-	if t.state.DCV != nil {
-		t.state.DCV.Untrusted = true
+	t.markDCVUntrusted()
+}
+
+func (t *Tracker) markDCVUntrusted() {
+	if t.state.DCV == nil {
+		t.state.DCVStartUntrusted = true
+		return
 	}
+	t.state.DCV.Untrusted = true
 }
 
 // Process applies an observation and attempts to enqueue its event, if any.
@@ -84,8 +90,8 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 		if open && *s.StartedAt == o.OccurredAt {
 			return lifecycleevents.Event{}, false
 		}
-		if (open || ended) && t.state.DCV != nil {
-			t.state.DCV.Untrusted = true
+		if open || ended {
+			t.markDCVUntrusted()
 		}
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}

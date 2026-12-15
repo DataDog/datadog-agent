@@ -119,7 +119,7 @@ func (t *Tracker) startDCV(log DCVLog) error {
 	if err != nil || !validDCVChunk(head, 0) {
 		return ErrDCVRead
 	}
-	st := &dcvState{File: head.File, Offset: head.Size}
+	st := &dcvState{File: head.File, Offset: head.Size, Untrusted: t.state.DCVStartUntrusted}
 	if head.Size > 0 {
 		last, err := log.ReadFrom(head.Size-1, 1)
 		if err != nil || !validDCVChunk(last, 1) || last.File != head.File || len(last.Data) != 1 {
@@ -128,6 +128,7 @@ func (t *Tracker) startDCV(log DCVLog) error {
 		st.SkipLine = last.Data[0] != '\n'
 	}
 	t.state.DCV = st
+	t.state.DCVStartUntrusted = false
 	return nil
 }
 
@@ -154,7 +155,7 @@ func (t *Tracker) applyDCVLine(st *dcvState, line []byte, enqueue func(lifecycle
 	t.remember(ev.EventUID)
 }
 
-// bind keeps one binding per Windows session and disables attribution for this boot on any conflict.
+// bind keeps one binding per Windows session and disables attribution for this boot on conflict or eviction.
 func (s *dcvState) bind(rec DCVRecord) {
 	if s.Bindings == nil {
 		s.Bindings = make(map[uint32]dcvBindingRef)
@@ -175,6 +176,7 @@ func (s *dcvState) bind(rec DCVRecord) {
 			}
 		}
 		delete(s.Bindings, oldest)
+		s.Untrusted = true
 	}
 }
 
@@ -186,15 +188,11 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 	if known && (connected || !c.Connected) {
 		return lifecycleevents.Event{}, false // duplicate, or a connect after this connection ended
 	}
-	sessionUID, user := t.dcvLifetime(st, rec.DCVSessionID)
-	if known && sessionUID != c.SessionUID {
-		sessionUID, user = c.SessionUID, nil
-	}
 	if st.Connections == nil {
 		st.Connections = make(map[string]dcvConnection)
 	}
 	st.Seq++
-	st.Connections[connectionUID] = dcvConnection{SessionUID: sessionUID, Connected: connected, Seq: st.Seq}
+	st.Connections[connectionUID] = dcvConnection{Connected: connected, Seq: st.Seq}
 	if len(st.Connections) > maxDCVConnections {
 		oldest := connectionUID
 		for key, entry := range st.Connections {
@@ -207,6 +205,14 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 			st.Untrusted, poll.Gap = true, true
 		}
 		delete(st.Connections, oldest)
+	}
+	sessionUID, user := t.dcvLifetime(st, rec.DCVSessionID)
+	if known && sessionUID != c.SessionUID {
+		sessionUID, user = c.SessionUID, nil
+	}
+	if entry, retained := st.Connections[connectionUID]; retained {
+		entry.SessionUID = sessionUID
+		st.Connections[connectionUID] = entry
 	}
 	eventType, action := "connection.disconnected", lifecycleevents.ActionClientDisconnected
 	if connected {

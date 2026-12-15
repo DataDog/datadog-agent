@@ -21,13 +21,14 @@ const (
 )
 
 type checkpoint struct {
-	Incarnation string              `json:"incarnation"`
-	BootTimes   []int64             `json:"boot_times"`
-	LastRecord  uint64              `json:"last_record"`
-	Open        map[uint32]lifetime `json:"open"`
-	Closed      map[uint32]lifetime `json:"closed"`
-	Seen        []string            `json:"seen"`
-	DCV         *dcvState           `json:"dcv,omitempty"`
+	Incarnation       string              `json:"incarnation"`
+	BootTimes         []int64             `json:"boot_times"`
+	LastRecord        uint64              `json:"last_record"`
+	Open              map[uint32]lifetime `json:"open"`
+	Closed            map[uint32]lifetime `json:"closed"`
+	Seen              []string            `json:"seen"`
+	DCV               *dcvState           `json:"dcv,omitempty"`
+	DCVStartUntrusted bool                `json:"dcv_start_untrusted,omitempty"`
 }
 
 type lifetime struct {
