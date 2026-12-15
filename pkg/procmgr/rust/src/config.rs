@@ -417,17 +417,20 @@ fn read_config_dir(dir: &Path) -> Result<Vec<std::io::Result<PathBuf>>> {
 }
 
 #[derive(Debug)]
-struct BoundedCallError(io::Error);
+struct BoundedCallError {
+    path: PathBuf,
+    source: io::Error,
+}
 
 impl std::fmt::Display for BoundedCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
+        write!(f, "reading {}", self.path.display())
     }
 }
 
 impl std::error::Error for BoundedCallError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
+        Some(&self.source)
     }
 }
 
@@ -569,9 +572,13 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
 
 fn read_config_file(path: &Path) -> Result<String> {
     let owned = path.to_path_buf();
-    let result = crate::stop::bounded(path, move || read_regular_file(&owned))
-        .map_err(BoundedCallError)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let result =
+        crate::stop::bounded(path, move || read_regular_file(&owned)).map_err(|source| {
+            BoundedCallError {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
     result.with_context(|| format!("reading {}", path.display()))
 }
 
@@ -766,8 +773,13 @@ mod tests {
 
     #[test]
     fn only_transient_read_errors_are_transient() {
-        let bounded: anyhow::Error = BoundedCallError(io::Error::other("refused")).into();
+        let bounded: anyhow::Error = BoundedCallError {
+            path: PathBuf::from("svc.yaml"),
+            source: io::Error::other("refused"),
+        }
+        .into();
         assert!(is_transient_read_error(&bounded));
+        assert_eq!(format!("{bounded:#}"), "reading svc.yaml: refused");
 
         for kind in [
             ErrorKind::TimedOut,
@@ -821,7 +833,7 @@ mod tests {
         .err()
         .expect("a timed-out read must fail the reload, not mark the config invalid");
         let msg = format!("{err:#}");
-        assert!(msg.contains("no result within"), "{msg}");
+        assert_eq!(msg.matches("no result within").count(), 1, "{msg}");
         assert!(msg.contains("a_blocked.yaml"), "{msg}");
         assert!(
             !msg.contains("b_blocked.yaml"),
