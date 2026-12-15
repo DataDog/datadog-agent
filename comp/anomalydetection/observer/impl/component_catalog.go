@@ -108,6 +108,9 @@ type ComponentSettings struct {
 	// LinearPipeline optionally overrides the linear pipeline configuration.
 	// Nil selects defaults (linear route disabled).
 	LinearPipeline *LinearPipelineConfig
+	// KindMatcher optionally overrides the metric kind matcher configuration.
+	// Nil selects defaults.
+	KindMatcher *observerdef.MetricKindMatcherConfig
 	// MetricPipelineAnomalyCutoff controls whether reactivated-series anomalies
 	// are suppressed until a fresh point is observed. Nil uses the enabled default.
 	MetricPipelineAnomalyCutoff *bool
@@ -375,7 +378,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 			enabled := true
 			anomalyCutoff = &enabled
 		}
-		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, *anomalyCutoff)
+		pipeline, pipelineErr := newDefaultMetricPipeline(settings.StablePipeline, settings.LinearPipeline, settings.KindMatcher, *anomalyCutoff)
 		if pipelineErr != nil {
 			return nil, nil, nil, nil, nil, pipelineErr
 		}

@@ -41,6 +41,7 @@ type TestbenchParamsFile struct {
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
 	Linear            json.RawMessage            `json:"linear,omitempty"`
+	KindMatcher       json.RawMessage            `json:"kind_matcher,omitempty"`
 	Components        map[string]json.RawMessage `json:"components"`
 	LogTimeBuckets    json.RawMessage            `json:"log_time_buckets,omitempty"`
 }
@@ -91,6 +92,13 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	} else if settings.UseMetricPipeline && settings.LinearPipeline == nil {
 		linear := observerimpl.DefaultLinearPipelineConfig()
 		settings.LinearPipeline = &linear
+	}
+	kindMatcher, err := observerimpl.ParseKindMatcherConfigJSON(file.KindMatcher)
+	if err != nil {
+		return settings, err
+	}
+	if kindMatcher != nil {
+		settings.KindMatcher = kindMatcher
 	}
 	if len(file.LogTimeBuckets) > 0 && string(file.LogTimeBuckets) != "null" {
 		buckets := observerimpl.DefaultLogCountBucketConfig()

@@ -1634,7 +1634,7 @@ anomaly_detection:
 }
 
 func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	pipelineMask := pipeline.supportedMetricTypes()
 
@@ -1712,7 +1712,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	filter, err := newDefaultMetricsFilterRules()
 	require.NoError(t, err)
 	filter.setServiceFilter(servicefilter.NewFilter(servicefilter.PolicyBlock, servicefilter.UntaggedInherit, []string{"api"}))
-	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	pipeline, err := newDefaultMetricPipeline(nil, nil, nil, true)
 	require.NoError(t, err)
 	filter.setPipelineTypeFilter(pipeline.supportedMetricTypes())
 
