@@ -10,6 +10,7 @@
         - comp/core/workloadmeta/**/*
         - comp/core/autodiscovery/listeners/**/*
         - comp/core/autodiscovery/providers/**/*
+        - comp/core/autodiscovery/discoverer/**/*
         - comp/core/autodiscovery/impl/configmgr*
         - comp/forwarder/defaultforwarder/**/*
         - comp/serializer/**/*
