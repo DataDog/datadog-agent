@@ -648,6 +648,8 @@ def eval_scenarios(
     local: bool = False,
     retain_parquet: bool = False,
     use_metric_pipeline: bool = False,
+    scoped: bool = False,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
     """Replay recordings from the latest LLMObs dataset and score fault F1 or no-fault false positives.
 
@@ -739,6 +741,8 @@ def eval_scenarios(
             command_args += ["--only", only_flag]
         if use_metric_pipeline:
             command_args.append("--use-metric-pipeline")
+        if scoped:
+            command_args += ["--scoped-scorer", "--scoped-host-max-severity", scoped_host_max_severity]
         try:
             _run_headless_replay(
                 ctx,
@@ -801,6 +805,8 @@ def eval_scenarios(
         ]
         if mode == "no_faults":
             scorer_args.append("--score-no-faults")
+        if scoped:
+            scorer_args.append("--scoped")
         scorer_result = ctx.run(join_command(scorer_args), hide=True, warn=True)
 
         if scorer_result.failed:
@@ -815,7 +821,13 @@ def eval_scenarios(
             continue
 
         if mode == "no_faults":
-            scenario_logger.detail(f"False positives={score['false_positives']}")
+            if scoped:
+                scenario_logger.detail(
+                    f"Avg FP/svc={score.get('avg_false_positives_per_service', 0):.3f} "
+                    f"({score.get('total_service_false_positives', 0)}/{score.get('service_count', 0)} svcs)"
+                )
+            else:
+                scenario_logger.detail(f"False positives={score['false_positives']}")
         else:
             scenario_logger.detail(
                 f"F1={score.get('f1', 0):.4f}  prec={score.get('precision', 0):.4f}  rec={score.get('recall', 0):.4f}"
@@ -859,7 +871,13 @@ def eval_scenarios(
     main_score = sum(f1_scores) / len(f1_scores) if f1_scores else None
     modes = {r.get("mode", "faults") for r in results}
     total_fp = sum(
-        r["false_positives"] for r in results if r.get("status") == "completed" and r.get("mode") == "no_faults"
+        (
+            r["avg_false_positives_per_service"]
+            if scoped and "avg_false_positives_per_service" in r
+            else r["false_positives"]
+        )
+        for r in results
+        if r.get("status") == "completed" and r.get("mode") == "no_faults"
     )
     if len(modes) > 1:
         main_score = None
