@@ -1,0 +1,11 @@
+diff --git a/go/private/platforms.bzl b/go/private/platforms.bzl
+--- a/go/private/platforms.bzl
++++ b/go/private/platforms.bzl
+@@ -17,6 +17,7 @@
+ # constraint_values, platforms, and toolchains.
+
+ BAZEL_GOOS_CONSTRAINTS = {
++    "aix": "@platforms//os:aix",
+     "android": "@platforms//os:android",
+     "darwin": "@platforms//os:osx",
+     "freebsd": "@platforms//os:freebsd",

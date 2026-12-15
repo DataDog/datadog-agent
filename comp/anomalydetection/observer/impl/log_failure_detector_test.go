@@ -254,7 +254,11 @@ func TestLogFailureStorageReplayParityAndAggregationScope(t *testing.T) {
 	replay := NewLogFailureDetector()
 	var got []observer.Anomaly
 	for sec := int64(104); sec < 134; sec += 5 {
-		got = append(got, replay.Detect(retained.storage, sec, observer.DetectionFilter{}).Anomalies...)
+		anomalies := replay.Detect(retained.storage, sec, observer.DetectionFilter{}).Anomalies
+		for i := range anomalies {
+			retained.enrichAnomaly(&anomalies[i])
+		}
+		got = append(got, anomalies...)
 	}
 	require.NotEmpty(t, want)
 	require.Equal(t, want, got, "preloaded future buckets cannot affect an earlier decision")
@@ -330,5 +334,5 @@ func TestLogFailureDoesNotAllocateStatisticalErrorModels(t *testing.T) {
 	for key := range b.series {
 		require.Equal(t, "check", e.storage.GetSeriesMeta(key.ref).Namespace)
 	}
-	require.Len(t, b.cachedRefs, 1)
+	require.Len(t, b.selection.refs, 1)
 }

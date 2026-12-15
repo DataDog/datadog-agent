@@ -188,7 +188,8 @@ func (d *TukeyBiweightDetector) Detect(storage observer.StorageReader, dataTime 
 	for i, meta := range d.cachedSeries {
 		status := bulkStatus[i]
 
-		for _, agg := range aggregations[:numAggregations] {
+		seriesAggregations, seriesCount := detectorTypeAggregations(meta.MetricType, filter, aggregations, numAggregations)
+		for _, agg := range seriesAggregations[:seriesCount] {
 			if !supportsSeriesAggregate(storage, meta.Ref, agg) {
 				continue
 			}

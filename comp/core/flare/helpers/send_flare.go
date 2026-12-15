@@ -6,7 +6,6 @@
 package helpers
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,15 +13,14 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
-	hostnameUtil "github.com/DataDog/datadog-agent/pkg/util/hostname"
 	httputils "github.com/DataDog/datadog-agent/pkg/util/http"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/scrubber"
@@ -72,15 +70,52 @@ func (s FlareSource) WithFlareSourceTags(flareSource string, tags []string) Flar
 	return s
 }
 
-func getFlareReader(multipartBoundary, archivePath, caseID, email, hostname string, source FlareSource) io.ReadCloser {
-	//No need to close the reader, http.Client does it for us
+type flareBody struct {
+	*io.PipeReader
+	done     <-chan struct{}
+	deadline time.Time
+	release  func()
+}
+
+func newFlareBody(reader *io.PipeReader, done <-chan struct{}, deadline time.Time) *flareBody {
+	b := &flareBody{PipeReader: reader, done: done, deadline: deadline}
+	b.release = sync.OnceFunc(b.closeAndWait)
+	return b
+}
+
+// closeAndWait waits for the upload goroutine only until the attempt deadline (not at all once it has passed),
+// because closing the pipe cannot interrupt a stalled open or read of the archive.
+func (b *flareBody) closeAndWait() {
+	b.PipeReader.Close() //nolint:errcheck
+	timer := time.NewTimer(time.Until(b.deadline))
+	defer timer.Stop()
+	select {
+	case <-b.done:
+	case <-timer.C:
+	}
+}
+
+type responseBody struct {
+	io.ReadCloser
+	request *flareBody
+}
+
+func (b *responseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.request.release()
+	return err
+}
+
+func getFlareReader(multipartBoundary, archivePath, caseID, email, hostname string, source FlareSource, deadline time.Time) *flareBody {
 	bodyReader, bodyWriter := io.Pipe()
+	done := make(chan struct{})
 
 	writer := multipart.NewWriter(bodyWriter)
 	writer.SetBoundary(multipartBoundary) //nolint:errcheck
 
 	//Write stuff to the pipe will block until it is read from the other end, so we don't load everything in memory
 	go func() {
+		defer close(done)
 		// defer order matters to avoid empty result when reading the form.
 		defer bodyWriter.Close()
 		defer writer.Close()
@@ -112,12 +147,14 @@ func getFlareReader(multipartBoundary, archivePath, caseID, email, hostname stri
 			bodyWriter.CloseWithError(err) //nolint:errcheck
 			return
 		}
-		file, err := os.Open(archivePath)
+		file, err := openArchive(archivePath)
 		if err != nil {
 			bodyWriter.CloseWithError(err) //nolint:errcheck
 			return
 		}
 		defer file.Close()
+		// Ends a blocked read at the attempt deadline where the handle supports it; regular files on Unix do not.
+		file.SetReadDeadline(deadline) //nolint:errcheck
 
 		_, err = io.Copy(p, file)
 		if err != nil {
@@ -130,7 +167,7 @@ func getFlareReader(multipartBoundary, archivePath, caseID, email, hostname stri
 		writer.WriteField("hostname", hostname)                       //nolint:errcheck
 	}()
 
-	return bodyReader
+	return newFlareBody(bodyReader, done, deadline)
 }
 
 func readAndPostFlareFile(archivePath, caseID, email, hostname, url string, source FlareSource, client *http.Client, apiKey string) (*http.Response, error) {
@@ -153,17 +190,26 @@ func readAndPostFlareFile(archivePath, caseID, email, hostname, url string, sour
 	boundaryWriter := multipart.NewWriter(nil)
 	request.Header.Set("Content-Type", boundaryWriter.FormDataContentType())
 
+	timeout := client.Timeout
+	if timeout <= 0 {
+		timeout = httpTimeout
+	}
 	// Manually set the Body and ContentLenght. http.NewRequest doesn't do all of this
 	// for us, since a PipeReader is not one of the Reader types it knows how to handle.
-	request.Body = getFlareReader(boundaryWriter.Boundary(), archivePath, caseID, email, hostname, source)
+	body := getFlareReader(boundaryWriter.Boundary(), archivePath, caseID, email, hostname, source, time.Now().Add(timeout))
+	request.Body = body
 
 	// -1 here means 'unknown' and makes this a 'chunked' request. See https://github.com/golang/go/issues/18117
 	request.ContentLength = -1
 
+	// The transport may close the request body after Do returns, so release waits, up to the attempt deadline, for the
+	// upload to close the archive.
 	resp, err := client.Do(request)
 	if err != nil {
+		body.release()
 		return resp, err
 	}
+	resp.Body = &responseBody{ReadCloser: resp.Body, request: body}
 
 	// Convert 5xx HTTP error status codes to Go errors for retry logic
 	if resp.StatusCode >= 500 && resp.StatusCode < 600 {
@@ -264,9 +310,11 @@ func mkURL(baseURL string, caseID string) string {
 
 // SendTo sends a flare file to the backend. This is part of the "helpers" package while all the code is moved to
 // components. When possible use the "Send" method of the "flare" component instead.
-func SendTo(cfg pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, url string, source FlareSource) (string, error) {
-	hostname, err := hostnameUtil.Get(context.TODO())
-	if err != nil {
+// SendTo sends the flare archive to Datadog support. hostname is reported in
+// the upload form: pass the empty string when it could not be resolved, and
+// "unknown" is used.
+func SendTo(cfg pkgconfigmodel.Reader, archivePath, caseID, email, apiKey, url string, hostname string, source FlareSource) (string, error) {
+	if hostname == "" {
 		hostname = "unknown"
 	}
 
@@ -379,6 +427,10 @@ func GetFlareEndpoint(cfg config.Reader) string {
 
 // SendFlare sends a flare and returns the message returned by the backend. This entry point is deprecated in favor of
 // the 'Send' method of the flare component.
-func SendFlare(cfg pkgconfigmodel.Reader, archivePath string, caseID string, email string, source FlareSource) (string, error) {
-	return SendTo(cfg, archivePath, caseID, email, cfg.GetString("api_key"), configUtils.GetInfraEndpoint(cfg), source)
+// SendFlare sends a flare and returns the message returned by the backend. hostname is
+// reported in the upload form: pass the empty string when it could not be resolved, and
+// "unknown" is used. This entry point is deprecated in favor of the 'Send' method of the
+// flare component.
+func SendFlare(cfg pkgconfigmodel.Reader, archivePath string, caseID string, email string, hostname string, source FlareSource) (string, error) {
+	return SendTo(cfg, archivePath, caseID, email, cfg.GetString("api_key"), configUtils.GetInfraEndpoint(cfg), hostname, source)
 }

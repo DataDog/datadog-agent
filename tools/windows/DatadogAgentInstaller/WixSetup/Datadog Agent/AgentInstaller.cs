@@ -74,11 +74,21 @@ namespace WixSetup.Datadog_Agent
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
+                // Preserve the source of APIKEY across the UI and execute sequences.
+                new Property("APIKEY_FROM_CONFIG")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
                 new Property("DD_APP_KEY")
                 {
                     AttributesDefinition = "Hidden=yes;Secure=yes"
                 },
                 new Property("DDAGENTUSER_NAME")
+                {
+                    AttributesDefinition = "Secure=yes"
+                },
+                // Set by ReadInstallState, which may run in the UI sequence
+                new Property("DDAGENTUSER_NAME_FROM_REGISTRY")
                 {
                     AttributesDefinition = "Secure=yes"
                 },

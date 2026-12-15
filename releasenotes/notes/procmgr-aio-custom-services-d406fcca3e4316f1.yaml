@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    With ``ENTRYPOINT=procmgr-all-in-one``, the Linux Agent container now
+    starts custom services from ``/etc/services.d/`` under ``dd-procmgrd``.
+    A ``down`` file in a custom service directory, or in a shipped service
+    directory other than ``agent`` (the core Agent always starts), keeps its
+    process stopped at start until ``dd-procmgr start <process>``. For
+    ``privateactionrunner``, the marker stops both ``datadog-agent-par`` and
+    ``datadog-agent-par-control``. Custom services run with ``S6_KEEP_ENV=1``,
+    so a ``#!/usr/bin/with-contenv`` shebang sees the container environment.

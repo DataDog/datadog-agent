@@ -552,6 +552,7 @@ namespace WixSetup.Datadog_Agent
                 Impersonate = false
             }
             .SetProperties("PROJECTLOCATION=[PROJECTLOCATION]," +
+                           "APIKEY_FROM_CONFIG=[APIKEY_FROM_CONFIG]," +
                            "APIKEY=[APIKEY]," +
                            "SITE=[SITE]," +
                            "DD_LOG_LEVEL=[DD_LOG_LEVEL]," +

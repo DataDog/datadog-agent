@@ -1,0 +1,15 @@
+"""otel-agent assets shipped with the DDOT package."""
+
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+load("//packages/rules:agent_path.bzl", "etc_dir")
+
+pkg_files(
+    name = "all_files",
+    srcs = ["otel-config.yaml"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = etc_dir(),
+    renames = {
+        "otel-config.yaml": "otel-config.yaml.example",
+    },
+    visibility = ["//packages:__subpackages__"],
+)

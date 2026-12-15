@@ -1,0 +1,19 @@
+---
+upgrade:
+  - |
+    On Windows, an MSI upgrade or repair run without ``DDAGENTUSER_NAME`` now
+    stops with an error when the Agent account recorded by the previous
+    installation is not the account the Datadog Agent service runs as. This
+    affects hosts where the service account was changed outside the installer,
+    for example with ``sc.exe config datadogagent obj= LocalSystem``.
+    Pass ``DDAGENTUSER_NAME`` on the ``msiexec`` command line with the account
+    the service should run as. For hosts whose recorded account contains an
+    old computer name, the error now identifies a possible rename and suggests
+    which ``DDAGENTUSER_NAME`` to pass.
+    Fleet Automation upgrades are not affected.
+fixes:
+  - |
+    On Windows, an upgrade or repair run without ``DDAGENTUSER_NAME`` no longer
+    switches the Agent services to the account recorded by the previous
+    installation and resets its password when that account is not the account
+    the Datadog Agent service runs as.

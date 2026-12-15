@@ -23,10 +23,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/compliance/types"
 	"github.com/DataDog/datadog-agent/pkg/compliance/utils"
+	"github.com/moby/sys/mountinfo"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.yaml.in/yaml/v3"
 )
@@ -42,14 +44,22 @@ type procsLoader func(ctx context.Context) []proc
 type proc struct {
 	name  string
 	flags map[string]string
+	// mounts are the mounts of the process, through which it reads the
+	// files its flags name.
+	mounts []*mountinfo.Info
 }
 
 type loader struct {
 	hostroot string
 	errs     []error
-	// dropins holds each kubelet --config-dir, which both the kubelet
-	// configuration and its metadata read.
+	// dropins holds each kubelet --config-dir of the process being read,
+	// which both the kubelet configuration and its metadata read.
 	dropins map[string]*dropinDir
+	// agentMounts are the mounts of the agent itself, through which it
+	// reaches the files of the host under hostroot, and mounts those of the
+	// process whose files the loader reads.
+	agentMounts []*mountinfo.Info
+	mounts      []*mountinfo.Info
 }
 
 // dropinDir is a kubelet --config-dir: the lstat of the directory, nil when it
@@ -68,6 +78,9 @@ type dropinDir struct {
 // specificities (see types_generated.go).
 func LoadConfiguration(ctx context.Context, hostroot string) (types.ResourceType, *K8sNodeConfig) {
 	l := &loader{hostroot: hostroot}
+	mounts, err := utils.GetSelfMounts()
+	l.pushError(err)
+	l.agentMounts = mounts
 	return l.load(ctx, l.loadProcesses)
 }
 
@@ -88,23 +101,36 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 	if c, ok := l.loadKubeconfigMeta(filepath.Join(k8sKubeconfigsDir, "admin.conf")); ok {
 		node.AdminKubeconfig = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-apiserver.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-apiserver"); ok {
 		node.Manifests.KubeApiserver = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-controller-manager.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-controller-manager"); ok {
 		node.Manifests.KubeControllerManager = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-scheduler.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-scheduler"); ok {
 		node.Manifests.KubeScheduler = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "etcd.yaml")); ok {
+	if c, ok := l.loadManifestMeta("etcd"); ok {
 		node.Manifests.Etcd = c
 	}
 
 	for _, proc := range loadProcesses(ctx) {
+		// Skip a bare command, such as a zombie with its empty command line: it
+		// would replace the configuration of the live process of that name.
+		if proc.flags == nil {
+			continue
+		}
+		l.mounts = proc.mounts
+		l.dropins = nil
 		switch proc.name {
 		case "etcd":
-			node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			// The subcommands grpc-proxy and gateway start etcd proxies, and buildProc
+			// records them as flags. OpenShift runs a grpc-proxy beside the server.
+			_, grpcProxy := proc.flags["grpc-proxy"]
+			_, gateway := proc.flags["gateway"]
+			if !grpcProxy && !gateway {
+				node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			}
 		case "apiserver":
 			// excludes apiserver process that is running on Bottlerocket OS.
 			// identified via --datastore-path flag that is not a valid flag of K8s's apiserver
@@ -124,6 +150,7 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 			node.Components.KubeProxy = l.newK8sKubeProxyConfig(proc.flags)
 		}
 	}
+	l.mounts = nil
 
 	// azure.json holds the cluster credentials: stat it, do not read it.
 	if env := node.ManagedEnvironment; env != nil && env.Name == "aks" {
@@ -228,18 +255,41 @@ func flagDefault(config *K8sConfigFileMeta, cli, file string) string {
 	return file
 }
 
-// loadMeta stats name under the host root and, if loadContent is set, reads it.
-// The content is nil when the read failed. An empty file yields an empty slice,
-// so the two stay apart.
-func (l *loader) loadMeta(name string, loadContent bool) (string, os.FileInfo, []byte, bool) {
-	name = filepath.Join(l.hostroot, name)
+// hostFile returns where the loader finds the file that the process being read
+// names name: the path at which the agent reaches the file through its mounts,
+// or else name under the host root.
+func (l *loader) hostFile(name string) string {
+	if p, ok := hostPath(name, l.mounts, l.agentMounts, l.hostroot); ok {
+		return p
+	}
+	return filepath.Join(l.hostroot, name)
+}
+
+// processMounts returns the mounts of the process pid, or nil on a read error.
+// The mountinfo of a zombie reads as EINVAL, its mount namespace gone.
+func (l *loader) processMounts(pid int32) []*mountinfo.Info {
+	mounts, err := utils.GetProcessMounts(pid)
+	if err != nil {
+		if !errors.Is(err, syscall.EINVAL) {
+			l.pushError(err)
+		}
+		return nil
+	}
+	return mounts
+}
+
+// loadMeta stats the file hostFile finds for name and, if loadContent is set,
+// reads it. The content is nil after a read error, and an empty slice for an
+// empty file.
+func (l *loader) loadMeta(name string, loadContent bool) (os.FileInfo, []byte, bool) {
+	name = l.hostFile(name)
 	info, err := os.Stat(name)
 	if err != nil {
 		l.pushError(err)
-		return name, nil, nil, false
+		return nil, nil, false
 	}
 	if loadContent && info.IsDir() {
-		return name, nil, nil, false
+		return nil, nil, false
 	}
 	var b []byte
 	const maxSize = 512 * 1024
@@ -256,11 +306,11 @@ func (l *loader) loadMeta(name string, loadContent bool) (string, os.FileInfo, [
 			}
 		}
 	}
-	return name, info, b, true
+	return info, b, true
 }
 
 func (l *loader) loadDirMeta(name string) *K8sDirMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sDirMeta{Path: name}
 	}
@@ -275,7 +325,7 @@ func (l *loader) loadDirMeta(name string) *K8sDirMeta {
 // loadFileMeta stats name and returns its ownership and permissions, or nil
 // when the stat fails.
 func (l *loader) loadFileMeta(name string) *K8sFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return nil
 	}
@@ -291,7 +341,7 @@ func (l *loader) loadServiceFileMeta(names []string) *K8sConfigFileMeta {
 	// Stat each unit and leave its content out: YAML decodes a systemd unit
 	// to the name of its first section.
 	for _, name := range names {
-		if _, info, _, ok := l.loadMeta(name, false); ok && !info.IsDir() {
+		if info, _, ok := l.loadMeta(name, false); ok && !info.IsDir() {
 			return &K8sConfigFileMeta{
 				Path:  name,
 				User:  utils.GetFileUser(info),
@@ -304,7 +354,7 @@ func (l *loader) loadServiceFileMeta(names []string) *K8sConfigFileMeta {
 }
 
 func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sConfigFileMeta{Path: name}, false
 	}
@@ -325,6 +375,15 @@ func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
 		Mode:    uint32(info.Mode()),
 		Content: content,
 	}, true
+}
+
+// loadManifestMeta loads the static pod manifest of a control plane component,
+// which kubeadm names name.yaml and OpenShift name-pod.yaml.
+func (l *loader) loadManifestMeta(name string) (*K8sConfigFileMeta, bool) {
+	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+".yaml")); ok {
+		return c, true
+	}
+	return l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+"-pod.yaml"))
 }
 
 func (l *loader) getConfigFromPath(meta *K8sConfigFileMeta, path string) (map[string]interface{}, string, bool) {
@@ -409,7 +468,7 @@ func (l *loader) kubeletDropinDir(dir string) *dropinDir {
 		return d
 	}
 	d := &dropinDir{}
-	root := filepath.Join(l.hostroot, dir)
+	root := l.hostFile(dir)
 	if strings.HasSuffix(dir, "/") {
 		root += "/"
 	}
@@ -434,7 +493,7 @@ func (l *loader) kubeletDropinDir(dir string) *dropinDir {
 // walkKubeletDropins returns the files named *.conf of a lexical walk of the
 // tree under dir.
 func (l *loader) walkKubeletDropins(dir string) []string {
-	entries, err := os.ReadDir(filepath.Join(l.hostroot, dir))
+	entries, err := os.ReadDir(l.hostFile(dir))
 	if err != nil {
 		l.pushError(err)
 		return nil
@@ -524,7 +583,7 @@ func mergeConfig(content, patch map[string]interface{}) {
 }
 
 func (l *loader) loadAdmissionConfigFileMeta(name string) *K8sAdmissionConfigFileMeta {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sAdmissionConfigFileMeta{Path: name}
 	}
@@ -553,7 +612,7 @@ func (l *loader) loadAdmissionConfigFileMeta(name string) *K8sAdmissionConfigFil
 }
 
 func (l *loader) loadEncryptionProviderConfigFileMeta(name string) *K8sEncryptionProviderConfigFileMeta {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sEncryptionProviderConfigFileMeta{Path: name}
 	}
@@ -570,7 +629,7 @@ func (l *loader) loadEncryptionProviderConfigFileMeta(name string) *K8sEncryptio
 }
 
 func (l *loader) loadTokenFileMeta(name string) *K8sTokenFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sTokenFileMeta{Path: name}
 	}
@@ -583,7 +642,7 @@ func (l *loader) loadTokenFileMeta(name string) *K8sTokenFileMeta {
 }
 
 func (l *loader) loadKeyFileMeta(name string) *K8sKeyFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sKeyFileMeta{Path: name}
 	}
@@ -597,7 +656,7 @@ func (l *loader) loadKeyFileMeta(name string) *K8sKeyFileMeta {
 
 // https://github.com/kubernetes/kubernetes/blob/ad18954259eae3db51bac2274ed4ca7304b923c4/cmd/kubeadm/test/kubeconfig/util.go#L77-L87
 func (l *loader) loadCertFileMeta(name string) *K8sCertFileMeta {
-	fullpath, info, certData, ok := l.loadMeta(name, true)
+	info, certData, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sCertFileMeta{
 			Path: name,
@@ -613,8 +672,7 @@ func (l *loader) loadCertFileMeta(name string) *K8sCertFileMeta {
 	meta.User = utils.GetFileUser(info)
 	meta.Group = utils.GetFileGroup(info)
 	meta.Mode = uint32(info.Mode())
-	dir := filepath.Dir(fullpath)
-	if dirInfo, err := os.Stat(dir); err == nil {
+	if dirInfo, err := os.Stat(filepath.Dir(l.hostFile(name))); err == nil {
 		meta.DirMode = uint32(dirInfo.Mode())
 		meta.DirUser = utils.GetFileUser(dirInfo)
 		meta.DirGroup = utils.GetFileGroup(dirInfo)
@@ -661,7 +719,7 @@ func (l *loader) extractCertData(certData []byte) *K8sCertFileMeta {
 }
 
 func (l *loader) loadKubeconfigMeta(name string) (*K8sKubeconfigMeta, bool) {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sKubeconfigMeta{Path: name}, false
 	}
@@ -792,7 +850,9 @@ func (l *loader) loadProcesses(ctx context.Context) []proc {
 			if err != nil {
 				l.pushError(err)
 			} else {
-				procs = append(procs, buildProc(name, cmdline))
+				proc := buildProc(name, cmdline)
+				proc.mounts = l.processMounts(p.Pid)
+				procs = append(procs, proc)
 			}
 		}
 	}

@@ -26,6 +26,14 @@ enum telemetry_counter {
     tcp_done_connection_flush,
     tcp_close_connection_flush,
     tcp_syn_retransmit,
+    tls_hello_parsed,
+    tls_hello_multi_message,
+    tls_hello_record_longer_than_skb,
+    tls_hello_truncated,
+    tls_hello_extension_limit,
+    tls_hello_malformed,
+    tls_alert_before_server_hello,
+    tls_hello_continued,
 };
 
 static __always_inline void __increment_telemetry_count(enum telemetry_counter counter_name, int times) {
@@ -69,6 +77,30 @@ static __always_inline void __increment_telemetry_count(enum telemetry_counter c
         break;
     case tcp_syn_retransmit:
         __sync_fetch_and_add(&val->tcp_syn_retransmit, times);
+        break;
+    case tls_hello_parsed:
+        __sync_fetch_and_add(&val->tls_hello_parsed, times);
+        break;
+    case tls_hello_multi_message:
+        __sync_fetch_and_add(&val->tls_hello_multi_message, times);
+        break;
+    case tls_hello_record_longer_than_skb:
+        __sync_fetch_and_add(&val->tls_hello_record_longer_than_skb, times);
+        break;
+    case tls_hello_truncated:
+        __sync_fetch_and_add(&val->tls_hello_truncated, times);
+        break;
+    case tls_hello_extension_limit:
+        __sync_fetch_and_add(&val->tls_hello_extension_limit, times);
+        break;
+    case tls_hello_malformed:
+        __sync_fetch_and_add(&val->tls_hello_malformed, times);
+        break;
+    case tls_alert_before_server_hello:
+        __sync_fetch_and_add(&val->tls_alert_before_server_hello, times);
+        break;
+    case tls_hello_continued:
+        __sync_fetch_and_add(&val->tls_hello_continued, times);
         break;
     }
 }

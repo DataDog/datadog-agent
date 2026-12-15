@@ -237,6 +237,39 @@ func TestGetRetiredPagesCountRequiresVersionedAPISymbol(t *testing.T) {
 	require.Equal(t, nvml.ERROR_FUNCTION_NOT_FOUND, nvmlErr.NvmlErrorCode)
 }
 
+func TestReadPRMCountersRequiresAPISymbol(t *testing.T) {
+	// Simulate a driver whose NVML library predates nvmlDeviceReadPRMCounters_v1.
+	// The wrapper must return an unsupported error, which the PRM handler treats
+	// as "no recovery metrics" rather than a failure, without calling the API.
+	symbols := defaultMockCapabilities()
+	delete(symbols, "nvmlDeviceReadPRMCounters_v1")
+
+	mockNvml := testutil.NewMockNVML(
+		testutil.WithSymbolsMock(symbols),
+		testutil.WithDeviceOptions(0, testutil.WithCustomHook(func(device *testutil.MockDevice) {
+			device.ReadPRMCounters_v1Func = func([]nvml.PRMCounterId, int) ([]nvml.PRMCounter_v1, nvml.Return) {
+				t.Error("ReadPRMCounters_v1 must not be called when the symbol is missing from the library")
+				return nil, nvml.ERROR_FUNCTION_NOT_FOUND
+			}
+		})),
+	)
+
+	WithPartialMockNVML(t, mockNvml, symbols)
+
+	device, err := NewPhysicalDevice(mockNvml.Device(0))
+	require.NoError(t, err)
+
+	counters, err := device.ReadPRMCounters_v1([]nvml.PRMCounterId{nvml.PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY}, 1)
+	require.Error(t, err)
+	require.Nil(t, counters)
+	require.True(t, IsUnsupported(err), "missing symbol must be reported as unsupported, got %v", err)
+
+	var nvmlErr *NvmlAPIError
+	require.True(t, errors.As(err, &nvmlErr), "Expected error to be of type *NvmlAPIError")
+	require.Equal(t, "nvmlDeviceReadPRMCounters_v1", nvmlErr.APIName)
+	require.Equal(t, nvml.ERROR_FUNCTION_NOT_FOUND, nvmlErr.NvmlErrorCode)
+}
+
 func TestGetGridLicensableFeaturesRequiresVersionedAPISymbol(t *testing.T) {
 	// Simulate an NVML library that does not contain nvmlDeviceGetGridLicensableFeatures_v4.
 	// The wrapper must return a function-not-found error without invoking the
@@ -703,4 +736,82 @@ func TestMIGInstanceProfilesOnOptionalProfileError(t *testing.T) {
 	profiles, err = device.migInstanceProfiles()
 	require.NoError(t, err)
 	require.Len(t, profiles, 2)
+}
+
+func TestMIGParentCapacityWithUnsupportedProfiles(t *testing.T) {
+	// MIG-backed vGPU (e.g. Azure NCv6 with DC-1-24Q or DC-4-24Q profiles): the smallest profile (0) is not
+	// supported, only the profile backing the VM is. The profile values are illustrative. The two default MIG
+	// devices have 40 SMs and 1.5 GiB each, 10240 cores and 3 GiB in total.
+	for _, tc := range []struct {
+		name       string
+		profiles   map[int]nvml.GpuInstanceProfileInfo // the others are not supported
+		wantCores  int
+		wantMemory uint64
+	}{
+		{
+			name:       "smallest profile not supported",
+			profiles:   map[int]nvml.GpuInstanceProfileInfo{nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: {MultiprocessorCount: 96, MemorySizeMB: 24576, InstanceCount: 1}},
+			wantCores:  96 * 128,
+			wantMemory: 24576 * 1024 * 1024,
+		},
+		{
+			name:       "profile capacity below the MIG devices",
+			profiles:   map[int]nvml.GpuInstanceProfileInfo{nvml.GPU_INSTANCE_PROFILE_1_SLICE_GFX: {MultiprocessorCount: 96, MemorySizeMB: 24576, InstanceCount: 0}},
+			wantCores:  10240,
+			wantMemory: testutil.DefaultTotalMemory,
+		},
+		{name: "no profile supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockNvml := testutil.NewMockNVML(
+				testutil.WithDefaultMIGDevices(),
+				testutil.WithDeviceOptions(testutil.DefaultMIGParentDeviceIdx,
+					testutil.WithArchitecture("blackwell"),
+					testutil.WithDeviceFeatureMode(testutil.DeviceFeatureVGPU),
+					testutil.WithMIGEnabled(),
+					testutil.WithCustomHook(func(d *testutil.MockDevice) {
+						d.GetGpuInstanceProfileInfoFunc = func(profile int) (nvml.GpuInstanceProfileInfo, nvml.Return) {
+							info, ok := tc.profiles[profile]
+							if !ok {
+								return nvml.GpuInstanceProfileInfo{}, nvml.ERROR_NOT_SUPPORTED
+							}
+							return info, nvml.SUCCESS
+						}
+					}),
+				),
+			)
+			WithMockNVML(t, mockNvml)
+			t.Cleanup(func() { lastMIGInstanceProfiles.Delete(testutil.GPUUUIDs[testutil.DefaultMIGParentDeviceIdx]) })
+
+			device, err := NewPhysicalDevice(mockNvml.Device(testutil.DefaultMIGParentDeviceIdx))
+			if len(tc.profiles) == 0 {
+				require.ErrorContains(t, err, "profile 0: ")
+				require.True(t, IsUnsupported(err), "%v", err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantCores, device.CoreCount)
+			require.Equal(t, tc.wantMemory, device.Memory)
+		})
+	}
+}
+
+func TestCheckGpuInstanceAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ret  nvml.Return
+		deny bool
+	}{
+		{name: "capability held", ret: nvml.SUCCESS},
+		{name: "instance gone, capability held", ret: nvml.ERROR_NOT_FOUND},
+		{name: "no capability", ret: nvml.ERROR_NO_PERMISSION, deny: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device := &nvmlmock.Device{
+				GetGpuInstanceByIdFunc: func(int) (nvml.GpuInstance, nvml.Return) { return nil, tc.ret },
+			}
+			err := (&safeDeviceImpl{nvmlDevice: device, lib: &safeNvml{capabilities: maps.Clone(allSymbols)}}).CheckGpuInstanceAccess(1)
+			require.Equal(t, tc.deny, IsNoPermission(err), "%v", err)
+		})
+	}
 }

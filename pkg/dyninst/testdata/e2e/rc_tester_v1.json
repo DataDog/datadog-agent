@@ -103,8 +103,7 @@
                                         }
                                       },
                                       "cancelCtx": {
-                                        "type": "context.CancelFunc",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "context.CancelFunc"
                                       },
                                       "wroteHeader": {
                                         "type": "bool",
@@ -386,8 +385,7 @@
                                         ]
                                       },
                                       "closeNotifyCh": {
-                                        "type": "chan bool",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "chan bool"
                                       },
                                       "didCloseNotify": {
                                         "type": "sync/atomic.Bool",
@@ -435,8 +433,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -718,8 +715,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -759,8 +755,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -1042,8 +1037,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -1083,8 +1077,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -1366,8 +1359,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -1584,8 +1576,7 @@
                     }
                   },
                   "GetBody": {
-                    "type": "func() (io.ReadCloser, error)",
-                    "notCapturedReason": "unimplemented"
+                    "type": "func() (io.ReadCloser, error)"
                   },
                   "ContentLength": {
                     "type": "int64",
@@ -1632,8 +1623,7 @@
                     "isNull": true
                   },
                   "Cancel": {
-                    "type": "\u003c-chan struct {}",
-                    "notCapturedReason": "unimplemented"
+                    "type": "\u003c-chan struct {}"
                   },
                   "Response": {
                     "type": "*net/http.Response",
@@ -1846,8 +1836,7 @@
                                         }
                                       },
                                       "cancelCtx": {
-                                        "type": "context.CancelFunc",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "context.CancelFunc"
                                       },
                                       "wroteHeader": {
                                         "type": "bool",
@@ -2129,8 +2118,7 @@
                                         ]
                                       },
                                       "closeNotifyCh": {
-                                        "type": "chan bool",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "chan bool"
                                       },
                                       "didCloseNotify": {
                                         "type": "sync/atomic.Bool",
@@ -2178,8 +2166,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -2461,8 +2448,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -2502,8 +2488,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -2785,8 +2770,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -2826,8 +2810,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -3109,8 +3092,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -3327,8 +3309,7 @@
                     }
                   },
                   "GetBody": {
-                    "type": "func() (io.ReadCloser, error)",
-                    "notCapturedReason": "unimplemented"
+                    "type": "func() (io.ReadCloser, error)"
                   },
                   "ContentLength": {
                     "type": "int64",
@@ -3375,8 +3356,7 @@
                     "isNull": true
                   },
                   "Cancel": {
-                    "type": "\u003c-chan struct {}",
-                    "notCapturedReason": "unimplemented"
+                    "type": "\u003c-chan struct {}"
                   },
                   "Response": {
                     "type": "*net/http.Response",
@@ -3589,8 +3569,7 @@
                                         }
                                       },
                                       "cancelCtx": {
-                                        "type": "context.CancelFunc",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "context.CancelFunc"
                                       },
                                       "wroteHeader": {
                                         "type": "bool",
@@ -3872,8 +3851,7 @@
                                         ]
                                       },
                                       "closeNotifyCh": {
-                                        "type": "chan bool",
-                                        "notCapturedReason": "unimplemented"
+                                        "type": "chan bool"
                                       },
                                       "didCloseNotify": {
                                         "type": "sync/atomic.Bool",
@@ -3921,8 +3899,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -4204,8 +4181,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -4245,8 +4221,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -4528,8 +4503,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -4569,8 +4543,7 @@
                                 }
                               },
                               "cancelCtx": {
-                                "type": "context.CancelFunc",
-                                "notCapturedReason": "unimplemented"
+                                "type": "context.CancelFunc"
                               },
                               "wroteHeader": {
                                 "type": "bool",
@@ -4852,8 +4825,7 @@
                                 ]
                               },
                               "closeNotifyCh": {
-                                "type": "chan bool",
-                                "notCapturedReason": "unimplemented"
+                                "type": "chan bool"
                               },
                               "didCloseNotify": {
                                 "type": "sync/atomic.Bool",
@@ -5070,8 +5042,7 @@
                     }
                   },
                   "GetBody": {
-                    "type": "func() (io.ReadCloser, error)",
-                    "notCapturedReason": "unimplemented"
+                    "type": "func() (io.ReadCloser, error)"
                   },
                   "ContentLength": {
                     "type": "int64",
@@ -5118,8 +5089,7 @@
                     "isNull": true
                   },
                   "Cancel": {
-                    "type": "\u003c-chan struct {}",
-                    "notCapturedReason": "unimplemented"
+                    "type": "\u003c-chan struct {}"
                   },
                   "Response": {
                     "type": "*net/http.Response",

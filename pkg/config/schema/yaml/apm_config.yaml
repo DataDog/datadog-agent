@@ -880,10 +880,12 @@ properties:
           enabled:
             node_type: setting
             type: boolean
-            default: false
+            default: true
             env_vars:
             - DD_APM_INSTRUMENTATION_APM_BASIC_ENABLED
-            description: Set to true to inject dd-trace-c into workloads opted into APM Basic.
+            description: |-
+              Enable the APM Basic target for workloads with the admission.datadoghq.com/apm-basic.enabled label.
+              Set to false to disable this target. Workloads without the opt-in label are not instrumented by it.
           tracer_versions:
             node_type: setting
             type: object
@@ -1071,7 +1073,6 @@ properties:
       tags that should be applied to all profiles (e.g., origin).
 
       Note: For Azure App Service in Windows, this configuration is set in the AAS Site Extension.
-      Overriding the default tags in AAS Windows should be done with reference to https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
 
       Example:
       additional_profile_tags:
@@ -1080,6 +1081,9 @@ properties:
 
       Example using environment variables:
       DD_APM_ADDITIONAL_PROFILE_TAGS='{"_dd.origin":"appservice","secondtag":"custom"}'
+    comment: |-
+      Overriding the default tags in AAS Windows should be done with reference to
+      https://datadoghq.atlassian.net/wiki/spaces/SLS/pages/6007685143/Profiling.
   analyzed_rate_by_service:
     node_type: setting
     type: object
@@ -1186,6 +1190,7 @@ properties:
     default: 1000
     env_vars:
     - DD_APM_DECODER_TIMEOUT
+    comment: The value is in milliseconds.
   decoders:
     node_type: setting
     type: integer
@@ -1329,6 +1334,7 @@ properties:
     default: 0
     env_vars:
     - DD_APM_RECEIVER_TIMEOUT
+    comment: The value is in seconds.
   send_all_internal_stats:
     node_type: setting
     type: boolean
@@ -1442,6 +1448,13 @@ properties:
         node_type: setting
         type: integer
         default: 0
+      flush_period_seconds:
+        node_type: setting
+        type: number
+        default: 0
+        description: |-
+          How often, in seconds, the trace writer flushes buffered traces to the intake.
+          Fractions are permitted. 0 keeps the built-in default of 5 seconds.
       queue_size:
         node_type: setting
         type: integer
@@ -1470,6 +1483,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   windows_pipe_buffer_size:
     node_type: setting
     type: integer

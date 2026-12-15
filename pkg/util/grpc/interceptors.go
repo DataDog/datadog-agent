@@ -36,6 +36,12 @@ func extractMethodInfo(fullMethod string) (serviceMethod string) {
 // ephemeral source port to keep tag cardinality bounded.
 func extractPeerInfo(ctx context.Context) string {
 	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
+		// Vsock connections carry an ephemeral 32-bit context ID per microVM.
+		// Collapse all vsock peers to a single label so each short-lived VM does
+		// not create a permanent Prometheus series.
+		if p.Addr.Network() == "vsock" {
+			return "vsock"
+		}
 		addr := p.Addr.String()
 		// Strip the port for TCP/UDP addresses; Unix socket paths have no port
 		// and SplitHostPort will return an error, so we keep the full path.
