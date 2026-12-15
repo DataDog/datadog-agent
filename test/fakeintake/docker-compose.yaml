@@ -1,7 +1,7 @@
 version: "3.9"
 services:
   fake-datadog:
-    build: .
+    image: localhost/fakeintake:local  # bazel run //test/fakeintake:load
     ports:
       - "80:80"
     container_name: fake-datadog

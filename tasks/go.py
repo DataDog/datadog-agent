@@ -529,7 +529,13 @@ def _bazel_tidy(ctx, verbose: bool, timings=None):
         timings,
         lambda: bazel("run", "//tasks:write_agent_payload_version"),
     )
-    # 7. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
+    # 7. regenerate the Trivy pins file from go.mod
+    _timed_step(
+        "bazel run //pkg/util/trivy/pins:write_trivy_pins",
+        timings,
+        lambda: bazel("run", "//pkg/util/trivy/pins:write_trivy_pins"),
+    )
+    # 8. **/BUILD.bazel + **/*.go -> bazel/go_tags/closure_tags.bzl
     _timed_step("write tag manifest", timings, lambda: write_tag_manifest(ctx))
 
 

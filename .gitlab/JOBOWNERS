@@ -55,9 +55,6 @@ cws_instrumentation-build*           @DataDog/agent-security
 secret_generic_connector-build*      @DataDog/fleet-automation
 secret_generic_connector_fips-build* @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
-# Cross-compiled binary builds for validation purpose
-cross_build_agent-binary_aix_ppc64        @DataDog/agent-build
-cross_build_trace_agent-binary_aix_ppc64  @DataDog/agent-build
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
 package_aix-ppc64                     @DataDog/agent-build
