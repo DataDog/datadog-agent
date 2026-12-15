@@ -102,7 +102,7 @@ class GoFile:
     is_test: bool
     package: str
     constraint: str  # "requires", "excludes" or ""
-    imports: dict[str, str]  # import path -> local name used in the file
+    imports: dict[str, str]  # import path -> explicit alias, "" when unaliased
     exported: set[str] = field(default_factory=set)
     toplevel: set[str] = field(default_factory=set)
     body: str = ""
@@ -124,9 +124,9 @@ def parse_go_file(path: str) -> GoFile | None:
     imports: dict[str, str] = {}
     for block in _IMPORT_BLOCK_RE.findall(code):
         for alias, imp in _IMPORT_SPEC_RE.findall(block):
-            imports[imp] = alias or imp.rsplit("/", 1)[-1]
+            imports[imp] = alias
     for alias, imp in _IMPORT_LINE_RE.findall(code):
-        imports[imp] = alias or imp.rsplit("/", 1)[-1]
+        imports[imp] = alias
     exported = set(_TOPLEVEL_RE.findall(code))
     for group in _GROUP_RE.findall(code):
         exported.update(_GROUP_NAME_RE.findall(group))
@@ -256,7 +256,8 @@ def analyze(root: str) -> tuple[list[Candidate], dict[str, set[str]]]:
                 for imp_file in importers.get(ip, []):
                     if os.path.dirname(imp_file.path) == d:
                         continue
-                    alias = imp_file.imports[ip]
+                    # Unaliased imports use the declared package name, not the last path element.
+                    alias = imp_file.imports[ip] or t.package
                     if alias == "_":
                         continue
                     if alias == ".":
