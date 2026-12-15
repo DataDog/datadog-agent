@@ -401,12 +401,15 @@ def get_build_flags(
         env['CGO_CFLAGS'] += f" -I{os.path.join(rc_x509_path, 'include')}"
         rc_x509_ldflags = f" -L{os.path.join(rc_x509_path, 'lib')}"
         if target_platform == 'win32':
-            # The Rust library needs MinGW's libgcc unwinder and winpthread, which
-            # would otherwise link as DLLs the Agent doesn't ship. Link statically,
-            # as rtloader does; keep rc_x509_ffi_cc's linkopts in
+            # The Rust library needs MinGW's libgcc unwinder, which needs
+            # winpthread, and both would otherwise link as DLLs the Agent doesn't
+            # ship. Link just those statically, as rustc does for a static
+            # windows-gnu binary. They must follow -lrc_x509_ffi, so they go in
+            # -extldflags, which Go appends after every cgo LDFLAGS (CGO_LDFLAGS
+            # comes before them). Keep rc_x509_ffi_cc's linkopts in
             # deps/libdd_rc/libdd_rc.BUILD.bazel in sync.
             # TODO(agent-build): drop with the invoke build once the Agent builds with Bazel.
-            rc_x509_ldflags += " -static"
+            extldflags += "-static-libgcc -lgcc_eh -l:libpthread.a "
         env['CGO_LDFLAGS'] = env.get('CGO_LDFLAGS', os.environ.get('CGO_LDFLAGS', '')) + rc_x509_ldflags
 
     # if `static` was passed ignore setting rpath, even if `embedded_path` was passed as well

@@ -89,12 +89,20 @@ cc_library(
     name = "rc_x509_ffi_cc",
     hdrs = ["include/libdd_rc.h"],
     includes = ["include"],
-    # On Windows the Rust library needs MinGW's libgcc unwinder and winpthread,
-    # which would otherwise link as DLLs the Agent doesn't ship. Link
-    # statically, as rtloader does; keep the -static in
-    # tasks/libs/common/utils.py's get_build_flags in sync.
+    # On Windows the Rust library needs MinGW's libgcc unwinder, which needs
+    # winpthread, and both would otherwise link as DLLs the Agent doesn't ship.
+    # Link just those statically, as rustc does for a static windows-gnu
+    # binary (-lgcc_eh -l:libpthread.a). They must follow the library, which
+    # linkopts do, so the driver's own -lpthread then has nothing left to
+    # import. -static-libgcc stops g++, which links for this toolchain, from
+    # using the libgcc DLL. Keep tasks/libs/common/utils.py's get_build_flags in
+    # sync.
     linkopts = select({
-        "@platforms//os:windows": ["-static"],
+        "@platforms//os:windows": [
+            "-static-libgcc",
+            "-lgcc_eh",
+            "-l:libpthread.a",
+        ],
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],

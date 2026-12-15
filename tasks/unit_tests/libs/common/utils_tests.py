@@ -265,11 +265,14 @@ class TestGetBuildFlags(unittest.TestCase):
     @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
     @mock.patch("tasks.libs.common.utils.get_rc_x509_build_path", return_value="/src/agent/dev/rc-x509")
     def test_rc_x509_links_the_mingw_runtime_statically_on_windows(self, _build_path, _get_version_ldflags):
-        _, _, env = get_build_flags(
+        ldflags, _, env = get_build_flags(
             mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="win32"
         )
 
-        self.assertIn("-L/src/agent/dev/rc-x509/lib -static", env["CGO_LDFLAGS"].replace("\\", "/"))
+        # Only the unwinder and winpthread are linked statically, after the
+        # library, so through -extldflags rather than CGO_LDFLAGS.
+        self.assertIn("-static-libgcc -lgcc_eh -l:libpthread.a", ldflags)
+        self.assertNotIn("-static", env["CGO_LDFLAGS"])
 
     @mock.patch("tasks.libs.common.utils.get_version_ldflags", return_value="")
     @mock.patch("tasks.libs.common.utils.get_rc_x509_build_path", return_value="/src/agent/dev/rc-x509")
