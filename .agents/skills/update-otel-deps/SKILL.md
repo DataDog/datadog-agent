@@ -238,7 +238,7 @@ Once the PR is open, run `/dd:ci:fix` to automatically fetch, analyze, and fix a
 - [ ] No remaining references to the old OTel version in tracked files — check the *actual* dep version, not just the manifest's
 - [ ] ddflareextension unit + E2E golden files updated and tests pass (with the `test` build tag)
 - [ ] Separate OTel Go modules linted individually with `--module=` (not just `--targets=./comp/otelcol/...`)
-- [ ] `test/fakeintake/version/VERSION` bumped if `tidy` touched `test/fakeintake/go.mod`
+- [ ] `test/fakeintake/version/VERSION` regenerated with `bazel run //test/fakeintake/version:write_version`
 - [ ] Release note added under `releasenotes/notes/` (or `changelog/no-changelog` applied)
 - [ ] OCB build script succeeds (or known issue tracked)
 - [ ] Static quality gate limits raised if breached (exemption approved)
