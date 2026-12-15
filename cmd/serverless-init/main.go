@@ -338,9 +338,6 @@ func main() {
 	// none of them use delegated auth (the only provider is AWS, ProviderAWS in
 	// comp/core/delegatedauth/api/cloudauth/config/config.go), so api_key cannot
 	// appear or change after this point.
-	//
-	// We only check the top-level api_key here. apm_config.api_key is
-	// checked separately inside setup() and is unaffected.
 	if configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key")) == "" {
 		pkgconfigsetup.Datadog().Set("use_dogstatsd", false, model.SourceAgentRuntime)
 	}
@@ -526,14 +523,12 @@ func setup(
 
 	// When no API key is configured, skip trace agent initialization
 	// to avoid noisy error logs. The process wrapper and logs agent still function normally.
-	// Also check the deprecated apm_config.api_key, which the trace agent still honors.
 	// NOTE: the Fx-managed forwarder, demultiplexer and DogStatsD server are
 	// constructed and started unconditionally during fxutil.OneShot startup.
 	// Without an API key the forwarder will log HTTP errors, but the process
 	// continues to run (matching Core Agent behavior).
 	apiKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("api_key"))
-	apmAPIKey := configUtils.SanitizeAPIKey(pkgconfigsetup.Datadog().GetString("apm_config.api_key"))
-	if apiKey == "" && apmAPIKey == "" {
+	if apiKey == "" {
 		log.Warnf("DD_API_KEY is not set; trace and metric collection are disabled. Set DD_API_KEY to enable monitoring.")
 		traceAgent := trace.NewNoopTraceAgent()
 		metricAgent := metrics.New(demux, metricTags)

@@ -353,7 +353,8 @@ func sbomWorkload(report *sbompkg.ScanResult) string {
 }
 
 // GetSBOMStream handles SBOM stream requests. A stream starts with the current
-// report of every SBOM, then gets each report that comes while it is open.
+// report of every SBOM, once the probe has played its snapshot, then gets each
+// report that comes while it is open.
 func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.SBOMCollector_GetSBOMStreamServer) error {
 	resolver := a.sbomResolver()
 	q := a.sboms.subscribe()
@@ -367,6 +368,13 @@ func (a *SBOMAPIServer) GetSBOMStream(_ *sbompb.SBOMStreamParams, stream sbompb.
 	}()
 
 	if a.replayer != nil {
+		select {
+		case <-a.replayer.Ready():
+		case <-stream.Context().Done():
+			return nil
+		case <-a.stopChan:
+			return nil
+		}
 		push := func(report *sbompkg.ScanResult) {
 			if q.push(report) && resolver != nil {
 				resolver.CountEnrichedSBOMForwardDropped()

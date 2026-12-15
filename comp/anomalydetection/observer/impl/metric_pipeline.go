@@ -114,6 +114,7 @@ func newDefaultMetricPipeline(stableCfg *StablePipelineConfig, linearCfg *Linear
 	}
 	metricAggregations := map[metrics.MetricType]observer.Aggregate{
 		metrics.GaugeType:          observer.AggregateAverage,
+		metrics.RateType:           observer.AggregateAverage,
 		metrics.CountType:          observer.AggregateSum,
 		metrics.CounterType:        observer.AggregateSum,
 		metrics.MonotonicCountType: observer.AggregateSum,
@@ -327,6 +328,26 @@ func (p *MetricPipeline) matchingAggregate(metricType metrics.MetricType) (obser
 		return observer.AggregateAverage, true
 	}
 	return 0, false
+}
+
+func (p *MetricPipeline) supportedMetricTypes() metricTypeFilter {
+	// Gauges always retain classification in matchingAggregate even when unconfigured.
+	gaugeBit, _ := metricTypeBit(metrics.GaugeType)
+	mask := metricTypeFilter(gaugeBit)
+	for _, registration := range p.registrations {
+		if len(registration.metricAggregations) == 0 {
+			// An empty policy accepts every metric type.
+			return 0
+		}
+		for metricType := range registration.metricAggregations {
+			bit, ok := metricTypeBit(metricType)
+			if !ok {
+				return 0
+			}
+			mask |= metricTypeFilter(bit)
+		}
+	}
+	return mask
 }
 
 func (p *MetricPipeline) registrationFor(kind observer.MetricKind, metricType metrics.MetricType) (int, bool) {

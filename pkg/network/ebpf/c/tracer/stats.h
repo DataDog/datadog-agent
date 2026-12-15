@@ -25,7 +25,9 @@ static __always_inline __u64 offset_rtt();
 static __always_inline __u64 offset_rtt_var();
 #endif
 
-// Like get_tls_enhanced_tags_wrapper, for a tuple that is already normalized.
+// Returns the TLS tags wrapper for an already-normalized tuple, and marks it as updated. There's deliberately no
+// wrapper that normalizes the tuple: it would be unused, which fails runtime compilation against kernel headers whose
+// `inline` doesn't imply __maybe_unused (e.g. CentOS 7's 3.10).
 static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_tuple_t* normalized_tup) {
     tls_info_wrapper_t *wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     if (!wrapper) {
@@ -33,12 +35,6 @@ static __always_inline tls_info_wrapper_t* __get_tls_enhanced_tags_wrapper(conn_
     }
     wrapper->updated = bpf_ktime_get_ns();
     return wrapper;
-}
-
-static __always_inline tls_info_wrapper_t* get_tls_enhanced_tags_wrapper(conn_tuple_t* tuple) {
-    conn_tuple_t normalized_tup = *tuple;
-    normalize_tuple(&normalized_tup);
-    return __get_tls_enhanced_tags_wrapper(&normalized_tup);
 }
 
 static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normalized_tup) {

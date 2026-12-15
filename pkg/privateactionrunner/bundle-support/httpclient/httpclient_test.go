@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 )
 
 type testCert struct {
@@ -425,7 +426,7 @@ func TestNewRunnerHttpClient_FollowsCrossOriginRedirectsByDefault(t *testing.T) 
 func TestNewDefaultProvider_WithSameOriginRedirectsOnly(t *testing.T) {
 	origin, otherHits := newRedirectServers(t)
 	clientConfig := &RunnerHttpClientConfig{}
-	provider := NewDefaultProvider(&config.Config{}, WithURLAllowlistDisabled(), WithSameOriginRedirectsOnly())
+	provider := NewDefaultProvider(config.New(parconfigmock.New(nil)), WithURLAllowlistDisabled(), WithSameOriginRedirectsOnly())
 
 	defaultClient, err := provider.NewDefaultClient()
 	require.NoError(t, err)
@@ -452,7 +453,7 @@ func TestNewDefaultProvider_WithDomainAllowlist(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("unset allows every domain", func(t *testing.T) {
-		client, err := NewDefaultProvider(&config.Config{}, WithURLAllowlistDisabled(), WithDomainAllowlist()).NewDefaultClient()
+		client, err := NewDefaultProvider(config.New(parconfigmock.New(nil)), WithURLAllowlistDisabled(), WithDomainAllowlist()).NewDefaultClient()
 		require.NoError(t, err)
 		status, err := doGet(t, client, origin.URL+"/final")
 		require.NoError(t, err)
@@ -467,7 +468,7 @@ func TestNewDefaultProvider_WithDomainAllowlist(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 
-		provider := NewDefaultProvider(&config.Config{DomainAllowlist: []string{"api.example.com"}}, WithURLAllowlistDisabled(), WithDomainAllowlist())
+		provider := NewDefaultProvider(config.New(parconfigmock.New(map[string]any{"private_action_runner.domain_allowlist": []string{"api.example.com"}})), WithURLAllowlistDisabled(), WithDomainAllowlist())
 		defaultClient, err := provider.NewDefaultClient()
 		require.NoError(t, err)
 		customClient, err := provider.NewClient(&RunnerHttpClientConfig{})
@@ -497,7 +498,7 @@ func TestNewDefaultProvider_WithDomainAllowlist(t *testing.T) {
 		t.Cleanup(redirector.Close)
 
 		// Same-origin redirects stay off so only the domain allowlist can refuse the hop.
-		provider := NewDefaultProvider(&config.Config{DomainAllowlist: []string{originHost.Hostname()}}, WithURLAllowlistDisabled(), WithDomainAllowlist())
+		provider := NewDefaultProvider(config.New(parconfigmock.New(map[string]any{"private_action_runner.domain_allowlist": []string{originHost.Hostname()}})), WithURLAllowlistDisabled(), WithDomainAllowlist())
 		client, err := provider.NewDefaultClient()
 		require.NoError(t, err)
 
@@ -524,7 +525,7 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 	require.NoError(t, err)
 	host := serverURL.Hostname()
 
-	clients := func(t *testing.T, cfg *config.Config) map[string]HTTPClient {
+	clients := func(t *testing.T, cfg config.Config) map[string]HTTPClient {
 		provider := NewDefaultProvider(cfg)
 		defaultClient, err := provider.NewDefaultClient()
 		require.NoError(t, err)
@@ -532,7 +533,7 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 		require.NoError(t, err)
 		return map[string]HTTPClient{"default client": defaultClient, "custom client": customClient}
 	}
-	assertRefused := func(t *testing.T, cfg *config.Config, target, message string) {
+	assertRefused := func(t *testing.T, cfg config.Config, target, message string) {
 		before := hits.Load()
 		for name, client := range clients(t, cfg) {
 			t.Run(name, func(t *testing.T) {
@@ -543,7 +544,7 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 		}
 		assert.Equal(t, before, hits.Load(), "a refused request must not reach the server")
 	}
-	assertAllowed := func(t *testing.T, cfg *config.Config, target string) {
+	assertAllowed := func(t *testing.T, cfg config.Config, target string) {
 		for name, client := range clients(t, cfg) {
 			t.Run(name, func(t *testing.T) {
 				status, err := doGet(t, client, target)
@@ -554,16 +555,18 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 	}
 
 	t.Run("unset falls back to http_allowlist", func(t *testing.T) {
-		assertRefused(t, &config.Config{Allowlist: []string{}}, server.URL, "not allowed by runner policy")
-		assertAllowed(t, &config.Config{Allowlist: []string{host}}, server.URL)
+		assertRefused(t, config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{}})), server.URL, "not allowed by runner policy")
+		assertAllowed(t, config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{host}})), server.URL)
 	})
 
 	t.Run("set allows a listed domain that http_allowlist denies", func(t *testing.T) {
-		assertAllowed(t, &config.Config{Allowlist: []string{}, DomainAllowlist: []string{host}}, server.URL)
+		assertAllowed(t, config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{},
+			"private_action_runner.domain_allowlist": []string{host}})), server.URL)
 	})
 
 	t.Run("set refuses an unlisted domain that http_allowlist allows", func(t *testing.T) {
-		assertRefused(t, &config.Config{Allowlist: []string{"*"}, DomainAllowlist: []string{"api.example.com"}}, server.URL, "private_action_runner.domain_allowlist")
+		assertRefused(t, config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"*"},
+			"private_action_runner.domain_allowlist": []string{"api.example.com"}})), server.URL, "private_action_runner.domain_allowlist")
 	})
 
 	t.Run("set refuses a redirect to an unlisted domain", func(t *testing.T) {
@@ -573,6 +576,7 @@ func TestNewDefaultProvider_DomainAllowlistReplacesHTTPAllowlist(t *testing.T) {
 			http.Redirect(w, r, renamed, http.StatusFound)
 		}))
 		t.Cleanup(redirector.Close)
-		assertRefused(t, &config.Config{Allowlist: []string{}, DomainAllowlist: []string{host}}, redirector.URL, `domain "localhost" is not allowed`)
+		assertRefused(t, config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{},
+			"private_action_runner.domain_allowlist": []string{host}})), redirector.URL, `domain "localhost" is not allowed`)
 	})
 }

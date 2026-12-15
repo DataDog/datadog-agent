@@ -11,9 +11,9 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@dd_release_json//:release_json.bzl", "release_json")
 load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle", "gazelle_binary")
 load("@llvm//toolchain:selects.bzl", "platform_llvm_binary")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 load("//bazel/rules/go_shim:defs.bzl", "go_shim")
 load("//compliance/rules:purl.bzl", "purl_for_generic")
 load("//tasks:build_tags.bzl", "GAZELLE_BUILD_TAGS")
@@ -37,8 +37,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 
@@ -98,6 +98,7 @@ cc_library(
 # ======= END TESTDATA EXCLUDES =======
 
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources //pkg/proto/pbgo/genresources
+# gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider //pkg/proto/pbgo/healthprovider
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient //pkg/proto/pbgo/privateactionrunner/actionsclient
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode //pkg/proto/pbgo/privateactionrunner/errorcode
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/executor //pkg/proto/pbgo/privateactionrunner/executor
@@ -149,7 +150,7 @@ go_shim(
 # bazel run //:go -- ...
 alias(
     name = "go",
-    actual = "@go_fast",  #TODO(agent-build): move back to "@rules_go//go" when golang/go#77889 is addressed
+    actual = "@rules_go//go",
 )
 
 # bazel run //:llvm -- <tool> ...
@@ -158,10 +159,11 @@ alias(
     actual = platform_llvm_binary("llvm"),
 )
 
-# bazel run //:go_mod_tidy_all -- -x
+# bazel run //:go_work_tidy -- -x
 go_shim(
-    name = "go_mod_tidy_all",
-    tool = "//bazel/rules/go_mod_tidy_all",
+    name = "go_work_tidy",
+    go = "@go_fast",  #TODO(agent-build): drop when golang/go#77889 is addressed
+    tool = "//bazel/rules/go_work_tidy",
 )
 
 run_binary(
@@ -341,6 +343,7 @@ write_source_files(
         "//pkg/proto/pbgo/core:write_pb_go",
         "//pkg/proto/pbgo/dogstatsdhttp:write_pb_go",
         "//pkg/proto/pbgo/genresources:write_pb_go",
+        "//pkg/proto/pbgo/healthprovider:write_pb_go",
         "//pkg/proto/pbgo/languagedetection:write_pb_go",
         "//pkg/proto/pbgo/mocks/core:api_mockgen",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient:write_pb_go",
