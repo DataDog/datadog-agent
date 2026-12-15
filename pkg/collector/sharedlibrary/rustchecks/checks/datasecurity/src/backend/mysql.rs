@@ -11,13 +11,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use mysql_async::prelude::Queryable;
-use mysql_async::{Column, Conn, OptsBuilder, Row, SslOpts, Value};
+use mysql_async::{Column, Conn, OptsBuilder, Row, Value};
 
 use crate::backend::{ScanData, ScanEngine, ScannedColumn};
-use crate::config::{Connection, SslMode, SubTask};
+use crate::config::SubTask;
 
 mod error;
 mod text;
+mod tls;
 
 use error::MysqlError;
 use text::{cell, data_type};
@@ -106,7 +107,17 @@ async fn connect(sub_task: &SubTask) -> Result<Conn> {
         .await
         .map_err(MysqlError::from)
         .context("connecting to mysql")?;
-    for statement in init_statements(sub_task.timeout) {
+    let limit = sub_task.timeout + CLIENT_TIMEOUT_MARGIN;
+    let version: Option<String> =
+        match bounded(limit, conn.exec_first("SELECT VERSION()", ())).await {
+            Ok(version) => version,
+            Err(err) => {
+                quit(conn, sub_task).await;
+                return Err(MysqlError::from(err)).context("reading the mysql server version");
+            }
+        };
+    let flavor = Flavor::from_version(version.as_deref().unwrap_or_default());
+    for statement in init_statements(flavor, sub_task.timeout) {
         let result = bounded(
             sub_task.timeout + CLIENT_TIMEOUT_MARGIN,
             conn.exec_drop(statement, ()),
@@ -136,24 +147,38 @@ fn connection_opts(sub_task: &SubTask) -> Result<OptsBuilder> {
         .prefer_socket(false)
         // Shown in `performance_schema.session_connect_attrs`.
         .connect_attribute("program_name", conn.application_name.as_str())
-        .ssl_opts(ssl_opts(conn)?))
+        .ssl_opts(tls::ssl_opts(conn)?))
+}
+
+/// The server family, which decides the statement timeout variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    Mysql,
+    Mariadb,
+}
+
+impl Flavor {
+    /// From `SELECT VERSION()`, e.g. `8.4.3` or `11.4.4-MariaDB-ubu2404`.
+    fn from_version(version: &str) -> Self {
+        if version.contains("MariaDB") {
+            Self::Mariadb
+        } else {
+            Self::Mysql
+        }
+    }
 }
 
 /// Session setup run after connecting: read-only, and the server stops a SELECT after `timeout`.
-fn init_statements(timeout: Duration) -> Vec<String> {
+fn init_statements(flavor: Flavor, timeout: Duration) -> Vec<String> {
+    let statement_timeout = match flavor {
+        Flavor::Mysql => format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+        // MariaDB has no `max_execution_time`; `max_statement_time` is in seconds.
+        Flavor::Mariadb => format!("SET SESSION max_statement_time = {}", timeout.as_secs_f64()),
+    };
     vec![
         "SET SESSION TRANSACTION READ ONLY".to_string(),
-        format!("SET SESSION max_execution_time = {}", timeout.as_millis()),
+        statement_timeout,
     ]
-}
-
-/// TLS options for the connection's `ssl` mode.
-// shortcut: no TLS yet, modes that ask for it fail the sub task; add TLS before release.
-fn ssl_opts(conn: &Connection) -> Result<Option<SslOpts>> {
-    match conn.ssl {
-        SslMode::Disable | SslMode::Allow => Ok(None),
-        mode => bail!("TLS not supported for mysql (ssl: {mode:?})"),
-    }
 }
 
 /// Turns query rows into scanned columns plus one `ScanRow` per result row.
@@ -199,12 +224,14 @@ mod tests {
     use mysql_async::{Error, Opts, ServerError};
 
     use super::*;
+    use crate::config::{Connection, SslMode};
 
     fn sub_task(timeout: Duration) -> SubTask {
         SubTask {
             connection: Connection {
                 host: "db.local".to_string(),
                 application_name: "datadog-agent".to_string(),
+                ssl: SslMode::Disable,
                 ..Default::default()
             },
             timeout,
@@ -241,31 +268,12 @@ mod tests {
     #[test]
     fn init_statements_set_read_only_and_the_statement_timeout() {
         assert_eq!(
-            init_statements(Duration::from_secs(30)),
+            init_statements(Flavor::Mysql, Duration::from_secs(30)),
             [
                 "SET SESSION TRANSACTION READ ONLY",
                 "SET SESSION max_execution_time = 30000",
             ]
         );
-    }
-
-    #[test]
-    fn ssl_modes_without_tls_only() {
-        let connection = |ssl| Connection {
-            ssl,
-            ..Default::default()
-        };
-        for mode in [SslMode::Disable, SslMode::Allow] {
-            assert!(ssl_opts(&connection(mode)).unwrap().is_none(), "{mode:?}");
-        }
-        for mode in [
-            SslMode::Prefer,
-            SslMode::Require,
-            SslMode::VerifyCa,
-            SslMode::VerifyFull,
-        ] {
-            assert!(ssl_opts(&connection(mode)).is_err(), "{mode:?}");
-        }
     }
 
     /// What a failed sub task reports for `err`, as the check formats it.
@@ -316,6 +324,36 @@ mod tests {
         sub_task.connection.host = "127.0.0.1".to_string();
         sub_task.connection.port = Some(port);
         format!("{:#}", ENGINE.fetch_data(&sub_task).err().unwrap())
+    }
+
+    #[test]
+    fn mariadb_sets_max_statement_time_in_seconds() {
+        assert_eq!(
+            init_statements(Flavor::Mariadb, Duration::from_secs(30)),
+            [
+                "SET SESSION TRANSACTION READ ONLY",
+                "SET SESSION max_statement_time = 30",
+            ]
+        );
+        assert_eq!(
+            init_statements(Flavor::Mariadb, Duration::from_millis(1500))[1],
+            "SET SESSION max_statement_time = 1.5"
+        );
+    }
+
+    #[test]
+    fn flavor_from_server_version() {
+        for (version, flavor) in [
+            ("8.4.13", Flavor::Mysql),
+            // Percona Server and Aurora MySQL behave like MySQL.
+            ("8.0.42-33", Flavor::Mysql),
+            ("8.0.mysql_aurora.3.08.0", Flavor::Mysql),
+            ("11.4.14-MariaDB-ubu2404", Flavor::Mariadb),
+            ("5.5.5-10.11.6-MariaDB-log", Flavor::Mariadb),
+            ("", Flavor::Mysql),
+        ] {
+            assert_eq!(Flavor::from_version(version), flavor, "{version}");
+        }
     }
 
     #[test]
