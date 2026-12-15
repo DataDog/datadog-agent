@@ -22,8 +22,136 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use tokio::sync::{RwLock, mpsc, oneshot};
 use tonic::Status;
+
+/// The least time worth starting a staging removal with. Less than this, the removal would be cut
+/// off almost at once and could leave the directory partly removed, so it is skipped instead.
+const MIN_STAGING_REMOVAL: Duration = Duration::from_millis(100);
+
+/// Stops the staging cleanup after the children have stopped, within one `budget`. It waits for the
+/// process `groups` to empty and removes the staging directory with whatever time is left. The
+/// removal runs only when no group still has members and at least `MIN_STAGING_REMOVAL` remains.
+/// `clock` reads the time, so tests can drive the budget without sleeping.
+fn run_staging_cleanup(
+    groups: &[u32],
+    budget: Duration,
+    clock: impl Fn() -> Instant,
+    wait: impl FnOnce(&[u32], Duration) -> Vec<u32>,
+    remove: impl FnOnce(Duration),
+) {
+    let started = clock();
+    let remaining = if groups.is_empty() {
+        Vec::new()
+    } else {
+        info!(
+            "staging cleanup waiting for {} process group(s) to empty",
+            groups.len()
+        );
+        wait(groups, budget)
+    };
+    let left = budget.saturating_sub(clock().duration_since(started));
+    if !remaining.is_empty() {
+        warn!(
+            "staging cleanup skipped: process group(s) {remaining:?} still had members after shutdown"
+        );
+    } else if left < MIN_STAGING_REMOVAL {
+        warn!(
+            "staging cleanup skipped: the cleanup time budget ran out waiting for process groups"
+        );
+    } else {
+        remove(left);
+    }
+}
+
+#[cfg(test)]
+mod staging_cleanup_budget_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A clock that reads `t0` on its first call and `t0 + elapsed` after, so the wait between the
+    /// two reads appears to take `elapsed`.
+    fn clock_after(t0: Instant, elapsed: Duration) -> impl Fn() -> Instant {
+        let calls = Cell::new(0);
+        move || {
+            let n = calls.get();
+            calls.set(n + 1);
+            if n == 0 { t0 } else { t0 + elapsed }
+        }
+    }
+
+    const BUDGET: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn removal_gets_the_budget_the_groups_left() {
+        let removed = Cell::new(None);
+        run_staging_cleanup(
+            &[7],
+            BUDGET,
+            clock_after(Instant::now(), Duration::from_secs(1)),
+            |pids, deadline| {
+                assert_eq!(pids, &[7][..]);
+                assert_eq!(deadline, BUDGET);
+                Vec::new()
+            },
+            |left| removed.set(Some(left)),
+        );
+        assert_eq!(removed.get(), Some(Duration::from_secs(4)));
+    }
+
+    #[test]
+    fn no_groups_skips_the_wait_and_gets_the_full_budget() {
+        let removed = Cell::new(None);
+        run_staging_cleanup(
+            &[],
+            BUDGET,
+            clock_after(Instant::now(), Duration::ZERO),
+            |_, _| panic!("no group to wait for"),
+            |left| removed.set(Some(left)),
+        );
+        assert_eq!(removed.get(), Some(BUDGET));
+    }
+
+    #[test]
+    fn a_busy_group_always_skips_the_removal() {
+        let removed = Cell::new(false);
+        run_staging_cleanup(
+            &[7],
+            BUDGET,
+            clock_after(Instant::now(), Duration::from_secs(1)),
+            |_, _| vec![7],
+            |_| removed.set(true),
+        );
+        assert!(!removed.get(), "removal ran while a group was busy");
+    }
+
+    #[test]
+    fn an_exhausted_budget_skips_the_removal() {
+        let removed = Cell::new(false);
+        run_staging_cleanup(
+            &[7],
+            BUDGET,
+            clock_after(Instant::now(), BUDGET),
+            |_, _| Vec::new(),
+            |_| removed.set(true),
+        );
+        assert!(!removed.get(), "removal ran with no budget left");
+    }
+
+    #[test]
+    fn a_leftover_below_the_minimum_skips_the_removal() {
+        let removed = Cell::new(false);
+        run_staging_cleanup(
+            &[7],
+            BUDGET,
+            clock_after(Instant::now(), BUDGET - Duration::from_millis(50)),
+            |_, _| Vec::new(),
+            |_| removed.set(true),
+        );
+        assert!(!removed.get(), "removal started with less than the minimum");
+    }
+}
 
 /// Catalog stub for a `processes.d` file that did not produce a `ProcessConfig`.
 #[derive(Debug, Clone)]
@@ -199,7 +327,10 @@ impl ProcessManager {
         // Poll once: a stop during the catalog load returns before anything is bound or spawned.
         if stop_requested(&mut shutdown, true).await {
             info!("stop requested before startup, not starting processes");
-            let _ = tokio::task::spawn_blocking(platform::remove_startup_staging_dir).await;
+            let _ = tokio::task::spawn_blocking(|| {
+                platform::remove_startup_staging_dir(platform::STAGING_CLEANUP_BUDGET)
+            })
+            .await;
             info!("dd-procmgrd stopped (exit code 0)");
             return Ok(0);
         }
@@ -279,28 +410,19 @@ impl ProcessManager {
             // wait and the removal can block for their deadlines, so keep them off the runtime
             // workers. It is best effort: a panic in them must not stop the shutdown.
             let _ = tokio::task::spawn_blocking(move || {
-                let remaining = if groups.is_empty() {
-                    Vec::new()
-                } else {
-                    info!(
-                        "staging cleanup waiting for {} process group(s) to empty",
-                        groups.len()
-                    );
-                    platform::remaining_process_groups(&groups)
-                };
-                if remaining.is_empty() {
-                    platform::remove_startup_staging_dir();
-                } else {
-                    warn!(
-                        "staging cleanup skipped: process group(s) {remaining:?} still had members after shutdown"
-                    );
-                }
+                run_staging_cleanup(
+                    &groups,
+                    platform::STAGING_CLEANUP_BUDGET,
+                    Instant::now,
+                    platform::remaining_process_groups,
+                    platform::remove_startup_staging_dir,
+                )
             })
             .await;
         } else {
             // If DD_PM_CLEANUP_DIR was set without DD_PM_CLEANUP_TOKEN, emit the missing-token
             // warning immediately without waiting on process groups.
-            platform::remove_startup_staging_dir();
+            platform::remove_startup_staging_dir(platform::STAGING_CLEANUP_BUDGET);
         }
         if let Some(cleanup) = socket_cleanup {
             cleanup.wait().await;

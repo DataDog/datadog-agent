@@ -10,11 +10,6 @@ use nix::sys::signal;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// How long shutdown waits for a child's process group to empty before staged files are left in
-/// place. A descendant that stays in the group after its leader exits keeps it busy until the
-/// deadline. A descendant that leaves the group, for example with `setsid`, is not seen here.
-const GROUP_EXIT_DEADLINE: Duration = Duration::from_secs(5);
-
 /// Whether any process is still a member of the group led by `pid`. A zombie counts as a member
 /// until it is reaped. An error other than ESRCH counts as present, so a caller never acts on a
 /// guess. A group ID is reused only after its group is empty. A reused ID that later names a live
@@ -34,17 +29,21 @@ fn wait_for_groups_to_exit(pids: &[u32], deadline: Duration) -> Vec<u32> {
     let mut busy = pids.to_vec();
     loop {
         busy.retain(|&pid| group_has_members(pid));
-        if busy.is_empty() || started.elapsed() >= deadline {
+        let elapsed = started.elapsed();
+        if busy.is_empty() || elapsed >= deadline {
             return busy;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // Never sleep past the deadline, so the wait returns on time.
+        std::thread::sleep(Duration::from_millis(50).min(deadline - elapsed));
     }
 }
 
-/// Wait for the children's process groups to empty, as shutdown needs before it removes staged
-/// files. Returns any group IDs that still had members when the deadline expired.
-pub(crate) fn remaining_process_groups(pids: &[u32]) -> Vec<u32> {
-    wait_for_groups_to_exit(pids, GROUP_EXIT_DEADLINE)
+/// Wait, for at most `deadline`, for the children's process groups to empty, as shutdown needs
+/// before it removes staged files. A descendant that stays in the group after its leader exits
+/// keeps it busy until then. A descendant that leaves the group, for example with `setsid`, is not
+/// seen here. Returns any group IDs that still had members when the deadline expired.
+pub(crate) fn remaining_process_groups(pids: &[u32], deadline: Duration) -> Vec<u32> {
+    wait_for_groups_to_exit(pids, deadline)
 }
 
 /// The process groups this daemon has launched. The manager owns one ledger, so no removal path

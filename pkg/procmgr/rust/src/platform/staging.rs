@@ -42,12 +42,6 @@ const STAGING_MAX_ENTRIES: usize = 1024;
 /// tree as well as a wide one.
 const STAGING_MAX_HELD_ENTRIES: usize = 16_384;
 
-/// How long the removal may hold shutdown. Shutdown also waits up to `GROUP_EXIT_DEADLINE` for
-/// process groups before the removal starts, so the two can add up to about 10 seconds. A
-/// filesystem that stops answering must not hold PID 1 much past the container's stop grace
-/// period. The removal keeps running on its helper thread, which the process exit ends.
-const STAGING_CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-
 /// Whether the entrypoint asked for staging cleanup by setting both `DD_PM_CLEANUP_DIR` and
 /// `DD_PM_CLEANUP_TOKEN` to non-empty UTF-8 values. The token's format and match against the
 /// directory are checked later, by the removal itself.
@@ -56,9 +50,9 @@ pub(crate) fn staging_cleanup_requested() -> bool {
         && std::env::var("DD_PM_CLEANUP_TOKEN").is_ok_and(|token| !token.is_empty())
 }
 
-/// Remove `DD_PM_CLEANUP_DIR` after the children have stopped. The entrypoint sets it,
-/// with `DD_PM_CLEANUP_TOKEN`, only for a staging directory this start created.
-pub fn remove_startup_staging_dir() {
+/// Remove `DD_PM_CLEANUP_DIR` after the children have stopped, giving up after `deadline`. The
+/// entrypoint sets it, with `DD_PM_CLEANUP_TOKEN`, only for a staging directory this start created.
+pub fn remove_startup_staging_dir(deadline: std::time::Duration) {
     let Ok(raw) = std::env::var("DD_PM_CLEANUP_DIR") else {
         return;
     };
@@ -76,7 +70,7 @@ pub fn remove_startup_staging_dir() {
             return;
         }
     };
-    if let Err(err) = remove_checked_staging_dir(path, &token) {
+    if let Err(err) = remove_checked_staging_dir(path, &token, deadline) {
         log::warn!(
             "DD_PM_CLEANUP_DIR {} was not removed: {err}",
             path.display()
@@ -84,13 +78,12 @@ pub fn remove_startup_staging_dir() {
     }
 }
 
-fn remove_checked_staging_dir(path: &Path, token: &str) -> Result<(), String> {
-    remove_staging_dir_within(
-        path,
-        token,
-        STAGING_CLEANUP_DEADLINE,
-        remove_staging_dir_contents,
-    )
+fn remove_checked_staging_dir(
+    path: &Path,
+    token: &str,
+    deadline: std::time::Duration,
+) -> Result<(), String> {
+    remove_staging_dir_within(path, token, deadline, remove_staging_dir_contents)
 }
 
 /// The checks and the removal both touch the filesystem, so they run together on a helper
@@ -105,6 +98,11 @@ fn remove_staging_dir_within(
     deadline: std::time::Duration,
     remove: impl FnOnce(&OwnedFd) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
+    // A removal with no time left must not start: the helper thread would keep unlinking files
+    // after the caller had already given up.
+    if deadline.is_zero() {
+        return Err("no time left for the removal".into());
+    }
     let owned = path.to_path_buf();
     let token = token.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -788,9 +786,30 @@ mod startup_staging_tests {
         remove_dir_contents_with, remove_staging_dir_contents, remove_staging_dir_within,
         require_known_mount_id, unlink_staging_dir_with,
     };
+    use crate::platform::STAGING_CLEANUP_BUDGET;
     use std::fs;
     use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_removal_with_no_time_left_never_starts() {
+        let root = tempfile::tempdir().unwrap();
+        let ours = root.path().join(staging_name());
+        fs::create_dir_all(&ours).unwrap();
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
+
+        // Any removal that started would return "ran", not the zero-budget error.
+        let err = remove_staging_dir_within(&ours, token, std::time::Duration::ZERO, |_| {
+            Err("ran".into())
+        })
+        .unwrap_err();
+        assert!(err.contains("no time left"), "{err}");
+        assert!(
+            ours.is_dir(),
+            "a zero-budget removal must leave the directory alone"
+        );
+    }
     use std::path::Path;
 
     /// Create a test root that only its owner can write, whatever the caller's umask is. The
@@ -864,7 +883,7 @@ mod startup_staging_tests {
 
         let token = "01234567-89ab-cdef-0123-456789abcdef";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
         assert!(!ours.exists());
         assert!(other.exists());
         assert!(check_startup_staging_dir(&other).is_err());
@@ -902,7 +921,7 @@ mod startup_staging_tests {
 
         let token = "01234567-89ab-cdef-0123-456789abcdef";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
 
         assert!(!ours.exists(), "a read-only file must not block removal");
         assert_eq!(
@@ -938,13 +957,15 @@ mod startup_staging_tests {
             open_staging_dir(&link).is_err(),
             "the staging directory must be opened without following a link"
         );
-        assert!(remove_checked_staging_dir(&link, token).is_err());
+        assert!(remove_checked_staging_dir(&link, token, STAGING_CLEANUP_BUDGET).is_err());
         for raw in [
             format!("{}/", link.display()),
             format!("{}/.", link.display()),
         ] {
             assert!(check_startup_staging_dir(Path::new(&raw)).is_err(), "{raw}");
-            assert!(remove_checked_staging_dir(Path::new(&raw), token).is_err());
+            assert!(
+                remove_checked_staging_dir(Path::new(&raw), token, STAGING_CLEANUP_BUDGET).is_err()
+            );
         }
         assert!(target.join("keep").exists());
         assert!(target.join(STAGING_TOKEN_FILE).exists());
@@ -1313,7 +1334,7 @@ mod startup_staging_tests {
             }
         };
 
-        let result = remove_checked_staging_dir(&ours, token);
+        let result = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET);
         bind.release();
 
         let err = result.unwrap_err();
@@ -1338,17 +1359,17 @@ mod startup_staging_tests {
 
         // Group-writable is refused too, not only world-writable.
         fs::set_permissions(root, fs::Permissions::from_mode(0o775)).unwrap();
-        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        let err = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err();
         assert!(err.contains("writable by other users"), "{err}");
         assert!(ours.exists());
 
         fs::set_permissions(root, fs::Permissions::from_mode(0o777)).unwrap();
-        let err = remove_checked_staging_dir(&ours, token).unwrap_err();
+        let err = remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err();
         assert!(err.contains("writable by other users"), "{err}");
         assert!(ours.exists());
 
         fs::set_permissions(root, fs::Permissions::from_mode(0o1777)).unwrap();
-        remove_checked_staging_dir(&ours, token).unwrap();
+        remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap();
         assert!(!ours.exists());
     }
 
@@ -1402,7 +1423,7 @@ mod startup_staging_tests {
         .unwrap();
 
         assert_eq!(
-            remove_checked_staging_dir(&ours, token).unwrap_err(),
+            remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err(),
             "cleanup token file is too large"
         );
         assert!(ours.exists());
@@ -1419,31 +1440,31 @@ mod startup_staging_tests {
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{token}\n")).unwrap();
         let wrong = "fedcba9876543210fedcba9876543210";
 
-        assert!(remove_checked_staging_dir(&ours, wrong).is_err());
+        assert!(remove_checked_staging_dir(&ours, wrong, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
-        assert!(remove_checked_staging_dir(&ours, "").is_err());
+        assert!(remove_checked_staging_dir(&ours, "", STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
-        assert!(remove_checked_staging_dir(&ours, token).is_err());
+        assert!(remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
 
         let short = "short";
         fs::write(ours.join(STAGING_TOKEN_FILE), format!("{short}\n")).unwrap();
-        assert!(remove_checked_staging_dir(&ours, short).is_err());
+        assert!(remove_checked_staging_dir(&ours, short, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
 
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
         let token_target = root.join("token-target");
         fs::write(&token_target, format!("{token}\n")).unwrap();
         std::os::unix::fs::symlink(&token_target, ours.join(STAGING_TOKEN_FILE)).unwrap();
-        assert!(remove_checked_staging_dir(&ours, token).is_err());
+        assert!(remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).is_err());
         assert!(ours.exists());
         assert!(token_target.exists());
 
         fs::remove_file(ours.join(STAGING_TOKEN_FILE)).unwrap();
         fs::create_dir(ours.join(STAGING_TOKEN_FILE)).unwrap();
         assert_eq!(
-            remove_checked_staging_dir(&ours, token).unwrap_err(),
+            remove_checked_staging_dir(&ours, token, STAGING_CLEANUP_BUDGET).unwrap_err(),
             "cleanup token file is not a regular file"
         );
         assert!(ours.exists());

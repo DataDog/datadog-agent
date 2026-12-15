@@ -21,6 +21,12 @@ pub use self::unix::*;
 pub use self::windows::*;
 
 use crate::spawn::SpawnProfile;
+use std::time::Duration;
+
+/// How long shutdown may spend on staging cleanup once the children have stopped. Draining the
+/// process groups and removing the staging directory share this one budget, so cleanup adds at
+/// most this long to shutdown.
+pub(crate) const STAGING_CLEANUP_BUDGET: Duration = Duration::from_secs(5);
 
 /// Initial status user for a managed process. On Windows, also returns a cached agent
 /// spawn credential when the profile needs one.
@@ -38,7 +44,7 @@ pub(crate) fn initial_spawn_identity(
 }
 
 #[cfg(not(unix))]
-pub fn remove_startup_staging_dir() {}
+pub fn remove_startup_staging_dir(_deadline: Duration) {}
 
 /// Windows has no staging cleanup and no process groups to wait for.
 #[cfg(not(unix))]
@@ -48,7 +54,7 @@ pub(crate) fn staging_cleanup_requested() -> bool {
 
 /// Windows has no process groups to wait for, so there is nothing to hold cleanup back.
 #[cfg(not(unix))]
-pub(crate) fn remaining_process_groups(_pids: &[u32]) -> Vec<u32> {
+pub(crate) fn remaining_process_groups(_pids: &[u32], _deadline: Duration) -> Vec<u32> {
     Vec::new()
 }
 
