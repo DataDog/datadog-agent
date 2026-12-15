@@ -21,6 +21,27 @@
 .if_light_pipeline: &if_light_pipeline
   if: $CI_COMMIT_BRANCH =~ /^mq-working-branch-/ || ($GIT_BASE_BRANCH != null && $GIT_BASE_BRANCH != "main" && $GIT_BASE_BRANCH !~ /^[67]\.[0-9]+\.x$/)
 
+# Skip the regular pipeline for the revert pull requests our automation opens. A revert runs only the
+# revert_pr_noop job, so dd-gitlab/default-pipeline turns green in seconds instead of running full CI.
+# Trigger a full pipeline on a revert when needed (Doggo "trigger all jobs", 'dda inv pipeline.run --here',
+# or any RUN_* / DEPLOY_* override): those pipelines don't come from a push, so this rule never matches.
+# Any commit pushed on top of the revert changes the title, or is not authored by the automation, and
+# also gets the full pipeline.
+.if_revert_pipeline: &if_revert_pipeline
+  if: >-
+    $CI_COMMIT_BRANCH =~ /^revert-[0-9]+-/ &&
+    $CI_COMMIT_TITLE =~ /^Revert "/ &&
+    $CI_PIPELINE_SOURCE == "push" &&
+    ($DDCI_PULL_REQUEST_AUTHOR_HANDLE =~ /^(dd-octo-sts|datadog-prod-us1-[0-9]+)\[bot\]$/ ||
+    $CI_COMMIT_AUTHOR =~ /(dd-octo-sts|datadog-prod-us1-[0-9]+)\[bot\]/) &&
+    $RUN_ALL_BUILDS != "true" &&
+    $RUN_E2E_TESTS != "on" &&
+    $RUN_UNIT_TESTS != "on" &&
+    $RUN_KMT_TESTS != "on" &&
+    $DEPLOY_AGENT != "true" &&
+    $DEPLOY_INSTALLER != "true" &&
+    $DDR_WORKFLOW_ID == null
+
 .if_deploy: &if_deploy
   if: $DEPLOY_AGENT == "true" || $DDR_WORKFLOW_ID != null
 
@@ -140,23 +161,55 @@
 
 include:
   - local: .gitlab/common/checkout.yml
+  - local: .gitlab/deploy/conditions.yml
   - local: .adms/**/*.yaml
+  - local: .gitlab/revert/revert_noop.yml
+    rules:
+      - <<: *if_revert_pipeline
   - local: .gitlab/.pre/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/build/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/deploy/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/test/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   - local: .gitlab/.post/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   # AIX jobs
   - local: .gitlab/aix/**.yml
+    rules:
+      - <<: *if_revert_pipeline
+        when: never
+      - when: always
   # Installer lint has its own change rules, independent of the broader Windows gates.
   - local: .gitlab/windows/build/lint/windows.yml
     rules:
+      - <<: *if_revert_pipeline
+        when: never
       - if: $SKIP_WINDOWS == "true"
         when: never
       - when: always
   # Windows jobs - set SKIP_WINDOWS=true to exclude all Windows-related jobs
   - local: .gitlab/windows/**.yml
     rules:
+      - <<: *if_revert_pipeline
+        when: never
       - if: $SKIP_WINDOWS == "true"
         when: never
       - <<: *if_main_branch
@@ -555,6 +608,7 @@ workflow:
     - <<: *if_run_all_e2e_tests
     - !reference [.if_deploy_installer]
     - <<: *if_light_pipeline
+    - <<: *if_revert_pipeline
     # An ADP version bump swaps the prebuilt ADP binary shipped in every Agent package. Keep
     # Windows enabled so the Windows suites that start ADP run; the suites themselves opt in
     # through .on_adp_version_bump. ADP_VERSION_BUMP disables --impacted test selection in
