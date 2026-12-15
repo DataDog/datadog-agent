@@ -102,12 +102,18 @@ def build_experiment_config(
     testbench_url: str,
     testbench_sha256: str,
     testbench_config: dict | None = None,
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ) -> dict:
     """Add the local testbench artifact and optional Observer config to a DDEval config."""
     if not isinstance(base_config, dict):
         raise ValueError("experiment config must be a JSON object")
     if not _SHA256_PATTERN.fullmatch(testbench_sha256):
         raise ValueError("testbench digest must be a 64-character hexadecimal SHA-256")
+    normalized_severity = str(scoped_host_max_severity or "high").strip().lower()
+    if normalized_severity not in ("low", "medium", "high"):
+        raise ValueError("scoped_host_max_severity must be 'low', 'medium', or 'high'")
 
     config = deepcopy(base_config)
     executor_config = config.get("executor_config") or {}
@@ -120,6 +126,10 @@ def build_experiment_config(
             "filename": TESTBENCH_FILENAME,
         }
     }
+    if scoped:
+        executor_config["scoped"] = True
+        executor_config["scoped_host_and_workload"] = bool(scoped_host_and_workload)
+        executor_config["scoped_host_max_severity"] = normalized_severity
     config["executor_config"] = executor_config
 
     if testbench_config is not None:

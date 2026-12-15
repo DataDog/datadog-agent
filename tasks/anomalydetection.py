@@ -348,6 +348,9 @@ def eval_ddeval(
     site: str = DEFAULT_SITE,
     env: str = "ddbuild",
     workflow_test_drive: str = "",
+    scoped: bool = False,
+    scoped_host_and_workload: bool = True,
+    scoped_host_max_severity: str = "high",
 ):
     """
     Build and upload a local testbench for DDEval on DDBuild or a staging test drive.
@@ -413,6 +416,8 @@ def eval_ddeval(
         )
     if config and testbench_config and config != testbench_config:
         raise Exit("--config and --testbench-config must not specify different files", code=2)
+    if scoped_host_max_severity.strip().lower() not in {"low", "medium", "high"}:
+        raise Exit("--scoped-host-max-severity must be low, medium, or high", code=2)
     testbench_config = config or testbench_config
 
     binary_path = Path(testbench_binary).expanduser().resolve()
@@ -523,6 +528,9 @@ def eval_ddeval(
                 testbench_url=presigned_url,
                 testbench_sha256=digest,
                 testbench_config=component_config,
+                scoped=scoped,
+                scoped_host_and_workload=scoped_host_and_workload,
+                scoped_host_max_severity=scoped_host_max_severity,
             )
             if env == "staging":
                 remote_config["executor_config"].setdefault("score_timeout_as_zero", False)
@@ -663,6 +671,8 @@ def eval_scenarios(
     """
     if time_mode not in ("historical", "trigger"):
         raise Exit("--time-mode must be 'historical' or 'trigger'")
+    if scoped and scoped_host_max_severity.strip().lower() not in ("low", "medium", "high"):
+        raise Exit("--scoped-host-max-severity must be 'low', 'medium', or 'high'")
     dataset_info = None
     if not local:
         try:
@@ -886,12 +896,15 @@ def eval_scenarios(
     main_report = {
         "use_metric_pipeline": use_metric_pipeline,
         "time_mode": time_mode,
+        "scoped": scoped,
         "score": main_score,
         "metadata": {r["name"]: r for r in results},
         "component_configs": config_obj,
         "complete": len(results) == len(scenarios_to_run)
         and all(r.get("status", "completed") == "completed" for r in results),
     }
+    if scoped:
+        main_report["scoped_host_max_severity"] = scoped_host_max_severity.strip().lower()
     if "no_faults" in modes:
         main_report["false_positives"] = total_fp
     if not main_report["complete"]:
