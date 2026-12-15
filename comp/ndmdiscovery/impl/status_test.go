@@ -166,9 +166,17 @@ func TestRunCycleRecordsARangeWithNoUsableProbe(t *testing.T) {
 	cfg.Probes.SNMP.CredIDs = []string{"cred-missing"}
 	sr := addStatusRange(d, cfg)
 
-	d.sched.runCycle(context.Background(), sr, time.Hour, false)
+	now := time.UnixMilli(statusNowMs)
+	d.sched.now = func() time.Time { return now }
 
+	d.sched.runCycle(context.Background(), sr, time.Hour, false)
 	issues := statusAt(d, statusNowMs).Ranges[0].Issues
+	require.NotEmpty(t, issues)
+	assert.Equal(t, "waiting for the snmp credentials to reach this agent", issues[len(issues)-1])
+
+	now = now.Add(credentialWaitTimeout)
+	d.sched.runCycle(context.Background(), sr, time.Hour, false)
+	issues = statusAt(d, statusNowMs).Ranges[0].Issues
 	require.NotEmpty(t, issues)
 	assert.Equal(t, "skipped: it has no usable probe", issues[len(issues)-1])
 }

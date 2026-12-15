@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,13 @@ var (
 
 // staleCursorCheckInterval paces the retirement of cursors outside the configuration.
 const staleCursorCheckInterval = time.Hour
+
+// A range whose snmp credentials are all missing waits for them, checking every
+// credentialRecheckInterval, and sweeps without them after credentialWaitTimeout.
+const (
+	credentialRecheckInterval = time.Minute
+	credentialWaitTimeout     = 10 * time.Minute
+)
 
 // schedulerOptions are the agent-wide settings the scheduler needs.
 type schedulerOptions struct {
@@ -47,6 +55,11 @@ type scheduledRange struct {
 	sweepErr string
 	// sweeping is whether a sweep of this range is running now.
 	sweeping bool
+
+	// Owned by the range goroutine: when it started waiting for missing snmp
+	// credentials, and whether it gave up and swept without them.
+	awaitingSince time.Time
+	gaveUp        bool
 }
 
 // scheduler owns the sweep schedule: one goroutine per range, sharing one worker budget.
@@ -292,8 +305,9 @@ func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
 	// fresh carries a request to sweep now into the cycle that follows it.
 	fresh := false
 	for {
-		wait := s.runCycle(ctx, sr, interval, fresh)
-		fresh = false
+		wait, held := s.runCycle(ctx, sr, interval, fresh)
+		// A request held back for missing credentials is honored once they arrive.
+		fresh = fresh && held
 		if wait <= 0 {
 			wait = interval
 		}
@@ -313,10 +327,10 @@ func (s *scheduler) run(ctx context.Context, sr *scheduledRange) {
 }
 
 // runCycle sweeps the range when it is due, and otherwise returns how long is
-// left before it is.
-func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval time.Duration, fresh bool) time.Duration {
+// left before it is, and whether it is holding off for missing credentials.
+func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval time.Duration, fresh bool) (time.Duration, bool) {
 	if ctx.Err() != nil {
-		return 0
+		return 0, false
 	}
 
 	cfg := sr.cfg
@@ -326,20 +340,29 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 	if err != nil {
 		s.log.Warnf("ndmdiscovery: skipping range %s: %v", id, err)
 		s.locked(func() { sr.prepared = []string{"skipped: " + err.Error()} })
-		return 0
+		return 0, false
 	}
 
 	// Resolved per cycle, so a credential rotation lands without a restart.
-	opts, dropped := cfg.Probes.resolve(s.opts.Credentials)
-	for _, reason := range dropped {
-		s.log.Warnf("ndmdiscovery: range %s: %s", id, reason)
+	opts, dropped, missing := cfg.Probes.resolve(s.opts.Credentials)
+	if !missing {
+		sr.awaitingSince, sr.gaveUp = time.Time{}, false
+		for _, reason := range dropped {
+			s.log.Warnf("ndmdiscovery: range %s: %s", id, reason)
+		}
 	}
 	if opts.Empty() {
+		if missing {
+			if hold := s.holdForCredentials(sr, dropped); hold > 0 {
+				return hold, true
+			}
+			s.locked(func() { sr.prepared = append(dropped, "skipped: it has no usable probe") })
+			return credentialRecheckInterval, false
+		}
 		s.log.Warnf("ndmdiscovery: skipping range %s: it has no usable probe", id)
 		s.locked(func() { sr.prepared = append(dropped, "skipped: it has no usable probe") })
-		return 0
+		return 0, false
 	}
-	s.locked(func() { sr.prepared = dropped })
 
 	req := sweepRequest{
 		Config:   cfg,
@@ -350,9 +373,21 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 		Fresh:    fresh,
 	}
 
-	if wait := s.sweeper.dueIn(req); wait > 0 {
+	wait := s.sweeper.dueIn(req)
+	if missing {
+		if wait > 0 {
+			// Not due anyway; keep checking so a late credential still lands.
+			s.locked(func() { sr.prepared = dropped })
+			return min(wait, credentialRecheckInterval), false
+		}
+		if hold := s.holdForCredentials(sr, dropped); hold > 0 {
+			return hold, true
+		}
+	}
+	s.locked(func() { sr.prepared = dropped })
+	if wait > 0 {
 		s.log.Debugf("ndmdiscovery: range %s is not due for another %s", cfg.AutodiscoveryID, wait)
-		return wait
+		return wait, false
 	}
 
 	s.locked(func() { sr.sweeping = true })
@@ -368,6 +403,31 @@ func (s *scheduler) runCycle(ctx context.Context, sr *scheduledRange, interval t
 	})
 	if err != nil && ctx.Err() == nil {
 		s.log.Warnf("ndmdiscovery: sweep of range %s failed: %v", id, err)
+	}
+	if missing && err == nil {
+		// Swept without the credentials, so look out for them before the next interval.
+		return min(interval, credentialRecheckInterval), false
+	}
+	return 0, false
+}
+
+// holdForCredentials returns how long to wait before checking again for a range
+// whose snmp credentials are all missing, or zero once it has waited long enough.
+func (s *scheduler) holdForCredentials(sr *scheduledRange, dropped []string) time.Duration {
+	id := sr.cfg.AutodiscoveryID
+	now := s.now()
+	if sr.awaitingSince.IsZero() {
+		sr.awaitingSince = now
+		s.log.Infof("ndmdiscovery: range %s: waiting up to %s for its snmp credentials before sweeping", id, credentialWaitTimeout)
+	}
+	if now.Sub(sr.awaitingSince) < credentialWaitTimeout {
+		s.locked(func() { sr.prepared = append(dropped, "waiting for the snmp credentials to reach this agent") })
+		return credentialRecheckInterval
+	}
+	if !sr.gaveUp {
+		sr.gaveUp = true
+		s.log.Warnf("ndmdiscovery: range %s: its snmp credentials are still missing after %s, no longer waiting for them: %s",
+			id, credentialWaitTimeout, strings.Join(dropped, "; "))
 	}
 	return 0
 }
