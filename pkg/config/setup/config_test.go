@@ -2172,6 +2172,17 @@ func TestSanitizeDataPlaneConfigNotInstalled(t *testing.T) {
 	}
 }
 
+func TestDataPlaneExplicitlyEnabled(t *testing.T) {
+	cfg := newTestConf(t)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg), "the default must not count as explicit")
+
+	cfg.Set("data_plane.enabled", true, pkgconfigmodel.SourceFile)
+	assert.True(t, dataPlaneExplicitlyEnabled(cfg))
+
+	cfg.Set("data_plane.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+	assert.False(t, dataPlaneExplicitlyEnabled(cfg))
+}
+
 func TestDataPlaneEnabledDefaultsOn(t *testing.T) {
 	cfg := newTestConf(t)
 	assert.True(t, cfg.GetBool("data_plane.enabled"))

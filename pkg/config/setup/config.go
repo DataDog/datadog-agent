@@ -832,16 +832,24 @@ func sanitizeDataPlaneConfig(config pkgconfigmodel.Config, goos string, envLooku
 			defaultDataPlaneWhenNotInstalled(config, dataPlaneInstalled)
 			return
 		}
-		if config.GetBool(DataPlaneEnabled) {
+		if dataPlaneExplicitlyEnabled(config) {
 			log.Warnf("%s requires process_manager.enabled on Windows and will be ignored", DataPlaneEnabled)
 		}
 	default:
-		if config.GetBool(DataPlaneEnabled) {
+		if dataPlaneExplicitlyEnabled(config) {
 			log.Warnf("%s is not supported on %s and will be ignored", DataPlaneEnabled, goos)
 		}
 	}
 
 	config.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceAgentRuntime)
+}
+
+// dataPlaneExplicitlyEnabled reports whether data_plane.enabled is true because
+// someone set it, rather than because of its default. The gate warns only then:
+// with the default on, every unconfigured host on an unsupported platform would
+// otherwise warn about a setting nobody touched.
+func dataPlaneExplicitlyEnabled(config pkgconfigmodel.Config) bool {
+	return config.GetBool(DataPlaneEnabled) && config.GetSource(DataPlaneEnabled) != pkgconfigmodel.SourceDefault
 }
 
 // SanitizeDataPlaneConfig applies sanitizeDataPlaneConfig for the current host.
