@@ -11,6 +11,12 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetPcapUploader() pcapuploader.Component
+	GetHostname() hostnameinterface.Component
+}
+
 // PcapBundle implements types.Bundle for com.datadoghq.remoteaction.pcap.
 type PcapBundle struct {
 	actions map[string]types.Action
@@ -18,7 +24,9 @@ type PcapBundle struct {
 
 // NewPcap constructs a PcapBundle and registers the runCapture action.
 // Captures are uploaded with uploader and tagged with the host name from hostname.
-func NewPcap(uploader pcapuploader.Component, hostname hostnameinterface.Component) types.Bundle {
+func NewPcap(deps Dependencies) types.Bundle {
+	uploader := deps.GetPcapUploader()
+	hostname := deps.GetHostname()
 	return &PcapBundle{
 		actions: map[string]types.Action{
 			"runCapture": NewRunCaptureHandler(uploader, hostname),

@@ -11,11 +11,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetTraceroute() traceroute.Component
+	GetEventPlatform() eventplatform.Component
+}
+
 type NetworksBundle struct {
 	actions map[string]types.Action
 }
 
-func NewNetworks(traceroute traceroute.Component, eventPlatform eventplatform.Component) types.Bundle {
+func NewNetworks(deps Dependencies) types.Bundle {
+	traceroute := deps.GetTraceroute()
+	eventPlatform := deps.GetEventPlatform()
 	return &NetworksBundle{
 		actions: map[string]types.Action{
 			"runNetworkPath": NewRunNetworkPathHandler(traceroute, eventPlatform),

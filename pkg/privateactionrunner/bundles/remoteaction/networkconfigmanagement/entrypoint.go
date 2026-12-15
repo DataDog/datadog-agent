@@ -11,13 +11,19 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
+// Dependencies supplies the services used by this bundle.
+type Dependencies interface {
+	GetIPCClient() ipc.HTTPClient
+}
+
 // NetworkConfigManagementBundle holds the actions for the network config management bundle
 type NetworkConfigManagementBundle struct {
 	actions map[string]types.Action
 }
 
 // NewNetworkConfigManagement creates a new network config management bundle
-func NewNetworkConfigManagement(client ipc.HTTPClient) types.Bundle {
+func NewNetworkConfigManagement(deps Dependencies) types.Bundle {
+	client := deps.GetIPCClient()
 	return &NetworkConfigManagementBundle{
 		actions: map[string]types.Action{
 			"rollbackConfig": NewRollbackConfigHandler(client),

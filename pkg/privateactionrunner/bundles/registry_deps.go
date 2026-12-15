@@ -19,8 +19,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 )
 
-// RegistryDeps contains the services used to construct action bundles.
-// Each build variant registers its supported bundles using these dependencies.
+// RegistryDeps supplies the services required by the bundle dependency interfaces.
 type RegistryDeps struct {
 	HTTPClient      *http.Client
 	RCClient        rcclient.Client
@@ -32,4 +31,56 @@ type RegistryDeps struct {
 	EncryptionStore *encryptioncontext.Store
 	HelmActions     helmactions.Component
 	KubeActions     kubeactions.Component
+}
+
+var _ Dependencies = RegistryDeps{}
+
+// GetHTTPClient returns the configured HTTPClient service.
+func (d RegistryDeps) GetHTTPClient() *http.Client {
+	return d.HTTPClient
+}
+
+// GetRCClient returns the configured RCClient service.
+func (d RegistryDeps) GetRCClient() rcclient.Client {
+	return d.RCClient
+}
+
+// GetTraceroute returns the configured Traceroute service.
+func (d RegistryDeps) GetTraceroute() traceroute.Component {
+	return d.Traceroute
+}
+
+// GetEventPlatform returns the configured EventPlatform service.
+func (d RegistryDeps) GetEventPlatform() eventplatform.Component {
+	return d.EventPlatform
+}
+
+// GetPcapUploader returns the configured PcapUploader service.
+func (d RegistryDeps) GetPcapUploader() pcapuploader.Component {
+	return d.PcapUploader
+}
+
+// GetHostname returns the configured Hostname service.
+func (d RegistryDeps) GetHostname() hostnameinterface.Component {
+	return d.Hostname
+}
+
+// GetIPCClient returns the configured IPCClient service.
+func (d RegistryDeps) GetIPCClient() ipc.HTTPClient {
+	return d.IPCClient
+}
+
+// GetEncryptionStore returns the configured EncryptionStore service.
+func (d RegistryDeps) GetEncryptionStore() *encryptioncontext.Store {
+	return d.EncryptionStore
+}
+
+// GetHelmActions returns the configured HelmActions service.
+func (d RegistryDeps) GetHelmActions() helmactions.Component {
+	return d.HelmActions
+}
+
+// GetKubeActions returns the configured KubeActions service.
+func (d RegistryDeps) GetKubeActions() kubeactions.Component {
+	return d.KubeActions
 }

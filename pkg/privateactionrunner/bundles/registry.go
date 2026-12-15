@@ -64,13 +64,25 @@ var rootRoutedBundles = map[string]struct{}{
 	"com.datadoghq.authoredscripts": {},
 }
 
+// Dependencies combines the service requirements of the bundles supported by this build.
+type Dependencies interface {
+	com_datadoghq_authoredscripts.Dependencies
+	com_datadoghq_http.Dependencies
+	com_datadoghq_remoteaction_internal.Dependencies
+	com_datadoghq_remoteaction_networkconfigmanagement.Dependencies
+	com_datadoghq_remoteaction_networks.Dependencies
+	com_datadoghq_remoteaction_datadogagent.Dependencies
+	com_datadoghq_remoteaction_networkdevices.Dependencies
+	com_datadoghq_remoteaction_pcap.Dependencies
+}
+
 type Registry struct {
 	Bundles map[string]types.Bundle
 }
 
 // NewRegistry constructs the action bundles supported by this build.
-func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
-	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps.RCClient, deps.HTTPClient)
+func NewRegistry(configuration config.Config, deps Dependencies) (*Registry, error) {
+	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps)
 	if err != nil {
 		return nil, fmt.Errorf("could not create authored-script bundle: %w", err)
 	}
@@ -98,7 +110,7 @@ func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, err
 			"com.datadoghq.gitlab.repositoryfiles":            com_datadoghq_gitlab_repository_files.NewGitlabRepositoryFiles(),
 			"com.datadoghq.gitlab.tags":                       com_datadoghq_gitlab_tags.NewGitlabTags(),
 			"com.datadoghq.gitlab.users":                      com_datadoghq_gitlab_users.NewGitlabUsers(),
-			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps.EncryptionStore),
+			"com.datadoghq.http":                              com_datadoghq_http.NewHttpBundle(configuration, deps),
 			"com.datadoghq.jenkins":                           com_datadoghq_jenkins.NewJenkins(configuration),
 			"com.datadoghq.kubernetes.admissionregistration":  com_datadoghq_kubernetes_admissionregistration.NewKubernetesAdmissionregistration(),
 			"com.datadoghq.kubernetes.apiextensions":          com_datadoghq_kubernetes_apiextensions.NewKubernetesApiExtensions(),
@@ -114,12 +126,12 @@ func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, err
 
 			"com.datadoghq.mongodb":                              com_datadoghq_mongodb.NewMongoDB(),
 			"com.datadoghq.remoteaction":                         com_datadoghq_remoteaction.NewRemoteAction(configuration),
-			"com.datadoghq.remoteaction.datadogagent":            com_datadoghq_remoteaction_datadogagent.NewAgent(deps.IPCClient),
-			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps.EncryptionStore),
-			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps.IPCClient),
-			"com.datadoghq.remoteaction.networkdevices":          com_datadoghq_remoteaction_networkdevices.NewNetworkDevices(deps.EncryptionStore, deps.IPCClient),
-			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps.Traceroute, deps.EventPlatform),
-			"com.datadoghq.remoteaction.pcap":                    com_datadoghq_remoteaction_pcap.NewPcap(deps.PcapUploader, deps.Hostname),
+			"com.datadoghq.remoteaction.datadogagent":            com_datadoghq_remoteaction_datadogagent.NewAgent(deps),
+			"com.datadoghq.remoteaction.internal":                com_datadoghq_remoteaction_internal.NewInternal(deps),
+			"com.datadoghq.remoteaction.networkconfigmanagement": com_datadoghq_remoteaction_networkconfigmanagement.NewNetworkConfigManagement(deps),
+			"com.datadoghq.remoteaction.networkdevices":          com_datadoghq_remoteaction_networkdevices.NewNetworkDevices(deps),
+			"com.datadoghq.remoteaction.networks":                com_datadoghq_remoteaction_networks.NewNetworks(deps),
+			"com.datadoghq.remoteaction.pcap":                    com_datadoghq_remoteaction_pcap.NewPcap(deps),
 			"com.datadoghq.remoteaction.rshell":                  com_datadoghq_remoteaction_rshell.NewRshellBundle(configuration),
 			"com.datadoghq.script":                               com_datadoghq_script.NewScript(),
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),
