@@ -108,19 +108,19 @@ def compare_schemas(base_schemas, head_schemas):
 
         for path, node in head.items():
             node_type = node.get("node_type", "")
-            if path in base:
+            # A removed node listed in renamed_from is renamed, into a new node or merged into an existing one.
+            former = next((name for name in node.get("renamed_from") or {} if name in removed), None)
+            if former is not None:
+                removed.discard(former)
+                old = base.get(path, base[former])
+                keys = [key for key in _changed_keys(old, node) if key != "renamed_from"]
+                changes.append(Change("renamed", label, path, node_type, old, node, former, keys))
+            elif path in base:
                 keys = _changed_keys(base[path], node)
                 if keys:
                     changes.append(Change("changed", label, path, node_type, base[path], node, changed_keys=keys))
-                continue
-            former = next((name for name in node.get("renamed_from") or {} if name in removed), None)
-            if former is None:
+            else:
                 changes.append(Change("added", label, path, node_type, head=node))
-                continue
-            removed.discard(former)
-            old = base[former]
-            keys = [key for key in _changed_keys(old, node) if key != "renamed_from"]
-            changes.append(Change("renamed", label, path, node_type, old, node, former, keys))
 
         for path in sorted(removed):
             changes.append(Change("removed", label, path, base[path].get("node_type", ""), base=base[path]))
@@ -273,9 +273,21 @@ def review_comment_body(warning):
 
 
 def review_comments(warnings):
-    """Return the review comments to post for the *warnings* anchored on a line of the PR diff."""
+    """Return the review comments to post for the *warnings* anchored on a line of the PR diff.
+
+    Each one has the summary line pointing to it, and the summary line with the full warning, to use instead if the
+    comment can't be posted.
+    """
     return [
-        {"id": w.id, "path": w.file, "line": w.line, "side": w.side, "body": review_comment_body(w)}
+        {
+            "id": w.id,
+            "path": w.file,
+            "line": w.line,
+            "side": w.side,
+            "body": review_comment_body(w),
+            "summary_pointer": _summary_line(w),
+            "summary_fallback": _summary_line(w, inline=False),
+        }
         for w in warnings
         if w.line
     ]
@@ -335,8 +347,12 @@ def _quote_lines(text):
     return "\n>   ".join(text.splitlines())
 
 
-def _warning_item(warning):
-    if warning.line:
+def _summary_line(warning, inline=True):
+    return f"> - {_warning_item(warning, inline)}"
+
+
+def _warning_item(warning, inline=True):
+    if inline and warning.line:
         where = f"`{warning.file}` line {warning.line}" + (" of the merge base" if warning.side == "LEFT" else "")
         return f"`{warning.change.path}`: see the review comment on {where}."
     return _quote_lines(warning.message)
@@ -353,7 +369,7 @@ def render_report(changes, warnings, baseline_ref):
     if warnings:
         lines += [
             f"> [!WARNING]\n> {len(warnings)} schema warning{'s' if len(warnings) > 1 else ''}:",
-            *(f"> - {_warning_item(w)}" for w in warnings),
+            *(_summary_line(w) for w in warnings),
             "",
         ]
 
@@ -422,12 +438,13 @@ def review(ctx, report_file="", comments_file="", baseline_ref=""):
 
 
 @task
-def post_review_comments(_, comments_file, pr_id=0):
+def post_review_comments(_, comments_file, report_file="", pr_id=0):
     """
     Posts the review comments written by schema.review --comments-file on the PR, at $CI_COMMIT_SHA.
 
     The comment of a warning already posted on the same line is updated, and the comments of the warnings that are
-    gone are deleted. --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
+    gone are deleted. When a comment can't be posted, the summary line pointing to it in --report-file is replaced by
+    the full warning. --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
     """
     from github import GithubException
 
@@ -459,7 +476,7 @@ def post_review_comments(_, comments_file, pr_id=0):
             posted[match.group(1)] = comment
 
     commit = github.repo.get_commit(sha)
-    failed = 0
+    failed = []
     for comment in comments:
         old = posted.pop(comment["id"], None)
         if (
@@ -479,9 +496,16 @@ def post_review_comments(_, comments_file, pr_id=0):
                 comment["body"], commit, comment["path"], line=comment["line"], side=comment["side"]
             )
         except GithubException as e:
-            failed += 1
+            failed.append(comment)
             print(f"Could not comment on {comment['path']} line {comment['line']}: {e}")
     for old in posted.values():
         old.delete()
     if failed:
+        if report_file:
+            with open(report_file) as f:
+                report = f.read()
+            for comment in failed:
+                report = report.replace(comment["summary_pointer"], comment["summary_fallback"])
+            with open(report_file, "w") as f:
+                f.write(report)
         raise Exit(code=1)

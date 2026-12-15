@@ -62,6 +62,15 @@ class TestCompareSchemas(unittest.TestCase):
             (changes[0].kind, changes[0].former_path, changes[0].changed_keys), ("renamed", "old", ["default"])
         )
 
+    def test_removed_setting_merged_into_an_existing_one_is_renamed(self):
+        changes = self.compare(
+            schema(old=setting(), new=setting()), schema(new=setting(default=True, renamed_from={"old": "7.80.0"}))
+        )
+        self.assertEqual(
+            [(c.kind, c.path, c.former_path, c.changed_keys) for c in changes], [("renamed", "new", "old", ["default"])]
+        )
+        self.assertEqual(review.review_warnings(changes, [review.warn_removed_setting]), [])
+
     def test_renamed_from_a_setting_still_present_is_an_addition(self):
         changes = self.compare(
             schema(old=setting()), schema(old=setting(), new=setting(renamed_from={"old": "7.80.0"}))
@@ -425,7 +434,7 @@ def posted_comment(warning_id, path, line, body=None, reply=None, side="RIGHT"):
 
 
 class TestPostReviewComments(unittest.TestCase):
-    def post(self, comments, posted, head_sha="sha", pr=None):
+    def post(self, comments, posted, head_sha="sha", pr=None, report_file=""):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(comments, f)
         pr = pr or MagicMock()
@@ -437,7 +446,7 @@ class TestPostReviewComments(unittest.TestCase):
             patch("tasks.libs.ciproviders.github_api.GithubAPI", return_value=github),
             patch.dict(os.environ, {"CI_COMMIT_SHA": "sha"}),
         ):
-            review.post_review_comments(Context(), f.name, pr_id=1)
+            review.post_review_comments(Context(), f.name, report_file=report_file, pr_id=1)
         return pr
 
     def test_new_comment(self):
@@ -498,6 +507,24 @@ class TestPostReviewComments(unittest.TestCase):
         with self.assertRaises(Exit):
             self.post(comments, [], pr=pr)
         self.assertEqual(pr.create_review_comment.call_count, 2)
+
+    def test_failed_comment_puts_its_warning_back_in_the_summary(self):
+        from github import GithubException
+
+        posted, failed = warning("ok", "a", file="f.yaml", line=3), warning("full\n  - sub", "b", file="f.yaml", line=4)
+        report = review.render_report([], [posted, failed], "abc")
+        comments = review.review_comments([posted, failed])
+        pr = MagicMock()
+        pr.create_review_comment.side_effect = [None, GithubException(422, "line not in diff", None)]
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write(report)
+        with self.assertRaises(Exit):
+            self.post(comments, [], pr=pr, report_file=f.name)
+        with open(f.name) as f:
+            updated = f.read()
+        self.assertIn("> - `a`: see the review comment on `f.yaml` line 3.", updated)
+        self.assertNotIn("`b`: see the review comment", updated)
+        self.assertIn("> - full\n>     - sub\n", updated)
 
 
 if __name__ == "__main__":
