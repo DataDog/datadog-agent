@@ -57,6 +57,7 @@ func fastScopedScorerConfig() ScopedAnomalyScorerConfig {
 	cfg.Alpha = 0.99
 	cfg.SaturationK = 1.0
 	cfg.WindowSecs = 5
+	cfg.ReorderingWindowSecs = 0
 	return ScopedAnomalyScorerConfig{Scorer: cfg}
 }
 

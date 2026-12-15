@@ -284,136 +284,6 @@ func defaultCatalog() *componentCatalog {
 					return cfg, nil
 				},
 			},
-			// ---- Detectors ----
-			{
-				name:           "bocpd",
-				displayName:    "BOCPD",
-				kind:           componentDetector,
-				defaultConfig:  DefaultBOCPDConfig(),
-				factory:        func(cfg any) any { return NewBOCPDDetector(cfg.(BOCPDConfig)) },
-				defaultEnabled: true,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultBOCPDConfig()
-					if key := prefix + "warmup_points"; reader.IsConfigured(key) {
-						cfg.WarmupPoints = reader.GetInt(key)
-					}
-					if key := prefix + "max_run_length"; reader.IsConfigured(key) {
-						cfg.MaxRunLength = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(BOCPDConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("bocpd: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:        "scanmw",
-				displayName: "ScanMW",
-				kind:        componentDetector,
-				factory: func(cfg any) any {
-					return NewScanMWDetector(cfg.(ScanMWConfig))
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(ScanMWConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("scanmw: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-				defaultEnabled: false,
-				defaultConfig:  DefaultScanMWConfig(),
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultScanMWConfig()
-					if k := prefix + "min_points"; reader.IsConfigured(k) {
-						cfg.MinPoints = reader.GetInt(k)
-					}
-					if k := prefix + "max_points"; reader.IsConfigured(k) {
-						cfg.MaxPoints = reader.GetInt(k)
-					}
-					return cfg
-				},
-			},
-			{
-				name:           "scanwelch",
-				displayName:    "ScanWelch",
-				kind:           componentDetector,
-				factory:        func(cfg any) any { return NewScanWelchDetector(cfg.(ScanWelchConfig)) },
-				defaultEnabled: false,
-				defaultConfig:  DefaultScanWelchConfig(),
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultScanWelchConfig()
-					if k := prefix + "min_points"; reader.IsConfigured(k) {
-						cfg.MinPoints = reader.GetInt(k)
-					}
-					if k := prefix + "max_points"; reader.IsConfigured(k) {
-						cfg.MaxPoints = reader.GetInt(k)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(ScanWelchConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, fmt.Errorf("scanwelch: failed to parse JSON config: %w", err)
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:           "holt_residual",
-				displayName:    "HoltResidual",
-				kind:           componentDetector,
-				defaultConfig:  DefaultHoltResidualConfig(),
-				factory:        func(cfg any) any { return NewHoltResidualDetector(cfg.(HoltResidualConfig)) },
-				defaultEnabled: false,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultHoltResidualConfig()
-					if key := prefix + "warmup_points"; reader.IsConfigured(key) {
-						cfg.WarmupPoints = reader.GetInt(key)
-					}
-					if key := prefix + "residual_window"; reader.IsConfigured(key) {
-						cfg.ResidualWindow = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(HoltResidualConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, err
-					}
-					return cfg, nil
-				},
-			},
-			{
-				name:          "tukey_biweight",
-				displayName:   "TukeyBiweight",
-				kind:          componentDetector,
-				defaultConfig: DefaultTukeyBiweightConfig(),
-				factory: func(cfg any) any {
-					return NewTukeyBiweightDetector(cfg.(TukeyBiweightConfig))
-				},
-				defaultEnabled: false,
-				readConfig: func(reader ConfigReader, prefix string) any {
-					cfg := DefaultTukeyBiweightConfig()
-					if key := prefix + "min_points"; reader.IsConfigured(key) {
-						cfg.MinPoints = reader.GetInt(key)
-					}
-					if key := prefix + "window_size"; reader.IsConfigured(key) {
-						cfg.WindowSize = reader.GetInt(key)
-					}
-					return cfg
-				},
-				parseJSON: func(defaults any, raw []byte) (any, error) {
-					cfg := defaults.(TukeyBiweightConfig)
-					if err := json.Unmarshal(raw, &cfg); err != nil {
-						return nil, err
-					}
-					return cfg, nil
-				},
-			},
 			// ---- Correlators ----
 			{
 				name:           "time_cluster",
@@ -498,7 +368,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	enabled[LogErrorCountExtractorName] = settings.Enabled[LogFailureDetectorName]
 	settings.Enabled = enabled
 
-	if settings.UseMetricPipeline {
+	{
 		logging.Info("metric pipeline enabled")
 		anomalyCutoff := settings.MetricPipelineAnomalyCutoff
 		if anomalyCutoff == nil {
@@ -513,7 +383,7 @@ func (c *componentCatalog) Instantiate(settings ComponentSettings) (
 	}
 
 	for _, entry := range c.entries {
-		if settings.UseMetricPipeline && entry.kind == componentDetector && entry.name != LogFailureDetectorName {
+		if entry.kind == componentDetector && entry.name != LogFailureDetectorName {
 			continue
 		}
 

@@ -37,7 +37,7 @@ import (
 // anomaly_cutoff is optional and controls post-reactivation anomaly suppression;
 // omitted fields inherit the enabled default.
 type TestbenchParamsFile struct {
-	UseMetricPipeline bool                       `json:"use_metric_pipeline"`
+	UseMetricPipeline *bool                      `json:"use_metric_pipeline"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
 	Linear            json.RawMessage            `json:"linear,omitempty"`
@@ -70,7 +70,7 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	if err != nil {
 		return observerimpl.ComponentSettings{}, err
 	}
-	settings.UseMetricPipeline = file.UseMetricPipeline
+	settings.UseMetricPipeline = file.UseMetricPipeline == nil || *file.UseMetricPipeline
 	settings.MetricPipelineAnomalyCutoff = file.AnomalyCutoff
 	stablePipeline, err := observerimpl.ParseStablePipelineConfigJSON(file.Stable)
 	if err != nil {
@@ -78,7 +78,7 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	}
 	if stablePipeline != nil {
 		settings.StablePipeline = stablePipeline
-	} else if file.UseMetricPipeline && settings.StablePipeline == nil {
+	} else if settings.UseMetricPipeline && settings.StablePipeline == nil {
 		stable := observerimpl.DefaultStablePipelineConfig()
 		settings.StablePipeline = &stable
 	}
@@ -88,7 +88,7 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	}
 	if linearPipeline != nil {
 		settings.LinearPipeline = linearPipeline
-	} else if file.UseMetricPipeline && settings.LinearPipeline == nil {
+	} else if settings.UseMetricPipeline && settings.LinearPipeline == nil {
 		linear := observerimpl.DefaultLinearPipelineConfig()
 		settings.LinearPipeline = &linear
 	}

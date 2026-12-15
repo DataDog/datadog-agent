@@ -115,19 +115,13 @@ func TestValidateCLIParams(t *testing.T) {
 
 func TestCLIWorkflowSelection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "params.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"components":{"scanmw":{"enabled":false,"min_points":42}}}`), 0600))
-	for _, pipeline := range []bool{false, true} {
-		for _, config := range []string{"", path} {
-			settings, err := loadCLIComponentSettings(config, "scanmw", "", "", pipeline)
-			require.NoError(t, err)
-			require.Equal(t, pipeline, settings.UseMetricPipeline)
-			require.Equal(t, config == "", settings.Enabled["scanmw"], "config retains precedence over component flags")
-			if pipeline {
-				require.Equal(t, "metric_pipeline", metricWorkflowName(pipeline))
-			} else {
-				require.Equal(t, "legacy", metricWorkflowName(pipeline))
-			}
-		}
+	require.NoError(t, os.WriteFile(path, []byte(`{"components":{"log_failure":{"enabled":false}}}`), 0600))
+	for _, config := range []string{"", path} {
+		settings, err := loadCLIComponentSettings(config, "log_failure", "", "", true)
+		require.NoError(t, err)
+		require.True(t, settings.UseMetricPipeline)
+		require.Equal(t, config == "", settings.Enabled["log_failure"], "config retains precedence over component flags")
+		require.Equal(t, "metric_pipeline", metricWorkflowName(settings.UseMetricPipeline))
 	}
 	_, err := loadCLIComponentSettings(filepath.Join(t.TempDir(), "missing"), "", "", "", true)
 	require.Error(t, err)
@@ -135,23 +129,19 @@ func TestCLIWorkflowSelection(t *testing.T) {
 
 func TestCLIWorkflowSelectionFromParamsFile(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		body     string
-		flag     bool
-		pipeline bool
+		name string
+		body string
 	}{
-		{name: "file enables", body: `{"use_metric_pipeline":true,"components":{}}`, pipeline: true},
+		{name: "file enables", body: `{"use_metric_pipeline":true,"components":{}}`},
 		{name: "file disables", body: `{"use_metric_pipeline":false,"components":{}}`},
 		{name: "file omits key", body: `{"components":{}}`},
-		{name: "flag enables when file omits key", body: `{"components":{}}`, flag: true, pipeline: true},
-		{name: "flag enables when file disables", body: `{"use_metric_pipeline":false,"components":{}}`, flag: true, pipeline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "params.json")
 			require.NoError(t, os.WriteFile(path, []byte(tc.body), 0600))
-			settings, err := loadCLIComponentSettings(path, "", "", "", tc.flag)
+			settings, err := loadCLIComponentSettings(path, "", "", "", false)
 			require.NoError(t, err)
-			require.Equal(t, tc.pipeline, settings.UseMetricPipeline)
+			require.True(t, settings.UseMetricPipeline, "legacy mode is deprecated and always remaps to the metric pipeline")
 		})
 	}
 }

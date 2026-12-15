@@ -480,14 +480,15 @@ func DefaultAnomalyScorerConfig() AnomalyScorerConfig {
 	const window = 15
 	return AnomalyScorerConfig{
 		AnomalyScorerConfig: observerdef.AnomalyScorerConfig{
-			Alpha:               0.014,
-			SaturationK:         5.0,
-			WindowSecs:          window,
-			LateAnomalyBehavior: lateAnomalyClamp,
-			ScoringAlgorithm:    ScoringAlgorithmMaxWeightSaturation,
-			LowThreshold:        0.15,
-			HighThreshold:       0.40,
-			MarginPct:           0.20,
+			Alpha:                0.014,
+			SaturationK:          5.0,
+			WindowSecs:           window,
+			ReorderingWindowSecs: 600,
+			LateAnomalyBehavior:  lateAnomalyClamp,
+			ScoringAlgorithm:     ScoringAlgorithmMaxWeightSaturation,
+			LowThreshold:         0.15,
+			HighThreshold:        0.40,
+			MarginPct:            0.20,
 			// MaxBuckets intentionally left at zero: the trim logic defaults to WindowSecs.
 			DetectorThresholds: map[string][4]float64{
 				// tukey_biweight scores cap hard at ~50 across all scenarios.
@@ -542,12 +543,17 @@ func readAnomalyScorerConfig(r ConfigReader, prefix string) AnomalyScorerConfig 
 	ewma.WindowSecs = int64(d.Seconds())
 
 	key = prefix + "anomaly_reordering_window"
-	d = r.GetDuration(key)
-	if seconds := int64(d / time.Second); d%time.Second != 0 || !validReorderingWindow(seconds) {
-		logging.Warnf("anomaly scorer: %s must be a whole number of seconds from 0s to 1h, got %s; using %s",
-			key, d, time.Duration(defaults.ReorderingWindowSecs)*time.Second)
+	if !r.IsConfigured(key) {
+		ewma.ReorderingWindowSecs = defaults.ReorderingWindowSecs
 	} else {
-		ewma.ReorderingWindowSecs = seconds
+		d = r.GetDuration(key)
+		if seconds := int64(d / time.Second); d%time.Second != 0 || !validReorderingWindow(seconds) {
+			logging.Warnf("anomaly scorer: %s must be a whole number of seconds from 0s to 1h, got %s; using %s",
+				key, d, time.Duration(defaults.ReorderingWindowSecs)*time.Second)
+			ewma.ReorderingWindowSecs = defaults.ReorderingWindowSecs
+		} else {
+			ewma.ReorderingWindowSecs = seconds
+		}
 	}
 
 	key = prefix + "late_anomaly_behavior"
