@@ -1,7 +1,5 @@
 ---
 enhancements:
   - |
-    The fleet installer now installs major version ``1`` of
-    ``datadog-apm-library-iis-rum`` instead of ``latest`` when
-    ``DD_APM_INSTRUMENTATION_LIBRARIES`` lists ``iis-rum``. ``all`` and
-    an empty list still do not select this Windows only package.
+    The fleet installer now installs version ``1`` of
+    ``datadog-apm-library-iis-rum`` by default, instead of ``latest``.
