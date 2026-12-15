@@ -149,7 +149,7 @@ Preserve the files and report to `@DataDog/agent-build` (Slack: `#agent-build`) 
 - `DEADLINE_EXCEEDED` on a remote cache or execution call, or timeouts that persist across retries. Do not just raise
   `--remote_timeout` to make it pass.
 - gRPC status `UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `INTERNAL`, `ABORTED` or `CANCELLED`, connection resets or TLS errors
-  against `buildbarn-frontend-datadog-agent.us1.ddbuild.io`, while the network and VPN are fine.
+  against `buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io`, while the network and VPN are fine.
 - `UNAUTHENTICATED` or `PERMISSION_DENIED` after a fresh login (`ddtool auth login --datacenter us1.ddbuild.io`) or
   with a valid `BUILDBARN_ID_TOKEN`; an expired or missing token is a local problem to fix first.
 - Missing or evicted blobs: `BulkTransferException`, "Failed to fetch blobs because they do not exist remotely", digest
@@ -366,8 +366,7 @@ repo-wide, or `git diff` the BUILD file afterwards and restore the `write_pb_go`
 Gazelle emits a `//pkg` dep when its index has a `go_library` for that import. With library indexing on, which is the
 default for `bazel run //:gazelle`, a miss is not rewritten into a guessed in-repo label. The `//pkg` guess
 (`label.New("", pkg, name)` in Gazelle's Go resolver) runs only when indexing is off. A label whose repo component is
-the sentinel `@` prints as `@//pkg` (`Label.String` in gazelle 0.54). Hand-editing either form does not survive the next
-Gazelle run.
+the sentinel `@` prints as `@//pkg` (`Label.String`). Hand-editing either form does not survive the next Gazelle run.
 
 `# gazelle:ignore` makes Gazelle leave that BUILD file alone, so a missing library stays missing. Fix that package, or
 exclude the importer. `test/new-e2e/tests/windows/common` is not in that state: it is an indexed `go_library`, and its

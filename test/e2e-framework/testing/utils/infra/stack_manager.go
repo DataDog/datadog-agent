@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
 
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadogV1"
@@ -54,12 +55,6 @@ const (
 )
 
 var (
-	defaultWorkspaceEnvVars = map[string]string{
-		"PULUMI_DISABLE_AUTOMATIC_PLUGIN_ACQUISITION": "true",
-		"PULUMI_IGNORE_AMBIENT_PLUGINS":               "true",
-		"PULUMI_SKIP_UPDATE_CHECK":                    "true",
-	}
-
 	stackManager     *StackManager
 	initStackManager sync.Once
 )
@@ -613,13 +608,13 @@ func buildWorkspace(ctx context.Context, profile runner.Profile, stackName strin
 		return nil, fmt.Errorf("unable to create temporary folder at: %s, err: %w", workspaceStackDir, err)
 	}
 
-	pulumiHome, err := workspace.GetPulumiHomeDir()
+	pulumiHome, err := home.Prepare()
 	if err != nil {
 		return nil, err
 	}
-	pulumiCommand, err := auto.NewPulumiCommand(&auto.PulumiCommandOptions{Root: pulumiHome})
+	pulumiCommand, err := auto.NewPulumiCommand(&auto.PulumiCommandOptions{Root: pulumiHome, SkipVersionCheck: true})
 	if err != nil {
-		return nil, fmt.Errorf("%w, install it with `bazel run @pulumi//:install -- --destdir=%s`", err, pulumiHome)
+		return nil, err
 	}
 
 	fmt.Printf("Creating workspace for stack: %s at %s\n", stackName, workspaceStackDir)
@@ -628,7 +623,7 @@ func buildWorkspace(ctx context.Context, profile runner.Profile, stackName strin
 		auto.Project(project),
 		auto.Program(runFunc),
 		auto.WorkDir(workspaceStackDir),
-		auto.EnvVars(defaultWorkspaceEnvVars),
+		auto.EnvVars(map[string]string{"PULUMI_DISABLE_AUTOMATIC_PLUGIN_ACQUISITION": "true"}),
 	)
 }
 

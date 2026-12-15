@@ -4,10 +4,14 @@
 // Copyright 2026-present Datadog, Inc.
 
 #[cfg(unix)]
+mod staging;
+#[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
+pub use self::staging::remove_startup_staging_dir;
 #[cfg(unix)]
 pub use self::unix::*;
 
@@ -30,3 +34,6 @@ pub(crate) fn initial_spawn_identity(
 ) -> (String, Option<windows::SpawnCredential>) {
     windows::resolve_initial_spawn_identity(process_name, profile)
 }
+
+#[cfg(not(unix))]
+pub fn remove_startup_staging_dir() {}

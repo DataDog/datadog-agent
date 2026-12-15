@@ -207,10 +207,6 @@ tools/windows/DatadogAgentInstaller/WixSetup/cabcache/
 *.g.wxs
 *.DotSettings.user
 
-# e2e test intake generated binary
-test/fakeintake/build/*
-
-
 # Allow Single Machine Performance material to ignore excludes
 !test/regression/**
 !test/workload-checks/**

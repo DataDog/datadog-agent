@@ -72,15 +72,11 @@ func run(logger log.Component, cfg config.Component, hostnameComp hostname.Compo
 		return fmt.Errorf("failed to persist new identity: %w", err)
 	}
 
-	// nil metrics client: identity rotation emits no metrics.
-	parCfg, err := parconfig.FromDDConfig(cfg, nil)
-	if err != nil {
-		logger.Warnf("Identity rotated, but failed to load runner config for auto-connection: %v", err)
-	} else if urnParts, err := parutil.ParseRunnerURN(result.URN); err != nil {
+	if urnParts, err := parutil.ParseRunnerURN(result.URN); err != nil {
 		logger.Warnf("Identity rotated, but failed to parse URN for auto-connection: %v", err)
 	} else {
 		autoconnections.CreateConnectionsIfEnabled(
-			ctx, cfg, parCfg,
+			ctx, cfg, parconfig.New(cfg),
 			par.EnrollmentAPIKey(cfg), cfg.GetString("app_key"), urnParts.RunnerID,
 			result, autoconnections.NewBasicTagsProvider(),
 		)
