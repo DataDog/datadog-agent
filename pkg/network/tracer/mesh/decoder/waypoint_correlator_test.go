@@ -631,3 +631,117 @@ func TestDecoderStatsExposeAmbiguousPicks(t *testing.T) {
 	assert.Equal(t, uint64(1), st.WaypointL7Pairs)
 	assert.Equal(t, uint64(1), st.WaypointAmbiguousPicks)
 }
+
+func envoyCloseEvent(tuple mesh.RawConnTuple, ts uint64) mesh.Event {
+	return mesh.Event{Header: mesh.EventHeader{
+		TsNs:      ts,
+		Tuple:     tuple,
+		Pid:       corrTestPid,
+		EventType: mesh.EventTypeClose,
+		ProxyType: mesh.ProxyTypeEnvoy,
+		Flags:     mesh.FlagTupleBound,
+	}}
+}
+
+func rstFrame(t *testing.T, sid uint32) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteRSTStream(sid, http2.ErrCodeCancel))
+	})
+}
+
+func endStreamFrame(t *testing.T, sid uint32) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteData(sid, true, nil))
+	})
+}
+
+// Closing an inbound tunnel or its connection retires its L7 entries even when no
+// response was parsed, so they cannot take the next request's outbound.
+func TestWaypointL7InboundCloseRetires(t *testing.T) {
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+	outReq := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\nX-Request-Id: rid-1\r\n\r\n")
+	otherConn := makeTuple("100.64.132.21", 15008, "100.64.69.243", 45900, 500)
+
+	cases := []struct {
+		name   string
+		close  func(t *testing.T, dec *Decoder, ts uint64)
+		nextIn mesh.RawConnTuple
+	}{
+		{"Envoy END_STREAM downstream", func(t *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, ts, endStreamFrame(t, 3)))
+		}, wpInTuple},
+		{"RST_STREAM", func(t *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, ts, rstFrame(t, 3)))
+		}, wpInTuple},
+		{"connection close", func(_ *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(envoyCloseEvent(wpInTuple, ts))
+		}, otherConn},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := New(DefaultConfig())
+			base := uint64(1_000_000_000)
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+				hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+			tc.close(t, dec, base+1*ms)
+
+			dec.HandleEvent(wpEvent(tc.nextIn, mesh.DirectionRX, 10, base+10*ms,
+				hboneFrames(t, tc.nextIn != wpInTuple, 5, "172.20.24.198:8080", fwdAllow, req)))
+			dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+				hboneFrames(t, true, 7, "100.64.131.20:8080", "", outReq)))
+
+			assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, dec.Drain(base+20*ms), 7))
+		})
+	}
+}
+
+func wpL4Sources(res DrainResult) map[uint32]string {
+	m := map[uint32]string{}
+	for _, r := range res.Tunnels {
+		if r.Dir == mesh.DirectionTX {
+			m[r.StreamID] = r.OriginalSource
+		}
+	}
+	return m
+}
+
+// A one-shot client sends its payload and END_STREAM in one frame; the client's
+// half-close must not retire the entry before Envoy forwards the payload.
+func TestWaypointL4ClientHalfCloseKeepsInbound(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	ping := []byte("ping 0\n")
+
+	var hb bytes.Buffer
+	block := encodeHPACK(t, hpack.NewEncoder(&hb), &hb,
+		[2]string{":method", "CONNECT"}, [2]string{":authority", "172.20.24.198:8078"}, [2]string{"forwarded", fwdAllow})
+	in := append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, BlockFragment: block, EndHeaders: true}))
+		require.NoError(t, fr.WriteData(3, true, ping))
+	})...)
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base, in))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8078", "", ping)))
+
+	assert.Equal(t, "100.64.69.20:40000", wpL4Sources(dec.Drain(base + 20*ms))[7])
+}
+
+// Closing the inbound connection retires its L4 entries.
+func TestWaypointL4ConnectionCloseRetires(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	ping := []byte("ping 0\n")
+	otherConn := makeTuple("100.64.132.21", 15008, "100.64.69.243", 45900, 500)
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8078", fwdDenied, ping)))
+	dec.HandleEvent(envoyCloseEvent(wpInTuple, base+1*ms))
+	dec.HandleEvent(wpEvent(otherConn, mesh.DirectionRX, 10, base+10*ms,
+		hboneFrames(t, true, 5, "172.20.24.198:8078", fwdAllow, ping)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+		hboneFrames(t, true, 7, "100.64.131.20:8078", "", ping)))
+
+	assert.Equal(t, "100.64.69.20:40000", wpL4Sources(dec.Drain(base + 20*ms))[7])
+}

@@ -191,6 +191,9 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 		reason = CloseReasonCloseNotify
 	}
 
+	// The connection is gone, so requests that arrived on it cannot be forwarded.
+	d.waypointL4.retireConn(ck)
+	d.waypointL7.retireConn(ck)
 	d.closeConnTunnelsLocked(ck, hdr.TsNs, reason)
 	d.flushConnInFlightL7Locked(ck)
 
@@ -376,6 +379,7 @@ func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 				d.onOuterH2DataLocked(ck, hdr, streamID, data, endStream)
 			},
 			onRSTStream: func(streamID uint32) {
+				d.retireTunnelLocked(tunnelKey{conn: ck, streamID: streamID})
 				d.closeTunnelLocked(ck, streamID, hdr.TsNs, CloseReasonRSTStream)
 				d.completeH2L7Locked(h2L7Key{conn: ck, outerStreamID: 0, streamID: streamID})
 			},
@@ -730,6 +734,13 @@ func (d *Decoder) onOuterH2DataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, str
 		// Waypoint inner-HBONE L7 inspection & L4 payload fingerprinting (Envoy HBONE tunnels only).
 		if d.cfg.EnableInnerL7 && hdr.ProxyType == mesh.ProxyTypeEnvoy && len(data) > 0 {
 			d.feedInnerHBONEL7Locked(ts, tk, ck, hdr, streamID, data)
+		}
+
+		// Envoy ending its downstream half of an inbound tunnel means it is done with
+		// the tunnel's requests. The client ending its half (RX) does not: a one-shot
+		// client sends its payload and END_STREAM together, before Envoy forwards it.
+		if endStream && ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionTX {
+			d.retireTunnelLocked(tk)
 		}
 	} else if hdr.ProxyType == mesh.ProxyTypeEnvoy {
 		// Non-HBONE Envoy HTTP/2 DATA frame (e.g., SB1 sidecar gRPC on port 8079).
@@ -1168,6 +1179,12 @@ func (d *Decoder) openTunnelLocked(rec TunnelRecord) {
 	}
 }
 
+// retireTunnelLocked retires the correlator entries recorded from an inbound tunnel.
+func (d *Decoder) retireTunnelLocked(tk tunnelKey) {
+	d.waypointL4.retire(tk)
+	d.waypointL7.retireTunnel(tk)
+}
+
 func (d *Decoder) evictOldestTunnelLocked() bool {
 	for len(d.tunnelOrder) > 0 {
 		k := d.tunnelOrder[0]
@@ -1189,8 +1206,6 @@ func (d *Decoder) closeTunnelLocked(ck mesh.ConnKey, streamID uint32, tsNs uint6
 	}
 	delete(d.tunnels, tk)
 	d.stats.TunnelCloses++
-	// An inbound waypoint tunnel that closes cannot be forwarded any more.
-	d.waypointL4.retire(tk)
 
 	rec := ts.rec
 	rec.Closed = true
