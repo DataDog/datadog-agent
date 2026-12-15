@@ -10,6 +10,15 @@ description: |-
 tags:
 - template_section:LogsAgent
 properties:
+  test_inline_review_described:
+    node_type: setting
+    type: boolean
+    default: false
+    description: Test setting for the config schema review inline comments.
+  test_inline_review_undocumented:
+    node_type: setting
+    type: boolean
+    default: false
   container_collect_all:
     node_type: setting
     type: boolean
