@@ -441,13 +441,45 @@ def review(ctx, report_file="", comments_file="", baseline_ref=""):
             f.write(body)
 
 
+_REVIEW_THREADS_QUERY = """
+{
+  repository(owner: "%s", name: "%s") {
+    pullRequest(number: %d) {
+      reviewThreads(first: 100%s) {
+        nodes { isResolved comments(first: 1) { nodes { databaseId } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+"""
+
+
+def resolved_comment_ids(github, pr):
+    """Return the IDs of the first comments of the resolved review threads of *pr*."""
+    owner, name = github.repo.full_name.split("/")
+    resolved, after = set(), ""
+    while True:
+        result = github.graphql(_REVIEW_THREADS_QUERY % (owner, name, pr.number, after))
+        if result.get("errors"):
+            raise RuntimeError(f"Failed to list the review threads of PR #{pr.number}: {result['errors']}")
+        threads = result["data"]["repository"]["pullRequest"]["reviewThreads"]
+        for thread in threads["nodes"]:
+            if thread["isResolved"] and thread["comments"]["nodes"]:
+                resolved.add(thread["comments"]["nodes"][0]["databaseId"])
+        if not threads["pageInfo"]["hasNextPage"]:
+            return resolved
+        after = f', after: "{threads["pageInfo"]["endCursor"]}"'
+
+
 @task
 def post_review_comments(_, comments_file, report_file="", pr_id=0):
     """
     Posts the review comments written by schema.review --comments-file on the PR, at $CI_COMMIT_SHA.
 
     The comment of a warning already posted on the same line is updated, and the comments of the warnings that are
-    gone are deleted. When a comment can't be posted, the summary line pointing to it in --report-file is replaced by
+    gone are deleted. The comment of a warning that is on another line now is posted again, unless its thread is
+    resolved: the warning was accepted. When a comment can't be posted, the summary line pointing to it in --report-file is replaced by
     the full warning. Exits with STALE_PIPELINE_EXIT_CODE, posting nothing, when the PR head isn't $CI_COMMIT_SHA.
     --pr-id defaults to the PR of $CI_COMMIT_BRANCH.
     """
@@ -481,6 +513,7 @@ def post_review_comments(_, comments_file, report_file="", pr_id=0):
             posted[match.group(1)] = comment
 
     commit = github.repo.get_commit(sha)
+    resolved = None
     failed = []
     for comment in comments:
         old = posted.pop(comment["id"], None)
@@ -495,6 +528,10 @@ def post_review_comments(_, comments_file, report_file="", pr_id=0):
             continue
         if old:
             # Outdated, or on another line now.
+            if resolved is None:
+                resolved = resolved_comment_ids(github, pr)
+            if old.id in resolved:
+                continue
             old.delete()
         try:
             pr.create_review_comment(
