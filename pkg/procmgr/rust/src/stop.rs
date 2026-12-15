@@ -113,6 +113,14 @@ const MAX_BLOCKED_TOTAL: usize = 32;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+/// How long a read waits for a discard of its own path to finish before it is refused. Only a
+/// same-path discard in flight earns this wait. Every other refusal is immediate.
+const ADMIT_WAIT: Duration = Duration::from_millis(100);
+
+/// Refusal for a path that already has reads or discards in flight.
+const PATH_IN_FLIGHT: &str =
+    "earlier reads or discards of this path are still in flight, not starting another";
+
 /// An admitted read. `ticket` keeps [`Release`] from removing another call's entry for the same
 /// path. `given_up` is `None` while the caller still waits for the result.
 struct Admitted {
@@ -239,9 +247,7 @@ fn refusal(
         for_path += 1;
     }
     if for_path + discards_for(discards, path) >= MAX_BLOCKED_PER_PATH {
-        return Some(
-            "earlier reads or discards of this path are still in flight, not starting another",
-        );
+        return Some(PATH_IN_FLIGHT);
     }
     if total_full(reads.len(), discards.len()) {
         return Some("too many reads and discards are in flight, not starting another");
@@ -251,15 +257,31 @@ fn refusal(
 
 /// Admits a read of `path` unless [`refusal`] refuses it. The check and the entry happen under one
 /// lock, so concurrent reads and discards cannot all pass the check and overfill the table.
+///
+/// A refusal caused by a discard of the same path waits up to [`ADMIT_WAIT`] for that discard to
+/// finish, since a close on a healthy mount finishes in microseconds. The wait ends early on a stop.
+/// Every other refusal returns at once.
 fn admit(
     state: &'static Mutex<Blocked>,
     path: &Path,
     retry_after: Duration,
     ticket: u64,
+    stop: &AtomicBool,
 ) -> Result<(), &'static str> {
+    let started = Instant::now();
     let mut table = lock_blocked(state);
-    if let Some(reason) = refusal(&table.reads, path, retry_after, &table.discards) {
-        return Err(reason);
+    while let Some(reason) = refusal(&table.reads, path, retry_after, &table.discards) {
+        let waits_for_discard = reason == PATH_IN_FLIGHT && discards_for(&table.discards, path) > 0;
+        if !waits_for_discard || started.elapsed() >= ADMIT_WAIT || stop.load(Ordering::SeqCst) {
+            return Err(reason);
+        }
+        // `release_discard` notifies `changed`, so a finishing close wakes this wait. The poll
+        // interval bounds how long a stop waits to be seen.
+        let changed = table.changed;
+        table = changed
+            .wait_timeout(table, POLL_INTERVAL)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
     }
     table.reads.push(Admitted {
         path: path.to_path_buf(),
@@ -316,7 +338,13 @@ fn bounded_on<T: Send + 'static>(
         ));
     }
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
-    if let Err(reason) = admit(state, path, retry_after, ticket) {
+    if let Err(reason) = admit(state, path, retry_after, ticket, stop) {
+        if stop.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "stop requested, not reading",
+            ));
+        }
         return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
     }
     // Moved into the helper, so a spawn that fails drops it with the job and frees the entry.
@@ -1131,6 +1159,16 @@ mod tests {
     }
 
     /// A table holding `reads` blocked reads and `discards` discards in flight.
+    /// Holds a discard of `path` in the table, as a stalled close would, and returns its ticket.
+    fn push_discard(state: &'static Mutex<Blocked>, path: &Path) -> u64 {
+        let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
+        lock_blocked(state).discards.push(Discard {
+            ticket,
+            files: vec![path.to_path_buf()],
+        });
+        ticket
+    }
+
     fn table(reads: usize, discards: usize) -> &'static Mutex<Blocked> {
         let reads = (0..reads)
             .map(|i| Admitted {
@@ -1652,6 +1690,59 @@ mod tests {
     }
 
     #[test]
+    fn a_read_waits_for_a_same_path_discard_to_finish() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/finishing");
+        // Two discards of the path fill `MAX_BLOCKED_PER_PATH`, so a read is refused until one of
+        // them finishes.
+        let finishing = push_discard(state, &path);
+        push_discard(state, &path);
+        // One discard finishes shortly after the read is first refused. Without the wait, the read
+        // is refused.
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(10));
+            release_discard(state, finishing);
+        });
+        let result = bounded_on(
+            state,
+            &path,
+            Duration::from_secs(5),
+            RETRY_AFTER,
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || (),
+        );
+        releaser.join().unwrap();
+        assert!(result.is_ok(), "the read was refused: {result:?}");
+    }
+
+    #[test]
+    fn a_read_behind_a_given_up_read_is_refused_without_waiting() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/given-up");
+        lock_blocked(state).reads.push(Admitted {
+            path: path.clone(),
+            ticket: u64::MAX,
+            given_up: Some(Instant::now()),
+        });
+        let started = Instant::now();
+        let result = bounded_on(
+            state,
+            &path,
+            Duration::from_secs(5),
+            RETRY_AFTER,
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() < ADMIT_WAIT,
+            "a read behind a given-up read must not wait"
+        );
+    }
+
+    #[test]
     fn a_multi_path_discard_is_refused_when_any_path_is_at_the_limit() {
         let reads = (0..MAX_BLOCKED_PER_PATH)
             .map(|_| Admitted {
@@ -1677,5 +1768,50 @@ mod tests {
             lock_blocked(state).discards.is_empty(),
             "a refused multi-path discard took a slot"
         );
+    }
+
+    #[test]
+    fn a_read_refused_by_a_full_table_does_not_wait() {
+        let state = table(MAX_BLOCKED_TOTAL, 0);
+        let started = Instant::now();
+        let result = bounded_on(
+            state,
+            Path::new("/admit-wait/other-path"),
+            Duration::from_secs(5),
+            RETRY_AFTER,
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() < ADMIT_WAIT,
+            "a read refused by other paths' table fill must not wait"
+        );
+    }
+
+    #[test]
+    fn a_read_behind_a_discard_that_stays_in_flight_waits_the_full_wait() {
+        let state = table(0, 0);
+        let path = PathBuf::from("/admit-wait/stuck");
+        let first = push_discard(state, &path);
+        let second = push_discard(state, &path);
+        let started = Instant::now();
+        let result = bounded_on(
+            state,
+            &path,
+            Duration::from_secs(5),
+            RETRY_AFTER,
+            &AtomicBool::new(false),
+            spawn_named("fs-call"),
+            || (),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(
+            started.elapsed() >= ADMIT_WAIT,
+            "the read gave up before the wait ended"
+        );
+        release_discard(state, first);
+        release_discard(state, second);
     }
 }
