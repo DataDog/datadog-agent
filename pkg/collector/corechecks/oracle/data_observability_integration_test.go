@@ -166,3 +166,29 @@ func TestDataObservabilityAgainstDatabase(t *testing.T) {
 		assert.Equal(t, map[string]string{c.getFullPDBName(initialContainer): "error", c.getFullPDBName(pdb): "success"}, statuses)
 	})
 }
+
+func TestDataObservabilityReconnectsClosedSession(t *testing.T) {
+	connection := getConnectData(t, useDefaultUser)
+	c, _ := newTestCheck(t, connection, "data_observability:\n  enabled: true", "")
+	t.Cleanup(c.Teardown)
+	t.Cleanup(c.closeDataObservabilityConnection)
+	var err error
+	c.db, err = c.Connect()
+	require.NoError(t, err)
+	require.NoError(t, c.init())
+	require.NoError(t, c.connectDataObservability(t.Context()))
+	query := dataObservabilityTestQuery(c.getFullPDBName(c.dataObservabilityInitialContainer), "SELECT 'reconnected' FROM dual")
+	c.dataObservabilityQueries = newDataObservabilityScheduledQueries([]config.DataObservabilityQuery{query})
+	oldConnection := c.dataObservabilityConn
+	require.NoError(t, oldConnection.Close())
+
+	var results []dataObservabilityQueryResult
+	c.dataObservabilityEmitter = func(_ dataObservabilityDueQuery, result dataObservabilityQueryResult) {
+		results = append(results, result)
+	}
+	require.NoError(t, c.collectDataObservability(t.Context()))
+	require.NotSame(t, oldConnection, c.dataObservabilityConn)
+	require.Len(t, results, 1)
+	assert.Equal(t, "success", results[0].Status)
+	assert.Equal(t, [][]any{{"reconnected"}}, results[0].Rows)
+}

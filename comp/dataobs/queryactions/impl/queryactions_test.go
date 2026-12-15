@@ -571,6 +571,35 @@ func TestOracleStreamMatchingScopeAndOptIn(t *testing.T) {
 	}
 }
 
+func TestOracleStreamMatchesConfigScheduledAfterRCUpdate(t *testing.T) {
+	postgres := integration.Config{Name: "postgres", Instances: []integration.Data{
+		integration.Data("host: db:1521/sales\ndata_observability:\n  enabled: true\n"),
+	}}
+	c, rc := newStreamComponent(t, []integration.Config{postgres})
+	out := c.Stream(t.Context())
+	require.Equal(t, integration.ConfigChanges{}, <-out)
+
+	base := oracleTestConfig()
+	lookup := func() []doqueryactions.OracleQueryPlan {
+		return c.oracle.lookup(base.FastDigest(), identifyInstanceConfig(base.Instances[0]))
+	}
+	payload := buildPayloadJSON(t, "do-oracle-sales", "db:1521/sales", []QuerySpec{oracleTestQuery("orcl.SALES")})
+	statuses := map[string]state.ApplyStatus{}
+	waitSubscribe(t, rc)(map[string]state.RawConfig{
+		"sales": {Config: payload, Metadata: state.Metadata{ID: "rc-sales"}},
+	}, func(path string, status state.ApplyStatus) { statuses[path] = status })
+	require.Contains(t, statuses, "sales")
+	assert.Equal(t, state.ApplyStateError, statuses["sales"].State)
+	assert.Contains(t, statuses["sales"].Error, "no supported integration config found")
+	require.Empty(t, lookup())
+	require.Empty(t, out)
+
+	c.oracle.Schedule([]integration.Config{base})
+	plans := lookup()
+	require.Len(t, plans, 1)
+	assert.Equal(t, "rc-sales", plans[0].ConfigID)
+}
+
 func TestOracleStreamRejectsAmbiguousEndpoint(t *testing.T) {
 	base := oracleTestConfig()
 	second := base

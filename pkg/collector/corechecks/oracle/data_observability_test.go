@@ -569,6 +569,7 @@ func TestDataObservabilityRoutesCatalogIdentities(t *testing.T) {
 	require.NoError(t, c.collectDataObservability(context.Background()), "no due queries must not touch the connection")
 
 	c.clock.(*dataObservabilityWorkerTestClock).Add(time.Minute)
+	mock.ExpectPing()
 	mock.ExpectExec(regexp.QuoteMeta(`ALTER SESSION SET CONTAINER = "CDB$ROOT"`)).WillReturnResult(sqlmock.NewResult(0, 0))
 	expectDataObservabilityContainers(mock, "CDB$ROOT")
 	mock.ExpectQuery(regexp.QuoteMeta(queries[1].Query)).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1)).RowsWillBeClosed()
@@ -975,6 +976,56 @@ func TestDataObservabilityConnectionSetupFailureRetriesAllQueries(t *testing.T) 
 	require.Error(t, c.collectDataObservability(context.Background()))
 	assert.Nil(t, c.dataObservabilityDB)
 	assert.Len(t, getDueDataObservabilityQueries(c.dataObservabilityQueries, c.clock.Now().Add(time.Second)), 2)
+}
+
+func TestDataObservabilityReusedConnectionPingFailure(t *testing.T) {
+	unexpectedErr := network.NewOracleError(1031)
+	for _, tt := range []struct {
+		name        string
+		pingErr     error
+		pingDelay   time.Duration
+		cancelAfter time.Duration
+		wantErr     error
+		wantMessage string
+	}{
+		{name: "idle session", pingErr: network.NewOracleError(2396), wantMessage: "open data observability connection"},
+		{name: "ping timeout", pingDelay: time.Hour, wantMessage: "open data observability connection"},
+		{name: "other error", pingErr: unexpectedErr, wantErr: unexpectedErr, wantMessage: "ping data observability connection"},
+		{name: "worker canceled", pingDelay: time.Hour, cancelAfter: time.Millisecond, wantErr: context.Canceled, wantMessage: "ping data observability connection"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				query := dataObservabilityTestQuery("orcl.SALES", "SELECT 1 FROM dual")
+				c, mock := newDataObservabilityExecutionCheck(t, query, query)
+				c.config.QueryTimeout = 1
+				c.config.Server = "invalid host"
+				expectDataObservabilityConnection(mock, "CDB$ROOT")
+				require.NoError(t, c.connectDataObservability(context.Background()))
+
+				mock.ExpectPing().WillDelayFor(tt.pingDelay).WillReturnError(tt.pingErr)
+				mock.ExpectClose()
+				c.dataObservabilityEmitter = func(dataObservabilityDueQuery, dataObservabilityQueryResult) {
+					t.Error("a preflight failure must not emit a monitor result")
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tt.cancelAfter != 0 {
+					timer := time.AfterFunc(tt.cancelAfter, cancel)
+					defer timer.Stop()
+				}
+				err := c.collectDataObservability(ctx)
+				require.ErrorContains(t, err, tt.wantMessage)
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+				}
+				assert.Nil(t, c.dataObservabilityConn)
+				assert.Nil(t, c.dataObservabilityDB)
+				for _, pending := range c.dataObservabilityQueries {
+					assert.NotNil(t, pending.pendingRetry)
+				}
+			})
+		})
+	}
 }
 
 func TestDataObservabilityQueryDeadline(t *testing.T) {

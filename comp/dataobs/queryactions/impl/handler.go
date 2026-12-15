@@ -450,10 +450,6 @@ func (c *component) prepareOracleRCUpdate(candidates []baseCandidate, previous, 
 				result.intents[path] = update
 				match, matchErr := c.prepareOraclePlan(candidates, update)
 				err = matchErr
-				if expected == "oracle" && len(candidates) == 0 && update.payload.DBIdentifier.Host != "" {
-					// A valid intent can arrive before Autodiscovery schedules Oracle.
-					err = nil
-				}
 				matches[path] = match
 			}
 		}

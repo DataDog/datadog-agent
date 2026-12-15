@@ -522,6 +522,7 @@ func TestDataObservabilityBackgroundEmission(t *testing.T) {
 	c.dataObservabilityDB = sqlx.NewDb(db, "sqlmock")
 	expectDataObservabilityConnection(dbMock, "SALES")
 	dbMock.ExpectQuery(query.Query).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
+	dbMock.ExpectPing()
 	dbMock.ExpectQuery(query.Query).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(2))
 	dbMock.ExpectClose()
 	require.NoError(t, c.runDataObservabilityJob(c.collectDataObservability))

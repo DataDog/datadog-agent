@@ -337,7 +337,16 @@ func (c *Check) dataObservabilitySocketQueryTimeout() time.Duration {
 
 func (c *Check) connectDataObservability(ctx context.Context) error {
 	if c.dataObservabilityConn != nil {
-		return nil
+		pingCtx, cancel := context.WithTimeout(ctx, c.config.QueryTimeoutDuration())
+		err := operationError(pingCtx, c.dataObservabilityConn.PingContext(pingCtx))
+		cancel()
+		if err == nil {
+			return nil
+		}
+		c.closeDataObservabilityConnection()
+		if ctx.Err() != nil || (!shouldReconnect(err) && !errors.Is(err, sql.ErrConnDone)) {
+			return fmt.Errorf("ping data observability connection: %w", err)
+		}
 	}
 	if c.dataObservabilityDB == nil {
 		timeout := c.dataObservabilitySocketQueryTimeout()
