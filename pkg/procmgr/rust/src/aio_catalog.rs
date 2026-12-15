@@ -1635,7 +1635,10 @@ fn default_entrypoint_selects_by_binary_and_marker() {
     }
 
     let script = ENTRYPOINT_DEFAULT
-        .replace("/opt/datadog-agent/embedded/bin/dd-procmgrd", binary.to_str().expect("utf8"))
+        .replace(
+            "/opt/datadog-agent/embedded/bin/dd-procmgrd",
+            binary.to_str().expect("utf8"),
+        )
         .replace(
             "/opt/datadog-agent/processes.d/aio/.procmgr-default",
             marker.to_str().expect("utf8"),
