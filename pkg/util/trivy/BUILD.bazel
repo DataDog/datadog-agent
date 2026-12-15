@@ -116,6 +116,8 @@ dd_agent_go_test(
     # - test rule strips 'trivy' because it is a LINUX_ONLY_FLAG
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
+        "//comp/core/telemetry/def",
+        "//comp/core/telemetry/impl",
         "//comp/core/workloadmeta/def",
         "//pkg/config/mock",
         "//pkg/sbom",
@@ -132,8 +134,10 @@ dd_agent_go_test(
         "@com_github_containerd_errdefs//:errdefs",
         "@com_github_cyclonedx_cyclonedx_go//:cyclonedx-go",
         "@com_github_datadog_ddtrivy//:ddtrivy",
+        "@com_github_google_go_containerregistry//pkg/name",
         "@com_github_google_go_containerregistry//pkg/v1:pkg",
         "@com_github_google_go_containerregistry//pkg/v1/empty",
+        "@com_github_google_go_containerregistry//pkg/v1/tarball",
         "@com_github_moby_moby_api//types/image",
         "@com_github_moby_moby_api//types/storage",
         "@com_github_moby_moby_client//:client",
