@@ -1287,15 +1287,20 @@ func TestWorkloadProfileDedicatedEventCooldownPersistence(t *testing.T) {
 	// the kernel sample keys of the repeats are released by the expiry ticker once the cooldown has expired
 	time.Sleep(time.Until(alertedAfter.Add(eventCooldown + time.Second + workloadProfileCooldownExpiryPeriod)))
 
+	// the cooldown is held by each profile node: a DNS resolution sends one request per query type (A and AAAA for
+	// nslookup), and each request node alerts once
 	anomalies = trigger(t, test, dockerInstance, "known", "new", "new")
 	for _, et := range eventTypes {
-		var count int
+		countPerNode := make(map[string]int)
 		for _, anomaly := range anomalies {
 			if anomaly.eventType == et.eventType && et.matchAnomaly(anomaly, "new") {
-				count++
+				countPerNode[workloadProfileAnomalyNode(anomaly)]++
 			}
 		}
-		assert.Equal(t, 1, count, "the %s activity alerted before the restart should trigger exactly one anomaly once its event cooldown has expired", et.name)
+		assert.NotEmpty(t, countPerNode, "the %s activity alerted before the restart should trigger an anomaly once its event cooldown has expired", et.name)
+		for node, count := range countPerNode {
+			assert.Equal(t, 1, count, "the %s activity alerted before the restart should trigger exactly one anomaly per node (%s) once its event cooldown has expired", et.name, node)
+		}
 		assert.False(t, et.hasAnomalyFor(anomalies, "known"), "the %s activity learned without an anomaly should stay quiet", et.name)
 	}
 }
