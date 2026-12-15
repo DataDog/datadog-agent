@@ -1,0 +1,7 @@
+---
+enhancements:
+  - |
+    The Core GPU check no longer infers system-probe's internal GPU states.
+    System-probe reports them through the Remote Agent Registry. With the
+    registry disabled, those sub-states are not reported. The GPU issue's
+    content is unchanged.

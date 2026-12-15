@@ -27,6 +27,10 @@ Path B — external reporters (direct)                                          
 
 Use **Path A** when you want to delegate detection logic and evaluation scheduling to the health platform component. Use **Path B** when an existing component (the collector, autodiscovery) already detects the condition and should call `store.ReportIssue` directly with a fully-built proto `Issue`. Remote agents such as system-probe publish `HealthIssueReport` snapshots containing the issue name, context and tags; their templates must be registered in the Core Agent, which owns issue construction and IDs.
 
+The Remote Agent Registry (RaR) pulls health reports from registered providers every `remote_agent.registry.health_poll_interval` (30s by default) when both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled. It allowlists each flavor's issue names, builds reports from Core's registered templates, adds report tags, and calls `ReportIssue` with the host-scoped ID shared with the GPU check. A successful poll resolves only IDs that flavor previously reported and now omits. RPC failures preserve state; losing every session for a flavor forgets its IDs without resolving them.
+
+Known limitation: when the GPU check and system-probe report at once, the last writer wins on content, and the first to recover may resolve the shared issue until the other re-reports next cycle. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
+
 Sub-package roles:
 
 | Sub-package | Role |

@@ -24,6 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
+	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	"github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/expvarcompat"
@@ -32,12 +33,17 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	issueregistry "github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/def"
+	healthstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // Requires defines the dependencies for the remoteagentregistry component
 type Requires struct {
+	HealthStore      healthstore.Component   `optional:"true"`
+	IssueRegistry    issueregistry.Component `optional:"true"`
+	Hostname         hostname.Component      `optional:"true"`
 	Config           config.Component
 	Ipc              ipc.Component
 	Lifecycle        compdef.Lifecycle
@@ -78,6 +84,11 @@ func newRegistry(reqs Requires) *remoteAgentRegistry {
 	eventSubscribers = append(eventSubscribers, newSecretsRefreshEventSubscriber(reqs.Secrets))
 	registry := &remoteAgentRegistry{
 		conf:                 reqs.Config,
+		healthStore:          reqs.HealthStore,
+		issueRegistry:        reqs.IssueRegistry,
+		hostname:             reqs.Hostname,
+		healthReported:       make(map[string]map[string]struct{}),
+		healthPollInterval:   reqs.Config.GetDuration("remote_agent.registry.health_poll_interval"),
 		ipc:                  reqs.Ipc,
 		agentMap:             make(map[string]*remoteAgentClient),
 		shutdownChan:         shutdownChan,
@@ -91,6 +102,10 @@ func newRegistry(reqs Requires) *remoteAgentRegistry {
 		telemetryBaselineDelay: telemetryBaselineInitialDelay,
 	}
 
+	if registry.healthPollInterval <= 0 {
+		registry.healthPollInterval = 30 * time.Second
+	}
+
 	reqs.Lifecycle.Append(compdef.Hook{
 		OnStart: func(context.Context) error {
 			registry.start()
@@ -99,6 +114,8 @@ func newRegistry(reqs Requires) *remoteAgentRegistry {
 		OnStop: func(context.Context) error {
 			cancel()
 			shutdownChan <- struct{}{}
+			registry.healthPollMu.Lock()
+			defer registry.healthPollMu.Unlock()
 			return nil
 		},
 	})
@@ -204,6 +221,14 @@ func newTelemetryStore(telemetryComp telemetry.Component) *telemetryStore {
 // remoteAgentRegistry is the main registry for remote agents. It tracks which remote agents are currently registered, when
 // they were last seen, and handles collecting status and flare data from them on request.
 type remoteAgentRegistry struct {
+	healthStore        healthstore.Component
+	issueRegistry      issueregistry.Component
+	hostname           hostname.Component
+	healthPollMu       sync.Mutex
+	healthPollInterval time.Duration
+	lastHealthPoll     time.Time
+	healthReported     map[string]map[string]struct{}
+
 	conf              config.Component
 	ipc               ipc.Component
 	agentMap          map[string]*remoteAgentClient
@@ -360,6 +385,7 @@ func (ra *remoteAgentRegistry) start() {
 				}
 
 				ra.agentMapMu.Unlock()
+				ra.pollHealthIfDue(time.Now())
 			}
 		}
 	}()

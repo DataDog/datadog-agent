@@ -9590,6 +9590,12 @@ properties:
             format: duration
             tags:
             - golang_type:duration
+          health_poll_interval:
+            node_type: setting
+            type: string
+            default: 30s
+            format: duration
+            description: Interval between remote agent health report polls.
           recommended_refresh_interval:
             node_type: setting
             type: string

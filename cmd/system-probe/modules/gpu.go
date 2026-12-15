@@ -337,7 +337,7 @@ func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport
 			t.sourceFailures.Record(source, nil, now)
 		}
 	}
-	failures := t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable })
+	failures := t.sourceFailures.Failures(now, func(string, error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable })
 	var result []gpuenvironment.SystemProbeSourceFailure
 	for _, failure := range failures {
 		if slices.Contains(enabledSources, failure.Source) {

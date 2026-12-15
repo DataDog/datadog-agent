@@ -209,3 +209,9 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 7. Expose `Module() fxutil.Module` using `fxutil.Component(fxutil.ProvideComponentConstructor(newModule))`, then add the package's `Module()` to `bundle.go`.
 8. Return an empty `Provides` to opt out at construction time; the registry filters nil group members. Config is available in the constructor, so environment and config gates are supported. Keep gates inside check functions when stale issues still need resolution.
 9. For a build-tagged module, expose an empty `Module()` with the opposite tag so the bundle can include it unconditionally.
+
+## Remote health reports
+
+The Remote Agent Registry (RaR) pulls health reports from registered providers every `remote_agent.registry.health_poll_interval` (30s by default) when both `remote_agent.registry.enabled` and `health_platform.enabled` are enabled. It allowlists each flavor's issue names, builds reports from Core's registered templates, adds report tags, and calls `ReportIssue` with the host-scoped ID shared with the GPU check. A successful poll resolves only IDs that flavor previously reported and now omits. RPC failures preserve state; losing every session for a flavor forgets its IDs without resolving them.
+
+Known limitation: when the GPU check and system-probe report at once, the last writer wins on content, and the first to recover may resolve the shared issue until the other re-reports next cycle. With the registry disabled, system-probe's internal GPU sub-states are not reported; Core still reports failures it can observe directly.
