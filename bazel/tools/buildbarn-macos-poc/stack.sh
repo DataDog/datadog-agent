@@ -17,7 +17,8 @@ OWNER_FILE="$SOCKET_DIR/.owner"
 LOCK_FILE="$SOCKET_DIR/.lifecycle.lock"
 MODE="${MODE:-native-4dir}"
 SLOTS="${SLOTS:-4}"
-SANDBOX="${SANDBOX:-1}"
+SANDBOX_EXPLICIT="${SANDBOX+1}"
+SANDBOX="${SANDBOX:-}"
 ENABLE_FALLBACK="${ENABLE_FALLBACK:-0}"
 FALLBACK_AC="${FALLBACK_AC:-0}"
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
@@ -38,8 +39,8 @@ Options:
   --mode <mode>            native-1dir | native-4dir | nfsv4.0-4dir | nfsv4.1-4dir (default: native-4dir)
   --slots <N>              Runner/concurrency count in 1..4 (default: 4; use 1 for Phase 1 smoke)
   --work-dir <dir>         Spotlight-excluded state root ending in .noindex
-  --sandbox                Confine each bb_runner slot with macOS Seatbelt sandbox-exec (default)
-  --no-sandbox             Disable Seatbelt confinement (explicit opt-out for A/B debugging)
+  --sandbox                Confine each bb_runner slot with macOS Seatbelt (default for nfsv4.*; rejected for native-*)
+  --no-sandbox             Disable Seatbelt confinement (default for native-*; opt-out for nfsv4.* A/B debugging)
   --enable-fallback        Enable read-only readFallback in bb_storage (requires *.ddbuild.io upstream)
   --fallback-ac            Also enable AC readFallback (off by default)
   --upstream <host:port>   Upstream Datadog Buildbarn frontend (*.ddbuild.io)
@@ -71,10 +72,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --sandbox)
       SANDBOX=1
+      SANDBOX_EXPLICIT=1
       shift
       ;;
     --no-sandbox)
       SANDBOX=0
+      SANDBOX_EXPLICIT=1
       shift
       ;;
     --enable-fallback)
@@ -112,6 +115,33 @@ esac
 if ! [[ "$SLOTS" =~ ^[1-4]$ ]]; then
   >&2 echo "Error: --slots must be an integer between 1 and 4 (got: '$SLOTS'; shared filePool is 16 GiB at 4 GiB/slot)."
   exit 2
+fi
+
+if [[ -z "$SANDBOX_EXPLICIT" ]]; then
+  case "$MODE" in
+    nfsv4.*) SANDBOX=1 ;;
+    native-*) SANDBOX=0 ;;
+  esac
+fi
+
+if [[ "$SANDBOX" != "0" && "$SANDBOX" != "1" ]]; then
+  >&2 echo "Error: SANDBOX must be 0 or 1 (got: '$SANDBOX')."
+  exit 2
+fi
+
+if [[ "$SUBCMD" == "start" || "$SUBCMD" == "reset-worker" ]]; then
+  if [[ "$MODE" == native-* && "$SANDBOX" == "1" ]]; then
+    >&2 echo "Error: --sandbox (SANDBOX=1) is not supported with '$MODE'."
+    >&2 echo "Buildbarn's native build directory hardlinks shared CAS cache inodes under one UID, so Seatbelt cannot prevent actions from chmodding/mutating cached inputs."
+    >&2 echo "Use --mode nfsv4.1-4dir (or nfsv4.0-4dir) for sandboxed isolation, or --no-sandbox for unisolated native baselines."
+    exit 2
+  fi
+  if [[ "$MODE" == native-* && -n "$RUNNER_UID_BASE" ]]; then
+    >&2 echo "Error: RUNNER_UID_BASE is not supported with '$MODE'."
+    >&2 echo "Buildbarn's native build directory creates 0755 worker-owned directories that dedicated runner UIDs cannot write outputs into."
+    >&2 echo "Use --mode nfsv4.1-4dir (or nfsv4.0-4dir) with RUNNER_UID_BASE."
+    exit 2
+  fi
 fi
 
 if [[ "$WORK_DIR" != *.noindex ]]; then
@@ -161,8 +191,54 @@ if not (1 <= port <= 65535):
 PY
 }
 
+validate_owned_dir() {
+  python3 - "$1" <<'PY'
+import os, stat, sys
+
+path = sys.argv[1]
+try:
+    st = os.lstat(path)
+except FileNotFoundError:
+    sys.stderr.write(f"Error: expected directory does not exist: {path}\n")
+    sys.exit(1)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+    sys.stderr.write(f"Error: refusing non-directory or symlink at {path}\n")
+    sys.exit(1)
+if st.st_uid != os.getuid():
+    sys.stderr.write(
+        f"Error: directory {path} is owned by UID {st.st_uid}, expected current UID {os.getuid()}\n"
+    )
+    sys.exit(1)
+PY
+}
+
+# Used ONLY before flock: creates $SOCKET_DIR atomically with mode 0700 if absent,
+# verifies it is a real directory owned by the current UID, and never touches
+# $RUNNER_SOCKET_DIR, $NFS_SOCKET_DIR, or an existing $SOCKET_DIR's mode bits.
+bootstrap_lock_dir() {
+  if [[ -L "$SOCKET_DIR" ]]; then
+    >&2 echo "Error: refusing symlinked socket directory: $SOCKET_DIR"
+    return 1
+  fi
+  if [[ ! -e "$SOCKET_DIR" ]]; then
+    (umask 077 && mkdir "$SOCKET_DIR") 2>/dev/null || true
+  fi
+  validate_owned_dir "$SOCKET_DIR"
+}
+
+# Called ONLY after holding flock AND confirming $OWNER_FILE belongs to $WORK_DIR.
 ensure_socket_dirs() {
-  mkdir -p "$SOCKET_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR"
+  local d
+  for d in "$SOCKET_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR"; do
+    if [[ -L "$d" ]]; then
+      >&2 echo "Error: refusing symlinked socket directory: $d"
+      return 1
+    fi
+    if [[ ! -e "$d" ]]; then
+      (umask 077 && mkdir "$d") 2>/dev/null || true
+    fi
+    validate_owned_dir "$d"
+  done
   # Keep kernel-facing NFSv4 sockets in a 0700 directory owned solely by bb_worker.
   chmod 700 "$NFS_SOCKET_DIR"
   if [[ -n "$RUNNER_UID_BASE" ]]; then
@@ -179,7 +255,6 @@ ensure_dirs() {
   mkdir -p "$WORK_DIR" "$LOG_DIR" "$RUN_DIR" "$AUTH_DIR"
   chmod 700 "$AUTH_DIR"
   touch "$WORK_DIR/.metadata_never_index"
-  ensure_socket_dirs
   mkdir -p     "$WORK_DIR/storage/cas/persistent_state"     "$WORK_DIR/storage/ac/persistent_state"     "$WORK_DIR/storage/iscc/persistent_state"     "$WORK_DIR/storage/fsac/persistent_state"     "$WORK_DIR/worker/cas/persistent_state"
 }
 
@@ -239,7 +314,11 @@ PY
 # the mutating stack.sh process itself owns the lock FD (zero wrapper process).
 # Every background daemon launch closes FD 9 (9>&-) so daemons never hold the lock.
 run_with_lifecycle_lock() {
-  ensure_socket_dirs
+  bootstrap_lock_dir
+  if [[ -L "$LOCK_FILE" ]]; then
+    >&2 echo "Error: refusing symlinked lifecycle lock: $LOCK_FILE"
+    exit 1
+  fi
   # Migrate any legacy directory lock from older runs.
   if [[ -d "$LOCK_FILE" ]]; then
     rm -rf "$LOCK_FILE"
@@ -250,7 +329,7 @@ import fcntl, os, sys, time
 lock_path = sys.argv[1]
 script = sys.argv[2]
 args = sys.argv[3:]
-fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
 deadline = time.monotonic() + 15.0
 while True:
     try:
@@ -284,7 +363,11 @@ work_dir_has_live_processes() {
 }
 
 acquire_socket_owner() {
-  ensure_socket_dirs
+  validate_owned_dir "$SOCKET_DIR"
+  if [[ -L "$OWNER_FILE" ]]; then
+    >&2 echo "Error: refusing symlinked owner file: $OWNER_FILE"
+    return 1
+  fi
   if [[ -f "$OWNER_FILE" ]]; then
     local owner
     owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
@@ -300,6 +383,7 @@ acquire_socket_owner() {
   local tmp_owner="$SOCKET_DIR/.owner.tmp.$$"
   (umask 077 && printf '%s\n' "$WORK_DIR" >"$tmp_owner")
   mv -f "$tmp_owner" "$OWNER_FILE"
+  ensure_socket_dirs
 }
 
 is_socket_owner() {
@@ -857,19 +941,25 @@ _start_stack_locked() {
 
   start_runners_and_worker
 
+  write_state_env
+
+  STARTED_OK=1
+  trap - EXIT INT TERM
+  echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, sandbox=$SANDBOX, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
+}
+
+write_state_env() {
   cat >"$RUN_DIR/state.env" <<EOF
 MODE=$MODE
 SLOTS=$SLOTS
 SANDBOX=$SANDBOX
+RUNNER_UID_BASE=$RUNNER_UID_BASE
+RUNNER_GID=$RUNNER_GID
 ENABLE_FALLBACK=$ENABLE_FALLBACK
 FALLBACK_AC=$FALLBACK_AC
 UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND
 WORK_DIR=$WORK_DIR
 EOF
-
-  STARTED_OK=1
-  trap - EXIT INT TERM
-  echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, sandbox=$SANDBOX, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
 }
 
 cmd_start() {
@@ -878,11 +968,30 @@ cmd_start() {
 
 cmd_reset_worker() {
   acquire_socket_owner
-  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"; then
-    echo "bb_storage not running; performing full start..."
+  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"     || [[ ! -f "$RUN_DIR/bb_frontend.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_frontend.pid"; then
+    echo "bb_storage or bb_frontend not running; performing full start..."
     _start_stack_locked
     return
   fi
+
+  # Invalidate stale state immediately so a partial/failed reset never looks healthy.
+  rm -f "$RUN_DIR/state.env"
+  RESET_OK=0
+  RESET_CLEANUP_DONE=0
+  cleanup_reset_on_error() {
+    if [[ "${RESET_CLEANUP_DONE:-0}" -eq 1 ]]; then
+      return 0
+    fi
+    RESET_CLEANUP_DONE=1
+    if [[ "${RESET_OK:-0}" -eq 0 ]]; then
+      >&2 echo "Worker reset failed; rolling back worker and scheduler (keeping bb_storage warm)..."
+      stop_worker_and_scheduler >/dev/null 2>&1 || true
+      rm -f "$RUN_DIR/state.env" "$RUN_DIR"/sandbox-slot-*.sb "$RUN_DIR"/sandbox-slot-*.sb.tmp.*
+    fi
+  }
+  trap cleanup_reset_on_error EXIT
+  trap 'cleanup_reset_on_error; exit 130' INT
+  trap 'cleanup_reset_on_error; exit 143' TERM
 
   stop_worker_and_scheduler
   # unmount_stale_builds inside stop_worker_and_scheduler fails closed before any rm -rf.
@@ -895,15 +1004,9 @@ cmd_reset_worker() {
 
   start_runners_and_worker
 
-  cat >"$RUN_DIR/state.env" <<EOF
-MODE=$MODE
-SLOTS=$SLOTS
-SANDBOX=$SANDBOX
-ENABLE_FALLBACK=$ENABLE_FALLBACK
-FALLBACK_AC=$FALLBACK_AC
-UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND
-WORK_DIR=$WORK_DIR
-EOF
+  write_state_env
+  RESET_OK=1
+  trap - EXIT INT TERM
   echo "Worker & scheduler cold-reset complete (mode=$MODE, slots=$SLOTS, sandbox=$SANDBOX; bb_storage kept warm)."
 }
 
@@ -944,182 +1047,348 @@ cmd_verify_isolation() {
     return 1
   fi
 
-  local st_mode="" st_slots="" st_sandbox="" key val
+  local st_mode="" st_slots="" st_sandbox="" st_uid_base="" st_gid="" key val
   while IFS='=' read -r key val; do
     case "$key" in
       MODE) st_mode="$val" ;;
       SLOTS) st_slots="$val" ;;
       SANDBOX) st_sandbox="$val" ;;
+      RUNNER_UID_BASE) st_uid_base="$val" ;;
+      RUNNER_GID) st_gid="$val" ;;
     esac
   done <"$state_file"
 
   if [[ "$st_sandbox" != "1" ]]; then
-    >&2 echo "Error: running stack has SANDBOX=${st_sandbox:-0}; restart without --no-sandbox to verify Seatbelt isolation."
+    >&2 echo "Error: running stack has SANDBOX=${st_sandbox:-0} (mode=$st_mode); Seatbelt isolation is active on nfsv4.* without --no-sandbox."
     return 1
   fi
   if [[ ! -f "$sb_profile" ]]; then
     >&2 echo "Error: missing Seatbelt profile $sb_profile."
     return 1
   fi
-  if ! pidfile_matches_process "$RUN_DIR/bb_worker.pid"; then
-    >&2 echo "Error: bb_worker is not running under $WORK_DIR."
-    return 1
-  fi
+  local svc
+  for svc in bb_frontend bb_worker bb_runner-0; do
+    if ! pidfile_matches_process "$RUN_DIR/$svc.pid"; then
+      >&2 echo "Error: $svc is not running under $WORK_DIR."
+      return 1
+    fi
+  done
   local worker_pid
   IFS= read -r worker_pid <"$RUN_DIR/bb_worker.pid" || true
 
-  local failed=0
-  pass() { echo "  PASS: $1"; }
-  fail() { >&2 echo "  FAIL: $1"; failed=1; }
+  echo "Verifying slot-0 isolation ($sb_profile, mode=$st_mode, slots=$st_slots, uid_base=${st_uid_base:-none})..."
 
-  echo "Verifying slot-0 isolation ($sb_profile, mode=$st_mode, slots=$st_slots)..."
+  python3 - "$sb_profile" "$st_mode" "$st_slots" "$st_uid_base" "$st_gid"     "$WORK_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" "$worker_pid" <<'PY'
+import errno
+import os
+import socket
+import stat
+import subprocess
+import sys
 
-  # 1. Socket directory permissions + NFSv4 socket connect/read denial.
-  local nfs_dir_perm
-  nfs_dir_perm=$(/usr/bin/stat -f '%Lp' "$NFS_SOCKET_DIR" 2>/dev/null || echo "")
-  if [[ "$nfs_dir_perm" == "700" ]]; then
-    pass "$NFS_SOCKET_DIR permissions are 0700"
-  else
-    fail "$NFS_SOCKET_DIR permissions expected 700, got '$nfs_dir_perm'"
-  fi
+(
+    sb_profile,
+    st_mode,
+    st_slots_str,
+    st_uid_base,
+    st_gid,
+    work_dir,
+    runner_sock_dir,
+    nfs_sock_dir,
+    worker_pid_str,
+) = sys.argv[1:10]
+st_slots = int(st_slots_str or "0")
+worker_pid = int(worker_pid_str)
+failed = 0
 
-  if /usr/bin/sandbox-exec -f "$sb_profile" /bin/ls "$NFS_SOCKET_DIR" >/dev/null 2>&1; then
-    fail "sandbox unexpectedly listed $NFS_SOCKET_DIR"
-  else
-    pass "reading $NFS_SOCKET_DIR denied"
-  fi
 
-  assert_unix_connect_denied() {
-    local target_sock="$1" label="$2" rc=0
-    /usr/bin/sandbox-exec -f "$sb_profile" python3 -c '
+def ok(msg: str) -> None:
+    print(f"  PASS: {msg}")
+
+
+def bad(msg: str) -> None:
+    global failed
+    sys.stderr.write(f"  FAIL: {msg}\n")
+    failed = 1
+
+
+def run_in_sandbox(code: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["/usr/bin/sandbox-exec", "-f", sb_profile, sys.executable, "-c", code, *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+def check_dir_mode(path: str, expected_mode: int) -> None:
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        bad(f"stat {path} failed: {exc}")
+        return
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        bad(f"{path} is not a regular directory")
+        return
+    mode = stat.S_IMODE(st.st_mode)
+    if mode == expected_mode:
+        ok(f"{path} permissions are {mode:04o}")
+    else:
+        bad(f"{path} permissions expected {expected_mode:04o}, got {mode:04o}")
+
+
+DENIED_RC = 42
+
+
+def assert_denied(res: subprocess.CompletedProcess, label: str, allowed_errnos=("EPERM", "EACCES")) -> None:
+    err_name = res.stdout.strip()
+    if res.returncode == DENIED_RC and err_name in allowed_errnos:
+        ok(f"{label} denied ({err_name})")
+    elif res.returncode == 0:
+        bad(f"sandbox unexpectedly allowed: {label}")
+    else:
+        bad(
+            f"{label} did not return {'/'.join(allowed_errnos)} "
+            f"(rc={res.returncode}, out={err_name!r}, err={res.stderr.strip()!r})"
+        )
+
+
+def check_read_denied(path: str, label: str) -> None:
+    # Confirm path exists and is readable outside the sandbox first (no false PASS on ENOENT).
+    try:
+        os.listdir(path)
+    except OSError as exc:
+        bad(f"precheck failed: {label} is not readable outside sandbox ({exc})")
+        return
+    res = run_in_sandbox(
+        """
+import errno, os, sys
+try:
+    os.listdir(sys.argv[1])
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
+""",
+        path,
+    )
+    assert_denied(res, f"reading {label}")
+
+
+def check_unix_connect_denied(sock_path: str, label: str, expected_mode=None) -> None:
+    try:
+        st = os.lstat(sock_path)
+    except OSError as exc:
+        bad(f"precheck failed: {label} missing ({exc})")
+        return
+    if not stat.S_ISSOCK(st.st_mode):
+        bad(f"precheck failed: {label} is not a UNIX socket")
+        return
+    if expected_mode is not None:
+        mode = stat.S_IMODE(st.st_mode)
+        if mode == expected_mode:
+            ok(f"{label} permissions are {mode:04o}")
+        else:
+            bad(f"{label} permissions expected {expected_mode:04o}, got {mode:04o}")
+    res = run_in_sandbox(
+        """
 import errno, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(1.0)
 try:
     s.connect(sys.argv[1])
     sys.exit(0)
-except PermissionError:
-    sys.exit(1)
 except OSError as e:
-    sys.exit(1 if e.errno in (errno.EPERM, errno.EACCES) else 2)
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
 finally:
     s.close()
-' "$target_sock" >/dev/null 2>&1 || rc=$?
-    if [[ "$rc" -eq 1 ]]; then
-      pass "connecting to $label denied with EPERM"
-    elif [[ "$rc" -eq 0 ]]; then
-      fail "sandbox unexpectedly connected to $label"
-    else
-      fail "connecting to $label did not return EPERM/EACCES (rc=$rc)"
-    fi
-  }
+""",
+        sock_path,
+    )
+    assert_denied(res, f"connecting to {label}")
 
-  if [[ "$st_mode" == nfsv4.* || -S "$NFS_SOCKET_DIR/nfs-0.sock" ]]; then
-    local nfs_sock_perm
-    nfs_sock_perm=$(/usr/bin/stat -f '%Lp' "$NFS_SOCKET_DIR/nfs-0.sock" 2>/dev/null || echo "")
-    if [[ "$nfs_sock_perm" == "600" ]]; then
-      pass "$NFS_SOCKET_DIR/nfs-0.sock permissions are 0600"
-    else
-      fail "$NFS_SOCKET_DIR/nfs-0.sock permissions expected 600, got '$nfs_sock_perm'"
-    fi
-    assert_unix_connect_denied "$NFS_SOCKET_DIR/nfs-0.sock" "$NFS_SOCKET_DIR/nfs-0.sock"
-  fi
 
-  # 2. Reading WORK_DIR/auth and WORK_DIR/worker/cas denied.
-  if /usr/bin/sandbox-exec -f "$sb_profile" /bin/ls "$WORK_DIR/auth" >/dev/null 2>&1; then
-    fail "sandbox unexpectedly read $WORK_DIR/auth"
-  else
-    pass "reading $WORK_DIR/auth denied"
-  fi
-  if /usr/bin/sandbox-exec -f "$sb_profile" /bin/ls "$WORK_DIR/worker/cas" >/dev/null 2>&1; then
-    fail "sandbox unexpectedly read $WORK_DIR/worker/cas"
-  else
-    pass "reading $WORK_DIR/worker/cas denied"
-  fi
-
-  # 3. Reading sibling slot build-1 and connecting to runner-1.sock denied when >= 2 slots.
-  if [[ "$st_mode" != "native-1dir" && "${st_slots:-0}" -ge 2 ]]; then
-    if /usr/bin/sandbox-exec -f "$sb_profile" /bin/ls "$WORK_DIR/worker/build-1" >/dev/null 2>&1; then
-      fail "sandbox unexpectedly read sibling $WORK_DIR/worker/build-1"
-    else
-      pass "reading sibling $WORK_DIR/worker/build-1 denied"
-    fi
-    assert_unix_connect_denied "$RUNNER_SOCKET_DIR/runner-1.sock" "sibling $RUNNER_SOCKET_DIR/runner-1.sock"
-  fi
-
-  # 4. Writing outside build-0 / tmp-0 denied.
-  local outside_probe="/tmp/bb-sandbox-probe-$$"
-  rm -f "$outside_probe"
-  if /usr/bin/sandbox-exec -f "$sb_profile" /usr/bin/touch "$outside_probe" >/dev/null 2>&1; then
-    rm -f "$outside_probe"
-    fail "sandbox unexpectedly wrote outside slot dirs ($outside_probe)"
-  else
-    pass "writing outside build-0/tmp-0 denied"
-  fi
-
-  # 5. Outbound TCP to bb_frontend (127.0.0.1:8980) and external IP denied.
-  if /usr/bin/sandbox-exec -f "$sb_profile" python3 -c '
-import socket
-s = socket.create_connection(("127.0.0.1", 8980), timeout=1.0)
-s.close()
-' >/dev/null 2>&1; then
-    fail "sandbox unexpectedly connected to bb_frontend (127.0.0.1:8980)"
-  else
-    pass "outbound TCP to 127.0.0.1:8980 denied"
-  fi
-  if /usr/bin/sandbox-exec -f "$sb_profile" python3 -c '
+def check_tcp_connect_denied(host: str, port: int, label: str) -> None:
+    # Confirm the target TCP endpoint is genuinely reachable outside the sandbox first.
+    try:
+        s = socket.create_connection((host, port), timeout=1.0)
+        s.close()
+    except OSError as exc:
+        bad(f"precheck failed: {label} ({host}:{port}) unreachable outside sandbox ({exc})")
+        return
+    res = run_in_sandbox(
+        """
 import errno, socket, sys
 try:
-    s = socket.create_connection(("1.1.1.1", 443), timeout=1.0)
+    s = socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=1.0)
     s.close()
     sys.exit(0)
-except PermissionError:
-    sys.exit(1)
 except OSError as e:
-    sys.exit(1 if e.errno == errno.EPERM else 2)
-' >/dev/null 2>&1; then
-    fail "sandbox unexpectedly connected to external IP 1.1.1.1:443"
-  else
-    local rc=$?
-    if [[ "$rc" -eq 1 ]]; then
-      pass "outbound TCP to external IP (1.1.1.1:443) denied with EPERM"
-    else
-      fail "external IP probe did not return EPERM (rc=$rc)"
-    fi
-  fi
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
+""",
+        host,
+        str(port),
+    )
+    assert_denied(res, f"outbound TCP to {label} ({host}:{port})")
 
-  # 6. Signaling bb_worker denied (unless RUNNER_UID_BASE delegates isolation to OS UIDs).
-  if [[ -z "$RUNNER_UID_BASE" ]]; then
-    if /usr/bin/sandbox-exec -f "$sb_profile" /bin/kill -0 "$worker_pid" >/dev/null 2>&1; then
-      fail "sandbox unexpectedly signaled bb_worker (pid=$worker_pid)"
-    else
-      pass "signaling bb_worker (pid=$worker_pid) denied"
-    fi
-  fi
 
-  # 7. Positive check: writing inside slot-0's own tmp-0 (and native build-0) succeeds.
-  local inside_probe="$WORK_DIR/worker/tmp-0/.isolation-probe-$$"
-  if /usr/bin/sandbox-exec -f "$sb_profile" python3 -c 'import os, sys; open(sys.argv[1], "w").write("ok"); os.unlink(sys.argv[1])' "$inside_probe" >/dev/null 2>&1; then
-    pass "writing inside slot-0 tmp-0 allowed"
-  else
-    rm -f "$inside_probe"
-    fail "sandbox blocked writing inside slot-0 tmp-0"
-  fi
-  if [[ "$st_mode" == native-* ]]; then
-    local build_probe="$WORK_DIR/worker/build-0/.isolation-probe-$$"
-    if /usr/bin/sandbox-exec -f "$sb_profile" python3 -c 'import os, sys; open(sys.argv[1], "w").write("ok"); os.unlink(sys.argv[1])' "$build_probe" >/dev/null 2>&1; then
-      pass "writing inside native slot-0 build-0 allowed"
-    else
-      rm -f "$build_probe"
-      fail "sandbox blocked writing inside native slot-0 build-0"
-    fi
-  fi
+# 1. Kernel-facing NFSv4 socket directory and socket permissions + denials.
+check_dir_mode(nfs_sock_dir, 0o700)
+check_read_denied(nfs_sock_dir, nfs_sock_dir)
+if st_mode.startswith("nfsv4."):
+    check_unix_connect_denied(
+        os.path.join(nfs_sock_dir, "nfs-0.sock"),
+        os.path.join(nfs_sock_dir, "nfs-0.sock"),
+        expected_mode=0o600,
+    )
 
-  if [[ "$failed" -ne 0 ]]; then
-    >&2 echo "Isolation verification FAILED."
-    return 1
-  fi
-  echo "Isolation verification PASSED."
+# 2. Sensitive worker/auth state read denials.
+check_read_denied(os.path.join(work_dir, "auth"), os.path.join(work_dir, "auth"))
+check_read_denied(os.path.join(work_dir, "worker", "cas"), os.path.join(work_dir, "worker", "cas"))
+
+# 3. Sibling slot isolation when >= 2 slots.
+if st_mode != "native-1dir" and st_slots >= 2:
+    check_read_denied(
+        os.path.join(work_dir, "worker", "build-1"),
+        f"sibling {os.path.join(work_dir, 'worker', 'build-1')}",
+    )
+    check_unix_connect_denied(
+        os.path.join(runner_sock_dir, "runner-1.sock"),
+        f"sibling {os.path.join(runner_sock_dir, 'runner-1.sock')}",
+    )
+
+# 4. External filesystem write denial (must be EPERM/EACCES).
+outside_probe = f"/tmp/bb-sandbox-probe-{os.getpid()}"
+if os.path.exists(outside_probe):
+    os.unlink(outside_probe)
+res = run_in_sandbox(
+    """
+import errno, sys
+try:
+    with open(sys.argv[1], "w") as fh:
+        fh.write("x")
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
+""",
+    outside_probe,
+)
+if os.path.exists(outside_probe):
+    os.unlink(outside_probe)
+assert_denied(res, "writing outside build-0/tmp-0")
+
+# 5. Outbound TCP denials (zero public internet traffic: bb_frontend + controlled ephemeral listener).
+check_tcp_connect_denied("127.0.0.1", 8980, "bb_frontend")
+listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind(("127.0.0.1", 0))
+listener.listen(4)
+try:
+    ephemeral_port = listener.getsockname()[1]
+    check_tcp_connect_denied("127.0.0.1", ephemeral_port, "ephemeral local TCP listener")
+finally:
+    listener.close()
+
+# 6. Process signal isolation against bb_worker (confirmed signalable outside sandbox first).
+try:
+    os.kill(worker_pid, 0)
+except OSError as exc:
+    bad(f"precheck failed: bb_worker (pid={worker_pid}) not signalable outside sandbox ({exc})")
+else:
+    if not st_uid_base:
+        res = run_in_sandbox(
+            """
+import errno, os, sys
+try:
+    os.kill(int(sys.argv[1]), 0)
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno == errno.EPERM else 43)
+""",
+            str(worker_pid),
+        )
+        assert_denied(res, f"signaling bb_worker (pid={worker_pid})", allowed_errnos=("EPERM",))
+    else:
+        if os.geteuid() != 0:
+            bad(
+                f"RUNNER_UID_BASE={st_uid_base} recorded in state.env; run verify-isolation as root "
+                "to verify slot-0 UID cannot signal bb_worker"
+            )
+        else:
+            slot_uid = int(st_uid_base)
+            slot_gid = int(st_gid) if st_gid else slot_uid
+            res = run_in_sandbox(
+                """
+import errno, os, sys
+os.setgid(int(sys.argv[3]))
+os.setuid(int(sys.argv[2]))
+try:
+    os.kill(int(sys.argv[1]), 0)
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno == errno.EPERM else 43)
+""",
+                str(worker_pid),
+                str(slot_uid),
+                str(slot_gid),
+            )
+            assert_denied(
+                res,
+                f"signaling bb_worker (pid={worker_pid}) as slot-0 UID {slot_uid}",
+                allowed_errnos=("EPERM",),
+            )
+
+# 7. Positive NFSv4 mount check: slot-0 build-0 is backed by nfs-0.sock and readable inside sandbox.
+if st_mode.startswith("nfsv4."):
+    build0 = os.path.join(work_dir, "worker", "build-0")
+    nfs0 = os.path.join(nfs_sock_dir, "nfs-0.sock")
+    mount_out = subprocess.run(["mount"], capture_output=True, text=True).stdout
+    expected_entry = f"<{nfs0}>:/ on {build0} ("
+    if expected_entry in mount_out:
+        ok(f"NFSv4 mount active ({nfs0} -> {build0})")
+    else:
+        bad(f"expected NFSv4 mount entry '{expected_entry}' not found")
+    res = run_in_sandbox(
+        """
+import os, sys
+os.listdir(sys.argv[1])
+""",
+        build0,
+    )
+    if res.returncode == 0:
+        ok(f"reading own slot-0 mount {build0} allowed")
+    else:
+        bad(f"sandbox blocked reading own slot-0 mount {build0} (rc={res.returncode}, err={res.stderr.strip()!r})")
+
+# 8. Positive check: writing inside slot-0's own tmp-0 succeeds.
+inside_probe = os.path.join(work_dir, "worker", "tmp-0", f".isolation-probe-{os.getpid()}")
+res = run_in_sandbox(
+    """
+import os, sys
+with open(sys.argv[1], "w") as fh:
+    fh.write("ok")
+with open(sys.argv[1], "r") as fh:
+    assert fh.read() == "ok"
+os.unlink(sys.argv[1])
+""",
+    inside_probe,
+)
+if res.returncode == 0:
+    ok("writing inside slot-0 tmp-0 allowed")
+else:
+    if os.path.exists(inside_probe):
+        os.unlink(inside_probe)
+    bad(f"sandbox blocked writing inside slot-0 tmp-0 (rc={res.returncode}, err={res.stderr.strip()})")
+
+if failed:
+    sys.stderr.write("Isolation verification FAILED.\n")
+    sys.exit(1)
+print("Isolation verification PASSED.")
+PY
 }
 
 cmd_preflight_fallback() {
