@@ -3030,6 +3030,122 @@ func TestRayLLMContainerIdentification(t *testing.T) {
 	}
 }
 
+func TestKServeInferenceServiceTagsPropagateToPodAndContainer(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		service        string
+		component      string
+		image          string
+		dynamoWorkload string
+		wantWorkload   string
+		wantComponent  string
+	}{
+		{name: "vllm predictor", service: "faq-assistant", component: "predictor", image: "nvcr.io/nvidia/ai-dynamo/vllm-runtime", wantWorkload: "faq-assistant", wantComponent: "predictor"},
+		{name: "huggingface server", service: "llama", component: "predictor", image: "kserve/huggingfaceserver", wantWorkload: "llama", wantComponent: "predictor"},
+		{name: "missing component", service: "llama", image: "vllm/vllm-openai", wantWorkload: "llama"},
+		{name: "sklearn predictor", service: "iris", component: "predictor", image: "kserve/sklearnserver"},
+		{name: "custom transformer", service: "llama", component: "transformer", image: "example.com/tokenizer"},
+		{name: "missing service label", component: "predictor", image: "vllm/vllm-openai"},
+		{name: "Dynamo labels take priority", service: "kserve-model", component: "predictor", image: "vllm/vllm-openai", dynamoWorkload: "dynamo-model", wantWorkload: "dynamo-model"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const containerID = "kserve-predictor-container"
+
+			store := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				fx.Provide(func() log.Component { return logmock.New(t) }),
+				fx.Provide(func() config.Component { return config.NewMock(t) }),
+				fx.Supply(t.Context()),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+			store.Set(&workloadmeta.Container{
+				EntityID: workloadmeta.EntityID{
+					Kind: workloadmeta.KindContainer,
+					ID:   containerID,
+				},
+			})
+
+			collector := NewWorkloadMetaCollector(t.Context(), configmock.New(t), store, nil)
+			labels := map[string]string{
+				kubernetes.KServeInferenceServiceLabelKey:    tt.service,
+				kubernetes.KServeComponentLabelKey:           tt.component,
+				kubernetes.DynamoGraphDeploymentNameLabelKey: tt.dynamoWorkload,
+			}
+			tagInfos := collector.handleKubePod(workloadmeta.Event{
+				Type: workloadmeta.EventTypeSet,
+				Entity: &workloadmeta.KubernetesPod{
+					EntityID: workloadmeta.EntityID{
+						Kind: workloadmeta.KindKubernetesPod,
+						ID:   "kserve-predictor-pod",
+					},
+					EntityMeta: workloadmeta.EntityMeta{
+						Name:      "kserve-predictor",
+						Namespace: "inference",
+						Labels:    labels,
+					},
+					Containers: []workloadmeta.OrchestratorContainer{
+						{ID: containerID, Name: kubernetes.KServeContainerName, Image: workloadmeta.ContainerImage{Name: tt.image}},
+					},
+				},
+				IsComplete: true,
+			})
+
+			require.Len(t, tagInfos, 2)
+			for _, tagInfo := range tagInfos {
+				var inferenceTags []string
+				for _, tag := range tagInfo.LowCardTags {
+					if strings.HasPrefix(tag, "inference_workload:") || strings.HasPrefix(tag, "inference_workload_component:") {
+						inferenceTags = append(inferenceTags, tag)
+					}
+				}
+				var expected []string
+				if tt.wantWorkload != "" {
+					expected = append(expected, "inference_workload:"+tt.wantWorkload)
+				}
+				if tt.wantComponent != "" {
+					expected = append(expected, "inference_workload_component:"+tt.wantComponent)
+				}
+				assert.ElementsMatch(t, expected, inferenceTags)
+			}
+		})
+	}
+}
+
+func TestIsKServeLLMPod(t *testing.T) {
+	for _, tt := range []struct {
+		image, tag string
+		want       bool
+	}{
+		{image: "vllm/vllm-openai", want: true},
+		{image: "lmsysorg/sglang", want: true},
+		{image: "ghcr.io/huggingface/text-generation-inference", want: true},
+		{image: "nvcr.io/nvidia/tensorrt-llm/release", want: true},
+		{image: "nvcr.io/nvidia/tritonserver", tag: "25.01-trtllm-python-py3", want: true},
+		{image: "nvcr.io/nvidia/tritonserver", tag: "25.01-py3"},
+		{image: "ghcr.io/ggml-org/llama.cpp", want: true},
+		{image: "openmmlab/lmdeploy", want: true},
+		{image: "kserve/huggingfaceserver", want: true},
+		{image: "kserve/sklearnserver"},
+		{image: "vllm.example.com:5000/app"},
+	} {
+		t.Run(tt.image+":"+tt.tag, func(t *testing.T) {
+			assert.Equal(t, tt.want, isKServeLLMPod(&workloadmeta.KubernetesPod{
+				Containers: []workloadmeta.OrchestratorContainer{
+					{Name: "queue-proxy", Image: workloadmeta.ContainerImage{Name: "knative-releases/knative.dev/serving/cmd/queue"}},
+					{Name: kubernetes.KServeContainerName, Image: workloadmeta.ContainerImage{Name: tt.image, Tag: tt.tag}},
+				},
+			}))
+		})
+	}
+	assert.False(t, isKServeLLMPod(&workloadmeta.KubernetesPod{}))
+	// Without a serving container name, the first container is used.
+	assert.True(t, isKServeLLMPod(&workloadmeta.KubernetesPod{
+		Containers: []workloadmeta.OrchestratorContainer{
+			{Name: "server", Image: workloadmeta.ContainerImage{Name: "vllm/vllm-openai"}},
+			{Name: "sidecar", Image: workloadmeta.ContainerImage{Name: "busybox"}},
+		},
+	}))
+}
+
 func TestHandleKubeCRD(t *testing.T) {
 	const (
 		crdNamespace = "datadog"
