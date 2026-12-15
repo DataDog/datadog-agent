@@ -20,14 +20,12 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver/common/namespace"
 )
 
 const testPodName = "dca-0"
 
-func newPodDeletionCostEngine(t *testing.T, enabled bool) (*LeaderEngine, *fake.Clientset) {
-	configmock.New(t).SetInTest("leader_election_set_pod_deletion_cost", enabled)
+func newPodDeletionCostEngine(t *testing.T) (*LeaderEngine, *fake.Clientset) {
 	client := fake.NewClientset(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: testPodName, Namespace: namespace.GetMyNamespace(), Annotations: map[string]string{"keep": "me"}},
 	})
@@ -56,7 +54,7 @@ func countPodPatches(client *fake.Clientset) int {
 }
 
 func TestPodDeletionCostStartAndStopLeading(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 
 	le.updateLeaderIdentity(testPodName)
 	le.setPodDeletionCost(t.Context(), true)
@@ -67,7 +65,7 @@ func TestPodDeletionCostStartAndStopLeading(t *testing.T) {
 }
 
 func TestPodDeletionCostClearedWhenNewLeaderAlreadyRecorded(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 	le.updateLeaderIdentity(testPodName)
 	le.setPodDeletionCost(t.Context(), true)
 
@@ -78,7 +76,7 @@ func TestPodDeletionCostClearedWhenNewLeaderAlreadyRecorded(t *testing.T) {
 }
 
 func TestPodDeletionCostClearedOnShutdown(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	le.ctx = ctx
 	le.updateLeaderIdentity(testPodName)
@@ -89,15 +87,8 @@ func TestPodDeletionCostClearedOnShutdown(t *testing.T) {
 	assert.Equal(t, map[string]string{"keep": "me"}, getPodAnnotations(t, client))
 }
 
-func TestPodDeletionCostDisabled(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, false)
-
-	le.setPodDeletionCost(t.Context(), true)
-	assert.Zero(t, countPodPatches(client))
-}
-
 func TestPodDeletionCostSkippedWhenContextDone(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -106,7 +97,7 @@ func TestPodDeletionCostSkippedWhenContextDone(t *testing.T) {
 }
 
 func TestPodDeletionCostRetriesTransientError(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 	failures := 2
 	client.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		if failures > 0 {
@@ -121,7 +112,7 @@ func TestPodDeletionCostRetriesTransientError(t *testing.T) {
 }
 
 func TestPodDeletionCostGivesUp(t *testing.T) {
-	le, client := newPodDeletionCostEngine(t, true)
+	le, client := newPodDeletionCostEngine(t)
 	client.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("forbidden")
 	})

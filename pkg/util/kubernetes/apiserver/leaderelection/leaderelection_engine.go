@@ -242,7 +242,7 @@ func (le *LeaderEngine) onStoppedLeading() {
 // scale-down (e.g. during a rollout) deletes followers first and leadership changes only once.
 // Best effort: it never affects the election.
 func (le *LeaderEngine) setPodDeletionCost(ctx context.Context, leader bool) {
-	if !pkgconfigsetup.Datadog().GetBool("leader_election_set_pod_deletion_cost") || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
 	value := "null"

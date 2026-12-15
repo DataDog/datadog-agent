@@ -63,7 +63,6 @@ dd_agent_go_test(
     deps = [
         "//comp/core/telemetry/def",
         "//internal/third_party/client-go/tools/leaderelection/resourcelock",
-        "//pkg/config/mock",
         "//pkg/errors",
         "//pkg/util/cache",
         "//pkg/util/kubernetes/apiserver",
