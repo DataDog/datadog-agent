@@ -82,6 +82,14 @@ func appConn(container *intern.Value, sport uint16, dst string, dport uint16) ne
 	return c
 }
 
+// remappedAppConn is an app connection whose source port nf_nat remapped to natPort on its redirect to ztunnel,
+// because its reply tuple clashed with an older conntrack entry for the same port; ztunnel sees podIP:natPort.
+func remappedAppConn(container *intern.Value, sport uint16, dst string, dport uint16, natPort uint16) network.ConnectionStats {
+	c := appConn(container, sport, dst, dport)
+	c.IPTranslation.ReplDstPort = natPort
+	return c
+}
+
 // hboneSocket is ztunnel's outbound HBONE socket inside the pod's namespace, as addProcessInfo leaves it.
 func hboneSocket(sport uint16, dst string) network.ConnectionStats {
 	return tcpConn(tunnelTestPodNS, tunnelTestPodIP, sport, dst, 15008, network.OUTGOING, tunnelTestZtunnel)
@@ -125,7 +133,9 @@ func streamAt(s network.ProxyTunnel, openedAt uint64) network.ProxyTunnel {
 	return s
 }
 
-type streamCounters struct{ matched, ambiguous, noCandidate, lifetimeExcluded float64 }
+type streamCounters struct {
+	matched, ambiguous, noCandidate, lifetimeExcluded, viaTranslation float64
+}
 
 func readStreamCounters() streamCounters {
 	return streamCounters{
@@ -133,11 +143,15 @@ func readStreamCounters() streamCounters {
 		ambiguous:        netnsAttributionTelemetry.streamAmbiguous.WithValues().Get(),
 		noCandidate:      netnsAttributionTelemetry.streamNoCandidate.WithValues().Get(),
 		lifetimeExcluded: netnsAttributionTelemetry.streamLifetimeExcluded.WithValues().Get(),
+		viaTranslation:   netnsAttributionTelemetry.streamMatchedViaTranslation.WithValues().Get(),
 	}
 }
 
 func (c streamCounters) since(before streamCounters) streamCounters {
-	return streamCounters{c.matched - before.matched, c.ambiguous - before.ambiguous, c.noCandidate - before.noCandidate, c.lifetimeExcluded - before.lifetimeExcluded}
+	return streamCounters{
+		c.matched - before.matched, c.ambiguous - before.ambiguous, c.noCandidate - before.noCandidate,
+		c.lifetimeExcluded - before.lifetimeExcluded, c.viaTranslation - before.viaTranslation,
+	}
 }
 
 func streamContainers(tunnels []network.ProxyTunnel) []string {
@@ -275,6 +289,77 @@ func TestAttributeStreamsSharedSourcePortStaysAmbiguous(t *testing.T) {
 			assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
 		})
 	}
+}
+
+func TestAttributeStreamsRemappedSourcePort(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	before := readStreamCounters()
+
+	// app-b's earlier connection from port 43344 closed and its conntrack entry lingers in TIME_WAIT. app-a's new
+	// connection reuses 43344 toward another destination; both are redirected to 127.0.0.1:15001, so nf_nat remaps
+	// app-a's source to 22129 and ztunnel forwards for=10.1.0.7:22129, a port no socket has.
+	sockOld := hboneSocket(40000, "10.2.0.9")
+	sockNew := hboneSocket(40001, "10.3.0.4")
+	conns := []network.ConnectionStats{
+		closedAt(appConn(tunnelTestAppB, 43344, "172.20.10.77", 9090), sec, 1001*sec),
+		openSince(remappedAppConn(tunnelTestAppA, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec),
+		sockOld, sockNew,
+	}
+	tunnels := []network.ProxyTunnel{
+		streamAt(outboundStream(sockOld, 1, "10.2.0.9:9090", "10.1.0.7:43344"), 1000*sec+sec/2),
+		streamAt(outboundStream(sockNew, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/1000),
+	}
+	r.attributeStreams(conns, tunnels)
+
+	assert.Equal(t, []string{"tunnel-app-b", "tunnel-app-a"}, streamContainers(tunnels))
+	assertUnchanged(t, conns[2])
+	assertUnchanged(t, conns[3])
+	// the old stream rules out app-a's connection by its lifetime; the new one finds app-a only by translation
+	assert.Equal(t, streamCounters{matched: 2, lifetimeExcluded: 1, viaTranslation: 1}, readStreamCounters().since(before))
+}
+
+func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
+	// nf_nat handed the same remapped port, 22129, to app-a's connection and later to app-b's, both from reused
+	// ephemeral ports; each stream belongs to the connection open when it opened
+	sockA := hboneSocket(40000, "10.2.0.9")
+	sockB := hboneSocket(40001, "10.3.0.4")
+	streamA := streamAt(outboundStream(sockA, 1, "10.2.0.9:8080", "10.1.0.7:22129"), 1000*sec+sec/1000)
+	streamB := streamAt(outboundStream(sockB, 1, "10.3.0.4:9090", "10.1.0.7:22129"), 1020*sec+sec/1000)
+
+	t.Run("lifetimes tell them apart", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		conns := []network.ConnectionStats{
+			closedAt(remappedAppConn(tunnelTestAppA, 43344, "172.20.10.66", 8080, 22129), 2*sec, 1001*sec),
+			openSince(remappedAppConn(tunnelTestAppB, 45000, "172.20.10.77", 9090, 22129), 1020*sec, 1021*sec),
+			sockA, sockB,
+		}
+		tunnels := []network.ProxyTunnel{streamA, streamB}
+		r.attributeStreams(conns, tunnels)
+		assert.Equal(t, []string{"tunnel-app-a", "tunnel-app-b"}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{matched: 2, lifetimeExcluded: 2, viaTranslation: 2}, readStreamCounters().since(before))
+	})
+
+	t.Run("overlapping lifetimes stay empty", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		conns := []network.ConnectionStats{
+			closedAt(remappedAppConn(tunnelTestAppA, 43344, "172.20.10.66", 8080, 22129), 30*sec, 1025*sec),
+			openSince(remappedAppConn(tunnelTestAppB, 45000, "172.20.10.77", 9090, 22129), 1010*sec, 1021*sec),
+		}
+		tunnels := []network.ProxyTunnel{streamB}
+		r.attributeStreams(conns, tunnels)
+		assert.Equal(t, []string{""}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("ztunnel's own NAT'd sockets never count", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		own := remappedAppConn(tunnelTestZtunnel, 43344, "172.20.10.66", 8080, 22129)
+		tunnels := []network.ProxyTunnel{streamB}
+		r.attributeStreams([]network.ConnectionStats{own}, tunnels)
+		assert.Equal(t, []string{""}, streamContainers(tunnels))
+	})
 }
 
 func TestAttributeStreamsSingleContainerPod(t *testing.T) {
