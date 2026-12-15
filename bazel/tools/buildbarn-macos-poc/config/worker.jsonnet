@@ -8,7 +8,7 @@ local socketDir = std.extVar('BB_SOCKET_DIR');
 assert slots >= 1 && slots <= 4 : 'BB_SLOTS must be in 1..4 to fit the 16 GiB shared filePool (4 GiB/slot) without overcommit';
 
 local runnerSpec(slot, concurrency) = {
-  endpoint: { address: 'unix://' + socketDir + '/runner-' + std.toString(slot) + '.sock' },
+  endpoint: { address: 'unix://' + socketDir + '/r/runner-' + std.toString(slot) + '.sock' },
   concurrency: concurrency,
   instanceNamePrefix: common.instanceName,
   platform: common.platform,
@@ -46,7 +46,7 @@ local nfsv4Dir(slot, minorVersion, hiddenPattern) = {
       mountPath: workDir + '/worker/build-' + std.toString(slot),
       nfsv4: {
         darwin: {
-          socketPath: socketDir + '/nfs-' + std.toString(slot) + '.sock',
+          socketPath: socketDir + '/n/nfs-' + std.toString(slot) + '.sock',
           accessCacheSize: 8,
           minorVersion: minorVersion,
         },

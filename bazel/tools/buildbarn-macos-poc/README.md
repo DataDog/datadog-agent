@@ -21,8 +21,8 @@ Linux RBE configs, or upstream Datadog Buildbarn storage (reads only via `readFa
 |---|---|---|---|
 | `native-1dir` | 1 native dir (`build-0`) + 1 shared 32 GiB LRU cache | 1 (`concurrency: SLOTS`) | Fair native baseline |
 | `native-4dir` | 4 native dirs (`build-0..3`) + 4 × 8 GiB LRU caches | 4 (`concurrency: 1`) | Isolated native |
-| `nfsv4.0-4dir` | 4 NFSv4.0 virtual mounts (`/tmp/bb/nfs-0..3.sock`) | 4 (`concurrency: 1`) | `hiddenFilesPattern` set for macOS `.nfs.*` silly-rename files |
-| `nfsv4.1-4dir` | 4 NFSv4.1 virtual mounts (`/tmp/bb/nfs-0..3.sock`) | 4 (`concurrency: 1`) | `hiddenFilesPattern` unset (`OPEN4_RESULT_PRESERVE_UNLINKED`) |
+| `nfsv4.0-4dir` | 4 NFSv4.0 virtual mounts (`/tmp/bb/n/nfs-0..3.sock`) | 4 (`concurrency: 1`) | `hiddenFilesPattern` set for macOS `.nfs.*` silly-rename files |
+| `nfsv4.1-4dir` | 4 NFSv4.1 virtual mounts (`/tmp/bb/n/nfs-0..3.sock`) | 4 (`concurrency: 1`) | `hiddenFilesPattern` unset (`OPEN4_RESULT_PRESERVE_UNLINKED`) |
 
 ## Pinned Binaries
 
@@ -53,8 +53,9 @@ and `dataIntegrityValidationCache`.
 # 1. Build pinned darwin/arm64 binaries into ~/.cache/buildbarn-macos-poc.noindex/bin
 bazel/tools/buildbarn-macos-poc/fetch-binaries.sh
 
-# 2. Start stack (modes: native-1dir | native-4dir | nfsv4.0-4dir | nfsv4.1-4dir)
-bazel/tools/buildbarn-macos-poc/stack.sh start --mode native-4dir
+# 2. Start stack (modes: native-1dir | native-4dir | nfsv4.0-4dir | nfsv4.1-4dir; Seatbelt sandbox ON by default)
+bazel/tools/buildbarn-macos-poc/stack.sh start --mode nfsv4.1-4dir
+bazel/tools/buildbarn-macos-poc/stack.sh verify-isolation
 
 # 3. Verify pre-flight for read-only Datadog Buildbarn fallback, then enable it
 bazel/tools/buildbarn-macos-poc/stack.sh preflight-fallback
@@ -71,5 +72,7 @@ bazel/tools/buildbarn-macos-poc/stack.sh stop
 
 - **Unauthenticated loopback boundary:** `bb_frontend` (`127.0.0.1:8980`) and internal gRPC listeners (`127.0.0.1:8981..8984`) use allow-all authentication and execution policies. Any local process on this host can submit commands to `bb_runner`. Run this PoC only on a trusted single-user macOS workstation and never bind these listeners to non-loopback addresses.
 - **Credential boundary:** When `--enable-fallback` or `preflight-fallback` is used, `stack.sh` and `storage.jsonnet` both enforce that `--upstream` matches `*.ddbuild.io` so Datadog Vault tokens are never sent to untrusted endpoints. Tokens are piped via stdin (never passed on CLI argv), stored mode `0600` under `$WORK_DIR/auth/`, and removed on `stack.sh stop`.
-- **Socket & state isolation:** UNIX sockets live in `/tmp/bb/` (`chmod 700`, owned via `/tmp/bb/.owner` per active `WORK_DIR`) to stay under macOS's 104-byte `sockaddr_un.sun_path` limit. State lives in `$WORK_DIR` (must end in `.noindex`, plus `.metadata_never_index`) so Spotlight never indexes build roots or CAS files.
-- By default, runners execute under the current dev UID with `cleanProcessTable: false`. For OS-level isolation with dedicated local macOS UIDs (`_bbrunner0..3`), set `RUNNER_UID_BASE` (requires running `bb_runner` as root so `runCommandsAs` + `cleanProcessTable: true` can take effect).
+- **Split socket & state isolation:** Runner gRPC sockets live under `/tmp/bb/r/runner-0..3.sock` while kernel-facing NFSv4 server sockets live separately under `/tmp/bb/n/nfs-0..3.sock` (`0700` directory owned solely by `bb_worker`, `0600` sockets), owned via `/tmp/bb/.owner` per active `WORK_DIR` and well below macOS's 104-byte `sockaddr_un.sun_path` limit. State lives in `$WORK_DIR` (must end in `.noindex`, plus `.metadata_never_index`) so Spotlight never indexes build roots or CAS files.
+- **Default-on per-slot macOS Seatbelt confinement (`SANDBOX=1`):** Each `bb_runner-<i>` is launched under `/usr/bin/sandbox-exec -f "$WORK_DIR/run/sandbox-slot-<i>.sb"` so every child build action inherits the kernel-enforced profile across `fork`/`exec`. Each slot profile enforces default-deny writes (allowlisting only `build-<i>`, `tmp-<i>`, `runner-<i>.sock`, and safe `/dev/*` nodes), denies reads/connects to `/tmp/bb/n`, sibling slots/sockets, `$WORK_DIR/{auth,storage,logs,run,worker/cas,worker/filepool}`, and common `$HOME` credential paths (`.ssh`, `.aws`, `.config/gh`, `.netrc`, `.kube`, `.gnupg`, `Library/Keychains`), blocks all outbound/inbound IP except `bb_runner-<i>`'s own loopback diagnostics port, and isolates signals and `process-info*` to the slot's own sandbox instance. Pass `--no-sandbox` to `stack.sh` / `bench.sh` only for A/B debugging, and run `stack.sh verify-isolation` to test live confinement.
+- **Dedicated per-slot UIDs (`RUNNER_UID_BASE`):** By default, runners execute under the current dev UID with `cleanProcessTable: false` and Seatbelt signal/process-info confinement. For OS UID separation with dedicated local macOS UIDs (`_bbrunner0..3`), set `RUNNER_UID_BASE` (requires running `bb_runner` as root so `runCommandsAs` + `cleanProcessTable: true` take effect; Seatbelt omits `signal`/`process-info*` denies in that mode so `cleanProcessTable` can reap its own slot UID while keeping filesystem and network confinement active and `/tmp/bb/n` locked to `0700`).
+- **Residual gap vs. Linux containers:** macOS lacks Linux mount/PID/network namespaces and cgroups, and Apple considers `sandbox-exec` a deprecated user-facing CLI (though XNU Seatbelt enforcement remains active). Seatbelt + split sockets + dedicated per-slot UIDs (`RUNNER_UID_BASE`) are strong for single-tenant or trusted CI hosts; for untrusted multi-tenant production RBE, wrap runners in ephemeral macOS VMs (e.g., Apple Virtualization.framework / Tart).

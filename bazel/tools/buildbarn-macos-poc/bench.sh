@@ -20,6 +20,7 @@ SCENARIOS_CSV="light,compile,warm"
 # light: runfiles-heavy Python test action; compile/warm: pure-Go macOS compile-and-link binary target.
 LIGHT_TARGET="//bazel/tests:does_python_work"
 COMPILE_TARGET="//pkg/util/log:log_test"
+SANDBOX=1
 ENABLE_FALLBACK=0
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
 
@@ -36,6 +37,7 @@ Options:
   --compile-target <label> Pure-Go macOS compile-and-link target for compile/warm (default: //pkg/util/log:log_test)
   --work-dir <dir>         Spotlight-excluded state root (.noindex)
   --out-dir <dir>          Directory for logs, profiles, and reports
+  --no-sandbox             Disable Seatbelt confinement on bb_runner slots (for A/B debugging)
   --enable-fallback        Enable bb_storage read-only readFallback to Datadog Buildbarn (*.ddbuild.io)
   --upstream <host:port>   Upstream Datadog Buildbarn frontend (*.ddbuild.io)
 EOF
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --compile-target) COMPILE_TARGET="$2"; shift 2 ;;
     --work-dir) WORK_DIR="$2"; shift 2 ;;
     --out-dir) OUT_DIR="$2"; shift 2 ;;
+    --no-sandbox) SANDBOX=0; shift ;;
     --enable-fallback) ENABLE_FALLBACK=1; shift ;;
     --upstream) UPSTREAM_FRONTEND="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -222,8 +225,11 @@ reset_isolated_action_cache() {
 }
 
 STACK_EXTRA_ARGS=()
+if [[ "$SANDBOX" -eq 0 ]]; then
+  STACK_EXTRA_ARGS+=(--no-sandbox)
+fi
 if [[ "$ENABLE_FALLBACK" -eq 1 ]]; then
-  STACK_EXTRA_ARGS=(--enable-fallback --upstream "$UPSTREAM_FRONTEND")
+  STACK_EXTRA_ARGS+=(--enable-fallback --upstream "$UPSTREAM_FRONTEND")
 fi
 
 echo "Starting Buildbarn stack (initial mode=${MODES[0]}, slots=$SLOTS, fallback=$ENABLE_FALLBACK)..."
