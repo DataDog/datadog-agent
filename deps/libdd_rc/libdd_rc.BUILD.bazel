@@ -6,12 +6,7 @@ load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
 
-package(
-    default_package_metadata = [
-        ":aws_lc_package_metadata",
-        ":libdd_rc_package_metadata",
-    ],
-)
+package(default_package_metadata = [":libdd_rc_package_metadata"])
 
 exports_files(["LICENSE"])
 
@@ -29,29 +24,6 @@ license(
     name = "libdd_rc_license",
     license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
     license_text = "LICENSE",
-)
-
-# aws-lc-sys builds AWS-LC, which is linked into librc_x509_ffi.a. Cargo's
-# generated BUILD file does not carry package_metadata, so attach its upstream
-# license to the libdd-rc wrapper targets that introduce it into the Agent.
-package_metadata(
-    name = "aws_lc_package_metadata",
-    attributes = [":aws_lc_license"],
-    purl = purl_for_generic(
-        download_url = "https://crates.io/api/v1/crates/aws-lc-sys/{version}/download",
-        package = "aws-lc-sys",
-        version = "0.46.0",
-    ),
-)
-
-license(
-    name = "aws_lc_license",
-    license_kinds = [
-        "@rules_license//licenses/spdx:Apache-2.0",
-        "@rules_license//licenses/spdx:ISC",
-        "@rules_license//licenses/spdx:OpenSSL",
-    ],
-    license_text = "@libdd_rc_aws_lc_license//file",
 )
 
 rust_static_library(

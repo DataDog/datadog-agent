@@ -76,7 +76,6 @@
     "glibc_static_aarch64": "Intentionally untracked. The aarch64 crosstool-NG GCC toolchain tarball, same as glibc_static_x86_64.",
     "jmxfetch_license": "Intentionally untracked. License text only, pinned to JMXFETCH_VERSION, which deps/maven/maven.MODULE.bazel keeps out of Renovate's reach so that bumps come with a release note.",
     "jmxfetch_snapshot": "Intentionally untracked. Only declared when USE_JMXFETCH_SNAPSHOT is set for a manual test, and Maven Central deletes snapshots after 90 days, so there is no version to follow.",
-    "libdd_rc_aws_lc_license": "Intentionally untracked. License text only, pinned to the aws-lc-sys version in Cargo.lock, which moves with the libdd_rc_source pin.",
     "libdd_rc_source": "Intentionally untracked for now. Pinned to a libdd-rc release commit (LIBDD_RC_COMMIT) that must match the go.mod version, the rc-x509 crates.io versions in the root Cargo.toml, and the purl (enforced by tasks/unit_tests/rc_x509_pin_tests.py), so it is bumped by hand.",
     "bootlin_i686_musl": "Intentionally untracked. Pinned Bootlin x86-i686 musl toolchain used only to build the KMT i686 syscall_x86_tester; bootlin.com has no Renovate datasource and the test only needs a working 32-bit compiler, so bump it by hand."
   }
