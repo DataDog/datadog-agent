@@ -320,16 +320,8 @@ mod tests {
 
     #[test]
     fn a_stop_during_setup_refuses_the_request() {
-        // Clear both cert env vars so the host environment stays out of the lookup. The lookup then
-        // reads the agent config file through `bounded`, which the forced stop refuses. If the
-        // process-wide cache already holds a value, no read happens. Either way the final check
-        // refuses the request.
-        let _env = IpcCertEnv::set(None, None);
         let config = ProcessConfig {
             command: "/bin/true".to_string(),
-            env: [("K".to_string(), "${DD_PM_IPC_CERT_FILE_PATH}".to_string())]
-                .into_iter()
-                .collect(),
             ..Default::default()
         };
 
@@ -344,9 +336,63 @@ mod tests {
             "{err:#}"
         );
         assert!(
-            crate::stop::is_stop_refusal(&err),
-            "expected stop refusal, got: {err:#}"
+            format!("{err:#}").contains("preparing the process"),
+            "{err:#}"
         );
+    }
+
+    #[test]
+    fn from_config_fails_when_env_references_unresolvable_ipc_cert_path() {
+        let _env = IpcCertEnv::set(None, Some("ENC[cert_path]"));
+
+        let cases = [
+            (
+                ProcessConfig {
+                    command: "/bin/true".to_string(),
+                    environment_file: Some("${DD_PM_IPC_CERT_FILE_PATH}".to_string()),
+                    ..Default::default()
+                },
+                "failed to resolve environment_file path",
+            ),
+            (
+                ProcessConfig {
+                    command: "/bin/true".to_string(),
+                    env: [("K".to_string(), "${DD_PM_IPC_CERT_FILE_PATH}".to_string())]
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+                "failed to expand env var K",
+            ),
+            (
+                ProcessConfig {
+                    command: "/bin/true".to_string(),
+                    env: [(
+                        "OPT".to_string(),
+                        "-${DD_PM_IPC_CERT_FILE_PATH}".to_string(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                    ..Default::default()
+                },
+                "failed to expand env var OPT",
+            ),
+        ];
+
+        for (config, expected) in cases {
+            let Err(err) = SpawnRequest::from_config("svc", &config, false) else {
+                panic!("expected spawn failure for {expected}");
+            };
+            let message = format!("{err:#}");
+            assert!(
+                message.contains(expected),
+                "expected {expected:?} in: {message}"
+            );
+            assert!(
+                message.contains("secret handle"),
+                "expected secret handle cause in: {message}"
+            );
+        }
     }
 
     #[test]
