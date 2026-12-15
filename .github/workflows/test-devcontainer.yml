@@ -89,10 +89,6 @@ jobs:
         fetch-depth: 1000
         fetch-tags: true
 
-    - name: Disable ADMS on GitHub-hosted runners
-      # The workspace override is also visible inside the devcontainer.
-      run: printf '\ncommon --downloader_config=\n' >> user.bazelrc
-
     - name: Setup Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
 
