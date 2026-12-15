@@ -205,7 +205,7 @@ def suggest(c: Candidate) -> str:
 
 
 def analyze(root: str) -> tuple[list[Candidate], dict[str, set[str]]]:
-    """Return the candidates and a reverse import graph (dir -> dirs importing it)."""
+    """Return the candidates and the reverse import graphs used by test_rdeps."""
     ls = subprocess.run(["git", "ls-files", "*.go"], cwd=root, capture_output=True, text=True, check=True)
     paths = [
         p
@@ -290,24 +290,30 @@ def analyze(root: str) -> tuple[list[Candidate], dict[str, set[str]]]:
         return (-len(c.added_external), -len(c.added_internal), importer_count, c.dir)
 
     dir_of = {import_path_for(d, modules): d for d in by_dir}
+    # Two reverse graphs: an import from a _test.go file ends the walk, since
+    # building the importing package never compiles its _test.go files.
     reverse: dict[str, set[str]] = defaultdict(set)
+    reverse_test: dict[str, set[str]] = defaultdict(set)
     for imp, files in importers.items():
         if imp in dir_of:
             for f in files:
-                reverse[dir_of[imp]].add(os.path.dirname(f.path))
+                (reverse_test if f.is_test else reverse)[dir_of[imp]].add(os.path.dirname(f.path))
     has_tests = {d for d, files in by_dir.items() if any(f.is_test for f in files)}
-    reverse["__has_tests__"] = has_tests
-    return sorted(results, key=key), reverse
+    return sorted(results, key=key), (reverse, reverse_test, has_tests)
 
 
-def test_rdeps(reverse: dict[str, set[str]], d: str) -> list[str]:
+def test_rdeps(graphs: tuple[dict[str, set[str]], dict[str, set[str]], set[str]], d: str) -> list[str]:
+    reverse, reverse_test, has_tests = graphs
     seen, todo = {d}, [d]
     while todo:
         for user in reverse.get(todo.pop(), ()):
             if user not in seen:
                 seen.add(user)
                 todo.append(user)
-    return sorted(x for x in seen if x in reverse["__has_tests__"])
+    hits = {x for x in seen if x in has_tests}
+    for x in seen:
+        hits |= reverse_test.get(x, set())
+    return sorted(hits)
 
 
 def main() -> int:
@@ -329,10 +335,10 @@ def main() -> int:
     root = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    cands, reverse = analyze(root)
+    cands, graphs = analyze(root)
 
     if args.rdeps:
-        for d in test_rdeps(reverse, args.rdeps.rstrip("/").removeprefix("./")):
+        for d in test_rdeps(graphs, args.rdeps.rstrip("/").removeprefix("./")):
             print(d)
         return 0
 
