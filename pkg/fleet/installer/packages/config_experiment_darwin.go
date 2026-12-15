@@ -12,25 +12,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/config"
+	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/experiment"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/packages/launchd"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/paths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
-	// configExperimentDeadlineWindow bounds how long a configuration experiment may run before the
-	// unit supervisor (unit_supervisor_darwin.go) treats it as failed. It matches the
-	// EXPERIMENT_TIMEOUT=3000s the Linux experiment unit runs the Agent under
-	// (datadog-agent.service.tmpl), so an experiment is bounded the same way on both platforms.
-	configExperimentDeadlineWindow = 50 * time.Minute
-
 	// configExperimentRestoreRetries bounds restoreStableJobs's attempts at handing each label back
 	// to its stable job. A transient disk or launchd hiccup is the most plausible failure here.
 	configExperimentRestoreRetries = 4
@@ -41,28 +33,14 @@ const (
 // instead of a retrying test taking several real seconds.
 var configExperimentRestoreBackoff = 2 * time.Second
 
-// configExperimentDeadlinePath is where the experiment's deadline is persisted. A package-level
-// var, not a constant, so tests can point it at a temporary file instead of the real, root-owned
-// directory — the same indirection launchdJobDir uses for job definitions.
-//
-// The unit supervisor and the experiment hooks act on this file, so it lives in a directory only
-// root may write to (paths.ConfigExperimentStatePath), never in the Agent's run directory.
-var configExperimentDeadlinePath = filepath.Join(paths.ConfigExperimentStatePath, "experiment-deadline")
-
 // configExperimentStateOwner is the uid the deadline file and its directory must belong to before
 // they are trusted: root. A package-level var so unprivileged tests can use their own uid.
 var configExperimentStateOwner = 0
 
 // experimentDeadline is the configuration experiment's deadline file.
-func experimentDeadline() launchd.Deadline {
-	return launchd.Deadline{Path: configExperimentDeadlinePath, OwnerUID: configExperimentStateOwner}
+func experimentDeadline() experiment.Deadline {
+	return experiment.Deadline{Path: configExperimentDeadlinePath, OwnerUID: configExperimentStateOwner}
 }
-
-// configExperimentLockPath is the installer's package database. Every installer command holds its
-// exclusive file lock for its whole run, hooks included, so the unit supervisor takes it before it
-// swaps the installer daemon (tryInstallerLock). A package-level var for the same reason as
-// configExperimentDeadlinePath: tests point it at a temporary file.
-var configExperimentLockPath = filepath.Join(paths.PackagesPath, "packages.db")
 
 // configExperimentDirs are the Agent's stable and experiment configuration directories, the same
 // pair the installer's own config.Directories manages. A package-level var for the same reason as
@@ -181,62 +159,6 @@ func ensureProcmgr(ctx context.Context, restart bool) {
 		if err := client.Kickstart(ctx, procmgrJob, true); err != nil {
 			log.Warnf("could not restart %s on the promoted configuration: %v", procmgrJob, err)
 		}
-	}
-}
-
-// errInstallerLock wraps every failure to take the installer's lock.
-var errInstallerLock = errors.New("could not take the installer lock")
-
-// tryInstallerLock takes the installer's lock if no installer command holds it, and returns nil,
-// with no error, if one does. Closing the returned file releases it (releaseInstallerLock).
-//
-// The lock is the exclusive flock bbolt holds on packages.db for as long as an installer command has
-// the database open. It is taken directly, without opening the database, so a corrupt database or
-// a full disk does not keep the supervisor from handing the installer daemon back.
-func tryInstallerLock() (*os.File, error) {
-	f, err := os.OpenFile(configExperimentLockPath, os.O_RDONLY|os.O_CREATE, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errInstallerLock, err)
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("%w: %w", errInstallerLock, err)
-	}
-	return f, nil
-}
-
-// installerLockRetry is how often awaitInstallerLock tries the lock again, as bbolt does.
-const installerLockRetry = 50 * time.Millisecond
-
-// awaitInstallerLock waits up to window for no installer command to hold the installer's lock,
-// trying it every installerLockRetry, and returns it once taken. It returns nil, with no error,
-// when a command still holds it at the end of window. It lets the supervisor act within
-// installerLockRetry of a command exiting, while still checking the experiment every window.
-func awaitInstallerLock(ctx context.Context, window time.Duration) (*os.File, error) {
-	giveUp := time.Now().Add(window)
-	for {
-		lock, err := tryInstallerLock()
-		if err != nil || lock != nil {
-			return lock, err
-		}
-		if time.Now().After(giveUp) {
-			return nil, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(installerLockRetry):
-		}
-	}
-}
-
-// releaseInstallerLock releases a lock tryInstallerLock took.
-func releaseInstallerLock(lock *os.File) {
-	if err := lock.Close(); err != nil {
-		log.Warnf("could not release the installer lock: %v", err)
 	}
 }
 
