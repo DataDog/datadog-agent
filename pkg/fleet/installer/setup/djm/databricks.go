@@ -155,6 +155,14 @@ func SetupDatabricks(s *common.Setup) error {
 		profilingEnabled := "true"
 		tracerConfigDatabricks.ProfilingEnabled = &profilingEnabled
 	}
+	if os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED") == "true" {
+		s.Out.WriteString("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=true to tracer configuration\n")
+		tracerConfigDatabricks.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(true)
+	}
+	if idleTimeout := os.Getenv("DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS"); idleTimeout != "" {
+		s.Out.WriteString("Propagating variable DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS=" + idleTimeout + " to tracer configuration\n")
+		tracerConfigDatabricks.DataJobsDatabricksIdleTimeout = idleTimeout
+	}
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigDatabricks,
 	}

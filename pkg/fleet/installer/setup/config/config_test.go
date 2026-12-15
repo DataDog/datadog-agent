@@ -258,10 +258,12 @@ func TestApplicationMonitoring(t *testing.T) {
 	config := Config{
 		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
 			Default: APMConfigurationDefault{
-				TraceDebug:             BoolToPtr(true),
-				DataJobsEnabled:        BoolToPtr(true),
-				IntegrationsEnabled:    BoolToPtr(false),
-				DataJobsCommandPattern: "I am a string",
+				TraceDebug:                    BoolToPtr(true),
+				DataJobsEnabled:               BoolToPtr(true),
+				IntegrationsEnabled:           BoolToPtr(false),
+				DataJobsCommandPattern:        "I am a string",
+				DataJobsSparkSpanLinksEnabled: BoolToPtr(true),
+				DataJobsDatabricksIdleTimeout: "120",
 			},
 		},
 	}
@@ -274,6 +276,8 @@ func TestApplicationMonitoring(t *testing.T) {
 	assert.FileExists(t, configPath)
 	configYAML, err := os.ReadFile(configPath)
 	assert.NoError(t, err)
+	assert.Contains(t, string(configYAML), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: true")
+	assert.Contains(t, string(configYAML), `DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS: "120"`)
 	cfgres := ApplicationMonitoringConfig{}
 	err = yaml.Unmarshal(configYAML, &cfgres)
 	assert.NoError(t, err)
