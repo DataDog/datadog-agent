@@ -8,6 +8,7 @@ test_gitlab_compare_to               @DataDog/agent-devx
 invoke_unit_tests                    @DataDog/agent-devx
 post-validation                      @DataDog/agent-devx
 skip-ci-check                        @DataDog/agent-devx
+revert_pr_noop                       @DataDog/agent-devx
 slack_teams_channels_check           @DataDog/agent-devx
 lint*                                @DataDog/agent-devx
 notify*                              @DataDog/agent-devx
@@ -55,9 +56,6 @@ cws_instrumentation-build*           @DataDog/agent-security
 secret_generic_connector-build*      @DataDog/fleet-automation
 secret_generic_connector_fips-build* @DataDog/fleet-automation
 build_windows_container_entrypoint   @DataDog/windows-products
-# Cross-compiled binary builds for validation purpose
-cross_build_agent-binary_aix_ppc64        @DataDog/agent-build
-cross_build_trace_agent-binary_aix_ppc64  @DataDog/agent-build
 # AIX/ppc64 jobs
 tests_aix-ppc64                       @DataDog/agent-devx
 package_aix-ppc64                     @DataDog/agent-build
@@ -160,6 +158,7 @@ qa_installer_script*                   @DataDog/agent-delivery
 generate_config_templates              @DataDog/fleet-automation
 generate_config_json_schema            @DataDog/fleet-automation
 lint_config_schema                     @DataDog/fleet-automation
+config_schema_review*                  @DataDog/fleet-automation
 lint_config_examples_not_edited        @DataDog/fleet-automation
 lint_generatedsettings_not_edited      @DataDog/fleet-automation
 

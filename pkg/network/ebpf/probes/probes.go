@@ -31,12 +31,17 @@ const (
 	ProtocolClassifierTLSClientSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_client"
 	// ProtocolClassifierTLSServerSocketFilter runs classification rules for the TLS server hello packet
 	ProtocolClassifierTLSServerSocketFilter ProbeFuncName = "socket__classifier_tls_handshake_server"
-	// ProtocolClassifierTLSHelloContinuationSocketFilter resumes parsing a TLS client hello that continues in a later segment
+	// ProtocolClassifierTLSHelloContinuationSocketFilter resumes parsing a TLS client hello that continues in a later
+	// segment. It is also the entry point for a TLS server hello that continues, which it hands on to
+	// ProtocolClassifierTLSServerHelloContinuationSocketFilter, and for a TLS server flight, which it hands on to
+	// ProtocolClassifierTLSServerFlightSocketFilter, so none of them resumes without it.
 	ProtocolClassifierTLSHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_hello_continuation"
-	// ProtocolClassifierTLSServerFlightSocketFilter walks a TLS 1.2 server flight to its ServerKeyExchange
+	// ProtocolClassifierTLSServerFlightSocketFilter walks a TLS 1.0 to 1.2 server flight to its ServerKeyExchange
 	ProtocolClassifierTLSServerFlightSocketFilter ProbeFuncName = "socket__classifier_tls_server_flight"
 	// ProtocolClassifierQUICSocketFilter copies the first long-header datagrams of a QUIC flow to userspace
 	ProtocolClassifierQUICSocketFilter ProbeFuncName = "socket__classifier_quic"
+	// ProtocolClassifierTLSServerHelloContinuationSocketFilter resumes parsing a TLS server hello that continues in a later segment
+	ProtocolClassifierTLSServerHelloContinuationSocketFilter ProbeFuncName = "socket__classifier_tls_server_hello_continuation"
 	// ProtocolClassifierQueuesSocketFilter runs a classification rules for Queue protocols.
 	ProtocolClassifierQueuesSocketFilter ProbeFuncName = "socket__classifier_queues"
 	// ProtocolClassifierDBsSocketFilter runs a classification rules for DB protocols.
@@ -264,7 +269,7 @@ const (
 	ConnectionTupleToSocketSKBConnMap BPFMapName = "conn_tuple_to_socket_skb_conn_tuple"
 	// EnhancedTLSTagsMap is the map storing additional tags for TLS connections (version, cipher, etc.)
 	EnhancedTLSTagsMap BPFMapName = "tls_enhanced_tags"
-	// TLSHandshakeContinuationMap is the map storing where to resume parsing TLS client hellos and TLS 1.2 server flights that continue in a later segment
+	// TLSHandshakeContinuationMap is the map storing where to resume parsing TLS hellos and TLS 1.0 to 1.2 server flights that continue in a later segment
 	TLSHandshakeContinuationMap BPFMapName = "tls_handshake_continuation"
 	// QUICInitialEventsMap is the perf event array carrying copied QUIC Initial datagrams to userspace
 	QUICInitialEventsMap BPFMapName = "quic_initial_events"

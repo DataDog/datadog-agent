@@ -60,27 +60,32 @@ typedef struct {
     __u8 _pad;
 } tls_info_wrapper_t;
 
-// What a ClientHello parse resumes in the next segment
+// What a hello parse resumes in the next segment
 typedef enum {
     TLS_HELLO_RESUME_NONE,
     // The extension walk, at the next extension header
     TLS_HELLO_RESUME_EXTENSIONS,
     // An extension header that the segment boundary splits
     TLS_HELLO_RESUME_EXTENSION_HEADER,
-    // The supported_versions list
+    // The supported_versions list of a ClientHello, or the selected_version of a ServerHello
     TLS_HELLO_RESUME_SUPPORTED_VERSIONS,
+    // The group of a ServerHello key_share that the segment boundary splits, then the extension walk
+    TLS_HELLO_RESUME_KEY_SHARE_GROUP,
 } tls_hello_resume_mode_t;
 
-// Where a ClientHello parse resumes in the next segment. Offsets count bytes from the start of that segment.
+// Where a ClientHello or ServerHello parse resumes in the next segment. Offsets count bytes from the start of that
+// segment.
 typedef struct {
-    // EXTENSIONS: bytes before the next extension header
+    // EXTENSIONS and KEY_SHARE_GROUP: bytes before the next extension header
     __u32 skip;
     // Bytes before the end of the extensions
     __u32 remaining;
-    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread
+    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread. For a
+    // ServerHello, bytes before the end of the selected_version.
     __u32 versions_end;
     __u8 mode;
-    // EXTENSION_HEADER: the bytes of the header before the boundary
+    // EXTENSION_HEADER: the bytes of the header before the boundary. KEY_SHARE_GROUP: the bytes of the group before the
+    // boundary (0 or 1).
     __u8 header_length;
     __u8 header[3];
     // SUPPORTED_VERSIONS: the parse state of the list, and the versions read before the boundary
@@ -90,10 +95,15 @@ typedef struct {
     // The first byte of a version that the boundary splits
     __u8 versions_carry;
     __u8 offered_versions;
-    __u8 _pad[2];
+    // The hello is a ServerHello
+    __u8 server_hello;
+    __u8 _pad;
+    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    __u16 key_exchange_group;
+    __u8 _pad2[2];
 } tls_hello_resume_t;
 
-// Where the walk of a TLS 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands
+// Where the walk of a TLS 1.0 to 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands
 typedef struct {
     // The bytes read so far of a record header, in the low bits
     __u64 rec_acc;
@@ -114,17 +124,19 @@ typedef struct {
 } tls_flight_progress_t;
 
 typedef enum {
-    TLS_CONTINUATION_CLIENT_HELLO,
+    // A ClientHello or ServerHello (see tls_hello_resume_t.server_hello)
+    TLS_CONTINUATION_HELLO,
     TLS_CONTINUATION_SERVER_FLIGHT,
 } tls_continuation_kind_t;
 
-// A TLS handshake whose parse continues in a later segment, keyed by the normalized tuple: a ClientHello, or the
-// server flight of a TLS 1.2 handshake up to its ServerKeyExchange. The server speaks only after the whole
-// ClientHello, so a connection never needs both.
+// A TLS handshake whose parse continues in a later segment, keyed by the normalized tuple: a ClientHello or
+// ServerHello, or the server flight of a TLS 1.0 to 1.2 handshake up to its ServerKeyExchange. A connection needs one
+// at a time: the server speaks only after the whole ClientHello, a ServerHello replaces a pending ClientHello, and
+// the flight walk starts after a whole ServerHello.
 typedef struct {
     // When the parse started, in bpf_ktime_get_ns time, so that the map cleaner can remove parses that never end
     __u64 started;
-    // CLIENT_HELLO: sequence number of the next segment from the client. SERVER_FLIGHT: sequence number of the
+    // HELLO: sequence number of the next segment from the hello's sender. SERVER_FLIGHT: sequence number of the
     // next byte to walk.
     __u32 expected_seq;
     // Source port of the segments to parse, to ignore those of the other side
