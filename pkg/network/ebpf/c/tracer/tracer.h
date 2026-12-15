@@ -54,13 +54,18 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
-    // Whether the server flight of the handshake in info was walked for its ServerKeyExchange, so that a ServerHello
-    // seen again after the walk ended doesn't start another one
-    __u8 server_flight_walked;
+    // TLS_TAGS_* bits about the handshake in info
+    __u8 flags;
     // TLS_SIDE_* bits of the sides whose records are encrypted from now on in this handshake: they sent a TLS 1.2
     // ChangeCipherSpec, or an application data record. Fills tail padding.
     __u8 encrypted_sides;
 } tls_info_wrapper_t;
+
+// The server flight of the handshake in a tls_info_wrapper_t was walked for its ServerKeyExchange, so that a ServerHello
+// seen again after the walk ended doesn't start another one
+#define TLS_TAGS_SERVER_FLIGHT_WALKED (1 << 0)
+// The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
+#define TLS_TAGS_CLIENT_HELLO_PARSED  (1 << 1)
 
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)

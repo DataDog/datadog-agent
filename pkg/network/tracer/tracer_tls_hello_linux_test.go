@@ -1775,6 +1775,30 @@ func selfSignedCert(t *testing.T) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
+// startRecordServer accepts one connection, reads records of the given lengths, and signals read after each.
+func startRecordServer(t *testing.T, lens []int) (string, <-chan struct{}) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	read := make(chan struct{}, len(lens))
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		tracertestutil.SetTestDeadline(conn)
+		defer tracertestutil.GracefulCloseTCP(conn)
+		for _, n := range lens {
+			if _, err := io.ReadFull(conn, make([]byte, n)); err != nil {
+				return
+			}
+			read <- struct{}{}
+		}
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	return ln.Addr().String(), read
+}
+
 // tlsTestRecord is a record that the client or the server of an exchange sends.
 type tlsTestRecord struct {
 	data       []byte

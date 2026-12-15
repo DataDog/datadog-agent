@@ -65,23 +65,6 @@ static __always_inline void __init_buffer(struct __sk_buff *skb, skb_info_t *skb
     buffer->size = payload_length < CLASSIFICATION_MAX_BUFFER ? payload_length : CLASSIFICATION_MAX_BUFFER;
 }
 
-static __always_inline classification_context_t* classification_context_init(struct __sk_buff *skb, conn_tuple_t *tuple, skb_info_t *skb_info) {
-    if (!skb || !skb_info) {
-        return NULL;
-    }
-
-    classification_context_t *classification_context = __get_classification_context(skb);
-    if (!classification_context) {
-        return NULL;
-    }
-
-    classification_context->owner = skb;
-    classification_context->tuple = *tuple;
-    classification_context->skb_info = *skb_info;
-    __init_buffer(skb, skb_info, &classification_context->buffer);
-    return classification_context;
-}
-
 static __always_inline classification_context_t* classification_context(struct __sk_buff *skb) {
     classification_context_t *classification_context = __get_classification_context(skb);
     if (!classification_context) {

@@ -71,6 +71,12 @@ const (
 
 const SizeofConn = C.sizeof_conn_t
 
+// Bits of TLSTagsWrapper.Flags
+const (
+	TLSTagsServerFlightWalked = C.TLS_TAGS_SERVER_FLIGHT_WALKED
+	TLSTagsClientHelloParsed  = C.TLS_TAGS_CLIENT_HELLO_PARSED
+)
+
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
 
 type ClassificationProgram = uint32

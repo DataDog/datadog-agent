@@ -39,7 +39,6 @@ import (
 )
 
 const (
-	tlsContentChangeCipherSpec     = 0x14
 	tlsHandshakeCertificate        = 11
 	tlsHandshakeServerKeyExchange  = 12
 	tlsHandshakeCertificateStatus  = 22
@@ -121,7 +120,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			require.True(t, found, "no TLS tags for the connection")
 			tags := wrapper.Info
 			if tt.notWalked {
-				assert.Zero(t, wrapper.Server_flight_walked, "server flight walk started")
+				assert.Zero(t, wrapper.Flags&netebpf.TLSTagsServerFlightWalked, "server flight walk started")
 			}
 			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
 			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
