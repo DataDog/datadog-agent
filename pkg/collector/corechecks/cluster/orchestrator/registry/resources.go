@@ -49,6 +49,8 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sPod, utilTypes.PodGroup, utilTypes.PodName, utilTypes.PodVersion, withHandlerFunc(podHandlers), withInformer(unassignedPodInformer), withoutDeletions()),
 		resource(orchestrator.K8sVerticalPodAutoscaler, utilTypes.VpaGroup, utilTypes.VpaName, utilTypes.VpaVersion, withHandlers(k8sProcessors.NewVerticalPodAutoscalerHandlers), withInformer(vpaInformer)),
 		resource(orchestrator.K8sEndpointSlice, "discovery.k8s.io", "endpointslices", "v1"),
+		resource(orchestrator.K8sValidatingWebhookConfiguration, utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationName, utilTypes.ValidatingWebhookConfigurationVersion, enabledBy(never)),
+		resource(orchestrator.K8sMutatingWebhookConfiguration, utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationName, utilTypes.MutatingWebhookConfigurationVersion, enabledBy(never)),
 
 		// Datadog resources
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogslos", "v1alpha1", enabledBy(ootbEnabled)),

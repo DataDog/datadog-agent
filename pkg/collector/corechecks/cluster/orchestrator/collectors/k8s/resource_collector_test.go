@@ -140,6 +140,14 @@ func TestResourceCollectorMetadata(t *testing.T) {
 			manifestOnly(m)
 			m.IsGenericCollector = true
 		}),
+		builtin(orchestrator.K8sValidatingWebhookConfiguration, "ValidatingWebhookConfiguration", utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationVersion, utilTypes.ValidatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
+			manifestOnlyUnstable(m)
+			m.IsGenericCollector = true
+		}),
+		builtin(orchestrator.K8sMutatingWebhookConfiguration, "MutatingWebhookConfiguration", utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationVersion, utilTypes.MutatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
+			manifestOnlyUnstable(m)
+			m.IsGenericCollector = true
+		}),
 	}
 
 	var actual []collectors.CollectorMetadata
@@ -299,6 +307,78 @@ func TestResourceCollectors(t *testing.T) {
 		"kind":       "EndpointSlice",
 		"metadata":   map[string]interface{}{"name": "slice", "namespace": "namespace", "uid": "slice-uid", "resourceVersion": "1"},
 	}}
+	validatingWebhook := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "admissionregistration.k8s.io/v1",
+		"kind":       "ValidatingWebhookConfiguration",
+		"metadata":   map[string]interface{}{"name": "validate-pods", "uid": "validate-pods-uid", "resourceVersion": "1"},
+		"webhooks": []interface{}{
+			map[string]interface{}{
+				"name":                    "validate.example.com",
+				"admissionReviewVersions": []interface{}{"v1"},
+				"failurePolicy":           "Fail",
+				"matchPolicy":             "Equivalent",
+				"sideEffects":             "None",
+				"timeoutSeconds":          int64(10),
+				"namespaceSelector": map[string]interface{}{
+					"matchLabels": map[string]interface{}{"env": "prod"},
+				},
+				"objectSelector": map[string]interface{}{
+					"matchLabels": map[string]interface{}{"app": "web"},
+				},
+				"rules": []interface{}{
+					map[string]interface{}{
+						"apiGroups":   []interface{}{""},
+						"apiVersions": []interface{}{"v1"},
+						"operations":  []interface{}{"CREATE", "UPDATE"},
+						"resources":   []interface{}{"pods"},
+						"scope":       "Namespaced",
+					},
+				},
+				"clientConfig": map[string]interface{}{
+					"service": map[string]interface{}{
+						"name":      "webhook-svc",
+						"namespace": "webhook-ns",
+						"path":      "/validate",
+						"port":      int64(443),
+					},
+				},
+			},
+		},
+	}}
+	mutatingWebhook := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "admissionregistration.k8s.io/v1",
+		"kind":       "MutatingWebhookConfiguration",
+		"metadata":   map[string]interface{}{"name": "mutate-pods", "uid": "mutate-pods-uid", "resourceVersion": "1"},
+		"webhooks": []interface{}{
+			map[string]interface{}{
+				"name":                    "mutate.example.com",
+				"admissionReviewVersions": []interface{}{"v1"},
+				"failurePolicy":           "Ignore",
+				"matchPolicy":             "Exact",
+				"reinvocationPolicy":      "IfNeeded",
+				"sideEffects":             "NoneOnDryRun",
+				"timeoutSeconds":          int64(5),
+				"namespaceSelector": map[string]interface{}{
+					"matchLabels": map[string]interface{}{"inject": "enabled"},
+				},
+				"objectSelector": map[string]interface{}{
+					"matchLabels": map[string]interface{}{"sidecar": "true"},
+				},
+				"rules": []interface{}{
+					map[string]interface{}{
+						"apiGroups":   []interface{}{""},
+						"apiVersions": []interface{}{"v1"},
+						"operations":  []interface{}{"CREATE"},
+						"resources":   []interface{}{"pods"},
+						"scope":       "Namespaced",
+					},
+				},
+				"clientConfig": map[string]interface{}{
+					"url": "https://mutator.example.com/mutate",
+				},
+			},
+		},
+	}}
 
 	type testCase struct {
 		object runtime.Object
@@ -383,6 +463,84 @@ func TestResourceCollectors(t *testing.T) {
 		// The VPA transformer requires a target.
 		utilTypes.VpaName + "/" + utilTypes.VpaVersion: {object: &vpav1.VerticalPodAutoscaler{ObjectMeta: meta("vpa"), Spec: vpav1.VerticalPodAutoscalerSpec{TargetRef: &autoscalingv1.CrossVersionObjectReference{Kind: "Deployment", Name: "deploy"}}}, metadataType: &model.CollectorVerticalPodAutoscaler{}},
 		"endpointslices/v1":                            {object: endpointSlice},
+		utilTypes.ValidatingWebhookConfigurationName + "/" + utilTypes.ValidatingWebhookConfigurationVersion: {
+			object: validatingWebhook,
+			manifest: map[string]interface{}{
+				"apiVersion": "admissionregistration.k8s.io/v1",
+				"kind":       "ValidatingWebhookConfiguration",
+				"metadata":   map[string]interface{}{"name": "validate-pods", "uid": "validate-pods-uid", "resourceVersion": "1"},
+				"webhooks": []interface{}{
+					map[string]interface{}{
+						"name":                    "validate.example.com",
+						"admissionReviewVersions": []interface{}{"v1"},
+						"failurePolicy":           "Fail",
+						"matchPolicy":             "Equivalent",
+						"sideEffects":             "None",
+						"timeoutSeconds":          float64(10),
+						"namespaceSelector": map[string]interface{}{
+							"matchLabels": map[string]interface{}{"env": "prod"},
+						},
+						"objectSelector": map[string]interface{}{
+							"matchLabels": map[string]interface{}{"app": "web"},
+						},
+						"rules": []interface{}{
+							map[string]interface{}{
+								"apiGroups":   []interface{}{""},
+								"apiVersions": []interface{}{"v1"},
+								"operations":  []interface{}{"CREATE", "UPDATE"},
+								"resources":   []interface{}{"pods"},
+								"scope":       "Namespaced",
+							},
+						},
+						"clientConfig": map[string]interface{}{
+							"service": map[string]interface{}{
+								"name":      "webhook-svc",
+								"namespace": "webhook-ns",
+								"path":      "/validate",
+								"port":      float64(443),
+							},
+						},
+					},
+				},
+			},
+		},
+		utilTypes.MutatingWebhookConfigurationName + "/" + utilTypes.MutatingWebhookConfigurationVersion: {
+			object: mutatingWebhook,
+			manifest: map[string]interface{}{
+				"apiVersion": "admissionregistration.k8s.io/v1",
+				"kind":       "MutatingWebhookConfiguration",
+				"metadata":   map[string]interface{}{"name": "mutate-pods", "uid": "mutate-pods-uid", "resourceVersion": "1"},
+				"webhooks": []interface{}{
+					map[string]interface{}{
+						"name":                    "mutate.example.com",
+						"admissionReviewVersions": []interface{}{"v1"},
+						"failurePolicy":           "Ignore",
+						"matchPolicy":             "Exact",
+						"reinvocationPolicy":      "IfNeeded",
+						"sideEffects":             "NoneOnDryRun",
+						"timeoutSeconds":          float64(5),
+						"namespaceSelector": map[string]interface{}{
+							"matchLabels": map[string]interface{}{"inject": "enabled"},
+						},
+						"objectSelector": map[string]interface{}{
+							"matchLabels": map[string]interface{}{"sidecar": "true"},
+						},
+						"rules": []interface{}{
+							map[string]interface{}{
+								"apiGroups":   []interface{}{""},
+								"apiVersions": []interface{}{"v1"},
+								"operations":  []interface{}{"CREATE"},
+								"resources":   []interface{}{"pods"},
+								"scope":       "Namespaced",
+							},
+						},
+						"clientConfig": map[string]interface{}{
+							"url": "https://mutator.example.com/mutate",
+						},
+					},
+				},
+			},
+		},
 	}
 
 	tagger := taggerfxmock.SetupFakeTagger(t)
