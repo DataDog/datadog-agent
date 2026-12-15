@@ -5,6 +5,7 @@ go_library(
     name = "workspaces",
     srcs = [
         "dcv_log.go",
+        "dcv_poll.go",
         "eventlog.go",
         "identity.go",
         "observation.go",
@@ -20,6 +21,7 @@ dd_agent_go_test(
     name = "workspaces_test",
     srcs = [
         "dcv_log_test.go",
+        "dcv_poll_test.go",
         "workspaces_test.go",
     ],
     data = glob(["testdata/**"]),

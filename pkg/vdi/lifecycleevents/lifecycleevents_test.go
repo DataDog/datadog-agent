@@ -246,6 +246,72 @@ func TestSessionActionText(t *testing.T) {
 	}
 }
 
+func TestConnectionActionText(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	for _, action := range []struct {
+		index             int
+		id, verb, neutral string
+	}{
+		{1, ActionClientConnected, "connected a DCV client", "connected"},
+		{2, ActionClientDisconnected, "disconnected a DCV client", "disconnected"},
+	} {
+		t.Run(action.id, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, display string
+				user          *User
+			}{
+				{"verified domain account", "EXAMPLE\\alice", &User{Name: "alice", Domain: "EXAMPLE", Verified: true}},
+				{"verified local account", "alice", &User{Name: "alice", Verified: true}},
+				{"no account", "", nil},
+				{"unverified", "", &User{Name: "alice"}},
+				{"SYSTEM", "", &User{Name: "SYSTEM", Verified: true}},
+				{"SID", "", &User{Name: embeddedFixtureSID, Verified: true}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ev := fixtures[action.index].Event
+					ev.Action, ev.User = action.id, tc.user
+					body, err := BuildPayload(fixtureHost, ev)
+					require.NoError(t, err)
+					assertNoRawData(t, body)
+					attrs, vdi := decodePayload(t, body)
+					summary := "DCV client " + action.neutral
+					if tc.display == "" {
+						require.NotContains(t, vdi, "user")
+						if tc.user != nil {
+							require.NotContains(t, string(body), tc.user.Name)
+						}
+					} else {
+						summary = tc.display + " " + action.verb
+						wantUser := map[string]any{"name": tc.user.Name}
+						if tc.user.Domain != "" {
+							wantUser["domain"] = tc.user.Domain
+						}
+						require.Equal(t, wantUser, object(t, vdi, "user"))
+					}
+					require.Equal(t, "WorkSpaces Personal: "+summary, attrs["title"])
+					require.Equal(t, summary+" on fixture-host.", attrs["message"])
+				})
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		index  int
+		action string
+	}{
+		{2, ActionClientConnected},
+		{1, ActionSignedIn},
+	} {
+		ev := fixtures[tc.index].Event
+		ev.Action = tc.action
+		body, err := BuildPayload(fixtureHost, ev)
+		require.NoError(t, err)
+		attrs, _ := decodePayload(t, body)
+		require.Equal(t, "WorkSpaces Personal "+ev.EventType, attrs["title"])
+		require.Equal(t, ev.EventType+": Windows session "+ev.SessionUID+", DCV connection "+ev.ConnectionUID, attrs["message"])
+	}
+}
+
 func TestInconsistentSessionActionsDoNotChangeText(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	for _, tc := range []struct {

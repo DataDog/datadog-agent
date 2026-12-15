@@ -43,6 +43,12 @@ const (
 	ActionSignedOut    = "signed_out"
 )
 
+// Display actions describe confirmed DCV client transitions, never Windows session changes.
+const (
+	ActionClientConnected    = "client_connected"
+	ActionClientDisconnected = "client_disconnected"
+)
+
 // SessionFields describes the Windows session, not an individual DCV attachment.
 type SessionFields struct {
 	ConnectionState     string  `json:"connection_state,omitempty"`

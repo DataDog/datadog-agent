@@ -1,0 +1,252 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package workspaces
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"strconv"
+
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
+)
+
+// DCVLogChunk is one bounded read of the fixed DCV server.log.
+// File is an opaque identity that changes when the log file is replaced.
+type DCVLogChunk struct {
+	File string
+	Size int64
+	Data []byte
+}
+
+// DCVLog reads at most limit bytes at offset from the fixed DCV server.log.
+type DCVLog interface {
+	ReadFrom(offset int64, limit int) (DCVLogChunk, error)
+}
+
+// DCVPoll summarizes one poll without source values.
+type DCVPoll struct {
+	Gap     bool // records may be missing, so attribution stops for this boot
+	Dropped int  // events whose enqueue failed; they are not retried
+}
+
+// ErrDCVRead marks a failed or inconsistent read; the offset is kept and nothing is inferred.
+var ErrDCVRead = errors.New("could not read DCV server.log")
+
+const (
+	maxDCVRead        = 256 << 10
+	maxDCVConnections = 64
+	maxDCVFileID      = 128
+)
+
+type dcvState struct {
+	File        string                   `json:"file"`
+	Offset      int64                    `json:"offset"`
+	Seq         uint64                   `json:"seq"`
+	SkipLine    bool                     `json:"skip_line,omitempty"`
+	Untrusted   bool                     `json:"untrusted,omitempty"`
+	Bindings    map[uint32]dcvBindingRef `json:"bindings,omitempty"`
+	Connections map[string]dcvConnection `json:"connections,omitempty"`
+}
+
+type dcvBindingRef struct {
+	DCVSessionID string `json:"dcv_session_id"`
+	Seq          uint64 `json:"seq"`
+}
+
+type dcvConnection struct {
+	SessionUID string `json:"session_uid"`
+	Connected  bool   `json:"connected,omitempty"`
+	Seq        uint64 `json:"seq"`
+}
+
+func (s *dcvState) valid() bool {
+	return s.File != "" && len(s.File) <= maxDCVFileID && s.Offset >= 0 &&
+		len(s.Bindings) <= maxSessions && len(s.Connections) <= maxDCVConnections
+}
+
+func validDCVChunk(c DCVLogChunk, limit int) bool {
+	return c.File != "" && len(c.File) <= maxDCVFileID && c.Size >= 0 && len(c.Data) <= limit
+}
+
+// PollDCV applies complete server.log records after the saved offset. It never changes a Windows lifetime.
+// The first poll of a boot starts at the end of the log, so earlier records are never replayed.
+func (t *Tracker) PollDCV(log DCVLog, enqueue func(lifecycleevents.Event) error) (DCVPoll, error) {
+	var poll DCVPoll
+	st := t.state.DCV
+	if st == nil {
+		return poll, t.startDCV(log)
+	}
+	chunk, err := log.ReadFrom(st.Offset, maxDCVRead)
+	if err != nil || !validDCVChunk(chunk, maxDCVRead) {
+		return poll, ErrDCVRead
+	}
+	if chunk.File != st.File || chunk.Size < st.Offset {
+		// Rotation or truncation: read the new file from its start, but trust no binding for this boot.
+		st.File, st.Offset, st.SkipLine, st.Untrusted, poll.Gap = chunk.File, 0, false, true, true
+		return poll, nil
+	}
+	if int64(len(chunk.Data)) > chunk.Size-st.Offset {
+		return poll, ErrDCVRead
+	}
+	data := chunk.Data
+	for {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			if len(data) > maxDCVLineLength+1 {
+				st.Offset += int64(len(data))
+				st.SkipLine, st.Untrusted, poll.Gap = true, true, true
+			}
+			return poll, nil
+		}
+		line := data[:i+1]
+		data = data[i+1:]
+		st.Offset += int64(len(line))
+		if st.SkipLine {
+			st.SkipLine = false
+			continue
+		}
+		t.applyDCVLine(st, line, enqueue, &poll)
+	}
+}
+
+// startDCV tails the log; a partial last line is skipped so a fragment is never parsed.
+func (t *Tracker) startDCV(log DCVLog) error {
+	head, err := log.ReadFrom(0, 0)
+	if err != nil || !validDCVChunk(head, 0) {
+		return ErrDCVRead
+	}
+	st := &dcvState{File: head.File, Offset: head.Size}
+	if head.Size > 0 {
+		last, err := log.ReadFrom(head.Size-1, 1)
+		if err != nil || !validDCVChunk(last, 1) || last.File != head.File || len(last.Data) != 1 {
+			return ErrDCVRead
+		}
+		st.SkipLine = last.Data[0] != '\n'
+	}
+	t.state.DCV = st
+	return nil
+}
+
+func (t *Tracker) applyDCVLine(st *dcvState, line []byte, enqueue func(lifecycleevents.Event) error, poll *DCVPoll) {
+	rec, err := ParseDCVServerLogLine(line)
+	switch {
+	case errors.Is(err, ErrIgnoredDCVRecord):
+		return
+	case err != nil:
+		st.Untrusted, poll.Gap = true, true
+		return
+	case rec.Kind == DCVAgentBinding:
+		st.bind(rec)
+		return
+	}
+	ev, ok := t.dcvEvent(st, rec, poll)
+	if !ok || slices.Contains(t.state.Seen, ev.EventUID) {
+		return
+	}
+	if err := enqueue(ev); err != nil {
+		poll.Dropped++
+		return
+	}
+	t.remember(ev.EventUID)
+}
+
+// bind keeps one binding per Windows session and disables attribution for this boot on any conflict.
+func (s *dcvState) bind(rec DCVRecord) {
+	if s.Bindings == nil {
+		s.Bindings = make(map[uint32]dcvBindingRef)
+	}
+	for id, binding := range s.Bindings {
+		if id == rec.WindowsSessionID || binding.DCVSessionID == rec.DCVSessionID {
+			s.Untrusted = true
+			break
+		}
+	}
+	s.Seq++
+	s.Bindings[rec.WindowsSessionID] = dcvBindingRef{DCVSessionID: rec.DCVSessionID, Seq: s.Seq}
+	if len(s.Bindings) > maxSessions {
+		oldest := rec.WindowsSessionID
+		for id, b := range s.Bindings {
+			if b.Seq < s.Bindings[oldest].Seq {
+				oldest = id
+			}
+		}
+		delete(s.Bindings, oldest)
+	}
+}
+
+func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycleevents.Event, bool) {
+	connectionID := strconv.FormatUint(rec.ConnectionID, 10)
+	connectionUID := uid("con_", t.state.Incarnation, t.bootUID, rec.DCVSessionID, connectionID, rec.ConnectionSuffix)
+	connected := rec.Kind == DCVConnected
+	c, known := st.Connections[connectionUID]
+	if known && (connected || !c.Connected) {
+		return lifecycleevents.Event{}, false // duplicate, or a connect after this connection ended
+	}
+	sessionUID, user := t.dcvLifetime(st, rec.DCVSessionID)
+	if known && sessionUID != c.SessionUID {
+		sessionUID, user = c.SessionUID, nil
+	}
+	if st.Connections == nil {
+		st.Connections = make(map[string]dcvConnection)
+	}
+	st.Seq++
+	st.Connections[connectionUID] = dcvConnection{SessionUID: sessionUID, Connected: connected, Seq: st.Seq}
+	if len(st.Connections) > maxDCVConnections {
+		oldest := connectionUID
+		for key, entry := range st.Connections {
+			candidate := st.Connections[oldest]
+			if (candidate.Connected && !entry.Connected) || (candidate.Connected == entry.Connected && entry.Seq < candidate.Seq) {
+				oldest = key
+			}
+		}
+		if st.Connections[oldest].Connected {
+			st.Untrusted, poll.Gap = true, true
+		}
+		delete(st.Connections, oldest)
+	}
+	eventType, action := "connection.disconnected", lifecycleevents.ActionClientDisconnected
+	if connected {
+		eventType, action = "connection.connected", lifecycleevents.ActionClientConnected
+	}
+	return lifecycleevents.Event{
+		EventUID:    uid("evt_", t.state.Incarnation, t.bootUID, connectionUID, eventType),
+		EventType:   eventType,
+		Source:      "dcv_server_log",
+		ObservedAt:  t.now().UnixMilli(),
+		TimeQuality: "unknown",
+		SessionUID:  sessionUID,
+		ConnectionFields: &lifecycleevents.ConnectionFields{
+			ConnectionUID: connectionUID,
+			DCV:           &lifecycleevents.DCV{SessionID: rec.DCVSessionID, ConnectionID: connectionID},
+		},
+		User:   user,
+		Action: action,
+	}, true
+}
+
+// dcvLifetime names the open Windows lifetime and its verified user for a DCV session, or a neutral session.
+// A gap, a repeated or ambiguous binding, or a reused Windows session ID keeps the event neutral.
+func (t *Tracker) dcvLifetime(st *dcvState, dcvSession string) (string, *lifecycleevents.User) {
+	neutral := uid("ses_", t.state.Incarnation, t.bootUID, "dcv", dcvSession)
+	var id uint32
+	found := false
+	for windowsID, b := range st.Bindings {
+		if b.DCVSessionID != dcvSession {
+			continue
+		}
+		id, found = windowsID, true
+	}
+	s, open := t.state.Open[id]
+	_, reused := t.state.Closed[id]
+	if !found || st.Untrusted || !open || s.Partial || reused {
+		return neutral, nil
+	}
+	if s.UserName == "" {
+		return s.UID, nil
+	}
+	return s.UID, &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
+}
