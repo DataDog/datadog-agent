@@ -164,7 +164,9 @@ def same_schema(current_text: str | None, contract: dict[str, Any]) -> bool:
     """Whether the committed fixture pins the same contract, whatever commit it was generated from.
 
     A later dd-source commit that leaves the spec unchanged, or changes only its documentation,
-    produces the same contract under another ref; that is not drift.
+    produces the same contract under another ref; that is not drift. A fixture that fails its
+    integrity check (content_sha256 missing or wrong, for example after editing dd_source_ref) is
+    never the same, so regenerating repairs it.
     """
     if current_text is None:
         return False
@@ -173,6 +175,8 @@ def same_schema(current_text: str | None, contract: dict[str, Any]) -> bool:
     except json.JSONDecodeError:
         return False
     if not isinstance(current, dict):
+        return False
+    if current.get(CONTENT_HASH_KEY) != content_hash(current):
         return False
 
     def strip(doc: dict[str, Any]) -> dict[str, Any]:

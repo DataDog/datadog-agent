@@ -175,6 +175,14 @@ class TestSameSchema(unittest.TestCase):
             with self.subTest(current=current):
                 self.assertFalse(same_schema(current, build_contract(SPEC, REF, "gpu_widget")))
 
+    def test_a_fixture_failing_its_integrity_check_is_never_the_same(self):
+        pinned = json.loads(render(build_contract(SPEC, "a" * 40, "gpu_widget")))
+        hash_removed = {k: v for k, v in pinned.items() if k != "content_sha256"}
+        ref_edited = {**pinned, "dd_source_ref": "0" * 40}
+        for name, current in (("hash removed", hash_removed), ("ref edited", ref_edited)):
+            with self.subTest(name):
+                self.assertFalse(same_schema(json.dumps(current), build_contract(SPEC, REF, "gpu_widget")))
+
 
 class TestSyncRedaplContractTask(unittest.TestCase):
     def _ctx(self, spec: str = SPEC):
@@ -216,6 +224,12 @@ class TestSyncRedaplContractTask(unittest.TestCase):
         changed = SPEC.replace("type: int32", "type: int64")
         written = self._sync(self._ctx(changed), pinned, ref="some-branch")
         self.assertEqual(written, render(build_contract(changed, REF, "gpu_widget")))
+
+    def test_rewrites_a_fixture_edited_by_hand(self):
+        pinned = json.loads(render(build_contract(SPEC, "a" * 40, "gpu_widget")))
+        pinned["dd_source_ref"] = "0" * 40
+        written = self._sync(self._ctx(), json.dumps(pinned))
+        self.assertEqual(written, render(build_contract(SPEC, REF, "gpu_widget")))
 
     def test_unresolvable_ref_fails(self):
         ctx = MagicMock(spec=Context)

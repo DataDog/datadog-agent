@@ -162,18 +162,55 @@ func relationshipRefs(rel contractRelationship, fieldsJSON []byte) ([]string, er
 	return refs, nil
 }
 
-// requireRelationships checks that every relationship of c resolves, on the published fields, to
-// exactly the expected keys. A relationship without an expectation fails, so a new one in the
-// schema has to be covered here.
+// checkRelationships checks that every relationship of c resolves, on the published fields, to
+// exactly the expected keys, and that every expected relationship is in c. A relationship without
+// an expectation fails, so a new one in the schema has to be covered here; an expectation without
+// a relationship fails too, so a relationship the schema drops is noticed.
+func checkRelationships(c contract, fieldsJSON []byte, want map[string][]string) error {
+	seen := make(map[string]bool, len(c.Relationships))
+	for _, rel := range c.Relationships {
+		seen[rel.References] = true
+		expected, ok := want[rel.References]
+		if !ok {
+			return fmt.Errorf("add an expectation for the %s relationship (%s) of %s", rel.References, rel.Source, c.source())
+		}
+		refs, err := relationshipRefs(rel, fieldsJSON)
+		if err != nil {
+			return fmt.Errorf("%s relationship %s: %w", rel.References, rel.Source, err)
+		}
+		if !sameKeys(expected, refs) {
+			return fmt.Errorf("%s relationship %s yields %v, want %v", rel.References, rel.Source, refs, expected)
+		}
+	}
+	for references := range want {
+		if !seen[references] {
+			return fmt.Errorf("%s has no %s relationship; REDAPL would not create that link", c.source(), references)
+		}
+	}
+	return nil
+}
+
+// sameKeys reports whether a and b hold the same keys with the same multiplicity, in any order.
+func sameKeys(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	counts := make(map[string]int, len(a))
+	for _, k := range a {
+		counts[k]++
+	}
+	for _, k := range b {
+		counts[k]--
+		if counts[k] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func requireRelationships(t *testing.T, c contract, fieldsJSON []byte, want map[string][]string) {
 	t.Helper()
-	for _, rel := range c.Relationships {
-		expected, ok := want[rel.References]
-		require.True(t, ok, "add an expectation for the %s relationship (%s) of %s", rel.References, rel.Source, c.source())
-		refs, err := relationshipRefs(rel, fieldsJSON)
-		require.NoError(t, err, rel.Source)
-		require.ElementsMatch(t, expected, refs, "%s relationship %s", rel.References, rel.Source)
-	}
+	require.NoError(t, checkRelationships(c, fieldsJSON, want))
 }
 
 func TestPublishedDeviceMatchesREDAPLSchema(t *testing.T) {
@@ -358,6 +395,26 @@ func TestVerifyContentHashDetectsHandEdit(t *testing.T) {
 	t.Run("reformatted", func(t *testing.T) {
 		require.NoError(t, verifyContentHash(edit(func(map[string]any) {})), "the hash covers content, not formatting")
 	})
+}
+
+func TestCheckRelationshipsRequiresEveryExpectation(t *testing.T) {
+	host := contractRelationship{Cardinality: "single", References: "host_v2", Source: ".hostname"}
+	peers := contractRelationship{Cardinality: "many", References: "gpu_device", Source: "[.gpu_peers[]?.gpu_uuid] | unique"}
+	fields := []byte(`{"hostname": "h1", "gpu_peers": [{"gpu_uuid": "gpu-b"}]}`)
+	want := map[string][]string{"host_v2": {"h1"}, "gpu_device": {"gpu-b"}}
+
+	require.NoError(t, checkRelationships(contract{Relationships: []contractRelationship{host, peers}}, fields, want))
+	for name, c := range map[string]contract{
+		"relationship dropped from the schema": {Relationships: []contractRelationship{host}},
+		"relationship without an expectation": {Relationships: []contractRelationship{
+			host, peers, {Cardinality: "single", References: "rack", Source: ".rack"},
+		}},
+		"wrong keys": {Relationships: []contractRelationship{host, {Cardinality: "many", References: "gpu_device", Source: "[]"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Error(t, checkRelationships(c, fields, want))
+		})
+	}
 }
 
 func TestRelationshipRefs(t *testing.T) {
