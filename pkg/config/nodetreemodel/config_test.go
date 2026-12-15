@@ -1524,6 +1524,20 @@ func TestMergeConfigKeepsItsLayer(t *testing.T) {
 	assert.Equal(t, model.SourceAdditionalConfigFile, config.GetSource("merged"))
 }
 
+func TestMergeConfigMergesEachFile(t *testing.T) {
+	config := NewNodeTreeConfig("test", model.CoreSchema) // nolint: forbidigo
+	config.SetConfigType("yaml")
+	config.BindEnvAndSetDefault("first", "")
+	config.BindEnvAndSetDefault("both", "")
+	config.BuildSchema()
+
+	require.NoError(t, config.MergeConfig(strings.NewReader("first: one\nboth: one")))
+	require.NoError(t, config.MergeConfig(strings.NewReader("both: two")))
+
+	assert.Equal(t, "one", config.Get("first"), "a later file keeps what an earlier one set")
+	assert.Equal(t, "two", config.Get("both"), "a later file wins")
+}
+
 func TestOnUpdate(t *testing.T) {
 	cfg := NewNodeTreeConfig("test", model.CoreSchema)
 	cfg.SetEnvPrefix("TEST")

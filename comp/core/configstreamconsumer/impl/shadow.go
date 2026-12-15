@@ -17,15 +17,6 @@ import (
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
 )
 
-// isDefaultSource reports whether a value set at source is no one's choice.
-func isDefaultSource(source pkgconfigmodel.Source) bool {
-	switch source {
-	case "", pkgconfigmodel.SourceDefault, pkgconfigmodel.SourceSchema, pkgconfigmodel.SourceUnknown:
-		return true
-	}
-	return false
-}
-
 // applyShadowSnapshot replaces the shadow copy of the core Agent's settings.
 func (c *consumer) applyShadowSnapshot(snapshot *pb.ConfigSnapshot) {
 	streamed := make(map[string]any, len(snapshot.Settings))
@@ -48,36 +39,35 @@ func (c *consumer) applyShadowUpdate(update *pb.ConfigUpdate) {
 	c.shadowStreamed[key] = pbValueToGo(update.Setting.Value)
 }
 
-// compareShadow reports each setting set on this process, other than by agent-runtime or an additional config file,
-// to another value than the core Agent's. Names and sources only, never values: some are credentials.
-func (c *consumer) compareShadow() {
+// compareShadow rechecks keys (every setting when nil), reporting each one this process sets, other than by
+// agent-runtime or an additional config file, to another value than the core Agent's. Names and sources only, never
+// values: some are credentials.
+func (c *consumer) compareShadow(keys []string) {
 	local := configstreambootstrap.Config()
-	diffs := make(map[string]pkgconfigmodel.Source)
-	for _, key := range local.AllKeysLowercased() {
+	if keys == nil {
+		keys = local.AllKeysLowercased()
+	}
+	if c.reportedShadowDiffs == nil {
+		c.reportedShadowDiffs = make(map[string]pkgconfigmodel.Source)
+	}
+	var newlyDiffering []string
+	for _, key := range keys {
 		source := local.GetSource(key)
 		// Streaming keeps both: the process overrides an agent-runtime value, and merges additional files on top.
-		if isDefaultSource(source) || source == pkgconfigmodel.SourceAgentRuntime || source == pkgconfigmodel.SourceAdditionalConfigFile {
-			continue
-		}
-		if !equalSettingValues(local.Get(key), c.shadowStreamed[key]) {
-			diffs[key] = source
-		}
-	}
+		kept := source == pkgconfigmodel.SourceAgentRuntime || source == pkgconfigmodel.SourceAdditionalConfigFile
+		differs := source.IsGreaterThan(pkgconfigmodel.SourceUnknown) && !kept && !equalSettingValues(local.Get(key), c.shadowStreamed[key])
 
-	var newlyDiffering []string
-	for key, source := range diffs {
-		if reported, ok := c.reportedShadowDiffs[key]; ok && reported == source {
-			continue
+		reported, wasReported := c.reportedShadowDiffs[key]
+		if wasReported && (!differs || reported != source) {
+			c.shadowDiffMetric.Delete(key, string(reported), unknownInstallMethod, unknownInstallMethod)
+			delete(c.reportedShadowDiffs, key)
 		}
-		c.shadowDiffMetric.Set(1, key, string(source), unknownInstallMethod)
-		newlyDiffering = append(newlyDiffering, fmt.Sprintf("%s (%s)", key, source))
-	}
-	for key, reported := range c.reportedShadowDiffs {
-		if source, ok := diffs[key]; !ok || source != reported {
-			c.shadowDiffMetric.Delete(key, string(reported), unknownInstallMethod)
+		if differs && (!wasReported || reported != source) {
+			c.shadowDiffMetric.Set(1, key, string(source), unknownInstallMethod, unknownInstallMethod)
+			c.reportedShadowDiffs[key] = source
+			newlyDiffering = append(newlyDiffering, fmt.Sprintf("%s (%s)", key, source))
 		}
 	}
-	c.reportedShadowDiffs = diffs
 
 	if len(newlyDiffering) > 0 {
 		slices.Sort(newlyDiffering)

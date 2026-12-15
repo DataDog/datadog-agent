@@ -336,16 +336,22 @@ type parsedTelemetry struct {
 	gauges []prometheus.Metric
 }
 
-// installMethod returns the tool that installed this Agent, or "" when unknown.
-func (ra *remoteAgentRegistry) installMethod() string {
+// coreLabels returns the labels of forwarded metrics to set to this Agent's value: its install info, when known.
+func (ra *remoteAgentRegistry) coreLabels() map[string]string {
+	labels := make(map[string]string, 2)
 	if info, err := installinfo.Get(ra.conf); err == nil {
-		return info.Tool
+		if info.Tool != "" {
+			labels[installMethodMetricTagName] = info.Tool
+		}
+		if info.InstallerVersion != "" {
+			labels[installMethodVersionMetricTagName] = info.InstallerVersion
+		}
 	}
-	return ""
+	return labels
 }
 
 // parsePromText parses the Prometheus text exposition a remote agent returned.
-func parsePromText(promText string, remoteAgentName, installMethod string, canonicalMetricHelp func(string) (string, bool)) (parsedTelemetry, bool) {
+func parsePromText(promText string, remoteAgentName string, coreLabels map[string]string, canonicalMetricHelp func(string) (string, bool)) (parsedTelemetry, bool) {
 	var out parsedTelemetry
 
 	parser := expfmt.NewTextParser(model.LegacyValidation)
@@ -373,7 +379,7 @@ func parsePromText(promText string, remoteAgentName, installMethod string, canon
 				continue
 			}
 
-			labelNames, labelValues := canonicalMetricLabels(metric.Label, remoteAgentName, installMethod)
+			labelNames, labelValues := canonicalMetricLabels(metric.Label, remoteAgentName, coreLabels)
 
 			switch *mf.Type {
 			case dto.MetricType_COUNTER:
@@ -469,7 +475,7 @@ func (ra *remoteAgentRegistry) scrapeAndObserve(agentFilter func(remoteagentregi
 	client := func(ctx context.Context, remoteAgent *remoteAgentClient, opts ...grpc.CallOption) (*pb.GetTelemetryResponse, error) {
 		return remoteAgent.GetTelemetry(ctx, &pb.GetTelemetryRequest{}, opts...)
 	}
-	installMethod := ra.installMethod()
+	coreLabels := ra.coreLabels()
 	processor := func(details remoteagentregistry.RegisteredAgent, resp *pb.GetTelemetryResponse, err error) telemetryScrape {
 		if err != nil {
 			log.Warnf("Failed to collect telemetry metrics from remoteAgent %v: %v", details.SanitizedDisplayName, err)
@@ -480,7 +486,7 @@ func (ra *remoteAgentRegistry) scrapeAndObserve(agentFilter func(remoteagentregi
 			// Nothing to report, but the process answered.
 			return telemetryScrape{identity: remoteAgentIdentity(details), ok: true}
 		}
-		parsed, parsedOK := parsePromText(promText.PromText, details.SanitizedDisplayName, installMethod, ra.telemetry.CanonicalMetricHelp)
+		parsed, parsedOK := parsePromText(promText.PromText, details.SanitizedDisplayName, coreLabels, ra.telemetry.CanonicalMetricHelp)
 		if !parsedOK {
 			return telemetryScrape{}
 		}
@@ -602,7 +608,7 @@ func (ra *remoteAgentRegistry) primeTelemetryBaselineOnce(sessionID string) bool
 
 	var series []observedSeries
 	if promText, isPromText := resp.Payload.(*pb.GetTelemetryResponse_PromText); isPromText {
-		parsed, ok := parsePromText(promText.PromText, agent.SanitizedDisplayName, ra.installMethod(), ra.telemetry.CanonicalMetricHelp)
+		parsed, ok := parsePromText(promText.PromText, agent.SanitizedDisplayName, ra.coreLabels(), ra.telemetry.CanonicalMetricHelp)
 		if !ok {
 			return false
 		}

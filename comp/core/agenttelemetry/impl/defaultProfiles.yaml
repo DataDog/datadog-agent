@@ -871,11 +871,13 @@ profiles:
           - setting
           - local_source
           - install_method
+          - install_method_version
       # A DD_* env var set on the remote Agent, which config streaming ignores.
       - name: configstream_consumer.ignored_env_vars
         preserve_tags:
           - setting
           - install_method
+          - install_method_version
   schedule:
     start_after: 300
     iterations: 0

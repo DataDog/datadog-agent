@@ -64,7 +64,8 @@ const (
 	ipcPollInterval = 2 * time.Second
 )
 
-// unknownInstallMethod is the gauges' install_method, which the core Agent fills in when it forwards them.
+// unknownInstallMethod is the gauges' install_method and install_method_version, which the core Agent fills in when
+// it forwards them.
 const unknownInstallMethod = "unknown"
 
 // shadowIPCTimeout bounds each round of the shadow consumer's IPC certificate wait, so it logs once a day.
@@ -691,7 +692,7 @@ func (c *consumer) handleConfigEvent(event *pb.ConfigEvent) error {
 			c.markReady()
 			// Warn once the first snapshot has landed, so the message follows the streaming logs.
 			for _, key := range configstreambootstrap.ReportIgnoredEnvVars(c.params.ClientName) {
-				c.ignoredEnvVars.Set(1, key, unknownInstallMethod)
+				c.ignoredEnvVars.Set(1, key, unknownInstallMethod, unknownInstallMethod)
 			}
 		}
 	case *pb.ConfigEvent_Update:
@@ -717,7 +718,7 @@ func (c *consumer) handleShadowEvent(event *pb.ConfigEvent) error {
 		c.lastSeqID.Store(e.Snapshot.SequenceId)
 		c.lastSeqIDMetric.Set(float64(e.Snapshot.SequenceId))
 		c.markReady()
-		c.compareShadow()
+		c.compareShadow(nil)
 	case *pb.ConfigEvent_Update:
 		if e.Update.SequenceId <= c.lastSeqID.Load() {
 			c.droppedStaleUpdates.Inc()
@@ -732,7 +733,7 @@ func (c *consumer) handleShadowEvent(event *pb.ConfigEvent) error {
 		c.applyShadowUpdate(e.Update)
 		c.lastSeqID.Store(e.Update.SequenceId)
 		c.lastSeqIDMetric.Set(float64(e.Update.SequenceId))
-		c.compareShadow()
+		c.compareShadow([]string{e.Update.Setting.Key})
 	default:
 		return fmt.Errorf("unknown event type: %T", event.Event)
 	}
@@ -917,13 +918,13 @@ func (c *consumer) initMetrics() {
 	c.ignoredEnvVars = c.telemetry.NewGauge(
 		"configstream_consumer",
 		"ignored_env_vars",
-		[]string{"setting", "install_method"},
+		[]string{"setting", "install_method", "install_method_version"},
 		"Settings set by a DD_* env var on this process, which config streaming ignores",
 	)
 	c.shadowDiffMetric = c.telemetry.NewGauge(
 		"configstream_consumer",
 		"shadow_config_diffs",
-		[]string{"setting", "local_source", "install_method"},
+		[]string{"setting", "local_source", "install_method", "install_method_version"},
 		"Settings set on this process to a different value than the core Agent's",
 	)
 }

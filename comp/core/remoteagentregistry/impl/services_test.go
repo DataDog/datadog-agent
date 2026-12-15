@@ -477,7 +477,7 @@ func TestGetTelemetryAuthoritativeEmitter(t *testing.T) {
 			{Name: proto.String("status"), Value: proto.String("ok")},
 		}
 
-		labelNames, labelValues := canonicalMetricLabels(incoming, "registered-agent", "")
+		labelNames, labelValues := canonicalMetricLabels(incoming, "registered-agent", nil)
 		require.Equal(t, []string{emitterMetricTagName, "source", "status"}, labelNames)
 		require.Equal(t, []string{"registered-agent", "remote", "ok"}, labelValues)
 	})
@@ -523,11 +523,12 @@ authoritative_emitter_metric{` + testCase.labels + `} 1
 func TestCanonicalMetricLabelsKeepsTheRemoteInstallMethodWhenTheCoreAgentDoesNotKnowIt(t *testing.T) {
 	incoming := []*io_prometheus_client.LabelPair{
 		{Name: proto.String("install_method"), Value: proto.String("unknown")},
+		{Name: proto.String("install_method_version"), Value: proto.String("unknown")},
 		{Name: proto.String("setting"), Value: proto.String("log_level")},
 	}
 
-	_, labelValues := canonicalMetricLabels(incoming, "registered-agent", "")
-	require.Equal(t, []string{"registered-agent", "unknown", "log_level"}, labelValues)
+	_, labelValues := canonicalMetricLabels(incoming, "registered-agent", nil)
+	require.Equal(t, []string{"registered-agent", "unknown", "unknown", "log_level"}, labelValues)
 }
 
 func TestGetTelemetryReportsTheCoreAgentInstallMethod(t *testing.T) {
@@ -542,7 +543,7 @@ func TestGetTelemetryReportsTheCoreAgentInstallMethod(t *testing.T) {
 
 	promText := `# HELP install_method_metric A remotely emitted metric
 # TYPE install_method_metric gauge
-install_method_metric{install_method="docker",setting="log_level"} 1
+install_method_metric{install_method="docker",install_method_version="docker",setting="log_level"} 1
 `
 	_ = buildAndRegisterRemoteAgent(t, ipcComp, provides.Comp, "registered-flavor", "Registered Agent", "123",
 		withTelemetryProvider(promText),
@@ -557,7 +558,7 @@ install_method_metric{install_method="docker",setting="log_level"} 1
 	for _, label := range metricFamily.GetMetric()[0].GetLabel() {
 		labels[label.GetName()] = label.GetValue()
 	}
-	require.Equal(t, map[string]string{emitterMetricTagName: "registered-agent", "install_method": "helm", "setting": "log_level"}, labels)
+	require.Equal(t, map[string]string{emitterMetricTagName: "registered-agent", "install_method": "helm", "install_method_version": "datadog-3.279.2", "setting": "log_level"}, labels)
 }
 
 func TestRegistrationRejectsEmptyDisplayName(t *testing.T) {

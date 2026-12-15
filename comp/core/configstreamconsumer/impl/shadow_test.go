@@ -136,10 +136,10 @@ func TestCompareShadowFollowsTheStream(t *testing.T) {
 	c, tel := newMetricsTestConsumer(t, "trace-agent")
 	update := func(s *pb.ConfigSetting) {
 		c.applyShadowUpdate(&pb.ConfigUpdate{Setting: s})
-		c.compareShadow()
+		c.compareShadow([]string{s.Key})
 	}
 	c.applyShadowSnapshot(coreSnapshot(t, setting(port, structpb.NewNumberValue(8126), pkgconfigmodel.SourceDefault)))
-	c.compareShadow()
+	c.compareShadow(nil)
 	require.Equal(t, map[string]pkgconfigmodel.Source{port: pkgconfigmodel.SourceEnvVar}, reported(c, port, sampler))
 
 	// The core Agent catches up on the port, and drops the sampler, which falls back to its default.
@@ -171,7 +171,7 @@ func TestCompareShadowSkipsSourcesStreamingKeeps(t *testing.T) {
 		setting("apm_config.enable_rare_sampler", structpb.NewBoolValue(false), pkgconfigmodel.SourceDefault),
 		setting("runtime_security_config.enabled", structpb.NewBoolValue(false), pkgconfigmodel.SourceDefault),
 	))
-	c.compareShadow()
+	c.compareShadow(nil)
 
 	require.Equal(t, map[string]pkgconfigmodel.Source{
 		"site":                     pkgconfigmodel.SourceFile,
@@ -183,7 +183,7 @@ func TestCompareShadowSkipsSourcesStreamingKeeps(t *testing.T) {
 	require.NoError(t, err)
 	for _, m := range metrics {
 		if m.Tags()["setting"] == "apm_config.receiver_port" {
-			require.Equal(t, map[string]string{"setting": "apm_config.receiver_port", "local_source": "fleet-policies", "install_method": "unknown"}, m.Tags())
+			require.Equal(t, map[string]string{"setting": "apm_config.receiver_port", "local_source": "fleet-policies", "install_method": "unknown", "install_method_version": "unknown"}, m.Tags())
 		}
 	}
 }
@@ -195,12 +195,12 @@ func TestShadowWarningNamesSettingsAndSourcesButNeverValues(t *testing.T) {
 	recorder := recordWarnings(t, c)
 	c.applyShadowSnapshot(coreSnapshot(t, setting("hostname", structpb.NewStringValue("core-only-hostname"), pkgconfigmodel.SourceFile)))
 
-	c.compareShadow()
+	c.compareShadow(nil)
 	require.Equal(t, []string{
 		"configstreamconsumer[trace-agent]: these settings are set to different values on this process and on the core Agent, whose value config streaming would apply: hostname (environment-variable)",
 	}, recorder.warnings)
 
 	// The same mismatches don't warn again.
-	c.compareShadow()
+	c.compareShadow(nil)
 	require.Len(t, recorder.warnings, 1)
 }

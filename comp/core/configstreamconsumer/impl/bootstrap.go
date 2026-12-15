@@ -15,6 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/configstreambootstrap"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 const (
@@ -80,7 +81,11 @@ func envBool(envVar string) (value, ok bool) {
 		return false, false
 	}
 	value, err := strconv.ParseBool(raw)
-	return value, err == nil
+	if err != nil {
+		pkglog.Warnf("configstreamconsumer: ignoring %s=%q, which is not a boolean", envVar, raw)
+		return false, false
+	}
+	return value, true
 }
 
 // readSettings overlays values from datadog.yaml onto a subset of the global config (defaults+env).
