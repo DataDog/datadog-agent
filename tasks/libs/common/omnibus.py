@@ -100,6 +100,8 @@ OS_SPECIFIC_ENV_PASSTHROUGH = {
         'RPM_SIGNING_PASSPHRASE': 'Used to sign packages',
     },
     'darwin': {
+        'MACOS_BAKED_INSTALL_DIR': 'Throwaway experiment: versioned install directory baked into the build',
+        'MACOS_PKG_INSTALL_LOCATION': 'Throwaway experiment: pkg install location',
         'AWS_SHARED_CREDENTIALS_FILE': 'Path to the CI Identities-populated AWS credentials file, read by Omnibus for S3 cache access',
         'APPLE_ACCOUNT': 'Apple developer account used for notarization',
         'NOTARIZATION_ATTEMPTS': 'Number of retries for notarization steps',

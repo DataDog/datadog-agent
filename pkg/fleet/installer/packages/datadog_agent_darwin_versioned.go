@@ -151,12 +151,18 @@ func useVersionedTree(ctx HookContext, layout dmgLayout, stable string) error {
 	if err := copyTree(filepath.Join(stable, "etc"), layout.confDir(), false); err != nil {
 		log.Warnf("could not seed %s: %v", layout.confDir(), err)
 	}
+	src := filepath.Join(stable, layout.appName())
+	if _, err := os.Stat(src); err != nil {
+		// macOS Installer relocates the bundle to an existing copy with the same identifier.
+		log.Warnf("no application in %s, leaving %s as it is: %v", stable, layout.applicationsDir, err)
+		return nil
+	}
 	stopGUI(ctx, layout)
 	app := filepath.Join(layout.applicationsDir, layout.appName())
 	if err := os.RemoveAll(app); err != nil {
 		return err
 	}
-	if out, err := hostCommand(ctx, "/usr/bin/ditto", filepath.Join(stable, layout.appName()), app); err != nil {
+	if out, err := hostCommand(ctx, "/usr/bin/ditto", src, app); err != nil {
 		return fmt.Errorf("failed to copy the application: %w: %s", err, out)
 	}
 	return nil
