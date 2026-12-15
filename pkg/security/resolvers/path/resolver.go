@@ -81,6 +81,10 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 		return pathStr, "", model.MountSourceUnknown, model.MountOriginUnknown, err
 	}
 
+	return r.resolveFullFilePathWithDentry(pathStr, e, pidCtx)
+}
+
+func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFields, pidCtx *model.PIDContext) (string, string, model.MountSource, model.MountOrigin, error) {
 	if e.IsFileless() {
 		return pathStr, "", model.MountSourceMountID, model.MountOriginEvent, nil
 	}
@@ -101,19 +105,24 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 		return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
 	}
 
-	staleReason := r.staleMountReason(e, pidCtx.Pid, pathStr, rootPath)
-	if staleReason != "" && r.dentryResolver != nil && !e.HasHardLinks() {
-		r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
-		if freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, true, fileCaller(e)); dentryErr == nil && len(freshPath) > 0 {
-			pathStr = freshPath
-			staleReason = r.staleMountReason(e, pidCtx.Pid, pathStr, rootPath)
-		}
-	}
+	mnt, _, _, _ := r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
+	staleReason := staleMountReason(e, mnt, pathStr, rootPath)
 	if staleReason != "" {
-		if recorder, ok := r.mountResolver.(interface{ RecordStaleEviction(string) }); ok {
-			recorder.RecordStaleEviction(staleReason)
+		replaced, syncErr := r.mountResolver.SyncMountIfStale(e.MountID, pidCtx.Pid, staleReason)
+		if replaced && r.dentryResolver != nil {
+			r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
 		}
-		_ = r.mountResolver.Delete(e.MountID, 0)
+		if syncErr != nil {
+			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount re-resolution failed for dentry %q (mount_id=%d, pid=%d, reason=%s): %w", pathStr, e.MountID, pidCtx.Pid, staleReason, syncErr)}
+		}
+		if r.dentryResolver != nil {
+			if freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, replaced && !e.HasHardLinks(), fileCaller(e)); dentryErr == nil && len(freshPath) > 0 {
+				if !replaced && freshPath != pathStr {
+					r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
+				}
+				pathStr = freshPath
+			}
+		}
 		mountPath, source, origin, err = r.mountResolver.ResolveMountPath(e.MountID, pidCtx.Pid)
 		if err != nil {
 			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount path re-resolution failed for dentry %q (mount_id=%d, pid=%d): %w", pathStr, e.MountID, pidCtx.Pid, err)}
@@ -122,8 +131,9 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 		if err != nil {
 			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root re-resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
 		}
-		if r.isStaleMount(e, pidCtx.Pid, pathStr, rootPath) {
-			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry %q is inconsistent with mount %q (root=%q, mount_id=%d, pid=%d)", pathStr, mountPath, rootPath, e.MountID, pidCtx.Pid)}
+		mnt, _, _, _ = r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
+		if postSyncReason := staleMountReason(e, mnt, pathStr, rootPath); postSyncReason != "" {
+			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry %q is inconsistent with mount %q (root=%q, mount_id=%d, pid=%d, reason=%s)", pathStr, mountPath, rootPath, e.MountID, pidCtx.Pid, postSyncReason)}
 		}
 	}
 
@@ -141,16 +151,26 @@ func (r *Resolver) ResolveFullFilePath(e *model.FileFields, pidCtx *model.PIDCon
 	return pathStr, mountPath, source, origin, nil
 }
 
-func (r *Resolver) staleMountReason(e *model.FileFields, pid uint32, pathStr, rootPath string) string {
-	if !isPathConsistentWithMountRoot(pathStr, rootPath) {
+func staleMountReason(e *model.FileFields, mnt *model.Mount, pathStr, rootPath string) string {
+	if mnt == nil {
+		return ""
+	}
+	inUpper := e.IsInUpperLayer() || e.InUpperLayer
+	if inUpper && mnt.FSType != "" && mnt.FSType != "overlay" {
+		return mount.StaleMountReasonUpperLayerMismatch
+	}
+	if !inUpper && e.Device != 0 && mnt.Device != 0 && mount.IsReliableDeviceFSType(mnt.FSType) && e.Device != mnt.Device {
+		return mount.StaleMountReasonDeviceMismatch
+	}
+	if mount.IsReliableRootFSType(mnt.FSType) && !isPathConsistentWithMountRoot(pathStr, rootPath) {
 		return mount.StaleMountReasonRootMismatch
 	}
-	if e.IsInUpperLayer() || e.InUpperLayer {
-		if mnt, _, _, mntErr := r.mountResolver.ResolveMount(e.MountID, pid); mntErr == nil && mnt != nil && mnt.FSType != "" && mnt.FSType != "overlay" {
-			return mount.StaleMountReasonUpperLayerMismatch
-		}
-	}
 	return ""
+}
+
+func (r *Resolver) staleMountReason(e *model.FileFields, pid uint32, pathStr, rootPath string) string {
+	mnt, _, _, _ := r.mountResolver.ResolveMount(e.MountID, pid)
+	return staleMountReason(e, mnt, pathStr, rootPath)
 }
 
 func (r *Resolver) isStaleMount(e *model.FileFields, pid uint32, pathStr, rootPath string) bool {
@@ -162,6 +182,7 @@ func isPathConsistentWithMountRoot(pathStr, rootPath string) bool {
 }
 
 func trimMountRoot(pathStr, rootPath string) string {
+	rootPath = mount.CleanMountRoot(rootPath)
 	if rootPath != "/" && rootPath != "" {
 		if pathStr == rootPath {
 			return "/"
