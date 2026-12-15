@@ -1,0 +1,6 @@
+{
+  "libgcrypt": "gcrypt",
+  "libgpg-error": "gpg-error",
+  "python3": "cpython",
+  "sqlite": "sqlite3"
+}

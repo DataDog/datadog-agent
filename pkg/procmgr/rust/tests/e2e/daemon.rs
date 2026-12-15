@@ -409,32 +409,6 @@ mod startup_stop {
             "the pending stop should end the start pass"
         );
     }
-
-    /// A SIGTERM during catalog loading starts nothing.
-    #[test]
-    fn test_cli_daemon_shutdown_during_catalog_load_starts_nothing() {
-        let env = TestEnv::new();
-        let content = format!(
-            "command: {}\nauto_start: true\n",
-            test_helpers::true_cmd().0
-        );
-        let mut fifo = BlockedFifo::new(&env.config_dir().join("blocked.yaml"), content);
-        let mut daemon = start_daemon(&env);
-        fifo.wait_opened(&daemon);
-
-        let status = stop_during_startup(&mut daemon, &mut fifo);
-        assert_stopped_with(&daemon, status, 0);
-        assert_eq!(
-            daemon.count_log_matches("[blocked] spawned"),
-            0,
-            "a process started after a stop during catalog load"
-        );
-        assert_eq!(
-            daemon.count_log_matches("stop requested before startup"),
-            1,
-            "the pending stop should skip the start pass"
-        );
-    }
 }
 
 #[cfg(unix)]

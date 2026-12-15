@@ -101,7 +101,7 @@ func lastSBOM() ([]byte, error) {
 // ProvideFlare adds the host SBOM of the last scan that the scanner's queue
 // ran, at startup or on the hourly refresh, or returns the error of that scan
 // or of the encoding of its SBOM. Before the first one ends, it scans the
-// host, for up to 10 seconds.
+// host, for up to 10 seconds, where the build has a host collector.
 func (p *FlareProvider) ProvideFlare(ctx context.Context, fb flaretypes.FlareBuilder) error {
 	if !p.Config.GetBool("sbom.host.enabled") {
 		return nil
@@ -124,7 +124,11 @@ func (p *FlareProvider) ProvideFlare(ctx context.Context, fb flaretypes.FlareBui
 	defer cancel()
 
 	scanRequest := NewHostScanRequest()
-	scanResult := globalScanner.PerformScan(ctx, scanRequest, globalScanner.GetCollector(scanRequest.Collector()))
+	collector := globalScanner.GetCollector(scanRequest.Collector())
+	if collector == nil {
+		return nil
+	}
+	scanResult := globalScanner.PerformScan(ctx, scanRequest, collector)
 	if scanResult.Error != nil {
 		return scanResult.Error
 	}
