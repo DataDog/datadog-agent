@@ -61,7 +61,6 @@ type dataObservabilityQueryResult struct {
 	Error    *string  `json:"error"`
 
 	startedAt   time.Time
-	columnTypes []*sql.ColumnType
 	rowsSize    int
 	encodingErr error
 }
@@ -517,12 +516,12 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 	if len(result.Columns) == 0 {
 		return result, errors.New("Query returned no result set — only SELECT statements are supported")
 	}
-	result.columnTypes, err = rows.ColumnTypes()
+	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
 		return result, err
 	}
 	// The drivers can create cursor or object handles for these columns while fetching rows.
-	for _, column := range result.columnTypes {
+	for _, column := range columnTypes {
 		switch typ := column.DatabaseTypeName(); typ {
 		case "OBJECT", "SYS_REFCURSOR", "REFCURSOR":
 			return result, fmt.Errorf("unsupported Oracle result column %q of type %s", column.Name(), typ)
@@ -568,14 +567,17 @@ func (c *Check) executeDataObservabilityQuery(ctx context.Context, query config.
 				if err != nil {
 					return result, err
 				}
-				values[i] = value
 			}
-			valueSize, err := dataObservabilityJSONValueSize(value, result.columnTypes[i].DatabaseTypeName())
+			if bytes, ok := value.([]byte); ok && len(bytes) > dataObservabilityMaxResultBytes {
+				return result, errDataObservabilityResultTooLarge
+			}
+			normalized, valueSize, err := normalizeAndSizeDataObservabilityValue(value, columnTypes[i].DatabaseTypeName())
 			if err != nil {
 				result.encodingErr = err
 				result.Rows = [][]any{}
 				return result, rows.Err()
 			}
+			values[i] = normalized
 			rowSize += valueSize
 		}
 		if rowSize > remaining {
@@ -741,22 +743,6 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 		return payload, nil
 	}
 
-	rows := make([][]any, len(e.Rows))
-	for i, row := range e.Rows {
-		rows[i] = make([]any, len(row))
-		for j, value := range row {
-			var databaseType string
-			if j < len(e.columnTypes) {
-				databaseType = e.columnTypes[j].DatabaseTypeName()
-			}
-			normalized, err := normalizeDataObservabilityValue(value, databaseType)
-			if err != nil {
-				return nil, err
-			}
-			rows[i][j] = normalized
-		}
-	}
-	e.Rows = rows
 	payload, err = json.Marshal(e)
 	if len(payload) > dataObservabilityMaxResultBytes {
 		return nil, errDataObservabilityResultTooLarge
@@ -764,19 +750,16 @@ func (e dataObservabilityEvent) marshal() ([]byte, error) {
 	return payload, err
 }
 
-func dataObservabilityJSONValueSize(value any, databaseType string) (int, error) {
-	if v, ok := value.([]byte); ok && len(v) > dataObservabilityMaxResultBytes {
-		return len(v), nil
-	}
+func normalizeAndSizeDataObservabilityValue(value any, databaseType string) (any, int, error) {
 	normalized, err := normalizeDataObservabilityValue(value, databaseType)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	if v, ok := normalized.(string); ok {
-		return dataObservabilityJSONStringSize(v), nil
+		return normalized, dataObservabilityJSONStringSize(v), nil
 	}
 	encoded, err := json.Marshal(normalized)
-	return len(encoded), err
+	return normalized, len(encoded), err
 }
 
 func dataObservabilityJSONStringSize(value string) int {

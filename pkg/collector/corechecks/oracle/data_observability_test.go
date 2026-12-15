@@ -311,7 +311,7 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 		{"utc offset", "TIMESTAMP WITH TIME ZONE", timestamp.UTC(), "2026-01-02T08:04:05.123456+00:00"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := normalizeDataObservabilityValue(tt.value, tt.databaseType)
+			got, size, err := normalizeAndSizeDataObservabilityValue(tt.value, tt.databaseType)
 			require.NoError(t, err)
 			encoded, err := json.Marshal(got)
 			require.NoError(t, err)
@@ -320,8 +320,6 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 			} else {
 				assert.Equal(t, tt.want, got)
 			}
-			size, err := dataObservabilityJSONValueSize(tt.value, tt.databaseType)
-			require.NoError(t, err)
 			assert.Len(t, encoded, size)
 		})
 	}
@@ -329,7 +327,7 @@ func TestNormalizeDataObservabilityValues(t *testing.T) {
 		[]byte{0xff}, godror.Number("invalid"), godror.Number("."), godror.Number("-.e1"), godror.Number("+."),
 		time.Second, struct{ Value string }{"object"},
 	} {
-		_, err := normalizeDataObservabilityValue(value, "")
+		_, _, err := normalizeAndSizeDataObservabilityValue(value, "")
 		require.Error(t, err)
 	}
 }
@@ -444,12 +442,16 @@ func TestDataObservabilityEmissionFailureCompletesAndContinues(t *testing.T) {
 	require.NoError(t, err)
 	c.dataObservabilityEmitter = func(due dataObservabilityDueQuery, result dataObservabilityQueryResult) {
 		assert.Equal(t, clk.Now(), due.scheduledQuery.lastExecution)
+		if due.scheduledQuery.query.MonitorID == queries[0].MonitorID {
+			assert.Empty(t, result.Rows)
+			assert.Zero(t, result.RowCount)
+		}
 		clk.Add(2 * time.Second)
 		emit(due, result)
 	}
 	expectDataObservabilityConnection(dbMock, "SALES")
-	dbMock.ExpectQuery(queries[0].Query).WillReturnRows(sqlmock.NewRows([]string{"BAD_BYTES"}).AddRow([]byte{0xff}).AddRow(nil).
-		RowError(1, errors.New("fetched after an encoding failure"))).RowsWillBeClosed()
+	dbMock.ExpectQuery(queries[0].Query).WillReturnRows(sqlmock.NewRows([]string{"BAD_BYTES"}).AddRow([]byte("valid")).AddRow([]byte{0xff}).AddRow(nil).
+		RowError(2, errors.New("fetched after an encoding failure"))).RowsWillBeClosed()
 	dbMock.ExpectQuery(queries[1].Query).WillReturnRows(sqlmock.NewRows([]string{"N"}).AddRow(1))
 	require.NoError(t, c.collectDataObservability(context.Background()))
 	require.NoError(t, c.collectDataObservability(context.Background()))
@@ -674,7 +676,7 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 		wantLen int
 	}{
 		{"empty", sqlmock.NewRows([]string{"N"}), nil, "", 0},
-		{"values", sqlmock.NewRows([]string{"N", "TEXT", "BYTES", "NULL", "DATE"}).AddRow(42, "value", []byte{1, 2}, nil, time.Unix(0, 0)), nil, "", 1},
+		{"values", sqlmock.NewRows([]string{"N", "TEXT", "BYTES", "NULL", "DATE"}).AddRow(42, "value", []byte{1, 2}, nil, time.Unix(0, 0).UTC()), nil, "", 1},
 		{"no result set", sqlmock.NewRows(nil), nil, "only SELECT statements are supported", 0},
 		{"object column", sqlmock.NewRowsWithColumnDefinition(
 			sqlmock.NewColumn("N").OfType("NUMBER", 0),
@@ -717,7 +719,7 @@ func TestDataObservabilityQueryResults(t *testing.T) {
 			assert.Equal(t, tt.wantLen, result.RowCount)
 			assert.NotNil(t, result.Rows)
 			if tt.name == "values" {
-				assert.Equal(t, []any{int64(42), "value", []byte{1, 2}, nil, time.Unix(0, 0)}, result.Rows[0])
+				assert.Equal(t, []any{int64(42), "value", "\x01\x02", nil, "1970-01-01T00:00:00"}, result.Rows[0])
 			}
 		})
 	}
@@ -755,8 +757,13 @@ func TestDataObservabilityResultSizeLimit(t *testing.T) {
 			return sqlmock.NewRows([]string{"VALUE"}).AddRow(strings.Repeat("a", limit-overhead-len(`[""]`)+1))
 		}},
 		{"stop fetching when escaped rows exceed budget", "error", func(int) *sqlmock.Rows {
-			value := strings.Repeat("<", 1_700_000)
+			value := []byte(strings.Repeat("<", 1_700_000))
 			return sqlmock.NewRows([]string{"VALUE"}).AddRow(value).AddRow(value).AddRow("unused").RowError(2, errors.New("fetched beyond the byte limit"))
+		}},
+		{"oversized bytes rejected before UTF-8 validation", "error", func(int) *sqlmock.Rows {
+			value := make([]byte, limit+1)
+			value[0] = 0xff
+			return sqlmock.NewRows([]string{"VALUE"}).AddRow(value)
 		}},
 	} {
 		run := func(t *testing.T) {
