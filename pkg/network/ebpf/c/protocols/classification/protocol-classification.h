@@ -365,19 +365,14 @@ __maybe_unused static __always_inline void end_tls_hello_continuation(conn_tuple
     clear_tls_hello_continuation(normalized_tup);
 }
 
-// publish_carried_server_hello_tags publishes the cipher suite and group that a continued ServerHello carried.
-__maybe_unused static __always_inline void publish_carried_server_hello_tags(conn_tuple_t *normalized_tup, const tls_hello_resume_t *carried) {
-    tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-    if (tags) {
-        publish_tls_server_hello_tags(tags, carried);
-    }
-}
-
-// end_tls_hello_continuation_truncated ends a continued hello as truncated. A ServerHello publishes the cipher suite and
-// group read so far, as it does when the parse of a hello in one segment ends before supported_versions.
-__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, const tls_hello_resume_t *carried, bool server_hello) {
-    if (server_hello) {
-        publish_carried_server_hello_tags(normalized_tup, carried);
+// end_tls_hello_continuation_truncated ends a continued hello as truncated. A ServerHello group read in an earlier
+// continuation segment is published, as it is when the parse of a hello in one segment ends before supported_versions.
+__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, bool server_hello) {
+    if (server_hello && key_exchange_group != 0) {
+        tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
+        if (tags) {
+            tags->key_exchange_group = key_exchange_group;
+        }
     }
     end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED);
 }
@@ -422,20 +417,13 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
             }
         }
     }
-    // Without its state, the hello ends as truncated here, and a ServerHello publishes what it read.
     if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
-        if (!is_client_hello) {
-            publish_carried_server_hello_tags(&normalized_tup, &pending.resume);
-        }
         increment_telemetry_count(tls_hello_truncated);
         return;
     }
     protocol_stack_t *stack = __get_protocol_stack_if_exists(&normalized_tup);
     if (!stack) {
         bpf_map_delete_elem(&tls_hello_continuation, &normalized_tup);
-        if (!is_client_hello) {
-            publish_carried_server_hello_tags(&normalized_tup, &pending.resume);
-        }
         increment_telemetry_count(tls_hello_truncated);
         return;
     }
@@ -486,7 +474,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
     pending.segments++;
     if (seq_delta > 0 || pending.segments > TLS_HELLO_MAX_CONTINUATION_SEGMENTS) {
-        end_tls_hello_continuation_truncated(&normalized_tup, &pending.resume, server_hello);
+        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, server_hello);
         return;
     }
 
@@ -524,7 +512,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 break;
             }
             if (bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
-                end_tls_hello_continuation_truncated(&normalized_tup, &resume, server_hello);
+                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, server_hello);
                 return;
             }
             header_read = i + 1;
@@ -624,7 +612,6 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         pending.expected_seq += payload_length;
         next.server_hello = server_hello;
         next.key_exchange_group = found.key_exchange_group;
-        next.cipher_suite = resume.cipher_suite;
         pending.resume = next;
         bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
         return;
@@ -638,9 +625,11 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         tags = __get_tls_enhanced_tags(&normalized_tup);
     }
     if (tags && server_hello) {
-        // The cipher suite and the group were carried until now, and a malformed hello publishes neither.
-        resume.key_exchange_group = found.key_exchange_group;
-        publish_tls_server_hello_tags(tags, &resume);
+        // The first segment published the cipher suite, and the group if key_share was in it. A group read in a
+        // later segment was carried until now.
+        if (found.key_exchange_group != 0) {
+            tags->key_exchange_group = found.key_exchange_group;
+        }
         if (status == TLS_HELLO_PARSED) {
             tags->chosen_version = supported_versions_found ? found.chosen_version : TLS_VERSION12;
         }

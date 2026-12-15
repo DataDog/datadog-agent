@@ -255,12 +255,6 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	retryRequest := serverHelloWithExtensions(true, selectedVersion, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
 	keyShareFirstHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), selectedVersion)
 	keyShareFirstStart, _ := findHelloExtension(keyShareFirstHello, tlsHandshakeServerHello, tlsExtKeyShare)
-	// A key-share-first ServerHello whose supported_versions length runs past the end of the extensions, split inside
-	// the key share so that the malformed extension is only seen in the second segment
-	malformedKeyShareFirstHello := slices.Clone(keyShareFirstHello)
-	malformedSVStart, _ := findHelloExtension(malformedKeyShareFirstHello, tlsHandshakeServerHello, tlsExtSupportedVersions)
-	binary.BigEndian.PutUint16(malformedKeyShareFirstHello[malformedSVStart+2:], 0xfff0)
-	pqGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tls.X25519MLKEM768))
 	hrrNeverCompleted := slices.Concat(randomClientHello, retryRequest, randomClientHello, keyShareFirstHello[:keyShareFirstStart+600])
 	hrrNeverCompletedSplits := []int{
 		len(randomClientHello),
@@ -527,14 +521,6 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run:      rawClientHello(serverHelloRecord(true)),
 			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13}, cipherAbsent),
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
-		},
-		{
-			// As in one segment, a malformed hello publishes no tag: the cipher suite and the group read in the first
-			// segment are held until the second one shows the hello is malformed.
-			name:     "ServerHello-Malformed-In-Second-Segment",
-			run:      rawSplitClientHello(malformedKeyShareFirstHello, at(keyShareFirstStart+600)),
-			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, pqGroupTag}, cipherAbsent),
-			counters: []tlsTelemetryCounter{helloContinuedCounter, helloMalformedCounter},
 		},
 		{
 			name:     "ClientHello-Cipher-Suites-Longer-Than-Hello",
