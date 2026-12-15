@@ -133,11 +133,11 @@ func TestResourceCollectorMetadata(t *testing.T) {
 			manifestOnly(m)
 			m.IsGenericCollector = true
 		}),
-		builtin(orchestrator.K8sValidatingWebhookConfiguration, "ValidatingWebhookConfiguration", "admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sValidatingWebhookConfiguration, "ValidatingWebhookConfiguration", utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationVersion, utilTypes.ValidatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
 			manifestOnlyUnstable(m)
 			m.IsGenericCollector = true
 		}),
-		builtin(orchestrator.K8sMutatingWebhookConfiguration, "MutatingWebhookConfiguration", "admissionregistration.k8s.io", "v1", "mutatingwebhookconfigurations", func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sMutatingWebhookConfiguration, "MutatingWebhookConfiguration", utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationVersion, utilTypes.MutatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
 			manifestOnlyUnstable(m)
 			m.IsGenericCollector = true
 		}),
@@ -456,7 +456,7 @@ func TestResourceCollectors(t *testing.T) {
 		// The VPA transformer requires a target.
 		utilTypes.VpaName + "/" + utilTypes.VpaVersion: {object: &vpav1.VerticalPodAutoscaler{ObjectMeta: meta("vpa"), Spec: vpav1.VerticalPodAutoscalerSpec{TargetRef: &autoscalingv1.CrossVersionObjectReference{Kind: "Deployment", Name: "deploy"}}}, metadataType: &model.CollectorVerticalPodAutoscaler{}},
 		"endpointslices/v1":                            {object: endpointSlice},
-		"validatingwebhookconfigurations/v1": {
+		utilTypes.ValidatingWebhookConfigurationName + "/" + utilTypes.ValidatingWebhookConfigurationVersion: {
 			object: validatingWebhook,
 			manifest: map[string]interface{}{
 				"apiVersion": "admissionregistration.k8s.io/v1",
@@ -497,7 +497,7 @@ func TestResourceCollectors(t *testing.T) {
 				},
 			},
 		},
-		"mutatingwebhookconfigurations/v1": {
+		utilTypes.MutatingWebhookConfigurationName + "/" + utilTypes.MutatingWebhookConfigurationVersion: {
 			object: mutatingWebhook,
 			manifest: map[string]interface{}{
 				"apiVersion": "admissionregistration.k8s.io/v1",
