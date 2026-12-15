@@ -50,9 +50,15 @@ func NewECSFargateInstance(e aws.Environment, name string, option ...Option) (*f
 		namer := e.Namer.WithPrefix("fakeintake").WithPrefix(name)
 		opts := []pulumi.ResourceOption{pulumi.Parent(fi)}
 
-		port, err := fakeintake.NewRandomPort(&e, name, opts...)
-		if err != nil {
-			return err
+		var port pulumi.IntOutput
+		if params.Port != 0 {
+			port = pulumi.Int(params.Port).ToIntOutput()
+		} else {
+			var err error
+			port, err = fakeintake.NewRandomPort(&e, name, opts...)
+			if err != nil {
+				return err
+			}
 		}
 
 		apiKeyParam, err := ssm.NewParameter(e.Ctx(), namer.ResourceName("agent", "apikey"), &ssm.ParameterArgs{
