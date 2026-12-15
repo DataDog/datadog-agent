@@ -62,6 +62,7 @@
     <Compile Include="AgentVersionTests.cs" />
     <Compile Include="ConfigTrustSequenceTests.cs" />
     <Compile Include="ServiceStartupSequenceTests.cs" />
+    <Compile Include="SensitiveCustomActionDataTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

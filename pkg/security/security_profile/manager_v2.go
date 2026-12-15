@@ -199,6 +199,7 @@ type ManagerV2 struct {
 	sampleRefreshReceived *atomic.Uint64
 	sampleRefreshHits     *atomic.Uint64
 	sampleRefreshMisses   *atomic.Uint64
+	agentOpensSkipped     *atomic.Uint64
 
 	// Counters accumulated outside the SendStats path (ticker callbacks, tag
 	// resolution) and flushed once per SendStats cycle, like the other counters above.
@@ -216,6 +217,7 @@ type ManagerV2 struct {
 
 	containerFilters workloadfilter.FilterBundle
 	imageExcluder    *imageExcluder
+	agentWorkload    *agentWorkload
 
 	// excludedCgroupsMap holds host/systemd cgroup inodes the v2 syscall sampler must skip.
 	// The sampler samples every cgroup by default; userspace is the sole writer of exclusions.
@@ -374,6 +376,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		sampleRefreshReceived:       atomic.NewUint64(0),
 		sampleRefreshHits:           atomic.NewUint64(0),
 		sampleRefreshMisses:         atomic.NewUint64(0),
+		agentOpensSkipped:           atomic.NewUint64(0),
 		tagResolutionEventsDropped:  atomic.NewUint64(0),
 		tagResolutionCgroupsExpired: atomic.NewUint64(0),
 		tagResolutionCappedCgroup:   atomic.NewUint64(0),
@@ -383,6 +386,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		evictionNodesEvicted:        atomic.NewUint64(0),
 		containerFilters:            containerFilter,
 		imageExcluder:               imgExcluder,
+		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
 		sampleMaps:                  sampleMaps,
 		cooldownExpiries:            make(map[*activity_tree.NodeBase]*cooldownExpiry),
@@ -886,6 +890,15 @@ func (m *ManagerV2) ProcessEvent(event *model.Event) {
 	// Filter out events that are not in the configured V2 event types
 	eventType := profileEventType(event)
 	if !slices.Contains(m.config.RuntimeSecurity.SecurityProfileV2EventTypes, eventType) {
+		return
+	}
+
+	// The scanners of the Agent open the files of the host and of its
+	// containers, for SBOMs and compliance benchmarks. Their opens that reach
+	// system-probe only for profiling, which the rule engine skips as well,
+	// stay out of the profiles.
+	if eventType == model.FileOpenEventType && event.IsSavedByActivityDumps() && m.agentWorkload.Match(&event.ProcessContext.Process) {
+		m.agentOpensSkipped.Inc()
 		return
 	}
 
@@ -1459,6 +1472,11 @@ func (m *ManagerV2) SendStats() error {
 	}
 	if value := m.sampleRefreshMisses.Swap(0); value > 0 {
 		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2SampleRefreshMisses, int64(value), []string{}, 1.0); err != nil {
+			return err
+		}
+	}
+	if value := m.agentOpensSkipped.Swap(0); value > 0 {
+		if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2AgentOpensSkipped, int64(value), []string{}, 1.0); err != nil {
 			return err
 		}
 	}
@@ -2461,8 +2479,9 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	entry, ok := m.sampleCookieMap.Get(cookie)
 	if !ok {
-		// Cookie never registered, usually because the first EVENT_SYSCALLS was dropped. Nothing
-		// to refresh; the kernel entry self-heals by re-sampling once it goes stale or is evicted.
+		// Cookie never registered, usually because the first EVENT_SYSCALLS was dropped, or because
+		// the cookie came on an open of the Agent's scanners, which profiles skip. Nothing to
+		// refresh; the kernel entry self-heals by re-sampling once it goes stale or is evicted.
 		m.sampleRefreshMisses.Inc()
 		return
 	}

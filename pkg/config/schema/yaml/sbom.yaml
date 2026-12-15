@@ -191,6 +191,7 @@ properties:
     node_type: setting
     type: number
     default: 5
+    comment: The value is in seconds, and can be fractional.
   cache:
     node_type: section
     type: object
@@ -236,6 +237,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   container:
     node_type: section
     type: object
@@ -285,10 +287,12 @@ properties:
       base_backoff:
         node_type: setting
         type: string
+        format: duration
         default: 5m
       max_backoff:
         node_type: setting
         type: string
+        format: duration
         default: 1h
   sender_backoff_base:
     node_type: setting

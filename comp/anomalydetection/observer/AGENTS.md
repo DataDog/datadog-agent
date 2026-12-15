@@ -119,6 +119,7 @@ anomaly_detection:
     window: 30s
     anomaly_reordering_window: 0s
     late_anomaly_behavior: clamp # or ignore
+    scoring_algorithm: max_weight_saturation # or mean_saturation
     low_threshold: 0.030
     high_threshold: 0.060
     output:
@@ -331,6 +332,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 `metricDropHandle` so external metrics are dropped at the edge. `ObserveLog`
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
+
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
 
 ### Tag ownership and host identity
 
