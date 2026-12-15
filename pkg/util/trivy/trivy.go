@@ -413,7 +413,7 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 	}
 	trivyReport, fb, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
 	if err != nil {
-		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
+		return nil, err
 	}
 
 	hash, err := reportHash(trivyReport.Results, fb != noFallback)
