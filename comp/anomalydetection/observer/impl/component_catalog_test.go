@@ -265,11 +265,20 @@ anomaly_detection:
 	require.Len(t, pipeline.registrations, 1)
 }
 
-func TestSettingsFromAgentConfigLinearPipelineErrors(t *testing.T) {
+func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
+	level, err := pkglog.GetLogLevelSpec()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, "warn")
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
 	tests := []struct {
-		name string
-		yaml string
-		want string
+		name        string
+		yaml        string
+		want        string
+		wantEnabled bool
 	}{
 		{
 			name: "unknown top setting",
@@ -282,9 +291,10 @@ func TestSettingsFromAgentConfigLinearPipelineErrors(t *testing.T) {
 			want: "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
 		},
 		{
-			name: "both detectors",
-			yaml: "      scanmw:\n        min_points: 24\n      holt_residual:\n        warmup_points: 15\n",
-			want: "linear pipeline accepts at most one detector block",
+			name:        "both detectors with enabled true keeps linear active",
+			yaml:        "      enabled: true\n      scanmw:\n        min_points: 24\n      holt_residual:\n        warmup_points: 15\n",
+			want:        "linear pipeline accepts at most one detector block",
+			wantEnabled: true,
 		},
 		{
 			name: "unknown scanmw setting",
@@ -324,9 +334,28 @@ func TestSettingsFromAgentConfigLinearPipelineErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			output.Reset()
 			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    linear:\n"+tc.yaml)
-			_, err := settingsFromAgentConfig(defaultCatalog(), cfg)
-			require.EqualError(t, err, tc.want)
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			require.NotNil(t, settings.LinearPipeline)
+			require.Equal(t, tc.wantEnabled, settings.LinearPipeline.Enabled)
+			require.Nil(t, settings.LinearPipeline.ScanMW)
+			require.Nil(t, settings.LinearPipeline.HoltResidual)
+			require.InDelta(t, defaultLinearMinRelativeChange, settings.LinearPipeline.MinRelativeChange, 1e-12)
+
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			if tc.wantEnabled {
+				require.Len(t, pipeline.registrations, 2)
+				linear := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+				require.Equal(t, "linear_pipeline:scanmw", linear.Name())
+			} else {
+				require.Len(t, pipeline.registrations, 1)
+			}
+
+			pkglog.Flush()
+			require.Contains(t, output.String(), tc.want)
 		})
 	}
 }
@@ -473,7 +502,15 @@ anomaly_detection:
 	}
 }
 
-func TestSettingsFromAgentConfigStableDetectorErrors(t *testing.T) {
+func TestSettingsFromAgentConfigStableDetectorFallbackWarnings(t *testing.T) {
+	level, err := pkglog.GetLogLevelSpec()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, "warn")
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
 	tests := []struct {
 		name string
 		yaml string
@@ -509,9 +546,19 @@ func TestSettingsFromAgentConfigStableDetectorErrors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			output.Reset()
 			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    stable:\n"+test.yaml)
-			_, err := settingsFromAgentConfig(defaultCatalog(), cfg)
-			require.EqualError(t, err, test.want)
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			require.Nil(t, settings.StablePipeline)
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			require.Len(t, detectors, 1)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			stable := pipeline.registrations[0].detector.(*StablePipeline)
+			require.IsType(t, &ScanMWDetector{}, stable.detector)
+
+			pkglog.Flush()
+			require.Contains(t, output.String(), test.want)
 		})
 	}
 }

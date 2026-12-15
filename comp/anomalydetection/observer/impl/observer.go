@@ -373,12 +373,18 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 	settings.UseMetricPipeline = cfg.GetBool("anomaly_detection.metric_pipeline.enabled")
 	stableConfig, err := readStablePipelineConfig(cfg)
 	if err != nil {
-		return settings, err
+		logging.Warnf("invalid anomaly_detection.metric_pipeline.stable config, falling back to default ScanMW detector: %v", err)
+		stableConfig = nil
 	}
 	settings.StablePipeline = stableConfig
 	linearConfig, err := readLinearPipelineConfig(cfg)
 	if err != nil {
-		return settings, err
+		logging.Warnf("invalid anomaly_detection.metric_pipeline.linear config, falling back to default slope ScanMW detector: %v", err)
+		fallback := DefaultLinearPipelineConfig()
+		if cfg.IsConfigured("anomaly_detection.metric_pipeline.linear.enabled") {
+			fallback.Enabled = cfg.GetBool("anomaly_detection.metric_pipeline.linear.enabled")
+		}
+		linearConfig = &fallback
 	}
 	settings.LinearPipeline = linearConfig
 	if cfg.IsConfigured("anomaly_detection.metric_pipeline.anomaly_cutoff") {
