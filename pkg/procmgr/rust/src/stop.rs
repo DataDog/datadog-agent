@@ -345,7 +345,15 @@ fn bounded_on<T: Send + 'static>(
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
             Ok(result) => {
-                return stopped_or(state, lock_blocked(state), ticket, path, result, stop);
+                return stopped_or(
+                    state,
+                    lock_blocked(state),
+                    ticket,
+                    path,
+                    result,
+                    stop,
+                    spawn_named("fs-discard"),
+                );
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 free_entry(&mut lock_blocked(state));
@@ -360,7 +368,15 @@ fn bounded_on<T: Send + 'static>(
                 // A result sent since the last poll wins, and a dead reader is not marked.
                 match rx.try_recv() {
                     Ok(result) => {
-                        return stopped_or(state, table, ticket, path, result, stop);
+                        return stopped_or(
+                            state,
+                            table,
+                            ticket,
+                            path,
+                            result,
+                            stop,
+                            spawn_named("fs-discard"),
+                        );
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
                         free_entry(&mut table);
@@ -515,6 +531,7 @@ fn stopped_or<T: Send + 'static>(
     path: &Path,
     result: T,
     stop: &AtomicBool,
+    spawn: impl FnOnce(Job) -> io::Result<()>,
 ) -> io::Result<T> {
     table.reads.retain(|a| a.ticket != ticket);
     if stop.load(Ordering::SeqCst) {
@@ -522,7 +539,7 @@ fn stopped_or<T: Send + 'static>(
         let reserved = reserve_discard_locked(&mut table, &files);
         table.changed.notify_all();
         drop(table);
-        detach_with(state, files, result, reserved, spawn_named("fs-discard"));
+        detach_with(state, files, result, reserved, spawn);
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "stop requested, discarding the result",
@@ -763,6 +780,7 @@ mod tests {
             Path::new("/probe"),
             Closed(Arc::clone(&closed)),
             &AtomicBool::new(true),
+            |_job| panic!("a full table must not start a discard thread"),
         )
         .err()
         .unwrap();
@@ -845,6 +863,11 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+        wait_until(
+            state,
+            "the stopped read never released its slots".into(),
+            |table| table.reads.is_empty() && table.discards.is_empty(),
+        );
     }
 
     #[test]
@@ -1420,7 +1443,10 @@ mod tests {
     fn a_discard_whose_close_panics_still_releases_its_slot() {
         let state = table(0, 0);
         detach(&[Path::new("/discard")], PanicOnClose, state, |job| {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err(),
+                "closing PanicOnClose did not panic"
+            );
             Ok(())
         });
         assert_eq!(
