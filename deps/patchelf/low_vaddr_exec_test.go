@@ -63,10 +63,13 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 	}
 	defer f.Close()
 
-	var dynProg *elf.Prog
+	var firstLoad, phdrProg, dynProg *elf.Prog
 	for _, p := range f.Progs {
 		switch p.Type {
 		case elf.PT_LOAD:
+			if firstLoad == nil {
+				firstLoad = p
+			}
 			if p.Vaddr < origMin {
 				t.Errorf("PT_LOAD vaddr 0x%x < original min 0x%x", p.Vaddr, origMin)
 			}
@@ -74,9 +77,18 @@ func verifyPatchedBinary(t *testing.T, origMin uint64, patched, wantRpath string
 			if p.Flags&(elf.PF_W|elf.PF_X) == (elf.PF_W | elf.PF_X) {
 				t.Errorf("W+X PT_LOAD at 0x%x (%v)", p.Vaddr, p.Flags)
 			}
+		case elf.PT_PHDR:
+			phdrProg = p
 		case elf.PT_DYNAMIC:
 			dynProg = p
 		}
+	}
+	if firstLoad == nil {
+		t.Fatalf("missing PT_LOAD")
+	}
+	// Linux kernels < 5.18 require PT_PHDR to stay in the first PT_LOAD.
+	if phdrProg == nil || phdrProg.Vaddr < firstLoad.Vaddr || phdrProg.Vaddr+phdrProg.Memsz > firstLoad.Vaddr+firstLoad.Memsz {
+		t.Errorf("PT_PHDR (%+v) is not covered by first PT_LOAD [0x%x, 0x%x)", phdrProg, firstLoad.Vaddr, firstLoad.Vaddr+firstLoad.Memsz)
 	}
 	if dynProg == nil || dynProg.Memsz == 0 {
 		t.Fatalf("missing PT_DYNAMIC")

@@ -20,7 +20,7 @@ http_archive(
     build_file = "//deps/patchelf:patchelf.BUILD.bazel",
     patch_strip = 1,
     patches = [
-        "//deps/patchelf:0001-Avoid-vaddr-zero-and-relocating-SHT_NOBITS-in-execs.patch",
+        "//deps/patchelf:0001-Use-EOF-PT_LOAD-placement-for-ET_EXEC.patch",
     ],
     sha256 = "fac76a3c0b730e8d53ea1d10cd6015322d78c9900af91736f2cca51d5837b612",
     strip_prefix = "patchelf-{}".format(PATCHELF_VERSION),
