@@ -895,9 +895,11 @@ other:
 	value = "rotated"
 	_, err = resolver.RefreshNow()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"credential"}, requestedHandles)
+	assert.ElementsMatch(t, []string{"credential", "policy"}, requestedHandles)
 	assert.ElementsMatch(t, []string{
 		"private_action_runner.credentials.values.token.value",
+		"private_action_runner.credentials.values.token.allowed_actions.0",
+		"private_action_runner.credentials.values.token.allowed_http_domains.0",
 		"private_action_runner.credentials.values.token.with/dots.value",
 	}, changes)
 
@@ -915,10 +917,14 @@ func TestSecretMatchesAllowlistPrivateActionRunner(t *testing.T) {
 	}{
 		{"credential value", []string{"private_action_runner", "credentials", "values", "token", "value"}, true},
 		{"credential name with punctuation", []string{"private_action_runner", "credentials", "values", "token.with/dots", "value"}, true},
-		{"entire credential", []string{"private_action_runner", "credentials", "values", "token"}, false},
-		{"nested value", []string{"private_action_runner", "credentials", "values", "token", "nested", "value"}, false},
-		{"action policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_actions", "0"}, false},
-		{"domain policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_http_domains", "0"}, false},
+		{"credentials subtree", []string{"private_action_runner", "credentials"}, true},
+		{"entire credential", []string{"private_action_runner", "credentials", "values", "token"}, true},
+		{"nested value", []string{"private_action_runner", "credentials", "values", "token", "nested", "value"}, true},
+		{"action policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_actions", "0"}, true},
+		{"domain policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_http_domains", "0"}, true},
+		{"parent section", []string{"private_action_runner"}, false},
+		{"similar config section", []string{"private_action_runner", "credentials_other", "value"}, false},
+		{"dotted config section", []string{"private_action_runner.credentials", "value"}, false},
 		{"other config section", []string{"other", "credentials", "values", "token", "value"}, false},
 		{"prefixed config section", []string{"other", "private_action_runner", "credentials", "values", "token", "value"}, false},
 		{"identity key", []string{"private_action_runner", "private_key"}, false},

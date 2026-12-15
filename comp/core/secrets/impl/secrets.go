@@ -674,7 +674,7 @@ func (r *secretResolver) Resolve(data []byte, origin string, imageName string, k
 //
 // Why the difference? Integrations can restart to apply any secret change. The Agent cannot
 // partially restart, so we only notify for settings the code can update in-memory (currently
-// API/APP keys and PAR credential values).
+// API/APP keys and PAR credentials).
 //
 // To be noted: we send one notification per secret+origin unique pair.
 var (
@@ -694,8 +694,7 @@ var (
 	//   - "logs_config.additional_endpoints.url"
 	//   - ...
 	//
-	// Dot-separated patterns match the complete path; "*" matches one path
-	// component, including map keys containing dots or slashes.
+	// Dot-separated paths allow refresh for the named subtree.
 	//
 	// NOTE: Related feature to `AuthorizedConfigPathsCore` in `comp/api/api/def/component.go`
 	allowListPaths = []string{
@@ -707,7 +706,7 @@ var (
 		"debugger_additional_endpoints",
 		"debugger_diagnostics_additional_endpoints",
 		"symdb_additional_endpoints",
-		"private_action_runner.credentials.values.*.value",
+		"private_action_runner.credentials",
 	}
 )
 
@@ -726,9 +725,8 @@ func secretMatchesAllowlist(secretCtx secretContext) bool {
 			}
 			continue
 		}
-		if slices.EqualFunc(strings.Split(allowedKey, "."), secretCtx.path, func(pattern, element string) bool {
-			return pattern == "*" || pattern == element
-		}) {
+		allowedPath := strings.Split(allowedKey, ".")
+		if len(secretCtx.path) >= len(allowedPath) && slices.Equal(allowedPath, secretCtx.path[:len(allowedPath)]) {
 			return true
 		}
 	}
