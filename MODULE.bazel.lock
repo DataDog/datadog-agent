@@ -1134,8 +1134,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/models",
-          "sha256": "a1a01efa659a0725dc0dad4381afa4e4234d493371ab4d577e9aa0afbb688ecf",
-          "version": "v1.34.0"
+          "sha256": "519209efbc44ec5cc2b52a9974399ad9c2382005264be407ca2581174514e353",
+          "version": "v1.37.0"
         },
         {
           "importpath": "code.cloudfoundry.org/garden",
@@ -1154,8 +1154,8 @@
         },
         {
           "importpath": "github.com/Azure/azure-sdk-for-go/sdk/azcore",
-          "sha256": "78be1f3f34485fa17625cc993a16a5a63088097ee14a7f9b2455a92dffff268d",
-          "version": "v1.24.0"
+          "sha256": "ebad32ab04cbca8d65fb688e9f25f961f2aa44ba539723fd04f8872f236c4455",
+          "version": "v1.24.1"
         },
         {
           "importpath": "github.com/Azure/azure-sdk-for-go/sdk/azidentity",
@@ -1181,6 +1181,11 @@
           "importpath": "github.com/DataDog/agent-payload/v5",
           "sha256": "40021adfa6a1e2c90573dfa0dfbd3bb24f2acd5a9f6ba6348ee02300cec4c021",
           "version": "v5.0.217"
+        },
+        {
+          "importpath": "github.com/DataDog/datadog-api-client-go/v2",
+          "sha256": "5186fa4c61df3db903dbc499726736a0563a3d9a9adce118794459d5886ef19a",
+          "version": "v2.68.1-0.20261210211406-b98623aac068"
         },
         {
           "importpath": "github.com/DataDog/datadog-go/v5",
@@ -1296,6 +1301,11 @@
           "importpath": "github.com/DataDog/aptly",
           "sha256": "853af88c5a5dcb7e2387ec3e0b396b818816e1e1776bf07dfa1999bfd0550d79",
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
+        },
+        {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261215091602-54a39cc348ae"
         },
         {
           "importpath": "github.com/0intro/trivy-db",
@@ -2769,13 +2779,13 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/encryption",
-          "sha256": "7d0b43f4313a4cc1dbd58836a564070d028212f3ac0bb707c8366a1eebd91ecc",
-          "version": "v1.31.0"
+          "sha256": "d1ebbb497692aa3e9d427e219fbacf69bfa3393a42c40c05b8e0cd4b8ebb8b68",
+          "version": "v1.35.0"
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/format",
-          "sha256": "d5f8ccff83b24dd3a3b16af1469289cc3d2147b9bb741bc8011f348271310e64",
-          "version": "v1.22.0"
+          "sha256": "31df9a46b27e42d9290cc80535361280564b66ff1d2a92d3ad3b130d33a75b8c",
+          "version": "v1.24.0"
         },
         {
           "importpath": "code.cloudfoundry.org/cfhttp/v2",
@@ -2804,8 +2814,8 @@
         },
         {
           "importpath": "github.com/Azure/azure-sdk-for-go/sdk/internal",
-          "sha256": "45895e884464961f1237191af2daedfd89ab387023d916ba0552284327afb814",
-          "version": "v1.13.0"
+          "sha256": "341f8a1a70b6105bb6c914cac84a388bc8f7076573fc7f451b1138b29934ad50",
+          "version": "v1.13.1"
         },
         {
           "importpath": "github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8",
@@ -3565,7 +3575,7 @@
         {
           "importpath": "github.com/google/pprof",
           "sha256": "fd2f90bd81ea77110fb737e57bf73a6bb0d1a6d53bcdd90fdea9d26272c46ac3",
-          "version": "v0.0.0-20261118010117-084b33a85f63"
+          "version": "v0.0.0-20261207092506-5fc685c84086"
         },
         {
           "importpath": "github.com/google/s2a-go",
@@ -4911,6 +4921,21 @@
           "importpath": "github.com/zorkian/go-datadog-api",
           "sha256": "e5c43860b069446405bea74ac297bcb620799c830493caf745af8adb16c4fc8c",
           "version": "v2.30.0+incompatible"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/api/v3",
+          "sha256": "97856fea81c3e83a9084c23b3e88590e9cd6c0b4021b38dd4d3a63ebad5a975f",
+          "version": "v3.7.1"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/client/pkg/v3",
+          "sha256": "4bf074304513366fd2e546ca51c304a39e0a018beb225057ad27b12ad35cdedb",
+          "version": "v3.7.1"
+        },
+        {
+          "importpath": "go.etcd.io/etcd/client/v3",
+          "sha256": "3947aa98abf56e58ed169b95db80c568ae651b5a429768f82850104878d1ee81",
+          "version": "v3.7.1"
         },
         {
           "importpath": "go.opentelemetry.io/auto/sdk",

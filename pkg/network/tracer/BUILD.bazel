@@ -227,6 +227,7 @@ dd_agent_go_test(
         "tracer_quic_linux_test.go",
         "tracer_test.go",
         "tracer_tls_hello_linux_test.go",
+        "tracer_tls_record_version_linux_test.go",
         "tracer_tls_upgrade_linux_test.go",
         "tracer_windows_test.go",
         "utils_linux_test.go",
