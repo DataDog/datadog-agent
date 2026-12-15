@@ -594,9 +594,10 @@ mod captured_logs {
             if !self.enabled(record.metadata()) {
                 return;
             }
+            let message = record.args().to_string();
             CAPTURED.with(|captured| {
                 if let Some(records) = captured.borrow_mut().as_mut() {
-                    records.push((record.level(), record.args().to_string()));
+                    records.push((record.level(), message));
                 }
             });
         }

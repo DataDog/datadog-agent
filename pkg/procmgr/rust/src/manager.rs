@@ -434,7 +434,6 @@ impl ProcessManager {
         let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(256);
         let stopped_in_startup = self.start_until(&exit_tx, &mut shutdown).await;
         if stopped_in_startup {
-            self.shutting_down.store(true, Ordering::SeqCst);
             info!("stop requested during startup, not starting the remaining processes");
         }
         while !stopped_in_startup && self.supervisor_exit_code().is_none() {
