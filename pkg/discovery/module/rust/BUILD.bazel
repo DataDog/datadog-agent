@@ -153,6 +153,7 @@ rust_binary(
         "@crates//:hyper-util",
         "@crates//:log",
         "@crates//:serde_json",
+        "@crates//:thiserror",
         "@crates//:tokio",
         "@crates//:uzers",
     ],
