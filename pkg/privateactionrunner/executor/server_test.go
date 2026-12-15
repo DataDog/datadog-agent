@@ -522,8 +522,25 @@ func TestServeExitsWhenIdle(t *testing.T) {
 	}
 }
 
+type tickerSignalingClock struct {
+	*clock.Mock
+	tickerRegistered chan struct{}
+}
+
+func (c *tickerSignalingClock) Ticker(d time.Duration) *clock.Ticker {
+	t := c.Mock.Ticker(d)
+	select {
+	case c.tickerRegistered <- struct{}{}:
+	default:
+	}
+	return t
+}
+
 func testServeExitsWhenIdle(t *testing.T, ready bool) {
-	mockClock := clock.NewMock()
+	mockClock := &tickerSignalingClock{
+		Mock:             clock.NewMock(),
+		tickerRegistered: make(chan struct{}, 1),
+	}
 	srv := NewServer(&fakeExecutor{}, "test-version")
 	srv.clock = mockClock
 	srv.touch()
@@ -551,17 +568,30 @@ func testServeExitsWhenIdle(t *testing.T, ready bool) {
 
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
-	for {
-		mockClock.Add(idleTimeout / idleCheckDivisor)
-		select {
-		case err := <-served:
-			require.NoError(t, err, "an idle exit is a clean exit, so procmgr leaves it down")
-			require.True(t, idleTimedOut.Load())
-			return
-		case <-deadline.C:
-			t.Fatal("idle executor did not exit")
-		default:
-		}
+
+	select {
+	case <-mockClock.tickerRegistered:
+	case err := <-served:
+		t.Fatalf("executor exited before registering idle ticker: %v", err)
+	case <-deadline.C:
+		t.Fatal("executor did not register idle ticker")
+	}
+
+	mockClock.Add(idleTimeout - time.Second)
+	select {
+	case err := <-served:
+		t.Fatalf("executor exited before idle timeout: %v", err)
+	default:
+	}
+
+	mockClock.Add(time.Second)
+
+	select {
+	case err := <-served:
+		require.NoError(t, err, "an idle exit is a clean exit, so procmgr leaves it down")
+		require.True(t, idleTimedOut.Load())
+	case <-deadline.C:
+		t.Fatal("idle executor did not exit")
 	}
 }
 
