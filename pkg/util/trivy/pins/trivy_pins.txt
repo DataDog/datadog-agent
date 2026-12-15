@@ -1,0 +1,5 @@
+# Generated from go.mod by bazel run //pkg/util/trivy/pins:write_trivy_pins. Do not edit.
+# A change here runs the SBOM e2e tests, which run on changes under pkg/util/trivy.
+github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a
+github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261210095944-cbbfcad2e6d0
+github.com/aquasecurity/trivy-db => github.com/0intro/trivy-db v0.0.0-20261104154053-a7b31d4c0932

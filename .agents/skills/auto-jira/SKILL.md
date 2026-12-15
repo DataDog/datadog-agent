@@ -103,12 +103,14 @@ Use the **Atlassian MCP** tools as the primary method:
 ```
 mcp__atlassian__searchJiraIssuesUsingJql   — query tickets
 mcp__atlassian__getJiraIssue               — fetch ticket details
+mcp__atlassian__listJiraIssueComments      — read ticket comments
 mcp__atlassian__editJiraIssue              — assign, update fields
-mcp__atlassian__transitionJiraIssue        — change status
-mcp__atlassian__addCommentToJiraIssue      — add comments
-mcp__atlassian__getTransitionsForJiraIssue — list available transitions
+mcp__atlassian__transitionJiraIssue        — change status, move to a sprint
+mcp__atlassian__addOrEditJiraIssueComment  — add comments
 mcp__atlassian__atlassianUserInfo          — get your account ID
 ```
+
+To list a ticket's available transitions, call `mcp__atlassian__executeRead` with `name: "listJiraIssueTransitions"` (see [troubleshooting.md](troubleshooting.md)).
 
 All calls use `cloudId: datadoghq.atlassian.net`.
 
