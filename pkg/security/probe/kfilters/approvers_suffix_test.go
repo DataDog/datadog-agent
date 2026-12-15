@@ -69,6 +69,20 @@ func TestApproverBasenameSuffix(t *testing.T) {
 		assert.Equal(t, []basenameApprover{{kind: leafBasenamePrefix, value: "lib"}}, basenameKeys(t, approvers))
 	})
 
+	t.Run("leaf-wins-over-suffix", func(t *testing.T) {
+		approvers := openApprovers(t, `open.file.extension == ".php" && open.file.name == "index.php"`)
+
+		assert.NotContains(t, approvers, "open.file.extension")
+		assert.Equal(t, []basenameApprover{{kind: leafBasename, value: "index.php"}}, basenameKeys(t, approvers))
+	})
+
+	t.Run("leaf-wins-over-prefix", func(t *testing.T) {
+		approvers := openApprovers(t, `open.file.path =~ "/usr/lib/libdd*.so" && open.file.name == "libc.so.6"`)
+
+		assert.NotContains(t, approvers, "open.file.path")
+		assert.Equal(t, []basenameApprover{{kind: leafBasename, value: "libc.so.6"}}, basenameKeys(t, approvers))
+	})
+
 	t.Run("short-suffix-falls-back-to-flags", func(t *testing.T) {
 		approvers := openApprovers(t, `open.file.path =~ "/home/*/*rc" && open.flags & O_CREAT > 0`)
 
@@ -81,6 +95,29 @@ func TestApproverBasenameSuffix(t *testing.T) {
 
 		assert.NotContains(t, approvers, "open.flags")
 		assert.Equal(t, []basenameApprover{{kind: leafBasenameSuffix, value: "php"}}, basenameKeys(t, approvers))
+	})
+
+	t.Run("extension", func(t *testing.T) {
+		// with or without the leading dot, like the rule comparison
+		approvers := openApprovers(t, `open.file.extension in [".yaml", "yml"] && open.flags & O_CREAT > 0`)
+
+		assert.NotContains(t, approvers, "open.flags")
+		assert.ElementsMatch(t, []basenameApprover{{kind: leafBasenameSuffix, value: "aml"}, {kind: leafBasenameSuffix, value: "yml"}}, basenameKeys(t, approvers))
+	})
+
+	t.Run("short-extension-falls-back-to-flags", func(t *testing.T) {
+		approvers := openApprovers(t, `open.file.extension == ".c" && open.flags & O_CREAT > 0`)
+
+		assert.NotContains(t, approvers, "open.file.extension")
+		assert.Contains(t, approvers, "open.flags")
+	})
+
+	// static_pod_manifest_created: its path leaf `*` is unusable, so it was on flags
+	t.Run("static_pod_manifest_created", func(t *testing.T) {
+		approvers := openApprovers(t, `open.flags & O_CREAT > 0 && open.file.path in [~"/etc/kubernetes/manifests/*"] && open.file.extension in [".yaml", ".yml"]`)
+
+		assert.NotContains(t, approvers, "open.flags")
+		assert.ElementsMatch(t, []basenameApprover{{kind: leafBasenameSuffix, value: "aml"}, {kind: leafBasenameSuffix, value: "yml"}}, basenameKeys(t, approvers))
 	})
 
 	t.Run("suffix-pattern", func(t *testing.T) {

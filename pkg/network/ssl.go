@@ -21,6 +21,11 @@ type CertInfo struct {
 	Domain       string
 
 	Validity CertValidity
+
+	// Algorithms of the certificate itself
+	Algorithms CertAlgorithms
+	// CAAlgorithms of the issuing CA certificate, if the server sent it
+	CAAlgorithms CertAlgorithms
 }
 
 // GetDynamicTags converts a CertInfo struct into tags for the backend
@@ -42,6 +47,9 @@ func (ci *CertInfo) GetDynamicTags() map[string]struct{} {
 		timestamp := ci.Validity.NotAfter.UTC().Format(time.RFC3339)
 		tags["tls_cert_not_after:"+timestamp] = struct{}{}
 	}
+
+	ci.Algorithms.addTags(tags, "tls_cert_")
+	ci.CAAlgorithms.addTags(tags, "tls_ca_")
 
 	return tags
 }

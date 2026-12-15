@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 
 use crate::config::SubTask;
 
+#[cfg(feature = "engine-mysql")]
+mod mysql;
 #[cfg(feature = "engine-postgres")]
 mod postgres;
 
@@ -45,10 +47,13 @@ pub trait ScanEngine: Sync {
 /// Compiled engines. Add a new engine here behind its `engine-*` feature.
 fn engines() -> &'static [&'static dyn ScanEngine] {
     &[
-        #[cfg(feature = "engine-postgres")]
-        &postgres::ENGINE,
+        // First, so it answers `postgres` in tests.
         #[cfg(test)]
         &mock::ENGINE,
+        #[cfg(feature = "engine-postgres")]
+        &postgres::ENGINE,
+        #[cfg(feature = "engine-mysql")]
+        &mysql::ENGINE,
     ]
 }
 
@@ -74,5 +79,15 @@ mod tests {
     fn resolves_postgres_engine() {
         assert_eq!(engine_for("postgres").unwrap().name(), "postgres");
         assert!(engine_for("another_engine_not_register").is_err());
+    }
+}
+
+#[cfg(all(test, feature = "engine-mysql"))]
+mod mysql_tests {
+    use super::engine_for;
+
+    #[test]
+    fn resolves_mysql_engine() {
+        assert_eq!(engine_for("mysql").unwrap().name(), "mysql");
     }
 }

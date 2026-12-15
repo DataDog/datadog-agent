@@ -271,6 +271,7 @@ variables:
   WIN_S3_BUCKET: dd-agent-mstesting
   PROCESS_S3_BUCKET: datad0g-process-agent
   BUCKET_BRANCH: dev # path inside the staging s3 buckets to release to: 'dev', 'nightly', 'oldnightly', 'beta' or 'stable'
+  DEV_TAG_PREFIX: "" # set to "${CI_PROJECT_NAMESPACE_SLUG}-" on non-DataDog main pipelines to avoid colliding with DataDog/datadog-agent mutable dev tags
   DEB_TESTING_S3_BUCKET: apttesting.datad0g.com
   RPM_TESTING_S3_BUCKET: yumtesting.datad0g.com
   # note the name is TEST_KEYS_URL, not TESTING_KEYS_URL;
@@ -307,23 +308,23 @@ variables:
   # Build images versions
   # To use images from datadog-agent-buildimages dev branches, set the corresponding
   # SUFFIX variable to
-  CI_IMAGE_DOCKER_X64: v156968175-084287b0
+  CI_IMAGE_DOCKER_X64: v159003405-a58d8b26
   CI_IMAGE_DOCKER_X64_SUFFIX: ""
-  CI_IMAGE_DOCKER_ARM64: v156968175-084287b0
+  CI_IMAGE_DOCKER_ARM64: v159003405-a58d8b26
   CI_IMAGE_DOCKER_ARM64_SUFFIX: ""
-  CI_IMAGE_GITLAB_AGENT_DEPLOY: v156968175-084287b0
+  CI_IMAGE_GITLAB_AGENT_DEPLOY: v159003405-a58d8b26
   CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX: ""
-  CI_IMAGE_LINUX: v156968175-084287b0
+  CI_IMAGE_LINUX: v159003405-a58d8b26
   CI_IMAGE_LINUX_SUFFIX: ""
-  CI_IMAGE_RPM_X64: v156968175-084287b0
+  CI_IMAGE_RPM_X64: v159003405-a58d8b26
   CI_IMAGE_RPM_X64_SUFFIX: ""
-  CI_IMAGE_RPM_ARM64: v156968175-084287b0
+  CI_IMAGE_RPM_ARM64: v159003405-a58d8b26
   CI_IMAGE_RPM_ARM64_SUFFIX: ""
-  CI_IMAGE_RPM_ARMHF: v156968175-084287b0
+  CI_IMAGE_RPM_ARMHF: v159003405-a58d8b26
   CI_IMAGE_RPM_ARMHF_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2022_X64: v156968175-084287b0
+  CI_IMAGE_WIN_LTSC2022_X64: v159003405-a58d8b26
   CI_IMAGE_WIN_LTSC2022_X64_SUFFIX: ""
-  CI_IMAGE_WIN_LTSC2025_X64: v156968175-084287b0
+  CI_IMAGE_WIN_LTSC2025_X64: v159003405-a58d8b26
   CI_IMAGE_WIN_LTSC2025_X64_SUFFIX: ""
 
   DATADOG_AGENT_EMBEDDED_PATH: /opt/datadog-agent/embedded
@@ -475,8 +476,7 @@ variables:
 
 # fakeintake changes that rebuild the published image (server binary only).
 # Client/CLI/docs changes don't. Keep in sync with _is_server_file() in tasks/fakeintake.py.
-# Only `.go` files under the server paths matter: the image is built from the Go sources
-# via test/fakeintake/Dockerfile, so BUILD.bazel and test fixtures don't affect it
+# Only `.go` files under the server paths matter: test fixtures don't affect the image
 # (rules:changes has no exclusion syntax, hence the extension in the glob).
 .fakeintake_server_paths: &fakeintake_server_paths
   paths:
@@ -489,7 +489,9 @@ variables:
     - pkg/zstd/**/*.go
     - pkg/zstd/go.mod
     - pkg/zstd/go.sum
-    - test/fakeintake/Dockerfile
+    - test/fakeintake/BUILD.bazel
+    - deps/cacerts/cacerts.MODULE.bazel
+    - deps/images/images.MODULE.bazel
     - test/fakeintake/version/VERSION
     - .gitlab/build/binary_build/fakeintake.yml
     - .gitlab/deploy/container_build/fakeintake.yml
@@ -512,8 +514,11 @@ variables:
     - tasks/**/*.py
     - omnibus/**/*
     - release.json
-    # SMP regression detector experiments
-    - test/regression/**/*
+    # SMP regression detector experiments. test/regression/kjob is not in this list,
+    # because KJob has its own job in .gitlab/test/functional_test/kjob.yml.
+    - test/regression/*
+    - test/regression/container/**/*
+    - test/regression/ebpf/**/*
     # Containers
     - Dockerfiles/**/*
     - .gitlab/test/functional_test/regression_detector.yml
@@ -613,6 +618,9 @@ workflow:
     allow_failure: true
 
 .on_main:
+  - if: $CI_COMMIT_BRANCH == "main" && $CI_PROJECT_NAMESPACE != "DataDog"
+    variables:
+      DEV_TAG_PREFIX: "${CI_PROJECT_NAMESPACE_SLUG}-"
   - <<: *if_main_branch
 
 .on_main_manual:
@@ -924,7 +932,7 @@ workflow:
   - when: manual
     allow_failure: true
 
-.if_windows_installer_changes: &if_windows_installer_changes
+.if_windows_msi_changes: &if_windows_msi_changes
   changes:
     paths:
       - tools/windows/DatadogAgentInstaller/**/*
@@ -948,8 +956,8 @@ workflow:
       - cmd/agent/subcommands/run/dependent_services_windows.go
     compare_to: $COMPARE_TO_BRANCH
 
-.except_windows_installer_changes:
-  - <<: *if_windows_installer_changes
+.except_windows_msi_changes:
+  - <<: *if_windows_msi_changes
     when: never
 
 .system_probe_change_paths: &system_probe_change_paths
@@ -1042,9 +1050,17 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
-.on_e2e_or_windows_installer_changes:
+.on_e2e_or_windows_msi_changes:
   - !reference [.on_e2e_main_release_or_rc]
-  - <<: *if_windows_installer_changes
+  - <<: *if_windows_msi_changes
+    when: on_success
+
+.on_e2e_or_windows_msi_or_installer_test_changes:
+  - !reference [.on_e2e_or_windows_msi_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/installer/windows/**/*
+      compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
 # fakeintake changes (and the override) are handled by .on_e2e_main_release_or_rc.
@@ -1204,6 +1220,16 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
+.on_windows_security_events_or_e2e_changes:
+  - !reference [.on_e2e_main_release_or_rc]
+  - changes:
+      paths:
+        - cmd/agent/dist/conf.d/win32_event_log.d/**/*
+        - comp/checks/windowseventlog/**/*
+        - test/new-e2e/tests/windows/security-events/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+
 .on_windows_certificate_or_e2e_changes:
   - !reference [.on_e2e_main_release_or_rc]
   - changes:
@@ -1320,6 +1346,15 @@ workflow:
       compare_to: $COMPARE_TO_BRANCH
   - changes:
       paths: *bazel_paths
+      compare_to: $COMPARE_TO_BRANCH
+
+# new-e2e-fleet-config-macos runs on branches that change its test, so the x64 dmg it installs
+# must be built and deployed there too.
+.on_fleet_config_macos_test_changes:
+  - !reference [.except_light_pipeline] # The prerequisites are not run in the light pipeline so we need to skip this rule
+  - changes:
+      paths:
+        - test/new-e2e/tests/fleet/config_macos_test.go
       compare_to: $COMPARE_TO_BRANCH
 
 .on_go-version_change:

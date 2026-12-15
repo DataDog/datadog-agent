@@ -8,8 +8,10 @@
 package bininspect
 
 import (
+	"errors"
+	"fmt"
 	"os"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,29 +34,98 @@ func isBazelTest() bool {
 	return os.Getenv("TEST_SRCDIR") != "" || os.Getenv("RUNFILES_DIR") != "" || os.Getenv("RUNFILES_MANIFEST_FILE") != ""
 }
 
-func bazelPCLNTABFixture(t *testing.T) string {
-	t.Helper()
+func resolvePCLNTABFixture() (string, bool, error) {
+	if loc := os.Getenv("BININSPECT_PCLNTAB_FIXTURE"); loc != "" {
+		fi, err := os.Stat(loc)
+		if err == nil {
+			if fi.IsDir() {
+				return "", false, fmt.Errorf("BININSPECT_PCLNTAB_FIXTURE %q is a directory", loc)
+			}
+			return loc, true, nil
+		}
+		if isBazelTest() {
+			fixture, rErr := runfiles.Rlocation(loc)
+			if rErr != nil {
+				return "", false, rErr
+			}
+			return fixture, true, nil
+		}
+		return "", false, fmt.Errorf("BININSPECT_PCLNTAB_FIXTURE %q: %w", loc, err)
+	}
+	if isBazelTest() {
+		return "", false, errors.New("expected BININSPECT_PCLNTAB_FIXTURE to be set by the Bazel test rule")
+	}
+	return "/proc/self/exe", false, nil
+}
 
-	loc := os.Getenv("BININSPECT_PCLNTAB_FIXTURE")
-	require.NotEmpty(t, loc, "expected BININSPECT_PCLNTAB_FIXTURE to be set by the Bazel test rule")
+func TestResolvePCLNTABFixture(t *testing.T) {
+	clearEnv := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", "")
+		t.Setenv("TEST_SRCDIR", "")
+		t.Setenv("RUNFILES_DIR", "")
+		t.Setenv("RUNFILES_MANIFEST_FILE", "")
+	}
 
-	fixture, err := runfiles.Rlocation(loc)
-	require.NoError(t, err)
-	return fixture
+	t.Run("direct env path", func(t *testing.T) {
+		clearEnv(t)
+		fixture := filepath.Join(t.TempDir(), "pclntab_fixture")
+		require.NoError(t, os.WriteFile(fixture, []byte("fixture"), 0o600))
+		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", fixture)
+
+		got, requireSymbols, err := resolvePCLNTABFixture()
+		require.NoError(t, err)
+		assert.Equal(t, fixture, got)
+		assert.True(t, requireSymbols)
+	})
+
+	t.Run("direct env path missing fails", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", filepath.Join(t.TempDir(), "testdata", "pclntab_fixture"))
+
+		_, _, err := resolvePCLNTABFixture()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "BININSPECT_PCLNTAB_FIXTURE")
+	})
+
+	t.Run("direct env path directory fails", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("BININSPECT_PCLNTAB_FIXTURE", t.TempDir())
+
+		_, _, err := resolvePCLNTABFixture()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "is a directory")
+	})
+
+	t.Run("bazel missing env", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TEST_SRCDIR", t.TempDir())
+
+		_, _, err := resolvePCLNTABFixture()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "BININSPECT_PCLNTAB_FIXTURE")
+	})
+
+	t.Run("fallback proc self exe", func(t *testing.T) {
+		clearEnv(t)
+
+		got, requireSymbols, err := resolvePCLNTABFixture()
+		require.NoError(t, err)
+		assert.Equal(t, "/proc/self/exe", got)
+		assert.False(t, requireSymbols)
+	})
 }
 
 // TestGetPCLNTABSymbolParser tests the GetPCLNTABSymbolParser function with strings set symbol filter.
 // We are looking to find all symbols of a Go fixture executable and check if they are found in the PCLNTAB.
 func TestGetPCLNTABSymbolParser(t *testing.T) {
-	var exe string
-	if isBazelTest() {
-		exe = bazelPCLNTABFixture(t)
-	} else {
-		currentPid := os.Getpid()
-		exe = "/proc/" + strconv.Itoa(currentPid) + "/exe"
-	}
+	exe, requireSymbols, err := resolvePCLNTABFixture()
+	require.NoError(t, err)
+
 	f, err := safeelf.Open(exe)
 	require.NoError(t, err)
+	defer f.Close()
+
 	symbolSet := make(common.StringSet)
 	staticSymbols, _ := f.Symbols()
 	dynamicSymbols, _ := f.DynamicSymbols()
@@ -70,7 +141,10 @@ func TestGetPCLNTABSymbolParser(t *testing.T) {
 			symbolSet[sym.Name] = struct{}{}
 		}
 	}
-	if !isBazelTest() && len(symbolSet) == 0 {
+	if len(symbolSet) == 0 {
+		if requireSymbols {
+			require.NotEmpty(t, symbolSet, "expected unstripped symbols in PCLNTAB fixture %s", exe)
+		}
 		t.Skip("No symbols found")
 	}
 

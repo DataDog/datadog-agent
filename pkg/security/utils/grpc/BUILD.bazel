@@ -25,7 +25,10 @@ go_library(
 
 dd_agent_go_test(
     name = "grpc_test",
-    srcs = ["auth_test.go"],
+    srcs = [
+        "auth_test.go",
+        "grpc_test.go",
+    ],
     embed = [":grpc"],
     deps = [
         "//comp/core/ipc/mock",

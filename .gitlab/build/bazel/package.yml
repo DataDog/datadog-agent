@@ -12,6 +12,7 @@
   script:
     - PACKAGE_VERSION="$(dda inv -- agent.version --url-safe)" || exit $?
     - export PACKAGE_VERSION
+    - if [ "${E2E_COVERAGE_PIPELINE:-}" = "true" ]; then BAZEL_PACKAGE_FLAGS="$BAZEL_PACKAGE_FLAGS --config=e2e-coverage"; fi
     - bazel build --//:install_stripped_binaries --//bazel/rules/ebpf:package_minimized_btfs $BAZEL_PACKAGE_FLAGS $BAZEL_PACKAGE_TARGETS
     - mkdir -p "$BAZEL_PACKAGE_DIR"
     - EXECUTION_ROOT="$(bazel info execution_root)"
@@ -120,3 +121,14 @@ bazel:package:dogstatsd:suse-amd64:
     BAZEL_PACKAGE_DIR: bazel-packages/suse
     BAZEL_PACKAGE_FLAGS: "--//packages/agent:flavor=dogstatsd --//:install_dir=/opt/datadog-dogstatsd --//packages/agent:host_distribution=suse"
     BAZEL_PACKAGE_TARGETS: "//packages/dogstatsd:rpm //packages/dogstatsd:rpm_dbg"
+
+.bazel:package:ddot:
+  extends: .bazel:package
+  variables:
+    BAZEL_PACKAGE_TARGETS: "//packages/ddot:debian //packages/ddot:rpm"
+
+bazel:package:ddot:linux-amd64:
+  extends: [.bazel:runner:linux-amd64, .bazel:package:ddot]
+
+bazel:package:ddot:linux-arm64:
+  extends: [.bazel:runner:linux-arm64, .bazel:package:ddot]

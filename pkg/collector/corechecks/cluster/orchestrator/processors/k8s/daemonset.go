@@ -26,7 +26,6 @@ func NewDaemonSetHandlers(tagger tagger.Component) *DaemonSetHandlers {
 		Extract: k8sTransformers.ExtractDaemonSet,
 		Tags:    func(m *model.DaemonSet) *[]string { return &m.Tags },
 		YAML:    func(m *model.DaemonSet) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*appsv1.DaemonSet],
 		Scrub:   func(r *appsv1.DaemonSet, s *redact.DataScrubber) { redact.ScrubPodTemplateSpec(&r.Spec.Template, s) },
 		Message: func(h common.MessageHeader, models []*model.DaemonSet) model.MessageBody {
 			return &model.CollectorDaemonSet{

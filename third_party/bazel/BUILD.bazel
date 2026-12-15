@@ -1,0 +1,19 @@
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_license//rules:license.bzl", "license")
+
+# Files copied from bazelbuild/bazel. See DATADOG.md.
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = "pkg:github/bazelbuild/bazel@9.3.3",
+    visibility = ["//third_party/bazel:__subpackages__"],
+)
+
+license(
+    name = "license",
+    copyright_notice = "Copyright 2014 The Bazel Authors. All rights reserved.",
+    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
+    license_text = "LICENSE",
+    visibility = ["//visibility:public"],
+)

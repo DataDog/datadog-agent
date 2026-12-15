@@ -80,6 +80,15 @@ static __always_inline void mark_as_fully_classified(protocol_stack_t *stack) {
     stack->flags |= FLAG_FULLY_CLASSIFIED;
 }
 
+// unmark_as_fully_classified undoes mark_as_fully_classified.
+static __always_inline void unmark_as_fully_classified(protocol_stack_t *stack) {
+    if (!stack) {
+        return;
+    }
+
+    stack->flags &= ~(FLAG_FULLY_CLASSIFIED);
+}
+
 
 // get_protocol_from_stack returns the `protocol_t` value that belongs to the given `layer`
 // Example: If we had a `protocol_stack_t` with HTTP, calling `get_protocol_from_stack(stack, LAYER_APPLICATION)
