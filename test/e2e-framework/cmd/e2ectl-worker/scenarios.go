@@ -9,7 +9,6 @@ import (
 	"fmt"
 
 	ec2config "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/ec2host"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/fixtures"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/workerclient"
 	oscomp "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2"
@@ -27,7 +26,7 @@ var scenarios = map[string]Builder{
 	workerclient.BaseEC2Host: buildEC2Host,
 }
 
-func buildEC2Host(params string, fixtureConfig fixtures.Config) (Executor, error) {
+func buildEC2Host(params string) (Executor, error) {
 	// Same type, annotations, defaults and semantic rules as the CLI.
 	p, err := ec2config.Decode([]byte(params), "environment.ec2-host")
 	if err != nil {
@@ -37,18 +36,17 @@ func buildEC2Host(params string, fixtureConfig fixtures.Config) (Executor, error
 	if err != nil {
 		return Executor{}, err
 	}
-	// Agent installation is not provisioning (see #55936): the VM and the
-	// optional fakeintake come up agent-less; installing happens in a later,
-	// Pulumi-free command.
+	// Agent installation is not provisioning (see #55936), and fakeintake
+	// provisioning lands with a follow-up: the VM comes up agent-less and
+	// intake-less; both arrive with the Pulumi-free commands that consume
+	// them.
 	opts := []ec2.Option{
 		ec2.WithoutAgent(),
+		ec2.WithoutFakeIntake(),
 		ec2.WithEC2InstanceOptions(ec2.WithOSArch(desc, oscomp.ArchitectureFromString(p.Arch))),
 	}
 	if p.InstanceType != "" {
 		opts = append(opts, ec2.WithEC2InstanceOptions(ec2.WithInstanceType(p.InstanceType)))
-	}
-	if !fixtureConfig.FakeIntake {
-		opts = append(opts, ec2.WithoutFakeIntake())
 	}
 	return fromTyped[environments.Host](
 		awshost.Provisioner(awshost.WithRunOptions(opts...)),

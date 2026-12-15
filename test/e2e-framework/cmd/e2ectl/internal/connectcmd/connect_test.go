@@ -22,6 +22,14 @@ import (
 	"k8s.io/client-go/tools/clientcmd/api"
 )
 
+// setTestHome points the OS home resolution at a private directory on every
+// platform: os.UserHomeDir reads $HOME on unix but %USERPROFILE% on Windows.
+func setTestHome(t *testing.T, home string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
 // newEnvWithSnapshot creates a store entry for base and writes the given
 // snapshot resources and metadata, the way a successful start does.
 func newEnvWithSnapshot(t *testing.T, base string, resources provisioner.RawResources, meta map[string]any) envstore.Entry {
@@ -70,7 +78,7 @@ func TestRenameKubeContextRejectsMultiContext(t *testing.T) {
 
 func TestConnectClusterMergesKubeconfig(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("KUBECONFIG", filepath.Join(home, "kubeconfig"))
 
 	entry := newEnvWithSnapshot(t, "kind", provisioner.RawResources{
@@ -146,7 +154,7 @@ func TestUpsertSSHBlock(t *testing.T) {
 
 func TestEnsureSSHInclude(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	updated, added := ensureSSHInclude("")
 	assert.True(t, added)
@@ -171,7 +179,7 @@ func TestEnsureSSHInclude(t *testing.T) {
 
 func TestWriteSSHConfig(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 
 	host := hostResource{Address: "vm.example.com", Port: 22, Username: "ubuntu"}
 	require.NoError(t, writeSSHConfig("dev", host, "/keys/e2e", false))

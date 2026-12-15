@@ -19,7 +19,6 @@ func TestParseMinimal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, f.Schema)
 	assert.Equal(t, "kind", f.Environment.Base)
-	assert.True(t, f.FakeIntakeEnabled(), "fakeintake defaults to true")
 	assert.Empty(t, f.Environment.Section, "a base without a section is valid; the driver decides if it is optional")
 }
 
@@ -27,14 +26,12 @@ func TestParseFull(t *testing.T) {
 	f, err := Parse([]byte(`schema: 1
 environment:
   base: ec2-host
-  fakeintake: false
   ec2-host:
     os: ubuntu-24.04
     arch: arm64
 `))
 	require.NoError(t, err)
 	assert.Equal(t, "ec2-host", f.Environment.Base)
-	assert.False(t, f.FakeIntakeEnabled())
 	assert.Equal(t, "os: ubuntu-24.04\narch: arm64\n", string(f.Environment.Section))
 }
 
@@ -49,6 +46,7 @@ func TestParseErrors(t *testing.T) {
 		{name: "missing base", data: "schema: 1\nenvironment:\n  fakeintake: true\n", wantErr: []string{"environment.base: missing"}},
 		{name: "agent deferred", data: "schema: 1\nagent:\n  version: 7.69.0\nenvironment:\n  base: kind\n", wantErr: []string{"agent: not supported", "#55936"}},
 		{name: "workloads deferred", data: "schema: 1\nworkloads: []\nenvironment:\n  base: kind\n", wantErr: []string{"workloads: not supported"}},
+		{name: "fakeintake deferred", data: "schema: 1\nenvironment:\n  base: kind\n  fakeintake: true\n", wantErr: []string{"environment.fakeintake: not supported", "#55936"}},
 		{name: "unknown top-level", data: "schema: 1\nnonsense: true\nenvironment:\n  base: kind\n", wantErr: []string{"nonsense: unknown top-level field"}},
 		{name: "section for other base", data: "schema: 1\nenvironment:\n  base: kind\n  ec2-host:\n    os: ubuntu-22.04\n", wantErr: []string{"environment.ec2-host: not supported for base \"kind\""}},
 		{name: "two sections", data: "schema: 1\nenvironment:\n  base: kind\n  kind: {}\n  ec2-host: {}\n", wantErr: []string{"a second driver section"}},

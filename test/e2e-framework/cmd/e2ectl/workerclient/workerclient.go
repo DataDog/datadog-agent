@@ -21,8 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/fixtures"
 )
 
 // ProtocolVersion guards the typed-config handoff: an old executor may
@@ -44,11 +42,9 @@ const (
 // register a base and a params schema on the worker side, not new fields on
 // this envelope.
 type Job struct {
-	ProtocolVersion int              `json:"protocol_version"`
-	Action          string           `json:"action"`
-	Base            string           `json:"base"`
-	// Fixtures carries the shared fixture switches resolved by the core.
-	Fixtures *fixtures.Config `json:"fixtures"`
+	ProtocolVersion int    `json:"protocol_version"`
+	Action          string `json:"action"`
+	Base            string `json:"base"`
 	// Params is the normalized driver-owned YAML section with defaults
 	// already materialized, strict-decoded again by the worker against the
 	// same schema.
@@ -63,8 +59,8 @@ type Job struct {
 // Run writes the job to dir and executes the worker with it. The worker's
 // stdout/stderr stream through.
 func Run(dir string, job Job) error {
-	if job.ProtocolVersion != ProtocolVersion || job.Fixtures == nil {
-		return fmt.Errorf("invalid executor job: protocol version %d and explicit fixture settings are required", ProtocolVersion)
+	if job.ProtocolVersion != ProtocolVersion {
+		return fmt.Errorf("invalid executor job: protocol version %d is required", ProtocolVersion)
 	}
 	worker, err := binaryPath()
 	if err != nil {

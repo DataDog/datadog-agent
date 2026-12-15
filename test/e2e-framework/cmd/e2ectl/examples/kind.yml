@@ -7,7 +7,6 @@
 schema: 1
 environment:
   base: kind
-  fakeintake: true        # local Docker fakeintake, reachable from the cluster
   kind:                   # the kind-driver-owned section
     version: "1.31.0"     # optional: full version, maps to kindest/node:v1.31.0
     # nodes: 1            # optional: extra worker nodes

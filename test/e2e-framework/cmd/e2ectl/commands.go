@@ -74,9 +74,6 @@ func cmdStart(args []string) error {
 		return err
 	}
 	fmt.Printf("environment %q is %s\n", *name, e.Meta.Status)
-	if e.Meta.FakeIntakeURL != "" {
-		fmt.Printf("fakeintake: %s\n", e.Meta.FakeIntakeURL)
-	}
 	connectcmd.Hint(e)
 	return nil
 }

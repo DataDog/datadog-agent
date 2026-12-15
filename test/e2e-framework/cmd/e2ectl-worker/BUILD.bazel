@@ -13,7 +13,6 @@ go_library(
     deps = [
         "//test/e2e-framework/cmd/e2ectl/workerclient",
         "//test/e2e-framework/cmd/internal/envconfig/ec2host",
-        "//test/e2e-framework/cmd/internal/envconfig/fixtures",
         "//test/e2e-framework/components",
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/scenarios/aws/ec2",
@@ -45,8 +44,6 @@ dd_agent_go_test(
     deps = [
         "//test/e2e-framework/cmd/e2ectl/workerclient",
         "//test/e2e-framework/cmd/internal/envconfig/ec2host",
-        "//test/e2e-framework/cmd/internal/envconfig/fixtures",
-        "//test/e2e-framework/components/datadog/fakeintake",
         "//test/e2e-framework/components/remote",
         "//test/e2e-framework/testing/provisioner",
         "//test/e2e-framework/testing/provisioners",

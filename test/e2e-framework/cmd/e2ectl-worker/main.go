@@ -6,9 +6,9 @@
 // e2ectl-worker is the Pulumi executor: the piece of code where we accept to
 // import Pulumi run functions, so the rest of e2ectl never pays Pulumi's
 // price. It executes the scenarios registered in scenarios.go: provision
-// infrastructure and optional fakeintake, write the environment snapshot, and
-// destroy the stack. Agent installation and iteration happen outside Pulumi,
-// in the core CLI, in later follow-ups of #55936.
+// infrastructure, write the environment snapshot, and destroy the stack.
+// Agent installation, fakeintake provisioning and iteration happen outside
+// Pulumi, in the core CLI, in later follow-ups of #55936.
 //
 // The engine is generic and forever-static (executor.go): parse the job,
 // look the scenario up by base, strict-decode the params, provision or

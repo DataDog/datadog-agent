@@ -3,10 +3,10 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package ec2host drives Pulumi VM/fakeintake provisioning through the
-// e2ectl-worker. Its typed config is shared with the executor: the CLI
-// validates the section here, and the worker strict-decodes the same bytes
-// again before building the Pulumi provisioner.
+// Package ec2host drives Pulumi VM provisioning through the e2ectl-worker.
+// Its typed config is shared with the executor: the CLI validates the section
+// here, and the worker strict-decodes the same bytes again before building
+// the Pulumi provisioner.
 package ec2host
 
 import (
@@ -27,7 +27,7 @@ func New() *Driver {
 	return &Driver{Lifecycle: *pulumiworker.New(
 		workerclient.BaseEC2Host,
 		"EC2 host",
-		"AWS EC2 VM and optional ECS Fargate fakeintake (Pulumi)",
+		"AWS EC2 VM, provisioned through the Pulumi executor",
 	)}
 }
 
@@ -36,7 +36,7 @@ func (d *Driver) ID() string { return workerclient.BaseEC2Host }
 
 // Description describes the environment without inspecting cloud state.
 func (d *Driver) Description() string {
-	return "AWS EC2 VM and optional ECS Fargate fakeintake (Pulumi)"
+	return "AWS EC2 VM, provisioned through the Pulumi executor"
 }
 
 // Decode strict-decodes and validates the ec2-host section with the schema

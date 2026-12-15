@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/fixtures"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -31,20 +30,16 @@ type File struct {
 }
 
 // Environment is the common envelope, not a union of provider parameters:
-// Base selects the driver, Fixtures holds the shared switches, and Section is
-// the driver-owned mapping (its YAML key is the base name).
+// Base selects the driver and Section is the driver-owned mapping (its YAML
+// key is the base name).
 type Environment struct {
-	Base     string
-	Fixtures fixtures.Config
-	Section  []byte
+	Base    string
+	Section []byte
 }
 
 // Source returns the input that was parsed, not a later re-read of a file an
 // operator may edit while a long-running operation is in progress.
 func (f *File) Source() []byte { return bytes.Clone(f.source) }
-
-// FakeIntakeEnabled reports whether the environment wants a fakeintake.
-func (f *File) FakeIntakeEnabled() bool { return f.Environment.Fixtures.FakeIntake }
 
 // Load reads and parses the config at path.
 func Load(path string) (*File, error) {
@@ -87,14 +82,12 @@ func LoadForTeardown(path string) (*File, error) {
 		if env.Kind != yaml.MappingNode {
 			return nil, fmt.Errorf("%s: environment is not a mapping", path)
 		}
-		f := &File{Environment: Environment{Fixtures: fixtures.Default()}}
+		f := &File{}
 		for j := 0; j+1 < len(env.Content); j += 2 {
 			key, value := env.Content[j], env.Content[j+1]
 			switch key.Value {
 			case "base":
 				f.Environment.Base = value.Value
-			case "fakeintake":
-				_ = value.Decode(&f.Environment.Fixtures.FakeIntake)
 			default:
 				if f.Environment.Section == nil && value.Kind == yaml.MappingNode {
 					if section, err := encodeNode(value); err == nil {
@@ -134,7 +127,7 @@ func Parse(data []byte) (*File, error) {
 		return nil, fmt.Errorf("config: expected a mapping at the top level")
 	}
 
-	f := &File{Environment: Environment{Fixtures: fixtures.Default()}}
+	f := &File{}
 	var errs []error
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -177,9 +170,6 @@ func (f *File) parseEnvironment(n *yaml.Node) error {
 	var errs []error
 	var sectionKey string
 	seen := map[string]bool{}
-	// The fixture switches are decoded by the fixtures package over the
-	// original nodes, so their defaults and validation live in one place.
-	fixtureNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		key, value := n.Content[i], n.Content[i+1]
 		if seen[key.Value] {
@@ -195,7 +185,7 @@ func (f *File) parseEnvironment(n *yaml.Node) error {
 			}
 			f.Environment.Base = value.Value
 		case "fakeintake":
-			fixtureNode.Content = append(fixtureNode.Content, key, value)
+			errs = append(errs, fieldErr("environment.fakeintake", "not supported in this version of e2ectl: fakeintake provisioning lands with the follow-up PRs of #55936, which currently covers provisioning infrastructure and connecting to it"))
 		default:
 			if sectionKey != "" {
 				errs = append(errs, fieldErr("environment."+key.Value, "a second driver section (already have %q)", sectionKey))
@@ -217,14 +207,6 @@ func (f *File) parseEnvironment(n *yaml.Node) error {
 	// `base: kind`): a section for another base is a copy-paste error.
 	if sectionKey != "" && f.Environment.Base != "" && sectionKey != f.Environment.Base {
 		errs = append(errs, fieldErr("environment."+sectionKey, "not supported for base %q (only the %q section is)", f.Environment.Base, f.Environment.Base))
-	}
-	fixturesSection, err := encodeNode(fixtureNode)
-	if err != nil {
-		errs = append(errs, err)
-	} else if cfg, err := fixtures.Decode(fixturesSection, "environment"); err != nil {
-		errs = append(errs, err)
-	} else {
-		f.Environment.Fixtures = cfg
 	}
 	if len(errs) > 0 {
 		return errors.Join(errs...)

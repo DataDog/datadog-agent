@@ -30,8 +30,8 @@ import (
 // below; a new mechanism adds a file next to kube.go/ssh.go.
 const knownBases = "kind, ec2-host"
 
-// Run implements the connect command: it prints a connection card (fakeintake
-// URL, env dir) for every base and configures base-specific access.
+// Run implements the connect command: it prints a connection card (env dir)
+// for every base and configures base-specific access.
 func Run(args []string, store *envstore.Store) error {
 	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
 	printOnly := fs.Bool("print", false, "print what would be configured, without writing anything")
@@ -119,8 +119,5 @@ func splitArgs(args []string) (flagArgs, positional []string) {
 
 // printCard prints the base-independent connection facts.
 func printCard(entry envstore.Entry) {
-	if entry.Meta.FakeIntakeURL != "" {
-		fmt.Printf("fakeintake: %s\n", entry.Meta.FakeIntakeURL)
-	}
-	fmt.Printf("env dir:    %s\n", entry.Dir)
+	fmt.Printf("env dir: %s\n", entry.Dir)
 }

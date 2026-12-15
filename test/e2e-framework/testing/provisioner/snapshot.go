@@ -21,7 +21,7 @@ import (
 // no Pulumi interaction.
 //
 // Resources are stored under their canonical component key (the environment
-// field name in lower camel case, e.g. "remoteHost", "fakeIntake",
+// field name in lower camel case, e.g. "remoteHost",
 // "kubernetesCluster"), so a snapshot written by any producer can be attached
 // by StaticStackProvisioner without knowing the exporter's resource naming.
 //
@@ -31,7 +31,7 @@ import (
 //	  "_source": "e2ectl-worker",
 //	  "_created": "2026-09-02T10:00:00Z",
 //	  "kubernetesCluster": { "clusterName": "kind", "kubeConfig": "..." },
-//	  "fakeIntake":          { "host": "192.168.1.10", "scheme": "http", "port": 30080, "url": "..." }
+//	  "remoteHost":         { "address": "203.0.113.7", "port": 22, "username": "ubuntu" }
 //	}
 
 // SnapshotMetadataPrefix is the prefix of snapshot keys that carry metadata

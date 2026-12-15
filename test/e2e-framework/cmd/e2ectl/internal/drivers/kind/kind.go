@@ -3,9 +3,9 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-// Package kind is the local kind driver: kind CLI + local docker fakeintake,
-// no Pulumi anywhere. The whole cluster lifecycle is core-side; the snapshot
-// is the same artifact every other driver produces.
+// Package kind is the local kind driver: the kind CLI drives the whole
+// cluster lifecycle in-process, no Pulumi anywhere. The snapshot is the same
+// artifact every other driver produces.
 package kind
 
 import (
@@ -18,7 +18,6 @@ import (
 	kindconfig "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/kind"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/envstore"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/localinfra"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioner"
 )
 
@@ -30,7 +29,7 @@ func (d *Driver) ID() string { return "kind" }
 
 // Description describes the environment without inspecting local infrastructure.
 func (d *Driver) Description() string {
-	return "Local kind cluster and optional Docker fakeintake"
+	return "Local kind cluster (no Pulumi)"
 }
 
 // Decode strict-decodes and validates the kind section.
@@ -38,29 +37,11 @@ func (d *Driver) Decode(section []byte, path string) (kindconfig.Config, error) 
 	return kindconfig.Decode(section, path)
 }
 
-// Start creates the kind cluster (named after the environment), starts the
-// local fakeintake when the config asks for one, and writes the snapshot: the
-// single source of truth every later command re-attaches from.
-func (d *Driver) Start(params kindconfig.Config, cfg *config.File, entry envstore.Entry, store *envstore.Store) error {
-	meta := entry.Meta
-
+// Start creates the kind cluster (named after the environment) and writes the
+// snapshot: the single source of truth every later command re-attaches from.
+func (d *Driver) Start(params kindconfig.Config, _ *config.File, entry envstore.Entry, store *envstore.Store) error {
 	if err := createCluster(entry, params); err != nil {
 		return fmt.Errorf("creating kind cluster: %w", err)
-	}
-
-	ipStr := "127.0.0.1"
-	if cfg.FakeIntakeEnabled() {
-		port, err := localinfra.RunFakeintake(localinfra.FakeintakeContainer(entry.Name))
-		if err != nil {
-			return err
-		}
-		ip, err := localinfra.OutboundIP()
-		if err != nil {
-			return fmt.Errorf("resolving the routable host IP for the fakeintake: %w", err)
-		}
-		ipStr = ip.String()
-		meta.FakeIntakePort = port
-		meta.FakeIntakeURL = fmt.Sprintf("http://127.0.0.1:%d", port)
 	}
 
 	kubeconfig, err := os.ReadFile(entry.KubeconfigPath())
@@ -77,20 +58,7 @@ func (d *Driver) Start(params kindconfig.Config, cfg *config.File, entry envstor
 	}
 	resources := provisioner.RawResources{"kubernetesCluster": clusterKey}
 
-	if cfg.FakeIntakeEnabled() {
-		fiKey, err := json.Marshal(map[string]any{
-			"host":     ipStr,
-			"scheme":   "http",
-			"port":     meta.FakeIntakePort,
-			"url":      fmt.Sprintf("http://%s:%d", ipStr, meta.FakeIntakePort),
-			"agentURL": fmt.Sprintf("http://%s:%d", ipStr, meta.FakeIntakePort),
-		})
-		if err != nil {
-			return err
-		}
-		resources["fakeIntake"] = fiKey
-	}
-
+	meta := entry.Meta
 	meta.Status = envstore.StatusReady
 	if err := provisioner.WriteSnapshotFile(entry.SnapshotPath(), resources, map[string]any{
 		"source": "e2ectl-kind",
@@ -112,25 +80,18 @@ func (d *Driver) Stop(_ *config.File, entry envstore.Entry, store *envstore.Stor
 		// Half-created environment: no snapshot was ever written, but a
 		// cluster may still exist — creation is deterministic, so the cluster
 		// is named after the environment. Best-effort delete (creation may
-		// have failed before the cluster existed), then clean the local
-		// fakeintake and always remove the entry: a failed start must be
-		// recoverable with plain `stop`.
+		// have failed before the cluster existed), then always remove the
+		// entry: a failed start must be recoverable with plain `stop`.
 		if delErr := deleteKindCluster(entry.Name); delErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: a kind cluster named %q may remain (delete it manually if it exists): %v\n", entry.Name, delErr)
 		}
-		_ = localinfra.StopFakeintake(localinfra.FakeintakeContainer(entry.Name))
 		return store.Delete(entry.Name)
 	}
 	if cluster.ClusterName != "" {
 		if err := deleteKindCluster(cluster.ClusterName); err != nil {
-			// Best-effort fakeintake cleanup even here: the entry stays for a
-			// retry, but a `stop --force` after a failed delete must not
-			// leave the container running with no record of its name.
-			_ = localinfra.StopFakeintake(localinfra.FakeintakeContainer(entry.Name))
 			return fmt.Errorf("deleting kind cluster: %w", err)
 		}
 	}
-	_ = localinfra.StopFakeintake(localinfra.FakeintakeContainer(entry.Name))
 	return store.Delete(entry.Name)
 }
 

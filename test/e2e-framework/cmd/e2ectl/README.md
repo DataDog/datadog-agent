@@ -27,9 +27,10 @@ e2ectl stop   --env dev                     # destroy it
    `kubernetesCluster`) holds the provisioned resources. Every command after
    `start` re-attaches from it — no re-provisioning, no Pulumi. The format is
    the one `provisioners.StaticStackProvisioner` already reads.
-3. **Agent installation is not provisioning.** The executor always brings the
-   VM (and the optional fakeintake) up agent-less; installing is a separate,
-   Pulumi-free operation in a later sub-PR.
+3. **Agent installation and fixtures are not provisioning.** The executor
+   always brings the VM up agent-less and intake-less; installing the Agent
+   and provisioning a fakeintake are separate, Pulumi-free operations in
+   later sub-PRs.
 4. **Adding an environment is registration, not plumbing.** A data-only
    config struct, a driver, one `Define(...)` line.
 
@@ -64,8 +65,8 @@ e2ectl connect dev
 kubectl --context dev get ns
 ```
 
-`start` prints how to reach the environment (fakeintake URL, ssh command or
-kubeconfig path); `connect` makes the ordinary tools work after a one-time
+`start` prints how to reach the environment (ssh command or kubeconfig
+path); `connect` makes the ordinary tools work after a one-time
 setup. And to clean up: `e2ectl stop --env dev` (or `e2ectl list` to see what
 you have).
 
@@ -75,17 +76,16 @@ you have).
 schema: 1
 environment:
   base: kind            # the driver: `kind` (local) or `ec2-host` (Pulumi executor)
-  fakeintake: true      # shared fixture switch (local Docker for kind, ECS Fargate for EC2)
   kind:                 # the driver-owned section — `ec2-host:` for base ec2-host
     version: "1.31.0"   # optional: kindest/node Kubernetes version
     # nodes: 1          # optional: extra worker nodes
 ```
 
-The `environment` envelope owns `base`, `fakeintake` and exactly one
-driver-owned section named after the base. Unknown fields are rejected with
-the field path; a section for another base is a copy-paste error, not a
-silence. The `agent:` and `workloads:` sections of the full design (#55936)
-are rejected with a pointer at the follow-up PRs.
+The `environment` envelope owns `base` and exactly one driver-owned section
+named after the base. Unknown fields are rejected with the field path; a
+section for another base is a copy-paste error, not a silence. The `agent:`,
+`workloads:` and `fakeintake:` parts of the full design (#55936) are rejected
+with a pointer at the follow-up PRs.
 
 ## Shell access to an environment
 
@@ -110,7 +110,7 @@ are rejected with a pointer at the follow-up PRs.
 ## State
 
 State lives in `$E2ECTL_HOME` (default `~/.e2ectl`), one directory per
-environment: `meta.json` (identity, status, fakeintake), `snapshot.json` (the
+environment: `meta.json` (identity, status), `snapshot.json` (the
 currency), `config.yaml` (the copy used at creation, the source of truth for
 teardown) and `kubeconfig` for cluster bases. Credentials are never written
 into configs; the snapshot is `0600` because resources can embed secrets.
@@ -118,7 +118,8 @@ into configs; the snapshot is `0600` because resources can embed secrets.
 ## What is deferred
 
 Everything beyond provisioning and connecting: `init`, `install`, `update`,
-`test`, `fakeintake` inspection, workloads, receivers, the EKS / docker-host
-/ local bases, and the typed-config schema engine. See
+`test`, fakeintake provisioning and inspection (the `fakeintake:` config
+switch and every fakeintake output), workloads, receivers, the EKS /
+docker-host / local bases, and the typed-config schema engine. See
 [#55936](https://github.com/DataDog/datadog-agent/pull/55936) for the full
 design; each of these lands as its own sub-PR building on this one.

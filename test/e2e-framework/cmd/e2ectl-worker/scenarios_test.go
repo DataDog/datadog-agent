@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	ec2config "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/ec2host"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/fixtures"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/workerclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,17 +17,15 @@ import (
 
 func TestEC2SharedSchemaValidation(t *testing.T) {
 	for _, params := range []string{"", "os: unknown", "os: ubuntu-22.04\narch: unknown", "os: ubuntu-22.04\nextra: x", "os: ubuntu-22.04\nfakeintake: true"} {
-		if _, err := buildEC2Host(params, fixtures.Config{FakeIntake: true}); err == nil {
+		if _, err := buildEC2Host(params); err == nil {
 			t.Fatalf("executor should reject invalid parameters: %q", params)
 		}
 	}
-	for _, enabled := range []bool{false, true} {
-		// Construction only: no Pulumi execution, credentials or cloud calls.
-		exec, err := buildEC2Host("os: ubuntu-22.04\narch: amd64", fixtures.Config{FakeIntake: enabled})
-		require.NoError(t, err)
-		assert.NotNil(t, exec.Provision)
-		assert.NotNil(t, exec.Destroy)
-	}
+	// Construction only: no Pulumi execution, credentials or cloud calls.
+	exec, err := buildEC2Host("os: ubuntu-22.04\narch: amd64")
+	require.NoError(t, err)
+	assert.NotNil(t, exec.Provision)
+	assert.NotNil(t, exec.Destroy)
 }
 
 func TestExecutorRejectsOldProtocolBeforeProvisioning(t *testing.T) {

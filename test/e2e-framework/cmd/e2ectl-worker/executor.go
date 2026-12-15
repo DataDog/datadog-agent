@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/workerclient"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/cmd/internal/envconfig/fixtures"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/standalone"
@@ -28,7 +27,7 @@ type Executor struct {
 // Builder turns the raw driver-owned config section (YAML) into an Executor.
 // This is the whole registration API: a scenario registers its base name and
 // one builder that strict-decodes its params and wraps its run function.
-type Builder func(params string, fixtures fixtures.Config) (Executor, error)
+type Builder func(params string) (Executor, error)
 
 // snapshotMetaExtra lets a scenario add metadata to the snapshot its base
 // writes (for example the resolved SSH key path for a host base). It runs
@@ -122,8 +121,8 @@ func canonicalKey(field reflect.StructField) string {
 // runJob is the generic, forever-static engine: lookup by base, strict-decode
 // params, provision or destroy.
 func runJob(j workerclient.Job) error {
-	if j.ProtocolVersion != workerclient.ProtocolVersion || j.Fixtures == nil {
-		return fmt.Errorf("incompatible executor job; rebuild both binaries (expected protocol %d and fixture settings)", workerclient.ProtocolVersion)
+	if j.ProtocolVersion != workerclient.ProtocolVersion {
+		return fmt.Errorf("incompatible executor job; rebuild both binaries (expected protocol %d)", workerclient.ProtocolVersion)
 	}
 	if j.Action != workerclient.ActionProvision && j.Action != workerclient.ActionDestroy {
 		return fmt.Errorf("unknown action %q", j.Action)
@@ -136,7 +135,7 @@ func runJob(j workerclient.Job) error {
 		}
 		return fmt.Errorf("no scenario registered for base %q (registered: %v)", j.Base, known)
 	}
-	exec, err := build(j.Params, *j.Fixtures)
+	exec, err := build(j.Params)
 	if err != nil {
 		return fmt.Errorf("decoding scenario %q params: %w", j.Base, err)
 	}

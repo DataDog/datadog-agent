@@ -36,12 +36,10 @@ const (
 
 // Meta is the per-environment metadata.
 type Meta struct {
-	Name           string    `json:"name"`
-	Base           string    `json:"base"`
-	Status         string    `json:"status"`
-	CreatedAt      time.Time `json:"created_at"`
-	FakeIntakeURL  string    `json:"fakeintake_url,omitempty"`
-	FakeIntakePort int       `json:"fakeintake_port,omitempty"`
+	Name      string    `json:"name"`
+	Base      string    `json:"base"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Entry is a stored environment.

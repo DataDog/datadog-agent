@@ -9,7 +9,6 @@
 schema: 1
 environment:
   base: ec2-host
-  fakeintake: true         # ECS Fargate fakeintake in the same VPC
   ec2-host:               # the ec2-driver-owned section (also the executor params)
     os: ubuntu-22.04
     arch: amd64

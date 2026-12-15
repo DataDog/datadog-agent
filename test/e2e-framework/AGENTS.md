@@ -35,8 +35,7 @@ test/e2e-framework/
 │   └── aws/              # Low-level Pulumi resources (EC2, ECS, EKS, IAM)
 │                         # + platforms.json: descriptor -> AMI ID table
 ├── common/
-│   ├── config/           # Configuration (AWS account, key pairs, agent params)
-│   └── fakeintakeconfig/ # Pulumi-free fakeintake image pin + shared RC seed
+│   └── config/           # Configuration (AWS account, key pairs, agent params)
 ├── cmd/
 │   ├── e2ectl/           # QA-environments CLI, Pulumi-free (see cmd/e2ectl/README.md)
 │   └── e2ectl-worker/    # The Pulumi executor e2ectl spawns for cloud bases
@@ -51,9 +50,9 @@ shell access to them (`e2ectl connect`: managed ssh entry / kubeconfig
 context). The core binary never links Pulumi: cloud provisioning runs in the
 separate `e2ectl-worker` executor, and everything after `start` re-attaches
 from the per-environment snapshot (`testing/provisioner`, canonical keys like
-`remoteHost`, `fakeIntake`, `kubernetesCluster`). Agent installation, workloads,
-receivers, test execution and the EKS/docker-host/local bases are deferred to
-follow-up sub-PRs. Adding an environment base is a registration: a data-only
+`remoteHost`, `kubernetesCluster`). Agent installation, fakeintake
+provisioning, workloads, receivers, test execution and the
+EKS/docker-host/local bases are deferred to follow-up sub-PRs. Adding an environment base is a registration: a data-only
 config struct under `cmd/internal/envconfig/`, a driver under
 `cmd/e2ectl/internal/drivers/`, one `Define(...)` line in the registry. See
 `cmd/e2ectl/README.md` for usage and design rules.
