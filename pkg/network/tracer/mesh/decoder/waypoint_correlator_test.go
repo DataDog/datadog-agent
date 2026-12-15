@@ -243,14 +243,14 @@ func TestWaypointL7OutOfOrderDispatchSwaps(t *testing.T) {
 	assert.Equal(t, uint64(1), c.ambiguousPicks, "only the first pick saw two sources")
 }
 
-// Sidecar Leg 1 entries cannot be retired by a response, so they keep a short bound.
-func TestWaypointL7Leg1KeepsShortBound(t *testing.T) {
+// Each entry carries its own age bound.
+func TestWaypointL7HonoursEntryBound(t *testing.T) {
 	c := newWaypointL7Correlator()
 	base := uint64(1_000_000_000)
-	c.recordInbound(corrTestPid, 10, l7Req(base), "leg1", leg1FallbackMaxAgeNs)
-	assert.Equal(t, "", l7Out(t, c, 10, base+leg1FallbackMaxAgeNs+1))
-	c.recordInbound(corrTestPid, 10, l7Req(base+100*ms), "leg1-fresh", leg1FallbackMaxAgeNs)
-	assert.Equal(t, "leg1-fresh", l7Out(t, c, 10, base+100*ms+leg1FallbackMaxAgeNs))
+	c.recordInbound(corrTestPid, 10, l7Req(base), "leg1", leg1L4FallbackMaxAgeNs)
+	assert.Equal(t, "", l7Out(t, c, 10, base+leg1L4FallbackMaxAgeNs+1))
+	c.recordInbound(corrTestPid, 10, l7Req(base+100*ms), "leg1-fresh", leg1L4FallbackMaxAgeNs)
+	assert.Equal(t, "leg1-fresh", l7Out(t, c, 10, base+100*ms+leg1L4FallbackMaxAgeNs))
 }
 
 // Filling the correlator drops consumed entries instead of wiping in-flight ones.
@@ -630,4 +630,264 @@ func TestDecoderStatsExposeAmbiguousPicks(t *testing.T) {
 	st := dec.Stats()
 	assert.Equal(t, uint64(1), st.WaypointL7Pairs)
 	assert.Equal(t, uint64(1), st.WaypointAmbiguousPicks)
+}
+
+func envoyCloseEvent(tuple mesh.RawConnTuple, ts uint64) mesh.Event {
+	return mesh.Event{Header: mesh.EventHeader{
+		TsNs:      ts,
+		Tuple:     tuple,
+		Pid:       corrTestPid,
+		EventType: mesh.EventTypeClose,
+		ProxyType: mesh.ProxyTypeEnvoy,
+		Flags:     mesh.FlagTupleBound,
+	}}
+}
+
+func rstFrame(t *testing.T, sid uint32) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteRSTStream(sid, http2.ErrCodeCancel))
+	})
+}
+
+func endStreamFrame(t *testing.T, sid uint32) []byte {
+	t.Helper()
+	return buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteData(sid, true, nil))
+	})
+}
+
+// Closing an inbound tunnel or its connection retires its L7 entries even when no
+// response was parsed, so they cannot take the next request's outbound.
+func TestWaypointL7InboundCloseRetires(t *testing.T) {
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+	outReq := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\nX-Request-Id: rid-1\r\n\r\n")
+	otherConn := makeTuple("100.64.132.21", 15008, "100.64.69.243", 45900, 500)
+
+	cases := []struct {
+		name   string
+		close  func(t *testing.T, dec *Decoder, ts uint64)
+		nextIn mesh.RawConnTuple
+	}{
+		{"Envoy END_STREAM downstream", func(t *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, ts, endStreamFrame(t, 3)))
+		}, wpInTuple},
+		{"RST_STREAM", func(t *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, ts, rstFrame(t, 3)))
+		}, wpInTuple},
+		{"connection close", func(_ *testing.T, dec *Decoder, ts uint64) {
+			dec.HandleEvent(envoyCloseEvent(wpInTuple, ts))
+		}, otherConn},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := New(DefaultConfig())
+			base := uint64(1_000_000_000)
+			dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+				hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+			tc.close(t, dec, base+1*ms)
+
+			dec.HandleEvent(wpEvent(tc.nextIn, mesh.DirectionRX, 10, base+10*ms,
+				hboneFrames(t, tc.nextIn != wpInTuple, 5, "172.20.24.198:8080", fwdAllow, req)))
+			dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+				hboneFrames(t, true, 7, "100.64.131.20:8080", "", outReq)))
+
+			assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, dec.Drain(base+20*ms), 7))
+		})
+	}
+}
+
+func wpL4Sources(res DrainResult) map[uint32]string {
+	m := map[uint32]string{}
+	for _, r := range res.Tunnels {
+		if r.Dir == mesh.DirectionTX {
+			m[r.StreamID] = r.OriginalSource
+		}
+	}
+	return m
+}
+
+// A one-shot client sends its payload and END_STREAM in one frame; the client's
+// half-close must not retire the entry before Envoy forwards the payload.
+func TestWaypointL4ClientHalfCloseKeepsInbound(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	ping := []byte("ping 0\n")
+
+	var hb bytes.Buffer
+	block := encodeHPACK(t, hpack.NewEncoder(&hb), &hb,
+		[2]string{":method", "CONNECT"}, [2]string{":authority", "172.20.24.198:8078"}, [2]string{"forwarded", fwdAllow})
+	in := append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, BlockFragment: block, EndHeaders: true}))
+		require.NoError(t, fr.WriteData(3, true, ping))
+	})...)
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base, in))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8078", "", ping)))
+
+	assert.Equal(t, "100.64.69.20:40000", wpL4Sources(dec.Drain(base + 20*ms))[7])
+}
+
+// Closing the inbound connection retires its L4 entries.
+func TestWaypointL4ConnectionCloseRetires(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	ping := []byte("ping 0\n")
+	otherConn := makeTuple("100.64.132.21", 15008, "100.64.69.243", 45900, 500)
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8078", fwdDenied, ping)))
+	dec.HandleEvent(envoyCloseEvent(wpInTuple, base+1*ms))
+	dec.HandleEvent(wpEvent(otherConn, mesh.DirectionRX, 10, base+10*ms,
+		hboneFrames(t, true, 5, "172.20.24.198:8078", fwdAllow, ping)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+10*ms+400*us,
+		hboneFrames(t, true, 7, "100.64.131.20:8078", "", ping)))
+
+	assert.Equal(t, "100.64.69.20:40000", wpL4Sources(dec.Drain(base + 20*ms))[7])
+}
+
+func leg1Response(tuple mesh.RawConnTuple, tid uint32, ts uint64, payload []byte, truncated bool) mesh.Event {
+	ev := wpEvent(tuple, mesh.DirectionTX, tid, ts, payload)
+	ev.Header.Flags |= mesh.FlagPlaintextResponse
+	if truncated {
+		ev.Header.Flags |= mesh.FlagTruncated
+	}
+	return ev
+}
+
+func l7Sources(res DrainResult) []string {
+	var got []string
+	for _, r := range res.L7Records {
+		got = append(got, r.OriginalSource)
+	}
+	return got
+}
+
+const (
+	leg1SrcX = "100.64.6.6:51774"
+	leg1SrcY = "100.64.6.7:51788"
+)
+
+var leg2HTTP = makeTuple("100.64.6.6", 48966, "100.64.1.68", 8080, 200)
+
+// A local reply on a fresh Leg 1 HTTP/1.1 connection retires its request, so the
+// next client's Leg 2 write pairs with its own Leg 1.
+func TestSidecarLeg1HTTP1LocalReplyRetires(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, req))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+1*ms, []byte("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 19\r\n\r\nno healthy upstream"), false))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+10*ms, req))
+	dec.HandleEvent(wpEvent(leg2HTTP, mesh.DirectionTX, 10, base+10*ms+400*us, req))
+
+	assert.Equal(t, []string{leg1SrcY}, l7Sources(dec.Drain(base+20*ms)))
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.Leg1ResponsesSeen)
+	assert.Equal(t, uint64(1), st.Leg1RequestsRetired)
+}
+
+// 100 Continue does not answer the request; with the 1 s bound a dispatch 150 ms
+// later still pairs.
+func TestSidecarLeg1HTTP1ContinueKeepsRequest(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("POST /upload HTTP/1.1\r\nHost: sb1-server:8080\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, req))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+1*ms, []byte("HTTP/1.1 100 Continue\r\n\r\n"), false))
+	dec.HandleEvent(wpEvent(leg2HTTP, mesh.DirectionTX, 10, base+150*ms, req))
+
+	assert.Equal(t, []string{leg1SrcX}, l7Sources(dec.Drain(base+200*ms)))
+	assert.Zero(t, dec.Stats().Leg1RequestsRetired)
+}
+
+// Leg 1 HTTP requests are retired on response, so they use the 1 s bound: a
+// dispatch delayed by 150 ms (cold pool, ext_authz) still pairs.
+func TestSidecarLeg1DelayedDispatchPairs(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	req := []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, req))
+	dec.HandleEvent(wpEvent(leg2HTTP, mesh.DirectionTX, 10, base+150*ms, req))
+
+	assert.Equal(t, []string{leg1SrcX}, l7Sources(dec.Drain(base+200*ms)))
+}
+
+func leg2H2Request(t *testing.T, sid uint32, fields ...[2]string) []byte {
+	t.Helper()
+	return innerH2HeadersSID(t, true, sid, false, fields...)
+}
+
+// innerH2HeadersSID builds HTTP/2 HEADERS for stream sid, with the client preface
+// when preface is set.
+func innerH2HeadersSID(t *testing.T, preface bool, sid uint32, endStream bool, fields ...[2]string) []byte {
+	t.Helper()
+	var hb bytes.Buffer
+	block := encodeHPACK(t, hpack.NewEncoder(&hb), &hb, fields...)
+	var out []byte
+	if preface {
+		out = append(out, h2Preface...)
+	}
+	return append(out, buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: sid, BlockFragment: block, EndHeaders: true, EndStream: endStream}))
+	})...)
+}
+
+// A local reply on a Leg 1 HTTP/2 stream (final HEADERS or RST_STREAM) retires it.
+func TestSidecarLeg1HTTP2LocalReplyRetires(t *testing.T) {
+	reqFields := [][2]string{{":method", "POST"}, {":authority", "sb1-server:8079"}, {":path", "/svc.Echo/Echo"}}
+	cases := map[string]func(t *testing.T) []byte{
+		"final HEADERS": func(t *testing.T) []byte {
+			return innerH2HeadersSID(t, false, 1, true, [2]string{":status", "503"})
+		},
+		"RST_STREAM": func(t *testing.T) []byte { return rstFrame(t, 1) },
+	}
+	for name, reply := range cases {
+		t.Run(name, func(t *testing.T) {
+			dec := New(DefaultConfig())
+			base := uint64(1_000_000_000)
+			leg2 := makeTuple("100.64.6.6", 48970, "100.64.1.68", 8079, 200)
+
+			dec.HandleEvent(leg1Event(leg1X, 10, base, innerH2HeadersSID(t, true, 1, false, reqFields...)))
+			dec.HandleEvent(leg1Response(leg1X, 10, base+1*ms, reply(t), false))
+			dec.HandleEvent(leg1Event(leg1Y, 10, base+10*ms, innerH2HeadersSID(t, true, 1, false, reqFields...)))
+			dec.HandleEvent(wpEvent(leg2, mesh.DirectionTX, 10, base+10*ms+400*us, leg2H2Request(t, 1, reqFields...)))
+
+			assert.Equal(t, []string{leg1SrcY}, l7Sources(dec.Drain(base+20*ms)))
+			assert.Equal(t, uint64(1), dec.Stats().Leg1RequestsRetired)
+		})
+	}
+}
+
+// A truncated response write drops its partial trailing frame, so the next write
+// still parses.
+func TestSidecarLeg1HTTP2TruncatedResponseResyncs(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := uint64(1_000_000_000)
+	reqFields := [][2]string{{":method", "GET"}, {":authority", "sb1-server:8079"}, {":path", "/a"}}
+
+	var hb bytes.Buffer
+	enc := hpack.NewEncoder(&hb)
+	dec.HandleEvent(leg1Event(leg1X, 10, base, append(append([]byte(nil), h2Preface...), buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: encodeHPACK(t, enc, &hb, reqFields...), EndHeaders: true}))
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, BlockFragment: encodeHPACK(t, enc, &hb, reqFields...), EndHeaders: true}))
+	})...)))
+
+	var rb bytes.Buffer
+	renc := hpack.NewEncoder(&rb)
+	first := buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: encodeHPACK(t, renc, &rb, [2]string{":status", "200"}), EndHeaders: true}))
+		require.NoError(t, fr.WriteData(1, false, bytes.Repeat([]byte("x"), 4000)))
+	})
+	dec.HandleEvent(leg1Response(leg1X, 10, base+1*ms, first[:200], true))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+2*ms, buildH2Frames(t, func(fr *http2.Framer) {
+		require.NoError(t, fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, BlockFragment: encodeHPACK(t, renc, &rb, [2]string{":status", "503"}), EndHeaders: true, EndStream: true}))
+	}), false))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.Leg1ResponsesSeen)
+	assert.Equal(t, uint64(2), st.Leg1RequestsRetired)
 }

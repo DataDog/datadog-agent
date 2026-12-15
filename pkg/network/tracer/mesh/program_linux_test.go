@@ -9,8 +9,10 @@ package mesh
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -590,4 +592,158 @@ func TestCaptureManagerZtunnelEndToEnd(t *testing.T) {
 	assert.GreaterOrEqual(t, stats.TxFPMatched, uint64(2))
 	assert.GreaterOrEqual(t, stats.RxFPMatched, uint64(1))
 	assert.GreaterOrEqual(t, stats.ZtunnelScatter, uint64(1))
+}
+
+// mockEnvoyLeg1Src is mock-envoy acting as a sidecar capture listener: a client
+// sends a plaintext HTTP/1.1 request to the capture port and the listener answers it
+// with a local reply, outside any SSL_* call.
+const mockEnvoyLeg1Src = `
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+__attribute__((noinline)) int SSL_do_handshake(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); return 1; }
+__attribute__((noinline)) int SSL_write(void *ssl, const void *buf, int num) { asm volatile("" : : "r"(ssl), "r"(buf) : "memory"); return num; }
+__attribute__((noinline)) int SSL_read(void *ssl, void *buf, int num) { asm volatile("" : : "r"(ssl), "r"(buf) : "memory"); return num; }
+__attribute__((noinline)) int SSL_shutdown(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); return 1; }
+__attribute__((noinline)) void SSL_free(void *ssl) { asm volatile("" : : "r"(ssl) : "memory"); }
+
+int main(int argc, char **argv) {
+	if (argc < 2) return 1;
+	int srv = socket(AF_INET, SOCK_STREAM, 0);
+	int one = 1;
+	setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	struct sockaddr_in addr = {0};
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	addr.sin_port = htons((uint16_t)atoi(argv[1]));
+	if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0) return 2;
+	if (listen(srv, 1) != 0) return 3;
+
+	int cli = socket(AF_INET, SOCK_STREAM, 0);
+	if (connect(cli, (struct sockaddr *)&addr, sizeof(addr)) != 0) return 4;
+	int peer = accept(srv, NULL, NULL);
+	if (peer < 0) return 5;
+
+	struct sockaddr_in caddr = {0};
+	socklen_t clen = sizeof(caddr);
+	getsockname(cli, (struct sockaddr *)&caddr, &clen);
+	printf("READY %u\n", ntohs(caddr.sin_port));
+	fflush(stdout);
+
+	char line[16];
+	if (!fgets(line, sizeof(line), stdin)) return 6;
+
+	const char *req = "GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n";
+	send(cli, req, strlen(req), 0);
+	char buf[256];
+	recv(peer, buf, sizeof(buf), 0);
+	const char *resp = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 19\r\n\r\nno healthy upstream";
+	send(peer, resp, strlen(resp), 0);
+	recv(cli, buf, sizeof(buf), 0);
+
+	close(cli);
+	close(peer);
+	close(srv);
+	return 0;
+}
+`
+
+// TestCaptureManagerEnvoyLeg1Plaintext checks that a plaintext Leg 1 request read on
+// the capture port and the response written back on it both reach userspace, on the
+// same connection, with their flags.
+func TestCaptureManagerEnvoyLeg1Plaintext(t *testing.T) {
+	ebpfCfg := requireEBPFTestEnv(t)
+	binPath := compileMockBinary(t, "mock-envoy", mockEnvoyLeg1Src)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	capturePort := uint16(l.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, l.Close())
+
+	var (
+		mu     sync.Mutex
+		events []Event
+	)
+	onEvent := func(ev Event) {
+		copied := Event{Header: ev.Header}
+		if len(ev.Payload) > 0 {
+			copied.Payload = append([]byte(nil), ev.Payload...)
+		}
+		mu.Lock()
+		events = append(events, copied)
+		mu.Unlock()
+	}
+
+	pm := &testProcessMonitor{}
+	cm, err := NewCaptureManager(CaptureConfig{
+		EbpfConfig:       ebpfCfg,
+		EnableEnvoy:      true,
+		EnvoyBinaryName:  "mock-envoy",
+		EnvoyCapturePort: capturePort,
+		HBONEPort:        0,
+		RingBufferSize:   1 * 1024 * 1024,
+		ProcRoot:         kernel.ProcFSRoot(),
+		ProcessMonitor:   pm,
+	}, onEvent)
+	require.NoError(t, err)
+	require.NoError(t, cm.Start())
+	defer cm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binPath, strconv.Itoa(int(capturePort)))
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() { _ = cmd.Wait() }()
+
+	scanner := bufio.NewScanner(stdout)
+	require.True(t, scanner.Scan(), "mock-envoy did not print READY")
+	parts := strings.Fields(scanner.Text())
+	require.Len(t, parts, 2)
+	clientPort, err := strconv.Atoi(parts[1])
+	require.NoError(t, err)
+
+	pid := uint32(cmd.Process.Pid)
+	pm.notifyExec(pid)
+	require.Eventually(t, func() bool {
+		return cm.TrackedPIDs()[pid] == ProxyTypeEnvoy
+	}, 5*time.Second, 20*time.Millisecond)
+
+	_, err = fmt.Fprintln(stdin, "GO")
+	require.NoError(t, err)
+	require.NoError(t, cmd.Wait())
+	pm.notifyExit(pid)
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		var reqConn, respConn *ConnKey
+		for _, ev := range events {
+			if ev.Header.Pid != pid || ev.Header.EventType != EventTypeData {
+				continue
+			}
+			ck := ev.Header.Tuple.ToConnKey()
+			if ck.Sport != capturePort || ck.Dport != uint16(clientPort) {
+				continue
+			}
+			if ev.Header.Dir == DirectionRX && ev.Header.Flags&FlagPlaintext != 0 && bytes.HasPrefix(ev.Payload, []byte("GET /svc ")) {
+				reqConn = &ck
+			}
+			if ev.Header.Dir == DirectionTX && ev.Header.Flags&FlagPlaintextResponse != 0 && bytes.HasPrefix(ev.Payload, []byte("HTTP/1.1 503 ")) {
+				respConn = &ck
+			}
+		}
+		return reqConn != nil && respConn != nil && *reqConn == *respConn
+	}, 5*time.Second, 25*time.Millisecond)
+
+	assert.Equal(t, uint64(0), cm.Stats().EventsDropped)
 }

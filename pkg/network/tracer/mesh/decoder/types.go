@@ -196,8 +196,12 @@ type Stats struct {
 	// WaypointAmbiguousPicks counts fallback (tuple or fingerprint) pairs chosen among
 	// candidates from more than one distinct source.
 	WaypointAmbiguousPicks uint64 `json:"waypoint_ambiguous_picks"`
-	OpaqueTCPBypassed      uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams          int    `json:"active_streams"`
-	ActiveTunnels          int    `json:"active_tunnels"`
-	PendingBindHandles     int    `json:"pending_bind_handles"`
+	// Leg1ResponsesSeen counts plaintext Leg 1 response events; Leg1RequestsRetired
+	// counts the Leg 1 requests those responses retired.
+	Leg1ResponsesSeen   uint64 `json:"leg1_responses_seen"`
+	Leg1RequestsRetired uint64 `json:"leg1_requests_retired"`
+	OpaqueTCPBypassed   uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams       int    `json:"active_streams"`
+	ActiveTunnels       int    `json:"active_tunnels"`
+	PendingBindHandles  int    `json:"pending_bind_handles"`
 }

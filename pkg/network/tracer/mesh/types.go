@@ -62,6 +62,9 @@ const (
 	FlagPlaintext EventFlags = 1 << 3
 	// FlagSockClose indicates the close event came from tcp_close on the bound socket.
 	FlagSockClose EventFlags = 1 << 4
+	// FlagPlaintextResponse indicates the head of a plaintext Leg 1 response Envoy writes
+	// back on its inbound sidecar listener.
+	FlagPlaintextResponse EventFlags = 1 << 5
 )
 
 // MaxPayload matches MESH_MAX_PAYLOAD in pkg/network/ebpf/c/mesh/types.h.

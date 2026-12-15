@@ -7,6 +7,8 @@ package decoder
 
 import (
 	"time"
+
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/mesh"
 )
 
 const (
@@ -14,19 +16,19 @@ const (
 	waypointCorrTTLNs      = uint64(2 * time.Second)
 	// waypointCorrFallbackMaxAgeNs bounds how much older than the outbound an inbound
 	// entry may be to qualify for fallback (tuple or fingerprint) pairing, for entries
-	// the decoder retires once the inbound side writes the response (waypoint inner
-	// HBONE requests) or the inbound stream closes. Retirement keeps unpaired inbounds
+	// the decoder retires once Envoy writes the response downstream (waypoint inner
+	// HBONE requests, sidecar Leg 1 HTTP requests) or the inbound stream closes. Retirement keeps unpaired inbounds
 	// (local replies, lost outbounds) out of the FIFO, so the bound only has to cover
 	// slow dispatch: ext_authz, cold upstream pools and CPU throttling can push
 	// inbound-to-outbound latency past 50 ms.
 	waypointCorrFallbackMaxAgeNs = uint64(time.Second)
-	// leg1FallbackMaxAgeNs is the bound for sidecar Leg 1 entries. Leg 1 is captured
-	// on receive only, so the decoder never sees Envoy write the Leg 1 response and
-	// cannot retire a local reply. A short bound limits how long such an orphan can
-	// take later same-tuple outbounds.
-	leg1FallbackMaxAgeNs = uint64(50 * time.Millisecond)
-	l4FPMaxPrefixBytes   = 32
-	l4FPMinBytes         = 4
+	// leg1L4FallbackMaxAgeNs is the bound for sidecar Leg 1 opaque TCP entries. A
+	// denied or failed Leg 1 TCP connection gets no response and the decoder does not
+	// see plaintext closes, so such an entry is never retired. A short bound limits
+	// how long it can take later same-fingerprint Leg 2 writes.
+	leg1L4FallbackMaxAgeNs = uint64(50 * time.Millisecond)
+	l4FPMaxPrefixBytes     = 32
+	l4FPMinBytes           = 4
 )
 
 // fifoCandidate is one live inbound entry offered to pickFIFO.
@@ -219,6 +221,19 @@ func (c *waypointL4Correlator) rebuildByIn() {
 	}
 }
 
+// retireConn drops every entry recorded for inbound streams on a closed connection.
+func (c *waypointL4Correlator) retireConn(conn mesh.ConnKey) {
+	var keys []tunnelKey
+	for k := range c.byIn {
+		if k.conn == conn {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		c.retire(k)
+	}
+}
+
 // retire drops every entry recorded for an inbound stream.
 func (c *waypointL4Correlator) retire(inKey tunnelKey) {
 	fks, ok := c.byIn[inKey]
@@ -309,6 +324,7 @@ type l7InEntry struct {
 	traceparent       string
 	xRequestID        string
 	tuple             l7TupleKey
+	tunnel            tunnelKey
 	req               *L7Record
 	consumed          bool
 }
@@ -329,7 +345,10 @@ type waypointL7Correlator struct {
 	byOutReqID map[l7IDKey]*l7InEntry
 	byTuple    map[l7TupleKey][]*l7InEntry
 	byReq      map[*L7Record]*l7InEntry
-	order      []*l7InEntry
+	// byTunnel indexes entries by the inbound tunnel (connection, outer stream) that
+	// carried them, so closing that tunnel retires them.
+	byTunnel map[tunnelKey][]*l7InEntry
+	order    []*l7InEntry
 
 	ambiguousPicks uint64
 }
@@ -341,6 +360,7 @@ func newWaypointL7Correlator() *waypointL7Correlator {
 		byOutReqID:    make(map[l7IDKey]*l7InEntry),
 		byTuple:       make(map[l7TupleKey][]*l7InEntry),
 		byReq:         make(map[*L7Record]*l7InEntry),
+		byTunnel:      make(map[tunnelKey][]*l7InEntry),
 	}
 }
 
@@ -371,6 +391,7 @@ func (c *waypointL7Correlator) recordInbound(pid, tid uint32, rec *L7Record, ori
 		traceparent:       rec.Traceparent,
 		xRequestID:        rec.XRequestID,
 		tuple:             l7TupleOf(pid, rec),
+		tunnel:            tunnelKey{conn: rec.Conn, streamID: rec.OuterStreamID},
 		req:               rec,
 	}
 	c.order = append(c.order, e)
@@ -386,6 +407,7 @@ func (c *waypointL7Correlator) index(pid uint32, e *l7InEntry) {
 	}
 	c.byTuple[e.tuple] = append(c.byTuple[e.tuple], e)
 	c.byReq[e.req] = e
+	c.byTunnel[e.tunnel] = append(c.byTunnel[e.tunnel], e)
 }
 
 // compact drops consumed and expired entries. If more than half the capacity is
@@ -406,6 +428,7 @@ func (c *waypointL7Correlator) compact(nowNs uint64) {
 	c.byReqID = make(map[l7IDKey]*l7InEntry)
 	c.byTuple = make(map[l7TupleKey][]*l7InEntry)
 	c.byReq = make(map[*L7Record]*l7InEntry, len(kept))
+	c.byTunnel = make(map[tunnelKey][]*l7InEntry)
 	for _, e := range kept {
 		c.index(e.tuple.pid, e)
 	}
@@ -422,11 +445,38 @@ func (c *waypointL7Correlator) compact(nowNs uint64) {
 }
 
 // retire marks the inbound entry recorded for req as done: the inbound side wrote
-// the response, so no further outbound can belong to it.
-func (c *waypointL7Correlator) retire(req *L7Record) {
-	if e, ok := c.byReq[req]; ok {
+// the response, so no further outbound can belong to it. It reports whether req
+// still had an entry.
+func (c *waypointL7Correlator) retire(req *L7Record) bool {
+	e, ok := c.byReq[req]
+	if !ok {
+		return false
+	}
+	e.consumed = true
+	delete(c.byReq, req)
+	return true
+}
+
+// retireTunnel retires every entry carried by an inbound tunnel that closed: no
+// further outbound can be dispatched for its requests.
+func (c *waypointL7Correlator) retireTunnel(tk tunnelKey) {
+	for _, e := range c.byTunnel[tk] {
 		e.consumed = true
-		delete(c.byReq, req)
+		delete(c.byReq, e.req)
+	}
+	delete(c.byTunnel, tk)
+}
+
+// retireConn retires every entry carried by inbound tunnels on a closed connection.
+func (c *waypointL7Correlator) retireConn(conn mesh.ConnKey) {
+	var keys []tunnelKey
+	for k := range c.byTunnel {
+		if k.conn == conn {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		c.retireTunnel(k)
 	}
 }
 
