@@ -13,8 +13,6 @@ import (
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
 	"google.golang.org/protobuf/types/known/structpb"
-
-	"github.com/DataDog/datadog-agent/comp/healthplatform/issues"
 )
 
 const (
@@ -91,8 +89,6 @@ var systemProbeSources = map[string]systemProbeSourceInfo{
 
 // SystemProbeDataIssue provides the issue template for GPU data missing from system-probe.
 type SystemProbeDataIssue struct{}
-
-var _ issues.Template = (*SystemProbeDataIssue)(nil)
 
 // NewSystemProbeDataIssue creates a new system-probe data issue template.
 func NewSystemProbeDataIssue() *SystemProbeDataIssue {

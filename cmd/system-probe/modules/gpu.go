@@ -167,6 +167,7 @@ type GPUMonitoringModule struct {
 	driverEventStartupErr error
 	healthMu              sync.Mutex
 	sourceFailures        gpuenvironment.SourceFailureTracker
+	lastRecorded          map[string]time.Time
 	prmHandler            *prm.Handler
 	cfg                   *gpuconfig.Config
 	coreConfig            pkgconfigmodel.Reader
@@ -246,7 +247,18 @@ type driverEventSubscriber interface {
 func (t *GPUMonitoringModule) recordSourceResult(source string, err error) {
 	t.healthMu.Lock()
 	defer t.healthMu.Unlock()
-	t.sourceFailures.Record(source, err, time.Now())
+	t.recordLocked(source, err, time.Now())
+}
+
+func (t *GPUMonitoringModule) recordLocked(source string, err error, now time.Time) {
+	if last, ok := t.lastRecorded[source]; ok && now.Sub(last) > gpuenvironment.SourceFailureThreshold {
+		t.sourceFailures.Record(source, nil, now)
+	}
+	t.sourceFailures.Record(source, err, now)
+	if t.lastRecorded == nil {
+		t.lastRecorded = make(map[string]time.Time)
+	}
+	t.lastRecorded[source] = now
 }
 
 func (t *GPUMonitoringModule) recordDriverEventResult(err error) {
@@ -255,7 +267,7 @@ func (t *GPUMonitoringModule) recordDriverEventResult(err error) {
 	if err == nil {
 		err = t.driverEventSubscriber.Err()
 	}
-	t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, err, time.Now())
+	t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, err, time.Now())
 }
 
 func gpuEnabledHealthSources(cfg *gpuconfig.Config) []string {
@@ -318,7 +330,12 @@ func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport
 		} else if err == nil {
 			err = errors.New("GPU driver event subscriber failed to start, check the system-probe logs")
 		}
-		t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, err, now)
+		t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, err, now)
+	}
+	for source, last := range t.lastRecorded {
+		if now.Sub(last) > gpuenvironment.SourceFailureThreshold {
+			t.sourceFailures.Record(source, nil, now)
+		}
 	}
 	failures := t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable })
 	var result []gpuenvironment.SystemProbeSourceFailure

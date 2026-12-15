@@ -139,8 +139,9 @@ func TestGPUModuleSurvivesDriverEventStartupError(t *testing.T) {
 	t.Cleanup(created.Close)
 
 	reporter := created.(module.HealthReporter)
-	require.Empty(t, reporter.HealthReports(time.Now()))
-	failures := gpuReportedFailures(t, reporter.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+	now := time.Now()
+	require.Empty(t, reporter.HealthReports(now))
+	failures := gpuReportedFailures(t, reporter.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold)))
 	require.Len(t, failures, 1)
 	require.Equal(t, gpuenvironment.SystemProbeSourceDriverEvents, failures[0].Source)
 	require.Equal(t, gpuenvironment.SystemProbeErrorSourceUnavailable, failures[0].ErrorClass)
@@ -153,7 +154,7 @@ func TestGPUModuleSurvivesDriverEventStartupError(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
 	require.Equal(t, http.StatusServiceUnavailable, w.Code)
-	require.Equal(t, failures, gpuReportedFailures(t, reporter.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold))))
+	require.Equal(t, failures, gpuReportedFailures(t, reporter.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold))))
 }
 
 type testDriverEventSubscriber struct {
@@ -184,13 +185,14 @@ func TestGPUModuleDriverEventHealthRecovery(t *testing.T) {
 	}
 
 	require.Equal(t, http.StatusServiceUnavailable, poll())
-	require.Empty(t, m.HealthReports(time.Now()))
+	now := time.Now()
+	require.Empty(t, m.HealthReports(now))
 	require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
 		Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: subscriber.err.Error(),
-	}}, gpuReportedFailures(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold))))
+	}}, gpuReportedFailures(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold))))
 	subscriber.err = nil
 	require.Equal(t, http.StatusOK, poll())
-	require.Empty(t, m.HealthReports(time.Now().Add(gpuenvironment.SourceFailureThreshold)))
+	require.Empty(t, m.HealthReports(now.Add(gpuenvironment.SourceFailureThreshold)))
 }
 
 func TestGPUModuleDriverEventHealthWithoutPolling(t *testing.T) {
@@ -265,6 +267,79 @@ func TestGPUModuleEBPFHealthRecovery(t *testing.T) {
 	})
 }
 
+func TestGPUModuleEBPFHealthExpiresWithoutPolling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := &testGPUProbe{err: errors.New("stats unavailable")}
+		m := &GPUMonitoringModule{coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, EnableEBPFProbes: true}, Probe: probe}
+		router := http.NewServeMux()
+		require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/check", nil))
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+		require.Empty(t, m.HealthReports(time.Now()))
+
+		<-time.After(gpuenvironment.SourceFailureThreshold)
+		require.Len(t, gpuReportedFailures(t, m.HealthReports(time.Now())), 1)
+		<-time.After(time.Nanosecond)
+		require.Empty(t, m.HealthReports(time.Now()))
+	})
+}
+
+func TestGPUModuleHealthRestartsAfterPollingGap(t *testing.T) {
+	for _, tt := range []struct {
+		source string
+		path   string
+		status int
+	}{
+		{source: gpuenvironment.SystemProbeSourceEBPF, path: "/gpu/check", status: http.StatusInternalServerError},
+		{source: gpuenvironment.SystemProbeSourceDriverEvents, path: "/gpu/driver-events", status: http.StatusServiceUnavailable},
+	} {
+		for _, healthPollDuringGap := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/health_poll_during_gap=%t", tt.source, healthPollDuringGap), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					err := errors.New("source unavailable")
+					m := &GPUMonitoringModule{
+						coreConfig: newGPUHealthTestConfig(t),
+						cfg: &gpuconfig.Config{
+							Enabled:             true,
+							EnableEBPFProbes:    tt.source == gpuenvironment.SystemProbeSourceEBPF,
+							DriverEventsEnabled: tt.source == gpuenvironment.SystemProbeSourceDriverEvents,
+						},
+						Probe:                 &testGPUProbe{err: err},
+						driverEventSubscriber: &testDriverEventSubscriber{err: err},
+					}
+					router := http.NewServeMux()
+					require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+					poll := func() {
+						w := httptest.NewRecorder()
+						router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, nil))
+						require.Equal(t, tt.status, w.Code)
+					}
+
+					poll()
+					require.Empty(t, m.HealthReports(time.Now()))
+					<-time.After(gpuenvironment.SourceFailureThreshold + time.Nanosecond)
+					if healthPollDuringGap {
+						require.Empty(t, m.HealthReports(time.Now()))
+					}
+					poll()
+					require.Empty(t, m.HealthReports(time.Now()))
+					for elapsed := time.Minute; elapsed < gpuenvironment.SourceFailureThreshold; elapsed += time.Minute {
+						<-time.After(time.Minute)
+						poll()
+						require.Empty(t, m.HealthReports(time.Now()))
+					}
+					<-time.After(time.Minute)
+					poll()
+					require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+						Source: tt.source, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: err.Error(),
+					}}, gpuReportedFailures(t, m.HealthReports(time.Now())))
+				})
+			})
+		}
+	}
+}
+
 func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
 	for _, agentEnabled := range []bool{false, true} {
 		for _, moduleEnabled := range []bool{false, true} {
@@ -287,7 +362,7 @@ func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
 						for _, source := range []string{
 							gpuenvironment.SystemProbeSourceEBPF, gpuenvironment.SystemProbeSourcePRM, gpuenvironment.SystemProbeSourceDriverEvents, "unknown",
 						} {
-							m.sourceFailures.Record(source, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+							m.recordLocked(source, err, now.Add(-gpuenvironment.SourceFailureThreshold))
 						}
 						reports := m.HealthReports(now)
 						errorClass := gpuenvironment.SystemProbeErrorSourceUnavailable
@@ -330,7 +405,7 @@ func TestGPUModuleHealthFollowsAgentEnablementUpdates(t *testing.T) {
 				m := &GPUMonitoringModule{cfg: gpuconfig.New(), coreConfig: agentCfg}
 				err := errors.New("source stopped")
 				now := time.Now()
-				m.sourceFailures.Record(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+				m.recordLocked(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
 				for _, enabled := range []bool{initiallyEnabled, !initiallyEnabled, initiallyEnabled} {
 					agentCfg.SetInTest("gpu.enabled", enabled)
 					reports := m.HealthReports(now)
@@ -364,7 +439,7 @@ func TestGPUModuleHealthReturnsIndependentSnapshots(t *testing.T) {
 			m := &GPUMonitoringModule{cfg: gpuconfig.New(), coreConfig: agentCfg}
 			err := errors.New("source stopped")
 			now := time.Now()
-			m.sourceFailures.Record(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
+			m.recordLocked(gpuenvironment.SystemProbeSourceEBPF, err, now.Add(-gpuenvironment.SourceFailureThreshold))
 			const calls = 8
 			results := make(chan []module.HealthReport, calls)
 			start := make(chan struct{})

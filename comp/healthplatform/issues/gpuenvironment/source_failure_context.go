@@ -21,7 +21,7 @@ const (
 	SystemProbeErrorSuffix = ".error"
 )
 
-// EncodeSourceFailures encodes source failures without modifying their error text or input order.
+// EncodeSourceFailures encodes source failures with sources sorted by name, without mutating the input or error text.
 func EncodeSourceFailures(failures []SystemProbeSourceFailure) map[string]string {
 	context := make(map[string]string, 1+2*len(failures))
 	sources := make([]string, 0, len(failures))
@@ -35,17 +35,22 @@ func EncodeSourceFailures(failures []SystemProbeSourceFailure) map[string]string
 	return context
 }
 
-// DecodeSourceFailures reads source failures, rejecting missing or unknown sources.
+// DecodeSourceFailures reads source failures, rejecting missing, unknown or duplicate sources.
 func DecodeSourceFailures(context map[string]string) ([]SystemProbeSourceFailure, error) {
 	if context[SystemProbeSourcesKey] == "" {
 		return nil, errors.New("no failing system-probe sources")
 	}
 	sources := strings.Split(context[SystemProbeSourcesKey], ",")
 	failures := make([]SystemProbeSourceFailure, 0, len(sources))
+	seen := make(map[string]struct{}, len(sources))
 	for _, source := range sources {
 		if _, ok := systemProbeSources[source]; !ok {
 			return nil, fmt.Errorf("unknown system-probe source: %s", source)
 		}
+		if _, ok := seen[source]; ok {
+			return nil, fmt.Errorf("duplicate system-probe source: %s", source)
+		}
+		seen[source] = struct{}{}
 		errorClass := context[source+SystemProbeErrorClassSuffix]
 		if errorClass == "" {
 			errorClass = SystemProbeErrorOther

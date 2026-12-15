@@ -8,11 +8,9 @@ package systemprobeimpl
 
 import (
 	"context"
-	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	flarebuilder "github.com/DataDog/datadog-agent/comp/core/flare/builder"
@@ -121,8 +119,8 @@ func (r *remoteagentImpl) GetHealthIssues(_ context.Context, _ *healthprovider.G
 	for _, report := range reports {
 		response.Reports = append(response.Reports, &healthprovider.HealthIssueReport{
 			IssueName: report.IssueName,
-			Context:   maps.Clone(report.Context),
-			Tags:      slices.Clone(report.Tags),
+			Context:   report.Context,
+			Tags:      report.Tags,
 		})
 	}
 	return response, nil

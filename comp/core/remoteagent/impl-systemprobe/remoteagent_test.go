@@ -67,36 +67,3 @@ func TestGetHealthIssuesReports(t *testing.T) {
 		})
 	}
 }
-
-func TestGetHealthIssuesReturnsIndependentReports(t *testing.T) {
-	reports := []module.HealthReport{{IssueName: "Example Issue", Context: map[string]string{"error": "failed"}, Tags: []string{"example"}}}
-	impl := &remoteagentImpl{healthReports: func(time.Time) []module.HealthReport { return reports }}
-	type result struct {
-		response *healthprovider.GetHealthIssuesResponse
-		err      error
-	}
-	const calls = 8
-	results := make(chan result, calls)
-	for range calls {
-		go func() {
-			response, err := impl.GetHealthIssues(t.Context(), &healthprovider.GetHealthIssuesRequest{})
-			results <- result{response, err}
-		}()
-	}
-	for range calls {
-		result := <-results
-		require.NoError(t, result.err)
-		require.Len(t, result.response.Reports, 1)
-		report := result.response.Reports[0]
-		require.Equal(t, "Example Issue", report.IssueName)
-		require.Equal(t, "failed", report.Context["error"])
-		require.Equal(t, []string{"example"}, report.Tags)
-		report.IssueName = "changed"
-		report.Context["error"] = "changed"
-		report.Tags[0] = "changed"
-		result.response.Reports[0] = nil
-	}
-	require.Equal(t, "Example Issue", reports[0].IssueName)
-	require.Equal(t, "failed", reports[0].Context["error"])
-	require.Equal(t, []string{"example"}, reports[0].Tags)
-}

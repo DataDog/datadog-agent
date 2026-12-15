@@ -75,6 +75,8 @@ func TestDecodeSourceFailuresInvalidInput(t *testing.T) {
 		{name: "empty sources", context: map[string]string{SystemProbeSourcesKey: ""}, error: "no failing system-probe sources"},
 		{name: "unknown source", context: map[string]string{SystemProbeSourcesKey: "unknown"}, error: "unknown system-probe source: unknown"},
 		{name: "unknown after valid source", context: map[string]string{SystemProbeSourcesKey: "ebpf,unknown"}, error: "unknown system-probe source: unknown"},
+		{name: "duplicate source", context: map[string]string{SystemProbeSourcesKey: "ebpf,ebpf"}, error: "duplicate system-probe source: ebpf"},
+		{name: "nonadjacent duplicate source", context: map[string]string{SystemProbeSourcesKey: "ebpf,prm,ebpf"}, error: "duplicate system-probe source: ebpf"},
 		{name: "empty source entry", context: map[string]string{SystemProbeSourcesKey: "ebpf,"}, error: "unknown system-probe source: "},
 		{name: "whitespace source", context: map[string]string{SystemProbeSourcesKey: " ebpf"}, error: "unknown system-probe source:  ebpf"},
 	}
