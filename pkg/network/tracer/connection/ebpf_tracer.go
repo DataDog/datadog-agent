@@ -404,10 +404,10 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 	if quicLoaded(tracerType, config) {
 		if tr.quicMonitor, err = quic.NewMonitor(m.Manager, config); err != nil {
-			log.Warnf("QUIC TLS tags disabled: %s", err)
+			log.Warnf("QUIC and DTLS TLS tags disabled: %s", err)
 		}
-	} else if config.EnableQUICTLSTags {
-		log.Warn("QUIC TLS tags are enabled but not supported by this tracer or kernel, or UDP collection is off")
+	} else if quic.Enabled(config) {
+		log.Warn("QUIC or DTLS TLS tags are enabled but not supported by this tracer or kernel, or UDP collection is off")
 	}
 
 	if tracerType == TracerTypeSK {
@@ -562,7 +562,7 @@ func (t *ebpfTracer) Start(callback func(*network.ConnectionStats)) (err error) 
 			// if net.core.bpf_jit_harden is set) against net.core.optmem_max, and fails with ENOMEM if it doesn't fit.
 			var quicHint string
 			if quicLoaded(t.ebpfTracerType, t.config) {
-				quicHint = ". QUIC TLS tags add to the socket filter's size, so disabling them (network_config.enable_quic_tls_tags: false) may also help"
+				quicHint = ". QUIC and DTLS TLS tags add to the socket filter's size, so disabling them (network_config.enable_quic_tls_tags and network_config.enable_dtls_tls_tags: false) may also help"
 			}
 			return fmt.Errorf("could not start ebpf manager: %w: not enough memory to attach protocol classification ebpf socket filter. please consider raising the limit via sysctl -w net.core.optmem_max=<LIMIT>, or disabling protocol classification (network_config.enable_protocol_classification: false / DD_ENABLE_PROTOCOL_CLASSIFICATION=false)%s", err, quicHint)
 		}
