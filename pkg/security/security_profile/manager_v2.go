@@ -2146,13 +2146,16 @@ func (m *ManagerV2) unlinkWorkloadFromProfile(prof *profile.Profile, cgce *cgrou
 // getOrCreateProfile retrieves an existing profile or creates a new one for the given selector.
 // It first tries to load the profile from local storage, and if not found, creates a new one.
 func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, error) {
-	secprof, linked, evictedOnLoad, err := m.getOrCreateProfileLocked(selector, event, workload)
+	secprof, linked, creation, err := m.getOrCreateProfileLocked(selector, event, workload)
 	if err != nil {
 		return nil, err
 	}
-	// Emitted outside profilesLock: ShortImage takes the per-profile lock.
-	if evictedOnLoad > 0 {
-		m.sendNodesEvicted(selector, secprof.ShortImage(), evictionReasonTimeoutAfterLoad, evictedOnLoad)
+	// Emitted outside profilesLock: ShortImage and IsEnabled take the per-profile lock.
+	if creation.source != "" {
+		m.sendProfileCreated(selector, secprof, creation.source)
+	}
+	if creation.evictedOnLoad > 0 {
+		m.sendNodesEvicted(selector, secprof.ShortImage(), evictionReasonTimeoutAfterLoad, creation.evictedOnLoad)
 	}
 	if linked {
 		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
@@ -2160,34 +2163,64 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 	return secprof, nil
 }
 
-// getOrCreateProfileLocked returns the profile of selector, and the number of nodes evicted from it when it was loaded.
-func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, bool, int, error) {
+const (
+	// profileSourceDisk: the profile was reloaded from the local storage
+	profileSourceDisk = "disk"
+	// profileSourceRuntime: the profile was started empty, and is learned from the events
+	profileSourceRuntime = "runtime"
+)
+
+// profileCreation describes how getOrCreateProfileLocked got a profile it didn't track yet
+type profileCreation struct {
+	// source is profileSourceDisk or profileSourceRuntime when the profile was created, and empty when it was tracked
+	source string
+	// evictedOnLoad is the number of nodes evicted from the profile when it was reloaded from the local storage
+	evictedOnLoad int
+}
+
+// sendProfileCreated emits one created_profiles count for a profile that the manager didn't track yet
+func (m *ManagerV2) sendProfileCreated(selector cgroupModel.WorkloadSelector, secprof *profile.Profile, source string) {
+	tags := metrics.WithProfileShortImage([]string{
+		"profile_image_name:" + selector.Image,
+		"profile_image_tag:" + selector.Tag,
+		"source:" + source,
+		profileStatusTag(secprof.IsEnabled()),
+	}, secprof.ShortImage())
+	if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2CreatedProfiles, 1, tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricSecurityProfileV2CreatedProfiles, err)
+	}
+}
+
+// getOrCreateProfileLocked returns the profile of selector, and how it was created when the manager didn't track it yet.
+func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelector, event *model.Event, workload *tags.Workload) (*profile.Profile, bool, profileCreation, error) {
 	m.profilesLock.Lock()
 	defer m.profilesLock.Unlock()
 
 	secprof := m.profiles[selector]
-	evictedOnLoad := 0
+	var creation profileCreation
 	if secprof == nil {
 		containerName, imageName, podNamespace := utils.GetContainerFilterTags(event.ProcessContext.Process.ContainerContext.Tags)
 		if m.containerFilters != nil && m.containerFilters.IsExcluded(workloadfilter.CreateContainer("", containerName, imageName, workloadfilter.CreatePod("", "", podNamespace, nil, nil, nil))) {
 			seclog.Debugf("workload %s excluded by container filter (container=%s image=%s namespace=%s)", selector.String(), containerName, imageName, podNamespace)
-			return nil, false, 0, errors.New("workload excluded")
+			return nil, false, profileCreation{}, errors.New("workload excluded")
 		}
 
 		imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
 		if m.imageExcluder.IsExcluded(imageName, imageTag) {
 			seclog.Debugf("workload %s excluded by image filter (image=%s tag=%s)", selector.String(), imageName, imageTag)
-			return nil, false, 0, errors.New("workload excluded")
+			return nil, false, profileCreation{}, errors.New("workload excluded")
 		}
 
 		// Try to load from local storage first
 		var loaded bool
-		secprof, loaded, evictedOnLoad = m.loadProfileFromStorage(selector, event)
+		secprof, loaded, creation.evictedOnLoad = m.loadProfileFromStorage(selector, event)
 		if !loaded {
 			// Create a new profile if not found in storage
 			secprof = m.createNewProfile(selector, event)
+			creation.source = profileSourceRuntime
 			seclog.Debugf("created new profile for selector %s", selector.String())
 		} else {
+			creation.source = profileSourceDisk
 			seclog.Debugf("loaded profile from storage for selector %s", selector.String())
 		}
 
@@ -2213,7 +2246,7 @@ func (m *ManagerV2) getOrCreateProfileLocked(selector cgroupModel.WorkloadSelect
 		}
 	}
 
-	return secprof, linked, evictedOnLoad, nil
+	return secprof, linked, creation, nil
 }
 
 // pathPatternConfig returns the path-pattern merging configuration of v2
