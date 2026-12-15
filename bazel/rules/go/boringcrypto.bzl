@@ -1,4 +1,4 @@
-"""BoringCrypto configuration-transition wrappers for secret-generic-connector."""
+"""BoringCrypto configuration-transition wrappers for Go packaging and test targets."""
 
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@with_cfg.bzl", "with_cfg")

@@ -5,9 +5,9 @@ load("@rules_go//go:def.bzl", "go_library")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
+load("//bazel/rules/go:boringcrypto.bzl", "boringcrypto_check_for_symbols_test", "boringcrypto_pkg_install")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
-load(":boringcrypto.bzl", "boringcrypto_check_for_symbols_test", "boringcrypto_pkg_install")
 
 # The connector carries its own BSD-3-Clause license (RapDev.IO), shipped as
 # LICENSES/secret-generic-connector-LICENSE.
