@@ -93,6 +93,19 @@ func containersOpenAt(refs []appConnRef, openedAt uint64) (found containerSet, e
 	return found, excluded
 }
 
+// memberContainersOpenAt returns the containers of refs, among the namespace's members, whose connections could
+// have been open at openedAt, and whether any were excluded by their lifetime. Only the namespace's own containers
+// count; this drops the proxy's own sockets.
+func memberContainersOpenAt(refs []appConnRef, openedAt uint64, members map[*intern.Value]struct{}) (matched containerSet, excluded bool) {
+	found, excluded := containersOpenAt(refs, openedAt)
+	for _, cid := range found {
+		if _, member := members[cid]; member {
+			matched = matched.add(cid)
+		}
+	}
+	return matched, excluded
+}
+
 // containerSet is the set of containers matched to one stream. It's almost always a single
 // container, so it avoids allocating a map.
 type containerSet []*intern.Value
@@ -111,6 +124,9 @@ func (s containerSet) add(id *intern.Value) containerSet {
 // the backend can attribute each stream of a pooled HBONE socket on its own. A pod's containers share its IP, and
 // Linux reuses an ephemeral port for connections to different destinations, so a source ip:port can name
 // connections of several containers in one cycle; their lifetimes tell them apart.
+//
+// When no connection has the forwarded address as its source, it's looked up among the sources conntrack says NAT
+// gave connections instead, with the same checks, since nf_nat can remap a redirected connection's source port.
 //
 // It never guesses: a stream with no forwarded address, or whose address matches no container or several, is left
 // empty, and nothing is inferred from the stream's destination. Tunnel sockets themselves aren't touched: in a pod
@@ -132,13 +148,25 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 	}
 
 	bySource := make(map[endpointKey][]appConnRef)
+	// byTranslatedSource indexes connections by the source NAT gave them, when it differs from the socket's: when
+	// an app reuses an ephemeral port toward another destination while the old redirected connection's conntrack
+	// entry lingers, both reply tuples would be 127.0.0.1:15001 -> podIP:port, so nf_nat remaps the new
+	// connection's source port, and ztunnel's forwarded for= carries the remapped port, not the socket's.
+	byTranslatedSource := make(map[endpointKey][]appConnRef)
 	for i := range conns {
 		c := &conns[i]
 		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
 			continue
 		}
+		ref := appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)}
 		k := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		bySource[k] = append(bySource[k], appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)})
+		bySource[k] = append(bySource[k], ref)
+		if tr := c.IPTranslation; tr != nil && tr.ReplDstPort != 0 && tr.ReplDstIP.IsValid() {
+			tk := endpointKey{c.NetNS, tr.ReplDstIP.Addr.Unmap(), tr.ReplDstPort}
+			if tk != k {
+				byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
+			}
+		}
 	}
 
 	members := make(map[uint32]map[*intern.Value]struct{}, len(streamNS))
@@ -157,16 +185,17 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 			nsMembers = r.streamMembers(t.NetNS)
 			members[t.NetNS] = nsMembers
 		}
-		found, excluded := containersOpenAt(bySource[endpointKey{t.NetNS, src.Addr(), src.Port()}], t.OpenTimestampNs)
+		key := endpointKey{t.NetNS, src.Addr(), src.Port()}
+		matched, excluded := memberContainersOpenAt(bySource[key], t.OpenTimestampNs, nsMembers)
+		viaTranslation := false
+		if len(matched) == 0 {
+			var translatedExcluded bool
+			matched, translatedExcluded = memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
+			excluded = excluded || translatedExcluded
+			viaTranslation = len(matched) > 0
+		}
 		if excluded {
 			netnsAttributionTelemetry.streamLifetimeExcluded.Inc()
-		}
-		var matched containerSet
-		for _, cid := range found {
-			// only the namespace's own containers count; this drops the proxy's own sockets
-			if _, member := nsMembers[cid]; member {
-				matched = matched.add(cid)
-			}
 		}
 		switch len(matched) {
 		case 0:
@@ -175,6 +204,9 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 			if id, ok := matched[0].Get().(string); ok {
 				t.SourceContainerID = id
 				netnsAttributionTelemetry.streamMatched.Inc()
+				if viaTranslation {
+					netnsAttributionTelemetry.streamMatchedViaTranslation.Inc()
+				}
 			}
 		default:
 			netnsAttributionTelemetry.streamAmbiguous.Inc()

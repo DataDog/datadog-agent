@@ -57,6 +57,8 @@ var netnsAttributionTelemetry = struct {
 	streamAmbiguous        telemetryComponent.Counter
 	streamNoCandidate      telemetryComponent.Counter
 	streamLifetimeExcluded telemetryComponent.Counter
+	// streamMatchedViaTranslation counts the stream_matched streams found by their connection's NAT'd source
+	streamMatchedViaTranslation telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -70,6 +72,7 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_ambiguous", nil, "Outbound tunnel streams whose forwarded address names connections of several containers"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_no_candidate", nil, "Outbound tunnel streams whose forwarded address names no container's connection"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_lifetime_excluded", nil, "Outbound tunnel streams for which a connection with their forwarded address was ruled out because it wasn't open when the stream opened"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched_via_translation", nil, "Outbound tunnel streams in stream_matched whose forwarded address was found as a connection's NAT-remapped source rather than its socket's source"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket
