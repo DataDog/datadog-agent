@@ -87,7 +87,7 @@ type EffectiveConfig struct {
 // effective_config JSON conforms to this schema and can be passed directly back
 // to --config (as a file path, inline JSON object, or via stdin '-').
 type TestbenchParamsFile struct {
-	UseMetricPipeline bool                       `json:"use_metric_pipeline,omitempty"`
+	UseMetricPipeline *bool                      `json:"use_metric_pipeline,omitempty"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff,omitempty"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
 	Linear            json.RawMessage            `json:"linear,omitempty"`
@@ -172,7 +172,7 @@ func ParseTestbenchParamsBytes(data []byte) (LoadedTestbenchParams, error) {
 	}
 
 	var result LoadedTestbenchParams
-	settings.UseMetricPipeline = file.UseMetricPipeline
+	settings.UseMetricPipeline = file.UseMetricPipeline == nil || *file.UseMetricPipeline
 	settings.MetricPipelineAnomalyCutoff = file.AnomalyCutoff
 	if isJSONPresent(file.Stable) {
 		stablePipeline, err := observerimpl.ParseStablePipelineConfigJSON(file.Stable)

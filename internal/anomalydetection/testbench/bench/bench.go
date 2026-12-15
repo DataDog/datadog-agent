@@ -974,12 +974,9 @@ func (tb *Bench) collectScenarioServicesLocked(sv observerimpl.StateView) []stri
 // observer components.
 func (tb *Bench) catalogEntries() []observerimpl.CatalogEntry {
 	entries := observerimpl.TestbenchCatalogEntries()
-	if !tb.settings.UseMetricPipeline {
-		return entries
-	}
 	filtered := make([]observerimpl.CatalogEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Kind != "detector" {
+		if entry.Kind != "detector" || entry.Name == observerimpl.LogFailureDetectorName {
 			filtered = append(filtered, entry)
 		}
 	}

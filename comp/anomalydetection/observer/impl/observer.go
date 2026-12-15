@@ -370,7 +370,16 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 	if cfg == nil {
 		return settings, nil
 	}
-	settings.UseMetricPipeline = cfg.GetBool("anomaly_detection.metric_pipeline.enabled")
+	settings.UseMetricPipeline = true
+	if cfg.IsConfigured("anomaly_detection.metric_pipeline.enabled") && !cfg.GetBool("anomaly_detection.metric_pipeline.enabled") {
+		logging.Warnf("anomaly_detection.metric_pipeline.enabled=false is deprecated and ignored; the metric pipeline is always used")
+	}
+	for _, legacyDetector := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight"} {
+		key := "anomaly_detection.detectors." + legacyDetector
+		if cfg.HasSection(key) {
+			logging.Warnf("%s is deprecated and ignored; configure anomaly_detection.metric_pipeline instead", key)
+		}
+	}
 	stableConfig, err := readStablePipelineConfig(cfg)
 	if err != nil {
 		logging.Warnf("invalid anomaly_detection.metric_pipeline.stable config, falling back to default ScanMW detector: %v", err)

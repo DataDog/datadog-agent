@@ -6,7 +6,6 @@
 package observerimpl
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,13 +86,13 @@ func TestStreamingStorageWarmsSparseBOCPD(t *testing.T) {
 }
 
 func TestStreamingStorageUsesConfiguredEnabledDetectors(t *testing.T) {
-	settings, err := ParseSettingsFromJSON(map[string]json.RawMessage{
-		"bocpd":         json.RawMessage(`{"enabled":true,"warmup_points":80,"max_run_length":240}`),
-		"holt_residual": json.RawMessage(`{"enabled":false,"warmup_points":1000}`),
+	stable := DefaultStablePipelineConfig()
+	stable.BOCPD = &StableBOCPDConfig{WarmupPoints: 80, MaxRunLength: 240}
+	cfg, err := StorageConfigForComponents(ComponentSettings{
+		UseMetricPipeline: true,
+		StablePipeline:    &stable,
 	})
 	require.NoError(t, err)
-	cfg, err := StorageConfigForComponents(settings)
-	require.NoError(t, err)
 	require.Equal(t, 240, cfg.MaxPointsPerSeries)
-	require.Equal(t, int64(3616), cfg.PointRetentionSecs)
+	require.Equal(t, int64(240*15+16), cfg.PointRetentionSecs)
 }

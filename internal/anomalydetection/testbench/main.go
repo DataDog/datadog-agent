@@ -152,7 +152,7 @@ func parseCLIParams(args []string, stdin io.Reader) (CLIParams, error) {
 	enableStr := fs.String("enable", "", "Comma-separated components to enable (overrides defaults)")
 	disableStr := fs.String("disable", "", "Comma-separated components to disable (overrides defaults)")
 	onlyStr := fs.String("only", "", "Enable ONLY these components (plus extractors); disable everything else. Mutually exclusive with --enable/--disable.")
-	useMetricPipeline := fs.Bool("use-metric-pipeline", false, "Use the kind-routed metric workflow instead of legacy detectors")
+	useMetricPipeline := fs.Bool("use-metric-pipeline", true, "Use the kind-routed metric workflow (default true; legacy detectors are deprecated)")
 	configFile := fs.String("config", "", "JSON config source: file path, '-' for stdin, or inline JSON object '{...}'. Overrides --enable/--disable/--only; explicit CLI flags override config values.")
 	fs.StringVar(&params.Headless, "headless", "", "Run scenario in headless mode (no HTTP server) and exit")
 	fs.StringVar(&params.Output, "output", "", "Path for eval JSON output (headless mode only)")
@@ -527,6 +527,9 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 		componentSettings = observerimpl.ComponentSettings{Enabled: overrides}
 	}
 
-	componentSettings.UseMetricPipeline = componentSettings.UseMetricPipeline || useMetricPipeline
+	if !componentSettings.UseMetricPipeline {
+		fmt.Println("Warning: use_metric_pipeline=false is deprecated and ignored; running the metric pipeline")
+	}
+	componentSettings.UseMetricPipeline = true
 	return componentSettings, nil
 }
