@@ -1662,6 +1662,7 @@ func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
 
 		for _, mt := range []metrics.MetricType{
 			metrics.GaugeType,
+			metrics.RateType,
 			metrics.CountType,
 			metrics.CounterType,
 			metrics.MonotonicCountType,
@@ -1670,7 +1671,6 @@ func TestMetricPipelineTypeFilterAndIntersection(t *testing.T) {
 		}
 		for _, mt := range []metrics.MetricType{
 			observerdef.UnknownType,
-			metrics.RateType,
 			metrics.HistogramType,
 			metrics.HistorateType,
 			metrics.SetType,

@@ -1,7 +1,7 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//purl:purl.bzl", "purl")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_go//go:def.bzl", "go_library")
-load("@rules_license//rules:license.bzl", "license")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
@@ -25,8 +25,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:BSD-3-Clause"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:BSD-3-Clause",
+    text = "LICENSE",
 )
 
 go_library(
@@ -41,6 +41,12 @@ go_library(
     ],
 )
 
+config_setting(
+    name = "boringcrypto",
+    constraint_values = ["@platforms//os:linux"],
+    flag_values = {"@rules_go//go/toolchain:sdk_name": "boringcrypto"},
+)
+
 dd_agent_go_binary(
     name = "secret-generic-connector",
     srcs = select({
@@ -50,6 +56,7 @@ dd_agent_go_binary(
     disable_inlining = True,
     embed = [":secret-generic-connector_lib"],
     pure = select({
+        ":boringcrypto": "off",  # BoringSSL is linked through cgo
         "@platforms//os:linux": "on",
         "//conditions:default": "auto",
     }),

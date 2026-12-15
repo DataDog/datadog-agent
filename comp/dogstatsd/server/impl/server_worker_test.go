@@ -447,87 +447,84 @@ func TestParseServiceCheckMessageTelemetry(t *testing.T) {
 }
 
 func TestProcessedMetricsOrigin(t *testing.T) {
-	for _, enabled := range []bool{true, false} {
-		cfg := make(map[string]interface{})
-		cfg["dogstatsd_origin_optout_enabled"] = enabled
-		cfg["dogstatsd_port"] = listeners.RandomPortName
+	cfg := make(map[string]interface{})
+	cfg["dogstatsd_port"] = listeners.RandomPortName
 
-		deps := fulfillDepsWithConfigOverride(t, cfg)
-		s := deps.Server.(*dsdServer)
-		assert := assert.New(t)
+	deps := fulfillDepsWithConfigOverride(t, cfg)
+	s := deps.Server.(*dsdServer)
+	assert := assert.New(t)
 
-		// Stop the server so the parser-only assertions below can't race with
-		// the worker goroutines started by fulfillDepsWithConfigOverride.
-		require.NoError(t, s.stop(t.Context()))
+	// Stop the server so the parser-only assertions below can't race with
+	// the worker goroutines started by fulfillDepsWithConfigOverride.
+	require.NoError(t, s.stop(context.Background()))
 
-		assert.Len(s.cachedOriginCounters, 0, "this cache must be empty")
-		assert.Len(s.cachedOrder, 0, "this cache list must be empty")
+	assert.Len(s.cachedOriginCounters, 0, "this cache must be empty")
+	assert.Len(s.cachedOrder, 0, "this cache list must be empty")
 
-		parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
-		samples := []metrics.MetricSample{}
-		samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "test_container", 0, "1", false, nil)
-		assert.NoError(err)
-		assert.Len(samples, 1)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	samples := []metrics.MetricSample{}
+	samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "test_container", 0, "1", false, nil)
+	assert.NoError(err)
+	assert.Len(samples, 1)
 
-		// one thing should have been stored when we parse a metric
-		samples, err = s.parseMetricMessage(samples, parser, []byte("test.metric:555|g"), "test_container", 0, "1", true, nil)
-		assert.NoError(err)
-		assert.Len(samples, 2)
-		assert.Len(s.cachedOriginCounters, 1, "one entry should have been cached")
-		assert.Len(s.cachedOrder, 1, "one entry should have been cached")
-		assert.Equal(s.cachedOrder[0].origin, "test_container")
+	// one thing should have been stored when we parse a metric
+	samples, err = s.parseMetricMessage(samples, parser, []byte("test.metric:555|g"), "test_container", 0, "1", true, nil)
+	assert.NoError(err)
+	assert.Len(samples, 2)
+	assert.Len(s.cachedOriginCounters, 1, "one entry should have been cached")
+	assert.Len(s.cachedOrder, 1, "one entry should have been cached")
+	assert.Equal(s.cachedOrder[0].origin, "test_container")
 
-		// when we parse another metric (different value) with same origin, cache should contain only one entry
-		samples, err = s.parseMetricMessage(samples, parser, []byte("test.second_metric:525|g"), "test_container", 0, "2", true, nil)
-		assert.NoError(err)
-		assert.Len(samples, 3)
-		assert.Len(s.cachedOriginCounters, 1, "one entry should have been cached")
-		assert.Len(s.cachedOrder, 1, "one entry should have been cached")
-		assert.Equal(s.cachedOrder[0].origin, "test_container")
-		assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "test_container"})
-		assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "test_container"})
+	// when we parse another metric (different value) with same origin, cache should contain only one entry
+	samples, err = s.parseMetricMessage(samples, parser, []byte("test.second_metric:525|g"), "test_container", 0, "2", true, nil)
+	assert.NoError(err)
+	assert.Len(samples, 3)
+	assert.Len(s.cachedOriginCounters, 1, "one entry should have been cached")
+	assert.Len(s.cachedOrder, 1, "one entry should have been cached")
+	assert.Equal(s.cachedOrder[0].origin, "test_container")
+	assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "test_container"})
+	assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "test_container"})
 
-		// when we parse another metric (different value) but with a different origin, we should store a new entry
-		samples, err = s.parseMetricMessage(samples, parser, []byte("test.second_metric:525|g"), "another_container", 0, "3", true, nil)
-		assert.NoError(err)
-		assert.Len(samples, 4)
-		assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached")
-		assert.Len(s.cachedOrder, 2, "two entries should have been cached")
-		assert.Equal(s.cachedOrder[0].origin, "test_container")
-		assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "test_container"})
-		assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "test_container"})
-		assert.Equal(s.cachedOrder[1].origin, "another_container")
-		assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "another_container"})
-		assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "another_container"})
+	// when we parse another metric (different value) but with a different origin, we should store a new entry
+	samples, err = s.parseMetricMessage(samples, parser, []byte("test.second_metric:525|g"), "another_container", 0, "3", true, nil)
+	assert.NoError(err)
+	assert.Len(samples, 4)
+	assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached")
+	assert.Len(s.cachedOrder, 2, "two entries should have been cached")
+	assert.Equal(s.cachedOrder[0].origin, "test_container")
+	assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "test_container"})
+	assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "test_container"})
+	assert.Equal(s.cachedOrder[1].origin, "another_container")
+	assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "another_container"})
+	assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "another_container"})
 
-		// oldest one should be removed once we reach the limit of the cache
-		maxOriginCounters = 2
-		samples, err = s.parseMetricMessage(samples, parser, []byte("yetanothermetric:525|g"), "third_origin", 0, "3", true, nil)
-		assert.NoError(err)
-		assert.Len(samples, 5)
-		assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached, one has been evicted already")
-		assert.Len(s.cachedOrder, 2, "two entries should have been cached, one has been evicted already")
-		assert.Equal(s.cachedOrder[0].origin, "another_container")
-		assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "another_container"})
-		assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "another_container"})
-		assert.Equal(s.cachedOrder[1].origin, "third_origin")
-		assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "third_origin"})
-		assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "third_origin"})
+	// oldest one should be removed once we reach the limit of the cache
+	maxOriginCounters = 2
+	samples, err = s.parseMetricMessage(samples, parser, []byte("yetanothermetric:525|g"), "third_origin", 0, "3", true, nil)
+	assert.NoError(err)
+	assert.Len(samples, 5)
+	assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached, one has been evicted already")
+	assert.Len(s.cachedOrder, 2, "two entries should have been cached, one has been evicted already")
+	assert.Equal(s.cachedOrder[0].origin, "another_container")
+	assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "another_container"})
+	assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "another_container"})
+	assert.Equal(s.cachedOrder[1].origin, "third_origin")
+	assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "third_origin"})
+	assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "third_origin"})
 
-		// oldest one should be removed once we reach the limit of the cache
-		maxOriginCounters = 2
-		samples, err = s.parseMetricMessage(samples, parser, []byte("blablabla:555|g"), "fourth_origin", 0, "4", true, nil)
-		assert.NoError(err)
-		assert.Len(samples, 6)
-		assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached, two have been evicted already")
-		assert.Len(s.cachedOrder, 2, "two entries should have been cached, two have been evicted already")
-		assert.Equal(s.cachedOrder[0].origin, "third_origin")
-		assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "third_origin"})
-		assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "third_origin"})
-		assert.Equal(s.cachedOrder[1].origin, "fourth_origin")
-		assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "fourth_origin"})
-		assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "fourth_origin"})
-	}
+	// oldest one should be removed once we reach the limit of the cache
+	maxOriginCounters = 2
+	samples, err = s.parseMetricMessage(samples, parser, []byte("blablabla:555|g"), "fourth_origin", 0, "4", true, nil)
+	assert.NoError(err)
+	assert.Len(samples, 6)
+	assert.Len(s.cachedOriginCounters, 2, "two entries should have been cached, two have been evicted already")
+	assert.Len(s.cachedOrder, 2, "two entries should have been cached, two have been evicted already")
+	assert.Equal(s.cachedOrder[0].origin, "third_origin")
+	assert.Equal(s.cachedOrder[0].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "third_origin"})
+	assert.Equal(s.cachedOrder[0].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "third_origin"})
+	assert.Equal(s.cachedOrder[1].origin, "fourth_origin")
+	assert.Equal(s.cachedOrder[1].ok, map[string]string{"message_type": "metrics", "state": "ok", "origin": "fourth_origin"})
+	assert.Equal(s.cachedOrder[1].err, map[string]string{"message_type": "metrics", "state": "error", "origin": "fourth_origin"})
 }
 
 func TestNextMessage(t *testing.T) {

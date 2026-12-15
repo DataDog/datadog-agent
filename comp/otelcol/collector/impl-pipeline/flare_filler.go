@@ -20,6 +20,7 @@ import (
 	flaretypes "github.com/DataDog/datadog-agent/comp/core/flare/types"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
 	extensiontypes "github.com/DataDog/datadog-agent/comp/otelcol/ddflareextension/types"
+	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -38,15 +39,21 @@ func (c *collectorImpl) fillFlare(_ context.Context, fb flaretypes.FlareBuilder)
 		return nil
 	}
 
-	// add raw response to flare, and unmarshal it
-	fb.AddFile("otel/otel-response.json", responseBytes)
 	var responseInfo extensiontypes.Response
 	if err := json.Unmarshal(responseBytes, &responseInfo); err != nil {
-		msg := fmt.Sprintf("could not read sources from otel-agent response: %s, error: %v", responseBytes, err)
+		// Don't echo the response: it holds the whole environment of the otel-agent
+		msg := fmt.Sprintf("could not read sources from otel-agent response: %v", err)
 		log.Error(msg)
 		fb.AddFile("otel/otel-agent.log", []byte(msg))
 		return nil
 	}
+	// The otel-agent sends its whole environment, and any variable could hold a secret that the
+	// scrubber doesn't recognize: keep only the ones `otel-agent flare` keeps, and write the response
+	// from the filtered struct instead of the raw bytes. It is indented like the extension does: the
+	// scrubber masks some keys up to the end of the line, so on a single line it would mask the rest
+	// of the response.
+	responseInfo.Environment = flarecommon.FilterEnvironment(responseInfo.Environment, c.config)
+	fb.AddFile("otel/otel-response.json", toIndentedJSON(responseInfo))
 	// BuildInfoResponse
 	fb.AddFile("otel/otel-flare/command.txt", []byte(responseInfo.AgentCommand))
 	fb.AddFile("otel/otel-flare/ext.txt", []byte(responseInfo.ExtensionVersion))
@@ -105,6 +112,15 @@ func (c *collectorImpl) fillFlare(_ context.Context, fb flaretypes.FlareBuilder)
 		}
 	}
 	return nil
+}
+
+// toIndentedJSON marshals it the way the ddflare extension does
+func toIndentedJSON(it interface{}) []byte {
+	data, err := json.MarshalIndent(it, "", "  ")
+	if err != nil {
+		return []byte(err.Error())
+	}
+	return data
 }
 
 func toJSON(it interface{}) string {

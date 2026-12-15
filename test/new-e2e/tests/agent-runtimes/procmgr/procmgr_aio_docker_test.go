@@ -844,6 +844,36 @@ EOS
 	}, 2*time.Minute, 2*time.Second)
 }
 
+// UID 100 is dd-agent. Group 0 is root, which owns the group-writable runtime directories.
+func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
+	image := s.agentImage(s.T())
+	name := "aio-nonroot"
+
+	t := s.T()
+	s.removeContainerNowAndOnCleanup(t, name)
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --user 100:0 -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(image),
+	))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		pid := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
+			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
+		requireHostPID(c, pid)
+		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
+		assert.Equal(c, "dd-procmgrd", comm, "a non-root container should run dd-procmgrd")
+		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
+			name,
+			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
+		)
+		require.NoError(c, err, stderr)
+		assertField(c, stdout, "State", "Running")
+	}, 3*time.Minute, 2*time.Second)
+}
+
 func (s *procmgrAIODockerSuite) waitForAgentRunning(t require.TestingT, timeout time.Duration) {
 	if h, ok := t.(interface{ Helper() }); ok {
 		h.Helper()

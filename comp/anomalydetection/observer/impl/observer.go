@@ -683,8 +683,8 @@ func NewComponent(deps Requires) (Provides, error) {
 				scopedCfg.Gauges = obsTelemetry.scopedScorerGauges
 			}
 			scopedScorer = newScopedAnomalyScorer(scopedCfg)
-			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v)",
-				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry)
+			logging.Infof("scoped anomaly scorer registered (max_scopes=%d, idle_eviction_ttl=%ds, per_service_telemetry=%v, host_scoring_enabled=%v, workload_scoring_enabled=%v)",
+				scopedCfg.MaxScopes, scopedCfg.IdleEvictionSec, perServiceTelemetry, scopedCfg.HostScoringEnabled, scopedCfg.WorkloadScoringEnabled)
 		}
 	}
 
@@ -1790,7 +1790,7 @@ func (o *observerImpl) IngestMetricSync(source string, sample observerdef.Metric
 	}
 	o.replayMu.Lock()
 	requests := o.engine.IngestMetric(decision.source, decision.metric)
-	if o.engine.normalizeCounters && decision.metric.metricType == metrics.MonotonicCountType {
+	if o.engine.normalizeCounters && isCumulativeNormalizedType(decision.metric.metricType) {
 		// Seeds and resets have no increment point, but still advance replay time.
 		// This history belongs to the debug replay path, never live ingestion.
 		o.engine.storage.RecordObservationTime(decision.metric.timestamp)

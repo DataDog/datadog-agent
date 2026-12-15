@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -53,86 +54,88 @@ func (h *Handler) assertNoLeadershipMessage(t *testing.T) {
 }
 
 func TestUpdateLeaderIP(t *testing.T) {
-	le := &fakeLeaderEngine{}
-	h := &Handler{
-		leadershipChan:       make(chan state, 1),
-		leaderStatusCallback: le.get,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		le := &fakeLeaderEngine{}
+		h := &Handler{
+			leadershipChan:       make(chan state, 1),
+			leaderStatusCallback: le.get,
+		}
 
-	// First run, become leader
-	le.set("", nil)
-	err := h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "", h.leaderIP)
-	h.assertLeadershipMessage(t, leader)
-
-	// Second run, still leader, no update
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "", h.leaderIP)
-	h.assertNoLeadershipMessage(t)
-
-	// Query error
-	queryError := errors.New("test query error")
-	le.set("1.2.3.4", queryError)
-	err = h.updateLeaderIP()
-	assert.Equal(t, queryError, err)
-	assert.Equal(t, "", h.leaderIP)
-	h.assertNoLeadershipMessage(t)
-
-	// Lose leadership
-	le.set("1.2.3.4", nil)
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "1.2.3.4", h.leaderIP)
-	h.assertLeadershipMessage(t, follower)
-
-	// New leader, still following
-	le.set("1.2.3.40", nil)
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "1.2.3.40", h.leaderIP)
-	h.assertNoLeadershipMessage(t)
-
-	// Back to leader
-	le.set("", nil)
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "", h.leaderIP)
-	h.assertLeadershipMessage(t, leader)
-
-	// Start fresh, test unknown -> follower
-	le = &fakeLeaderEngine{}
-	h = &Handler{
-		leadershipChan:       make(chan state, 1),
-		leaderStatusCallback: le.get,
-	}
-	le.set("1.2.3.4", nil)
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "1.2.3.4", h.leaderIP)
-	h.assertLeadershipMessage(t, follower)
-
-	// Start fresh, test unknown -> unknown -> leader
-	le = &fakeLeaderEngine{}
-	h = &Handler{
-		leadershipChan:       make(chan state, 1),
-		leaderStatusCallback: le.get,
-	}
-	le.set("", errors.New("failing"))
-	for i := 0; i < 4; i++ {
-		err = h.updateLeaderIP()
-		assert.Error(t, err)
+		// First run, become leader
+		le.set("", nil)
+		err := h.updateLeaderIP()
+		assert.NoError(t, err)
 		assert.Equal(t, "", h.leaderIP)
-		assert.Equal(t, unknown, h.state)
+		h.assertLeadershipMessage(t, leader)
+
+		// Second run, still leader, no update
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "", h.leaderIP)
 		h.assertNoLeadershipMessage(t)
-	}
-	le.set("", nil)
-	err = h.updateLeaderIP()
-	assert.NoError(t, err)
-	assert.Equal(t, "", h.leaderIP)
-	assert.Equal(t, leader, h.state)
-	h.assertLeadershipMessage(t, leader)
+
+		// Query error
+		queryError := errors.New("test query error")
+		le.set("1.2.3.4", queryError)
+		err = h.updateLeaderIP()
+		assert.Equal(t, queryError, err)
+		assert.Equal(t, "", h.leaderIP)
+		h.assertNoLeadershipMessage(t)
+
+		// Lose leadership
+		le.set("1.2.3.4", nil)
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "1.2.3.4", h.leaderIP)
+		h.assertLeadershipMessage(t, follower)
+
+		// New leader, still following
+		le.set("1.2.3.40", nil)
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "1.2.3.40", h.leaderIP)
+		h.assertNoLeadershipMessage(t)
+
+		// Back to leader
+		le.set("", nil)
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "", h.leaderIP)
+		h.assertLeadershipMessage(t, leader)
+
+		// Start fresh, test unknown -> follower
+		le = &fakeLeaderEngine{}
+		h = &Handler{
+			leadershipChan:       make(chan state, 1),
+			leaderStatusCallback: le.get,
+		}
+		le.set("1.2.3.4", nil)
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "1.2.3.4", h.leaderIP)
+		h.assertLeadershipMessage(t, follower)
+
+		// Start fresh, test unknown -> unknown -> leader
+		le = &fakeLeaderEngine{}
+		h = &Handler{
+			leadershipChan:       make(chan state, 1),
+			leaderStatusCallback: le.get,
+		}
+		le.set("", errors.New("failing"))
+		for i := 0; i < 4; i++ {
+			err = h.updateLeaderIP()
+			assert.Error(t, err)
+			assert.Equal(t, "", h.leaderIP)
+			assert.Equal(t, unknown, h.state)
+			h.assertNoLeadershipMessage(t)
+		}
+		le.set("", nil)
+		err = h.updateLeaderIP()
+		assert.NoError(t, err)
+		assert.Equal(t, "", h.leaderIP)
+		assert.Equal(t, leader, h.state)
+		h.assertLeadershipMessage(t, leader)
+	})
 }
 
 // TestHandlerRun tests the full lifecycle of the handling/dispatching
