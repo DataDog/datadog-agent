@@ -145,4 +145,7 @@ var BundleInheritedAllowedActions = []BundleInheritedAllowedAction{
 var ActionInheritedAllowedActions = []ActionInheritedAllowedAction{
 	// rawRequest is the request variant that sends the body as-is; both reach the same hosts
 	{ActionFQN: "com.datadoghq.http.rawRequest", RequiredFQN: "com.datadoghq.http.request"},
+	// rawRequest's secret inputs are encrypted to a key from prepareEncryption. Entries apply in
+	// order, so this one must stay after the rawRequest entry to also cover http.request.
+	{ActionFQN: "com.datadoghq.remoteaction.internal.prepareEncryption", RequiredFQN: "com.datadoghq.http.rawRequest"},
 }
