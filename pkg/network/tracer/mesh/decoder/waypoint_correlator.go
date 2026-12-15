@@ -6,8 +6,6 @@
 package decoder
 
 import (
-	"os"
-	"strconv"
 	"time"
 )
 
@@ -22,8 +20,13 @@ const (
 	// slow dispatch: ext_authz, cold upstream pools and CPU throttling can push
 	// inbound-to-outbound latency past 50 ms.
 	waypointCorrFallbackMaxAgeNs = uint64(time.Second)
-	l4FPMaxPrefixBytes           = 32
-	l4FPMinBytes                 = 4
+	// leg1FallbackMaxAgeNs is the bound for sidecar Leg 1 entries. Leg 1 is captured
+	// on receive only, so the decoder never sees Envoy write the Leg 1 response and
+	// cannot retire a local reply. A short bound limits how long such an orphan can
+	// take later same-tuple outbounds.
+	leg1FallbackMaxAgeNs = uint64(50 * time.Millisecond)
+	l4FPMaxPrefixBytes   = 32
+	l4FPMinBytes         = 4
 )
 
 // fifoCandidate is one live inbound entry offered to pickFIFO.
@@ -500,11 +503,3 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) *l7InE
 	}
 	return matched
 }
-
-// leg1FallbackMaxAgeNs is 50 ms unless DD_MESH_LAB_LEG1_MAX_AGE_MS overrides it (lab only).
-var leg1FallbackMaxAgeNs = func() uint64 {
-	if v, err := strconv.Atoi(os.Getenv("DD_MESH_LAB_LEG1_MAX_AGE_MS")); err == nil && v > 0 {
-		return uint64(time.Duration(v) * time.Millisecond)
-	}
-	return uint64(50 * time.Millisecond)
-}()
