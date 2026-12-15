@@ -1305,6 +1305,8 @@ func matchesReplayScope(a observerdef.Anomaly, scope string) bool {
 		return kind == severityeventsdef.ScopeKindHost
 	case "workload":
 		return kind == severityeventsdef.ScopeKindWorkload
+	case "services":
+		return kind == severityeventsdef.ScopeKindService
 	default:
 		target := strings.TrimPrefix(scope, "service:")
 		return kind == severityeventsdef.ScopeKindService && svc == target

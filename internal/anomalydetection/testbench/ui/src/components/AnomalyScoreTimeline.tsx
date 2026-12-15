@@ -445,6 +445,7 @@ export function AnomalyScoreTimeline({
               </span>
               <div className="hidden group-hover:block absolute left-0 top-5 z-20 w-72 p-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] text-slate-300 shadow-xl space-y-1">
                 <div><span className="text-slate-200 font-medium">Global:</span> All anomalies combined (legacy global scorer).</div>
+                <div><span className="text-slate-200 font-medium">All services:</span> All service-scoped anomalies combined.</div>
                 <div><span className="text-slate-200 font-medium">Host:</span> Host-level metrics deduplicated by metric name.</div>
                 <div><span className="text-slate-200 font-medium">Workload:</span> Untagged workload/container metrics and logs.</div>
                 <div><span className="text-slate-200 font-medium">service:&lt;name&gt;:</span> Anomalies for that specific service.</div>
@@ -456,6 +457,7 @@ export function AnomalyScoreTimeline({
               className="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
             >
               <option value="global">Global (all anomalies)</option>
+              <option value="services">All services</option>
               {scopeRows.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.kind === 'service' ? `service:${row.label}` : row.label} ({row.anomaly_count}
