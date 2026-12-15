@@ -8,7 +8,6 @@
 package external
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,8 +30,7 @@ import (
 )
 
 func TestProcess(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx := t.Context()
 
 	// setup podwatcher
 	pw := workload.NewPodWatcher(nil, nil)

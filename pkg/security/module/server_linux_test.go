@@ -257,7 +257,7 @@ func TestGetSBOMStreamReplays(t *testing.T) {
 			stopChan: make(chan struct{}),
 		}
 
-		msg, err := streamOnce(server, &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)})
+		msg, err := streamOnce(server, &sbomStream{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)})
 		if err != nil {
 			t.Fatalf("GetSBOMStream: %v", err)
 		}
@@ -283,7 +283,7 @@ func TestGetSBOMStreamWaitsForSnapshot(t *testing.T) {
 			},
 			stopChan: make(chan struct{}),
 		}
-		stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
+		stream := &sbomStream{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)}
 		done := make(chan error, 1)
 		go func() {
 			done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
@@ -323,8 +323,8 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 			stopChan: make(chan struct{}),
 		}
 		streams := []*sbomStream{
-			{sent: make(chan *sbompb.SBOMMessage, 1)},
-			{sent: make(chan *sbompb.SBOMMessage, 1)},
+			{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)},
+			{ctx: t.Context(), sent: make(chan *sbompb.SBOMMessage, 1)},
 		}
 		done := make(chan error, len(streams))
 		for _, stream := range streams {

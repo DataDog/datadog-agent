@@ -8,7 +8,6 @@
 package local
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -26,8 +25,7 @@ import (
 
 func TestProcessScaleUp(t *testing.T) {
 	testTime := time.Now().Unix()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx := t.Context()
 
 	// setup podwatcher
 	pw := workload.NewPodWatcher(nil, nil)
@@ -96,8 +94,7 @@ func TestProcessScaleUp(t *testing.T) {
 
 func TestProcessScaleDown(t *testing.T) {
 	testTime := time.Now().Unix()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	ctx := t.Context()
 
 	// setup podwatcher
 	pw := workload.NewPodWatcher(nil, nil)

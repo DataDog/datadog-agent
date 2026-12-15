@@ -1868,7 +1868,7 @@ func TestRecommendDoesNotInfinitelyUpscaleWithWarmupPods(t *testing.T) {
 	establishedReplicas := initialReplicas
 	maxObserved := initialReplicas
 
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		pods := make([]*workloadmeta.KubernetesPod, 0, establishedReplicas+1)
 		results := make([]loadstore.PodResult, 0, establishedReplicas+1)
 
@@ -1919,13 +1919,13 @@ func TestRecommendSizesToMeasuredLoadDuringRollout(t *testing.T) {
 
 	pods := []*workloadmeta.KubernetesPod{}
 	results := []loadstore.PodResult{}
-	for j := 0; j < establishedReplicas; j++ {
+	for j := range establishedReplicas {
 		name := fmt.Sprintf("ready-%d", j)
 		pods = append(pods, newFakePod(fakePodConfig{podName: name, readyTimestamp: currentTime.Add(-time.Hour)}))
 		results = append(results, newCPUUsageResult(name, "c", targetUtilization, currentTime))
 	}
 	// The pods the in-flight scale-up added are still within their warmup window.
-	for j := 0; j < warmingReplicas; j++ {
+	for j := range warmingReplicas {
 		name := fmt.Sprintf("warmup-%d", j)
 		pods = append(pods, newFakePod(fakePodConfig{podName: name, readyTimestamp: currentTime.Add(-10 * time.Second)}))
 		results = append(results, newCPUUsageResult(name, "c", warmupBurst, currentTime))

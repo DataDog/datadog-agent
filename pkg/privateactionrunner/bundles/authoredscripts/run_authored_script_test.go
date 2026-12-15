@@ -16,15 +16,12 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/DataDog/datadog-go/v5/statsd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	authoredscriptssupport "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/authoredscripts"
-	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/observability"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
@@ -282,18 +279,14 @@ func TestRunAuthoredScriptAuditReporting(t *testing.T) {
 			task := &types.Task{}
 			task.Data.Attributes = &types.Attributes{BundleID: "com.datadoghq.public", Name: "test", ExecutionFQN: descriptor.FQN, Inputs: map[string]interface{}{"message": "secret-input"}}
 			logger := &auditLogger{}
-			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(t.Context(), logger))
-			start := time.Now()
-			output, err := handler.Run(ctx, task, nil)
+			output, err := handler.Run(log.ContextWithLogger(t.Context(), logger), task, nil)
 			if tc.stage == "" {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
 				require.Nil(t, output)
 			}
-			require.Empty(t, logger.entries, "the handler only contributes metadata")
-			observability.ReportExecutionCompleted(&statsd.NoOpClient{}, task.Data.Attributes.Client, task.GetFQN(), task.Data.ID, start, err, logger, details)
-			require.Len(t, logger.entries, 1)
+			require.Len(t, logger.entries, 1, "the handler reports one audit record directly")
 			fields := logger.entries[0]
 			require.Equal(t, "authored_script", fields["execution_kind"])
 			require.Equal(t, descriptor.FQN, fields["execution_fqn"])
@@ -391,15 +384,12 @@ func TestRunAuthoredScriptStructuredOutputFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			handler, task := newStructuredTestHandler(t, &runTestMaterializer{manifestFields: jsonOutputFields}, tt.stdout)
 			logger := &auditLogger{}
-			ctx, details := observability.WithExecutionDetails(log.ContextWithLogger(t.Context(), logger))
-			start := time.Now()
-			output, err := handler.Run(ctx, task, nil)
+			output, err := handler.Run(log.ContextWithLogger(t.Context(), logger), task, nil)
 
 			require.Error(t, err)
 			assert.Nil(t, output)
 			assert.Contains(t, err.Error(), tt.errSubstr)
 			assert.NotContains(t, err.Error(), secret)
-			observability.ReportExecutionCompleted(&statsd.NoOpClient{}, task.Data.Attributes.Client, task.GetFQN(), task.Data.ID, start, err, logger, details)
 			require.Len(t, logger.entries, 1)
 			assert.Equal(t, "output_parsing", logger.entries[0]["failure_stage"])
 			assert.Equal(t, 0, logger.entries[0]["exit_code"])
@@ -427,3 +417,6 @@ func TestRunAuthoredScriptLegacyOutputWithoutOutputFormat(t *testing.T) {
 		})
 	}
 }
+
+// The executor must keep authored-script errors, which include stderr, out of its log.
+var _ types.WithSensitiveErrors = (*RunAuthoredScriptHandler)(nil)
