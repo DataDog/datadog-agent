@@ -140,6 +140,7 @@ properties:
           base_backoff:
             node_type: setting
             type: string
+            format: duration
             default: 5m
           enabled:
             node_type: setting
@@ -175,6 +176,7 @@ properties:
           max_backoff:
             node_type: setting
             type: string
+            format: duration
             default: 1h
           mode:
             node_type: setting
@@ -367,11 +369,13 @@ properties:
           language_ttl:
             node_type: setting
             type: string
+            format: duration
             default: 30m
             comment: sets the expiration deadline (TTL) for reported languages
           period:
             node_type: setting
             type: string
+            format: duration
             default: 10m
             comment: language annotation cleanup period
       patcher:
@@ -381,6 +385,7 @@ properties:
           base_backoff:
             node_type: setting
             type: string
+            format: duration
             default: 5m
           enabled:
             node_type: setting
@@ -389,6 +394,7 @@ properties:
           max_backoff:
             node_type: setting
             type: string
+            format: duration
             default: 1h
   refresh_on_cache_miss:
     node_type: setting
