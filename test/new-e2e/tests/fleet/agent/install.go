@@ -281,6 +281,9 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 	env := params.env()
 	if !params.stablePackages && params.stagingPackages == "" {
 		maps.Copy(env, packages.PipelineEnv(params.pipelineID, a.host.RemoteHost.Architecture))
+		// The install script passes only the global registry, not the per-package ones, to the
+		// package manager, whose postinst installs the extensions requested at install time.
+		env["DD_INSTALLER_REGISTRY_URL"] = packages.PipelineRegistry
 	} else if params.stagingPackages != "" {
 		env["DD_REPO_URL"] = "datad0g.com"
 		env["DD_AGENT_MAJOR_VERSION"] = "7"
