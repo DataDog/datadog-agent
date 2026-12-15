@@ -337,7 +337,8 @@ def _quote_lines(text):
 
 def _warning_item(warning):
     if warning.line:
-        return f"`{warning.change.path}`: see the review comment on `{warning.file}` line {warning.line}."
+        where = f"`{warning.file}` line {warning.line}" + (" of the merge base" if warning.side == "LEFT" else "")
+        return f"`{warning.change.path}`: see the review comment on {where}."
     return _quote_lines(warning.message)
 
 
