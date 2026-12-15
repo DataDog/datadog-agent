@@ -9,9 +9,10 @@
         - cmd/system-probe/modules/eventmonitor.go
         - comp/core/workloadmeta/collectors/internal/containerd/image_sbom_trivy.go
         - comp/core/workloadmeta/collectors/internal/crio/image_sbom_trivy.go
-        - comp/core/workloadmeta/collectors/internal/docker/image_sbom_trivy.go
+        - comp/core/workloadmeta/collectors/internal/docker/**/*
         - comp/core/workloadmeta/collectors/internal/remote/sbomcollector/**/*
         - comp/core/workloadmeta/collectors/sbomutil/**/*
+        - comp/core/workloadmeta/collectors/util/**/*
         - pkg/collector/corechecks/sbom/**/*
         - pkg/proto/datadog/sbom/**/*
         - pkg/proto/pbgo/sbom/**/*
@@ -32,6 +33,8 @@
         - pkg/security/rules/bundled/**/*
         - pkg/system-probe/config/adjust_security.go
         - pkg/system-probe/config/config.go
+        - pkg/util/containers/image/**/*
+        - pkg/util/docker/**/*
         - pkg/util/trivy/**/*
         - test/fakeintake/aggregator/sbomAggregator.go
         - test/new-e2e/tests/sbom/**/*
