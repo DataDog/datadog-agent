@@ -488,7 +488,7 @@ impl GatedKeySpec {
             // the runtime value is module-derived, not the literal YAML/env knob alone.
             return system_probe::derived_enabled(base_path, yaml, os);
         }
-        let fleet_policies = self.fleet_policy_files(base_path);
+        let fleet_policies = self.fleet_policy_files(base_path, os);
         if let Some(enabled) = yaml.resolve_bool_with_policies(base_path, self.key, fleet_policies)
         {
             return enabled;
@@ -508,17 +508,14 @@ impl GatedKeySpec {
     /// Fleet policy files to check in priority order (highest first) for `base_path`.
     ///
     /// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
-    /// (`comp/core/config/setup.go`), so `compliance_config.enabled` and non-sysprobe
-    /// `runtime_security_config.enabled` gates consult both. When `runtime_security_config.enabled`
-    /// is gated on `system-probe.yaml` (system-probe and the Windows SCM template), it keeps
-    /// consulting only `system-probe.yaml`.
-    fn fleet_policy_files(&self, base_path: &str) -> &[&'static str] {
+    /// (`comp/core/config/setup.go`), so `compliance_config.enabled` and `datadog.yaml`
+    /// `runtime_security_config.enabled` gates consult both. Any other
+    /// `runtime_security_config.enabled` gate (such as `system-probe.yaml` or a custom
+    /// system-probe config file) keeps consulting only `system-probe.yaml`.
+    fn fleet_policy_files(&self, base_path: &str, os: HostOs) -> &[&'static str] {
         match self.kind {
             GatedKey::ComplianceConfig => SECURITY_AGENT_POLICIES,
-            GatedKey::RuntimeSecurity
-                if Path::new(base_path).file_name().and_then(|n| n.to_str())
-                    != Some(SYSPROBE_POLICY) =>
-            {
+            GatedKey::RuntimeSecurity if config_file_name_matches(base_path, AGENT_POLICY, os) => {
                 SECURITY_AGENT_POLICIES
             }
             _ => std::slice::from_ref(&self.fleet_policy_file),
@@ -551,6 +548,18 @@ impl GatedKeySpec {
             return None;
         }
         Some(mode.enables(filled))
+    }
+}
+
+/// Matches the basename of `base_path` against `expected`, honoring Windows path separators
+/// and case-insensitivity under [`HostOs::Windows`].
+fn config_file_name_matches(base_path: &str, expected: &str, os: HostOs) -> bool {
+    match os {
+        HostOs::Windows => base_path
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected)),
+        _ => Path::new(base_path).file_name().and_then(|n| n.to_str()) == Some(expected),
     }
 }
 
@@ -2783,6 +2792,35 @@ process_config:
             "runtime_security_config:\n  enabled: true\n",
         );
         fx.assert_key(&sysprobe, RUNTIME_SECURITY_KEY, false);
+    }
+
+    #[test]
+    fn runtime_security_fleet_policy_routing_uses_positive_agent_basename_and_os_rules() {
+        let spec = GATED_KEY_SPECS
+            .iter()
+            .find(|spec| spec.key == RUNTIME_SECURITY_KEY)
+            .expect("runtime security spec");
+
+        assert_eq!(
+            spec.fleet_policy_files("/etc/datadog-agent/datadog.yaml", HostOs::Linux),
+            SECURITY_AGENT_POLICIES
+        );
+        assert_eq!(
+            spec.fleet_policy_files("/etc/datadog-agent/system-probe.yaml", HostOs::Linux),
+            &[SYSPROBE_POLICY]
+        );
+        assert_eq!(
+            spec.fleet_policy_files("/etc/datadog-agent/custom-probe.yaml", HostOs::Linux),
+            &[SYSPROBE_POLICY]
+        );
+        assert_eq!(
+            spec.fleet_policy_files(r"C:\ProgramData\Datadog\Datadog.YAML", HostOs::Windows),
+            SECURITY_AGENT_POLICIES
+        );
+        assert_eq!(
+            spec.fleet_policy_files(r"C:\ProgramData\Datadog\System-Probe.yaml", HostOs::Windows),
+            &[SYSPROBE_POLICY]
+        );
     }
 
     #[test]
