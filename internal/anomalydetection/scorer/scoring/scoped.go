@@ -167,7 +167,12 @@ func selectEpisodeStartTimestamp(start EffectiveEpisodeStart, timeMode string) i
 	return start.TriggerTimestamp
 }
 
-func resolveScopedServices(input ScopedInput) []string {
+type resolvedScope struct {
+	name     string
+	untagged bool
+}
+
+func resolveScopedScopes(input ScopedInput) []resolvedScope {
 	set := make(map[string]struct{}, len(input.Services))
 	for _, svc := range input.Services {
 		svc = strings.TrimSpace(svc)
@@ -175,29 +180,39 @@ func resolveScopedServices(input ScopedInput) []string {
 			set[svc] = struct{}{}
 		}
 	}
+	hasWorkload := false
 	for _, tr := range input.Transitions {
 		if tr.ScopeKind == ScopeKindService {
 			svc := strings.TrimSpace(tr.Service)
 			if svc != "" {
 				set[svc] = struct{}{}
 			}
+		} else if tr.ScopeKind == ScopeKindWorkload {
+			hasWorkload = true
 		}
 	}
 	if len(set) == 0 {
-		return []string{"_host"}
+		return []resolvedScope{{name: "_host", untagged: true}}
 	}
 	services := make([]string, 0, len(set))
 	for svc := range set {
 		services = append(services, svc)
 	}
 	sort.Strings(services)
-	return services
+	scopes := make([]resolvedScope, 0, len(services)+1)
+	for _, svc := range services {
+		scopes = append(scopes, resolvedScope{name: svc})
+	}
+	if hasWorkload {
+		scopes = append(scopes, resolvedScope{name: "_untagged", untagged: true})
+	}
+	return scopes
 }
 
 // BuildEffectiveServiceTimelines replays service, host, and workload transitions into
 // per-service effective High starts and contiguous intervals.
 func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimeline {
-	services := resolveScopedServices(input)
+	scopes := resolveScopedScopes(input)
 	hostMax := clampSeverityLevel(input.HostMaxSeverity)
 
 	sorted := make([]ScopedTransition, len(input.Transitions))
@@ -213,8 +228,8 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 		}
 	}
 
-	timelines := make([]EffectiveServiceTimeline, 0, len(services))
-	for _, svc := range services {
+	timelines := make([]EffectiveServiceTimeline, 0, len(scopes))
+	for _, scope := range scopes {
 		var (
 			svcLevel      int
 			hostLevel     int
@@ -225,13 +240,20 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 			intervals     []EffectiveInterval
 		)
 
-		for i := 0; i < len(sorted); {
-			ts := sorted[i].Timestamp
+		effectiveAt := func() int {
+			if scope.untagged {
+				return max(hostLevel, workloadLevel)
+			}
 			hostEff := hostLevel
 			if hostEff > hostMax {
 				hostEff = hostMax
 			}
-			prevEffective := max(svcLevel, max(hostEff, workloadLevel))
+			return max(svcLevel, hostEff)
+		}
+
+		for i := 0; i < len(sorted); {
+			ts := sorted[i].Timestamp
+			prevEffective := effectiveAt()
 
 			var minHistTS int64
 			j := i
@@ -242,12 +264,12 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 				switch tr.ScopeKind {
 				case ScopeKindHost:
 					hostLevel = toLevel
-					contributesHigh = toLevel >= SeverityHigh && hostMax >= SeverityHigh
+					contributesHigh = toLevel >= SeverityHigh && (scope.untagged || hostMax >= SeverityHigh)
 				case ScopeKindWorkload:
 					workloadLevel = toLevel
-					contributesHigh = toLevel >= SeverityHigh
+					contributesHigh = scope.untagged && toLevel >= SeverityHigh
 				case ScopeKindService:
-					if tr.Service == svc {
+					if !scope.untagged && strings.TrimSpace(tr.Service) == scope.name {
 						svcLevel = toLevel
 						contributesHigh = toLevel >= SeverityHigh
 					}
@@ -264,11 +286,7 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 				j++
 			}
 
-			hostEff = hostLevel
-			if hostEff > hostMax {
-				hostEff = hostMax
-			}
-			newEffective := max(svcLevel, max(hostEff, workloadLevel))
+			newEffective := effectiveAt()
 
 			if prevEffective < SeverityHigh && newEffective == SeverityHigh {
 				if minHistTS <= 0 {
@@ -300,7 +318,7 @@ func BuildEffectiveServiceTimelines(input ScopedInput) []EffectiveServiceTimelin
 		}
 
 		timelines = append(timelines, EffectiveServiceTimeline{
-			Service:   svc,
+			Service:   scope.name,
 			Starts:    starts,
 			Intervals: intervals,
 		})
@@ -340,6 +358,9 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 		return nil, err
 	}
 
+	if input.TimelineEnd < cooldownEnd {
+		input.TimelineEnd = cooldownEnd
+	}
 	timelines := BuildEffectiveServiceTimelines(input)
 	n := len(timelines)
 	recoveryQuietStart := cooldownEnd - (cooldownEnd-cooldownStart)/2
@@ -468,6 +489,9 @@ func ScoreScopedNoFaults(input ScopedInput, episode HealthyEpisode, timeMode str
 		return nil, err
 	}
 
+	if int64(end) > input.TimelineEnd {
+		input.TimelineEnd = int64(end)
+	}
 	timelines := BuildEffectiveServiceTimelines(input)
 	n := len(timelines)
 	duration := end - start

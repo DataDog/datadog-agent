@@ -173,7 +173,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 			keyToService[severityeventsdef.ScopeKeyForService(svc)] = svc
 		}
 		for _, a := range sv.Anomalies() {
-			kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.WorkloadScoringEnabled)
+			kind, svc, ignored := observerimpl.ClassifyAnomalyScope(a, tb.settings.ScopedScorer.HostScoringEnabled || tb.settings.ScopedScorer.WorkloadScoringEnabled)
 			if !ignored && kind == severityeventsdef.ScopeKindService && svc != "" {
 				k := severityeventsdef.ScopeKeyForService(svc)
 				if _, exists := keyToService[k]; !exists {
@@ -198,7 +198,11 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 				ToLevel:             int(evt.Event.ToLevel),
 			}
 			if evt.ScopeKind == severityeventsdef.ScopeKindService {
-				tr.Service = keyToService[evt.ScopeKey]
+				if svc, ok := keyToService[evt.ScopeKey]; ok {
+					tr.Service = svc
+				} else {
+					tr.Service = fmt.Sprintf("unknown:%d", evt.ScopeKey)
+				}
 			}
 			transitions = append(transitions, tr)
 		}

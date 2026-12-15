@@ -33,7 +33,7 @@ func scoreScopedFaultsFile(outputPath string, groundTruthTS int64, scenariosDir 
 	}
 
 	scenario := output.Metadata.Scenario
-	if scenario == "" || filepath.Base(scenario) != scenario || scenario == ".." {
+	if scenario == "" || filepath.Base(scenario) != scenario || scenario == "." || scenario == ".." {
 		return nil, errors.New("output file missing valid metadata.scenario")
 	}
 	if scenariosDir == "" {
@@ -99,8 +99,11 @@ func scoreScopedNoFaultsFile(outputPath, scenariosDir, timeMode string) (*scorin
 		return nil, errors.New("replay consumed no input")
 	}
 	scenario := output.Metadata.Scenario
-	if scenario == "" || filepath.Base(scenario) != scenario || scenario == ".." {
+	if scenario == "" || filepath.Base(scenario) != scenario || scenario == "." || scenario == ".." {
 		return nil, errors.New("invalid metadata.scenario")
+	}
+	if scenariosDir == "" {
+		return nil, errors.New("--scenarios-dir is required for --scoped scoring")
 	}
 	epData, err := os.ReadFile(filepath.Join(scenariosDir, scenario, "episode.json"))
 	if err != nil {

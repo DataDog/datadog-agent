@@ -121,6 +121,17 @@ type ComponentSettings struct {
 	configs map[string]any
 }
 
+// AnomalyScorerCooldownSecs returns the configured anomaly_scorer CooldownSecs from settings,
+// falling back to DefaultAnomalyScorerConfig().CooldownSecs when unset.
+func AnomalyScorerCooldownSecs(settings ComponentSettings) int64 {
+	if raw, ok := settings.configs["anomaly_scorer"]; ok {
+		if cfg, ok := raw.(AnomalyScorerConfig); ok {
+			return cfg.CooldownSecs
+		}
+	}
+	return DefaultAnomalyScorerConfig().CooldownSecs
+}
+
 // ApplyTestbenchDefaults applies replay-specific defaults used by the offline
 // testbench. Production builds ComponentSettings from the agent config and
 // never calls this function. Explicit testbench --config component entries

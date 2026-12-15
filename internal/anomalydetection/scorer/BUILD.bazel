@@ -203,4 +203,5 @@ dd_agent_go_test(
         "score_test.go",
     ],
     embed = [":scorer_lib"],
+    deps = ["//internal/anomalydetection/scorer/scoring"],
 )

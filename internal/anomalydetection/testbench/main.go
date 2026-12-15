@@ -32,6 +32,7 @@ import (
 	taggerdef "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadfilterdef "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	workloadmetadef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/internal/anomalydetection/scorer/scoring"
 	"github.com/DataDog/datadog-agent/internal/anomalydetection/testbench/bench"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -104,6 +105,10 @@ func main() {
 		os.Exit(1)
 	}
 	if *scopedScorer {
+		if _, err := scoring.ParseSeverityLevel(*scopedHostMaxSeverity); err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid --scoped-host-max-severity: %v\n", err)
+			os.Exit(1)
+		}
 		componentSettings.ScopedScorer = &observerimpl.ScopedAnomalyScorerConfig{
 			HostScoringEnabled:     *scopedHostAndWorkload,
 			WorkloadScoringEnabled: *scopedHostAndWorkload,

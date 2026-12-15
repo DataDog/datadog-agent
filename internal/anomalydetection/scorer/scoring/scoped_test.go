@@ -210,3 +210,43 @@ func TestScoreScopedNoFaults_WarmupOpenIntervalAndAvgFP(t *testing.T) {
 		t.Fatalf("expected 8.75%% elevated, got %.4f", res.ElevatedServiceTimePct)
 	}
 }
+
+func TestBuildEffectiveServiceTimelines_WorkloadOnlyUntaggedAndHostFallbackUncapped(t *testing.T) {
+	// When tagged services exist, workload transitions create an _untagged timeline
+	// without broadcasting to tagged services, and _untagged does not cap host.
+	timelines := BuildEffectiveServiceTimelines(ScopedInput{
+		Services:        []string{"svc-a", "svc-b"},
+		HostMaxSeverity: SeverityMedium,
+		TimelineStart:   1000,
+		TimelineEnd:     1500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindWorkload, Timestamp: 1100, HistoricalTimestamp: 1095, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindWorkload, Timestamp: 1200, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindHost, Timestamp: 1300, HistoricalTimestamp: 1300, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	})
+	if len(timelines) != 3 {
+		t.Fatalf("expected 3 timelines (svc-a, svc-b, _untagged), got %d", len(timelines))
+	}
+	if len(timelines[0].Starts) != 0 || len(timelines[1].Starts) != 0 {
+		t.Fatalf("expected tagged services not to inherit workload or capped host, got %+v %+v", timelines[0], timelines[1])
+	}
+	untagged := timelines[2]
+	if untagged.Service != "_untagged" || len(untagged.Starts) != 2 {
+		t.Fatalf("expected _untagged with 2 starts (workload + uncapped host), got %+v", untagged)
+	}
+
+	// Zero-service fallback _host is also uncapped by host_max_severity.
+	hostOnly := BuildEffectiveServiceTimelines(ScopedInput{
+		Services:        nil,
+		HostMaxSeverity: SeverityMedium,
+		TimelineStart:   1000,
+		TimelineEnd:     1500,
+		Transitions: []ScopedTransition{
+			{ScopeKind: ScopeKindHost, Timestamp: 1200, HistoricalTimestamp: 1200, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+		},
+	})
+	if len(hostOnly) != 1 || hostOnly[0].Service != "_host" || len(hostOnly[0].Starts) != 1 {
+		t.Fatalf("expected uncapped _host fallback with 1 start, got %+v", hostOnly)
+	}
+}

@@ -65,7 +65,11 @@ func main() {
 			os.Exit(1)
 		}
 		if *jsonOutput {
-			data, _ := json.Marshal(result)
+			data, err := json.Marshal(result)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "JSON marshal failed: %v\n", err)
+				os.Exit(1)
+			}
 			fmt.Println(string(data))
 		} else {
 			fmt.Printf("Scoped no-fault evaluation\n")

@@ -337,6 +337,7 @@ func (tb *Bench) Start() error {
 
 // Stop stops the test bench HTTP server and background goroutines.
 func (tb *Bench) Stop() error {
+	tb.unsubscribeScopedEvents()
 	close(tb.sseStop)
 	return tb.api.Stop()
 }
@@ -798,14 +799,6 @@ func streamingStorageCfg(settings observerimpl.ComponentSettings, includeDetecto
 
 // resetAllState resets engine state via DebugView.Reset.
 func (tb *Bench) resetAllState() error {
-	tb.scopedMu.Lock()
-	if tb.scopedSub != nil {
-		tb.scopedSub.Unsubscribe()
-		tb.scopedSub = nil
-	}
-	tb.scopedEvents = nil
-	tb.scopedMu.Unlock()
-
 	tb.baselineMu.Lock()
 	tb.baselineFrozen = false
 	tb.baselineWindowEndSec = 0
@@ -819,12 +812,28 @@ func (tb *Bench) resetAllState() error {
 		}
 		storageCfg = cfg
 	}
+	return tb.resetEngine(storageCfg)
+}
+
+func (tb *Bench) unsubscribeScopedEvents() {
+	tb.scopedMu.Lock()
+	sub := tb.scopedSub
+	tb.scopedSub = nil
+	tb.scopedEvents = nil
+	tb.scopedMu.Unlock()
+	if sub != nil {
+		sub.Unsubscribe()
+	}
+}
+
+func (tb *Bench) resetEngine(storageCfg observerimpl.StorageConfig) error {
+	tb.unsubscribeScopedEvents()
 	if err := tb.debug.Reset(tb.settings, storageCfg); err != nil {
 		return err
 	}
 	if tb.settings.ScopedScorer != nil && tb.obs != nil {
 		sub, err := tb.obs.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{
-			CooldownSecs: 0,
+			CooldownSecs: observerimpl.AnomalyScorerCooldownSecs(tb.settings),
 		}, &scopedEventRecorder{tb: tb})
 		if err != nil {
 			return fmt.Errorf("subscribe scoped severity events: %w", err)
@@ -1084,7 +1093,7 @@ func (tb *Bench) isComponentEnabled(name string) bool {
 // Caller must hold lock.
 func (tb *Bench) rerunDetectorsLocked() error {
 	// Reset engine with current settings (clears all storage).
-	if err := tb.debug.Reset(tb.settings, unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)); err != nil {
+	if err := tb.resetEngine(unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)); err != nil {
 		return err
 	}
 
@@ -1587,6 +1596,7 @@ func (tb *Bench) loadDemoScenario() error {
 	tb.rawMetrics = nil
 	tb.logAnomalies = []observerdef.Anomaly{}
 	tb.logAnomaliesByDetector = make(map[string][]observerdef.Anomaly)
+	tb.scenarioServices = make(map[string]struct{})
 	tb.ready = false
 	tb.loadedScenario = "demo"
 
