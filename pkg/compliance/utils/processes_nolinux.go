@@ -7,7 +7,11 @@
 
 package utils
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/moby/sys/mountinfo"
+)
 
 // ContainerID wraps a string representing a container identifier.
 type ContainerID string
@@ -27,4 +31,16 @@ func GetProcessRootPath(_ int32) (string, bool) {
 // mountpoint of the given process.
 func GetContainerOverlayPath(_ int32) (string, error) {
 	return "", errors.New("not implemented")
+}
+
+// GetProcessMounts returns the mounts of the given PID. It returns nil on this
+// platform, where the loaders read files at the paths processes name.
+func GetProcessMounts(_ int32) ([]*mountinfo.Info, error) {
+	return nil, nil
+}
+
+// GetSelfMounts returns the mounts of the calling process. It returns nil on
+// this platform.
+func GetSelfMounts() ([]*mountinfo.Info, error) {
+	return nil, nil
 }
