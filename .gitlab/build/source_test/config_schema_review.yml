@@ -49,9 +49,12 @@ config_schema_review_commenter:
         echo "config_schema_review produced no report, leaving the PR comments as is" ;
         exit 0 ;
       fi
+    # Review comments first: the summary gets the full text of the warnings whose comment can't be posted.
+    - dda inv -- -e schema.post-review-comments --comments-file=config-schema-review-comments.json
+        --report-file=config-schema-review.md || COMMENTS_FAILED=1
     - if [ ! -s config-schema-review.md ]; then
         dda inv -- -e github.pr-commenter --title="Config schema review" --force-delete ;
       else
         dda inv -- -e github.pr-commenter --title="Config schema review" --body-file=config-schema-review.md ;
       fi
-    - dda inv -- -e schema.post-review-comments --comments-file=config-schema-review-comments.json
+    - exit "${COMMENTS_FAILED:-0}"
