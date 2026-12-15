@@ -63,6 +63,14 @@ type nodeConfig struct {
 			KeyFile            *fileMeta         `json:"key-file"`
 			SkippedFlags       map[string]string `json:"skippedFlags"`
 		} `json:"etcd"`
+		KubeApiserver *struct {
+			AuditLogPath           *string           `json:"audit-log-path"`
+			AuthorizationMode      []string          `json:"authorization-mode"`
+			EnableAdmissionPlugins []string          `json:"enable-admission-plugins"`
+			ServiceAccountKeyFile  *fileMeta         `json:"service-account-key-file"`
+			TLSCertFile            *fileMeta         `json:"tls-cert-file"`
+			SkippedFlags           map[string]string `json:"skippedFlags"`
+		} `json:"kubeApiserver"`
 		KubeControllerManager *struct {
 			Kubeconfig *fileMeta `json:"kubeconfig"`
 		} `json:"kubeControllerManager"`
