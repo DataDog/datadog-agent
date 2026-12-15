@@ -143,6 +143,7 @@ properties:
   refresh_interval:
     node_type: setting
     type: string
+    format: duration
     default: 0s
   x509:
     node_type: section

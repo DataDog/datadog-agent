@@ -14,8 +14,10 @@ Use the Atlassian MCP tools to fetch the issue. **Only request the fields you ne
 1. Call `mcp__atlassian__getJiraIssue` with:
    - `cloudId`: `datadoghq.atlassian.net`
    - `issueIdOrKey`: `$ARGUMENTS`
-   - `fields`: `["summary", "description", "status", "assignee", "issuetype", "comment", "priority"]`
-2. Extract the **title** (summary), **description**, **status**, **assignee**, and **comments** from the response.
+   - `fields`: `["summary", "description", "status", "assignee", "issuetype", "priority"]`
+   - `view`: `"evidence"`
+2. Call `mcp__atlassian__listJiraIssueComments` with the same `cloudId` and `issueIdOrKey`.
+3. Extract the **title** (summary), **description**, **status**, **assignee**, and **comments** from the responses.
 
 If the issue cannot be found, stop and inform the user.
 

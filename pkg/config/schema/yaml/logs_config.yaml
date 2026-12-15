@@ -279,7 +279,7 @@ properties:
     type: integer
     default: 1000
     comment: |-
-      Timeout in milliseonds used when performing agreggation operations,
+      Timeout in milliseconds used when performing aggregation operations,
       including multi-line log processing rules and chunked line reaggregation.
       It may be useful to increase it when logs writing is slowed down, that
       could happen while serializing large objects on log lines.
@@ -418,13 +418,14 @@ properties:
   container_runtime_waiting_timeout:
     node_type: setting
     type: string
+    format: duration
     default: 3s
     comment: |-
       Amount of time to wait for the container runtime to respond while determining what to log, containers or pods.
       If the container runtime doesn't respond after specified timeout, log source marked as failed
       which is reflected in the Agent status output for the Logs.
-      If this such behavior undesired, set the value to a significantly large number.
-      Timeout is in seconds.
+      If this such behavior undesired, set the value to a significantly large duration.
+      Set it as a duration (e.g. 3s).
   dd_port:
     node_type: setting
     type: integer
@@ -599,6 +600,7 @@ properties:
           cooldown:
             node_type: setting
             type: string
+            format: duration
             default: 5m
           enabled:
             node_type: setting
@@ -714,9 +716,10 @@ properties:
   http_connectivity_retry_interval_max:
     node_type: setting
     type: string
+    format: duration
     default: 1h
     comment: |-
-      Maximum interval for HTTP connectivity retry checks with exponential backoff (in seconds)
+      Maximum interval for HTTP connectivity retry checks with exponential backoff, as a duration (e.g. 1h).
       When TCP fallback occurs, the agent will retry HTTP connectivity at increasing intervals
       up to this ceiling, then continue checking at this interval. Default: 1 hour
   input_chan_size:
@@ -740,9 +743,10 @@ properties:
   kubelet_api_client_read_timeout:
     node_type: setting
     type: string
+    format: duration
     default: 30s
     comment: Configurable API client timeout while communicating with the kubelet
-      to stream logs. Value in seconds.
+      to stream logs, as a duration (e.g. 30s).
   message_channel_size:
     node_type: setting
     type: integer
@@ -965,6 +969,7 @@ properties:
     comment: |-
       maximum time that the windows tailer will hold a log file open, while waiting for
       the downstream logs pipeline to be ready to accept more data
+      The value is in seconds.
   zstd_compression_level:
     node_type: setting
     type: integer

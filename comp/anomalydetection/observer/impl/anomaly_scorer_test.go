@@ -1008,7 +1008,9 @@ func TestReplayKnownHighExtensionDoesNotReopen(t *testing.T) {
 }
 
 func TestReplayRemembersPreviouslyRecognizedHigh(t *testing.T) {
-	s := NewAnomalyScorer(highDiscoveryConfig()).(*anomalyScorer)
+	cfg := highDiscoveryConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
 	listener := &collectingListener{}
 	mustSubscribeSeverityEvents(t, s, severityeventsdef.SeverityEventsConfiguration{}, listener)
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1000, nil))
@@ -1219,6 +1221,7 @@ func TestReplayPrefersHighOverMediumDiscovery(t *testing.T) {
 
 func TestClampCatchupDoesNotDeliverProvisionalHigh(t *testing.T) {
 	cfg := highDiscoveryConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
 	cfg.ReorderingWindowSecs = 3
 	cfg.LateAnomalyBehavior = "clamp"
 	s := NewAnomalyScorer(cfg).(*anomalyScorer)
@@ -1420,6 +1423,7 @@ func TestLateAnomalyBeforeFirstAdvance(t *testing.T) {
 
 func TestScorerChronologicalBaseline(t *testing.T) {
 	cfg := DefaultAnomalyScorerConfig()
+	cfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
 	cfg.WindowSecs = 2
 	cfg.MaxBuckets = 8
 	cfg.Alpha = 0.5
@@ -2727,5 +2731,98 @@ func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
 	got := scores(late)
 	for sec := int64(1000); sec <= 1004; sec++ {
 		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)
+	}
+}
+
+func TestScoringAlgorithmsExactAndProperties(t *testing.T) {
+	const k = 5.0
+	// AAD-173 example: 5 Medium series, then add 1 VeryLow series.
+	fiveMedium := [5]int{0, 0, 5, 0, 0}
+	fiveMediumOneVeryLow := [5]int{1, 0, 5, 0, 0}
+
+	require.InDelta(t, 1.0*(1-math.Exp(-5.0/k)), computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, (5.2/6.0)*(1-math.Exp(-6.0/k)), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMeanSaturation), 1e-12)
+	require.InDelta(t, 1.0*(1-math.Exp(-5.2/(1.0*k))), computeScoreInput(fiveMediumOneVeryLow, 6, 5.2, k, scoringAlgoMaxWeightSaturation), 1e-12)
+
+	// Mixed-level bins from lock-contention: [23, 22, 4, 8, 10], count=67, weightSum=65.6.
+	mixed := [5]int{23, 22, 4, 8, 10}
+	mixedWeightSum := 23*0.2 + 22*0.5 + 4*1.0 + 8*2.0 + 10*3.0
+	require.Less(t,
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMeanSaturation),
+		computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation),
+	)
+	require.InDelta(t, 3.0*(1-math.Exp(-mixedWeightSum/(3.0*k))), computeScoreInput(mixed, 67, mixedWeightSum, k, scoringAlgoMaxWeightSaturation), 1e-12)
+
+	// Monotonicity: adding a single anomaly at any level never decreases max_weight_saturation.
+	baseScore := computeScoreInput(fiveMedium, 5, 5.0, k, scoringAlgoMaxWeightSaturation)
+	for addLevel := 0; addLevel < len(levelWeights); addLevel++ {
+		nextBins := fiveMedium
+		nextBins[addLevel]++
+		nextScore := computeScoreInput(nextBins, 6, 5.0+levelWeights[addLevel], k, scoringAlgoMaxWeightSaturation)
+		require.GreaterOrEqual(t, nextScore, baseScore, "addLevel=%d", addLevel)
+	}
+
+	// Homogeneous bins: mean_saturation and max_weight_saturation agree.
+	for level := 0; level < len(levelWeights); level++ {
+		var bins [5]int
+		bins[level] = 4
+		wSum := 4 * levelWeights[level]
+		want := levelWeights[level] * (1 - math.Exp(-4.0/k))
+		for _, algo := range []scoringAlgorithm{
+			scoringAlgoMeanSaturation,
+			scoringAlgoMaxWeightSaturation,
+		} {
+			require.InDelta(t, want, computeScoreInput(bins, 4, wSum, k, algo), 1e-12, "level=%d algo=%d", level, algo)
+		}
+	}
+
+	// Noise cap: 50 VeryLow series stay <= 0.2 for both algorithms.
+	noiseBins := [5]int{50, 0, 0, 0, 0}
+	noiseSum := 50 * levelWeights[0]
+	for _, algo := range []scoringAlgorithm{
+		scoringAlgoMeanSaturation,
+		scoringAlgoMaxWeightSaturation,
+	} {
+		require.LessOrEqual(t, computeScoreInput(noiseBins, 50, noiseSum, k, algo), levelWeights[0]+1e-12, "algo=%d", algo)
+	}
+}
+
+func TestScorerScoringAlgorithmFallbackAndFailureFloor(t *testing.T) {
+	for _, algo := range []string{"", "unknown"} {
+		cfg := DefaultAnomalyScorerConfig()
+		cfg.ScoringAlgorithm = algo
+		s := NewAnomalyScorer(cfg).(*anomalyScorer)
+		require.Equal(t, ScoringAlgorithmMaxWeightSaturation, s.ScoreState().Config.ScoringAlgorithm)
+	}
+
+	// Failure floor still applies on top of any algorithm.
+	for _, algo := range []string{
+		ScoringAlgorithmMeanSaturation,
+		ScoringAlgorithmMaxWeightSaturation,
+	} {
+		cfg := DefaultAnomalyScorerConfig()
+		cfg.Alpha = 0.999999
+		cfg.ScoringAlgorithm = algo
+		s := newAnomalyScorerBase(cfg)
+		s.ProcessAnomaly(failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
+		s.Advance(1001)
+		require.InDelta(t, 3*(1-math.Exp(-1.0/5)), s.buckets[0].Ewma, 1e-4, "algo=%s", algo)
+	}
+}
+
+func TestScorerScoringAlgorithmConfig(t *testing.T) {
+	const prefix = "anomaly_detection.anomaly_scorer."
+	for _, tc := range []struct{ input, want string }{
+		{"", ScoringAlgorithmMaxWeightSaturation},
+		{"unknown", ScoringAlgorithmMaxWeightSaturation},
+		{ScoringAlgorithmMeanSaturation, ScoringAlgorithmMeanSaturation},
+		{ScoringAlgorithmMaxWeightSaturation, ScoringAlgorithmMaxWeightSaturation},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			cfg := readAnomalyScorerConfig(scorerConfigReader{
+				strings: map[string]string{prefix + "scoring_algorithm": tc.input},
+			}, prefix)
+			require.Equal(t, tc.want, cfg.ScoringAlgorithm)
+		})
 	}
 }
