@@ -79,29 +79,35 @@ func (c *ddConverter) enhanceConfig(ctx context.Context, conf *confmap.Conf) {
 					},
 				},
 				"reports_raw_config": c.coreConfig.GetBool("otelcollector.opamp.reports_raw_config"),
+				"agent_description": map[string]any{
+					"non_identifying_attributes": c.opampTopologyAttributes(),
+				},
 			}
 		}
 		if extension.Name == datadogName {
 			site := c.resolvedSite()
-			deploymentType := "daemonset"
-			if c.coreConfig.GetBool("otelcollector.gateway.mode") {
-				deploymentType = "gateway"
-			}
 			resolvedHostname := ""
 			if c.hostname != nil {
 				if hostname, err := c.hostname.Get(ctx); err == nil {
 					resolvedHostname = hostname
 				}
 			}
-			extension.Config = map[string]any{
+			datadogConfig := map[string]any{
 				"api": map[string]any{
 					"key":  c.coreConfig.GetString("api_key"),
 					"site": site,
 				},
-				"deployment_type":     deploymentType,
+				"deployment_type":     c.deploymentType(),
 				"hostname":            resolvedHostname,
 				"installation_method": c.coreConfig.GetString("otelcollector.installation_method"),
 			}
+			if gatewayService := c.gatewayService(); gatewayService != "" {
+				datadogConfig["gateway_service"] = gatewayService
+			}
+			if gatewayDestination := c.gatewayDestination(); gatewayDestination != "" {
+				datadogConfig["gateway_destination"] = gatewayDestination
+			}
+			extension.Config = datadogConfig
 		}
 		addComponentToConfig(conf, extension)
 		c.addExtensionToPipeline(conf, extension)
@@ -170,6 +176,69 @@ func (c *ddConverter) warnIfHostmetricsInConnectedMode(conf *confmap.Conf) {
 				"only be used in standalone mode (DD_OTEL_STANDALONE=true) to avoid metric conflicts.")
 		}
 	}
+}
+
+// OpAMP AgentDescription attributes Fleet Automation reads to populate the
+// otel_collector deployment type and gateway topology columns.
+const (
+	opampAttrDeploymentType     = "dd.otelcol.deployment_type"
+	opampAttrGatewayService     = "dd.otelcol.gateway_service"
+	opampAttrGatewayDestination = "dd.otelcol.gateway_destination"
+	opampAttrK8sClusterName     = "k8s.cluster.name"
+)
+
+// deploymentType returns "gateway" for a collector running in gateway mode, and
+// "daemonset" otherwise. It must only be called with a non-nil coreConfig.
+func (c *ddConverter) deploymentType() string {
+	if c.coreConfig.GetBool("otelcollector.gateway.mode") {
+		return "gateway"
+	}
+	return "daemonset"
+}
+
+// gatewayService returns the k8s Service fronting this gateway collector, or an
+// empty string when unset. It must only be called with a non-nil coreConfig.
+func (c *ddConverter) gatewayService() string {
+	return strings.TrimSpace(c.coreConfig.GetString("otelcollector.gateway.service"))
+}
+
+// gatewayDestination returns the k8s Service this collector forwards telemetry
+// to, or an empty string when unset. It must only be called with a non-nil coreConfig.
+func (c *ddConverter) gatewayDestination() string {
+	return strings.TrimSpace(c.coreConfig.GetString("otelcollector.gateway.destination"))
+}
+
+// clusterName returns the cluster name to report as k8s.cluster.name, the other
+// half of the gateway topology join key: the Agent's cluster_name, else the
+// k8s.cluster.name otel-agent read from service.telemetry.resource in standalone
+// mode. It reads configuration only, as the full cluster name resolution queries
+// cloud provider and kubelet APIs. It must only be called with a non-nil coreConfig.
+func (c *ddConverter) clusterName() string {
+	if name := strings.TrimSpace(c.coreConfig.GetString("cluster_name")); name != "" {
+		return name
+	}
+	return strings.TrimSpace(c.coreConfig.GetString("otelcollector.standalone.telemetry_resource_cluster_name"))
+}
+
+// opampTopologyAttributes returns the non-identifying attributes the injected
+// opamp extension reports so that Fleet Automation can place the collector in
+// the gateway topology, mirroring the datadog extension's deployment_type,
+// gateway_service and gateway_destination fields. It must only be called with a
+// non-nil coreConfig.
+func (c *ddConverter) opampTopologyAttributes() map[string]any {
+	attrs := map[string]any{
+		opampAttrDeploymentType: c.deploymentType(),
+	}
+	if gatewayService := c.gatewayService(); gatewayService != "" {
+		attrs[opampAttrGatewayService] = gatewayService
+	}
+	if gatewayDestination := c.gatewayDestination(); gatewayDestination != "" {
+		attrs[opampAttrGatewayDestination] = gatewayDestination
+	}
+	if clusterName := c.clusterName(); clusterName != "" {
+		attrs[opampAttrK8sClusterName] = clusterName
+	}
+	return attrs
 }
 
 // resolvedSite returns the configured Datadog site, falling back to the default

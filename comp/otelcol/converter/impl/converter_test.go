@@ -134,6 +134,12 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/no-extensions/datadog-gateway/acfg.yaml",
 		},
 		{
+			name:           "extensions/no-extensions/datadog-gateway-topology",
+			provided:       "extensions/no-extensions/datadog-gateway-topology/config.yaml",
+			expectedResult: "extensions/no-extensions/datadog-gateway-topology/config-result.yaml",
+			agentConfig:    "extensions/no-extensions/datadog-gateway-topology/acfg.yaml",
+		},
+		{
 			name:           "extensions/other-extensions/datadog",
 			provided:       "extensions/other-extensions/datadog/config.yaml",
 			expectedResult: "extensions/other-extensions/datadog/config-result.yaml",
@@ -482,6 +488,25 @@ func TestConvert(t *testing.T) {
 			provided:       "extensions/standalone/opamp-present/config.yaml",
 			expectedResult: "extensions/standalone/opamp-present/config-result.yaml",
 			agentConfig:    "extensions/standalone/opamp-present/acfg.yaml",
+		},
+		// gateway topology attributes on the injected opamp extension
+		{
+			name:           "extensions/standalone/opamp-gateway",
+			provided:       "extensions/standalone/opamp-gateway/config.yaml",
+			expectedResult: "extensions/standalone/opamp-gateway/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-gateway/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-daemonset",
+			provided:       "extensions/standalone/opamp-daemonset/config.yaml",
+			expectedResult: "extensions/standalone/opamp-daemonset/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-daemonset/acfg.yaml",
+		},
+		{
+			name:           "extensions/standalone/opamp-user-defined",
+			provided:       "extensions/standalone/opamp-user-defined/config.yaml",
+			expectedResult: "extensions/standalone/opamp-user-defined/config-result.yaml",
+			agentConfig:    "extensions/standalone/opamp-user-defined/acfg.yaml",
 		},
 		{
 			name:           "extensions/standalone/dd-secret",
