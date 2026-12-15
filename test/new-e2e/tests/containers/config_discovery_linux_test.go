@@ -35,16 +35,16 @@ import (
 // server, shared between the compose fixtures below via text/template rather
 // than copy-pasted, since it's byte-for-byte identical in all of them.
 //
-//go:embed fixtures/config_discovery/fake-integrations-server.py
+//go:embed fixtures/fake-integrations-server.py
 var fakeIntegrationsServerScript string
 
-//go:embed fixtures/config_discovery/docker-compose.fake-krakend.yaml.tmpl
+//go:embed fixtures/docker-compose.fake-krakend.yaml.tmpl
 var fakeKrakendComposeTmpl string
 
-//go:embed fixtures/config_discovery/docker-compose.fake-krakend-conflict.yaml.tmpl
+//go:embed fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl
 var fakeKrakendConflictComposeTmpl string
 
-//go:embed fixtures/config_discovery/docker-compose.fake-haproxy.yaml.tmpl
+//go:embed fixtures/docker-compose.fake-haproxy.yaml.tmpl
 var fakeHaproxyComposeTmpl string
 
 var fakeKrakendComposeStr = mustRenderFakeComposeTemplate(fakeKrakendComposeTmpl)
