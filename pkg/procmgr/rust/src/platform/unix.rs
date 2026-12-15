@@ -21,6 +21,23 @@ pub fn setup_process_group(cmd: &mut tokio::process::Command) {
     cmd.process_group(0);
 }
 
+/// Clears `O_NONBLOCK` so reads on the handle block normally. Used once a file is known to be a
+/// regular file, after a nonblocking open.
+pub(crate) fn clear_nonblock(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: `fd` belongs to `file`, which outlives both calls.
+    let flags = unsafe { nix::libc::fcntl(fd, nix::libc::F_GETFL) };
+    if flags < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { nix::libc::fcntl(fd, nix::libc::F_SETFL, flags & !nix::libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Negate a PID to produce the process group ID for `kill(2)`.
 /// Sending a signal to `-pgid` targets every process in the group.
 pub(crate) fn process_group_id(pid: u32) -> Result<Pid> {
