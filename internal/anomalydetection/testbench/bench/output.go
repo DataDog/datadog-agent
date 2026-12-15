@@ -36,8 +36,6 @@ type ObserverMetadata struct {
 	TotalAnomalyPeriods int      `json:"total_anomaly_periods"`
 	// TotalDetectorAnomalies is present when detector output recording was requested.
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
-	// ComponentConfigs holds the active configuration of every component.
-	ComponentConfigs map[string]map[string]any `json:"component_configs,omitempty"`
 	// EffectiveConfig is the complete, directly runnable --config snapshot
 	// capturing every Observer and replay setting that produced this output.
 	EffectiveConfig *EffectiveConfig `json:"effective_config,omitempty"`
@@ -120,25 +118,13 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		correlatorNames = append(correlatorNames, observerimpl.TestbenchPassthroughComponentName)
 	}
 
-	// Build component configs and effective config from the immutable run-scoped
-	// snapshot captured when this replay executed.
+	// Read effective config from the immutable run-scoped snapshot captured when
+	// this replay executed.
 	useMetricPipeline := tb.settings.UseMetricPipeline
 	effectiveConfig := tb.runEffectiveConfig
 	effectiveConfigSHA256 := tb.runEffectiveConfigSHA256
-	var componentConfigs map[string]map[string]any
 	if effectiveConfig != nil {
 		useMetricPipeline = effectiveConfig.UseMetricPipeline
-		componentConfigs = effectiveConfig.Components
-	} else {
-		entries := tb.catalogEntries()
-		componentConfigs = make(map[string]map[string]any, len(entries))
-		for _, e := range entries {
-			enabled := e.DefaultEnabled
-			if v, ok := tb.settings.Enabled[e.Name]; ok {
-				enabled = v
-			}
-			componentConfigs[e.Name] = map[string]any{"enabled": enabled}
-		}
 	}
 
 	replayStats := tb.replayStats
@@ -219,7 +205,6 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		DetectorsEnabled:      detectorNames,
 		CorrelatorsEnabled:    correlatorNames,
 		TotalAnomalyPeriods:   len(outCorrelations),
-		ComponentConfigs:      componentConfigs,
 		EffectiveConfig:       effectiveConfig,
 		EffectiveConfigSHA256: effectiveConfigSHA256,
 		Stats:                 replayStats,

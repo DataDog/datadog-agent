@@ -358,7 +358,6 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 					require.Equal(t, out1.AnomalyPeriods, out2.AnomalyPeriods)
 					require.Equal(t, out1.Metadata.EffectiveConfig, out2.Metadata.EffectiveConfig)
 					require.Equal(t, out1.Metadata.EffectiveConfigSHA256, out2.Metadata.EffectiveConfigSHA256)
-					require.Equal(t, out1.Metadata.ComponentConfigs, out2.Metadata.ComponentConfigs)
 				})
 			}
 		})
