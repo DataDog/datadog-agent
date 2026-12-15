@@ -155,3 +155,35 @@ func TestRequestStillJSONEncodesOtherBodies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `"plain text"`, recorded.body)
 }
+
+func TestRequestSendsAFormBodyWithALowercaseContentTypeHeader(t *testing.T) {
+	server, recorded := newRecordingServer(t, http.StatusOK, `{}`)
+	handler := NewHttpRequestAction(newHTTPTestConfig(t, server.URL))
+
+	_, err := handler.Run(context.Background(), newRequestTask(map[string]interface{}{
+		"verb":           "POST",
+		"url":            server.URL,
+		"body":           "a=b",
+		"requestHeaders": []interface{}{map[string]interface{}{"key": "content-type", "value": []interface{}{"application/x-www-form-urlencoded"}}},
+	}), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "a=b", recorded.body)
+}
+
+func TestRequestJoinsFormBodiesWithAnAmpersand(t *testing.T) {
+	server, recorded := newRecordingServer(t, http.StatusOK, `{}`)
+	handler := NewHttpRequestAction(newHTTPTestConfig(t, server.URL))
+
+	_, err := handler.Run(context.Background(), newRequestTask(map[string]interface{}{
+		"verb": "POST",
+		"url":  server.URL + "/token",
+		"body": "scope=read",
+	}), tokenRequestConnection(server.URL))
+
+	require.NoError(t, err)
+	form, err := url.ParseQuery(recorded.body)
+	require.NoError(t, err)
+	assert.Equal(t, "refresh token", form.Get("refresh_token"))
+	assert.Equal(t, "read", form.Get("scope"))
+}

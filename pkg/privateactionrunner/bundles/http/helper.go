@@ -189,7 +189,11 @@ func consolidateBody(
 			if !ok {
 				return evaluatedBodyFromConnection, errors.New("Fail to parse input body \n")
 			}
-			return fmt.Sprintf("%s\r\n%s", evaluatedBodyFromConnection, inputBodyStr), nil
+			separator := "\r\n"
+			if isFormURLEncoded(credentialContentType) {
+				separator = "&"
+			}
+			return evaluatedBodyFromConnection + separator + inputBodyStr, nil
 		}
 		return evaluatedBodyFromConnection, nil
 	}

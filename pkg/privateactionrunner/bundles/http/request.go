@@ -274,12 +274,14 @@ func (h *Handler) Run(
 // encodeRequestBody sends a form body as is: JSON-encoding it would quote it.
 func encodeRequestBody(body interface{}, headers map[string]string, credential *privateconnection.PrivateCredentials) ([]byte, error) {
 	if text, ok := body.(string); ok {
-		contentType := headers["Content-Type"]
+		contentType := headerValue(headers, "Content-Type")
 		if contentType == "" && credential != nil {
 			contentType = credential.HttpDetails.Body.ContentType
+			if isFormURLEncoded(contentType) {
+				headers["Content-Type"] = contentType
+			}
 		}
 		if isFormURLEncoded(contentType) {
-			headers["Content-Type"] = contentType
 			return []byte(text), nil
 		}
 	}
@@ -306,4 +308,14 @@ func encryptedRequestOutputs(resp *http.Response, responseKey hpke.PublicKey) (*
 		return nil, util.DefaultActionError(err)
 	}
 	return output, nil
+}
+
+// headerValue looks a header up by name, ignoring case like HTTP does.
+func headerValue(headers map[string]string, name string) string {
+	for key, value := range headers {
+		if strings.EqualFold(key, name) {
+			return value
+		}
+	}
+	return ""
 }
