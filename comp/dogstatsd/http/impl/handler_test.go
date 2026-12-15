@@ -31,6 +31,7 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/tracker"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
@@ -462,29 +463,37 @@ func aggregateTestPayload() *pb.Payload {
 	}
 }
 
-// aggregateTS is the window of aggregatePath.
-const aggregateTS = 1700000000
+// aggregateClient and aggregateTS are the client and window of aggregatePath.
+const (
+	aggregateClient = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	aggregateTS     = 1700000000
+)
 
 type aggregateFixture struct {
-	mux   *http.ServeMux
-	tlm   telemetry.Mock
-	sem   semaphore
-	spool *spool.Spool
+	mux     *http.ServeMux
+	tlm     telemetry.Mock
+	sem     semaphore
+	spool   *spool.Spool
+	tracker *tracker.Tracker
 }
 
 // newAggregateFixture returns a handler with a spool of spoolCapacity bytes,
-// where the window of aggregatePath is open.
+// where the window of aggregatePath is open, and a tracker that holds a single
+// payload.
 func newAggregateFixture(t *testing.T, maxPayloadSize int64, spoolCapacity uint64) *aggregateFixture {
 	t.Helper()
 	sp, err := spool.New(t.TempDir(), spool.Options{Capacity: spoolCapacity})
 	require.NoError(t, err)
 	t.Cleanup(func() { sp.Close() })
 	require.NoError(t, sp.OpenWindow(aggregateTS))
+	tr, err := tracker.New(1, 1)
+	require.NoError(t, err)
 	f := &aggregateFixture{
-		mux:   http.NewServeMux(),
-		tlm:   telemetrymock.New(t),
-		sem:   newSemaphore(1),
-		spool: sp,
+		mux:     http.NewServeMux(),
+		tlm:     telemetrymock.New(t),
+		sem:     newSemaphore(1),
+		spool:   sp,
+		tracker: tr,
 	}
 	f.mux.Handle(aggregateURLPattern, &aggregateHandler{
 		handlerBase: handlerBase{
@@ -496,9 +505,26 @@ func newAggregateFixture(t *testing.T, maxPayloadSize int64, spoolCapacity uint6
 			sem:            f.sem,
 			maxPayloadSize: maxPayloadSize,
 		},
-		spool: sp,
+		spool:   sp,
+		tracker: tr,
 	})
 	return f
+}
+
+// trackerState probes the tracker of f for the payload of aggregatePath, and
+// returns "in flight", "pending" or "untracked".
+func (f *aggregateFixture) trackerState(t *testing.T) string {
+	t.Helper()
+	// the tracker holds a single payload
+	err := f.tracker.Track(aggregateClient, aggregateTS, 1)
+	if err == nil {
+		return "untracked"
+	}
+	require.ErrorIs(t, err, tracker.ErrFull)
+	if errors.Is(f.tracker.Track(aggregateClient, aggregateTS, 0), tracker.ErrInProgress) {
+		return "in flight"
+	}
+	return "pending"
 }
 
 // payloads closes the window of aggregatePath and returns the names of its
@@ -537,7 +563,30 @@ func TestAggregateHandler(t *testing.T) {
 		w := f.post(aggregatePath, http.Header{"X-Dsd-Ld": {"123456789"}}, marshal(t, aggregateTestPayload()))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "ok"))
-		require.Equal(t, []string{"0f8fad5b-d9cb-469f-a165-70867728950e.0"}, f.payloads(t))
+		require.Equal(t, []string{aggregateClient + ".0"}, f.payloads(t))
+		require.Equal(t, "untracked", f.trackerState(t))
+	})
+
+	t.Run("in progress", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024, 1<<20)
+		require.NoError(t, f.tracker.Track(aggregateClient, aggregateTS, 0))
+		w := f.post(aggregatePath, nil, marshal(t, aggregateTestPayload()))
+		require.Equal(t, http.StatusConflict, w.Code)
+		require.Contains(t, w.Body.String(), "already in progress")
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "in_progress"))
+		require.Empty(t, f.payloads(t))
+		// the upload in progress keeps it
+		require.Equal(t, "in flight", f.trackerState(t))
+	})
+
+	t.Run("tracker full", func(t *testing.T) {
+		f := newAggregateFixture(t, 1024, 1<<20)
+		require.NoError(t, f.tracker.Track(aggregateClient, aggregateTS, 1))
+		w := f.post(aggregatePath, nil, marshal(t, aggregateTestPayload()))
+		require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		require.Contains(t, w.Body.String(), "too many tracked payloads")
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "tracker_full"))
+		require.Empty(t, f.payloads(t))
 	})
 
 	spoolRejected := map[string]struct {
@@ -547,14 +596,17 @@ func TestAggregateHandler(t *testing.T) {
 		code     int
 		status   string
 		msg      string
+		tracked  string
 	}{
 		"window not open": {
 			path: "/dogstatsd/aggregate/0f8fad5b-d9cb-469f-a165-70867728950e/1700000010/10/0",
 			code: http.StatusUnprocessableEntity, status: "window_not_open", msg: "window not open",
+			tracked: "untracked",
 		},
 		"larger than the spool": {
 			capacity: 10,
 			code:     http.StatusRequestEntityTooLarge, status: "too_large", msg: "payload larger than the spool",
+			tracked: "untracked",
 		},
 		"spool full": {
 			capacity: 1000,
@@ -567,10 +619,12 @@ func TestAggregateHandler(t *testing.T) {
 				require.NoError(t, tmp.Commit(aggregateTS, 1))
 			},
 			code: http.StatusServiceUnavailable, status: "spool_full", msg: "spool full",
+			tracked: "pending",
 		},
 		"spool error": {
 			prepare: func(t *testing.T, f *aggregateFixture) { require.NoError(t, f.spool.Close()) },
 			code:    http.StatusInternalServerError, status: "spool_error", msg: "error storing payload",
+			tracked: "pending",
 		},
 	}
 	for name, c := range spoolRejected {
@@ -592,6 +646,7 @@ func TestAggregateHandler(t *testing.T) {
 			require.Contains(t, w.Body.String(), c.msg)
 			require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", c.status))
 			require.Zero(t, requestCount(t, f.tlm, "aggregate", "ok"))
+			require.Equal(t, c.tracked, f.trackerState(t))
 		})
 	}
 
@@ -601,6 +656,7 @@ func TestAggregateHandler(t *testing.T) {
 		w := f.post(aggregatePath, nil, marshal(t, aggregateTestPayload()))
 		require.Equal(t, http.StatusServiceUnavailable, w.Code)
 		require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", "overloaded"))
+		require.Equal(t, "pending", f.trackerState(t))
 	})
 
 	timestamps := aggregateTestPayload()
@@ -658,6 +714,7 @@ func TestAggregateHandler(t *testing.T) {
 			require.Equal(t, 1.0, requestCount(t, f.tlm, "aggregate", c.status))
 			require.Zero(t, requestCount(t, f.tlm, "aggregate", "ok"))
 			require.Empty(t, f.payloads(t))
+			require.Equal(t, "untracked", f.trackerState(t))
 		})
 	}
 

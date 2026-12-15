@@ -19,13 +19,19 @@ import (
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/spool"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/tracker"
 	filterlist "github.com/DataDog/datadog-agent/comp/filterlist/def"
 )
 
+// requestCtx is the state of a request, shared by the steps that serve it.
 type requestCtx struct {
 	prefix string
 	log    log.Component
+	r      *http.Request
 	writer http.ResponseWriter
+	start  time.Time
+	// status is the status of the response, or zero until it is sent.
+	status int
 }
 
 func (ctx *requestCtx) debugf(format string, args ...any) {
@@ -35,6 +41,7 @@ func (ctx *requestCtx) debugf(format string, args ...any) {
 func (ctx *requestCtx) respond(status int, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	ctx.debugf("complete with status %d: %q", status, msg)
+	ctx.status = status
 	ctx.writer.WriteHeader(status)
 	_, err := ctx.writer.Write([]byte(msg))
 	if err != nil {
@@ -56,24 +63,26 @@ type handlerBase struct {
 	maxPayloadSize int64
 }
 
-func (h *handlerBase) newRequestCtx(w http.ResponseWriter, r *http.Request) requestCtx {
-	return requestCtx{
+func (h *handlerBase) newRequestCtx(w http.ResponseWriter, r *http.Request) *requestCtx {
+	return &requestCtx{
 		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
 		log:    h.log,
+		r:      r,
 		writer: w,
+		start:  time.Now(),
 	}
 }
 
+// finish ends the request. The handler that created ctx must defer it.
+func (h *handlerBase) finish(ctx *requestCtx) {
+	h.tlm.requestDuration.Add(time.Since(ctx.start).Seconds())
+}
+
 func (h *handlerBase) handle(
-	w http.ResponseWriter, r *http.Request,
+	ctx *requestCtx,
 	processPayload func(orig origin, r *stream.Reader) error,
 ) {
-	start := time.Now()
-	defer func() {
-		h.tlm.requestDuration.Add(time.Since(start).Seconds())
-	}()
-
-	ctx := h.newRequestCtx(w, r)
+	w, r := ctx.writer, ctx.r
 
 	// Claimed before anything else so that an overloaded server spends as little
 	// as possible on a request it is going to refuse. The client is expected to
@@ -199,7 +208,9 @@ type seriesHandler struct {
 }
 
 func (h *seriesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+	ctx := h.newRequestCtx(w, r)
+	defer h.finish(ctx)
+	h.handle(ctx, func(origin origin, reader *stream.Reader) error {
 		if err := requireHistoricColumns(reader); err != nil {
 			return err
 		}
@@ -218,7 +229,9 @@ type sketchesHandler struct {
 }
 
 func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+	ctx := h.newRequestCtx(w, r)
+	defer h.finish(ctx)
+	h.handle(ctx, func(origin origin, reader *stream.Reader) error {
 		if err := requireHistoricColumns(reader); err != nil {
 			return err
 		}
@@ -236,20 +249,37 @@ func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // with aggregateURLPattern, and stores them in the spool.
 type aggregateHandler struct {
 	handlerBase
-	spool *spool.Spool
+	spool   *spool.Spool
+	tracker *tracker.Tracker
 }
 
 func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Checked before handle claims the semaphore, as it needs neither a slot nor
-	// the body.
+	ctx := h.newRequestCtx(w, r)
+	defer h.finish(ctx)
+
+	// Checked before handle claims the semaphore, as they need neither a slot
+	// nor the body.
 	id, err := aggregationRequestIDFromURL(r)
 	if err != nil {
 		h.tlm.requestProcessError.Inc()
-		ctx := h.newRequestCtx(w, r)
 		ctx.respond(http.StatusBadRequest, "%v", err)
 		return
 	}
-	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
+	if err := h.tracker.Track(id.client, id.timestamp, id.seq); err != nil {
+		if errors.Is(err, tracker.ErrInProgress) {
+			h.tlm.requestInProgress.Inc()
+			ctx.respond(http.StatusConflict, "%v", err)
+		} else {
+			h.tlm.requestTrackerFull.Inc()
+			ctx.respond(http.StatusServiceUnavailable, "%v", err)
+		}
+		return
+	}
+	defer func() {
+		h.tracker.Clear(id.client, id.timestamp, id.seq, retryable(ctx.status))
+	}()
+
+	h.handle(ctx, func(origin origin, reader *stream.Reader) error {
 		tmp, err := h.spool.CreateTmp(id.client)
 		if err != nil {
 			return err
@@ -264,4 +294,11 @@ func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return tmp.Commit(spool.Timestamp(id.timestamp), id.seq)
 	})
+}
+
+// retryable reports whether the client is expected to retry a request answered
+// with status. A zero status, of a request that ended without a response, is
+// retryable.
+func retryable(status int) bool {
+	return status == 0 || status >= 500 || status == http.StatusRequestTimeout
 }
