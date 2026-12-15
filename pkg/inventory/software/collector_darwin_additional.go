@@ -204,12 +204,17 @@ func (s *darwinPathScanner) accessWarning(path string, err error) *Warning {
 	return warnf("additional path %s: %v", path, err)
 }
 
-// finish reads the embedded Info.plist of loose executables until deadline, and looks
-// bundles up in the receipt index. Publishers come from plist data already read.
-func (s *darwinPathScanner) finish(entries []*Entry, deadline time.Time) int {
+// close releases the walk's resources even when a stalled walk finishes too late
+// for the collector to read metadata.
+func (s *darwinPathScanner) close() {
 	for _, ports := range s.macPorts {
 		ports.close()
 	}
+}
+
+// finish reads the embedded Info.plist of loose executables until deadline, and looks
+// bundles up in the receipt index. Publishers come from plist data already read.
+func (s *darwinPathScanner) finish(entries []*Entry, deadline time.Time) int {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	var publishers []entryWithPath

@@ -11,10 +11,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -27,6 +30,11 @@ const (
 	// additionalPathsFinishBudget bounds the version and publisher reads after the
 	// walk. The time left covers the read in progress.
 	additionalPathsFinishBudget = defaultCollectorTimeout - 2*time.Second
+
+	// Bound directory reads even when no files qualify for MaxAdditionalPathEntries.
+	// Glob expansion and the walk share the same allowance.
+	directoryBatchSize  = 256
+	maxDirectoryEntries = 100_000
 )
 
 // pathScanner holds the platform rules applied while walking configured paths.
@@ -59,6 +67,8 @@ type pathScanner interface {
 	descend(root, dir fs.FileInfo) bool
 	// accessWarning builds the warning for a configured path that cannot be read.
 	accessWarning(path string, err error) *Warning
+	// close releases resources used only during the walk, before finish.
+	close()
 	// finish completes the kept entries (for example publisher lookups) once the
 	// walk is over. It stops waiting at deadline and returns the number of entries
 	// left incomplete because a read timed out or a previous read was still running.
@@ -72,9 +82,11 @@ type additionalPathsCollector struct {
 	paths    []PathSpec
 	existing []Entry
 
-	// newScanner and now are overridden only in tests.
+	// Overridden only in tests.
 	newScanner func(existing []Entry, deadline time.Time) pathScanner
 	now        func() time.Time
+	openDir    func(string) (fs.ReadDirFile, error)
+	maxVisited int
 }
 
 var _ existingEntriesConsumer = (*additionalPathsCollector)(nil)
@@ -84,6 +96,8 @@ func newAdditionalPathsCollector(paths []PathSpec) *additionalPathsCollector {
 		paths:      paths,
 		newScanner: newPlatformPathScanner,
 		now:        time.Now,
+		openDir:    func(path string) (fs.ReadDirFile, error) { return os.Open(path) },
+		maxVisited: maxDirectoryEntries,
 	}
 }
 
@@ -91,25 +105,47 @@ func (c *additionalPathsCollector) setExistingEntries(entries []Entry) {
 	c.existing = entries
 }
 
-// Collect walks every configured path in order and stops at
-// MaxAdditionalPathEntries entries in total.
+// Collect scans paths in order until the time, directory or result limit is reached.
 func (c *additionalPathsCollector) Collect() ([]*Entry, []*Warning, error) {
 	start := c.now()
 	deadline := start.Add(additionalPathsScanBudget)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	w := &pathWalk{
-		scanner:  c.newScanner(c.existing, deadline),
-		seen:     make(map[string]struct{}),
-		now:      c.now,
-		deadline: deadline,
-		done:     ctx.Done(),
+		seen:      make(map[string]struct{}),
+		now:       c.now,
+		deadline:  deadline,
+		done:      ctx.Done(),
+		openDir:   c.openDir,
+		remaining: c.maxVisited,
 	}
-	for _, spec := range c.paths {
-		if w.stopped {
-			break
+	// Filesystem calls (including root resolution) can't be cancelled. Bound the
+	// whole walk once, rather than starting a goroutine for every file or batch.
+	timedOut, ok := readBefore(ctx.Done(), &walkInFlight, func() bool {
+		w.scanner = c.newScanner(c.existing, deadline)
+		defer w.scanner.close()
+		for _, spec := range c.paths {
+			if w.stopped {
+				break
+			}
+			w.scanSpec(spec)
 		}
-		w.scanSpec(spec)
+		return w.timedOut
+	})
+	if !ok && ctx.Err() == nil {
+		return nil, []*Warning{warnf("additional paths scan skipped because the previous walk is still running; results are partial")}, nil
+	}
+	if !ok || timedOut {
+		// The worker may still own the scanner. Never call finish concurrently
+		// with it or let late results change the snapshot returned to the caller.
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		stage := "during initialization"
+		if w.spec.Path != "" {
+			stage = "while walking " + w.spec.Path
+		}
+		warning := warnf("additional paths scan stopped after %s %s; results are partial", additionalPathsScanBudget, stage)
+		return slices.Clone(w.entries), append(slices.Clone(w.warnings), warning), nil
 	}
 	if w.skippedHeaders > 0 {
 		w.warnings = append(w.warnings, warnf("additional paths scan skipped %d executable candidates because a previous header read was still running; results are partial", w.skippedHeaders))
@@ -127,144 +163,182 @@ func (c *additionalPathsCollector) Collect() ([]*Entry, []*Warning, error) {
 
 // pathWalk is the state of one collection across all configured paths.
 type pathWalk struct {
-	scanner  pathScanner
+	// Only the walk writes these fields. The collector may take a snapshot at
+	// the deadline. Never hold mu across I/O or mutate a published entry.
+	mu       sync.Mutex
+	spec     PathSpec
 	entries  []*Entry
 	warnings []*Warning
-	seen     map[string]struct{}
-	stopped  bool
-	now      func() time.Time
-	deadline time.Time
-	done     <-chan struct{}
-	spec     PathSpec
+
+	scanner   pathScanner
+	seen      map[string]struct{}
+	stopped   bool
+	timedOut  bool
+	now       func() time.Time
+	deadline  time.Time
+	done      <-chan struct{}
+	openDir   func(string) (fs.ReadDirFile, error)
+	remaining int
 
 	skippedHeaders int
 }
 
-func (w *pathWalk) scanSpec(spec PathSpec) {
-	w.spec = spec
-	if w.overBudget() {
-		return
-	}
-	matches, accessErr := expandGlob(spec.Path, w.pastDeadline)
-	if w.overBudget() {
-		return
-	}
-	if accessErr != nil {
-		w.warnings = append(w.warnings, w.scanner.accessWarning(spec.Path, accessErr))
-	} else if len(matches) == 0 {
-		w.warnings = append(w.warnings, warnf("additional path %s: no such file or directory", spec.Path))
-	}
-	for _, match := range matches {
-		if w.stopped || w.overBudget() {
-			return
-		}
-		w.scanRoot(match)
-	}
+func (w *pathWalk) warn(warning *Warning) {
+	w.mu.Lock()
+	w.warnings = append(w.warnings, warning)
+	w.mu.Unlock()
 }
 
-// scanRoot handles one glob match. The match itself is resolved if it is or sits
-// below a symlink, because the administrator named it, and so that every path found
-// below it is canonical for duplicate detection.
-func (w *pathWalk) scanRoot(path string) {
-	resolved, err := filepath.EvalSymlinks(path)
+func (w *pathWalk) scanSpec(spec PathSpec) {
+	w.mu.Lock()
+	w.spec = spec
+	w.mu.Unlock()
+	if w.overBudget() {
+		return
+	}
+
+	// Only the fixed prefix was explicitly named. Resolve it once (e.g. /var
+	// on macOS), never a directory introduced by a glob.
+	prefix, parts := splitGlob(spec.Path)
+	resolved, err := filepath.EvalSymlinks(prefix)
 	if err != nil {
-		// Some volumes (network shares, RAM disks on Windows) do not support
-		// resolution; the path is still usable as named.
-		resolved = path
+		resolved = prefix // Some volumes do not support resolution.
+	}
+	if w.overBudget() {
+		return
 	}
 	info, err := os.Stat(resolved)
-	if err != nil {
-		w.warnings = append(w.warnings, w.scanner.accessWarning(path, err))
+	if w.overBudget() {
 		return
 	}
-	switch {
-	case info.IsDir():
-		if w.scanner.isBundle(filepath.Base(resolved)) {
-			w.addBundle(resolved)
-			return
-		}
-		w.walkDir(resolved, info)
-	case info.Mode().IsRegular():
-		w.addFile(resolved, info)
+	if err == nil && len(parts) == 0 {
+		w.scanRoot(resolved, info)
+		return
+	}
+
+	var matched bool
+	if err == nil && info.IsDir() {
+		matched, err = w.expandGlob(resolved, info, parts)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.warn(w.scanner.accessWarning(spec.Path, err))
+	} else if !matched && !w.stopped {
+		w.warn(warnf("additional path %s: no such file or directory", spec.Path))
 	}
 }
 
-// walkDir reports what sits below root, down to the path's max_depth. An item
-// directly inside root is at depth 1. Folders below root that cannot be read for
-// lack of permission are reported together in one warning. WalkDir lists a folder,
-// root included, when the callback returns nil for it, so the deadline is checked
-// right before that.
+func (w *pathWalk) scanRoot(path string, info fs.FileInfo) {
+	switch {
+	case info.IsDir():
+		if w.scanner.isBundle(filepath.Base(path)) {
+			w.addBundle(path)
+			return
+		}
+		w.walkDir(path, info)
+	case info.Mode().IsRegular():
+		w.addFile(path, info)
+	}
+}
+
+// readDir streams a directory for both glob expansion and the walk. Sorting
+// within a batch keeps small directories in lexical order without buffering
+// an arbitrarily large directory. Even unmatched names count against the cap.
+func (w *pathWalk) readDir(path string, visit func(fs.DirEntry)) error {
+	if w.overBudget() || w.remaining == 0 {
+		return nil
+	}
+	dir, err := w.openDir(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for !w.overBudget() {
+		batch, err := dir.ReadDir(min(directoryBatchSize, w.remaining))
+		slices.SortFunc(batch, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+		for _, child := range batch {
+			if w.overBudget() {
+				return nil
+			}
+			w.remaining--
+			visit(child)
+			if w.remaining == 0 && !w.stopped {
+				w.stopped = true
+				w.warn(warnf("additional paths scan reached the directory entry limit while walking %s; results are partial", w.spec.Path))
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Only macOS follows file links, and only to a regular file.
+func (w *pathWalk) addFileLink(path string) {
+	if !w.scanner.followFileLinks() {
+		return
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil || w.overBudget() {
+		return
+	}
+	info, err := os.Stat(target)
+	if err == nil && info.Mode().IsRegular() && !w.overBudget() {
+		w.addFile(target, info)
+	}
+}
+
+// Each match starts its own depth and permission-error count.
 func (w *pathWalk) walkDir(root string, rootInfo fs.FileInfo) {
 	var denied int
 	var firstDenied error
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	var walk func(string, int)
+	walk = func(dir string, depth int) {
+		err := w.readDir(dir, func(d fs.DirEntry) {
+			path := filepath.Join(dir, d.Name())
+			switch {
+			case d.Type()&fs.ModeIrregular != 0:
+				// Windows can report a reparse point as both irregular and a directory.
+				return
+			case d.Type()&fs.ModeSymlink != 0:
+				w.addFileLink(path)
+			case d.IsDir():
+				if w.scanner.isBundle(d.Name()) {
+					w.addBundle(path)
+				} else if depth < w.spec.MaxDepth {
+					if info, err := d.Info(); err == nil && info.IsDir() && w.scanner.descend(rootInfo, info) {
+						walk(path, depth+1)
+					}
+				}
+			case d.Type().IsRegular():
+				if info, err := d.Info(); err == nil && info.Mode().IsRegular() && !w.overBudget() {
+					w.addFile(path, info)
+				}
+			}
+		})
 		if err != nil {
 			switch {
-			case path == root:
-				w.warnings = append(w.warnings, w.scanner.accessWarning(path, err))
+			case dir == root:
+				w.warn(w.scanner.accessWarning(root, err))
 			case errors.Is(err, fs.ErrPermission):
 				if denied == 0 {
 					firstDenied = err
 				}
 				denied++
 			}
-			return nil
 		}
-		if w.stopped || w.overBudget() {
-			return filepath.SkipAll
-		}
-		if path == root {
-			return nil
-		}
-		mode := d.Type()
-		switch {
-		case mode&(fs.ModeSymlink|fs.ModeIrregular) != 0:
-			// Symlinks, junctions, mount points and other reparse points. Some
-			// Windows reparse points, such as cloud placeholder folders, are also
-			// directories, which WalkDir would enter.
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			if !w.scanner.followFileLinks() {
-				return nil
-			}
-			target, err := filepath.EvalSymlinks(path)
-			if err != nil {
-				return nil
-			}
-			info, err := os.Stat(target)
-			if err == nil && info.Mode().IsRegular() {
-				w.addFile(target, info)
-			}
-		case mode.IsDir():
-			if w.scanner.isBundle(d.Name()) {
-				w.addBundle(path)
-				return filepath.SkipDir
-			}
-			if depthBelow(root, path) >= w.spec.MaxDepth {
-				return filepath.SkipDir
-			}
-			info, err := d.Info()
-			if err != nil || !w.scanner.descend(rootInfo, info) {
-				return filepath.SkipDir
-			}
-			if w.overBudget() {
-				return filepath.SkipAll
-			}
-		case mode.IsRegular():
-			if info, err := d.Info(); err == nil {
-				w.addFile(path, info)
-			}
-		}
-		return nil
-	})
+	}
+	walk(root, 1)
 	if denied > 0 {
 		folders := "folders"
 		if denied == 1 {
 			folders = "folder"
 		}
 		err := fmt.Errorf("%d %s below it could not be read, first: %w", denied, folders, firstDenied)
-		w.warnings = append(w.warnings, w.scanner.accessWarning(root, err))
+		w.warn(w.scanner.accessWarning(root, err))
 	}
 }
 
@@ -272,13 +346,14 @@ func (w *pathWalk) walkDir(root string, rootInfo fs.FileInfo) {
 // Collect. Keep one slot per phase across requests so a stuck version lookup
 // cannot prevent subsequent scans from identifying executables.
 var (
+	walkInFlight         atomic.Bool
 	headerReadInFlight   atomic.Bool
 	metadataReadInFlight atomic.Bool
 )
 
 // readBefore returns false if the deadline passes or a previous read is still
 // running. Only the worker releases the slot: the underlying I/O cannot be
-// cancelled. An abandoned read must not modify shared state.
+// cancelled. An abandoned read must not modify the returned snapshot.
 func readBefore[T any](done <-chan struct{}, inFlight *atomic.Bool, read func() T) (T, bool) {
 	var zero T
 	select {
@@ -304,39 +379,21 @@ func readBefore[T any](done <-chan struct{}, inFlight *atomic.Bool, read func() 
 	}
 }
 
-// depthBelow returns how many levels path sits below root.
-func depthBelow(root, path string) int {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return 0
-	}
-	return strings.Count(rel, string(filepath.Separator)) + 1
-}
-
-func (w *pathWalk) pastDeadline() bool {
-	return !w.now().Before(w.deadline)
-}
-
 func (w *pathWalk) overBudget() bool {
-	if !w.pastDeadline() {
-		return false
+	if !w.stopped && !w.now().Before(w.deadline) {
+		w.stopped = true
+		w.timedOut = true
 	}
-	w.stopped = true
-	w.warnings = append(w.warnings, warnf("additional paths scan stopped after %s while walking %s; results are partial", additionalPathsScanBudget, w.spec.Path))
-	return true
+	return w.stopped
 }
 
-func (w *pathWalk) addBundle(path string) {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		resolved = path
-	}
+func (w *pathWalk) addBundle(resolved string) {
 	if w.markSeen(resolved) || w.scanner.ownedByPath(resolved, true) {
 		return
 	}
 	e, warning := w.scanner.bundleEntry(resolved)
 	if warning != nil {
-		w.warnings = append(w.warnings, warning)
+		w.warn(warning)
 	}
 	if e == nil {
 		// bundleEntry also returns nil when the deadline passed during its read,
@@ -391,9 +448,11 @@ func (w *pathWalk) markSeen(path string) bool {
 // add keeps e unless the scan is out of time: the rules that checked e may have
 // stopped loading their data at the deadline.
 func (w *pathWalk) add(e *Entry) {
-	if w.stopped || w.overBudget() {
+	if w.overBudget() {
 		return
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.entries = append(w.entries, e)
 	if len(w.entries) >= MaxAdditionalPathEntries {
 		w.stopped = true
@@ -401,65 +460,76 @@ func (w *pathWalk) add(e *Entry) {
 	}
 }
 
-// expandGlob returns the existing paths that match pattern, in directory order.
-// It also returns the first permission error met along the way, so that a path
-// hidden by access control is reported as such rather than as missing:
-// filepath.Glob matches the same way but drops those errors. It returns no match
-// once expired reports true.
-func expandGlob(pattern string, expired func() bool) ([]string, error) {
+// splitGlob splits an absolute pattern just before the first wildcard component.
+func splitGlob(pattern string) (string, []string) {
 	pattern = filepath.Clean(pattern)
-	if !hasGlobMeta(pattern) {
-		if _, err := os.Lstat(pattern); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil, nil
-			}
-			return nil, err
-		}
-		return []string{pattern}, nil
-	}
-
 	volume := filepath.VolumeName(pattern)
 	sep := string(filepath.Separator)
-	current := []string{volume + sep}
+	parts := strings.Split(strings.TrimPrefix(pattern[len(volume):], sep), sep)
+	for i, part := range parts {
+		if hasGlobMeta(part) {
+			return volume + sep + strings.Join(parts[:i], sep), parts[i:]
+		}
+	}
+	return pattern, nil
+}
+
+// expandGlob passes each match straight to the scan. After the first wildcard,
+// even a literal component can be a link. Inspect it without following it,
+// just as for a directory entry found by the walk.
+func (w *pathWalk) expandGlob(prefix string, rootInfo fs.FileInfo, parts []string) (bool, error) {
+	var matched bool
 	var accessErr error
 	record := func(err error) {
 		if accessErr == nil && errors.Is(err, fs.ErrPermission) {
 			accessErr = err
 		}
 	}
-
-	for _, part := range strings.Split(strings.Trim(pattern[len(volume):], sep), sep) {
-		var next []string
-		for _, dir := range current {
-			if expired() {
-				return nil, accessErr
-			}
-			if !hasGlobMeta(part) {
-				candidate := filepath.Join(dir, part)
-				if _, err := os.Lstat(candidate); err != nil {
-					record(err)
-					continue
-				}
-				next = append(next, candidate)
-				continue
-			}
-			children, err := os.ReadDir(dir)
-			if err != nil {
+	var expand func(string, []string)
+	expand = func(dir string, parts []string) {
+		if w.overBudget() {
+			return
+		}
+		visit := func(path string, info fs.FileInfo, err error) {
+			if err != nil || w.overBudget() {
 				record(err)
-				continue
+				return
 			}
-			for _, child := range children {
-				if ok, _ := filepath.Match(part, child.Name()); ok {
-					next = append(next, filepath.Join(dir, child.Name()))
+			last := len(parts) == 1
+			if last {
+				matched = true
+			}
+			if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				if last {
+					w.addFileLink(path)
 				}
+				return
+			}
+			if info.IsDir() && !w.scanner.descend(rootInfo, info) {
+				return
+			}
+			if last {
+				w.scanRoot(path, info)
+			} else if info.IsDir() {
+				expand(path, parts[1:])
 			}
 		}
-		current = next
-		if len(current) == 0 {
-			break
+		part := parts[0]
+		if !hasGlobMeta(part) {
+			path := filepath.Join(dir, part)
+			info, err := os.Lstat(path)
+			visit(path, info, err)
+			return
 		}
+		record(w.readDir(dir, func(child fs.DirEntry) {
+			if ok, _ := filepath.Match(part, child.Name()); ok {
+				info, err := child.Info()
+				visit(filepath.Join(dir, child.Name()), info, err)
+			}
+		}))
 	}
-	return current, accessErr
+	expand(prefix, parts)
+	return matched, accessErr
 }
 
 func hasGlobMeta(path string) bool {

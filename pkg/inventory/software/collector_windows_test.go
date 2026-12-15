@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -20,6 +21,25 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+func TestAdditionalPathsGlobJunctions(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(root, "local", "bin", "local.bin"))
+	writeFile(t, filepath.Join(other, "bin", "outside.bin"))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "user"), 0o755))
+	for link, target := range map[string]string{
+		filepath.Join(root, "linked"):      other,
+		filepath.Join(root, "user", "bin"): filepath.Join(other, "bin"),
+	} {
+		out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	for _, pattern := range []string{`*`, `*\bin`, `*\*`} {
+		entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: filepath.Join(root, pattern), MaxDepth: 2})
+		assert.Empty(t, warnings)
+		assert.Equal(t, []string{"local.bin"}, entryNames(entries), pattern)
+	}
+}
 
 func TestMountUnmountHive(t *testing.T) {
 	// Test mountHive with non-existent path

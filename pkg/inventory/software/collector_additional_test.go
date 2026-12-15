@@ -59,8 +59,9 @@ func (s *fakeScanner) executableEntry(path string, _ fs.FileInfo) *Entry {
 
 func (s *fakeScanner) owned(resolvedPath string) bool { return s.ownedPaths[resolvedPath] }
 func (s *fakeScanner) key(path string) string         { return path }
-func (s *fakeScanner) followFileLinks() bool          { return true }
+func (s *fakeScanner) followFileLinks() bool          { return runtime.GOOS != "windows" }
 func (s *fakeScanner) descend(_, _ fs.FileInfo) bool  { return true }
+func (s *fakeScanner) close()                         {}
 func (s *fakeScanner) accessWarning(path string, err error) *Warning {
 	return warnf("additional path %s: %v", path, err)
 }
@@ -345,6 +346,34 @@ func TestAdditionalPathsSymlinks(t *testing.T) {
 	assert.Equal(t, filepath.Join(resolvedOther, "real.bin"), entries[0].InstallPath, "the target is reported, never the link")
 }
 
+func TestAdditionalPathsGlobLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows junctions are covered separately")
+	}
+	root, other := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(root, "alice", "Apps", "local.bin"))
+	writeFile(t, filepath.Join(other, "Apps", "outside.bin"))
+	require.NoError(t, os.Symlink(other, filepath.Join(root, "bob")))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "carol"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(other, "Apps"), filepath.Join(root, "carol", "Apps")))
+
+	for _, pattern := range []string{"*", "*/Apps", "*/*", "*/Apps/*.bin"} {
+		t.Run(pattern, func(t *testing.T) {
+			entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: filepath.Join(root, pattern), MaxDepth: 2})
+			assert.Empty(t, warnings)
+			assert.Equal(t, []string{"local.bin"}, entryNames(entries))
+		})
+	}
+
+	// The administrator can still name a linked prefix, and macOS follows file links.
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(root, alias))
+	require.NoError(t, os.Symlink(filepath.Join(other, "Apps", "outside.bin"), filepath.Join(root, "tool.bin")))
+	entries, warnings := collectWith(t, &fakeScanner{}, PathSpec{Path: filepath.Join(alias, "*"), MaxDepth: 2})
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"local.bin", "outside.bin"}, entryNames(entries))
+}
+
 func TestAdditionalPathsTotalCap(t *testing.T) {
 	first := t.TempDir()
 	second := t.TempDir()
@@ -398,14 +427,115 @@ func TestExpandGlobStopsAtDeadline(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "a", "bin", "x.bin"))
 	pattern := filepath.Join(root, "*", "bin")
+	paths := []PathSpec{{Path: pattern, MaxDepth: 1}}
+	entries, warnings := collectWith(t, &fakeScanner{}, paths...)
+	assert.Empty(t, warnings)
+	assert.Equal(t, []string{"x.bin"}, entryNames(entries))
 
-	matches, err := expandGlob(pattern, func() bool { return false })
+	now := time.Now()
+	scanner := &slowFolderScanner{below: true, advance: func() { now = now.Add(additionalPathsScanBudget) }}
+	c := newAdditionalPathsCollector(paths)
+	c.newScanner = func([]Entry, time.Time) pathScanner { return scanner }
+	c.now = func() time.Time { return now }
+	entries, warnings, err := c.Collect()
 	require.NoError(t, err)
-	assert.Equal(t, []string{filepath.Join(root, "a", "bin")}, matches)
+	assert.Empty(t, entries)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "results are partial")
+}
 
-	matches, err = expandGlob(pattern, func() bool { return true })
+type observedDir struct {
+	fs.ReadDirFile
+	beforeRead func(int)
+}
+
+func (d observedDir) ReadDir(n int) ([]fs.DirEntry, error) {
+	d.beforeRead(n)
+	return d.ReadDirFile.ReadDir(n)
+}
+
+func TestAdditionalPathsDirectoryBudget(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(t.TempDir(), "kept.bin")
+	last := filepath.Join(t.TempDir(), "not-visited.bin")
+	writeFile(t, first)
+	writeFile(t, last)
+	for i := range directoryBatchSize + 10 {
+		writeFile(t, filepath.Join(root, fmt.Sprintf("%04d.txt", i)))
+	}
+	for _, path := range []string{root, filepath.Join(root, "*.bin")} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			c := newAdditionalPathsCollector([]PathSpec{{Path: first}, {Path: path, MaxDepth: 1}, {Path: last}})
+			c.maxVisited = directoryBatchSize + 2
+			c.newScanner = func([]Entry, time.Time) pathScanner { return &fakeScanner{} }
+			var reads []int
+			c.openDir = func(path string) (fs.ReadDirFile, error) {
+				dir, err := os.Open(path)
+				return observedDir{dir, func(n int) { reads = append(reads, n) }}, err
+			}
+			entries, warnings, err := c.Collect()
+			require.NoError(t, err)
+			assert.Equal(t, []int{directoryBatchSize, 2}, reads)
+			assert.Equal(t, []string{"kept.bin"}, entryNames(entries))
+			require.Len(t, warnings, 1)
+			assert.Contains(t, warnings[0].Message, "directory entry limit")
+			assert.Contains(t, warnings[0].Message, path)
+		})
+	}
+}
+
+func TestAdditionalPathsSharedDirectoryBudget(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "apps", "one.bin"))
+	writeFile(t, filepath.Join(root, "apps", "two.bin"))
+	c := newAdditionalPathsCollector([]PathSpec{{Path: filepath.Join(root, "*"), MaxDepth: 1}})
+	c.newScanner = func([]Entry, time.Time) pathScanner { return &fakeScanner{} }
+	c.maxVisited = 2 // One wildcard match, then one entry in the matched directory.
+	entries, warnings, err := c.Collect()
 	require.NoError(t, err)
-	assert.Empty(t, matches)
+	require.Len(t, entries, 1)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0].Message, "directory entry limit")
+}
+
+func TestAdditionalPathsBlockedDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "late.bin"))
+	first := filepath.Join(t.TempDir(), "kept.bin")
+	writeFile(t, first)
+	for _, path := range []string{root, filepath.Join(root, "*.bin")} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			paths := []PathSpec{{Path: first}, {Path: path, MaxDepth: 1}}
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				defer close(release)
+				c := newAdditionalPathsCollector(paths)
+				c.newScanner = func([]Entry, time.Time) pathScanner { return &fakeScanner{} }
+				c.openDir = func(path string) (fs.ReadDirFile, error) {
+					dir, err := os.Open(path)
+					return observedDir{dir, func(int) { <-release }}, err
+				}
+				builtin := &MockCollector{entries: map[string]*Entry{"app": {DisplayName: "app"}}}
+				start := time.Now()
+				entries, warnings, err := GetSoftwareInventoryWithCollectors([]Collector{builtin, c})
+				require.NoError(t, err)
+				assert.Equal(t, additionalPathsScanBudget, time.Since(start))
+				assert.Equal(t, []string{"app", "kept.bin"}, entryNames(entries))
+				require.Len(t, warnings, 1)
+				assert.Contains(t, warnings[0].Message, "results are partial")
+				assert.Contains(t, warnings[0].Message, path)
+
+				entries, warnings, err = GetSoftwareInventoryWithCollectors([]Collector{builtin, newAdditionalPathsCollector(paths)})
+				require.NoError(t, err)
+				assert.Equal(t, []string{"app"}, entryNames(entries))
+				require.Len(t, warnings, 1)
+				assert.Contains(t, warnings[0].Message, "previous walk")
+			})
+			entries, warnings := collectWith(t, &fakeScanner{}, paths...)
+			assert.Empty(t, warnings)
+			assert.Equal(t, []string{"kept.bin", "late.bin"}, entryNames(entries))
+		})
+	}
 }
 
 func TestAdditionalPathsMissingPath(t *testing.T) {

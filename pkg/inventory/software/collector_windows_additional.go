@@ -158,6 +158,8 @@ func (s *windowsPathScanner) accessWarning(path string, err error) *Warning {
 	return warnf("additional path %s: %v", path, err)
 }
 
+func (s *windowsPathScanner) close() {}
+
 // finish reads the version resource of the reported executables only, until
 // deadline.
 func (s *windowsPathScanner) finish(entries []*Entry, deadline time.Time) int {

@@ -10218,9 +10218,10 @@ properties:
           pattern) and an optional `max_depth` (1 to 16, default 4). macOS reports
           `.app` bundles and Mach-O executables; Windows reports `.exe` files. Items
           that a built-in source already reports are skipped.
-          At most 2000 entries are reported across all paths combined. Paths are
-          scanned in order; once the limit is reached the scan stops with a warning
-          and later paths are not scanned. The limit is not configurable.
+          Paths are scanned in order, with a shared time budget of about 25 seconds.
+          The scan examines at most 100,000 directory entries and reports at most
+          2,000 software entries across all paths. At any limit, the scan stops
+          with a warning and keeps the results found so far. These limits are fixed.
       enabled:
         node_type: setting
         type: boolean
