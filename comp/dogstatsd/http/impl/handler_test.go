@@ -28,7 +28,6 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetaimpl "github.com/DataDog/datadog-agent/comp/core/workloadmeta/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
-	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/intake"
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
@@ -474,7 +473,7 @@ func newAggregateFixture(t *testing.T, maxPayloadSize int64) *aggregateFixture {
 		tlm: telemetrymock.New(t),
 		sem: newSemaphore(1),
 	}
-	f.mux.Handle(intake.URLPattern, &aggregateHandler{handlerBase{
+	f.mux.Handle(aggregateURLPattern, &aggregateHandler{handlerBase{
 		log:            logmock.New(t),
 		tagger:         newFakeTagger(t),
 		hostname:       "default",

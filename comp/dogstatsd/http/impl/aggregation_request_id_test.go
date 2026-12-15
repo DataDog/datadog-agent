@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2016-present Datadog, Inc.
 
-package intake
+package httpimpl
 
 import (
 	"net/http"
@@ -13,25 +13,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// parse routes a POST of url through a mux with URLPattern. It returns the HTTP
-// status of an unrouted request, or the result of parsePath.
-func parse(t *testing.T, url string) (int, path, error) {
+// parseAggregationURL routes a POST of url through a mux with
+// aggregateURLPattern. It returns the HTTP status of an unrouted request, or the
+// result of aggregationRequestIDFromURL.
+func parseAggregationURL(t *testing.T, url string) (int, AggregationRequestID, error) {
 	t.Helper()
-	var got path
+	var got AggregationRequestID
 	var err error
 	mux := http.NewServeMux()
-	mux.HandleFunc(URLPattern, func(_ http.ResponseWriter, r *http.Request) {
-		got, err = parsePath(r)
+	mux.HandleFunc(aggregateURLPattern, func(_ http.ResponseWriter, r *http.Request) {
+		got, err = aggregationRequestIDFromURL(r)
 	})
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, url, nil))
 	return w.Code, got, err
 }
 
-func TestParsePath(t *testing.T) {
+func TestAggregationRequestIDFromURL(t *testing.T) {
 	const prefix = "/dogstatsd/aggregate/"
 
-	valid := map[string]path{
+	valid := map[string]AggregationRequestID{
 		"0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10/0": {
 			client: "0f8fad5b-d9cb-469f-a165-70867728950e", timestamp: 1700000000, seq: 0,
 		},
@@ -41,7 +42,7 @@ func TestParsePath(t *testing.T) {
 	}
 	for url, want := range valid {
 		t.Run(url, func(t *testing.T) {
-			code, got, err := parse(t, prefix+url)
+			code, got, err := parseAggregationURL(t, prefix+url)
 			require.Equal(t, http.StatusOK, code)
 			require.NoError(t, err)
 			require.Equal(t, want, got)
@@ -65,7 +66,7 @@ func TestParsePath(t *testing.T) {
 	}
 	for url, msg := range invalid {
 		t.Run(url, func(t *testing.T) {
-			code, _, err := parse(t, prefix+url)
+			code, _, err := parseAggregationURL(t, prefix+url)
 			require.Equal(t, http.StatusOK, code)
 			require.ErrorIs(t, err, errInvalidPath)
 			require.ErrorContains(t, err, msg)
@@ -73,7 +74,7 @@ func TestParsePath(t *testing.T) {
 	}
 
 	t.Run("unrouted", func(t *testing.T) {
-		code, _, _ := parse(t, prefix+"0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10")
+		code, _, _ := parseAggregationURL(t, prefix+"0f8fad5b-d9cb-469f-a165-70867728950e/1700000000/10")
 		require.Equal(t, http.StatusNotFound, code)
 	})
 }

@@ -55,6 +55,14 @@ type handlerBase struct {
 	maxPayloadSize int64
 }
 
+func (h *handlerBase) newRequestCtx(w http.ResponseWriter, r *http.Request) requestCtx {
+	return requestCtx{
+		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
+		log:    h.log,
+		writer: w,
+	}
+}
+
 func (h *handlerBase) handle(
 	w http.ResponseWriter, r *http.Request,
 	processPayload func(orig origin, r *stream.Reader) error,
@@ -64,11 +72,7 @@ func (h *handlerBase) handle(
 		h.tlm.requestDuration.Add(time.Since(start).Seconds())
 	}()
 
-	ctx := requestCtx{
-		prefix: fmt.Sprintf("dogstatsdhttp %q: ", r.RemoteAddr),
-		log:    h.log,
-		writer: w,
-	}
+	ctx := h.newRequestCtx(w, r)
 
 	// Claimed before anything else so that an overloaded server spends as little
 	// as possible on a request it is going to refuse. The client is expected to
@@ -212,13 +216,21 @@ func (h *sketchesHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // aggregateHandler receives the payloads of the aggregation endpoint, routed
-// with intake.URLPattern.
+// with aggregateURLPattern.
 type aggregateHandler struct {
 	handlerBase
 }
 
 func (h *aggregateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Checked before handle claims the semaphore, as it needs neither a slot nor
+	// the body.
+	if _, err := aggregationRequestIDFromURL(r); err != nil {
+		h.tlm.requestProcessError.Inc()
+		ctx := h.newRequestCtx(w, r)
+		ctx.respond(http.StatusBadRequest, "%v", err)
+		return
+	}
 	h.handle(w, r, func(origin origin, reader *stream.Reader) error {
-		return intake.Process(r, reader, origin.getTagsWith)
+		return intake.Process(reader, origin.getTagsWith)
 	})
 }

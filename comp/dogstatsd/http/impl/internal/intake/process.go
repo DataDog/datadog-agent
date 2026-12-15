@@ -6,16 +6,11 @@
 package intake
 
 import (
-	"net/http"
-
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 )
 
-// Process handles the client payload.
-func Process(r *http.Request, reader *stream.Reader, originTags OriginTags) error {
-	if _, err := parsePath(r); err != nil {
-		return err
-	}
+// Process ingests a client payload.
+func Process(reader *stream.Reader, originTags OriginTags) error {
 	var p payload
 	return p.ingest(reader, originTags)
 }
