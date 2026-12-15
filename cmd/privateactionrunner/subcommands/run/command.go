@@ -23,8 +23,11 @@ import (
 	"github.com/DataDog/datadog-agent/cmd/privateactionrunner/command"
 	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	configstreamconsumer "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def"
+	configstreamconsumerfx "github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/fx"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	remoteagentfx "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-privateactionrunner"
 	settings "github.com/DataDog/datadog-agent/comp/core/settings/def"
 	settingsfx "github.com/DataDog/datadog-agent/comp/core/settings/fx"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -118,6 +121,9 @@ func runPrivateActionRunner(ctx context.Context, confPath string, extraConfFiles
 		settingsfx.Module(),
 		remotehostnameimpl.Module(),
 		ipcfx.ModuleReadWrite(),
+		remoteagentfx.Module(),
+		fx.Supply(configstreamconsumer.NewParams("private-action-runner", confPath)),
+		configstreamconsumerfx.Module(),
 		rcservicefx.Module(),
 		rcclientfx.Module(),
 		fx.Supply(rcclient.Params{AgentName: "private-action-runner", AgentVersion: version.AgentVersion}),
