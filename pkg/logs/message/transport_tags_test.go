@@ -54,12 +54,29 @@ func TestTransportTagsLen(t *testing.T) {
 	joinedLen := func(o *Origin) int { return len(strings.Join(o.TransportTags(), ",")) }
 	cfg := &config.LogsConfig{SourceCategory: "cat", Tags: []string{"cfg:tag", "foo:cfg"}}
 	source := sources.NewLogSource("", cfg)
+	var snapshots TagSnapshotter
+	shared := []string{"foo:bar", "baz:qux"}
+	newOrigin := func(messageTags ...string) *Origin {
+		o := NewOrigin(source)
+		o.SetTagsWithSnapshot(append(append([]string(nil), shared...), messageTags...), snapshots.Get(source, nil, shared), messageTags)
+		return o
+	}
 	plain := NewOrigin(source)
 	plain.SetTags([]string{"foo:bar", "baz"})
 
 	assert.Equal(t, joinedLen(plain), plain.TransportTagsLen(func(s string) int { return len(s) }))
+	assert.Equal(t, joinedLen(newOrigin("multiline:x")), newOrigin("multiline:x").TransportTagsLen(func(s string) int { return len(s) }))
+	assert.Nil(t, snapshots.last.transportLen.Load(), "cached before the tag filter is resolved")
 
 	source.SetTagFilterIfUnset(&fakeTagFilter{drop: map[string]bool{"foo": true, "sourcecategory": true}})
-	assert.Equal(t, joinedLen(plain), plain.TransportTagsLen(func(s string) int { return len(s) }))
+	for _, o := range []*Origin{plain, newOrigin(), newOrigin("foo:msg", "truncated:y"), newOrigin("multiline:x")} {
+		assert.Equal(t, joinedLen(o), o.TransportTagsLen(func(s string) int { return len(s) }))
+	}
+	assert.NotNil(t, snapshots.last.transportLen.Load())
+
+	withConfigTags := NewOrigin(source)
+	ownTags := []string{"evt:1", "cfg:tag", "foo:cfg"}
+	withConfigTags.SetTagsWithSnapshot(ownTags, snapshots.Get(source, nil, nil), ownTags)
+	assert.Equal(t, joinedLen(withConfigTags), withConfigTags.TransportTagsLen(func(s string) int { return len(s) }))
 	assert.Zero(t, (*Origin)(nil).TransportTagsLen(func(s string) int { return len(s) }))
 }
