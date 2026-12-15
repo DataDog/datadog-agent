@@ -35,9 +35,28 @@ test/e2e-framework/
 │   └── aws/              # Low-level Pulumi resources (EC2, ECS, EKS, IAM)
 │                         # + platforms.json: descriptor -> AMI ID table
 ├── common/
-│   └── config/           # Configuration (AWS account, key pairs, agent params)
+│   ├── config/           # Configuration (AWS account, key pairs, agent params)
+│   └── fakeintakeconfig/ # Pulumi-free fakeintake image pin + shared RC seed
+├── cmd/
+│   ├── e2ectl/           # QA-environments CLI, Pulumi-free (see cmd/e2ectl/README.md)
+│   └── e2ectl-worker/    # The Pulumi executor e2ectl spawns for cloud bases
 └── README.md             # Full setup and troubleshooting guide
 ```
+
+## e2ectl: named environments
+
+`cmd/e2ectl` is the QA-environments CLI (first slice of #55936): it provisions
+named environments — a local kind cluster or an EC2 host — and configures
+shell access to them (`e2ectl connect`: managed ssh entry / kubeconfig
+context). The core binary never links Pulumi: cloud provisioning runs in the
+separate `e2ectl-worker` executor, and everything after `start` re-attaches
+from the per-environment snapshot (`testing/provisioner`, canonical keys like
+`remoteHost`, `fakeIntake`, `kubernetesCluster`). Agent installation, workloads,
+receivers, test execution and the EKS/docker-host/local bases are deferred to
+follow-up sub-PRs. Adding an environment base is a registration: a data-only
+config struct under `cmd/internal/envconfig/`, a driver under
+`cmd/e2ectl/internal/drivers/`, one `Define(...)` line in the registry. See
+`cmd/e2ectl/README.md` for usage and design rules.
 
 ## Key concepts
 
@@ -444,7 +463,10 @@ strictly-increasing CI check, publish jobs).
 
 - `testing/e2e/suite.go` — `BaseSuite` and `Run()` (test entry point)
 - `testing/e2e/suite_params.go` — `SuiteOption` (WithProvisioner, WithDevMode, etc.)
-- `testing/standalone/standalone.go` — non-test driver (`Provision`/`Destroy`/`Context`)
+- `testing/standalone/standalone.go` — non-test driver (`Provision`/`ProvisionE`/`Destroy`/`Context`)
+- `testing/provisioner/` — Pulumi-free provisioner interfaces + snapshot writer/reader (aliases live in `testing/provisioners`)
+- `cmd/e2ectl/` — QA-environments CLI (provision + connect; see cmd/e2ectl/README.md)
+- `cmd/e2ectl-worker/` — the Pulumi executor binary for cloud bases
 - `cmd/ai-sandbox/main.go` — standalone consumer (provision + run AI agent + retrieve dir)
 - `testing/environments/host.go` — Host environment definition
 - `testing/environments/environments.go` — `CreateEnv` / `BuildEnvFromResources` (shared import loop)

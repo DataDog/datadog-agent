@@ -1,0 +1,16 @@
+# Example e2ectl environment: EC2 host (provisioned through the Pulumi
+# executor, e2ectl-worker). The VM comes up agent-less; installing the Agent
+# on it lands with a follow-up PR of #55936.
+#
+#   e2ectl start   --config ec2-host.yml --name myvm
+#   e2ectl connect myvm    # managed ssh entry: `ssh myvm`
+#   e2ectl stop    --env myvm
+#
+schema: 1
+environment:
+  base: ec2-host
+  fakeintake: true         # ECS Fargate fakeintake in the same VPC
+  ec2-host:               # the ec2-driver-owned section (also the executor params)
+    os: ubuntu-22.04
+    arch: amd64
+    # instance-type: t3.medium

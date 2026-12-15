@@ -1,0 +1,20 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "localinfra",
+    srcs = ["localinfra.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/cmd/e2ectl/internal/localinfra",
+    visibility = ["//test/e2e-framework/cmd/e2ectl:__subpackages__"],
+    deps = ["//test/e2e-framework/common/fakeintakeconfig"],
+)
+
+dd_agent_go_test(
+    name = "localinfra_test",
+    srcs = ["localinfra_test.go"],
+    embed = [":localinfra"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
