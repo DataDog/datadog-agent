@@ -1720,6 +1720,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	obsTel := newObserverTelemetry(telComp)
 	metricsCh := make(chan observation, 2)
 	h := &handle{metricsCh: metricsCh, source: "dogstatsd", telemetry: obsTel, filter: filter}
+	h.initTelemetryHandles()
 
 	sample := &typedTagsTrackingMetric{
 		tagsTrackingMetric: tagsTrackingMetric{
@@ -1733,7 +1734,7 @@ func TestMetricTypeFilterRunsBeforeServiceFilter(t *testing.T) {
 	assert.False(t, h.ObserveMetricAndReportDrop(sample, 42))
 	assert.Empty(t, metricsCh)
 	assert.Zero(t, sample.tagsRead, "rejected metric type must drop before reading tags for service filtering")
-	h.forcePublishFilteredMetrics()
+	obsTel.flush()
 	requireCounterMetricValueBySource(t, "dogstatsd", 1.0, telComp)
 
 	decision := prepareMetricIngest("dogstatsd", 42, sample, filter)
