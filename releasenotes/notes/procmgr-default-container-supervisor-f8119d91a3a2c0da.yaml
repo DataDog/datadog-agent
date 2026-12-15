@@ -10,18 +10,21 @@ upgrade:
   - |
     With its default entrypoint, the Linux Agent container now runs its
     processes under ``dd-procmgrd`` instead of s6. Containers that override the
-    entrypoint or command are not affected.
+    entrypoint or command are not affected. ``S6_*`` variables, ``s6-svc``, and
+    ``s6-svstat`` do not control ``dd-procmgrd``. Use ``dd-procmgr`` instead.
 
-    If the core Agent exits, the container exits with the Agent's exit code.
-    Set a stop grace period above 90 seconds to avoid a ``SIGKILL`` on
-    ``docker stop``, because processes can take up to 90 seconds to stop.
+    If the core Agent exits, the container now exits with the Agent's exit code
+    instead of 0. Set a container stop grace period of at least 120 seconds to
+    avoid a ``SIGKILL`` on shutdown, because processes can take up to 90
+    seconds to stop.
 
     Custom services under ``/etc/services.d/`` still start if their names are
     valid, do not match a shipped process, and other users can read their
     files. Their ``finish`` scripts, and scripts in ``/etc/cont-finish.d/`` and
-    ``/etc/fix-attrs.d/``, do not run. To keep a shipped process stopped, add a
-    ``down`` file to its service directory, except for the core Agent, which
-    always starts. Scripts in ``/etc/cont-init.d/`` need a shebang.
+    ``/etc/fix-attrs.d/``, do not run. Deleting a shipped service directory or
+    editing its ``run`` file has no effect. To keep a shipped process stopped,
+    add a ``down`` file to its service directory, except for the core Agent,
+    which always starts. Scripts in ``/etc/cont-init.d/`` need a shebang.
 
     To keep s6 for this release, set the environment variable
     ``ENTRYPOINT=s6-all-in-one``. s6 will be removed in a future release.
