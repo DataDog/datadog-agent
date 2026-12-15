@@ -949,6 +949,9 @@ if cmd == "run":
     script_path.write_text(body, encoding="utf-8")
     script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
     sys.exit(0)
+if cmd == "query" and "--output=package" in args:
+    print("pkg/ebpf")
+    sys.exit(0)
 sys.exit(0)
 """,
             )
@@ -1005,7 +1008,7 @@ sys.exit(0)
                 f"Expected exit 0 for properly formatted BUILD.bazel:\n{pass_proc.stdout}\n{pass_proc.stderr}",
             )
             self.assertIn("bazel_run_buildifier_test[collapsed=true]", pass_proc.stdout)
-            self.assertIn("6/6 passed, 0 failed", pass_proc.stdout)
+            self.assertIn("7/7 passed, 0 failed", pass_proc.stdout)
 
 
 if __name__ == "__main__":
