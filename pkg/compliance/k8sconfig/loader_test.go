@@ -1792,6 +1792,139 @@ maxPods: 300`,
 	assert.NotNil(t, x509["clientCAFile"])
 }
 
+// The node configuration reports the static pod URL of the kubelet and its HTTP
+// headers, from the command line, the configuration file and its drop-ins, as
+// <redacted>.
+func TestKubeletStaticPodURLRedacted(t *testing.T) {
+	const (
+		config = "/var/lib/kubelet/config.yaml"
+		dropin = "/etc/kubernetes/kubelet.conf.d/10-header.conf"
+		head   = "kind: KubeletConfiguration\napiVersion: kubelet.config.k8s.io/v1beta1\nstaticPodPath: /etc/kubernetes/manifests\n"
+	)
+	tests := []struct {
+		name    string
+		files   map[string]string
+		cmdline string
+		// flags and content are the expected static pod flags of
+		// SkippedFlags and fields of the configuration content. A nil
+		// content expects a nil Config.
+		flags   map[string]string
+		content map[string]interface{}
+	}{
+		{
+			name: "everywhere",
+			files: map[string]string{
+				config: head + "staticPodURL: https://user:url-secret@example.com/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "configuration file",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/pods\nstaticPodURLHeader:\n  X-Api-Key:\n  - config-secret\n"},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in",
+			files: map[string]string{
+				config: head,
+				dropin: head + "staticPodURL: https://example.com/pods?sig=dropin-url-secret\nstaticPodURLHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name: "drop-in in another case",
+			files: map[string]string{
+				config: head + "staticPodURL: https://example.com/p/config-url-secret/pods\nstaticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n",
+				dropin: head + "staticPodUrl: https://example.com/pods?sig=dropin-url-secret\nstaticPodUrlHeader:\n  X-Token:\n  - dropin-secret\n",
+			},
+			cmdline: "kubelet --config=" + config + " --config-dir=/etc/kubernetes/kubelet.conf.d",
+			flags:   map[string]string{},
+			content: map[string]interface{}{"staticPodURL": "<redacted>", "staticPodURLHeader": "<redacted>", "staticPodUrl": "<redacted>", "staticPodUrlHeader": "<redacted>"},
+		},
+		{
+			name:    "header flag",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url-header=Authorization:flag-secret",
+			flags:   map[string]string{"--manifest-url-header": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "url flag",
+			files:   map[string]string{config: head + "staticPodURLHeader:\n  Authorization:\n  - Bearer config-secret\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURLHeader": "<redacted>"},
+		},
+		{
+			name:    "url only",
+			files:   map[string]string{config: head + "staticPodURL: https://example.com/p/url-secret/pods\n"},
+			cmdline: "kubelet --config=" + config + " --manifest-url=https://example.com/p/flag-secret/pods",
+			flags:   map[string]string{"--manifest-url": "<redacted>"},
+			content: map[string]interface{}{"staticPodURL": "<redacted>"},
+		},
+		{
+			name:    "flags only",
+			cmdline: "kubelet --manifest-url=https://example.com/pods?sig=query-secret --manifest-url-header=X-Api-Key:flag-secret",
+			flags:   map[string]string{"--manifest-url": "<redacted>", "--manifest-url-header": "<redacted>"},
+		},
+		{
+			name:    "none",
+			files:   map[string]string{config: head},
+			cmdline: "kubelet --config=" + config,
+			flags:   map[string]string{},
+			content: map[string]interface{}{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			for name, content := range tt.files {
+				(&mockFile{name: name, mode: 0644, content: content}).create(t, tmpDir)
+			}
+			conf := loadTestConfiguration(t, tmpDir, tt.cmdline)
+			assert.Empty(t, conf.Errors)
+			kubelet := conf.Components.Kubelet
+			require.NotNil(t, kubelet)
+			if _, ok := tt.files[dropin]; ok {
+				require.NotNil(t, kubelet.ConfigDir)
+				require.Len(t, kubelet.ConfigDir.Files, 1)
+			}
+			flags := make(map[string]string)
+			for _, f := range []string{"--manifest-url", "--manifest-url-header"} {
+				if v, ok := kubelet.SkippedFlags[f]; ok {
+					flags[f] = v
+				}
+			}
+			assert.Equal(t, tt.flags, flags)
+			if tt.content == nil {
+				assert.Nil(t, kubelet.Config)
+			} else {
+				require.NotNil(t, kubelet.Config)
+				content, ok := kubelet.Config.Content.(map[string]interface{})
+				require.True(t, ok)
+				fields := make(map[string]interface{})
+				for k, v := range content {
+					if strings.EqualFold(k, "staticPodURL") || strings.EqualFold(k, "staticPodURLHeader") {
+						fields[k] = v
+					}
+				}
+				assert.Equal(t, tt.content, fields)
+				assert.Equal(t, "/etc/kubernetes/manifests", content["staticPodPath"])
+			}
+			b, err := json.Marshal(conf)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "secret")
+		})
+	}
+}
+
 // The loader reports the ownership and permissions of the kubelet drop-in
 // directory and of each drop-in under it, in the order the kubelet merges
 // them.
