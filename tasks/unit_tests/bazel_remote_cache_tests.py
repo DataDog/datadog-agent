@@ -65,7 +65,11 @@ class TestRemoteCacheSelect(unittest.TestCase):
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
             _link_coreutils(bin_dir)
-            _make_stub(bin_dir, "curl", curl)
+            if isinstance(curl, str):
+                (bin_dir / "curl").write_text(curl)
+                (bin_dir / "curl").chmod(0o755)
+            else:
+                _make_stub(bin_dir, "curl", curl)
             if vault:
                 # Other Vault commands, including `token lookup`, succeed. Only the
                 # Buildbarn read reflects whether that path is allowed.
@@ -126,6 +130,11 @@ class TestRemoteCacheSelect(unittest.TestCase):
 
     def test_auto_unreachable(self):
         self.assertEqual(self._run(policy="auto", curl=7, vault=True), "")
+
+    def test_auto_any_http_response_is_reachable(self):
+        # The frontend answers HTTP errors (e.g. gRPC's 415), so the probe must not use --fail.
+        script = '#!/bin/sh\ncase " $* " in *" --fail "*) exit 22 ;; esac\nexit 0\n'
+        self.assertEqual(self._run(policy="auto", curl=script, vault=True), "--config=cache")
 
     def test_auto_no_token_source(self):
         # No vault CLI and no token: ineligible before probing.

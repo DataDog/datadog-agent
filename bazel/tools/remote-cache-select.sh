@@ -34,47 +34,14 @@ _rc_opts_out() {
   return 1
 }
 
-_file_age_secs() {
-  local f="${1-}" mtime now
-  # GNU/BusyBox stat first (-c %Y), then BSD/macOS (-f %m). Coerce any
-  # non-numeric output (e.g. BusyBox printing default human output) to 0 so
-  # the arithmetic below stays safe under `set -u`.
-  mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)
-  case "$mtime" in
-    '' | *[!0-9]*) mtime=0 ;;
-  esac
-  now=$(date +%s)
-  echo $(( now - mtime ))
-}
+# shellcheck source=bazel/tools/probe.sh
+. "${BASH_SOURCE[0]%/*}/probe.sh"
 
-# Probe cache lives in a per-user tmp dir so it naturally resets on reboot.
-_probe_file() {
-  local uid d
-  uid=$(id -u 2>/dev/null || echo 0)
-  d="${TMPDIR:-/tmp}/datadog-agent-$uid"
-  mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null || :
-  echo "$d/remote-cache-probe-${_buildbarn_host}"
-}
-
-# Reachability probe with asymmetric caching. Any HTTPS response (incl. gRPC's
-# 415) counts as reachable; only a connection/TLS failure counts as unreachable.
-# A positive result is sticky until the next tmp reset (losing access is almost
-# always a global outage, which --remote_local_fallback already tolerates). A
-# negative result is only cached for 60s so a VPN reconnect is picked up quickly.
+# A positive result is sticky (losing access is almost always a global outage,
+# which --remote_local_fallback already tolerates). A negative result is only
+# cached for 60s so a VPN reconnect is picked up quickly.
 _remote_cache_reachable() {
-  local probe result
-  probe=$(_probe_file)
-  if [ -f "$probe" ]; then
-    result=$(cat "$probe" 2>/dev/null || echo)
-    [ "$result" = ok ] && return 0
-    [ "$result" = no ] && [ "$(_file_age_secs "$probe")" -lt 60 ] && return 1
-  fi
-  if curl --silent --output /dev/null --connect-timeout 2 --max-time 4 "https://$_buildbarn_host/" 2>/dev/null; then
-    echo ok >"$probe"
-    return 0
-  fi
-  echo no >"$probe"
-  return 1
+  _host_reachable remote-cache "$_buildbarn_host" forever 60
 }
 
 # True when Vault can mint a Buildbarn token without a browser. `token lookup`

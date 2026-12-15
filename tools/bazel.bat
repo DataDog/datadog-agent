@@ -191,30 +191,45 @@ set "VAULT_CLIENT_TIMEOUT=5"
 vault read -address=%VAULT_ADDR% -field=token identity/oidc/token/buildbarn >nul 2>&1
 exit /b %errorlevel%
 
-:: Reachability probe with asymmetric caching (mirrors remote-cache-select.sh).
-:: Any HTTPS response (incl. gRPC's 415) counts as reachable; only a
-:: connection/TLS failure counts as unreachable. A positive result is sticky
-:: until %TEMP% is cleared; a negative result is cached for 60s so a VPN
-:: reconnect is picked up quickly without re-probing on every build.
+:: A positive result is sticky (losing access is almost always a global outage,
+:: which --remote_local_fallback already tolerates). A negative result is only
+:: cached for 60s so a VPN reconnect is picked up quickly.
 :remote_cache_reachable
-set "_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
+call :host_reachable remote-cache buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io forever 60
+exit /b !errorlevel!
+
+:: Cached HTTPS reachability probe (mirrors probe.sh).
+:: Usage: call :host_reachable <name> <host> <ok_ttl> <no_ttl> [<path> [fail]]
+:: Probes https://<host>/<path>. Any HTTPS response counts as reachable, or only
+:: a non-error one (below 400) when `fail` is given; a connection/TLS failure
+:: always counts as unreachable. A cached result is reused while younger than its
+:: TTL in seconds, or until %TEMP% is cleared when the TTL is `forever`.
+:host_reachable
 set "_dir=%TEMP%\datadog-agent"
-set "_probe=%_dir%\remote-cache-probe-%_buildbarn_host%"
+set "_probe=%_dir%\%~1-probe-%~2"
+set "_fail="
+if not "%~6"=="" set "_fail=--fail"
+set "_r="
+set "_ttl="
 if exist "%_probe%" (
-  set "_r="
   set /p _r=<"%_probe%"
-  if "!_r!"=="ok" exit /b 0
-  if "!_r!"=="no" (
-    set "_age="
-    for /f %%A in ('powershell -NoProfile -Command "[int]((Get-Date)-(Get-Item '%_probe%').LastWriteTime).TotalSeconds" 2^>nul') do set "_age=%%A"
-    if defined _age if !_age! lss 60 exit /b 1
-  )
+  if "!_r!"=="ok" set "_ttl=%~3"
+  if "!_r!"=="no" set "_ttl=%~4"
+)
+if "!_ttl!"=="forever" goto :host_reachable_cached
+if defined _ttl (
+  set "_age="
+  for /f %%A in ('powershell -NoProfile -Command "[int]((Get-Date)-(Get-Item '%_probe%').LastWriteTime).TotalSeconds" 2^>nul') do set "_age=%%A"
+  if defined _age if !_age! lss !_ttl! goto :host_reachable_cached
 )
 if not exist "%_dir%" mkdir "%_dir%" >nul 2>&1
-curl.exe --silent --output NUL --connect-timeout 2 --max-time 4 "https://%_buildbarn_host%/" >nul 2>&1
+curl.exe --silent !_fail! --output NUL --connect-timeout 2 --max-time 4 "https://%~2/%~5" >nul 2>&1
 if !errorlevel! neq 0 (
   >"%_probe%" echo no
   exit /b 1
 )
 >"%_probe%" echo ok
 exit /b 0
+:host_reachable_cached
+if "!_r!"=="ok" exit /b 0
+exit /b 1
