@@ -122,6 +122,7 @@ func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
 		"legacy enablement and testbench overrides must not configure the linear route")
 	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
 		metrics.GaugeType:          observerdef.AggregateAverage,
+		metrics.RateType:           observerdef.AggregateAverage,
 		metrics.CountType:          observerdef.AggregateSum,
 		metrics.CounterType:        observerdef.AggregateSum,
 		metrics.MonotonicCountType: observerdef.AggregateSum,
@@ -710,10 +711,17 @@ func TestTestbenchScorerReorderProfileAndValidation(t *testing.T) {
 		json.RawMessage(`{"anomaly_reordering_window_secs":3601}`),
 		json.RawMessage(`{"anomaly_reordering_window_secs":-1}`),
 		json.RawMessage(`{"late_anomaly_behavior":"backfill"}`),
+		json.RawMessage(`{"scoring_algorithm":"invalid_algo"}`),
 	} {
 		_, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{"anomaly_scorer": raw})
 		require.Error(t, err)
 	}
+
+	algoParsed, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"anomaly_scorer": json.RawMessage(`{"scoring_algorithm":"mean_saturation"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, ScoringAlgorithmMeanSaturation, algoParsed.configs["anomaly_scorer"].(AnomalyScorerConfig).ScoringAlgorithm)
 }
 
 func instantiateForTest(t testing.TB, catalog *componentCatalog, settings ComponentSettings) (

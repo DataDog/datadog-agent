@@ -133,7 +133,7 @@ applies test-defined configs end-to-end (TUF-signed). Disabled by default.
 Enable on the server:
 
 ```
-fakeintake-server --remoteconfig \
+bazel run //test:fakeintake -- --remoteconfig \
     [--rc-key-path /path/to/signing.key] \
     [--rc-state preload.yaml] \
     [--rc-version 5]
@@ -192,10 +192,7 @@ payloads), filter-by-name and filter-by-tags built in, and tracks the same
 aggregator surface the Go client exposes.
 
 ```bash
-# Build server + CLI (artifacts land in test/fakeintake/build/):
-dda inv fakeintake.build
-
-FAKEINTAKECTL=test/fakeintake/build/fakeintakectl
+FAKEINTAKECTL="bazel run //test:fakeintakectl --"
 
 # Filter series at /api/v2/series (counts/gauges/rates) — JSON list of
 # aggregator.MetricSeries, each with .metric, .tags, .points[].value/.timestamp,
@@ -228,11 +225,6 @@ $FAKEINTAKECTL --url http://127.0.0.1:8080 flush
 
 **`filter <type>` exits non-zero with no matches** — wrap in shell with
 `|| true` or treat empty/`null` stdout as no matches in callers.
-
-**Stale-binary trap:** the CLI is a thin wrapper around `client/client.go`.
-Adding a new endpoint without rebuilding means the new subcommand silently
-isn't there — `filter sketches` may even be missing from older builds.
-Always run `dda inv fakeintake.build` after pulling.
 
 
 ## Adding a new payload type
@@ -276,9 +268,9 @@ The fakeintake Docker image consumed by e2e tests is pinned, not `:latest`:
   It reads the override through the runner parameter store like every other
   `E2E_*` value — never `os.Getenv` directly.
 - **Only server changes rebuild the image.** The image is
-  `go build cmd/server/main.go`, whose in-module deps are `server/`,
+  `//test/fakeintake:image`, whose in-module deps are `server/`,
   `aggregator/` and `api/`. So a bump/rebuild/publish is required only for
-  `.go` changes under those (plus `go.mod`/`go.sum`/`Dockerfile`) — see
+  `.go` changes under those (plus `go.mod`/`go.sum`/`BUILD.bazel`) — see
   `.fakeintake_server_paths` in `.gitlab-ci.yml` and `_is_server_file()` in
   `tasks/fakeintake.py`. Changes to `client/`, `cmd/client/` or `docs/` do **not**
   change the image and need no bump, and neither do non-Go files under the server

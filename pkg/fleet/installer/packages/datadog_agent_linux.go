@@ -404,6 +404,9 @@ func postInstallDatadogAgent(ctx HookContext) (err error) {
 	if err := restoreODBCConfig(ctx.PackagePath); err != nil {
 		log.Warnf("failed to restore ODBC config: %s", err)
 	}
+	if err := ensureODBCDriverConfig(ctx.PackagePath); err != nil {
+		log.Warnf("failed to configure ODBC drivers: %s", err)
+	}
 	if err := restoreLogsRegistry(ctx); err != nil {
 		log.Warnf("failed to restore logs registry: %s", err)
 	}
@@ -462,6 +465,9 @@ func preRemoveDatadogAgent(ctx HookContext) error {
 		}
 		if err := integrations.RemoveCompiledFiles(ctx.PackagePath); err != nil {
 			log.Warnf("failed to remove compiled files: %s", err)
+		}
+		if err := removeDefaultODBCDriverConfig(ctx.PackagePath); err != nil {
+			log.Warnf("failed to remove default ODBC config: %s", err)
 		}
 		if err := uninstallFilesystem(ctx); err != nil {
 			log.Warnf("failed to uninstall filesystem: %s", err)
@@ -535,6 +541,9 @@ func postStartExperimentDatadogAgent(ctx HookContext) error {
 	}
 	if err := restoreODBCConfig(ctx.PackagePath); err != nil {
 		log.Warnf("failed to restore ODBC config: %s", err)
+	}
+	if err := ensureODBCDriverConfig(ctx.PackagePath); err != nil {
+		log.Warnf("failed to configure ODBC drivers: %s", err)
 	}
 	if err := restoreLogsRegistry(ctx); err != nil {
 		log.Warnf("failed to restore logs registry: %s", err)
