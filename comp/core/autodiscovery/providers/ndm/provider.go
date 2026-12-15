@@ -38,11 +38,11 @@ type Provider struct {
 	stateMutex sync.RWMutex // guards activeByPath, devicesByPath, snapshotByPath, configErrors and closed
 
 	activeByPath   map[string]map[string][]integration.Config // path -> key -> configs
-	devicesByPath  map[string]map[string]struct{}             // path -> deviceKey of each device its configs poll
+	devicesByPath  map[string]deviceDigests                   // path -> devices its configs poll
 	snapshotByPath map[string]map[string]json.RawMessage      // path -> snapshotted key -> last valid value
 	configErrors   map[string]types.ErrorMsgSet
 
-	managed atomic.Pointer[map[string]struct{}] // union of devicesByPath, read without the lock
+	managed atomic.Pointer[deviceDigests] // union of devicesByPath, read without the lock
 
 	configChanges chan integration.ConfigChanges
 	shutdownCh    chan struct{}
@@ -104,20 +104,27 @@ func NewProvider(logComp log.Component, handlers []handler.Handler) (*Provider, 
 		snapshotters:   snapshotters,
 		keys:           keys,
 		activeByPath:   make(map[string]map[string][]integration.Config),
-		devicesByPath:  make(map[string]map[string]struct{}),
+		devicesByPath:  make(map[string]deviceDigests),
 		snapshotByPath: make(map[string]map[string]json.RawMessage),
 		configErrors:   make(map[string]types.ErrorMsgSet),
 		configChanges:  configChanges,
 		shutdownCh:     make(chan struct{}),
 	}
-	p.managed.Store(&map[string]struct{}{})
+	p.managed.Store(&deviceDigests{})
 	return p, nil
 }
 
-// IsManaged reports whether an active config of this provider polls ip in namespace.
-func (p *Provider) IsManaged(namespace, ip string) bool {
-	_, found := (*p.managed.Load())[deviceKey(namespace, ip)]
-	return found
+// IsManaged reports whether an active config of this provider polls ip in
+// namespace, other than a config whose digest is ownDigest. Autodiscovery
+// schedules configs with the same digest once, so a check never yields to the
+// config it may have been deduplicated with.
+func (p *Provider) IsManaged(namespace, ip string, ownDigest uint64) bool {
+	for digest := range (*p.managed.Load())[newDeviceKey(namespace, ip)] {
+		if digest != ownDigest {
+			return true
+		}
+	}
+	return false
 }
 
 // String returns the provider name.
@@ -303,10 +310,10 @@ func (p *Provider) diffPath(path string, configsByKey map[string][]integration.C
 	return changed
 }
 
-// setPathDevices records the devices a path's configs poll. The caller must hold
-// p.stateMutex for writing.
+// setPathDevices records the devices a path's configs poll, with the digest of
+// each config. The caller must hold p.stateMutex for writing.
 func (p *Provider) setPathDevices(path string, configsByKey map[string][]integration.Config) {
-	devices := make(map[string]struct{})
+	devices := make(deviceDigests)
 	for key, configs := range configsByKey {
 		reporter, reports := p.renderers[key].(handler.DeviceReporter)
 		if !reports {
@@ -314,7 +321,7 @@ func (p *Provider) setPathDevices(path string, configsByKey map[string][]integra
 		}
 		for _, config := range configs {
 			if namespace, ip, found := reporter.Device(config); found {
-				devices[deviceKey(namespace, ip)] = struct{}{}
+				devices.add(newDeviceKey(namespace, ip), config.IntDigest())
 			}
 		}
 	}
@@ -328,16 +335,35 @@ func (p *Provider) setPathDevices(path string, configsByKey map[string][]integra
 // publishManaged rebuilds the set IsManaged reads. The caller must hold
 // p.stateMutex for writing.
 func (p *Provider) publishManaged() {
-	managed := make(map[string]struct{})
+	managed := make(deviceDigests)
 	for _, devices := range p.devicesByPath {
-		maps.Copy(managed, devices)
+		for key, digests := range devices {
+			for digest := range digests {
+				managed.add(key, digest)
+			}
+		}
 	}
 	p.managed.Store(&managed)
 }
 
 // deviceKey identifies a device the way the snmp check does, by namespace and IP.
-func deviceKey(namespace, ip string) string {
-	return namespace + ":" + canonicalIP(ip)
+type deviceKey struct {
+	namespace string
+	ip        string
+}
+
+func newDeviceKey(namespace, ip string) deviceKey {
+	return deviceKey{namespace: namespace, ip: canonicalIP(ip)}
+}
+
+// deviceDigests maps each device to the digests of the configs polling it.
+type deviceDigests map[deviceKey]map[uint64]struct{}
+
+func (d deviceDigests) add(key deviceKey, digest uint64) {
+	if d[key] == nil {
+		d[key] = make(map[uint64]struct{})
+	}
+	d[key][digest] = struct{}{}
 }
 
 func canonicalIP(ip string) string {

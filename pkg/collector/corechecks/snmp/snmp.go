@@ -54,6 +54,7 @@ type Check struct {
 	scanManager                snmpscanmanager.Component
 	rcDevices                  ndmrcconfig.Component
 	provider                   string
+	configDigest               uint64 // autodiscovery digest of this instance's config
 	pausedDevices              int
 }
 
@@ -122,10 +123,19 @@ func (c *Check) Run() error {
 	return checkErr
 }
 
+// instanceConfigDigest returns the autodiscovery digest of a config holding only
+// this instance. Autodiscovery schedules one check for an NDM Remote
+// Configuration config and a YAML config with the same digest, so the check
+// must not yield the device to a config it was deduplicated with.
+func instanceConfigDigest(rawInstance, rawInitConfig integration.Data) uint64 {
+	config := integration.Config{Name: CheckName, Instances: []integration.Data{rawInstance}, InitConfig: rawInitConfig}
+	return config.IntDigest()
+}
+
 // managedByRC reports whether a check from another source must leave ip, in
 // this instance's namespace, to NDM Remote Configuration.
 func (c *Check) managedByRC(ip string) bool {
-	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(c.config.Namespace, ip)
+	return c.rcDevices != nil && c.provider != names.NDMRemoteConfig && c.rcDevices.IsManaged(c.config.Namespace, ip, c.configDigest)
 }
 
 func (c *Check) reportPausedDevices(paused int) {
@@ -166,6 +176,8 @@ func (c *Check) runCheckDevice(deviceCk *devicecheck.DeviceCheck) error {
 func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigDigest uint64, rawInstance integration.Data, rawInitConfig integration.Data, source string, provider string) error {
 	var err error
 	c.provider = provider
+	// Computed before the instance gets its name, as autodiscovery computed it.
+	c.configDigest = instanceConfigDigest(rawInstance, rawInitConfig)
 	c.config, err = checkconfig.NewCheckConfig(rawInstance, rawInitConfig, c.rcClient)
 	if err != nil {
 		return fmt.Errorf("build config failed: %s", err)

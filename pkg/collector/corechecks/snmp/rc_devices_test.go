@@ -29,12 +29,15 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
 
-// fakeRCDevices holds the managed devices as "namespace:ip".
-type fakeRCDevices map[string]struct{}
+// fakeRCDevices maps each managed device, as "namespace:ip", to the digest of the Remote Config config polling it.
+type fakeRCDevices map[string]uint64
 
-func (f fakeRCDevices) IsManaged(namespace, ip string) bool {
-	_, found := f[namespace+":"+ip]
-	return found
+// rcConfigDigest is the digest of a Remote Config config that differs from every test instance's config.
+const rcConfigDigest uint64 = 1
+
+func (f fakeRCDevices) IsManaged(namespace, ip string, ownDigest uint64) bool {
+	digest, found := f[namespace+":"+ip]
+	return found && digest != ownDigest
 }
 
 // newUnreachableDeviceCheck returns a check that fails to collect, so a nil Run error means it skipped the device.
@@ -76,7 +79,7 @@ community_string: public
 }
 
 func TestRunLeavesADeviceManagedByRemoteConfigToIt(t *testing.T) {
-	chk, sender := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": {}}, "file")
+	chk, sender := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": rcConfigDigest}, "file")
 
 	require.NoError(t, chk.Run())
 
@@ -85,7 +88,7 @@ func TestRunLeavesADeviceManagedByRemoteConfigToIt(t *testing.T) {
 }
 
 func TestRunWarnsOnlyWhenADeviceIsFirstPaused(t *testing.T) {
-	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": {}}, "file")
+	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": rcConfigDigest}, "file")
 
 	require.NoError(t, chk.Run())
 	require.Len(t, chk.GetWarnings(), 1)
@@ -95,27 +98,48 @@ func TestRunWarnsOnlyWhenADeviceIsFirstPaused(t *testing.T) {
 }
 
 func TestRunCollectsADeviceRemoteConfigDoesNotManage(t *testing.T) {
-	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.5": {}}, "file")
+	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.5": rcConfigDigest}, "file")
 
 	assert.ErrorContains(t, chk.Run(), "can't connect")
 }
 
 func TestRunCollectsADeviceRemoteConfigManagesInAnotherNamespace(t *testing.T) {
-	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"lab:1.2.3.4": {}}, "file")
+	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"lab:1.2.3.4": rcConfigDigest}, "file")
 
 	assert.ErrorContains(t, chk.Run(), "can't connect")
 }
 
 func TestRunLeavesADeviceToRemoteConfigInTheInstanceNamespace(t *testing.T) {
-	chk, sender := newUnreachableDeviceCheckInNamespace(t, fakeRCDevices{"lab:1.2.3.4": {}}, "file", "lab")
+	chk, sender := newUnreachableDeviceCheckInNamespace(t, fakeRCDevices{"lab:1.2.3.4": rcConfigDigest}, "file", "lab")
 
 	require.NoError(t, chk.Run())
 
 	sender.AssertNotCalled(t, "ServiceCheck", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
+func TestRunCollectsADeviceWhoseOnlyRemoteConfigConfigIsItsOwn(t *testing.T) {
+	devices := fakeRCDevices{}
+	chk, _ := newUnreachableDeviceCheck(t, devices, "file")
+	// Autodiscovery scheduled this check once for a YAML config and an identical Remote Config config.
+	devices["default:1.2.3.4"] = chk.configDigest
+
+	assert.ErrorContains(t, chk.Run(), "can't connect")
+}
+
+func TestInstanceConfigDigestIsTheAutodiscoveryDigestOfTheConfig(t *testing.T) {
+	initConfig := integration.Data("loader: core\n")
+	config := integration.Config{
+		Name:       CheckName,
+		Instances:  []integration.Data{integration.Data("community_string: public\nip_address: 1.2.3.4\n")},
+		InitConfig: initConfig,
+	}
+
+	assert.Equal(t, config.IntDigest(), instanceConfigDigest(integration.Data("ip_address: 1.2.3.4\ncommunity_string: public\n"), initConfig))
+	assert.NotEqual(t, config.IntDigest(), instanceConfigDigest(integration.Data("ip_address: 1.2.3.5\ncommunity_string: public\n"), initConfig))
+}
+
 func TestRunNeverPausesARemoteConfigInstance(t *testing.T) {
-	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": {}}, names.NDMRemoteConfig)
+	chk, _ := newUnreachableDeviceCheck(t, fakeRCDevices{"default:1.2.3.4": rcConfigDigest}, names.NDMRemoteConfig)
 
 	assert.ErrorContains(t, chk.Run(), "can't connect")
 }
@@ -127,7 +151,7 @@ func TestRunCollectsEveryDeviceWithoutRemoteConfig(t *testing.T) {
 }
 
 func TestRunResumesWhenRemoteConfigReleasesTheDevice(t *testing.T) {
-	devices := fakeRCDevices{"default:1.2.3.4": {}}
+	devices := fakeRCDevices{"default:1.2.3.4": rcConfigDigest}
 	chk, _ := newUnreachableDeviceCheck(t, devices, "file")
 	require.NoError(t, chk.Run())
 
@@ -137,7 +161,7 @@ func TestRunResumesWhenRemoteConfigReleasesTheDevice(t *testing.T) {
 }
 
 func TestFactoryHandsTheRemoteConfigDevicesToEveryCheck(t *testing.T) {
-	devices := fakeRCDevices{"default:1.2.3.4": {}}
+	devices := fakeRCDevices{"default:1.2.3.4": rcConfigDigest}
 
 	factoryOption := Factory(agentconfig.NewMock(t), nil, nil, option.New[ndmrcconfig.Component](devices))
 	factory, ok := factoryOption.Get()
@@ -165,7 +189,7 @@ func TestDiscoverySkipsOnlyTheDevicesRemoteConfigManages(t *testing.T) {
 		chk := Check{
 			sessionFactory:             func(*checkconfig.CheckConfig) (session.Session, error) { return sess, nil },
 			workerRunDeviceCheckErrors: atomic.NewUint64(0),
-			rcDevices:                  fakeRCDevices{"default:10.10.0.1": {}},
+			rcDevices:                  fakeRCDevices{"default:10.10.0.1": rcConfigDigest},
 		}
 		senderManager := deps.Demultiplexer
 

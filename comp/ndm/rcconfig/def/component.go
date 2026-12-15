@@ -11,6 +11,9 @@ package rcconfig
 // Component reports which devices NDM Remote Configuration schedules.
 type Component interface {
 	// IsManaged reports whether Remote Configuration schedules a check polling
-	// ip in namespace. namespace is the normalized namespace the snmp check uses.
-	IsManaged(namespace, ip string) bool
+	// ip in namespace, other than a check whose config digest is ownDigest.
+	// namespace is the normalized namespace the snmp check uses, and ownDigest
+	// the autodiscovery digest (integration.Config.IntDigest) of the caller's
+	// config: autodiscovery schedules configs with the same digest only once.
+	IsManaged(namespace, ip string, ownDigest uint64) bool
 }

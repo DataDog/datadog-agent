@@ -22,6 +22,9 @@ import (
 
 const managedPath = "datadog/2/NDM_CONFIG/ndm-1/config"
 
+// notAnRCConfig is the digest of a config the provider did not render.
+const notAnRCConfig uint64 = 0
+
 func newSNMPProvider(t *testing.T) *Provider {
 	t.Helper()
 	logComp := logmock.New(t)
@@ -44,7 +47,7 @@ func consumeChanges(t *testing.T, p *Provider) {
 }
 
 func TestIsManagedIsFalseBeforeAnyUpdate(t *testing.T) {
-	assert.False(t, newSNMPProvider(t).IsManaged("prod", "10.0.0.1"))
+	assert.False(t, newSNMPProvider(t).IsManaged("prod", "10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedReportsEveryScheduledDevice(t *testing.T) {
@@ -52,9 +55,9 @@ func TestIsManagedReportsEveryScheduledDevice(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("prod", "10.0.0.1"))
-	assert.True(t, p.IsManaged("prod", "10.0.0.2"))
-	assert.False(t, p.IsManaged("prod", "10.0.0.3"))
+	assert.True(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
+	assert.True(t, p.IsManaged("prod", "10.0.0.2", notAnRCConfig))
+	assert.False(t, p.IsManaged("prod", "10.0.0.3", notAnRCConfig))
 }
 
 func TestIsManagedIgnoresADeviceThatCouldNotBeScheduled(t *testing.T) {
@@ -65,8 +68,8 @@ func TestIsManagedIgnoresADeviceThatCouldNotBeScheduled(t *testing.T) {
 		{"ip_address":"10.0.0.2","cred_id":"id-not-delivered-yet"}
 	]}}`)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("default", "10.0.0.1"))
-	assert.False(t, p.IsManaged("default", "10.0.0.2"))
+	assert.True(t, p.IsManaged("default", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("default", "10.0.0.2", notAnRCConfig))
 }
 
 func TestIsManagedDropsADeviceRemovedFromTheDocument(t *testing.T) {
@@ -78,8 +81,8 @@ func TestIsManagedDropsADeviceRemovedFromTheDocument(t *testing.T) {
 		{"ip_address":"10.0.0.2","cred_id":"id-abc"}
 	]}}`)}, rec.callback)
 
-	assert.False(t, p.IsManaged("prod", "10.0.0.1"))
-	assert.True(t, p.IsManaged("default", "10.0.0.2"))
+	assert.False(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
+	assert.True(t, p.IsManaged("default", "10.0.0.2", notAnRCConfig))
 }
 
 func TestIsManagedDropsEveryDeviceOnceTheDocumentIsGone(t *testing.T) {
@@ -89,8 +92,8 @@ func TestIsManagedDropsEveryDeviceOnceTheDocumentIsGone(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{}, rec.callback)
 
-	assert.False(t, p.IsManaged("prod", "10.0.0.1"))
-	assert.False(t, p.IsManaged("prod", "10.0.0.2"))
+	assert.False(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("prod", "10.0.0.2", notAnRCConfig))
 }
 
 func TestIsManagedKeepsTheDevicesOfAMalformedReplacement(t *testing.T) {
@@ -100,7 +103,7 @@ func TestIsManagedKeepsTheDevicesOfAMalformedReplacement(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{not json`)}, rec.callback)
 
-	assert.True(t, p.IsManaged("prod", "10.0.0.1"))
+	assert.True(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedMatchesOnlyTheNamespaceTheDeviceIsPolledIn(t *testing.T) {
@@ -108,9 +111,9 @@ func TestIsManagedMatchesOnlyTheNamespaceTheDeviceIsPolledIn(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("prod", "10.0.0.1"))
-	assert.False(t, p.IsManaged("default", "10.0.0.1"))
-	assert.False(t, p.IsManaged("lab", "10.0.0.1"))
+	assert.True(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("default", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("lab", "10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedPrefersTheInstanceNamespace(t *testing.T) {
@@ -120,8 +123,8 @@ func TestIsManagedPrefersTheInstanceNamespace(t *testing.T) {
 		{"ip_address":"10.0.0.1","cred_id":"id-abc","namespace":"lab"}
 	]}}`)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("lab", "10.0.0.1"))
-	assert.False(t, p.IsManaged("prod", "10.0.0.1"))
+	assert.True(t, p.IsManaged("lab", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("prod", "10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedFallsBackToTheAgentNamespace(t *testing.T) {
@@ -136,8 +139,35 @@ func TestIsManagedFallsBackToTheAgentNamespace(t *testing.T) {
 		{"ip_address":"10.0.0.1","cred_id":"id-abc"}
 	]}}`)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("site-a", "10.0.0.1"))
-	assert.False(t, p.IsManaged("default", "10.0.0.1"))
+	assert.True(t, p.IsManaged("site-a", "10.0.0.1", notAnRCConfig))
+	assert.False(t, p.IsManaged("default", "10.0.0.1", notAnRCConfig))
+}
+
+func TestIsManagedIgnoresTheCallersOwnConfig(t *testing.T) {
+	p := newSNMPProvider(t)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{"instances":[
+		{"ip_address":"10.0.0.1","cred_id":"id-abc"}
+	]}}`)}, newRecorder().callback)
+
+	p.stateMutex.RLock()
+	configs := p.activeByPath[managedPath]["snmp"]
+	p.stateMutex.RUnlock()
+	require.Len(t, configs, 1)
+	// Autodiscovery schedules a YAML config with the same digest once, as one check.
+	assert.False(t, p.IsManaged("default", "10.0.0.1", configs[0].IntDigest()))
+	assert.True(t, p.IsManaged("default", "10.0.0.1", configs[0].IntDigest()+1))
+}
+
+func TestIsManagedTellsApartNamespacesAndIPv6AddressesThatJoinAlike(t *testing.T) {
+	p := newSNMPProvider(t)
+
+	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{"instances":[
+		{"ip_address":"2001:db8::1","cred_id":"id-abc","namespace":"prod"}
+	]}}`)}, newRecorder().callback)
+
+	assert.True(t, p.IsManaged("prod", "2001:db8::1", notAnRCConfig))
+	assert.False(t, p.IsManaged("prod:2001", "db8::1", notAnRCConfig))
 }
 
 func TestIsManagedMatchesEquivalentAddressForms(t *testing.T) {
@@ -145,8 +175,8 @@ func TestIsManagedMatchesEquivalentAddressForms(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{managedPath: rawConfig(backendDocument)}, newRecorder().callback)
 
-	assert.True(t, p.IsManaged("prod", " 10.0.0.1 "))
-	assert.True(t, p.IsManaged("prod", "::ffff:10.0.0.1"))
+	assert.True(t, p.IsManaged("prod", " 10.0.0.1 ", notAnRCConfig))
+	assert.True(t, p.IsManaged("prod", "::ffff:10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedIgnoresConfigsOfAHandlerThatReportsNoDevice(t *testing.T) {
@@ -157,7 +187,7 @@ func TestIsManagedIgnoresConfigsOfAHandlerThatReportsNoDevice(t *testing.T) {
 
 	p.Update(map[string]state.RawConfig{managedPath: rawConfig(`{"snmp":{}}`)}, newRecorder().callback)
 
-	assert.False(t, p.IsManaged("default", "10.0.0.1"))
+	assert.False(t, p.IsManaged("default", "10.0.0.1", notAnRCConfig))
 }
 
 func TestIsManagedIsSafeToCallDuringUpdates(t *testing.T) {
@@ -169,7 +199,7 @@ func TestIsManagedIsSafeToCallDuringUpdates(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 100 {
-			p.IsManaged("prod", "10.0.0.1")
+			p.IsManaged("prod", "10.0.0.1", notAnRCConfig)
 		}
 	}()
 	for i := range 20 {
