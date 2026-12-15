@@ -1134,8 +1134,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/models",
-          "sha256": "a1a01efa659a0725dc0dad4381afa4e4234d493371ab4d577e9aa0afbb688ecf",
-          "version": "v1.34.0"
+          "sha256": "519209efbc44ec5cc2b52a9974399ad9c2382005264be407ca2581174514e353",
+          "version": "v1.37.0"
         },
         {
           "importpath": "code.cloudfoundry.org/garden",
@@ -2779,13 +2779,13 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/encryption",
-          "sha256": "7d0b43f4313a4cc1dbd58836a564070d028212f3ac0bb707c8366a1eebd91ecc",
-          "version": "v1.31.0"
+          "sha256": "d1ebbb497692aa3e9d427e219fbacf69bfa3393a42c40c05b8e0cd4b8ebb8b68",
+          "version": "v1.35.0"
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/format",
-          "sha256": "d5f8ccff83b24dd3a3b16af1469289cc3d2147b9bb741bc8011f348271310e64",
-          "version": "v1.22.0"
+          "sha256": "31df9a46b27e42d9290cc80535361280564b66ff1d2a92d3ad3b130d33a75b8c",
+          "version": "v1.24.0"
         },
         {
           "importpath": "code.cloudfoundry.org/cfhttp/v2",
@@ -3575,7 +3575,7 @@
         {
           "importpath": "github.com/google/pprof",
           "sha256": "fd2f90bd81ea77110fb737e57bf73a6bb0d1a6d53bcdd90fdea9d26272c46ac3",
-          "version": "v0.0.0-20261118010117-084b33a85f63"
+          "version": "v0.0.0-20261207092506-5fc685c84086"
         },
         {
           "importpath": "github.com/google/s2a-go",
