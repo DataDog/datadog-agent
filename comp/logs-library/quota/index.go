@@ -112,6 +112,27 @@ func (ix *index) addValue(t string, id tagID) {
 	(*m)[value] = id
 }
 
+// snapshotIDs is a tag snapshot's named tags that its tag filter keeps, under one rule set.
+type snapshotIDs struct {
+	gen    uint64
+	filter sources.TagFilter
+	ids    []tagID
+}
+
+func (ix *index) snapshotIDs(snap *message.TagSnapshot, f sources.TagFilter, gen uint64) []tagID {
+	if c, _ := snap.Cached().(*snapshotIDs); c != nil && c.gen == gen && c.filter == f {
+		return c.ids
+	}
+	c := &snapshotIDs{gen: gen, filter: f}
+	for t := range snap.All() {
+		if id, ok := ix.ids[t]; ok && retainedTag(f, t) {
+			c.ids = append(c.ids, id)
+		}
+	}
+	snap.SetCached(c)
+	return c.ids
+}
+
 func (ix *index) appendTags(have []tagID, f sources.TagFilter, tags []string) []tagID {
 	for _, t := range tags {
 		if id, ok := ix.ids[t]; ok && retainedTag(f, t) {
@@ -137,10 +158,15 @@ func (rs *ruleSet) match(o *message.Origin, hostname string) *quota {
 	have := buf[:0]
 	if o != nil && o.LogSource != nil {
 		f, _ := o.LogSource.TagFilter()
-		have = ix.appendTags(have, f, o.OwnTags())
-		have = ix.appendTags(have, f, o.LogSource.Config.Tags)
-		if c := o.LogSource.Config.SourceCategory; c != "" && (f == nil || f.RetainsTag("sourcecategory", c)) {
-			have = appendValue(have, ix.category, c)
+		if snap, msgTags, ok := o.TagSnapshot(); ok {
+			have = append(have, ix.snapshotIDs(snap, f, rs.gen)...)
+			have = ix.appendTags(have, f, msgTags)
+		} else {
+			have = ix.appendTags(have, f, o.OwnTags())
+			have = ix.appendTags(have, f, o.LogSource.Config.Tags)
+			if c := o.LogSource.Config.SourceCategory; c != "" && (f == nil || f.RetainsTag("sourcecategory", c)) {
+				have = appendValue(have, ix.category, c)
+			}
 		}
 		have = appendValue(have, ix.service, o.Service())
 		have = appendValue(have, ix.source, o.Source())
