@@ -43,8 +43,7 @@ const (
 	k8sKubeconfigsDir = "/etc/kubernetes"
 )
 
-// redacted stands in for the static pod URL of the kubelet and its HTTP
-// headers, which can hold credentials.
+// redacted stands in for a setting that can hold credentials.
 const redacted = "<redacted>"
 
 type procsLoader func(ctx context.Context) []proc
@@ -365,6 +364,16 @@ func (l *loader) loadServiceFileMeta(names []string) *K8sConfigFileMeta {
 		}
 	}
 	return nil
+}
+
+// statConfigFileMeta reports the path, owner, group and mode of name, a file
+// that can hold credentials, or its path alone for a directory or a stat error.
+func (l *loader) statConfigFileMeta(name string) *K8sConfigFileMeta {
+	f := l.loadFileMeta(name)
+	if f == nil || os.FileMode(f.Mode).IsDir() {
+		return &K8sConfigFileMeta{Path: name}
+	}
+	return &K8sConfigFileMeta{Path: f.Path, User: f.User, Group: f.Group, Mode: f.Mode}
 }
 
 func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
@@ -1029,11 +1038,11 @@ func (l *loader) loadKubeconfigMeta(name string) (*K8sKubeconfigMeta, bool) {
 			certAuth = l.loadCertFileMeta(certAuthFile)
 		}
 		content.Clusters[cluster.Name] = &K8sKubeconfigCluster{
-			Server:                cluster.Cluster.Server,
+			Server:                redactURL(cluster.Cluster.Server),
 			TLSServerName:         cluster.Cluster.TLSServerName,
 			InsecureSkipTLSVerify: cluster.Cluster.InsecureSkipTLSVerify,
 			CertificateAuthority:  certAuth,
-			ProxyURL:              cluster.Cluster.ProxyURL,
+			ProxyURL:              redactURL(cluster.Cluster.ProxyURL),
 			DisableCompression:    cluster.Cluster.DisableCompression,
 		}
 	}
@@ -1062,7 +1071,11 @@ func (l *loader) loadKubeconfigMeta(name string) (*K8sKubeconfigMeta, bool) {
 		if exec := user.User.Exec; exec != nil {
 			userTgt.Exec.APIVersion = exec.APIVersion
 			userTgt.Exec.Command = exec.Command
-			userTgt.Exec.Args = exec.Args
+			args := make([]string, len(exec.Args))
+			for i := range args {
+				args[i] = redacted
+			}
+			userTgt.Exec.Args = args
 		}
 		content.Users[user.Name] = userTgt
 	}
@@ -1076,6 +1089,15 @@ func (l *loader) loadKubeconfigMeta(name string) (*K8sKubeconfigMeta, bool) {
 
 	meta.Kubeconfig = content
 	return meta, true
+}
+
+// redactURL returns the kubeconfig server or proxy URL u, or redacted when u
+// holds an @, as every URL with user information does.
+func redactURL(u string) string {
+	if strings.Contains(u, "@") {
+		return redacted
+	}
+	return u
 }
 
 // in OpenSSH >= 2.6, a fingerprint is now displayed as base64 SHA256.
