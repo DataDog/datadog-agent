@@ -1303,11 +1303,6 @@
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
         },
         {
-          "importpath": "github.com/DataDog/trivy",
-          "sha256": "1cdfccb767bcffd901eecd3f25eb43792715532b4e906f7136476b856933066e",
-          "version": "v0.76.3-0.20261210095944-cbbfcad2e6d0"
-        },
-        {
           "importpath": "github.com/0intro/trivy-db",
           "sha256": "af0fa396aa85a5d7ef29a58b2f8c40a6000deb94e7c8bc4fa43287f6bd76261a",
           "version": "v0.0.0-20261104154053-a7b31d4c0932"
@@ -7918,11 +7913,6 @@
           "version": "v0.0.0-20210918223802-a1d3f4b43d7b"
         },
         {
-          "importpath": "github.com/alicebob/miniredis/v2",
-          "sha256": "2e9289b6e9c85baecfa805f317c02ec35257140b0bc9a2169ed0907286c9a7ce",
-          "version": "v2.40.0"
-        },
-        {
           "importpath": "github.com/anchore/go-struct-converter",
           "sha256": "5a083360c276a15d0dbc82b17ed222a0a8f0d140631422b0e986d676b3f2f779",
           "version": "v0.1.0"
@@ -8676,11 +8666,6 @@
           "importpath": "github.com/yuin/goldmark",
           "sha256": "ee7fe4466203a01d3ac19adc134cdec99bc6de71992c28f3dd9a74480bff0603",
           "version": "v1.4.13"
-        },
-        {
-          "importpath": "github.com/yuin/gopher-lua",
-          "sha256": "884bf35053f72fce2326c84ea57c2f44b74ff680ee7b3231fce6786e75421206",
-          "version": "v1.1.2"
         },
         {
           "importpath": "github.com/zeebo/assert",
