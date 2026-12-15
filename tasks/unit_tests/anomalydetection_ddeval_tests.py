@@ -293,6 +293,17 @@ class TestDDEvalAlignment(unittest.TestCase):
         self.assertTrue(executor_config["scoped"])
         self.assertFalse(executor_config["scoped_host_and_workload"])
         self.assertEqual(executor_config["scoped_host_max_severity"], "medium")
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "scoped-high-severity-onset-recovery-v1",
+        )
+
+    def test_default_run_sets_global_scoring_notification_label(self):
+        submitted = self.submit(env="staging", workflow_test_drive="aad-global-test", limit=1)
+        self.assertEqual(
+            submitted["config"]["notification_labels"]["Scoring"],
+            "high-severity-onset-recovery-v3",
+        )
 
     def test_invalid_scoped_host_max_severity_fails_before_build(self):
         with self.assertRaisesRegex(Exit, "--scoped-host-max-severity"):

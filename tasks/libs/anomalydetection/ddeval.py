@@ -132,6 +132,12 @@ def build_experiment_config(
         executor_config["scoped_host_max_severity"] = normalized_severity
     config["executor_config"] = executor_config
 
+    notification_labels = config.get("notification_labels") or {}
+    if not isinstance(notification_labels, dict):
+        raise ValueError("experiment config notification_labels must be a JSON object")
+    notification_labels.setdefault("Scoring", _scoring_version_label(executor_config))
+    config["notification_labels"] = notification_labels
+
     if testbench_config is not None:
         if not isinstance(testbench_config, dict):
             raise ValueError("testbench config must be a JSON object")
@@ -142,6 +148,19 @@ def build_experiment_config(
         config["input_parameters"] = input_parameters
 
     return config
+
+
+def _scoring_version_label(executor_config: dict) -> str:
+    is_scoped = bool(executor_config.get("scoped", False))
+    score_no_faults = bool(executor_config.get("score_no_faults", False))
+    score_tp = bool(executor_config.get("score_tp", False))
+    if is_scoped:
+        return "scoped-high-severity-nofault-v1" if score_no_faults else "scoped-high-severity-onset-recovery-v1"
+    if score_no_faults:
+        return "high-severity-nofault-v2"
+    if score_tp:
+        return "metric-tp"
+    return "high-severity-onset-recovery-v3"
 
 
 class RedactingWriter:
