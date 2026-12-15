@@ -759,13 +759,22 @@ func (suite *ecsSuite) linuxAgentTasks(serviceSuffix string) ([]ecsAgentTask, er
 		if err != nil {
 			return nil, err
 		}
+		if len(described.Failures) > 0 {
+			return nil, fmt.Errorf("DescribeServices returned %d failures for cluster %s: %+v", len(described.Failures), suite.ecsClusterName, described.Failures)
+		}
 		for _, service := range described.Services {
 			if service.ServiceName == nil || !strings.HasSuffix(*service.ServiceName, serviceSuffix) {
 				continue
 			}
+			if service.DesiredCount <= 0 {
+				return nil, fmt.Errorf("service %s has desired count %d", *service.ServiceName, service.DesiredCount)
+			}
 			running, err := suite.runningAgentTasks(*service.ServiceName)
 			if err != nil {
 				return nil, err
+			}
+			if len(running) < int(service.DesiredCount) {
+				return nil, fmt.Errorf("service %s has %d/%d running tasks", *service.ServiceName, len(running), service.DesiredCount)
 			}
 			tasks = append(tasks, running...)
 		}
@@ -801,6 +810,9 @@ func (suite *ecsSuite) runningAgentTasks(service string) ([]ecsAgentTask, error)
 			})
 			if err != nil {
 				return nil, err
+			}
+			if len(described.Failures) > 0 {
+				return nil, fmt.Errorf("DescribeTasks returned %d failures for service %s: %+v", len(described.Failures), service, described.Failures)
 			}
 			for _, task := range described.Tasks {
 				if task.TaskArn == nil {

@@ -57,6 +57,14 @@ func TestDockerPARSplitSuite(t *testing.T) {
 	)))
 }
 
+// BeforeTest removes any leftover fallback container and ensures the provisioned Agent
+// is running, so retries or interrupted runs on the same host start from a clean state.
+func (s *dockerPARSplitSuite) BeforeTest(suiteName, testName string) {
+	s.BaseSuite.BeforeTest(suiteName, testName)
+	s.Env().RemoteHost.MustExecute("docker rm -fv " + parSplitS6Container + " >/dev/null 2>&1 || true")
+	s.Env().RemoteHost.MustExecute("docker start " + parSplitAgentContainer)
+}
+
 func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
 	s.runSplitTask(parSplitAgentContainer, "dd-procmgrd")
 }
@@ -64,13 +72,22 @@ func (s *dockerPARSplitSuite) TestAllInOneTopologyExecutesTask() {
 // Keeps the s6 path covered while ENTRYPOINT=s6-all-in-one is supported.
 func (s *dockerPARSplitSuite) TestS6AllInOneTopologyExecutesTask() {
 	t := s.T()
-	// Both containers share one runner URN, so only one may poll fakeintake.
-	s.Env().RemoteHost.MustExecute("docker stop " + parSplitAgentContainer)
+	// Register restoration before stopping so a mid-stop SSH failure still restarts the Agent.
 	t.Cleanup(func() {
 		s.Env().RemoteHost.MustExecuteOn(t, "docker start "+parSplitAgentContainer)
 	})
+	// Both containers share one runner URN, so only one may poll fakeintake.
+	s.Env().RemoteHost.MustExecute("docker stop " + parSplitAgentContainer)
 
 	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + parSplitS6Container + " 2>&1")
+			if err != nil {
+				t.Logf("failed to collect logs for %s: %v\n%s", parSplitS6Container, err, logs)
+			} else {
+				t.Logf("%s logs:\n%s", parSplitS6Container, logs)
+			}
+		}
 		s.Env().RemoteHost.MustExecuteOn(t, "docker rm -fv "+parSplitS6Container+" >/dev/null 2>&1 || true")
 	})
 	// The env file keeps the suite's API key and runner key out of the command line. A container
