@@ -48,15 +48,6 @@ properties:
       specific proxy path, the URL scheme must be specified: https://proxy.example.com:443/logs
     example: <ENDPOINT>:<PORT>
     format: url
-  logs_no_ssl:
-    node_type: setting
-    type: boolean
-    default: false
-    visibility: public
-    description: |-
-      Disable the SSL encryption. This parameter should only be used when logs are
-      forwarded locally to a proxy. It is highly recommended to then handle the SSL encryption
-      on the proxy side.
   processing_rules:
     node_type: setting
     type: array
@@ -272,12 +263,6 @@ properties:
             * Darwin: /opt/datadog-agent/logs/streamlogs_info/streamlogs.log
             * Linux: /var/log/datadog/streamlogs_info/streamlogs.log
         comment: Control how the stream-logs log file is managed
-  add_logsource_tag:
-    node_type: setting
-    type: boolean
-    default: false
-    comment: Add per-line logsource:{stdout,stderr} tag to container logs (disabled
-      by default)
   additional_endpoints:
     node_type: setting
     sensitive: true
