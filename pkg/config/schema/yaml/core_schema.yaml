@@ -6431,6 +6431,22 @@ properties:
             type: boolean
             default: true
             comment: Suppress reactivated-series anomalies until a fresh point is observed.
+          kind_matcher:
+            node_type: section
+            type: object
+            properties:
+              min_points:
+                node_type: setting
+                type: integer
+                default: 30
+              max_points:
+                node_type: setting
+                type: integer
+                default: 30
+              transition_confirmations:
+                node_type: setting
+                type: integer
+                default: 3
     tags:
     - full-agent-only:true
   appsec:

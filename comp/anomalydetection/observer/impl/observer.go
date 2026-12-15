@@ -396,6 +396,7 @@ func settingsFromAgentConfig(catalog *componentCatalog, cfg config.Component) (C
 		linearConfig = &fallback
 	}
 	settings.LinearPipeline = linearConfig
+	settings.KindMatcher = readKindMatcherConfig(cfg)
 	if cfg.IsConfigured("anomaly_detection.metric_pipeline.anomaly_cutoff") {
 		cutoff := cfg.GetBool("anomaly_detection.metric_pipeline.anomaly_cutoff")
 		settings.MetricPipelineAnomalyCutoff = &cutoff
@@ -640,6 +641,36 @@ func readLinearPipelineConfig(cfg config.Component) (*LinearPipelineConfig, erro
 		return nil, err
 	}
 	return &linear, nil
+}
+
+// readKindMatcherConfig reads the metric pipeline kind matcher configuration.
+func readKindMatcherConfig(cfg config.Component) *observerdef.MetricKindMatcherConfig {
+	const matcherPrefix = "anomaly_detection.metric_pipeline.kind_matcher"
+	prefix := matcherPrefix + "."
+	if !cfg.HasSection(matcherPrefix) {
+		return nil
+	}
+
+	matcher := DefaultMetricKindMatcherConfig()
+	if cfg.IsConfigured(prefix + "min_points") {
+		matcher.MinPoints = cfg.GetInt(prefix + "min_points")
+	}
+	if cfg.IsConfigured(prefix + "max_points") {
+		matcher.MaxPoints = cfg.GetInt(prefix + "max_points")
+	}
+	if cfg.IsConfigured(prefix + "transition_confirmations") {
+		matcher.TransitionConfirmations = cfg.GetInt(prefix + "transition_confirmations")
+	}
+	if matcher.MinPoints <= 0 {
+		defaults := DefaultMetricKindMatcherConfig()
+		logging.Warnf("%s.min_points=%d must be > 0; using %d", prefix, matcher.MinPoints, defaults.MinPoints)
+		matcher.MinPoints = defaults.MinPoints
+	}
+	if matcher.MaxPoints < matcher.MinPoints {
+		logging.Warnf("%s.max_points=%d is below min_points=%d; using %d", prefix, matcher.MaxPoints, matcher.MinPoints, matcher.MinPoints)
+		matcher.MaxPoints = matcher.MinPoints
+	}
+	return &matcher
 }
 
 func logCountBucketConfigFromAgent(cfg config.Component) LogCountBucketConfig {
