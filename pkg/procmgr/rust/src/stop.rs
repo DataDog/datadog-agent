@@ -435,11 +435,6 @@ fn reserve_discard_locked(table: &mut Blocked, files: &[PathBuf]) -> Result<u64,
     Ok(ticket)
 }
 
-#[cfg(test)]
-fn reserve_discard(state: &'static Mutex<Blocked>, files: &[PathBuf]) -> Result<u64, &'static str> {
-    reserve_discard_locked(&mut lock_blocked(state), files)
-}
-
 fn release_discard(state: &'static Mutex<Blocked>, ticket: u64) {
     let mut table = lock_blocked(state);
     match table.discards.iter().position(|held| held.ticket == ticket) {
@@ -460,18 +455,6 @@ impl Drop for DiscardRelease {
 }
 
 type Job = Box<dyn FnOnce() + Send>;
-
-#[cfg(test)]
-fn detach<T: Send + 'static>(
-    files: &[&Path],
-    value: T,
-    state: &'static Mutex<Blocked>,
-    spawn: impl FnOnce(Job) -> io::Result<()>,
-) {
-    let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
-    let reserved = reserve_discard(state, &files);
-    detach_with(state, files, value, reserved, spawn);
-}
 
 fn detach_with<T: Send + 'static>(
     state: &'static Mutex<Blocked>,
@@ -707,6 +690,24 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reserve_discard(
+        state: &'static Mutex<Blocked>,
+        files: &[PathBuf],
+    ) -> Result<u64, &'static str> {
+        reserve_discard_locked(&mut lock_blocked(state), files)
+    }
+
+    fn detach<T: Send + 'static>(
+        files: &[&Path],
+        value: T,
+        state: &'static Mutex<Blocked>,
+        spawn: impl FnOnce(Job) -> io::Result<()>,
+    ) {
+        let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
+        let reserved = reserve_discard(state, &files);
+        detach_with(state, files, value, reserved, spawn);
+    }
 
     /// Gives up on a call that blocks until the returned sender is used or dropped, and then runs
     /// `after_release`. Returns once the call is running.
