@@ -169,7 +169,10 @@ Gotchas:
 - The Mokka, KAI Scheduler and Kueue charts are pulled by Pulumi on the machine that runs the test
   (the CI runner in CI), not by the VM, so the hosts they come from (`ghcr.io`, and `registry.k8s.io`
   for Kueue) must be reachable from it: in CI that means the egress ACL of the datadog-agent GitLab
-  project. Locally the suites work as long as your machine can reach them.
+  project. Locally the suites work as long as your machine can reach them. `registry.k8s.io`
+  redirects chart downloads to `us-east4-docker.pkg.dev`, which that ACL still blocks, so
+  `TestGPUMokkaKueueSuite` is not in the `new-e2e-gpu-mokka` CI matrix yet (see
+  `.gitlab/test/e2e/e2e_gpu.yml` for when to add it back).
 - Set `E2E_GPU_CHART_MIRROR` to a registry that mirrors `ghcr.io` and `registry.k8s.io` under the
   `ghcr` and `k8s` prefixes (for example an internal ECR with pull-through caches) to pull the charts through it.
   If the registry is one of the `imagePullRegistry` ones, the charts are pulled with their credentials.
