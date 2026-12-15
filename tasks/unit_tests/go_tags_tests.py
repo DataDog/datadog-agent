@@ -205,6 +205,66 @@ class TestBuildManifest(unittest.TestCase):
         )
 
 
+class TestAgentGraph(unittest.TestCase):
+    def test_fixture_only_versions_do_not_pollute_agent_import_paths(self):
+        nodes = go_tags.parse_graph(
+            "\n".join(
+                [
+                    _rule("//cmd:bin", "go_binary", deps=["//a:a"], gotags=["serverless", "grpcnotrace"]),
+                    _rule("//a:a", "go_library", importpath="ex/a", deps=["@@current//b:b"]),
+                    _rule("@@current//b:b", "go_library", importpath="ex/b"),
+                    _rule(
+                        "@@//pkg/dyninst/testprogs/progs/sample:sample",
+                        "go_binary",
+                        deps=["@//pkg/dyninst/testprogs/progs/helper:helper"],
+                        gotags=["test", "bpf"],
+                    ),
+                    _rule(
+                        "@//pkg/dyninst/testprogs/progs/helper:helper",
+                        "go_library",
+                        importpath="ex/helper",
+                        deps=["@@old//b:b"],
+                    ),
+                    _rule("@@old//b:b", "go_library", importpath="ex/b", srcs=["@@old//b:b.go"]),
+                ]
+            )
+        )
+        sources = {"@@old//b:b.go": {"serverless", "grpcnotrace"}}
+        # Negative control: including the fixture graph retains tags on both Agent packages.
+        self.assertEqual(
+            go_tags.build_manifest(nodes, sources.get)[1],
+            {
+                "ex/a": ["grpcnotrace", "serverless"],
+                "ex/b": ["grpcnotrace", "serverless"],
+                "ex/helper": ["grpcnotrace", "serverless"],
+            },
+        )
+        graph = go_tags.agent_graph(nodes)
+        self.assertNotIn("@@old//b:b", graph)
+        self.assertEqual(go_tags.build_manifest(graph, sources.get), (["grpcnotrace", "serverless"], {}))
+
+    def test_dependencies_shared_with_agent_are_kept(self):
+        nodes = go_tags.parse_graph(
+            "\n".join(
+                [
+                    _rule("//a:a", "go_library", importpath="ex/a", deps=["@@shared//b:b"]),
+                    _rule("//pkg/dyninst/testprogs/progs:fixture", "go_binary", deps=["@@shared//b:b"]),
+                    _rule("@@shared//b:b", "go_library", importpath="ex/b"),
+                    _rule("//pkg/dyninst/testprogs/progs_extra:lib", "go_library", importpath="ex/extra"),
+                ]
+            )
+        )
+        self.assertEqual(
+            set(go_tags.agent_graph(nodes)),
+            {"//a:a", "@@shared//b:b", "//pkg/dyninst/testprogs/progs_extra:lib"},
+        )
+
+    def test_missing_agent_dependency_fails(self):
+        nodes = go_tags.parse_graph(_rule("//a:a", "go_library", importpath="ex/a", deps=["@@missing//b:b"]))
+        with self.assertRaisesRegex(ValueError, "missing from the `bazel query` graph"):
+            go_tags.agent_graph(nodes)
+
+
 class TestMainRepoErrors(unittest.TestCase):
     def test_only_errors_inside_the_workspace(self):
         stderr = (

@@ -64,12 +64,15 @@ def _dyninst_go_sdks_impl(mctx):
     entries = parse_toolchains(manifest)
     versions = select_toolchains(entries, mctx.getenv("DYNINST_GO_TOOLCHAINS", ""))
 
-    # Facts lock the exact archives, not just version names. Retain previously
-    # pinned versions when experimenting with --repo_env=DYNINST_GO_TOOLCHAINS.
-    facts = dict(mctx.facts.get("sdks", {}))
+    # Pin every manifest version, including optional ones, independently of the
+    # selected matrix. One-off overrides may fetch SDKs but must not persist pins.
+    manifest_versions = {entry["version"]: True for entry in entries}
+    pinned = mctx.facts.get("sdks", {})
+    facts = {}
+    resolved = {}
     release_metadata = None
-    for version in versions:
-        sdks = facts.get(version)
+    for version in list(manifest_versions) + [v for v in versions if v not in manifest_versions]:
+        sdks = pinned.get(version)
         if sdks == None:
             if release_metadata == None:
                 release_metadata = fetch_sdks_by_version(mctx)
@@ -77,7 +80,11 @@ def _dyninst_go_sdks_impl(mctx):
             if any([platform not in available for platform in _HOST_PLATFORMS]):
                 fail("Missing dyninst Go SDK archives for " + version)
             sdks = {platform: available[platform] for platform in _HOST_PLATFORMS}
+        resolved[version] = sdks
+        if version in manifest_versions:
             facts[version] = sdks
+    for version in versions:
+        sdks = resolved[version]
         key = version.replace(".", "_")
         for platform in _HOST_PLATFORMS:
             goos, goarch = platform.split("_")

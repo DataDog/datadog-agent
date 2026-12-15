@@ -4,6 +4,7 @@ Build the Go build tag manifest read by bazel/go_tags/transition.bzl.
 For each go_library import path, the manifest lists the root build tags that its transitive closure reads in
 `//go:build` lines. Import paths whose closure reads no root tag are omitted. The transition drops every
 other root tag, so tag-insensitive libraries are configured once instead of once per root tag set.
+Fixture-only dependencies are excluded; their named SDK configurations retain tags separately.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ GRAPH_KINDS = f"{GO_RULE_KINDS}|alias"  # keep `alias` out of deps() roots: some
 QUERY = f'kind("{GRAPH_KINDS}", deps(kind("{GO_RULE_KINDS}", //...)))'
 MANIFEST_PATH = "bazel/go_tags/closure_tags.bzl"
 _SCAN_CACHE = "go_tag_scan_cache.json"
+_FIXTURE_PACKAGE = "pkg/dyninst/testprogs/progs"
 
 _LIBRARY_KINDS = {"go_library", "go_proto_library", "go_source"}
 _ROOT_KINDS = {"go_test", "go_binary"}
@@ -160,6 +162,31 @@ def source_path(label: str, workspace: str, output_base: str) -> str:
     return os.path.join(root, package, name)
 
 
+def agent_graph(nodes: dict[str, dict]) -> dict[str, dict]:
+    """Keep non-fixture main-repo rules and their dependencies, not the fixture-only module graph.
+
+    Fixture SDKs preserve their fixed tags separately in the library transition. Their older module versions
+    must not contribute tag requirements to Agent packages with the same import paths.
+    """
+
+    def is_agent_rule(label: str) -> bool:
+        package = label.lstrip("@").removeprefix("//").partition(":")[0]
+        return _is_main_repo(label) and package != _FIXTURE_PACKAGE and not package.startswith(_FIXTURE_PACKAGE + "/")
+
+    pending = [label for label in nodes if is_agent_rule(label)]
+    reachable = {}
+    while pending:
+        label = pending.pop()
+        if label in reachable:
+            continue
+        node = nodes.get(label)
+        if node is None:
+            raise ValueError(f"{label} is missing from the `bazel query` graph, check the query errors above")
+        reachable[label] = node
+        pending.extend(node["deps"])
+    return reachable
+
+
 def build_manifest(nodes: dict[str, dict], scan) -> tuple[list[str], dict[str, list[str] | None]]:
     """
     Returns (tag universe, import path -> closure tags within that universe).
@@ -277,7 +304,7 @@ def main() -> int:
         print(query.stderr, "`bazel query` failed, see the errors above", sep="\n", file=sys.stderr)
         return query.returncode or 1
     try:
-        nodes = parse_graph(query.stdout)
+        nodes = agent_graph(parse_graph(query.stdout))
         sources = {
             src: source_path(src, workspace, output_base)
             for node in nodes.values()

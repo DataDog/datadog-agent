@@ -959,6 +959,24 @@
             "05de75d6994a2783699815ee553bd5a9327d8b79991de36e38b66862782f54ae"
           ]
         },
+        "go1.26.10": {
+          "darwin_amd64": [
+            "go1.26.10.darwin-amd64.tar.gz",
+            "e820ab780c273ae4a340b79d0f3c4313b74ee029aa3874792145d44b9f4f91da"
+          ],
+          "darwin_arm64": [
+            "go1.26.10.darwin-arm64.tar.gz",
+            "0b5183492292ada170f9b561a834863808dd02edba599e4ad0e89899330020b3"
+          ],
+          "linux_amd64": [
+            "go1.26.10.linux-amd64.tar.gz",
+            "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5"
+          ],
+          "linux_arm64": [
+            "go1.26.10.linux-arm64.tar.gz",
+            "3f4227ce7b206a513e794f1393adb473a07b46e94d18bd15d1c684bbb7319797"
+          ]
+        },
         "go1.26rc1": {
           "darwin_amd64": [
             "go1.26rc1.darwin-amd64.tar.gz",
@@ -975,6 +993,24 @@
           "linux_arm64": [
             "go1.26rc1.linux-arm64.tar.gz",
             "b254925e2bc55467595e9d9b15a4f61a9102d763a92a972c853e471f0e8365a9"
+          ]
+        },
+        "go1.27.2": {
+          "darwin_amd64": [
+            "go1.27.2.darwin-amd64.tar.gz",
+            "587b59182488b23aa6e5fc25110405a3e0e5b38ed2f5b2f46ed13c32aee356fe"
+          ],
+          "darwin_arm64": [
+            "go1.27.2.darwin-arm64.tar.gz",
+            "76812b213b1b2302c978d28fa52fa92d541704b9e7d9d5db8002c50e4018c4c5"
+          ],
+          "linux_amd64": [
+            "go1.27.2.linux-amd64.tar.gz",
+            "ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"
+          ],
+          "linux_arm64": [
+            "go1.27.2.linux-arm64.tar.gz",
+            "94f3e30b8e374bc285e7dadc11e0865726b9bc6e85b841ccceaabc0214c6b7c8"
           ]
         },
         "go1.27.3": {

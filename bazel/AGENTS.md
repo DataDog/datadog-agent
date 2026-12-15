@@ -516,10 +516,12 @@ treated as reading no root tag, so a stale manifest silently drops tags: a new p
 constraint or a dependency; the `go-mod-tidy` pre-push hook does it too, and `bazel:lint`
 fails on a stale manifest. Resolve merge conflicts in the file by rerunning the command.
 
-The manifest is keyed by import path, not repository or module version. When isolated dependency graphs contain
-multiple versions of a package, the generator must propagate their merged tag requirements back to every
-version's dependents until stable. Merging only the final entries can let a parent drop tags that its dependency
-retains, configuring the same package twice and causing duplicate-package linker errors.
+The manifest is keyed by import path, not repository or module version. The dyninst fixture-only graph is
+excluded: named `dyninst_` SDK configurations preserve fixture tags separately in the library transition, so
+older fixture modules cannot inflate the Agent's tag requirements. Dependencies reachable from non-fixture
+main-repository Go rules remain in the manifest. If that graph contains multiple versions of an import path,
+propagate their merged tag requirements back to every version's dependents until stable. Merging only final
+entries can let a parent drop tags its dependency retains and cause duplicate-package linker errors.
 
 ## Starlark language
 
