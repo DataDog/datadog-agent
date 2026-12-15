@@ -529,7 +529,8 @@ static __always_inline void parse_supported_groups_extension(struct __sk_buff *s
     }
     offset += EXTENSION_LENGTH_FIELD;
     __u32 list_end = offset + bpf_ntohs(list_length);
-    if (list_end > extension_end) {
+    // The list fills the extension
+    if (list_end != extension_end) {
         return;
     }
 

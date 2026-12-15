@@ -902,6 +902,11 @@ func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
 			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x04, 0x11, 0xEC}), supportedVersions},
 		},
 		{
+			// The list ends before the extension does
+			name:       "List-Shorter-Than-Extension",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x02, 0x11, 0xEC, 0x00, 0x00}), supportedVersions},
+		},
+		{
 			name:       "Odd-List-Length",
 			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x03, 0x11, 0xEC, 0x00}), supportedVersions},
 		},

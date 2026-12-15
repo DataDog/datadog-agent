@@ -1346,6 +1346,12 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:  &helloParsedCounter,
 		},
 		{
+			name:     "Supported-Groups-List-Shorter-Than-Extension",
+			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedGroups, []byte{0x00, 0x02, 0x11, 0xec, 0x00, 0x00}), supportedVersions)),
+			validate: expectOffered(nil, 0, true),
+			outcome:  &helloParsedCounter,
+		},
+		{
 			name:     "Supported-Groups-Shorter-Than-Length",
 			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedGroups, []byte{0x00}), supportedVersions)),
 			validate: expectOffered(nil, 0, true),
