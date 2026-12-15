@@ -7,6 +7,7 @@ go_library(
         "decoder.go",
         "h2.go",
         "headers.go",
+        "response_pairing.go",
         "types.go",
         "waypoint_correlator.go",
     ],
@@ -23,6 +24,7 @@ dd_agent_go_test(
     name = "decoder_test",
     srcs = [
         "decoder_test.go",
+        "response_pairing_test.go",
         "waypoint_correlator_test.go",
     ],
     embed = [":decoder"],

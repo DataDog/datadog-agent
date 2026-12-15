@@ -200,8 +200,13 @@ type Stats struct {
 	// counts the Leg 1 requests those responses retired.
 	Leg1ResponsesSeen   uint64 `json:"leg1_responses_seen"`
 	Leg1RequestsRetired uint64 `json:"leg1_requests_retired"`
-	OpaqueTCPBypassed   uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams       int    `json:"active_streams"`
-	ActiveTunnels       int    `json:"active_tunnels"`
-	PendingBindHandles  int    `json:"pending_bind_handles"`
+	// FallbackPairs{Confirmed,Corrected,Unconfirmed} count tuple-fallback pairs that
+	// response-path pairing confirmed, corrected, or could not check before emitting.
+	FallbackPairsConfirmed   uint64 `json:"fallback_pairs_confirmed"`
+	FallbackPairsCorrected   uint64 `json:"fallback_pairs_corrected"`
+	FallbackPairsUnconfirmed uint64 `json:"fallback_pairs_unconfirmed"`
+	OpaqueTCPBypassed        uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams            int    `json:"active_streams"`
+	ActiveTunnels            int    `json:"active_tunnels"`
+	PendingBindHandles       int    `json:"pending_bind_handles"`
 }

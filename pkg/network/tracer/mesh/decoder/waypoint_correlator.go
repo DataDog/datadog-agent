@@ -480,18 +480,20 @@ func (c *waypointL7Correlator) retireConn(conn mesh.ConnKey) {
 	}
 }
 
-func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (originalSource string, peerOuterSID uint32, ok bool) {
-	matched := c.matchEntry(pid, tid, rec)
+// matchOutbound pairs an outbound request with an inbound entry. fallback reports
+// whether the pair came from the tuple fallback rather than an exact ID.
+func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (originalSource string, peerOuterSID uint32, fallback, ok bool) {
+	matched, fallback := c.matchEntry(pid, tid, rec)
 	if matched == nil {
-		return "", 0, false
+		return "", 0, false, false
 	}
 	if rec.XRequestID != "" {
 		c.byOutReqID[l7IDKey{pid: pid, id: rec.XRequestID}] = matched
 	}
-	return matched.originalSource, matched.peerOuterStreamID, true
+	return matched.originalSource, matched.peerOuterStreamID, fallback, true
 }
 
-func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) *l7InEntry {
+func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (*l7InEntry, bool) {
 	take := func(e *l7InEntry) bool {
 		if e == nil || e.consumed {
 			return false
@@ -504,25 +506,25 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) *l7InE
 		k := l7IDKey{pid: pid, id: rec.Traceparent}
 		if e := c.byTraceparent[k]; take(e) {
 			delete(c.byTraceparent, k)
-			return e
+			return e, false
 		}
 	}
 	if rec.XRequestID != "" {
 		k := l7IDKey{pid: pid, id: rec.XRequestID}
 		if e := c.byReqID[k]; take(e) {
 			delete(c.byReqID, k)
-			return e
+			return e, false
 		}
 		// A retry carries the x-request-id of the attempt that already paired.
 		if e := c.byOutReqID[k]; e != nil && !expired(rec.TsNs, e.tsNs) {
-			return e
+			return e, false
 		}
 	}
 
 	tk := l7TupleOf(pid, rec)
 	list := c.byTuple[tk]
 	if len(list) == 0 {
-		return nil
+		return nil, false
 	}
 
 	// Drop consumed and expired entries, then pick the candidate. See pickFIFO for the policy.
@@ -551,5 +553,5 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) *l7InE
 	} else {
 		c.byTuple[tk] = kept
 	}
-	return matched
+	return matched, matched != nil
 }

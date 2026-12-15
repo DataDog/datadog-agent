@@ -51,7 +51,7 @@ func l7Out(t *testing.T, c *waypointL7Correlator, tid uint32, tsNs uint64) strin
 
 func l7OutRec(t *testing.T, c *waypointL7Correlator, tid uint32, rec *L7Record) string {
 	t.Helper()
-	src, _, ok := c.matchOutbound(corrTestPid, tid, rec)
+	src, _, _, ok := c.matchOutbound(corrTestPid, tid, rec)
 	if !ok {
 		return ""
 	}
@@ -229,9 +229,10 @@ func TestWaypointL7SlowDispatchPairs(t *testing.T) {
 	assert.Zero(t, unpaired)
 }
 
-// Residual: when one worker reads inA, inB and writes outB before outA (B's upstream
-// pool is warm, A's is cold), FIFO swaps the two sources. Exact IDs avoid this; the
-// tuple fallback has nothing to tell them apart.
+// When one worker reads inA, inB and writes outB before outA (B's upstream pool is
+// warm, A's is cold), the request-time FIFO pick swaps the two sources. The decoder
+// corrects them on the response path (response_pairing_test.go); the correlator alone
+// has nothing to tell them apart.
 func TestWaypointL7OutOfOrderDispatchSwaps(t *testing.T) {
 	c := newWaypointL7Correlator()
 	base := uint64(1_000_000_000)

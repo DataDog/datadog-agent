@@ -63,7 +63,7 @@ const (
 	// FlagSockClose indicates the close event came from tcp_close on the bound socket.
 	FlagSockClose EventFlags = 1 << 4
 	// FlagPlaintextResponse indicates the head of a plaintext Leg 1 response Envoy writes
-	// back on its inbound sidecar listener.
+	// back on its inbound sidecar listener. 1 << 4 is reserved for the socket-close flag.
 	FlagPlaintextResponse EventFlags = 1 << 5
 )
 
