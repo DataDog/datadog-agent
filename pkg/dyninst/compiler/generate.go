@@ -1588,6 +1588,20 @@ outer:
 						OutputOffset: overlapStart - op.Offset,
 					})
 				}
+			case ir.Memory:
+				overlapStart := max(op.Offset, paddedOffset)
+				overlapEnd := min(op.Offset+op.ByteSize, paddedOffset+piece.Size)
+				if overlapStart < overlapEnd {
+					ops, err = appendMemoryLocationAddress(ops, p)
+					if err != nil {
+						return nil, err
+					}
+					ops = append(ops, ExprLocationReadOp{
+						Offset:       overlapStart - paddedOffset,
+						Len:          overlapEnd - overlapStart,
+						OutputOffset: overlapStart - op.Offset,
+					})
+				}
 			case ir.Addr:
 				return nil, errUnsupportedAddrLocationOp
 			default:
@@ -1635,6 +1649,31 @@ func swissMapOps(op *ir.SwissMapLookupOp, exprStatusIdx uint32) []Op {
 	}
 }
 
+// appendMemoryLocationAddress evaluates the address, not the variable value.
+// Each explicit DW_OP_deref reads one pointer; the caller performs the implicit
+// final memory read (or uses the address directly when taking an address).
+func appendMemoryLocationAddress(ops []Op, p ir.Memory) ([]Op, error) {
+	if p.PointerSize != 4 && p.PointerSize != 8 {
+		return nil, fmt.Errorf("unsupported location pointer size: %d", p.PointerSize)
+	}
+	var init ExprLocationInitOp
+	switch base := p.Base.(type) {
+	case ir.Cfa:
+		init.Kind, init.Offset = LocationBaseCfa, uint64(int64(base.CfaOffset))
+	case ir.Register:
+		init.Kind, init.Register, init.Offset = LocationBaseRegister, base.RegNo, uint64(base.Shift)
+	case ir.Addr:
+		init.Kind, init.Offset = LocationBaseAbsolute, base.Addr
+	default:
+		return nil, fmt.Errorf("unsupported memory location base: %T", p.Base)
+	}
+	ops = append(ops, init)
+	for range p.DereferenceCount {
+		ops = append(ops, ExprLocationDerefOp{PointerSize: p.PointerSize})
+	}
+	return ops, nil
+}
+
 var errUnsupportedAddrLocationOp = errors.New("unsupported addr location op")
 
 // appendExprLoadAddress lowers an ir.ExprLoadAddressOp to compiler ops.
@@ -1643,10 +1682,10 @@ var errUnsupportedAddrLocationOp = errors.New("unsupported addr location op")
 // adds PointerBias to the 8-byte pointer already at sm->offset.
 //
 // Variable mode (op.Variable != nil): the variable's DWARF location must be
-// fully CFA-based at this PC (a single CFA piece spanning all bytes from
+// memory-backed at this PC (a single memory piece spanning all bytes from
 // op.Offset upward). Register pieces are rejected — the address of a
 // register-resident value cannot be taken. If the variable is unavailable
-// or non-CFA, we emit a ReturnOp to leave the expression as absent (same
+// or not memory-backed, we emit a ReturnOp to leave the expression as absent (same
 // fallback EncodeLocationOp uses).
 func appendExprLoadAddress(ops []Op, pc uint64, op *ir.ExprLoadAddressOp) []Op {
 	if op.Variable == nil {
@@ -1659,24 +1698,30 @@ func appendExprLoadAddress(ops []Op, pc uint64, op *ir.ExprLoadAddressOp) []Op {
 		if pc < loclist.Range[0] || pc >= loclist.Range[1] {
 			continue
 		}
-		// We require a single CFA piece covering op.Offset. Multi-piece or
-		// register-backed locations have no representable address.
-		if len(loclist.Pieces) != 1 {
+		// Multi-piece and register-value locations have no single address.
+		if len(loclist.Pieces) != 1 || loclist.Pieces[0].Size <= op.Offset {
 			break
 		}
-		p, ok := loclist.Pieces[0].Op.(ir.Cfa)
-		if !ok {
-			break
+		switch p := loclist.Pieces[0].Op.(type) {
+		case ir.Cfa:
+			cfaOff := uint32(int64(p.CfaOffset) + int64(op.Offset))
+			return append(ops, ExprLoadAddressOp{
+				LocationKind: ExprAddressFromCfa,
+				Offset:       cfaOff,
+				PointerBias:  op.PointerBias,
+			})
+		case ir.Memory:
+			addressOps, err := appendMemoryLocationAddress(ops, p)
+			if err != nil {
+				break
+			}
+			return append(addressOps, ExprLoadAddressOp{
+				LocationKind: ExprAddressFromLocation,
+				Offset:       op.Offset,
+				PointerBias:  op.PointerBias,
+			})
 		}
-		if loclist.Pieces[0].Size == 0 {
-			break
-		}
-		cfaOff := uint32(int64(p.CfaOffset) + int64(op.Offset))
-		return append(ops, ExprLoadAddressOp{
-			LocationKind: ExprAddressFromCfa,
-			CfaOffset:    cfaOff,
-			PointerBias:  op.PointerBias,
-		})
+		break
 	}
 	// Variable is not available or not address-able. Return early.
 	return append(ops, ReturnOp{})

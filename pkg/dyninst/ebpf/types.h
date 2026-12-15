@@ -305,6 +305,10 @@ typedef enum sm_opcode {
   // compiler.MetricUpdateOp.
   SM_OP_METRIC_COND_ERROR_CHECK = 68,
   SM_OP_METRIC_UPDATE = 69,
+  // DWARF memory-location evaluation (compiler.ExprLocation*Op).
+  SM_OP_EXPR_LOCATION_INIT = 70,
+  SM_OP_EXPR_LOCATION_DEREF = 71,
+  SM_OP_EXPR_LOCATION_READ = 72,
 } sm_opcode_t;
 
 // cmp_op_t identifies which comparison SM_OP_EXPR_CMP_BASE /
@@ -345,6 +349,12 @@ static const char* op_code_name(sm_opcode_t op_code) {
     return "EXPR_PREPARE";
   case SM_OP_EXPR_SAVE:
     return "EXPR_SAVE";
+  case SM_OP_EXPR_LOCATION_INIT:
+    return "EXPR_LOCATION_INIT";
+  case SM_OP_EXPR_LOCATION_DEREF:
+    return "EXPR_LOCATION_DEREF";
+  case SM_OP_EXPR_LOCATION_READ:
+    return "EXPR_LOCATION_READ";
   case SM_OP_EXPR_DEREFERENCE_CFA:
     return "EXPR_DEREFERENCE_CFA";
   case SM_OP_EXPR_READ_REGISTER:
