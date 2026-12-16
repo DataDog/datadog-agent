@@ -161,6 +161,7 @@ func TestBuildDepsPackageLayer(t *testing.T) {
 		entries[header.Name] = true
 	}
 	assert.True(t, entries["site-packages/pymysql/__init__.py"])
+	assert.True(t, entries["site-packages/pymysql"], "walk-root directory entries must be emitted so symlink parents exist on extraction")
 	assert.True(t, entries["site-packages/psutil/__init__.py"])
 	assert.True(t, entries["site-packages/PyMySQL-1.1.0.dist-info/METADATA"])
 	assert.False(t, entries["site-packages/requests/__init__.py"])
