@@ -573,7 +573,7 @@ go_deps.module_override(
 )
 
 # libdd-rc's Go module links its native client library (header and Rust static
-# archive), which Bazel builds from the libdd_rc_source archive.
+# archive), which Bazel builds from the rc-x509-ffi crate (deps/libdd_rc).
 go_deps.module_override(
     patch_strip = 1,
     patches = ["//deps/libdd_rc:libddrcffi-cdeps.patch"],
@@ -625,7 +625,7 @@ go_deps.module_override(
     path = "github.com/google/gopacket",
 )
 
-inject_repo(go_deps, "libdd_rc_source", "systemd", "libpcap")
+inject_repo(go_deps, "systemd", "libpcap")
 
 use_repo_rule("//bazel/rules/go_e2e:repo.bzl", "go_e2e")(name = "go_e2e")
 

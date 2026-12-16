@@ -1,14 +1,9 @@
-http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
-# libdd-rc release v0.2.0-2026-12-09.6eda38d. Its Go module is tagged
-# ffi-hosts/go/v0.3.1 on the same commit; keep go.mod, the rc-x509 crate versions
-# in the root Cargo.toml and the package metadata in libdd_rc.BUILD.bazel in sync.
-LIBDD_RC_COMMIT = "6eda38d2b2ff8a166a8f5519dac81ae856286dcd"
-
 crate = use_extension("@rules_rs//rs:extensions.bzl", "crate")
 
-# rc-x509-ffi's crates resolve in the Agent's root Cargo workspace (see
-# deps/libdd_rc/Cargo.toml); these annotations cover the libdd-rc ones.
+# rc-x509-ffi and the libdd-rc crates it uses resolve from crates.io in the
+# Agent's root Cargo workspace (see deps/libdd_rc/Cargo.toml). rc-x509-ffi 0.2.0
+# implements the C ABI of the libdd-rc Go module ffi-hosts/go/v0.4.0 in go.mod,
+# which ships the matching header; keep both versions in sync.
 crate.annotation(
     # prost-build passes PROTOC_INCLUDE to protoc as an include directory for
     # protobuf's well-known types.
@@ -21,21 +16,4 @@ crate.annotation(
         "@@//deps/libdd_rc:protobuf_include",
     ],
     crate = "rc-x509-proto",
-)
-
-# rc-x509-client's build script runs `git rev-parse HEAD` from its checkout to
-# embed a commit hash, which is neither hermetic nor available in a source
-# archive. Skip it and supply the hash of the pinned libdd-rc revision instead.
-crate.annotation(
-    crate = "rc-x509-client",
-    gen_build_script = "off",
-    rustc_env = {"BUILD_GIT_COMMIT_HASH": LIBDD_RC_COMMIT},
-)
-
-http_archive(
-    name = "libdd_rc_source",
-    build_file = "//deps/libdd_rc:libdd_rc.BUILD.bazel",
-    sha256 = "cd749c57f731f9cfe5a7cd457304f52fdfe46a61499575131bdecbaaed8bf4a0",
-    strip_prefix = "libdd-rc-" + LIBDD_RC_COMMIT,
-    urls = ["https://github.com/DataDog/libdd-rc/archive/" + LIBDD_RC_COMMIT + ".tar.gz"],
 )

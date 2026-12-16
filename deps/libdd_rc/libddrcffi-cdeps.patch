@@ -4,7 +4,7 @@
          "pinnedhandle.go",
          "registry.go",
      ],
-+    cdeps = ["@libdd_rc_source//:rc_x509_ffi_cc"],  # keep
++    cdeps = ["@@//deps/libdd_rc:rc_x509_ffi_cc"],  # keep
      cgo = True,
 -    clinkopts = [
 -        "-lrc_x509_ffi",

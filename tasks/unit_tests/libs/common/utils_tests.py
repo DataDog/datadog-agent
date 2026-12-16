@@ -257,7 +257,8 @@ class TestGetBuildFlags(unittest.TestCase):
             mock.Mock(), embedded_path="/opt/agent/embedded", include_rc_x509=True, target_platform="linux"
         )
 
-        self.assertIn("-I/src/agent/dev/rc-x509/include", env["CGO_CFLAGS"].replace("\\", "/"))
+        # The libdd-rc Go module ships the header, so cgo needs no include path.
+        self.assertNotIn("rc-x509", env["CGO_CFLAGS"].replace("\\", "/"))
         self.assertIn("-L/src/agent/dev/rc-x509/lib", env["CGO_LDFLAGS"].replace("\\", "/"))
         self.assertNotIn("/opt/agent/embedded/include", env["CGO_CFLAGS"].replace("\\", "/"))
         self.assertNotIn("-static", env["CGO_LDFLAGS"])

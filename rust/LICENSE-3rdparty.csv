@@ -322,6 +322,7 @@ raw-cpuid,https://github.com/gz/rust-cpuid,MIT,Gerd Zellweger <mail@gerdzellwege
 rawzip,https://github.com/nickbabcock/rawzip,MIT,Nick Babcock <nbabcock19@hotmail.com>
 rc-crypto,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-crypto Authors
 rc-x509-client,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-x509-client Authors
+rc-x509-ffi,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-x509-ffi Authors
 rc-x509-proto,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-x509-proto Authors
 rc-x509-proto-helpers,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-x509-proto-helpers Authors
 rc-x509-roots,https://github.com/DataDog/libdd-rc,Apache-2.0,The rc-x509-roots Authors

@@ -1359,7 +1359,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2414,14 +2414,7 @@ name = "libdd-rc-agent-deps"
 version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
- "futures",
- "rc-x509-client",
- "rc-x509-proto",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
+ "rc-x509-ffi",
 ]
 
 [[package]]
@@ -2852,7 +2845,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3805,9 +3798,9 @@ checksum = "ebe3170012078772481d436f07d89252ed3334a1173de1ea99247459a2931313"
 
 [[package]]
 name = "rc-crypto"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c506bf81a5d462f7ec5c5faf33dbe1f29588bee12dcc7831a4a6a7307d46a0dd"
+checksum = "7f2c23bc35751833a3a1201a8bd18a832f0088867e74855464fe0c4529d161da"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -3825,9 +3818,9 @@ dependencies = [
 
 [[package]]
 name = "rc-x509-client"
-version = "0.6.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2eb6c275de725352acd4d68a1e08d1a3d143be2429cd450cad010542b8e7f54c"
+checksum = "6dfdadcc10bfad7c82280b5e555517f217a8b966710d235e54ca503b752d72ef"
 dependencies = [
  "futures",
  "hashbrown 0.17.0",
@@ -3845,10 +3838,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "rc-x509-proto"
-version = "0.6.0"
+name = "rc-x509-ffi"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcd5cefcabe5b980b0f14cf257e7ad4ddf448763421238785c34ea60ccf10a25"
+checksum = "d5a440573643a56467848327b922fcdb93b8fe6da9c3e18743cb2cf472b6168d"
+dependencies = [
+ "futures",
+ "rc-x509-client",
+ "rc-x509-proto",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "rc-x509-proto"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9dca1a38881cb9cadbd9eb7ca43f1c09c28d4da95c43f0ca0dd032d5a6264f63"
 dependencies = [
  "bytes",
  "glob",
@@ -3863,9 +3872,9 @@ dependencies = [
 
 [[package]]
 name = "rc-x509-proto-helpers"
-version = "0.1.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0898c77206ebf22547a7c8a055393783e550ed12f53d2874a01be67da187ceb3"
+checksum = "19286aa261e94cea4803d52f052e323a9311d2a41a14ed0b94836bb6634986c8"
 dependencies = [
  "rc-crypto",
  "rc-x509-proto",
@@ -3876,18 +3885,18 @@ dependencies = [
 
 [[package]]
 name = "rc-x509-roots"
-version = "2.0.0"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12c772397b99d96db40310280d44a5acf2909f3a9fb721bf143669cebadb8dda"
+checksum = "cbefdbf1bdbab9542bc1881aae5554fc8efce896987d3bee9f5001ee72d997df"
 dependencies = [
  "rc-crypto",
 ]
 
 [[package]]
 name = "rc-x509-trust"
-version = "0.4.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f472b8f8e97b9d73474aa5cc9e3ddd6507e559595d2f1a5baff8812dbde32be9"
+checksum = "094c07c2dfe028916e130f6b47c6ae8739c73b5e0b56a85b5ff64ed1db7fe281"
 dependencies = [
  "bytes",
  "mini-moka",
@@ -3899,6 +3908,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "valuable",
+ "x509-parser",
 ]
 
 [[package]]
@@ -4115,7 +4125,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4196,7 +4206,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4553,7 +4563,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5091,7 +5101,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5948,7 +5958,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

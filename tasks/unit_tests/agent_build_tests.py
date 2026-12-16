@@ -22,7 +22,7 @@ class TestRCX509BuildInputs(unittest.TestCase):
 
         bazel.assert_called_once_with(
             "run",
-            "@libdd_rc_source//:install_rc_x509_ffi_build_files",
+            "//deps/libdd_rc:install_rc_x509_ffi_build_files",
             "--",
             "--destdir=/src/datadog-agent/dev/rc-x509",
         )

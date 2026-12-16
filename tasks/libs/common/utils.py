@@ -309,8 +309,7 @@ def get_build_flags(
     Build the common value for both ldflags and gcflags, and return an env accordingly.
 
     include_rc_x509 links the Remote Config x509 client's native library, whose
-    header and static archive are staged under get_rc_x509_build_path()'s include/
-    and lib/.
+    static archive is staged under get_rc_x509_build_path()'s lib/.
 
     We need to invoke external processes here so this function need the
     Context object.
@@ -397,9 +396,8 @@ def get_build_flags(
         env['CGO_CFLAGS'] = env['CGO_CFLAGS'] + " -D_WIN32_WINNT=0x0A00"
 
     if include_rc_x509:
-        rc_x509_path = get_rc_x509_build_path()
-        env['CGO_CFLAGS'] += f" -I{os.path.join(rc_x509_path, 'include')}"
-        rc_x509_ldflags = f" -L{os.path.join(rc_x509_path, 'lib')}"
+        # The libdd-rc Go module ships the header, so only the library is staged.
+        rc_x509_ldflags = f" -L{os.path.join(get_rc_x509_build_path(), 'lib')}"
         if target_platform == 'win32':
             # The Rust library needs MinGW's libgcc unwinder, which needs
             # winpthread, and both would otherwise link as DLLs the Agent doesn't
@@ -407,7 +405,7 @@ def get_build_flags(
             # windows-gnu binary. They must follow -lrc_x509_ffi, so they go in
             # -extldflags, which Go appends after every cgo LDFLAGS (CGO_LDFLAGS
             # comes before them). Keep rc_x509_ffi_cc's linkopts in
-            # deps/libdd_rc/libdd_rc.BUILD.bazel in sync.
+            # deps/libdd_rc/BUILD.bazel in sync.
             # TODO(agent-build): drop with the invoke build once the Agent builds with Bazel.
             extldflags += "-static-libgcc -lgcc_eh -l:libpthread.a "
         env['CGO_LDFLAGS'] = env.get('CGO_LDFLAGS', os.environ.get('CGO_LDFLAGS', '')) + rc_x509_ldflags
