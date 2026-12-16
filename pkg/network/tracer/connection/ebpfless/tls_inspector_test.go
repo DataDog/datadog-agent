@@ -532,6 +532,62 @@ func TestTLSInspectorRetransmittedSYNAfterHandshake(t *testing.T) {
 	f.requireTags(tags)
 }
 
+// TestTLSInspectorPreambleThenRetransmittedSYN resends the SYN after a plaintext preamble moved the stream's start:
+// the inspection goes on.
+func TestTLSInspectorPreambleThenRetransmittedSYN(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}) // PostgreSQL SSLRequest
+	f.send(false, []byte("S"))
+	f.packet(true, tlsClientISN, 0, SYN, nil, 0)
+	require.True(t, f.inspecting())
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+}
+
+// TestTLSInspectorHelloBeforePreamble delivers the ClientHello before the plaintext preamble it follows: the preamble
+// moves the stream's start onto the stored hello, which is parsed then, with no further client segment.
+func TestTLSInspectorHelloBeforePreamble(t *testing.T) {
+	client, _ := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+	helloLength, ok := tlstags.RecordLength(client)
+	require.True(t, ok)
+	hello := client[:helloLength]
+	sslRequest := []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.sendAt(true, uint32(len(sslRequest)), hello)
+	f.send(true, sslRequest)
+	f.clientSeq += uint32(len(hello))
+	f.send(false, []byte("S"))
+	const protocolVersion = 70
+	f.send(false, []byte{tlstags.ContentTypeAlert, 0x03, 0x03, 0x00, 0x02, 2, protocolVersion})
+	f.requireTags(tlstags.Tags{
+		OfferedVersions:  tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13,
+		OfferedPQGroups:  expectedPQGroups(t, defaultPQGroups, f.conn.TLSTags.OfferedPQGroups),
+		AlertDescription: protocolVersion,
+	})
+	require.False(t, f.inspecting())
+}
+
+// TestTLSInspectorRetransmissionStraddlingStart sends a segment that repeats the end of a plaintext preamble and
+// carries the ClientHello after it: the repeated bytes are trimmed.
+func TestTLSInspectorRetransmissionStraddlingStart(t *testing.T) {
+	client, _ := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+	sslRequest := []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, sslRequest)
+	f.send(false, []byte("S"))
+	const repeated = 3
+	payload := append(append([]byte(nil), sslRequest[len(sslRequest)-repeated:]...), client...)
+	f.packet(true, f.clientSeq-repeated, f.serverSeq, ACK, payload, len(payload))
+	f.clientSeq += uint32(len(client))
+	require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+}
+
 // TestTLSInspectorReusedTupleLiveInspector starts a TLS connection on the tuple of a short plaintext one whose close
 // was missed while its inspection was still live: the new connection is inspected from its own SYN.
 func TestTLSInspectorReusedTupleLiveInspector(t *testing.T) {
@@ -767,6 +823,33 @@ func TestTLSInspectorLimits(t *testing.T) {
 		f.tcp.CleanupExpiredPendingConns(tlsPlaintextTimeoutNs)
 		require.False(t, f.inspecting(), "a plaintext connection should give its slot back early")
 		require.True(t, idle.inspecting(), "a connection that sent nothing yet keeps the full timeout")
+	})
+
+	t.Run("plaintext-timeout-from-last-segment", func(t *testing.T) {
+		client, _ := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		// an HTTP CONNECT whose proxy answers after the plaintext timeout
+		f.send(true, []byte("CONNECT example.com:443 HTTP/1.1\r\n\r\n"))
+		f.nowNs = tlsPlaintextTimeoutNs + 1
+		f.send(false, []byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+		f.tcp.CleanupExpiredPendingConns(f.nowNs + tlsPlaintextTimeoutNs - 1)
+		require.True(t, f.inspecting(), "the timeout should count from the last plaintext segment")
+		f.send(true, client)
+		require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+
+		other := f.otherFlow(defaultLocalPort + 1)
+		other.nowNs = 0
+		other.handshake()
+		// within the plaintext budget, each segment after the last sweep, the last one under tlsPlaintextTimeoutNs
+		// before the cap
+		for i := range uint64(tlsPlaintextSegments) {
+			other.nowNs = i * (tlsInspectionTimeoutNs - tlsPlaintextTimeoutNs/2) / (tlsPlaintextSegments - 1)
+			other.send(true, []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f})
+		}
+		require.True(t, other.inspecting())
+		f.tcp.CleanupExpiredPendingConns(tlsInspectionTimeoutNs)
+		require.False(t, other.inspecting(), "plaintext segments shouldn't extend the inspection past its cap")
 	})
 
 	t.Run("expired", func(t *testing.T) {

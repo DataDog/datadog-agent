@@ -34,8 +34,8 @@ const (
 	tlsMaxSegments = 64
 	// tlsInspectionTimeoutNs is how long a connection's handshake is inspected before giving up
 	tlsInspectionTimeoutNs = uint64(10 * time.Second)
-	// tlsPlaintextTimeoutNs is how long a connection that sent only plaintext is inspected. A plaintext preamble is
-	// answered within a few round trips, and the ClientHello follows it at once.
+	// tlsPlaintextTimeoutNs is how long a connection that sent only plaintext is inspected after its last plaintext
+	// segment. The ClientHello follows the answer to a plaintext preamble at once.
 	tlsPlaintextTimeoutNs = uint64(2 * time.Second)
 	// tlsCleanupIntervalNs is the least time between two sweeps of the expired inspections when there are too many
 	tlsCleanupIntervalNs = uint64(time.Second)
@@ -80,7 +80,9 @@ func (r *tlsResult) apply(conn *network.ConnectionStats) {
 // tlsStream follows the TLS records at the start of one direction of a connection
 type tlsStream struct {
 	// start is the sequence number of the first TLS record, set from the SYN and moved past any plaintext segment
-	start   uint32
+	start uint32
+	// isn is the initial sequence number of the direction, from its SYN
+	isn     uint32
 	started bool
 	// anchored is set once a segment starting with a TLS record header was seen at start
 	anchored bool
@@ -103,17 +105,19 @@ type tlsInspector struct {
 	sawClientHello     bool
 	sawServerHello     bool
 	createdNs          uint64
+	lastPlaintextNs    uint64
 	segments           int
 	plaintext          int
 }
 
-// expired returns whether the inspection has taken too long at timestampNs
+// expired returns whether the inspection has taken too long at timestampNs: tlsInspectionTimeoutNs since the SYN, or
+// for a connection that sent only plaintext, tlsPlaintextTimeoutNs since its last plaintext segment
 func (i *tlsInspector) expired(timestampNs uint64) bool {
-	timeout := tlsInspectionTimeoutNs
-	if i.plaintext > 0 && !i.outgoing.anchored && !i.incoming.anchored {
-		timeout = tlsPlaintextTimeoutNs
+	if i.createdNs+tlsInspectionTimeoutNs <= timestampNs {
+		return true
 	}
-	return i.createdNs+timeout <= timestampNs
+	return i.plaintext > 0 && !i.outgoing.anchored && !i.incoming.anchored &&
+		i.lastPlaintextNs+tlsPlaintextTimeoutNs <= timestampNs
 }
 
 func (i *tlsInspector) stream(pktType uint8) *tlsStream {
@@ -240,7 +244,7 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 		if inspector != nil && !tcp.ACK {
 			// unless it retransmits the SYN that started the inspection, a SYN starts a new connection on the tuple,
 			// whose predecessor's close was missed
-			if s := inspector.stream(pktType); !s.started || s.start != tcp.Seq+1 {
+			if s := inspector.stream(pktType); !s.started || s.isn != tcp.Seq {
 				delete(t.tlsInspectors, tuple)
 				inspector = nil
 			}
@@ -267,7 +271,7 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 		}
 		s := inspector.stream(pktType)
 		if !s.started {
-			s.start, s.started = tcp.Seq+1, true
+			s.isn, s.start, s.started = tcp.Seq, tcp.Seq+1, true
 			s.prefix.Limit = tlsPrefixLimit
 		}
 		// the payload of a SYN (TCP Fast Open) starts after it
@@ -297,6 +301,7 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 	case !s.anchored && seq == s.start && !isRecordStart(payload):
 		// plaintext before TLS, or not TLS at all, which is most connections: skip copying it
 		inspector.plaintext++
+		inspector.lastPlaintextNs = timestampNs
 		if inspector.plaintext > tlsPlaintextSegments || isPlaintextNoTLS(payload) {
 			s.finish()
 			break
