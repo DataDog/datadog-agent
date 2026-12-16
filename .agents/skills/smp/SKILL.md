@@ -14,7 +14,8 @@ Owner: `@DataDog/single-machine-performance`.
 
 This needs Mise, Git, and SSH access to `ddoghq/claude-marketplace` on the laptop or Workspace.
 Before refreshing, record the installed SMP revision from `plugins.smp.resolved_commit` in `agents.lock`, if available.
-From the checkout root, refresh the shared skills once before the first SMP workflow in each session:
+From the checkout root, refresh shared skills once per session, before handling any SMP or performance request.
+This includes conceptual performance questions.
 
 ```sh
 mise run dotagents install
@@ -34,6 +35,7 @@ Read these installed files directly so the current session can continue without 
 1. `.agents/skills/using-smp/SKILL.md` for capability fit and workflow selection.
 2. `.agents/skills/investigating-datadog-agent-performance/SKILL.md` for Agent experiments or CI results.
 
+If either file is missing, run the skill refresh above before answering.
 Read the selected workflow under `.agents/skills/<skill-name>/SKILL.md` and resolve references relative to that file.
 Follow the shared guidance for run limits. Install the SMP CLI only when the workflow needs it.
 Use the common and datadog-agent skills for this repository.
