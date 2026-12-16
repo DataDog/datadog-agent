@@ -131,6 +131,7 @@ bool Three::init()
     PyConfig_Clear(&_config);
 
     // Set PYTHONPATH
+    bool ok = true;
     if (!_pythonPaths.empty()) {
         char pathchr[] = "path";
         PyObject *path = PySys_GetObject(pathchr); // borrowed
@@ -138,18 +139,21 @@ bool Three::init()
             // sys.path doesn't exist, which should never happen.
             // No exception is set on the interpreter, so no need to handle any.
             setError("could not access sys.path");
+            ok = false;
             goto done;
         }
         for (PyPaths::iterator pit = _pythonPaths.begin(); pit != _pythonPaths.end(); ++pit) {
             PyObject *p = PyUnicode_FromString(pit->c_str());
             if (p == NULL) {
                 setError("could not set pythonPath: " + _fetchPythonError());
+                ok = false;
                 goto done;
             }
             int retval = PyList_Append(path, p);
             Py_XDECREF(p);
             if (retval == -1) {
                 setError("could not append path to pythonPath: " + _fetchPythonError());
+                ok = false;
                 goto done;
             }
         }
@@ -157,20 +161,15 @@ bool Three::init()
 
     if (init_stringutils() != EXIT_SUCCESS) {
         setError("error initializing string utils: " + _fetchPythonError());
+        ok = false;
         goto done;
-    }
-
-    // import the base class
-    _baseClass = _importFrom("datadog_checks.checks", "AgentCheck");
-    if (_baseClass == NULL) {
-        setError("could not import base class: " + std::string(getError()));
     }
 
 done:
     // save thread state and release the GIL
     _threadState = PyEval_SaveThread();
 
-    return _baseClass != NULL;
+    return ok;
 }
 
 /**
@@ -266,6 +265,16 @@ bool Three::getClass(const char *module, RtLoaderPyObject *&pyModule, RtLoaderPy
 {
     PyObject *obj_module = NULL;
     PyObject *obj_class = NULL;
+
+    if (_baseClass == NULL) {
+        _baseClass = _importFrom("datadog_checks.checks", "AgentCheck");
+        if (_baseClass == NULL) {
+            std::ostringstream err;
+            err << "unable to import the base check class: " << getError();
+            setError(err.str());
+            return false;
+        }
+    }
 
     obj_module = PyImport_ImportModule(module);
     if (obj_module == NULL) {
