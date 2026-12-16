@@ -1,4 +1,4 @@
-import re
+import ast
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,15 +14,27 @@ MACOS_TESTS_BUILD = REPO_ROOT / "cmd" / "system-probe" / "BUILD.bazel"
 
 
 def _parse_macos_tests_suite(build_file: Path) -> list[str]:
-    content = build_file.read_text(encoding="utf-8")
-    match = re.search(
-        r'test_suite\s*\([^)]*?name\s*=\s*"macos_tests"[^)]*?tests\s*=\s*\[(.*?)\]',
-        content,
-        re.DOTALL,
-    )
-    if match is None:
-        raise ValueError(f"macos_tests test_suite not found in {build_file}")
-    return re.findall(r'"([^"]+)"', match.group(1))
+    tree = ast.parse(build_file.read_text(encoding="utf-8"), filename=str(build_file))
+    for node in tree.body:
+        if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
+            continue
+        call = node.value
+        if not isinstance(call.func, ast.Name) or call.func.id != "test_suite":
+            continue
+        keywords = {kw.arg: kw.value for kw in call.keywords if kw.arg is not None}
+        name_node = keywords.get("name")
+        if not (isinstance(name_node, ast.Constant) and name_node.value == "macos_tests"):
+            continue
+        tests_node = keywords.get("tests")
+        if not isinstance(tests_node, ast.List):
+            raise ValueError(f"macos_tests tests attribute must be a list literal in {build_file}")
+        labels: list[str] = []
+        for elt in tests_node.elts:
+            if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+                raise ValueError(f"macos_tests contains non-string entry in {build_file}")
+            labels.append(elt.value)
+        return labels
+    raise ValueError(f"macos_tests test_suite not found in {build_file}")
 
 
 class TestMacosTestsDriftGuard(unittest.TestCase):
@@ -65,6 +77,18 @@ class TestMacosTestsDriftGuard(unittest.TestCase):
                     f"//go:build {expr}\n\npackage {pkg_name}\n",
                     encoding="utf-8",
                 )
+            # Negative control: commented-out labels inside tests = [...] must be excluded
+            commented_build = root / "BUILD.commented.bazel"
+            commented_build.write_text(
+                'test_suite(\n'
+                '    name = "macos_tests",\n'
+                '    tests = [\n'
+                '        "//pkg/network/foo:foo_test",\n'
+                '        # "//cmd/system-probe/api:api_test",\n'
+                '    ],\n'
+                ')\n',
+                encoding="utf-8",
+            )
             # Negative control: missing macos_tests block fails closed
             bad_build = root / "BUILD.bazel"
             bad_build.write_text('go_library(name = "empty")\n', encoding="utf-8")
@@ -76,6 +100,10 @@ class TestMacosTestsDriftGuard(unittest.TestCase):
                     "//pkg/network/archpkg:archpkg_test",
                     "//pkg/network/foo:foo_test",
                 ],
+            )
+            self.assertEqual(
+                _parse_macos_tests_suite(commented_build),
+                ["//pkg/network/foo:foo_test"],
             )
             with self.assertRaises(ValueError):
                 _parse_macos_tests_suite(bad_build)
@@ -130,9 +158,9 @@ class TestSystemProbeTestMacos(unittest.TestCase):
         system_probe.test(
             ctx,
             packages="./pkg/network/dns ./pkg/network/filter/...",
-            run="TestServers",
+            run="^TestParseDNSServers$",
             failfast=True,
-            timeout="2m",
+            timeout=" 2m ",
             extra_arguments="-short --count=1",
             bazel_args="--config=gorace --test_output=streamed",
         )
@@ -141,7 +169,7 @@ class TestSystemProbeTestMacos(unittest.TestCase):
             "test",
             "--test_output=errors",
             "--build_tests_only",
-            "--test_arg=-test.run=TestServers",
+            "--test_arg=-test.run=^TestParseDNSServers$",
             "--test_arg=-test.failfast",
             "--notest_keep_going",
             "--test_arg=-test.timeout=2m",
@@ -187,6 +215,10 @@ class TestSystemProbeTestMacos(unittest.TestCase):
             system_probe.test(ctx, bundle_ebpf=True)
         with self.assertRaises(Exit):
             system_probe.test(ctx, packages="   ")
+        with self.assertRaises(Exit):
+            system_probe.test(ctx, timeout="")
+        with self.assertRaises(Exit):
+            system_probe.test(ctx, timeout="   ")
         mock_bazel.assert_not_called()
 
 
@@ -279,7 +311,7 @@ class TestSystemProbeTestKmtDelegation(unittest.TestCase):
             packages="./pkg/ebpf ./pkg/network/dns",
             run="TestLockRanges",
             failfast=True,
-            timeout="5m",
+            timeout=" 2m ",
             extra_arguments="-short --count=1",
         )
 
@@ -290,7 +322,7 @@ class TestSystemProbeTestKmtDelegation(unittest.TestCase):
             alien_vms=None,
             packages="./pkg/ebpf,./pkg/network/dns",
             run="TestLockRanges",
-            test_extra_arguments="-test.short -test.count=1 -test.failfast -test.timeout=5m",
+            test_extra_arguments="-test.short -test.count=1 -test.failfast -test.timeout=2m",
         )
 
     @patch("tasks.kmt.test")
@@ -327,6 +359,8 @@ class TestSystemProbeTestKmtDelegation(unittest.TestCase):
             {"kmt_vms": "vm1", "functional": True},
             {"kmt_vms": "vm1", "bazel_args": "--config=gorace"},
             {"kmt_vms": "vm1", "packages": "   "},
+            {"kmt_vms": "vm1", "timeout": ""},
+            {"kmt_vms": "vm1", "timeout": "   "},
             {"kmt_vms": "vm1", "timeout": "not-a-duration"},
         ]
         for kwargs in bad_calls:

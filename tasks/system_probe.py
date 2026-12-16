@@ -508,9 +508,10 @@ def _test_macos(
         bazel_flags.append(f"--test_arg=-test.run={run}")
     if failfast:
         bazel_flags.extend(["--test_arg=-test.failfast", "--notest_keep_going"])
-    if timeout:
-        seconds = _go_duration_seconds(timeout)
-        bazel_flags.extend([f"--test_arg=-test.timeout={timeout}", f"--test_timeout={seconds}"])
+    if timeout is not None:
+        normalized_timeout = timeout.strip()
+        seconds = _go_duration_seconds(normalized_timeout)
+        bazel_flags.extend([f"--test_arg=-test.timeout={normalized_timeout}", f"--test_timeout={seconds}"])
     for flag in _test_binary_flags(extra_arguments):
         bazel_flags.append(f"--test_arg={flag}")
     if functional:
@@ -567,9 +568,10 @@ def _test_on_kmt(
     extra = _test_binary_flags(extra_arguments)
     if failfast:
         extra.append("-test.failfast")
-    if timeout:
-        _go_duration_seconds(timeout)
-        extra.append(f"-test.timeout={timeout}")
+    if timeout is not None:
+        normalized_timeout = timeout.strip()
+        _go_duration_seconds(normalized_timeout)
+        extra.append(f"-test.timeout={normalized_timeout}")
 
     from tasks import kmt  # tasks/kmt.py imports tasks.system_probe at module level
 
