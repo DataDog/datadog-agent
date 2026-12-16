@@ -192,28 +192,52 @@ disable_auto_start() {
         return 2
     fi
 }
-# The staged catalog only holds YAML, so a writable directory is enough. It need not allow exec.
+# Shipped down markers only write YAML, so a writable directory is enough. It need not allow exec.
 stage_writable() {
     local probe="$1/.procmgr-write-probe"
     printf '' >"$probe" 2>/dev/null && rm -f "$probe" 2>/dev/null
 }
+# Custom services run the scripts copied into the staged directory and may drop privileges, so the
+# directory must allow exec and search. Shipped down markers only write YAML, so writable is enough.
+stage_for_configs() {
+    if [[ ${#custom_services[@]} -eq 0 ]]; then
+        stage_writable "$1"
+        return
+    fi
+    stage_executes "$1" && chmod 0755 -- "$1" 2>/dev/null
+}
+is_valid_process_name() {
+    local LC_ALL=C
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && ${#1} -le 250 ]]
+}
 
+custom_services=()
 shipped_down=()
 if [[ -d /etc/services.d ]]; then
     for service_dir in /etc/services.d/*; do
         [[ -d "$service_dir" ]] || continue
         service_name=${service_dir##*/}
-        [[ "$service_name" != *[[:space:]]* && "$shipped_s6_services" == *" $service_name "* && -e "$service_dir/down" ]] || continue
-        if [[ "$service_name" == agent ]]; then
-            echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
-        else
-            shipped_down+=("$service_name")
+        if [[ "$service_name" != *[[:space:]]* && "$shipped_s6_services" == *" $service_name "* ]]; then
+            if [[ -e "$service_dir/down" ]]; then
+                if [[ "$service_name" == agent ]]; then
+                    echo "ignoring /etc/services.d/agent/down: the core Agent always starts" >&2
+                else
+                    shipped_down+=("$service_name")
+                fi
+            fi
+            continue
         fi
+        [[ -f "$service_dir/run" ]] || continue
+        if ! is_valid_process_name "$service_name"; then
+            echo "skipping /etc/services.d/$service_name: the name cannot be a process name" >&2
+            continue
+        fi
+        custom_services+=("$service_name")
     done
 fi
 
 export DD_PM_CONFIG_DIR=/opt/datadog-agent/processes.d/aio
-if [[ ${#shipped_down[@]} -gt 0 ]]; then
+if [[ ${#custom_services[@]} -gt 0 || ${#shipped_down[@]} -gt 0 ]]; then
     processes_dir=
     # dd-procmgrd reads this directory until it exits, since a restart or reload re-reads the
     # catalog. Every launch therefore gets its own mktemp directory, so containers sharing a
@@ -238,8 +262,9 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
         fi
         candidate=$candidate_abs
         cleanup_dir=$candidate
-        # mktemp creates the directory 0700; dd-procmgrd is exec'd under the same UID.
-        if stage_writable "$candidate"; then
+        # mktemp creates the directory 0700. dd-procmgrd is exec'd under the same UID, and custom
+        # services that drop privileges get a 0755 directory from stage_for_configs.
+        if stage_for_configs "$candidate"; then
             processes_dir=$candidate
             break
         fi
@@ -247,14 +272,19 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
         cleanup_dir=""
     done
     if [[ -z "$processes_dir" ]]; then
-        echo "cannot stage /etc/services.d overrides: no writable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+        if [[ ${#custom_services[@]} -gt 0 ]]; then
+            echo "cannot stage /etc/services.d overrides: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+        else
+            echo "cannot stage /etc/services.d overrides: no writable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2
+        fi
         exit 1
     fi
     # load_configs reads .yaml and .yml. An unmatched *.yml is the literal pattern, and cp
     # would abort startup on the shipped catalog, which has no .yml file.
     for catalog_yaml in /opt/datadog-agent/processes.d/aio/*.yaml /opt/datadog-agent/processes.d/aio/*.yml; do
         [[ -f "$catalog_yaml" ]] || continue
-        cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}"
+        (umask 077 && cp -L -- "$catalog_yaml" "$processes_dir/${catalog_yaml##*/}")
+        chmod 0600 -- "$processes_dir/${catalog_yaml##*/}"
     done
     for shipped in "${shipped_down[@]}"; do
         read -r -a catalog_stems <<<"$(shipped_catalog_stems "$shipped")"
@@ -282,6 +312,95 @@ if [[ ${#shipped_down[@]} -gt 0 ]]; then
             fi
         done
     done
+    if [[ ${#custom_services[@]} -gt 0 ]]; then
+        mkdir -m 0755 "$processes_dir/services"
+        for service_name in "${custom_services[@]}"; do
+            service_dir=/etc/services.d/$service_name
+            if [[ -e "$processes_dir/$service_name.yaml" || -e "$processes_dir/$service_name.yml" ]]; then
+                echo "skipping /etc/services.d/$service_name: $service_name is already a catalog process" >&2
+                continue
+            fi
+            # Stage in a private 0700 directory and check the copy, not the source: the source tree can
+            # change while it is read, so only the copy is trusted. Nothing is reachable by other users
+            # until the copy passes the checks and its permissions are set.
+            private_dir=$(mktemp -d "$processes_dir/services/.stage.XXXXXX" 2>/dev/null) || {
+                echo "skipping /etc/services.d/$service_name: cannot create a private staging directory" >&2
+                continue
+            }
+            stage="$private_dir/$service_name"
+            # Links inside the service are kept as links, so one pointing at a large or stalled tree is
+            # not copied. -H still follows a service directory that is itself a link. run is replaced by
+            # a dereferenced copy, so chmod 0755 never reaches the source.
+            if ! cp -RH --preserve=mode -- "$service_dir" "$stage" || ! chmod -R u+rwX -- "$stage" \
+                || ! rm -f "$stage/run" || ! cp -L --preserve=mode -- "$service_dir/run" "$stage/run"; then
+                echo "skipping /etc/services.d/$service_name: copy failed" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            # Check the copy. Entries other users cannot read (or search, for a directory) must not be
+            # exposed, so the service is skipped. A find that cannot inspect the copy skips only this service.
+            if ! unreadable=$(find -H "$stage" ! -type l \( \( -type d ! -perm -005 \) -o \( ! -type d ! -perm -004 \) \) -print -quit 2>/dev/null); then
+                echo "skipping /etc/services.d/$service_name: cannot inspect its entries" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            if [[ -z "$unreadable" ]] && ! unreadable=$(find -L "$stage/run" -maxdepth 0 ! -perm -004 2>/dev/null); then
+                echo "skipping /etc/services.d/$service_name: cannot inspect its run file" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            if [[ -n "$unreadable" ]]; then
+                echo "skipping /etc/services.d/$service_name: ${unreadable#"$private_dir/"} lacks the required permissions for other users (files must be readable; directories must be readable and searchable)" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            # go+rX adds group read (a service in group root needs it) and execute for owner-executable
+            # helpers such as mode 0744. go-w removes group and other write, which the source may have
+            # granted (for example 0777): otherwise an unprivileged process could replace the staged run
+            # that the supervisor executes as root. ug-s strips setuid and setgid. The tree leaves the
+            # private directory only after all of this.
+            if ! chmod -R u+rwX,go+rX,go-w,ug-s -- "$stage" || ! chmod 0755 -- "$stage/run"; then
+                echo "skipping /etc/services.d/$service_name: could not secure the staged copy" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            if ! mv -T -- "$stage" "$processes_dir/services/$service_name"; then
+                echo "skipping /etc/services.d/$service_name: could not publish the staged copy" >&2
+                remove_tree "$private_dir" 2>/dev/null || true
+                continue
+            fi
+            rmdir -- "$private_dir" 2>/dev/null || true
+            # Read the flags from the staged copy, never from the source, which can change after the copy.
+            stage="$processes_dir/services/$service_name"
+            auto_start=true
+            if [[ -e "$stage/down" ]]; then
+                auto_start=false
+            fi
+            if [[ -f "$stage/finish" ]]; then
+                echo "/etc/services.d/$service_name/finish is not run. ENTRYPOINT=s6-all-in-one runs it." >&2
+            fi
+            printf '===== ADDING custom service /etc/services.d/%s =====\n' "$service_name"
+            # The escaped placeholders stay literal in the file. dd-procmgrd expands them at spawn.
+            (
+                umask 077
+                cat >"$processes_dir/$service_name.yaml" <<EOF
+description: Custom service /etc/services.d/$service_name
+command: '\${DD_PM_CONFIG_DIR}/services/$service_name/run'
+working_dir: '\${DD_PM_CONFIG_DIR}/services/$service_name'
+auto_start: $auto_start
+restart: always
+restart_sec: 1
+restart_max_delay_sec: 1
+start_limit_interval_sec: 0
+stdout: inherit
+stderr: inherit
+env:
+  S6_KEEP_ENV: "1"
+EOF
+            )
+            chmod 0600 -- "$processes_dir/$service_name.yaml"
+        done
+    fi
     export DD_PM_CONFIG_DIR=$processes_dir
 fi
 # The image VOLUME keeps this directory writable under Docker --read-only.

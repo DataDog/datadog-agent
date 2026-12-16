@@ -37,6 +37,7 @@ image_index(
         "@rules_go//go/toolchain:linux_amd64",
         "@rules_go//go/toolchain:linux_arm64",
     ],
+    visibility = ["//test/fakeintake/version:__pkg__"],
 )
 
 image_push(

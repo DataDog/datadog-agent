@@ -63,6 +63,21 @@ pub fn shell_cmd() -> (&'static str, &'static str) {
     ("cmd.exe", "/C")
 }
 
+#[cfg(unix)]
+pub fn make_fifo(path: &std::path::Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a NUL-terminated path and outlives the call.
+    let rc = unsafe { nix::libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(
+        rc,
+        0,
+        "mkfifo {}: {}",
+        path.display(),
+        std::io::Error::last_os_error()
+    );
+}
+
 /// Build an `ExitStatus` with the given exit code.
 pub fn exit_status(code: i32) -> std::process::ExitStatus {
     let (sh, flag) = shell_cmd();

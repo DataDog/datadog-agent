@@ -486,3 +486,49 @@ func normalCDFUpper(z float64) float64 {
 	phi := math.Exp(-z*z/2) / math.Sqrt(2*math.Pi)
 	return phi * (b1*t + b2*t2 + b3*t3 + b4*t4 + b5*t5)
 }
+
+// localizeChangepointCUSUM refines a detected split index in [minPre, len(values)-minPost]
+// via capped CUSUM around preMedian + dir*departureThresh. Used by ScanMW and ScanWelch.
+func localizeChangepointCUSUM(values []float64, minPre, minPost int, preMedian, postMedian, departureThresh float64) int {
+	if departureThresh <= 0 {
+		return minPre
+	}
+	dir := 1.0
+	if postMedian < preMedian {
+		dir = -1.0
+	}
+	tau := preMedian + dir*departureThresh
+	maxK := len(values) - minPost
+	if minPre < 1 {
+		minPre = 1
+	}
+	if maxK <= minPre {
+		return minPre
+	}
+
+	score := func(v float64) float64 {
+		d := (v - tau) * dir
+		if d > departureThresh {
+			return departureThresh
+		}
+		if d < -departureThresh {
+			return -departureThresh
+		}
+		return d
+	}
+
+	var prefix float64
+	for i := 0; i < minPre; i++ {
+		prefix += score(values[i])
+	}
+	bestSum := prefix
+	bestIdx := minPre
+	for k := minPre + 1; k <= maxK; k++ {
+		prefix += score(values[k-1])
+		if prefix <= bestSum {
+			bestSum = prefix
+			bestIdx = k
+		}
+	}
+	return bestIdx
+}
