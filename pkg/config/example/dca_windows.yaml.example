@@ -1500,6 +1500,14 @@ api_key:
 #
 #   auto_instrumentation:
 
+#     # @param excluded_containers - list of strings - optional - default: []
+#     # @env DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS - comma-separated list of strings - optional - default: []
+#     # Additional container names to exclude from APM library and tracing configuration injection.
+#     # Names are exact matches. The built-in istio-proxy exclusion always applies.
+#     # Agent connection settings, socket mounts, and standard tags are unaffected.
+#
+#     excluded_containers: ["envoy", "log-router"]
+
 #     # @param init_resources - custom object - optional
 #     # CPU and Memory resources of the init containers.
 #
