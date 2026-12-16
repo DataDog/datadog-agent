@@ -104,8 +104,6 @@ jobs:
           # The first tidy does not always clean everything, so run it twice
           dda inv -- -e tidy
           dda inv -- -e tidy
-          # Delete new empty go.sum files
-          git ls-files --others --exclude-standard -- '*go.sum' | while read -r f; do [ -s "$f" ] || rm "$f"; done
           # Release branches never change the fakeintake image version
           if [ "$BASE" = main ]; then bazel run //test/fakeintake/version:write_version; fi
           git checkout -- MODULE.bazel.lock
