@@ -32,7 +32,6 @@ import (
 	dimage "github.com/moby/moby/api/types/image"
 	dclient "github.com/moby/moby/client"
 	"github.com/opencontainers/go-digest"
-	"github.com/opencontainers/image-spec/identity"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/samber/lo"
 
@@ -287,7 +286,7 @@ func (c *Collector) ScanContainerdImageFromSnapshotter(ctx context.Context, imgM
 	report, err := c.scanOverlayFS(ctx, lo.Map(layers, func(l ftypes.LayerPath, _ int) string { return l.Path }), &fakeContainerdContainer{
 		image:         fanalImage,
 		fakeContainer: newFakeContainer(layers, imgMeta),
-	}, imgMeta, scanOptions)
+	}, imgMeta, scanOptions, containerdOpaqueDirs)
 
 	return report, err
 }
@@ -365,18 +364,6 @@ func extractLayersFromOverlayFSMounts(mounts []mount.Mount) []string {
 		}
 	}
 	return layers
-}
-
-// computeChainIDs returns the chainID at each level of diffIDs, in
-// image-config (bottom-up) order. It copies first because
-// identity.ChainIDs mutates its argument in place.
-func computeChainIDs(diffIDs []digest.Digest) []digest.Digest {
-	if len(diffIDs) == 0 {
-		return nil
-	}
-	out := slices.Clone(diffIDs)
-	identity.ChainIDs(out)
-	return out
 }
 
 // snapshotterStat is the slice of snapshots.Snapshotter we use, kept

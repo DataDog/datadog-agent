@@ -24,6 +24,7 @@ import (
 func main() {
 	var fast bool
 	var analyzers []string
+	var usageIndex bool
 
 	var cpuprofile string
 	var closers []io.Closer
@@ -35,6 +36,7 @@ func main() {
 	rootCmd.PersistentFlags().BoolVar(&fast, "fast", false, "use fast mode")
 	rootCmd.PersistentFlags().StringSliceVar(&analyzers, "analyzers", nil, "analyzers to use")
 	rootCmd.PersistentFlags().StringVar(&cpuprofile, "cpuprofile", "", "write cpu profile to file")
+	rootCmd.PersistentFlags().BoolVar(&usageIndex, "usage-index", false, "build the usage index of the SBOM and print its size on stderr")
 	rootCmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
 		if cpuprofile != "" {
 			f, err := os.Create(cpuprofile)
@@ -65,11 +67,12 @@ func main() {
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			path := args[0]
-			return runScanFS(path, analyzers, fast)
+			return runScanFS(path, analyzers, fast, usageIndex)
 		},
 	}
 	rootCmd.AddCommand(fsCmd)
 
+	var dockerStrategy string
 	var dockerCmd = &cobra.Command{
 		Use:  "docker",
 		Args: cobra.MinimumNArgs(1),
@@ -79,9 +82,10 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return runScanDocker(imageMeta, analyzers, fast)
+			return runScanDocker(imageMeta, analyzers, fast, dockerStrategy, usageIndex)
 		},
 	}
+	dockerCmd.Flags().StringVar(&dockerStrategy, "strategy", "image", "strategy to use (overlayfs or image)")
 	rootCmd.AddCommand(dockerCmd)
 
 	var containerdStrategy string
@@ -94,7 +98,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return runScanContainerd(imageMeta, analyzers, fast, containerdStrategy)
+			return runScanContainerd(imageMeta, analyzers, fast, containerdStrategy, usageIndex)
 		},
 	}
 	containerdCmd.Flags().StringVar(&containerdStrategy, "strategy", "image", "strategy to use (overlayfs or image)")
@@ -109,7 +113,7 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return runScanCrio(imageMeta, analyzers, fast)
+			return runScanCrio(imageMeta, analyzers, fast, usageIndex)
 		},
 	}
 	rootCmd.AddCommand(crioCmd)
@@ -126,7 +130,7 @@ func unmarshalImageMetadata(metaPath string) (*workloadmeta.ContainerImageMetada
 
 	var metaContent []byte
 	if strings.HasPrefix(metaPath, "@") {
-		content, err := os.ReadFile(metaPath)
+		content, err := os.ReadFile(strings.TrimPrefix(metaPath, "@"))
 		if err != nil {
 			return nil, fmt.Errorf("error reading image metadata: %w", err)
 		}

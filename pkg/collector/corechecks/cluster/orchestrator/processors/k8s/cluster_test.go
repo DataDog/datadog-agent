@@ -116,10 +116,11 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 
 	// Create processor and process nodes
 	processor := NewClusterProcessor()
-	result, processed, err := processor.Process(ctx, []*corev1.Node{node1, node2, node3})
+	result, listed, processed, err := processor.Process(ctx, []*corev1.Node{node1, node2, node3})
 
 	// Assertions
 	require.NoError(t, err)
+	assert.Equal(t, 1, listed)
 	assert.Equal(t, 1, processed)
 	assert.Len(t, result.MetadataMessages, 1)
 	assert.Len(t, result.ManifestMessages, 1)
@@ -226,9 +227,10 @@ func TestClusterProcessor_ExtendedResources(t *testing.T) {
 	}
 
 	processor := NewClusterProcessor()
-	result, processed, err := processor.Process(ctx, []*corev1.Node{node})
+	result, listed, processed, err := processor.Process(ctx, []*corev1.Node{node})
 
 	require.NoError(t, err)
+	assert.Equal(t, 1, listed)
 	assert.Equal(t, 1, processed)
 
 	metaMsg := result.MetadataMessages[0].(*model.CollectorCluster)

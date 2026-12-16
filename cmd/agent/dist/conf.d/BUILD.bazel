@@ -93,3 +93,9 @@ pkg_filegroup(
     prefix = conf_dir(),
     visibility = ["//packages:__subpackages__"],
 )
+
+filegroup(
+    name = "win32_event_log_profiles",
+    srcs = glob(["win32_event_log.d/profiles/*.yaml.example"]),
+    visibility = ["//comp/checks/windowseventlog/impl/check:__pkg__"],
+)

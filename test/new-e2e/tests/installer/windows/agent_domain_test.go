@@ -14,6 +14,7 @@ import (
 	scenwin "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2/windows"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -103,7 +104,7 @@ func (s *testAgentUpgradeOnDCSuite) TestUpgradeAgentPackage() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -196,11 +197,11 @@ func (s *testUpgradeWithMissingPasswordSuite) TestUpgradeWithMissingPassword() {
 	// before the background worker stops any services.
 	// This should allow the daemon to return the error to the user, too.
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().ErrorContains(err, "the Agent user password is not available. The password is required for domain accounts. Please reinstall the Agent with the password provided")
 		// I'm not sure if backend sends stop-experiment here, but if it does
 		// we want to make sure we assert it's a no-op.
-		_, err = s.Installer().StopExperiment(consts.AgentPackage)
+		err = s.Daemon().StopExperiment(consts.AgentPackage)
 		s.Require().NoError(err)
 		s.assertSuccessfulAgentStopExperiment(secondVersion.PackageVersion())
 	})
@@ -242,7 +243,7 @@ func (s *testUpgradeWithMissingPasswordSuite) createStableAgentWithVersion(versi
 	agent, err := NewAgentVersionManager(
 		version,
 		versionPackage,
-		TestPackageConfig{},
+		packages.Package{},
 		previousMSI,
 	)
 	s.Require().NoError(err, "Stable agent version was in an incorrect format")
@@ -287,7 +288,7 @@ func (s *testAgentUpgradesAfterDCPromotionSuite) TestUpgradeAfterDCPromotion() {
 	// start experiment
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 }
