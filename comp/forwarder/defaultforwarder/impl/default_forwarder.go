@@ -336,55 +336,21 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 		log.Infof("Retry queue storage on disk is disabled because the feature is unavailable for this process.")
 	}
 
-	flushToDiskMemRatio := config.GetFloat64("forwarder_flush_to_disk_mem_ratio")
-
 	for domain, resolver := range options.DomainResolvers {
 		domain, _ := utils.AddAgentVersionToDomain(domain, "app")
 		resolver.SetBaseDomain(domain)
 
 		if !resolver.IsUsable() {
 			log.Errorf("No API keys for domain '%s', dropping domain ", domain)
-		} else {
-			var domainFolderPath string
-			var err error
-			if optionalRemovalPolicy != nil {
-				domainFolderPath, err = optionalRemovalPolicy.RegisterDomain(domain)
-				if err != nil {
-					log.Errorf("Retry queue storage on disk disabled. Cannot register the domain '%v': %v", domain, err)
-				}
-			}
+			continue
+		}
 
-			pointCountTelemetry := retry.NewPointCountTelemetry(domain)
-			transactionContainer := retry.BuildTransactionRetryQueue(
-				log,
-				options.RetryQueuePayloadsTotalMaxSize,
-				flushToDiskMemRatio,
-				domainFolderPath,
-				diskUsageLimit,
-				resolver,
-				pointCountTelemetry)
-			f.domainResolvers[domain] = resolver
-			domainConcurrency := concurrency.newDomain(domain)
-			if resolver.IsLocal() {
-				domainConcurrency = newLocalConcurrencyDomainFromConfig(config, log)
-			}
-			fwd := newDomainForwarder(
-				config,
-				log,
-				options.Secrets,
-				domain,
-				resolver.IsMRF(),
-				resolver.IsLocal(),
-				transactionContainer,
-				domainConcurrency,
-				options.ConnectionResetInterval,
-				pointCountTelemetry,
-				options.transport)
-			f.domainForwarders[domain] = fwd
-			// Register all alternate domains for each forwarder
-			for _, v := range resolver.GetAlternateDomains() {
-				f.domainForwarders[v] = fwd
-			}
+		f.domainResolvers[domain] = resolver
+		f.domainForwarders[domain] = f.buildDomainForwarder(domain, resolver, options, concurrency, optionalRemovalPolicy, diskUsageLimit)
+		// Each alternate destination gets its own forwarder, so that it has its own
+		// workers and retry queue.
+		for _, alt := range resolver.GetAlternateDomains() {
+			f.domainForwarders[alt] = f.buildDomainForwarder(alt, resolver, options, concurrency, optionalRemovalPolicy, diskUsageLimit)
 		}
 	}
 
@@ -406,6 +372,52 @@ func NewDefaultForwarder(config config.Component, log log.Component, options *Op
 	}
 
 	return f
+}
+
+// buildDomainForwarder creates the forwarder that sends to domain, with its own retry queue,
+// concurrency domain and, when removalPolicy is set, retry folder on disk.
+func (f *DefaultForwarder) buildDomainForwarder(
+	domain string,
+	resolver pkgresolver.DomainResolver,
+	options *Options,
+	concurrency concurrencyPolicy,
+	removalPolicy *retry.FileRemovalPolicy,
+	diskUsageLimit *retry.DiskUsageLimit,
+) *domainForwarder {
+	var domainFolderPath string
+	if removalPolicy != nil {
+		var err error
+		domainFolderPath, err = removalPolicy.RegisterDomain(domain)
+		if err != nil {
+			f.log.Errorf("Retry queue storage on disk disabled. Cannot register the domain '%v': %v", domain, err)
+		}
+	}
+
+	pointCountTelemetry := retry.NewPointCountTelemetry(domain)
+	transactionContainer := retry.BuildTransactionRetryQueue(
+		f.log,
+		options.RetryQueuePayloadsTotalMaxSize,
+		f.config.GetFloat64("forwarder_flush_to_disk_mem_ratio"),
+		domainFolderPath,
+		diskUsageLimit,
+		resolver,
+		pointCountTelemetry)
+	domainConcurrency := concurrency.newDomain(domain)
+	if resolver.IsLocal() {
+		domainConcurrency = newLocalConcurrencyDomainFromConfig(f.config, f.log)
+	}
+	return newDomainForwarder(
+		f.config,
+		f.log,
+		options.Secrets,
+		domain,
+		resolver.IsMRF(),
+		resolver.IsLocal(),
+		transactionContainer,
+		domainConcurrency,
+		options.ConnectionResetInterval,
+		pointCountTelemetry,
+		options.transport)
 }
 
 func getAgentName(options *Options) string {

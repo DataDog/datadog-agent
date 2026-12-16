@@ -378,6 +378,76 @@ func TestCreateHTTPTransactionsWithOverrides(t *testing.T) {
 	assert.Equal(t, transactions[0].Domain, "observability_pipelines_worker.tld")
 }
 
+func TestMetricsToVectorHaveOwnDomainForwarder(t *testing.T) {
+	const vectorURL = "http://opw.test.invalid"
+	mockConfig := mock.New(t)
+	log := logmock.New(t)
+	r, err := resolver.NewDomainResolverWithMetricToVector(testDomain, []configUtils.APIKeys{configUtils.NewAPIKeys("path", "api-key-1")}, vectorURL)
+	require.NoError(t, err)
+	options := NewOptionsWithResolvers(mockConfig, log, map[string]resolver.DomainResolver{testDomain: r})
+	options.Secrets = secretsmock.New(t)
+	f := NewDefaultForwarder(mockConfig, log, options)
+
+	require.Len(t, f.domainForwarders, 2)
+	main, vector := f.domainForwarders[testVersionDomain], f.domainForwarders[vectorURL]
+	require.NotNil(t, main)
+	require.NotNil(t, vector)
+	assert.NotSame(t, main, vector)
+	assert.Equal(t, testVersionDomain, main.domain)
+	assert.Equal(t, vectorURL, vector.domain)
+	assert.Len(t, f.GetDomainResolvers(), 1)
+}
+
+func TestUnresponsiveVectorDoesNotBlockDatadog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const vectorURL = "http://opw.test.invalid"
+		release := make(chan struct{})
+		vectorReached := make(chan struct{}, 1)
+		datadogReceived := make(chan string, 1)
+
+		transport := handlerTransport(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Host == "opw.test.invalid" {
+				vectorReached <- struct{}{}
+				<-release
+			} else {
+				datadogReceived <- r.URL.Path
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+
+		mockConfig := mock.New(t)
+		mockConfig.SetInTest("forwarder_max_concurrent_requests", 1)
+		log := logmock.New(t)
+		r, err := resolver.NewDomainResolverWithMetricToVector(testDomain, []configUtils.APIKeys{configUtils.NewAPIKeys("path", "api-key-1")}, vectorURL)
+		require.NoError(t, err)
+		options := NewOptionsWithResolvers(mockConfig, log, map[string]resolver.DomainResolver{testDomain: r})
+		options.DisableAPIKeyChecking = true
+		options.Secrets = secretsmock.New(t)
+		options.transport = transport
+		f := NewDefaultForwarder(mockConfig, log, options)
+		require.Equal(t, 1, f.NumberOfWorkers)
+
+		require.NoError(t, f.Start())
+		defer f.Stop()
+		defer close(release)
+
+		series := []byte("series")
+		require.NoError(t, f.SubmitSeries(transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&series}), http.Header{}))
+		<-vectorReached
+
+		metadata := []byte("metadata")
+		require.NoError(t, f.SubmitMetadata(transaction.NewBytesPayloadsWithoutMetaData([]*[]byte{&metadata}), http.Header{}))
+		synctest.Wait()
+
+		select {
+		case path := <-datadogReceived:
+			assert.Equal(t, endpoints.V1MetadataEndpoint.Route, path)
+		default:
+			require.Fail(t, "metadata was not delivered to Datadog while the vector request was in flight")
+		}
+	})
+}
+
 func TestArbitraryTagsHTTPHeader(t *testing.T) {
 	mockConfig := mock.New(t)
 	mockConfig.SetInTest("allow_arbitrary_tags", true)
