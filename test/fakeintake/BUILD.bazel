@@ -1,9 +1,13 @@
+load("@bazel_lib//lib:write_source_files.bzl", "write_source_file")
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_go//go:def.bzl", "go_library")
 load("@rules_img//img:image.bzl", "image_index", "image_manifest")
 load("@rules_img//img:layer.bzl", "file_metadata", "image_layer")
 load("@rules_img//img:load.bzl", "image_load")
 load("@rules_img//img:push.bzl", "image_push")
 load("@rules_img_images.bzl", "image")
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load(":defs.bzl", "config_neutral_filegroup")
 
 go_library(
     name = "fakeintake",
@@ -37,7 +41,13 @@ image_index(
         "@rules_go//go/toolchain:linux_amd64",
         "@rules_go//go/toolchain:linux_arm64",
     ],
-    visibility = ["//test/fakeintake/version:__pkg__"],
+)
+
+config_neutral_filegroup(
+    name = "image_digest",
+    srcs = [":image"],
+    output_group = "digest",
+    visibility = ["//test/e2e-framework/components/datadog/fakeintake:__pkg__"],
 )
 
 image_push(
@@ -51,4 +61,38 @@ image_load(
     name = "load",
     image = ":image",
     tag = "localhost/fakeintake:local",
+)
+
+genquery(
+    name = "query_source_files",
+    expression = 'kind("source file", deps(//test/fakeintake:image) + deps(//test/fakeintake/client))',
+    opts = ["--output=package"],
+    scope = [
+        ":image",
+        "//test/fakeintake/client",
+    ],
+)
+
+py_binary(
+    name = "gitlab_source_paths",
+    srcs = ["gitlab_source_paths.py"],
+    visibility = ["//visibility:private"],
+)
+
+run_binary(
+    name = "gen_gitlab_source_paths",
+    srcs = [":query_source_files"],
+    outs = ["gitlab_source_paths.gen.yaml"],
+    args = [
+        "$(execpath :query_source_files)",
+        "$(execpath gitlab_source_paths.gen.yaml)",
+    ],
+    tool = ":gitlab_source_paths",
+)
+
+write_source_file(
+    name = "write_gitlab_source_paths",
+    in_file = ":gen_gitlab_source_paths",
+    out_file = "gitlab_source_paths.yaml",
+    visibility = ["//visibility:public"],
 )

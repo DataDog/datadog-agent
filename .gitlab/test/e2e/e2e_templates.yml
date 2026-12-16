@@ -141,13 +141,11 @@
       annotations:
         - $EXTERNAL_LINKS_PATH
 
-# Wait for the fakeintake image to publish (v<sha> on PRs, pinned tag on main).
-# Both optional: absent on non-fakeintake pipelines. Reference from every e2e
+# Wait for the fakeintake image to publish (if missing from the registries).
+# Optional: absent on light pipelines. Reference from every e2e
 # needs block (directly or via .needs_new_e2e_template) so no job races the image.
 .needs_fakeintake_publish:
   - job: publish_fakeintake
-    optional: true
-  - job: publish_fakeintake_pinned
     optional: true
 
 .needs_new_e2e_template:

@@ -259,47 +259,33 @@ When the agent starts sending a new type of data to a new endpoint:
 
 The fakeintake Docker image consumed by e2e tests is pinned, not `:latest`:
 
-- `version/VERSION` holds the pinned tag (64 hex digits), embedded by
-  `version/version.go` and exposed as `version.Tag` (this package only holds the
-  tag — it has no knowledge of overrides).
-- The e2e-framework helper `components/datadog/fakeintake.ImageURL(image)` (used
-  by every fakeintake default) returns the `FakeintakeImageOverride` runner
-  parameter (`E2E_FAKEINTAKE_IMAGE_OVERRIDE`) if set, else `<image>:<version.Tag>`.
-  It reads the override through the runner parameter store like every other
-  `E2E_*` value — never `os.Getenv` directly.
-- **VERSION is generated, never edited.** It is the hex index digest
-  of `//test/fakeintake:image`, built unstripped as CI publishes it from Linux
-  (see `version/BUILD.bazel`), so it changes whenever the image does, whatever
+- `BUILD.bazel` exposes the digest of `//test/fakeintake:image` as
+  `:image_digest`, built as CI publishes it from Linux, whatever the flags of
+  the build or of the E2E tests, so it changes whenever the image does, whatever
   the change: server code, a linked in-repo package such as `pkg/proto`, a
   dependency bump, the Go version, the base image, or the CA certificates.
-- **Regenerate it with `bazel run //test/fakeintake/version:write_version`**
-  when `bazel test //test/fakeintake/version:write_version_test` reports it
-  stale. CI runs that test with `bazel test //...` on every pipeline,
-  including the merge queue.
-- **On your PR**, regenerating `VERSION` makes CI set
-  `E2E_FAKEINTAKE_IMAGE_OVERRIDE` to the freshly built `v<sha>` image,
-  and every suite honors that override globally. A client/CLI change
-  runs e2e against the pinned image (no override, no rebuild) so it is still
-  exercised.
-- **On merge to main or a release branch**, `publish_fakeintake_pinned`
-  publishes the image under the tag in `VERSION`. The pinned tag is a release
-  artifact — it is published authoritatively from `main` and release branches
-  only, never from feature branches. Other branches
-  keep using their own pinned tag until they rebase onto a main that updated it —
-  no branch is affected by a fakeintake change until it explicitly picks up the
-  new pin. On these pipelines, e2e waits for `publish_fakeintake_pinned` (via
-  the optional need in `.needs_fakeintake_publish`) so it never runs against a
-  not-yet-published tag.
-- **Known limitation — cross-pipeline publish window.** Because the pinned tag
-  is published only after the update merges, there is a window (the merge
-  pipeline's fakeintake build + publish, up to ~10-20 min) during which the new
-  tag does not yet exist. A *different* PR that rebases onto the just-updated
-  branch during this window resolves to that tag and its e2e will fail to pull
-  the image until the publish completes. This is rare (fakeintake changes are
-  infrequent) and self-healing: re-run the affected e2e once that pipeline has
-  finished publishing. Eliminating it entirely would require publishing at the
-  merge-queue gate; that trade-off was intentionally declined in favor of a
-  simpler post-merge publish.
+- The e2e-framework helper `components/datadog/fakeintake.ImageURL(image)` (used
+  by every fakeintake default) returns the `FakeintakeImageOverride` runner
+  parameter (`E2E_FAKEINTAKE_IMAGE_OVERRIDE`) if set, else `<image>@<digest>`.
+  It reads the override through the runner parameter store like every other
+  `E2E_*` value — never `os.Getenv` directly.
+  It reads the digest from the runfiles, so it needs Bazel, which
+  `dda inv new-e2e-tests.run` uses.
+- On every pipeline but light ones, `docker_build_fakeintake` pushes and signs
+  the image, and `publish_fakeintake` looks its digest up on the registries e2e
+  pull from: `registry.datadoghq.com`, and `public.ecr.aws` through the QA
+  pull-through cache, as CI can't reach it directly. If either misses it, it
+  publishes the image as `fakeintake:<digest hex>` with the `none` merge
+  strategy, which preserves the digest. E2E jobs wait for it through
+  `.needs_fakeintake_publish`. So a PR changing the image runs e2e against it,
+  and nothing needs committing.
+- E2E jobs run on changes to the in-repo packages the image and the client
+  compile in, which `.on_fakeintake_source_changes` in
+  `gitlab_source_paths.yaml` covers. A `genquery` of their dependencies
+  generates it: when either starts importing another package, its test fails
+  until `bazel run //test/fakeintake:write_gitlab_source_paths` regenerates it.
+- An e2e run from a workstation with unpublished image changes needs the
+  override.
 - `:latest` is still published (`publish_fakeintake_latest`) for external/manual
   consumers, but no test references it anymore.
 

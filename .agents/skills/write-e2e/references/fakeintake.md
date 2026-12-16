@@ -111,4 +111,4 @@ See `test/new-e2e/AGENTS.md` § "One fakeintake per suite".
 
 ## When there is no client method
 
-Adding an aggregator for a new payload type is five steps, laid out in `test/fakeintake/AGENTS.md` § "Adding a new payload type". Touching what the image is built from (server code, its dependencies, or `test/fakeintake/BUILD.bazel`) changes the generated `test/fakeintake/version/VERSION`, so regenerate it with `bazel run //test/fakeintake/version:write_version`, or `:write_version_test` fails in CI. Client-only and CLI-only changes need no update.
+Adding an aggregator for a new payload type is five steps, laid out in `test/fakeintake/AGENTS.md` § "Adding a new payload type". Making the image or the client import another in-repo package, such as the new payload type's, changes the generated `test/fakeintake/gitlab_source_paths.yaml`, so regenerate it with `bazel run //test/fakeintake:write_gitlab_source_paths`, or `:write_gitlab_source_paths_test` fails in CI. Other changes need no update.

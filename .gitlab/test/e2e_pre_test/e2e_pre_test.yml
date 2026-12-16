@@ -8,12 +8,7 @@ e2e_pre_test:
   needs:
     - go_tools_deps
     - agent_deb-x64-a7
-    # PR pipelines run against v<sha> (publish_fakeintake); main and release branches
-    # use the pinned tag (publish_fakeintake_pinned). Both optional: absent otherwise.
-    - job: publish_fakeintake
-      optional: true
-    - job: publish_fakeintake_pinned
-      optional: true
+    - !reference [.needs_fakeintake_publish]
   variables:
     TARGETS: ./tests/agent-devx/pre-test
     TEAM: "agent-devx"

@@ -162,6 +162,7 @@
 include:
   - local: .gitlab/common/checkout.yml
   - local: .gitlab/deploy/conditions.yml
+  - local: test/fakeintake/gitlab_source_paths.yaml
   - local: .adms/**/*.yaml
   - local: .gitlab/revert/revert_noop.yml
     rules:
@@ -529,19 +530,6 @@ variables:
 # Schedule on main branch come from conductor, pipeline source is `pipeline`, we use the conductor env variable for identification
 .if_scheduled_main: &if_scheduled_main
   if: $DDR_WORKFLOW_ID != null && $CI_COMMIT_BRANCH == "main"
-
-.fakeintake_paths: &fakeintake_paths
-  paths:
-    - "test/fakeintake/**/*"
-    - .gitlab/deploy/container_build/fakeintake.yml
-    - .gitlab/deploy/dev_container_deploy/fakeintake.yml
-
-# fakeintake changes that rebuild the published image.
-.fakeintake_image_paths: &fakeintake_image_paths
-  paths:
-    - test/fakeintake/version/VERSION # image digest, kept current by //test/fakeintake/version:write_version
-    - .gitlab/deploy/container_build/fakeintake.yml
-    - .gitlab/deploy/dev_container_deploy/fakeintake.yml
 
 # Paths that impact the final build artifacts (rpm, deb, docker images, etc.)
 # Used to conditionally skip expensive tests like SMP when only non-artifact files change
@@ -1072,25 +1060,31 @@ workflow:
 # DDCI_DISABLE_PRE_MERGE_TESTS_AGENT=true. Always reference this right after .except_e2e_disabled so that
 # RUN_E2E_TESTS=off and light pipelines still win.
 .on_e2e_infra_changes:
-  # Fakeintake server change: run e2e against the built v<sha> override image.
+  # Fakeintake changes rebuild the image or compile into the test binaries: run e2e against the image built
+  # from the sources.
   - changes:
-      <<: *fakeintake_image_paths
-      compare_to: $COMPARE_TO_BRANCH
-    variables:
-      E2E_FAKEINTAKE_IMAGE_OVERRIDE: "public.ecr.aws/datadog/fakeintake:v$CI_COMMIT_SHORT_SHA"
-    when: on_success
-  # Other fakeintake changes (client/CLI/docs) don't rebuild the image but do
-  # compile into the test binaries — run e2e against the pinned image (no override).
-  - changes:
-      <<: *fakeintake_paths
+      paths: &fakeintake_paths
+        - .gitlab/deploy/container_build/fakeintake.yml
+        - .gitlab/deploy/dev_container_deploy/fakeintake.yml
+        - .go-version
+        - test/fakeintake/BUILD.bazel
+        - test/fakeintake/go.sum
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
+  - !reference [.on_fakeintake_source_changes]
   # The e2e framework is shared by all the tests: any change runs them.
   - changes:
       paths:
         - test/e2e-framework/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
+
+# Compares with the previous commit, as `compare_to: $COMPARE_TO_BRANCH` would compare main with main.
+.on_fakeintake_changes_on_main:
+  - <<: *if_main_branch
+    changes:
+      paths: *fakeintake_paths
+  - !reference [.on_fakeintake_source_changes_on_main]
 
 # Manual on PRs when DDCI_DISABLE_PRE_MERGE_TESTS_AGENT is "true" (a no-op otherwise).
 # Reference it after .on_e2e_infra_changes and the job's own test-definition paths.
@@ -1161,7 +1155,7 @@ workflow:
   - <<: *if_windows_msi_changes
     when: on_success
 
-# fakeintake changes (and the override) are handled by .on_e2e_default.
+# fakeintake changes are handled by .on_e2e_default.
 .on_e2e_or_fakeintake_changes_or_manual:
   - !reference [.except_e2e_disabled]
   - !reference [.on_e2e_infra_changes]
@@ -1552,23 +1546,6 @@ workflow:
       paths:
         - .go-version
       compare_to: $COMPARE_TO_BRANCH
-
-# Gates build/publish/version-check jobs on image-rebuilding (server) changes.
-# The e2e override is set in .on_e2e_default, not here.
-.on_fakeintake_changes:
-  - changes:
-      <<: *fakeintake_image_paths
-      compare_to: $COMPARE_TO_BRANCH
-
-.on_fakeintake_changes_on_main:
-  - changes:
-      <<: *fakeintake_image_paths
-    <<: *if_main_branch
-
-.on_fakeintake_changes_on_release_branch:
-  - changes:
-      <<: *fakeintake_image_paths
-    <<: *if_release_branch
 
 .fast_tests_variables_named_branches:
   - <<: *if_main_branch

@@ -373,5 +373,6 @@ write_source_files(
         "//pkg/security/proto/api:write_pb_go",
         "//pkg/security/secl/model:model_string",
         "//pkg/security/secl/model:syscall_table",
+        "//test/fakeintake:write_gitlab_source_paths",
     ],
 )

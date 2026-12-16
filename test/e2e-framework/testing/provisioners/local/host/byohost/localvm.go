@@ -28,7 +28,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	sshutils "github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/ssh"
-	fakeintakeversion "github.com/DataDog/datadog-agent/test/fakeintake/version"
 )
 
 // localVMFakeIntakeContainer names the fakeintake Docker container started on a LOCAL_VM host, so
@@ -184,7 +183,7 @@ func startLocalFakeintakeContainer(t *testing.T, remoteConfig bool) uint32 {
 	// best-effort: a container from a previous, aborted run may still be around
 	_ = removeLocalFakeintakeContainer(t)
 
-	args := []string{"-d", "--name", localFakeintakeContainer, "-p", "0:80", "public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag}
+	args := []string{"-d", "--name", localFakeintakeContainer, "-p", "0:80", fakeintake.ImageURL("public.ecr.aws/datadog/fakeintake")}
 	if remoteConfig {
 		args = append(args, "--remoteconfig", "--rc-key-data="+fakeintake.DefaultRCSigningKeySeed)
 	}
@@ -285,7 +284,7 @@ func startLocalVMFakeIntake(t *testing.T, user, addr string, sshPort int, remote
 	// Best-effort: a container from a previous, aborted run may still be around.
 	_ = sshCommand("docker rm -f " + localVMFakeIntakeContainer).Run()
 
-	runArgs := "docker run -d --name " + localVMFakeIntakeContainer + " -p 0:80 public.ecr.aws/datadog/fakeintake:" + fakeintakeversion.Tag
+	runArgs := "docker run -d --name " + localVMFakeIntakeContainer + " -p 0:80 " + fakeintake.ImageURL("public.ecr.aws/datadog/fakeintake")
 	if remoteConfig {
 		runArgs += " --remoteconfig --rc-key-data=" + fakeintake.DefaultRCSigningKeySeed
 	}
