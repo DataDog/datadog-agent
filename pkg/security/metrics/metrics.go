@@ -717,9 +717,13 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshHits = newRuntimeMetric(".security_profile_v2.sample_refresh.hits")
 
-	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted)
+	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
+	// or an open of the Agent's scanners that profiles skip)
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
+	// MetricSecurityProfileV2AgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
+	// Tags: -
+	MetricSecurityProfileV2AgentOpensSkipped = newRuntimeMetric(".security_profile_v2.agent_opens_skipped")
 
 	// Path pattern metrics
 

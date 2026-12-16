@@ -82,6 +82,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
 	Tls_ske_parsed                   uint64
 	Tls_ske_absent                   uint64
@@ -115,10 +116,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -134,7 +136,7 @@ type TLSTagsWrapper struct {
 	Client_random        uint32
 	Info                 TLSTags
 	Server_flight_walked uint8
-	X_pad                uint8
+	Encrypted_sides      uint8
 }
 type TLSHelloResume struct {
 	Skip                 uint32

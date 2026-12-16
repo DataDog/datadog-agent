@@ -39,8 +39,6 @@ import (
 )
 
 const (
-	tlsContentChangeCipherSpec     = 0x14
-	tlsHandshakeCertificate        = 11
 	tlsHandshakeServerKeyExchange  = 12
 	tlsHandshakeCertificateStatus  = 22
 	tlsECCurveTypeExplicitPrime    = 1

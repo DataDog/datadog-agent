@@ -75,7 +75,4 @@ func TestClearMethodsDoNotPanic(t *testing.T) {
 	assert.NotPanics(t, func() {
 		provides.Comp.ResolveIssue("check-1")
 	})
-	assert.NotPanics(t, func() {
-		provides.Comp.ResolveAllIssues()
-	})
 }
