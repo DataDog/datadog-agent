@@ -203,6 +203,10 @@ mod tests {
             "stdout stays attached to the command when stderr falls back: {:?}",
             detached.names()
         );
+        assert!(
+            crate::stop::testing::has_given_up_read(&stderr),
+            "stderr fallback must come from a timed-out read, not a normal open error"
+        );
     }
 
     #[test]

@@ -496,17 +496,11 @@ fn bounded_on<T: Send + 'static>(
 /// each of them, the same as a read of that path.
 #[cfg(unix)]
 pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
-    drop_detached_in(&BLOCKED, files, value);
-}
-
-/// `drop_detached` against the table `state`. Production passes `BLOCKED`; tests pass their own table.
-#[cfg(unix)]
-fn drop_detached_in<T: Send + 'static>(state: &'static Mutex<Blocked>, files: &[&Path], value: T) {
     #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
     let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
-    let reserved = reserve_discard_locked(&mut lock_blocked(state), &files);
-    detach_with(state, files, value, reserved, spawn_named("fs-discard"));
+    let reserved = reserve_discard_locked(&mut lock_blocked(&BLOCKED), &files);
+    detach_with(&BLOCKED, files, value, reserved, spawn_named("fs-discard"));
 }
 
 fn reserve_discard_locked(table: &mut Blocked, files: &[PathBuf]) -> Result<u64, &'static str> {
@@ -647,14 +641,14 @@ pub(crate) mod testing {
     thread_local! {
         /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
-        /// The type name and files of each value passed to [`drop_detached_in`] on this thread
+        /// The type name and files of each value passed to [`drop_detached`] on this thread
         /// (including values that are leaked instead of closed on a thread), while a
         /// [`DetachedValues`] guard is alive. [`stopped_or`] does not pass through here.
         #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
 
-    /// One value passed to [`drop_detached_in`]: its type name and the files it holds.
+    /// One value passed to [`drop_detached`]: its type name and the files it holds.
     #[cfg(unix)]
     #[derive(Clone)]
     pub(crate) struct Detached {
@@ -662,7 +656,7 @@ pub(crate) mod testing {
         pub(crate) files: Vec<PathBuf>,
     }
 
-    /// Records every value this thread passes to [`drop_detached_in`] (including values that end
+    /// Records every value this thread passes to [`drop_detached`] (including values that end
     /// up leaked) until it drops. Thread-local, so tests running beside this
     /// one do not add to it.
     #[cfg(unix)]
@@ -807,6 +801,16 @@ pub(crate) mod testing {
                 self.path.display()
             );
         }
+    }
+
+    /// True while `BLOCKED` holds a given-up read for `path`, showing that a stalled call timed out
+    /// rather than failing normally.
+    #[cfg(unix)]
+    pub(crate) fn has_given_up_read(path: &Path) -> bool {
+        lock_blocked(&BLOCKED)
+            .reads
+            .iter()
+            .any(|admitted| admitted.path == path && admitted.given_up.is_some())
     }
 
     pub(crate) fn stall(path: &Path) -> Stall {

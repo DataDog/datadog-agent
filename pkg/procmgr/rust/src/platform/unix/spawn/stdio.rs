@@ -128,6 +128,10 @@ mod tests {
         let (_, opened) = to_command_stdio(&setting, true)
             .expect("a stalled stdio open must fall back to inherit");
         assert!(opened.is_none());
+        assert!(
+            crate::stop::testing::has_given_up_read(path),
+            "the fallback must come from a timed-out read, not a normal open error"
+        );
     }
 
     #[test]
