@@ -243,8 +243,7 @@ type Bench struct {
 
 	// Immutable run-scoped effective config snapshot captured immediately when
 	// the engine is reset for a replay or component toggle rerun.
-	runEffectiveConfig       *EffectiveConfig
-	runEffectiveConfigSHA256 string
+	runEffectiveConfig *EffectiveConfig
 
 	streamInputMetricsCount int64
 	streamInputMetricSeries map[uint64]struct{}
@@ -464,7 +463,6 @@ func (tb *Bench) LoadScenario(name string) error {
 		tb.debug.SetReplayPhase("")
 		tb.loadedScenario = ""
 		tb.runEffectiveConfig = nil
-		tb.runEffectiveConfigSHA256 = ""
 		close(progressDone)
 		tb.mu.Unlock()
 		tb.broadcastStatus()
@@ -832,19 +830,13 @@ func (tb *Bench) captureEffectiveConfigLocked() error {
 			RetainParquet:      !tb.config.StreamParquet,
 		},
 	}
-	sha, err := eff.SHA256()
-	if err != nil {
-		return fmt.Errorf("hash effective config: %w", err)
-	}
 	tb.runEffectiveConfig = &eff
-	tb.runEffectiveConfigSHA256 = sha
 	return nil
 }
 
 // resetAllState resets engine state via DebugView.Reset.
 func (tb *Bench) resetAllState() error {
 	tb.runEffectiveConfig = nil
-	tb.runEffectiveConfigSHA256 = ""
 	tb.baselineMu.Lock()
 	tb.baselineFrozen = false
 	tb.baselineWindowEndSec = 0
@@ -1044,7 +1036,6 @@ func (tb *Bench) isComponentEnabled(name string) bool {
 // Caller must hold lock.
 func (tb *Bench) rerunDetectorsLocked() error {
 	tb.runEffectiveConfig = nil
-	tb.runEffectiveConfigSHA256 = ""
 	// Reset engine with current settings (clears all storage).
 	storageCfg, err := tb.storageConfigForReset()
 	if err != nil {

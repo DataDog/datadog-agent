@@ -107,9 +107,7 @@ func assertRetainedVsStreamEffectiveConfig(t *testing.T, retained, stream *bench
 	t.Helper()
 	require.NotNil(t, retained.Metadata.EffectiveConfig)
 	require.NotNil(t, stream.Metadata.EffectiveConfig)
-	require.Len(t, retained.Metadata.EffectiveConfigSHA256, 64)
-	require.Len(t, stream.Metadata.EffectiveConfigSHA256, 64)
-	require.NotEqual(t, retained.Metadata.EffectiveConfigSHA256, stream.Metadata.EffectiveConfigSHA256)
+	require.NotEqual(t, retained.Metadata.EffectiveConfig, stream.Metadata.EffectiveConfig)
 	require.True(t, retained.Metadata.EffectiveConfig.Replay.RetainParquet)
 	require.False(t, stream.Metadata.EffectiveConfig.Replay.RetainParquet)
 	require.Zero(t, retained.Metadata.EffectiveConfig.Storage.PointRetentionSecs)
@@ -117,8 +115,6 @@ func assertRetainedVsStreamEffectiveConfig(t *testing.T, retained, stream *bench
 	// Clear intentionally mode-specific effective config fields before asserting full output parity.
 	retained.Metadata.EffectiveConfig = nil
 	stream.Metadata.EffectiveConfig = nil
-	retained.Metadata.EffectiveConfigSHA256 = ""
-	stream.Metadata.EffectiveConfigSHA256 = ""
 }
 
 func TestHeadlessDetectorOutputIsEmptyArrayWithoutEmissions(t *testing.T) {

@@ -235,38 +235,6 @@ func TestLoadTestbenchParamsSpec_FileInlineAndStdin(t *testing.T) {
 	})
 }
 
-func TestEffectiveConfig_SHA256Deterministic(t *testing.T) {
-	c1 := EffectiveConfig{
-		UseMetricPipeline: false,
-		Components: map[string]map[string]any{
-			"b": {"enabled": true, "x": 1, "y": 2},
-			"a": {"enabled": false, "nested": map[string]any{"k2": "v2", "k1": "v1"}},
-		},
-		Baseline: DefaultTestbenchBaselineConfig(),
-		Replay:   EffectiveReplayConfig{AllowedTypes: []string{"Gauge", "Count"}},
-	}
-	c2 := EffectiveConfig{
-		UseMetricPipeline: false,
-		Components: map[string]map[string]any{
-			"a": {"nested": map[string]any{"k1": "v1", "k2": "v2"}, "enabled": false},
-			"b": {"y": 2, "x": 1, "enabled": true},
-		},
-		Baseline: DefaultTestbenchBaselineConfig(),
-		Replay:   EffectiveReplayConfig{AllowedTypes: []string{"Gauge", "Count"}},
-	}
-	sha1, err := c1.SHA256()
-	require.NoError(t, err)
-	sha2, err := c2.SHA256()
-	require.NoError(t, err)
-	require.Len(t, sha1, 64)
-	require.Equal(t, sha1, sha2)
-
-	c2.Replay.AllowedTypes[0] = "Rate"
-	sha2After, err := c2.SHA256()
-	require.NoError(t, err)
-	require.NotEqual(t, sha1, sha2After)
-}
-
 func TestLoadTestbenchLinearPipeline(t *testing.T) {
 	omittedPath := filepath.Join(t.TempDir(), "omitted.json")
 	require.NoError(t, os.WriteFile(omittedPath, []byte(`{"use_metric_pipeline":true,"components":{}}`), 0600))

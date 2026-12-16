@@ -7,8 +7,6 @@ package bench
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,18 +80,6 @@ type EffectiveConfig struct {
 	Baseline          observerimpl.BaselineConfig        `json:"baseline"`
 	Storage           observerimpl.StorageConfig         `json:"storage"`
 	Replay            EffectiveReplayConfig              `json:"replay"`
-}
-
-// SHA256 returns the lowercase hex SHA-256 digest of c's compact JSON encoding.
-// Go's encoding/json sorts map keys lexicographically and encodes struct fields
-// in declaration order, so equal resolved configs produce identical digests.
-func (c EffectiveConfig) SHA256() (string, error) {
-	data, err := json.Marshal(c)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // TestbenchParamsFile is the top-level structure of a --config JSON payload used

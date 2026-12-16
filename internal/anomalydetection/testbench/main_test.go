@@ -238,6 +238,10 @@ func TestParseCLIParams_Precedence(t *testing.T) {
 }
 
 func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
+	origMainBase := bench.MainBaseCommit
+	bench.MainBaseCommit = "0123456789abcdef0123456789abcdef01234567"
+	t.Cleanup(func() { bench.MainBaseCommit = origMainBase })
+
 	scenariosDir := t.TempDir()
 	parquetDir := filepath.Join(scenariosDir, "scenario", "parquet")
 	require.NoError(t, os.MkdirAll(parquetDir, 0o755))
@@ -326,7 +330,6 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 
 			out1 := readObserverOutput(t, out1Path)
 			require.NotNil(t, out1.Metadata.EffectiveConfig)
-			require.Len(t, out1.Metadata.EffectiveConfigSHA256, 64)
 			tc.verifyResolved(t, out1.Metadata.EffectiveConfig)
 
 			exportedBytes, err := json.MarshalIndent(out1.Metadata.EffectiveConfig, "", "  ")
@@ -359,8 +362,9 @@ func TestHeadlessEffectiveConfigRoundTrip(t *testing.T) {
 					require.Equal(t, out1.AnomalyPeriods, out2.AnomalyPeriods)
 					require.Equal(t, version.FullCommit, out1.Metadata.GitCommit)
 					require.Equal(t, out1.Metadata.GitCommit, out2.Metadata.GitCommit)
+					require.Equal(t, bench.MainBaseCommit, out1.Metadata.MainBaseCommit)
+					require.Equal(t, out1.Metadata.MainBaseCommit, out2.Metadata.MainBaseCommit)
 					require.Equal(t, out1.Metadata.EffectiveConfig, out2.Metadata.EffectiveConfig)
-					require.Equal(t, out1.Metadata.EffectiveConfigSHA256, out2.Metadata.EffectiveConfigSHA256)
 				})
 			}
 		})

@@ -17,6 +17,10 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
+// MainBaseCommit is the merge-base commit with main stamped into the testbench
+// binary at build time via -ldflags.
+var MainBaseCommit string
+
 // ObserverOutput is the top-level JSON structure produced by headless mode.
 type ObserverOutput struct {
 	Metadata          ObserverMetadata         `json:"metadata"`
@@ -40,12 +44,12 @@ type ObserverMetadata struct {
 	// GitCommit is the Git commit SHA stamped into the testbench binary at build time
 	// (suffixed with "-dirty" for local builds with uncommitted changes).
 	GitCommit string `json:"git_commit,omitempty"`
+	// MainBaseCommit is the merge-base commit with main stamped at build time.
+	MainBaseCommit string `json:"main_base_commit,omitempty"`
 	// EffectiveConfig is the complete, directly runnable --config snapshot
 	// capturing every Observer and replay setting that produced this output.
 	EffectiveConfig *EffectiveConfig `json:"effective_config,omitempty"`
-	// EffectiveConfigSHA256 is the hex SHA-256 of EffectiveConfig's compact JSON.
-	EffectiveConfigSHA256 string       `json:"effective_config_sha256,omitempty"`
-	Stats                 *ReplayStats `json:"stats,omitempty"`
+	Stats           *ReplayStats     `json:"stats,omitempty"`
 }
 
 // DetectorOutputAnomaly is a detector return value captured before baseline
@@ -126,7 +130,6 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	// this replay executed.
 	useMetricPipeline := tb.settings.UseMetricPipeline
 	effectiveConfig := tb.runEffectiveConfig
-	effectiveConfigSHA256 := tb.runEffectiveConfigSHA256
 	if effectiveConfig != nil {
 		useMetricPipeline = effectiveConfig.UseMetricPipeline
 	}
@@ -202,17 +205,17 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	metadata := ObserverMetadata{
-		UseMetricPipeline:     useMetricPipeline,
-		Scenario:              scenario,
-		TimelineStart:         timelineStart,
-		TimelineEnd:           timelineEnd,
-		DetectorsEnabled:      detectorNames,
-		CorrelatorsEnabled:    correlatorNames,
-		TotalAnomalyPeriods:   len(outCorrelations),
-		GitCommit:             resolvedGitCommit(),
-		EffectiveConfig:       effectiveConfig,
-		EffectiveConfigSHA256: effectiveConfigSHA256,
-		Stats:                 replayStats,
+		UseMetricPipeline:   useMetricPipeline,
+		Scenario:            scenario,
+		TimelineStart:       timelineStart,
+		TimelineEnd:         timelineEnd,
+		DetectorsEnabled:    detectorNames,
+		CorrelatorsEnabled:  correlatorNames,
+		TotalAnomalyPeriods: len(outCorrelations),
+		GitCommit:           resolvedGitCommit(),
+		MainBaseCommit:      MainBaseCommit,
+		EffectiveConfig:     effectiveConfig,
+		Stats:               replayStats,
 	}
 	output := ObserverOutput{
 		Metadata:       metadata,
