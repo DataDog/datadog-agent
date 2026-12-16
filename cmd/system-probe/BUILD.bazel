@@ -142,3 +142,24 @@ check_elf_test(
     max_glibc = LINUX_MAX_GLIBC,
     target_compatible_with = ["@platforms//os:linux"],
 )
+
+# Native macOS system-probe tests: every package with darwin-only test files.
+# Manual so `bazel test //...` does not run these twice. Kept in sync by
+# tasks/unit_tests/system_probe_tests.py.
+#   bazel test //cmd/system-probe:macos_tests
+test_suite(
+    name = "macos_tests",
+    tags = ["manual"],
+    tests = [
+        "//cmd/system-probe/api:api_test",
+        "//cmd/system-probe/modules:modules_test",
+        "//pkg/network/config:config_test",
+        "//pkg/network/dns:dns_test",
+        "//pkg/network/filter:filter_test",
+        "//pkg/network/tracer:tracer_test",
+        "//pkg/network/tracer/connection:connection_test",
+        "//pkg/network/tracer/connection/ebpfless:ebpfless_test",
+        "//pkg/network/tracer/connection/nstat:nstat_test",
+        "//pkg/system-probe/config:config_test",
+    ],
+)
