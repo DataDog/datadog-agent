@@ -3,10 +3,7 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "instrumentation",
-    srcs = [
-        "bundle.go",
-        "leadership.go",
-    ],
+    srcs = ["bundle.go"],
     importpath = "github.com/DataDog/datadog-agent/comp/instrumentation",
     visibility = ["//visibility:public"],
     deps = [
@@ -18,7 +15,6 @@ go_library(
         "//comp/instrumentation/logs/fx",
         "//pkg/clusteragent/instrumentation",
         "//pkg/util/fxutil",
-        "//pkg/util/kubernetes/apiserver/leaderelection",
         "@org_uber_go_fx//:fx",
     ],
 )

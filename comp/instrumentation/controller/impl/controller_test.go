@@ -137,7 +137,6 @@ func TestReconcile(t *testing.T) {
 			c := &controller{
 				lister:    lister,
 				handlers:  []instrumentation.Handler{handler},
-				isLeader:  func() bool { return false },
 				telemetry: newControllerTelemetry(telemetrymock.New(t)),
 				lastSeen:  make(map[string]*datadoghq.DatadogInstrumentation),
 			}
@@ -180,7 +179,6 @@ func TestReconcileMultipleHandlers(t *testing.T) {
 	c := &controller{
 		lister:    fakeLister(crWith),
 		handlers:  []instrumentation.Handler{handlerA, handlerB},
-		isLeader:  func() bool { return false },
 		telemetry: newControllerTelemetry(telemetrymock.New(t)),
 		lastSeen:  make(map[string]*datadoghq.DatadogInstrumentation),
 	}
@@ -194,70 +192,39 @@ func TestReconcileMultipleHandlers(t *testing.T) {
 	assert.Empty(t, handlerB.getCalls(), "handler-b should not be called (no section)")
 }
 
-func TestReconcile_UpdateStatusOnlyAsLeader(t *testing.T) {
-	tests := []struct {
-		name             string
-		isLeader         bool
-		wantStatusUpdate bool
-	}{
-		{
-			name:             "leader writes status condition",
-			isLeader:         true,
-			wantStatusUpdate: true,
-		},
-		{
-			name:             "non-leader skips status update",
-			isLeader:         false,
-			wantStatusUpdate: false,
+func TestReconcileWritesStatus(t *testing.T) {
+	crWith := newTestCR("test-ddi", "default", 1, defaultChecks())
+
+	handler := &mockHandler{
+		hasSectionFunc: func(cr *datadoghq.DatadogInstrumentation) bool { return len(cr.Spec.Config.Checks) > 0 },
+		handleStatus: instrumentation.HandlerStatus{
+			Type:    "ChecksReady",
+			Status:  metav1.ConditionTrue,
+			Reason:  "Configured",
+			Message: "all good",
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			crWith := newTestCR("test-ddi", "default", 1, defaultChecks())
+	fakeDynClient := dynamicfake.NewSimpleDynamicClient(fakeScheme(), crWith)
 
-			handler := &mockHandler{
-				hasSectionFunc: func(cr *datadoghq.DatadogInstrumentation) bool { return len(cr.Spec.Config.Checks) > 0 },
-				handleStatus: instrumentation.HandlerStatus{
-					Type:    "ChecksReady",
-					Status:  metav1.ConditionTrue,
-					Reason:  "Configured",
-					Message: "all good",
-				},
-			}
-
-			scheme := fakeScheme()
-			fakeDynClient := dynamicfake.NewSimpleDynamicClient(scheme, crWith)
-
-			c := &controller{
-				statusClient: fakeDynClient,
-				lister:       fakeLister(crWith),
-				handlers:     []instrumentation.Handler{handler},
-				isLeader:     func() bool { return tt.isLeader },
-				telemetry:    newControllerTelemetry(telemetrymock.New(t)),
-				lastSeen:     make(map[string]*datadoghq.DatadogInstrumentation),
-			}
-
-			err := c.reconcile(t.Context(), "default/test-ddi")
-			require.NoError(t, err)
-
-			require.Len(t, handler.getCalls(), 1, "handler should always be called regardless of leadership")
-
-			hasStatusUpdate := false
-			for _, action := range fakeDynClient.Actions() {
-				if action.GetVerb() == "update" && action.GetSubresource() == "status" {
-					hasStatusUpdate = true
-					break
-				}
-			}
-
-			if tt.wantStatusUpdate {
-				assert.True(t, hasStatusUpdate, "leader should write status condition")
-			} else {
-				assert.False(t, hasStatusUpdate, "non-leader should not write status condition")
-			}
-		})
+	c := &controller{
+		statusClient: fakeDynClient,
+		lister:       fakeLister(crWith),
+		handlers:     []instrumentation.Handler{handler},
+		telemetry:    newControllerTelemetry(telemetrymock.New(t)),
+		lastSeen:     make(map[string]*datadoghq.DatadogInstrumentation),
 	}
+
+	require.NoError(t, c.reconcile(t.Context(), "default/test-ddi"))
+	require.Len(t, handler.getCalls(), 1)
+
+	hasStatusUpdate := false
+	for _, action := range fakeDynClient.Actions() {
+		if action.GetVerb() == "update" && action.GetSubresource() == "status" {
+			hasStatusUpdate = true
+		}
+	}
+	assert.True(t, hasStatusUpdate, "reconcile should write the status condition")
 }
 
 func TestReconcileDeleteSkipsStatusUpdate(t *testing.T) {
@@ -280,7 +247,6 @@ func TestReconcileDeleteSkipsStatusUpdate(t *testing.T) {
 		statusClient: fakeDynClient,
 		lister:       fakeLister(), // CR not in cache (deleted)
 		handlers:     []instrumentation.Handler{handler},
-		isLeader:     func() bool { return true },
 		telemetry:    newControllerTelemetry(telemetrymock.New(t)),
 		lastSeen:     map[string]*datadoghq.DatadogInstrumentation{"default/test-ddi": crWith.DeepCopy()},
 	}
@@ -308,7 +274,6 @@ func TestReconcileUpdatesLastSeen(t *testing.T) {
 	c := &controller{
 		lister:    fakeLister(crWith),
 		handlers:  []instrumentation.Handler{handler},
-		isLeader:  func() bool { return false },
 		telemetry: newControllerTelemetry(telemetrymock.New(t)),
 		lastSeen:  make(map[string]*datadoghq.DatadogInstrumentation),
 	}
@@ -345,7 +310,6 @@ func TestReconcileDeduplicatesCreateThenUpdate(t *testing.T) {
 	c := &controller{
 		lister:    fakeLister(crV2),
 		handlers:  []instrumentation.Handler{handler},
-		isLeader:  func() bool { return false },
 		telemetry: newControllerTelemetry(telemetrymock.New(t)),
 		lastSeen:  make(map[string]*datadoghq.DatadogInstrumentation),
 	}
@@ -379,7 +343,6 @@ func TestReconcileDeleteClearsLastSeen(t *testing.T) {
 	c := &controller{
 		lister:    fakeLister(), // CR not in cache
 		handlers:  []instrumentation.Handler{handler},
-		isLeader:  func() bool { return false },
 		telemetry: newControllerTelemetry(telemetrymock.New(t)),
 		lastSeen:  map[string]*datadoghq.DatadogInstrumentation{"default/test-ddi": crWith.DeepCopy()},
 	}

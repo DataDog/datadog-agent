@@ -67,10 +67,10 @@ Everything under `spec.config` is owned and defined by individual handlers.
 | File | Responsibility |
 |------|----------------|
 | `pkg/clusteragent/instrumentation/types.go` | `Handler` interface, `EventType`, `HandlerStatus`, `ValidationError`, `DatadogInstrumentationGVR`. The platform contract. |
-| `comp/instrumentation/controller/impl/controller.go` | Private controller: informer wiring, workqueue, reconcile loop, `lastSeen` cache, leader-gated status writes. |
+| `comp/instrumentation/controller/impl/controller.go` | Private controller: informer wiring, workqueue, reconcile loop, `lastSeen` cache, status writes. |
 | `controller/impl/events.go` | `classifySectionEvent` (old/new to Create/Update/Delete/skip). |
 | `pkg/clusteragent/instrumentation/events.go` | `DatadogInstrumentationFromObject` (typed/unstructured/tombstone to typed). |
-| `controller/impl/status.go` | `updateStatusConditions`: leader-only, conflict-retried write of one condition per `HandlerStatus`. |
+| `controller/impl/status.go` | `updateStatusConditions`: first-writer-wins (per generation), conflict-retried write of one condition per `HandlerStatus`. |
 | `pkg/clusteragent/instrumentation/conversion.go` | Unstructured/typed conversion helpers (the informer is dynamic/unstructured). |
 
 The core imports nothing product-specific: only the CRD type, client-go, and
@@ -83,7 +83,7 @@ pattern. Each handler module registers itself in the `instrumentation_handlers` 
 value group; the controller consumes the group directly, and `bundle.go` exposes it
 as `common.Handlers` for the admission webhook. Both consumers sort handlers by
 `Name()` because Fx does not guarantee group order. `bundle.go` also provides the
-shared stores and `common.LeaderChecker`. Both reconciliation and admission use these
+shared stores. Both reconciliation and admission use these
 same instances.
 `common/` contains the shared check, service-template, and APM stores, plus workload
 targeting helpers. Checks and logs receive `ConfigWriter`; checks also receives
@@ -98,9 +98,10 @@ for the Kubernetes API client (`apiserver.WaitForAPIClient`), then for the CRD,
 registers the informer, starts it, and runs reconciliation. Its `OnStop` hook cancels
 that goroutine and waits for it, including any in-flight reconcile, within the Fx stop
 deadline. Component construction must not contact the API server: Fx starts
-components before the start command creates the API client and leader engine. DCA startup resolves EndpointSlice support once,
-after API initialization, and supplies the result to both the checks handler and
-the EndpointSlice CR provider setup before starting reconciliation or admission.
+components before the start command creates the API client. The checks handler
+reads EndpointSlice support with `apiserver.UseEndpointSlicesCached()`, which never
+blocks: it returns the result the start command caches when it calls
+`apiserver.UseEndpointSlices()`, and true until then.
 
 ## How reconciliation works
 
@@ -123,21 +124,27 @@ the EndpointSlice CR provider setup before starting reconciliation or admission.
 4. `handler.Handle(ctx, event, cr)` returns a `HandlerStatus`. A handler error
    aborts the reconcile and requeues (rate-limited, up to `maxRetries=3`).
 5. `setLastSeen` records the new state for next round.
-6. Status is written only if `isLeader()`: `updateStatusConditions` re-fetches the
-   CR and sets one condition per non-empty `HandlerStatus.Type` with conflict retry.
+6. `updateStatusConditions` sets one condition per non-empty `HandlerStatus.Type`,
+   stamped with the reconciled CR's generation (see Multi-replica semantics).
 
-### Leadership semantics (important)
+### Multi-replica semantics (important)
 
-**Handlers run on every replica** (leader and followers), because some handlers must
-act regardless of leadership. **Only the leader writes CR status.**
+**Handlers run on every replica**, and every replica attempts the status write. The
+first replica to write a generation's conditions wins; the others skip:
 
-- Guard cluster-wide side effects (creating k8s objects, calling external APIs)
-  yourself: declare `common.LeaderChecker` in your component's `Requires` and check
-  `IsLeader()`. The platform will not gate `Handle` for you. `IsLeader()` returns
-  false until leader election is initialized.
-- Do **not** gate purely local per-replica work on leadership.
-- Known gap: a handler error on a follower is not reflected in status if the leader
-  succeeded (status is leader-only).
+- If the informer's cached CR already has every condition at this generation, no
+  API call is made.
+- Otherwise the CR is fetched live and checked again (the cache can lag another
+  replica's write), then written with that `resourceVersion`. A concurrent write
+  makes it fail with a conflict; the retry re-fetches, sees the conditions, and skips.
+- If the live CR has a newer generation, the write is skipped; that generation's
+  reconcile writes its own status.
+- Consequence: status reflects whichever replica wrote first. A handler result that
+  differs between replicas for the same generation is not reflected. Conditions are
+  not rewritten until the generation changes.
+- The platform does not elect a leader. A handler with cluster-wide side effects
+  (creating k8s objects, calling external APIs) must make them idempotent across
+  replicas or coordinate them itself.
 
 ### Idempotency
 
@@ -189,7 +196,8 @@ Contract:
   `HandlerStatus` with a stable `Type` that becomes the CR status condition. Return
   an `error` only for transient failures worth a rate-limited requeue; prefer a
   false status for product-level failures you do not want retried.
-- Guard leader-only side effects with `common.LeaderChecker` (see Leadership semantics).
+- `Handle` runs on every replica; keep cluster-wide side effects safe to repeat
+  (see Multi-replica semantics).
 - `Validate` returns `ValidationError`s keyed to the offending field for good
   `kubectl` feedback.
 
@@ -239,8 +247,8 @@ rejections, and `SupportsTarget` for each kind you accept and reject.
 
 ## Gotchas
 
-- Handlers run on all replicas; status is leader-only. Gate cluster-wide side
-  effects on `IsLeader()`; do not gate local per-replica work.
+- Handlers run on all replicas, and the first replica to write a generation's status
+  wins. Status for a generation is not rewritten later, even if a handler result changes.
 - `Handle` must be idempotent; duplicate events are expected.
 - `HasSection` drives event dispatch in both the controller and the webhook. A wrong
   predicate silently drops events.

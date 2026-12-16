@@ -34,10 +34,6 @@ type fakeLifecycle struct {
 
 func (l *fakeLifecycle) Append(h compdef.Hook) { l.hooks = append(l.hooks, h) }
 
-type staticLeader bool
-
-func (l staticLeader) IsLeader() bool { return bool(l) }
-
 // signalHandler closes handled the first time Handle is called.
 type signalHandler struct {
 	mockHandler
@@ -68,7 +64,6 @@ func newTestComponent(t *testing.T, cfg config.Component, handlers ...instrument
 		Lifecycle: lc,
 		Config:    cfg,
 		Telemetry: telemetrymock.New(t),
-		Leader:    staticLeader(false),
 		Handlers:  handlers,
 	}).Comp.(*component)
 	require.Len(t, lc.hooks, 1)

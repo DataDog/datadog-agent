@@ -39,7 +39,7 @@ func Bundle() fxutil.BundleOptions {
 		checksfx.Module(),
 		logsfx.Module(),
 		apmfx.Module(),
-		fx.Provide(common.NewCheckStore, common.NewServiceCheckTemplateStore, common.NewAPMTargetStore, newLeaderChecker),
+		fx.Provide(common.NewCheckStore, common.NewServiceCheckTemplateStore, common.NewAPMTargetStore),
 		fx.Provide(func(s *common.CheckStore) common.ConfigWriter { return s }),
 		fx.Provide(func(s *common.ServiceCheckTemplateStore) common.ServiceTemplateWriter { return s }),
 		fx.Provide(func(s *common.ServiceCheckTemplateStore) adtypes.ServiceTracker { return s }),

@@ -7,7 +7,6 @@ go_library(
         "apm_store.go",
         "autodiscovery_utils.go",
         "handlers.go",
-        "leadership.go",
         "target.go",
         "writers.go",
     ],

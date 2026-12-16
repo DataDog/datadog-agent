@@ -30,7 +30,6 @@ type Requires struct {
 	Lifecycle compdef.Lifecycle
 	Config    config.Component
 	Telemetry telemetry.Component
-	Leader    common.LeaderChecker
 	Handlers  []instrumentation.Handler `group:"instrumentation_handlers"`
 }
 
@@ -53,7 +52,6 @@ type kubeClients struct {
 type component struct {
 	enabled   bool
 	telemetry telemetry.Component
-	leader    common.LeaderChecker
 	handlers  []instrumentation.Handler
 
 	// waitForClients blocks until the Kubernetes clients are available or ctx is done.
@@ -71,7 +69,6 @@ func NewComponent(reqs Requires) Provides {
 	c := &component{
 		enabled:        isEnabled(reqs.Config),
 		telemetry:      reqs.Telemetry,
-		leader:         reqs.Leader,
 		handlers:       common.SortHandlers(reqs.Handlers),
 		waitForClients: waitForAPIClients,
 		waitForCRD:     waitForInstrumentationCRD,
@@ -93,7 +90,7 @@ func isEnabled(cfg config.Component) bool {
 }
 
 // start launches the controller in the background. It must not block Fx startup:
-// the API client and leader engine are initialized by the start command afterwards.
+// the API client is initialized by the start command afterwards.
 func (c *component) start(_ context.Context) error {
 	if !c.enabled {
 		return nil
@@ -139,7 +136,7 @@ func (c *component) run(ctx context.Context) {
 		return
 	}
 
-	ctrl, err := newController(clients.statusClient, clients.informerFactory, c.handlers, c.leader.IsLeader, c.telemetry)
+	ctrl, err := newController(clients.statusClient, clients.informerFactory, c.handlers, c.telemetry)
 	if err != nil {
 		log.Errorf("Failed to start DatadogInstrumentation controller: %v", err)
 		return

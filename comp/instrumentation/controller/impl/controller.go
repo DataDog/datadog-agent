@@ -37,7 +37,6 @@ type controller struct {
 	synced       cache.InformerSynced
 	workqueue    workqueue.TypedRateLimitingInterface[string]
 	handlers     []instrumentation.Handler
-	isLeader     func() bool
 	telemetry    *controllerTelemetry
 
 	lastSeenMu sync.Mutex
@@ -45,7 +44,7 @@ type controller struct {
 }
 
 // newController creates a DatadogInstrumentation controller backed by a dynamic informer.
-func newController(statusClient dynamic.Interface, informer dynamicinformer.DynamicSharedInformerFactory, handlers []instrumentation.Handler, isLeader func() bool, telemetryComp coretelemetry.Component) (*controller, error) {
+func newController(statusClient dynamic.Interface, informer dynamicinformer.DynamicSharedInformerFactory, handlers []instrumentation.Handler, telemetryComp coretelemetry.Component) (*controller, error) {
 	datadogInstrumentationInformer := informer.ForResource(instrumentation.DatadogInstrumentationGVR)
 	c := &controller{
 		statusClient: statusClient,
@@ -53,7 +52,6 @@ func newController(statusClient dynamic.Interface, informer dynamicinformer.Dyna
 		synced:       datadogInstrumentationInformer.Informer().HasSynced,
 		workqueue:    workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedItemBasedRateLimiter[string](), workqueue.TypedRateLimitingQueueConfig[string]{Name: "datadoginstrumentations"}),
 		handlers:     handlers,
-		isLeader:     isLeader,
 		telemetry:    newControllerTelemetry(telemetryComp),
 		lastSeen:     make(map[string]*datadoghq.DatadogInstrumentation),
 	}
@@ -152,12 +150,8 @@ func (c *controller) reconcile(ctx context.Context, key string) error {
 
 	c.setLastSeen(key, current)
 
-	// Only the leader writes status conditions back to the CR. All replicas run handlers because
-	// some handlers must act on events regardless of leadership. Known gap: a handler error on a
-	// follower will not be reflected in the CR status if the leader's handler succeeded.
-	if !c.isLeader() {
-		return nil
-	}
+	// Every replica runs the handlers and attempts the status write; the first one to write a
+	// generation's conditions wins and the others skip (see updateStatusConditions).
 	return updateStatusConditions(ctx, c.statusClient, current, statuses)
 }
 

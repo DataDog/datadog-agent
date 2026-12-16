@@ -8,16 +8,20 @@
 package controllerimpl
 
 import (
+	"sync/atomic"
 	"testing"
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 )
@@ -219,4 +223,119 @@ func TestUpdateStatusConditionsUpdatesExistingCondition(t *testing.T) {
 	assert.Equal(t, "Configured", cond.Reason)
 	assert.Equal(t, "all good", cond.Message)
 	assert.Equal(t, int64(2), cond.ObservedGeneration)
+}
+
+// unstructuredCR converts cr, status included, into an object the fake dynamic client can store.
+func unstructuredCR(t *testing.T, cr *datadoghq.DatadogInstrumentation) *unstructured.Unstructured {
+	t.Helper()
+	obj := &unstructured.Unstructured{}
+	require.NoError(t, instrumentation.UnstructuredFromDatadogInstrumentation(cr, obj))
+	obj.SetGroupVersionKind(schema.GroupVersionKind{
+		Group:   datadoghq.GroupVersion.Group,
+		Version: datadoghq.GroupVersion.Version,
+		Kind:    "DatadogInstrumentation",
+	})
+	return obj
+}
+
+func statusUpdates(client *dynamicfake.FakeDynamicClient) int {
+	n := 0
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "update" && action.GetSubresource() == "status" {
+			n++
+		}
+	}
+	return n
+}
+
+func liveConditions(t *testing.T, client dynamic.Interface, cr *datadoghq.DatadogInstrumentation) []metav1.Condition {
+	t.Helper()
+	got, err := client.Resource(instrumentation.DatadogInstrumentationGVR).Namespace(cr.Namespace).Get(t.Context(), cr.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	latest := &datadoghq.DatadogInstrumentation{}
+	require.NoError(t, instrumentation.UnstructuredIntoDatadogInstrumentation(got, latest))
+	return latest.Status.Conditions
+}
+
+func TestUpdateStatusConditionsSkipsWhenAlreadyWritten(t *testing.T) {
+	statuses := []instrumentation.HandlerStatus{
+		{Type: "ChecksReady", Status: metav1.ConditionTrue, Reason: "Configured", Message: "from this replica"},
+	}
+	written := []metav1.Condition{
+		{Type: "ChecksReady", Status: metav1.ConditionTrue, Reason: "Configured", Message: "from another replica", ObservedGeneration: 2},
+	}
+
+	t.Run("cached CR already has the conditions", func(t *testing.T) {
+		cr := newTestCR("ddi", "default", 2, nil)
+		cr.Status.Conditions = written
+		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, cr))
+
+		require.NoError(t, updateStatusConditions(t.Context(), client, cr, statuses))
+		assert.Empty(t, client.Actions(), "no API call when the cache shows the status is written")
+	})
+
+	t.Run("stale cache, live CR already has the conditions", func(t *testing.T) {
+		live := newTestCR("ddi", "default", 2, nil)
+		live.Status.Conditions = written
+		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, live))
+		cached := newTestCR("ddi", "default", 2, nil)
+
+		require.NoError(t, updateStatusConditions(t.Context(), client, cached, statuses))
+		assert.Zero(t, statusUpdates(client))
+		assert.Equal(t, "from another replica", liveConditions(t, client, live)[0].Message)
+	})
+
+	t.Run("condition from an older generation is overwritten", func(t *testing.T) {
+		cr := newTestCR("ddi", "default", 3, nil)
+		cr.Status.Conditions = written
+		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, cr))
+
+		require.NoError(t, updateStatusConditions(t.Context(), client, cr, statuses))
+		assert.Equal(t, 1, statusUpdates(client))
+		got := liveConditions(t, client, cr)
+		require.Len(t, got, 1)
+		assert.Equal(t, "from this replica", got[0].Message)
+		assert.Equal(t, int64(3), got[0].ObservedGeneration)
+	})
+
+	t.Run("live CR has a newer generation", func(t *testing.T) {
+		live := newTestCR("ddi", "default", 3, nil)
+		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, live))
+		cached := newTestCR("ddi", "default", 2, nil)
+
+		require.NoError(t, updateStatusConditions(t.Context(), client, cached, statuses))
+		assert.Zero(t, statusUpdates(client), "the reconcile of the newer generation writes its status")
+	})
+}
+
+func TestUpdateStatusConditionsLosesRaceToAnotherReplica(t *testing.T) {
+	cr := newTestCR("ddi", "default", 1, nil)
+	client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, cr))
+
+	// The first status write loses the race: another replica writes its conditions just before,
+	// so the API server rejects this one with a conflict.
+	var attempts atomic.Int32
+	client.PrependReactor("update", "datadoginstrumentations", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "status" || attempts.Add(1) > 1 {
+			return false, nil, nil
+		}
+		other := cr.DeepCopy()
+		other.Status.Conditions = []metav1.Condition{
+			{Type: "ChecksReady", Status: metav1.ConditionTrue, Reason: "Configured", Message: "from another replica", ObservedGeneration: 1},
+		}
+		if err := client.Tracker().Update(instrumentation.DatadogInstrumentationGVR, unstructuredCR(t, other), cr.Namespace); err != nil {
+			return true, nil, err
+		}
+		return true, nil, apierrors.NewConflict(instrumentation.DatadogInstrumentationGVR.GroupResource(), cr.Name, nil)
+	})
+
+	statuses := []instrumentation.HandlerStatus{
+		{Type: "ChecksReady", Status: metav1.ConditionTrue, Reason: "Configured", Message: "from this replica"},
+	}
+	require.NoError(t, updateStatusConditions(t.Context(), client, cr, statuses))
+
+	assert.Equal(t, int32(1), attempts.Load(), "after the conflict, the re-fetch sees the status written and skips")
+	got := liveConditions(t, client, cr)
+	require.Len(t, got, 1)
+	assert.Equal(t, "from another replica", got[0].Message)
 }

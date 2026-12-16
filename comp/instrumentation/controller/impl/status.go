@@ -36,8 +36,22 @@ func conditionFromHandlerStatus(status instrumentation.HandlerStatus, generation
 	}
 }
 
+// updateStatusConditions writes the handler statuses for cr's generation to the CR status.
+//
+// Every Cluster Agent replica reconciles the CR and calls this, so the write is first-writer-wins
+// per generation rather than leader-only:
+//   - If the cached cr already carries every condition for this generation, nothing is sent.
+//   - Otherwise the CR is fetched from the API server and checked again, because the informer
+//     cache can lag behind another replica's write.
+//   - The write carries the fetched resourceVersion. If another replica wrote in between, it
+//     fails with a conflict, and the retry fetches again and sees the conditions already there.
 func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *datadoghq.DatadogInstrumentation, statuses []instrumentation.HandlerStatus) error {
 	if client == nil || cr == nil || len(statuses) == 0 {
+		return nil
+	}
+
+	generation := cr.Generation
+	if conditionsWritten(cr, statuses, generation) {
 		return nil
 	}
 
@@ -55,12 +69,19 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 			return err
 		}
 
+		// A newer spec is queued for reconciliation; its reconcile writes the status for it.
+		if latest.Generation > generation {
+			return nil
+		}
+		if conditionsWritten(latest, statuses, generation) {
+			return nil
+		}
+
 		for _, status := range statuses {
 			if status.Type == "" {
 				continue
 			}
-			condition := conditionFromHandlerStatus(status, latest.Generation)
-			meta.SetStatusCondition(&latest.Status.Conditions, condition)
+			meta.SetStatusCondition(&latest.Status.Conditions, conditionFromHandlerStatus(status, generation))
 		}
 
 		statusObj := &datadoghq.DatadogInstrumentation{
@@ -79,4 +100,19 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 		_, err = client.Resource(instrumentation.DatadogInstrumentationGVR).Namespace(latest.Namespace).UpdateStatus(ctx, unstructuredStatusObj, metav1.UpdateOptions{})
 		return err
 	})
+}
+
+// conditionsWritten reports whether cr already has a condition for every status type, observed at
+// generation or later.
+func conditionsWritten(cr *datadoghq.DatadogInstrumentation, statuses []instrumentation.HandlerStatus, generation int64) bool {
+	for _, status := range statuses {
+		if status.Type == "" {
+			continue
+		}
+		condition := meta.FindStatusCondition(cr.Status.Conditions, status.Type)
+		if condition == nil || condition.ObservedGeneration < generation {
+			return false
+		}
+	}
+	return true
 }
