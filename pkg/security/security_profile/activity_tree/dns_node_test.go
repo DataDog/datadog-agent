@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	adproto "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
+
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
@@ -396,7 +398,6 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
 	encoded := dnsNodeToProto(node, func(id uint64) string { return tags[id] })
-	assert.Nil(t, encoded.NodeBase, "a DNS node only groups its requests: its node_base is no longer written")
 	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
 	require.Len(t, decoded.Requests, 2)
@@ -416,39 +417,38 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 	assert.Equal(t, time.Unix(400, 0).UnixNano(), lastAnomalySent.UnixNano())
 }
 
-// TestDNSRequestDecodeInheritsSeen checks that a DNS request written before requests had a base node holds the seen
-// elements and the last anomaly sent of the node_base of its DNS node once decoded: a request without them would be
-// evicted at once.
-func TestDNSRequestDecodeInheritsSeen(t *testing.T) {
+// TestDNSRequestDecodeDropsRequestWithoutSeen checks that a DNS request written before requests had a base node is
+// not loaded: it belongs to no image tag, so it is dropped and learned again, and a DNS node left without request is
+// not loaded either.
+func TestDNSRequestDecodeDropsRequestWithoutSeen(t *testing.T) {
 	seenAt := time.Unix(1000, 0)
-	node := &DNSNode{
-		Requests: []*DNSRequestNode{{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 1}}},
-	}
-	legacy := NewNodeBase()
-	legacy.AppendImageTagID(1, seenAt)
-	legacy.AppendImageTagID(2, seenAt.Add(time.Minute))
-	legacy.RecordAnomalySent(seenAt.Add(2 * time.Minute))
-
-	tags := map[uint64]string{1: "7.2", 2: "7.4"}
-	ids := map[string]uint64{"7.2": 1, "7.4": 2}
+	tags := map[uint64]string{1: "7.2"}
+	ids := map[string]uint64{"7.2": 1}
 	tagOf := func(id uint64) string { return tags[id] }
-	// written before DNS requests had a base node: the seen was on the DNS node
-	encoded := dnsNodeToProto(node, tagOf)
-	encoded.NodeBase = nodeBaseToProto(&legacy, tagOf)
-	encoded.Requests[0].NodeBase = nil
-	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
-	require.Len(t, decoded.Requests, 1)
-	request := decoded.Requests[0]
-	for _, id := range []uint64{1, 2} {
-		firstSeen, lastSeen, ok := legacy.GetSeenTimes(id)
-		require.True(t, ok)
-		requestFirstSeen, requestLastSeen, ok := request.GetSeenTimes(id)
-		require.True(t, ok, "the request is seen with its DNS node for the image tag %s", tags[id])
-		assert.Equal(t, firstSeen, requestFirstSeen)
-		assert.Equal(t, lastSeen, requestLastSeen)
-	}
-	lastAnomalySent, ok := request.GetLastAnomalySent()
-	require.True(t, ok, "the request inherits the last anomaly sent of its DNS node")
-	assert.Equal(t, seenAt.Add(2*time.Minute).UnixNano(), lastAnomalySent.UnixNano())
+	known := &DNSRequestNode{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 1}}
+	known.AppendImageTagID(1, seenAt)
+	legacy := &DNSRequestNode{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 28}}
+
+	//   ? replica.redis.local
+	//   ├─ A       seen 7.2       loaded
+	//   └─ AAAA    no node_base   dropped
+	encoded := dnsNodeToProto(&DNSNode{Requests: []*DNSRequestNode{known, legacy}}, tagOf)
+	encoded.Requests[1].NodeBase = nil
+	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
+	require.Len(t, decoded.Requests, 1, "the request without seen is dropped")
+	assert.Equal(t, uint16(1), decoded.Requests[0].Question.Type)
+	assert.True(t, decoded.Requests[0].HasImageTag(1))
+
+	//   * /bin/app
+	//   └─ ? backup.redis.local
+	//      └─ A    no node_base   dropped, and the DNS node with it
+	onlyLegacy := dnsNodeToProto(&DNSNode{Requests: []*DNSRequestNode{
+		{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "backup.redis.local", Type: 1}},
+	}}, tagOf)
+	onlyLegacy.Requests[0].NodeBase = nil
+	process := &adproto.ProcessActivityNode{Process: &adproto.ProcessInfo{File: &adproto.FileInfo{Path: "/bin/app"}}, DnsNames: []*adproto.DNSNode{onlyLegacy, encoded}}
+	pn := protoDecodeProcessActivityNode(nil, process, func(tag string) uint64 { return ids[tag] })
+	assert.NotContains(t, pn.DNSNames, "backup.redis.local", "a DNS node without request is not loaded")
+	assert.Contains(t, pn.DNSNames, "replica.redis.local")
 }
