@@ -631,10 +631,10 @@ func TestMatcherTestHistogramBase(t *testing.T) {
 
 	// Prefix match with no matching exception drops in the listener.
 	assert.True(t, matcher.TestHistogramBase("custom.blocked"))
-	// An except_exact on the base name itself does not except `<base>.<agg>`.
-	assert.True(t, matcher.TestHistogramBase("custom.exact_only"))
 
-	// Prefix match where an exception could allow aggregates defers to TimeSampler.
+	// Prefix match where an exception matches the base name (e.g. for
+	// histogram_copy_to_distribution) or could allow aggregates defers to TimeSampler.
+	assert.False(t, matcher.TestHistogramBase("custom.exact_only"))
 	assert.False(t, matcher.TestHistogramBase("custom.histogram"))
 	assert.False(t, matcher.TestHistogramBase("custom.direct"))
 	assert.False(t, matcher.TestHistogramBase("custom.partial"))

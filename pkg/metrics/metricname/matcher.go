@@ -309,11 +309,22 @@ func (m *Matcher) searchHistogramBase(name string) bool {
 		return false
 	}
 
-	if hasDotChild(m.exceptExact, name) {
+	if hasExactOrDotChild(m.exceptExact, name) {
 		return false
 	}
 
 	return true
+}
+
+// hasExactOrDotChild reports whether any entry in sorted (which must be sorted
+// and contain only normalized metric names or prefixes) equals base or starts
+// with base + ".".
+func hasExactOrDotChild(sorted []string, base string) bool {
+	if len(sorted) == 0 {
+		return false
+	}
+	i := sort.SearchStrings(sorted, base)
+	return i < len(sorted) && (sorted[i] == base || isDotChild(sorted[i], base))
 }
 
 // hasDotChild reports whether any entry in sorted (which must be sorted and
@@ -330,10 +341,13 @@ func hasDotChild(sorted []string, base string) bool {
 	if i < len(sorted) && sorted[i] == base {
 		i++
 	}
-	return i < len(sorted) &&
-		len(sorted[i]) > len(base) &&
-		sorted[i][len(base)] == '.' &&
-		strings.HasPrefix(sorted[i], base)
+	return i < len(sorted) && isDotChild(sorted[i], base)
+}
+
+func isDotChild(candidate, base string) bool {
+	return len(candidate) > len(base) &&
+		candidate[len(base)] == '.' &&
+		strings.HasPrefix(candidate, base)
 }
 
 // search looks name up in the compiled lists. name must already be normalized.

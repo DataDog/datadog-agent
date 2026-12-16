@@ -246,6 +246,20 @@ func TestHistToDistFilterList(t *testing.T) {
 	require.Len(t, b.samples, 1)
 	assert.Equal(t, "daemon", b.samples[0].Name)
 	assert.Equal(t, metrics.HistogramType, b.samples[0].Mtype)
+
+	// An except_exact on the histogram base name must not prevent emitting an
+	// allowed copied distribution.
+	prefixFilter, _ := metricname.NewMatcherWithPrefixRules(nil, false, []metricname.PrefixRule{{
+		Prefix:      "custom.",
+		ExceptExact: []string{"custom.latency"},
+	}})
+	b.samples = nil
+	s.parsePackets(&b, parser, genTestPackets([]byte("custom.latency:666|h")), metrics.MetricSampleBatch{}, &prefixFilter)
+	require.Len(t, b.samples, 2)
+	assert.Equal(t, "custom.latency", b.samples[0].Name)
+	assert.Equal(t, metrics.HistogramType, b.samples[0].Mtype)
+	assert.Equal(t, "dist.custom.latency", b.samples[1].Name)
+	assert.Equal(t, metrics.DistributionType, b.samples[1].Mtype)
 }
 
 func TestExtraTags(t *testing.T) {
