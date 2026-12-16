@@ -1291,6 +1291,15 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			validate: expectAlert(0),
 		},
 		{
+			// After a TLS 1.3 ServerHello and the client's first application data record, both sides are encrypted and
+			// the classifier skips the connection's packets: a ClientHello with a new random no longer starts a new
+			// handshake whose plaintext alert would be recorded.
+			name: "No-Handshake-After-Classification-Done",
+			run: exchange(fromClient(withClientRandom(tls13Hello, 0xa1)), fromServer(serverHelloRecord(false)), fromClient(applicationData),
+				fromClient(withClientRandom(tls13Hello, 0xb2)), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
 			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
 			name:     "Alert-After-Sender-Application-Data",
 			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
