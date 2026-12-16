@@ -576,10 +576,6 @@ entries:
   function: snmpVMProvisioner
   status: untriaged
   reason: 'TODO(@DataDog/network-device-monitoring-core): no Internet dependency found in code; confirm or remove the opt-in'
-- file: test/new-e2e/tests/ndm/snmp/rc_priority_vm_test.go
-  function: rcPriorityProvisioner
-  status: debt
-  reason: Pulls the SNMP simulator image through the ECR pull-through cache, and the pull times out behind the no-Internet security groups; remove once the cache is reachable without Internet access.
 - file: test/new-e2e/tests/netpath/network-path-integration/netpath_int_win_test.go
   function: TestWindowsNetworkPathIntegrationSuite
   status: debt
