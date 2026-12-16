@@ -79,5 +79,6 @@ These apply when running `dda inv system-probe.test` directly on a Linux VM.
 - **Stale objects:** tests load objects from `/opt/datadog-agent/embedded/share/system-probe/ebpf`, not
   from the tree. `file content hash does not match expected value` (runtime) or `couldn't find map ...
   unknown section` (CO-RE), with every mode failing in under a second, means rebuild the objects with
-  `dda inv system-probe.object-files`.
+  `dda inv system-probe.object-files --tests`. Without `--tests`, the test-only objects are not
+  staged.
 - **`sudo` can reset the environment,** so check that `TEST_*_OVERRIDE` variables reach the test.

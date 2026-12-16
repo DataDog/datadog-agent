@@ -23,6 +23,7 @@ import (
 	observerimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/impl"
 	testbenchimpl "github.com/DataDog/datadog-agent/comp/anomalydetection/reporter/impl-testbench"
 	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 )
 
@@ -447,6 +448,10 @@ func (api *BenchAPI) handleSeriesList(w http.ResponseWriter, _ *http.Request) {
 				aggs = []observerdef.Aggregate{observerdef.AggregateSum}
 			} else {
 				aggs = []observerdef.Aggregate{observerdef.AggregateAverage, observerdef.AggregateCount}
+				switch m.MetricType {
+				case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+					aggs = append(aggs, observerdef.AggregateSum)
+				}
 			}
 			metricTypeName := m.MetricType.String()
 			if metricTypeName == "" {
@@ -1367,6 +1372,12 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 	req.ReorderingWindowSecs = testbenchReorderWindowSecs
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		api.writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
+		return
+	}
+	if req.ScoringAlgorithm == "" {
+		req.ScoringAlgorithm = defaults.ScoringAlgorithm
+	} else if !observerimpl.ValidScoringAlgorithm(req.ScoringAlgorithm) {
+		api.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid scoring_algorithm: %q", req.ScoringAlgorithm))
 		return
 	}
 	// Replay always keeps all buckets so the UI can render the full time range.

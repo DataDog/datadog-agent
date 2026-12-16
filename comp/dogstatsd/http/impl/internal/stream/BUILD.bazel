@@ -1,0 +1,37 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "stream",
+    srcs = [
+        "decode.go",
+        "format.go",
+        "reader.go",
+        "writer.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream",
+    visibility = ["//comp/dogstatsd/http/impl:__subpackages__"],
+    deps = [
+        "//comp/dogstatsd/constants",
+        "//pkg/proto/pbgo/dogstatsdhttp",
+        "@org_golang_google_protobuf//encoding/protowire",
+    ],
+)
+
+dd_agent_go_test(
+    name = "stream_test",
+    srcs = [
+        "fuzz_test.go",
+        "reader_bench_test.go",
+        "reader_test.go",
+        "writer_bench_test.go",
+        "writer_test.go",
+    ],
+    embed = [":stream"],
+    deps = [
+        "//pkg/proto/pbgo/dogstatsdhttp",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//encoding/protowire",
+    ],
+)

@@ -29,6 +29,7 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
 	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
 	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
@@ -303,6 +304,7 @@ func testReportIssueRealStore(t *testing.T) {
 		app, store, err := fxutil.TestApp[healthplatformstore.Component](
 			storefx.Module(),
 			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
 			fx.Provide(func() log.Component { return logmock.New(t) }),
 			fx.Provide(func() config.Component {
 				cfg := config.NewMock(t)

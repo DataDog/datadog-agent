@@ -2,8 +2,19 @@
 ## To make modifications to the check configuration, copy this file
 ## to `conf.yaml` and make your changes on that file.
 
+## All options defined here are available to all instances.
+#
 init_config:
 
+    ## @param service - string - optional
+    ## Attach the tag `service:<SERVICE>` to every metric, event, and service check emitted by this integration.
+    ##
+    ## Additionally, this sets the default `service` for every log source.
+    #
+    # service: <SERVICE>
+
+## Every instance is scheduled independently of the others.
+#
 instances:
 
   -
@@ -12,9 +23,10 @@ instances:
     #
     # offset_threshold: 60
 
-    ## @param hosts - list of strings - optional - default: ntp host of cloud provider if detected, else <X>.datadog.pool.ntp.org
-    ## List of NTP hosts to connect to, default is the private NTP server of the Cloud Provider if one is detected, otherwise
-    ## `<X>.datadog.pool.ntp.org`, where <X> is a number between 0 and 3.
+    ## @param hosts - list of strings - optional
+    ## List of NTP hosts to connect to. Defaults to the private NTP server of the detected cloud
+    ## provider, otherwise <X>.datadog.pool.ntp.org where X is between 0 and 3.
+    ## If both host and hosts are specified, host is prepended to the hosts list (duplicates removed).
     #
     # hosts:
     #   - 0.datadog.pool.ntp.org
@@ -24,6 +36,8 @@ instances:
 
     ## @param host - string - optional
     ## Single NTP server hostname or IP address to connect to.
+    ## If both host and hosts are specified, host is prepended to the hosts list (duplicates removed).
+    ## Use hosts when specifying multiple servers.
     #
     # host: <NTP_SERVER>
 
@@ -38,13 +52,47 @@ instances:
     # version: 3
 
     ## @param timeout - integer - optional - default: 5
-    ## The timeout for connecting to the NTP server in second.
+    ## Timeout for connecting to the NTP server in seconds.
     #
     # timeout: 5
 
     ## @param use_local_defined_servers - boolean - optional - default: false
-    ## Use the ntp servers defined in the host.
-    ## For Unix system, the servers defined in "/etc/{ntp,xntp,ntpd,chrony}.conf" and "/etc/openntpd/ntpd.conf" are used.
-    ## For Windows system, the servers defined in registry key HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Parameters\NtpServer are used.
+    ## Use the NTP servers defined in the host configuration.
+    ## Unix: reads /etc/ntp.conf, /etc/xntp.conf, /etc/chrony.conf, /etc/chrony/chrony.conf,
+    ## /etc/ntpd.conf, /etc/openntpd/ntpd.conf, /etc/systemd/timesyncd.conf, and *.conf files in
+    ## /etc/systemd/timesyncd.conf.d, /run/systemd/timesyncd.conf.d,
+    ## /usr/local/lib/systemd/timesyncd.conf.d, and /usr/lib/systemd/timesyncd.conf.d.
+    ## Windows: reads HKLM\SYSTEM\CurrentControlSet\Services\W32Time\Parameters\NtpServer.
     #
     # use_local_defined_servers: false
+
+    ## @param tags - list of strings - optional
+    ## A list of tags to attach to every metric, event, and service check emitted by this instance.
+    ##
+    ## Learn more about tagging at https://docs.datadoghq.com/tagging/
+    #
+    # tags:
+    #   - <KEY_1>:<VALUE_1>
+    #   - <KEY_2>:<VALUE_2>
+
+    ## @param service - string - optional
+    ## Attach the tag `service:<SERVICE>` to every metric, event, and service check emitted by this integration.
+    ##
+    ## Overrides any `service` defined in the `init_config` section.
+    #
+    # service: <SERVICE>
+
+    ## @param min_collection_interval - number - optional - default: 900
+    ## This changes the collection interval of the check. For more information, see:
+    ## https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+    ##
+    ## Defaults to 900 seconds (15 minutes) to comply with pool.ntp.org query-rate guidelines.
+    #
+    # min_collection_interval: 900
+
+    ## @param empty_default_hostname - boolean - optional - default: false
+    ## This forces the check to send metrics with no hostname.
+    ##
+    ## This is useful for cluster-level checks.
+    #
+    # empty_default_hostname: false

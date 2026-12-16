@@ -25,6 +25,8 @@ const (
 	User = "root"
 	// Pass is the password used for authentication
 	Pass = "root"
+	// containerPort is the port the server listens on inside its container.
+	containerPort = "3306"
 )
 
 // RunServer runs a MySQL server in a docker container
@@ -48,7 +50,9 @@ func RunServer(t testing.TB, serverAddr, serverPort string, withTLS bool) error 
 		env = append(env, "MYSQL_TLS_ARGS=--require-secure-transport --ssl-cert=/mysql-test/cert.pem.0 --ssl-key=/mysql-test/server.key")
 	}
 
-	scanner, err := globalutils.NewScanner(regexp.MustCompile(fmt.Sprintf(".*ready for connections.*port: %s.*", serverPort)), globalutils.NoPattern)
+	// The server logs the port it listens on inside the container, which docker-compose.yml maps to serverPort. The
+	// entrypoint's temporary init server logs port 0, so matching the port tells the two apart.
+	scanner, err := globalutils.NewScanner(regexp.MustCompile(fmt.Sprintf(".*ready for connections.*port: %s.*", containerPort)), globalutils.NoPattern)
 	require.NoError(t, err, "failed to create pattern scanner")
 
 	dockerCfg := dockerutils.NewComposeConfig(

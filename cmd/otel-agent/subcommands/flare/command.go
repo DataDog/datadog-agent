@@ -41,6 +41,7 @@ import (
 	delegatedauthnoopfx "github.com/DataDog/datadog-agent/comp/core/delegatedauth/fx-noop"
 	"github.com/DataDog/datadog-agent/comp/core/flare"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameimpl"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	ipcfx "github.com/DataDog/datadog-agent/comp/core/ipc/fx"
 	ipchttp "github.com/DataDog/datadog-agent/comp/core/ipc/httphelpers"
@@ -54,6 +55,7 @@ import (
 	extensiontypes "github.com/DataDog/datadog-agent/comp/otelcol/ddflareextension/types"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
+	flarecommon "github.com/DataDog/datadog-agent/pkg/flare/common"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/input"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -122,6 +124,7 @@ func MakeCommand(globalConfGetter func() *subcommands.GlobalParams) *cobra.Comma
 				logfx.Module(),
 				secretsnoopfx.Module(),
 				delegatedauthnoopfx.Module(),
+				hostnameimpl.Module(),
 				flare.Module(flareParams),
 				// Provide empty option for workloadmeta (optional dependency)
 				fx.Supply(option.None[workloadmeta.Component]()),
@@ -262,7 +265,7 @@ func createOTelFlare(params *subcommands.GlobalParams, cfg pkgconfigmodel.Reader
 	if err != nil {
 		return "", fmt.Errorf("failed to collect OTel data: %w", err)
 	}
-	data.Environment = filterEnvironment(data.Environment, cfg)
+	data.Environment = flarecommon.FilterEnvironment(data.Environment, cfg)
 	// Scrub the data before serializing it: once embedded in JSON, secrets are out of reach of the
 	// text scrubber applied to every file of the archive.
 	data, err = scrubResponse(data)

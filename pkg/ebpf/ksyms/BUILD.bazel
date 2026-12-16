@@ -6,7 +6,6 @@ go_library(
     srcs = ["ksyms.go"],
     importpath = "github.com/DataDog/datadog-agent/pkg/ebpf/ksyms",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/process/util"],
 )
 
 dd_agent_go_test(
@@ -14,5 +13,8 @@ dd_agent_go_test(
     srcs = ["ksyms_test.go"],
     data = glob(["testdata/**"]),
     embed = [":ksyms"],
-    deps = ["@com_github_stretchr_testify//assert"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
 )

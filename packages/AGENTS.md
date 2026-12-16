@@ -19,7 +19,7 @@ packages/
 │   ├── linux/           ← Linux deb + rpm package targets (most complete example)
 │   └── product/         ← First-party binaries and config (replaces datadog-agent.rb)
 ├── ddot/                ← DDot/OTel (replaces omnibus/config/projects/ddot.rb)
-│   ├── BUILD.bazel      ← deb + rpm targets (skeleton — components TODO)
+│   ├── BUILD.bazel      ← deb + rpm targets (otel-agent binary and example config)
 │   ├── debian/
 │   └── redhat/
 ├── dogstatsd/           ← DogStatsD (replaces omnibus/config/projects/dogstatsd.rb)
@@ -95,7 +95,7 @@ hardcoding; it reads the pipeline-injected compression level when available.
 | Agent dependencies | `omnibus/config/software/datadog-agent-dependencies.rb` | `//packages/agent/dependencies` | In progress |
 | DogStatsD | `omnibus/config/projects/dogstatsd.rb` | `//packages/dogstatsd` | Skeleton only |
 | IoT Agent | `omnibus/config/projects/iot-agent.rb` | `//packages/iot` | Skeleton only |
-| DDot / OTel | `omnibus/config/projects/ddot.rb` | `//packages/ddot` | Skeleton only |
+| DDot / OTel | `omnibus/config/projects/ddot.rb` | `//packages/ddot` | Binary and example config; FIPS, Windows and dependency version stamping pending |
 | Installer | `omnibus/config/projects/installer.rb` | *(not started)* | Not started |
 | Agent binaries | `omnibus/config/projects/agent-binaries.rb` | *(not started)* | Not started |
 | Embedded runtime | `omnibus/config/software/python3.rb` + others | `//packages/install_dir/embedded` | In progress |

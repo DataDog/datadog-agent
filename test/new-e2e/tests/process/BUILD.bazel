@@ -57,11 +57,15 @@ dd_agent_go_test(
     ],
     data = [
         "config/helm-template.tmpl",
+        "fixtures/start_process.ps1",
+        "fixtures/stop_process_tree.ps1",
         "fixtures/zombie_parent.py",
     ],
     embed = [":process"],
     embedsrcs = [
         "config/helm-template.tmpl",
+        "fixtures/start_process.ps1",
+        "fixtures/stop_process_tree.ps1",
         "fixtures/zombie_parent.py",
     ],
     tags = ["manual"],

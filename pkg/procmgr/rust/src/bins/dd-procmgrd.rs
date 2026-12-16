@@ -11,6 +11,9 @@
 //! initialization. On Unix it runs as a plain console daemon.
 
 fn main() {
+    // Must run first, so a SIGTERM after the entrypoint's exec is recorded, not lost.
+    #[cfg(unix)]
+    dd_procmgrd::platform::install_early_stop_handler();
     #[cfg(windows)]
     if let Some(code) = dd_procmgrd::platform::dispatch_internal_console_signal() {
         std::process::exit(code);
@@ -34,21 +37,20 @@ fn run() -> anyhow::Result<i32> {
 fn run() -> anyhow::Result<i32> {
     use dd_procmgrd::config::YamlConfigLoader;
     use dd_procmgrd::manager::ProcessManager;
+    use dd_procmgrd::platform;
     use dd_procmgrd::uuid_gen::V4UuidGenerator;
     use log::info;
     use std::sync::Arc;
 
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: None,
-    })?;
+    dd_procmgrd::logging::init(None)?;
     info!("dd-procmgrd starting");
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
+        // Before the catalog loads, so a stop during the load is logged even while it blocks.
+        let shutdown = platform::shutdown_signal();
         let loader = Arc::new(YamlConfigLoader::from_env());
         let mgr = ProcessManager::new(loader, Arc::new(V4UuidGenerator));
-        mgr.run().await
+        mgr.run_with_shutdown(shutdown).await
     })
 }

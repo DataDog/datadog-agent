@@ -54,7 +54,6 @@ dd_agent_go_binary(
     out = "ddtray.exe",
     cgo = True,
     embed = [":systray_lib"],
-    exact_gotags = ["grpcnotrace"],
     # Subtle: This should be passed to the C linker, so the -Wl is redundant,
     # but it is handled by the mingw driver instead of ld, so we still need
     # -Wl to pass it on a second layer deep.

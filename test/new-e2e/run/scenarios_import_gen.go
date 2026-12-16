@@ -8,5 +8,5 @@
 package main
 
 import (
-	_ "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health"
+	_ "github.com/DataDog/datadog-agent/test/new-e2e/tests/agent-health/demo"
 )

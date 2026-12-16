@@ -1,0 +1,12 @@
+GDS Version: 1.20.0.109 
+NVFS statistics(ver: 4.0)
+NVFS Driver(version: 2.31.5)
+IO stats: Enabled, peer IO stats: Disabled
+Logging level: info
+
+Active Shadow-Buffer (MiB): 0
+Active Process: 0
+Batches				: n=3 ok=3 err=0 Avg-Submit-Latency(usec)=7
+Reads				: n=0 ok=0 err=0 readMiB=0 io_state_err=0
+Reads				: Bandwidth(MiB/s)=0 Avg-Latency(usec)=0
+Ops				: Read=0 Write=0 BatchIO=4294967295

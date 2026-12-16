@@ -6,11 +6,10 @@ e2e_pre_test:
   stage: e2e_pre_test
   extends: .new_e2e_template
   needs:
-    - go_e2e_deps
     - go_tools_deps
     - agent_deb-x64-a7
-    # PR pipelines run against v<sha> (publish_fakeintake); main uses the pinned
-    # tag (publish_fakeintake_pinned). Both optional: absent otherwise.
+    # PR pipelines run against v<sha> (publish_fakeintake); main and release branches
+    # use the pinned tag (publish_fakeintake_pinned). Both optional: absent otherwise.
     - job: publish_fakeintake
       optional: true
     - job: publish_fakeintake_pinned

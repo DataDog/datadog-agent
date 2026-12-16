@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    On SELinux hosts, the installer now restores the default SELinux labels
+    of the APM injector files when it enables host injection and when it
+    starts an APM injector upgrade experiment. Before, the
+    injector library kept the ``usr_t`` label, which confined programs cannot
+    load. On some systems, such as RHEL 8.2, this broke password logins.

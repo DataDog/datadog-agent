@@ -27,12 +27,14 @@ import fnmatch
 import json as _json
 import os
 import re
+import subprocess
 from functools import lru_cache
 
 import yaml
 from invoke import task
 from invoke.exceptions import Exit
 
+from tasks.schema import history as _history
 from tasks.schema.merge_schema import resolve_schema
 
 SCHEMA_DIR = os.path.join("pkg", "config", "schema", "yaml")
@@ -306,9 +308,22 @@ def _render(matches, as_json, compact=False):
     yaml.add_representer(str, _str_presenter)
     blocks = []
     for match in matches:
-        header = f"[{match['schema']}] {match['file']}:{match['line']}"
-        body = yaml.dump({match["path"]: match["node"]}, sort_keys=False).rstrip()
-        blocks.append(f"{header}\n{body}")
+        block = []
+        former = match.get("matched_former_name")
+        if former:
+            block.append(
+                f"'{former['name']}' was renamed to '{match['path']}' (deprecated in {former['deprecated_in']}).\n"
+            )
+        if match["node"] is None:
+            block.append(f"[{match['schema']}] '{match['path']}' is no longer in the schema.")
+        else:
+            block.append(f"[{match['schema']}] {match['file']}:{match['line']}")
+            block.append(yaml.dump({match["path"]: match["node"]}, sort_keys=False).rstrip())
+        if match.get("history"):
+            block.append("\n" + _history.render_history(match["path"], match["schema"], match["history"]))
+        elif "history" in match:
+            block.append(f"\nNo history for '{match['path']}' [{match['schema']}]: it is not in any commit yet.")
+        blocks.append("\n".join(block))
     return "\n\n".join(blocks)
 
 
@@ -323,16 +338,68 @@ def _select_schemas(schemas, target):
     return selected
 
 
-def run_locate(setting, target=None, as_json=False, schemas=SCHEMAS):
+def _find_renamed_to(name, schemas):
+    """Return matches for the settings whose ``renamed_from`` lists *name*, tagged with that former name."""
+    matches = []
+    for label, top_file in schemas:
+        for dotted, _, node in _walk_paths(resolve_schema(top_file)):
+            renamed_from = node.get("renamed_from") if isinstance(node, dict) else None
+            if not isinstance(renamed_from, dict) or name not in renamed_from:
+                continue
+            for match in locate_setting(dotted, [(label, top_file)]):
+                match["matched_former_name"] = {"name": name, "deprecated_in": str(renamed_from[name])}
+                matches.append(match)
+    return matches
+
+
+def _add_history(setting, matches, schemas):
+    """Attach a ``history`` entry to each match.
+
+    When *matches* is empty, look for *setting* in the history of every schema
+    instead, so a setting removed from the schema still gets its history.
+    Returns the (possibly new) list of matches.
+    """
+    try:
+        commits = _history.list_commits()
+        releases = _history.ReleaseResolver()
+        with _history.BlobReader() as reader:
+            if not matches:
+                matches = [
+                    {"schema": label, "path": setting, "file": None, "line": None, "node": None, "_top": top_file}
+                    for label, top_file in schemas
+                ]
+            tops = dict(schemas)
+            for match in matches:
+                top_file = match.pop("_top", None) or tops[match["schema"]]
+                match["history"] = _history.setting_history(match["path"], top_file, commits, reader, releases)
+    except yaml.YAMLError as e:
+        raise Exit(f"Cannot parse a past revision of the schema: {e}", code=1) from e
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise Exit(
+            f"Cannot read the git history of the schema (run from the datadog-agent repository): {e}", code=1
+        ) from e
+    return [m for m in matches if m["history"] is not None or m["node"] is not None]
+
+
+def run_locate(setting, target=None, as_json=False, schemas=SCHEMAS, history=False):
     """Locate *setting* and return the rendered output string.
 
     *setting* may be an exact dotted path or a regex/glob pattern (see
-    :func:`is_pattern`). Raises ``Exit(code=1)`` if *target* is invalid or nothing
-    matches.
+    :func:`is_pattern`). With *history*, each match also carries its git history
+    (see :mod:`tasks.schema.history`); a former name listed in ``renamed_from``
+    resolves to the setting it was renamed to, and a removed setting is still
+    reported from history. Raises ``Exit(code=1)`` if *target* is invalid or
+    nothing matches.
     """
     selected = _select_schemas(schemas, target)
     pattern = is_pattern(setting)
+    if pattern and history:
+        raise Exit("--history only supports an exact setting path, not a pattern.", code=1)
     matches = locate_pattern(setting, selected) if pattern else locate_setting(setting, selected)
+    if history:
+        if not matches:
+            matches = _find_renamed_to(setting, selected)
+        matches = _add_history(setting, matches, selected)
     if not matches:
         scope = f" in schema '{target}'" if target else ""
         what = f"pattern '{setting}'" if pattern else f"Setting or section '{setting}'"
@@ -348,10 +415,15 @@ def run_locate(setting, target=None, as_json=False, schemas=SCHEMAS):
         ),
         "target": "Restrict the search to a single schema: 'core' or 'system-probe' (default: both).",
         "json": "Emit a JSON array of matches instead of human-readable text.",
+        "history": (
+            "Also print the git history of the setting: the Agent version that introduced it and every commit "
+            "that changed it, including its former names from 'renamed_from'. Versions come from local tags "
+            "(run 'git fetch --tags' to refresh them)."
+        ),
     },
     positional=["setting"],
 )
-def locate(_ctx, setting, target=None, json=False):
+def locate(_ctx, setting, target=None, json=False, history=False):
     """
     Locate a setting or section in the Agent configuration schemas.
 
@@ -361,5 +433,9 @@ def locate(_ctx, setting, target=None, json=False):
     If *setting* is a pattern (contains a character outside [A-Za-z0-9_.]) it is
     matched against every full dotted path, so 'schema.locate "*enabled"' lists
     every setting whose path ends with 'enabled'.
+
+    With --history, also print the Agent version that introduced the setting and
+    every commit that changed it. A former name from 'renamed_from' resolves to
+    the current setting, and a removed setting is reported from history.
     """
-    print(run_locate(setting, target=target, as_json=json))
+    print(run_locate(setting, target=target, as_json=json, history=history))

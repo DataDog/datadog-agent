@@ -10,10 +10,11 @@ Handle → Storage → Detect → Correlate → Report
 ```
 
 Data enters through lightweight **Handles** (non-blocking scalar snapshot on
-send). Metric handles reject name/source/host-only processing rules before
+send). Metric handles evaluate `anomaly_detection.ingest.*` service/untagged
+filtering (cached by `contextKey`) and name/source/host-only rules before
 enqueueing, retain immutable resolved-tag views, and defer tag-dependent
-filtering, muting, and context-key generation when needed to the dispatch
-goroutine; log handles reject conclusive source-only rules and below-threshold
+processing-rule filtering, muting, and context-key generation when needed to the
+dispatch goroutine; log handles reject conclusive source-only rules and below-threshold
 severities before snapshotting scalar fields and retaining immutable tags,
 then defer tag-based `processing_rules`, per-source priority rate limiting,
 and log recording to the dispatch goroutine.
@@ -81,7 +82,8 @@ restrictions and authoritative aggregation selection. Empty aggregations select
 average then count; explicit selections keep order, skipping duplicates and invalid
 values. Kind/type values and nil presence must stay constant per instance,
 including resets; namespace exclusions are also fixed across calls. Equal-valued
-replacement pointers are allowed. Aggregations may vary per call. Empty means
+replacement pointers are allowed. Aggregations may vary per call. An optional `MetricAggregations` map selects input
+types and their per-series aggregate; the policy stays fixed per instance. Empty means
 unrestricted workload detection; telemetry is always excluded. Filtering neither
 advances excluded state nor removes it; callers own reset/transition cleanup.
 Catalog registrations bind one filter per detector instance; no configuration
@@ -98,9 +100,11 @@ shared storage series budget remains separate.
 `anomaly_detection.detectors.log_metrics_extractor` separately configures the
 shared-tokenizer cache. Structural matching uses `min_token_match_ratio`
 (default 0.6) within each source/service/env/host group. Internal limits are 3,000
-patterns globally, 1,024 per group and 256 groups. Patterns expire on the next
-ingested log after four hours of data-time inactivity. Evictions clear the
-associated storage, detector and bucketizer state.
+patterns globally, 1,024 per group and 256 groups; patterns must match at least
+`min_cluster_size_before_emit` logs (default 5) before emitting metrics. Patterns
+expire on the next ingested log after four hours of data-time inactivity.
+Evictions of emitted patterns clear the associated storage, detector and
+bucketizer state.
 The log metrics extractor's pattern-count gauge is separate from the log pattern
 extractor's gauge. Both extractors remain enabled by default.
 
@@ -115,6 +119,7 @@ anomaly_detection:
     window: 30s
     anomaly_reordering_window: 0s
     late_anomaly_behavior: clamp # or ignore
+    scoring_algorithm: max_weight_saturation # or mean_saturation
     low_threshold: 0.030
     high_threshold: 0.060
     output:
@@ -268,6 +273,30 @@ After reactivation to a supported kind, only anomalies after the cutoff are
 emitted; suppressed candidates are not retained. Direct `UNSET` assignments are
 not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 
+The default pipeline routes `STABLE` series to the configured stable pipeline.
+`LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
+(`enabled: false` by default; testbench params use `linear`). When enabled,
+`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
+overrides (`warmup_points`, `residual_window`).
+Each kind has one registration sharing
+the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
+`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+submissions rather than event values. Other types remain unrouted.
+Each route starts baseline qualification when its own detector becomes ready;
+one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
+
+With the pipeline enabled, storage converts `MonotonicCount` to increments and
+`Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before
+bucketing. First readings, resets, and same-second `Rate` readings (`dt == 0`)
+seed or update the reference without a point; unchanged totals emit zero.
+Conversion state belongs to the series, survives analysis resets, and is removed
+on eviction. Older readings cannot rewind it. Unequal reporting intervals for
+non-`Rate` counters and DogStatsD sampling probabilities are not corrected.
+
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
 5%, `0` disables it). Select the detector with `stable.scanmw` (default),
@@ -278,7 +307,7 @@ by less than the threshold without touching detector state. `detections.gated` c
 these mutes; kind emission counters stay downstream of dedup.
 Accepted anomalies are scored from relative change (≤6%, ≤10%, ≤20%, ≤50%
 bands) and gain one level when detector confidence is High or XHigh.
-The dispatch ticker publishes kind transitions, per-kind gauge-series counts and
+The dispatch ticker publishes kind transitions, per-kind routable-series counts and
 mean detector call durations every second. Timings cover registered detectors or
 composed pipelines, excluding outer `MetricPipeline` overhead; legacy calls use `unset`.
 `detections.kind_emissions` adds kind attribution after baseline/muting/dedup;
@@ -303,6 +332,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 `metricDropHandle` so external metrics are dropped at the edge. `ObserveLog`
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
+
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
 
 ### Tag ownership and host identity
 

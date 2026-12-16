@@ -17,7 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	unixinstaller "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -64,7 +64,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackage() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -90,7 +90,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageOCIBootstrap() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 }
@@ -109,7 +109,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageMSIBootstrap() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 }
@@ -130,7 +130,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageWithAltDir() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -179,7 +179,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageFromExeWithAltDir() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -210,15 +210,15 @@ func (s *testAgentUpgradeSuite) TestUpgradeAgentPackageAfterRollback() {
 
 	// stop experiment to trigger rollback
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 
 	// Try upgrade again
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -238,7 +238,7 @@ func (s *testAgentUpgradeSuite) TestRunAgentMSIAfterExperiment() {
 	s.installCurrentAgentVersion()
 	s.MustStartExperimentPreviousVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.StableAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.StableAgentVersion().PackageVersion())
 
@@ -259,7 +259,7 @@ func (s *testAgentUpgradeSuite) TestDowngradeAgentPackage() {
 	// Act
 	s.MustStartExperimentPreviousVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.StableAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
+	err := s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.StableAgentVersion().PackageVersion())
 
@@ -277,9 +277,9 @@ func (s *testAgentUpgradeSuite) TestStopExperiment() {
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
 	s.WaitForDaemonToStop(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+	}, 10, 30*time.Second)
 	s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 
 	// Assert
@@ -300,12 +300,12 @@ func (s *testAgentUpgradeSuite) TestExperimentForNonExistingPackageFails() {
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
 	// Act
-	_, err := s.Installer().StartExperiment(consts.AgentPackage, "unknown-version")
+	err := s.startAgentExperiment("unknown-version")
 	s.Require().ErrorContains(err, "could not get package")
 
 	// Assert
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -325,12 +325,12 @@ func (s *testAgentUpgradeSuite) TestExperimentCurrentVersionFails() {
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
 	// Act
-	_, err := s.StartExperimentCurrentVersion()
+	err := s.StartExperimentCurrentVersion()
 	s.Require().ErrorContains(err, "cannot set new experiment to the same version as stable")
 
 	// Assert
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -348,7 +348,7 @@ func (s *testAgentUpgradeSuite) TestStopWithoutExperiment() {
 
 	// Act
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.CurrentAgentVersion().PackageVersion())
 	})
@@ -384,7 +384,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenServiceDies() {
 		})
 	// backend will send stop experiment now
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -422,7 +422,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenTimeout() {
 		})
 	// backend will send stop experiment now
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -461,7 +461,7 @@ func (s *testAgentUpgradeSuite) TestExperimentMSIRollbackMaintainsCustomUserAndA
 
 	// backend will send stop experiment to the daemon
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -517,7 +517,7 @@ func (s *testAgentUpgradeSuite) TestRevertsExperimentWhenServiceDiesMaintainsCus
 
 	// backend will send stop experiment to the daemon
 	s.assertDaemonStaysRunning(func() {
-		_, err := s.Installer().StopExperiment(consts.AgentPackage)
+		err := s.Daemon().StopExperiment(consts.AgentPackage, s.agentExperimentOptions()...)
 		s.Require().NoError(err, "daemon should respond to request")
 		s.assertSuccessfulAgentStopExperiment(s.StableAgentVersion().PackageVersion())
 	})
@@ -588,7 +588,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithHostNameChange() {
 	// start experiment
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -616,7 +616,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithAgentUser() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -656,7 +656,7 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithLocalSystemUser() {
 	// Act
 	s.MustStartExperimentCurrentVersion()
 	s.AssertSuccessfulAgentStartExperiment(s.CurrentAgentVersion().PackageVersion())
-	_, err = s.Installer().PromoteExperiment(consts.AgentPackage)
+	err = s.Daemon().PromoteExperiment(consts.AgentPackage)
 	s.Require().NoError(err, "daemon should respond to request")
 	s.AssertSuccessfulAgentPromoteExperiment(s.CurrentAgentVersion().PackageVersion())
 
@@ -668,29 +668,6 @@ func (s *testAgentUpgradeSuite) TestUpgradeWithLocalSystemUser() {
 		WithValueEqual("installedUser", agentUserExpected).
 		HasAService("datadogagent").
 		WithIdentity(identity)
-}
-
-// TestDowngradeWithMissingInstallSource tests that a downgrade will succeed even if the original install source is missing
-func (s *testAgentUpgradeSuite) TestDowngradeWithMissingInstallSource() {
-	s.T().Skip("Skipping test due to removal of update install source custom action")
-	// Arrange
-	s.setAgentConfig()
-	s.installCurrentAgentVersion()
-	s.removeWindowsInstallerCache()
-
-	// Act
-	s.MustStartExperimentPreviousVersion()
-	s.AssertSuccessfulAgentStartExperiment(s.StableAgentVersion().PackageVersion())
-	_, err := s.Installer().PromoteExperiment(consts.AgentPackage)
-	s.Require().NoError(err, "daemon should respond to request")
-	s.AssertSuccessfulAgentPromoteExperiment(s.StableAgentVersion().PackageVersion())
-
-	// Assert
-	s.Require().Host(s.Env().RemoteHost).
-		HasDatadogInstaller().
-		WithVersionMatchPredicate(func(version string) {
-			s.Require().Contains(version, s.StableAgentVersion().Version())
-		})
 }
 
 func (s *testAgentUpgradeSuite) setWatchdogTimeout(timeout int) {
@@ -764,7 +741,7 @@ func (s *testAgentUpgradeSuite) setAgentConfigWithAltDir(path string) {
 	s.Env().RemoteHost.MkdirAll(path)
 	configPath := path + `\datadog.yaml`
 	// Ensure the API key is set for telemetry
-	apiKey := unixinstaller.GetAPIKey()
+	apiKey := packages.APIKey()
 	s.Env().RemoteHost.WriteFile(configPath, []byte(`
 api_key: `+apiKey+`
 site: datadoghq.com
@@ -800,7 +777,7 @@ func (s *testAgentUpgradeSuite) waitForInstallerVersionWithBackoff(version strin
 	return err
 }
 
-// assertDaemonStaysRunning asserts that the daemon service PID and start time are the same before and after the function is called.
+// assertDaemonStaysRunning asserts that the process running the daemon service is the same before and after the function is called.
 //
 // For example, used to verify that "stop-experiment" does not reinstall stable when it is already installed.
 func (s *testAgentUpgradeSuite) assertDaemonStaysRunning(f func()) {
@@ -811,22 +788,7 @@ func (s *testAgentUpgradeSuite) assertDaemonStaysRunning(f func()) {
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	originalPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Greater(originalPID, 0)
-
-	originalStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, originalPID)
-	s.Require().NoError(err)
-
-	f()
-
-	newPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Equal(originalPID, newPID, "daemon should not have been restarted (PID changed)")
-
-	newStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, newPID)
-	s.Require().NoError(err)
-	s.Require().Equal(originalStartTime, newStartTime, "daemon should not have been restarted (start time changed, PID reused)")
+	s.Require().NoError(s.Daemon().CheckNoRestart(f), "daemon should not have been restarted")
 }
 
 type testAgentUpgradeFromGASuite struct {
@@ -844,6 +806,7 @@ type testAgentUpgradeFromGASuite struct {
 func TestAgentUpgradesFromGA(t *testing.T) {
 	s := &testAgentUpgradeFromGASuite{}
 	s.testAgentUpgradeSuite.BaseSuite.CreateStableAgent = s.createStableAgent
+	s.testAgentUpgradeSuite.BaseSuite.startsFromGAInstaller = true
 	e2e.Run(t, s,
 		e2e.WithProvisioner(
 			winawshost.ProvisionerNoAgentNoFakeIntake(),
@@ -851,18 +814,13 @@ func TestAgentUpgradesFromGA(t *testing.T) {
 	)
 }
 
-// BeforeTest wraps the installer in the DatadogInstallerGA type to handle the special cases for 7.65.x
+// BeforeTest disables the terminate policy for the 7.65.x GA upgrade tests
 func (s *testAgentUpgradeFromGASuite) BeforeTest(suiteName, testName string) {
 	s.BaseSuite.BeforeTest(suiteName, testName)
 
 	// set terminate policy to false to prevent the service from being forcefully terminated
 	// this is to alert us to issues with agent termination that might be hidden by the default policy
 	s.setTerminatePolicy(false)
-
-	// Wrap the installer in the InstallerGA type to handle the special cases for 7.65.x
-	s.SetInstaller(&DatadogInstallerGA{
-		DatadogInstaller: s.Installer().(*DatadogInstaller),
-	})
 }
 
 // createStableAgent provides AgentVersionManager for the 7.65.0 Agent release to the suite
@@ -914,12 +872,12 @@ func (s *testAgentUpgradeFromGASuite) createStableAgent() (*AgentVersionManager,
 // MSI rollback by waiting for the service to restart and the stable version to appear on disk.
 func (s *testAgentUpgradeSuite) waitForExperimentMSIRollback() {
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
+		err := s.StartExperimentCurrentVersion()
 		s.Require().NoError(err, "daemon should stop cleanly")
 		// This returns while the upgrade is still running, so we need to wait for the service to stop
 		// We can't use WaitForInstallerService here because it can be racy with MSI rollback,
 		// the service could stop and then restart before we check the status again.
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(5*time.Second)), backoff.WithMaxTries(100))
+	}, 100, 5*time.Second)
 
 	// wait for upgrade to restart the service
 	// this is racy, we'll either catch the new service running briefly before MSI rollback
@@ -968,35 +926,4 @@ func (s *testAgentUpgradeSuite) waitForAgentMSIInstalledState() error {
 func (s *testAgentUpgradeSuite) setExperimentMSIArgs(args []string) {
 	err := windowscommon.SetRegistryMultiString(s.Env().RemoteHost, `HKLM:SOFTWARE\Datadog\Datadog Agent`, "StartExperimentMSIArgs", args)
 	s.Require().NoError(err)
-}
-
-// removeWindowsInstallerCache clears the Windows Installer cache and install sources
-func (s *testAgentUpgradeSuite) removeWindowsInstallerCache() {
-	_, err := s.Env().RemoteHost.Execute("Remove-Item -Path C:\\Windows\\Installer\\* -Recurse -Force")
-	s.Require().NoError(err)
-	s.T().Logf("Removed Windows Installer cache")
-
-	// Remove the MSI URL Install Source
-	compressedProductCode, err := s.Env().RemoteHost.Execute("(@(Get-ChildItem -Path 'HKLM:SOFTWARE\\Classes\\Installer\\Products' -Recurse) | Where {$_.GetValue('ProductName') -like 'Datadog Agent' }).PSChildName")
-	s.Require().NoError(err)
-	s.T().Logf("Compressed Product Code: %s", compressedProductCode)
-
-	registryKey := "Registry::HKEY_CLASSES_ROOT\\Installer\\Products\\" + compressedProductCode + "\\SourceList\\URL"
-	s.T().Logf("Registry Key: %s", registryKey)
-	exists, err := windowscommon.RegistryKeyExists(s.Env().RemoteHost, registryKey)
-	s.Require().NoError(err)
-	if exists {
-		{
-			err = windowscommon.DeleteRegistryKey(s.Env().RemoteHost, registryKey)
-			s.Require().NoError(err)
-			s.T().Logf("Removed MSI URL Install Source")
-		}
-
-	}
-
-	registryKey = "Registry::HKEY_CLASSES_ROOT\\Installer\\Products\\" + compressedProductCode + "\\SourceList\\Net"
-	err = windowscommon.SetTypedRegistryValue(s.Env().RemoteHost, registryKey, "2", "C:\\Windows\\FakePath", "ExpandString")
-	s.Require().NoError(err)
-	s.T().Logf("Set Fake MSI Install Source")
-
 }

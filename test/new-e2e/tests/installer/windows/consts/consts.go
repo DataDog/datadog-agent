@@ -17,8 +17,6 @@ const (
 	// the Agent package can be referred to as "agent-package" (like in the OCI registry) or "datadog-agent" (in the
 	// local database once the Agent is installed).
 	AgentPackage string = "datadog-agent"
-	// InstallerPackage is the name of the Datadog Installer package
-	InstallerPackage string = "datadog-installer"
 	// Path is the path where the Datadog Installer is installed on disk
 	Path string = "C:\\Program Files\\Datadog\\Datadog Agent\\bin"
 	// BinaryName is the name of the Datadog Installer binary on disk
@@ -49,20 +47,7 @@ const (
 var (
 	// BinaryPath is the path of the Datadog Installer binary on disk
 	BinaryPath = path.Join(Path, BinaryName)
-
-	// InstallerConfigPaths are the paths that the Datadog Installer uses to store its working files.
-	// They are normally created by the install script / bootstrap.
-	InstallerConfigPaths = []string{
-		path.Join(BaseConfigPath, "packages"),
-		path.Join(BaseConfigPath, "configs"),
-		path.Join(BaseConfigPath, "tmp"),
-	}
 )
-
-// GetExperimentDirFor is the path to the experiment symbolic link on disk
-func GetExperimentDirFor(packageName string) string {
-	return fmt.Sprintf("%s\\packages\\%s\\experiment", BaseConfigPath, packageName)
-}
 
 // GetStableDirFor is the path to the stable symbolic link on disk
 func GetStableDirFor(packageName string) string {

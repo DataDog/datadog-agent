@@ -113,6 +113,11 @@ const (
 	storageInactiveSeriesCheckIntervalSeconds = 5 * 60
 )
 
+type seriesMetricKey struct {
+	namespace string
+	name      string
+}
+
 // timeSeriesStorage is an internal storage for time series data.
 type timeSeriesStorage struct {
 	cfg    StorageConfig
@@ -127,7 +132,10 @@ type timeSeriesStorage struct {
 	// removed from the map and never reused, keeping this index bounded by live
 	// series instead of cumulative series churn.
 	seriesIDStats map[observer.SeriesRef]*seriesStats
-	nextSeriesRef observer.SeriesRef
+	// seriesByMetricName indexes live series by (namespace, name) for O(k)
+	// removal on extractor pattern eviction without scanning seriesIDStats.
+	seriesByMetricName map[seriesMetricKey][]*seriesStats
+	nextSeriesRef      observer.SeriesRef
 
 	// liveSeriesCount is the number of non-telemetry series in the catalog.
 	// It is updated under mu whenever a non-telemetry series is added or removed.
@@ -170,6 +178,65 @@ type bucketCounts struct {
 	values []int64
 }
 
+// cumulativeCounterState belongs to a storage series, so eviction also drops
+// the previous reading. Analysis resets retain it alongside the stored increments.
+type cumulativeCounterState struct {
+	value     float64
+	timestamp int64
+}
+
+// observe returns the increment since the previous reading. A decrease seeds a
+// new counter lifetime; it is neither a negative increment nor a synthetic zero.
+// Equal-second observations are processed in arrival order, before bucketing.
+func (s *cumulativeCounterState) observe(value float64, timestamp int64) (float64, bool) {
+	if timestamp < s.timestamp {
+		return 0, false
+	}
+	increment := value - s.value
+	s.value, s.timestamp = value, timestamp
+	return increment, increment >= 0
+}
+
+// observeRate returns the per-second rate since the previous reading.
+// Same-second samples update the reference value without dividing by zero.
+func (s *cumulativeCounterState) observeRate(value float64, timestamp int64) (float64, bool) {
+	dt := timestamp - s.timestamp
+	if dt < 0 {
+		return 0, false
+	}
+	if dt == 0 {
+		s.value = value
+		return 0, false
+	}
+	increment := value - s.value
+	s.value, s.timestamp = value, timestamp
+	if increment < 0 {
+		return 0, false
+	}
+	rate := increment / float64(dt)
+	if math.IsInf(rate, 0) || math.IsNaN(rate) {
+		return 0, false
+	}
+	return rate, true
+}
+
+func isCumulativeNormalizedType(metricType metrics.MetricType) bool {
+	return metricType == metrics.MonotonicCountType || metricType == metrics.RateType
+}
+
+func isNormalizedMetricType(metricType metrics.MetricType) bool {
+	return counterMetricType(metricType) || metricType == metrics.RateType
+}
+
+func counterMetricType(metricType metrics.MetricType) bool {
+	switch metricType {
+	case metrics.CountType, metrics.CounterType, metrics.MonotonicCountType:
+		return true
+	default:
+		return false
+	}
+}
+
 // seriesStats contains accumulated statistics for a time series (internal).
 // Buckets are stored in timestamp order, enabling binary search for range queries.
 type seriesStats struct {
@@ -184,9 +251,10 @@ type seriesStats struct {
 	// Zero means this series owns its original composite view directly.
 	tagInternFingerprint uint64
 	ref                  observer.SeriesRef      // compact numeric ID assigned on creation
+	metricNameIdx        int                     // slot index in timeSeriesStorage.seriesByMetricName
 	context              *observer.MetricContext // optional; set by extractors for anomaly enrichment
 	// supportedAggregations is a bit mask. Zero means all aggregations are
-	// supported; materialized log count buckets set only Average because each
+	// supported; materialized log count buckets set Average and Sum because each
 	// stored point is already one aggregated window count.
 	supportedAggregations uint8
 	// retentionOverrideSecs, when positive, replaces the storage-wide point
@@ -203,6 +271,7 @@ type seriesStats struct {
 
 	buckets []pointBucket
 	counts  *bucketCounts
+	counter *cumulativeCounterState
 	// logCounts stores completed interval spans for bucketized logs. Their
 	// buckets slice contains only nonzero values; readers expose logical zeros.
 	logCounts *logCountHistory
@@ -339,6 +408,7 @@ func newTimeSeriesStorageWith(cfg StorageConfig) *timeSeriesStorage {
 		cfg:                   cfg,
 		series:                make(map[uint64]*seriesStats),
 		seriesIDStats:         make(map[observer.SeriesRef]*seriesStats),
+		seriesByMetricName:    make(map[seriesMetricKey][]*seriesStats),
 		observationTimestamps: make(map[int64]struct{}),
 		tagIntern:             make(map[uint64]*tagInternEntry),
 		tagInternKeyGenerator: NewSliceKeyGenerator(),
@@ -350,7 +420,7 @@ type AddResult struct {
 	// IsNew is true if this Add created a brand-new series (cardinality +1).
 	IsNew bool
 	// Ref is the SeriesRef assigned to this point's series.
-	// -1 when the point is dropped (non-finite or sentinel values).
+	// -1 when the reading is invalid.
 	Ref observer.SeriesRef
 	// CapacityEvictedRefs contains series evicted before admitting this point.
 	// Callers must fan these refs out to detector and auxiliary state cleanup.
@@ -378,10 +448,10 @@ func (s *timeSeriesStorage) AddWithKeyAndHost(namespace, name, host string, valu
 // composite view from the bounded tag interner. Existing-series writes do not
 // inspect or transform tags. The first known metric type is retained per series.
 func (s *timeSeriesStorage) AddWithKeyAndHostComposite(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType) AddResult {
-	return s.addWithKeyAndHost(namespace, name, host, value, timestamp, tags, key, metricType, 0)
+	return s.addWithKeyAndHost(namespace, name, host, value, timestamp, tags, key, metricType, 0, false)
 }
 
-func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType, logBucketWidth int64) AddResult {
+func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, value float64, timestamp int64, tags tagset.CompositeTags, key uint64, metricType metrics.MetricType, logBucketWidth int64, normalizeCounters bool) AddResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -391,6 +461,10 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 	// Guard against known finite sentinel values (MaxFloat64 used as "unlimited")
 	// that overflow downstream aggregation math when summed.
 	if value == math.MaxFloat64 || value == -math.MaxFloat64 {
+		return AddResult{Ref: -1}
+	}
+	// Reject invalid cumulative totals before admission can evict a valid series.
+	if normalizeCounters && isCumulativeNormalizedType(metricType) && value < 0 {
 		return AddResult{Ref: -1}
 	}
 	stats, exists := s.series[key]
@@ -416,6 +490,10 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		}
 		s.series[key] = stats
 		s.seriesIDStats[id] = stats
+		mk := seriesMetricKey{namespace: namespace, name: name}
+		bucket := s.seriesByMetricName[mk]
+		stats.metricNameIdx = len(bucket)
+		s.seriesByMetricName[mk] = append(bucket, stats)
 		if namespace != observer.TelemetryNamespace {
 			s.liveSeriesCount++
 		}
@@ -428,6 +506,29 @@ func (s *timeSeriesStorage) addWithKeyAndHost(namespace, name, host string, valu
 		s.seriesGen++
 	}
 	res := AddResult{IsNew: !exists, Ref: stats.ref, CapacityEvictedRefs: capacityEvictedRefs}
+	if normalizeCounters && (isNormalizedMetricType(metricType) || isNormalizedMetricType(stats.MetricType)) && stats.MetricType != metricType {
+		// A conflicting type cannot share cumulative conversion state.
+		return res
+	}
+	if normalizeCounters && isCumulativeNormalizedType(metricType) {
+		if stats.counter == nil {
+			stats.counter = &cumulativeCounterState{value: value, timestamp: timestamp}
+			// Unknown historical values cannot be interpreted as increments or rates.
+			stats.buckets, stats.counts = nil, nil
+			stats.lastActivityTimestamp = timestamp
+			return res
+		}
+		var accepted bool
+		if metricType == metrics.RateType {
+			value, accepted = stats.counter.observeRate(value, timestamp)
+		} else {
+			value, accepted = stats.counter.observe(value, timestamp)
+		}
+		if !accepted {
+			stats.lastActivityTimestamp = max(stats.lastActivityTimestamp, stats.counter.timestamp)
+			return res
+		}
+	}
 	stats.writeGeneration++
 	if len(stats.buckets) == 0 || timestamp > stats.lastActivityTimestamp {
 		stats.lastActivityTimestamp = timestamp
@@ -979,6 +1080,18 @@ func (s *timeSeriesStorage) SeriesGeneration() uint64 {
 	return s.seriesGen
 }
 
+// SeriesKindAndType reads the committed kind and input type without allocating
+// a full SeriesMeta on every matching pass.
+func (s *timeSeriesStorage) SeriesKindAndType(ref observer.SeriesRef) (observer.MetricKind, metrics.MetricType, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	stats := s.resolveByID(ref)
+	if stats == nil {
+		return observer.UNSET, observer.UnknownType, false
+	}
+	return stats.MetricKind, stats.MetricType, true
+}
+
 // SeriesKind returns the committed shape without allocating SeriesMeta.
 func (s *timeSeriesStorage) SeriesKind(ref observer.SeriesRef) (observer.MetricKind, bool) {
 	s.mu.RLock()
@@ -1058,6 +1171,26 @@ func (s *timeSeriesStorage) removeSeries(stats *seriesStats) bool {
 	}
 	s.releaseTagIntern(stats.tagInternFingerprint)
 	delete(s.seriesIDStats, stats.ref)
+	mk := seriesMetricKey{namespace: stats.Namespace, name: stats.Name}
+	if bucket := s.seriesByMetricName[mk]; len(bucket) > 0 {
+		idx := stats.metricNameIdx
+		if idx >= 0 && idx < len(bucket) && bucket[idx] == stats {
+			last := len(bucket) - 1
+			if idx != last {
+				moved := bucket[last]
+				bucket[idx] = moved
+				moved.metricNameIdx = idx
+			}
+			bucket[last] = nil
+			bucket = bucket[:last]
+			if len(bucket) == 0 {
+				delete(s.seriesByMetricName, mk)
+			} else {
+				s.seriesByMetricName[mk] = bucket
+			}
+		}
+	}
+	stats.metricNameIdx = -1
 	if stats.Namespace != observer.TelemetryNamespace {
 		s.liveSeriesCount--
 	}
@@ -1161,14 +1294,19 @@ func (s *timeSeriesStorage) RemoveSeriesByMetricName(namespace, name string) []o
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var removed []observer.SeriesRef
-	for _, stats := range s.seriesIDStats {
-		if stats == nil || stats.Namespace != namespace || stats.Name != name {
-			continue
+	mk := seriesMetricKey{namespace: namespace, name: name}
+	bucket := s.seriesByMetricName[mk]
+	if len(bucket) == 0 {
+		return nil
+	}
+	removed := make([]observer.SeriesRef, 0, len(bucket))
+	for len(bucket) > 0 {
+		stats := bucket[len(bucket)-1]
+		if !s.removeSeries(stats) {
+			break
 		}
-		if s.removeSeries(stats) {
-			removed = append(removed, stats.ref)
-		}
+		removed = append(removed, stats.ref)
+		bucket = s.seriesByMetricName[mk]
 	}
 	if len(removed) > 0 {
 		s.seriesGen++
@@ -1489,6 +1627,15 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 	if filter.MetricType != nil && stats.MetricType != *filter.MetricType {
 		return false
 	}
+	if len(filter.MetricTypes) > 0 {
+		matched := false
+		for _, metricType := range filter.MetricTypes {
+			matched = matched || stats.MetricType == metricType
+		}
+		if !matched {
+			return false
+		}
+	}
 	if filter.MetricKind != nil && stats.MetricKind != *filter.MetricKind {
 		return false
 	}
@@ -1720,13 +1867,14 @@ func (s *timeSeriesStorage) snapshotFirstPointsFrom(
 	defer s.mu.RUnlock()
 
 	stats := s.resolveByID(ref)
-	if stats == nil || len(stats.buckets) == 0 || stats.buckets[0].timestamp > start {
+	if stats == nil || stats.pointCount() == 0 || stats.timestampAt(0) > start {
 		return buf[:0], true
 	}
-	lo := sort.Search(len(stats.buckets), func(i int) bool {
-		return stats.buckets[i].timestamp >= start
-	})
-	hi := searchAfter(stats.buckets, end)
+	lo := 0
+	if start > math.MinInt64 {
+		lo = stats.pointsUpTo(start - 1)
+	}
+	hi := stats.pointsUpTo(end)
 	if n <= 0 || hi-lo < n {
 		return buf[:0], false
 	}
@@ -1755,13 +1903,13 @@ func snapshotPoints(stats *seriesStats, lo, hi int, agg Aggregate, buf []observe
 	return buf
 }
 
-// SeriesCountByKind counts non-telemetry gauges by committed kind.
+// SeriesCountByKind counts routable non-telemetry series by committed kind.
 func (s *timeSeriesStorage) SeriesCountByKind() [metricKindCount]uint64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var counts [metricKindCount]uint64
 	for _, stats := range s.series {
-		if stats.Namespace != observer.TelemetryNamespace && stats.MetricType == metrics.GaugeType && stats.MetricKind < metricKindCount {
+		if stats.Namespace != observer.TelemetryNamespace && (stats.MetricType == metrics.GaugeType || isNormalizedMetricType(stats.MetricType)) && stats.MetricKind < metricKindCount {
 			counts[stats.MetricKind]++
 		}
 	}
