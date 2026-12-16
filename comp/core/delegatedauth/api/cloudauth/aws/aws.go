@@ -46,7 +46,6 @@ const (
 
 	defaultRegion         = "us-east-1"
 	defaultStsHost        = "sts.amazonaws.com"
-	regionalStsHost       = "sts.%s.amazonaws.com"
 	service               = "sts"
 	getCallerIdentityBody = "Action=GetCallerIdentity&Version=2011-06-15"
 )
@@ -201,6 +200,11 @@ func credentialRemediation(source string, cfg pkgconfigmodel.Reader) string {
 
 func (a *AWSAuth) getConnectionParameters() (string, string, string) {
 	region := a.region
+	// AWS China has no global STS endpoint, so honor a China region from the environment
+	// (ex: AWS_REGION set by EKS IRSA). Other regions keep the global default below.
+	if r := a.resolveRegion(); region == "" && strings.HasPrefix(r, "cn-") {
+		region = r
+	}
 	var host string
 	// Default to the default global STS Host (see here: https://docs.aws.amazon.com/general/latest/gr/sts.html)
 	if region == "" {
@@ -208,10 +212,19 @@ func (a *AWSAuth) getConnectionParameters() (string, string, string) {
 		host = defaultStsHost
 	} else {
 		// If the region is not empty, use the regional STS host
-		host = fmt.Sprintf(regionalStsHost, region)
+		host = regionalStsHost(region)
 	}
 	stsFullURL := "https://" + host
 	return stsFullURL, region, host
+}
+
+// regionalStsHost returns the STS host for a region. AWS China regions (cn-*) are in the
+// aws-cn partition, whose endpoints use the amazonaws.com.cn domain.
+func regionalStsHost(region string) string {
+	if strings.HasPrefix(region, "cn-") {
+		return "sts." + region + ".amazonaws.com.cn"
+	}
+	return "sts." + region + ".amazonaws.com"
 }
 
 func (a *AWSAuth) getUserAgent() string {
