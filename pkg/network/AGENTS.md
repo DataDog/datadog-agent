@@ -12,8 +12,10 @@ eBPF changes).
 
 - **Direct loads (`sk->sk_family`) are valid only on BTF-typed pointers:** arguments and return values
   of fentry/fexit, `tp_btf`, LSM and iterator programs, and pointers loaded directly from them (such as
-  `skb->sk`). They're still CO-RE-relocated through `vmlinux.h`, and the verifier makes them
-  `BPF_PROBE_MEM` loads, so a fault reads as 0.
+  `skb->sk`), plus BTF pointers that helpers return (`bpf_skc_to_tcp_sock`). They're still
+  CO-RE-relocated through `vmlinux.h`, and the verifier makes them `BPF_PROBE_MEM` loads, so a fault
+  reads as 0. Program-context fields (`__sk_buff`, `bpf_sock_ops`, `bpf_sock`) are also read directly;
+  the verifier rewrites those accesses, and probe reads there are wrong or not allowed.
 - **Use the probe-read helpers** (`BPF_CORE_READ_INTO`, `bpf_probe_read_kernel`) for everything else:
   kprobe and `raw_tracepoint` arguments; pointers from a map, a probe read or `PT_REGS`; `void *`;
   non-struct memory such as packet bytes behind `skb->head`; and fields past the end of the
@@ -30,7 +32,9 @@ eBPF changes).
   `co-re/tracer-fentry.c` defines. Choose the variant per call site, not per object: the kprobe and
   `raw_tracepoint` programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
   `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
-- **A wrong direct load fails at load time, not build time,** often quietly:
+- **A wrong direct load fails at load time, not build time,** sometimes quietly:
+  - Kprobe CO-RE tracer (`tracer.c`): a verifier error is fatal, with no runtime-compiled or prebuilt
+    fallback, so the network tracer doesn't start, including when it's the fentry tracer's fallback.
   - Fentry tracer: falls back to the kprobe tracer (`allow_kprobe_fallback`, on by default), losing
     only performance; with the fallback off, the network tracer doesn't start.
   - `tp_btf/net_dev_queue` (fentry or kprobe CO-RE tracer): reloaded as a raw tracepoint whatever the
@@ -42,7 +46,10 @@ eBPF changes).
   look for `fentry tracer loaded successfully` or `sk tracer loaded successfully` in the log. Neither
   the kprobe nor the fentry tracer loads `net_dev_queue` while it shares the eBPF conntracker's NAT
   map (the default), so when it can reach your change (a shared `*_btf` reader), also set
-  `network_config.share_conntrack_nat_map: false` and check for no `verifier rejected` warning.
+  `network_config.share_conntrack_nat_map: false`. Check that `bpftool prog show` lists a `tracing`
+  program named `tp_btf__net__ne` (names are cut to 15 characters) and that the log has no `verifier
+  rejected` warning; without tp_btf support or protocol classification, the raw tracepoint loads
+  instead, with no warning.
 - **Prove the objects you didn't mean to change didn't.** Disassemble (`llvm-objdump -d`) the prebuilt
   and CO-RE kprobe tracers, the SK tracer and USM before and after, and diff the runtime tracer's
   flattened `pkg/ebpf/bytecode/build/runtime/tracer.c`. A `tracer-fentry.c`-only change leaves all of
