@@ -43,7 +43,7 @@ func TestNew(t *testing.T) {
 
 func TestAcquireCachesPopulatedArtifact(t *testing.T) {
 	if runtime.GOOS == "aix" {
-		t.Skip("gofrs/flock's fcntl backend allows only one lock per process per file, so the second lease on the same artifact hangs; fix pending upstream, see https://github.com/gofrs/flock")
+		t.Skip("gofrs/flock's fcntl backend on AIX allows only one lock per process per file, so multiple shared locks cannot be taken on the same artifact")
 	}
 
 	store, err := New(filepath.Join(t.TempDir(), "store"))
