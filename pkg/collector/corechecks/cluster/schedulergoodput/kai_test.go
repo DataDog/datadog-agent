@@ -226,7 +226,7 @@ func TestClassifyKAI(t *testing.T) {
 }
 
 func TestKAICause(t *testing.T) {
-	for reason, want := range map[string]string{
+	for reason, want := range map[string]reasonCategory{
 		"OverLimit":                 quotaOrCapacity,
 		"NonPreemptibleOverQuota":   quotaOrCapacity,
 		"PodSchedulingErrors":       otherOrUnknown,

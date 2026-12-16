@@ -20,20 +20,23 @@ import (
 )
 
 const (
-	badputMetric        = "gpu.scheduling.badput_time"
+	waitingMetric       = "gpu.scheduling.waiting_time"
 	fullyAdmittedMetric = "gpu.scheduling.fully_admitted_time"
 	secondsPerHour      = 3600.0
 )
 
-// The badput reasons are general categories shared by every scheduler. The
-// scheduler's own reason is submitted as scheduler_reason.
+// reasonCategory is the general category of a badput reason, shared by every
+// scheduler and submitted as reason. The scheduler's own reason is a plain
+// string, submitted as scheduler_reason.
+type reasonCategory string
+
 const (
-	quotaOrCapacity        = "quota_or_capacity"
-	placementOrTopology    = "placement_or_topology"
-	configurationOrRequest = "configuration_or_request"
-	preemptionOrReclaim    = "preemption_or_reclaim"
-	startupOrSystem        = "startup_or_system"
-	otherOrUnknown         = "other_or_unknown"
+	quotaOrCapacity        reasonCategory = "quota_or_capacity"
+	placementOrTopology    reasonCategory = "placement_or_topology"
+	configurationOrRequest reasonCategory = "configuration_or_request"
+	preemptionOrReclaim    reasonCategory = "preemption_or_reclaim"
+	startupOrSystem        reasonCategory = "startup_or_system"
+	otherOrUnknown         reasonCategory = "other_or_unknown"
 )
 
 // category is the metric a workload contributes to while it is in a state.
@@ -56,13 +59,16 @@ type observation struct {
 	// reason is the raw reason of a badput state (scheduler_reason), and cause
 	// its general category (reason).
 	reason string
-	cause  string
+	cause  reasonCategory
 	// finished is true once the workload completed: it contributes its last
 	// interval and is not tracked any longer.
 	finished bool
 	// finishedAt is when the workload, or its last pod, completed. It cuts the
 	// last interval.
 	finishedAt time.Time
+	// recoveredAt is when a Kueue Workload became ready again after waiting to
+	// recover (PodsReady=True, Recovered), which ends its recovery badput.
+	recoveredAt time.Time
 	// ownerFinishedAt is when the owning Job of a KAI PodGroup completed or
 	// failed, which can be later than its last pod.
 	ownerFinishedAt time.Time
@@ -88,7 +94,7 @@ type contribution struct {
 	tags     []string
 	gpuType  string
 	reason   string
-	cause    string
+	cause    reasonCategory
 }
 
 // cutoffFunc returns when the interval since previousRun ends for a workload
@@ -207,14 +213,14 @@ func points(contributions []contribution, extraTags []string) []point {
 			if cause == "" {
 				cause = otherOrUnknown
 			}
-			badputTags := append(append([]string{}, pointTags...), "reason:"+cause)
+			badputTags := append(append([]string{}, pointTags...), "reason:"+string(cause))
 			if c.reason != "" {
 				badputTags = append(badputTags, "scheduler_reason:"+c.reason)
 			}
-			out = append(out, point{badputMetric, hours, badputTags}, point{fullyAdmittedMetric, 0, pointTags})
+			out = append(out, point{waitingMetric, hours, badputTags}, point{fullyAdmittedMetric, 0, pointTags})
 			continue
 		}
-		out = append(out, point{fullyAdmittedMetric, hours, pointTags}, point{badputMetric, 0, pointTags})
+		out = append(out, point{fullyAdmittedMetric, hours, pointTags}, point{waitingMetric, 0, pointTags})
 	}
 	return out
 }
@@ -239,7 +245,7 @@ func containerGPUs(containers []corev1.Container) ([]kubernetesresourceparsers.C
 	for i := range containers {
 		container := &containers[i]
 		var total float64
-		for _, name := range kubernetesresourceparsers.GPUResourceNames {
+		for _, name := range gpuutil.GPUResourceNames {
 			// Kubernetes defaults the request of an extended resource to its
 			// limit, and requires them to match.
 			quantity, found := container.Resources.Requests[corev1.ResourceName(name)]

@@ -12,6 +12,7 @@ package schedulergoodput
 
 import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
@@ -23,6 +24,6 @@ const (
 )
 
 // Factory creates a new check factory
-func Factory(_ workloadmeta.Component, _ config.Component) option.Option[func() check.Check] {
+func Factory(_ workloadmeta.Component, _ tagger.Component, _ config.Component) option.Option[func() check.Check] {
 	return option.None[func() check.Check]()
 }

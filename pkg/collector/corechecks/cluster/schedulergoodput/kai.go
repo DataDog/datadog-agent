@@ -81,7 +81,7 @@ var kaiStateCategory = map[string]category{
 // kaiReasonCategories maps KAI reasons to the general categories. A reason
 // that is not listed is other_or_unknown: that includes PodSchedulingErrors,
 // which covers both missing capacity and unsatisfied placement.
-var kaiReasonCategories = map[string]string{
+var kaiReasonCategories = map[string]reasonCategory{
 	"NonPreemptibleOverQuota":   quotaOrCapacity,
 	"OverLimit":                 quotaOrCapacity,
 	"PreemptionDelayNotElapsed": preemptionOrReclaim,
@@ -105,7 +105,7 @@ const (
 	kaiEvicted = "Evicted"
 )
 
-var kaiDerivedReasonCategories = map[string]string{
+var kaiDerivedReasonCategories = map[string]reasonCategory{
 	kaiPodsPending:      startupOrSystem,
 	kaiPartiallyRunning: startupOrSystem,
 	kaiNoPodsReason:     startupOrSystem,
@@ -452,7 +452,7 @@ func kaiWaitingReason(data *kubernetesresourceparsers.KAIPodGroupEvents, active 
 	}
 }
 
-func kaiCause(state, reason string) string {
+func kaiCause(state, reason string) reasonCategory {
 	if state == kaiPreempted {
 		return preemptionOrReclaim
 	}

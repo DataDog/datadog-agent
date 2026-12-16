@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	configmock "github.com/DataDog/datadog-agent/comp/core/config"
+	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/mocksender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -34,7 +35,7 @@ func newTestCheck(t *testing.T, leader func() (bool, error)) (*Check, *mocksende
 	now := start
 	c := &Check{
 		CheckBase: core.NewCheckBase(CheckName),
-		kueue:     newKueueGoodput(newFakeWmeta()),
+		kueue:     newKueueGoodput(newFakeWmeta(), nil),
 		workloads: map[string]*workloadmeta.KubernetesKueueWorkload{},
 		podGroups: map[string]*workloadmeta.KubernetesKAIPodGroup{},
 		tags:      []string{"kube_cluster_name:prod"},
@@ -64,8 +65,8 @@ func TestRunSubmitsOneSeriesPerWorkloadWithoutHostWhenLeader(t *testing.T) {
 	waitTags := []string{"job_scheduler:kueue", "kube_namespace:team-a", "kueue_local_queue:gpu", "kueue_workload:wait",
 		"job_scheduler_workload:wait", "kube_cluster_name:prod"}
 	sender.AssertMetric(t, "Count", fullyAdmittedMetric, 8*15/secondsPerHour, "", runTags)
-	sender.AssertMetric(t, "Count", badputMetric, 0, "", runTags)
-	sender.AssertMetric(t, "Count", badputMetric, 4*15/secondsPerHour, "", append(waitTags, "reason:quota_or_capacity", "scheduler_reason:WaitingForQuota"))
+	sender.AssertMetric(t, "Count", waitingMetric, 0, "", runTags)
+	sender.AssertMetric(t, "Count", waitingMetric, 4*15/secondsPerHour, "", append(waitTags, "reason:quota_or_capacity", "scheduler_reason:WaitingForQuota"))
 	sender.AssertMetric(t, "Count", fullyAdmittedMetric, 0, "", waitTags)
 	sender.AssertNumberOfCalls(t, "Count", 4)
 	sender.AssertCalled(t, "DisableDefaultHostname", true)
@@ -124,7 +125,7 @@ func TestConfigureSkipsTheInstanceWhenBothSchedulersAreOff(t *testing.T) {
 		"cluster_agent.kueue.goodput.enabled":         true,
 		"cluster_agent.kai_scheduler.goodput.enabled": true,
 	})
-	option := Factory(nil, cfg)
+	option := Factory(nil, nil, cfg)
 	factory, ok := option.Get()
 	require.True(t, ok)
 	c := factory()
@@ -143,7 +144,7 @@ func TestConfigureFeedsTheSubscriptionIntoRuns(t *testing.T) {
 		"cluster_agent.kueue.goodput.enabled": true,
 	})
 	sender := mocksender.NewMockSender(t, CheckName)
-	option := Factory(wmeta, cfg)
+	option := Factory(wmeta, taggerfxmock.SetupFakeTagger(t), cfg)
 	factory, ok := option.Get()
 	require.True(t, ok)
 	c := factory().(*Check)

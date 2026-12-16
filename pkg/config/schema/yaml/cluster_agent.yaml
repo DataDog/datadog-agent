@@ -333,7 +333,7 @@ properties:
             default: false
             description: |-
               Experimental. Send the scheduling goodput metrics of KAI PodGroups,
-              gpu.scheduling.badput_time and gpu.scheduling.fully_admitted_time, from the
+              gpu.scheduling.waiting_time and gpu.scheduling.fully_admitted_time, from the
               job_scheduler_goodput check of the Cluster Agent leader. Requires
               cluster_agent.kai_scheduler.enabled, and RBAC for the Cluster Agent to list and watch
               pods cluster-wide (it watches the pods that KAI schedules) and to get batch jobs (it reads
@@ -375,7 +375,7 @@ properties:
             default: false
             description: |-
               Experimental. Send the scheduling goodput metrics of Kueue Workloads,
-              gpu.scheduling.badput_time and gpu.scheduling.fully_admitted_time, from the
+              gpu.scheduling.waiting_time and gpu.scheduling.fully_admitted_time, from the
               job_scheduler_goodput check of the Cluster Agent leader. Requires cluster_agent.kueue.enabled,
               and Kueue waitForPodsReady: without it, Workloads are not counted. No extra RBAC: it reads
               the Workloads, LocalQueues and ResourceFlavors the Cluster Agent already watches.

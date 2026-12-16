@@ -9,11 +9,14 @@ package schedulergoodput
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
+	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 )
@@ -51,6 +54,18 @@ func clusterQueue(name string) kueueOption {
 	return func(w *workloadmeta.KubernetesKueueWorkload, _ *kubernetesresourceparsers.KueueWorkloadEvents) {
 		if w.ClusterQueueName != "" {
 			w.ClusterQueueName = name
+		}
+	}
+}
+
+// recovered sets PodsReady=True with the Recovered reason, as Kueue does when
+// a Workload that waited to recover is ready again.
+func recovered(seconds float64) kueueOption {
+	return func(_ *workloadmeta.KubernetesKueueWorkload, data *kubernetesresourceparsers.KueueWorkloadEvents) {
+		for i := range data.Conditions {
+			if data.Conditions[i].Type == "PodsReady" {
+				data.Conditions[i] = kueueCondition{Type: "PodsReady", Status: "True", Reason: "Recovered", LastTransitionTime: at(seconds)}
+			}
 		}
 	}
 }
@@ -159,7 +174,8 @@ func TestKueueStateTrustsPodsReadyOnlyWithAdmittedAndNotWhileEvicted(t *testing.
 
 func TestKueueCause(t *testing.T) {
 	tests := []struct {
-		reason, message, want string
+		reason, message string
+		want            reasonCategory
 	}{
 		// The reasons Kueue reports with the UnadmittedWorkloadsObservability feature gate.
 		{"WaitingForQuota", "", quotaOrCapacity},
@@ -250,6 +266,12 @@ func TestKueueScenarios(t *testing.T) {
 			{10, wl(kueueWorkload("w", "recovering", 1, 2)), map[string]float64{"fully_admitted": 20}},
 			{20, wl(kueueWorkload("w", "finished", 1, 2, finishedAt(15))), nil},
 		}},
+		{"recovery: a Workload that recovers and finishes between two runs keeps its badput, cut at the recovery", []step{
+			{0, wl(kueueWorkload("w", "running", 1, 2)), nil},
+			{10, wl(kueueWorkload("w", "recovering", 1, 2)), map[string]float64{"fully_admitted": 20}},
+			{20, wl(kueueWorkload("w", "recovering", 1, 2)), nil},
+			{30, wl(kueueWorkload("w", "finished", 1, 2, recovered(27), finishedAt(29))), map[string]float64{"badput/startup_or_system": 34}},
+		}},
 		{"recovery: a Workload that disappears while recovering is dropped", []step{
 			{0, wl(kueueWorkload("w", "recovering", 1, 2)), nil},
 			{10, wl(kueueWorkload("w", "recovering", 1, 2)), nil},
@@ -263,7 +285,7 @@ func TestKueueScenarios(t *testing.T) {
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			k := newKueueGoodput(newFakeWmeta())
+			k := newKueueGoodput(newFakeWmeta(), nil)
 			for _, s := range scenario.steps {
 				got := gpuSeconds(k.collect(s.workloads, at(s.t)))
 				want := s.want
@@ -281,7 +303,7 @@ func wl(workloads ...*workloadmeta.KubernetesKueueWorkload) []*workloadmeta.Kube
 }
 
 func TestKueueInactiveWorkloadIsNotCounted(t *testing.T) {
-	k := newKueueGoodput(newFakeWmeta())
+	k := newKueueGoodput(newFakeWmeta(), nil)
 	inactive := kueueWorkload("w", "pending_quota", 1, 1)
 	inactive.SchedulerEvents.(*kubernetesresourceparsers.KueueWorkloadEvents).Goodput.Inactive = true
 	k.collect(wl(inactive), at(0))
@@ -310,7 +332,7 @@ func TestKueuePerWorkloadSeriesSumForAnyGrouping(t *testing.T) {
 		}
 	}
 
-	k := newKueueGoodput(newFakeWmeta())
+	k := newKueueGoodput(newFakeWmeta(), nil)
 	var all []point
 	for poll := 0; poll < 12; poll++ {
 		var snapshot []*workloadmeta.KubernetesKueueWorkload
@@ -339,10 +361,10 @@ func TestKueuePerWorkloadSeriesSumForAnyGrouping(t *testing.T) {
 			if tag != "" {
 				suffix = "|" + value
 			}
-			want[tag][badputMetric+suffix] += badput
+			want[tag][waitingMetric+suffix] += badput
 			want[tag][fullyAdmittedMetric+suffix] += fullyAdmitted
 		}
-		want["reason"][badputMetric+"|"+startupOrSystem] += badput
+		want["reason"][waitingMetric+"|"+string(startupOrSystem)] += badput
 	}
 	for tag, expected := range want {
 		got := sums(all, tag)
@@ -359,7 +381,7 @@ func TestKueuePerWorkloadSeriesSumForAnyGrouping(t *testing.T) {
 }
 
 func TestKueueGPUsCountAdmittedPodsMinusReclaimableOnes(t *testing.T) {
-	k := newKueueGoodput(newFakeWmeta())
+	k := newKueueGoodput(newFakeWmeta(), nil)
 	w := kueueWorkload("w", "running", 2, 8)
 	data := w.SchedulerEvents.(*kubernetesresourceparsers.KueueWorkloadEvents).Goodput
 	// Partial admission: Kueue admitted 6 of the 8 pods, and 2 completed.
@@ -374,7 +396,7 @@ func TestKueueGPUsCountAdmittedPodsMinusReclaimableOnes(t *testing.T) {
 
 func TestKueueClusterQueueComesFromTheLocalQueueAndIsKept(t *testing.T) {
 	wmeta := newFakeWmeta()
-	k := newKueueGoodput(wmeta)
+	k := newKueueGoodput(wmeta, nil)
 	pending := kueueWorkload("w", "pending_quota", 1, 1)
 
 	k.collect(wl(pending), at(0))
@@ -399,7 +421,7 @@ func TestKueueGPUType(t *testing.T) {
 	wmeta.setFlavor("a100-flavor", "NVIDIA-A100-SXM4-80GB")
 	wmeta.setFlavor("h100-flavor", "NVIDIA-H100-80GB-HBM3")
 	wmeta.setFlavor("unlabeled-flavor", "")
-	k := newKueueGoodput(wmeta)
+	k := newKueueGoodput(wmeta, nil)
 	gpuTypeAt := func(seconds float64, w *workloadmeta.KubernetesKueueWorkload) string {
 		got := k.collect(wl(w), at(seconds))
 		require.Len(t, got, 1)
@@ -414,14 +436,14 @@ func TestKueueGPUType(t *testing.T) {
 	assert.Equal(t, "", gpuTypeAt(50, kueueWorkload("w", "running", 1, 1, onFlavors("a100-flavor", "h100-flavor"))), "flavors of several models have no single model")
 
 	// The pods' node selector is the fallback when the flavors tell nothing.
-	other := newKueueGoodput(wmeta)
+	other := newKueueGoodput(wmeta, nil)
 	other.collect(wl(kueueWorkload("s", "running", 1, 1, onFlavors("unlabeled-flavor"), requiresModel("l4"))), at(0))
 	got := other.collect(wl(kueueWorkload("s", "running", 1, 1, onFlavors("unlabeled-flavor"), requiresModel("l4"))), at(10))
 	assert.Equal(t, "l4", got[0].gpuType)
 }
 
 func TestKueueSkipsWorkloadsItCannotRead(t *testing.T) {
-	k := newKueueGoodput(newFakeWmeta())
+	k := newKueueGoodput(newFakeWmeta(), nil)
 	broken := kueueWorkload("w", "running", 1, 1)
 	broken.SchedulerEvents.(*kubernetesresourceparsers.KueueWorkloadEvents).Goodput.ParseError = "bad quantity"
 	k.collect(wl(broken), at(0))
@@ -430,7 +452,7 @@ func TestKueueSkipsWorkloadsItCannotRead(t *testing.T) {
 }
 
 func TestKueueRecoveryBadputCarriesItsReasonAndIsDroppedOnReset(t *testing.T) {
-	k := newKueueGoodput(newFakeWmeta())
+	k := newKueueGoodput(newFakeWmeta(), nil)
 	k.collect(wl(kueueWorkload("w", "recovering", 1, 2)), at(0))
 	k.collect(wl(kueueWorkload("w", "recovering", 1, 2)), at(10))
 	got := k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(20))
@@ -445,4 +467,39 @@ func TestKueueRecoveryBadputCarriesItsReasonAndIsDroppedOnReset(t *testing.T) {
 	assert.Empty(t, k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(50)), "a new baseline")
 	assert.Equal(t, map[string]float64{"fully_admitted": 20}, gpuSeconds(k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(60))),
 		"a new leader does not submit the badput held before")
+}
+
+func TestKueueSeriesCarryTheTaggerTagsOfTheWorkload(t *testing.T) {
+	fakeTagger := taggerfxmock.SetupFakeTagger(t)
+	fakeTagger.SetTags(types.NewEntityID(types.KueueWorkload, "team-a/w"), "test",
+		[]string{"team:ml", "kueue_resource_flavor:a100", "gpu_type:a100", "gpu_type:h100", "kueue_cluster_queue:a100-cq", "job_scheduler:kueue"},
+		[]string{"kueue_workload_uid:w", "kueue_workload:w"}, nil, nil)
+	k := newKueueGoodput(newFakeWmeta(), fakeTagger)
+
+	k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(0))
+	got := k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(10))
+	require.Len(t, got, 1)
+	assert.Subset(t, got[0].tags, []string{"team:ml", "kueue_resource_flavor:a100", "kueue_workload_uid:w"}, "the tags the Workload gets from the tagger")
+	for _, key := range []string{"job_scheduler", "kueue_cluster_queue", "kueue_workload"} {
+		assert.Len(t, tagValues(got[0].tags, key), 1, "the check sets %s itself, with one value", key)
+	}
+	assert.Empty(t, tagValues(got[0].tags, "gpu_type"), "the per-flavor gpu_type of the tagger is left out: the check sets its own")
+}
+
+func TestKueueSeriesKeepTheirOwnTagsWithoutTheTagger(t *testing.T) {
+	k := newKueueGoodput(newFakeWmeta(), taggerfxmock.SetupFakeTagger(t))
+	k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(0))
+	got := k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(10))
+	require.Len(t, got, 1)
+	assert.Equal(t, kueueTags("team-a", "w", "gpu", "a100-cq"), got[0].tags, "a Workload the tagger does not know yet")
+}
+
+func tagValues(tagList []string, key string) []string {
+	var values []string
+	for _, tag := range tagList {
+		if name, value, found := strings.Cut(tag, ":"); found && name == key {
+			values = append(values, value)
+		}
+	}
+	return values
 }

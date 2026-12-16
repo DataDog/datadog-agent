@@ -16,7 +16,10 @@ go_library(
     deps = [
         "//comp/core/autodiscovery/integration",
         "//comp/core/config",
+        "//comp/core/tagger/common",
+        "//comp/core/tagger/def",
         "//comp/core/tagger/tags",
+        "//comp/core/tagger/types",
         "//comp/core/telemetry/def",
         "//comp/core/telemetry/impl",
         "//comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers",
@@ -65,6 +68,8 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/config",
+        "//comp/core/tagger/fx-mock",
+        "//comp/core/tagger/types",
         "//comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers",
         "//comp/core/workloadmeta/def",
         "//pkg/aggregator/mocksender",

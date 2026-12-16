@@ -125,7 +125,7 @@ func gpuSeconds(contributions []contribution) map[string]float64 {
 	for _, c := range contributions {
 		key := "fully_admitted"
 		if c.category == categoryBadput {
-			key = "badput/" + c.cause
+			key = "badput/" + string(c.cause)
 		}
 		out[key] += c.gpus * c.seconds
 	}

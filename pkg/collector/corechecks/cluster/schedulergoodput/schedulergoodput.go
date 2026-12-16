@@ -11,10 +11,10 @@
 //
 // On each run, every GPU workload is classified into one state, and the time
 // since the previous run, multiplied by the GPUs it requests, is added to one
-// of two counts, in GPU-hours: gpu.scheduling.badput_time while it waits to be
+// of two counts, in GPU-hours: gpu.scheduling.waiting_time while it waits to be
 // fully runnable, and gpu.scheduling.fully_admitted_time while it is. The
 // goodput of any group of workloads, such as a queue or a cluster, is
-// fully_admitted_time / (fully_admitted_time + badput_time), computed at query
+// fully_admitted_time / (fully_admitted_time + waiting_time), computed at query
 // time from one series per workload. Only the leader of the Cluster Agent
 // sends the metrics, so each interval is counted once.
 package schedulergoodput
@@ -27,6 +27,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
@@ -71,8 +72,9 @@ var (
 type Check struct {
 	core.CheckBase
 
-	wmeta workloadmeta.Component
-	cfg   config.Component
+	wmeta  workloadmeta.Component
+	tagger tagger.Component
+	cfg    config.Component
 
 	kueue *kueueGoodput
 	kai   *kaiGoodput
@@ -102,11 +104,12 @@ type Check struct {
 }
 
 // Factory creates a new check factory
-func Factory(wmeta workloadmeta.Component, cfg config.Component) option.Option[func() check.Check] {
+func Factory(wmeta workloadmeta.Component, tagger tagger.Component, cfg config.Component) option.Option[func() check.Check] {
 	return option.New(func() check.Check {
 		return &Check{
 			CheckBase: core.NewCheckBase(CheckName),
 			wmeta:     wmeta,
+			tagger:    tagger,
 			cfg:       cfg,
 			workloads: map[string]*workloadmeta.KubernetesKueueWorkload{},
 			podGroups: map[string]*workloadmeta.KubernetesKAIPodGroup{},
@@ -136,7 +139,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 
 	filter := workloadmeta.NewFilterBuilder()
 	if kueueEnabled {
-		c.kueue = newKueueGoodput(c.wmeta)
+		c.kueue = newKueueGoodput(c.wmeta, c.tagger)
 		filter = filter.AddKind(workloadmeta.KindKubernetesKueueWorkload)
 	}
 	if kaiEnabled {

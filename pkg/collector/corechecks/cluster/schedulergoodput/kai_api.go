@@ -26,7 +26,7 @@ import (
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 
-	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
+	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
@@ -284,7 +284,7 @@ func slimPod(obj interface{}) (interface{}, error) {
 // gpuResources keeps only the GPU requests and limits of a container.
 func gpuResources(resources corev1.ResourceRequirements) corev1.ResourceRequirements {
 	var gpus corev1.ResourceRequirements
-	for _, name := range kubernetesresourceparsers.GPUResourceNames {
+	for _, name := range gpuutil.GPUResourceNames {
 		resource := corev1.ResourceName(name)
 		if quantity, found := resources.Requests[resource]; found {
 			if gpus.Requests == nil {

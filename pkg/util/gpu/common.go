@@ -8,6 +8,7 @@ package gpu
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -137,6 +138,17 @@ var replacementsWithDashes = []struct {
 	{regex: regexp.MustCompile(`([AL]\d+) (\d+Q)`), replacement: "$1-$2"},
 	{regex: regexp.MustCompile(`A100 SXM4 (\d+)GB`), replacement: "A100-SXM4-${1}GB"},
 	{regex: regexp.MustCompile(`V100 (\d+)GB`), replacement: "V100-${1}GB"},
+}
+
+// GPUResourceNames are the extended resources counted as whole GPUs, such as
+// in the GPU requests of the scheduling goodput. MIG profiles and other
+// partitions are not counted.
+var GPUResourceNames = []string{string(GpuNvidiaGeneric), string(GpuAMD)}
+
+// IsGPUResource tells whether a resource name is counted as GPUs (see
+// GPUResourceNames).
+func IsGPUResource(name string) bool {
+	return slices.Contains(GPUResourceNames, name)
 }
 
 // GFDProductLabel is the node label in which GPU Feature Discovery sets the GPU

@@ -27,12 +27,12 @@ func TestPointsSubmitBothMetricsAndTheReasonOnlyOnBadput(t *testing.T) {
 	}, []string{"kube_cluster_name:prod"})
 
 	assert.Equal(t, []point{
-		{badputMetric, 1, []string{"kueue_workload:w", "kube_cluster_name:prod", "gpu_type:a100", "reason:quota_or_capacity", "scheduler_reason:WaitingForQuota"}},
+		{waitingMetric, 1, []string{"kueue_workload:w", "kube_cluster_name:prod", "gpu_type:a100", "reason:quota_or_capacity", "scheduler_reason:WaitingForQuota"}},
 		{fullyAdmittedMetric, 0, []string{"kueue_workload:w", "kube_cluster_name:prod", "gpu_type:a100"}},
 		{fullyAdmittedMetric, 1, []string{"kueue_workload:w", "kube_cluster_name:prod"}},
-		{badputMetric, 0, []string{"kueue_workload:w", "kube_cluster_name:prod"}},
+		{waitingMetric, 0, []string{"kueue_workload:w", "kube_cluster_name:prod"}},
 		// A wait whose reason is unknown is still tagged with a category.
-		{badputMetric, 1, []string{"kueue_workload:w", "kube_cluster_name:prod", "reason:other_or_unknown"}},
+		{waitingMetric, 1, []string{"kueue_workload:w", "kube_cluster_name:prod", "reason:other_or_unknown"}},
 		{fullyAdmittedMetric, 0, []string{"kueue_workload:w", "kube_cluster_name:prod"}},
 	}, got)
 }

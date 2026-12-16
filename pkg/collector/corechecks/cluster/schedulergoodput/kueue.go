@@ -13,7 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DataDog/datadog-agent/comp/core/tagger/common"
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
+	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	gpuutil "github.com/DataDog/datadog-agent/pkg/util/gpu"
@@ -56,7 +59,7 @@ var kueueStateCategory = map[string]category{
 // QuotaReserved reasons need the UnadmittedWorkloadsObservability feature gate;
 // without it Kueue reports Pending or Inadmissible, and the cause is only in the
 // message (kueueMessageCategories). A reason that is not listed is other_or_unknown.
-var kueueReasonCategories = map[string]string{
+var kueueReasonCategories = map[string]reasonCategory{
 	"WaitingForQuota":              quotaOrCapacity,
 	"NoMatchingFlavor":             placementOrTopology,
 	"TopologyPlacementFailed":      placementOrTopology,
@@ -88,7 +91,10 @@ var kueueReasonCategories = map[string]string{
 // Pending and Inadmissible, checked in order. They were checked against the
 // messages of Kueue v0.18 and v0.20; another version may word them differently,
 // and its Workloads then fall back to other_or_unknown.
-var kueueMessageCategories = []struct{ fragment, category string }{
+var kueueMessageCategories = []struct {
+	fragment string
+	category reasonCategory
+}{
 	// ExceedsMaxQuota, see kueueReasonCategories. Checked before the
 	// "insufficient quota" that the same message contains.
 	{"maximum capacity", configurationOrRequest},
@@ -110,6 +116,7 @@ type kueueCondition = kubernetesresourceparsers.KueueWorkloadCondition
 // kueueGoodput computes the scheduling goodput of Kueue Workloads.
 type kueueGoodput struct {
 	wmeta   workloadmeta.Component
+	tagger  tagger.Component
 	tracker *tracker
 	// recovering holds the badput of the Workloads that wait to recover, by
 	// uid, until their recovery ends.
@@ -122,12 +129,19 @@ type kueueGoodput struct {
 	skipping               bool
 }
 
-func newKueueGoodput(wmeta workloadmeta.Component) *kueueGoodput {
-	return &kueueGoodput{wmeta: wmeta, tracker: newTracker(kueueCutoff)}
+// newKueueGoodput returns the goodput of the Kueue Workloads. tagger may be
+// nil, and the series then only carry the tags the check sets.
+func newKueueGoodput(wmeta workloadmeta.Component, tagger tagger.Component) *kueueGoodput {
+	return &kueueGoodput{wmeta: wmeta, tagger: tagger, tracker: newTracker(kueueCutoff)}
 }
 
-// kueueCutoff stops the last interval of a Workload at its completion.
-func kueueCutoff(_, current observation, _ time.Time) (time.Time, bool) {
+// kueueCutoff stops the last interval of a Workload at its completion, or, for
+// a Workload that recovered and then finished between two runs, at its
+// recovery, which ends the recovery badput.
+func kueueCutoff(previous, current observation, _ time.Time) (time.Time, bool) {
+	if previous.state == kueueRecovering && current.finished && !current.recoveredAt.IsZero() {
+		return current.recoveredAt, true
+	}
 	return current.finishedAt, !current.finishedAt.IsZero()
 }
 
@@ -210,7 +224,10 @@ func (k *kueueGoodput) settleRecovery(contributions []contribution, current map[
 		if found && o.state == kueueRecovering {
 			continue
 		}
-		if found && !o.finished {
+		// A Workload that finished after it recovered (PodsReady=True,
+		// Recovered) really waited, unlike the WaitForRecovery Kueue reports
+		// for a moment when the pods complete.
+		if found && (!o.finished || !o.recoveredAt.IsZero()) {
 			out = append(out, k.recovering[uid]...)
 		}
 		delete(k.recovering, uid)
@@ -268,6 +285,9 @@ func (k *kueueGoodput) observe(w *workloadmeta.KubernetesKueueWorkload, data *ku
 	if finished, found := conditions["Finished"]; found && finished.Status == "True" {
 		o.finishedAt = finished.LastTransitionTime
 	}
+	if podsReady, found := conditions["PodsReady"]; found && podsReady.Status == "True" && podsReady.Reason == "Recovered" {
+		o.recoveredAt = podsReady.LastTransitionTime
+	}
 	if o.category == categoryBadput {
 		condition := kueueBlockingCondition(conditions, state)
 		if condition != nil {
@@ -275,7 +295,7 @@ func (k *kueueGoodput) observe(w *workloadmeta.KubernetesKueueWorkload, data *ku
 		}
 		o.cause = kueueCause(state, condition)
 	}
-	o.tags = kueueTags(w.Namespace, w.Name, o.localQueue, o.queue)
+	o.tags = k.workloadTags(w.EntityID, kueueTags(w.Namespace, w.Name, o.localQueue, o.queue))
 	return o
 }
 
@@ -355,7 +375,7 @@ func kueueBlockingCondition(conditions map[string]kueueCondition, state string) 
 }
 
 // kueueCause maps the blocking condition of a badput state to a general category.
-func kueueCause(state string, condition *kueueCondition) string {
+func kueueCause(state string, condition *kueueCondition) reasonCategory {
 	if state == kueuePreempted {
 		return preemptionOrReclaim
 	}
@@ -412,7 +432,7 @@ func (k *kueueGoodput) flavorGPUModels(w *workloadmeta.KubernetesKueueWorkload) 
 	var models []string
 	for _, assignment := range w.PodSetAssignments {
 		for resource, flavor := range assignment.Flavors {
-			if !kubernetesresourceparsers.IsGPUResource(resource) {
+			if !gpuutil.IsGPUResource(resource) {
 				continue
 			}
 			model := ""
@@ -470,6 +490,51 @@ func (k *kueueGoodput) warn(readinessUnknown, skipped int, current map[string]ob
 		k.warnedUnresolvedQueue = true
 		log.Warnf("Scheduling goodput: the ClusterQueue of %d GPU Workloads is unknown, so their series have no ClusterQueue tag; group them by kueue_local_queue", unresolved)
 	}
+}
+
+// kueueOwnTagKeys are the tags the check sets itself (kueueTags and gpu_type).
+// Their values from the tagger are left out, so that each keeps one value: the
+// tagger has a gpu_type per ResourceFlavor, and a Workload on flavors of
+// several GPU models would otherwise be counted under each.
+var kueueOwnTagKeys = map[string]struct{}{
+	tags.Scheduler: {}, tags.SchedulerQueue: {}, tags.SchedulerWorkload: {},
+	tags.KubeNamespace: {}, tags.KueueLocalQueue: {}, tags.KueueClusterQueue: {},
+	tags.KueueWorkload: {}, tags.GPUType: {},
+}
+
+// workloadTags returns the tags of a Workload: own, then the tags the tagger
+// gives its entity, as the Kueue events and the metrics of its pods carry,
+// such as its labels as tags and the tags of its queues and ResourceFlavors.
+func (k *kueueGoodput) workloadTags(id workloadmeta.EntityID, own []string) []string {
+	if k.tagger == nil {
+		return own
+	}
+	entityTags, err := k.tagger.Tag(common.BuildTaggerEntityID(id), types.OrchestratorCardinality)
+	if err != nil {
+		log.Debugf("Scheduling goodput: cannot get the tags of Kueue Workload %s, its series only carry their own: %v", id.ID, err)
+		return own
+	}
+	out := append(make([]string, 0, len(own)+len(entityTags)), own...)
+	seen := make(map[string]struct{}, len(out))
+	for _, tag := range own {
+		seen[tag] = struct{}{}
+	}
+	// Sorted, so that the tags of a Workload, and so its series, do not
+	// depend on the order the tagger returns them in.
+	entityTags = slices.Clone(entityTags)
+	slices.Sort(entityTags)
+	for _, tag := range entityTags {
+		key, _, _ := strings.Cut(tag, ":")
+		if _, owned := kueueOwnTagKeys[key]; owned {
+			continue
+		}
+		if _, duplicate := seen[tag]; duplicate {
+			continue
+		}
+		seen[tag] = struct{}{}
+		out = append(out, tag)
+	}
+	return out
 }
 
 func kueueTags(namespace, name, localQueue, clusterQueue string) []string {

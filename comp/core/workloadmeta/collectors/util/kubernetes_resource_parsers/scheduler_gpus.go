@@ -9,7 +9,6 @@ package kubernetesresourceparsers
 
 import (
 	"fmt"
-	"slices"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -21,15 +20,6 @@ import (
 // pod, for the scheduling goodput of the Cluster Agent. The parsers use them on
 // the pod templates of Kueue Workloads, and the job_scheduler_goodput check on
 // the pods of KAI PodGroups, so that both count GPUs the same way.
-
-// GPUResourceNames are the extended resources counted as whole GPUs. MIG
-// profiles and other partitions are not counted.
-var GPUResourceNames = []string{string(gpuutil.GpuNvidiaGeneric), string(gpuutil.GpuAMD)}
-
-// IsGPUResource tells whether a resource name is counted as GPUs.
-func IsGPUResource(name string) bool {
-	return slices.Contains(GPUResourceNames, name)
-}
 
 // ContainerGPUs is the GPU request of a container.
 type ContainerGPUs struct {
@@ -146,7 +136,7 @@ func unstructuredContainerGPUs(spec map[string]interface{}, field string) ([]Con
 		requests := nestedMapNoCopy(container, "resources", "requests")
 		limits := nestedMapNoCopy(container, "resources", "limits")
 		var total float64
-		for _, name := range GPUResourceNames {
+		for _, name := range gpuutil.GPUResourceNames {
 			// Kubernetes defaults the request of an extended resource to its
 			// limit, and requires them to match.
 			value, found := requests[name]
