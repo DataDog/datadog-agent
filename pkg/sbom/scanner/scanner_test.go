@@ -887,15 +887,20 @@ func (c osOnlyCollector) ScanOSOnly() { c.osOnly <- struct{}{} }
 
 // TestScanOSOnlyAfterTimeout checks that the scanner asks a collector to scan
 // the OS packages of its target alone once its application scan ran out of
-// time, and leaves it be after an error.
+// time, whether the OS scan that followed succeeded or not, and leaves it be
+// after an error.
 func TestScanOSOnlyAfterTimeout(t *testing.T) {
+	unsupported := fmt.Errorf("%w: found no OS package", sbom.ErrScanNotSupported)
 	for _, tt := range []struct {
 		name       string
 		timeout    bool
+		err        error
 		wantOSOnly bool
 	}{
 		{name: "after a timeout", timeout: true, wantOSOnly: true},
+		{name: "after a timeout whose OS scan failed", timeout: true, err: unsupported, wantOSOnly: true},
 		{name: "after an error"},
+		{name: "after an error whose OS scan failed", err: unsupported},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -906,7 +911,7 @@ func TestScanOSOnlyAfterTimeout(t *testing.T) {
 				mockCollector := collectors.NewMockCollector()
 				collector := osOnlyCollector{MockCollector: mockCollector, osOnly: make(chan struct{}, 2)}
 				resultCh := make(chan sbom.ScanResult, 2)
-				fallbackResult := sbom.ScanResult{Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout}}
+				fallbackResult := sbom.ScanResult{Error: tt.err, Report: mockReport{id: "/", osFallback: true, osFallbackTimeout: tt.timeout}}
 				mockCollector.On("Options").Return(sbom.ScanOptions{})
 				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(fallbackResult).Once()
 				mockCollector.On("Scan", mock.Anything, mock.Anything).Return(sbom.ScanResult{Report: mockReport{id: "/"}}).Once()

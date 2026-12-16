@@ -47,7 +47,16 @@ func runScanFS(path string, analyzers []string, fast bool, usageIndex bool) erro
 	return outputReport(report)
 }
 
-func runScanDocker(imageMeta *workloadmeta.ContainerImageMetadata, analyzers []string, fast bool, usageIndex bool) error {
+func runScanDocker(imageMeta *workloadmeta.ContainerImageMetadata, analyzers []string, fast bool, strategy string, usageIndex bool) error {
+	var overlayFsScan bool
+	switch strategy {
+	case "overlayfs":
+		overlayFsScan = true
+	case "image":
+	default:
+		return fmt.Errorf("unknown strategy: %s", strategy)
+	}
+
 	collector := newCollector(usageIndex)
 
 	cl, err := docker.GetDockerUtil()
@@ -57,15 +66,19 @@ func runScanDocker(imageMeta *workloadmeta.ContainerImageMetadata, analyzers []s
 	dockerClient := cl.RawClient()
 
 	ctx := context.Background()
-	report, _, err := collector.ScanDockerImage(
+	report, method, err := collector.ScanDockerImage(
 		ctx,
 		imageMeta,
 		dockerClient,
 		sbom.ScanOptions{
-			Analyzers: analyzers,
-			Fast:      fast,
+			Analyzers:     analyzers,
+			Fast:          fast,
+			OverlayFsScan: overlayFsScan,
 		},
 	)
+	if method != "" {
+		fmt.Fprintf(os.Stderr, "scan method: %s\n", method)
+	}
 	if err != nil {
 		return err
 	}

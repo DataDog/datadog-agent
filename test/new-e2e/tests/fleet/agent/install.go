@@ -8,6 +8,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -200,6 +201,17 @@ func (p *installParams) pinnedStableEnvironment() map[string]string {
 	}
 }
 
+func (p *installParams) env() map[string]string {
+	env := packages.Env()
+	if p.remoteUpdates {
+		env["DD_REMOTE_UPDATES"] = "true"
+	}
+	if p.otelCollectorEnabled {
+		env["DD_OTELCOLLECTOR_ENABLED"] = "true"
+	}
+	return env
+}
+
 func (p *installParams) stableInstallerURL() string {
 	return fmt.Sprintf("https://s3.amazonaws.com/dd-agent/datadog-installer-%s-x86_64.exe", *p.stablePackageVersion)
 }
@@ -266,26 +278,12 @@ func (a *Agent) installLinuxInstallScript(params *installParams) error {
 		return fmt.Errorf("error resetting failed units after 3 attempts: %w", err)
 	}
 
-	env := map[string]string{
-		"DD_API_KEY": packages.APIKey(),
-		"DD_SITE":    "datadoghq.com",
-	}
-	if params.remoteUpdates {
-		env["DD_REMOTE_UPDATES"] = "true"
-	}
-	if params.otelCollectorEnabled {
-		env["DD_OTELCOLLECTOR_ENABLED"] = "true"
-	}
+	env := params.env()
 	if !params.stablePackages && params.stagingPackages == "" {
-		env["TESTING_KEYS_URL"] = "apttesting.datad0g.com/test-keys"
-		env["TESTING_APT_URL"] = fmt.Sprintf("s3.amazonaws.com/apttesting.datad0g.com/datadog-agent/pipeline-%s-a7", params.pipelineID)
-		env["TESTING_APT_REPO_VERSION"] = fmt.Sprintf("stable-%s 7", a.host.RemoteHost.Architecture)
-		env["TESTING_YUM_URL"] = "s3.amazonaws.com/yumtesting.datad0g.com"
-		env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", params.pipelineID)
-		env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
-		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL"] = "installtesting.datad0g.com"
+		maps.Copy(env, packages.PipelineEnv(params.pipelineID, a.host.RemoteHost.Architecture))
+		// The install script passes only the global registry, not the per-package ones, to the
+		// package manager, whose postinst installs the extensions requested at install time.
+		env["DD_INSTALLER_REGISTRY_URL"] = packages.PipelineRegistry
 	} else if params.stagingPackages != "" {
 		env["DD_REPO_URL"] = "datad0g.com"
 		env["DD_AGENT_MAJOR_VERSION"] = "7"
@@ -322,16 +320,7 @@ func transientInstallScriptErrorMarker(err error) (string, bool) {
 }
 
 func (a *Agent) installWindowsInstallExe(params *installParams) error {
-	env := map[string]string{
-		"DD_API_KEY": packages.APIKey(),
-		"DD_SITE":    "datadoghq.com",
-	}
-	if params.remoteUpdates {
-		env["DD_REMOTE_UPDATES"] = "true"
-	}
-	if params.otelCollectorEnabled {
-		env["DD_OTELCOLLECTOR_ENABLED"] = "true"
-	}
+	env := params.env()
 	installerURL := windowsInstallerLatestURL
 	if !params.stablePackages && params.stagingPackages == "" {
 		artifactURL, err := pipeline.GetPipelineArtifact(params.pipelineID, pipeline.AgentS3BucketTesting, pipeline.DefaultMajorVersion, func(artifact string) bool {
@@ -341,14 +330,11 @@ func (a *Agent) installWindowsInstallExe(params *installParams) error {
 			return err
 		}
 		installerURL = artifactURL
-		env["DD_SITE"] = "datad0g.com"
-		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = "pipeline-" + params.pipelineID
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "installtesting.datad0g.com"
+		maps.Copy(env, packages.PipelineEnv(params.pipelineID, a.host.RemoteHost.Architecture))
 	} else if params.stagingPackages != "" {
-		env["DD_SITE"] = "datad0g.com"
 		installerURL = fmt.Sprintf("https://install.datad0g.com/builds/beta/datadog-installer-%s-1-x86_64.exe", strings.ReplaceAll(params.stagingPackages, "~", "-"))
 		env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT"] = strings.ReplaceAll(params.stagingPackages, "~", "-") + "-1"
-		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = "install.datad0g.com"
+		env["DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE"] = packages.BetaRegistry
 	}
 	for name, value := range params.pinnedStableEnvironment() {
 		env[name] = value
@@ -430,8 +416,8 @@ func (a *Agent) installMacOSPipeline(params *installParams) error {
 	// entire command string) breaks with "parse error near `for'".
 	installScript := fmt.Sprintf(
 		`for i in 1 2 3 4 5; do curl -fsSL %s -o /tmp/e2e-install-mac-os.sh && break || sleep $i; done && `+
-			`DD_API_KEY=%s DD_SITE=datadoghq.com DD_REPO_URL=%s bash /tmp/e2e-install-mac-os.sh`,
-		macOSInstallScriptURL, packages.APIKey(), repoURL)
+			`DD_API_KEY=%s DD_SITE=%s DD_REPO_URL=%s bash /tmp/e2e-install-mac-os.sh`,
+		macOSInstallScriptURL, packages.APIKey(), packages.Site, repoURL)
 	if _, err := a.host.RemoteHost.Execute(installScript); err != nil {
 		return fmt.Errorf("failed to run the pipeline install script: %w", err)
 	}
@@ -467,8 +453,8 @@ func (a *Agent) installMacOSLocalDMG(localDMG string) error {
 	// Same shape as the pipeline invocation below: the variables prefix the `bash` command rather
 	// than the whole compound statement, which a shell prefix cannot apply to.
 	if _, err := a.host.RemoteHost.Execute(fmt.Sprintf(
-		`DD_API_KEY=%s DD_SITE=datadoghq.com DD_DMG_PATH=%s bash %s`,
-		packages.APIKey(), remoteDMG, remoteScript,
+		`DD_API_KEY=%s DD_SITE=%s DD_DMG_PATH=%s bash %s`,
+		packages.APIKey(), packages.Site, remoteDMG, remoteScript,
 	)); err != nil {
 		return fmt.Errorf("failed to install the local .dmg %s: %w", localDMG, err)
 	}
