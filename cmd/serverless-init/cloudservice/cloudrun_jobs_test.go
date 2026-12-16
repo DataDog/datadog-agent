@@ -449,6 +449,60 @@ func TestCloudRunJobsCompleteAndSubmitJobSpanWithNilSpan(t *testing.T) {
 	assert.False(t, mockAgent.processCalled)
 }
 
+// convertingAgent behaves like the trace agent on the V1 path: it converts the
+// submitted payload, which reads every map on the submitted span.
+type convertingAgent struct {
+	mockTraceProcessor
+	modifier agent.SpanModifierWithV1
+}
+
+func (a *convertingAgent) SetSpanModifier(m agent.SpanModifierWithV1) { a.modifier = m }
+
+func (a *convertingAgent) Process(p *api.Payload) {
+	api.ConvertToIdx(p.TracerPayload, "")
+	a.mockTraceProcessor.Process(p)
+}
+
+// Run with -race: V1 spans are reparented through ModifySpanV1 on other
+// goroutines while Shutdown finalizes the job span and the agent converts the
+// submitted copy.
+func TestCloudRunJobsShutdownWhileV1SpansAreModified(t *testing.T) {
+	skipOnWindows(t)
+	t.Setenv("CLOUD_RUN_JOB", "race-job-v1")
+
+	mockAgent := &convertingAgent{}
+	jobs := &CloudRunJobs{}
+	jobs.Init(&TracingContext{TraceAgent: mockAgent, SpanTags: map[string]string{"job_name": "race-job-v1"}})
+	require.NotNil(t, mockAgent.modifier)
+	modifier := mockAgent.modifier
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				legacy := &pb.TracerPayload{Chunks: []*pb.TraceChunk{{Spans: []*pb.Span{{
+					Name:    "user.operation",
+					TraceID: 1,
+					SpanID:  uint64(j + 1),
+					Meta:    map[string]string{"_dd.p.tid": "0000000000000001"},
+				}}}}}
+				chunk := api.ConvertToIdx(legacy, "").Chunks[0]
+				modifier.ModifySpanV1(chunk, chunk.Spans[0])
+			}
+		}()
+	}
+
+	jobs.Shutdown(nil, true, errors.New("task failed"))
+	wg.Wait()
+
+	require.NotNil(t, mockAgent.lastPayload)
+	submitted := mockAgent.lastPayload.TracerPayload.Chunks[0].Spans[0]
+	assert.Equal(t, "task failed", submitted.Meta["error.msg"])
+	assert.Equal(t, int32(1), submitted.Error)
+}
+
 func createDemultiplexer(t *testing.T) demultiplexer.FakeSamplerMock {
 	return fxutil.Test[demultiplexer.FakeSamplerMock](t,
 		fx.Provide(func() log.Component { return logmock.New(t) }),
