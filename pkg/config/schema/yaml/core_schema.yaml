@@ -1045,6 +1045,67 @@ properties:
     - full-agent-only:true
   gpu:
     $ref: gpu.yaml
+  gpu_topology:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |-
+          Collect in the Cluster Agent the data needed to report how GPUs are used across the
+          Kueue or KAI Scheduler topology levels (block, rack, host...): Kueue Topologies and
+          ResourceFlavors, KAI Scheduler Topologies, node GPU capacity, and the pods with their
+          GPU requests. Requires cluster_agent.kueue.enabled or
+          cluster_agent.kai_scheduler.enabled, and leader_election: only the leader reports.
+        comment: |-
+          Cluster Agent only. It reuses the pod store that cluster_agent.kueue.enabled or
+          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each
+          container. Without leader election no replica is the leader, as for the
+          job_scheduler_events check.
+      assumed_tolerations:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          unevaluatedProperties: false
+          properties:
+            key:
+              type: string
+            operator:
+              type: string
+            value:
+              type: string
+            effect:
+              type: string
+            tolerationSeconds:
+              type: integer
+        description: |-
+          Tolerations that the GPU topology assumes every workload has, in addition to the
+          tolerations of the Kueue ResourceFlavor (with Kueue). Nodes with taints that are not tolerated
+          are not counted as available. Uses the Kubernetes toleration format, for example:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+          DD_GPU_TOPOLOGY_ASSUMED_TOLERATIONS is a JSON-encoded list of objects.
+        comment: Read by the Cluster Agent gpu_topology check.
+      kai:
+        node_type: section
+        type: object
+        description: GPU topology settings for the KAI Scheduler.
+        properties:
+          node_pool_label:
+            node_type: setting
+            type: string
+            default: kai.scheduler/node-pool
+            description: |-
+              Node label key that assigns nodes to KAI Scheduler node pools (KAI's
+              nodePoolLabelKey). The GPU topology is reported per KAI Topology and node pool.
+              Nodes without this label belong to the default node pool.
+            comment: Read by the Cluster Agent gpu_topology check.
   azure_metadata_timeout:
     node_type: setting
     type: integer
