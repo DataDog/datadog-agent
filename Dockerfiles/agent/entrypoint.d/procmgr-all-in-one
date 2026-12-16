@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the cont-init scripts, then execs dd-procmgrd. _default reaches this when ENTRYPOINT is unset.
+# Runs the cont-init scripts, then execs dd-procmgrd. _default reaches this when ENTRYPOINT is unset,
+# dd-procmgrd is executable, and the catalog marker is present.
 set -euo pipefail
 
 # Executable copies are staged in the first directory that allows exec, each in a mktemp directory
