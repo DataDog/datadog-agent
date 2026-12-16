@@ -85,9 +85,11 @@ func (l *zstdLayer) Uncompressed() (io.ReadCloser, error) {
 
 var _ v1.Layer = (*zstdLayer)(nil)
 
-// depsGroup is the integrations-core optional dependency group that pulls in
-// a check's third-party dependencies (Requires-Dist: name==version; extra == "deps").
-const depsGroup = "deps"
+// runtimeExtraGroups are the integrations-core optional dependency groups
+// that make up a runtime install: the per-check deps group and the base
+// check's functional groups. Requirements guarded by any other optional group
+// (test, dev, docs, ...) never belong to the shipped or on-demand install.
+const runtimeExtraGroups = "deps http json kube db"
 
 // distInfoPattern matches a wheel dist-info directory name, e.g.
 // datadog_mysql-7.5.1.dist-info or PyMySQL-1.1.0.dist-info.
@@ -126,8 +128,9 @@ type requirementKind int
 const (
 	// requireHard is a requirement without any environment marker.
 	requireHard requirementKind = iota
-	// requireDepsGroup is a requirement guarded by the deps optional group
-	// marker.
+	// requireDepsGroup is a requirement guarded by one of the runtime extra
+	// group markers (deps, http, json, kube, db): it is part of the runtime
+	// install, whether it comes from a check or from the base check.
 	requireDepsGroup
 	// requireOtherExtra is a requirement guarded by any other optional-group
 	// marker (test, dev, docs, ...): never part of the runtime install.
@@ -183,6 +186,15 @@ func ParseSitePackages(dir string) (*SitePackages, error) {
 	return site, nil
 }
 
+func isRuntimeExtraGroup(marker string) bool {
+	for _, group := range strings.Fields(runtimeExtraGroups) {
+		if strings.Contains(marker, "extra == \""+group+"\"") || strings.Contains(marker, "extra == '"+group+"'") {
+			return true
+		}
+	}
+	return false
+}
+
 func parseMetadata(dist *DistInfo) error {
 	data, err := os.ReadFile(filepath.Join(dist.Dir, "METADATA"))
 	if err != nil {
@@ -203,7 +215,7 @@ func parseMetadata(dist *DistInfo) error {
 		kind := requireOtherExtra
 		if marker == "" {
 			kind = requireHard
-		} else if strings.Contains(marker, depsGroup) {
+		} else if isRuntimeExtraGroup(marker) {
 			kind = requireDepsGroup
 		}
 		dist.Requires = append(dist.Requires, Requirement{
@@ -259,7 +271,7 @@ func (s *SitePackages) dist(name string) *DistInfo {
 
 // walkClosure adds to the set the transitive closure of name following the
 // runtime requirements of installed distributions: hard requirements
-// always, deps-group requirements only when followAll is set. Other
+// always, runtime-extra-group requirements only when followAll is set. Other
 // optional groups (test, dev, ...) are never followed.
 func (s *SitePackages) walkClosure(set map[string]struct{}, name string, followAll bool) {
 	if _, done := set[name]; done {
@@ -296,17 +308,20 @@ func (s *SitePackages) DepsManifest(packageName string) map[string][]string {
 }
 
 // DepsPackageDists returns the distributions that must go into the on-demand
-// dependency package: the transitive closure of every check's deps-group
-// requirements, minus the distributions already shipped by the agent (the
-// base check closure and the checks themselves).
+// dependency package: the base check's own third-party dependency closure
+// plus the transitive closure of every check's deps-group requirements, with
+// the checks and the base check itself left out (their code stays in the
+// agent package; only third-party dependencies are on demand).
 func (s *SitePackages) DepsPackageDists() []*DistInfo {
-	base := map[string]struct{}{}
-	s.walkClosure(base, "datadog_checks_base", false)
+	code := map[string]struct{}{
+		"datadog_checks_base": {},
+	}
 	for _, check := range s.checkDists() {
-		base[check.Name] = struct{}{}
+		code[check.Name] = struct{}{}
 	}
 
 	deps := map[string]struct{}{}
+	s.walkClosure(deps, "datadog_checks_base", true)
 	for _, check := range s.checkDists() {
 		for _, req := range check.Requires {
 			if req.Kind == requireDepsGroup {
@@ -317,7 +332,7 @@ func (s *SitePackages) DepsPackageDists() []*DistInfo {
 
 	result := []*DistInfo{}
 	for name := range deps {
-		if _, isBase := base[name]; isBase {
+		if _, isCode := code[name]; isCode {
 			continue
 		}
 		if dist := s.dist(name); dist != nil {

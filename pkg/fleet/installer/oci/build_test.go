@@ -63,7 +63,7 @@ func testSitePackages(t *testing.T) *SitePackages {
 		"Requires-Dist: datadog-checks-base>=37.0.0\nRequires-Dist: psutil==6.0.0; extra == \"deps\"\n",
 		"datadog_checks/gunicorn")
 	writeDist(t, sitePackages, "datadog_checks_base-37.0.0",
-		"Requires-Dist: requests>=2.0.0\nRequires-Dist: psutil==6.0.0; extra == \"deps\"\n",
+		"Requires-Dist: requests>=2.0.0\nRequires-Dist: psutil==6.0.0; extra == \"deps\"\nRequires-Dist: certifi>=2026.0.0; extra == 'http'\n",
 		"datadog_checks/base")
 	writeDist(t, sitePackages, "PyMySQL-1.1.0",
 		"Requires-Dist: cryptography>=42.0.0\n",
@@ -77,6 +77,9 @@ func testSitePackages(t *testing.T) *SitePackages {
 	writeDist(t, sitePackages, "requests-2.32.0",
 		"Requires-Dist: \n",
 		"requests")
+	writeDist(t, sitePackages, "certifi-2026.10.19",
+		"Requires-Dist: \n",
+		"certifi")
 
 	site, err := ParseSitePackages(sitePackages)
 	require.NoError(t, err)
@@ -86,7 +89,7 @@ func testSitePackages(t *testing.T) *SitePackages {
 func TestParseSitePackages(t *testing.T) {
 	site := testSitePackages(t)
 	assert.Equal(t, "python3.12", site.PythonDir)
-	assert.Len(t, site.Dists, 7)
+	assert.Len(t, site.Dists, 8)
 	assert.Contains(t, site.Dists, "datadog_mysql")
 	assert.Equal(t, []string{"datadog_checks", "datadog_mysql-7.5.1.dist-info"}, site.Dists["datadog_mysql"].TopLevelPaths)
 }
@@ -107,10 +110,10 @@ func TestDepsPackageDists(t *testing.T) {
 	for _, dist := range dists {
 		names = append(names, dist.Name)
 	}
-	// psutil is a base-check dependency through its own deps group, but it is
-	// also required by gunicorn, so it must ship. requests only belongs to the
-	// base closure and must stay in the agent package.
-	assert.Equal(t, []string{"cryptography", "psutil", "pymysql"}, names)
+	// The base check's own closure (requests, psutil, certifi through a
+	// runtime extra group) ships on demand together with every check's
+	// deps-group closure; only check and base code stays in the agent.
+	assert.Equal(t, []string{"certifi", "cryptography", "psutil", "pymysql", "requests"}, names)
 }
 
 func TestDepsPackageDistsIgnoresOtherExtras(t *testing.T) {
@@ -141,7 +144,7 @@ func TestDepsPackageDistsIgnoresOtherExtras(t *testing.T) {
 	for _, dist := range dists {
 		names = append(names, dist.Name)
 	}
-	assert.Equal(t, []string{"psutil"}, names, "test-only extras must not ship in the deps package")
+	assert.Equal(t, []string{"psutil", "requests"}, names, "test-only extras must not ship in the deps package; the base check's own runtime closure does")
 }
 
 func TestBuildDepsPackageLayer(t *testing.T) {
@@ -164,7 +167,7 @@ func TestBuildDepsPackageLayer(t *testing.T) {
 	assert.True(t, entries["site-packages/pymysql"], "walk-root directory entries must be emitted so symlink parents exist on extraction")
 	assert.True(t, entries["site-packages/psutil/__init__.py"])
 	assert.True(t, entries["site-packages/PyMySQL-1.1.0.dist-info/METADATA"])
-	assert.False(t, entries["site-packages/requests/__init__.py"])
+	assert.True(t, entries["site-packages/requests/__init__.py"], "the base check's runtime closure ships in the deps package")
 }
 
 func TestBuildDepsPackageLayerIncludesTopLevelFiles(t *testing.T) {
