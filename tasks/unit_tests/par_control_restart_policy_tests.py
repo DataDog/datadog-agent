@@ -34,7 +34,7 @@ def restart_policy(path):
     return {key: definition.get(key) for key in RESTART_KEYS}
 
 
-class ParControlRestartPolicyTests(unittest.TestCase):
+class TestParControlRestartPolicy(unittest.TestCase):
     def test_host_templates_set_every_restart_key(self):
         for host in HOST_TEMPLATES:
             with self.subTest(host=host.name):
