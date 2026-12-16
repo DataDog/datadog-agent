@@ -186,7 +186,7 @@ func TestStats(t *testing.T) {
 	e.SetHostTags([]string{"team:payments", "env:prod"}, "h")
 	cfg := map[string][]byte{"c": snap(t0.Add(time.Hour),
 		[]string{"team:a", "env:prod"},
-		[]string{"team:payments", "service:x"},
+		[]string{"team:payments OR service:x", "NOT env:prod"},
 		[]string{},
 	)}
 	e.Update(cfg)
@@ -208,7 +208,7 @@ func TestStats(t *testing.T) {
 		ExpiresAt: t0.Add(time.Hour).Format(time.RFC3339), DroppedEvents: 3, DroppedBytes: 15, LastDrop: t0.Format(time.RFC3339),
 	}, configs[0].Quotas[0], "counts survive a re-sent config")
 	q1 := configs[0].Quotas[1]
-	assert.Equal(t, "team:payments AND service:x", q1.Scope)
+	assert.Equal(t, "(team:payments OR service:x) AND NOT env:prod", q1.Scope)
 	assert.Zero(t, q1.DroppedEvents)
 	q2 := configs[0].Quotas[2]
 	assert.Equal(t, "*", q2.Scope)
