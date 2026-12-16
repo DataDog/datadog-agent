@@ -45,7 +45,7 @@ import (
 func wpPersistedProfile(t *testing.T) *adprotov1.SecurityProfile {
 	t.Helper()
 	m, _ := newWPManager(t)
-	at := time.Unix(1000, 0)
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	p := wpInsert(t, m, wpEvent(model.FileOpenEventType, wpTag1, at))
 	wpInsert(t, m, wpEvent(model.DNSEventType, wpTag1, at))
 	wpInsert(t, m, wpEvent(model.BindEventType, wpTag1, at))
@@ -131,6 +131,15 @@ func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
 		},
 		"node seen with an image tag without header": func(sp *adprotov1.SecurityProfile) {
 			delete(sp.ProfileContexts, wpTag2)
+		},
+		"monotonic first seen in a header": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag1].FirstSeen = uint64(5 * time.Hour)
+		},
+		"monotonic last seen in a header": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag1].LastSeen = uint64(5 * time.Hour)
+		},
+		"syscall missing from its header": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag2].Syscalls = nil
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
