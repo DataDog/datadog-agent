@@ -15,9 +15,6 @@ load("@dd_release_json//:release_json.bzl", "release_json")
 load("//bazel/rules/rewrite_rpath:rewrite_rpath.bzl", "EMBEDDED_LIB_DIR")
 load("//tasks:agent_payload_version.bzl", "AGENT_PAYLOAD_VERSION")
 
-# The location where the product should be installed on a user system.
-DEFAULT_PRODUCT_DIR = "/opt/datadog-agent"
-
 DdBuildTimeInfo = provider(
     doc = "A dict of common build-time substitution values, computed once from " +
           "the build environment (env vars, release.json, build settings).",
@@ -120,9 +117,7 @@ def _variables_impl(ctx):
     values = {}
     values.update(compute_version_variables())
 
-    install_dir = DEFAULT_PRODUCT_DIR
-    if ctx.attr._install_dir and BuildSettingInfo in ctx.attr._install_dir:
-        install_dir = ctx.attr._install_dir[BuildSettingInfo].value
+    install_dir = ctx.attr._install_dir[BuildSettingInfo].value
     values["install_dir"] = install_dir
     embedded_lib_dirs = [EMBEDDED_LIB_DIR.format(install_dir = install_dir)]
 
