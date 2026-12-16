@@ -1987,6 +1987,27 @@ func TestHTTP2StreamAfterTupleReuse(t *testing.T) {
 			assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
 		})
 
+		t.Run("preface bytes in data payload", func(t *testing.T) {
+			flow := newSyntheticHTTP2Flow(t, monitor, 18084, 1000)
+			flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers: getRequestHeaders("/first"),
+			})).bytes())
+			// The DATA frame header ends one segment and its payload, which starts like a client preface, fills the
+			// next one.
+			const frameHeaderLen = 9
+			data := newFramer().writeData(t, 1, endStream, []byte(http2.ClientPreface+"payload")).bytes()
+			flow.sendClient(data[:frameHeaderLen])
+			flow.sendClient(data[frameHeaderLen:])
+			flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/first")
+			assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
+		})
+
 		t.Run("end of previous connection not seen", func(t *testing.T) {
 			previous := newSyntheticHTTP2Flow(t, monitor, 18083, 1000)
 			previous.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
@@ -2146,8 +2167,7 @@ func buildIPv4TCPFrame(src, dst [4]byte, sport, dport uint16, seq uint32, payloa
 // among them.
 func collectHTTP2StatusesUntil(t *testing.T, monitor *Monitor, srvPort uint16, path string) map[string]map[uint16]int {
 	res := make(map[string]map[uint16]int)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		for key, stats := range getHTTPLikeProtocolStats(t, monitor, protocols.HTTP2) {
 			if key.SrcPort != srvPort && key.DstPort != srvPort {
 				continue
@@ -2160,12 +2180,9 @@ func collectHTTP2StatusesUntil(t *testing.T, monitor *Monitor, srvPort uint16, p
 				res[p][status] += stat.Count
 			}
 		}
-		if _, ok := res[path]; ok {
-			return res
-		}
-		require.True(t, time.Now().Before(deadline), "%q not seen, got %v", path, res)
-		time.Sleep(100 * time.Millisecond)
-	}
+		assert.Contains(c, res, path)
+	}, 5*time.Second, 100*time.Millisecond)
+	return res
 }
 
 // validateStats validates that the stats we get from the monitor are as expected.

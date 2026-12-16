@@ -685,8 +685,10 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
     iteration_value->filter_iterations = 0;
     iteration_value->data_off = 0;
 
-    // skip HTTP2 magic, if present
-    if (pktbuf_skip_preface(pkt)) {
+    incomplete_frame_t *incomplete_frame = bpf_map_lookup_elem(&http2_incomplete_frames, tup);
+    // skip HTTP2 magic, if present. A packet continuing a frame from the previous packet starts with that frame's
+    // bytes, which may look like the magic.
+    if (incomplete_frame == NULL && pktbuf_skip_preface(pkt)) {
         mark_connection_start(tup, pktbuf_tcp_seq(pkt));
     }
     if (pktbuf_data_offset(pkt) == pktbuf_data_end(pkt)) {
@@ -694,7 +696,6 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
         return;
     }
 
-    incomplete_frame_t *incomplete_frame = bpf_map_lookup_elem(&http2_incomplete_frames, tup);
     bool has_valid_first_frame = pktbuf_get_first_frame(pkt, incomplete_frame, &current_frame);
     // If we have a state and we consumed it, then delete it.
     if (incomplete_frame != NULL && incomplete_frame->remainder == 0) {
