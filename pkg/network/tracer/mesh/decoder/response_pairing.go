@@ -26,9 +26,9 @@ import (
 // and its outbound record was a fallback pair with that inbound among its
 // candidates. A write settles a pair only when exactly one read matches and that read
 // is within responsePairWindowNs; a unique match on an older read only marks that
-// read answered. When two writes for the two inbounds the two reads' pairs picked
-// (in either order) both match those two separate in-window reads, they are settled
-// in read order, the order Envoy activates the writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
+// read answered. When two writes for requests that were dispatched upstream both
+// match the same two separate in-window reads, they are settled in read order, the
+// order Envoy activates the writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
 // left alone.
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
@@ -224,10 +224,6 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 	}
 
 	switch {
-	case len(matches) == 0:
-		// A write that answers none of the reads (a local reply) means the writes
-		// are not just the reads' responses: drop the earlier ambiguous write.
-		delete(d.ambWrites, k)
 	case len(matches) == 1:
 		m := matches[0]
 		removeReadResponse(m.rr, m.rec)
@@ -235,25 +231,24 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 			return // answered, but too late to tell it from another read
 		}
 		rest := otherMatch(prev, m.rec)
-		picks := [2]*L7Record{d.pickedRequest(rest), d.pickedRequest(&m)}
 		d.settleMatchLocked(m)
 		// An earlier ambiguous write between this read and one other, for a request
-		// one of the two pairs picked, is now settled by elimination.
-		if rest != nil && prev.in != in && (prev.in == picks[0] || prev.in == picks[1]) {
+		// that went upstream, is now settled by elimination.
+		if rest != nil && prev.in != in && writesWentUpstream(rest.e, m.e) {
 			delete(d.ambWrites, k)
 			removeReadResponse(rest.rr, rest.rec)
 			d.settleMatchLocked(*rest)
 		}
 	case len(matches) == 2 && !matches[0].late && !matches[1].late && matches[0].rr != matches[1].rr:
-		if prev == nil || prev.in == in || !sameReads(prev.matches, matches) || !d.writesArePicks(prev.in, in, matches) {
+		if prev == nil || prev.in == in || !sameReads(prev.matches, matches) || !writesWentUpstream(prev.matches[0].e, matches[0].e) {
 			if len(d.ambWrites) >= maxFallbackPairs {
 				d.ambWrites = make(map[pidTid]*ambiguousWrite)
 			}
 			d.ambWrites[k] = &ambiguousWrite{tsNs: hdr.TsNs, in: in, matches: matches}
 			return
 		}
-		// Two writes for the two picked requests and the same two reads: settle them
-		// in read order.
+		// Two writes for requests that went upstream, matching the same two reads:
+		// settle them in read order.
 		delete(d.ambWrites, k)
 		first, second := matches[0].rec, matches[1].rec
 		for _, pm := range prev.matches {
@@ -286,25 +281,11 @@ func otherMatch(prev *ambiguousWrite, rec *L7Record) *writeMatch {
 	return nil
 }
 
-// pickedRequest returns the inbound request m's outbound pair currently holds.
-func (d *Decoder) pickedRequest(m *writeMatch) *L7Record {
-	if m == nil {
-		return nil
-	}
-	if fp := d.fallbackPairs[m.rec]; fp != nil {
-		return fp.match.entry.req
-	}
-	return nil
-}
-
-// writesArePicks reports whether a and b are, in some order, the inbound requests the
-// two matched pairs currently hold.
-func (d *Decoder) writesArePicks(a, b *L7Record, matches []writeMatch) bool {
-	p0, p1 := d.pickedRequest(&matches[0]), d.pickedRequest(&matches[1])
-	if p0 == nil || p1 == nil {
-		return false
-	}
-	return (a == p0 && b == p1) || (a == p1 && b == p0)
+// writesWentUpstream reports whether both written requests were dispatched upstream:
+// a fallback pick took each one's entry. A local reply's request never was, so it
+// cannot take part in read-order settling.
+func writesWentUpstream(a, b *l7InEntry) bool {
+	return a != b && a.owner != nil && b.owner != nil
 }
 
 func (d *Decoder) settleMatchLocked(m writeMatch) {

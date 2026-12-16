@@ -1215,6 +1215,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 	if len(ps.buf)+len(payload) > d.cfg.MaxStreamBufBytes {
 		ps.buf = ps.buf[:0]
 		ps.bodyRemaining = 0
+		ps.headNoted = false
 	}
 	ps.buf = append(ps.buf, payload...)
 
@@ -1234,6 +1235,9 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			return
 		}
 		if invalid {
+			// The response being parsed is abandoned, so a noted head no longer
+			// belongs to the next one.
+			ps.headNoted = false
 			next := findNextHTTP1Response(ps.buf)
 			if next < 0 {
 				ps.buf = keepTail(ps.buf, 16)

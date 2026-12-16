@@ -669,7 +669,9 @@ func (c *waypointL7Correlator) setTuple(tk l7TupleKey, kept []*l7InEntry) {
 
 // fallbackCandidates returns the entries that qualify, by pickFIFO's rules, for an
 // outbound on worker tid at tsNs: the live ones and the ones earlier fallback picks
-// took that are not yet answered. It prunes answered and expired entries from taken.
+// took that are not yet answered, from the tuple list the pick came from (live) and
+// from the same tuple in the other HTTP protocol, since Envoy can change protocol
+// upstream. It prunes answered and expired entries from taken.
 func (c *waypointL7Correlator) fallbackCandidates(tk l7TupleKey, tid uint32, tsNs uint64, live []*l7InEntry) []*l7InEntry {
 	qualifies := func(e *l7InEntry) bool {
 		return e.tid == tid && e.tsNs <= tsNs && tsNs-e.tsNs <= e.maxAgeNs
@@ -680,21 +682,37 @@ func (c *waypointL7Correlator) fallbackCandidates(tk l7TupleKey, tid uint32, tsN
 			cands = append(cands, e)
 		}
 	}
-	tl := c.taken[tk][:0]
-	for _, e := range c.taken[tk] {
-		if e.retired || expired(tsNs, e.tsNs) {
+	keys := []l7TupleKey{tk}
+	for _, p := range []Protocol{ProtocolHTTP1, ProtocolHTTP2} {
+		if p == tk.proto {
 			continue
 		}
-		tl = append(tl, e)
-		if qualifies(e) {
-			cands = append(cands, e)
+		alt := tk
+		alt.proto = p
+		keys = append(keys, alt)
+		for _, e := range c.byTuple[alt] {
+			if !e.consumed && !expired(tsNs, e.tsNs) && qualifies(e) {
+				cands = append(cands, e)
+			}
 		}
 	}
-	clear(c.taken[tk][len(tl):])
-	if len(tl) == 0 {
-		delete(c.taken, tk)
-	} else {
-		c.taken[tk] = tl
+	for _, k := range keys {
+		tl := c.taken[k][:0]
+		for _, e := range c.taken[k] {
+			if e.retired || expired(tsNs, e.tsNs) {
+				continue
+			}
+			tl = append(tl, e)
+			if qualifies(e) {
+				cands = append(cands, e)
+			}
+		}
+		clear(c.taken[k][len(tl):])
+		if len(tl) == 0 {
+			delete(c.taken, k)
+		} else {
+			c.taken[k] = tl
+		}
 	}
 	if len(cands) > maxFallbackCandidates {
 		return nil
