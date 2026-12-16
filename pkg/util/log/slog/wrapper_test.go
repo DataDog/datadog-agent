@@ -260,6 +260,107 @@ func TestWrapperSetAdditionalStackDepth(t *testing.T) {
 	assert.True(t, strings.HasSuffix(frame2.Function, "TestWrapperSetAdditionalStackDepth"), frame2.Function)
 }
 
+func TestWrapperLog(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	// Helper function that logs a message
+	logHelper := func(extraDepth int) {
+		wrapper.Log(types.InfoLvl, extraDepth, "test message")
+	}
+
+	// extraDepth 0: the helper function calling Log is the reported caller
+	logHelper(0)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record := handler.lastRecord()
+	assert.Equal(t, "test message", record.Message)
+	frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.Contains(t, frame.Function, "TestWrapperLog.func1")
+
+	// Reset records
+	handler.reset()
+
+	// extraDepth 1: skip the helper function, the test is the reported caller
+	logHelper(1)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record = handler.lastRecord()
+	frame, _ = runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.True(t, strings.HasSuffix(frame.Function, "TestWrapperLog"), frame.Function)
+}
+
+func TestWrapperLogContext(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	wrapper.Log(types.TraceLvl, 0, "test message", "key1", "value1", "key2", 42)
+
+	record := handler.lastRecord()
+	attrs := getAttrs(record)
+	require.Equal(t, 2, len(attrs))
+	assert.Equal(t, "key1", attrs[0].Key)
+	assert.Equal(t, "value1", attrs[0].Value.String())
+	assert.Equal(t, "key2", attrs[1].Key)
+	assert.Equal(t, int64(42), attrs[1].Value.Int64())
+
+	// values must not be rendered while logging, only if the handler needs them
+	expensiveValue := &trackedStringer{StringFunc: func() string {
+		t.Fatal("String() should not be called when logging")
+		return ""
+	}}
+	handler.reset()
+	wrapper.Log(types.TraceLvl, 0, "test message", "expensive_key", expensiveValue)
+	assert.Equal(t, 1, len(handler.records), handler.records)
+}
+
+func TestWrapperLogf(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	logHelper := func(extraDepth int) {
+		wrapper.Logf(types.InfoLvl, extraDepth, "test %s", "message")
+	}
+
+	logHelper(0)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record := handler.lastRecord()
+	assert.Equal(t, "test message", record.Message)
+	frame, _ := runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.Contains(t, frame.Function, "TestWrapperLogf.func1")
+
+	handler.reset()
+
+	logHelper(1)
+	require.Equal(t, 1, len(handler.records), handler.records)
+	record = handler.lastRecord()
+	frame, _ = runtime.CallersFrames([]uintptr{record.PC}).Next()
+	assert.True(t, strings.HasSuffix(frame.Function, "TestWrapperLogf"), frame.Function)
+
+	// the message is only rendered when the level is enabled
+	handler.enabled = false
+	handler.reset()
+	stringerCalled := false
+	wrapper.Logf(types.TraceLvl, 0, "%s", &trackedStringer{StringFunc: func() string {
+		stringerCalled = true
+		return "formatted message"
+	}})
+	assert.False(t, stringerCalled, "String() should not be called when the level is disabled")
+	assert.Equal(t, 0, len(handler.records), handler.records)
+}
+
+func TestWrapperLogAfterClose(t *testing.T) {
+	handler := newMockHandler()
+	wrapper := NewWrapper(handler)
+
+	wrapper.Close()
+
+	wrapper.Log(types.TraceLvl, 0, "trace message")
+	wrapper.Log(types.ErrorLvl, 0, "error message")
+	wrapper.Logf(types.TraceLvl, 0, "trace message %s", "formatted")
+	wrapper.Logf(types.ErrorLvl, 0, "error message %s", "formatted")
+
+	assert.Empty(t, handler.records, "handler should not be called after wrapper is closed")
+}
+
 func TestWrapperSetContext(t *testing.T) {
 	handler := newMockHandler()
 	wrapper := NewWrapper(handler)
@@ -267,7 +368,6 @@ func TestWrapperSetContext(t *testing.T) {
 	// Test setting context
 	context := []interface{}{"key1", "value1", "key2", 42}
 	wrapper.SetContext(context)
-
 	// Test that context is added to log record
 	wrapper.Info("test")
 	record := handler.lastRecord()
