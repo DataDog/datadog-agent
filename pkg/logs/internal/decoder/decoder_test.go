@@ -962,7 +962,7 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 
 	globalSourceDiscrepancy := sourceSmartSeverityProfileDiscrepancies(global)
 	require.Len(t, globalSourceDiscrepancy, 1)
-	assert.False(t, registry.markSourceProfile(global[severityeventsdef.SeverityLow]), "the global low-to-medium discrepancy should not be repeated for a source")
+	assert.False(t, registry.markSourceProfile(global), "the global low-to-medium discrepancy should not be repeated for a source")
 
 	burstOnly := profiles(
 		preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 4},
@@ -971,8 +971,8 @@ func TestSmartSeverityProfileWarningRegistry(t *testing.T) {
 	)
 	burstDiscrepancy := sourceSmartSeverityProfileDiscrepancies(burstOnly)
 	require.Len(t, burstDiscrepancy, 1)
-	assert.True(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "a distinct source profile should be reported")
-	assert.False(t, registry.markSourceProfile(burstOnly[severityeventsdef.SeverityLow]), "an identical source profile should be deduplicated")
+	assert.True(t, registry.markSourceProfile(burstOnly), "a distinct source profile should be reported")
+	assert.False(t, registry.markSourceProfile(burstOnly), "an identical source profile should be deduplicated")
 
 	passThrough := profiles(
 		preprocessor.SamplerProfile{RateLimit: 10, BurstSize: 10},
@@ -1224,6 +1224,134 @@ func TestResolveAdaptiveSamplerConfig(t *testing.T) {
 
 		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 1.0, BurstSize: 1.0}, got.Profiles[severityeventsdef.SeverityHigh])
 	})
+
+	t.Run("smart severity profiles: source enabled=false opts out when global is enabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := false
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: source enabled=true is ignored when global is disabled", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		sourceEnabled := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Enabled: &sourceEnabled,
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.False(t, got.SmartSeverityProfilesEnabled)
+		assert.Nil(t, got.SeverityProvider)
+	})
+
+	t.Run("smart severity profiles: field-level source overrides merge and cascade", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", 5.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", 200.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", 500.0, pkgconfigmodel.SourceAgentRuntime)
+		defer func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", pkgconfigmodel.SourceAgentRuntime)
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", pkgconfigmodel.SourceAgentRuntime)
+		}()
+
+		lowRate := 2.0
+		medRate := 10.0
+		highPassThrough := true
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			RateLimit: &lowRate,
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{
+					RateLimit: &medRate,
+				},
+				High: &config.SourceSmartSeverityProfileOptions{
+					PassThrough: &highPassThrough,
+				},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.True(t, got.SmartSeverityProfilesEnabled)
+		assert.NotNil(t, got.SeverityProvider)
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 2.0, BurstSize: 50.0}, got.Profiles[severityeventsdef.SeverityLow])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 200.0}, got.Profiles[severityeventsdef.SeverityMedium])
+		assert.Equal(t, preprocessor.SamplerProfile{RateLimit: 10.0, BurstSize: 500.0, PassThrough: true}, got.Profiles[severityeventsdef.SeverityHigh])
+	})
+
+	t.Run("smart severity profiles: non-positive source burst sizes are clamped to 1", func(t *testing.T) {
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		defer mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", false, pkgconfigmodel.SourceAgentRuntime)
+
+		medBurst := 0.0
+		highBurst := -10.0
+		got := resolveAdaptiveSamplerConfig(&config.SourceAdaptiveSamplingOptions{
+			SmartSeverityProfiles: &config.SourceSmartSeverityProfilesOptions{
+				Medium: &config.SourceSmartSeverityProfileOptions{BurstSize: &medBurst},
+				High:   &config.SourceSmartSeverityProfileOptions{BurstSize: &highBurst},
+			},
+		}, preprocessor.NewTokenizer(0))
+
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityMedium].BurstSize)
+		assert.Equal(t, 1.0, got.Profiles[severityeventsdef.SeverityHigh].BurstSize)
+	})
+}
+
+func TestSourceSmartSeverityProfileDiscrepancies(t *testing.T) {
+	low := preprocessor.SamplerProfile{RateLimit: 1, BurstSize: 10}
+	cases := []struct {
+		name     string
+		profiles [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile
+		wantLen  int
+	}{
+		{
+			name: "medium rate_limit > high rate_limit",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 20, BurstSize: 20},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium burst_size > high burst_size",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 100},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 50},
+			},
+			wantLen: 1,
+		},
+		{
+			name: "medium pass_through without high pass_through",
+			profiles: [severityeventsdef.NumSeverityLevels]preprocessor.SamplerProfile{
+				severityeventsdef.SeverityLow:    low,
+				severityeventsdef.SeverityMedium: {RateLimit: 5, BurstSize: 20, PassThrough: true},
+				severityeventsdef.SeverityHigh:   {RateLimit: 10, BurstSize: 30, PassThrough: false},
+			},
+			wantLen: 3,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			discrepancies := sourceFullSmartSeverityProfileDiscrepancies(tc.profiles)
+			assert.Len(t, discrepancies, tc.wantLen)
+			for _, d := range discrepancies {
+				assert.NotContains(t, d, "logs_config.experimental_adaptive_sampling")
+			}
+		})
+	}
 }
 
 func TestDecoderWithDockerJSONPartialLineMarksOversizedLogicalLineTruncated(t *testing.T) {

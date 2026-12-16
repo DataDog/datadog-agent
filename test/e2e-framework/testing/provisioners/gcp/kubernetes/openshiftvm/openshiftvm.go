@@ -37,7 +37,6 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/gcp/fakeintake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners"
-	gcpkubernetes "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/gcp/kubernetes"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
 )
 
@@ -52,7 +51,7 @@ var openShiftPrivilegedPSSLabels = pulumi.StringMap{
 }
 
 func openshiftDiagnoseFunc(ctx context.Context, name string) (string, error) {
-	dumpResult, err := gcpkubernetes.DumpOpenshiftClusterState(ctx, name)
+	dumpResult, err := DumpOpenshiftClusterState(ctx, name)
 	if err != nil {
 		return dumpResult, err
 	}

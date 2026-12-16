@@ -245,6 +245,7 @@ func (d *minimalPodDecoder) Close() {
 
 type minimalPodParser struct {
 	annotationsFilter []*regexp.Regexp
+	options           kubernetesresourceparsers.PodParserOptions
 }
 
 // Parse parses a MinimalPod object into a workloadmeta Pod
@@ -314,10 +315,10 @@ func (p minimalPodParser) Parse(obj interface{}) workloadmeta.Entity {
 		gpuVendorList = append(gpuVendorList, gpuVendor)
 	}
 
-	containersList := parseMinimalContainers(pod.Spec.Containers)
+	containersList := p.parseMinimalContainers(pod.Spec.Containers)
 	var initContainersList []workloadmeta.OrchestratorContainer
 	if len(pod.Spec.InitContainers) > 0 {
-		initContainersList = parseMinimalContainers(pod.Spec.InitContainers)
+		initContainersList = p.parseMinimalContainers(pod.Spec.InitContainers)
 	}
 
 	conditions := kubernetesresourceparsers.ResizeConditionsFromPodConditions(pod.Status.Conditions)
@@ -352,11 +353,13 @@ func (p minimalPodParser) Parse(obj interface{}) workloadmeta.Entity {
 	}
 }
 
-func parseMinimalContainers(containers []MinimalContainer) []workloadmeta.OrchestratorContainer {
+func (p minimalPodParser) parseMinimalContainers(containers []MinimalContainer) []workloadmeta.OrchestratorContainer {
 	list := make([]workloadmeta.OrchestratorContainer, 0, len(containers))
 	for i := range containers {
 		c := &containers[i]
-		list = append(list, kubernetesresourceparsers.OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy))
+		container := kubernetesresourceparsers.OrchestratorContainerFromSpec(c.Name, c.Image, c.Resources, c.ResizePolicy, c.RestartPolicy)
+		p.options.SetGPURequests(&container, c.Resources)
+		list = append(list, container)
 	}
 	return list
 }
@@ -442,6 +445,14 @@ func newPodStoreWithTypedClient(wlm workloadmeta.Component, config config.Reader
 	return podReflector, podStore
 }
 
+// podParserOptions returns the optional pod data the enabled features need.
+// The GPU requests are only useful when a leader can report them.
+func podParserOptions(cfg config.Reader) kubernetesresourceparsers.PodParserOptions {
+	return kubernetesresourceparsers.PodParserOptions{
+		GPUTopology: shouldHaveGPUTopologyData(cfg) && cfg.GetBool("leader_election"),
+	}
+}
+
 func newPodReflectorStoreWithMinimalPodParser(wlmetaStore workloadmeta.Component, config config.Reader) *reflectorStore {
 	annotationsExclude := config.GetStringSlice("cluster_agent.kubernetes_resources_collection.pod_annotations_exclude")
 	filters, err := kubernetesresourceparsers.ParseFilters(annotationsExclude)
@@ -452,16 +463,16 @@ func newPodReflectorStoreWithMinimalPodParser(wlmetaStore workloadmeta.Component
 	return &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      minimalPodParser{annotationsFilter: filters},
+		parser:      minimalPodParser{annotationsFilter: filters, options: podParserOptions(config)},
 	}
 }
 
 func newPodReflectorStoreWithFullPodParser(wlmetaStore workloadmeta.Component, config config.Reader) *reflectorStore {
 	annotationsExclude := config.GetStringSlice("cluster_agent.kubernetes_resources_collection.pod_annotations_exclude")
-	parser, err := kubernetesresourceparsers.NewPodParser(annotationsExclude)
+	parser, err := kubernetesresourceparsers.NewPodParserWithOptions(annotationsExclude, podParserOptions(config))
 	if err != nil {
 		_ = log.Errorf("unable to parse all pod_annotations_exclude: %v, err:", err)
-		parser, _ = kubernetesresourceparsers.NewPodParser(nil)
+		parser, _ = kubernetesresourceparsers.NewPodParserWithOptions(nil, podParserOptions(config))
 	}
 
 	return &reflectorStore{

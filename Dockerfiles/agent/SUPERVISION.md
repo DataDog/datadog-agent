@@ -86,9 +86,10 @@ Setting the container environment variable `ENTRYPOINT=procmgr-all-in-one` runs 
 under `dd-procmgrd`, the Datadog process manager, instead of s6. It is an environment variable
 read by the image, not Docker's `--entrypoint`.
 
-`procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`, which reads the
-catalog in the image. The daemon is PID 1, or the main process when the container uses
-`pid: host`.
+`procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`. When there are
+custom services or shipped `down` files, it first stages a copy of the catalog and the
+custom services. Otherwise the daemon reads the catalog in the image. The daemon is PID 1,
+or the main process when the container uses `pid: host`.
 
 ### Processes
 
@@ -115,6 +116,43 @@ returns to 2 seconds after a run of at least 1 second. A process that exits 0 st
 
 `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
+### Shipped down files
+
+A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process
+stopped at start. The entrypoint stages a copy of the catalog in a directory for each launch,
+sets `auto_start` to `false` in the copy, and gives that copy to `dd-procmgrd`. Only
+`dd-procmgr start <process>` runs the process. The directories are `data-plane`, `otel`,
+`privateactionrunner`, `process`, `security`, `sysprobe`, and `trace`. `privateactionrunner`
+covers `datadog-agent-par` and `datadog-agent-par-control`. The `agent` down file is ignored
+with a warning, because the core Agent always starts. A catalog file replaced in a derived
+image must keep a top-level `auto_start: true` or `auto_start: false` line (a YAML boolean,
+optionally followed by a `#` comment), or startup stops with an error when its `down` file is
+present.
+
+### Staged catalog
+
+Whenever a shipped `down` file or a custom service is present, `dd-procmgrd` runs from a
+per-launch staged copy of the catalog. While staged, `dd-procmgr reload` re-reads the staged
+copy, so later edits to `processes.d/aio` or `/etc/services.d/` take effect only after a
+container restart.
+
+The staging directory is created in the first suitable parent of `${TMPDIR:-/tmp}`,
+`/var/run/s6`, or `/opt/datadog-agent/run`: writable for shipped `down` files alone, and
+writable and executable when custom services are present (so `noexec` mounts fall through).
+`dd-procmgrd` removes it on a graceful stop when its parent is owned by the daemon user or
+`root` and is private or sticky (for example, a sticky `/tmp`). On a non-sticky `emptyDir`
+`/tmp`, a non-sticky group-writable fallback parent (such as the image's `/var/run/s6`), or
+after a `SIGKILL`, it stays until the filesystem or volume is removed. When the directory is
+eligible for removal on a graceful stop, shutdown waits up to 5 seconds, shared with the removal,
+for the process group of each child to empty. It keeps the directory if a process in one of those
+groups is still running when that time runs out, or if too little of that time is left for the
+removal to start. If the removal itself runs past that time, the daemon stops waiting and exits,
+so part of the directory may already be removed. A process that leaves its group (for example
+with `setsid`) is not waited for. When running as `root` (including with `--read-only`), keep
+`/tmp` or `TMPDIR` on a root-owned sticky writable mount (executable for custom services) so
+staging does not fall back to the `dd-agent`-owned `/var/run/s6` or `/opt/datadog-agent/run`
+volumes, where a process running as `dd-agent` could rename the staged directory.
+
 ### Cont-init scripts
 
 Before `dd-procmgrd` starts, the entrypoint copies each regular file in `/etc/cont-init.d/`
@@ -137,6 +175,29 @@ script fails, and when the entrypoint receives `SIGTERM` or `SIGINT` during cont
   process group is not signaled. A script that ignores SIGTERM gets SIGKILL 5 seconds
   later, so the container exits with code 143 before Docker's default 10-second timeout.
   A `docker stop -t` under 5 seconds ends the container first, with code 137.
+
+### Custom services
+
+A directory under `/etc/services.d/` that is not a shipped name and contains a `run` file
+starts as a custom service. Its name must start with an ASCII letter or digit, contain only
+ASCII letters, digits, `_`, `.`, or `-` (up to 250 characters), and not match a catalog
+process. The entrypoint copies the whole directory into the staged catalog (see
+[Staged catalog](#staged-catalog)) and runs the copy, so the working directory is the staged
+copy, owned by the supervisor user with setuid and setgid bits cleared. The copy does not keep
+the source's owner or group, so a custom service is not staged if any entry in its directory is
+not readable by other users (a directory must also be searchable by them), for example a 0700
+directory or a 0600 file. Symlinks inside the directory are not checked, but `run` is checked
+through its link. The staged copy then grants group and other read access, and removes group and other write access. It grants search access on
+directories, and group and other execute access to non-directory entries that already had any
+execute bit set. The staged `run` file is always made executable with mode 0755.
+Setuid and setgid bits are stripped. The entrypoint logs the skipped entry, so keep state and
+secrets outside the service directory. Links inside it are copied as links, so a relative link must point inside the
+service directory or be replaced by an absolute one. `run` itself is copied as a file. Custom services use `restart: always`
+(1 second after every exit, no limit) and run with `S6_KEEP_ENV=1`. A `down` file leaves one
+stopped until `dd-procmgr start <name>`.
+
+Not supported: `finish` scripts (not run), `notification-fd`, and nested `log/` directories.
+Edits to a shipped service's `run` file have no effect.
 
 ### Useful commands
 

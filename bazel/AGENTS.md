@@ -111,9 +111,11 @@ Personal `--config` names should start with `_` to avoid conflicts.
 
 ## Invocation diagnostics
 
-The workspace `.bazelrc` sets these on `build`. `test`, `coverage`, `run`, `cquery` and `aquery` inherit that, so a
-`bazel test` or `bazel coverage` writes the same three files at the repo root, next to `.bazelrc` (gitignored). Leave
-them on `build`: under `common`, `query` and `info` overwrite the files and wipe the run you meant to keep.
+The workspace `.bazelrc` sets these on `build`. `test`, `coverage`, `run`, `cquery`, `aquery` and `info` inherit
+`build`, so a `bazel test` or `bazel coverage` writes the same three files at the repo root, next to `.bazelrc`
+(gitignored), while `info` disables the profile and remote gRPC log (`--nogenerate_json_trace_profile`,
+`--remote_grpc_log=`) so it does not overwrite them. Leave them on `build`: under `common`, `query` would also
+overwrite the files and wipe the run you meant to keep.
 
 | File | Content | Use it to |
 |------|---------|-----------|
@@ -366,8 +368,7 @@ repo-wide, or `git diff` the BUILD file afterwards and restore the `write_pb_go`
 Gazelle emits a `//pkg` dep when its index has a `go_library` for that import. With library indexing on, which is the
 default for `bazel run //:gazelle`, a miss is not rewritten into a guessed in-repo label. The `//pkg` guess
 (`label.New("", pkg, name)` in Gazelle's Go resolver) runs only when indexing is off. A label whose repo component is
-the sentinel `@` prints as `@//pkg` (`Label.String` in gazelle 0.54). Hand-editing either form does not survive the next
-Gazelle run.
+the sentinel `@` prints as `@//pkg` (`Label.String`). Hand-editing either form does not survive the next Gazelle run.
 
 `# gazelle:ignore` makes Gazelle leave that BUILD file alone, so a missing library stays missing. Fix that package, or
 exclude the importer. `test/new-e2e/tests/windows/common` is not in that state: it is an indexed `go_library`, and its
@@ -1134,10 +1135,10 @@ asserting on wall-clock time fail. Prefer waiting on a signal over a fixed durat
 
 **Go test link memory.** Windows race/cgo Go test binaries can exhaust the container or host commit limit during
 external linking (`VirtualAlloc ... errno=1455`).
-Linking tests depending on the Pulumi k8s SDK peaks at 25x to 35x their binary's on-disk footprint, beyond what `GoLink`
-books: tagging those that fail `go_link:enormous` makes `dd_agent_go_test` add the `resources:memory:6144` tag, honored
-locally since Bazel 9.2.0. Prefer that tag over a `resources:memory` entry in `exec_properties`: the latter is also sent
-as a remote execution platform property, and RBE workers that don't advertise it can't be scheduled.
+Linking binaries or tests depending on the Pulumi k8s SDK peaks at 25x to 35x their binary's on-disk footprint, beyond
+the 2048 MB `GoLink` books: tag those that fail `go_link:enormous` to book 6144 MB (`rules_go-link-resource-set.patch`).
+Neither a `resources:memory` tag, which only books test actions, nor an `exec_properties` entry, also sent as a remote
+execution platform property that no RBE worker advertises, reaches `GoLink`.
 
 ## Testing
 
