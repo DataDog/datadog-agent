@@ -12,11 +12,15 @@ import (
 	"time"
 	"unsafe"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/config/mock"
+	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 )
 
 func TestHandshakeStateExpired(t *testing.T) {
@@ -246,6 +250,42 @@ func TestCleanExpiredHandshakeState(t *testing.T) {
 				assert.True(t, kept, "a state that changed isn't deleted")
 				assert.Equal(t, *cur, states[key])
 			}
+		})
+	}
+}
+
+func TestConfigureMapSizes(t *testing.T) {
+	tests := []struct {
+		name                               string
+		settings                           map[string]any
+		handshakeState, certInfo, lastSeen uint32
+	}{
+		{"defaults", nil, 8192, 4096, 8192},
+		{
+			"max_tracked_connections scales the unset cert setting",
+			map[string]any{"system_probe_config.max_tracked_connections": 524288},
+			32768, 16384, 32768,
+		},
+		{
+			"explicit cert setting",
+			map[string]any{"system_probe_config.max_tracked_connections": 524288, "network_config.cert_collection_max_tracked_certs": 1024},
+			16384, 1024, 2048,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sp := mock.NewSystemProbe(t)
+			sp.SetInTest("network_config.enable_cert_collection", true)
+			for k, v := range tt.settings {
+				sp.SetInTest(k, v)
+			}
+			cfg := config.New()
+			options := &manager.Options{MapSpecEditors: map[string]manager.MapSpecEditor{}}
+			configureMapSizes(options, cfg)
+
+			assert.Equal(t, tt.handshakeState, options.MapSpecEditors[probes.SSLHandshakeStateMap].MaxEntries, "handshake state")
+			assert.Equal(t, tt.certInfo, options.MapSpecEditors[probes.SSLCertInfoMap].MaxEntries, "cert info")
+			assert.Equal(t, tt.lastSeen, options.MapSpecEditors[probes.SSLCertLastSeenMap].MaxEntries, "last seen")
 		})
 	}
 }

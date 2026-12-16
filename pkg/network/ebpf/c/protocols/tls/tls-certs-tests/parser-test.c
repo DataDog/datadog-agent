@@ -403,6 +403,13 @@ int main(int argc, char **argv) {
     // 2.5.29.35=DER:3009A104A4023000820101, an AKI with only an issuer and a serial: uncaptured
     __u8 serial_akinokeyid[] = {0x10, 0x14};
     fails += !test_edge_case("akinokeyid", serial_akinokeyid, sizeof(serial_akinokeyid), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // 26 extensions 1.3.6.1.4.1.99999.<n>=ASN1:UTF8String:x, then 2.5.29.35=DER:30168014<0102..14>:
+    // the AKI is past the extensions read, so it is uncaptured
+    __u8 serial_lateaki[] = {0x10, 0x16};
+    fails += !test_edge_case("lateaki", serial_lateaki, sizeof(serial_lateaki), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // the same 26 extensions without an AKI: one may sit past those read, so it is uncaptured too
+    __u8 serial_noaki26[] = {0x10, 0x15};
+    fails += !test_edge_case("noaki26", serial_noaki26, sizeof(serial_noaki26), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // 2.5.29.35 with a 32-byte keyIdentifier, longer than KEY_ID_LEN
     __u8 serial_longaki[] = {0x10, 0x0F};
     fails += !test_edge_case("longaki", serial_longaki, sizeof(serial_longaki), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));

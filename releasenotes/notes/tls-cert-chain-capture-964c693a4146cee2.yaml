@@ -14,12 +14,20 @@ enhancements:
     version 1 certificates, and certificates with more than 24 extensions, and
     names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The certificate
     map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
-    setting. When it is unset, the map keeps its previous size,
-    ``system_probe_config.max_tracked_connections`` divided by 32, if that is
-    larger than 4096. Each tracked connection takes 8 more bytes of kernel
+    setting, at most 65536. When it is unset, it is the larger of 4096 and
+    ``system_probe_config.max_tracked_connections`` divided by 32, the previous
+    size. Each tracked connection takes 8 more bytes of kernel
     memory, for a slot reserved for the certificate the process receives, which
     nothing fills yet.
 upgrade:
+  - |
+    With TLS certificate collection enabled in Cloud Network Monitoring, its
+    kernel maps grow from about 0.9 MB to about 5.6 MB at the default settings:
+    4096 certificate entries instead of 2048, 8192 handshake states, and 8192
+    last-seen entries. Each certificate counted by
+    ``network_config.cert_collection_max_tracked_certs`` adds about 1.6 KB, and
+    the handshake state map holds twice that setting, or
+    ``system_probe_config.max_tracked_connections`` divided by 32 if larger.
   - |
     Some TLS certificate tag values in Cloud Network Monitoring change.
     RSA-PSS signatures include their hash, for example ``sha256-rsa-pss``

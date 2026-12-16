@@ -560,7 +560,7 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 	}{
 		{0, 4096},
 		{-1, 4096},
-		{1 << 30, 1 << 20},
+		{1 << 30, 1 << 16},
 	} {
 		t.Run(fmt.Sprintf("out of range %d", tc.value), func(t *testing.T) {
 			mockSystemProbe := mock.NewSystemProbe(t)

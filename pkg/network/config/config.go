@@ -513,8 +513,10 @@ func (c *Config) FailedConnectionsSupported() bool {
 
 const (
 	defaultCertCollectionMaxTrackedCerts = 4096
-	// a cert item is under 512 bytes, so this caps the map at a few hundred MB
-	maxCertCollectionMaxTrackedCerts = 1 << 20
+	// each tracked cert preallocates about 1.6 KB of kernel memory: its cert item, two handshake
+	// states, and two last-seen entries. This caps that at about 100 MB, which matters because the
+	// maps load with the tracer, so failing to create them stops it.
+	maxCertCollectionMaxTrackedCerts = 1 << 16
 )
 
 // certCollectionMaxTrackedCerts bounds the cert map size, since a map with no entries fails to load

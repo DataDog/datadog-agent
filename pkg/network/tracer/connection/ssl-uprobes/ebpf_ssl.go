@@ -121,6 +121,16 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 	if err := ValidateSupported(); err != nil {
 		return fmt.Errorf("TLS cert collection was requested even though it's not supported (shouldn't get here): %w", err)
 	}
+	configureMapSizes(options, cfg)
+
+	schedExitIDPair := IDPairFromFuncName(probes.RawTracepointSchedProcessExit)
+	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: schedExitIDPair})
+
+	return nil
+}
+
+// configureMapSizes sizes the cert collection maps
+func configureMapSizes(options *manager.Options, cfg *config.Config) {
 	options.MapSpecEditors[probes.SSLCertsStatemArgsMap] = manager.MapSpecEditor{
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
@@ -145,11 +155,6 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: 2 * cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
 	}
-
-	schedExitIDPair := IDPairFromFuncName(probes.RawTracepointSchedProcessExit)
-	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: schedExitIDPair})
-
-	return nil
 }
 
 // handshakeStateMapSize is the number of handshakes the state map holds at once
