@@ -48,10 +48,10 @@ Agent's JSON/body context described in the configuration reference.
 
 Rules run in two stages: first every regex/legacy rule, then every OTTL rule.
 Within each stage, global rules run before source rules, in their configured
-order. A legacy `mask_sequences` rule invalidates the parsed context when it
-changes the content, so OTTL rules see the masked value. Filtering preserves the original
-bytes. JSON masks share the cached tree with
-filters and defer serialization until bytes are needed. A body edit invalidates
+order. Legacy masks run before the Agent creates the OTTL context. If an OTTL
+rule needs JSON, it parses the content after legacy masking. Filtering preserves
+the original bytes. JSON masks share the cached tree with filters and defer
+serialization until bytes are needed. A body edit invalidates
 that tree. Masking errors drop messages, matching Ralph's original OTTL masking
 behavior; filter errors keep them.
 

@@ -184,7 +184,7 @@ func (c *OTTLContext) ApplyMask(ctx context.Context, statement *OTTLStatement) (
 }
 
 // Content returns message-owned bytes. Adjacent JSON masks and conditions use
-// the cached tree; bytes are materialized only for a body/legacy rule or output.
+// the cached tree; bytes are materialized only for a body rule or output.
 // Returned bytes remain valid after the context is released to the pool.
 func (c *OTTLContext) Content() []byte {
 	if c.jsonDirty {

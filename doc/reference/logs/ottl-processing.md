@@ -181,7 +181,7 @@ earlier edits. Existing `mask_sequences` rules can be mixed with OTTL rules; all
 regex and legacy rules run first, then all OTTL rules.
 
 JSON parsing is lazy and shared across rules. Adjacent JSON field masks update
-the shared context and serialize once when a body/legacy rule or final output
+the shared context and serialize once when a body rule or final output
 needs bytes. Body edits invalidate the JSON cache. Output bytes belong to the
 message and remain valid when the context returns to its pool.
 
