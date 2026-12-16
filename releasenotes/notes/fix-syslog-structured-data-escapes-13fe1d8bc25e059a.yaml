@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Preserve backslashes in unrecognized escape sequences in RFC 5424 syslog structured data.
+    This lets source remapping rules match literal values such as Windows paths.

@@ -8,6 +8,8 @@ The Remote Agent currently supports these services:
 - **StatusProvider**: provides status details printed by the `agent status` command
 - **FlareProvider**: provides flare files inserted in the flare archive  
 - **TelemetryProvider**: provides telemetry data aggregated to the Core Agent telemetry component
+- **RemoteCommandProvider**: lists diagnostic commands and streams their output and exit status
+- **Health Provider** (`datadog.remoteagent.health.v1.Provider`): returns the process's active Agent Health issue reports
 
 More services will be added in the future. Feel free to reach out to us (Agent-runtimes team) if you need any specific service.
 
@@ -45,6 +47,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
    // Register your services:
    pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+   healthprovider.RegisterProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl) // optional
    // ...
 }
 
@@ -60,6 +63,15 @@ func (r *remoteagentImpl) GetStatusDetails(_ context.Context, req *pbcore.GetSta
    }, nil
 }
 ```
+
+## Health issue reports
+
+A remote agent that is the source of truth for some Agent Health issues implements `GetHealthIssues` from `github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider` and registers it like the other services, before `Start()`. It is advertised through the usual service discovery and reuses the helper's listener, mTLS and session metadata.
+
+- A report only says that an issue is active and carries its data: `issue_name` (the template registered in the Core Agent), a `context` map of template variables, and `tags`. The Core Agent builds the issue (title, remediation, severity, ID) from its template.
+- Each successful response is the **full current set of active reports**, not a delta; an empty response means no active issues.
+- Return an error when collection fails, so the Core Agent does not mistake a failure for "no issues".
+- Calls may run concurrently.
 
 ## Helper Package Features
 

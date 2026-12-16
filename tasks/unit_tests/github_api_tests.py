@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -5,6 +6,51 @@ from github import GithubException
 from invoke.exceptions import Exit
 
 from tasks.libs.ciproviders.github_api import GithubAPI
+from tasks.libs.common.constants import GITHUB_ORG, GITHUB_REPO_NAME
+
+
+class TestRepositoryIdentity(unittest.TestCase):
+    @patch.dict(os.environ, {'GITHUB_REPOSITORY': GITHUB_REPO_NAME})
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_default_repository_is_the_repository_constant(self, github, _auth):
+        api = GithubAPI()
+        github.return_value.get_repo.assert_called_once_with(GITHUB_REPO_NAME)
+        self.assertEqual(api._organization, GITHUB_ORG)
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_explicit_public_repository_is_preserved(self, github, _auth):
+        GithubAPI(repository='DataDog/datadog-agent', public_repo=True)
+        github.return_value.get_repo.assert_called_once_with('DataDog/datadog-agent')
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_branch_pr_lookup_uses_repository_organization(self, github, _auth):
+        api = GithubAPI(repository='example-org/example-repo')
+        api.get_pr_for_branch('feature-x', 'main')
+        github.return_value.get_repo.return_value.get_pulls.assert_called_once_with(
+            state='open', head='example-org:feature-x', base='main'
+        )
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_team_lookup_uses_repository_organization(self, _github, _auth):
+        api = GithubAPI(repository='example-org/example-repo')
+        api.graphql = MagicMock(return_value={'data': {'organization': {'team': {'members': {'nodes': []}}}}})
+        self.assertEqual(api.get_direct_team_members('agent-devx'), [])
+        self.assertIn('organization(login: "example-org")', api.graphql.call_args.args[0])
+
+    @patch.object(GithubAPI, '_chose_auth')
+    @patch('tasks.libs.ciproviders.github_api.Github')
+    def test_team_lookup_interpolates_in_a_single_pass(self, _github, _auth):
+        # A team slug must not be rewritten by the organization interpolation.
+        api = GithubAPI(repository='example-org/example-repo')
+        api.graphql = MagicMock(return_value={'data': {'organization': {'team': {'members': {'nodes': []}}}}})
+        api.get_direct_team_members('example-org-tools')
+        query = api.graphql.call_args.args[0]
+        self.assertIn('organization(login: "example-org")', query)
+        self.assertIn('team(slug: "example-org-tools")', query)
 
 
 class Label:
@@ -154,7 +200,7 @@ class TestFindAllTeams(unittest.TestCase):
 class TestCreateBranch(unittest.TestCase):
     def _github(self):
         with patch("tasks.libs.ciproviders.github_api.Github", autospec=True):
-            return GithubAPI(repository="test", public_repo=True)
+            return GithubAPI(repository="DataDog/test", public_repo=True)
 
     def test_new_branch(self):
         github = self._github()
