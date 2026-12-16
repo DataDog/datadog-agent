@@ -304,6 +304,7 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 
 type l7TupleKey struct {
 	pid    uint32
+	proto  Protocol
 	method string
 	host   string
 	path   string
@@ -359,7 +360,8 @@ type outPair struct {
 
 // waypointL7Correlator pairs inbound and outbound L7 requests inside Envoy, for
 // waypoint inner HBONE requests and for sidecar Leg 1 to Leg 2, by traceparent, then
-// x-request-id, then the (method, host, path) tuple. Plain clients send
+// x-request-id, then the (proto, method, host, path) tuple, falling back to the other
+// HTTP protocol when the same protocol has no candidate. Plain clients send
 // neither ID (Envoy adds x-request-id after the inbound read), so identical
 // concurrent requests share one tuple list and are paired by pickFIFO. The decoder
 // retires an inbound entry when the inbound side writes its response, so a request
@@ -398,9 +400,7 @@ func newWaypointL7Correlator() *waypointL7Correlator {
 }
 
 func l7TupleOf(pid uint32, rec *L7Record) l7TupleKey {
-	// The protocol is not part of the key: Envoy can serve an HTTP/1.1 downstream
-	// over an HTTP/2 upstream and the reverse.
-	return l7TupleKey{pid: pid, method: rec.Method, host: rec.Host, path: rec.Path}
+	return l7TupleKey{pid: pid, proto: rec.Protocol, method: rec.Method, host: rec.Host, path: rec.Path}
 }
 
 func expired(nowNs, tsNs uint64) bool {
@@ -605,13 +605,32 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (m l7M
 		}
 	}
 
+	// Envoy usually keeps the downstream protocol, so the same protocol goes first;
+	// it can also serve an HTTP/1.1 downstream over HTTP/2 and the reverse.
 	tk := l7TupleOf(pid, rec)
+	if m, ok := c.matchTuple(tk, tid, rec); ok {
+		return m, false
+	}
+	for _, p := range []Protocol{ProtocolHTTP1, ProtocolHTTP2} {
+		if p == tk.proto {
+			continue
+		}
+		alt := tk
+		alt.proto = p
+		if m, ok := c.matchTuple(alt, tid, rec); ok {
+			return m, false
+		}
+	}
+	return l7Match{}, false
+}
+
+// matchTuple picks an entry from one tuple list. See pickFIFO for the policy.
+func (c *waypointL7Correlator) matchTuple(tk l7TupleKey, tid uint32, rec *L7Record) (l7Match, bool) {
 	list := c.byTuple[tk]
 	if len(list) == 0 {
 		return l7Match{}, false
 	}
 
-	// Drop consumed and expired entries, then pick the candidate. See pickFIFO for the policy.
 	kept := list[:0]
 	for _, e := range list {
 		if e.consumed || expired(rec.TsNs, e.tsNs) {
@@ -637,7 +656,7 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (m l7M
 	kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
 	c.setTuple(tk, kept)
 	c.taken[tk] = append(c.taken[tk], matched)
-	return l7Match{entry: matched, fallback: true, cands: cands}, false
+	return l7Match{entry: matched, fallback: true, cands: cands}, true
 }
 
 func (c *waypointL7Correlator) setTuple(tk l7TupleKey, kept []*l7InEntry) {
