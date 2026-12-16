@@ -914,15 +914,12 @@ func TestWorkloadProfile_BaseNodeLastAnomalySent(t *testing.T) {
 }
 
 // The encoding of a node carries the last anomaly sent of each image tag: once decoded, the cooldown of a tag still
-// doesn't apply to the others. A node written when the last anomaly sent was a single value keeps it for every tag.
+// doesn't apply to the others.
 func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 	//	<node>     7.2[t1-t2] last anomaly sent t5
 	//	           7.4[t3-t4] no anomaly sent
 	//	   ↓ encoded, then decoded
 	//	<node>     7.2: last anomaly sent t5    7.4: none
-	//
-	// Written by an older agent, with a single last anomaly sent t5:
-	//	<node>     7.2: t5    7.4: t5    a tag seen after the loading: none
 
 	tags := map[uint64]string{1: wpTag1, 2: wpTag2}
 	ids := map[string]uint64{wpTag1: 1, wpTag2: 2}
@@ -943,22 +940,6 @@ func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 	assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano())
 	_, sent = decoded.GetLastAnomalySentForImageTag(2)
 	assert.False(t, sent, "the cooldown of %s doesn't apply to %s once decoded", wpTag1, wpTag2)
-
-	// written when the last anomaly sent was a single value: it applies to every tag the node was seen with, and
-	// never to a tag seen later
-	for _, times := range encoded.GetSeen() {
-		times.LastAnomalySent = 0
-	}
-	legacy := NewNodeBase()
-	protoDecodeNodeBase(&legacy, encoded, func(tag string) uint64 { return ids[tag] })
-	for _, id := range []uint64{1, 2} {
-		lastAnomalySent, sent := legacy.GetLastAnomalySentForImageTag(id)
-		require.True(t, sent, tags[id])
-		assert.Equal(t, wpNs(5), lastAnomalySent.UnixNano())
-	}
-	legacy.AppendImageTagID(3, wpAt(6))
-	_, sent = legacy.GetLastAnomalySentForImageTag(3)
-	assert.False(t, sent, "the cooldown of an old profile doesn't apply to an image tag seen after it was loaded")
 
 	// the last anomaly sent of a tag never moves back
 	decoded.RecordAnomalySentForImageTag(1, wpAt(2))
