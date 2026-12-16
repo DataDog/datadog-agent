@@ -139,8 +139,6 @@ func TestMonitorSharedMapsFullDTLS(t *testing.T) {
 	assert.Error(t, m.protocols.Lookup(&key, &stack))
 }
 
-// Each protocol's new flows per second limit is lower for small connection maps, halved when both protocols are on,
-// and at least 1.
 // TestKtimeClock checks that the clock converts time.Now readings to CLOCK_MONOTONIC time, which bpf_ktime_get_ns reads.
 func TestKtimeClock(t *testing.T) {
 	clock, err := newKtimeClock()
@@ -156,6 +154,7 @@ func TestKtimeClock(t *testing.T) {
 	assert.LessOrEqual(t, got, after+slack)
 }
 
+// TestBudgetEntries checks that the budget map is sized for each protocol on, since their flows share it.
 func TestBudgetEntries(t *testing.T) {
 	perProtocol := max(minBudgetEntries, 256*onlineCPUs())
 	for _, tt := range []struct {
@@ -171,6 +170,8 @@ func TestBudgetEntries(t *testing.T) {
 	}
 }
 
+// Each protocol's new flows per second limit is lower for small connection maps, halved when both protocols are on,
+// and at least 1.
 func TestNewFlowsPerSecond(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
