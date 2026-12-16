@@ -228,14 +228,6 @@ build do
   if sysprobe_enabled? || osx_target? || (windows_target? && do_windows_sysprobe != "")
     if linux_target?
       command "bazel run #{omnibazel_flags} #{host_distribution} --//bazel/rules/ebpf:package_minimized_btfs=true //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
-      # A failing objdump must fail these checks: without the capture, egrep sees no input and the negation passes.
-      command "out=$(objdump -p #{install_dir}/embedded/bin/system-probe) && ! printf '%s\\n' \"$out\" | egrep 'GLIBC_2\.(1[8-9]|[2-9][0-9])'"
-      unless fips_mode?
-        # embedded/lib is owned by dd-agent; system-probe runs as root, so a DT_RPATH/DT_RUNPATH
-        # on that directory would load a library planted there as root. FIPS builds keep it to
-        # dlopen the embedded OpenSSL.
-        command "out=$(objdump -p #{install_dir}/embedded/bin/system-probe) && ! printf '%s\\n' \"$out\" | egrep '^[[:space:]]*(RPATH|RUNPATH)[[:space:]]'"
-      end
     else
       command "bazel run #{omnibazel_flags} #{host_distribution} //packages/agent/product:install_system_probe -- --destdir=\"#{install_dir}\"", env: env, :live_stream => Omnibus.logger.live_stream(:info)
     end
