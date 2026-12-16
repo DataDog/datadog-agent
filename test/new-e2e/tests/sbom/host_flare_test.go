@@ -222,3 +222,16 @@ func (s *hostInstallUsageSuite) assertFlareKeepsSBOMAfterFailure(root string) {
 	s.Require().NoError(err, "the flare dropped the host SBOM sent before the failed scan")
 	s.assertFlareHoldsLastSent(content, newest)
 }
+
+// assertFlareBeforeFirstSBOM checks that a flare taken before the first host
+// SBOM since stopped notes the wait and the failed scan of root in place of it.
+func (s *hostInstallUsageSuite) assertFlareBeforeFirstSBOM(root string, stopped time.Time) {
+	flare := s.requestFlare()
+	defer s.keepFlareOnFailure(flare, stopped)
+	_, err := flare.GetFile("host-sbom.json")
+	s.Error(err, "the flare holds a host SBOM, though none went out since the restart")
+	log, err := flare.GetFileContent("flare_creation.log")
+	s.Require().NoError(err)
+	s.Regexp(`(?m)^host-sbom\.json: the host scan sent last failed: .*`+regexp.QuoteMeta(root), log)
+	s.Regexp(`(?m)^host-sbom\.json: the first host SBOM has yet to go out$`, log)
+}
