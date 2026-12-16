@@ -76,6 +76,13 @@ const (
 	ssl30CipherSuite = 0x000a
 )
 
+const (
+	// tlsSides mirrors TLS_SIDES in the classifier: both sides of a connection.
+	tlsSides = 1<<0 | 1<<1
+	// tlsClassificationDone mirrors TLS_CLASSIFICATION_DONE in the classifier.
+	tlsClassificationDone = 1 << 2
+)
+
 // helloRetryRequestRandom is the random of a HelloRetryRequest (RFC 8446 Section 4.1.3)
 var helloRetryRequestRandom = []byte{
 	0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
@@ -563,10 +570,10 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The leaked protocol stack also has an application layer, set by USM on the decrypted traffic.
 			name: "Tuple-Reuse-Leaked-Tags-And-Application-Layer",
 			run: func(t *testing.T) uint16 {
-				return reuseTupleAfterLeak(t, tr, &netebpf.ProtocolStack{
+				return reuseTupleAfterLeak(t, tr, &netebpf.ProtocolStackWrapper{Stack: netebpf.ProtocolStack{
 					Encryption:  protocols.FromProtocolType(protocols.TLS),
 					Application: protocols.FromProtocolType(protocols.HTTP),
-				})
+				}})
 			},
 			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12, offeredTLS10, offeredTLS11, tls12CipherTag}, cipherPresent),
 		},
@@ -574,13 +581,28 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The leaked protocol stack is fully classified, which the classifier otherwise skips.
 			name: "Tuple-Reuse-Leaked-Tags-And-Fully-Classified-Stack",
 			run: func(t *testing.T) uint16 {
-				return reuseTupleAfterLeak(t, tr, &netebpf.ProtocolStack{
+				return reuseTupleAfterLeak(t, tr, &netebpf.ProtocolStackWrapper{Stack: netebpf.ProtocolStack{
 					Api:         protocols.FromProtocolType(protocols.GRPC),
 					Application: protocols.FromProtocolType(protocols.HTTP2),
 					Encryption:  protocols.FromProtocolType(protocols.TLS),
-				})
+				}})
 			},
 			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12, offeredTLS10, offeredTLS11, tls12CipherTag}, cipherPresent),
+		},
+		{
+			// The leaked entry is that of a TLS connection the classifier was done with, marked fully classified too,
+			// so it skips the tuple's packets: the new connection's SYN must delete it.
+			name: "Tuple-Reuse-Leaked-Tags-And-Classified-TLS-Entry",
+			run: func(t *testing.T) uint16 {
+				return reuseTupleAfterLeak(t, tr, &netebpf.ProtocolStackWrapper{
+					Stack: netebpf.ProtocolStack{
+						Encryption: protocols.FromProtocolType(protocols.TLS),
+						Flags:      flagFullyClassified,
+					},
+					Encrypted_sides: tlsSides | tlsClassificationDone,
+				})
+			},
+			validate: expectTLS([]string{chosenTLS13, offeredTLS13}, []string{chosenTLS12, offeredTLS12, offeredTLS10, offeredTLS11, tls12CipherTag, leakedGroupTag, leakedAlertTag}, cipherPresent),
 		},
 		{
 			// The server only accepts P-256 key shares, so it answers the first ClientHello with a HelloRetryRequest.
@@ -1254,6 +1276,21 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			counter:  &alertAfterServerHelloCounter,
 		},
 		{
+			// A TLS 1.3 client that rejects the ServerHello sends its alert in plaintext: only the server is encrypted
+			// from its ServerHello on.
+			name:     "TLS13-Client-Alert-After-ServerHello",
+			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromClient(fatalAlert(tlsAlertBadCertificate))),
+			validate: expectAlert(tlsAlertBadCertificate),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
+			// Everything a TLS 1.3 server sends after its ServerHello is encrypted, its alerts included: ciphertext
+			// shaped like an alert isn't one, even before the server's first application data record.
+			name:     "TLS13-Server-Alert-After-ServerHello",
+			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
 			// Once a side sends application data, its records are encrypted: ciphertext shaped like an alert isn't one.
 			name:     "Alert-After-Sender-Application-Data",
 			run:      exchange(fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
@@ -1332,6 +1369,71 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 				}
 			}
 			tt.validate(t, port)
+		})
+	}
+}
+
+// TestTLSClassificationDone checks that the socket filter is done with a TLS connection once both sides are encrypted
+// after a handshake it parsed, so it skips its packets, and that it doesn't mark the stack fully classified, which the
+// tracer would take as final, and so miss an application layer that USM sets later.
+func (s *TracerSuite) TestTLSClassificationDone() {
+	t := s.T()
+	cfg := testConfig()
+
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	tr := setupTracer(t, cfg)
+	connProtocolMap, err := tr.GetMap(probes.ConnectionProtocolMap)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name      string
+		version   uint16
+		configure func(*tls.Config)
+	}{
+		{name: "TLS12", version: tls.VersionTLS12},
+		{name: "TLS13", version: tls.VersionTLS13},
+		{
+			// The server only accepts P-256 key shares, so it answers the first ClientHello with a HelloRetryRequest.
+			name:      "TLS13-HelloRetryRequest",
+			version:   tls.VersionTLS13,
+			configure: func(cfg *tls.Config) { cfg.CurvePreferences = []tls.CurveID{tls.CurveP256} },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Cleanup(func() {
+				tr.RemoveClient(clientID)
+				_ = tr.Pause()
+			})
+			tr.RemoveClient(clientID)
+			require.NoError(t, tr.RegisterClient(clientID))
+			require.NoError(t, tr.Resume(), "enable probes - before traffic")
+
+			addr := startTLSServerWithConfig(t, tt.version, tt.configure, nil)
+			conn, err := tracertestutil.DialTCP("tcp", addr)
+			require.NoError(t, err)
+			defer conn.Close()
+			tracertestutil.SetTestDeadline(conn)
+			tlsConn := tls.Client(conn, &tls.Config{MinVersion: tt.version, MaxVersion: tt.version, InsecureSkipVerify: true})
+			require.NoError(t, tlsConn.Handshake())
+			// The server echoes, so each side sends application data.
+			_, err = tlsConn.Write([]byte("ping"))
+			require.NoError(t, err)
+			_, err = io.ReadFull(tlsConn, make([]byte, 4))
+			require.NoError(t, err)
+
+			key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
+			var entry netebpf.ProtocolStackWrapper
+			require.EventuallyWithT(t, func(ct *assert.CollectT) {
+				require.NoError(ct, connProtocolMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&entry)), "no connection_protocol entry")
+				require.Equal(ct, uint8(tlsSides|tlsClassificationDone), entry.Encrypted_sides, "entry: %+v", entry)
+			}, 3*time.Second, 100*time.Millisecond, "the classifier isn't done with the connection")
+			require.Equal(t, protocols.FromProtocolType(protocols.TLS), entry.Stack.Encryption)
+			require.Zero(t, entry.Stack.Flags&flagFullyClassified, "stack marked fully classified: %+v", entry)
 		})
 	}
 }
@@ -2457,15 +2559,15 @@ const leakedAlertDescription uint8 = tlsAlertHandshakeFailure
 
 // reuseTupleAfterLeak completes a TLS 1.2 handshake, then a TLS 1.3 one on the same 5-tuple, and returns the server's
 // port. Between the two, it puts back the TLS tags entry of the first connection, as if its deletion had been missed,
-// and, if leakedStack is set, that protocol stack. The first connection is consumed from the tracer, so the port only
-// matches the second one.
-func reuseTupleAfterLeak(t *testing.T, tr *Tracer, leakedStack *netebpf.ProtocolStack) uint16 {
-	return reuseTupleAfterLeakVersions(t, tr, leakedStack, tls.VersionTLS12, tls.VersionTLS13)
+// and, if leaked is set, that connection_protocol entry. The first connection is consumed from the tracer, so the port
+// only matches the second one.
+func reuseTupleAfterLeak(t *testing.T, tr *Tracer, leaked *netebpf.ProtocolStackWrapper) uint16 {
+	return reuseTupleAfterLeakVersions(t, tr, leaked, tls.VersionTLS12, tls.VersionTLS13)
 }
 
 // reuseTupleAfterLeakVersions is reuseTupleAfterLeak with the first and second connections negotiating first and
-// second. The leaked entry also gets leakedKeyExchangeGroup and leakedAlertDescription.
-func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.ProtocolStack, first, second uint16) uint16 {
+// second. The leaked tags entry also gets leakedKeyExchangeGroup and leakedAlertDescription.
+func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedEntry *netebpf.ProtocolStackWrapper, first, second uint16) uint16 {
 	addr := startTLSServerWithConfig(t, tls.VersionTLS12, func(cfg *tls.Config) {
 		cfg.MaxVersion = tls.VersionTLS13
 	}, nil)
@@ -2537,8 +2639,8 @@ func reuseTupleAfterLeakVersions(t *testing.T, tr *Tracer, leakedStack *netebpf.
 	}, 3*time.Second, 100*time.Millisecond)
 
 	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&leaked)))
-	if leakedStack != nil {
-		setConnectionProtocolForAddrs(t, tr, clientAddr, serverAddr, *leakedStack)
+	if leakedEntry != nil {
+		setConnectionProtocolEntryForAddrs(t, tr, clientAddr, serverAddr, *leakedEntry)
 	}
 
 	secondConn := handshake(second)

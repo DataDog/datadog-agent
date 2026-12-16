@@ -70,6 +70,12 @@ typedef struct {
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
 #define TLS_SIDE_DESTINATION (1 << 1)
+#define TLS_SIDES            (TLS_SIDE_SOURCE | TLS_SIDE_DESTINATION)
+// Set beside the TLS_SIDE_* bits in the tls_encrypted_sides of a connection_protocol entry once the TLS programs have
+// nothing left to learn from the connection, so the socket filter skips its packets (see mark_tls_sides_encrypted).
+// It isn't FLAG_FULLY_CLASSIFIED, which the tracer copies with the stack into conn_stats, and which would make it stop
+// merging the stack, and so miss an application layer that USM sets on the decrypted traffic later.
+#define TLS_CLASSIFICATION_DONE (1 << 2)
 
 // What a hello parse resumes in the next segment
 typedef enum {

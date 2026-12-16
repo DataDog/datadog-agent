@@ -5108,6 +5108,13 @@ func setConnectionProtocol(t *testing.T, tr *Tracer, conn net.Conn, stack netebp
 // setConnectionProtocolForAddrs is setConnectionProtocol for the connection between local and remote.
 func setConnectionProtocolForAddrs(t *testing.T, tr *Tracer, local, remote *net.TCPAddr, stack netebpf.ProtocolStack) {
 	t.Helper()
+	setConnectionProtocolEntryForAddrs(t, tr, local, remote, netebpf.ProtocolStackWrapper{Stack: stack})
+}
+
+// setConnectionProtocolEntryForAddrs is setConnectionProtocolForAddrs with the whole connection_protocol entry, value.
+// Its Updated timestamp is set.
+func setConnectionProtocolEntryForAddrs(t *testing.T, tr *Tracer, local, remote *net.TCPAddr, value netebpf.ProtocolStackWrapper) {
+	t.Helper()
 	connProtocolMap, err := tr.GetMap(probes.ConnectionProtocolMap)
 	require.NoError(t, err)
 
@@ -5116,7 +5123,7 @@ func setConnectionProtocolForAddrs(t *testing.T, tr *Tracer, local, remote *net.
 	require.NotNil(t, remote.IP.To4(), "setConnectionProtocol only supports IPv4 connections, got %v", remote)
 	localLow, localHigh := util.ToLowHigh(util.AddressFromNetIP(local.IP))
 	remoteLow, remoteHigh := util.ToLowHigh(util.AddressFromNetIP(remote.IP))
-	value := netebpf.ProtocolStackWrapper{Updated: 1, Stack: stack}
+	value.Updated = 1
 
 	key := netebpf.ConnTuple{
 		Saddr_h:  localHigh,

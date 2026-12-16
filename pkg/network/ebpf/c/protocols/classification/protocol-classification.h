@@ -140,7 +140,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         return;
     }
 
-    if (is_payload_empty(&skb_info)) {
+    // A SYN starts a connection (or answers one), so the connection_protocol entry of its tuple, if any, is from an
+    // earlier connection whose entry leaked. It is deleted below, so the new connection gets its own handshake parsed
+    // even though the early return below skips a classified connection's packets. A SYN-ACK counts too: a tuple can
+    // see the server's packets but not the client's, where load balancing rewrites the client's packets after the
+    // socket filter saw them. Only TCP segments have flags.
+    const bool syn = skb_info.tcp_flags & TCPHDR_SYN;
+    if (is_payload_empty(&skb_info) && !syn) {
         return;
     }
 
@@ -162,6 +168,13 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     // The side that sent this segment: TLS_SIDE_SOURCE, or TLS_SIDE_DESTINATION if the tuple was flipped
     const __u8 tls_sender = 1 << normalize_tuple(&normalized_tup);
 
+    if (syn) {
+        bpf_map_delete_elem(&connection_protocol, &normalized_tup);
+        if (is_payload_empty(&skb_info)) {
+            return;
+        }
+    }
+
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
     // Writes still go through __get_or_create_protocol_stack.
@@ -176,12 +189,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         tls_encrypted_sides = stack_entry->tls_encrypted_sides;
     }
 
-    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
-    // A fully classified stack has nothing left to classify, but if it is TLS, its handshake records still go through
-    // below: a new connection that reuses a leaked entry's tuple must get its own handshake parsed.
-    if (is_fully_classified(&stack) && !encryption_layer_known) {
+    // A fully classified stack has nothing left to classify, and neither has a TLS connection once the TLS programs
+    // have nothing left to learn from it (see mark_tls_sides_encrypted). A new connection on the tuple starts with a
+    // SYN, which deletes the entry (see above).
+    if (is_fully_classified(&stack) || (tls_encrypted_sides & TLS_CLASSIFICATION_DONE)) {
         return;
     }
+
+    const bool encryption_layer_known = is_protocol_layer_known(&stack, LAYER_ENCRYPTION);
 
     protocol_t app_layer_proto = get_protocol_from_stack(&stack, LAYER_APPLICATION);
     // A budget means the application layer was classified on a plaintext exchange that TLS may follow in the same
@@ -209,8 +224,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     if (encryption_layer_known) {
         // The socket filter can't see past the encryption layer (USM's uprobes classify the inner protocol on
         // decrypted data in a separate program), so the only thing left to do here is extract ClientHello/ServerHello
-        // tags. Let those records through and skip everything else, whatever the application layer: a new connection
-        // that reuses a leaked connection_protocol entry's tuple must get its own handshake parsed.
+        // tags. Let those records through and skip everything else, whatever the application layer.
         // Plaintext alerts are let through too, to record a peer rejecting the handshake, and so are each side's
         // ChangeCipherSpec and first application data records, after which that side's alerts are encrypted, and the
         // segments of a connection with a ClientHello that continues in a later segment.
@@ -442,6 +456,43 @@ __maybe_unused static __always_inline bool classify_tls_layer(classification_con
         unmark_as_fully_classified(protocol_stack);
     }
     return true;
+}
+
+// mark_tls_sides_encrypted marks the sides in sides as encrypted for the entry program, which then stops sending their
+// ChangeCipherSpec and application data records to the TLS server program. Once both sides are encrypted, the
+// connection has nothing left for the socket filter to learn if tags_exist (its handshake was seen: a connection that
+// started before the tracer has no tags, and only the record version left to learn), no hello or server flight is
+// still being parsed, and no upgrade budget is open. It is then marked TLS_CLASSIFICATION_DONE, so the entry program
+// skips its packets before reading their record header: an alert either side sends from then on is encrypted, and
+// parse_tls_alert would ignore it. A new connection on the tuple starts with a SYN, which deletes the entry.
+__maybe_unused static __always_inline void mark_tls_sides_encrypted(conn_tuple_t *normalized_tup, __u8 sides, bool tags_exist) {
+    protocol_stack_wrapper_t *wrapper = __get_protocol_stack_wrapper_if_exists(normalized_tup);
+    if (!wrapper) {
+        return;
+    }
+    __u8 encrypted_sides = wrapper->tls_encrypted_sides | sides;
+    if (tags_exist && (encrypted_sides & TLS_SIDES) == TLS_SIDES && wrapper->tls_upgrade_budget == 0 &&
+        !(wrapper->stack.flags & FLAG_TLS_CONTINUATION)) {
+        encrypted_sides |= TLS_CLASSIFICATION_DONE;
+    }
+    wrapper->tls_encrypted_sides = encrypted_sides;
+}
+
+// The last 4 bytes of the random of a HelloRetryRequest (RFC 8446 Section 4.1.3), in network byte order. A ServerHello
+// shares them with a probability of 1 in 2^32, and is then handled as a HelloRetryRequest, which only costs the tail
+// calls that its first encrypted records then make.
+#define TLS_HELLO_RETRY_REQUEST_RANDOM_TAIL bpf_htonl(0xc8a8339c)
+
+// is_tls_hello_retry_request tells whether the ServerHello that starts the record at record_offset is a
+// HelloRetryRequest.
+__maybe_unused static __always_inline bool is_tls_hello_retry_request(struct __sk_buff *skb, __u32 record_offset) {
+    __u32 random_tail = 0;
+    const __u32 offset = record_offset + sizeof(tls_record_header_t) + TLS_HELLO_MESSAGE_HEADER_SIZE + PROTOCOL_VERSION_LENGTH +
+        RANDOM_LENGTH - sizeof(random_tail);
+    if (bpf_skb_load_bytes(skb, offset, &random_tail, sizeof(random_tail)) < 0) {
+        return true;
+    }
+    return random_tail == TLS_HELLO_RETRY_REQUEST_RANDOM_TAIL;
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
@@ -744,7 +795,8 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
 
 // Parses a ServerHello, and the alert, ChangeCipherSpec, and first application data records that the entry program
 // routes here. It creates the tags for a handshake record, and only updates existing ones for the others, except for
-// the version that a TLS 1.0 or 1.1 application data record header shows.
+// the version that a TLS 1.0 or 1.1 application data record header shows. It marks the connection
+// TLS_CLASSIFICATION_DONE once both sides are encrypted (see mark_tls_sides_encrypted).
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
@@ -763,14 +815,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     }
     // The entry program's is_tls validated the record header.
     if (tls_hdr.content_type != TLS_HANDSHAKE) {
+        // The side to mark encrypted for the entry program, which then stops sending its records here
+        __u8 encrypted = 0;
         if (tls_hdr.content_type == TLS_APPLICATION_DATA) {
-            // Marked even without tags, such as on a connection that started before the tracer, so the entry program
-            // stops sending this side's records here. A ClientHello with a new random clears it (see
-            // protocol_classifier_entrypoint_tls_handshake_client).
-            protocol_stack_wrapper_t *stack = __get_protocol_stack_wrapper_if_exists(&normalized_tup);
-            if (stack) {
-                stack->tls_encrypted_sides |= sender;
-            }
+            // Marked even without tags, such as on a connection that started before the tracer. A ClientHello with a
+            // new random clears it (see protocol_classifier_entrypoint_tls_handshake_client).
+            encrypted = sender;
             // The header of a TLS 1.0 or 1.1 application data record shows the version, for a connection whose
             // handshake was not observed.
             tls_record_header_t host_hdr = tls_hdr;
@@ -781,40 +831,39 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
             }
         }
         tls_info_wrapper_t* record_tags = __get_tls_enhanced_tags_wrapper(&normalized_tup);
-        if (!record_tags) {
-            return;
-        }
-        switch (tls_hdr.content_type) {
-        case TLS_ALERT:
-            tls_hdr.length = bpf_ntohs(tls_hdr.length);
-            parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, record_tags, sender);
-            return;
-        case TLS_CHANGE_CIPHER_SPEC: {
-            if (bpf_ntohs(tls_hdr.length) != TLS_CHANGE_CIPHER_SPEC_LENGTH) {
+        const bool tags_exist = record_tags != NULL;
+        if (record_tags) {
+            switch (tls_hdr.content_type) {
+            case TLS_ALERT:
+                tls_hdr.length = bpf_ntohs(tls_hdr.length);
+                parse_tls_alert(skb, skb_info.data_off + sizeof(tls_record_header_t), skb_info.data_end, &tls_hdr, record_tags, sender);
                 return;
-            }
-            // A TLS 1.3 ChangeCipherSpec is only for middlebox compatibility (RFC 8446 Appendix D.4) and doesn't
-            // encrypt what follows: after a HelloRetryRequest, a fatal alert is still plaintext.
-            const __u16 chosen_version = record_tags->info.chosen_version;
-            if (chosen_version == TLS_VERSION13) {
-                return;
-            }
-            record_tags->encrypted_sides |= sender;
-            if (chosen_version != 0) {
-                // The version is known and isn't TLS 1.3, so the side's later ChangeCipherSpec and first application
-                // data records have nothing left to tell this program: the side is marked encrypted, and a version
-                // from an application data record header is only taken when none is known. Mark the side for the
-                // entry program, which then stops sending them here.
-                protocol_stack_wrapper_t *stack = __get_protocol_stack_wrapper_if_exists(&normalized_tup);
-                if (stack) {
-                    stack->tls_encrypted_sides |= sender;
+            case TLS_CHANGE_CIPHER_SPEC: {
+                if (bpf_ntohs(tls_hdr.length) != TLS_CHANGE_CIPHER_SPEC_LENGTH) {
+                    return;
                 }
+                // A TLS 1.3 ChangeCipherSpec is only for middlebox compatibility (RFC 8446 Appendix D.4) and doesn't
+                // encrypt what follows: after a HelloRetryRequest, a fatal alert is still plaintext.
+                const __u16 chosen_version = record_tags->info.chosen_version;
+                if (chosen_version == TLS_VERSION13) {
+                    return;
+                }
+                record_tags->encrypted_sides |= sender;
+                if (chosen_version != 0) {
+                    // The version is known and isn't TLS 1.3, so the side's later ChangeCipherSpec and first
+                    // application data records have nothing left to tell this program: the side is marked encrypted,
+                    // and a version from an application data record header is only taken when none is known.
+                    encrypted = sender;
+                }
+                break;
             }
-            return;
+            case TLS_APPLICATION_DATA:
+                record_tags->encrypted_sides |= sender;
+                break;
+            }
         }
-        case TLS_APPLICATION_DATA:
-            record_tags->encrypted_sides |= sender;
-            return;
+        if (encrypted) {
+            mark_tls_sides_encrypted(&normalized_tup, encrypted, tags_exist);
         }
         return;
     }
@@ -826,6 +875,19 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
     // flight walk below only starts once a ServerHello parse ends in its first segment.
     tls_hello_bounds_t bounds = {0};
     tls_hello_status_t status = parse_tls_hello_segment(skb, classification_ctx, &normalized_tup, tls_info, false, &bounds);
+
+    if (status == TLS_HELLO_PARSED && tls_info->info.chosen_version == TLS_VERSION13) {
+        // Everything the server sends after a TLS 1.3 ServerHello is encrypted, its alerts included (RFC 8446 Section
+        // 5): its ChangeCipherSpec is only for middlebox compatibility. Mark the server encrypted now, rather than on
+        // its first application data record. The client isn't: if it rejects the ServerHello, its alert is plaintext.
+        // A HelloRetryRequest is answered by another ClientHello, which the server can still refuse in plaintext.
+        // A ServerHello that continues in the next segment is left to the records that follow it.
+        if (!is_tls_hello_retry_request(skb, skb_info.data_off)) {
+            tls_info->encrypted_sides |= sender;
+            mark_tls_sides_encrypted(&normalized_tup, sender, true);
+        }
+        return;
+    }
 
     // Only a TLS 1.2 (EC)DHE key exchange has its parameters in a ServerKeyExchange. The ServerHello must end in its
     // record, which the next handshake message then starts or follows.
