@@ -37,9 +37,10 @@ var wholeGPUResources = []string{
 }
 
 // presenceLabels are node labels (set to "true") that show a node has GPUs
-// even when the device plugin is gone: kubelet drops the resource from
-// capacity and allocatable about 5 minutes after the plugin dies. Each maps
-// to the resource the node is attributed to.
+// even when the device plugin is gone: kubelet zeroes the resource in
+// capacity and allocatable about 5 minutes after the plugin dies, and a
+// re-registered node may not have it at all. Each maps to the resource the
+// node is attributed to.
 var presenceLabels = []struct{ label, resource string }{
 	{"nvidia.com/gpu.present", string(gpu.GpuNvidiaGeneric)},           // NVIDIA GFD
 	{"feature.node.kubernetes.io/amd-gpu", string(gpu.GpuAMD)},         // AMD GPU operator NFD rule
@@ -166,11 +167,13 @@ func classify(n Node, levels []string, implicit bool, tols []Toleration) (classi
 // MIG is checked first.
 //   - MIG is active: any nvidia.com/mig-* capacity (mixed strategy), or a
 //     -MIG- product label (single strategy, incl. -MIG-INVALID).
-//   - GPUs are shared (time-slicing or MPS): nvidia.com/gpu.shared in
-//     capacity (renameByDefault), or the GFD labels gpu.replicas > 1,
-//     gpu.sharing-strategy time-slicing/mps, or a -SHARED product suffix. By
-//     default the plugin advertises nvidia.com/gpu = GPUs x replicas, which
-//     would inflate capacity, free GPUs and slots.
+//   - GPUs are shared (time-slicing or MPS): nvidia.com/gpu.shared with
+//     non-zero capacity (renameByDefault; kubelet leaves a removed plugin
+//     resource at 0, so a zeroed key is no evidence of sharing), or the GFD
+//     labels gpu.replicas > 1, gpu.sharing-strategy time-slicing/mps, or a
+//     -SHARED product suffix. By default the plugin advertises
+//     nvidia.com/gpu = GPUs x replicas, which would inflate capacity, free
+//     GPUs and slots.
 //   - MIG nodes are attributed to nvidia.com/gpu, with slicing mode "mig".
 //   - Shared nodes are attributed to nvidia.com/gpu.shared when renamed,
 //     else nvidia.com/gpu, with the sharing mode of the strategy label
@@ -188,7 +191,7 @@ func unsupported(n Node) (resource, slicing, sharing string) {
 	}
 	strategy := n.Labels[labelGPUSharingStrategy]
 	replicas, err := strconv.Atoi(n.Labels[labelGPUReplicas])
-	_, renamed := n.Capacity[sharedResource]
+	renamed := n.Capacity[sharedResource] > 0
 	if !renamed && !(err == nil && replicas > 1) && strategy != "time-slicing" && strategy != "mps" && !strings.HasSuffix(product, "-SHARED") {
 		return "", "", ""
 	}

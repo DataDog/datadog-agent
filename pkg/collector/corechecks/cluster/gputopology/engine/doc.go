@@ -23,7 +23,7 @@
 //     nvidia.com/mig-* capacity, or a nvidia.com/gpu.product label containing
 //     -MIG-; nvidia.com/mig.strategy is never used: GPU Feature Discovery
 //     sets it to "none" on every node), or GPUs are shared by time-slicing
-//     or MPS (nvidia.com/gpu.shared in capacity, or the GFD labels
+//     or MPS (nvidia.com/gpu.shared with non-zero capacity, or the GFD labels
 //     nvidia.com/gpu.replicas > 1, nvidia.com/gpu.sharing-strategy
 //     time-slicing/mps, or a -SHARED product suffix). Only the NVIDIA
 //     resource is unsupported: other vendors' GPUs on the node are counted.

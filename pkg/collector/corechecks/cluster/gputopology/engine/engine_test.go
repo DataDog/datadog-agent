@@ -388,6 +388,14 @@ func TestNodeStates(t *testing.T) {
 		{"sharing-strategy none, replicas 1", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.sharing-strategy": "none", "nvidia.com/gpu.replicas": "1", labelGPUProduct: "NVIDIA-H100-80GB-HBM3"})}, NodeInTopology, nvidia},
 		{"MIG checked before sharing", []func(Node) Node{labels(map[string]string{"nvidia.com/gpu.replicas": "2"}), migMixed}, NodeUnsupported, mig},
 		{"gpu.shared with plugin down", []func(Node) Node{shared, func(n Node) Node { n.Allocatable = map[string]int{}; return n }}, NodeUnsupported, renamedUnknown},
+		// kubelet leaves a removed plugin resource at 0: a stale gpu.shared
+		// key is not sharing.
+		{"stale zeroed gpu.shared, nvidia.com/gpu healthy", []func(Node) Node{func(n Node) Node { n.Capacity["nvidia.com/gpu.shared"] = 0; return n }}, NodeInTopology, nvidia},
+		{"zeroed gpu.shared, no sharing labels", []func(Node) Node{shared, func(n Node) Node {
+			n.Capacity = map[string]int{"nvidia.com/gpu.shared": 0}
+			n.Allocatable = map[string]int{"nvidia.com/gpu.shared": 0}
+			return n
+		}}, NodeNoGPUAllocatable, nvidia},
 
 		// Precedence: unsupported > missing_labels > unavailable > no_gpu_allocatable > tainted.
 		{"unsupported over missing labels", []func(Node) Node{migMixed, noLabels}, NodeUnsupported, mig},
