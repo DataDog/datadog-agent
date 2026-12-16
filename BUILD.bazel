@@ -261,20 +261,6 @@ config_setting(
     },
 )
 
-# This seems to be the base of where to write config files during
-# the build. That is, if we were creating /etc/foo, it would be
-# the path prepended to /etc to get a safe place to write.
-# We can set this from the omnibus variable OUTPUT_CONFIG_DIR.
-# But, it seems to be empty in CI runs, so we end up writing to /.
-# The default is /tmp so we don't shoot our feet off in local testing.
-# If we end up keeping this flag, let's give it a better name and
-# git it a better value.
-string_flag(
-    name = "output_config_dir",
-    build_setting_default = "/tmp",
-    make_variable = "OUTPUT_CONFIG_DIR",
-)
-
 # Use this configuration setting to select options that should be applied for
 # to a non-developer version of the product. It does not mean this is a delivery
 # pipeline. This is set for most CI runs, so that size and performance tests
