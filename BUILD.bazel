@@ -324,6 +324,31 @@ config_setting(
     },
 )
 
+# Release channel for OCI image repository routing (e.g. -nightly, -release).
+string_flag(
+    name = "release_channel",
+    build_setting_default = "default",
+    values = [
+        "default",
+        "nightly",
+        "release",
+    ],
+)
+
+config_setting(
+    name = "is_release_channel_nightly",
+    flag_values = {
+        "//:release_channel": "nightly",
+    },
+)
+
+config_setting(
+    name = "is_release_channel_release",
+    flag_values = {
+        "//:release_channel": "release",
+    },
+)
+
 # `bazel run //:write_all` regenerates the mockgen, msgp, protobuf, and stringer outputs in the repo.
 write_source_files(
     name = "write_all",
