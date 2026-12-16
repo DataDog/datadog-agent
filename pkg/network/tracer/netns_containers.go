@@ -99,7 +99,7 @@ type netnsContainerResolver struct {
 	// streamMtx guards streamDecisions: attributeStreams' decision for each open stream, made in the cycle the
 	// stream first appears and reused until it closes
 	streamMtx       sync.Mutex
-	streamDecisions map[streamKey]streamDecision
+	streamDecisions map[streamKey]*streamDecision
 }
 
 type trackedContainer struct {
