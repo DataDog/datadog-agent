@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,34 +316,35 @@ func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport
 	if t.coreConfig == nil || !t.coreConfig.GetBool("gpu.enabled") {
 		return nil
 	}
-	enabledSources := gpuEnabledHealthSources(t.cfg)
-	if len(enabledSources) == 0 {
-		return nil
-	}
 	t.healthMu.Lock()
 	defer t.healthMu.Unlock()
-	if t.cfg.DriverEventsEnabled {
-		err := t.driverEventStartupErr
-		if t.driverEventSubscriber != nil {
-			err = t.driverEventSubscriber.Err()
-		} else if err == nil {
-			err = errors.New("GPU driver event subscriber failed to start, check the system-probe logs")
+	if t.cfg != nil && t.cfg.DriverEventsEnabled {
+		// Record without the polling-gap reset: a startup or terminal subscriber error keeps its original failure time.
+		t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, t.driverEventsTerminalErr(), now)
+		if t.lastRecorded == nil {
+			t.lastRecorded = make(map[string]time.Time)
 		}
-		t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, err, now)
+		t.lastRecorded[gpuenvironment.SystemProbeSourceDriverEvents] = now
 	}
 	for source, last := range t.lastRecorded {
 		if now.Sub(last) > gpuenvironment.SourceFailureThreshold {
 			t.sourceFailures.Record(source, nil, now)
 		}
 	}
-	failures := t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable })
-	var result []gpuenvironment.SystemProbeSourceFailure
-	for _, failure := range failures {
-		if slices.Contains(enabledSources, failure.Source) {
-			result = append(result, failure)
-		}
+	return gpuHealthReports(t.sourceFailures.Failures(now, func(error) string { return gpuenvironment.SystemProbeErrorSourceUnavailable }))
+}
+
+func (t *GPUMonitoringModule) driverEventsTerminalErr() error {
+	if t.cfg == nil || !t.cfg.DriverEventsEnabled {
+		return nil
 	}
-	return gpuHealthReports(result)
+	if t.driverEventSubscriber != nil {
+		return t.driverEventSubscriber.Err()
+	}
+	if t.driverEventStartupErr != nil {
+		return t.driverEventStartupErr
+	}
+	return errors.New("GPU driver event subscriber failed to start, check the system-probe logs")
 }
 
 // Register registers the GPU monitoring module
