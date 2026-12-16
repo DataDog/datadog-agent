@@ -8,6 +8,7 @@
 package schedulergoodput
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggerfxmock "github.com/DataDog/datadog-agent/comp/core/tagger/fx-mock"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	kubernetesresourceparsers "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util/kubernetes_resource_parsers"
@@ -502,4 +504,28 @@ func tagValues(tagList []string, key string) []string {
 		}
 	}
 	return values
+}
+
+// failingTagger is a tagger whose lookups fail. Only Tag is used.
+type failingTagger struct {
+	tagger.Component
+	err error
+}
+
+func (f *failingTagger) Tag(types.EntityID, types.TagCardinality) ([]string, error) {
+	return nil, f.err
+}
+
+func TestKueueSeriesKeepTheirOwnTagsWhenTheTaggerFails(t *testing.T) {
+	failing := &failingTagger{err: errors.New("tagger stopped")}
+	k := newKueueGoodput(newFakeWmeta(), failing)
+	k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(0))
+	got := k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(10))
+	require.Len(t, got, 1)
+	assert.Equal(t, kueueTags("team-a", "w", "gpu", "a100-cq"), got[0].tags)
+	assert.True(t, k.taggerFailing, "the first failure of a streak warns, the next ones do not")
+
+	failing.err = nil
+	k.collect(wl(kueueWorkload("w", "running", 1, 2)), at(20))
+	assert.False(t, k.taggerFailing, "a lookup that works ends the streak, so that the next failure warns again")
 }

@@ -127,6 +127,9 @@ type kueueGoodput struct {
 	unresolvedQueueRuns    int
 	warnedUnresolvedQueue  bool
 	skipping               bool
+	// taggerFailing is true while the tagger fails to return the tags of a
+	// Workload, so that only the first failure of a streak warns.
+	taggerFailing bool
 }
 
 // newKueueGoodput returns the goodput of the Kueue Workloads. tagger may be
@@ -509,11 +512,19 @@ func (k *kueueGoodput) workloadTags(id workloadmeta.EntityID, own []string) []st
 	if k.tagger == nil {
 		return own
 	}
+	// The tagger returns no tags, and no error, for a Workload it does not
+	// know yet: an error is a failure of the tagger itself.
 	entityTags, err := k.tagger.Tag(common.BuildTaggerEntityID(id), types.OrchestratorCardinality)
 	if err != nil {
-		log.Debugf("Scheduling goodput: cannot get the tags of Kueue Workload %s, its series only carry their own: %v", id.ID, err)
+		if !k.taggerFailing {
+			log.Warnf("Scheduling goodput: cannot get the tags of Kueue Workload %s from the tagger, so the series only carry the tags the check sets until it works again: %v", id.ID, err)
+		} else {
+			log.Debugf("Scheduling goodput: cannot get the tags of Kueue Workload %s from the tagger: %v", id.ID, err)
+		}
+		k.taggerFailing = true
 		return own
 	}
+	k.taggerFailing = false
 	out := append(make([]string, 0, len(own)+len(entityTags)), own...)
 	seen := make(map[string]struct{}, len(out))
 	for _, tag := range own {
