@@ -98,11 +98,10 @@ func TestTCX(t *testing.T) {
 		}
 		assert.Equal(t, tcxSupported, status.GetEnvironment().GetUseTCX())
 
-		// TCX is requested explicitly by the config of the group
 		hasWarning := slices.ContainsFunc(status.GetEnvironment().GetWarnings(), func(warning string) bool {
 			return strings.Contains(warning, "network.tcx.enabled")
 		})
-		assert.Equal(t, !tcxSupported, hasWarning, "TCX warning in %v", status.GetEnvironment().GetWarnings())
+		assert.False(t, hasWarning, "TCX warning in %v", status.GetEnvironment().GetWarnings())
 	})
 
 	t.Run("dns", func(t *testing.T) {
