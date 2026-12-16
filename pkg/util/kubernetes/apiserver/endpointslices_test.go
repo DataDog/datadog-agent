@@ -100,6 +100,7 @@ func TestUseEndpointSlices(t *testing.T) {
 			use, found := cache.Cache.Get(endpointSlicesCacheKey)
 			assert.True(t, found)
 			assert.Equal(t, tt.expectedResult, use.(bool))
+			assert.Zero(t, cache.Cache.Items()[endpointSlicesCacheKey].Expiration, "the result must not expire")
 		})
 	}
 }
