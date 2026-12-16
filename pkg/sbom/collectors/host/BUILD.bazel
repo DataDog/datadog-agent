@@ -23,8 +23,12 @@ go_library(
         "//pkg/sbom/types",
         "//pkg/util/log",
         "//pkg/util/option",
-        "//pkg/util/trivy",
+        "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@org_golang_google_protobuf//proto",
     ] + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": ["//pkg/util/trivy"],
+    }) + select({
         "@rules_go//go/platform:aix": [
             "//pkg/sbom/collectors",
         ],
@@ -74,12 +78,11 @@ go_library(
             "//pkg/sbom/collectors",
             "//pkg/util/pointer",
             "//pkg/util/winutil",
-            "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
             "@com_github_shirou_gopsutil_v4//host",
             "@com_github_yusufpapurcu_wmi//:wmi",
         ],
         "//conditions:default": [],
-    }),
+    }),  # keep: trivy doesn't build for AIX
 )
 
 dd_agent_go_test(
@@ -89,8 +92,15 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//comp/core/flare/helpers",
+        "//comp/core/workloadmeta/def",
         "//pkg/sbom",
+        "//pkg/sbom/collectors",
+        "//pkg/sbom/scanner",
+        "//pkg/util/option",
+        "//pkg/util/pointer",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
+        "@com_github_stretchr_testify//mock",
         "@com_github_stretchr_testify//require",
+        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
