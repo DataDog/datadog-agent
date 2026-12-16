@@ -1404,11 +1404,6 @@
           "version": "v2.3.0"
         },
         {
-          "importpath": "github.com/cilium/ebpf",
-          "sha256": "a760b52fb09a5f2a804b11e487022d8b184ca9fe5268b459b8f276d63a772163",
-          "version": "v0.22.1-0.20260708150823-a5b2e206f9ed"
-        },
-        {
           "importpath": "github.com/clbanning/mxj/v2",
           "sha256": "11691959e04e2bf1aa20cd71e0d477e576ced1fb548dfe78c3a7b4a0f9595c0e",
           "version": "v2.7.0"
@@ -5389,11 +5384,6 @@
           "version": "v0.0.0-20231121144256-b99613f794b6"
         },
         {
-          "importpath": "golang.org/x/exp/typeparams",
-          "sha256": "51813d3a12c7327d62f26a88338ff40ec0e211b6738d140b479793365d6b44a6",
-          "version": "v0.0.0-20260811152304-ee035b5b010f"
-        },
-        {
           "importpath": "golang.org/x/lint",
           "sha256": "4be743c2c22d63cc685d604114b0ab9312ab1f1c35266441e503317b78b7cf50",
           "version": "v0.0.0-20241112194109-818c5a804067"
@@ -5572,16 +5562,6 @@
           "importpath": "github.com/onsi/gomega",
           "sha256": "99aaf8c77a7dc2d3f1aff9f91d051242617dd7f6c243bc13db1caead24aed384",
           "version": "v1.45.0"
-        },
-        {
-          "importpath": "github.com/go-quicktest/qt",
-          "sha256": "2f9fe3cadcc7baeeee7068510a4ae02486bd3807b222113e8711e81b14a5ad65",
-          "version": "v1.102.0"
-        },
-        {
-          "importpath": "github.com/jsimonetti/rtnetlink/v2",
-          "sha256": "a187bf2af62cc7d28ace9cd3cb573585285620835e803a7057be514761ef0652",
-          "version": "v2.0.3"
         },
         {
           "importpath": "github.com/aarzilli/whydeadcode",
@@ -8197,6 +8177,11 @@
           "importpath": "github.com/go-openapi/testify/v2",
           "sha256": "076a5c97e9e8062c3d6b8661773a47bf09050d1f2467dff12531d4992c7ad6a7",
           "version": "v2.8.0"
+        },
+        {
+          "importpath": "github.com/go-quicktest/qt",
+          "sha256": "2f9fe3cadcc7baeeee7068510a4ae02486bd3807b222113e8711e81b14a5ad65",
+          "version": "v1.102.0"
         },
         {
           "importpath": "github.com/go-test/deep",
