@@ -266,7 +266,8 @@ struct Timing {
 ///
 /// A refusal caused by a discard of the same path waits up to `admit_wait` for that discard to
 /// finish, since a close on a healthy mount finishes in microseconds. The wait ends early on a stop.
-/// Every other refusal returns at once.
+/// Every other refusal returns at once. `on_wait` runs while the table lock is held, so it must not
+/// lock the table.
 fn admit(
     state: &'static Mutex<Blocked>,
     path: &Path,
@@ -498,11 +499,10 @@ pub(crate) fn drop_detached<T: Send + 'static>(files: &[&Path], value: T) {
     drop_detached_in(&BLOCKED, files, value);
 }
 
-/// `drop_detached` against the table `state`, so a result discarded from a call that runs against
-/// its own table is counted there.
+/// `drop_detached` against the table `state`. Production passes `BLOCKED`; tests pass their own table.
 #[cfg(unix)]
 fn drop_detached_in<T: Send + 'static>(state: &'static Mutex<Blocked>, files: &[&Path], value: T) {
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     testing::note_detached(std::any::type_name::<T>(), files);
     let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
     let reserved = reserve_discard_locked(&mut lock_blocked(state), &files);
@@ -648,8 +648,8 @@ pub(crate) mod testing {
         /// `None`: no forced stop. `Some(n)`: the stop is seen by the check after `n` more checks.
         static FORCED_STOP: Cell<Option<u32>> = const { Cell::new(None) };
         /// The type name and files of each value passed to [`drop_detached_in`] on this thread
-        /// (both [`drop_detached`] and [`stopped_or`], including values that are leaked instead of
-        /// closed on a thread), while a [`DetachedValues`] guard is alive.
+        /// (including values that are leaked instead of closed on a thread), while a
+        /// [`DetachedValues`] guard is alive. [`stopped_or`] does not pass through here.
         #[cfg(unix)]
         static DETACHED: RefCell<Option<Vec<Detached>>> = const { RefCell::new(None) };
     }
@@ -662,8 +662,8 @@ pub(crate) mod testing {
         pub(crate) files: Vec<PathBuf>,
     }
 
-    /// Records every value this thread passes to [`drop_detached_in`] (including [`stopped_or`]
-    /// and values that end up leaked) until it drops. Thread-local, so tests running beside this
+    /// Records every value this thread passes to [`drop_detached_in`] (including values that end
+    /// up leaked) until it drops. Thread-local, so tests running beside this
     /// one do not add to it.
     #[cfg(unix)]
     #[must_use = "recording stops when the guard drops"]
@@ -1186,7 +1186,6 @@ mod tests {
         assert!(refusal(&[], Path::new("/other"), RETRY_AFTER, &two_discards).is_none());
     }
 
-    /// A table holding `reads` blocked reads and `discards` discards in flight.
     /// Holds a discard of `path` in the table, as a stalled close would, and returns its ticket.
     fn push_discard(state: &'static Mutex<Blocked>, path: &Path) -> u64 {
         let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
@@ -1197,6 +1196,7 @@ mod tests {
         ticket
     }
 
+    /// A table holding `reads` blocked reads and `discards` discards in flight.
     fn table(reads: usize, discards: usize) -> &'static Mutex<Blocked> {
         let reads = (0..reads)
             .map(|i| Admitted {
