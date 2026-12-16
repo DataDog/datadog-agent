@@ -10,9 +10,15 @@ package profile
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 )
+
+// wallClockFloorNano is the year 2000 in nanoseconds since the epoch: a first or last seen below it can't be a wall
+// clock time.
+var wallClockFloorNano = uint64(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
 
 // ErrIncompatibleProfile is returned when a workload profile read from the local storage doesn't match the current
 // format: it is dropped, and the profile is learned again from scratch.
@@ -22,6 +28,11 @@ var ErrIncompatibleProfile = errors.New("workload profile doesn't match the curr
 // current format. The first missing or invalid element fails the load of the whole profile.
 func validateWorkloadProfileProto(input *adprotov1.SecurityProfile) error {
 	headers := input.GetProfileContexts()
+	for imageTag, header := range headers {
+		if err := validateHeaderProto(imageTag, header); err != nil {
+			return err
+		}
+	}
 	for _, node := range input.GetTree() {
 		if err := validateProcessNodeProto(node, headers); err != nil {
 			return err
@@ -37,6 +48,17 @@ func validateWorkloadProfileProto(input *adprotov1.SecurityProfile) error {
 			return err
 		}
 		return validateActivityProto(ua.GetFiles(), ua.GetDnsNames(), ua.GetSockets(), ua.GetImdsEvents(), ua.GetSyscallNodes(), ua.GetCapabilityNodes(), headers)
+	}
+	return nil
+}
+
+// validateHeaderProto checks that the first and last seen of a header are wall clock times, when they are set.
+func validateHeaderProto(imageTag string, header *adprotov1.ProfileContext) error {
+	if firstSeen := header.GetFirstSeen(); firstSeen != 0 && firstSeen < wallClockFloorNano {
+		return fmt.Errorf("header of the image tag %q with a first seen that isn't a wall clock time", imageTag)
+	}
+	if lastSeen := header.GetLastSeen(); lastSeen != 0 && lastSeen < wallClockFloorNano {
+		return fmt.Errorf("header of the image tag %q with a last seen that isn't a wall clock time", imageTag)
 	}
 	return nil
 }
@@ -112,6 +134,12 @@ func validateActivityProto(files []*adprotov1.FileActivityNode, dnsNodes []*adpr
 	for _, syscall := range syscallNodes {
 		if err := validateNodeBaseProto("syscall", syscall.GetNodeBase(), headers); err != nil {
 			return err
+		}
+		// the header of an image tag holds the syscall of each of its syscall nodes
+		for imageTag := range syscall.GetNodeBase().GetSeen() {
+			if !slices.Contains(headers[imageTag].GetSyscalls(), uint32(syscall.GetSyscall())) {
+				return fmt.Errorf("syscall %d missing from the header of the image tag %q", syscall.GetSyscall(), imageTag)
+			}
 		}
 	}
 	for _, capability := range capabilityNodes {

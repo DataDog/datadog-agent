@@ -21,7 +21,8 @@ import (
 func TestUnattributedActivityRoundtrip(t *testing.T) {
 	in := newProfileWithSelector(t)
 	in.observedRollups = true
-	in.versionContexts["v1"] = &VersionContext{}
+	// the header records the syscalls of its version on insertion, unattributed ones included
+	in.versionContexts["v1"] = &VersionContext{Syscalls: []uint32{42}}
 	v1 := in.ActivityTree.GetOrInsertImageTag("v1")
 	now := time.Now()
 	ua := &activity_tree.ProcessNode{
@@ -51,7 +52,7 @@ func TestUnattributedActivityRoundtrip(t *testing.T) {
 	t.Run("security profile", func(t *testing.T) {
 		pp, err := profileToSecurityProfileProto(in)
 		require.NoError(t, err)
-		assert.Equal(t, []uint32{42}, pp.ProfileContexts["v1"].Syscalls, "the syscalls of a version include the unattributed ones")
+		assert.Equal(t, []uint32{42}, pp.ProfileContexts["v1"].Syscalls, "the header keeps the syscalls of its version")
 
 		buf, err := in.EncodeSecurityProfileProtobuf()
 		require.NoError(t, err)

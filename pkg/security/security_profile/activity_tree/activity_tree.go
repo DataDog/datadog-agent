@@ -1634,39 +1634,6 @@ func (at *ActivityTree) SyscallsByImageTagID() map[uint64][]uint32 {
 	return out
 }
 
-// SeenRange is the earliest first seen and the latest last seen of an image tag across the nodes of a tree, in
-// nanoseconds since the epoch.
-type SeenRange struct {
-	FirstSeen int64
-	LastSeen  int64
-}
-
-// SeenRangeByImageTagID returns, for each image tag ID, the earliest first seen and the latest last seen across every
-// node of the tree: the processes and all their activity, the mounts and the unattributed activity.
-func (at *ActivityTree) SeenRangeByImageTagID() map[uint64]SeenRange {
-	ranges := make(map[uint64]SeenRange)
-	collect := func(b *NodeBase) {
-		b.EachSeen(func(imageTagID uint64, firstSeen, lastSeen int64) {
-			r, ok := ranges[imageTagID]
-			if !ok {
-				ranges[imageTagID] = SeenRange{FirstSeen: firstSeen, LastSeen: lastSeen}
-				return
-			}
-			ranges[imageTagID] = SeenRange{FirstSeen: min(r.FirstSeen, firstSeen), LastSeen: max(r.LastSeen, lastSeen)}
-		})
-	}
-	for _, root := range at.ProcessNodes {
-		root.eachNodeBase(collect)
-	}
-	if at.UnattributedActivity != nil {
-		at.UnattributedActivity.eachNodeBase(collect)
-	}
-	for _, mount := range at.Mounts {
-		collect(&mount.NodeBase)
-	}
-	return ranges
-}
-
 // ImageProcessKey represents a unique key for process cache entries by image name, tag, and filepath
 type ImageProcessKey struct {
 	ImageName string
