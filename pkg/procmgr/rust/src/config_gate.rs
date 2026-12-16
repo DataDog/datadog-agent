@@ -24,20 +24,24 @@
 //! 1. The deprecated `process_config.enabled` transform, which writes at
 //!    `SourceAgentRuntime` and so outranks fleet policy. See
 //!    [`GatedKeySpec::legacy_transform_value`].
-//! 2. Fleet policy (`<fleet_policies_dir>/{datadog,security-agent,system-probe}.yaml`, with
+//! 2. Pre-fleet `ENC[...]` secret handles in `datadog.yaml` or its env binding, which
+//!    Go resolves at `SourceSecret` before `MergeFleetPolicy` and so outrank fleet policy.
+//! 3. Fleet policy (`<fleet_policies_dir>/{datadog,security-agent,system-probe}.yaml`, with
 //!    `security-agent.yaml` overriding `datadog.yaml` for Security Agent gates; see
 //!    [`GatedKeySpec::fleet_policy_files`]).
-//! 3. Environment variables, resolved through [`env_bindings`].
-//! 4. The gated YAML file itself.
-//! 5. `infrastructure_mode: end_user_device`, which enables process collection and
+//! 4. Environment variables, resolved through [`env_bindings`].
+//! 5. The gated YAML file itself.
+//! 6. `infrastructure_mode: end_user_device`, which enables process collection and
 //!    software inventory at `SourceInfraMode`.
-//! 6. The Agent's schema default.
+//! 7. The Agent's schema default.
 //!
-//! An unresolved `ENC[...]` handle in `datadog.yaml`, its env binding, or its fleet
-//! policy stays unknown. `condition_config_any` opens so the process can resolve the
-//! secret, and `condition_config_none` fails closed. The same handle in system-probe
-//! config is false: system-probe loads with a noop secret resolver, so `GetBool`
-//! never turns that handle into true.
+//! An unresolved `ENC[...]` handle in `datadog.yaml` or its env binding stays unknown
+//! (even if no secret backend is configured, a deliberate simplification over mirroring
+//! Go's secret-backend settings). `condition_config_any` opens so the process can resolve
+//! the secret, and `condition_config_none` fails closed. The same handle in a fleet policy
+//! file (`MergeFleetPolicy` runs after `resolveSecrets` and never resolves secrets again)
+//! or in system-probe config (`LoadSystemProbe` never calls `resolveSecrets`) reads as
+//! false, matching Go's `GetBool`.
 //!
 //! Three keys do not follow that ladder directly. `system_probe_config.enabled` is
 //! module-derived at runtime, so it resolves through [`system_probe::derived_enabled`]
@@ -78,7 +82,9 @@ use serde_yaml::Value;
 
 use crate::agent_yaml;
 use crate::env::expand_env_vars;
-use env_bindings::{env_bool_for_key, env_configured_for_key, env_string_for_key, env_tri_for_key};
+#[cfg(test)]
+use env_bindings::env_bool_for_key;
+use env_bindings::{env_configured_for_key, env_string_for_key, env_tri_for_key};
 
 #[cfg(any(test, feature = "test-helpers"))]
 pub use env_bindings::{gate_env_var_names, set_test_agent_service_env};
@@ -504,7 +510,7 @@ impl GatedKeySpec {
         if matches!(
             self.kind,
             GatedKey::ProcessCollection | GatedKey::SoftwareInventory
-        ) && yaml.end_user_device_at_load(base_path)
+        ) && yaml.end_user_device_at_load(base_path).possibly()
         {
             return true;
         }
@@ -641,7 +647,7 @@ impl ProcessEnabledMode {
     fn parse(text: &str) -> Self {
         if agent_yaml::is_secret_handle(text) {
             log::warn!(
-                "config gate: {LEGACY_PROCESS_ENABLED_KEY} is an unresolved secret handle; treating as enabled"
+                "config gate: {LEGACY_PROCESS_ENABLED_KEY} is an unresolved secret handle; treating as unknown"
             );
             return Self::SecretHandle;
         }
@@ -680,10 +686,15 @@ fn transform_time_configured(yaml: &mut YamlCache, base_path: &str, key: &str) -
 }
 
 fn transform_time_bool(yaml: &mut YamlCache, base_path: &str, key: &str) -> Option<bool> {
-    if env_configured_for_key(key) {
-        return env_bool_for_key(key);
+    let state = if env_configured_for_key(key) {
+        env_tri_for_key(key)
+    } else {
+        yaml.tri_at(base_path, key)
+    }?;
+    if state == Tri::Unknown {
+        log::warn!("config gate: {key} is an unresolved secret handle; treating as unknown");
     }
-    yaml.bool_at(base_path, key)
+    Some(state.possibly())
 }
 
 /// A boolean read that may depend on a secret the process gate cannot resolve.
@@ -864,7 +875,6 @@ impl YamlCache {
     pub(super) fn tri_at(&mut self, path: &str, key: &str) -> Option<Tri> {
         let value = self.value(path, key)?;
         if matches!(value, Value::String(text) if agent_yaml::is_secret_handle(text)) {
-            log::warn!("config gate: {key} in {path} is an unresolved secret handle");
             return Some(Tri::Unknown);
         }
         // Malformed values (a mapping or sequence) coerce to false, like `cast.ToBoolE`.
@@ -874,9 +884,7 @@ impl YamlCache {
     }
 
     /// `GetBool` for a key present in `path`; `None` when the key is not set there.
-    ///
-    /// Unresolved `ENC[...]` secret handles resolve to `Some(true)`. Gate evaluation goes
-    /// through [`Self::resolve_bool`], which first reads a system-probe handle as false.
+    #[cfg(test)]
     pub(super) fn bool_at(&mut self, path: &str, key: &str) -> Option<bool> {
         self.tri_at(path, key).map(Tri::possibly)
     }
@@ -897,12 +905,14 @@ impl YamlCache {
         }
     }
 
-    /// Fleet policy, then env, then the gated file itself, as a [`Tri`]. `None` when no
-    /// source sets `key`.
+    /// Resolves `key` as a [`Tri`] in the Go priority order. `None` when no source sets `key`.
     ///
-    /// An unresolved handle in system-probe config is [`Tri::False`]. system-probe does
-    /// not resolve secrets, so that matches `GetBool` there. Handles in `datadog.yaml`
-    /// stay [`Tri::Unknown`].
+    /// For `datadog.yaml`, a winning pre-fleet `ENC[...]` handle (env, then the gated file)
+    /// resolves at `SourceSecret`
+    /// (priority 7) before `MergeFleetPolicy` (priority 5), so it outranks fleet policy and
+    /// stays [`Tri::Unknown`]. Handles inside a fleet policy file (`MergeFleetPolicy` never
+    /// resolves secrets) or in system-probe config (`LoadSystemProbe` never calls
+    /// `resolveSecrets`) read as [`Tri::False`].
     pub(super) fn resolve_tri(
         &mut self,
         base_path: &str,
@@ -914,12 +924,41 @@ impl YamlCache {
 
     /// Fleet policies (highest priority first), then env, then the gated file itself, as a
     /// [`Tri`]. `None` when no source sets `key`.
+    ///
+    /// Pre-fleet ENC handles in `datadog.yaml` (or its env binding) resolve at `SourceSecret`,
+    /// before fleet policy, so they stay [`Tri::Unknown`] and outrank fleet policy. An
+    /// unresolved handle in a fleet policy, or in system-probe config, is [`Tri::False`].
     fn resolve_tri_with_policies(
         &mut self,
         base_path: &str,
         key: &str,
         fleet_policy_files: &[&str],
     ) -> Option<Tri> {
+        if fleet_policy_files.contains(&AGENT_POLICY) {
+            let pre_fleet = env_tri_for_key(key).or_else(|| self.tri_at(base_path, key));
+            if pre_fleet == Some(Tri::Unknown) {
+                log::warn!(
+                    "config gate: {key} is an unresolved secret handle; treating as unknown"
+                );
+                return Some(Tri::Unknown);
+            }
+            for policy_file in fleet_policy_files {
+                if let Some(path) = self.fleet_policy_path(policy_file, base_path)
+                    && let Some(state) = self.tri_at(&path, key)
+                {
+                    return Some(if state == Tri::Unknown {
+                        log::warn!(
+                            "config gate: {key} in fleet policy {path} is an unresolved secret handle; treating as false"
+                        );
+                        Tri::False
+                    } else {
+                        state
+                    });
+                }
+            }
+            return pre_fleet;
+        }
+
         let mut fleet = None;
         for policy_file in fleet_policy_files {
             if let Some(path) = self.fleet_policy_path(policy_file, base_path)
@@ -935,7 +974,8 @@ impl YamlCache {
         state.map(|state| interpret_system_probe_secret(fleet_policy_files, key, state))
     }
 
-    /// Fleet policy, then env, then the gated file itself. `None` when no source sets `key`.
+    /// [`Self::resolve_tri`] as a plain bool, where [`Tri::Unknown`] counts as true. `None`
+    /// when no source sets `key`.
     pub(super) fn resolve_bool(
         &mut self,
         base_path: &str,
@@ -970,8 +1010,9 @@ impl YamlCache {
             .unwrap_or(Tri::from_bool(default))
     }
 
-    /// Like [`Self::resolve_string`], but a mapping or sequence that wins is reported as
-    /// `Malformed` instead of being skipped in favor of a lower-priority source.
+    /// Fleet policy, then env, then the gated file itself, as a [`StringSetting`]. A
+    /// mapping or sequence that wins is reported as `Malformed` instead of being skipped
+    /// in favor of a lower-priority source.
     pub(super) fn resolve_string_setting(
         &mut self,
         base_path: &str,
@@ -990,23 +1031,6 @@ impl YamlCache {
             .unwrap_or(StringSetting::Unset)
     }
 
-    pub(super) fn resolve_string(
-        &mut self,
-        base_path: &str,
-        key: &str,
-        fleet_policy_file: &str,
-    ) -> Option<String> {
-        if let Some(path) = self.fleet_policy_path(fleet_policy_file, base_path)
-            && let Some(text) = self.string_at(&path, key)
-        {
-            return Some(text);
-        }
-        if let Some(text) = env_string_for_key(key) {
-            return Some(text);
-        }
-        self.string_at(base_path, key)
-    }
-
     /// Env, then base YAML. Used where Go override funcs run before `MergeFleetPolicy`.
     fn resolve_string_pre_fleet(&mut self, base_path: &str, key: &str) -> Option<String> {
         if let Some(text) = env_string_for_key(key) {
@@ -1019,17 +1043,36 @@ impl YamlCache {
     /// `applyInfrastructureModeOverrides` ran, which is what decides the settings it
     /// turned on.
     ///
-    /// It runs inside `LoadDatadog` before `MergeFleetPolicy` and is not re-run, so its
-    /// writes survive a later fleet `infrastructure_mode` change. Contrast with
-    /// [`Self::end_user_device_effective`].
-    pub(super) fn end_user_device_at_load(&mut self, agent_path: &str) -> bool {
+    /// It runs inside `LoadDatadog` after `resolveSecrets` and before `MergeFleetPolicy`
+    /// and is not re-run, so its writes survive a later fleet `infrastructure_mode` change.
+    /// Contrast with [`Self::end_user_device_effective`].
+    pub(super) fn end_user_device_at_load(&mut self, agent_path: &str) -> Tri {
         is_end_user_device(self.resolve_string_pre_fleet(agent_path, "infrastructure_mode"))
     }
 
     /// The effective `infrastructure_mode` after the fleet merge, as a plain runtime
     /// `GetString("infrastructure_mode")` would see it.
-    pub(super) fn end_user_device_effective(&mut self, agent_path: &str) -> bool {
-        is_end_user_device(self.resolve_string(agent_path, "infrastructure_mode", AGENT_POLICY))
+    ///
+    /// A pre-fleet `ENC[...]` handle resolves at `SourceSecret` and outranks fleet policy.
+    /// A handle inside the fleet policy file is never resolved and does not equal
+    /// `"end_user_device"`.
+    pub(super) fn end_user_device_effective(&mut self, agent_path: &str) -> Tri {
+        let pre_fleet = self.resolve_string_pre_fleet(agent_path, "infrastructure_mode");
+        if pre_fleet
+            .as_deref()
+            .is_some_and(agent_yaml::is_secret_handle)
+        {
+            log::warn!(
+                "config gate: infrastructure_mode is an unresolved secret handle; treating as unknown"
+            );
+            return Tri::Unknown;
+        }
+        if let Some(path) = self.fleet_policy_path(AGENT_POLICY, agent_path)
+            && let Some(text) = self.string_at(&path, "infrastructure_mode")
+        {
+            return Tri::from_bool(text == "end_user_device");
+        }
+        Tri::from_bool(pre_fleet.as_deref() == Some("end_user_device"))
     }
 
     /// Whether `key` is explicitly set by fleet policy, env, or the gated file.
@@ -1088,8 +1131,17 @@ impl YamlCache {
     }
 }
 
-fn is_end_user_device(mode: Option<String>) -> bool {
-    mode.is_some_and(|mode| mode == "end_user_device")
+fn is_end_user_device(mode: Option<String>) -> Tri {
+    match mode {
+        Some(mode) if agent_yaml::is_secret_handle(&mode) => {
+            log::warn!(
+                "config gate: infrastructure_mode is an unresolved secret handle; treating as unknown"
+            );
+            Tri::Unknown
+        }
+        Some(mode) => Tri::from_bool(mode == "end_user_device"),
+        None => Tri::False,
+    }
 }
 
 fn path_to_string(path: PathBuf) -> String {
@@ -3452,7 +3504,7 @@ process_config:
     }
 
     #[test]
-    fn enc_secret_handle_opens_any_gate_from_yaml_env_and_fleet() {
+    fn enc_secret_handle_opens_any_gate_from_yaml_and_env() {
         // YAML value (plain and whitespace-padded)
         {
             let fx = Gate::new();
@@ -3471,14 +3523,7 @@ process_config:
             fx.env("DD_APM_ENABLED", "ENC[apm-enabled]");
             assert!(fx.key(&agent, "apm_config.enabled"));
         }
-        // Fleet policy
-        {
-            let fx = Gate::new();
-            let agent = fx.agent("apm_config:\n  enabled: false\n");
-            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: ENC[apm-enabled]\n");
-            assert!(fx.key(&agent, "apm_config.enabled"));
-        }
-        // Higher-priority explicit false still overrides lower-priority ENC[...]
+        // Pre-fleet env false shadows YAML ENC[...] before resolveSecrets runs
         {
             let fx = Gate::new();
             let agent = fx.agent("apm_config:\n  enabled: ENC[apm-enabled]\n");
@@ -3490,6 +3535,86 @@ process_config:
             let fx = Gate::new();
             let agent = fx.agent("apm_config:\n  enabled: 'ENC[unclosed'\n");
             assert!(!fx.key(&agent, "apm_config.enabled"));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_precedence_with_fleet_policy() {
+        // Pre-fleet ENC[...] in YAML resolves at SourceSecret (priority 7) >
+        // SourceFleetPolicies (priority 5), so fleet false does not shadow it.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: ENC[apm-enabled]\n");
+            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: false\n");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        // Same for pre-fleet ENC[...] in env
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: false\n");
+            fx.env("DD_APM_ENABLED", "ENC[apm-enabled]");
+            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: false\n");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        // Pre-fleet fips.enabled ENC[...] still vetoes par-control even when fleet sets false
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("fips:\n  enabled: ENC[fips-mode]\n");
+            fx.fleet(AGENT_POLICY, "fips:\n  enabled: false\n");
+            fx.env("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED", "true");
+            assert!(!par_control_would_start(&fx, &agent));
+        }
+        // Fleet policy merges after resolveSecrets and never resolves ENC[...], so a
+        // fleet-side handle reads as false (both on any-gates and vetoes).
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: ENC[apm-enabled]\n");
+            assert!(!fx.key(&agent, "apm_config.enabled"));
+        }
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: true\n");
+            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: ENC[apm-enabled]\n");
+            assert!(!fx.key(&agent, "apm_config.enabled"));
+        }
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("# empty\n");
+            fx.fleet(AGENT_POLICY, "fips:\n  enabled: ENC[fips-mode]\n");
+            fx.env("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED", "true");
+            assert!(par_control_would_start(&fx, &agent));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_on_infrastructure_mode_opens_dependent_gates() {
+        // Pre-fleet infrastructure_mode: ENC[...] could resolve to end_user_device, so
+        // software_inventory and system-probe gates open.
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            let agent = fx.agent("infrastructure_mode: ENC[infra-mode]\n");
+            assert!(fx.key(&agent, "software_inventory.enabled"));
+            assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+        }
+        // Pre-fleet ENC[...] outranks a fleet infrastructure_mode override (SourceSecret >
+        // SourceFleetPolicies).
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.agent("infrastructure_mode: ENC[infra-mode]\n");
+            fx.fleet(AGENT_POLICY, "infrastructure_mode: basic\n");
+            assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+        }
+        // Fleet-only infrastructure_mode: ENC[...] is never resolved by Go, so it stays a
+        // literal string != "end_user_device" and does not open the gate.
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+            fx.agent("infrastructure_mode: basic\n");
+            fx.fleet(AGENT_POLICY, "infrastructure_mode: ENC[infra-mode]\n");
+            assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
         }
     }
 

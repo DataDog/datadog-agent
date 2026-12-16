@@ -128,7 +128,6 @@ pub(super) fn env_string_for_key(key: &str) -> Option<String> {
 pub(super) fn env_tri_for_key(key: &str) -> Option<Tri> {
     env_string_for_key(key).map(|value| {
         if is_secret_handle(&value) {
-            log::warn!("config gate: env var for {key} is an unresolved secret handle");
             Tri::Unknown
         } else {
             Tri::from_bool(parse_bool_string(&value).unwrap_or(false))
@@ -136,6 +135,7 @@ pub(super) fn env_tri_for_key(key: &str) -> Option<Tri> {
     })
 }
 
+#[cfg(test)]
 pub(super) fn env_bool_for_key(key: &str) -> Option<bool> {
     env_tri_for_key(key).map(Tri::possibly)
 }
