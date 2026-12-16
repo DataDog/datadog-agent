@@ -1483,6 +1483,11 @@ func TestMergeFleetPolicy(t *testing.T) {
 
 	assert.Equal(t, "baz", config.Get("foo"))
 	assert.Equal(t, model.SourceFleetPolicies, config.GetSource("foo"))
+
+	// DirectBulkSet rebuilds the merged config from the layers.
+	config.DirectBulkSet([]model.DirectSetting{{Key: "foo", Value: "streamed", Source: model.SourceFile}}, false)
+	assert.Equal(t, "baz", config.Get("foo"))
+	assert.Equal(t, model.SourceFleetPolicies, config.GetSource("foo"))
 }
 
 func TestMergeConfig(t *testing.T) {
