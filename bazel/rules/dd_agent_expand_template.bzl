@@ -76,7 +76,7 @@ some default substitutions which are computed from the build environment.
 Default substitutions:
   {install_dir}:  The value of the flag //:install_dir
   {output_config_dir}:  The value of the flag //:output_config_dir
-  {etc_dir}: The output_config_dir + "/etc"
+  {etc_dir}: The config root on the target system, from etc_dir() in //packages/rules:agent_path.bzl
   {TARGET_CPU}: Target CPU arch
   {COMPILATION_MODE}: usually fastbuild, opt, or release.
 

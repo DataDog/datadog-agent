@@ -150,10 +150,7 @@ def _variables_impl(ctx):
     if ctx.attr._output_config_dir and BuildSettingInfo in ctx.attr._output_config_dir:
         output_config_dir = ctx.attr._output_config_dir[BuildSettingInfo].value.rstrip("/")
     values["output_config_dir"] = output_config_dir
-
-    # TODO: decide if we should default etc to the output base or relative to install_dir.
-    # There are use cases for either. For now, we are relative to the output base.
-    values["etc_dir"] = output_config_dir + "/etc/datadog-agent"
+    values["etc_dir"] = ctx.attr.etc_dir
 
     return [
         DdBuildTimeInfo(values = values),
@@ -171,7 +168,7 @@ and version-stamping rules, and returns them as a DdBuildTimeInfo provider.
 Values provided:
   install_dir:  The value of the flag //:install_dir
   output_config_dir: The value of the flag //:output_config_dir
-  etc_dir: output_config_dir + "/etc/datadog-agent"
+  etc_dir: The value of the etc_dir attribute
   build_version: The pipeline build version (PACKAGE_VERSION), raw.
   base_branch: Agent base branch from release.json.
   milestone: Next product milestone version from release.json.
@@ -186,6 +183,7 @@ Values provided:
     otherwise.
 """,
     attrs = {
+        "etc_dir": attr.string(doc = "The config root on the target system."),
         "_install_dir": attr.label(default = "//:install_dir"),
         "_output_config_dir": attr.label(default = "//:output_config_dir"),
         "_windows": attr.label(default = "@platforms//os:windows"),
