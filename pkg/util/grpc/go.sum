@@ -8,8 +8,8 @@ cloud.google.com/go/compute v1.76.0 h1:HzbR5tQe7V6h5pHkxvNTDcg3oDDdIIv/ujqQnN0VF
 cloud.google.com/go/compute v1.76.0/go.mod h1:en92IwNYzwh6YDRcBmiVwxRLE4bzo5BjnZRI0PQcwUI=
 cloud.google.com/go/compute/metadata v0.10.0 h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwSA7Ej6LAvvtY=
 cloud.google.com/go/compute/metadata v0.10.0/go.mod h1:rGFHRrIif570kSibjFTMbt6/4/tzgJWFGI/HVol4GIk=
-github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216110033-5986df68a2e9 h1:FeKUGXGY2HmAlzoaUKg6rEs10igksjclOiIE+8F2Tzs=
-github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216110033-5986df68a2e9/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
+github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216171856-9a41697d2d3b h1:zSrtN4Y7LG/WcBv6qfOFBqNeDlnPk8Cf/reaGrG3KcE=
+github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216171856-9a41697d2d3b/go.mod h1:W6yXZM1qJnPKp4jnAG6B5W5lT8rJJFBCLk/WbeeqvTc=
 github.com/DataDog/go-acl v1.0.1 h1:uRbp98YmlVZYqNNyTBFNI3Y6bnziBLyCIR4nRu0bIpU=
 github.com/DataDog/go-acl v1.0.1/go.mod h1:YJx333qSb3GUqCLIbqKeGaZS2pUYh2IYGI7+FsX18CU=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
