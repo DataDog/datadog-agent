@@ -47,6 +47,10 @@ data:
                     "no-buffer",
                     "silent",
                     "show-error",
+                    # Reconnect this stream alone when it fails, as a real Node Agent does.
+                    "retry = 100000",
+                    "retry-delay = 2",
+                    "retry-all-errors",
                     'header = "Content-Type: application/grpc"',
                     'header = "TE: trailers"',
                     'header = "Authorization: Bearer %s"' % TOKEN,
@@ -70,7 +74,14 @@ data:
 
     "$PYTHON" /scripts/configure.py
 
-    # A real Node Agent reconnects when its stream ends. Here a curl process reconnects when all its streams end.
+    # Wait until the Cluster Agent accepts connections.
+    until "$CURL" -sk -o /dev/null --max-time 2 "https://$CLUSTER_AGENT_HOST:$CLUSTER_AGENT_PORT/"; do
+      echo "$(date +%T) waiting for the Cluster Agent"
+      sleep 2
+    done
+
+    # curl retries a stream that fails. A stream that the Cluster Agent closes ends without an error, so a curl
+    # process reconnects when all its streams have ended.
     run_shard() {
       while true; do
         "$CURL" --parallel --parallel-immediate --parallel-max "$STREAMS_PER_CURL" --config "$1" || true
