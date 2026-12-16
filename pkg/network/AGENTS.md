@@ -33,8 +33,10 @@ eBPF changes).
   `raw_tracepoint` programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
   `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
 - **A wrong direct load is caught only at load time, and may be silent.** The fentry tracer falls back
-  to kprobe, and a rejected `tp_btf/net_dev_queue` retries as a raw tracepoint, each leaving only a
-  warning. The kprobe CO-RE and SK tracers fail to start.
+  to kprobe when `network_config.allow_kprobe_fallback` is on (the default), and a rejected
+  `tp_btf/net_dev_queue` retries as a raw tracepoint, each leaving only a warning. With the fallback
+  off, a fentry rejection stops the network tracer from starting, as it does for the kprobe CO-RE and
+  SK tracers.
 - **Check that the program you changed actually loaded** (`bpftool prog show`), not just that the
   tracer started. Config decides which programs load (`enabledPrograms` in `fentry/probes.go`,
   `enabledProbes` in `kprobe/config.go`). For example, `net_dev_queue` doesn't load while the
