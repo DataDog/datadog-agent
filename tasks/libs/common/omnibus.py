@@ -18,6 +18,7 @@ CACHE_VERSION = 2
 ENV_PASSHTROUGH = {
     'BAZELISK_HOME': "Runner-dependent cache path used by `bazelisk` to manage `bazel` installations",
     'BUILDBARN_ID_TOKEN': "OIDC token used by the Bazel credential helper to authenticate against the Buildbarn remote cache",
+    'CI_COMMIT_SHA': 'Stamps pkg/version.{Commit,FullCommit} in Bazel-built binaries such as system-probe',
     'CI': "dda and `bazel` rely on this to be able to tell whether they're running on CI and adapt behavior",
     'GITLAB_CI': "dda relies on this to be able to tell whether it's running on GitLab CI specifically and adapt behavior",
     'DD_CC': 'Points at c compiler',
@@ -123,6 +124,7 @@ def _get_environment_for_cache(env: dict[str, str]) -> dict:
         'AWS_SHARED_CREDENTIALS_FILE',
         'BUILDBARN_ID_TOKEN',
         'BAZELISK_HOME',
+        'CI_COMMIT_SHA',
         'CI_JOB_ID',
         'CI_JOB_NAME_SLUG',
         'CI_PROJECT_NAME',
