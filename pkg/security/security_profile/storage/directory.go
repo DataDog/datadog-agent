@@ -318,7 +318,7 @@ func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) 
 				}
 
 				if err := p.Decode(file); err != nil {
-					return false, fmt.Errorf("failed to decode profile [%s]: %s", file, err)
+					return false, fmt.Errorf("failed to decode profile [%s]: %w", file, err)
 				}
 				return true, nil
 			}

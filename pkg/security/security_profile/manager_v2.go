@@ -2107,7 +2107,13 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	// Try to load from local storage
 	ok, err := m.localStorage.Load(&selector, secprof)
 	if err != nil {
-		seclog.Warnf("couldn't load profile from local storage: %v", err)
+		// a profile that can't be loaded, or that doesn't match the current format, is dropped: it is learned again
+		// from scratch, and its file is overwritten by the next persistence
+		if errors.Is(err, profile.ErrIncompatibleProfile) {
+			seclog.Infof("dropping the profile [%s] of the local storage, it is learned again: %v", selector.String(), err)
+		} else {
+			seclog.Warnf("couldn't load profile from local storage: %v", err)
+		}
 		return nil, false
 	}
 	if !ok {
