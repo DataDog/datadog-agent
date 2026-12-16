@@ -41,7 +41,8 @@ import (
 // That only lasts until the watch has received nothing for watchStaleAfter
 // (see watchStalled), or until a Forbidden or Unauthorized error (see
 // onWatchError): then the informer lists the pods again, and the goodput keeps
-// counting only from that fresh list.
+// counting only from that fresh list. A watch that receives nothing is not
+// necessarily broken, so a healthy but quiet watch can also get a new list.
 type informerPods struct {
 	schedulerName string
 	newClient     func() (kubernetes.Interface, error)
@@ -76,10 +77,11 @@ const (
 	// notSyncedWarnRuns is how many runs the informer may take to sync before
 	// a warning, such as when the Cluster Agent may not list or watch pods.
 	notSyncedWarnRuns = 4
-	// watchStaleAfter is how long the informer may receive nothing before its
-	// cache is not trusted any longer. A working watch receives at least a
-	// bookmark about every minute, which the API server sends even when no
-	// pod changes, so this is a few missed bookmarks.
+	// watchStaleAfter is how long the informer may receive nothing before the
+	// pods are listed again. The API server usually sends a bookmark about
+	// every minute even when no pod changes, but Kubernetes does not guarantee
+	// it: receiving nothing is a reason to refresh the cache, not proof that
+	// the watch is broken, and a healthy but quiet watch can reach it too.
 	watchStaleAfter = 3 * time.Minute
 )
 
@@ -111,10 +113,11 @@ func (p *informerPods) list(ctx context.Context) ([]*corev1.Pod, error) {
 		return nil, errPodsNotSynced
 	}
 	if p.lister != nil && p.synced() && p.watchStalled() {
-		// The cache may be stale, even if the API server answers lists. A new
-		// informer lists the pods again below: if that list completes in this
-		// run, counting goes on from it, and otherwise the run gets
-		// errPodsNotSynced and the goodput starts a new baseline.
+		// The cache may be stale, even if the API server answers lists, or the
+		// watch may only be quiet: either way, a new informer lists the pods
+		// again below. If that list completes in this run, counting goes on
+		// from it, and otherwise the run gets errPodsNotSynced and the goodput
+		// starts a new baseline.
 		apiErrors.Inc(kaiScheduler, "watch_pods")
 		log.Debugf("Scheduling goodput: the pod watch of %s received nothing for over %s, listing the pods again (last error: %v)", p.schedulerName, watchStaleAfter, p.watchErr())
 		p.stopLocked()
@@ -174,10 +177,13 @@ func (p *informerPods) start() error {
 }
 
 // watchStalled tells whether the informer has received nothing, not even a
-// bookmark, for longer than watchStaleAfter. The informer retries a broken
-// watch on its own and keeps its cache meanwhile, and a list that succeeds does
-// not mean that the watch works again: only what the watch receives tells that
-// the cache is fresh. p.mu must be held.
+// bookmark, for longer than watchStaleAfter, so that the pods are listed
+// again. The informer retries a broken watch on its own and keeps its cache
+// meanwhile, and a list that succeeds does not mean that the watch works
+// again: only what the watch receives tells that the cache is fresh. Receiving
+// nothing does not prove the watch is broken either, as bookmarks are not
+// guaranteed: it only means the cache is not known to be fresh. p.mu must be
+// held.
 func (p *informerPods) watchStalled() bool {
 	now := p.now()
 	if version := p.progress(); version != p.lastVersion {
