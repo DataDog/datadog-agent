@@ -1,8 +1,0 @@
----
-fixes:
-  - |
-    Cloud Network Monitoring on Linux now reports the ``tls.client_offered_group`` tags of a
-    ClientHello whose supported_groups extension is in a later TCP segment than the first, as macOS
-    already did. Such ClientHellos are common with post-quantum key shares, which make the
-    ClientHello longer than a segment, and with clients that shuffle their extensions. A
-    supported_groups list that the segment boundary splits is still not reported.

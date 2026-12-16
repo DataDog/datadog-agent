@@ -609,13 +609,27 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
 
     if (!in_versions && walk_offset >= data_end && walk_offset < extensions_end) {
-        // The whole segment is extension data, and more extensions follow. A walk that reached the end of the
-        // extensions is finished below.
-        pending.expected_seq += payload_length;
-        pending.resume.mode = TLS_HELLO_RESUME_EXTENSIONS;
-        pending.resume.skip = walk_offset - data_end;
-        pending.resume.remaining = extensions_end - data_end;
-        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        // The rest of the segment is extension data, and more extensions follow. A walk that reached the end of the
+        // extensions is finished below. A supported_groups whose split header was completed here is read, which
+        // ends a walk for supported_groups only.
+        bool groups_here = is_client_hello && groups.end != 0;
+        if (groups_here) {
+            classification_ctx->tls_groups_start = groups.start;
+            classification_ctx->tls_groups_end = groups.end;
+        }
+        if (groups_here && resume.groups_only) {
+            end_tls_hello_continuation(&normalized_tup, TLS_HELLO_PARSED);
+        } else {
+            pending.expected_seq += payload_length;
+            pending.resume.mode = TLS_HELLO_RESUME_EXTENSIONS;
+            pending.resume.skip = walk_offset - data_end;
+            pending.resume.remaining = extensions_end - data_end;
+            pending.resume.groups_seen |= groups_here;
+            bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+        }
+        if (groups_here) {
+            bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG);
+        }
         return;
     }
 
@@ -632,11 +646,11 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         if (status == TLS_HELLO_TRUNCATED) {
             tls_hello_resume_versions(&progress, data_end, &found, &next);
             next.remaining = extensions_end - data_end;
+            next.groups_seen = resume.groups_seen;
         } else if (is_client_hello && status == TLS_HELLO_PARSED && !resume.groups_seen && progress.end < extensions_end) {
             // supported_groups can come after supported_versions. The walk resumes after the list, which fills the
             // extension, for supported_groups only. Walking here too would take this program past the instruction
-            // limit of kernels before 5.2, so a list that ends in this segment is walked in another run of it, which
-            // counts as a continuation segment.
+            // limit of kernels before 5.2, so a list that ends in this segment is walked in another run of it.
             __u32 next_start = data_end;
             if (progress.end < data_end) {
                 next_start = data_off;
@@ -697,7 +711,10 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
 
     if (next.mode != TLS_HELLO_RESUME_NONE) {
-        if (!walk_again) {
+        if (walk_again) {
+            // The run that walks the rest of this segment doesn't count as another segment.
+            pending.segments--;
+        } else {
             pending.expected_seq += payload_length;
         }
         next.server_hello = server_hello;
