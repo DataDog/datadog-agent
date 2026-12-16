@@ -226,10 +226,11 @@ type ManagerV2 struct {
 	// sampleMaps are the kernel sample maps of the enabled samplers, by event type.
 	sampleMaps map[model.EventType]*ebpf.Map
 
-	// cooldownExpiries are the nodes and image tags whose anomaly event cooldown is running, ordered
-	// by expiration time in cooldownExpiryHeap. When a cooldown expires, the sample cookies of the
-	// node for that image tag are removed from the kernel sample maps.
-	cooldownExpiries     map[cooldownKey]*cooldownExpiry
+	// cooldownExpiries are the nodes and image tags whose anomaly event cooldown is running, by node then
+	// image tag, ordered by expiration time in cooldownExpiryHeap. When a cooldown expires, the sample
+	// cookies of the node for that image tag are removed from the kernel sample maps. Keyed by node first,
+	// so that a path-pattern merge moves the expiries of a folded node without scanning the others.
+	cooldownExpiries     map[*activity_tree.NodeBase]map[string]*cooldownExpiry
 	cooldownExpiryHeap   cooldownExpiryHeap
 	cooldownExpiriesLock sync.Mutex
 }
@@ -399,7 +400,7 @@ func NewManagerV2(cfg *config.Config, statsdClient statsd.ClientInterface, ebpfM
 		agentWorkload:               newOwnAgentWorkload(),
 		excludedCgroupsMap:          excludedCgroupsMap,
 		sampleMaps:                  sampleMaps,
-		cooldownExpiries:            make(map[cooldownKey]*cooldownExpiry),
+		cooldownExpiries:            make(map[*activity_tree.NodeBase]map[string]*cooldownExpiry),
 	}
 
 	m.initMetricsMap()
@@ -1260,7 +1261,7 @@ func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, imageTag s
 	m.cooldownExpiriesLock.Lock()
 	defer m.cooldownExpiriesLock.Unlock()
 	if m.cooldownExpiries == nil {
-		m.cooldownExpiries = make(map[cooldownKey]*cooldownExpiry)
+		m.cooldownExpiries = make(map[*activity_tree.NodeBase]map[string]*cooldownExpiry)
 	}
 	for _, node := range nodes {
 		lastSent, ok := node.GetLastAnomalySentForImageTag(imageTagID)
@@ -1273,16 +1274,20 @@ func (m *ManagerV2) scheduleCooldownExpiry(eventType model.EventType, imageTag s
 		if expiresAt.Before(now) {
 			expiresAt = now.Add(cooldown)
 		}
-		key := cooldownKey{node: node, imageTag: imageTag}
-		if expiry, ok := m.cooldownExpiries[key]; ok {
+		byImageTag := m.cooldownExpiries[node]
+		if expiry, ok := byImageTag[imageTag]; ok {
 			expiry.eventType = eventType
 			expiry.expiresAt = expiresAt
 			heap.Fix(&m.cooldownExpiryHeap, expiry.index)
-		} else {
-			expiry := &cooldownExpiry{node: node, imageTag: imageTag, eventType: eventType, expiresAt: expiresAt}
-			m.cooldownExpiries[key] = expiry
-			heap.Push(&m.cooldownExpiryHeap, expiry)
+			continue
 		}
+		if byImageTag == nil {
+			byImageTag = make(map[string]*cooldownExpiry)
+			m.cooldownExpiries[node] = byImageTag
+		}
+		expiry := &cooldownExpiry{node: node, imageTag: imageTag, eventType: eventType, expiresAt: expiresAt}
+		byImageTag[imageTag] = expiry
+		heap.Push(&m.cooldownExpiryHeap, expiry)
 	}
 }
 
@@ -1295,8 +1300,8 @@ func (m *ManagerV2) expireCooldowns(now time.Time) {
 	var expired map[cooldownKey]model.EventType
 	for len(m.cooldownExpiryHeap) > 0 && now.After(m.cooldownExpiryHeap[0].expiresAt) {
 		expiry := heap.Pop(&m.cooldownExpiryHeap).(*cooldownExpiry)
+		m.deleteCooldownExpiryLocked(expiry)
 		key := cooldownKey{node: expiry.node, imageTag: expiry.imageTag}
-		delete(m.cooldownExpiries, key)
 		if expired == nil {
 			expired = make(map[cooldownKey]model.EventType)
 		}
@@ -2595,12 +2600,12 @@ func (m *ManagerV2) retargetSampleCookies(prof *profile.Profile, moved map[*acti
 func (m *ManagerV2) retargetCooldownExpiries(prof *profile.Profile, moved map[*activity_tree.NodeBase]*activity_tree.NodeBase) {
 	m.cooldownExpiriesLock.Lock()
 	retargeted := make(map[cooldownKey]model.EventType)
-	for key, expiry := range m.cooldownExpiries {
-		if to, ok := moved[key.node]; ok {
+	for from, to := range moved {
+		for imageTag, expiry := range m.cooldownExpiries[from] {
 			heap.Remove(&m.cooldownExpiryHeap, expiry.index)
-			delete(m.cooldownExpiries, key)
-			retargeted[cooldownKey{node: to, imageTag: key.imageTag}] = expiry.eventType
+			retargeted[cooldownKey{node: to, imageTag: imageTag}] = expiry.eventType
 		}
+		delete(m.cooldownExpiries, from)
 	}
 	m.cooldownExpiriesLock.Unlock()
 
@@ -2611,6 +2616,16 @@ func (m *ManagerV2) retargetCooldownExpiries(prof *profile.Profile, moved map[*a
 			imageTagID = prof.ActivityTree.GetImageTagID(key.imageTag)
 		}
 		m.scheduleCooldownExpiry(eventType, key.imageTag, imageTagID, []*activity_tree.NodeBase{key.node}, now)
+	}
+}
+
+// deleteCooldownExpiryLocked removes an expiry from cooldownExpiries, and its node once it has no other
+// image tag. Callers must hold cooldownExpiriesLock.
+func (m *ManagerV2) deleteCooldownExpiryLocked(expiry *cooldownExpiry) {
+	byImageTag := m.cooldownExpiries[expiry.node]
+	delete(byImageTag, expiry.imageTag)
+	if len(byImageTag) == 0 {
+		delete(m.cooldownExpiries, expiry.node)
 	}
 }
 
