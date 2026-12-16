@@ -183,15 +183,20 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     __u8 tls_upgrade_budget = 0;
     __u8 tls_encrypted_sides = 0;
     if (stack_exists) {
+        // A TLS connection the TLS programs have nothing left to learn from (see mark_tls_sides_encrypted). A new
+        // connection on the tuple starts with a SYN, which deletes the entry (see above). Checked here, on the map
+        // value: a check on the snapshot below takes the verifier through about half as many states again.
+        if (stack_entry->tls_encrypted_sides & TLS_CLASSIFICATION_DONE) {
+            return;
+        }
         stack = stack_entry->stack;
         tls_upgrade_budget = stack_entry->tls_upgrade_budget;
         tls_encrypted_sides = stack_entry->tls_encrypted_sides;
     }
 
-    // A fully classified stack has nothing left to classify, and neither has a TLS connection once the TLS programs
-    // have nothing left to learn from it (see mark_tls_sides_encrypted). A new connection on the tuple starts with a
-    // SYN, which deletes the entry (see above).
-    if (is_fully_classified(&stack) || (tls_encrypted_sides & TLS_CLASSIFICATION_DONE)) {
+    // A fully classified stack has nothing left to classify. A new connection on the tuple starts with a SYN, which
+    // deletes the entry (see above).
+    if (is_fully_classified(&stack)) {
         return;
     }
 
