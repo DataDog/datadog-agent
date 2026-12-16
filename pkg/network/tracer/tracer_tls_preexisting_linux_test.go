@@ -91,6 +91,10 @@ func (s *TracerSuite) TestTLSPreexisting() {
 					preStats := find(ct, conns, tc.pre)
 					assert.Zero(ct, preStats.Monotonic.TCPEstablished)
 					assert.False(ct, preStats.TLSTags.HasHandshakeTags(), "pre-existing connection has handshake tags")
+					if tc.version == tls.VersionTLS10 {
+						// the record header version is reported alongside the mark
+						assert.Equal(ct, uint16(tls.VersionTLS10), preStats.TLSTags.ChosenVersion)
+					}
 					assert.True(ct, marshal.IsPreexistingTLS(preStats, preStats.StaticTags), "pre-existing connection not marked")
 
 					postStats := find(ct, conns, post)

@@ -756,6 +756,74 @@ func TestForwardSkipsStoppedSBOM(t *testing.T) {
 	}
 }
 
+// TestSnapshotPlayed checks that the reports of a resolver that awaits the
+// snapshot of the probe are ready once the probe plays it, and that the reports
+// of a resolver that awaits nothing are ready at once.
+func TestSnapshotPlayed(t *testing.T) {
+	ready := func(r *Resolver) bool {
+		select {
+		case <-r.Ready():
+			return true
+		default:
+			return false
+		}
+	}
+
+	if !ready(&Resolver{}) {
+		t.Errorf("a resolver without a snapshot to wait for is not ready")
+	}
+
+	r := &Resolver{}
+	r.AwaitSnapshot()
+	if ready(r) {
+		t.Errorf("the resolver is ready before the probe plays its snapshot")
+	}
+	r.SnapshotPlayed()
+	r.SnapshotPlayed()
+	if !ready(r) {
+		t.Errorf("the resolver is not ready once the probe played its snapshot")
+	}
+}
+
+// TestForwardWaitsForSnapshot checks that a forward due before the probe plays
+// its snapshot waits for the next tick, so that the report carries the usage
+// of the processes that ran before the probe started.
+func TestForwardWaitsForSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := &Resolver{Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult]()}
+		r.AwaitSnapshot()
+		forwards := atomic.NewInt32(0)
+		if err := r.RegisterListener(SBOMComputed, func(*sbompkg.ScanResult) {
+			forwards.Inc()
+		}); err != nil {
+			t.Fatalf("RegisterListener: %v", err)
+		}
+
+		sbom := NewSBOM("", nil, "")
+		sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+			Package:        sbomtypes.Package{Name: "kubernetes"},
+			InstalledFiles: []string{"/usr/bin/kubelet"},
+		}})
+		sbom.forwarder = debouncer.New(time.Minute, func() { r.forward(sbom) })
+		sbom.forwarder.Start()
+		defer sbom.forwarder.Stop()
+
+		sbom.forwarder.Call()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := forwards.Load(); n != 0 {
+			t.Fatalf("%d forwards before the snapshot, want 0", n)
+		}
+
+		r.SnapshotPlayed()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := forwards.Load(); n != 1 {
+			t.Errorf("%d forwards on the tick after the snapshot, want 1", n)
+		}
+	})
+}
+
 // TestRefreshScanKeepsStoppedSBOM checks that a refresh still running after its
 // workload was deleted keeps the SBOM stopped and out of the scan queue, and
 // keeps the cached data of the image for its other containers.
@@ -1449,6 +1517,60 @@ func TestResolveOpenOfContainerFile(t *testing.T) {
 	}
 }
 
+// TestResolveSkipsPlaceholder checks that the run or the open of a package file
+// records usage for a resolved process alone. The placeholder of a process the
+// probe could not resolve carries zero credentials, which read as root.
+func TestResolveSkipsPlaceholder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		container bool
+		open      bool
+	}{
+		{name: "host run"},
+		{name: "host open", open: true},
+		{name: "container run", container: true},
+		{name: "container open", container: true, open: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []uint64{model.ProcessCacheEntryFromPlaceholder, model.ProcessCacheEntryFromEvent} {
+				r := newHostSBOMResolver(t)
+				r.hostRoot = t.TempDir()
+				sbom := r.hostSBOM
+				pc, file := hostAccess()
+				pc.Source = source
+				if tc.container {
+					sbom = NewSBOM("container-id", nil, "image:tag")
+					sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+						Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+						InstalledFiles: []string{"/usr/bin/su"},
+					}})
+					sbom.state.Store(computedState)
+					t.Cleanup(sbom.stop)
+					sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](1, nil)
+					if err != nil {
+						t.Fatalf("NewLRU: %v", err)
+					}
+					sboms.Add(sbom.ContainerID, sbom)
+					r.sboms = sboms
+					pc.ContainerContext.ContainerID = sbom.ContainerID
+					file.Inode = 1
+				}
+
+				if tc.open {
+					r.ResolveOpen(pc, file)
+				} else {
+					r.ResolvePackage(pc, file)
+				}
+
+				recorded := !sbom.data.packages[0].LastAccess.IsZero() || len(r.opened) > 0
+				if want := source != model.ProcessCacheEntryFromPlaceholder; recorded != want {
+					t.Errorf("%s from source %s: usage recorded = %v, want %v", tc.name, model.ProcessSourceToString(source), recorded, want)
+				}
+			}
+		})
+	}
+}
+
 // elfHeader starts the executables the tests create.
 const elfHeader = "\x7fELF"
 
@@ -1505,6 +1627,25 @@ func TestHoldsCode(t *testing.T) {
 		file.Mode = syscall.S_IFREG | tc.perm
 		if got := holdsCode(file); got != tc.want {
 			t.Errorf("holdsCode(%s, %o) = %v, want %v", tc.path, tc.perm, got, tc.want)
+		}
+	}
+
+	// Only a regular file holds code, and a mode of unknown kind passes.
+	for _, tc := range []struct {
+		mode uint16
+		want bool
+	}{
+		{syscall.S_IFIFO | 0755, false},
+		{syscall.S_IFCHR | 0755, false},
+		{syscall.S_IFSOCK | 0755, false},
+		{syscall.S_IFDIR | 0755, false},
+		{0755, true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/usr/bin/tool")
+		file.Mode = tc.mode
+		if got := holdsCode(file); got != tc.want {
+			t.Errorf("holdsCode(%o) = %v, want %v", tc.mode, got, tc.want)
 		}
 	}
 }
@@ -3307,5 +3448,50 @@ func TestReplayStopsOnFlushError(t *testing.T) {
 	})
 	if !errors.Is(err, broken) || flushes != 1 {
 		t.Errorf("Replay = %v after %d flushes, want %v after 1", err, flushes, broken)
+	}
+}
+
+// TestHoldsHostCode checks which host files hold code, and that a FIFO that a
+// writer holds open answers at once by its mode, while a read of it would wait
+// for data.
+func TestHoldsHostCode(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{"tool": "\x7fELF\x02\x01", "script": "#!/bin/sh\n", "data": "plain text"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fifo := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+
+	r := &Resolver{hostRoot: root}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"tool", true},
+		{"script", true},
+		{"data", false},
+		{"pipe", true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/" + tc.name)
+		done := make(chan bool, 1)
+		go func() { done <- r.holdsHostCode(file) }()
+		select {
+		case got := <-done:
+			if got != tc.want {
+				t.Errorf("holdsHostCode(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("holdsHostCode(%s) waited for data", tc.name)
+		}
 	}
 }

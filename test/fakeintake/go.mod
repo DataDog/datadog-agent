@@ -2,8 +2,6 @@ module github.com/DataDog/datadog-agent/test/fakeintake
 
 go 1.26.0
 
-// every datadog-agent module replaced in the fakeintake go.mod needs to be copied in the Dockerfile
-
 require (
 	github.com/DataDog/agent-payload/v5 v5.0.217
 	github.com/DataDog/datadog-agent/comp/netflow/payload v0.56.0-rc.3
@@ -48,7 +46,7 @@ require (
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 )
 

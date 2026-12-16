@@ -4,12 +4,17 @@ load(
     "@rules_pkg//pkg:mappings.bzl",
     "pkg_filegroup",
 )
+load("@supply_chain_tools//sbom:sbom.bzl", "sbom")
+load("@supply_chain_tools//sbom:spdx.bzl", "spdx")
 load("//bazel/rules/macos/pkg:pkg_mac_pkg.bzl", "pkg_mac_pkg")
 load("//bazel/tools/healthcheck:gate.bzl", "healthcheck_gate")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:package_naming.bzl", "package_name_variables")
 
-package(default_visibility = ["//packages:__subpackages__"])
+package(default_visibility = [
+    "//compliance:__subpackages__",
+    "//packages:__subpackages__",
+])
 
 package_name_variables(
     name = "variables",
@@ -44,6 +49,19 @@ pkg_filegroup(
 package_licenses(
     name = "license_files",
     src = ":everything",
+)
+
+sbom(
+    name = "macos_sbom",
+    require_root_metadata = False,
+    target = ":everything",
+)
+
+spdx(
+    name = "macos_spdx",
+    out = "macos_spdx.yml",
+    format = "yaml",
+    sbom = ":macos_sbom",
 )
 
 # Gates package builds on the healthcheck: anything depending on this
