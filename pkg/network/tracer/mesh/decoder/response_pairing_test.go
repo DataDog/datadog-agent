@@ -1156,3 +1156,85 @@ func TestResponsePairingChunkedNotNotedTwice(t *testing.T) {
 	}
 	assert.Equal(t, 1, n)
 }
+
+// A delayed request X (started 80 ms earlier) and two prompt requests Y and Z: A (Y's)
+// takes X, B (Z's) takes Y. Y's write matches both reads; Z's write then matches only
+// B. Z's entry was never taken (still live), but elimination only needs the earlier
+// ambiguous write's request to have gone upstream, so A is settled on Y, and X's own
+// outbound pairs with the released X.
+func TestResponsePairingEliminationWithLiveEntry(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+80*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+80*ms+500*us, rpReq)) // Y's, takes X
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+81*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+81*ms+500*us, rpReq)) // Z's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+83*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+83*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+83*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+83*ms+300*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+180*ms, rpReq)) // X's, after the delay
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+182*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+182*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 300*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, rpSrcZ, src[rpDestB])
+	assert.Equal(t, leg1SrcX, src[rpDestC])
+}
+
+var (
+	rpLeg1W = makeTuple("127.0.0.1", 15001, "100.64.6.9", 51810, 200)
+	rpSrcW  = "100.64.6.9:51810"
+)
+
+// Three prompt requests overlap a delayed one: A (Y's) takes X, B (Z's) takes Y, D
+// (W's) takes Z. All three responses are read before any write. Y's write matches
+// three reads and Z's two; W's write matches only D. Each settled read narrows the
+// earlier ambiguous writes until each has one read left.
+func TestResponsePairingEliminationChain(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+80*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+80*ms+200*us, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+80*ms+400*us, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+80*ms+600*us, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1W, 10, base+80*ms+800*us, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2D, mesh.DirectionTX, 10, base+81*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+83*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+83*ms+50*us, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2D, mesh.DirectionRX, 10, base+83*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+83*ms+150*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+83*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1W, 10, base+83*ms+250*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+180*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+182*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+182*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 300*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, rpSrcZ, src[rpDestB])
+	assert.Equal(t, rpSrcW, src[rpDestD])
+	assert.Equal(t, leg1SrcX, src[rpDestC])
+}
+
+// Y's Leg 1 response write is lost, so A (Y's, took X) is emitted unconfirmed. X's
+// own outbound C takes Y, and X's write corrects C to X. A's only other candidate is
+// Y, the entry C held, so A's emitted record is corrected to Y before the drain.
+func TestResponsePairingLostWriteSwapAfterEmit(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+80*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+80*ms+500*us, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+83*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+180*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+182*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+182*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 300*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestC])
+}

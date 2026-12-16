@@ -28,8 +28,11 @@ import (
 // is within responsePairWindowNs; a unique match on an older read only marks that
 // read answered. When two writes for requests that were dispatched upstream both
 // match the same two separate in-window reads, they are settled in read order, the
-// order Envoy activates the writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
-// left alone.
+// order Envoy activates the writes in. A settle removes a read, so an earlier
+// ambiguous write left with one in-window read is then settled too, when its request
+// went upstream. Otherwise the request-time pick stays, unconfirmed. A pair emitted
+// unconfirmed can still be corrected by a later swap until the next Drain. Exact-ID
+// pairs are left alone.
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
 	// downstream response write.
@@ -42,6 +45,8 @@ const (
 	maxFallbackPairs = 16384
 	// maxPendingReadsPerWorker bounds the unmatched response reads kept per worker.
 	maxPendingReadsPerWorker = 64
+	// maxAmbiguousWritesPerWorker bounds the ambiguous writes kept per worker.
+	maxAmbiguousWritesPerWorker = 16
 )
 
 type pidTid struct {
@@ -69,7 +74,7 @@ type writeMatch struct {
 	late bool       // the read is older than responsePairWindowNs
 }
 
-// ambiguousWrite is a write that matched exactly two in-window reads.
+// ambiguousWrite is a write that matched more than one read.
 type ambiguousWrite struct {
 	tsNs    uint64
 	in      *L7Record
@@ -195,11 +200,23 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 	} else {
 		d.respReads[k] = reads
 	}
-	prev := d.ambWrites[k]
-	if prev != nil && hdr.TsNs-prev.tsNs > responsePairWindowNs {
-		delete(d.ambWrites, k)
-		prev = nil
+	// Earlier ambiguous writes on this worker, still within the window.
+	amb := d.ambWrites[k][:0]
+	for _, w := range d.ambWrites[k] {
+		if hdr.TsNs-w.tsNs <= responsePairWindowNs {
+			amb = append(amb, w)
+		}
 	}
+	defer func() {
+		if len(amb) == 0 {
+			delete(d.ambWrites, k)
+			return
+		}
+		if _, ok := d.ambWrites[k]; !ok && len(d.ambWrites) >= maxFallbackPairs {
+			d.ambWrites = make(map[pidTid][]*ambiguousWrite)
+		}
+		d.ambWrites[k] = amb
+	}()
 
 	var matches []writeMatch
 	for _, rr := range reads {
@@ -224,61 +241,88 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 	}
 
 	switch {
+	case len(matches) == 0:
+		return
 	case len(matches) == 1:
 		m := matches[0]
 		removeReadResponse(m.rr, m.rec)
 		if m.late {
 			return // answered, but too late to tell it from another read
 		}
-		rest := otherMatch(prev, m.rec)
 		d.settleMatchLocked(m)
-		// An earlier ambiguous write between this read and one other, for a request
-		// that went upstream, is now settled by elimination.
-		if rest != nil && prev.in != in && writesWentUpstream(rest.e, m.e) {
-			delete(d.ambWrites, k)
-			removeReadResponse(rest.rr, rest.rec)
-			d.settleMatchLocked(*rest)
-		}
+		amb = d.eliminateLocked(amb)
+		return
 	case len(matches) == 2 && !matches[0].late && !matches[1].late && matches[0].rr != matches[1].rr:
-		if prev == nil || prev.in == in || !sameReads(prev.matches, matches) || !writesWentUpstream(prev.matches[0].e, matches[0].e) {
-			if len(d.ambWrites) >= maxFallbackPairs {
-				d.ambWrites = make(map[pidTid]*ambiguousWrite)
-			}
-			d.ambWrites[k] = &ambiguousWrite{tsNs: hdr.TsNs, in: in, matches: matches}
-			return
-		}
 		// Two writes for requests that went upstream, matching the same two reads:
 		// settle them in read order.
-		delete(d.ambWrites, k)
-		first, second := matches[0].rec, matches[1].rec
-		for _, pm := range prev.matches {
-			if pm.rec == first {
-				removeReadResponse(pm.rr, pm.rec)
-				d.settleMatchLocked(pm)
+		for i := len(amb) - 1; i >= 0; i-- {
+			w := amb[i]
+			if w.in == in || !sameReads(w.matches, matches) || !writesWentUpstream(w.matches[0].e, matches[0].e) {
+				continue
 			}
-		}
-		for _, m := range matches {
-			if m.rec == second {
-				removeReadResponse(m.rr, m.rec)
-				d.settleMatchLocked(m)
+			amb = append(amb[:i:i], amb[i+1:]...)
+			first, second := matches[0].rec, matches[1].rec
+			for _, pm := range w.matches {
+				if pm.rec == first {
+					removeReadResponse(pm.rr, pm.rec)
+					d.settleMatchLocked(pm)
+				}
 			}
+			for _, m := range matches {
+				if m.rec == second {
+					removeReadResponse(m.rr, m.rec)
+					d.settleMatchLocked(m)
+				}
+			}
+			amb = d.eliminateLocked(amb)
+			return
 		}
 	}
+	// Ambiguous: keep it, so later writes can settle it by elimination or read order.
+	if len(amb) >= maxAmbiguousWritesPerWorker {
+		amb = amb[1:]
+	}
+	amb = append(amb, &ambiguousWrite{tsNs: hdr.TsNs, in: in, matches: matches})
 }
 
-// otherMatch returns prev's match other than rec, if prev matched exactly rec and
-// one other read response.
-func otherMatch(prev *ambiguousWrite, rec *L7Record) *writeMatch {
-	if prev == nil || len(prev.matches) != 2 {
-		return nil
+// eliminateLocked settles ambiguous writes left with a single read that is still
+// unanswered, repeating while that narrows others. Only a write whose request went
+// upstream is settled this way; a local reply's request did not.
+func (d *Decoder) eliminateLocked(amb []*ambiguousWrite) []*ambiguousWrite {
+	for changed := true; changed; {
+		changed = false
+		kept := amb[:0]
+		for _, w := range amb {
+			var rem []writeMatch
+			for _, m := range w.matches {
+				if d.fallbackPairs[m.rec] != nil && hasReadResponse(m.rr, m.rec) {
+					rem = append(rem, m)
+				}
+			}
+			w.matches = rem
+			switch {
+			case len(rem) == 0:
+				continue
+			case len(rem) == 1 && !rem[0].late && rem[0].e.owner != nil:
+				removeReadResponse(rem[0].rr, rem[0].rec)
+				d.settleMatchLocked(rem[0])
+				changed = true
+				continue
+			}
+			kept = append(kept, w)
+		}
+		amb = kept
 	}
-	switch rec {
-	case prev.matches[0].rec:
-		return &prev.matches[1]
-	case prev.matches[1].rec:
-		return &prev.matches[0]
+	return amb
+}
+
+func hasReadResponse(rr *responseRead, rec *L7Record) bool {
+	for _, r := range rr.recs {
+		if r.rec == rec {
+			return true
+		}
 	}
-	return nil
+	return false
 }
 
 // writesWentUpstream reports whether both written requests were dispatched upstream:
@@ -400,6 +444,19 @@ func (d *Decoder) reassignTakenLocked(rec *L7Record, e, taken *l7InEntry) {
 			d.waypointL7.release(taken, rec)
 			return
 		}
+		// The pair that took e may already be emitted unconfirmed (its own write was
+		// lost); the same elimination still corrects its record before the drain.
+		if ep := d.unconfirmed[other]; ep != nil && ep.fp.match.entry == e {
+			e.owner = rec
+			p := ep.fp
+			eliminate := !(p.respReadNs != 0 && hasRetiredCandidate(p.match.cands, e))
+			if eliminate && onlyOtherCandidate(p.match.cands, e) == taken && taken.owner != nil && sameRequest(taken.owner, rec) {
+				taken.owner = other
+				d.correctEmittedLocked(other, ep, taken)
+				d.waypointL7.rebindOut(p.pid, other.XRequestID, taken)
+				return
+			}
+		}
 	}
 	if taken.candRefs == 0 {
 		d.waypointL7.release(taken, rec)
@@ -446,9 +503,7 @@ func (d *Decoder) emitL7Locked(rec *L7Record) {
 	}
 	if fp.respReadNs == 0 || fp.respReadNs+responsePairHoldNs < d.nowNs {
 		// No response read, or its write is overdue: nothing can confirm it any more.
-		d.forgetFallbackPairLocked(rec, fp)
-		d.stats.FallbackPairsUnconfirmed++
-		d.appendL7RecordLocked(*rec)
+		d.emitUnconfirmedLocked(rec, fp)
 		return
 	}
 	fp.held = true
@@ -479,9 +534,39 @@ func (d *Decoder) releaseHeldLocked(rec *L7Record) {
 	if !ok || !fp.held {
 		return // already confirmed and emitted
 	}
+	d.emitUnconfirmedLocked(rec, fp)
+}
+
+// emittedPair is a fallback pair emitted unconfirmed, kept until the next Drain so a
+// later swap can still correct the emitted record.
+type emittedPair struct {
+	fp  *fallbackPair
+	abs uint64 // absolute index of the emitted copy in l7Records
+}
+
+// emitUnconfirmedLocked emits rec unconfirmed and keeps its pair until the next Drain.
+func (d *Decoder) emitUnconfirmedLocked(rec *L7Record, fp *fallbackPair) {
 	d.forgetFallbackPairLocked(rec, fp)
 	d.stats.FallbackPairsUnconfirmed++
+	if len(d.unconfirmed) >= maxFallbackPairs {
+		d.unconfirmed = make(map[*L7Record]*emittedPair)
+	}
+	d.unconfirmed[rec] = &emittedPair{fp: fp, abs: d.l7Evicted + uint64(len(d.l7Records))}
 	d.appendL7RecordLocked(*rec)
+}
+
+// correctEmittedLocked sets the source of an emitted unconfirmed record to entry e,
+// in the record and in its emitted copy if that is still undrained.
+func (d *Decoder) correctEmittedLocked(rec *L7Record, ep *emittedPair, e *l7InEntry) {
+	delete(d.unconfirmed, rec)
+	setPairSource(rec, e)
+	if ep.abs >= d.l7Evicted {
+		if i := ep.abs - d.l7Evicted; i < uint64(len(d.l7Records)) {
+			setPairSource(&d.l7Records[i], e)
+		}
+	}
+	d.stats.FallbackPairsUnconfirmed--
+	d.stats.FallbackPairsCorrected++
 }
 
 // pruneResponsePairingLocked drops pending reads and ambiguous writes too old to
@@ -495,8 +580,8 @@ func (d *Decoder) pruneResponsePairingLocked(nowNs uint64) {
 			d.respReads[k] = reads
 		}
 	}
-	for k, w := range d.ambWrites {
-		if nowNs > w.tsNs && nowNs-w.tsNs > responsePairWindowNs {
+	for k, ws := range d.ambWrites {
+		if n := len(ws); n == 0 || (nowNs > ws[n-1].tsNs && nowNs-ws[n-1].tsNs > responsePairWindowNs) {
 			delete(d.ambWrites, k)
 		}
 	}
