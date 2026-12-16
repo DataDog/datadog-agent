@@ -88,24 +88,53 @@ func (ci *CertInfo) GetPeerDynamicTags() map[string]struct{} {
 		tags["tls_peer_chain_top_aki:"+ci.ChainTopAKI] = struct{}{}
 	}
 	if ci.Algorithms.KeyAlgorithm != "" {
-		tags["tls_peer_chain_algs:"+ci.chainAlgs()] = struct{}{}
+		tags[peerChainAlgsTag+ci.chainAlgs()] = struct{}{}
 	}
 
 	return tags
 }
 
+// peerChainAlgsTag names the tag holding chainAlgs
+const peerChainAlgsTag = "tls_peer_chain_algs:"
+
+// maxTagLength is the longest tag the backend keeps
+const maxTagLength = 200
+
 // chainAlgs describes the algorithms of the flight in one value, leaf first, with certificates
-// separated by slashes, such as ecdsa-p256_ecdsa-sha384/ecdsa-p384_sha256-rsa/rsa-2048_sha256-rsa
+// separated by slashes, such as ecdsa-p256_ecdsa-sha384/ecdsa-p384_sha256-rsa/rsa-2048_sha256-rsa.
+// A flight with more certificates than were kept, or than fit in one tag, ends with "more".
 func (ci *CertInfo) chainAlgs() string {
-	var b strings.Builder
-	b.WriteString(ci.Algorithms.chainToken())
+	tokens := make([]string, 0, 1+MaxChainCAs)
+	tokens = append(tokens, ci.Algorithms.chainToken())
 	for i := 0; i < ci.chainLen(); i++ {
-		b.WriteString("/")
-		b.WriteString(ci.Chain[i].chainToken())
+		tokens = append(tokens, ci.Chain[i].chainToken())
 	}
-	if int(ci.ChainDepth) > MaxChainCAs {
-		b.WriteString("/")
-		b.WriteString(chainAlgsTruncated)
+	truncated := int(ci.ChainDepth) > MaxChainCAs
+
+	limit := maxTagLength - len(peerChainAlgsTag)
+	length := len(tokens) - 1
+	for _, token := range tokens {
+		length += len(token)
 	}
-	return b.String()
+	if truncated {
+		length += len("/" + chainAlgsTruncated)
+	}
+	if length > limit {
+		// keep the first certificates that fit along with the marker
+		truncated = true
+		length = len(chainAlgsTruncated)
+		n := 0
+		for _, token := range tokens {
+			if length+len(token)+1 > limit {
+				break
+			}
+			length += len(token) + 1
+			n++
+		}
+		tokens = tokens[:n]
+	}
+	if truncated {
+		tokens = append(tokens, chainAlgsTruncated)
+	}
+	return strings.Join(tokens, "/")
 }

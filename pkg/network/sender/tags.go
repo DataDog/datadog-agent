@@ -158,6 +158,14 @@ func (d *directSender) addTags(builder *model.ConnectionBuilder, nc *network.Con
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
 	}
+	if nc.HasCertInfo() {
+		certInfo := nc.CertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, certInfo.GetDynamicTags())
+	}
+	if nc.HasPeerCertInfo() {
+		peerCertInfo := nc.PeerCertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
 
 	// nc points into the shared connections buffer, so the encoder tags are merged locally
 	tagIndexes, tagChecksum := formatTags(nc, nc.StaticTags|staticTags, tagsSet, dynamicTags)
@@ -181,6 +189,15 @@ func (d *directSender) addTags(builder *model.ConnectionBuilder, nc *network.Con
 		cache.conn[string(key)] = idx
 	}
 	builder.SetTagsIdx(idx)
+}
+
+// mergeTags adds src to dst, which may be nil; src is a map of its own, so it's taken as dst then
+func mergeTags(dst, src map[string]struct{}) map[string]struct{} {
+	if dst == nil {
+		return src
+	}
+	maps.Copy(dst, src)
+	return dst
 }
 
 func (d *directSender) connectionTagsIndex(pid uint32, reattributed bool, tagsStr []string, connectionsTagsEncoder model.TagEncoder) int32 {

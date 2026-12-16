@@ -5384,6 +5384,9 @@ type tlsCertTestCase struct {
 	// a flight of its own, with lateCertDepth certificates after it
 	lateCertSerial string
 	lateCertDepth  uint8
+	// idleCertFiles are DER certificates the server serializes after each request, outside any SSL
+	// call, on the thread that runs the next handshake
+	idleCertFiles []string
 	// expectNoCert means the connection must have no certificate
 	expectNoCert bool
 	expected     network.CertInfo
@@ -5544,8 +5547,8 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_ca_signature_algorithm:ecdsa-sha256",
 			},
 		},
-		// the intermediate can't be parsed: it keeps its position as an unknown entry, the root
-		// follows it, and neither changes the top AKI, since the root has none
+		// the intermediate can't be parsed: it keeps its position as an unknown entry and clears
+		// the top AKI, since its AKI is unknown, and the root, which has none, doesn't set it
 		"unparseable intermediate": {
 			serverAddr: "127.0.0.1:8012",
 			certFile:   "gentime-int-chain.crt",
@@ -5556,7 +5559,6 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				Validity:     leafValidity(t, "gentime-int-chain.crt"),
 				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
 				IssuerAKI:    "8f58049021207cb7e42200df7b964bf035137867",
-				ChainTopAKI:  "8f58049021207cb7e42200df7b964bf035137867",
 				ChainDepth:   2,
 				Chain: [network.MaxChainCAs]network.CertAlgorithms{
 					{},
@@ -5586,6 +5588,31 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			lateCertFiles:  []string{"late-p256.der"},
 			lateCertSerial: "1003",
 			expectNoCert:   true,
+		},
+		// after each request the server serializes an unparseable certificate outside any SSL call:
+		// that call must leave nothing behind for the next handshake's length-only i2d_X509 call on the
+		// same thread, which runs in the long-lived subtest
+		"certificate serialized between requests": {
+			serverAddr:    "127.0.0.1:8022",
+			certFile:      "example.com.crt",
+			keyFile:       "example.com.key",
+			idleCertFiles: []string{"late-gentime.der"},
+			expected: network.CertInfo{
+				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
+				Domain:       "example.com",
+				Validity: network.CertValidity{
+					NotBefore: time.Date(2025, time.October, 2, 18, 5, 2, 0, time.UTC),
+					NotAfter:  time.Date(2026, time.November, 6, 18, 5, 2, 0, time.UTC),
+				},
+				Algorithms:  network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "sha256-rsa"},
+				IssuerAKI:   "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+				ChainTopAKI: "e40fc638a8bdda66661fe7d5e28493c0e90d2064",
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:sha256-rsa",
+			},
 		},
 		// leaf, intermediate, and a root without an AKI: the top AKI stays the intermediate's
 		"root without aki": {
@@ -5716,32 +5743,33 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			},
 		},
 		// after sending its chain, the server serializes its own leaf again in the same handshake
-		// call: that flight has the same ID and no chain, and must not replace the stored chain
+		// call: that flight has the same ID and no chain, and must not replace the stored chain. No other
+		// case uses this leaf, so the stored chain can only come from this case's handshake
 		"leaf serialized again after the flight": {
 			serverAddr:    "127.0.0.1:8015",
-			certFile:      "deep-chain.crt",
-			keyFile:       "deep-chain.key",
-			lateCertFiles: []string{"late-deep-leaf.der"},
+			certFile:      "again-chain.crt",
+			keyFile:       "again-chain.key",
+			lateCertFiles: []string{"late-again-leaf.der"},
 			expected: network.CertInfo{
-				SerialNumber: "0a03",
-				Domain:       "chain.example.com",
-				Validity:     leafValidity(t, "deep-chain.crt"),
-				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
-				IssuerAKI:    "f3ef08af3ebd0b21b279686831b2edb83dac02df",
-				ChainTopAKI:  "0d06223037d3e1380687c36b4afd2f25241f8f67",
+				SerialNumber: "1403",
+				Domain:       "again.example.com",
+				Validity:     leafValidity(t, "again-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "rsa", KeySize: 2048, SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "9cf64efad071adc82033cf5de2687e491d2b6e8c",
+				ChainTopAKI:  "e601ae67b644683228e19f7f3ed18d0277ac772d",
 				ChainDepth:   2,
 				Chain: [network.MaxChainCAs]network.CertAlgorithms{
-					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "sha256-rsa-pss"},
-					{KeyAlgorithm: "rsa", KeySize: 3072, SignatureAlgorithm: "sha384-rsa"},
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
 				},
 			},
 			tags: []string{
-				"tls_cert_key_algorithm:ecdsa",
-				"tls_cert_curve:p256",
-				"tls_cert_signature_algorithm:ecdsa-sha384",
+				"tls_cert_key_algorithm:rsa",
+				"tls_cert_key_size:2048",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
 				"tls_ca_key_algorithm:ecdsa",
-				"tls_ca_curve:p384",
-				"tls_ca_signature_algorithm:sha256-rsa-pss",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
 			},
 		},
 		// two leaves, both CA:FALSE, then their intermediate: the chain is taken in wire order, so
@@ -5812,6 +5840,13 @@ func startTLSCertServer(t *testing.T, tc tlsCertTestCase) {
 			paths = append(paths, certTestdataPath(t, f))
 		}
 		opts.LateCertPath = strings.Join(paths, ",")
+	}
+	if len(tc.idleCertFiles) > 0 {
+		var paths []string
+		for _, f := range tc.idleCertFiles {
+			paths = append(paths, certTestdataPath(t, f))
+		}
+		opts.IdleCertPath = strings.Join(paths, ",")
 	}
 	cmd := usmtestutil.HTTPPythonServer(t, tc.serverAddr, opts)
 
@@ -5924,8 +5959,9 @@ func (s *TracerSuite) TestTLSCertParsing() {
 	}
 
 	// One tracer for all cases, and one server per case for both connection kinds: starting them
-	// is most of each case's time. Cases use distinct ports, and late certificates that are checked
-	// in ssl_cert_info aren't any other case's leaf, so cases don't see each other's state.
+	// is most of each case's time. Cases share ssl_cert_info, so each case uses its own port, and
+	// any certificate a case checks by ID there, a leaf serialized again or a late flight, belongs to
+	// no other case.
 	tr := setupTracer(t, cfg)
 	for name, tc := range tlsCertTestCases(t) {
 		t.Run(name, func(t *testing.T) {

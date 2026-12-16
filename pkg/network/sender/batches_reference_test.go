@@ -194,6 +194,14 @@ func (d *directSender) addTagsReference(builder *model.ConnectionBuilder, nc *ne
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
 	}
+	if nc.HasCertInfo() {
+		certInfo := nc.CertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, certInfo.GetDynamicTags())
+	}
+	if nc.HasPeerCertInfo() {
+		peerCertInfo := nc.PeerCertInfo.Value()
+		dynamicTags = mergeTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
+	}
 
 	// nc points into the shared connections buffer, so the encoder tags are merged locally
 	tagIndexes, tagChecksum := formatTags(nc, nc.StaticTags|staticTags, tagsSet, dynamicTags)

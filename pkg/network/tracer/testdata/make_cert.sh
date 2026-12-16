@@ -107,6 +107,15 @@ mv twoleaf-a.key two-leaf-chain.key
 cat twoleaf-a.crt twoleaf-b.crt twoleaf-int.crt > two-leaf-chain.crt
 rm twoleaf-root.* twoleaf-int.* twoleaf-a.crt twoleaf-b.*
 
+# leaf, intermediate, and root of the case that serializes its leaf again after the flight; no other
+# case uses this leaf, so only that case stores a flight under its ID
+issue again-root "/CN=Example Again Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1401 "$CA_EXT"
+issue again-int "/CN=Example Again Int" "ec -pkeyopt ec_paramgen_curve:P-256" again-root -sha384 0x1402 "$CA_EXT"
+issue again-leaf "/CN=again.example.com" rsa:2048 again-int -sha256 0x1403 "$(leaf_ext again.example.com)"
+mv again-leaf.key again-chain.key
+cat again-leaf.crt again-int.crt again-root.crt > again-chain.crt
+rm again-root.* again-int.* again-leaf.crt
+
 # CA that issues the client certificate of the mTLS test
 issue mtls-client-ca "/CN=Example mTLS Client CA" "ec -pkeyopt ec_paramgen_curve:P-256" self -sha256 0x0e01 "$CA_EXT"
 issue mtls-client "/CN=client.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" mtls-client-ca -sha256 0x0e02 \
@@ -118,8 +127,8 @@ rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf
 
 # certificates the server serializes after its own: late-v1.der is the v1 certificate of the
 # parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-gentime.der
-# has a GeneralizedTime notAfter, which the parser rejects, late-deep-leaf.der is the leaf of
-# deep-chain.crt, and late-chain-leaf.der and late-chain-int.der are the second leaf and the
+# has a GeneralizedTime notAfter, which the parser rejects, late-again-leaf.der is the leaf of
+# again-chain.crt, and late-chain-leaf.der and late-chain-int.der are the second leaf and the
 # intermediate of two-leaf-chain.crt, which no case uses as its server's leaf, and late-p256.der is
 # the P-256 certificate of the parser tests, which no other case uses
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout late.key -subj "/CN=late.example" -out late.csr
@@ -128,7 +137,7 @@ openssl x509 -req -in late.csr -key late.key -set_serial 0x1010 -sha256 -not_bef
   -not_after 20510101000000Z -extfile late.ext -outform DER -out late-gentime.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/v1.der late-v1.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/p256.der late-p256.der
-openssl x509 -in deep-chain.crt -outform DER -out late-deep-leaf.der
+openssl x509 -in again-chain.crt -outform DER -out late-again-leaf.der
 openssl crl2pkcs7 -nocrl -certfile two-leaf-chain.crt | openssl pkcs7 -print_certs > two-leaf-chain.pem
 awk '/BEGIN/{c++} c==2' two-leaf-chain.pem | openssl x509 -outform DER -out late-chain-leaf.der
 awk '/BEGIN/{c++} c==3' two-leaf-chain.pem | openssl x509 -outform DER -out late-chain-int.der

@@ -94,8 +94,10 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     bool failed = parse_cert(data, cert);
     if (failed) {
         log_debug("SSL_add_cert failed to parse the cert");
-        // keep the certificate's position in the flight, without any of its fields
+        // keep the certificate's position in the flight, without any of its fields; its AKI is
+        // unknown, so it clears the top AKI rather than leaving a lower certificate's
         bpf_memset(cert, 0, sizeof(*cert));
+        cert->aki_uncaptured = 1;
     }
 
     ssl_handshake_key_t key = ssl_handshake_key(ssl_ctx, side);
@@ -153,7 +155,9 @@ int BPF_BYPASSABLE_UPROBE(uprobe__i2d_X509) {
 
     __u8 **out = (__u8**)PT_REGS_PARM2(ctx);
     if (!out) {
-        // they're just testing the length of the cert by passing in a null pointer, skip
+        // they're just testing the length of the cert by passing in a null pointer, skip. Drop
+        // any args an earlier call on this thread left, so this call's return doesn't use them.
+        bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
         return 0;
     }
     log_debug("uprobe/i2d_X509: pid=%u tgid=%u", PID_FROM(pid_tgid), TGID_FROM(pid_tgid));
@@ -167,6 +171,7 @@ int BPF_BYPASSABLE_UPROBE(uprobe__i2d_X509) {
     int err = bpf_probe_read_user_with_telemetry(&out_deref, sizeof(u8*), out);
     if (err) {
         log_debug("i2d_X509 failed to read *out at %p: %d", out, err);
+        bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
         return 0;
     }
 
@@ -184,14 +189,18 @@ SEC("uretprobe/i2d_X509")
 int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
 
+    // the args belong to this call only: take them and delete them before any early return, so a
+    // later call on the thread can't read them
+    i2d_X509_args_t* args_val = bpf_map_lookup_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
+    if (!args_val) {
+        return 0;
+    }
+    i2d_X509_args_t args = *args_val;
+    bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
+
     int data_len = (int)PT_REGS_RC(ctx);
     if (data_len < 0) {
         log_debug("uretprobe/i2d_X509: i2d_X509 failed with err=%d", data_len);
-        return 0;
-    }
-
-    i2d_X509_args_t* args = bpf_map_lookup_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
-    if (!args) {
         return 0;
     }
     log_debug("uretprobe/i2d_X509: pid=%u tgid=%u data_len=%d", PID_FROM(pid_tgid), TGID_FROM(pid_tgid), data_len);
@@ -202,8 +211,8 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
         return 0;
     }
 
-    __u8 **out = args->out;
-    __u8 *out_deref = args->out_deref;
+    __u8 **out = args.out;
+    __u8 *out_deref = args.out_deref;
     if (!out_deref) {
         int err = bpf_probe_read_user(&out_deref, sizeof(u8*), out);
         if (err) {
@@ -211,8 +220,6 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
             return 0;
         }
     }
-
-    bpf_map_delete_elem(&ssl_certs_i2d_X509_args, &pid_tgid);
 
     data_t data = { out_deref, out_deref + data_len };
     SSL_add_cert(*ssl_ctx_mapval, CERT_SIDE_LOCAL, data);

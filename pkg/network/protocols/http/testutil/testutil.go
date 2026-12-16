@@ -49,6 +49,9 @@ type Options struct {
 	// HandshakeInRead makes the Python TLS server complete the handshake inside its first SSL_read
 	// instead of on accept
 	HandshakeInRead bool
+	// IdleCertPath makes the Python TLS server serialize these DER certificates (comma-separated
+	// paths) with i2d_X509 after each request, outside any SSL call
+	IdleCertPath string
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

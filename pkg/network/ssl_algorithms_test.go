@@ -7,6 +7,7 @@ package network
 
 import (
 	"encoding/asn1"
+	"strings"
 	"testing"
 	"time"
 
@@ -375,4 +376,26 @@ func TestChainAlgsTagIsValid(t *testing.T) {
 	}
 	// tag values keep alphanumerics, underscores, minuses, colons, periods and slashes
 	assert.Regexp(t, `^[a-z0-9_\-:./]+$`, ci.chainAlgs())
+}
+
+func TestChainAlgsTagFitsTagLimit(t *testing.T) {
+	composite := CertAlgorithms{KeyAlgorithm: "mldsa65-ecdsa-brainpoolp256r1", SignatureAlgorithm: "mldsa65-ecdsa-brainpoolp256r1"}
+	token := composite.chainToken()
+	for _, depth := range []uint8{MaxChainCAs, MaxChainCAs + 1} {
+		ci := CertInfo{
+			Algorithms: composite,
+			ChainDepth: depth,
+			Chain:      [MaxChainCAs]CertAlgorithms{composite, composite, composite},
+		}
+		value := ci.chainAlgs()
+		assert.LessOrEqual(t, len(peerChainAlgsTag+value), maxTagLength)
+		// the certificates that fit are kept whole, in order, before the marker
+		assert.Equal(t, token+"/"+token+"/"+chainAlgsTruncated, value)
+		assert.Contains(t, ci.GetPeerDynamicTags(), peerChainAlgsTag+value)
+	}
+
+	t.Run("leaf longer than the limit", func(t *testing.T) {
+		ci := CertInfo{Algorithms: CertAlgorithms{KeyAlgorithm: "oid-" + strings.Repeat("1.", 100) + "1", SignatureAlgorithm: "sha256-rsa"}}
+		assert.Equal(t, chainAlgsTruncated, ci.chainAlgs())
+	})
 }

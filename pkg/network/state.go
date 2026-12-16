@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"unique"
 
 	"go4.org/intern"
 
@@ -1141,6 +1142,13 @@ func (a *connectionAggregator) canAggregateProtocolStack(p1, p2 protocols.Stack)
 	return p1.IsUnknown() || p2.IsUnknown() || p1 == p2
 }
 
+// canAggregateCert keeps connections with different certificates apart, so an aggregated
+// connection never reports a certificate another of its connections didn't use
+func canAggregateCert(c1, c2 unique.Handle[CertInfo]) bool {
+	none := unique.Handle[CertInfo]{}
+	return c1 == none || c2 == none || c1 == c2
+}
+
 // canAggregateTLSTags keeps connections with different TLS tags apart, so an aggregated connection never reports
 // a version from one connection and a cipher suite from another.
 func (a *connectionAggregator) canAggregateTLSTags(t1, t2 tls.Tags) bool {
@@ -1172,6 +1180,7 @@ func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.
 //   - the other connection's protocol stack is unknown
 //   - the other connection's protocol stack is not unknown AND equal
 //   - the TLS tags of either connection are empty OR equal
+//   - the certificates of either connection, on each side, are empty OR equal
 func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	key, sportRolledUp, dportRolledUp := a.key(c)
 
@@ -1194,7 +1203,9 @@ func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	for _, aggrConn := range aggrConns {
 		if !a.canAggregateIPTranslation(aggrConn.IPTranslation, c.IPTranslation, sportRolledUp, dportRolledUp) ||
 			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) ||
-			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) {
+			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) ||
+			!canAggregateCert(aggrConn.CertInfo, c.CertInfo) ||
+			!canAggregateCert(aggrConn.PeerCertInfo, c.PeerCertInfo) {
 			continue
 		}
 
@@ -1247,6 +1258,12 @@ func (ac *aggregateConnection) merge(c *ConnectionStats) {
 
 	ac.ProtocolStack.MergeWith(c.ProtocolStack)
 	ac.TLSTags.MergeWith(c.TLSTags)
+	if !ac.HasCertInfo() {
+		ac.CertInfo = c.CertInfo
+	}
+	if !ac.HasPeerCertInfo() {
+		ac.PeerCertInfo = c.PeerCertInfo
+	}
 
 	if ac.DNSStats == nil {
 		ac.DNSStats = c.DNSStats

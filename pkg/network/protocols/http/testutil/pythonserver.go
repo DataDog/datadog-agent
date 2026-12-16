@@ -38,6 +38,39 @@ const (
 
 YES = ('true', '1', 't', 'y', 'yes')
 
+crypto = None
+# keeps i2d_X509 output pointers alive, so a stale pointer to one still points at a certificate
+serialized = []
+
+def load_certs(paths):
+    global crypto
+    import ctypes
+    if crypto is None:
+        crypto = ctypes.CDLL(next(l.split()[-1] for l in open('/proc/self/maps') if 'libcrypto' in l))
+        crypto.d2i_X509.restype = ctypes.c_void_p
+        crypto.d2i_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_long]
+        crypto.i2d_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    certs = []
+    for path in paths.split(','):
+        der = open(path, 'rb').read()
+        der_buf = ctypes.create_string_buffer(der, len(der))
+        der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
+        cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
+        if not cert:
+            raise ValueError('cannot load ' + path)
+        certs.append(cert)
+    return certs
+
+def serialize_certs(certs):
+    import ctypes
+    for cert in certs:
+        out = ctypes.c_void_p()
+        crypto.i2d_X509(cert, ctypes.byref(out))
+        serialized.append(out)
+
+# certificates serialized after each request, outside any SSL call
+idle_certs = load_certs(sys.argv[5]) if len(sys.argv) >= 6 and sys.argv[5] else []
+
 class RequestHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     daemon_threads = True
@@ -52,6 +85,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', '0')
         self.send_header('Connection', 'keep-alive')
         self.end_headers()
+        serialize_certs(idle_certs)
 
 server_address = ('%s', %s)
 httpd = http.server.HTTPServer(server_address, RequestHandler)
@@ -63,26 +97,11 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
         context.verify_mode = ssl.CERT_REQUIRED
         context.load_verify_locations(cafile=sys.argv[2])
     if len(sys.argv) >= 4 and sys.argv[3]:
-        import ctypes
-        crypto = ctypes.CDLL(next(l.split()[-1] for l in open('/proc/self/maps') if 'libcrypto' in l))
-        crypto.d2i_X509.restype = ctypes.c_void_p
-        crypto.d2i_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_long]
-        crypto.i2d_X509.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-        late_certs = []
-        for path in sys.argv[3].split(','):
-            der = open(path, 'rb').read()
-            der_buf = ctypes.create_string_buffer(der, len(der))
-            der_ptr = ctypes.c_void_p(ctypes.addressof(der_buf))
-            late_cert = crypto.d2i_X509(None, ctypes.byref(der_ptr), len(der))
-            if not late_cert:
-                raise ValueError('cannot load ' + path)
-            late_certs.append(late_cert)
+        late_certs = load_certs(sys.argv[3])
         def serialize_late_cert(conn, direction, version, content_type, msg_type, data):
             # handshake message 20 is Finished
             if direction == 'read' and int(content_type) == 22 and int(msg_type) == 20:
-                for late_cert in late_certs:
-                    out = ctypes.c_void_p()
-                    crypto.i2d_X509(late_cert, ctypes.byref(out))
+                serialize_certs(late_certs)
         context._msg_callback = serialize_late_cert
     # with the handshake left to the first read, it completes inside SSL_read
     handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)
@@ -113,7 +132,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead))
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

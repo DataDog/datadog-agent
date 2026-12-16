@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unique"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2531,6 +2532,63 @@ func TestConnectionRollupTLSTags(t *testing.T) {
 	assert.Equal(t, uint16(0), byTags[tls12].SPort)
 	assert.Equal(t, uint64(100), byTags[tls13ClientHelloOnly].Monotonic.SentBytes)
 	assert.Equal(t, uint16(50004), byTags[tls13ClientHelloOnly].SPort)
+}
+
+func TestConnectionRollupCertInfo(t *testing.T) {
+	certA := unique.Make(CertInfo{SerialNumber: "0a"})
+	certB := unique.Make(CertInfo{SerialNumber: "0b"})
+	peer := unique.Make(CertInfo{SerialNumber: "0c"})
+
+	conn := func(sport uint16, cookie StatCookie, cert, peerCert unique.Handle[CertInfo]) ConnectionStats {
+		return ConnectionStats{
+			ConnectionTuple: ConnectionTuple{
+				Source:    util.AddressFromString("10.0.0.1"),
+				SPort:     sport,
+				Dest:      util.AddressFromString("10.0.0.2"),
+				DPort:     443,
+				Family:    AFINET,
+				Type:      TCP,
+				Direction: OUTGOING,
+			},
+			SPortIsEphemeral: EphemeralTrue,
+			Monotonic:        StatCounters{SentBytes: 100, RecvBytes: 200},
+			CertInfo:         cert,
+			PeerCertInfo:     peerCert,
+			Cookie:           cookie,
+			Duration:         time.Second,
+			IsClosed:         true,
+		}
+	}
+
+	none := unique.Handle[CertInfo]{}
+	conns := []ConnectionStats{
+		// the first connection has no certificate: it takes the one of the connection merged into it
+		conn(50000, 1, none, none),
+		conn(50001, 2, certA, peer),
+		conn(50002, 3, certB, none),
+		conn(50003, 4, certA, none),
+	}
+
+	ns := newDefaultState()
+	ns.enableConnectionRollup = true
+	ns.RegisterClient("foo")
+	delta := ns.GetDelta("foo", 0, conns, nil, nil)
+
+	bySerial := make(map[string]ConnectionStats)
+	for _, c := range delta.Conns {
+		require.True(t, c.HasCertInfo(), "connections: %v", delta.Conns)
+		serial := c.CertInfo.Value().SerialNumber
+		_, dup := bySerial[serial]
+		require.False(t, dup, "two aggregated connections with certificate %s", serial)
+		bySerial[serial] = c
+	}
+	require.Len(t, bySerial, 2, "connections: %v", delta.Conns)
+
+	assert.Equal(t, uint64(300), bySerial["0a"].Monotonic.SentBytes)
+	assert.Equal(t, peer, bySerial["0a"].PeerCertInfo)
+	assert.Equal(t, uint64(100), bySerial["0b"].Monotonic.SentBytes)
+	assert.Equal(t, uint16(50002), bySerial["0b"].SPort)
+	assert.False(t, bySerial["0b"].HasPeerCertInfo())
 }
 
 func TestFilterConnections(t *testing.T) {
