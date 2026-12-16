@@ -16,7 +16,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
@@ -391,19 +390,9 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 		UnattributedActivity: activity_tree.UnattributedActivityToProto(p.ActivityTree),
 	}
 
-	var syscallsByImageTagID map[uint64][]uint32
-	if p.observedRollups {
-		syscallsByImageTagID = p.ActivityTree.SyscallsByImageTagID()
-	}
-
 	for key, ctx := range p.versionContexts {
+		// the syscalls of a version are recorded on insertion, and only grow
 		syscalls := ctx.Syscalls
-		if p.observedRollups {
-			// the syscalls of a version only grow: the ones of its syscall nodes are recorded on insertion, the
-			// union also covers the trees of profiles persisted before the recording
-			imageTagID := p.ActivityTree.GetImageTagID(key)
-			syscalls = sortedUnion(ctx.Syscalls, syscallsByImageTagID[imageTagID])
-		}
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
@@ -442,10 +431,6 @@ func (p *Profile) EncodeSecurityProfileProtobuf() (*bytes.Buffer, error) {
 	return bytes.NewBuffer(raw), nil
 }
 
-// wallClockFloorNano is the year 2000 in nanoseconds since the epoch: a first or last seen below it can't be a wall
-// clock time, it was taken from the monotonic clock.
-var wallClockFloorNano = uint64(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
-
 // protoToSecurityProfile converts a SecurityProfile protobuf object to a Profile
 func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	if input == nil {
@@ -480,30 +465,6 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	activity_tree.ProtoDecodeActivityTree(output.ActivityTree, input.Tree)
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(output.ActivityTree, input.UnattributedActivity)
-
-	if output.observedRollups {
-		output.rebuildMonotonicVersionSeen()
-	}
-}
-
-// rebuildMonotonicVersionSeen fixes the versions of a security profile written before they used the wall clock: their
-// first and last seen were taken from the monotonic clock, while their nodes already hold wall clock times. Both are
-// rebuilt from the earliest first seen and the latest last seen of the version across the decoded nodes, so that the
-// header covers its nodes from the load on. A version without any node is reset to 0, and goes first on an eviction.
-func (p *Profile) rebuildMonotonicVersionSeen() {
-	var ranges map[uint64]activity_tree.SeenRange
-	for imageTag, ctx := range p.versionContexts {
-		if ctx.FirstSeenNano >= wallClockFloorNano && ctx.LastSeenNano >= wallClockFloorNano {
-			continue
-		}
-		if ranges == nil {
-			ranges = p.ActivityTree.SeenRangeByImageTagID()
-		}
-		ctx.FirstSeenNano, ctx.LastSeenNano = 0, 0
-		if r, ok := ranges[p.ActivityTree.GetImageTagID(imageTag)]; ok && r.FirstSeen > 0 && r.LastSeen > 0 {
-			ctx.FirstSeenNano, ctx.LastSeenNano = uint64(r.FirstSeen), uint64(r.LastSeen)
-		}
-	}
 }
 
 // ShortImageFromProto returns the first short_image found in the version contexts of a protobuf profile
@@ -558,13 +519,4 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 	protoToSecurityProfile(p, inter)
 
 	return nil
-}
-
-// sortedUnion returns the sorted union of two lists of syscalls, each syscall once
-func sortedUnion(a, b []uint32) []uint32 {
-	out := make([]uint32, 0, len(a)+len(b))
-	out = append(out, a...)
-	out = append(out, b...)
-	slices.Sort(out)
-	return slices.Compact(out)
 }
