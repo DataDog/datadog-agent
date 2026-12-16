@@ -19,7 +19,7 @@ go_library(
 dd_agent_go_test(
     name = "lifecycleevents_test",
     srcs = ["lifecycleevents_test.go"],
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/*"]),
     embed = [":lifecycleevents"],
     deps = [
         "//comp/forwarder/eventplatform/def",

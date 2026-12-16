@@ -24,7 +24,7 @@ dd_agent_go_test(
         "dcv_poll_test.go",
         "workspaces_test.go",
     ],
-    data = glob(["testdata/**"]),
+    data = glob(["testdata/*"]),
     embed = [":workspaces"],
     deps = [
         "//comp/forwarder/eventplatform/def",

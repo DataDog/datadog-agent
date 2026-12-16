@@ -45,7 +45,7 @@ type resumeBookmark struct {
 
 func (b resumeBookmark) Load() (string, error) {
 	data, err := b.cacheBookmark.Load()
-	if err != nil {
+	if err != nil || (data == "" && persistentcache.Exists(bookmarkKey)) {
 		b.onFailure()
 	}
 	return data, err
