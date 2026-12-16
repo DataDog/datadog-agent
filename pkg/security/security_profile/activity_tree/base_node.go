@@ -228,7 +228,9 @@ func (b *NodeBase) GetLastAnomalySentForImageTag(imageTagID uint64) (time.Time, 
 	last := b.lastAnomalySent
 	for _, entry := range b.seen {
 		if entry.id == imageTagID {
+			// an image tag has at most one seen entry
 			last = max(last, entry.lastAnomalySent)
+			break
 		}
 	}
 	return nanosToTime(last)
