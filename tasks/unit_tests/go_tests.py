@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from invoke.context import Context
 
 from tasks.gotest import (
+    WINDOWS_MAX_PACKAGES_NUMBER,
     _minimize_bazel_patterns,
     _target_to_bazel_pattern,
     find_impacted_packages,
@@ -127,6 +128,25 @@ class TestGetModifiedPackages(unittest.TestCase):
         modules = get_modified_packages(Context())
 
         self.assertEqual(modules, [])
+
+    def test_large_modified_package_set_falls_back_to_recursive_targets(self):
+        modified_files = [f"pkg/package_{i}/file.go" for i in range(WINDOWS_MAX_PACKAGES_NUMBER)]
+        root_module = GoModule(
+            ".", test_targets=["./pkg", "./cmd", "./comp"], lint_targets=["./pkg", "./cmd", "./comp"]
+        )
+
+        with (
+            patch("tasks.gotest.get_go_modified_files", return_value=modified_files),
+            patch("tasks.gotest.get_go_module", return_value="."),
+            patch("tasks.gotest.get_module_by_path", return_value=root_module),
+            patch("tasks.gotest.get_default_modules", return_value={".": root_module}),
+            patch("tasks.gotest.os.path.exists", return_value=True),
+        ):
+            modules = get_modified_packages(Context())
+
+        expected_targets = ["./pkg/...", "./cmd/...", "./comp/..."]
+        self.assertEqual(modules[0].test_targets, expected_targets)
+        self.assertEqual(modules[0].lint_targets, expected_targets)
 
 
 class TestGetGoModifiedFiles(unittest.TestCase):

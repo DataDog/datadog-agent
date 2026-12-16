@@ -76,6 +76,11 @@ def build_standard_lib(
     ctx.run(cmd.format(**args), env=env)  # with `warn=True`, errors went unnoticed
 
 
+def _recursive_targets(targets: list[str]) -> list[str]:
+    """Make each target explicitly recursive for use with non-recursive package selection."""
+    return [target if target.endswith("/...") else f"{target.rstrip('/')}/..." for target in targets]
+
+
 def _target_to_bazel_pattern(target: str, recursive=True) -> str:
     """Convert a Go test target path to a Bazel target pattern.
 
@@ -643,8 +648,8 @@ def get_modified_packages(ctx, build_tags=None, lint=False) -> list[GoModule]:
             len(cleaned_targets) >= WINDOWS_MAX_PACKAGES_NUMBER
         ):  # With more packages we can reach the limit of the command line length on Windows
             default_module = default_modules[str(module)]
-            modules_to_test[module].test_targets = default_module.test_targets
-            modules_to_test[module].lint_targets = default_module.lint_targets
+            modules_to_test[module].test_targets = _recursive_targets(default_module.test_targets)
+            modules_to_test[module].lint_targets = _recursive_targets(default_module.lint_targets)
 
     if not modules_to_test:
         print("No modules to test")
