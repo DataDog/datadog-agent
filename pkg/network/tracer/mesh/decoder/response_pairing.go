@@ -232,9 +232,11 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 		}
 		rest := otherMatch(prev, m.rec)
 		d.settleMatchLocked(m)
-		// An earlier ambiguous write between this read and one other, for a request
-		// that went upstream, is now settled by elimination.
-		if rest != nil && prev.in != in && writesWentUpstream(rest.e, m.e) {
+		// An earlier ambiguous write between this read and one other is now settled
+		// by elimination, if its request went upstream (a local reply's did not).
+		// This write's own match is unique, so its request may be one no fallback
+		// pick took.
+		if rest != nil && prev.in != in && rest.e != m.e && rest.e.owner != nil {
 			delete(d.ambWrites, k)
 			removeReadResponse(rest.rr, rest.rec)
 			d.settleMatchLocked(*rest)

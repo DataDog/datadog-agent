@@ -1156,3 +1156,30 @@ func TestResponsePairingChunkedNotNotedTwice(t *testing.T) {
 	}
 	assert.Equal(t, 1, n)
 }
+
+// A delayed request X (started 80 ms earlier) and two prompt requests Y and Z: A (Y's)
+// takes X, B (Z's) takes Y. Y's write matches both reads; Z's write then matches only
+// B. Z's entry was never taken (still live), but elimination only needs the earlier
+// ambiguous write's request to have gone upstream, so A is settled on Y, and X's own
+// outbound pairs with the released X.
+func TestResponsePairingEliminationWithLiveEntry(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+80*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+80*ms+500*us, rpReq)) // Y's, takes X
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+81*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+81*ms+500*us, rpReq)) // Z's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+83*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+83*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+83*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+83*ms+300*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+180*ms, rpReq)) // X's, after the delay
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+182*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+182*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 300*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, rpSrcZ, src[rpDestB])
+	assert.Equal(t, leg1SrcX, src[rpDestC])
+}
