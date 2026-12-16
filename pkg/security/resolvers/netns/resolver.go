@@ -466,7 +466,7 @@ func (nr *Resolver) flushNetworkNamespaceResources(netns *NetworkNamespace) {
 	if netns.hasValidHandle() {
 		err = netns.close()
 		if err != nil {
-			seclog.Warnf("could not close file [%s]: %s", netns.handle.Name(), err)
+			seclog.Warnf("could not close network namespace handle: %s", err)
 		}
 	}
 

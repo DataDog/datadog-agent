@@ -5,6 +5,7 @@ go_library(
     name = "bundles",
     srcs = [
         "registry.go",
+        "registry_common.go",
         "registry_deps.go",
         "registry_kubeapiserver.go",
     ],

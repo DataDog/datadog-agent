@@ -119,7 +119,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	prometheus.NewDesc(connTracerModuleName+"__tls_hello_malformed", "Counter measuring the number of TLS hellos with inconsistent length fields", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_before_server_hello", "Counter measuring the number of fatal TLS alerts seen before a ServerHello, i.e. rejected handshakes", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_alert_after_server_hello", "Counter measuring the number of plaintext fatal TLS alerts seen after a ServerHello, such as a rejected client certificate", nil, nil),
-	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS client hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
+	prometheus.NewDesc(connTracerModuleName+"__tls_hello_continued", "Counter measuring the number of TLS Client/Server Hellos whose parse continued in a later segment; the outcome is counted once it ends", nil, nil),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "ongoing_connect_pid_cleaned", []string{}, "Counter measuring the number of tcp_ongoing_connect_pid entries cleaned in userspace"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),

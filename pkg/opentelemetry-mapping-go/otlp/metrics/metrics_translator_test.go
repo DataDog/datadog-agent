@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -2879,4 +2880,216 @@ func TestMapExponentialHistogramZeroCountOnlyAtMinimumScale(t *testing.T) {
 
 	require.Len(t, consumer.sketches, 1)
 	assert.Equal(t, int64(5), consumer.sketches[0].basic.Cnt)
+}
+
+func appendCumulativeSum(ms pmetric.MetricSlice, name string, startTs, ts int, val float64, attrs map[string]string) {
+	m := ms.AppendEmpty()
+	m.SetName(name)
+	s := m.SetEmptySum()
+	s.SetIsMonotonic(true)
+	s.SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p := s.DataPoints().AppendEmpty()
+	for k, v := range attrs {
+		p.Attributes().PutStr(k, v)
+	}
+	p.SetStartTimestamp(seconds(startTs))
+	p.SetTimestamp(seconds(ts))
+	p.SetDoubleValue(val)
+}
+
+// appendCumulativeHistogram appends a histogram point whose count is the sum of buckets.
+func appendCumulativeHistogram(ms pmetric.MetricSlice, name string, startTs, ts int, attrs map[string]string, bounds []float64, buckets []uint64) pmetric.HistogramDataPoint {
+	m := ms.AppendEmpty()
+	m.SetName(name)
+	m.SetEmptyHistogram().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	p := m.Histogram().DataPoints().AppendEmpty()
+	for k, v := range attrs {
+		p.Attributes().PutStr(k, v)
+	}
+	p.SetStartTimestamp(seconds(startTs))
+	p.SetTimestamp(seconds(ts))
+	p.ExplicitBounds().FromRaw(bounds)
+	p.BucketCounts().FromRaw(buckets)
+	var count uint64
+	for _, b := range buckets {
+		count += b
+	}
+	p.SetCount(count)
+	return p
+}
+
+// mapTwoBatches maps the batches add builds for i = 0 and 1 and returns what the second one produced.
+func mapTwoBatches(t *testing.T, tr *defaultTranslator, add func(ms pmetric.MetricSlice, i int)) *mockFullConsumer {
+	var c *mockFullConsumer
+	for i := range 2 {
+		md := pmetric.NewMetrics()
+		add(md.ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics(), i)
+		c = &mockFullConsumer{}
+		require.NotPanics(t, func() {
+			_, err := tr.MapMetrics(t.Context(), md, c, nil)
+			require.NoError(t, err)
+		})
+	}
+	return c
+}
+
+func sketchNamed(t *testing.T, c *mockFullConsumer, name string) sketch {
+	for _, sk := range c.sketches {
+		if sk.name == name {
+			return sk
+		}
+	}
+	require.Failf(t, "missing sketch", "no sketch named %q", name)
+	return sketch{}
+}
+
+// A cumulative histogram "h" tracks its extrema under "h.min" and "h.max", which other metrics may also be named.
+func TestMapCumulativeHistogramExtremaNameShared(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	tests := []struct {
+		name   string
+		hAttrs map[string]string
+		add    func(ms pmetric.MetricSlice, i int)
+		check  func(t *testing.T, c *mockFullConsumer)
+	}{
+		{
+			name: "cumulative sum",
+			add: func(ms pmetric.MetricSlice, i int) {
+				appendCumulativeSum(ms, "h.min", startTs, startTs+1+i, float64(100+50*i), nil)
+				appendCumulativeSum(ms, "h.max", startTs, startTs+1+i, float64(200+70*i), nil)
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				var minVals, maxVals []float64
+				for _, m := range c.metrics {
+					switch m.name {
+					case "h.min":
+						minVals = append(minVals, m.value)
+					case "h.max":
+						maxVals = append(maxVals, m.value)
+					}
+				}
+				assert.Equal(t, []float64{50}, minVals)
+				assert.Equal(t, []float64{70}, maxVals)
+			},
+		},
+		{
+			name: "cumulative histogram",
+			// A bucketless histogram "h.min" keys its only bucket on these bound tags, so "h" needs them as
+			// attributes for its extrema to share that bucket's dimensions.
+			hAttrs: map[string]string{"lower_bound": "-inf", "upper_bound": "inf"},
+			add: func(ms pmetric.MetricSlice, i int) {
+				appendCumulativeHistogram(ms, "h.min", startTs, startTs+1+i, nil, nil, []uint64{uint64(10 + 5*i)}).SetSum(float64(10 + 5*i))
+				appendCumulativeHistogram(ms, "h.max", startTs, startTs+1+i, nil, nil, []uint64{uint64(20 + 7*i)}).SetSum(float64(20 + 7*i))
+			},
+			check: func(t *testing.T, c *mockFullConsumer) {
+				assert.Equal(t, int64(5), sketchNamed(t, c, "h.min").basic.Cnt)
+				assert.Equal(t, int64(7), sketchNamed(t, c, "h.max").basic.Cnt)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, histFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/histogram first %t", tt.name, histFirst), func(t *testing.T) {
+				c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+					if !histFirst {
+						tt.add(ms, i)
+					}
+					// Bounds [3, 7] with new observations outside (3, 7] distinguish cached extrema from bucket fallback.
+					if i == 0 {
+						p := appendCumulativeHistogram(ms, "h", startTs, startTs+1, tt.hAttrs, []float64{3, 7}, []uint64{0, 1, 0})
+						p.SetSum(5)
+						p.SetMin(5)
+						p.SetMax(5)
+					} else {
+						p := appendCumulativeHistogram(ms, "h", startTs, startTs+2, tt.hAttrs, []float64{3, 7}, []uint64{1, 1, 1})
+						p.SetSum(15)
+						p.SetMin(2)
+						p.SetMax(8)
+					}
+					if histFirst {
+						tt.add(ms, i)
+					}
+				})
+
+				tt.check(t, c)
+				sk := sketchNamed(t, c, "h")
+				assert.Equal(t, int64(2), sk.basic.Cnt)
+				assert.Equal(t, 2.0, sk.basic.Min)
+				assert.Equal(t, 8.0, sk.basic.Max)
+			})
+		}
+	}
+}
+
+func TestMapCumulativeCrossTypeCounterIsolation(t *testing.T) {
+	startTs := int(getProcessStartTime()) + 1
+	lb, ub := formatFloat(3), formatFloat(7)
+	bounds := map[string]string{"lower_bound": lb, "upper_bound": ub}
+	vals := func(c *mockFullConsumer, name string, wantBound bool) (out []float64) {
+		for _, m := range c.metrics {
+			if m.name != name {
+				continue
+			}
+			if wantBound && (!slices.Contains(m.tags, "lower_bound:"+lb) || !slices.Contains(m.tags, "upper_bound:"+ub)) {
+				continue
+			}
+			out = append(out, m.value)
+		}
+		return out
+	}
+
+	t.Run("sum, histogram, and summary", func(t *testing.T) {
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo.count", startTs, ts, float64(100+50*i), nil)
+			appendCumulativeSum(ms, "foo.sum", startTs, ts, float64(1000+700*i), nil)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, nil, []uint64{uint64(1 + 2*i)}).SetSum(float64(10 + 30*i))
+			sm := ms.AppendEmpty()
+			sm.SetName("foo")
+			sp := sm.SetEmptySummary().DataPoints().AppendEmpty()
+			sp.SetStartTimestamp(seconds(startTs))
+			sp.SetTimestamp(seconds(ts))
+			sp.SetCount(uint64(10 + 5*i))
+			sp.SetSum(float64(100 + 60*i))
+		})
+		assert.ElementsMatch(t, []float64{50, 2, 5}, vals(c, "foo.count", false))
+		assert.ElementsMatch(t, []float64{700, 30, 60}, vals(c, "foo.sum", false))
+	})
+
+	t.Run("sum and histogram sketch buckets", func(t *testing.T) {
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo", startTs, ts, float64(100+50*i), bounds)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+		})
+		assert.Equal(t, []float64{50}, vals(c, "foo", true))
+		assert.Equal(t, int64(3), sketchNamed(t, c, "foo").basic.Cnt)
+	})
+
+	t.Run("sum and histogram legacy buckets", func(t *testing.T) {
+		tr := newTranslatorWithOptions(t, WithHistogramMode(HistogramModeCounters), WithNumberMode(NumberModeCumulativeToDelta))
+		c := mapTwoBatches(t, tr, func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeSum(ms, "foo.bucket", startTs, ts, float64(100+50*i), bounds)
+			appendCumulativeHistogram(ms, "foo", startTs, ts, nil, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+		})
+		assert.ElementsMatch(t, []float64{50, 3}, vals(c, "foo.bucket", true))
+	})
+
+	t.Run("histogram count and histogram buckets", func(t *testing.T) {
+		// A bucketless histogram "foo.count" keys its only bucket on these bound tags, as does the count of a
+		// histogram "foo" carrying them as attributes.
+		infBounds := map[string]string{"lower_bound": "-inf", "upper_bound": "inf"}
+		c := mapTwoBatches(t, newTranslator(t, zap.NewNop()), func(ms pmetric.MetricSlice, i int) {
+			ts := startTs + 1 + i
+			appendCumulativeHistogram(ms, "foo", startTs, ts, infBounds, []float64{3, 7}, []uint64{0, uint64(1 + 3*i), 0}).SetSum(float64(5 + 15*i))
+			appendCumulativeHistogram(ms, "foo.count", startTs, ts, nil, nil, []uint64{uint64(100 + 50*i)}).SetSum(float64(100 + 50*i))
+		})
+		foo := sketchNamed(t, c, "foo")
+		assert.Equal(t, int64(3), foo.basic.Cnt)
+		assert.Equal(t, 15.0, foo.basic.Sum)
+		assert.Equal(t, int64(50), sketchNamed(t, c, "foo.count").basic.Cnt)
+		assert.Equal(t, []float64{3}, vals(c, "foo.count", false))
+	})
 }

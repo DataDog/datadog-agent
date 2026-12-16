@@ -1,6 +1,5 @@
 name: tls-verify-full
-# Client-cert user, verify-full against the test CA with an encrypted client key. The engine has
-# no TLS yet.
+# Client-cert user, verify-full against the test CA with an encrypted client key.
 scan_data:
   - sub_task_id: mysql-tls-verify-full
     connection:
@@ -32,7 +31,12 @@ expected:
     scanningSource:
       agent: {}
     scanResults:
-      - location:
+      - tableMatches:
+          - ruleId: e2e-owner-pattern
+            columnName: owner
+            countMatchedRows: 200
+            countMatches: 200
+        location:
           mysqlTable:
             databaseClusterName: e2e-cluster
             databaseInstanceName: e2e-instance
@@ -40,10 +44,12 @@ expected:
             databaseName: labdb
             schemaName: labdb
             tableName: accounts
-            scannedRowCount: 0
+            scannedRowCount: 200
+            scannedColumns:
+              - name: owner
+                dataType: varchar
         scanMetadata:
           scanTaskMetadata:
             taskId: e2e-datasec-mysql
             subTaskId: mysql-tls-verify-full
-            status: ERROR
-            failureReason: 'fetching sub task data: TLS not supported for mysql (ssl: VerifyFull)'
+            status: SUCCESS
