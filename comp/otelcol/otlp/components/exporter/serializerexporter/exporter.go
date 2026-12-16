@@ -364,10 +364,10 @@ func (e *Exporter) ConsumeMetrics(ctx context.Context, ld pmetric.Metrics) error
 	var wi workloadIdentity
 	if e.ipath == ddot && e.standalone {
 		// Workload identity is static for the life of the process (a Fargate
-		// task's ARN and an Azure Container Apps replica's identity never
-		// change), so detect it at most once rather than on every flush: the
-		// Fargate path performs a blocking call to the ECS Task Metadata
-		// Endpoint v4.
+		// task's ARN, or the identity of an Azure replica or a Cloud Run
+		// instance, never changes), so detect it at most once rather than on
+		// every flush: the Fargate and Cloud Run paths make blocking calls to
+		// the ECS Task Metadata Endpoint v4 and the GCP metadata server.
 		e.workloadIdentityOnce.Do(func() {
 			e.cachedWorkloadIdentity = detectWorkloadIdentity(ctx, e.params.Logger)
 		})

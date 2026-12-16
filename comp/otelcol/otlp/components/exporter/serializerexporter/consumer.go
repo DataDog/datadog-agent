@@ -578,9 +578,11 @@ func (c *serializerConsumer) ConsumeTagSet(metricSuffix string, tags []string) {
 // the tag value, so the billing host tag stays stable regardless of what
 // hostname OTel telemetry happens to report.
 //
-// On ECS Fargate or Azure Container Apps, wi identifies the workload and the
-// metric is tagged with the task ARN or container app identity instead of a
-// hostname, since those workloads have no host identity. Those variants are
+// On ECS Fargate, Azure Container Apps, Azure App Service (web or function app)
+// or Cloud Run (service or function), wi identifies the workload and the metric
+// is tagged with the workload's identity instead of a hostname, since those
+// workloads have no host identity. An incomplete identity falls back to the
+// host-attributed metric. Those variants are
 // deliberately emitted without consulting c.hosts: such a workload reports a
 // tag set rather than a host, so ConsumeHost is never called for it and
 // gating on c.hosts would suppress the metric entirely.
@@ -602,6 +604,10 @@ func (c *serializerConsumer) addRunningMetric(hostname string, wi workloadIdenti
 		workloadSerie = ddotFargateRunningMetric(wi.fargateTaskARN, timestamp, buildTags)
 	case wi.aca != nil:
 		workloadSerie = ddotAzureContainerAppsRunningMetric(wi.aca, timestamp, buildTags)
+	case wi.azureAppService != nil:
+		workloadSerie = ddotAzureAppServiceRunningMetric(wi.azureAppService, timestamp, buildTags)
+	case wi.gcpServerless != nil:
+		workloadSerie = ddotGCPServerlessRunningMetric(wi.gcpServerless, timestamp, buildTags)
 	}
 	if workloadSerie != nil {
 		c.series = append(c.series, workloadSerie)
@@ -668,6 +674,66 @@ func ddotAzureContainerAppsRunningMetric(aca *acaIdentity, timestamp float64, ta
 
 	return &metrics.Serie{
 		Name:   "otel.ddot_collector.metrics.running.azurecontainerapps",
+		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
+		MType:  metrics.APIGaugeType,
+		Tags:   tagset.CompositeTagsFromSlice(allTags),
+		Source: metrics.MetricSourceOpenTelemetryCollectorUnknown,
+	}
+}
+
+// ddotAzureAppServiceRunningMetric creates a built-in metric for an Azure App
+// Service web app (.azureappservices) or function app (.azurefunctions), tagged
+// with the app name, subscription ID and resource group. Tag keys match the
+// community DD exporter's otel.datadog_exporter.metrics.running.azureappservices
+// and .azurefunctions metrics. It returns nil unless all three are present.
+func ddotAzureAppServiceRunningMetric(app *azureAppServiceIdentity, timestamp float64, tags []string) *metrics.Serie {
+	if app.name == "" || app.subscriptionID == "" || app.resourceGroup == "" {
+		return nil
+	}
+
+	name := "otel.ddot_collector.metrics.running.azureappservices"
+	if app.isFunction {
+		name = "otel.ddot_collector.metrics.running.azurefunctions"
+	}
+	allTags := append([]string{
+		"name:" + app.name,
+		"subscription_id:" + app.subscriptionID,
+		"resource_group:" + app.resourceGroup,
+	}, tags...)
+
+	return &metrics.Serie{
+		Name:   name,
+		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
+		MType:  metrics.APIGaugeType,
+		Tags:   tagset.CompositeTagsFromSlice(allTags),
+		Source: metrics.MetricSourceOpenTelemetryCollectorUnknown,
+	}
+}
+
+// ddotGCPServerlessRunningMetric creates a built-in metric for a Cloud Run
+// service (.cloudrun) or Cloud Run function (.cloudrunfunctions) instance,
+// tagged with the instance ID, service name, project ID and location. Tag keys
+// match the community DD exporter's otel.datadog_exporter.metrics.running.cloudrun
+// and .cloudrunfunctions metrics, which also leave out the revision. It returns
+// nil unless all four are present.
+func ddotGCPServerlessRunningMetric(gcp *gcpServerlessIdentity, timestamp float64, tags []string) *metrics.Serie {
+	if gcp.instance == "" || gcp.serviceName == "" || gcp.projectID == "" || gcp.location == "" {
+		return nil
+	}
+
+	name := "otel.ddot_collector.metrics.running.cloudrun"
+	if gcp.isFunction {
+		name = "otel.ddot_collector.metrics.running.cloudrunfunctions"
+	}
+	allTags := append([]string{
+		"instance:" + gcp.instance,
+		"service_name:" + gcp.serviceName,
+		"project_id:" + gcp.projectID,
+		"location:" + gcp.location,
+	}, tags...)
+
+	return &metrics.Serie{
+		Name:   name,
 		Points: []metrics.Point{{Ts: timestamp, Value: 1.0}},
 		MType:  metrics.APIGaugeType,
 		Tags:   tagset.CompositeTagsFromSlice(allTags),

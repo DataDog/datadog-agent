@@ -8,6 +8,7 @@ package serializerexporter
 import (
 	"context"
 	"os"
+	"strings"
 
 	"go.uber.org/zap"
 )
@@ -27,6 +28,26 @@ const (
 	awsExecutionEnvEnvVar = "AWS_EXECUTION_ENV"
 )
 
+// Azure App Service env var names. The App Service platform sets them for web
+// apps and function apps alike; FUNCTIONS_WORKER_RUNTIME is set only for
+// function apps. They mirror pkg/trace/traceutil/azure.go and
+// cmd/serverless-init/cloudservice/appservice.go, redeclared locally for the
+// same module-boundary reason as the Container Apps names above.
+const (
+	websiteSiteNameEnvVar        = "WEBSITE_SITE_NAME"
+	websiteOwnerNameEnvVar       = "WEBSITE_OWNER_NAME"
+	websiteResourceGroupEnvVar   = "WEBSITE_RESOURCE_GROUP"
+	functionsWorkerRuntimeEnvVar = "FUNCTIONS_WORKER_RUNTIME"
+)
+
+// Cloud Run env var names, mirroring cmd/serverless-init/cloudservice/cloudrun.go.
+// Cloud Run sets K_SERVICE on services and on Cloud Run functions; it sets
+// FUNCTION_TARGET only on functions.
+const (
+	cloudRunServiceEnvVar        = "K_SERVICE"
+	cloudRunFunctionTargetEnvVar = "FUNCTION_TARGET"
+)
+
 // isECSFargate mirrors env.IsECSFargate. It is reimplemented here rather than
 // imported because pkg/config/env lives in the root datadog-agent module, which
 // this module (and its consumers, e.g. ddflareextension/impl) must not depend on.
@@ -39,14 +60,46 @@ func isAzureContainerApps() bool {
 	return exists
 }
 
+func isAzureAppService() bool {
+	_, exists := os.LookupEnv(websiteSiteNameEnvVar)
+	return exists
+}
+
+func isCloudRun() bool {
+	_, exists := os.LookupEnv(cloudRunServiceEnvVar)
+	return exists
+}
+
 // acaIdentity holds the Azure Container Apps identifying attributes read from
-// environment variables. name/subscriptionID/resourceGroup are the identity;
-// replica is optional metadata.
+// environment variables. All four are required: the running metric isn't
+// emitted for a partially-identified replica.
 type acaIdentity struct {
 	replica        string
 	name           string
 	subscriptionID string
 	resourceGroup  string
+}
+
+// azureAppServiceIdentity holds the Azure App Service identifying attributes
+// read from environment variables. isFunction distinguishes a function app from
+// a web app. name, subscriptionID and resourceGroup are all required.
+type azureAppServiceIdentity struct {
+	isFunction     bool
+	name           string
+	subscriptionID string
+	resourceGroup  string
+}
+
+// gcpServerlessIdentity holds the Cloud Run identifying attributes. serviceName
+// comes from the environment; instance, projectID and location come from the GCP
+// metadata server. isFunction distinguishes a Cloud Run function from a Cloud Run
+// service. All four identity fields are required.
+type gcpServerlessIdentity struct {
+	isFunction  bool
+	instance    string
+	serviceName string
+	projectID   string
+	location    string
 }
 
 // workloadIdentity identifies which (if any) workload environment otel-agent is
@@ -58,12 +111,19 @@ type workloadIdentity struct {
 	fargateTaskARN string
 	// aca is non-nil when otel-agent is running as an Azure Container Apps replica.
 	aca *acaIdentity
+	// azureAppService is non-nil when otel-agent is running in an Azure App
+	// Service web app or function app.
+	azureAppService *azureAppServiceIdentity
+	// gcpServerless is non-nil when otel-agent is running as a Cloud Run service
+	// or function instance and its metadata was fetched successfully.
+	gcpServerless *gcpServerlessIdentity
 }
 
-// detectWorkloadIdentity checks whether otel-agent is running on ECS Fargate or
-// Azure Container Apps. It performs a network call for ECS Fargate (the ECS Task
-// Metadata Endpoint v4), so it should be called at most once per metrics export
-// cycle, not per metric.
+// detectWorkloadIdentity checks whether otel-agent is running on ECS Fargate,
+// Azure Container Apps, Azure App Service (web or function app) or Cloud Run
+// (service or function). It makes a network call on ECS Fargate (the ECS Task
+// Metadata Endpoint v4) and on Cloud Run (the GCP metadata server), so the
+// caller detects it once and caches the result.
 func detectWorkloadIdentity(ctx context.Context, logger *zap.Logger) workloadIdentity {
 	switch {
 	case isECSFargate():
@@ -82,7 +142,50 @@ func detectWorkloadIdentity(ctx context.Context, logger *zap.Logger) workloadIde
 				resourceGroup:  os.Getenv(azureResourceGroupEnvVar),
 			},
 		}
+	case isAzureAppService():
+		return workloadIdentity{azureAppService: detectAzureAppServiceIdentity()}
+	case isCloudRun():
+		md, err := fetchGCPServerlessMetadata(ctx)
+		if err != nil {
+			logger.Warn("failed to fetch GCP metadata; falling back to host-based running metric", zap.Error(err))
+			return workloadIdentity{}
+		}
+		_, isFunction := os.LookupEnv(cloudRunFunctionTargetEnvVar)
+		return workloadIdentity{
+			gcpServerless: &gcpServerlessIdentity{
+				isFunction:  isFunction,
+				instance:    md.instanceID,
+				serviceName: os.Getenv(cloudRunServiceEnvVar),
+				projectID:   md.projectID,
+				location:    md.region,
+			},
+		}
 	default:
 		return workloadIdentity{}
+	}
+}
+
+// detectAzureAppServiceIdentity reads the App Service identity from the platform
+// env vars. The subscription ID is the part of WEBSITE_OWNER_NAME before the
+// "+", the same derivation pkg/trace/traceutil uses. DD_AZURE_SUBSCRIPTION_ID
+// and DD_AZURE_RESOURCE_GROUP fill in values the platform doesn't set.
+func detectAzureAppServiceIdentity() *azureAppServiceIdentity {
+	subscriptionID := ""
+	if owner, _, found := strings.Cut(os.Getenv(websiteOwnerNameEnvVar), "+"); found {
+		subscriptionID = owner
+	}
+	if subscriptionID == "" {
+		subscriptionID = os.Getenv(azureSubscriptionIDEnvVar)
+	}
+	resourceGroup := os.Getenv(websiteResourceGroupEnvVar)
+	if resourceGroup == "" {
+		resourceGroup = os.Getenv(azureResourceGroupEnvVar)
+	}
+	_, isFunction := os.LookupEnv(functionsWorkerRuntimeEnvVar)
+	return &azureAppServiceIdentity{
+		isFunction:     isFunction,
+		name:           os.Getenv(websiteSiteNameEnvVar),
+		subscriptionID: subscriptionID,
+		resourceGroup:  resourceGroup,
 	}
 }

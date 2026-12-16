@@ -26,6 +26,12 @@ func clearWorkloadIdentityEnv(t *testing.T) {
 		containerAppReplicaNameEnvVar,
 		azureSubscriptionIDEnvVar,
 		azureResourceGroupEnvVar,
+		websiteSiteNameEnvVar,
+		websiteOwnerNameEnvVar,
+		websiteResourceGroupEnvVar,
+		functionsWorkerRuntimeEnvVar,
+		cloudRunServiceEnvVar,
+		cloudRunFunctionTargetEnvVar,
 	} {
 		prev, existed := os.LookupEnv(envVar)
 		require.NoError(t, os.Unsetenv(envVar))
@@ -103,4 +109,118 @@ func TestDetectWorkloadIdentity_AzureContainerApps(t *testing.T) {
 
 	assert.Empty(t, wi.fargateTaskARN)
 	require.NotNil(t, wi.aca)
+}
+
+func TestDetectWorkloadIdentity_AzureAppService(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+
+	t.Setenv(websiteSiteNameEnvVar, "my-site")
+	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
+	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	assert.Nil(t, wi.aca)
+	assert.Nil(t, wi.gcpServerless)
+	require.NotNil(t, wi.azureAppService)
+	assert.Equal(t, azureAppServiceIdentity{
+		name:           "my-site",
+		subscriptionID: "sub-123",
+		resourceGroup:  "my-rg",
+	}, *wi.azureAppService)
+}
+
+func TestDetectWorkloadIdentity_AzureFunctions(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+
+	t.Setenv(websiteSiteNameEnvVar, "my-func")
+	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
+	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
+	t.Setenv(functionsWorkerRuntimeEnvVar, "node")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	require.NotNil(t, wi.azureAppService)
+	assert.True(t, wi.azureAppService.isFunction)
+	assert.Equal(t, "my-func", wi.azureAppService.name)
+}
+
+// The platform doesn't always set WEBSITE_OWNER_NAME and WEBSITE_RESOURCE_GROUP,
+// so the DD_AZURE_* env vars fill them in.
+func TestDetectWorkloadIdentity_AzureAppServiceDDEnvFallback(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+
+	t.Setenv(websiteSiteNameEnvVar, "my-site")
+	t.Setenv(websiteOwnerNameEnvVar, "malformed-without-plus")
+	t.Setenv(azureSubscriptionIDEnvVar, "dd-sub")
+	t.Setenv(azureResourceGroupEnvVar, "dd-rg")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	require.NotNil(t, wi.azureAppService)
+	assert.Equal(t, "dd-sub", wi.azureAppService.subscriptionID)
+	assert.Equal(t, "dd-rg", wi.azureAppService.resourceGroup)
+}
+
+// An App Service with no subscription or resource group is still detected as an
+// App Service; ddotAzureAppServiceRunningMetric is what declines to emit for it.
+func TestDetectWorkloadIdentity_AzureAppServiceIncomplete(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+
+	t.Setenv(websiteSiteNameEnvVar, "my-site")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	require.NotNil(t, wi.azureAppService)
+	assert.Empty(t, wi.azureAppService.subscriptionID)
+	assert.Empty(t, wi.azureAppService.resourceGroup)
+}
+
+func TestDetectWorkloadIdentity_CloudRunService(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+	newGCPMetadataServer(t, "instance-abc", "my-project", "projects/123/regions/us-central1")
+
+	t.Setenv(cloudRunServiceEnvVar, "my-service")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	assert.Nil(t, wi.azureAppService)
+	require.NotNil(t, wi.gcpServerless)
+	assert.Equal(t, gcpServerlessIdentity{
+		instance:    "instance-abc",
+		serviceName: "my-service",
+		projectID:   "my-project",
+		location:    "us-central1",
+	}, *wi.gcpServerless)
+}
+
+func TestDetectWorkloadIdentity_CloudRunFunction(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+	newGCPMetadataServer(t, "instance-abc", "my-project", "projects/123/regions/us-central1")
+
+	t.Setenv(cloudRunServiceEnvVar, "my-function")
+	t.Setenv(cloudRunFunctionTargetEnvVar, "HelloWorld")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	require.NotNil(t, wi.gcpServerless)
+	assert.True(t, wi.gcpServerless.isFunction)
+	assert.Equal(t, "my-function", wi.gcpServerless.serviceName)
+}
+
+// K_SERVICE is also set by plain Knative, off GCP. Without a metadata server the
+// identity is left empty so the host-attributed metric is used.
+func TestDetectWorkloadIdentity_CloudRunMetadataFailsFallsBackToEmpty(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	setGCPMetadataBaseURL(t, server.URL)
+
+	t.Setenv(cloudRunServiceEnvVar, "my-service")
+
+	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+
+	assert.Nil(t, wi.gcpServerless)
 }
