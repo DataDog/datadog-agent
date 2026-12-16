@@ -54,6 +54,16 @@
 // "unknown" without one). Nodes with no GPU evidence are
 // ignored.
 //
+// GPUs allocated through Dynamic Resource Allocation (the gpu.nvidia.com and
+// gpu.amd.com DRA drivers) are a v1 limitation: they are published in
+// ResourceSlices, not as node extended resources, so the engine doesn't see
+// them. A DRA-only node has no GPU evidence and is ignored, unless a GPU
+// presence label is set (e.g. the GPU Operator still labels it): it is then
+// attributed to the vendor's whole-GPU resource and classified like a node
+// whose device plugin is down (usually no_gpu_allocatable, its
+// nvidia.com/gpu.count GPUs counted as unschedulable). On a node that also
+// has device-plugin GPUs, only those are counted.
+//
 // Result.Nodes has a row for every node state and every (resource, GPU
 // type) seen, zeros included, plus the unsupported counts per slicing or
 // sharing mode. Those mode rows are non-zero only, so they disappear with the
