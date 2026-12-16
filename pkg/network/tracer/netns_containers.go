@@ -42,6 +42,9 @@ const (
 	// are resolved when the tracer reads them, which can be well after the pod is gone; meanwhile a new pod that
 	// gets the same namespace inode makes the namespace ambiguous rather than taking the old pod's connections.
 	removedContainerGrace = 2 * time.Minute
+	// removedContainerMemory is how long a removed container is remembered as removed, so a connection it left
+	// behind isn't taken for a container workloadmeta hasn't reported yet
+	removedContainerMemory = time.Hour
 )
 
 var netnsAttributionTelemetry = struct {
@@ -56,6 +59,7 @@ var netnsAttributionTelemetry = struct {
 	streamMatched          telemetryComponent.Counter
 	streamAmbiguous        telemetryComponent.Counter
 	streamNoCandidate      telemetryComponent.Counter
+	streamUnknownContainer telemetryComponent.Counter
 	streamLifetimeExcluded telemetryComponent.Counter
 	// streamMatchedViaTranslation counts the stream_matched streams found by their connection's NAT'd source
 	streamMatchedViaTranslation telemetryComponent.Counter
@@ -71,6 +75,7 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched", nil, "Outbound tunnel streams whose forwarded address names exactly one container's connection"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_ambiguous", nil, "Outbound tunnel streams whose forwarded address names connections of several containers"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_no_candidate", nil, "Outbound tunnel streams whose forwarded address names no container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_unknown_container", nil, "Outbound tunnel streams left empty because their forwarded address only named connections of containers not known yet"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_lifetime_excluded", nil, "Outbound tunnel streams for which a connection with their forwarded address was ruled out because it wasn't open when the stream opened"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched_via_translation", nil, "Outbound tunnel streams in stream_matched whose forwarded address was found as a connection's NAT-remapped source rather than its socket's source"),
 }
@@ -100,6 +105,9 @@ type netnsContainerResolver struct {
 	// stream first appears and reused until it closes
 	streamMtx       sync.Mutex
 	streamDecisions map[streamKey]*streamDecision
+
+	// removed holds containers removed within removedContainerMemory, with their removal time
+	removed map[*intern.Value]time.Time
 }
 
 type trackedContainer struct {
@@ -298,8 +306,13 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 		r.removeLocked(u.id)
 		delete(r.pending, u.id)
 		if !u.running {
+			if r.removed == nil {
+				r.removed = make(map[*intern.Value]time.Time)
+			}
+			r.removed[u.id] = r.now()
 			continue
 		}
+		delete(r.removed, u.id)
 		if u.readErr {
 			r.pending[u.id] = u.container
 			continue
@@ -377,6 +390,11 @@ func (r *netnsContainerResolver) purgeRemoved() {
 }
 
 func (r *netnsContainerResolver) purgeRemovedLocked(now time.Time) {
+	for id, at := range r.removed {
+		if now.Sub(at) > removedContainerMemory {
+			delete(r.removed, id)
+		}
+	}
 	for netns, members := range r.byNetNS {
 		for id, m := range members {
 			if m.expired(now) {
