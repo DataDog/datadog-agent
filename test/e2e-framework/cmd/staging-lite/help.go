@@ -32,6 +32,7 @@ func commands() []command {
 		{name: "iterate", summary: summaries["iterate"], run: cmdIterate},
 		{name: "repro", summary: summaries["repro"], run: cmdRepro},
 		{name: "workload", summary: summaries["workload"], run: cmdWorkload},
+		{name: "oom-experiment", summary: summaries["oom-experiment"], run: cmdOOMExperiment},
 		{name: "recover", summary: summaries["recover"], run: cmdRecover},
 		{name: "down", summary: summaries["down"], run: cmdDown},
 		{name: "dddev-setup", summary: summaries["dddev-setup"], run: cmdDDDevSetup, hidden: true},
@@ -49,6 +50,10 @@ var summaries = map[string]string{
 		"and the second passes.",
 	"workload": "Run workloads of the catalog, modeled on staging (traces, DogStatsD, logs, integrations), and check " +
 		"their data reaches fakeintake: `workload list`, then `workload up|check|down [flags] <names|all>`.",
+	"oom-experiment": "In an environment with the dense-node-oom profile, compare two Agent configurations, e.g. " +
+		"today's and one protecting the node Agent from the OOM killer: for each, the same mix of Guaranteed and " +
+		"Burstable pods runs the node out of memory for the same window, and the report counts the OOM kills by " +
+		"QoS class and of the node Agent, side by side. No verdict: it shows where the kills go.",
 	"recover":     "Repair the environment's stack after test-infra-cleaner deleted its VM (up and down do it too).",
 	"down":        "Destroy the environment.",
 	"dddev-setup": "Internal: set up the dddev dashboard and log index, under dd-auth.",

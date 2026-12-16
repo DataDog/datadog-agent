@@ -1,8 +1,8 @@
 category: nodes
 profile: dense-node-oom
 summary: >-
-  Fills the profile's worker node with pods that each use 32 MiB more than the 1 GiB they request, until
-  together they exhaust the VM's memory: the kernel's OOM killer then picks, among the pods' processes, the
+  Fills the profile's worker node with 1 GiB pods, Guaranteed ones holding a little less than their limit and
+  Burstable ones holding 32 MiB more than their request, until together they exhaust the VM's memory: the kernel's OOM killer then picks, among the pods' processes, the
   one that uses the most memory above its container's request. The check passes when it kills the
   workload's containers, and none of the Agent's for two minutes, with a ready node Agent on their node,
   and fails as soon as a node Agent container is OOM-killed or restarts, or a node Agent pod is replaced.
