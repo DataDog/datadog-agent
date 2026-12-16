@@ -43,7 +43,7 @@ type fakeClock struct{ t time.Time }
 func (c *fakeClock) now() time.Time { return c.t }
 
 func newTestEvictedHandshakes(t *testing.T, size int) (*evictedHandshakes, *fakeClock) {
-	e, err := newEvictedHandshakes(size)
+	e, err := newEvictedHandshakes(size, true)
 	require.NoError(t, err)
 	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
 	e.now = clock.now
@@ -99,13 +99,19 @@ func TestEvictedHandshakes(t *testing.T) {
 		assert.True(t, resumes(e, midHandshake))
 	})
 
-	t.Run("USM TLS library tag", func(t *testing.T) {
+	t.Run("classification off", func(t *testing.T) {
+		// USM can still find TLS through a library tag at encoding time, so any TCP connection is recorded
 		e, _ := newTestEvictedHandshakes(t, 16)
-		usm := evictionTestConn(50000, 1, tls.Tags{})
-		usm.ProtocolStack = protocols.Stack{}
-		usm.StaticTags = tls.ConnTagGo
-		e.evicted(&usm)
-		assert.True(t, resumes(e, usm))
+		e.classified = false
+		unclassified := evictionTestConn(50000, 1, tls.Tags{})
+		unclassified.ProtocolStack = protocols.Stack{}
+		e.evicted(&unclassified)
+		assert.True(t, resumes(e, unclassified))
+
+		pre := evictionTestConn(50001, 0, tls.Tags{})
+		pre.ProtocolStack = protocols.Stack{}
+		e.evicted(&pre)
+		assert.False(t, resumes(e, pre), "pre-existing")
 	})
 
 	t.Run("not recorded", func(t *testing.T) {
@@ -185,24 +191,51 @@ func TestEvictedHandshakes(t *testing.T) {
 
 func TestMarkSharedSockets(t *testing.T) {
 	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
+	sharer := func(c network.ConnectionStats) network.ConnectionStats {
+		c.Pid = 43
+		c.Monotonic.TCPEstablished = 0
+		c.TLSTags = tls.Tags{}
+		return c
+	}
 
 	// the stats of two processes using one socket: only the first recorded the handshake
 	first := evictionTestConn(50000, 1, tls12)
-	second := evictionTestConn(50000, 0, tls.Tags{})
-	second.Pid = 43
-	// a pre-existing connection on another port, and one whose sharer's handshake tags show it
+	// a pre-existing connection on another port, and one whose handshake tags show it
 	pre := evictionTestConn(50001, 0, tls.Tags{})
 	tagged := evictionTestConn(50002, 0, tls12)
-	taggedSharer := evictionTestConn(50002, 0, tls.Tags{})
-	taggedSharer.Pid = 43
+	// a plain TCP connection, which classification shows cannot carry the tag
+	plain := evictionTestConn(50003, 1, tls.Tags{})
+	plain.ProtocolStack = protocols.Stack{Application: protocols.HTTP}
 
-	conns := []network.ConnectionStats{second, first, pre, taggedSharer, tagged}
-	require.True(t, conns[0].IsPreexistingTLS(0))
-	markSharedSockets(conns)
+	conns := func() []network.ConnectionStats {
+		return []network.ConnectionStats{sharer(first), first, pre, sharer(tagged), tagged, sharer(plain), plain}
+	}
 
-	assert.True(t, conns[0].HandshakeObserved, "second process")
-	assert.False(t, conns[0].IsPreexistingTLS(0))
-	assert.False(t, conns[2].HandshakeObserved, "pre-existing")
-	assert.True(t, conns[2].IsPreexistingTLS(0))
-	assert.True(t, conns[3].HandshakeObserved, "sharer of a tagged connection")
+	t.Run("classified", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		got := conns()
+		require.True(t, got[0].IsPreexistingTLS(0))
+		e.markSharedSockets(got)
+
+		assert.True(t, got[0].HandshakeObserved, "second process")
+		assert.False(t, got[0].IsPreexistingTLS(0))
+		assert.False(t, got[2].HandshakeObserved, "pre-existing")
+		assert.True(t, got[2].IsPreexistingTLS(0))
+		assert.True(t, got[3].HandshakeObserved, "sharer of a tagged connection")
+		assert.False(t, got[5].HandshakeObserved, "plain TCP is not a candidate")
+		assert.Empty(t, e.unobserved, "map not cleared")
+
+		// the map is reused
+		again := conns()
+		e.markSharedSockets(again)
+		assert.True(t, again[0].HandshakeObserved)
+	})
+
+	t.Run("classification off", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		e.classified = false
+		got := conns()
+		e.markSharedSockets(got)
+		assert.True(t, got[5].HandshakeObserved, "plain TCP can be TLS through USM")
+	})
 }

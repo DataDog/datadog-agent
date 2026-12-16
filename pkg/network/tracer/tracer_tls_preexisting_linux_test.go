@@ -11,6 +11,8 @@ import (
 	"crypto/tls"
 	"io"
 	"net"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +227,67 @@ func testResumedAfterEviction(t *testing.T, tr *Tracer, c net.Conn, handshakeTag
 		assert.False(ct, stats.IsPreexistingTLS(stats.StaticTags), "closed connection marked as pre-existing")
 	}, 3*time.Second, 100*time.Millisecond)
 	assert.False(t, tr.evictedHandshakes.contains(key), "closed connection still remembered")
+}
+
+// TestTLSSharedSocket checks that the stats of a process sending on a TLS socket that another process established
+// after the tracer started are not marked as pre-existing: only the first process's stats record the handshake.
+func (s *TracerSuite) TestTLSSharedSocket() {
+	t := s.T()
+	cfg := testConfig()
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	srv := tracertestutil.NewTCPServer(func(c net.Conn) {
+		defer c.Close()
+		_, _ = io.Copy(c, c)
+	})
+	require.NoError(t, srv.Run())
+	t.Cleanup(srv.Shutdown)
+
+	tr := setupTracer(t, cfg)
+
+	c, err := net.Dial("tcp4", srv.Address())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	for range 3 {
+		echoMessage(t, c, tlsAppDataRecord)
+	}
+
+	byPid := func(conns *network.Connections, pid int) *network.ConnectionStats {
+		return network.FirstConnection(conns, network.ByTuple(c.LocalAddr(), c.RemoteAddr()), func(cs network.ConnectionStats) bool {
+			return cs.Pid == uint32(pid)
+		})
+	}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		stats := byPid(conns, os.Getpid())
+		require.NotNil(ct, stats, "connection not found")
+		require.NotZero(ct, stats.Monotonic.TCPEstablished)
+		require.Equal(ct, protocols.TLS, stats.ProtocolStack.Encryption, "connection not classified as TLS")
+	}, 3*time.Second, 100*time.Millisecond)
+
+	// a child process sends a record on the socket, as fd 3
+	f, err := c.(*net.TCPConn).File()
+	require.NoError(t, err)
+	defer f.Close()
+	cmd := exec.Command("/bin/sh", "-c", `printf '\027\003\003\000\005hello' >&3`)
+	cmd.ExtraFiles = []*os.File{f}
+	require.NoError(t, cmd.Run())
+	child := cmd.Process.Pid
+	buf := make([]byte, len(tlsAppDataRecord))
+	_, err = io.ReadFull(c, buf)
+	require.NoError(t, err)
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		conns, cleanup := getConnections(ct, tr)
+		defer cleanup()
+		stats := byPid(conns, child)
+		require.NotNil(ct, stats, "child's stats not found")
+		require.Zero(ct, stats.Monotonic.TCPEstablished, "child's stats recorded the handshake")
+		require.Equal(ct, protocols.TLS, stats.ProtocolStack.Encryption, "child's stats not classified as TLS")
+		assert.True(ct, stats.HandshakeObserved, "child's stats not flagged")
+		assert.False(ct, stats.IsPreexistingTLS(stats.StaticTags), "child's stats marked as pre-existing")
+	}, 3*time.Second, 100*time.Millisecond)
 }

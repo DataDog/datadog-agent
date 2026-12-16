@@ -175,7 +175,8 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		}
 	}()
 
-	if tr.evictedHandshakes, err = newEvictedHandshakes(max(int(cfg.MaxTrackedConnections), 1)); err != nil {
+	classified := kprobe.ClassificationSupported(cfg) && !cfg.EnableEbpfless
+	if tr.evictedHandshakes, err = newEvictedHandshakes(max(int(cfg.MaxTrackedConnections), 1), classified); err != nil {
 		return nil, fmt.Errorf("error creating the evicted handshakes set: %w", err)
 	}
 
@@ -740,7 +741,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 		t.addProcessInfo(&activeConnections[i])
 		t.evictedHandshakes.mark(&activeConnections[i])
 	}
-	markSharedSockets(activeConnections)
+	t.evictedHandshakes.markSharedSockets(activeConnections)
 
 	// get rid of stale process entries in the cache
 	t.processCache.Trim()

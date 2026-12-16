@@ -14,7 +14,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
-	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
 // evictedHandshakeTTL is how long an evicted connection is remembered without being seen again. It bounds how
@@ -23,10 +22,13 @@ import (
 const evictedHandshakeTTL = time.Hour
 
 // evictedHandshakes remembers TLS connections whose handshake the tracer saw and whose stats it evicted while
-// they were idle. The stats recreated when such a connection resumes have no TCPEstablished and no handshake
+// they were idle, without a conntrack entry or after the process that last used them exited. The stats recreated when such a connection resumes have no TCPEstablished and no handshake
 // tags, like those of a connection that predates the tracer, so they are flagged instead. An entry expires
 // evictedHandshakeTTL after the connection was last seen; when the set is full the least recently seen entries
 // go first, and those connections can look pre-existing again.
+//
+// Without protocol classification, a connection can still be TLS through the library tags that the USM encoders
+// add when the payload is encoded, so every TCP connection is a candidate.
 //
 // Expiry is checked on lookup and pruned from the oldest end, rather than with the expirable LRU, whose cleanup
 // goroutine cannot be stopped.
@@ -34,14 +36,28 @@ type evictedHandshakes struct {
 	// expiry time in nanoseconds since the epoch, by tuple
 	tuples *lru.Cache[network.ConnectionTuple, int64]
 	now    func() time.Time
+	// classified is set when protocol classification marks TLS connections
+	classified bool
+	// unobserved is reused by markSharedSockets
+	unobserved map[network.ConnectionTuple][]int
 }
 
-func newEvictedHandshakes(size int) (*evictedHandshakes, error) {
+func newEvictedHandshakes(size int, classified bool) (*evictedHandshakes, error) {
 	tuples, err := lru.New[network.ConnectionTuple, int64](size)
 	if err != nil {
 		return nil, err
 	}
-	return &evictedHandshakes{tuples: tuples, now: time.Now}, nil
+	return &evictedHandshakes{
+		tuples:     tuples,
+		now:        time.Now,
+		classified: classified,
+		unobserved: make(map[network.ConnectionTuple][]int),
+	}, nil
+}
+
+// candidate reports whether c can carry the tls.preexisting tag
+func (e *evictedHandshakes) candidate(c *network.ConnectionStats) bool {
+	return !e.classified || c.ProtocolStack.Encryption == protocols.TLS || c.TLSTags.HasHandshakeTags()
 }
 
 // handshakeKey identifies the socket across evictions. The direction is resolved after the connection is read,
@@ -96,11 +112,7 @@ func (e *evictedHandshakes) evicted(c *network.ConnectionStats) {
 		e.touch(key)
 		return
 	}
-	// only TLS connections can carry the tag
-	if c.ProtocolStack.Encryption != protocols.TLS && !c.TLSTags.HasHandshakeTags() && !tls.IsTLSTag(c.StaticTags) {
-		return
-	}
-	if handshakeObserved(c) {
+	if e.candidate(c) && handshakeObserved(c) {
 		e.touch(key)
 	}
 }
@@ -140,15 +152,16 @@ func handshakeObserved(c *network.ConnectionStats) bool {
 // markSharedSockets flags the stats of a TCP connection without TCPEstablished when the stats of another process
 // using the same socket show its handshake. Each process has its own stats, and only one of them records the
 // state transition.
-func markSharedSockets(conns []network.ConnectionStats) {
-	var unobserved map[network.ConnectionTuple][]int
+func (e *evictedHandshakes) markSharedSockets(conns []network.ConnectionStats) {
+	if e == nil {
+		return
+	}
+	unobserved := e.unobserved
+	clear(unobserved)
 	for i := range conns {
 		c := &conns[i]
-		if c.Type != network.TCP || handshakeObserved(c) {
+		if c.Type != network.TCP || handshakeObserved(c) || !e.candidate(c) {
 			continue
-		}
-		if unobserved == nil {
-			unobserved = make(map[network.ConnectionTuple][]int)
 		}
 		key := handshakeKey(c)
 		unobserved[key] = append(unobserved[key], i)
@@ -165,4 +178,5 @@ func markSharedSockets(conns []network.ConnectionStats) {
 			conns[j].HandshakeObserved = true
 		}
 	}
+	clear(unobserved)
 }
