@@ -12,6 +12,7 @@ package activitytree
 // property it guarantees.
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"net"
@@ -27,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
@@ -2581,4 +2583,93 @@ type wpCountingHandlers struct {
 func (h *wpCountingHandlers) ResolveFilePath(ev *model.Event, e *model.FileEvent) string {
 	h.paths++
 	return h.FakeFieldHandlers.ResolveFilePath(ev, e)
+}
+
+func TestWorkloadProfile_NewForImageTag(t *testing.T) {
+	// The activity is new for an image tag when this image tag didn't have it yet, even if another image tag did:
+	//
+	//	* docker-entrypoint.sh       7.2  7.4
+	//	└─ * redis-server            7.2  7.4
+	//	   ├─ / data / dump.rdb      7.2  7.4   new for 7.4 once, then known
+	//	   ├─ ? replica.redis.local
+	//	   │  └─ A                   7.2  7.4   new for 7.4 once, a response included
+	//	   ├─ & AF_INET
+	//	   │  └─ > 0.0.0.0:6379      7.2  7.4
+	//	   ├─ # bind                 7.2  7.4
+	//	   └─ ^ CAP_NET_BIND_SERVICE 7.2  7.4
+	server := wpProc("/usr/local/bin/redis-server")
+	events := []struct {
+		name  string
+		event func(at time.Time) *model.Event
+	}{
+		{"exec", func(at time.Time) *model.Event { return wpEvent(model.ExecEventType, at, wpEntrypoint, server) }},
+		{"open", func(at time.Time) *model.Event {
+			return wpOpen(at, "/data/dump.rdb", unix.O_RDONLY, wpEntrypoint, server)
+		}},
+		{"dns", func(at time.Time) *model.Event { return wpDNS(at, "replica.redis.local", 1, wpEntrypoint, server) }},
+		{"bind", func(at time.Time) *model.Event { return wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, server) }},
+		{"syscalls", func(at time.Time) *model.Event {
+			return wpSyscalls(at, []model.Syscall{model.SysBind}, wpEntrypoint, server)
+		}},
+		{"capability", func(at time.Time) *model.Event {
+			return wpCapability(at, unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, server)
+		}},
+	}
+	for _, tc := range events {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := newWPTree()
+			wpInsert(t, tree, wpTag1, tc.event(wpAt(1)))
+			assert.True(t, tree.NewForImageTag(), "the first insert of the activity is new")
+			wpInsert(t, tree, wpTag1, tc.event(wpAt(2)))
+			assert.False(t, tree.NewForImageTag(), "7.2 already has the activity")
+
+			inserted, _, _ := wpInsert(t, tree, wpTag2, tc.event(wpAt(3)))
+			assert.False(t, inserted, "the tree already has the activity")
+			assert.True(t, tree.NewForImageTag(), "7.4 didn't have the activity yet")
+			wpInsert(t, tree, wpTag2, tc.event(wpAt(4)))
+			assert.False(t, tree.NewForImageTag(), "7.4 now has the activity")
+			tree.SyncLastSeen()
+			requireWPInvariants(t, tree)
+		})
+	}
+
+	t.Run("dns response", func(t *testing.T) {
+		tree := newWPTree()
+		withResponse := func(at time.Time) *model.Event {
+			event := wpDNS(at, "replica.redis.local", 1, wpEntrypoint, server)
+			event.DNS.Response = &model.DNSResponse{}
+			return event
+		}
+		wpInsert(t, tree, wpTag1, withResponse(wpAt(1)))
+		wpInsert(t, tree, wpTag2, withResponse(wpAt(2)))
+		assert.True(t, tree.NewForImageTag(), "7.4 didn't have the request yet")
+		wpInsert(t, tree, wpTag2, withResponse(wpAt(3)))
+		assert.False(t, tree.NewForImageTag())
+	})
+
+	t.Run("a parent that gets the tag doesn't make a known activity new", func(t *testing.T) {
+		// a profile decoded from a version that didn't tag the directories: the file has 7.2, its directory doesn't
+		tree := newWPTree()
+		_, pn, _ := wpInsert(t, tree, wpTag1, wpOpen(wpAt(1), "/data/dump.rdb", unix.O_RDONLY, wpEntrypoint, server))
+		require.NotNil(t, pn)
+		data := wpFile(pn, "/data")
+		require.NotNil(t, data)
+		data.EvictImageTag(tree.GetImageTagID(wpTag1))
+		require.False(t, data.HasImageTag(tree.GetImageTagID(wpTag1)))
+
+		wpInsert(t, tree, wpTag1, wpOpen(wpAt(2), "/data/dump.rdb", unix.O_RDONLY, wpEntrypoint, server))
+		assert.True(t, data.HasImageTag(tree.GetImageTagID(wpTag1)), "the insertion gives the tag back to the directory")
+		assert.False(t, tree.NewForImageTag(), "the file already had 7.2")
+	})
+
+	t.Run("a rejected event is not new", func(t *testing.T) {
+		tree := newWPTree()
+		event := wpOpen(wpAt(1), "/data/dump.rdb", unix.O_RDONLY, wpEntrypoint, server)
+		resolutionErr := &path.ErrPathResolution{Err: errors.New("dentry not found")}
+		event.Open.File.PathResolutionError = resolutionErr
+		event.Error = resolutionErr
+		_, _, _, err := tree.Insert(event, true, wpTag1, Runtime, nil)
+		require.Error(t, err)
+		assert.False(t, tree.NewForImageTag())
+	})
 }

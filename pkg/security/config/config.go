@@ -569,6 +569,11 @@ type RuntimeSecurityConfig struct {
 	// default_value: 2
 	SecurityProfileV2PathPatternsMinDateGroupSize int
 
+	// description: SecurityProfileV2AnomalyDetectionPerImageTag, when true, makes an activity new for an image tag when this image tag didn't have it yet, even if another image tag of the same image did. When false, an activity is new only when no image tag of the image had it.
+	// visibility: private
+	// default_value: true
+	SecurityProfileV2AnomalyDetectionPerImageTag bool
+
 	// description: SecurityProfileV2ProfileReportingDelayTimeBased, when true, delays a v2 profile's reporting of out-of-profile events by SecurityProfileV2ProfileReportingDelayDuration after the profile is created instead of waiting for the first persistence.
 	// visibility: private
 	// default_value: false
@@ -1127,6 +1132,7 @@ func NewRuntimeSecurityConfig() (*RuntimeSecurityConfig, error) {
 		SecurityProfileV2PathPatternsMinGroupSize:         pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size"),
 		SecurityProfileV2PathPatternsMinGroupSizeOnInsert: pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_group_size_on_insert"),
 		SecurityProfileV2PathPatternsMinDateGroupSize:     pkgconfigsetup.SystemProbe().GetInt("runtime_security_config.security_profile.v2.path_patterns.min_date_group_size"),
+		SecurityProfileV2AnomalyDetectionPerImageTag:      pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.anomaly_detection.per_image_tag"),
 		SecurityProfileV2ProfileReportingDelayTimeBased:   pkgconfigsetup.SystemProbe().GetBool("runtime_security_config.security_profile.v2.profile_reporting_delay.time_based"),
 		SecurityProfileV2ProfileReportingDelayDuration:    pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profile_reporting_delay.duration"),
 		SecurityProfileV2ProfilingStartupDelay:            pkgconfigsetup.SystemProbe().GetDuration("runtime_security_config.security_profile.v2.profiling_startup_delay"),
