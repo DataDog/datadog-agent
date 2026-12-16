@@ -391,6 +391,11 @@ func (p *WindowsProbe) reconfigureProvider() error {
 		if p.enabledEventTypes[model.SetRegistryKeyValueEventType.String()] {
 			regIDs = append(regIDs, idRegSetValueKey)
 		}
+		// close events evict closed key objects from regPathResolver. Without them,
+		// a reused key object address resolves to the path of an unrelated key.
+		if len(regIDs) > 0 {
+			regIDs = append(regIDs, idRegCloseKey)
+		}
 
 		cfg.EnabledIDs = regIDs
 	})

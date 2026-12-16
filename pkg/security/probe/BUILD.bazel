@@ -433,6 +433,7 @@ dd_agent_go_test(
         "probe_ebpfless_test.go",
         "probe_event_dispatch_test.go",
         "probe_kernel_file_windows_test.go",
+        "probe_kernel_reg_path_windows_test.go",
         "probe_kernel_reg_windows_test.go",
         "process_killer_cgroup_linux_test.go",
         "process_killer_test.go",

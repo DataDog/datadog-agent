@@ -161,6 +161,19 @@ func (wp *WindowsProbe) parseOpenRegistryKey(e *etw.DDEventRecord) (*openKeyArgs
 	return (*openKeyArgs)(cka), nil
 }
 
+// joinRegistryPath joins a base key path and a relative name without leaving a
+// trailing separator when either side is empty (e.g. opening a key relative to
+// itself with an empty relative name).
+func joinRegistryPath(base, relative string) string {
+	if base == "" {
+		return relative
+	}
+	if relative == "" {
+		return base
+	}
+	return base + "\\" + relative
+}
+
 func (wp *WindowsProbe) computeFullPath(cka *createKeyArgs) {
 	if strings.HasPrefix(cka.relativeName, regprefix) {
 		cka.translateBasePaths()
@@ -175,14 +188,11 @@ func (wp *WindowsProbe) computeFullPath(cka *createKeyArgs) {
 	}
 	var outstr string
 	if cka.baseObject == 0 {
-		if len(cka.baseName) > 0 {
-			outstr = cka.baseName + "\\"
-		}
-		outstr += cka.relativeName
+		outstr = joinRegistryPath(cka.baseName, cka.relativeName)
 	} else {
 
 		if s, ok := wp.regPathResolver.Get(cka.baseObject); ok {
-			outstr = s + "\\" + cka.relativeName
+			outstr = joinRegistryPath(s, cka.relativeName)
 		} else {
 			outstr = cka.relativeName
 		}
