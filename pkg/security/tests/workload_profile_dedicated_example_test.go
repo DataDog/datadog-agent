@@ -253,14 +253,13 @@ func dumpNodeBases(dump *adproto.SecDump, fn func(name string, nodeBase *adproto
 			process := node.GetProcess().GetFile().GetPath()
 			fn("process "+process, node.GetNodeBase())
 			walkFiles(process, node.GetFiles())
+			// the DNS and socket nodes only group their requests, bind and connect nodes: they have no node base
 			for _, dns := range node.GetDnsNames() {
-				fn(process+" dns", dns.GetNodeBase())
 				for _, request := range dns.GetRequests() {
 					fn(process+" dns request "+request.GetName(), request.GetNodeBase())
 				}
 			}
 			for _, socket := range node.GetSockets() {
-				fn(process+" socket "+socket.GetFamily(), socket.GetNodeBase())
 				for _, bind := range socket.GetBind() {
 					fn(process+" bind "+strconv.Itoa(int(bind.GetPort())), bind.GetNodeBase())
 				}
@@ -317,19 +316,18 @@ func wpExampleEdges(p *profile.Profile) ([]wpExampleEdge, []*activity_tree.NodeB
 			link(process+" file "+file.Name, &pn.NodeBase, &file.NodeBase)
 			walkFile(process, file)
 		}
+		// the DNS and socket nodes only group their requests, bind and connect nodes: the process is their parent
 		for name, dns := range pn.DNSNames {
-			link(process+" dns "+name, &pn.NodeBase, &dns.NodeBase)
 			for _, request := range dns.Requests {
-				link(process+" dns request "+name, &dns.NodeBase, &request.NodeBase)
+				link(process+" dns request "+name, &pn.NodeBase, &request.NodeBase)
 			}
 		}
 		for _, socket := range pn.Sockets {
-			link(process+" socket "+socket.Family, &pn.NodeBase, &socket.NodeBase)
 			for _, bind := range socket.Bind {
-				link(process+" bind "+strconv.Itoa(int(bind.Port)), &socket.NodeBase, &bind.NodeBase)
+				link(process+" bind "+strconv.Itoa(int(bind.Port)), &pn.NodeBase, &bind.NodeBase)
 			}
 			for _, connect := range socket.Connect {
-				link(process+" connect "+strconv.Itoa(int(connect.Port)), &socket.NodeBase, &connect.NodeBase)
+				link(process+" connect "+strconv.Itoa(int(connect.Port)), &pn.NodeBase, &connect.NodeBase)
 			}
 		}
 		for nr, syscall := range pn.Syscalls {
@@ -602,15 +600,12 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 		for _, path := range []string{"/tmp", "/tmp/wp-example", "/tmp/wp-example/redis", "/tmp/wp-example/redis/dump.rdb", "/tmp/wp-example/redis/appendonly.aof"} {
 			assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, &profileFileNode(t, serverNode, path).NodeBase), "%s of the server", path)
 		}
-		binds, connects, sockets := profileSocketPorts(serverNode)
+		binds, connects, _ := profileSocketPorts(serverNode)
 		if assert.Contains(t, binds, uint16(wpExampleBindPort)) {
 			assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, binds[wpExampleBindPort]), "bind of the server")
 		}
 		if assert.Contains(t, connects, uint16(wpExampleConnectPort)) {
 			assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, connects[wpExampleConnectPort]), "connect of the server")
-		}
-		for _, socket := range sockets {
-			assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, &socket.NodeBase), "socket %s of the server", socket.Family)
 		}
 
 		sentinelNode := profileProcessNode(t, p, sentinelName)
@@ -628,7 +623,6 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 				return ok
 			}) {
 				dns := node.DNSNames[wpExampleDomain]
-				assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, &dns.NodeBase), "the domain was only resolved in %s", wpExampleTag1)
 				for _, request := range dns.Requests {
 					assert.Equal(t, []string{wpExampleTag1}, wpExampleSeenTags(p, &request.NodeBase), "each request of the domain was only seen in %s", wpExampleTag1)
 				}
@@ -926,8 +920,16 @@ func wpDrawProfile(p *profile.Profile) string {
 		}
 		d := drawNode{label: "* " + name, node: &pn.NodeBase}
 		d.children = append(d.children, fileNodes(pn.Files)...)
+		// the DNS and socket nodes only group their leaves: they are drawn with the union of their seen elements
 		for _, socket := range pn.Sockets {
-			s := drawNode{label: "& " + socket.Family, node: &socket.NodeBase}
+			var leaves []*activity_tree.NodeBase
+			for _, bind := range socket.Bind {
+				leaves = append(leaves, &bind.NodeBase)
+			}
+			for _, connect := range socket.Connect {
+				leaves = append(leaves, &connect.NodeBase)
+			}
+			s := drawNode{label: "& " + socket.Family, node: &activity_tree.NodeBase{}, seenText: seenUnion(leaves)}
 			for _, bind := range socket.Bind {
 				s.children = append(s.children, drawNode{label: fmt.Sprintf("> %s:%d %s", bind.IP, bind.Port, wpProtocol(bind.Protocol)), node: &bind.NodeBase})
 			}
@@ -938,7 +940,11 @@ func wpDrawProfile(p *profile.Profile) string {
 		}
 		for _, domain := range slices.Sorted(maps.Keys(pn.DNSNames)) {
 			dns := pn.DNSNames[domain]
-			n := drawNode{label: "? " + domain, node: &dns.NodeBase}
+			var leaves []*activity_tree.NodeBase
+			for _, request := range dns.Requests {
+				leaves = append(leaves, &request.NodeBase)
+			}
+			n := drawNode{label: "? " + domain, node: &activity_tree.NodeBase{}, seenText: seenUnion(leaves)}
 			for _, request := range dns.Requests {
 				n.children = append(n.children, drawNode{label: "? " + model.QType(request.Question.Type).String(), node: &request.NodeBase})
 			}

@@ -2664,12 +2664,12 @@ func TestWorkloadProfile_NewForImageTag(t *testing.T) {
 	})
 }
 
-// The dump of an image tag holds a DNS node only with requests of the image tag: a DNS node without any carries no
-// activity of the image tag.
+// The dump of an image tag holds a DNS node only with requests of the image tag: the DNS node only groups its
+// requests.
 func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
 	//	* docker-entrypoint.sh                7.2 7.4
 	//	└─ * redis-server                     7.2 7.4
-	//	   ├─ ? replica.redis.local           7.2 7.4    in the dump of 7.2 only
+	//	   ├─ ? replica.redis.local                      in the dump of 7.2 only
 	//	   │  └─ A                            7.2
 	//	   └─ / data
 	//	      └─ / redis
@@ -2680,10 +2680,6 @@ func TestWorkloadProfile_DumpSkipsDNSNodeWithoutRequestOfItsTag(t *testing.T) {
 	wpInsert(t, tree, wpTag2, wpOpen(wpAt(2), "/data/redis/dump.rdb", unix.O_RDONLY, wpEntrypoint, wpRedis))
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.Len(t, redis.DNSNames, 1)
-	for _, dns := range redis.DNSNames {
-		// the DNS node carries the tag, but none of its requests does
-		dns.AppendImageTagID(tree.GetImageTagID(wpTag2), wpAt(2))
-	}
 
 	var dnsNodes int
 	var walk func(nodes []*adproto.ProcessActivityNode)
