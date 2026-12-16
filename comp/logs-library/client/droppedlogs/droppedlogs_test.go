@@ -18,7 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 )
 
-var testTarget = metrics.DropTarget{Host: "intake.example.com", Main: true}
+var testTarget = metrics.DropTarget{Kind: metrics.EndpointMain, Host: "intake.example.com"}
 
 func meta(cfg *config.LogsConfig, size int) *message.MessageMetadata {
 	return &message.MessageMetadata{Origin: message.NewOrigin(sources.NewLogSource("test", cfg)), RawDataLen: size}
@@ -77,14 +77,74 @@ func TestDropOriginFallbacks(t *testing.T) {
 	}
 }
 
-// Only the first reliable, non-failover endpoint is the one the customer's org reads.
-func TestTargetMain(t *testing.T) {
-	assert.True(t, Target("a", true, 0, false).Main)
-	assert.False(t, Target("a", true, 1, false).Main, "reliable additional endpoint")
-	assert.False(t, Target("a", false, 0, false).Main, "is_reliable: false")
-	assert.False(t, Target("a", true, 0, true).Main, "failover")
-	assert.Equal(t, "a", Target("a", true, 0, false).Host)
-	assert.Equal(t, metrics.DropTarget{Main: true}, BeforeSending)
+// The endpoint's configuration says what it is. Additional and OPW endpoints are
+// covered by the config package's accessor test: only it can build them.
+func TestTargetFor(t *testing.T) {
+	main := config.NewEndpoint("key", "api_key", "intake.example.com", 443, config.EmptyPathPrefix, true)
+	assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointMain, Host: "intake.example.com"}, TargetFor(&main))
+	assert.True(t, TargetFor(&main).Main())
+
+	mrf := config.NewEndpoint("key", "multi_region_failover.api_key", "mrf.example.com", 443, config.EmptyPathPrefix, true)
+	mrf.IsMRF = true
+	assert.Equal(t, metrics.EndpointMRF, TargetFor(&mrf).Kind)
+	assert.False(t, TargetFor(&mrf).Main(), "failover is never the main endpoint")
+
+	assert.True(t, BeforeSending().Main(), "dropped before sending: the main endpoint never got it")
+}
+
+// A refusal arms the recorder; the next delivered payload ends that endpoint's
+// refusal incidents and disarms it. Other reasons never arm it.
+func TestRecorderDeliveredEndsRefusals(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
+	payload := &message.Payload{MessageMetas: []*message.MessageMetadata{meta(&config.LogsConfig{Source: "nginx", Service: "web"}, 10)}}
+
+	main := NewRecorder(testTarget)
+	copyTo := NewRecorder(metrics.DropTarget{Kind: metrics.EndpointAdditional, Index: 0, Host: "intake.eu"})
+	main.Drop(payload, metrics.DropReasonTooLarge)
+	main.Drop(payload, metrics.DropReasonBufferFull)
+	copyTo.Drop(payload, metrics.DropReasonAuth)
+	require.Len(t, metrics.DroppedLogsSnapshot(), 3)
+
+	copyTo.Delivered()
+	reasons := func() []metrics.DropReason {
+		var got []metrics.DropReason
+		for _, s := range metrics.DroppedLogsSnapshot() {
+			got = append(got, s.Reason)
+		}
+		return got
+	}
+	assert.ElementsMatch(t, []metrics.DropReason{metrics.DropReasonTooLarge, metrics.DropReasonBufferFull}, reasons(),
+		"a good send to additional endpoint 0 ends only its own refusal")
+
+	main.Delivered()
+	assert.Equal(t, []metrics.DropReason{metrics.DropReasonBufferFull}, reasons(), "buffer_full waits for its quiet period")
+	assert.False(t, main.refusalOpen.Load(), "disarmed")
+
+	main.Drop(payload, metrics.DropReasonBufferFull)
+	assert.False(t, main.refusalOpen.Load(), "only refusals arm it")
+}
+
+// The event platform forwarder (DBM, NDM, ...) builds its own destinations, and
+// their recorders name the main endpoint too. A payload of theirs that is refused
+// records no log line, so their next accepted payload must not end the logs
+// intake's refusal incidents.
+func TestRecorderEventPlatformRefusalNeverEndsLogsRefusals(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
+	logs := &message.Payload{MessageMetas: []*message.MessageMetadata{meta(&config.LogsConfig{Source: "nginx", Service: "web"}, 10)}}
+	dbm := &message.Payload{MessageMetas: []*message.MessageMetadata{{RawDataLen: 4096}}}
+
+	logsMain := NewRecorder(testTarget)
+	dbmMain := NewRecorder(metrics.DropTarget{Kind: metrics.EndpointMain, Host: "dbm-intake.example.com"})
+	logsMain.Drop(logs, metrics.DropReasonTooLarge)
+	dbmMain.Drop(dbm, metrics.DropReasonTooLarge)
+	assert.False(t, dbmMain.refusalOpen.Load(), "a refusal that recorded no log line arms nothing")
+
+	dbmMain.Delivered()
+	got := metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1, "the logs intake's 413 incident is still open")
+	assert.Equal(t, metrics.DropReasonTooLarge, got[0].Reason)
 }
 
 // payloadOf builds a payload of lines spread evenly over origins.
@@ -143,6 +203,49 @@ func BenchmarkRecordPayload(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			RecordPayload(payload, metrics.DropReasonAuth, testTarget)
+		}
+	})
+}
+
+// The delivered hook runs on every payload an endpoint accepts. With no open
+// refusal it must cost one atomic load and no allocation; "after-refusal" pays for
+// arming it and ending the endpoint's incidents, once per refusal.
+// "after-refusal" stops the timer every iteration, so run it with a fixed count
+// (-test.benchtime=200000x): a time-based run takes minutes.
+func BenchmarkDelivered(b *testing.B) {
+	b.Run("happy-path", func(b *testing.B) {
+		r := NewRecorder(testTarget)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			r.Delivered()
+		}
+	})
+
+	b.Run("happy-path/parallel", func(b *testing.B) {
+		r := NewRecorder(testTarget)
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				r.Delivered()
+			}
+		})
+	})
+
+	b.Run("after-refusal", func(b *testing.B) {
+		metrics.ResetDroppedLogsForTest()
+		b.Cleanup(metrics.ResetDroppedLogsForTest)
+		r := NewRecorder(testTarget)
+		payload := payloadOf(1, 1)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			// The refusal itself is the drop path, measured by BenchmarkRecordPayload.
+			b.StopTimer()
+			r.Drop(payload, metrics.DropReasonAuth)
+			b.StartTimer()
+			r.Delivered()
 		}
 	})
 }

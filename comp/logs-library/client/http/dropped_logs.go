@@ -8,12 +8,8 @@ package http
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
-	"github.com/DataDog/datadog-agent/comp/logs-library/client"
-	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
-	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
 )
 
 // statusError is an intake response the destination gave up on or will retry. It
@@ -56,15 +52,4 @@ func dropReasonFor(err error) metrics.DropReason {
 		return metrics.DropReasonAuth
 	}
 	return metrics.DropReasonSendFailed
-}
-
-// dropTargetFor names this destination from its metadata, which carries its kind
-// and position. A noop metadata has neither, so whether it retries decides.
-func dropTargetFor(endpoint config.Endpoint, destMeta *client.DestinationMetadata, shouldRetry bool) metrics.DropTarget {
-	reliable, index := shouldRetry, 0
-	if destMeta.ReportingEnabled {
-		reliable = destMeta.Kind() == "reliable"
-		index, _ = strconv.Atoi(destMeta.EndpointID())
-	}
-	return droppedlogs.Target(endpoint.Host, reliable, index, endpoint.IsMRF)
 }

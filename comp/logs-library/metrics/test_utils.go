@@ -7,6 +7,8 @@
 
 package metrics
 
+import "github.com/benbjohnson/clock"
+
 // ResetMissedBytesForTest clears process-wide state. It mutates the tracker rather
 // than replacing it, so it stays safe while tailer goroutines hold a reference.
 func ResetMissedBytesForTest() {
@@ -19,4 +21,18 @@ func ResetMissedBytesForTest() {
 func ResetDroppedLogsForTest() {
 	droppedLogs.reset()
 	logsAgentRunning.Store(false)
+}
+
+// SetDroppedLogsClockForTest makes the dropped-logs tracker read clk, and returns
+// a func that restores the real clock. Reset the tracker around it: its incidents
+// are stamped with whichever clock was in place.
+func SetDroppedLogsClockForTest(clk clock.Clock) (restore func()) {
+	droppedLogs.mu.Lock()
+	defer droppedLogs.mu.Unlock()
+	droppedLogs.clk = clk
+	return func() {
+		droppedLogs.mu.Lock()
+		defer droppedLogs.mu.Unlock()
+		droppedLogs.clk = clock.New()
+	}
 }

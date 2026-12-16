@@ -26,11 +26,13 @@ func authOutage() facts {
 		MainLogs:    12400,
 		MainBytes:   38 << 20,
 		StartedAt:   lastDrop.Add(-2 * time.Hour),
+		CountsSince: lastDrop.Add(-2 * time.Hour),
 		SourceCount: 2,
 		TopSources:  []sourceLoss{{"nginx", "web", 12000}, {"redis", "cache", 400}},
 		Reasons:     []logsmetrics.DropReason{logsmetrics.DropReasonAuth},
 		TopReason:   logsmetrics.DropReasonAuth,
 		Endpoints:   map[logsmetrics.DropReason][]string{logsmetrics.DropReasonAuth: {intake}},
+		OPW:         map[logsmetrics.DropReason]bool{},
 		LastDropAt:  lastDrop,
 
 		MainByReason:     map[logsmetrics.DropReason]int64{logsmetrics.DropReasonAuth: 12400},
@@ -91,19 +93,23 @@ func TestBuildIssue_MainEndpointAuthRejection(t *testing.T) {
 
 	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, issue.Severity)
 	assert.Equal(t, "Dropped 12,400 logs (40 MB) from 2 sources: API key rejected or missing (HTTP 401/403)", issue.Title)
-	assert.Contains(t, issue.Description, "Since 2026-11-12 08:00 UTC, logs from 2 sources were read by the Agent but never delivered because the intake rejected the API key")
-	assert.Contains(t, issue.Description, "Most affected: nginx/web: 12,000, redis/cache: 400.")
+	assert.Contains(t, issue.Description, "Since 2026-11-12 08:00 UTC, logs from 2 sources were read by the Agent but never delivered because Datadog rejected the API key")
+	assert.Contains(t, issue.Description, "Most affected: nginx/web: 12,000 logs, redis/cache: 400 logs.")
 	assert.NotContains(t, issue.Description, "%", "severity ignores the share lost, so the description doesn't state it")
 	assert.NotContains(t, issue.Extra.GetFields(), "logs_processed", "nothing counts processed logs any more")
-	assert.Equal(t, "Lost 12,400 logs from nginx/web and redis/cache: the intake rejected the API key, or the Agent had none (HTTP 401/403).",
+	assert.Equal(t, "Lost 12,400 logs from nginx/web and redis/cache: Datadog rejected the API key, or the Agent had none (HTTP 401/403).",
 		issue.Extra.GetFields()["impact"].GetStringValue())
 	assert.Contains(t, issue.Tags, "auth")
 
 	steps := stepTexts(issue)
 	require.Len(t, steps, 4, "status, log search, one per reason, recheck")
-	assert.Contains(t, steps[2], "The intake ("+intake+") rejected the API key", "the step names the real endpoint")
+	assert.Contains(t, steps[2], "Datadog's logs endpoint ("+intake+") rejected the API key", "the step names the real endpoint")
 	assert.Contains(t, steps[2], "`logs_config.api_key` (DD_LOGS_CONFIG_API_KEY)", "it overrides api_key for logs")
 	assert.Equal(t, lastStep, steps[3])
+	// Pinned: the catalog mirrors these, and a real run showed status prints no
+	// Errors list or API key status during refusals.
+	assert.Equal(t, "Run the Agent `status` command (`sudo datadog-agent status` on Linux) and check the Logs Agent section for the endpoints in use. On Kubernetes, run the Agent commands in these steps inside the Agent pod, for example `kubectl exec <agent-pod> -- agent status`.", steps[0])
+	assert.Equal(t, "Run the Agent `status` command twice, a minute apart, and confirm `LogsSent` in the Logs Agent section keeps growing, and that no new `failed to post http payload` lines appear in the Agent log. This issue clears within 30 minutes once the endpoint accepts logs again, or within an hour after the last dropped log.", steps[3])
 }
 
 func TestBuildIssue_CopiesOnlyIsMedium(t *testing.T) {
@@ -115,13 +121,36 @@ func TestBuildIssue_CopiesOnlyIsMedium(t *testing.T) {
 		Reasons:     []logsmetrics.DropReason{logsmetrics.DropReasonBufferFull},
 		TopReason:   logsmetrics.DropReasonBufferFull,
 		Endpoints:   map[logsmetrics.DropReason][]string{logsmetrics.DropReasonBufferFull: {"intake.eu"}},
+		CopyHosts:   []string{"intake.eu"},
 	}
 	issue := build(t, f)
 
 	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.Severity)
-	assert.Equal(t, `Dropped 10 logs bound for an additional endpoint (1.0 kB) from source "nginx" (service "web"): Endpoint fell behind (buffer full)`, issue.Title)
+	assert.Equal(t, `Dropped 10 logs bound for intake.eu (1.0 kB) from source "nginx" (service "web"): Endpoint fell behind (buffer full)`, issue.Title)
 	assert.Contains(t, issue.Description, "only copies bound for other endpoints were lost")
-	assert.True(t, strings.HasSuffix(issue.Extra.GetFields()["impact"].GetStringValue(), "The main endpoint was not affected."))
+	assert.True(t, strings.HasSuffix(issue.Extra.GetFields()["impact"].GetStringValue(), "No drops were recorded at the main endpoint."))
+
+	f.CopyHosts = []string{"intake.eu", "mrf.example"}
+	assert.Contains(t, build(t, f).Title, "Dropped 10 logs bound for intake.eu and 1 other endpoint (1.0 kB)")
+	f.CopyHosts = nil
+	assert.Contains(t, build(t, f).Title, "Dropped 10 logs bound for an endpoint other than the main one (1.0 kB)")
+}
+
+// A step that sends the customer to support asks for everything support needs at
+// once: a debug flare taken while drops happen, the start time and the endpoint.
+func TestBuildIssue_FlareAskIsComplete(t *testing.T) {
+	f := authOutage()
+	f.Reasons, f.TopReason = []logsmetrics.DropReason{logsmetrics.DropReasonMalformed}, logsmetrics.DropReasonMalformed
+	f.Endpoints = map[logsmetrics.DropReason][]string{logsmetrics.DropReasonMalformed: {intake}}
+	step := stepTexts(build(t, f))[2]
+	assert.Contains(t, step, "set `log_level: debug` in `datadog.yaml`, restart the Agent and wait for the next drop, then run the Agent `flare` command (`sudo datadog-agent flare <case ID>` on Linux) while the problem is happening.")
+	assert.Contains(t, step, "Give support the time this issue started (2026-11-12 08:00 UTC) and the endpoint ("+intake+").")
+
+	f.Reasons, f.TopReason = []logsmetrics.DropReason{logsmetrics.DropReasonEncodeFailed}, logsmetrics.DropReasonEncodeFailed
+	f.Endpoints = nil
+	step = stepTexts(build(t, f))[2]
+	assert.Contains(t, step, "log_level: debug")
+	assert.True(t, strings.HasSuffix(step, "Give support the time this issue started (2026-11-12 08:00 UTC)."), step)
 }
 
 func TestBuildIssue_DroppedBeforeSendingNamesNoEndpoint(t *testing.T) {
@@ -131,7 +160,11 @@ func TestBuildIssue_DroppedBeforeSendingNamesNoEndpoint(t *testing.T) {
 	f.Endpoints = nil
 	issue := build(t, f)
 
-	assert.Contains(t, stepTexts(issue)[2], "Payloads were too large for the intake, or")
+	assert.Contains(t, stepTexts(issue)[2], "Payloads were too large for Datadog's logs endpoint, or")
+	assert.True(t, strings.HasSuffix(issue.Title, ": Log line larger than a batch"), "no request was sent, so no HTTP 413: %s", issue.Title)
+
+	f.Endpoints = map[logsmetrics.DropReason][]string{logsmetrics.DropReasonTooLarge: {intake}}
+	assert.True(t, strings.HasSuffix(build(t, f).Title, ": Payload too large (HTTP 413)"))
 }
 
 // Every reason has a phrase and its own step, and a step per reason seen.
@@ -245,8 +278,12 @@ func TestBuildIssue_SustainedIsPerReason(t *testing.T) {
 func TestFacts_ContextRoundTrip(t *testing.T) {
 	f := authOutage()
 	f.CopyLogs, f.CopyBytes = 7, 700
+	f.CopyHosts = []string{"b.example"}
 	f.Reasons = []logsmetrics.DropReason{logsmetrics.DropReasonAuth, logsmetrics.DropReasonBufferFull}
 	f.Endpoints[logsmetrics.DropReasonBufferFull] = []string{"a.example", "b.example"}
+	f.OPW[logsmetrics.DropReasonAuth] = true
+	f.Overflow = true
+	f.CountsSince = f.StartedAt.Add(24 * time.Hour)
 
 	assert.Equal(t, f, parseFacts(f.context()))
 }
@@ -278,7 +315,12 @@ func TestBuildIssue_SanitizesContext(t *testing.T) {
 	assertCommon(t, issue)
 }
 
-func TestBuildIssue_EmptyAndMalformedContext(t *testing.T) {
+// Unreachable today: the check reports nothing when the tracker is empty, and the
+// context is never stored or replayed (the store keeps lifecycle state only). If
+// a future caller sends an empty or malformed context, the issue still renders
+// instead of failing: an error would make the runner fall back to a bare issue
+// with no severity or steps.
+func TestBuildIssue_UnreachableEmptyOrMalformedContextStillRenders(t *testing.T) {
 	for _, ctx := range []map[string]string{
 		{},
 		{keyFacts: "{not json"},
@@ -291,4 +333,93 @@ func TestBuildIssue_EmptyAndMalformedContext(t *testing.T) {
 		assert.Equal(t, "unknown", issue.Extra.GetFields()[keyStartedAt].GetStringValue())
 		assert.True(t, strings.HasPrefix(issue.Description, "Logs from "), "no start time, no 'Since'")
 	}
+}
+
+// An Observability Pipelines Worker that refuses logs needs a fix in the Worker,
+// not a Datadog API key or intake limit.
+func TestBuildIssue_OPWRefusalPointsAtTheWorker(t *testing.T) {
+	for r, want := range map[logsmetrics.DropReason]string{
+		logsmetrics.DropReasonAuth:      "The Observability Pipelines Worker (opw.internal) rejected the Agent's requests (HTTP 401/403).",
+		logsmetrics.DropReasonTooLarge:  "The Observability Pipelines Worker (opw.internal) rejected payloads as too large (HTTP 413).",
+		logsmetrics.DropReasonMalformed: "The Observability Pipelines Worker (opw.internal) rejected payloads as a bad request (HTTP 400).",
+	} {
+		t.Run(string(r), func(t *testing.T) {
+			f := authOutage()
+			f.Reasons, f.TopReason = []logsmetrics.DropReason{r}, r
+			f.Endpoints = map[logsmetrics.DropReason][]string{r: {"opw.internal"}}
+			f.OPW = map[logsmetrics.DropReason]bool{r: true}
+			issue := build(t, f)
+			step := stepTexts(issue)[2]
+			assert.True(t, strings.HasPrefix(step, want), step)
+			assert.NotContains(t, step, "api_key")
+			impact := issue.Extra.GetFields()[keyImpact].GetStringValue()
+			for _, text := range []string{issue.Title, issue.Description, impact} {
+				assert.Contains(t, text, "Observability Pipelines Worker", text)
+				assert.NotContains(t, text, "API key", text)
+				assert.NotContains(t, text, "intake", text)
+			}
+			assert.True(t, issue.Extra.GetFields()[keyOPW].GetBoolValue(), "the catalog branches on opw")
+
+			f.OPW = map[logsmetrics.DropReason]bool{}
+			issue = build(t, f)
+			assert.NotContains(t, stepTexts(issue)[2], "Observability Pipelines Worker", "a Datadog intake keeps its step")
+			assert.NotContains(t, issue.Title, "Observability Pipelines Worker")
+			assert.False(t, issue.Extra.GetFields()[keyOPW].GetBoolValue())
+		})
+	}
+}
+
+// summarize carries the endpoint's OPW flag, the 24-hour counts window and the
+// overflow key into the facts.
+func TestSummarize_OPWWindowAndOverflow(t *testing.T) {
+	start := lastDrop.Add(-30 * time.Hour)
+	f := summarize([]logsmetrics.DroppedLogsSummary{
+		{Source: "nginx", Service: "web", Reason: logsmetrics.DropReasonAuth, Logs: 5,
+			Target:    logsmetrics.DropTarget{Kind: logsmetrics.EndpointMain, Host: "opw.internal", OPW: true},
+			StartedAt: start, CountsSince: start.Add(24 * time.Hour), LastDropAt: lastDrop},
+		{Source: logsmetrics.OverflowLabel, Service: logsmetrics.OverflowLabel, Reason: logsmetrics.DropReasonBufferFull, Logs: 3,
+			Target:    logsmetrics.DropTarget{Kind: logsmetrics.EndpointMain, Host: intake},
+			StartedAt: lastDrop, CountsSince: lastDrop, LastDropAt: lastDrop},
+	})
+	assert.True(t, f.OPW[logsmetrics.DropReasonAuth])
+	assert.False(t, f.OPW[logsmetrics.DropReasonBufferFull])
+	assert.Empty(t, f.CopyHosts, "only endpoints other than main are copies")
+	assert.Equal(t, start.Add(24*time.Hour), f.CountsSince, "the earliest time any counted drop can be from")
+	assert.True(t, f.Overflow)
+}
+
+// Once an incident outlasted a day its totals restarted, so the counts say they
+// cover the last 24 hours while "Since" keeps the real start.
+func TestBuildIssue_CountsWindowAfterADay(t *testing.T) {
+	f := authOutage()
+	f.CountsSince = f.StartedAt.Add(24 * time.Hour)
+	issue := build(t, f)
+	assert.Equal(t, f.CountsSince.UTC().Format(time.RFC3339), issue.Extra.GetFields()[keyCountsSince].GetStringValue())
+	assert.Equal(t, "Dropped 12,400 logs (40 MB) in the last 24 hours from 2 sources: API key rejected or missing (HTTP 401/403)", issue.Title)
+	assert.True(t, strings.HasPrefix(issue.Extra.GetFields()[keyImpact].GetStringValue(), "Lost 12,400 logs in the last 24 hours from "))
+	assert.True(t, strings.HasPrefix(issue.Description, "Since "))
+}
+
+// Sources past the tracker's cap fold into one key, so the count is a lower bound,
+// and the overflow key is never named as if it were a source.
+func TestBuildIssue_OverflowIsALowerBound(t *testing.T) {
+	f := authOutage()
+	f.Overflow = true
+	assert.Contains(t, build(t, f).Title, " from at least 2 sources: ")
+
+	f.SourceCount = 1
+	f.TopSources = []sourceLoss{{logsmetrics.OverflowLabel, logsmetrics.OverflowLabel, 12400}}
+	title := build(t, f).Title
+	assert.Contains(t, title, " from at least 1 source: ")
+	assert.NotContains(t, title, `source "(other)"`)
+}
+
+// counts_since tells the catalog what the counts cover: the whole incident
+// (equal to started_at) until it outlasts a day.
+func TestBuildIssue_CountsSinceEqualsStartedAtWithinADay(t *testing.T) {
+	f := authOutage()
+	f.CountsSince = f.StartedAt
+	fields := build(t, f).Extra.GetFields()
+	assert.Equal(t, fields[keyStartedAt].GetStringValue(), fields[keyCountsSince].GetStringValue())
+	assert.NotContains(t, build(t, f).Title, "in the last 24 hours")
 }

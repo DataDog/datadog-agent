@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client/mock"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
+	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	"github.com/DataDog/datadog-agent/pkg/logs/status/statusinterface"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
@@ -151,4 +153,48 @@ func TestNoRetryAndWriteError(t *testing.T) {
 	assert.Equal(t, "1", drops.String())
 	assert.Empty(t, output)
 	assert.Nil(t, dest.conn)
+}
+
+type okConn struct {
+	net.TCPConn
+}
+
+func (c *okConn) Write(b []byte) (n int, err error) {
+	return len(b), nil
+}
+
+func (c *okConn) Close() (err error) {
+	return nil
+}
+
+// A write that fails on a destination that does not retry loses the payload:
+// it is recorded as send_failed for its source. A later good write records
+// nothing, and does not end send_failed, which only goes quiet.
+func TestNoRetryWriteErrorRecordsDroppedLogs(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
+
+	endpoint := config.NewEndpoint("api-key", "", "localhost", 0, config.EmptyPathPrefix, false)
+	dest := NewDestination(endpoint, false, client.NewDestinationsContext(), false, statusinterface.NewStatusProviderMock())
+	line := &message.MessageMetadata{
+		Origin:     message.NewOrigin(sources.NewLogSource("nginx", &config.LogsConfig{Source: "nginx", Service: "web"})),
+		RawDataLen: 10,
+	}
+	send := func() {
+		dest.sendAndRetry(message.NewPayload([]*message.MessageMetadata{line}, []byte("test"), "source", 1), make(chan *message.Payload, 1), nil)
+	}
+
+	dest.conn = &mockConn{}
+	send()
+	got := metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1)
+	assert.Equal(t, metrics.DropReasonSendFailed, got[0].Reason)
+	assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointMain, Host: "localhost"}, got[0].Target)
+
+	dest.conn = &okConn{}
+	dest.connCreationTime = time.Now()
+	send()
+	got = metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1, "a delivered payload records nothing")
+	assert.Equal(t, int64(1), got[0].Logs)
 }

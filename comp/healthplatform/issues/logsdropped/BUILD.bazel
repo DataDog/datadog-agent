@@ -39,6 +39,7 @@ dd_agent_go_test(
         "//comp/core/hostname/hostnameinterface/mock",
         "//comp/healthplatform/issues/internal/logsissue",
         "//comp/logs-library/metrics",
+        "@com_github_benbjohnson_clock//:clock",
         "@com_github_datadog_agent_payload_v5//healthplatform",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

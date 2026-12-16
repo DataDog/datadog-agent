@@ -34,8 +34,9 @@ type Destination struct {
 	retryLock           sync.Mutex
 	lastRetryError      error
 	isMRF               bool
-	// dropTarget names this destination in the dropped-logs health issue.
-	dropTarget metrics.DropTarget
+	// drops records what this destination gives up on for the dropped-logs health
+	// issue.
+	drops *droppedlogs.Recorder
 }
 
 // NewDestination returns a new destination.
@@ -50,14 +51,13 @@ func NewDestination(endpoint config.Endpoint, useProto bool, destinationsContext
 		shouldRetry:         shouldRetry,
 		lastRetryError:      nil,
 		isMRF:               endpoint.IsMRF,
-		dropTarget:          droppedlogs.Target(endpoint.Host, shouldRetry, 0, endpoint.IsMRF),
+		drops:               droppedlogs.NewRecorder(droppedlogs.TargetFor(&endpoint)),
 	}
 }
 
-// SetDropTarget sets how this destination is named in the dropped-logs health
-// issue. TCP destinations carry no position, so their sender sets it.
-func (d *Destination) SetDropTarget(target metrics.DropTarget) {
-	d.dropTarget = target
+// DropTarget names this destination in the dropped-logs health issue.
+func (d *Destination) DropTarget() metrics.DropTarget {
+	return d.drops.Target()
 }
 
 // IsMRF indicates that this destination is a Multi-Region Failover destination.
@@ -108,8 +108,9 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 		frame, err := d.delimiter.delimit(content)
 		if err != nil {
 			// the delimiter can fail when the payload can not be framed correctly.
+			// Neither delimiter returns an error today, so this is not recorded as
+			// dropped logs: it is no intake refusal, and no remediation fits it yet.
 			d.incrementErrors(true)
-			droppedlogs.RecordPayload(payload, metrics.DropReasonMalformed, d.dropTarget)
 			return
 		}
 
@@ -125,12 +126,14 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 				continue
 			}
 			d.incrementErrors(true)
-			droppedlogs.RecordPayload(payload, metrics.DropReasonSendFailed, d.dropTarget)
+			d.drops.Drop(payload, metrics.DropReasonSendFailed)
 			d.updateRetryState(nil, isRetrying)
 			log.Debugf("Resetting TCP connection following write error: %s", err)
 			return
 		}
 
+		// No Delivered call: TCP records only send_failed, which is not a refusal, so
+		// there is never a refusal for a good write to end.
 		d.updateRetryState(nil, isRetrying)
 
 		metrics.LogsSent.Add(1)

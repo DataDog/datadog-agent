@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DataDog/agent-payload/v5/healthplatform"
+	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,9 +23,9 @@ import (
 const intake = "agent-http-intake.Logs.datadoghq.com"
 
 var (
-	primary       = logsmetrics.DropTarget{Host: intake, Main: true}
-	additional    = logsmetrics.DropTarget{Host: "intake.eu"}
-	beforeSending = logsmetrics.DropTarget{Main: true}
+	primary       = logsmetrics.DropTarget{Kind: logsmetrics.EndpointMain, Host: intake}
+	additional    = logsmetrics.DropTarget{Kind: logsmetrics.EndpointAdditional, Index: 0, Host: "intake.eu"}
+	beforeSending = logsmetrics.DropTarget{Kind: logsmetrics.EndpointBeforeSending}
 )
 
 // The tracker is a singleton, so these tests must not run in parallel.
@@ -109,7 +110,7 @@ func TestCheck_AdditionalOnlyIsNotMain(t *testing.T) {
 	c := newTestChecker(t, "host-a")
 	logsmetrics.MarkLogsAgentRunning()
 	record(logsmetrics.DropReasonBufferFull, additional, "nginx", "web", 10)
-	record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Host: "copy"}, "nginx", "web", 1)
+	record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Kind: logsmetrics.EndpointAdditional, Host: "copy"}, "nginx", "web", 1)
 
 	f := parseFacts(runOnce(t, c))
 	assert.Zero(t, f.MainLogs)
@@ -186,7 +187,7 @@ func TestCheck_CapsSourcesAndEndpoints(t *testing.T) {
 		record(logsmetrics.DropReasonAuth, primary, fmt.Sprintf("source-%02d", i), "svc", int64(i+1))
 	}
 	for i := 0; i < maxEndpoints+2; i++ {
-		record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Host: fmt.Sprintf("copy-%d", i)}, "source-00", "svc", 1)
+		record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Kind: logsmetrics.EndpointAdditional, Index: i, Host: fmt.Sprintf("copy-%d", i)}, "source-00", "svc", 1)
 	}
 
 	f := parseFacts(runOnce(t, c))
@@ -202,8 +203,85 @@ func TestCheck_StableAcrossTicks(t *testing.T) {
 	logsmetrics.MarkLogsAgentRunning()
 	for i := 0; i < 20; i++ {
 		record(logsmetrics.DropReasonAuth, primary, fmt.Sprintf("source-%02d", i), "svc", 7)
-		record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Host: fmt.Sprintf("copy-%02d", i)}, "a", "b", 7)
+		record(logsmetrics.DropReasonSendFailed, logsmetrics.DropTarget{Kind: logsmetrics.EndpointAdditional, Index: i, Host: fmt.Sprintf("copy-%02d", i)}, "a", "b", 7)
 	}
 
 	assert.Equal(t, runOnce(t, c), runOnce(t, c))
+}
+
+// What a customer sees when the main endpoint refuses logs, with the endpoint's
+// delivered payloads ending a refusal (option C). The tracker reads a fake clock.
+func TestCheck_RefusalLifecycle(t *testing.T) {
+	const (
+		high   = healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
+		medium = healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM
+	)
+	secondCopy := logsmetrics.DropTarget{Kind: logsmetrics.EndpointAdditional, Index: 1, Host: "intake.eu"}
+	tooLarge := func() { record(logsmetrics.DropReasonTooLarge, primary, "nginx", "web", 1) }
+
+	for name, tc := range map[string]struct {
+		run  func(clk *clock.Mock)
+		want healthplatform.IssueSeverity
+	}{
+		// Two odd batches, good sends in between: not a refusal that lasts.
+		"two one-off 413s 6 min apart, a 2xx between": {func(clk *clock.Mock) {
+			tooLarge()
+			clk.Add(3 * time.Minute)
+			logsmetrics.EndDroppedLogsRefusals(primary)
+			clk.Add(3 * time.Minute)
+			tooLarge()
+		}, medium},
+		// Without the good send in between, they would read as one 6-minute refusal.
+		"two 413s 6 min apart, nothing delivered between": {func(clk *clock.Mock) {
+			tooLarge()
+			clk.Add(6 * time.Minute)
+			tooLarge()
+		}, high},
+		"413s every minute for 5 min": {func(clk *clock.Mock) {
+			for i := 0; i < 5; i++ {
+				tooLarge()
+				clk.Add(time.Minute)
+			}
+			tooLarge()
+		}, high},
+		"a 2xx at additional endpoint 1 doesn't end the main endpoint's refusal": {func(clk *clock.Mock) {
+			for i := 0; i < 5; i++ {
+				tooLarge()
+				clk.Add(time.Minute)
+				logsmetrics.EndDroppedLogsRefusals(secondCopy)
+			}
+			tooLarge()
+		}, high},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestChecker(t, "host-a")
+			clk := clock.NewMock()
+			clk.Set(time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC))
+			t.Cleanup(logsmetrics.SetDroppedLogsClockForTest(clk))
+			logsmetrics.MarkLogsAgentRunning()
+
+			tc.run(clk)
+			issue, err := LogsDroppedIssue{}.BuildIssue(runOnce(t, c))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, issue.Severity)
+		})
+	}
+}
+
+// A refusal clears as soon as its endpoint accepts logs again, without waiting
+// for the quiet period.
+func TestCheck_DeliveredResolvesRefusal(t *testing.T) {
+	c := newTestChecker(t, "host-a")
+	logsmetrics.MarkLogsAgentRunning()
+	record(logsmetrics.DropReasonAuth, primary, "nginx", "web", 3)
+	record(logsmetrics.DropReasonBufferFull, additional, "nginx", "web", 2)
+
+	logsmetrics.EndDroppedLogsRefusals(primary)
+	f := parseFacts(runOnce(t, c))
+	assert.Equal(t, []logsmetrics.DropReason{logsmetrics.DropReasonBufferFull}, f.Reasons, "buffer_full waits for its quiet period")
+
+	logsmetrics.EndDroppedLogsRefusals(additional)
+	reports, err := c.Run()
+	require.NoError(t, err)
+	assert.Len(t, reports, 1, "a good send doesn't end a buffer_full incident")
 }

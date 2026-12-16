@@ -30,6 +30,10 @@ const (
 	keyReasons     = "reasons"
 	keyStartedAt   = "started_at"
 	keyLastDropAt  = "last_drop_at"
+	keyImpact      = "impact"
+	keyEndpoints   = "endpoints"
+	keyCountsSince = "counts_since"
+	keyOPW         = "opw"
 )
 
 const (
@@ -38,8 +42,6 @@ const (
 	// maxEndpoints bounds the hosts named per reason. Endpoints are configured by
 	// hand, so more than this is unusual.
 	maxEndpoints = 5
-	// A hostname is at most 253 characters.
-	maxHostLen = 253
 )
 
 // reasonOrder is every DropReason, likeliest and cheapest fix first. Remediation
@@ -65,8 +67,19 @@ type facts struct {
 	MainLogs, MainBytes int64
 	// Copies lost at additional, best-effort or failover endpoints.
 	CopyLogs, CopyBytes int64
-	SourceCount         int
-	TopSources          []sourceLoss
+	// Hosts of the endpoints other than main that lost copies, so the title can
+	// name them.
+	CopyHosts []string
+	// Distinct source names, which is what "from N sources" counts. TopSources
+	// lists source/service pairs.
+	SourceCount int
+	// Overflow is set when sources past the tracker's cap folded into one key, so
+	// SourceCount is a lower bound.
+	Overflow bool
+	// CountsSince is the earliest time the counts can cover: StartedAt, or later
+	// once an incident outlasted a day and its totals restarted.
+	CountsSince time.Time
+	TopSources  []sourceLoss
 
 	// Reasons seen, in reasonOrder; topReason lost the most logs.
 	Reasons   []logsmetrics.DropReason
@@ -78,6 +91,9 @@ type facts struct {
 	MainSpanByReason map[logsmetrics.DropReason]time.Duration
 	// Hosts each reason was seen at. Absent or empty when it happened before sending.
 	Endpoints map[logsmetrics.DropReason][]string
+	// Reasons seen at an Observability Pipelines Worker endpoint, whose fix is in
+	// the Worker rather than in a Datadog API key or intake limit.
+	OPW map[logsmetrics.DropReason]bool
 
 	// When the earliest ongoing incident started, and the most recent drop.
 	StartedAt  time.Time
@@ -87,6 +103,7 @@ type facts struct {
 func summarize(drops []logsmetrics.DroppedLogsSummary) facts {
 	f := facts{
 		Endpoints:        map[logsmetrics.DropReason][]string{},
+		OPW:              map[logsmetrics.DropReason]bool{},
 		MainByReason:     map[logsmetrics.DropReason]int64{},
 		MainSpanByReason: map[logsmetrics.DropReason]time.Duration{},
 	}
@@ -97,20 +114,33 @@ func summarize(drops []logsmetrics.DroppedLogsSummary) facts {
 	type reasonLoss struct{ main, all int64 }
 	byReason := map[logsmetrics.DropReason]reasonLoss{}
 	hosts := map[logsmetrics.DropReason]map[string]struct{}{}
+	copyHosts := map[string]struct{}{}
 
 	for _, d := range drops {
-		if d.Target.Main {
+		if d.Target.Main() {
 			f.MainLogs += d.Logs
 			f.MainBytes += d.Bytes
 		} else {
 			f.CopyLogs += d.Logs
 			f.CopyBytes += d.Bytes
+			if d.Target.Host != "" {
+				copyHosts[d.Target.Host] = struct{}{}
+			}
 		}
 		bySource[origin{d.Source, d.Service}] += d.Logs
 		sources[d.Source] = struct{}{}
+		if d.Source == logsmetrics.OverflowLabel {
+			f.Overflow = true
+		}
+		if f.CountsSince.IsZero() || d.CountsSince.Before(f.CountsSince) {
+			f.CountsSince = d.CountsSince
+		}
+		if d.Target.OPW {
+			f.OPW[d.Reason] = true
+		}
 		rl := byReason[d.Reason]
 		rl.all += d.Logs
-		if d.Target.Main {
+		if d.Target.Main() {
 			rl.main += d.Logs
 			if span := d.LastDropAt.Sub(d.StartedAt); span > f.MainSpanByReason[d.Reason] {
 				f.MainSpanByReason[d.Reason] = span
@@ -130,6 +160,12 @@ func summarize(drops []logsmetrics.DroppedLogsSummary) facts {
 			f.LastDropAt = d.LastDropAt
 		}
 	}
+
+	for h := range copyHosts {
+		f.CopyHosts = append(f.CopyHosts, h)
+	}
+	sort.Strings(f.CopyHosts)
+	f.CopyHosts = f.CopyHosts[:min(len(f.CopyHosts), maxEndpoints)]
 
 	f.SourceCount = len(sources)
 	for o, logs := range bySource {
@@ -196,11 +232,16 @@ func parseFacts(ctx map[string]string) facts {
 		MainBytes:    max(raw.MainBytes, 0),
 		CopyLogs:     max(raw.CopyLogs, 0),
 		CopyBytes:    max(raw.CopyBytes, 0),
+		CopyHosts:    sanitizeHosts(raw.CopyHosts),
 		SourceCount:  max(raw.SourceCount, 0),
+		Overflow:     raw.Overflow,
 		Endpoints:    map[logsmetrics.DropReason][]string{},
+		OPW:          map[logsmetrics.DropReason]bool{},
 		MainByReason: map[logsmetrics.DropReason]int64{},
 		StartedAt:    raw.StartedAt,
 		LastDropAt:   raw.LastDropAt,
+
+		CountsSince: raw.CountsSince,
 
 		MainSpanByReason: map[logsmetrics.DropReason]time.Duration{},
 	}
@@ -223,8 +264,11 @@ func parseFacts(ctx map[string]string) facts {
 				f.MainSpanByReason[r] = span
 			}
 		}
-		for _, h := range raw.Endpoints[r][:min(len(raw.Endpoints[r]), maxEndpoints)] {
-			f.Endpoints[r] = append(f.Endpoints[r], logsissue.SanitizeTo(h, maxHostLen))
+		if raw.OPW[r] {
+			f.OPW[r] = true
+		}
+		if hosts := sanitizeHosts(raw.Endpoints[r]); len(hosts) > 0 {
+			f.Endpoints[r] = hosts
 		}
 	}
 	if slices.Contains(f.Reasons, raw.TopReason) {
@@ -233,4 +277,13 @@ func parseFacts(ctx map[string]string) facts {
 		f.TopReason = f.Reasons[0]
 	}
 	return f
+}
+
+// sanitizeHosts bounds a host list read from the context, and each host in it.
+func sanitizeHosts(hosts []string) []string {
+	var out []string
+	for _, h := range hosts[:min(len(hosts), maxEndpoints)] {
+		out = append(out, logsissue.SanitizeTo(h, logsmetrics.DroppedLogsMaxHostLen))
+	}
+	return out
 }

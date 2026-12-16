@@ -19,12 +19,27 @@ import (
 
 // reasonPhrases says what happened, as the clause after "because".
 var reasonPhrases = map[logsmetrics.DropReason]string{
-	logsmetrics.DropReasonAuth:         "the intake rejected the API key, or the Agent had none (HTTP 401/403)",
+	logsmetrics.DropReasonAuth:         "Datadog rejected the API key, or the Agent had none (HTTP 401/403)",
 	logsmetrics.DropReasonTooLarge:     "payloads or single log lines were too large (HTTP 413)",
-	logsmetrics.DropReasonMalformed:    "the intake or a proxy rejected payloads as a bad request (HTTP 400)",
+	logsmetrics.DropReasonMalformed:    "Datadog or a proxy rejected payloads as a bad request (HTTP 400)",
 	logsmetrics.DropReasonBufferFull:   "an endpoint fell behind and its buffer filled",
-	logsmetrics.DropReasonSendFailed:   "sends to a best-effort endpoint failed",
-	logsmetrics.DropReasonEncodeFailed: "the Agent could not serialize or compress a batch of logs",
+	logsmetrics.DropReasonSendFailed:   "sends to an endpoint failed and were not retried",
+	logsmetrics.DropReasonEncodeFailed: "the Agent could not encode or compress logs",
+}
+
+// opwPhrases and opwLabels replace reasonPhrases and reasonLabels for a refusal
+// by an Observability Pipelines Worker: the Worker refused the logs, not a
+// Datadog intake or API key.
+var opwPhrases = map[logsmetrics.DropReason]string{
+	logsmetrics.DropReasonAuth:      "the Observability Pipelines Worker rejected the Agent's requests (HTTP 401/403)",
+	logsmetrics.DropReasonTooLarge:  "the Observability Pipelines Worker rejected payloads as too large (HTTP 413)",
+	logsmetrics.DropReasonMalformed: "the Observability Pipelines Worker rejected payloads as a bad request (HTTP 400)",
+}
+
+var opwLabels = map[logsmetrics.DropReason]string{
+	logsmetrics.DropReasonAuth:      "Rejected by the Observability Pipelines Worker (HTTP 401/403)",
+	logsmetrics.DropReasonTooLarge:  "Payload too large for the Observability Pipelines Worker (HTTP 413)",
+	logsmetrics.DropReasonMalformed: "Bad request to the Observability Pipelines Worker (HTTP 400)",
 }
 
 // reasonLabels name the top reason at the end of the title, short enough for a
@@ -34,7 +49,7 @@ var reasonLabels = map[logsmetrics.DropReason]string{
 	logsmetrics.DropReasonTooLarge:     "Payload too large (HTTP 413)",
 	logsmetrics.DropReasonMalformed:    "Bad request (HTTP 400)",
 	logsmetrics.DropReasonBufferFull:   "Endpoint fell behind (buffer full)",
-	logsmetrics.DropReasonSendFailed:   "Best-effort send failed",
+	logsmetrics.DropReasonSendFailed:   "Send failed, not retried",
 	logsmetrics.DropReasonEncodeFailed: "Agent could not encode logs",
 }
 
@@ -55,17 +70,19 @@ func (LogsDroppedIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	// Flat on purpose: Fleet renders scalars as rows and string lists as tags, and
 	// drops lists of objects.
 	extra, err := structpb.NewStruct(map[string]any{
-		"impact":       f.impact(),
+		keyImpact:      f.impact(),
 		keyMainLogs:    f.MainLogs,
 		keyMainBytes:   f.MainBytes,
 		keyCopyLogs:    f.CopyLogs,
 		keyCopyBytes:   f.CopyBytes,
 		keySourceCount: f.SourceCount,
-		keyTopSources:  stringsAsExtra(f.sourceLabels(true)),
+		keyTopSources:  stringsAsExtra(f.sourceLabels()),
 		keyReasons:     stringsAsExtra(reasonNames(f.Reasons)),
-		"endpoints":    stringsAsExtra(f.allEndpoints()),
+		keyEndpoints:   stringsAsExtra(f.allEndpoints()),
 		keyStartedAt:   startedAt,
 		keyLastDropAt:  lastDropAt,
+		keyCountsSince: formatTime(f.CountsSince),
+		keyOPW:         f.anyOPW(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("logsdropped: build issue extra: %w", err)
@@ -113,36 +130,93 @@ func (f facts) severity() healthplatform.IssueSeverity {
 // none, the copies other endpoints lost.
 func (f facts) headline() (logs, bytes int64, noun string) {
 	if f.MainLogs > 0 {
-		return f.MainLogs, f.MainBytes, plural(f.MainLogs, "log", "logs")
+		return f.MainLogs, f.MainBytes, logsissue.Pluralize(f.MainLogs, "log")
 	}
-	return f.CopyLogs, f.CopyBytes, plural(f.CopyLogs, "log bound for an additional endpoint", "logs bound for an additional endpoint")
+	return f.CopyLogs, f.CopyBytes, logsissue.Pluralize(f.CopyLogs, "log") + " bound for " + f.copyTarget()
+}
+
+// copyTarget names the endpoints other than main that lost copies, by host. MRF
+// and OPW copies are not additional_endpoints entries, so a host is named rather
+// than a setting.
+func (f facts) copyTarget() string {
+	switch len(f.CopyHosts) {
+	case 0:
+		return "an endpoint other than the main one"
+	case 1:
+		return f.CopyHosts[0]
+	}
+	others := int64(len(f.CopyHosts) - 1)
+	return fmt.Sprintf("%s and %d other %s", f.CopyHosts[0], others, logsissue.Pluralize(others, "endpoint"))
 }
 
 // title says what was lost, from where, and the top reason.
 func (f facts) title() string {
 	logs, bytes, noun := f.headline()
-	title := fmt.Sprintf("Dropped %s %s (%s) from %s",
-		logsissue.HumanizeCount(logs), noun, logsissue.HumanizeBytes(bytes), f.scope())
-	if label, ok := reasonLabels[f.TopReason]; ok {
+	title := fmt.Sprintf("Dropped %s %s (%s)%s from %s",
+		logsissue.HumanizeCount(logs), noun, logsissue.HumanizeBytes(bytes), f.window(), f.scope())
+	if label := f.topLabel(); label != "" {
 		title += ": " + label
 	}
 	return title
 }
 
-// scope names the one source and service when they are the whole loss.
+// topLabel names the top reason. A too_large loss seen at no endpoint was a line
+// larger than a whole batch, dropped before any request was sent.
+func (f facts) topLabel() string {
+	if f.TopReason == logsmetrics.DropReasonTooLarge && len(f.Endpoints[logsmetrics.DropReasonTooLarge]) == 0 {
+		return "Log line larger than a batch"
+	}
+	if label, ok := opwLabels[f.TopReason]; ok && f.OPW[f.TopReason] {
+		return label
+	}
+	return reasonLabels[f.TopReason]
+}
+
+// phrase says why logs were dropped for reason r, as the clause after "because".
+func (f facts) phrase(r logsmetrics.DropReason) string {
+	if phrase, ok := opwPhrases[r]; ok && f.OPW[r] {
+		return phrase
+	}
+	return reasonPhrases[r]
+}
+
+// anyOPW reports whether an Observability Pipelines Worker refused logs, so the
+// catalog can point at the Worker instead of a Datadog API key.
+func (f facts) anyOPW() bool {
+	for _, opw := range f.OPW {
+		if opw {
+			return true
+		}
+	}
+	return false
+}
+
+// window says what the counts cover once an incident outlasted a day.
+func (f facts) window() string {
+	if f.CountsSince.After(f.StartedAt) {
+		return " in the last 24 hours"
+	}
+	return ""
+}
+
+// scope names the one source and service when they are the whole loss. With the
+// overflow key present, the count is a lower bound.
 func (f facts) scope() string {
+	n := int64(f.SourceCount)
+	if f.Overflow {
+		return fmt.Sprintf("at least %d %s", n, logsissue.Pluralize(n, "source"))
+	}
 	if f.SourceCount == 1 && len(f.TopSources) == 1 {
 		s := f.TopSources[0]
 		return fmt.Sprintf("source %q (service %q)", s.Source, s.Service)
 	}
-	n := int64(f.SourceCount)
 	return fmt.Sprintf("%d %s", n, logsissue.Pluralize(n, "source"))
 }
 
 func (f facts) description() string {
 	causes := make([]string, 0, len(f.Reasons))
 	for _, r := range f.Reasons {
-		causes = append(causes, reasonPhrases[r])
+		causes = append(causes, f.phrase(r))
 	}
 	because := ""
 	if len(causes) > 0 {
@@ -153,11 +227,11 @@ func (f facts) description() string {
 		subject = "Since " + f.StartedAt.UTC().Format("2006-01-02 15:04 UTC") + ", logs from " + f.scope()
 	}
 	sentences := []string{fmt.Sprintf("%s were read by the Agent but never delivered%s.", subject, because)}
-	if labels := f.sourceLabels(false); len(labels) > 1 {
+	if labels := f.sourceLabels(); len(labels) > 1 {
 		sentences = append(sentences, "Most affected: "+strings.Join(labels, ", ")+".")
 	}
 	if f.MainLogs == 0 {
-		sentences = append(sentences, "The main endpoint still received these logs; only copies bound for other endpoints were lost.")
+		sentences = append(sentences, "No drops were recorded at the main endpoint; only copies bound for other endpoints were lost.")
 	}
 	return strings.Join(sentences, " ")
 }
@@ -173,28 +247,24 @@ func (f facts) impact() string {
 	if len(f.TopSources) > len(names) {
 		from += " and others"
 	}
-	line := fmt.Sprintf("Lost %s %s", logsissue.HumanizeCount(logs), noun)
+	line := fmt.Sprintf("Lost %s %s%s", logsissue.HumanizeCount(logs), noun, f.window())
 	if from != "" {
 		line += " from " + from
 	}
-	if phrase, ok := reasonPhrases[f.TopReason]; ok {
+	if phrase := f.phrase(f.TopReason); phrase != "" {
 		line += ": " + phrase
 	}
 	if f.MainLogs == 0 {
-		return line + ". The main endpoint was not affected."
+		return line + ". No drops were recorded at the main endpoint."
 	}
 	return line + "."
 }
 
-// sourceLabels renders "nginx/web: 12,000", with "logs" when long is set.
-func (f facts) sourceLabels(long bool) []string {
+// sourceLabels renders "nginx/web: 12,000 logs".
+func (f facts) sourceLabels() []string {
 	labels := make([]string, 0, len(f.TopSources))
 	for _, s := range f.TopSources {
-		label := fmt.Sprintf("%s/%s: %s", s.Source, s.Service, logsissue.HumanizeCount(s.Logs))
-		if long {
-			label += " " + plural(s.Logs, "log", "logs")
-		}
-		labels = append(labels, label)
+		labels = append(labels, fmt.Sprintf("%s/%s: %s %s", s.Source, s.Service, logsissue.HumanizeCount(s.Logs), logsissue.Pluralize(s.Logs, "log")))
 	}
 	return labels
 }
@@ -235,11 +305,4 @@ func formatTime(t time.Time) string {
 		return logsissue.Unknown
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-func plural(n int64, one, many string) string {
-	if n == 1 {
-		return one
-	}
-	return many
 }

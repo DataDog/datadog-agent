@@ -26,8 +26,11 @@ func newChecker(hostname hostnameinterface.Component) *checker {
 }
 
 // Run folds every ongoing incident into one issue per host: the backend keeps a
-// single row per {org, issue_type}. The issue resolves once every incident has gone
-// an hour without a new drop, because the tracker then returns nothing.
+// single row per {org, issue_type}. The issue resolves once every incident has ended,
+// because the tracker then returns nothing: 30 minutes without a new drop, or at
+// once for a refusal when its endpoint accepts logs again. The next check (up to
+// 15 minutes) and the next egress tick (up to 15 more) then resolve it, so up to
+// an hour after the last drop, or about 30 minutes after a refusal ends.
 func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 	// Error means "state unknown" and leaves the scheduler's active ids alone; nil
 	// would resolve the running agent's issue. See MarkLogsAgentRunning.

@@ -91,8 +91,9 @@ type Destination struct {
 	protocol            config.IntakeProtocol
 	origin              config.IntakeOrigin
 	isMRF               bool
-	// dropTarget names this destination in the dropped-logs health issue.
-	dropTarget metrics.DropTarget
+	// drops records what this destination gives up on for the dropped-logs health
+	// issue.
+	drops *droppedlogs.Recorder
 
 	// Concurrency
 	workerPool *workerPool
@@ -223,7 +224,7 @@ func newDestination(endpoint config.Endpoint,
 		expVars:             expVars,
 		destMeta:            destMeta,
 		isMRF:               endpoint.IsMRF,
-		dropTarget:          dropTargetFor(endpoint, destMeta, shouldRetry),
+		drops:               droppedlogs.NewRecorder(droppedlogs.TargetFor(&endpoint)),
 		pipelineMonitor:     pipelineMonitor,
 		utilization:         pipelineMonitor.MakeUtilizationMonitor(destMeta.MonitorTag(), instanceID),
 		instanceID:          instanceID,
@@ -238,6 +239,11 @@ func errorToTag(err error) string {
 		return "retryable"
 	}
 	return "non-retryable"
+}
+
+// DropTarget names this destination in the dropped-logs health issue.
+func (d *Destination) DropTarget() metrics.DropTarget {
+	return d.drops.Target()
 }
 
 // IsMRF indicates that this destination is a Multi-Region Failover destination.
@@ -324,7 +330,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 				// Unreliable destinations don't feed the auditor: drop this copy.
 				metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 				metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
-				droppedlogs.RecordPayload(payload, metrics.DropReasonAuth, d.dropTarget)
+				d.drops.Drop(payload, metrics.DropReasonAuth)
 				output <- payload
 				return destinationResult{latency: latency}
 			}
@@ -348,7 +354,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 			// this copy without acking rather than hold it forever.
 			metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
-			droppedlogs.RecordPayload(payload, metrics.DropReasonAuth, d.dropTarget)
+			d.drops.Drop(payload, metrics.DropReasonAuth)
 			return destinationResult{latency: latency}
 		}
 
@@ -378,7 +384,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 			// Permanent error, increment the logs dropped metric
 			metrics.DestinationLogsDropped.Add(d.host, payload.Count())
 			metrics.TlmLogsDropped.Add(float64(payload.Count()), d.host)
-			droppedlogs.RecordPayload(payload, dropReasonFor(err), d.dropTarget)
+			d.drops.Drop(payload, dropReasonFor(err))
 			if d.terminalLossOutput != nil {
 				d.terminalLossOutput <- payload
 				return result
@@ -386,6 +392,7 @@ func (d *Destination) sendAndRetry(payload *message.Payload, output chan *messag
 		} else {
 			metrics.LogsSent.Add(payload.Count())
 			metrics.TlmLogsSent.Add(float64(payload.Count()))
+			d.drops.Delivered()
 		}
 
 		output <- payload

@@ -8,6 +8,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//comp/logs-library/metrics",
+        "//comp/logs/agent/config",
         "//pkg/logs/message",
     ],
 )

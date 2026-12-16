@@ -6,32 +6,38 @@
 package sender
 
 import (
-	"net"
-	"net/url"
-
 	"github.com/DataDog/datadog-agent/comp/logs-library/client"
 	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
+	"github.com/DataDog/datadog-agent/pkg/logs/message"
 )
 
+// dropTargeter is a destination that knows how the dropped-logs issue names it.
+// HTTP and TCP destinations do; package client cannot say so in its interface,
+// because it must not import the telemetry behind metrics.
+type dropTargeter interface {
+	DropTarget() metrics.DropTarget
+}
+
 // workerDropTargets names each destination for the dropped-logs health issue, in
-// the order the worker iterates them.
-func workerDropTargets(destinations []client.Destination, reliable bool) []metrics.DropTarget {
-	targets := make([]metrics.DropTarget, len(destinations))
+// the order the worker iterates them. A destination that cannot name itself gets
+// nil: guessing a name from its list position could collide with a real
+// additional endpoint, so its drops are not recorded.
+func workerDropTargets(destinations []client.Destination) []*metrics.DropTarget {
+	targets := make([]*metrics.DropTarget, len(destinations))
 	for i, destination := range destinations {
-		targets[i] = droppedlogs.Target(targetHost(destination.Target()), reliable, i, destination.IsMRF())
+		if d, ok := destination.(dropTargeter); ok {
+			target := d.DropTarget()
+			targets[i] = &target
+		}
 	}
 	return targets
 }
 
-// targetHost reduces a destination target to its host: HTTP targets are URLs and
-// TCP targets are host:port.
-func targetHost(target string) string {
-	if u, err := url.Parse(target); err == nil && u.Hostname() != "" {
-		return u.Hostname()
+// recordBufferFull records a payload a destination's full buffer refused, when
+// the destination can name itself.
+func recordBufferFull(payload *message.Payload, target *metrics.DropTarget) {
+	if target != nil {
+		droppedlogs.RecordPayload(payload, metrics.DropReasonBufferFull, *target)
 	}
-	if host, _, err := net.SplitHostPort(target); err == nil {
-		return host
-	}
-	return target
 }

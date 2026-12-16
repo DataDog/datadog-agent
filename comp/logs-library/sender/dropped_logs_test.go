@@ -30,25 +30,32 @@ func logMessage(content string) *message.Message {
 type fakeDestination struct {
 	client.Destination
 	target string
-	mrf    bool
 }
 
 func (d fakeDestination) Target() string { return d.target }
-func (d fakeDestination) IsMRF() bool    { return d.mrf }
 
+// namedDestination names itself, as HTTP and TCP destinations do.
+type namedDestination struct {
+	client.Destination
+	dropTarget metrics.DropTarget
+}
+
+func (d namedDestination) DropTarget() metrics.DropTarget { return d.dropTarget }
+
+// The worker takes each destination's own name; one that can't name itself never
+// counts as the main endpoint.
 func TestWorkerDropTargets(t *testing.T) {
-	reliable := workerDropTargets([]client.Destination{
-		fakeDestination{target: "https://agent-http-intake.logs.datadoghq.com/api/v2/logs"},
-		fakeDestination{target: "https://http-intake.logs.datadoghq.eu:443/api/v2/logs"},
-		fakeDestination{target: "https://mrf.logs.datadoghq.com/api/v2/logs", mrf: true},
-	}, true)
-	require.Len(t, reliable, 3)
-	assert.Equal(t, metrics.DropTarget{Host: "agent-http-intake.logs.datadoghq.com", Main: true}, reliable[0])
-	assert.Equal(t, metrics.DropTarget{Host: "http-intake.logs.datadoghq.eu"}, reliable[1])
-	assert.Equal(t, metrics.DropTarget{Host: "mrf.logs.datadoghq.com"}, reliable[2], "failover is never the main endpoint")
-
-	unreliable := workerDropTargets([]client.Destination{fakeDestination{target: "intake.example.com:10516"}}, false)
-	assert.Equal(t, metrics.DropTarget{Host: "intake.example.com"}, unreliable[0])
+	main := metrics.DropTarget{Kind: metrics.EndpointMain, Host: "agent-http-intake.logs.datadoghq.com"}
+	mrf := metrics.DropTarget{Kind: metrics.EndpointMRF, Host: "mrf.logs.datadoghq.com"}
+	got := workerDropTargets([]client.Destination{
+		namedDestination{dropTarget: main},
+		fakeDestination{target: "https://unknown.example.com/api/v2/logs"},
+		namedDestination{dropTarget: mrf},
+	})
+	require.Len(t, got, 3)
+	assert.Equal(t, &main, got[0])
+	assert.Nil(t, got[1], "a destination that can't name itself is not recorded")
+	assert.Equal(t, &mrf, got[2])
 }
 
 func TestBatchRecordsMessageTooLarge(t *testing.T) {
@@ -62,7 +69,8 @@ func TestBatchRecordsMessageTooLarge(t *testing.T) {
 	got := metrics.DroppedLogsSnapshot()
 	require.Len(t, got, 1)
 	assert.Equal(t, metrics.DropReasonTooLarge, got[0].Reason)
-	assert.Equal(t, metrics.DropTarget{Main: true}, got[0].Target, "dropped before any destination: the main endpoint never got it")
+	assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointBeforeSending}, got[0].Target)
+	assert.True(t, got[0].Target.Main(), "dropped before any destination: the main endpoint never got it")
 	assert.Equal(t, int64(1), got[0].Logs)
 }
 
@@ -103,6 +111,9 @@ type stuckDestination struct {
 	release chan struct{}
 }
 
+func (d *stuckDestination) DropTarget() metrics.DropTarget {
+	return metrics.DropTarget{Kind: metrics.EndpointMain, Host: "primary.example.com"}
+}
 func (d *stuckDestination) IsMRF() bool    { return false }
 func (d *stuckDestination) Target() string { return d.target }
 func (d *stuckDestination) Metadata() *client.DestinationMetadata {
@@ -172,7 +183,7 @@ func TestWorkerRecordsBufferFullAgainstTheLaggingEndpoint(t *testing.T) {
 	require.Eventually(t, func() bool { return len(metrics.DroppedLogsSnapshot()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	got := metrics.DroppedLogsSnapshot()[0]
 	assert.Equal(t, metrics.DropReasonBufferFull, got.Reason)
-	assert.Equal(t, metrics.DropTarget{Host: "primary.example.com", Main: true}, got.Target)
+	assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointMain, Host: "primary.example.com"}, got.Target)
 	assert.Equal(t, int64(1), got.Logs)
 
 	close(primary.release)

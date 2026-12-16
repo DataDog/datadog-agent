@@ -18,7 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var primaryIntake = DropTarget{Host: "agent-http-intake.logs.datadoghq.com", Main: true}
+var (
+	primaryIntake = DropTarget{Kind: EndpointMain, Host: "agent-http-intake.logs.datadoghq.com"}
+	euCopy        = DropTarget{Kind: EndpointAdditional, Index: 0, Host: "intake.eu"}
+)
 
 func newTestDroppedLogsTracker() (*lossTracker, *clock.Mock) {
 	clk := clock.NewMock()
@@ -64,21 +67,55 @@ func TestDroppedLogsKeepsReasonAndDestinationApart(t *testing.T) {
 
 	recordDroppedLogs(tr, DropReasonAuth, primaryIntake, origin)
 	recordDroppedLogs(tr, DropReasonTooLarge, primaryIntake, origin)
-	recordDroppedLogs(tr, DropReasonAuth, DropTarget{Host: "intake.eu"}, origin)
+	recordDroppedLogs(tr, DropReasonAuth, euCopy, origin)
 
 	assert.Len(t, droppedLogsSnapshot(tr), 3)
 }
 
-// The main flag is part of the key: the same host can be the main endpoint and,
-// through a misconfiguration, an additional one.
-func TestDroppedLogsKeepsMainApart(t *testing.T) {
+// The key holds the endpoint's identity, not its host: the main endpoint and an
+// additional one can share a host (a second org on the same site), and so can two
+// additional ones.
+func TestDroppedLogsKeysOnEndpointNotHost(t *testing.T) {
 	tr, _ := newTestDroppedLogsTracker()
 	origin := map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 10}}
+	host := primaryIntake.Host
 
 	recordDroppedLogs(tr, DropReasonAuth, primaryIntake, origin)
-	recordDroppedLogs(tr, DropReasonAuth, DropTarget{Host: primaryIntake.Host}, origin)
+	recordDroppedLogs(tr, DropReasonAuth, DropTarget{Kind: EndpointAdditional, Index: 0, Host: host}, origin)
+	recordDroppedLogs(tr, DropReasonAuth, DropTarget{Kind: EndpointAdditional, Index: 1, Host: host}, origin)
 
-	assert.Len(t, droppedLogsSnapshot(tr), 2)
+	got := droppedLogsSnapshot(tr)
+	require.Len(t, got, 3)
+	assert.True(t, got[0].Target.Main())
+	assert.Equal(t, DropTarget{Kind: EndpointAdditional, Index: 1, Host: host}, got[2].Target, "the display host comes back with the identity")
+}
+
+// A good send ends that endpoint's refusals at once, and nothing else: not its
+// other reasons, not another endpoint's refusals, not logs dropped before sending.
+func TestDroppedLogsEndRefusals(t *testing.T) {
+	tr, _ := newTestDroppedLogsTracker()
+	origin := map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 10}}
+	for _, r := range []DropReason{DropReasonAuth, DropReasonTooLarge, DropReasonMalformed, DropReasonBufferFull} {
+		recordDroppedLogs(tr, r, primaryIntake, origin)
+	}
+	recordDroppedLogs(tr, DropReasonAuth, euCopy, origin)
+	recordDroppedLogs(tr, DropReasonTooLarge, DropTarget{Kind: EndpointBeforeSending}, origin)
+
+	endRefusals(tr, primaryIntake)
+
+	type left struct {
+		reason DropReason
+		kind   EndpointKind
+	}
+	var got []left
+	for _, s := range droppedLogsSnapshot(tr) {
+		got = append(got, left{s.Reason, s.Target.Kind})
+	}
+	assert.ElementsMatch(t, []left{
+		{DropReasonBufferFull, EndpointMain},
+		{DropReasonAuth, EndpointAdditional},
+		{DropReasonTooLarge, EndpointBeforeSending},
+	}, got)
 }
 
 func TestDroppedLogsSnapshotLargestFirst(t *testing.T) {
@@ -103,7 +140,7 @@ func TestDroppedLogsAgesOut(t *testing.T) {
 	require.Len(t, droppedLogsSnapshot(tr), 1, "still inside the quiet period")
 
 	clk.Add(time.Minute)
-	assert.Empty(t, droppedLogsSnapshot(tr), "an hour without a drop ends the incident")
+	assert.Empty(t, droppedLogsSnapshot(tr), "30 minutes without a drop ends the incident")
 	assert.Empty(t, tr.entries, "a quiet key must be dropped from the map, not retained")
 }
 
@@ -126,22 +163,44 @@ func TestDroppedLogsNewIncidentAfterQuiet(t *testing.T) {
 	assert.Equal(t, restart, got[0].StartedAt)
 }
 
-// Drops that never stop roll into a new incident every lossMaxIncident, so the
-// totals stay on a one-day scale.
+// Drops that never stop restart their totals every lossMaxIncident, so the totals
+// stay on a one-day scale, but the incident keeps its start time.
 func TestDroppedLogsIncidentRollsOver(t *testing.T) {
 	tr, clk := newTestDroppedLogsTracker()
 	origin := map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 1}}
+	start := clk.Now()
 
-	// One drop every 30 minutes for 30 hours: never quiet.
-	for i := 0; i < 60; i++ {
+	// One drop every 20 minutes for 30 hours: never quiet.
+	for i := 0; i < 90; i++ {
 		recordDroppedLogs(tr, DropReasonAuth, primaryIntake, origin)
-		clk.Add(30 * time.Minute)
+		clk.Add(20 * time.Minute)
 	}
 
 	got := droppedLogsSnapshot(tr)
 	require.Len(t, got, 1)
-	assert.LessOrEqual(t, got[0].Logs, int64(lossMaxIncident/(30*time.Minute)), "at most one day of drops")
-	assert.WithinDuration(t, clk.Now(), got[0].StartedAt, lossMaxIncident)
+	assert.LessOrEqual(t, got[0].Logs, int64(lossMaxIncident/(20*time.Minute)), "at most one day of drops")
+	assert.Equal(t, start, got[0].StartedAt, "the incident goes on across the rollover")
+}
+
+// A proxy that answers 400 to every upload for a day: one minute after the
+// rollover, the incident must still span the whole day, or the dropped-logs
+// issue would read Warning again until 5 more minutes of refusals.
+func TestDroppedLogsRolloverKeepsSpan(t *testing.T) {
+	tr, clk := newTestDroppedLogsTracker()
+	origin := map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 1}}
+	start := clk.Now()
+
+	for clk.Now().Sub(start) <= lossMaxIncident+time.Minute {
+		recordDroppedLogs(tr, DropReasonMalformed, primaryIntake, origin)
+		clk.Add(time.Minute)
+	}
+
+	got := droppedLogsSnapshot(tr)
+	require.Len(t, got, 1)
+	assert.Equal(t, start, got[0].StartedAt)
+	assert.Equal(t, start.Add(lossMaxIncident), got[0].CountsSince, "the totals restarted at the rollover")
+	assert.Equal(t, lossMaxIncident+time.Minute, got[0].LastDropAt.Sub(got[0].StartedAt))
+	assert.Equal(t, int64(2), got[0].Logs, "totals restarted at the rollover: the drops at 24h and 24h+1m")
 }
 
 func TestDroppedLogsIgnoresEmptyInput(t *testing.T) {
@@ -157,7 +216,7 @@ func TestDroppedLogsIgnoresEmptyInput(t *testing.T) {
 // remediation for the overflow is still right.
 func TestDroppedLogsOverflowKeepsReasonAndDestination(t *testing.T) {
 	tr, _ := newTestDroppedLogsTracker()
-	extra := DropTarget{Host: "intake.eu"}
+	extra := euCopy
 
 	for i := 0; i < lossMaxKeys; i++ {
 		recordDroppedLogs(tr, DropReasonAuth, primaryIntake, map[DropOrigin]DropCount{
@@ -176,7 +235,7 @@ func TestDroppedLogsOverflowKeepsReasonAndDestination(t *testing.T) {
 
 	var auth, buffer *DroppedLogsSummary
 	for _, s := range droppedLogsSnapshot(tr) {
-		if s.Source != lossOverflowLabel {
+		if s.Source != OverflowLabel {
 			continue
 		}
 		switch s.Reason {
@@ -191,7 +250,7 @@ func TestDroppedLogsOverflowKeepsReasonAndDestination(t *testing.T) {
 	assert.Equal(t, int64(5), auth.Logs)
 	assert.Equal(t, primaryIntake, auth.Target)
 	assert.Equal(t, int64(4), buffer.Logs)
-	assert.False(t, buffer.Target.Main)
+	assert.False(t, buffer.Target.Main())
 }
 
 // Sustained churn with no reader: what runs when health_platform.enabled is false.
@@ -229,14 +288,14 @@ func TestDroppedLogsEvictsQuietKeysAtCap(t *testing.T) {
 
 	got := droppedLogsSnapshot(tr)
 	require.Len(t, got, 1)
-	assert.Equal(t, "new", got[0].Source, "not folded into %q", lossOverflowLabel)
+	assert.Equal(t, "new", got[0].Source, "not folded into %q", OverflowLabel)
 }
 
 func TestDroppedLogsBoundsNames(t *testing.T) {
 	tr, _ := newTestDroppedLogsTracker()
 	long := strings.Repeat("é", 4096)
 
-	recordDroppedLogs(tr, DropReasonSendFailed, DropTarget{Host: strings.Repeat("h", 4096), Main: true},
+	recordDroppedLogs(tr, DropReasonSendFailed, DropTarget{Kind: EndpointMain, Host: strings.Repeat("h", 4096)},
 		map[DropOrigin]DropCount{
 			{Source: long, Service: long + "a"}: {Logs: 1, Bytes: 1},
 			{Source: long, Service: long + "b"}: {Logs: 2, Bytes: 2},
@@ -247,8 +306,10 @@ func TestDroppedLogsBoundsNames(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, int64(3), got[0].Logs)
 	assert.Equal(t, lossMaxNameLen, utf8.RuneCountInString(got[0].Source))
+	assert.True(t, strings.HasSuffix(got[0].Source, lossCutMark), "a cut name says so")
 	assert.True(t, utf8.ValidString(got[0].Service))
-	assert.Len(t, got[0].Target.Host, droppedLogsMaxHostLen)
+	assert.Len(t, got[0].Target.Host, DroppedLogsMaxHostLen)
+	assert.True(t, strings.HasSuffix(got[0].Target.Host, lossCutMark))
 }
 
 // Exists for -race.
@@ -299,4 +360,28 @@ func BenchmarkRecordDroppedLogs(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		recordDroppedLogs(tr, DropReasonAuth, primaryIntake, drops)
 	}
+}
+
+// The OPW flag survives the tracker, so the issue can tell a Worker refusal from
+// a Datadog intake one, and a 2xx ends the refusals of the endpoint that sent it.
+func TestDroppedLogsKeepsOPWFlag(t *testing.T) {
+	tr, _ := newTestDroppedLogsTracker()
+	opw := DropTarget{Kind: EndpointMain, Host: "opw.internal", OPW: true}
+	recordDroppedLogs(tr, DropReasonAuth, opw, map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 1}})
+
+	got := droppedLogsSnapshot(tr)
+	require.Len(t, got, 1)
+	assert.Equal(t, opw, got[0].Target)
+
+	endRefusals(tr, opw)
+	assert.Empty(t, droppedLogsSnapshot(tr))
+}
+
+// Before any rollover, the counts cover the whole incident.
+func TestDroppedLogsCountsSinceStart(t *testing.T) {
+	tr, _ := newTestDroppedLogsTracker()
+	recordDroppedLogs(tr, DropReasonAuth, primaryIntake, map[DropOrigin]DropCount{{Source: "nginx", Service: "web"}: {Logs: 1, Bytes: 1}})
+	got := droppedLogsSnapshot(tr)
+	require.Len(t, got, 1)
+	assert.Equal(t, got[0].StartedAt, got[0].CountsSince)
 }

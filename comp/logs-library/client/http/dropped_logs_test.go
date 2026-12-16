@@ -6,6 +6,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,32 +65,30 @@ func TestDropReasonFor(t *testing.T) {
 	}
 }
 
-func TestDropTargetFor(t *testing.T) {
-	endpoint := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "intake.example.com"})
-	mrf := config.NewMockEndpointWithOptions(map[string]interface{}{"host": "mrf.example.com"})
-	mrf.IsMRF = true
+// A 413 followed by a delivered payload is a one-off: the 2xx ends the refusal at
+// once, so a later 413 starts a new incident instead of stretching this one.
+func TestDeliveredEndsRefusal(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
 
-	tests := []struct {
-		name        string
-		endpoint    config.Endpoint
-		meta        *client.DestinationMetadata
-		shouldRetry bool
-		wantMain    bool
-	}{
-		{"main endpoint", endpoint, client.NewDestinationMetadata("logs", "1", "reliable", "0", ""), true, true},
-		{"reliable additional", endpoint, client.NewDestinationMetadata("logs", "1", "reliable", "1", ""), true, false},
-		{"is_reliable false", endpoint, client.NewDestinationMetadata("logs", "1", "unreliable", "0", ""), false, false},
-		{"no metadata, retrying", endpoint, client.NewNoopDestinationMetadata(), true, true},
-		{"no metadata, best effort", endpoint, client.NewNoopDestinationMetadata(), false, false},
-		{"mrf is never main", mrf, client.NewDestinationMetadata("logs", "1", "reliable", "0", ""), true, false},
+	server := NewTestServer(http.StatusRequestEntityTooLarge, configmock.New(t))
+	defer server.Stop()
+	input, output := make(chan *message.Payload), make(chan *message.Payload)
+	server.Destination.Start(input, output, nil)
+	send := func() {
+		input <- &message.Payload{MessageMetas: []*message.MessageMetadata{logLine("nginx", "web", 10)}, Encoded: []byte("p")}
+		<-output
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := dropTargetFor(tc.endpoint, tc.meta, tc.shouldRetry)
-			assert.Equal(t, tc.wantMain, got.Main)
-			assert.Equal(t, tc.endpoint.Host, got.Host)
-		})
-	}
+
+	send()
+	got := metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1)
+	assert.Equal(t, metrics.DropReasonTooLarge, got[0].Reason)
+	assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointMain, Host: server.Destination.host}, got[0].Target)
+
+	server.ChangeStatus(http.StatusOK)
+	send()
+	assert.Empty(t, metrics.DroppedLogsSnapshot(), "the endpoint accepted logs again")
 }
 
 // A rejected payload is attributed per source and service, under the reason the
@@ -130,7 +129,7 @@ func TestPermanentErrorRecordsDroppedLogs(t *testing.T) {
 			assert.Equal(t, int64(2), got[0].Logs)
 			assert.Equal(t, int64(150), got[0].Bytes)
 			assert.Equal(t, tc.want, got[0].Reason)
-			assert.Equal(t, metrics.DropTarget{Host: server.Destination.host, Main: true}, got[0].Target)
+			assert.Equal(t, metrics.DropTarget{Kind: metrics.EndpointMain, Host: server.Destination.host}, got[0].Target)
 			assert.Equal(t, "redis", got[1].Source)
 		})
 	}
@@ -191,3 +190,65 @@ func TestRetriedPayloadIsNotRecorded(t *testing.T) {
 	assert.Empty(t, metrics.DroppedLogsSnapshot(), "a payload delivered after retries was never lost")
 	server.Stop()
 }
+
+// BlockingDestination (the OTel sync sender) records the same refusals as the
+// send loop and ends them on the next accepted payload. A retryable error is the
+// caller's to retry, so nothing is lost yet.
+func TestBlockingDestinationRecordsDroppedLogs(t *testing.T) {
+	metrics.ResetDroppedLogsForTest()
+	t.Cleanup(metrics.ResetDroppedLogsForTest)
+
+	cfg := configmock.New(t)
+	server := NewTestServerWithOptions(http.StatusRequestEntityTooLarge, 1, true, nil, cfg)
+	defer server.Stop()
+	d := NewBlockingDestination(server.Endpoint, JSONContentType, client.NewNoopDestinationMetadata(), cfg)
+	send := func() error {
+		return d.Send(context.Background(), &message.Payload{MessageMetas: []*message.MessageMetadata{logLine("nginx", "web", 10)}, Encoded: []byte("p")})
+	}
+
+	require.Error(t, send())
+	got := metrics.DroppedLogsSnapshot()
+	require.Len(t, got, 1)
+	assert.Equal(t, metrics.DropReasonTooLarge, got[0].Reason)
+	assert.Equal(t, metrics.EndpointMain, got[0].Target.Kind)
+
+	server.ChangeStatus(http.StatusServiceUnavailable)
+	require.Error(t, send())
+	assert.Len(t, metrics.DroppedLogsSnapshot(), 1, "a retryable error records nothing")
+
+	server.ChangeStatus(http.StatusOK)
+	require.NoError(t, send())
+	assert.Empty(t, metrics.DroppedLogsSnapshot(), "the endpoint accepted logs again")
+}
+
+// No API key will ever arrive (a delegated-auth directive in a setting nothing
+// writes back): a reliable destination drops the payload without acking it, and
+// an unreliable one drops its copy. Both are lost logs, reported as auth.
+func TestNoCredentialRecordsDroppedLogs(t *testing.T) {
+	for _, reliable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reliable=%t", reliable), func(t *testing.T) {
+			metrics.ResetDroppedLogsForTest()
+			t.Cleanup(metrics.ResetDroppedLogsForTest)
+
+			server := NewTestServerWithOptions(http.StatusOK, 1, reliable, nil, configmock.New(t))
+			defer server.Stop()
+			server.Destination.endpoint = config.NewEndpoint("DELA[some-org-uuid, aws]", "unregistered.additional_endpoints",
+				server.Endpoint.Host, server.Endpoint.Port, config.EmptyPathPrefix, false)
+
+			payload := &message.Payload{MessageMetas: []*message.MessageMetadata{logLine("nginx", "web", 10)}, Encoded: []byte("p")}
+			server.Destination.sendAndRetry(payload, make(chan *message.Payload, 1), make(chan bool, 1))
+
+			got := metrics.DroppedLogsSnapshot()
+			require.Len(t, got, 1)
+			assert.Equal(t, metrics.DropReasonAuth, got[0].Reason)
+			assert.Equal(t, int64(1), got[0].Logs)
+		})
+	}
+}
+
+// Every HTTP destination names itself in the dropped-logs issue; the sender does
+// not record drops for one that can't.
+var (
+	_ interface{ DropTarget() metrics.DropTarget } = (*Destination)(nil)
+	_ interface{ DropTarget() metrics.DropTarget } = (*SyncDestination)(nil)
+)

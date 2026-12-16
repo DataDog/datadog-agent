@@ -10,6 +10,7 @@ import (
 	"context"
 
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	"github.com/DataDog/datadog-agent/comp/logs-library/client/droppedlogs"
 	"github.com/DataDog/datadog-agent/comp/logs-library/diagnostic"
 	"github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 	"github.com/DataDog/datadog-agent/comp/logs-library/processor"
@@ -65,6 +66,10 @@ func NewPipeline(
 
 	processor := processor.New(cfg, inputChan, strategyInput, processingRules,
 		tagFilters, encoder, diagnosticMessageReceiver, hostname, senderImpl.PipelineMonitor(), instanceID)
+	// Only this pipeline records what the processor cannot encode as dropped logs:
+	// the anomaly detection observer and the analyze-logs command reuse the
+	// processor, and their drops are not logs lost to Datadog.
+	processor.SetEncodeLoss(recordEncodeLoss)
 
 	return &Pipeline{
 		InputChan:       inputChan,
@@ -73,6 +78,12 @@ func NewPipeline(
 		strategy:        strategy,
 		pipelineMonitor: senderImpl.PipelineMonitor(),
 	}
+}
+
+// recordEncodeLoss records a log the processor could not render or encode: it is
+// dropped before any destination got it.
+func recordEncodeLoss(msg *message.Message) {
+	droppedlogs.RecordMessages([]*message.MessageMetadata{&msg.MessageMetadata}, metrics.DropReasonEncodeFailed, droppedlogs.BeforeSending())
 }
 
 // Start launches the pipeline

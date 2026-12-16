@@ -13,23 +13,27 @@ import (
 	"github.com/benbjohnson/clock"
 )
 
+// OverflowLabel is the source and service every key past lossMaxKeys folds into.
+// Parenthesized so it does not read as, or merge with, a real source named
+// "other". Issue templates read it to say the source count is a lower bound.
+const OverflowLabel = "(other)"
+
 // Bounds for the loss tracker that feeds Agent Health issues. It records even when
 // Agent Health is disabled and nothing ever reads it, so it must stay bounded on
 // its own.
 const (
 	// lossQuietPeriod is how long a key must go without a new loss for its incident
 	// to end. An issue resolves once every key behind it has gone quiet.
-	lossQuietPeriod = time.Hour
+	lossQuietPeriod = 30 * time.Minute
 
-	// lossMaxIncident caps an incident that never goes quiet: the first loss after
-	// this long starts a new incident, so totals stay on a one-day scale.
+	// lossMaxIncident caps the totals of an incident that never goes quiet: the
+	// first loss after this long restarts its counts, so totals stay on a one-day
+	// scale. The incident keeps its start time, so how long it has lasted (and the
+	// severity rated on that) does not reset every day.
 	lossMaxIncident = 24 * time.Hour
 
 	// Caps keys held between two reads; source and service are unbounded user text.
 	lossMaxKeys = 200
-
-	// Source and service every key past lossMaxKeys folds into.
-	lossOverflowLabel = "other"
 
 	// Caps the length of a name. Names are raw config strings (YAML, pod
 	// annotations), so bounding the entry count alone does not bound memory.
@@ -38,13 +42,19 @@ const (
 )
 
 // lossKey identifies what lost data: which source and service, why, and at which
-// destination.
+// configured endpoint.
 type lossKey struct {
-	source  string
-	service string
-	reason  DropReason
-	host    string
-	main    bool
+	source   string
+	service  string
+	reason   DropReason
+	endpoint lossEndpoint
+}
+
+// lossEndpoint is a DropTarget without its display host.
+type lossEndpoint struct {
+	kind  EndpointKind
+	index int
+	opw   bool
 }
 
 // lossCounts is what one key lost: count is log lines and bytes is the data lost.
@@ -57,11 +67,15 @@ func (c lossCounts) empty() bool {
 	return c.count <= 0 && c.bytes <= 0
 }
 
-// lossEntry is one key's current incident: what it lost since startNano.
+// lossEntry is one key's current incident: when it started, what it lost since
+// countsSinceNano (at most lossMaxIncident ago), and the host its endpoint last
+// had, for display.
 type lossEntry struct {
-	counts       lossCounts
-	startNano    int64
-	lastLossNano int64
+	counts          lossCounts
+	startNano       int64
+	countsSinceNano int64
+	lastLossNano    int64
+	host            string
 }
 
 func (e *lossEntry) quiet(nowNano int64) bool {
@@ -70,10 +84,12 @@ func (e *lossEntry) quiet(nowNano int64) bool {
 
 // lossSummary is one key's ongoing incident.
 type lossSummary struct {
-	key        lossKey
-	counts     lossCounts
-	startedAt  time.Time
-	lastLossAt time.Time
+	key         lossKey
+	host        string
+	counts      lossCounts
+	startedAt   time.Time
+	countsSince time.Time
+	lastLossAt  time.Time
 }
 
 // lossTracker holds one incident per key. Bounded without a reader: at most
@@ -96,8 +112,9 @@ func newLossTracker(clk clock.Clock, overflow func(lossKey) lossKey) *lossTracke
 }
 
 // addAll records several losses that happened at once (one dropped payload) under
-// a single lock acquisition. Callers bound the names in each key first.
-func (t *lossTracker) addAll(losses map[lossKey]lossCounts) {
+// a single lock acquisition, at an endpoint whose display host is host. Callers
+// bound the names in each key first.
+func (t *lossTracker) addAll(losses map[lossKey]lossCounts, host string) {
 	if len(losses) == 0 {
 		return
 	}
@@ -107,12 +124,12 @@ func (t *lossTracker) addAll(losses map[lossKey]lossCounts) {
 	defer t.mu.Unlock()
 	for key, counts := range losses {
 		if !counts.empty() {
-			t.addLocked(key, counts, nowNano)
+			t.addLocked(key, counts, host, nowNano)
 		}
 	}
 }
 
-func (t *lossTracker) addLocked(key lossKey, counts lossCounts, nowNano int64) {
+func (t *lossTracker) addLocked(key lossKey, counts lossCounts, host string, nowNano int64) {
 	entry, ok := t.entries[key]
 	if !ok {
 		if len(t.entries) >= lossMaxKeys {
@@ -125,18 +142,37 @@ func (t *lossTracker) addLocked(key lossKey, counts lossCounts, nowNano int64) {
 			entry, ok = t.entries[key]
 		}
 		if !ok {
-			entry = &lossEntry{startNano: nowNano}
+			entry = &lossEntry{startNano: nowNano, countsSinceNano: nowNano}
 			t.entries[key] = entry
 		}
 	}
 
-	// A key that went quiet, or whose incident reached the cap, starts a new one.
-	if entry.lastLossNano != 0 && (entry.quiet(nowNano) || nowNano-entry.startNano >= int64(lossMaxIncident)) {
-		*entry = lossEntry{startNano: nowNano}
+	switch {
+	case entry.lastLossNano == 0:
+	case entry.quiet(nowNano):
+		// A key that went quiet starts a new incident.
+		*entry = lossEntry{startNano: nowNano, countsSinceNano: nowNano}
+	case nowNano-entry.countsSinceNano >= int64(lossMaxIncident):
+		// The incident goes on; only its totals restart.
+		entry.counts = lossCounts{}
+		entry.countsSinceNano = nowNano
 	}
 	entry.counts.count += counts.count
 	entry.counts.bytes += counts.bytes
 	entry.lastLossNano = nowNano
+	entry.host = host
+}
+
+// endWhere ends the incidents of every key that matches. The next loss under such
+// a key starts a new incident.
+func (t *lossTracker) endWhere(match func(lossKey) bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for key := range t.entries {
+		if match(key) {
+			delete(t.entries, key)
+		}
+	}
 }
 
 func (t *lossTracker) evictQuietLocked(nowNano int64) {
@@ -162,10 +198,12 @@ func (t *lossTracker) collectAndPrune() []lossSummary {
 			continue
 		}
 		summaries = append(summaries, lossSummary{
-			key:        key,
-			counts:     entry.counts,
-			startedAt:  time.Unix(0, entry.startNano),
-			lastLossAt: time.Unix(0, entry.lastLossNano),
+			key:         key,
+			host:        entry.host,
+			counts:      entry.counts,
+			startedAt:   time.Unix(0, entry.startNano),
+			countsSince: time.Unix(0, entry.countsSinceNano),
+			lastLossAt:  time.Unix(0, entry.lastLossNano),
 		})
 	}
 	return summaries
@@ -177,11 +215,16 @@ func (t *lossTracker) reset() {
 	t.entries = make(map[lossKey]*lossEntry)
 }
 
-// boundNameTo caps a name at maxLen runes, cutting on a rune boundary. Rendering
-// the cut for a reader is the issue template's job.
+// lossCutMark ends a name boundNameTo cut, so a reader can tell it was cut. It
+// matches the issue templates' own ellipsis.
+const lossCutMark = "..."
+
+// boundNameTo caps a name at maxLen runes, cutting on a rune boundary and ending a
+// cut name with lossCutMark. The result stays within maxLen, so the templates,
+// which sanitize to the same bound, render it as is.
 func boundNameTo(name string, maxLen int) string {
 	if utf8.RuneCountInString(name) <= maxLen {
 		return name
 	}
-	return string([]rune(name)[:maxLen])
+	return string([]rune(name)[:maxLen-len(lossCutMark)]) + lossCutMark
 }
