@@ -181,6 +181,7 @@
 /.gitlab/build/binary_build/cluster_agent_cloudfoundry.yml                @DataDog/agent-integrations @DataDog/agent-build
 /.gitlab/build/binary_build/cluster_agent.yml                             @DataDog/container-platform @DataDog/agent-build
 /.gitlab/build/binary_build/host_profiler.yml                             @DataDog/agent-build @DataDog/profiling-full-host
+/.gitlab/build/binary_build/system_probe.yml                              @DataDog/ebpf-platform @DataDog/agent-build
 /.gitlab/windows/build/binary_build/windows.yml                           @DataDog/agent-build @DataDog/windows-products
 /.gitlab/build/source_test/codeql_scan.yml                                @DataDog/sdlc-security
 /.gitlab/test/benchmarks/                                                 @DataDog/agent-devx @DataDog/apm-ecosystems-performance @DataDog/agent-apm
@@ -858,6 +859,11 @@
 /pkg/privateactionrunner/                                             @DataDog/action-platform
 /pkg/privateactionrunner/bundles/remoteaction/rshell                  @DataDog/action-platform @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /pkg/rshell/                                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation
+/pkg/rshell/builtins/internal/ntfsmft/                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/ntfsdu/                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/internal/winnet/                                @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/internal/winpoll/                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/**/*_windows*.go                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
 /.github/workflows/rshell-analysis.yml                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /.gitlab/test/rshell.yml                                             @DataDog/fleet-remediation
 /pkg/privateactionrunner/bundles/remoteaction/networkconfigmanagement @DataDog/action-platform @DataDog/network-device-monitoring-integrations
@@ -1123,6 +1129,7 @@
 /tasks/libs/build/                                              @DataDog/agent-build
 /tasks/libs/cws/                                                @DataDog/agent-security
 /tasks/libs/gpu/                                                @DataDog/accelerator-telemetry
+/tasks/unit_tests/libs/gpu/                                     @DataDog/accelerator-telemetry
 /tasks/libs/trace_dupcheck.py                                   @DataDog/agent-apm
 /tasks/systray.py                                               @DataDog/windows-products
 /tasks/winbuildscripts/                                         @DataDog/windows-products
