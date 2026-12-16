@@ -6,6 +6,7 @@
 package missedbytes
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -189,7 +190,7 @@ func TestBuildIssue(t *testing.T) {
 			assert.NotContains(t, issue.GetDescription(), "  ", "Description must not contain double spaces")
 			assert.Equal(t, "logs_pipeline", issue.GetCategory())
 			assert.Equal(t, "logs-agent", issue.GetLocation())
-			assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.GetSeverity(), "no start time: nothing says the loss lasted")
+			assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.GetSeverity(), "no longest_incident_seconds: nothing says the loss lasted")
 			assert.Equal(t, logsissue.Source, issue.GetSource())
 			assert.Equal(t, []string{"logs", "file-tailing", "rotation", "data-loss"}, issue.GetTags())
 
@@ -235,24 +236,22 @@ func TestBuildIssue(t *testing.T) {
 // A rotation that outran the tailer once is a Warning; files that keep rotating
 // faster than the Agent reads them for an hour are Broken.
 func TestBuildIssue_SeverityByDuration(t *testing.T) {
-	start := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
-	at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339) }
+	secs := func(d time.Duration) string { return strconv.FormatInt(int64(d/time.Second), 10) }
 	for name, tc := range map[string]struct {
-		startedAt, lastLossAt string
-		want                  healthplatform.IssueSeverity
+		longest string
+		want    healthplatform.IssueSeverity
 	}{
-		"one loss":               {at(0), at(0), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
-		"just short of an hour":  {at(0), at(sustainedLoss - time.Second), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
-		"an hour of losses":      {at(0), at(sustainedLoss), healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH},
-		"start unknown":          {"", at(2 * time.Hour), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
-		"last loss unknown":      {at(0), "", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
-		"garbage times":          {"yesterday", "today", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
-		"last loss before start": {at(2 * time.Hour), at(0), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"one loss":              {secs(0), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"just short of an hour": {secs(sustainedLoss - time.Second), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"an hour of losses":     {secs(sustainedLoss), healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH},
+		"span unknown":          {"", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"garbage span":          {"an hour", healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
+		"negative span":         {secs(-2 * time.Hour), healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM},
 	} {
 		t.Run(name, func(t *testing.T) {
 			issue, err := MissedBytesIssue{}.BuildIssue(map[string]string{
 				contextKeyBytes: "1024", contextKeyRotations: "1", contextKeySourceCount: "1",
-				contextKeyStartedAt: tc.startedAt, contextKeyLastLossAt: tc.lastLossAt,
+				contextKeyLongestIncidentSecs: tc.longest,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, issue.GetSeverity())

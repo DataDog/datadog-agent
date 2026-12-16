@@ -13,23 +13,18 @@ import (
 	"github.com/benbjohnson/clock"
 )
 
-// Rotation loss keeps the loss tracker's bounds; these names say so where the tests
-// read them.
-const (
-	missedBytesMaxKeys       = lossMaxKeys
-	missedBytesOverflowLabel = OverflowLabel
-	missedBytesMaxNameLen    = lossMaxNameLen
-)
-
-// MissedBytesSummary is one (source, service) tuple's ongoing incident: what log
-// rotations closed early lost since StartedAt.
+// MissedBytesSummary is one (source, service) tuple's ongoing incident: when it
+// started, and what log rotations closed early lost since CountsSince. CountsSince
+// is StartedAt until the incident outlasts lossMaxIncident, then the last time its
+// totals restarted.
 type MissedBytesSummary struct {
-	Source     string
-	Service    string
-	Bytes      int64
-	Rotations  int64
-	StartedAt  time.Time
-	LastLossAt time.Time
+	Source      string
+	Service     string
+	Bytes       int64
+	Rotations   int64
+	StartedAt   time.Time
+	CountsSince time.Time
+	LastLossAt  time.Time
 }
 
 // missedBytesTracker keys losses on source and service only; reason and
@@ -40,7 +35,7 @@ type missedBytesTracker struct {
 
 func newMissedBytesTracker(clk clock.Clock) *missedBytesTracker {
 	return &missedBytesTracker{newLossTracker(clk, func(lossKey) lossKey {
-		return lossKey{source: missedBytesOverflowLabel, service: missedBytesOverflowLabel}
+		return lossKey{source: OverflowLabel, service: OverflowLabel}
 	})}
 }
 
@@ -53,10 +48,9 @@ func (t *missedBytesTracker) record(source, service string, bytes int64) {
 	t.add(lossKey{source: boundName(source), service: boundName(service)}, lossCounts{count: 1, bytes: bytes})
 }
 
-// boundName caps a source or service name at missedBytesMaxNameLen runes. The
-// untailed-files tracker bounds its names with it too.
+// boundName caps a source or service name at lossMaxNameLen runes.
 func boundName(name string) string {
-	return boundNameTo(name, missedBytesMaxNameLen)
+	return boundNameTo(name, lossMaxNameLen)
 }
 
 // collectAndPrune returns ongoing incidents sorted by source then service.
@@ -65,12 +59,13 @@ func (t *missedBytesTracker) collectAndPrune() []MissedBytesSummary {
 	summaries := make([]MissedBytesSummary, 0, len(raw))
 	for _, s := range raw {
 		summaries = append(summaries, MissedBytesSummary{
-			Source:     s.key.source,
-			Service:    s.key.service,
-			Bytes:      s.counts.bytes,
-			Rotations:  s.counts.count,
-			StartedAt:  s.startedAt,
-			LastLossAt: s.lastLossAt,
+			Source:      s.key.source,
+			Service:     s.key.service,
+			Bytes:       s.counts.bytes,
+			Rotations:   s.counts.count,
+			StartedAt:   s.startedAt,
+			CountsSince: s.countsSince,
+			LastLossAt:  s.lastLossAt,
 		})
 	}
 	sort.Slice(summaries, func(i, j int) bool {

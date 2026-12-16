@@ -27,9 +27,19 @@ const (
 
 	contextKeyPairsOmitted = "source_service_pairs_omitted"
 
-	// When the earliest ongoing incident started, and the most recent loss.
+	// When the earliest ongoing incident on this host started, and its most recent
+	// loss across every source. They drive the "Since" text, not severity.
 	contextKeyStartedAt  = "started_at"
 	contextKeyLastLossAt = "last_loss_at"
+
+	// How long the longest ongoing incident (one source and service) has lasted,
+	// from its start to its last loss, in seconds. It rates severity only.
+	contextKeyLongestIncidentSecs = "longest_incident_seconds"
+
+	// The earliest time the counts can cover: equal to started_at, or later once an
+	// incident outlasted a day and its totals restarted (then the counts cover the
+	// last 24 hours while started_at keeps the real start).
+	contextKeyCountsSince = "counts_since"
 
 	// Context is map[string]string, so the breakdown travels as encoded sourceLoss.
 	contextKeySources = "sources"
@@ -60,7 +70,16 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	sourceCount, _ := strconv.ParseInt(ctx[contextKeySourceCount], 10, 64)
 	omitted, _ := strconv.ParseInt(ctx[contextKeyPairsOmitted], 10, 64)
 
-	startedAt, lastLossAt := ctx[contextKeyStartedAt], ctx[contextKeyLastLossAt]
+	startedAt, lastLossAt, countsSince := ctx[contextKeyStartedAt], ctx[contextKeyLastLossAt], ctx[contextKeyCountsSince]
+	window := ""
+	if start, err := time.Parse(time.RFC3339, startedAt); err == nil {
+		if since, err := time.Parse(time.RFC3339, countsSince); err == nil && since.After(start) {
+			window = " in the last 24 hours"
+		}
+	}
+	if countsSince == "" {
+		countsSince = logsissue.Unknown
+	}
 	if startedAt == "" {
 		startedAt = logsissue.Unknown
 	}
@@ -89,8 +108,8 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	}
 
 	sentences := []string{
-		fmt.Sprintf("%s never reached Datadog: %d log %s closed %s before the Agent finished reading it.",
-			subject, rotations, logsissue.Pluralize(rotations, "rotation"), file),
+		fmt.Sprintf("%s never reached Datadog: %d log %s%s closed %s before the Agent finished reading it.",
+			subject, rotations, logsissue.Pluralize(rotations, "rotation"), window, file),
 	}
 	if breakdown != "" {
 		sentences = append(sentences, breakdown)
@@ -103,6 +122,7 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 		contextKeyPairsOmitted: omitted,
 		contextKeyStartedAt:    startedAt,
 		contextKeyLastLossAt:   lastLossAt,
+		contextKeyCountsSince:  countsSince,
 		contextKeySources:      sourcesAsExtra(sources),
 	})
 	if err != nil {
@@ -112,14 +132,14 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	return &healthplatform.Issue{
 		IssueName: IssueName,
 		IssueType: IssueType,
-		Title: fmt.Sprintf("Lost %s of logs from %s",
-			logsissue.HumanizeBytes(bytesLost), scope),
+		Title: fmt.Sprintf("Lost %s of logs from %s%s",
+			logsissue.HumanizeBytes(bytesLost), scope, window),
 		// One block, no newlines or markdown: `agent diagnose` prints this verbatim
 		// behind a fixed prefix (comp/core/diagnose/format/format.go).
 		Description: strings.Join(sentences, " "),
 		Category:    logsissue.Category,
 		Location:    logsissue.Location,
-		Severity:    severity(startedAt, lastLossAt),
+		Severity:    severity(ctx[contextKeyLongestIncidentSecs]),
 		Source:      logsissue.Source,
 		Extra:       extra,
 		Tags:        []string{"logs", "file-tailing", "rotation", "data-loss"},
@@ -130,13 +150,12 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	}, nil
 }
 
-// severity is HIGH (the Fleet UI's "Agent Health: Broken") once the incident has
-// kept losing data for sustainedLoss, from its start to its last loss, and MEDIUM
-// (Warning) before that or when either time is unknown.
-func severity(startedAt, lastLossAt string) healthplatform.IssueSeverity {
-	start, startErr := time.Parse(time.RFC3339, startedAt)
-	last, lastErr := time.Parse(time.RFC3339, lastLossAt)
-	if startErr == nil && lastErr == nil && last.Sub(start) >= sustainedLoss {
+// severity is HIGH (the Fleet UI's "Agent Health: Broken") once one incident (one
+// source and service) has kept losing data for sustainedLoss, from its start to
+// its last loss, and MEDIUM (Warning) before that or when the span is unknown.
+func severity(longestIncidentSecs string) healthplatform.IssueSeverity {
+	secs, err := strconv.ParseInt(longestIncidentSecs, 10, 64)
+	if err == nil && time.Duration(secs)*time.Second >= sustainedLoss {
 		return healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
 	}
 	return healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM

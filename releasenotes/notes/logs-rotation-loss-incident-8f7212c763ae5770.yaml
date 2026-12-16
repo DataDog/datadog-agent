@@ -1,11 +1,13 @@
 ---
 enhancements:
   - |
-    The Log Data Lost After Rotation Agent Health issue now resolves about an
+    The Log Data Lost After Rotation Agent Health issue now resolves within an
     hour after the last loss, instead of 24 hours later, so the issue clears
     soon after the cause is fixed without restarting the Agent. It reports the
-    loss since the incident started, and its details rename
-    ``bytes_missed_24h`` and ``rotation_count_24h`` to ``bytes_missed`` and
-    ``rotation_count`` and add ``started_at``. The issue is now a warning at the
-    first loss, and is reported as broken only once the same incident has kept
-    losing data for an hour.
+    loss since the incident started, or over the last 24 hours once the incident
+    has lasted longer, and its details rename ``bytes_missed_24h`` and
+    ``rotation_count_24h`` to ``bytes_missed`` and ``rotation_count`` and add
+    ``started_at``. The issue is now a warning at the first loss, and is
+    reported as broken only once the same incident (one log source and service)
+    has kept losing data for an hour. An incident ends after 30 minutes without
+    a loss, so a file that loses data only at hourly rotations stays a warning.

@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"time"
 
+	"github.com/DataDog/agent-payload/v5/healthplatform"
+	"github.com/benbjohnson/clock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -158,4 +161,91 @@ func TestCheck_BreakdownOrderIsDeterministicOnTies(t *testing.T) {
 		got[1].Source + "/" + got[1].Service,
 		got[2].Source + "/" + got[2].Service,
 	}, "ties break on source then service")
+}
+
+// withMockClock points the rotation-loss tracker at a mock clock set to start.
+func withMockClock(t *testing.T, start time.Time) *clock.Mock {
+	t.Helper()
+	clk := clock.NewMock()
+	clk.Set(start)
+	t.Cleanup(logsmetrics.SetMissedBytesClockForTest(clk))
+	return clk
+}
+
+func severityOf(t *testing.T, c *checker) healthplatform.IssueSeverity {
+	t.Helper()
+	reports, err := c.Run()
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	issue, err := MissedBytesIssue{}.BuildIssue(reports[0].Context)
+	require.NoError(t, err)
+	return issue.GetSeverity()
+}
+
+// Broken needs one incident (one source and service) to last an hour. nginx losing
+// from 08:00 to 08:50 and redis losing once at 09:15 span 75 minutes together, but
+// neither incident lasted an hour.
+func TestCheck_SeverityIsPerIncident(t *testing.T) {
+	c := newTestChecker(t, "host-a")
+	clk := withMockClock(t, time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC))
+	logsmetrics.MarkLogsAgentRunning()
+
+	for _, at := range []time.Duration{0, 25 * time.Minute, 50 * time.Minute} {
+		clk.Set(time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC).Add(at))
+		logsmetrics.RecordMissedBytes("nginx", "web", 1024)
+	}
+	clk.Add(25 * time.Minute) // 09:15
+	logsmetrics.RecordMissedBytes("redis", "cache", 512)
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, severityOf(t, c))
+
+	logsmetrics.RecordMissedBytes("nginx", "web", 1024) // also 09:15: nginx's incident now spans 75 minutes
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, severityOf(t, c))
+}
+
+// Files that rotate faster than the tailer all day: the tracker restarts the
+// totals at 24 hours, but the incident goes on, so the issue stays Broken.
+func TestCheck_SeveritySurvivesRollover(t *testing.T) {
+	c := newTestChecker(t, "host-a")
+	start := time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC)
+	clk := withMockClock(t, start)
+	logsmetrics.MarkLogsAgentRunning()
+
+	for clk.Now().Sub(start) <= 24*time.Hour+time.Minute {
+		logsmetrics.RecordMissedBytes("nginx", "web", 1024)
+		clk.Add(time.Minute)
+	}
+
+	reports, err := c.Run()
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, start.Format(time.RFC3339), reports[0].Context[contextKeyStartedAt], "the incident keeps its start")
+	assert.Equal(t, "2", reports[0].Context[contextKeyRotations], "totals restarted at 24 hours")
+	assert.Equal(t, start.Add(24*time.Hour).Format(time.RFC3339), reports[0].Context[contextKeyCountsSince], "the totals restarted at 24 hours")
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, severityOf(t, c))
+
+	// "Since" names the real start, and the counts say they cover the last day.
+	issue, err := MissedBytesIssue{}.BuildIssue(reports[0].Context)
+	require.NoError(t, err)
+	assert.Equal(t, "Lost 2.0 kB of logs from source nginx in the last 24 hours", issue.Title)
+	assert.Contains(t, issue.Description, "Since 2026-11-16 08:00 UTC, ")
+	assert.Contains(t, issue.Description, "2 log rotations in the last 24 hours closed the file")
+	assert.Equal(t, start.Add(24*time.Hour).Format(time.RFC3339), issue.Extra.GetFields()[contextKeyCountsSince].GetStringValue())
+}
+
+// Before a day has passed, the counts cover the whole incident and say nothing
+// about a window.
+func TestCheck_NoWindowWithinADay(t *testing.T) {
+	c := newTestChecker(t, "host-a")
+	withMockClock(t, time.Date(2026, 11, 16, 8, 0, 0, 0, time.UTC))
+	logsmetrics.MarkLogsAgentRunning()
+	logsmetrics.RecordMissedBytes("nginx", "web", 1024)
+
+	reports, err := c.Run()
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.Equal(t, reports[0].Context[contextKeyStartedAt], reports[0].Context[contextKeyCountsSince], "the counts cover the whole incident")
+	issue, err := MissedBytesIssue{}.BuildIssue(reports[0].Context)
+	require.NoError(t, err)
+	assert.NotContains(t, issue.Title, "in the last 24 hours")
+	assert.Equal(t, reports[0].Context[contextKeyStartedAt], issue.Extra.GetFields()[contextKeyCountsSince].GetStringValue())
 }

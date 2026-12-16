@@ -8,6 +8,7 @@
   "source": "logs",
   "extra": {
     "bytes_missed": 0,
+    "counts_since": "unknown",
     "last_loss_at": "unknown",
     "rotation_count": 0,
     "source_count": 0,
@@ -20,7 +21,7 @@
     "steps": [
       {
         "order": 1,
-        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`."
+        "text": "Run `sudo datadog-agent status --verbose` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status --verbose`."
       },
       {
         "order": 2,
@@ -44,7 +45,7 @@
       },
       {
         "order": 7,
-        "text": "Re-run `sudo datadog-agent status` under representative log volume and confirm no new rotation warnings appear in the Agent log. This issue clears about an hour after the last loss."
+        "text": "Re-run `sudo datadog-agent status --verbose` under representative log volume. In the Logs Agent Backpressure section, confirm the `Current` and `30m saturated` columns drop for the component you fixed, and that no new rotation warnings appear in the Agent log. This issue clears within an hour after the last loss."
       }
     ]
   },

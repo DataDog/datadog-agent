@@ -103,7 +103,7 @@ func TestMissedBytesLastLossAt(t *testing.T) {
 	assert.Equal(t, clk.Now().UnixNano(), summaries[0].LastLossAt.UnixNano())
 }
 
-// An hour without a new loss ends the incident, which is what resolves the issue.
+// lossQuietPeriod without a new loss ends the incident, which is what resolves the issue.
 func TestMissedBytesQuietPeriodEndsIncident(t *testing.T) {
 	tr, clk := newTestMissedBytesTracker()
 
@@ -134,22 +134,25 @@ func TestMissedBytesNewIncidentAfterQuiet(t *testing.T) {
 func TestMissedBytesBoundedWithoutCollect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tr, clk := newTestMissedBytesTracker()
+		start := clk.Now()
 
-		// Ten days of rotations every 30 minutes: one steady tuple plus a fresh one each
-		// time to push against the key cap. collectAndPrune is never called in the loop.
-		for tick := 0; tick < 10*48; tick++ {
+		// Ten days of rotations every 20 minutes, inside the quiet period: one steady
+		// tuple plus a fresh one each time to push against the key cap.
+		// collectAndPrune is never called in the loop.
+		for tick := 0; tick < 10*72; tick++ {
 			tr.record("nginx", "web", 1)
 			tr.record(fmt.Sprintf("churn-%03d", tick), "svc", 1)
-			clk.Add(30 * time.Minute)
+			clk.Add(20 * time.Minute)
 
-			require.LessOrEqual(t, len(tr.entries), missedBytesMaxKeys+1,
+			require.LessOrEqual(t, len(tr.entries), lossMaxKeys+1,
 				"tracked tuples must stay capped at tick %d", tick)
 		}
 
-		// The steady tuple never went quiet, so it rolled over and holds at most a day.
+		// The steady tuple never went quiet, so its totals rolled over and hold at
+		// most a day, while the incident keeps its start.
 		steady := findMissedBytes(t, tr.collectAndPrune(), "nginx", "web")
-		assert.LessOrEqual(t, steady.Rotations, int64(lossMaxIncident/(30*time.Minute)))
-		assert.WithinDuration(t, clk.Now(), steady.StartedAt, lossMaxIncident)
+		assert.LessOrEqual(t, steady.Rotations, int64(lossMaxIncident/(20*time.Minute)))
+		assert.Equal(t, start, steady.StartedAt)
 	})
 }
 
@@ -157,15 +160,15 @@ func TestMissedBytesOverflowFoldsIntoSharedKey(t *testing.T) {
 	tr, _ := newTestMissedBytesTracker()
 
 	const overflow = 5
-	for i := range missedBytesMaxKeys + overflow {
+	for i := range lossMaxKeys + overflow {
 		tr.record(fmt.Sprintf("source-%03d", i), "svc", 10)
 	}
 
-	require.Len(t, tr.entries, missedBytesMaxKeys+1,
+	require.Len(t, tr.entries, lossMaxKeys+1,
 		"the map must hold at most the cap plus the shared overflow key")
 
 	summaries := tr.collectAndPrune()
-	other := findMissedBytes(t, summaries, missedBytesOverflowLabel, missedBytesOverflowLabel)
+	other := findMissedBytes(t, summaries, OverflowLabel, OverflowLabel)
 	assert.Equal(t, int64(overflow*10), other.Bytes, "every tuple past the cap must land in the overflow summary")
 	assert.Equal(t, int64(overflow), other.Rotations)
 }
@@ -179,8 +182,8 @@ func TestMissedBytesBoundsKeyLength(t *testing.T) {
 
 	require.Len(t, tr.entries, 1)
 	for key := range tr.entries {
-		assert.Equal(t, missedBytesMaxNameLen, utf8.RuneCountInString(key.source))
-		assert.Equal(t, missedBytesMaxNameLen, utf8.RuneCountInString(key.service))
+		assert.Equal(t, lossMaxNameLen, utf8.RuneCountInString(key.source))
+		assert.Equal(t, lossMaxNameLen, utf8.RuneCountInString(key.service))
 		assert.True(t, utf8.ValidString(key.service), "a multi-byte name must not be cut mid-rune")
 	}
 }

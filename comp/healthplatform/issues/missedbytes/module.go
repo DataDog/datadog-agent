@@ -70,8 +70,9 @@ func (m *missedBytesModule) BuildIssue(context map[string]string) (*healthplatfo
 }
 
 // BuiltInPeriodicHealthCheck omits Interval to take the scheduler's 15-minute
-// default, so an issue resolves at most 15 minutes after the tracker's hour of quiet.
-// The logs gate is inside Fn, not here, so a logs-disabled agent still resolves an
+// default, so an issue resolves at most 15 minutes after the tracker's 30 minutes
+// of quiet, plus up to 15 minutes until the egress tick sends the resolution. The
+// logs gate is inside Fn, not here, so a logs-disabled agent still resolves an
 // issue a prior run left.
 func (m *missedBytesModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{

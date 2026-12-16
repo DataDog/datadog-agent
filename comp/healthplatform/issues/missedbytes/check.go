@@ -34,9 +34,10 @@ func newChecker(hostname hostnameinterface.Component) *checker {
 }
 
 // Run summarises every ongoing incident into one issue: the backend keeps a single
-// row per {org, issue_type}. The issue resolves once every incident has gone an
-// hour without a new loss, because the tracker then returns nothing. Always empty on Windows, where the
-// tailer holds no os.File to size a loss with.
+// row per {org, issue_type}. Once every incident has gone 30 minutes without a new
+// loss the tracker returns nothing, and the next check (up to 15 minutes) and egress
+// tick (up to 15 more) resolve the issue, so within an hour of the last loss.
+// Always empty on Windows, where the tailer holds no os.File to size a loss with.
 func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 	// Error means "state unknown" and leaves the scheduler's active ids alone; nil
 	// would resolve the running agent's issue. See MarkLogsAgentRunning.
@@ -51,6 +52,13 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 
 	var totalBytes, totalRotations int64
 	var startedAt, lastLossAt time.Time
+	// The longest incident, one source and service from its start to its last
+	// loss, rates severity: two short incidents on different sources are not an
+	// hour of loss.
+	var longestIncident time.Duration
+	// The earliest time the counts can cover: startedAt, or later once an incident
+	// outlasted a day and its totals restarted.
+	var countsSince time.Time
 	// Counted here, not in BuildIssue, which only receives the capped breakdown.
 	distinctSources := make(map[string]struct{}, len(summaries))
 	for _, s := range summaries {
@@ -62,6 +70,10 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 		}
 		if s.LastLossAt.After(lastLossAt) {
 			lastLossAt = s.LastLossAt
+		}
+		longestIncident = max(longestIncident, s.LastLossAt.Sub(s.StartedAt))
+		if countsSince.IsZero() || s.CountsSince.Before(countsSince) {
+			countsSince = s.CountsSince
 		}
 	}
 
@@ -77,13 +89,15 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 		IssueName: IssueName,
 		Source:    logsissue.Source,
 		Context: map[string]string{
-			contextKeyBytes:        strconv.FormatInt(totalBytes, 10),
-			contextKeyRotations:    strconv.FormatInt(totalRotations, 10),
-			contextKeySourceCount:  strconv.Itoa(len(distinctSources)),
-			contextKeyPairsOmitted: strconv.Itoa(omitted),
-			contextKeyStartedAt:    startedAt.UTC().Format(time.RFC3339),
-			contextKeyLastLossAt:   lastLossAt.UTC().Format(time.RFC3339),
-			contextKeySources:      string(encoded),
+			contextKeyBytes:               strconv.FormatInt(totalBytes, 10),
+			contextKeyRotations:           strconv.FormatInt(totalRotations, 10),
+			contextKeySourceCount:         strconv.Itoa(len(distinctSources)),
+			contextKeyPairsOmitted:        strconv.Itoa(omitted),
+			contextKeyStartedAt:           startedAt.UTC().Format(time.RFC3339),
+			contextKeyLastLossAt:          lastLossAt.UTC().Format(time.RFC3339),
+			contextKeyCountsSince:         countsSince.UTC().Format(time.RFC3339),
+			contextKeyLongestIncidentSecs: strconv.FormatInt(int64(longestIncident/time.Second), 10),
+			contextKeySources:             string(encoded),
 		},
 	}}, nil
 }
