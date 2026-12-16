@@ -263,10 +263,7 @@ Bazel/Gazelle build-tag handling is documented in `bazel/AGENTS.md` ("Go build t
 - `modules.yml` - Go module definitions
 - `release.json` - Release version information
 - `.gitlab-ci.yml` - CI/CD pipeline configuration
-
-## Performance and SMP
-
-For performance questions or SMP CI regressions, read the [SMP entry skill](.agents/skills/smp/SKILL.md) before choosing tools.
+- `.agents/skills/smp/SKILL.md` - Read before performance investigations or SMP CI regression analysis.
 
 ## CI/CD Pipeline
 

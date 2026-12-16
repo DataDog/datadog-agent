@@ -1,5 +1,5 @@
 # dotagents declarations for this repo (https://github.com/getsentry/dotagents).
-# Run `mise run dotagents install` to install or refresh shared agent tools.
+# Run `mise run dotagents install` (or `sync`) to write each tool's MCP config.
 version = 1
 agents = ["claude", "codex", "cursor", "vscode", "opencode", "pi"]
 
@@ -11,7 +11,8 @@ name = "smp"
 source = "git@github.com:ddoghq/claude-marketplace.git"
 ref = "main"
 path = "smp"
-targets = ["claude", "codex", "cursor", "opencode", "pi"]
+# The Pi target installs plugin skills in .agents/skills for all harnesses.
+targets = ["pi"]
 
 [[mcp]]
 name = "api"

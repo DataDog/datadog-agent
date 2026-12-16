@@ -18,7 +18,7 @@ From the checkout root, refresh shared skills once per session, before handling 
 This includes conceptual performance questions.
 
 ```sh
-mise run dotagents install
+mise run dotagents -- --project install
 ```
 
 If Mise reports an untrusted configuration, inspect `mise.toml`, then run `mise trust` for this checkout.
