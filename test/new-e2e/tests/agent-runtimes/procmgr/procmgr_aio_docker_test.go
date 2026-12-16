@@ -584,7 +584,7 @@ EOS
 	s.GreaterOrEqual(elapsed, 4, "the watchdog should stay until it SIGKILLs the child")
 }
 
-// Containers can share one /var/run/s6 volume. Each launch stages cont-init into its own
+// Containers can share one /var/run/datadog-procmgr-staging volume. Each launch stages cont-init into its own
 // directory, so a second container neither removes the copies a first one still runs from nor
 // leaves any behind itself. A noexec /tmp makes the entrypoint stage on the volume.
 func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageContInitIndependently() {
@@ -619,7 +619,7 @@ EOS
 	s.removeContainerNowAndOnCleanup(t, second)
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(first),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -634,7 +634,7 @@ EOS
 	}, 2*time.Minute, 2*time.Second)
 	stagedDirs := func(c require.TestingT, container string) []string {
 		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
-			"docker exec %s sh -c 'for d in /var/run/s6/procmgr-cont-init.d.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			"docker exec %s sh -c 'for d in /var/run/datadog-procmgr-staging/procmgr-cont-init.d.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
 			shSingleQuote(container)))
 		return strings.Fields(out)
 	}
@@ -642,7 +642,7 @@ EOS
 	s.Require().Len(firstDirs, 1, "the first container stages one directory while its script runs")
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging %s",
 		shSingleQuote(second),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -662,7 +662,7 @@ EOS
 	s.Env().RemoteHost.MustExecute("docker stop -t 60 " + shSingleQuote(second))
 	s.Env().RemoteHost.MustExecute("docker stop -t 20 " + shSingleQuote(first))
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "a graceful stop leaves no staging directory on the volume")
 }
@@ -696,7 +696,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-fail:ro %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-fail:ro %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -717,7 +717,7 @@ EOS
 	s.NotContains(logs, "===== STARTING dd-procmgrd =====")
 
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "a failed cont-init script must remove its staging directory from the volume")
 }
@@ -752,7 +752,7 @@ EOS
 	})
 	s.removeContainerNowAndOnCleanup(t, name)
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
+		"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/cont-init.d/90-block:ro -v %s:/fork-marker %s",
 		shSingleQuote(name),
 		shSingleQuote(aioThrowawayAPIKey),
 		shSingleQuote(aioBareHostname),
@@ -775,7 +775,7 @@ EOS
 	s.Equal("143", exitCode, "SIGINT during cont-init should exit 143, like SIGTERM\n%s", logs)
 
 	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'ls -A /var/run/s6 | grep ^procmgr- || true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
 		shSingleQuote(volume), shSingleQuote(image))))
 	s.Empty(left, "SIGINT during cont-init must remove the staging directory from the volume")
 }
@@ -1010,9 +1010,9 @@ EOS
 	}, 5*time.Second, 500*time.Millisecond, "the with-contenv service must not restart")
 }
 
-// Containers can share one /var/run/s6 volume. Each launch stages into its own directories, so a
+// Containers can share one /var/run/datadog-procmgr-staging volume. Each launch stages into its own directories, so a
 // second container does not interfere with the first one's catalog or running services. On the
-// image's dd-agent:root 0775 volume, dd-procmgrd leaves staged catalog directories on stop.
+// image's root-owned sticky volume, dd-procmgrd removes each container's staged directories on stop.
 func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(aioCustomServiceSetupScript))
 	s.Require().NotEmpty(dir)
@@ -1043,7 +1043,7 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 
 	run := func(name string) {
 		s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/s6 -v %s:/etc/services.d/%s:ro %s",
+			"docker run -d --name %s --tmpfs /tmp:rw,noexec -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/var/run/datadog-procmgr-staging -v %s:/etc/services.d/%s:ro %s",
 			shSingleQuote(name),
 			shSingleQuote(aioThrowawayAPIKey),
 			shSingleQuote(aioBareHostname),
@@ -1055,7 +1055,7 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	}
 	stagedDirs := func(c require.TestingT, container, prefix string) []string {
 		out := s.Env().RemoteHost.MustExecuteOn(c, fmt.Sprintf(
-			"docker exec %s sh -c 'for d in /var/run/s6/%s.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+			"docker exec %s sh -c 'for d in /var/run/datadog-procmgr-staging/%s.*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
 			shSingleQuote(container), prefix))
 		return strings.Fields(out)
 	}
@@ -1085,19 +1085,18 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	s.Contains(bothCatalogs, firstCatalog[0], "the second launch must keep the first one's catalog")
 	s.Empty(stagedDirs(t, second, "procmgr-cont-init.d"), "cont-init copies are removed before dd-procmgrd runs")
 
-	// /var/run/s6 is owned by dd-agent:root and group-writable (non-sticky), so dd-procmgrd
-	// intentionally leaves staging directories there on graceful stop. Stopping the second
-	// container must still leave the first one's catalog and running services untouched.
+	// The shared directory is root-owned and sticky, so dd-procmgrd removes only the stopping
+	// container's catalog on graceful stop. The first one's catalog and running services stay.
 	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(second))
-	s.Equal(bothCatalogs, stagedDirs(t, first, "procmgr-processes.d"),
-		"stopping the second container must leave both staging directories on the non-sticky volume")
+	s.Equal(firstCatalog, stagedDirs(t, first, "procmgr-processes.d"),
+		"stopping the second container must remove its own catalog and leave the first one's")
 	waitForServices(first)
 
 	s.Env().RemoteHost.MustExecute("docker stop -t " + aioStopTimeoutSec + " " + shSingleQuote(first))
 	left := strings.Fields(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/s6 %s -c 'for d in /var/run/s6/procmgr-*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'for d in /var/run/datadog-procmgr-staging/procmgr-*; do [ -e \"$d\" ] && echo \"$d\"; done; true'",
 		shSingleQuote(volume), shSingleQuote(image))))
-	s.Equal(bothCatalogs, left, "dd-procmgrd leaves staging directories on a non-sticky group-writable parent")
+	s.Empty(left, "after both containers stop, no catalog directory is left on the volume")
 }
 
 // UID 100 is dd-agent. Group 0 is root, which owns the group-writable runtime directories.

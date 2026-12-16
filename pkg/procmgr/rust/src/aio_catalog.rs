@@ -113,7 +113,7 @@ const AUXILIARIES: &[&str] = &[
 ];
 
 fn load_shipped_catalog() -> HashMap<String, ProcessConfig> {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = private_tempdir();
     for (name, body) in CATALOG {
         fs::write(dir.path().join(name), body).unwrap_or_else(|err| {
             panic!("write {name}: {err}");
@@ -523,7 +523,7 @@ fn symlink_checkout_text_resolves_to_the_aio_file() {
 }
 
 fn stage_named_bytes(files: &HashMap<String, Vec<u8>>) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = private_tempdir();
     for (name, bytes) in files {
         fs::write(dir.path().join(name), bytes).unwrap_or_else(|err| panic!("write {name}: {err}"));
     }
@@ -713,8 +713,8 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
         "trap on_term TERM INT",
         r#"trap 'trap "" TERM INT; if [[ -n "$cleanup_dir" ]]; then remove_tree "$cleanup_dir" 2>/dev/null || true; fi' EXIT"#,
         "copy_dir=",
-        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
-        r#"echo "cannot stage /etc/cont-init.d: no writable executable directory in ${TMPDIR:-/tmp}, /var/run/s6, or /opt/datadog-agent/run" >&2"#,
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/datadog-procmgr-staging; do"#,
+        r#"echo "cannot stage /etc/cont-init.d: no protected executable directory in ${TMPDIR:-/tmp} or /var/run/datadog-procmgr-staging" >&2"#,
         r#"printf '===== STAGING cont-init in %s =====\n' "$copy_dir""#,
         mapfile_line,
         r#"wait "$!""#,
@@ -731,8 +731,11 @@ fn procmgr_all_in_one_entrypoint_runs_cont_init_then_dd_procmgrd() {
     }
     // The staging loop is one slice too, since `continue`, `fi` and `cleanup_dir=` repeat in it.
     let staging_loop = [
-        r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#,
-        r#"if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
+        r#"for parent in "${TMPDIR:-/tmp}" /var/run/datadog-procmgr-staging; do"#,
+        r#"if ! parent_dir=$(protected_chain "$parent"); then"#,
+        "continue",
+        "fi",
+        r#"if ! cleanup_dir=$(mktemp -d -- "$parent_dir/procmgr-cont-init.d.XXXXXX" 2>/dev/null); then"#,
         r#"cleanup_dir="""#,
         "continue",
         "fi",
@@ -973,13 +976,14 @@ fn procmgr_all_in_one_custom_services_keep_the_config_dir_placeholder() {
         ),
         "a custom service must not replace a .yml catalog process of the same name"
     );
-    // A relative TMPDIR gives a relative path, so resolve it physically right after mktemp. The
-    // raw path is registered for cleanup first, so a signal during the resolve cannot leak it,
-    // and the absolute one replaces it afterwards, since the daemon only accepts absolute paths.
+    // The parent is already resolved, so the path is absolute. Resolve it physically right after
+    // mktemp. The raw path is registered for cleanup first, so a signal during the resolve cannot
+    // leak it, and the absolute one replaces it afterwards, since the daemon only accepts absolute
+    // paths.
     // The cont-init loop has the same lines earlier, so search from this loop's mktemp on.
     // The raw mktemp path is assigned straight to cleanup_dir, so it is registered from the start.
     let mktemp = script
-        .find(r#"if ! cleanup_dir=$(mktemp -d -- "$parent/procmgr-processes.d.XXXXXX""#)
+        .find(r#"if ! cleanup_dir=$(mktemp -d -- "$parent_dir/procmgr-processes.d.XXXXXX""#)
         .expect("missing the custom-service mktemp");
     let after = &script[mktemp..];
     let at = |needle: &str, from: usize| {
@@ -1026,11 +1030,11 @@ fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
         "no fixed primary directory: every candidate comes from mktemp"
     );
     // The cont-init loop has the same header, so look at the custom-service section only.
-    let header = r#"for parent in "${TMPDIR:-/tmp}" /var/run/s6 /opt/datadog-agent/run; do"#;
+    let header = r#"for parent in "${TMPDIR:-/tmp}" /var/run/datadog-procmgr-staging; do"#;
     assert_eq!(
         script.matches(header).count(),
         2,
-        "cont-init and custom services both try ${{TMPDIR:-/tmp}} first, and --read-only falls back to /var/run/s6"
+        "cont-init and custom services both try ${{TMPDIR:-/tmp}} first, and --read-only falls back to /var/run/datadog-procmgr-staging"
     );
     let custom = &script[script
         .find("    processes_dir=\n")
@@ -1057,6 +1061,277 @@ fn procmgr_all_in_one_custom_service_dir_is_unique_per_launch() {
     );
 }
 
+/// Text of one shell function from the entrypoint, so the tests run the shipped code.
+#[cfg(unix)]
+fn entrypoint_function(name: &str) -> &'static str {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let start = script
+        .find(&format!("{name}() {{\n"))
+        .unwrap_or_else(|| panic!("{name} is defined"));
+    let end = start
+        + script[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("{name} has a closing brace"))
+        + "\n}\n".len();
+    &script[start..end]
+}
+
+#[cfg(unix)]
+fn protected_parent_function() -> &'static str {
+    entrypoint_function("protected_parent")
+}
+
+// Runs protected_chain on a real path. It returns the resolved path it printed, or None when the
+// chain is rejected. Real directories are needed for the resolution, so these tests are Linux-only.
+#[cfg(target_os = "linux")]
+fn run_protected_chain(path: &Path) -> Option<PathBuf> {
+    let functions = format!(
+        "{}\n{}",
+        entrypoint_function("protected_parent"),
+        entrypoint_function("protected_chain")
+    );
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "set -euo pipefail\n{functions}\nprotected_chain \"$1\""
+        ))
+        .arg("bash")
+        .arg(path)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .output()
+        .expect("run bash");
+    output.status.success().then(|| {
+        let printed = String::from_utf8(output.stdout).expect("protected_chain prints UTF-8");
+        PathBuf::from(printed.trim_end_matches('\n'))
+    })
+}
+
+// Runs protected_parent on a real path and reports whether it accepted the path.
+#[cfg(target_os = "linux")]
+fn run_protected_parent(path: &Path) -> bool {
+    let script = format!(
+        "set -euo pipefail\n{}\nprotected_parent \"$1\"",
+        protected_parent_function()
+    );
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(script)
+        .arg("bash")
+        .arg(path)
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .status()
+        .expect("run bash")
+        .success()
+}
+
+#[cfg(target_os = "linux")]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+// Control for the rejection test below: the same staging parent under protected ancestors is
+// accepted, and protected_chain prints its resolved path.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_staging_chain_accepts_protected_ancestors() {
+    let root = private_tempdir();
+    let safe = root.path().join("safe");
+    let staging = safe.join("staging");
+    fs::create_dir(&safe).expect("create safe ancestor");
+    fs::create_dir(&staging).expect("create staging parent");
+    set_mode(&safe, 0o755);
+    set_mode(&staging, 0o700);
+
+    let printed = run_protected_chain(&staging).expect("protected ancestors are accepted");
+    assert_eq!(
+        printed,
+        fs::canonicalize(&staging).expect("canonicalize staging parent"),
+        "protected_chain prints the resolved path"
+    );
+}
+
+// The chain checks every directory up to /. The staging parent is private, but its ancestor is
+// group-writable, so the chain must reject it.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_staging_chain_rejects_a_writable_ancestor() {
+    let root = private_tempdir();
+    let writable = root.path().join("writable");
+    let staging = writable.join("staging");
+    fs::create_dir(&writable).expect("create writable ancestor");
+    fs::create_dir(&staging).expect("create staging parent");
+    set_mode(&writable, 0o775);
+    set_mode(&staging, 0o700);
+
+    assert!(
+        run_protected_chain(&staging).is_none(),
+        "a candidate under a group-writable ancestor must be rejected"
+    );
+}
+
+// A symlink in a group-writable directory can point at a protected directory. protected_chain must
+// print the target, because the caller creates the staging directory under the printed path. Printing
+// the symlink path would let another user retarget the link after the check. A real directory in the
+// same group-writable parent is still rejected.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_staging_chain_prints_the_symlink_target() {
+    let root = private_tempdir();
+    let safe = root.path().join("safe");
+    let target = safe.join("target");
+    let open = root.path().join("open");
+    fs::create_dir(&safe).expect("create safe ancestor");
+    fs::create_dir(&target).expect("create link target");
+    fs::create_dir(&open).expect("create group-writable directory");
+    set_mode(&safe, 0o755);
+    set_mode(&target, 0o700);
+    set_mode(&open, 0o775);
+    let link = open.join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+    let real = open.join("real");
+    fs::create_dir(&real).expect("create real directory");
+    set_mode(&real, 0o700);
+
+    let printed = run_protected_chain(&link).expect("a link to a protected target is accepted");
+    assert_eq!(
+        printed,
+        fs::canonicalize(&target).expect("canonicalize link target"),
+        "protected_chain prints the target, not the symlink"
+    );
+    assert!(
+        run_protected_chain(&real).is_none(),
+        "a real directory under a group-writable parent must be rejected"
+    );
+}
+
+// Runs the predicate on real directories. Needs GNU stat, which is why it is Linux-only: BSD stat
+// on macOS rejects `-c`. The owner rule needs root-owned directories, so the stub test covers it.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_staging_parent_mode_rules_on_real_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let function = protected_parent_function();
+    let root = private_tempdir();
+    let cases = [
+        (0o700, true),
+        (0o755, true),
+        (0o1777, true),
+        (0o775, false),
+        (0o777, false),
+    ];
+    for (mode, expected) in cases {
+        let candidate = root.path().join(format!("parent-{mode:o}"));
+        fs::create_dir(&candidate).expect("create candidate");
+        fs::set_permissions(&candidate, fs::Permissions::from_mode(mode)).expect("chmod");
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!(
+                "set -euo pipefail\n{function}\nprotected_parent \"$1\""
+            ))
+            .arg("bash")
+            .arg(&candidate)
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .status()
+            .expect("run bash");
+        assert_eq!(
+            status.success(),
+            expected,
+            "protected_parent on mode {mode:o} returned the wrong answer"
+        );
+    }
+}
+
+// protected_parent must judge the entry itself, not the target of a symlink. A link owned by this
+// user to a private (0700) directory must be rejected. With stat -L it would pass as the target.
+#[cfg(target_os = "linux")]
+#[test]
+fn procmgr_all_in_one_staging_parent_rejects_a_symlink_itself() {
+    let root = private_tempdir();
+    let target = root.path().join("target");
+    let link = root.path().join("link");
+    fs::create_dir(&target).expect("create target");
+    set_mode(&target, 0o700);
+    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+
+    assert!(
+        !run_protected_parent(&link),
+        "a symlink must be rejected even when its target is protected"
+    );
+    assert!(
+        run_protected_parent(&target),
+        "the same directory without the link is accepted"
+    );
+}
+
+// Replaces stat with a stub that reports the owner and mode from the environment. The test then
+// covers the owner rule and the sticky bit on any host, including macOS, without root.
+#[cfg(unix)]
+#[test]
+fn procmgr_all_in_one_staging_parent_owner_and_sticky_rules() {
+    let function = protected_parent_function();
+    let stat_stub = r#"stat() { printf '%s %s\n' "$OWNER" "$MODE"; }"#;
+    // `$EUID` is this process's uid. `$((EUID + 1))` is always another user, even when the test runs
+    // as root.
+    let cases = [
+        ("0", "755", true),
+        ("0", "700", true),
+        ("0", "1777", true),
+        ("0", "1775", true),
+        ("0", "775", false),
+        ("0", "2775", false),
+        ("0", "777", false),
+        ("$EUID", "755", true),
+        ("$EUID", "1777", true),
+        ("$EUID", "775", false),
+        ("$((EUID + 1))", "755", false),
+        ("$((EUID + 1))", "1777", false),
+    ];
+    for (owner, mode, expected) in cases {
+        let script = format!(
+            "set -euo pipefail\n{function}\n{stat_stub}\nOWNER={owner} MODE={mode} protected_parent /unused\n"
+        );
+        let status = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .env_remove("BASH_ENV")
+            .env_remove("ENV")
+            .status()
+            .expect("run bash");
+        assert_eq!(
+            status.success(),
+            expected,
+            "protected_parent with owner {owner} and mode {mode} returned the wrong answer"
+        );
+    }
+}
+
+#[test]
+fn procmgr_all_in_one_sets_sticky_bit_on_root_owned_staging_mount() {
+    let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
+    let sticky = script
+        .find(r#"chmod +t -- "$dedicated_staging""#)
+        .expect("root sets the sticky bit on the dedicated staging directory");
+    let first_loop = script
+        .find(r#"for parent in "${TMPDIR:-/tmp}" /var/run/datadog-procmgr-staging; do"#)
+        .expect("cont-init staging loop");
+    assert!(
+        sticky < first_loop,
+        "the sticky bit must be set before any staging directory is created"
+    );
+    assert!(
+        script.contains(
+            r#"if (( EUID == 0 )) && [[ "$(stat -L -c %u -- "$dedicated_staging" 2>/dev/null)" == 0 ]]; then"#
+        ),
+        "only root-owned dedicated directories get the sticky bit"
+    );
+}
+
 #[test]
 fn procmgr_all_in_one_keeps_shipped_down_markers() {
     let script = ENTRYPOINT_PROCMGR_ALL_IN_ONE;
@@ -1065,10 +1340,13 @@ fn procmgr_all_in_one_keeps_shipped_down_markers() {
     assert!(script.contains("${#shipped_down[@]} -gt 0"));
     assert!(
         script.contains(
-            "    for parent in \"${TMPDIR:-/tmp}\" /var/run/s6 /opt/datadog-agent/run; do\n\
+            "    for parent in \"${TMPDIR:-/tmp}\" /var/run/datadog-procmgr-staging; do\n\
+             \x20       if ! parent_dir=$(protected_chain \"$parent\"); then\n\
+             \x20           continue\n\
+             \x20       fi\n\
              \x20       # Assign straight to cleanup_dir, so a signal that arrives once mktemp has returned\n\
              \x20       # removes this directory.\n\
-             \x20       if ! cleanup_dir=$(mktemp -d -- \"$parent/procmgr-processes.d.XXXXXX\" 2>/dev/null); then"
+             \x20       if ! cleanup_dir=$(mktemp -d -- \"$parent_dir/procmgr-processes.d.XXXXXX\" 2>/dev/null); then"
         ),
         "processes.d staging must try TMPDIR/tmp first and assign mktemp straight to cleanup_dir"
     );
@@ -1116,7 +1394,7 @@ fn run_disable_auto_start_on(prelude: &str, file: &Path) -> (i32, String) {
 /// The same on a fresh file with the given content. Also returns the file afterwards.
 #[cfg(unix)]
 fn run_disable_auto_start(prelude: &str, content: &str) -> (i32, String, String) {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = private_tempdir();
     let file = dir.path().join("catalog.yaml");
     fs::write(&file, content).unwrap();
     let (code, out) = run_disable_auto_start_on(prelude, &file);
@@ -1183,7 +1461,7 @@ fn procmgr_all_in_one_down_marker_reports_a_failed_rewrite() {
 #[cfg(unix)]
 #[test]
 fn procmgr_all_in_one_down_marker_reports_an_unreadable_file() {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = private_tempdir();
     let (code, out) = run_disable_auto_start_on("", &dir.path().join("missing.yaml"));
     assert_eq!(code, 2);
     assert_eq!(out, "");
@@ -1312,9 +1590,16 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     );
     assert!(
         AGENT_DOCKERFILE.lines().any(|line| {
-            line.trim() == r#"VOLUME ["/var/run/s6", "/opt/datadog-agent/run", "/var/log/datadog"]"#
+            line.trim()
+                == r#"VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/opt/datadog-agent/run", "/var/log/datadog"]"#
         }),
         "Docker --read-only only writes VOLUME paths, and the all-in-one socket lives in /opt/datadog-agent/run"
+    );
+    assert!(
+        AGENT_DOCKERFILE
+            .lines()
+            .any(|line| line.trim() == "&& chown root:root /var/run/datadog-procmgr-staging && chmod 1777 /var/run/datadog-procmgr-staging \\"),
+        "the staging volume must stay root-owned and sticky so dd-agent cannot rename root's staged entries in it, while non-root containers can still stage there"
     );
     assert!(
         ENTRYPOINT_LAUNCHER.contains(r#"[[ -x "$ENTRYPOINT_PATH/$ENTRYPOINT" ]]"#),
@@ -1322,15 +1607,45 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     );
 }
 
+/// A temporary directory that other users cannot write to. tempfile uses the process umask, which is
+/// 0002 on many hosts, and the entrypoint's ancestor check would reject a group-writable parent.
+/// It prefers /tmp, because CI workspaces (Bazel TEST_TMPDIR, GitLab) can have group-writable
+/// ancestors that the check would reject for reasons unrelated to the code under test.
+fn private_tempdir() -> tempfile::TempDir {
+    #[cfg(unix)]
+    let dir = tempfile::tempdir_in("/tmp")
+        .or_else(|_| tempfile::tempdir())
+        .expect("tempdir");
+    #[cfg(not(unix))]
+    let dir = tempfile::tempdir().expect("tempdir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).expect("chmod tempdir");
+    }
+    dir
+}
+
+/// Creates a staging parent that the entrypoint accepts. The mode is set explicitly, so the
+/// process umask (0002 on many Linux hosts) cannot make it group-writable.
+#[cfg(target_os = "linux")]
+fn create_private_staging_parent(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::create_dir(path).expect("create staging parent");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("chmod staging parent");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn procmgr_all_in_one_entrypoint_cleans_up_staging_on_failing_hook() {
     use std::process::Command;
 
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = private_tempdir();
     let staging_parent = root.path().join("staging");
     let cont_init_dir = root.path().join("cont-init.d");
-    fs::create_dir(&staging_parent).expect("create staging parent");
+    create_private_staging_parent(&staging_parent);
     fs::create_dir(&cont_init_dir).expect("create cont-init.d");
 
     let entrypoint = write_entrypoint_copy(root.path());
@@ -1430,11 +1745,11 @@ fn procmgr_all_in_one_entrypoint_kills_term_ignoring_child_on_stop() {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = private_tempdir();
     let staging_parent = root.path().join("staging");
     let cont_init_dir = root.path().join("cont-init.d");
     let child_pid_file = root.path().join("child.pid");
-    fs::create_dir(&staging_parent).expect("create staging parent");
+    create_private_staging_parent(&staging_parent);
     fs::create_dir(&cont_init_dir).expect("create cont-init.d");
     let entrypoint = write_entrypoint_copy(root.path());
 
@@ -1538,7 +1853,7 @@ fn procmgr_all_in_one_generated_custom_service_yaml_loads_with_load_configs() {
         .expect("missing heredoc terminator");
     let template = &ENTRYPOINT_PROCMGR_ALL_IN_ONE[start..start + end];
 
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = private_tempdir();
     for (name, auto_start, expected_auto_start) in
         [("custom-up", "true", true), ("custom-down", "false", false)]
     {
@@ -1580,13 +1895,13 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::Command;
 
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = private_tempdir();
     let services_d = root.path().join("services.d");
     let catalog_src = root.path().join("catalog");
     let staging_parent = root.path().join("staging");
     fs::create_dir(&services_d).expect("services.d");
     fs::create_dir(&catalog_src).expect("catalog");
-    fs::create_dir(&staging_parent).expect("staging");
+    create_private_staging_parent(&staging_parent);
     // World-writable catalog YAML: the staged copy must be locked down to 0600 even under umask 0000.
     let shipped_yaml = catalog_src.join("shipped.yaml");
     fs::write(&shipped_yaml, "command: /bin/true\nauto_start: true\n").expect("shipped yaml");
@@ -1760,14 +2075,14 @@ fn procmgr_all_in_one_stages_custom_services_and_loads_catalog() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::Command;
 
-    let root = tempfile::tempdir().expect("tempdir");
+    let root = private_tempdir();
     let services_d = root.path().join("services.d");
     let catalog_src = root.path().join("catalog");
     let staging_parent = root.path().join("staging");
     let external = root.path().join("external");
     fs::create_dir(&services_d).expect("services.d");
     fs::create_dir(&catalog_src).expect("catalog");
-    fs::create_dir(&staging_parent).expect("staging");
+    create_private_staging_parent(&staging_parent);
     fs::create_dir(&external).expect("external");
 
     // Seed one shipped catalog YAML to verify collision detection.
@@ -1989,9 +2304,9 @@ fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
     // Under Bazel's processwrapper-sandbox, TEST_TMPDIR can sit beneath a 0700 _bazel_root
     // ancestor that uid 65534 cannot traverse. Prefer /tmp when root so nobody can reach it.
     let root = if is_root {
-        tempfile::tempdir_in("/tmp").unwrap_or_else(|_| tempfile::tempdir().expect("tempdir"))
+        tempfile::tempdir_in("/tmp").unwrap_or_else(|_| private_tempdir())
     } else {
-        tempfile::tempdir().expect("tempdir")
+        private_tempdir()
     };
     fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).expect("chmod root");
     let services_d = root.path().join("services.d");
@@ -1999,7 +2314,7 @@ fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
     let staging_parent = root.path().join("staging");
     fs::create_dir(&services_d).expect("services.d");
     fs::create_dir(&catalog_src).expect("catalog");
-    fs::create_dir(&staging_parent).expect("staging");
+    create_private_staging_parent(&staging_parent);
     fs::set_permissions(&services_d, fs::Permissions::from_mode(0o755)).expect("chmod services.d");
     fs::set_permissions(&catalog_src, fs::Permissions::from_mode(0o755))
         .expect("chmod catalog_src");
