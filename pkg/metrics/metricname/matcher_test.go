@@ -613,3 +613,49 @@ func TestMatcherKey(t *testing.T) {
 	}
 	assert.Len(t, keys, len(matchers))
 }
+
+func TestMatcherTestHistogramBase(t *testing.T) {
+	matcher, dropped := NewMatcherWithPrefixRules(
+		[]string{"exact.histo"},
+		false,
+		[]PrefixRule{{
+			Prefix:       "custom.",
+			ExceptPrefix: []string{"custom.histogram.", "custom.direct"},
+			ExceptExact:  []string{"custom.partial.avg", "custom.exact_only"},
+		}},
+	)
+	assert.Empty(t, dropped)
+
+	// Exact base-name match drops in the listener.
+	assert.True(t, matcher.TestHistogramBase("exact.histo"))
+
+	// Prefix match with no matching exception drops in the listener.
+	assert.True(t, matcher.TestHistogramBase("custom.blocked"))
+	// An except_exact on the base name itself does not except `<base>.<agg>`.
+	assert.True(t, matcher.TestHistogramBase("custom.exact_only"))
+
+	// Prefix match where an exception could allow aggregates defers to TimeSampler.
+	assert.False(t, matcher.TestHistogramBase("custom.histogram"))
+	assert.False(t, matcher.TestHistogramBase("custom.direct"))
+	assert.False(t, matcher.TestHistogramBase("custom.partial"))
+
+	// Unnormalized input normalizes before checking.
+	assert.False(t, matcher.TestHistogramBase("custom.histogram"))
+	assert.True(t, matcher.TestHistogramBase("custom.blocked-metric"))
+
+	// Shorter than prefix defers to TimeSampler.
+	prefixMatcher, _ := NewMatcherWithPrefixRules(nil, false, []PrefixRule{{Prefix: "dan.histogram."}})
+	assert.False(t, prefixMatcher.TestHistogramBase("dan.histogram"))
+
+	// Unconditional metric_filterlist_match_prefix drops in the listener.
+	globalPrefix := NewMatcher([]string{"global."}, true)
+	assert.True(t, globalPrefix.TestHistogramBase("global.histo"))
+	assert.False(t, globalPrefix.TestHistogramBase("global"))
+
+	// Zero-allocation check on both normalized and unnormalized inputs.
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = matcher.TestHistogramBase("custom.histogram")
+		_ = matcher.TestHistogramBase("custom.blocked-metric")
+	})
+	assert.Zero(t, allocs)
+}

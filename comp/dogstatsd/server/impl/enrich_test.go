@@ -993,7 +993,7 @@ func TestConvertNamespaceBlacklist(t *testing.T) {
 }
 
 func TestMetricFilterListShouldBlock(t *testing.T) {
-	message := []byte("custom.metric.a:21|g")
+	message := []byte("custom.metric.a:21|ms")
 	filter := metricname.NewMatcher([]string{"custom.metric.a", "custom.metric.b"}, false)
 	conf := enrichConfig{
 		defaultHostname: "default",
@@ -1032,11 +1032,11 @@ func TestMetricFilterListPrefixEntry(t *testing.T) {
 		return enrichMetricSample([]metrics.MetricSample{}, parsed, "", 0, "", conf, &filter)
 	}
 
-	assert.Empty(t, enrich(t, "custom.metric.a:21|g"), "prefix entry should block")
-	assert.Empty(t, enrich(t, "custom.metric.:21|g"), "prefix entry should block the prefix itself")
-	assert.Empty(t, enrich(t, "other.metric:21|g"), "exact entry should block")
-	assert.Len(t, enrich(t, "custom.metric:21|g"), 1, "shorter than the prefix, should not block")
-	assert.Len(t, enrich(t, "other.metric.a:21|g"), 1, "exact entry should not block by prefix")
+	assert.Empty(t, enrich(t, "custom.metric.a:21|ms"), "prefix entry should block")
+	assert.Empty(t, enrich(t, "custom.metric.:21|ms"), "prefix entry should block the prefix itself")
+	assert.Empty(t, enrich(t, "other.metric:21|ms"), "exact entry should block")
+	assert.Len(t, enrich(t, "custom.metric:21|ms"), 1, "shorter than the prefix, should not block")
+	assert.Len(t, enrich(t, "other.metric.a:21|ms"), 1, "exact entry should not block by prefix")
 }
 
 // The listener sees a histogram under its base name, but the stored series
@@ -1096,7 +1096,7 @@ func TestServerlessModeShouldSetEmptyHostname(t *testing.T) {
 }
 
 func TestMetricFilterListShouldNotBlock(t *testing.T) {
-	message := []byte("custom.metric.a:21|g")
+	message := []byte("custom.metric.a:21|ms")
 	filterList := metricname.NewMatcher([]string{"custom.metric.b", "custom.metric.c"}, false)
 	conf := enrichConfig{
 		defaultHostname: "default",

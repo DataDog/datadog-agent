@@ -164,6 +164,7 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 		"dogstatsd_port":        listeners.RandomPortName,
 		"histogram_aggregates":  []string{"avg", "max", "count"},
 		"histogram_percentiles": []string{"0.95"},
+		"metric_filterlist":     []string{"exact.blocked_histo"},
 		"metric_filterlist_prefix": []map[string]interface{}{
 			{
 				"prefix":        "custom.",
@@ -247,6 +248,8 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 		"custom.partial:21|h",
 		// Blocked by prefix ("dan.histogram.") post-aggregation:
 		"dan.histogram:21|h",
+		// Blocked by exact base-name entry in metric_filterlist:
+		"exact.blocked_histo:21|h",
 		// Blocked by prefix ("custom.") with no exception:
 		"custom.blocked_histo:21|h",
 		// Stored under their own name; do not match "custom.histogram." so blocked in listener:
@@ -298,6 +301,10 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 		"dan.histogram.max",
 		"dan.histogram.count",
 		"dan.histogram.95percentile",
+		"exact.blocked_histo.avg",
+		"exact.blocked_histo.max",
+		"exact.blocked_histo.count",
+		"exact.blocked_histo.95percentile",
 		"custom.blocked_histo.avg",
 		"custom.blocked_histo.max",
 		"custom.blocked_histo.count",

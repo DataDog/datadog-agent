@@ -164,12 +164,20 @@ func enrichMetricSample(dest []metrics.MetricSample, ddSample dogstatsdMetricSam
 
 	mtype := enrichMetricType(ddSample.metricType)
 
-	// Histograms and timings are stored under aggregate names (`.avg`, `.max`,
-	// ...), not their base name. Leave them to the time sampler, which filters
-	// the synthesized aggregate names against the histogram filter list.
-	if mtype != metrics.HistogramType && filterList != nil && filterList.Test(metricName) {
-		tlmFilteredPoints.Inc()
-		return []metrics.MetricSample{}
+	if filterList != nil {
+		// Histograms and timings are stored under aggregate names (`.avg`, `.max`,
+		// ...). Drop them here only when no exception can re-allow an aggregate;
+		// otherwise leave them to the time sampler.
+		var blocked bool
+		if mtype == metrics.HistogramType {
+			blocked = filterList.TestHistogramBase(metricName)
+		} else {
+			blocked = filterList.Test(metricName)
+		}
+		if blocked {
+			tlmFilteredPoints.Inc()
+			return []metrics.MetricSample{}
+		}
 	}
 
 	if conf.serverlessMode { // we don't want to set the host while running in serverless mode
