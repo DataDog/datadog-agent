@@ -9,7 +9,10 @@ cc_test(
     size = "small",
     srcs = ["parser-test.c"],
     args = [package_name()],
-    data = glob(["*.der"]),
+    data = glob([
+        "*.der",
+        "*.bad",
+    ]),
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["//pkg/network/ebpf/c:ebpf_c_network"],
 )

@@ -93,14 +93,6 @@ bool matches_oid(char *test_name, char *kind, cert_oid_t expected, cert_oid_t ac
 bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
     bool passed = true;
 
-    if (expected.ca_status != actual.ca_status) {
-        passed = false;
-
-        printf("[%s] mismatched ca_status.\n", test_name);
-        printf("expected: %d\n", expected.ca_status);
-        printf("  actual: %d\n", actual.ca_status);
-    }
-
     if (!memcmp_len((char *)expected.aki.data, expected.aki.len, (char *)actual.aki.data, actual.aki.len)) {
         passed = false;
 
@@ -244,7 +236,6 @@ bool test_datadoghq() {
     set_validity(&expected, "250702000000", "260702235959");
     set_domain(&expected, "*.datadoghq.com");
     set_aki(&expected, "748580C066C7DF37DECFBD2937AA031DBEEDCD17");
-    expected.ca_status = CERT_CA_NO;
     expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
     expected.algs.signature_algorithm = OID_SHA256_RSA;
     expected.algs.key_bits = 2048;
@@ -254,7 +245,6 @@ bool test_datadoghq() {
 
 bool test_digicert_ca() {
     cert_t expected = {0};
-    expected.ca_status = CERT_CA_YES;
     set_aki(&expected, "4E2254201895E6E36EE60FFAFAB912ED06178F39");
     __u8 serial[] = {0x0C, 0xF5, 0xBD, 0x06, 0x2B, 0x56, 0x02, 0xF4, 0x7A, 0xB8, 0x50, 0x2C, 0x23, 0xCC, 0xF0, 0x66};
     set_serial(&expected, serial, sizeof(serial));
@@ -273,7 +263,7 @@ bool test_digicert_ca() {
  *     -addext "basicConstraints=critical,CA:FALSE" -set_serial <serial> \
  *     -not_before 20260101000000Z -not_after 20270101000000Z -outform DER -out <name>.der
  */
-bool test_generated(char *name, __u16 serial, const char *aki, __u8 ca_status, cert_algs_t algs) {
+bool test_generated(char *name, __u16 serial, const char *aki, cert_algs_t algs) {
     cert_t expected = {0};
     __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
     set_serial(&expected, serial_bytes, sizeof(serial_bytes));
@@ -283,7 +273,6 @@ bool test_generated(char *name, __u16 serial, const char *aki, __u8 ca_status, c
     snprintf(domain, sizeof(domain), "%s.example", name);
     set_domain(&expected, domain);
     set_aki(&expected, aki);
-    expected.ca_status = ca_status;
     expected.algs = algs;
 
     char path[64];
@@ -305,7 +294,6 @@ bool test_without_extensions(char *name) {
     __u8 serial[] = {0x10, 0x07};
     set_serial(&expected, serial, sizeof(serial));
     set_validity(&expected, "260101000000", "270101000000");
-    expected.ca_status = CERT_CA_UNKNOWN;
     expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
 
     char path[64];
@@ -320,12 +308,11 @@ bool test_without_extensions(char *name) {
  *     -extfile <file with subjectKeyIdentifier=none, authorityKeyIdentifier=none and the
  *     extensions under test> -outform DER
  */
-bool test_from_request(char *name, __u16 serial, __u8 ca_status, cert_algs_t algs) {
+bool test_from_request(char *name, __u16 serial, cert_algs_t algs) {
     cert_t expected = {0};
     __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
     set_serial(&expected, serial_bytes, sizeof(serial_bytes));
     set_validity(&expected, "260101000000", "270101000000");
-    expected.ca_status = ca_status;
     expected.algs = algs;
 
     char path[64];
@@ -339,17 +326,31 @@ bool test_from_request(char *name, __u16 serial, __u8 ca_status, cert_algs_t alg
  * the serial file, and an extfile with subjectKeyIdentifier=none, authorityKeyIdentifier=none and
  * the extensions under test (raw ones as <oid>=DER:<bytes>).
  */
-bool test_edge_case(char *name, __u8 *serial, size_t serial_len, __u8 ca_status, __u8 aki_uncaptured) {
+bool test_edge_case(char *name, __u8 *serial, size_t serial_len, __u8 aki_uncaptured, cert_algs_t algs) {
     cert_t expected = {0};
     set_serial(&expected, serial, serial_len);
     set_validity(&expected, "260101000000", "270101000000");
-    expected.ca_status = ca_status;
     expected.aki_uncaptured = aki_uncaptured;
-    expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+    expected.algs = algs;
 
     char path[64];
     snprintf(path, sizeof(path), "%s.der", name);
     return run_test(name, path, expected);
+}
+
+// rejected checks that the parser refuses a certificate
+bool rejected(char *test_name, char *path) {
+    char *buffer;
+    long size = read_file(path, &buffer);
+
+    data_t data = { (__u8 *)buffer, (__u8 *)buffer + size };
+    cert_t actual = {0};
+    bool failed = parse_cert(data, &actual);
+    free(buffer);
+    if (!failed) {
+        printf("[%s] parse_cert accepted it\n", test_name);
+    }
+    return failed;
 }
 
 int main(int argc, char **argv) {
@@ -362,48 +363,60 @@ int main(int argc, char **argv) {
     fails += !test_datadoghq();
     fails += !test_digicert_ca();
     // -newkey rsa:2048 -sha256
-    fails += !test_generated("rsa2048", 0x1001, "4EC34C3FDC90F26B23F6CA49DB36D8BCCC4B7271", CERT_CA_NO, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA256_RSA, 2048));
+    fails += !test_generated("rsa2048", 0x1001, "4EC34C3FDC90F26B23F6CA49DB36D8BCCC4B7271", ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA256_RSA, 2048));
     // -newkey rsa:3072 -sha384
-    fails += !test_generated("rsa3072", 0x1002, "02AA1A8849645912858C84BDBDF00860DD08DA95", CERT_CA_NO, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA384_RSA, 3072));
+    fails += !test_generated("rsa3072", 0x1002, "02AA1A8849645912858C84BDBDF00860DD08DA95", ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_SHA384_RSA, 3072));
     // -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256
-    fails += !test_generated("p256", 0x1003, "38AC230F2ADA5A24C87FE04E299C73D2CFFC0D76", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_generated("p256", 0x1003, "38AC230F2ADA5A24C87FE04E299C73D2CFFC0D76", ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384
-    fails += !test_generated("p384", 0x1004, "E343B21105194B49B7ACA854DE83C4F55737CA6D", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P384, OID_ECDSA_SHA384, 0));
+    fails += !test_generated("p384", 0x1004, "E343B21105194B49B7ACA854DE83C4F55737CA6D", ALGS(OID_EC_PUBLIC_KEY, OID_P384, OID_ECDSA_SHA384, 0));
     // -newkey ed25519
-    fails += !test_generated("ed25519", 0x1005, "B66A695DCAAAAB5C77A645E317C88C9A6D0D9D96", CERT_CA_NO, ALGS(OID_ED25519, NO_OID, OID_ED25519, 0));
+    fails += !test_generated("ed25519", 0x1005, "B66A695DCAAAAB5C77A645E317C88C9A6D0D9D96", ALGS(OID_ED25519, NO_OID, OID_ED25519, 0));
     // -newkey ml-dsa-65
-    fails += !test_generated("mldsa65", 0x1006, "40340BD721F72EC8258C4BA5484D199582524F71", CERT_CA_NO, ALGS(OID_ML_DSA_65, NO_OID, OID_ML_DSA_65, 0));
+    fails += !test_generated("mldsa65", 0x1006, "40340BD721F72EC8258C4BA5484D199582524F71", ALGS(OID_ML_DSA_65, NO_OID, OID_ML_DSA_65, 0));
     // -newkey rsa:2048 -sha256 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32
     cert_algs_t pss = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
     pss.signature_hash = OID_SHA256;
-    fails += !test_generated("rsapss", 0x1009, "ADCC1D578A812C76B152F9565E5AA77E82069C72", CERT_CA_NO, pss);
-    // EC P-256 with basicConstraints=critical,CA:TRUE and no keyUsage
-    fails += !test_generated("noku", 0x1008, "91A413BCD79E03037EE71AE2F3E8D6F51D7559AC", CERT_CA_YES, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_generated("rsapss", 0x1009, "ADCC1D578A812C76B152F9565E5AA77E82069C72", pss);
+    // EC P-256 with basicConstraints=critical,CA:TRUE and no keyUsage, which the parser skips
+    fails += !test_generated("noku", 0x1008, "91A413BCD79E03037EE71AE2F3E8D6F51D7559AC", ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // EC P-256 with 33 extensions, 28 of them -addext 1.3.6.1.4.1.99999.<n>=ASN1:UTF8String:x
-    fails += !test_generated("manyext", 0x100a, "B2BE3B2CA42505D7469B633B785D02B5A653DB16", CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_generated("manyext", 0x100a, "B2BE3B2CA42505D7469B633B785D02B5A653DB16", ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // keyUsage and basicConstraints, which the parser skips, in various combinations:
     // keyUsage=critical,keyCertSign,cRLSign without basicConstraints
-    fails += !test_from_request("kucertsign", 0x100b, CERT_CA_YES, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_from_request("kucertsign", 0x100b, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // keyUsage=critical,digitalSignature without basicConstraints
-    fails += !test_from_request("kudigsig", 0x100c, CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
-    // basicConstraints=critical,CA:FALSE wins over keyUsage=critical,keyCertSign
-    fails += !test_from_request("bcfalseku", 0x100d, CERT_CA_NO, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    fails += !test_from_request("kudigsig", 0x100c, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // basicConstraints=critical,CA:FALSE with keyUsage=critical,keyCertSign
+    fails += !test_from_request("bcfalseku", 0x100d, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // RSA 2048 with -sha1 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:20, which encodes
     // the default parameters as an empty sequence, so the hash is the default SHA-1
     cert_algs_t pss_default = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
     pss_default.signature_hash = OID_SHA1;
-    fails += !test_from_request("rsapss1", 0x100e, CERT_CA_UNKNOWN, pss_default);
+    fails += !test_from_request("rsapss1", 0x100e, pss_default);
     // serial 0x800102...13: 20 octets with the high bit set, so DER adds a leading zero
     __u8 serial21[] = {0x80, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13};
-    fails += !test_edge_case("serial21", serial21, sizeof(serial21), CERT_CA_NO, 0);
+    fails += !test_edge_case("serial21", serial21, sizeof(serial21), 0, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // 2.5.29.35 with a 32-byte keyIdentifier, longer than KEY_ID_LEN
     __u8 serial_longaki[] = {0x10, 0x0F};
-    fails += !test_edge_case("longaki", serial_longaki, sizeof(serial_longaki), CERT_CA_NO, 1);
-    // 2.5.29.19 holding a BOOLEAN instead of a SEQUENCE, and no keyUsage
+    fails += !test_edge_case("longaki", serial_longaki, sizeof(serial_longaki), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // 2.5.29.19 holding a BOOLEAN instead of a SEQUENCE: skipped like any basicConstraints
     __u8 serial_badbc[] = {0x10, 0x10};
-    fails += !test_edge_case("badbc", serial_badbc, sizeof(serial_badbc), CERT_CA_UNKNOWN, 0);
+    fails += !test_edge_case("badbc", serial_badbc, sizeof(serial_badbc), 0, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // longaki.der with the AKI's SEQUENCE tag patched to OCTET STRING (openssl won't emit an AKI it
     // can't decode; the parser doesn't check signatures)
-    fails += !test_edge_case("badaki", serial_longaki, sizeof(serial_longaki), CERT_CA_NO, 1);
+    fails += !test_edge_case("badaki", serial_longaki, sizeof(serial_longaki), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // RSA 2048 with -md sha1 -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:32: the
+    // parameters hold only saltLength [2], so the hash is the default SHA-1
+    __u8 serial_psssalt[] = {0x10, 0x12};
+    cert_algs_t pss_salt = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
+    pss_salt.signature_hash = OID_SHA1;
+    fails += !test_edge_case("psssalt", serial_psssalt, sizeof(serial_psssalt), 0, pss_salt);
+    // psssalt.der with the parameters' [2] tag patched to OCTET STRING: the hash is unknown, not SHA-1
+    fails += !test_edge_case("pssbadtag", serial_psssalt, sizeof(serial_psssalt), 0, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048));
+    // p256.der with its signature replaced by an empty BIT STRING (03 00). Fixtures the parser must
+    // reject are .bad, since the fuzz replay requires every .der fixture to parse
+    fails += !rejected("emptysig", "emptysig.bad");
     fails += !test_without_extensions("noext");
     fails += !test_without_extensions("v1");
 

@@ -89,18 +89,9 @@ typedef struct {
 
 // values of the extensions the parser reads, found while walking the extension list
 typedef struct {
-    data_t key_usage;
     data_t alt_name;
-    data_t basic_constraints;
     data_t authority_key_id;
 } cert_extensions_t;
-
-typedef enum {
-    // no basicConstraints or keyUsage extension, such as in v1 certificates
-    CERT_CA_UNKNOWN = 0,
-    CERT_CA_YES,
-    CERT_CA_NO,
-} cert_ca_status_t;
 
 typedef struct {
     cert_id_t cert_id;
@@ -112,7 +103,6 @@ typedef struct {
     cert_key_id_t aki;
     // the AKI has a key identifier that couldn't be captured (malformed, or longer than KEY_ID_LEN)
     __u8 aki_uncaptured;
-    __u8 ca_status;
 
     // Parser scratch. Kept here rather than on the stack because cert_t lives in a map in eBPF,
     // where the verifier doesn't track the values, so walks over different extension lists can

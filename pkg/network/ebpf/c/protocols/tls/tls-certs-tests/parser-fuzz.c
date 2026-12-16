@@ -30,7 +30,7 @@ static int parse_input(const __u8 *input, size_t size) {
         if (cert.serial.len > MAX_SERIAL_LEN || cert.domain.len > DOMAIN_LEN || cert.aki.len > KEY_ID_LEN ||
             cert.algs.key_algorithm.len > MAX_OID_LEN || cert.algs.key_params.len > MAX_OID_LEN ||
             cert.algs.signature_algorithm.len > MAX_OID_LEN || cert.algs.signature_hash.len > MAX_OID_LEN ||
-            cert.ca_status > CERT_CA_NO || cert.cert_id == 0) {
+            cert.cert_id == 0 || cert.cert_id == CERT_ID_NONE) {
             abort();
         }
     }

@@ -373,9 +373,23 @@ static __always_inline bool parse_signature_alg_identifier(data_t *data, cert_al
         return false;
     }
 
-    if (peek_type(&params, &next_type) || next_type != CONTEXT_SPECIFIC_TYPE) {
+    // the hash is the SHA-1 default when params is empty or starts after it, with maskGenAlgorithm [1],
+    // saltLength [2], or trailerField [3]. Anything else is unexpected: the hash stays unknown.
+    if (is_data_consumed(params)) {
         algs->signature_hash.len = SHA1_OID_LEN;
         bpf_memcpy(algs->signature_hash.data, SHA1_OID, SHA1_OID_LEN);
+        return false;
+    }
+    if (peek_type(&params, &next_type)) {
+        return false;
+    }
+    if (next_type == (CONTEXT_SPECIFIC_TYPE | 1) || next_type == (CONTEXT_SPECIFIC_TYPE | 2) ||
+        next_type == (CONTEXT_SPECIFIC_TYPE | 3)) {
+        algs->signature_hash.len = SHA1_OID_LEN;
+        bpf_memcpy(algs->signature_hash.data, SHA1_OID, SHA1_OID_LEN);
+        return false;
+    }
+    if (next_type != CONTEXT_SPECIFIC_TYPE) {
         return false;
     }
     data_t hash_alg = expect_der_elem(&params, CONTEXT_SPECIFIC_TYPE);
@@ -500,77 +514,6 @@ static __always_inline bool parse_subject_public_key_info(data_t *data, cert_alg
     return false;
 }
 
-static __always_inline bool parse_key_usage(data_t *data, cert_t *cert) {
-    data_t usage_bitstr = expect_der_elem(data, BIT_STR_TYPE);
-    if (!usage_bitstr.buf) {
-        log_bail();
-        return true;
-    }
-    
-    __u32 size = data_size(usage_bitstr);
-    if (size < 2) {
-        log_bail();
-        return true;
-    }
-
-    __u8 extra_bits = 0;
-    if (data_read(&extra_bits, &usage_bitstr, 1)) {
-        log_bail();
-        return true;
-    }
-    __u8 set_bits = (size - 1) * 8 - extra_bits;
-
-    __u8 usage_bits = 0;
-    if (data_read(&usage_bits, &usage_bitstr, 1)) {
-        log_bail();
-        return true;
-    }
-
-    // based off RFC 2459, section 4.2.1.3 -- Key Usage,
-    // we know keyCertSign is bit #5, and it's MSB first
-    const __u8 CA_BIT = 5;
-    // bits are zero indexed, so we start from 7
-    const __u8 CA_MASK = 1 << (7 - CA_BIT);
-    bool cert_sign = set_bits > CA_BIT && (usage_bits & CA_MASK);
-    // basicConstraints takes precedence when present
-    if (cert->ca_status == CERT_CA_UNKNOWN) {
-        cert->ca_status = cert_sign ? CERT_CA_YES : CERT_CA_NO;
-    }
-
-    return false;
-}
-
-// BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER OPTIONAL }
-static __always_inline bool parse_basic_constraints(data_t *data, cert_t *cert) {
-    data_t constraints_seq = expect_der_elem(data, SEQ_TYPE);
-    if (!constraints_seq.buf) {
-        log_bail();
-        return true;
-    }
-
-    cert->ca_status = CERT_CA_NO;
-
-    __u8 next_type = 0;
-    if (peek_type(&constraints_seq, &next_type) || next_type != BOOL_TYPE) {
-        return false;
-    }
-    data_t ca_bool = expect_der_elem(&constraints_seq, BOOL_TYPE);
-    if (!ca_bool.buf || data_size(ca_bool) != 1) {
-        log_bail();
-        return true;
-    }
-    __u8 is_ca = 0;
-    if (data_read(&is_ca, &ca_bool, 1)) {
-        log_bail();
-        return true;
-    }
-    if (is_ca) {
-        cert->ca_status = CERT_CA_YES;
-    }
-
-    return false;
-}
-
 // AuthorityKeyIdentifier ::= SEQUENCE { keyIdentifier [0] IMPLICIT OCTET STRING OPTIONAL, ... }
 static __always_inline bool parse_authority_key_id(data_t *data, cert_t *cert) {
     data_t aki_seq = expect_der_elem(data, SEQ_TYPE);
@@ -667,8 +610,6 @@ static __always_inline bool parse_alternative_names(data_t *data, cert_t *cert) 
 }
 
 #define SUBJECT_ALT_NAME_ID "\x55\x1D\x11"
-#define KEY_USAGE_ID "\x55\x1D\x0F"
-#define BASIC_CONSTRAINTS_ID "\x55\x1D\x13"
 #define AUTHORITY_KEY_ID_ID "\x55\x1D\x23"
 
 static __always_inline bool parse_single_extension(data_t *data, cert_extensions_t *exts) {
@@ -714,12 +655,8 @@ static __always_inline bool parse_single_extension(data_t *data, cert_extensions
         return true;
     }
 
-    if (!bpf_memcmp(KEY_USAGE_ID, obj_id_buf, 3)) {
-        exts->key_usage = extension_value;
-    } else if (!bpf_memcmp(SUBJECT_ALT_NAME_ID, obj_id_buf, 3)) {
+    if (!bpf_memcmp(SUBJECT_ALT_NAME_ID, obj_id_buf, 3)) {
         exts->alt_name = extension_value;
-    } else if (!bpf_memcmp(BASIC_CONSTRAINTS_ID, obj_id_buf, 3)) {
-        exts->basic_constraints = extension_value;
     } else if (!bpf_memcmp(AUTHORITY_KEY_ID_ID, obj_id_buf, 3)) {
         exts->authority_key_id = extension_value;
     }
@@ -763,21 +700,9 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
         }
     }
 
-    // read each value into a local first: the parsers advance it.
-    // basicConstraints and the AKI are best-effort: a malformed one leaves its field unknown
-    // rather than failing the certificate.
-    data_t value = exts->basic_constraints;
-    if (value.buf && parse_basic_constraints(&value, cert)) {
-        cert->ca_status = CERT_CA_UNKNOWN;
-    }
-
-    value = exts->key_usage;
-    if (value.buf && parse_key_usage(&value, cert)) {
-        log_bail();
-        return true;
-    }
-
-    value = exts->authority_key_id;
+    // read each value into a local first: the parsers advance it. The AKI is best-effort: a
+    // malformed one is left uncaptured rather than failing the certificate.
+    data_t value = exts->authority_key_id;
     if (value.buf && parse_authority_key_id(&value, cert)) {
         cert->aki.len = 0;
         cert->aki_uncaptured = 1;
@@ -883,7 +808,11 @@ static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
         log_bail();
         return true;
     }
-    // skip the first byte which indicates how many bits are missing
+    // skip the first byte, which says how many bits are missing; an empty BIT STRING has none
+    if (data_size(sig_bitstr) < 1 + sizeof(__u64)) {
+        log_bail();
+        return true;
+    }
     sig_bitstr.buf++;
 
     // the signature is a source of random bits, so fold its start into a unique-enough ID
