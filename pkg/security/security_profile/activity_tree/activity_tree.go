@@ -1500,7 +1500,6 @@ func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
 			walkFile(file)
 		}
 		for _, dns := range pn.DNSNames {
-			fn(&dns.NodeBase)
 			for _, req := range dns.Requests {
 				fn(&req.NodeBase)
 			}
@@ -1514,7 +1513,6 @@ func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
 			}
 		}
 		for _, sock := range pn.Sockets {
-			fn(&sock.NodeBase)
 			for _, bind := range sock.Bind {
 				fn(&bind.NodeBase)
 			}
