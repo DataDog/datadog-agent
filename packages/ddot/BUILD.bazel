@@ -7,6 +7,7 @@ load(
     "pkg_files",
 )
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
+load("//bazel/rules/dd_strip:get_debug_symbols.bzl", "get_debug_symbols")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
@@ -75,6 +76,13 @@ pkg_filegroup(
     prefix = "$(install_dir)",
 )
 
+get_debug_symbols(
+    name = "debug_symbols",
+    srcs = [":whole_distro"],
+    prefix = "{install_dir}/.debug",
+    tags = ["manual"],
+)
+
 _DESCRIPTION = "Datadog Distribution of OpenTelemetry Collector"
 
 _DEB_VERSION = "1:" + make_version() + "-1"
@@ -86,6 +94,7 @@ dd_pkg_deb(
         "//packages/ddot/debian:all_files",
     ],
     out = "debian.deb",
+    debug_symbols = ":debug_symbols",
     depends = ["datadog-agent (= " + _DEB_VERSION + ")"],
     description = _DESCRIPTION,
     homepage = "http://www.datadoghq.com",
@@ -110,6 +119,7 @@ dd_pkg_rpm(
         ":whole_distro",
         "//packages/ddot/redhat:all_files",
     ],
+    debug_symbols = ":debug_symbols",
     description = _DESCRIPTION,
     epoch = "1",
     group = "System Environment/Daemons",
