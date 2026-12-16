@@ -148,6 +148,7 @@ func TestSessionLifecycleAndReplay(t *testing.T) {
 		require.Equal(t, "ses_43382e3659aa0d617cc2c9bf840ae968", want[i].SessionUID)
 		require.Equal(t, "eventlog", want[i].Source)
 		require.Equal(t, "exact", want[i].TimeQuality)
+		require.Nil(t, want[i].ConnectionFields)
 		require.Equal(t, &lifecycleevents.User{Name: "alice", Domain: "EXAMPLE", Verified: true}, want[i].User)
 	}
 	require.Equal(t, "disconnected", want[1].ConnectionState)

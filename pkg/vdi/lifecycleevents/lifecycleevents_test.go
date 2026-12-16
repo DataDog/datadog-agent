@@ -64,10 +64,11 @@ func TestSubmitWorkSpacesFixtures(t *testing.T) {
 		}
 	}
 	msgs := queues[eventplatform.EventTypeEventManagement]
-	require.Len(t, msgs, 6)
+	require.Len(t, msgs, 10)
 
-	wantTypes := []string{"session.started", "session.active", "session.ended", "session.discovered", "session.ended", "session.ended"}
-	wantSources := []string{"eventlog", "wts", "eventlog", "reconciliation", "reconciliation", "eventlog"}
+	wantTypes := []string{"session.started", "connection.connected", "connection.disconnected", "connection.connected", "session.active", "connection.disconnected", "session.ended", "session.discovered", "session.ended", "session.ended"}
+	wantSources := []string{"eventlog", "dcv_list_connections", "dcv_server_log", "dcv_list_connections", "wts", "dcv_server_log", "eventlog", "reconciliation", "reconciliation", "eventlog"}
+	wantConnections := []string{"", "c-fixture-1", "c-fixture-1", "c-fixture-2", "", "c-fixture-2", "", "", "", ""}
 	var payloads []map[string]any
 	for i, msg := range msgs {
 		body := msg.GetContent()
@@ -79,29 +80,49 @@ func TestSubmitWorkSpacesFixtures(t *testing.T) {
 		require.Equal(t, wantSources[i], vdi["source"])
 		require.Equal(t, fixtures[i].EventUID, vdi["event_uid"])
 		require.Equal(t, fixtures[i].SessionUID, vdi["session_uid"])
-		if i < 3 {
+		if i < 7 {
 			require.Equal(t, "s-fixture-1", vdi["session_uid"])
 		}
-		if i == 1 {
+		if i == 4 {
 			require.Equal(t, "WorkSpaces Personal: Session state updated", attrs["title"])
 			require.Equal(t, "Session state updated on fixture-host.", attrs["message"])
 		} else {
 			detail := "Windows session " + fixtures[i].SessionUID
+			if wantConnections[i] != "" {
+				detail += ", DCV connection " + wantConnections[i]
+			}
 			require.Equal(t, "WorkSpaces Personal "+wantTypes[i], attrs["title"])
 			require.Equal(t, wantTypes[i]+": "+detail, attrs["message"])
 		}
+		if wantConnections[i] == "" {
+			for _, key := range strings.Fields("connection_uid transport native_reason_code disconnect_reason client dcv") {
+				require.NotContains(t, vdi, key)
+			}
+		} else {
+			require.Equal(t, wantConnections[i], vdi["connection_uid"])
+			require.Equal(t, map[string]any{"name": "fixture-user", "domain": "FIXTUREDOMAIN"}, object(t, vdi, "user"))
+			dcv := object(t, vdi, "dcv")
+			require.Equal(t, "dcv-fixture-session", dcv["session_id"])
+			require.Equal(t, float64(1759999999123), dcv["session_created_at"])
+			require.Equal(t, fixtures[i].DCV.ConnectionID, dcv["connection_id"])
+			require.Equal(t, map[string]any{"application": "fixture-dcv-client", "version": "1.2", "os": "fixture-os"}, object(t, vdi, "client"))
+			for _, key := range strings.Fields("connection_state activity_state lock_state ended_at end_source connection_count connected_duration_ms") {
+				require.NotContains(t, vdi, key)
+			}
+		}
 	}
-	require.Equal(t, "connected", payloads[1]["connection_state"])
-	require.Equal(t, "active", payloads[1]["activity_state"])
-	require.Equal(t, "unlocked", payloads[1]["lock_state"])
-	require.Equal(t, float64(2), payloads[2]["connection_count"])
-	require.Equal(t, float64(59000), payloads[2]["connected_duration_ms"])
-	require.Equal(t, "eventlog", payloads[2]["end_source"])
-	require.NotContains(t, payloads[3], "user")
-	require.Equal(t, "reconciliation", payloads[4]["end_source"])
+	require.Equal(t, "NO_ERROR", payloads[2]["native_reason_code"])
+	require.Equal(t, "connected", payloads[4]["connection_state"])
+	require.Equal(t, "active", payloads[4]["activity_state"])
+	require.Equal(t, "unlocked", payloads[4]["lock_state"])
+	require.Equal(t, float64(2), payloads[6]["connection_count"])
+	require.Equal(t, float64(59000), payloads[6]["connected_duration_ms"])
+	require.Equal(t, "eventlog", payloads[6]["end_source"])
+	require.NotContains(t, payloads[7], "user")
+	require.Equal(t, "reconciliation", payloads[8]["end_source"])
 	log.Flush()
 	assertNoRawData(t, logs.Bytes())
-	for _, id := range []string{"fixture-user", fixtureHost, "s-fixture-1", "e-fixture-1"} {
+	for _, id := range []string{"fixture-user", fixtureHost, "s-fixture-1", "c-fixture-1", "e-fixture-1"} {
 		require.NotContains(t, logs.String(), id)
 	}
 }
@@ -128,9 +149,12 @@ func decodePayload(t *testing.T, body []byte) (map[string]any, map[string]any) {
 	assertAllowedKeys(t, custom, "vdi")
 	vdi := object(t, custom, "vdi")
 	assertAllowedKeys(t, vdi, "schema_version provider product event_uid event_type source observed_at time_quality occurred_at occurred_lower_bound occurred_upper_bound session_uid started_at "+
-		"connection_state activity_state lock_state ended_at end_source connection_count connected_duration_ms user")
-	if _, ok := vdi["user"]; ok {
-		assertAllowedKeys(t, object(t, vdi, "user"), "name domain")
+		"connection_state activity_state lock_state ended_at end_source connection_count connected_duration_ms "+
+		"connection_uid transport native_reason_code disconnect_reason client dcv user")
+	for key, allowed := range map[string]string{"user": "name domain", "client": "application version os", "dcv": "session_id session_created_at connection_id"} {
+		if _, ok := vdi[key]; ok {
+			assertAllowedKeys(t, object(t, vdi, key), allowed)
+		}
 	}
 	require.Equal(t, float64(1), vdi["schema_version"])
 	require.Equal(t, "aws", vdi["provider"])
@@ -158,7 +182,7 @@ func assertNoRawData(t *testing.T, data []byte) {
 	for _, pattern := range []string{
 		`(?i)\bS-1-[0-9]+-`, `\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b`, `(?i)\b(?:[0-9a-f]{1,4}:){4,}[0-9a-f]{1,4}\b|\b[0-9a-f]{1,4}::[0-9a-f:]+\b`,
 		`[\w.+-]+@[\w.-]+\.[A-Za-z]+`, `(?i)prod-[a-z0-9-]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}`,
-		`(?i)Mozilla/|user-agent`,
+		`(?i)Mozilla/|user-agent|client-address|server\.log\s|\[INFO\].*\bDCV\b`,
 	} {
 		require.NotRegexp(t, pattern, data)
 	}
@@ -182,7 +206,7 @@ func TestSessionActionText(t *testing.T) {
 				{"verified domain account", `EXAMPLE\alice`, &User{Name: "alice", Domain: "EXAMPLE", Verified: true}},
 				{"verified local account", "alice", &User{Name: "alice", Verified: true}},
 				{"no account", "", nil},
-				{"not verified", "", fixtures[3].User},
+				{"not verified", "", fixtures[7].User},
 				{"domain only", "", &User{Domain: "EXAMPLE", Verified: true}},
 				{"SYSTEM", "", &User{Name: "SYSTEM", Verified: true}},
 				{"SID", "", &User{Name: embeddedFixtureSID, Verified: true}},
@@ -222,6 +246,72 @@ func TestSessionActionText(t *testing.T) {
 	}
 }
 
+func TestConnectionActionText(t *testing.T) {
+	fixtures, _ := loadFixtures(t)
+	for _, action := range []struct {
+		index             int
+		id, verb, neutral string
+	}{
+		{1, ActionClientConnected, "connected a DCV client", "connected"},
+		{2, ActionClientDisconnected, "disconnected a DCV client", "disconnected"},
+	} {
+		t.Run(action.id, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, display string
+				user          *User
+			}{
+				{"verified domain account", "EXAMPLE\\alice", &User{Name: "alice", Domain: "EXAMPLE", Verified: true}},
+				{"verified local account", "alice", &User{Name: "alice", Verified: true}},
+				{"no account", "", nil},
+				{"unverified", "", &User{Name: "alice"}},
+				{"SYSTEM", "", &User{Name: "SYSTEM", Verified: true}},
+				{"SID", "", &User{Name: embeddedFixtureSID, Verified: true}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					ev := fixtures[action.index].Event
+					ev.Action, ev.User = action.id, tc.user
+					body, err := BuildPayload(fixtureHost, ev)
+					require.NoError(t, err)
+					assertNoRawData(t, body)
+					attrs, vdi := decodePayload(t, body)
+					summary := "DCV client " + action.neutral
+					if tc.display == "" {
+						require.NotContains(t, vdi, "user")
+						if tc.user != nil {
+							require.NotContains(t, string(body), tc.user.Name)
+						}
+					} else {
+						summary = tc.display + " " + action.verb
+						wantUser := map[string]any{"name": tc.user.Name}
+						if tc.user.Domain != "" {
+							wantUser["domain"] = tc.user.Domain
+						}
+						require.Equal(t, wantUser, object(t, vdi, "user"))
+					}
+					require.Equal(t, "WorkSpaces Personal: "+summary, attrs["title"])
+					require.Equal(t, summary+" on fixture-host.", attrs["message"])
+				})
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		index  int
+		action string
+	}{
+		{2, ActionClientConnected},
+		{1, ActionSignedIn},
+	} {
+		ev := fixtures[tc.index].Event
+		ev.Action = tc.action
+		body, err := BuildPayload(fixtureHost, ev)
+		require.NoError(t, err)
+		attrs, _ := decodePayload(t, body)
+		require.Equal(t, "WorkSpaces Personal "+ev.EventType, attrs["title"])
+		require.Equal(t, ev.EventType+": Windows session "+ev.SessionUID+", DCV connection "+ev.ConnectionUID, attrs["message"])
+	}
+}
+
 func TestInconsistentSessionActionsDoNotChangeText(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
 	for _, tc := range []struct {
@@ -231,8 +321,8 @@ func TestInconsistentSessionActionsDoNotChangeText(t *testing.T) {
 		title, message string
 	}{
 		{"wrong event type", 0, ActionReconnected, "WorkSpaces Personal session.started", "session.started: Windows session s-fixture-1"},
-		{"wrong connection state", 1, ActionDisconnected, "WorkSpaces Personal: Session state updated", "Session state updated on fixture-host."},
-		{"inferred end", 4, ActionSignedOut, "WorkSpaces Personal session.ended", "session.ended: Windows session s-fixture-2"},
+		{"wrong connection state", 4, ActionDisconnected, "WorkSpaces Personal: Session state updated", "Session state updated on fixture-host."},
+		{"inferred end", 8, ActionSignedOut, "WorkSpaces Personal session.ended", "session.ended: Windows session s-fixture-2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := fixtures[tc.index].Event
@@ -269,11 +359,15 @@ func TestValidateAccount(t *testing.T) {
 
 func TestAccountAlphabetDoesNotApplyToOtherFields(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
-	ev := fixtures[0].Event
+	ev := fixtures[1].Event
 	_, err := BuildPayload("Alice Smith", ev)
 	require.EqualError(t, err, "invalid host")
+	original := ev.SessionUID
 	ev.SessionUID = "Alice Smith"
 	require.EqualError(t, ev.Validate(), "invalid session_uid")
+	ev.SessionUID = original
+	ev.Client.Application = "Alice Smith"
+	require.EqualError(t, ev.Validate(), "invalid client.application")
 }
 
 func TestDisplayTimeQuality(t *testing.T) {
@@ -283,8 +377,8 @@ func TestDisplayTimeQuality(t *testing.T) {
 		timestamp string
 	}{
 		{0, "2025-10-09T08:53:20.123000Z"},
-		{3, "2025-10-09T08:54:23.123000Z"},
-		{4, "2025-10-09T08:54:30.123000Z"},
+		{7, "2025-10-09T08:54:23.123000Z"},
+		{8, "2025-10-09T08:54:30.123000Z"},
 	} {
 		ev := fixtures[tc.fixture].Event
 		t.Run(ev.TimeQuality, func(t *testing.T) {
@@ -330,7 +424,15 @@ func TestRejectInvalidEvents(t *testing.T) {
 		{"missing session ID", func(e *Event) { e.SessionUID = "" }},
 		{"invalid source", func(e *Event) { e.Source = "fixture-source" }},
 		{"invalid type", func(e *Event) { e.EventType = "session.closed" }},
+		{"session with connection fields", func(e *Event) { e.ConnectionFields = fixtures[1].ConnectionFields }},
+		{"connection with session fields", func(e *Event) {
+			e.EventType, e.ConnectionFields, e.SessionFields = "connection.connected", fixtures[1].ConnectionFields, &SessionFields{LockState: "unlocked"}
+		}},
+		{"connection without connection ID", func(e *Event) { e.EventType, e.ConnectionFields = "connection.connected", &ConnectionFields{} }},
 		{"invalid session enum", func(e *Event) { e.SessionFields = &SessionFields{LockState: "fixture-status"} }},
+		{"invalid connection enum", func(e *Event) {
+			e.EventType, e.ConnectionFields = "connection.connected", &ConnectionFields{ConnectionUID: "c-fixture-1", Transport: "fixture-transport"}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ev := fixtures[0].Event
@@ -371,16 +473,26 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 		{"host and port", "fixture-host:123"},
 		{"email", "fixture-user@example.invalid"},
 		{"broker token", "prod-fixture-region-00000000-0000-0000-0000-000000000000"},
-		{"raw log line", "[INFO] Windows session fixture"},
+		{"raw log line", "[INFO] DCV fixture connection opened"},
 		{"over limit", strings.Repeat("a", 256)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for name, field := range map[string]func(*Event) *string{
 				"event_uid": func(e *Event) *string { return &e.EventUID }, "session_uid": func(e *Event) *string { return &e.SessionUID },
-				"user.name":   func(e *Event) *string { return &e.User.Name },
-				"user.domain": func(e *Event) *string { return &e.User.Domain },
+				"connection_uid":     func(e *Event) *string { return &e.ConnectionUID },
+				"client.application": func(e *Event) *string { return &e.Client.Application },
+				"client.version":     func(e *Event) *string { return &e.Client.Version },
+				"client.os":          func(e *Event) *string { return &e.Client.OS },
+				"dcv.session_id":     func(e *Event) *string { return &e.DCV.SessionID },
+				"dcv.connection_id":  func(e *Event) *string { return &e.DCV.ConnectionID },
+				"user.name":          func(e *Event) *string { return &e.User.Name },
+				"user.domain":        func(e *Event) *string { return &e.User.Domain },
 			} {
-				ev := fixtures[0].Event
+				// A bare dotted quad is also a valid normalized client version.
+				if name == "client.version" && tc.value == fixtureIPv4 {
+					continue
+				}
+				ev := fixtures[1].Event
 				value := field(&ev)
 				original := *value
 				*value = tc.value
@@ -389,7 +501,7 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 				require.ErrorContains(t, err, "invalid "+name)
 				require.NotContains(t, err.Error(), tc.value)
 			}
-			_, err := BuildPayload(tc.value, fixtures[0].Event)
+			_, err := BuildPayload(tc.value, fixtures[1].Event)
 			require.ErrorContains(t, err, "invalid host")
 			require.NotContains(t, err.Error(), tc.value)
 		})
@@ -398,17 +510,32 @@ func TestRejectRawValuesInTextFields(t *testing.T) {
 
 func TestAcceptNormalizedTextFields(t *testing.T) {
 	fixtures, _ := loadFixtures(t)
-	for _, tc := range []struct{ name, value string }{
-		{"workspaces hostname", "workspaces-1-west"},
-		{"SID-like text without boundary", "workspaces-1-5-21"},
-		{"session token", "ws-1a2b3c4d5"},
-		{"long first octet is not IPv4", "build-9192.0.2.42"},
-		{"long last octet is not IPv4", "build-2.2.0.2580"},
+	for _, tc := range []struct {
+		name, value   string
+		clientVersion bool
+	}{
+		{"four-part version with long build number", "2.2.0.2580", true},
+		{"four-part version shaped like IPv4", "1.2.3.4", true},
+		{"three-part client version", "2026.0.11738", true},
+		{"workspaces hostname", "workspaces-1-west", false},
+		{"SID-like text without boundary", "workspaces-1-5-21", false},
+		{"session token", "ws-1a2b3c4d5", false},
+		{"long first octet is not IPv4", "build-9192.0.2.42", false},
+		{"long last octet is not IPv4", "build-2.2.0.2580", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ev := fixtures[0].Event
-			ev.SessionUID = tc.value
-			_, err := BuildPayload(tc.value, ev)
+			ev := fixtures[1].Event
+			host := fixtureHost
+			if tc.clientVersion {
+				connection := *ev.ConnectionFields
+				client := *connection.Client
+				client.Version = tc.value
+				connection.Client = &client
+				ev.ConnectionFields = &connection
+			} else {
+				host, ev.SessionUID = tc.value, tc.value
+			}
+			_, err := BuildPayload(host, ev)
 			require.NoError(t, err)
 		})
 	}
