@@ -363,13 +363,13 @@ func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
 	header := wpHeader(t, p, wpTag1)
 	assert.Equal(t, uint64(base.UnixNano()), header.FirstSeenNano, "the first seen is the timestamp of the first event")
-	assert.Equal(t, uint64(base.UnixNano()), header.LastEditNano)
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano)
 
 	wpInsert(t, m, wpOpen(wpTag1, base.Add(time.Minute), "/tmp/a"))
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base.Add(2*time.Minute)))
 	header = wpHeader(t, p, wpTag1)
 	assert.Equal(t, uint64(base.UnixNano()), header.FirstSeenNano, "a later event does not move the first seen")
-	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastEditNano, "refreshing a known node sets the last seen")
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano, "refreshing a known node sets the last seen")
 
 	// an event the profile doesn't track isn't inserted, and doesn't move the header
 	untracked := wpEvent(model.IMDSEventType, wpTag1, base.Add(3*time.Minute))
@@ -377,18 +377,18 @@ func TestWorkloadProfile_HeaderFirstAndLastSeen(t *testing.T) {
 	untracked.IMDS.URL = "http://169.254.169.254/latest/meta-data/"
 	m.insertEventIntoProfile(untracked)
 	header = wpHeader(t, p, wpTag1)
-	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastEditNano, "an event that wasn't inserted doesn't move the last seen")
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano, "an event that wasn't inserted doesn't move the last seen")
 
 	// the header of a tag only follows the events of its tag
 	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base.Add(4*time.Minute)))
-	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), wpHeader(t, p, wpTag1).LastEditNano)
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), wpHeader(t, p, wpTag1).LastSeenNano)
 	assert.Equal(t, uint64(base.Add(4*time.Minute).UnixNano()), wpHeader(t, p, wpTag2).FirstSeenNano)
 
 	// an event delivered out of order moves the first seen back, never the last seen
 	wpInsert(t, m, wpOpen(wpTag1, base.Add(-time.Minute), "/tmp/early"))
 	header = wpHeader(t, p, wpTag1)
 	assert.Equal(t, uint64(base.Add(-time.Minute).UnixNano()), header.FirstSeenNano, "the first seen is the earliest event")
-	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastEditNano)
+	assert.Equal(t, uint64(base.Add(2*time.Minute).UnixNano()), header.LastSeenNano)
 
 	// an unset time doesn't move the header
 	require.True(t, p.RecordVersionSeen(wpTag1, time.Time{}))
@@ -414,14 +414,14 @@ func TestWorkloadProfile_HeaderFollowsSampleRefresh(t *testing.T) {
 
 	m.sampleCookieMap.Add(1, sampleCookieEntry{profile: p, processNode: pn, eventNodeBase: nodes[0], imageTag: wpTag1})
 	m.HandleSampleRefresh(1)
-	refreshed := wpHeader(t, p, wpTag1).LastEditNano
+	refreshed := wpHeader(t, p, wpTag1).LastSeenNano
 	assert.Greater(t, refreshed, uint64(base.UnixNano()), "a refresh moves the last seen of the header")
 
 	p.ActivityTree.EvictImageTag(wpTag1)
 	p.ActivityTree.GetOrInsertImageTag(wpTag1)
 	m.sampleCookieMap.Add(2, sampleCookieEntry{profile: p, processNode: pn, eventNodeBase: nodes[0], imageTag: wpTag1})
 	m.HandleSampleRefresh(2)
-	assert.Equal(t, refreshed, wpHeader(t, p, wpTag1).LastEditNano, "the refresh of an orphaned cookie doesn't move the header")
+	assert.Equal(t, refreshed, wpHeader(t, p, wpTag1).LastSeenNano, "the refresh of an orphaned cookie doesn't move the header")
 	_, ok := m.sampleCookieMap.Peek(2)
 	assert.False(t, ok, "an orphaned cookie is removed")
 }
@@ -477,7 +477,7 @@ func TestWorkloadProfile_HeaderLastSeenCoversNodes(t *testing.T) {
 		id := p.ActivityTree.GetImageTagID(tag)
 		for _, node := range dumps {
 			if _, lastSeen, ok := node.GetSeenTimes(id); ok {
-				assert.GreaterOrEqual(t, int64(header.LastEditNano), lastSeen, "the header of %s should be at least as recent as its nodes", tag)
+				assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header of %s should be at least as recent as its nodes", tag)
 			}
 		}
 	}
@@ -507,11 +507,11 @@ func TestWorkloadProfile_HeaderCoversNodesOnFailedInsertion(t *testing.T) {
 	require.Error(t, failed.Error, "the open should fail to resolve its path")
 
 	header := wpHeader(t, p, wpTag1)
-	assert.Equal(t, uint64(base.UnixNano()), header.LastEditNano, "a failed insertion doesn't move the header")
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano, "a failed insertion doesn't move the header")
 	id := p.ActivityTree.GetImageTagID(wpTag1)
 	for _, node := range profileNodeBases(p) {
 		if _, lastSeen, ok := node.GetSeenTimes(id); ok {
-			assert.GreaterOrEqual(t, int64(header.LastEditNano), lastSeen, "the header should be at least as recent as its nodes")
+			assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header should be at least as recent as its nodes")
 		}
 	}
 }
@@ -541,11 +541,11 @@ func TestWorkloadProfile_ProcessPathErrorKeepsDNS(t *testing.T) {
 
 	assert.True(t, profileHasDNSName(p, "example.com"), "a path error on the process doesn't concern the DNS request, which should be inserted")
 	header := wpHeader(t, p, wpTag1)
-	assert.Equal(t, uint64(base.Add(10*time.Second).UnixNano()), header.LastEditNano, "the header should follow the request")
+	assert.Equal(t, uint64(base.Add(10*time.Second).UnixNano()), header.LastSeenNano, "the header should follow the request")
 	id := p.ActivityTree.GetImageTagID(wpTag1)
 	for _, node := range profileNodeBases(p) {
 		if _, lastSeen, ok := node.GetSeenTimes(id); ok {
-			assert.GreaterOrEqual(t, int64(header.LastEditNano), lastSeen, "the header should be at least as recent as its nodes")
+			assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header should be at least as recent as its nodes")
 		}
 	}
 }
@@ -574,7 +574,7 @@ func TestWorkloadProfile_UndecodedDNSLeavesTree(t *testing.T) {
 
 	assert.Len(t, profileNodeBases(p), before, "an undecoded DNS request shouldn't add any node")
 	header := wpHeader(t, p, wpTag1)
-	assert.Equal(t, uint64(base.UnixNano()), header.LastEditNano, "an undecoded DNS request doesn't move the header")
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano, "an undecoded DNS request doesn't move the header")
 }
 
 // profileHasDNSName returns true when a process of the security profile has a DNS node for the name.
@@ -767,6 +767,7 @@ func TestWorkloadProfile_DumpSentOnceEdited(t *testing.T) {
 	m.evictUnusedNodes()
 	assert.GreaterOrEqual(t, wpHeader(t, p, wpTag1).LastEditNano, uint64(evictedAt.UnixNano()), "the eviction edits the profile of 7.2 now")
 	assert.Less(t, wpHeader(t, p, wpTag2).LastEditNano, uint64(evictedAt.UnixNano()), "the profile of 7.4 lost no node")
+	assert.Equal(t, uint64(now.Add(-2*time.Hour).UnixNano()), wpHeader(t, p, wpTag1).LastSeenNano, "an eviction doesn't move the last seen")
 
 	m.persistAllProfiles()
 	require.Len(t, handler.dumps, 3, "only the evicted profile is sent again")
@@ -784,6 +785,30 @@ func TestWorkloadProfile_DumpSentOnceEdited(t *testing.T) {
 	require.Len(t, handler.dumps, 4, "a refused dump is sent again")
 	assert.Equal(t, wpTag2, handler.dumps[3].imageTag)
 	assert.Equal(t, []string{"/tmp/b", "/tmp/c"}, wpDumpFiles(handler.dumps[3].dump))
+}
+
+// The versions are evicted from the least recently seen: an eviction or a merge edits a version, it doesn't make it
+// seen. Only the last edit decides which dumps are sent.
+func TestWorkloadProfile_VersionEvictionIgnoresEdits(t *testing.T) {
+	// With at most 2 image tags:
+	//
+	//	* /usr/bin/proc
+	//	└─ / tmp
+	//	   ├─ / a       7.2[2h ago]      evicted: 7.2 is edited now, but still seen 2h ago
+	//	   ├─ / b       7.4[30m ago]
+	//	   └─ / c       7.6[now]         7.2 makes room for it, not 7.4
+
+	m, _, _ := newWPDumpManager(t)
+	m.config.RuntimeSecurity.SecurityProfileMaxImageTags = 2
+	now := time.Now()
+	p := wpInsert(t, m, wpOpen(wpTag1, now.Add(-2*time.Hour), "/tmp/a"))
+	wpInsert(t, m, wpOpen(wpTag2, now.Add(-30*time.Minute), "/tmp/b"))
+
+	m.evictUnusedNodes()
+	require.Greater(t, wpHeader(t, p, wpTag1).LastEditNano, wpHeader(t, p, wpTag2).LastEditNano, "the eviction edited 7.2 after 7.4")
+
+	wpInsert(t, m, wpOpen("7.6", now, "/tmp/c"))
+	assert.ElementsMatch(t, []string{wpTag2, "7.6"}, p.GetVersions(), "the least recently seen version is evicted, whatever its last edit")
 }
 
 // A path-pattern merge driven by the activity of one image tag changes the nodes of another one: both are sent
@@ -1383,7 +1408,7 @@ func TestWorkloadProfile_DumpCarriesHeader(t *testing.T) {
 		assert.Equal(t, service, d.dump.GetService(), "%s: the service of the dump is the one of its header", tag)
 		assert.ElementsMatch(t, header.Tags, d.dump.GetTags(), "%s: the dump carries the tags of its header only", tag)
 		assert.Equal(t, header.FirstSeenNano, d.dump.GetMetadata().GetStart(), "%s: the start of the dump is the first seen of its header", tag)
-		assert.Equal(t, header.LastEditNano, d.dump.GetMetadata().GetEnd(), "%s: the end of the dump is the last seen of its header", tag)
+		assert.Equal(t, header.LastEditNano, d.dump.GetMetadata().GetEnd(), "%s: the end of the dump is the last edit of its header", tag)
 		assert.Equal(t, header.Syscalls, d.dump.GetSyscalls(), "%s: the dump carries the syscalls of its header", tag)
 		assert.Equal(t, wpHost, d.header["host"])
 		assert.Equal(t, service, d.header["service"])
@@ -1845,7 +1870,7 @@ func TestWorkloadProfile_Example(t *testing.T) {
 	} {
 		header := wpHeader(t, p, tag)
 		assert.Equal(t, uint64(t0.Add(time.Duration(expected.firstSeen)*time.Second).UnixNano()), header.FirstSeenNano, "first seen of %s", tag)
-		assert.Equal(t, uint64(t0.Add(time.Duration(expected.lastSeen)*time.Second).UnixNano()), header.LastEditNano, "last seen of %s", tag)
+		assert.Equal(t, uint64(t0.Add(time.Duration(expected.lastSeen)*time.Second).UnixNano()), header.LastSeenNano, "last seen of %s", tag)
 		assert.Equal(t, expected.syscalls, header.Syscalls, "syscalls of %s", tag)
 	}
 

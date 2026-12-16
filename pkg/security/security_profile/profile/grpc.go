@@ -170,7 +170,7 @@ func (p *Profile) ToSecurityProfileMessage(timeResolver *ktime.Resolver) *api.Se
 	for imageTag, ctx := range p.versionContexts {
 		msgCtx := &api.ProfileContextMessage{
 			FirstSeen:      ctx.FirstSeenNano,
-			LastSeen:       ctx.LastEditNano,
+			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[string]*api.EventTypeState),
 			Tags:           ctx.Tags,
 		}
