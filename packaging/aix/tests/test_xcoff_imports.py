@@ -29,7 +29,8 @@ class XcoffImportsTest(unittest.TestCase):
         self.tool(
             "dump",
             '''#!/bin/sh
-relative=${3#"$MOCK_ROOT/"}
+for object; do :; done
+relative=${object#"$MOCK_ROOT/"}
 cat "$MOCK_DATA/$relative.dump" || exit 1
 if [ -f "$MOCK_DATA/$relative.fail" ]; then exit 1; fi
 ''',
@@ -38,7 +39,8 @@ if [ -f "$MOCK_DATA/$relative.fail" ]; then exit 1; fi
             "ar",
             '''#!/bin/sh
 relative=${3#"$MOCK_ROOT/"}
-cat "$MOCK_DATA/$relative.members" 2>/dev/null
+cat "$MOCK_DATA/$relative.members" 2>/dev/null || exit 1
+if [ -f "$MOCK_DATA/$relative.ar-fail" ]; then exit 1; fi
 ''',
         )
         self.env = dict(
@@ -63,11 +65,23 @@ cat "$MOCK_DATA/$relative.members" 2>/dev/null
         path = self.libs / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-        self.fixture(path, "dump").write_text(
-            f"\n{path}:\n\n                        ***Import File Strings***\n"
-            "INDEX  PATH                          BASE                MEMBER\n"
-            f"0      {search_path}\n" + imports
+        loadable = imports is not None
+        dump = (
+            f"\n{path}:\n\n***Object Module Header***\n"
+            "# Sections  Symbol Ptr  # Symbols  Opt Hdr Len  Flags\n"
+            f"{2 if loadable else 1} 0x0 0 0 0x0\n"
+            "***Section Header Information***\nSection Header for .text\n"
         )
+        if loadable:
+            dump += (
+                "Section Header for .loader\n***Loader Section***\n"
+                "#IMPfilID OFFidSTR LENstrTBL OFFstrTBL\n"
+                f"0x{len(imports.splitlines()) + 1:08x} 0x0 0x0 0x0\n"
+                "***Import File Strings***\n"
+                "INDEX  PATH                          BASE                MEMBER\n"
+                f"0      {search_path}\n" + imports
+            )
+        self.fixture(path, "dump").write_text(dump)
         self.fixture(path, "members").write_text("".join(f"{m}\n" for m in members))
         return path
 
@@ -125,25 +139,57 @@ cat "$MOCK_DATA/$relative.members" 2>/dev/null
         code, output = self.run_check()
         self.assertEqual(code, 0, output)
 
-    def test_only_mq_is_allowlisted(self):
+    def test_archive_inspection_and_mq_allowlist(self):
         self.obj("pymqi.so", "1 libmqm.a shr_64.o\n2 libnotshipped.a shr_64.o\n")
         code, output = self.run_check()
         self.assertEqual(code, 1, output)
         self.assertIn("libnotshipped.a(shr_64.o)", output)
         self.assertNotIn("imports libmqm.a", output)
 
+        archive = self.obj("libnotshipped.a", "", ("shr_64.o",))
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+        self.fixture(archive, "ar-fail").touch()
+        code, output = self.run_check()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("could not inspect archive members", output)
+
     def test_missing_scan_directory_fails_even_with_valid_objects(self):
         self.obj("module.so", "")
         code, output = self.run_check(self.libs, self.pkg / "missing-rtloader")
         self.assertNotEqual(code, 0, output)
 
-    def test_dump_failure_cannot_be_hidden_by_other_objects(self):
+    def test_incomplete_inspection_cannot_be_hidden_by_other_objects(self):
         self.obj("good.so", "")
+        self.obj("static.a", None)
         bad = self.obj("bad.so", "")
+        valid = self.fixture(bad, "dump").read_text()
+        # A normal shared object and a static archive are both accepted.
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+        for incomplete in ("", valid.split("***Loader Section***")[0], valid.rsplit("0      ", 1)[0]):
+            with self.subTest(dump=incomplete):
+                self.fixture(bad, "dump").write_text(incomplete)
+                code, output = self.run_check()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("bad.so", output)
+
+        self.fixture(bad, "dump").write_text(valid)
         self.fixture(bad, "fail").touch()
         code, output = self.run_check()
         self.assertNotEqual(code, 0, output)
         self.assertIn("bad.so", output)
+
+        # A valid static member cannot hide an unparsed shared archive member.
+        bad.unlink()
+        mixed = self.obj("mixed.a", None)
+        self.fixture(mixed, "dump").write_text(
+            self.fixture(mixed, "dump").read_text()
+            + valid.split("***Loader Section***")[0].replace(str(bad), f"{mixed}[shared.o]")
+        )
+        code, output = self.run_check()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("mixed.a[shared.o]", output)
 
 
 if __name__ == "__main__":

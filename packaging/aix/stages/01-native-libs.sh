@@ -71,6 +71,7 @@ LIBXML2_CONFIGURE_FLAGS="--without-python --with-schematron --disable-static"
 # Flags are part of the cache key so a flag change rebuilds libxml2
 LIBXML2_CACHE_KEY="${LIBXML2_VERSION}-$(echo "$LIBXML2_CONFIGURE_FLAGS" | cksum | cut -d' ' -f1)"
 LIBXSLT_VERSION="1.1.45"   # built from source against the embedded libxml2
+LIBXSLT_SHA256="9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e"
 # Crypto off, as on Linux (deps/libxslt): libexslt would import libgcrypt.
 LIBXSLT_CONFIGURE_FLAGS="--without-python --without-crypto --without-debugger --disable-static"
 # Flags and the libxml2 cache key are part of the cache key, so a change to
@@ -526,6 +527,14 @@ else
     LIBXSLT_MINOR=$(echo "$LIBXSLT_VERSION" | sed 's/\.[0-9]*$//')
     [ -f "$TARBALL" ] || curl -fSL -o "$TARBALL" \
         "https://download.gnome.org/sources/libxslt/${LIBXSLT_MINOR}/libxslt-${LIBXSLT_VERSION}.tar.xz"
+    # Verify cached sources too, before extraction. AIX has no sha256sum.
+    _digest=$(openssl dgst -sha256 "$TARBALL")
+    _actual=$(printf '%s\n' "$_digest" | awk '{print $NF}')
+    if [ "$_actual" != "$LIBXSLT_SHA256" ]; then
+        log "ERROR: libxslt source checksum mismatch (expected $LIBXSLT_SHA256, got $_actual)"
+        rm -f "$TARBALL"
+        exit 1
+    fi
     # Touch pre-timestamp before compile so install files are strictly newer (AIX has 1s mtime)
     _pre="$BUILD_DIR/.lib-pre-libxslt"
     touch "$_pre"

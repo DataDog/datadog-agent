@@ -24,6 +24,7 @@
 # Names in ALLOWED_MISSING are host software that the customer installs and
 # the agent only uses if present.
 set -eu
+export LC_ALL=C
 
 # libmqm.a: IBM MQ client, used by pymqi (ibm_mq check) from the host.
 ALLOWED_MISSING="libmqm.a"
@@ -58,37 +59,97 @@ fi
 # unreadable object or missing scan directory must not silently pass the gate.
 find "$@" -type f \( -name '*.a' -o -name '*.so' -o -name '*.so.*' \) > "$_tmp/files"
 sort -u "$_tmp/files" > "$_tmp/sorted-files"
-: > "$_tmp/dump"
+if [ ! -s "$_tmp/sorted-files" ]; then
+    printf 'ERROR: no library files found under: %s\n' "$*" >&2
+    exit 1
+fi
+: > "$_tmp/imports"
 while IFS= read -r _f; do
-    if ! dump -X64 -H "$_f" >> "$_tmp/dump"; then
+    # Section headers distinguish static archive members from loadable ones.
+    if ! dump -X64 -o -h -H "$_f" > "$_tmp/dump"; then
         printf 'ERROR: could not inspect XCOFF imports of %s\n' "$_f" >&2
         exit 1
     fi
-done < "$_tmp/sorted-files"
-awk '
-    /^\/.*:$/                       { obj = substr($0, 1, length($0) - 1); inimp = 0; search = ""; next }
+    case "$_f" in *.a) _archive=1 ;; *) _archive=0 ;; esac
+    : > "$_tmp/parse-errors"
+    if ! XCOFF_ARCHIVE="$_archive" XCOFF_FILE="$_f" XCOFF_ERRORS="$_tmp/parse-errors" awk '
+    function finish() {
+        if (obj == "") return
+        # Static members have section headers but no loader section. Every
+        # shared object/member must account for its declared import count.
+        if (!sections || sections != declared_sections || invalid ||
+            (!loader && (ENVIRON["XCOFF_ARCHIVE"] != "1" || header || inimp)) ||
+            (loader && (!header || !count_seen || expected != sprintf("%x", rows)))) {
+            print "ERROR: " obj " has missing or unparseable XCOFF loader information" > ENVIRON["XCOFF_ERRORS"]
+            bad = 1
+        }
+    }
+    /^\/.*:$/ {
+        finish()
+        obj = substr($0, 1, length($0) - 1)
+        seen++
+        sections = declared_sections = loader = header = count_seen = rows = invalid = inimp = need_count = need_sections = 0
+        search = expected = ""
+        next
+    }
+    $1 == "#" && $2 == "Sections" { need_sections = 1; next }
+    need_sections && NF > 0 {
+        if ($1 !~ /^[0-9]+$/) invalid = 1
+        declared_sections = $1 + 0
+        need_sections = 0
+        next
+    }
+    /Section Header for/ {
+        sections++
+        if ($4 == ".loader") loader = 1
+        next
+    }
+    /\*\*\*Loader Section\*\*\*/ { header = 1; next }
+    $1 == "#IMPfilID" { need_count = 1; next }
+    need_count && NF > 0 {
+        if ($1 !~ /^0x[0-9a-fA-F]+$/) invalid = 1
+        expected = tolower($1)
+        sub(/^0x0*/, "", expected)
+        if (expected == "") expected = "0"
+        count_seen = 1
+        need_count = 0
+        next
+    }
     /\*\*\*Import File Strings\*\*\*/ { inimp = 1; next }
     inimp && $1 == "INDEX"          { next }
     inimp && $1 ~ /^[0-9]+$/ {
+        if ($1 != rows++) invalid = 1
         if (NF >= 2 && $2 ~ /\//) { p = $2; b = $3; m = $4 } else { p = ""; b = $2; m = $3 }
         if ($1 == "0") search = p
         print obj "|" $1 "|" p "|" b "|" m "|" search
         next
     }
     inimp && NF > 0                 { inimp = 0 }
-' "$_tmp/dump" > "$_tmp/imports"
-
-if [ ! -s "$_tmp/imports" ]; then
-    printf 'ERROR: no XCOFF import entries found under: %s\n' "$*" >&2
-    exit 1
-fi
+    END {
+        finish()
+        if (!seen) {
+            print "ERROR: no recognizable XCOFF objects in " ENVIRON["XCOFF_FILE"] > ENVIRON["XCOFF_ERRORS"]
+            bad = 1
+        }
+        if (bad) exit 1
+    }
+' "$_tmp/dump" > "$_tmp/imports-one"; then
+        cat "$_tmp/parse-errors" >&2
+        exit 1
+    fi
+    cat "$_tmp/imports-one" >> "$_tmp/imports"
+done < "$_tmp/sorted-files"
 
 # AIX sh (ksh88) applies set -e inside a function even when the caller tests
 # its status, so the helpers below test every command that may fail with if.
 
 # member_in ARCHIVE MEMBER — true if ARCHIVE is an archive containing MEMBER
 member_in() {
-    if ar -X64 -t "$1" 2>/dev/null | grep -qxF "$2"; then
+    if ! ar -X64 -t "$1" > "$_tmp/members" 2>/dev/null; then
+        printf 'ERROR: could not inspect archive members of %s\n' "$1" >&2
+        exit 1
+    fi
+    if grep -qxF "$2" "$_tmp/members"; then
         return 0
     fi
     return 1
@@ -154,9 +215,9 @@ while IFS='|' read -r _base _member _search; do
     _fail=1
 done < "$_tmp/bare"
 
-_nobj=$(cut -d'|' -f1 "$_tmp/imports" | sort -u | wc -l | tr -d ' ')
+_nfiles=$(wc -l < "$_tmp/sorted-files" | tr -d ' ')
 if [ "$_fail" -ne 0 ]; then
-    printf 'XCOFF import check FAILED (%s objects checked)\n' "$_nobj" >&2
+    printf 'XCOFF import check FAILED (%s files inspected)\n' "$_nfiles" >&2
     exit 1
 fi
-printf 'XCOFF import check passed (%s objects checked)\n' "$_nobj"
+printf 'XCOFF import check passed (%s files inspected)\n' "$_nfiles"
