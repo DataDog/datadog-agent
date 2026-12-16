@@ -24,12 +24,13 @@ Each Node Agent opens a gRPC stream, `StreamKubeMetadata`, to the Cluster Agent 
 | Services rolled out every 10 seconds, all their Pods replaced | 30 |
 | Namespace annotation changes | 1 every 30 seconds |
 
-- `target/metadata-generator.yaml` writes the metadata with the Kubernetes API, before the measurement starts. Its Pod becomes ready when the metadata exists. Then it makes the changes. Each EndpointSlice endpoint names a Pod and a Node, so the Cluster Agent maps the Pods of every fake Node to Services, with no Pod or Node object and no KWOK.
+- `target/namespaces.yaml` declares the 200 Namespaces.
+- `target/metadata-generator.yaml` writes the Services and EndpointSlices with the Kubernetes API, in the namespace of the case, before the measurement starts. Its Pod becomes ready when they exist. Then it makes the changes. Each EndpointSlice endpoint names a Pod in one of the 200 Namespaces and a Node, so the Cluster Agent maps the Pods of every fake Node to Services, with no Pod or Node object and no KWOK.
 - `activity/mock-node-agents.yaml` starts the 500 streams within about 10 seconds. A mock Node Agent is a curl transfer: a gRPC request over HTTP/2 with the auth token of the Cluster Agent, and the stream written to a file. 5 curl processes open 100 streams each. Every 30 seconds the container logs how many streams got data.
 
-The two files must use the same `NODES` value.
+The metadata generator and the mock Node Agents must use the same `NODES` value, and `NAMESPACES` must match `target/namespaces.yaml`.
 
-On a local KinD cluster with Cluster Agent 7.84.6, each stream got about 150 KB in its first minute: all 200 Namespaces, and 36 Pod names of its Node (its 30 Pods and the replacements of rollouts). The working set of the Cluster Agent was about 295 MB with the metadata and no stream, and about 356 MB with the 500 streams.
+On a local KinD cluster with Cluster Agent 7.84.6, every stream got all 200 Namespaces and 36 Pod names of its Node (its 30 Pods and the replacements of rollouts). The working set of the Cluster Agent was about 295 MB with the metadata and no stream, and about 356 to 380 MB with the 500 streams.
 
 ## Assertions
 
@@ -42,5 +43,7 @@ The bounds are very high, so the checks pass. They report the peak working-set m
 - KAI and Kueue metadata, and autoscaler tags (`cluster_agent.autoscaler_tags.enabled`), are off.
 - The metadata generator and the mock Node Agents use the Node Agent image (`mock_agent_image`) for its Python and curl. CI does not replace this image.
 - KJob renders the manifests as templates, so the scripts in the ConfigMaps must not contain double braces.
+- A KJob admission policy, `kjob-controller-ownership`, stops Pods of the case from writing resources that the case does not own. So the metadata generator writes only in the namespace of the case, and `target/namespaces.yaml` declares the Namespaces. If the policy also denies the Namespace annotation changes, the generator logs it once and keeps only the Service rollouts.
+- `target/namespaces.yaml` is repetitive on purpose. Its header gives the pattern of the labels and annotations.
 - The ClusterRoleBindings name the namespace of the case. If you rename the case, change this namespace too.
 - Remote Configuration, Orchestrator Explorer and Agent telemetry are off, because the cluster has no internet access.
