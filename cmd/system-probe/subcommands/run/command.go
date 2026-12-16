@@ -375,7 +375,7 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 	}
 
 	if runtime.GOOS == "linux" && deps.SysprobeConfig.IsConfigured(oomScoreAdjKey) {
-		lowerOOMScoreAdj(deps.SysprobeConfig.GetInt(oomScoreAdjKey), deps.Log)
+		setOOMScoreAdj(deps.SysprobeConfig.GetInt(oomScoreAdjKey), deps.Log)
 	}
 
 	if deps.SysprobeConfig.GetBool("system_probe_config.memory_controller.enabled") {
@@ -479,7 +479,7 @@ func isValidPort(port int) bool {
 
 const oomScoreAdjKey = "system_probe_config.set_oom_score_adj"
 
-func lowerOOMScoreAdj(target int, log log.Component) {
+func setOOMScoreAdj(target int, log log.Component) {
 	current, err := utils.GetOOMScoreAdj()
 	if err != nil {
 		log.Warnf("cannot read OOM score adjustment: %s", err)
@@ -491,10 +491,10 @@ func lowerOOMScoreAdj(target int, log log.Component) {
 	}
 
 	if err := utils.SetOOMScoreAdj(target); err != nil {
-		log.Warnf("cannot lower OOM score adjustment from %d to %d: %s", current, target, err)
+		log.Warnf("cannot set OOM score adjustment from %d to %d: %s", current, target, err)
 		return
 	}
-	log.Infof("lowered OOM score adjustment from %d to %d", current, target)
+	log.Infof("changed OOM score adjustment from %d to %d", current, target)
 }
 
 func logUserAndGroupID(log log.Component) {
