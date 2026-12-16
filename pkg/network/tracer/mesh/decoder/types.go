@@ -160,10 +160,11 @@ type Stats struct {
 	EventsReceived             uint64 `json:"events_received"`
 	BytesProcessed             uint64 `json:"bytes_processed"`
 	BindEvents                 uint64 `json:"bind_events"`
-	PreBindBuffered            uint64 `json:"pre_bind_buffered"` // unbound data events buffered (any proxy, any direction)
-	PreBindReplayed            uint64 `json:"pre_bind_replayed"` // buffered events replayed once their handle was bound
-	PreBindEvicted             uint64 `json:"pre_bind_evicted"`  // handles whose buffered events were evicted unreplayed
-	PreBindOverflow            uint64 `json:"pre_bind_overflow"` // oldest buffered events dropped by the per-handle cap
+	PreBindBuffered            uint64 `json:"pre_bind_buffered"`      // unbound data events buffered (any proxy, any direction)
+	PreBindReplayed            uint64 `json:"pre_bind_replayed"`      // buffered events replayed once their handle was bound
+	PreBindStaleDropped        uint64 `json:"pre_bind_stale_dropped"` // pending records older than a socket close on their handle
+	PreBindEvicted             uint64 `json:"pre_bind_evicted"`       // handles whose buffered events were evicted unreplayed
+	PreBindOverflow            uint64 `json:"pre_bind_overflow"`      // oldest buffered events dropped by the per-handle cap
 	PreBindLossReplays         uint64 `json:"pre_bind_loss_replays"`
 	PreBindShadowed            uint64 `json:"pre_bind_shadowed"`       // ztunnel events dropped by the cap whose HPACK inserts were kept
 	PreBindShadowAdopted       uint64 `json:"pre_bind_shadow_adopted"` // replays that resumed on the kept HPACK state (no loss)
