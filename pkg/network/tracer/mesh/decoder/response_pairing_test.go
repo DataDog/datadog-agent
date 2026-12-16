@@ -1047,3 +1047,112 @@ func TestResponsePairingInterleavedWriteKeepsBatch(t *testing.T) {
 	assert.Equal(t, leg1SrcY, src[rpDestA])
 	assert.Equal(t, leg1SrcX, src[rpDestB])
 }
+
+// A three-way rotation: A (Y's) took X, B (Z's) took Y, C (X's) took Z. Reads A, B
+// then writes Y, Z: the writes are the reads' owners but not both current picks.
+// Both writes' requests went upstream, so the read-order rule settles them, and C is
+// corrected by its own write later.
+func TestResponsePairingRotation(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // Z's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+5*ms, rpReq)) // X's, takes Z
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+300*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+30*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+30*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 80*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, rpSrcZ, src[rpDestB])
+	assert.Equal(t, leg1SrcX, src[rpDestC])
+}
+
+// A write that matches no read (here an exact-paired traced client on another path)
+// does not drop the pending ambiguous write, so the swap is still settled.
+func TestResponsePairingUnrelatedTracedWriteKeepsBatch(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	zReq := []byte("GET /other HTTP/1.1\r\nHost: sb1-server:8080\r\nTraceparent: 00-zzz-01\r\n\r\n")
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+2*ms, zReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // X's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+5*ms, zReq))  // Z's, exact
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+10*ms+50*us, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+250*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+	assert.Equal(t, rpSrcZ, src[rpDestC])
+}
+
+// Envoy upgrades an HTTP/1.1 client to HTTP/2 upstream next to an h2c client. The
+// same-protocol pick swaps them; candidates from both protocols let the response
+// path correct it.
+func TestResponsePairingUpgradedHTTP1Corrected(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	fields := [][2]string{{":method", "GET"}, {":authority", "sb1-server:8080"}, {":path", "/svc"}}
+	leg2P := makeTuple("100.64.6.6", 48996, "100.64.1.70", 8080, 200)
+	leg2Q := makeTuple("100.64.6.6", 48998, "100.64.1.71", 8080, 200)
+	status := func() []byte { return innerH2HeadersSID(t, false, 1, false, [2]string{":status", "200"}) }
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, innerH2HeadersSID(t, true, 1, false, fields...)))
+	dec.HandleEvent(wpEvent(leg2P, mesh.DirectionTX, 10, base+2*ms, leg2H2Request(t, 1, fields...))) // X's
+	dec.HandleEvent(wpEvent(leg2Q, mesh.DirectionTX, 10, base+3*ms, leg2H2Request(t, 1, fields...))) // Y's
+	dec.HandleEvent(wpEvent(leg2P, mesh.DirectionRX, 10, base+10*ms, status()))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+100*us, rpResp, false))
+	dec.HandleEvent(wpEvent(leg2Q, mesh.DirectionRX, 10, base+20*ms, status()))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+20*ms+100*us, status(), false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcX, src["100.64.1.70:8080"])
+	assert.Equal(t, leg1SrcY, src["100.64.1.71:8080"])
+}
+
+// Regression guard: a plain swap with writes in read order is still corrected.
+func TestResponsePairingSwapStillCorrected(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+}
+
+// A chunked response is noted once, at its head, not again when it completes.
+func TestResponsePairingChunkedNotNotedTwice(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, []byte("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+50*us, []byte("0\r\n\r\n")))
+	n := 0
+	for k, reads := range dec.respReads {
+		if k.tid != 10 {
+			continue
+		}
+		for _, rr := range reads {
+			n += len(rr.recs)
+		}
+	}
+	assert.Equal(t, 1, n)
+}
