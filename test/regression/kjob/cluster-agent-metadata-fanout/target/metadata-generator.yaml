@@ -1,0 +1,307 @@
+# The Kubernetes metadata that the Cluster Agent streams to the mock Node Agents.
+# A Python script writes Namespaces with labels and annotations, headless Services without a selector and their
+# EndpointSlices. Each EndpointSlice endpoint names a Pod and a Node, so the Cluster Agent maps the Pods of every
+# fake Node to Services, with no Pod or Node object. The Pod becomes ready when the data exists, so the measurement
+# starts with the full data set. Then the script changes some of the data every 10 seconds.
+# The script does not use double braces, because KJob renders the manifests as templates.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: metadata-generator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: smp-metadata-generator
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, services]
+    verbs: [get, create, patch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: smp-metadata-generator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: smp-metadata-generator
+subjects:
+  - kind: ServiceAccount
+    name: metadata-generator
+    # KJob uses the case name as the namespace.
+    namespace: cluster-agent-metadata-fanout
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: metadata-generator
+data:
+  generator.py: |
+    """Writes the Kubernetes metadata of a large cluster, then changes part of it.
+
+    Pod p runs on fake Node p % NODES and belongs to Service p // PODS_PER_SERVICE, so every Node has
+    PODS_PER_NODE Pods and the Pods of a Service run on PODS_PER_SERVICE different Nodes. Service s is in
+    Namespace s % NAMESPACES. Every HEADLESS_EVERY-th Service has a second Service with the same Pods.
+    """
+
+    import hashlib
+    import http.client
+    import json
+    import os
+    import random
+    import ssl
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+
+    def env_int(name, default):
+        return int(os.environ.get(name, default))
+
+
+    NODES = env_int("NODES", 500)
+    PODS_PER_NODE = env_int("PODS_PER_NODE", 30)
+    PODS_PER_SERVICE = env_int("PODS_PER_SERVICE", 10)
+    HEADLESS_EVERY = env_int("HEADLESS_EVERY", 4)
+    NAMESPACES = env_int("NAMESPACES", 200)
+    CHURN_INTERVAL_SECONDS = env_int("CHURN_INTERVAL_SECONDS", 10)
+    SERVICES_ROLLED_PER_INTERVAL = env_int("SERVICES_ROLLED_PER_INTERVAL", 30)
+    NAMESPACE_CHANGE_EVERY_INTERVALS = env_int("NAMESPACE_CHANGE_EVERY_INTERVALS", 3)
+    WORKERS = env_int("WORKERS", 16)
+    READY_FILE = os.environ.get("READY_FILE", "/tmp/seeded")
+
+    PODS = NODES * PODS_PER_NODE
+    SERVICES = (PODS + PODS_PER_SERVICE - 1) // PODS_PER_SERVICE
+    FIELD_MANAGER = "smp-metadata-generator"
+    MANAGED_BY = "smp-metadata-generator"
+    TEAMS = ["checkout", "payments", "search", "identity", "data", "platform", "web", "mobile", "ml", "billing"]
+
+    SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API_HOST = os.environ["KUBERNETES_SERVICE_HOST"]
+    API_PORT = int(os.environ.get("KUBERNETES_SERVICE_PORT", "443"))
+    TLS = ssl.create_default_context(cafile=SA_DIR + "/ca.crt")
+    LOCAL = threading.local()
+
+
+    class ApplyError(Exception):
+        pass
+
+
+    def log(message):
+        print(time.strftime("%H:%M:%S"), message, flush=True)
+
+
+    def node_name(node):
+        # The mock Node Agents use the same names.
+        return "smp-node-%05d" % node
+
+
+    def namespace_name(namespace):
+        return "smp-app-%03d" % namespace
+
+
+    def short_hash(*parts, length=10):
+        return hashlib.sha1("/".join(str(p) for p in parts).encode()).hexdigest()[:length]
+
+
+    def apply(path, obj):
+        """Server-side applies obj, so that the script can run again after a restart."""
+        body = json.dumps(obj)
+        for attempt in range(6):
+            conn = getattr(LOCAL, "conn", None)
+            if conn is None:
+                conn = http.client.HTTPSConnection(API_HOST, API_PORT, context=TLS, timeout=30)
+                LOCAL.conn = conn
+            try:
+                with open(SA_DIR + "/token") as f:
+                    token = f.read().strip()
+                conn.request(
+                    "PATCH",
+                    path + "?fieldManager=" + FIELD_MANAGER + "&force=true",
+                    body=body,
+                    headers={
+                        "Authorization": "Bearer " + token,
+                        "Content-Type": "application/apply-patch+yaml",
+                        "Accept": "application/json",
+                    },
+                )
+                resp = conn.getresponse()
+                data = resp.read()
+            except (OSError, http.client.HTTPException) as err:
+                LOCAL.conn = None
+                log("retrying %s after error: %s" % (path, err))
+                time.sleep(1 + attempt)
+                continue
+            if resp.status < 300:
+                return
+            if resp.status == 429 or resp.status >= 500:
+                log("retrying %s after HTTP %d" % (path, resp.status))
+                time.sleep(1 + attempt)
+                continue
+            raise ApplyError("PATCH %s: HTTP %d: %s" % (path, resp.status, data[:500].decode(errors="replace")))
+        raise ApplyError("PATCH %s: too many retries" % path)
+
+
+    def namespace_object(namespace, revision):
+        name = namespace_name(namespace)
+        team = TEAMS[namespace % len(TEAMS)]
+        labels = {
+            "team": team,
+            "env": "prod",
+            "owner": team + "-oncall",
+            "cost-center": "cc-%d" % (1000 + namespace % 50),
+            "app.kubernetes.io/part-of": "platform-%d" % (namespace % 20),
+            "app.kubernetes.io/managed-by": "argocd",
+            "argocd.argoproj.io/instance": name,
+            "istio-injection": "enabled" if namespace % 2 else "disabled",
+            "pod-security.kubernetes.io/enforce": "baseline",
+            "topology.datadoghq.com/region": "us-east-1",
+        }
+        annotations = {
+            "argocd.argoproj.io/sync-wave": str(namespace % 5),
+            "argocd.argoproj.io/tracking-id": name + ":/Namespace:" + name,
+            "scheduler.alpha.kubernetes.io/defaultTolerations": '[{"operator": "Exists", "effect": "NoSchedule", "key": "dedicated"}]',
+            "smp.datadoghq.com/description": "Namespace %d of the team %s in the SMP metadata fan-out case" % (namespace, team),
+            "smp.datadoghq.com/revision": str(revision),
+        }
+        metadata = {"name": name, "labels": labels, "annotations": annotations}
+        return {"apiVersion": "v1", "kind": "Namespace", "metadata": metadata}
+
+
+    def service_names(service):
+        names = ["svc-%04d" % service]
+        if HEADLESS_EVERY > 0 and service % HEADLESS_EVERY == 0:
+            names.append("svc-%04d-headless" % service)
+        return names
+
+
+    def service_object(namespace, name):
+        port = {"name": "http", "port": 8080, "protocol": "TCP"}
+        spec = {"clusterIP": "None", "ports": [port]}
+        labels = {"app": name}
+        metadata = {"name": name, "namespace": namespace, "labels": labels}
+        return {"apiVersion": "v1", "kind": "Service", "metadata": metadata, "spec": spec}
+
+
+    def endpoint_slice_object(service, namespace, name, generation):
+        endpoints = []
+        replica_set = short_hash(service, generation)
+        first = service * PODS_PER_SERVICE
+        for pod in range(first, min(first + PODS_PER_SERVICE, PODS)):
+            pod_name = "svc-%04d-%s-%s" % (service, replica_set, short_hash(pod, generation, length=5))
+            ip = "10.%d.%d.%d" % (200 + (pod >> 16), (pod >> 8) & 255, pod & 255)
+            target = {"kind": "Pod", "namespace": namespace, "name": pod_name}
+            conditions = {"ready": True, "serving": True, "terminating": False}
+            endpoints.append(
+                {"addresses": [ip], "conditions": conditions, "nodeName": node_name(pod % NODES), "targetRef": target}
+            )
+        labels = {"kubernetes.io/service-name": name, "endpointslice.kubernetes.io/managed-by": MANAGED_BY}
+        metadata = {"name": name + "-smp", "namespace": namespace, "labels": labels}
+        port = {"name": "http", "port": 8080, "protocol": "TCP"}
+        return {
+            "apiVersion": "discovery.k8s.io/v1",
+            "kind": "EndpointSlice",
+            "metadata": metadata,
+            "addressType": "IPv4",
+            "endpoints": endpoints,
+            "ports": [port],
+        }
+
+
+    def apply_namespace(namespace, revision):
+        apply("/api/v1/namespaces/" + namespace_name(namespace), namespace_object(namespace, revision))
+
+
+    def apply_services(service):
+        namespace = namespace_name(service % NAMESPACES)
+        for name in service_names(service):
+            apply("/api/v1/namespaces/%s/services/%s" % (namespace, name), service_object(namespace, name))
+
+
+    def apply_endpoint_slices(service, generation):
+        namespace = namespace_name(service % NAMESPACES)
+        for name in service_names(service):
+            path = "/apis/discovery.k8s.io/v1/namespaces/%s/endpointslices/%s-smp" % (namespace, name)
+            apply(path, endpoint_slice_object(service, namespace, name, generation))
+
+
+    def run_all(pool, function, items):
+        # list() raises the first error of the workers.
+        list(pool.map(function, items))
+
+
+    def main():
+        log(
+            "%d Nodes, %d Pods, %d Services, %d Namespaces"
+            % (NODES, PODS, sum(len(service_names(s)) for s in range(SERVICES)), NAMESPACES)
+        )
+        start = time.monotonic()
+        with ThreadPoolExecutor(WORKERS) as pool:
+            run_all(pool, lambda n: apply_namespace(n, 0), range(NAMESPACES))
+            run_all(pool, apply_services, range(SERVICES))
+            run_all(pool, lambda s: apply_endpoint_slices(s, 0), range(SERVICES))
+            log("wrote the metadata in %.0f seconds" % (time.monotonic() - start))
+            open(READY_FILE, "w").close()
+
+            # A rollout replaces all Pods of a Service, which changes the Pod-to-Service mappings of its Nodes.
+            # A Namespace change goes to every Node Agent.
+            rng = random.Random(42)
+            generations = [0] * SERVICES
+            interval = 0
+            while True:
+                time.sleep(CHURN_INTERVAL_SECONDS)
+                interval += 1
+                rolled = rng.sample(range(SERVICES), min(SERVICES_ROLLED_PER_INTERVAL, SERVICES))
+                for service in rolled:
+                    generations[service] += 1
+                run_all(pool, lambda s: apply_endpoint_slices(s, generations[s]), rolled)
+                if NAMESPACE_CHANGE_EVERY_INTERVALS > 0 and interval % NAMESPACE_CHANGE_EVERY_INTERVALS == 0:
+                    apply_namespace(interval // NAMESPACE_CHANGE_EVERY_INTERVALS % NAMESPACES, interval)
+                if interval % 6 == 0:
+                    log("interval %d: rolled %d Services per interval" % (interval, len(rolled)))
+
+
+    main()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metadata-generator
+spec:
+  selector:
+    matchLabels:
+      app: metadata-generator
+  template:
+    metadata:
+      labels:
+        app: metadata-generator
+    spec:
+      serviceAccountName: metadata-generator
+      containers:
+        - name: metadata-generator
+          # The Node Agent image has Python, and the Node already has it for the mock Node Agents.
+          image: "{{overrides.mock_agent_image}}"
+          command: ["/opt/datadog-agent/embedded/bin/python3", "-u", "/scripts/generator.py"]
+          env:
+            # The mock Node Agents in activity/ use the same NODES value.
+            - name: NODES
+              value: "500"
+            - name: PODS_PER_NODE
+              value: "30"
+            - name: NAMESPACES
+              value: "200"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/tmp/seeded"]
+            periodSeconds: 5
+      volumes:
+        - name: scripts
+          configMap:
+            name: metadata-generator
