@@ -146,11 +146,12 @@ after a `SIGKILL`, it stays until the filesystem or volume is removed. When the 
 eligible for removal on a graceful stop, shutdown waits up to 5 seconds, shared with the removal,
 for the process group of each child to empty. It keeps the directory if a process in one of those
 groups is still running when that time runs out, or if too little of that time is left for the
-removal to start. A process that leaves its group (for example with `setsid`) is not waited for. When running as
-`root` (including with `--read-only`), keep `/tmp` or `TMPDIR` on a root-owned sticky writable
-mount (executable for custom services) so staging does not fall back to the `dd-agent`-owned
-`/var/run/s6` or `/opt/datadog-agent/run` volumes, where a process running as `dd-agent` could
-rename the staged directory.
+removal to start. If the removal itself runs past that time, the daemon stops waiting and exits,
+so part of the directory may already be removed. A process that leaves its group (for example
+with `setsid`) is not waited for. When running as `root` (including with `--read-only`), keep
+`/tmp` or `TMPDIR` on a root-owned sticky writable mount (executable for custom services) so
+staging does not fall back to the `dd-agent`-owned `/var/run/s6` or `/opt/datadog-agent/run`
+volumes, where a process running as `dd-agent` could rename the staged directory.
 
 ### Cont-init scripts
 

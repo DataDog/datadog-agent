@@ -270,6 +270,9 @@ pub struct ProcessManager {
     /// Process groups of every child launched, for shutdown to wait on before staged files are
     /// removed. It belongs to the manager so that no removal path can drop a group.
     launched_groups: Arc<platform::GroupLedger>,
+    /// Whether staged cleanup was requested when the manager was built. It is read once here, so
+    /// the launch path does not read the process environment, and tests can set it directly.
+    staging_cleanup: bool,
 }
 
 impl ProcessManager {
@@ -296,6 +299,7 @@ impl ProcessManager {
             shutting_down: Arc::new(AtomicBool::new(false)),
             supervisor_exit: Arc::new(Mutex::new(None)),
             launched_groups: Arc::new(platform::GroupLedger::default()),
+            staging_cleanup: platform::staging_cleanup_requested(),
         }
     }
 
@@ -341,7 +345,7 @@ impl ProcessManager {
             Ok(pid) => {
                 // The ledger only matters when shutdown may wait on the groups. When cleanup is
                 // off, skip the bookkeeping so startup does not probe every recorded group.
-                if let Some(pid) = pid.filter(|_| platform::staging_cleanup_requested()) {
+                if let Some(pid) = pid.filter(|_| self.staging_cleanup) {
                     self.launched_groups.record(pid);
                 }
                 Ok(())
@@ -543,7 +547,7 @@ impl ProcessManager {
     /// emptied group does not stay recorded until the next launch or shutdown. Skipped when staging
     /// cleanup is off, the same as recording in `spawn_process`.
     fn prune_launched_groups(&self) {
-        if platform::staging_cleanup_requested() {
+        if self.staging_cleanup {
             self.launched_groups.prune_emptied();
         }
     }
@@ -2027,30 +2031,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn test_reload_removal_prunes_the_removed_group() -> anyhow::Result<()> {
-        struct StagingEnvGuard {
-            _env: crate::config_gate::TestEnvGuard,
-        }
-        impl Drop for StagingEnvGuard {
-            fn drop(&mut self) {
-                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-                unsafe {
-                    std::env::remove_var("DD_PM_CLEANUP_DIR");
-                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
-                }
-            }
-        }
-
-        let _guard = StagingEnvGuard {
-            _env: crate::config_gate::test_env_guard(),
-        };
-        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-        unsafe {
-            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
-            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
-        }
+        let _env = crate::config_gate::test_env_guard();
 
         let config_loader = Arc::new(MutableConfigLoader::new(vec![sleep_def("svc")]));
-        let mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
+        let mut mgr = ProcessManager::new(config_loader.clone(), uuid_gen());
+        mgr.staging_cleanup = true;
         let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
         mgr.start(&exit_tx).await;
         let pid = mgr.processes().await[0].pid().expect("spawned pid");
@@ -4016,31 +4001,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn test_exit_prunes_the_emptied_group() -> anyhow::Result<()> {
-        struct StagingEnvGuard {
-            _env: crate::config_gate::TestEnvGuard,
-        }
-        impl Drop for StagingEnvGuard {
-            fn drop(&mut self) {
-                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-                unsafe {
-                    std::env::remove_var("DD_PM_CLEANUP_DIR");
-                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
-                }
-            }
-        }
-
-        let _guard = StagingEnvGuard {
-            _env: crate::config_gate::test_env_guard(),
-        };
+        let _env = crate::config_gate::test_env_guard();
         // The ledger is recorded and pruned only when staging cleanup is requested, and the
         // directory itself is never touched by these paths.
-        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-        unsafe {
-            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
-            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
-        }
-
-        let mgr = ProcessManager::new(loader(vec![true_def("svc")]), uuid_gen());
+        let mut mgr = ProcessManager::new(loader(vec![true_def("svc")]), uuid_gen());
+        mgr.staging_cleanup = true;
         let (exit_tx, mut exit_rx) = mpsc::channel::<ExitEvent>(8);
         mgr.handle_start("svc", &exit_tx).await?;
         let event = tokio::time::timeout(std::time::Duration::from_secs(10), exit_rx.recv())
@@ -4066,29 +4031,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn test_stop_prunes_the_stopped_group() -> anyhow::Result<()> {
-        struct StagingEnvGuard {
-            _env: crate::config_gate::TestEnvGuard,
-        }
-        impl Drop for StagingEnvGuard {
-            fn drop(&mut self) {
-                // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-                unsafe {
-                    std::env::remove_var("DD_PM_CLEANUP_DIR");
-                    std::env::remove_var("DD_PM_CLEANUP_TOKEN");
-                }
-            }
-        }
-
-        let _guard = StagingEnvGuard {
-            _env: crate::config_gate::test_env_guard(),
-        };
-        // SAFETY: serialized by TestEnvGuard's process-wide ENV_LOCK.
-        unsafe {
-            std::env::set_var("DD_PM_CLEANUP_DIR", "/nonexistent/procmgr-prune-test");
-            std::env::set_var("DD_PM_CLEANUP_TOKEN", "0123456789abcdef0123456789abcdef");
-        }
-
-        let mgr = ProcessManager::new(loader(vec![sleep_def_secs("svc", 30)]), uuid_gen());
+        let _env = crate::config_gate::test_env_guard();
+        let mut mgr = ProcessManager::new(loader(vec![sleep_def_secs("svc", 30)]), uuid_gen());
+        mgr.staging_cleanup = true;
         let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(8);
         mgr.handle_start("svc", &exit_tx).await?;
         let pid = mgr.processes().await[0].pid().expect("spawned pid");
