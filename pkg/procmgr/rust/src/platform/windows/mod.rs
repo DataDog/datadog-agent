@@ -75,7 +75,7 @@ pub async fn shutdown_signal() {
         notified.as_mut().poll(cx)
     })
     .await;
-    log::info!("received stop request");
+    crate::stop::log_received("stop request");
 }
 
 pub(crate) fn open_datadog_agent_key() -> Option<windows_registry::Key> {

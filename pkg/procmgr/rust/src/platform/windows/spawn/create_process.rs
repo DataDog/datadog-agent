@@ -144,9 +144,8 @@ mod tests {
         let err = spawn_inherit_supervisor("boundary", &request, &credential, &job)
             .err()
             .expect("a stop before CreateProcessW must refuse it");
-        assert_eq!(
-            handed_off(&detached),
-            0,
+        assert!(
+            handed_off_files(&detached).is_empty(),
             "null handles close inline: {:?}",
             detached.names()
         );
@@ -161,29 +160,34 @@ mod tests {
         );
     }
 
-    fn logging_to_files(dir: &tempfile::TempDir) -> SpawnRequest {
+    fn logging_to_files(stdout: &std::path::Path, stderr: &std::path::Path) -> SpawnRequest {
         let config = ProcessConfig {
             command: "cmd.exe".to_string(),
             args: vec!["/C".to_string(), "exit 0".to_string()],
-            stdout: dir.path().join("out.log").display().to_string(),
-            stderr: dir.path().join("err.log").display().to_string(),
+            stdout: stdout.display().to_string(),
+            stderr: stderr.display().to_string(),
             ..Default::default()
         };
         SpawnRequest::from_config("log-files", &config, true).unwrap()
     }
 
-    fn handed_off(detached: &crate::stop::testing::DetachedValues) -> usize {
+    fn handed_off_files(
+        detached: &crate::stop::testing::DetachedValues,
+    ) -> Vec<Vec<std::path::PathBuf>> {
         detached
-            .names()
-            .iter()
-            .filter(|name| name.ends_with("OpenOutcome"))
-            .count()
+            .values()
+            .into_iter()
+            .filter(|v| v.name.ends_with("DiscardedHandles"))
+            .map(|v| v.files)
+            .collect()
     }
 
     #[test]
     fn a_refused_spawn_closes_its_log_files_off_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let request = logging_to_files(&dir);
+        let out = dir.path().join("out.log");
+        let err_path = dir.path().join("err.log");
+        let request = logging_to_files(&out, &err_path);
         let credential = SpawnCredential::resolve_agent().unwrap();
         let job = JobObject::new().unwrap();
         let detached = crate::stop::testing::record_detached();
@@ -199,13 +203,15 @@ mod tests {
             format!("{err:#}").contains("starting the process"),
             "{err:#}"
         );
-        assert_eq!(handed_off(&detached), 2, "{:?}", detached.names());
+        assert_eq!(handed_off_files(&detached), vec![vec![out, err_path]]);
     }
 
     #[test]
     fn a_started_child_leaves_its_log_files_to_close_off_thread() {
         let dir = tempfile::tempdir().unwrap();
-        let request = logging_to_files(&dir);
+        let out = dir.path().join("out.log");
+        let err_path = dir.path().join("err.log");
+        let request = logging_to_files(&out, &err_path);
         let credential = SpawnCredential::resolve_agent().unwrap();
         let job = JobObject::new().unwrap();
         let detached = crate::stop::testing::record_detached();
@@ -213,6 +219,39 @@ mod tests {
         let _child = spawn_inherit_supervisor("log-files", &request, &credential, &job).unwrap();
         let _ = job.terminate();
 
-        assert_eq!(handed_off(&detached), 2, "{:?}", detached.names());
+        assert_eq!(handed_off_files(&detached), vec![vec![out, err_path]]);
+    }
+
+    #[test]
+    fn shared_stdout_and_stderr_file_is_detached_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.log");
+        let request = logging_to_files(&shared, &shared);
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+        let detached = crate::stop::testing::record_detached();
+
+        let _child = spawn_inherit_supervisor("log-files", &request, &credential, &job).unwrap();
+        let _ = job.terminate();
+
+        assert_eq!(handed_off_files(&detached), vec![vec![shared]]);
+    }
+
+    #[test]
+    fn fallback_stdio_handles_close_inline() {
+        let missing = std::path::PathBuf::from(r"C:\nonexistent_pmgr_stdio_dir\out.log");
+        let request = logging_to_files(&missing, &missing);
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+        let detached = crate::stop::testing::record_detached();
+
+        let _child = spawn_inherit_supervisor("log-files", &request, &credential, &job).unwrap();
+        let _ = job.terminate();
+
+        assert!(
+            handed_off_files(&detached).is_empty(),
+            "fallback handles must close inline: {:?}",
+            handed_off_files(&detached)
+        );
     }
 }

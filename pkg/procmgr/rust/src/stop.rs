@@ -59,10 +59,10 @@ pub(crate) fn recorded_stop() -> Option<&'static str> {
         })
 }
 
-/// Non-Unix stops reach startup through the shutdown future, so none is reported here.
+/// Name of the recorded stop request, or `None` if no stop was recorded.
 #[cfg(not(unix))]
 pub(crate) fn recorded_stop() -> Option<&'static str> {
-    None
+    STOP.load(Ordering::SeqCst).then_some("stop request")
 }
 
 static LOGGED: std::sync::Once = std::sync::Once::new();
@@ -652,10 +652,6 @@ pub(crate) mod testing {
     #[derive(Clone)]
     pub(crate) struct Detached {
         pub(crate) name: &'static str,
-        #[cfg_attr(
-            not(unix),
-            allow(dead_code, reason = "read only by the unix spawn tests")
-        )]
         pub(crate) files: Vec<PathBuf>,
     }
 
