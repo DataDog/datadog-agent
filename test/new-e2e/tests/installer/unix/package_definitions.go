@@ -8,9 +8,8 @@ package installer
 
 import (
 	"encoding/json"
-	"fmt"
+	"maps"
 	"os"
-	"strings"
 	"testing"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
@@ -19,55 +18,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/require"
 )
-
-// TestPackageConfig is a struct that regroups the fields necessary to install a package from an OCI Registry
-type TestPackageConfig struct {
-	// Name the name of the package
-	Name string
-	// Alias Sometimes the package is named differently in some registries
-	Alias string
-	// Version the version to install
-	Version string
-	// Registry the URL of the registry
-	Registry string
-	// Auth the authentication method, "" for no authentication
-	Auth string
-}
-
-// PackageOption is an optional function parameter type for the Datadog Installer
-type PackageOption func(*TestPackageConfig) error
-
-// WithRegistry uses a specific Registry from where to install the package.
-func WithRegistry(registryURL string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Registry = registryURL
-		return nil
-	}
-}
-
-// WithVersion uses a specific version of the package.
-func WithVersion(version string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Version = version
-		return nil
-	}
-}
-
-// PackagesConfig is the list of known packages configuration for testing
-//
-// E2E_PIPELINE_ID is read directly: packages.PipelineID() loads the runner profile, which can panic during package init.
-var PackagesConfig = []TestPackageConfig{
-	{Name: "datadog-installer", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
-	{Name: "datadog-agent", Alias: "agent-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
-	{Name: "datadog-ddot", Alias: "ddot-package", Version: fmt.Sprintf("pipeline-%v", os.Getenv("E2E_PIPELINE_ID")), Registry: "installtesting.datad0g.com"},
-	{Name: "datadog-apm-inject", Version: pinnedApmInjectVersion()},
-	{Name: "apm-inject-package", Version: pinnedApmInjectVersion()},
-	{Name: "datadog-apm-library-java", Version: "latest"},
-	{Name: "datadog-apm-library-ruby", Version: "latest"},
-	{Name: "datadog-apm-library-js", Version: "latest"},
-	{Name: "datadog-apm-library-dotnet", Alias: "apm-library-dotnet-package", Version: "latest"},
-	{Name: "datadog-apm-library-python", Version: "latest"},
-}
 
 func pinnedApmInjectVersion() string {
 	if version, ok := os.LookupEnv("E2E_APM_INJECT_PACKAGE_VERSION"); ok && version != "" {
@@ -87,7 +37,7 @@ func pinnedApmLibraryPythonVersion() string {
 	if version, ok := os.LookupEnv("E2E_APM_LIBRARY_PYTHON_PACKAGE_VERSION"); ok && version != "" {
 		return version
 	}
-	return "4.17.2"
+	return "4.17.3"
 }
 
 func previousApmLibraryPythonVersion() string {
@@ -95,34 +45,6 @@ func previousApmLibraryPythonVersion() string {
 		return version
 	}
 	return "2.8.5"
-}
-
-func installScriptPackageManagerEnv(env map[string]string, arch e2eos.Architecture) {
-	env["DD_API_KEY"] = packages.APIKey()
-	env["DD_SITE"] = "datadoghq.com"
-	// Install Script env variables
-	env["TESTING_KEYS_URL"] = "apttesting.datad0g.com/test-keys"
-	env["TESTING_APT_URL"] = fmt.Sprintf("s3.amazonaws.com/apttesting.datad0g.com/datadog-agent/pipeline-%s-a7", packages.PipelineID())
-	env["TESTING_APT_REPO_VERSION"] = fmt.Sprintf("stable-%s 7", arch)
-	env["TESTING_YUM_URL"] = "s3.amazonaws.com/yumtesting.datad0g.com"
-	env["TESTING_YUM_VERSION_PATH"] = fmt.Sprintf("testing/pipeline-%s-a7/7", packages.PipelineID())
-	env["DD_APM_INSTRUMENTATION_PIPELINE_ID"] = packages.PipelineID()
-}
-
-func installScriptInstallerEnv(env map[string]string, packagesConfig []TestPackageConfig) {
-	for _, pkg := range packagesConfig {
-		name := strings.ToUpper(strings.ReplaceAll(pkg.Name, "-", "_"))
-		image := strings.TrimPrefix(name, "DATADOG_") + "_PACKAGE"
-		if pkg.Registry != "" {
-			env["DD_INSTALLER_REGISTRY_URL_"+image] = pkg.Registry
-		}
-		if pkg.Auth != "" {
-			env["DD_INSTALLER_REGISTRY_AUTH_"+image] = pkg.Auth
-		}
-		if pkg.Version != "" && pkg.Version != "latest" {
-			env["DD_INSTALLER_DEFAULT_PKG_VERSION_"+name] = pkg.Version
-		}
-	}
 }
 
 // InstallerScriptBaseURL returns the host+path prefix (no scheme, no trailing suffix) where
@@ -142,23 +64,9 @@ func InstallerScriptBaseURL() string {
 
 // InstallScriptEnv returns the environment variables for the install script
 func InstallScriptEnv(arch e2eos.Architecture) map[string]string {
-	return InstallScriptEnvWithPackages(arch, PackagesConfig)
-}
-
-// InstallScriptEnvWithPackages returns the environment variables for the install script for the given packages
-func InstallScriptEnvWithPackages(arch e2eos.Architecture, packagesConfig []TestPackageConfig) map[string]string {
-	env := map[string]string{}
-	installScriptPackageManagerEnv(env, arch)
-	installScriptInstallerEnv(env, packagesConfig)
-	return env
-}
-
-// InstallInstallerScriptEnvWithPackages returns the environment variables for the installer script for the given packages
-func InstallInstallerScriptEnvWithPackages() map[string]string {
-	env := map[string]string{}
-	env["DD_API_KEY"] = packages.APIKey()
-	env["DD_SITE"] = "datadoghq.com"
-	installScriptInstallerEnv(env, PackagesConfig)
+	env := packages.Env()
+	maps.Copy(env, packages.PipelineEnv(packages.PipelineID(), arch))
+	env["DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT"] = pinnedApmInjectVersion()
 	return env
 }
 

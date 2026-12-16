@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    With runtime usage enrichment (``sbom.enrichment.usage.enabled``), the
+    first SBOMs of an image or of the host wait for their usage again while
+    system-probe starts. An open stream from system-probe now counts as within
+    reach, and the SBOMs stop waiting only once system-probe has been out of
+    reach for five minutes in all since its last report, where two minutes
+    from the first failed attempt sufficed. The core agent also warns once
+    when system-probe serves no usage, where it warned at each reconnect.

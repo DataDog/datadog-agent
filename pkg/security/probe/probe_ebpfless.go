@@ -86,7 +86,92 @@ type EBPFLessProbe struct {
 	fileHasher *FileHasher
 }
 
+// hasPayload reports whether msg carries every payload its handler reads.
+func hasPayload(msg *ebpfless.Message) bool {
+	switch msg.Type {
+	case ebpfless.MessageTypeHello:
+		return msg.Hello != nil
+	case ebpfless.MessageTypeSyscall:
+		return msg.Syscall != nil && hasSyscallPayload(msg.Syscall)
+	default:
+		return true
+	}
+}
+
+// hasSyscallPayload mirrors the fields read by handleSyscallMsg and applyProcSnapshot for each type.
+func hasSyscallPayload(msg *ebpfless.SyscallMsg) bool {
+	switch msg.Type {
+	case ebpfless.SyscallTypeExec:
+		return msg.Exec != nil
+	case ebpfless.SyscallTypeFork:
+		return msg.Fork != nil
+	case ebpfless.SyscallTypeOpen:
+		return msg.Open != nil
+	case ebpfless.SyscallTypeExit:
+		return msg.Exit != nil
+	case ebpfless.SyscallTypeSetUID:
+		return msg.SetUID != nil
+	case ebpfless.SyscallTypeSetGID:
+		return msg.SetGID != nil
+	case ebpfless.SyscallTypeSetFSUID:
+		return msg.SetFSUID != nil
+	case ebpfless.SyscallTypeSetFSGID:
+		return msg.SetFSGID != nil
+	case ebpfless.SyscallTypeCapset:
+		return msg.Capset != nil
+	case ebpfless.SyscallTypeUnlink:
+		return msg.Unlink != nil
+	case ebpfless.SyscallTypeRmdir:
+		return msg.Rmdir != nil
+	case ebpfless.SyscallTypeRename:
+		return msg.Rename != nil
+	case ebpfless.SyscallTypeMkdir:
+		return msg.Mkdir != nil
+	case ebpfless.SyscallTypeUtimes:
+		return msg.Utimes != nil
+	case ebpfless.SyscallTypeLink:
+		return msg.Link != nil
+	case ebpfless.SyscallTypeChmod:
+		return msg.Chmod != nil
+	case ebpfless.SyscallTypeChown:
+		return msg.Chown != nil
+	case ebpfless.SyscallTypeLoadModule:
+		return msg.LoadModule != nil
+	case ebpfless.SyscallTypeUnloadModule:
+		return msg.UnloadModule != nil
+	case ebpfless.SyscallTypeChdir:
+		return msg.Chdir != nil
+	case ebpfless.SyscallTypeMount:
+		return msg.Mount != nil
+	case ebpfless.SyscallTypeConnect:
+		return msg.Connect != nil
+	case ebpfless.SyscallTypeAccept:
+		return msg.Accept != nil
+	case ebpfless.SyscallTypeBind:
+		return msg.Bind != nil
+	case ebpfless.SyscallTypeSetsockopt:
+		return msg.Setsockopt != nil
+	case ebpfless.SyscallTypeSetrlimit:
+		return msg.Setrlimit != nil
+	case ebpfless.SyscallTypePrctl:
+		return msg.Prctl != nil
+	case ebpfless.SyscallTypeSocket:
+		return msg.SocketEvent != nil
+	default:
+		return true
+	}
+}
+
 func (p *EBPFLessProbe) handleClientMsg(cl *client, msg *ebpfless.Message) {
+	if !hasPayload(msg) {
+		var syscallType ebpfless.SyscallType
+		if msg.Syscall != nil {
+			syscallType = msg.Syscall.Type
+		}
+		seclog.Errorf("dropping message of type %d (syscall type %d) without the expected payload", msg.Type, syscallType)
+		return
+	}
+
 	switch msg.Type {
 	case ebpfless.MessageTypeHello:
 		if cl.nsID == 0 {

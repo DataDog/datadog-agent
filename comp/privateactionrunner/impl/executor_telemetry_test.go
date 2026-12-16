@@ -74,7 +74,7 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 		payloads <- body.Payload.Traces
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 	})}
-	runner := newStartedRunnerForStopTest(nil, false)
+	runner := newStartedRunnerForStopTest(&recordingMetricsClient{}, false)
 	runner.logger = logmock.New(t)
 	runner.telemetry = telemetry.NewTelemetry(client, "test-api-key", "datadoghq.com", observability.ParService)
 
@@ -113,8 +113,8 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 		// Use the real workflow wait group: Stop must wait for an in-flight poll.
 		// CommonRunner.Stop only cancels its loop; it does not wait for it.
 		cfg := coreconfig.NewMock(t)
-		runnerConfig, err := parconfig.FromDDConfig(cfg, nil)
-		require.NoError(t, err)
+		runnerConfig := parconfig.New(cfg)
+		var err error
 		pollStarted := make(chan struct{})
 		markPollStarted := sync.OnceFunc(func() { close(pollStarted) })
 		opmsClient := &testopms.FakeOpmsClient{
@@ -124,7 +124,13 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 				return nil, 0, nil
 			},
 		}
-		runner.workflowRunner, err = runners.NewWorkflowRunner(runnerConfig, cfg, rcmock.New(), telemetryTestKeysManager{}, nil, opmsClient, nil, nil, nil, nil, nil, nil, nil)
+		runner.workflowRunner, err = runners.NewWorkflowRunner(runnerConfig, runners.WorkflowRunnerDeps{
+			MetricsClient: runner.metricsClient,
+			CoreConfig:    cfg,
+			RCClient:      rcmock.New(),
+			KeysManager:   telemetryTestKeysManager{},
+			OPMSClient:    opmsClient,
+		})
 		require.NoError(t, err)
 		require.NoError(t, runner.workflowRunner.Start(context.Background()))
 		<-pollStarted
