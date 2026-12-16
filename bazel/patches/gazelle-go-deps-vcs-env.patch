@@ -1,5 +1,5 @@
 diff --git a/internal/bzlmod/go_deps.bzl b/internal/bzlmod/go_deps.bzl
-index 6348f7b8..046a6634 100644
+index 6348f7b8..1c56d196 100644
 --- a/internal/bzlmod/go_deps.bzl
 +++ b/internal/bzlmod/go_deps.bzl
 @@ -14,7 +14,7 @@
@@ -11,7 +11,7 @@ index 6348f7b8..046a6634 100644
  load("//internal:go_repository.bzl", "go_repository")
  load(
      ":default_gazelle_overrides.bzl",
-@@ -117,10 +117,10 @@ def go_deps_impl(module_ctx):
+@@ -117,13 +117,19 @@ def go_deps_impl(module_ctx):
      if version_selection_mode == SLOW_CORRECT_MODE:
          # Resolve GOROOT and the cache directories to run the go tool. 'go list -m'
          # may download go.mod files and verify checksums, so like go_repository,
@@ -19,12 +19,24 @@ index 6348f7b8..046a6634 100644
 -        # from the cache repo and go_deps.config take precedence.
 +        # pass the host's HTTP proxy, TLS, and VCS settings through. Explicit
 +        # settings from the cache repo and go_deps.config take precedence.
++        # On Unix (env -i), git needs HOME, but go should ignore the user's go env file.
          cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
 -        go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(
-+        go_exec_env = host_network_env(module_ctx.os.environ) | host_vcs_env(module_ctx.os.environ) | resolve_go_env(
-             module_ctx,
-             parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
-             cache_go_env_label,
+-            module_ctx,
+-            parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
+-            cache_go_env_label,
++        go_exec_env = (
++            host_network_env(module_ctx.os.environ) |
++            host_vcs_env(module_ctx.os.environ) |
++            ({} if module_ctx.os.name.startswith("windows") else {"GOENV": "off"}) |
++            resolve_go_env(
++                module_ctx,
++                parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
++                cache_go_env_label,
++            )
+         )
+         go_tool = go_exec_env["GOROOT"] + "/bin/go" + executable_extension(module_ctx)
+         watch(module_ctx, go_tool)
 diff --git a/internal/env.bzl b/internal/env.bzl
 index 2a766baf..691ec546 100644
 --- a/internal/env.bzl
