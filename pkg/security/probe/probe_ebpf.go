@@ -939,6 +939,13 @@ func (p *EBPFProbe) applyAllowFiltersOnRouterBuffer(allowFilters []rawpacket.Fil
 		return err
 	}
 
+	// required, unlike the drop stats map, since nothing else limits the packets sent to user space
+	rateLimitersMap, err := managerhelper.Map(p.Manager.Get(), "raw_packet_filter_rate_limiters")
+	if err != nil {
+		return err
+	}
+	opts.WithRateLimiter(rateLimitersMap.FD(), p.config.Probe.NetworkRawPacketLimiterRate)
+
 	var progSpecs []*lib.ProgramSpec
 	if len(allowFilters) > 0 {
 		progSpecs, err = rawpacket.FiltersToProgramSpecs(rawPacketEventMap.FD(), routerMap.FD(), allowFilters, opts)
@@ -3539,10 +3546,6 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 		manager.ConstantEditor{
 			Name:  "tracing_helpers_in_cgroup_sysctl",
 			Value: utils.BoolTouint64(p.kernelVersion.HasTracingHelpersInCgroupSysctlPrograms()),
-		},
-		manager.ConstantEditor{
-			Name:  "raw_packet_limiter_rate",
-			Value: uint64(p.config.Probe.NetworkRawPacketLimiterRate),
 		},
 		manager.ConstantEditor{
 			Name:  "raw_packet_filter",

@@ -568,10 +568,6 @@ struct raw_packet_event_t {
 
     u32 len;
     char data[256];
-
-    // kernel only, never sent: the matching filter and the first filter left to evaluate, see raw_packet_sender
-    u32 filter_index;
-    u32 next_filter;
 };
 
 struct network_flow_monitor_event_t {

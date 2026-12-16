@@ -27,8 +27,8 @@ static __always_inline int send_raw_packet_event(struct __sk_buff *skb, struct p
     fill_network_device_context_from_pkt(&evt->device, skb, pkt);
 
     u64 len = evt->len + offsetof(struct raw_packet_event_t, data);
-    if (len > offsetof(struct raw_packet_event_t, filter_index)) {
-        len = offsetof(struct raw_packet_event_t, filter_index);
+    if (len > sizeof(*evt)) {
+        len = sizeof(*evt);
     }
 
     send_event_with_size_ptr(skb, event_type, evt, len);
@@ -48,23 +48,7 @@ TAIL_CALL_CLASSIFIER_FNC(raw_packet_sender, struct __sk_buff *skb) {
         return TC_ACT_UNSPEC;
     }
 
-    struct raw_packet_event_t *evt = get_raw_packet_event();
-    if (evt == NULL) {
-        // should never happen
-        return TC_ACT_UNSPEC;
-    }
-
-    u64 rate = 10;
-    LOAD_CONSTANT("raw_packet_limiter_rate", rate);
-
-    u32 index = evt->filter_index;
-    if (!array_limiter_allow(&raw_packet_filter_rate_limiters, index, rate, 1)) {
-        // a following filter may match this packet too and still have budget (at most ~15 resumes, 2 of the 33 tail calls each)
-        evt->next_filter = index + 1;
-        tail_call_raw_packet_router(skb, RAW_PACKET_FILTER);
-        return TC_ACT_UNSPEC;
-    }
-
+    // the generated filter programs already applied the rate limit of the matching rule
     return send_raw_packet_event(skb, pkt, EVENT_RAW_PACKET_FILTER, TC_ACT_UNSPEC);
 }
 

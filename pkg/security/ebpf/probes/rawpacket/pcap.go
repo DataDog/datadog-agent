@@ -11,6 +11,8 @@ package rawpacket
 import (
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/asm"
@@ -32,17 +34,19 @@ const (
 
 	// raw packet data, see kernel definition
 	// pahole /opt/datadog-agent/embedded/share/system-probe/ebpf/runtime-security-syscall-wrapper.o -y raw_packet_event_t -E --structs -V
-	// Layout: kevent_t[0:16] + process_context_t[16:64] + span_context_t[64:96] + go_labels_context_t[96:104] + cgroup_context_t[104:120] + network_device_context_t[120:128] + len[128:132] + data[132:388] + filter_index[388:392] + next_filter[392:396]
-	structRawPacketEventPidOffset         = 16
-	structRawPacketEventCgroupIdOffset    = 104
-	structRawPacketEventDataOffset        = 132
-	structRawPacketEventFilterIndexOffset = 388
-	structRawPacketEventNextFilterOffset  = 392
+	// Layout: kevent_t[0:16] + process_context_t[16:64] + span_context_t[64:96] + go_labels_context_t[96:104] + cgroup_context_t[104:120] + network_device_context_t[120:128] + len[128:132] + data[132:]
+	structRawPacketEventPidOffset      = 16
+	structRawPacketEventCgroupIdOffset = 104
+	structRawPacketEventDataOffset     = 132
 
 	// payload size
 	structRawPacketEventDataSize = 256
 
-	dropStatsKeyStackOffset = int16(-8)
+	// inside the stack area reserved by StackOffset
+	mapKeyStackOffset = int16(-8)
+
+	// see struct rate_limiter_ctx
+	rateLimiterCounterMask = 0xffff
 )
 
 // ProgOpts defines options
@@ -65,7 +69,9 @@ type ProgOpts struct {
 	tailCallMapFd         int
 	hasGetCurrentCgroupId bool
 	dropStatsMapFd        int
-	trackFilterIndex      bool
+	rateLimiterMapFd      int
+	rateLimit             int32
+	rateLimiterSlots      map[string]int
 }
 
 // DefaultProgOpts default options
@@ -109,19 +115,72 @@ func (opts *ProgOpts) WithDropStatsMapFd(fd int) *ProgOpts {
 	return opts
 }
 
+// WithRateLimiter limits the packets each rule sends per second, using one slot of the rate limiter map per rule.
+func (opts *ProgOpts) WithRateLimiter(mapFd int, rate int) *ProgOpts {
+	opts.rateLimiterMapFd = mapFd
+	opts.rateLimit = int32(min(max(rate, 0), math.MaxUint16))
+	return opts
+}
+
+// rateLimiterInsts applies global_limiter_allow (see rate_limiter.h) to the slot of the rule, a packet over its budget goes on to the next filter
+func rateLimiterInsts(filterIndex int, slot int, opts ProgOpts, nextLabel string) asm.Instructions {
+	limitLabel := fmt.Sprintf("rate_limit_%d", filterIndex)
+	checkLabel := fmt.Sprintf("rate_limit_check_%d", filterIndex)
+	resetLabel := fmt.Sprintf("rate_limit_reset_%d", filterIndex)
+	denyLabel := fmt.Sprintf("rate_limit_deny_%d", filterIndex)
+
+	return asm.Instructions{
+		asm.FnKtimeGetNs.Call().WithSymbol(limitLabel),
+		asm.Mov.Reg(asm.R7, asm.R0),
+		asm.StoreImm(asm.RFP, mapKeyStackOffset, int64(slot), asm.Word),
+		asm.LoadMapPtr(asm.R1, opts.rateLimiterMapFd),
+		asm.Mov.Reg(asm.R2, asm.RFP),
+		asm.Add.Imm(asm.R2, int32(mapKeyStackOffset)),
+		asm.FnMapLookupElem.Call(),
+		// should never happen
+		asm.JEq.Imm(asm.R0, 0, denyLabel),
+		asm.LoadMem(asm.R6, asm.R0, 0, asm.DWord),
+		// period start, 0 if not initialized
+		asm.Mov.Reg(asm.R5, asm.R6),
+		asm.And.Imm(asm.R5, ^rateLimiterCounterMask),
+		asm.JEq.Imm(asm.R5, 0, resetLabel),
+		asm.JGE.Reg(asm.R5, asm.R7, checkLabel),
+		asm.Mov.Reg(asm.R4, asm.R7),
+		asm.Sub.Reg(asm.R4, asm.R5),
+		asm.JGT.Imm(asm.R4, int32(time.Second), resetLabel),
+		// counter
+		asm.And.Imm(asm.R6, rateLimiterCounterMask).WithSymbol(checkLabel),
+		asm.JGE.Imm(asm.R6, opts.rateLimit, denyLabel),
+		asm.Mov.Imm(asm.R1, 1),
+		asm.StoreXAdd(asm.R0, asm.R1, asm.DWord),
+		asm.Ja.Label(opts.onMatchLabel),
+		// new period, counting this packet
+		asm.And.Imm(asm.R7, ^rateLimiterCounterMask).WithSymbol(resetLabel),
+		asm.Or.Imm(asm.R7, 1),
+		asm.StoreMem(asm.R0, 0, asm.R7, asm.DWord),
+		asm.Ja.Label(opts.onMatchLabel),
+		// the helper calls clobbered the packet bounds that the next filters use
+		asm.Mov.Reg(opts.PacketStart, opts.eventPtrReg).WithSymbol(denyLabel),
+		asm.Add.Imm(opts.PacketStart, structRawPacketEventDataOffset),
+		asm.Mov.Reg(opts.PacketEnd, opts.PacketStart),
+		asm.Add.Imm(opts.PacketEnd, structRawPacketEventDataSize),
+		asm.Ja.Label(nextLabel),
+	}
+}
+
 func dropStatsIncrementInsts(filterIndex int, dropStatsMapFd int, nextLabel string) asm.Instructions {
 	incLabel := fmt.Sprintf("inc_drop_stat_%d", filterIndex)
 
 	return asm.Instructions{
 		// Put the key on the stack
 		asm.Mov.Reg(asm.R1, asm.RFP).WithSymbol(incLabel),
-		asm.Add.Imm(asm.R1, int32(dropStatsKeyStackOffset)),
+		asm.Add.Imm(asm.R1, int32(mapKeyStackOffset)),
 		asm.Mov.Imm(asm.R2, int32(filterIndex)),
 		asm.StoreMem(asm.R1, 0, asm.R2, asm.Word),
 		// Lookup in the map
 		asm.LoadMapPtr(asm.R1, dropStatsMapFd),
 		asm.Mov.Reg(asm.R2, asm.RFP),
-		asm.Add.Imm(asm.R2, int32(dropStatsKeyStackOffset)),
+		asm.Add.Imm(asm.R2, int32(mapKeyStackOffset)),
 		asm.FnMapLookupElem.Call(),
 		// should never happen
 		asm.JEq.Imm(asm.R0, 0, nextLabel),
@@ -183,20 +242,12 @@ func FilterToInsts(index int, filter Filter, opts ProgOpts) (asm.Instructions, e
 	if useDropStats {
 		matchLabel = fmt.Sprintf("inc_drop_stat_%d", index)
 		matchStub = dropStatsIncrementInsts(index, opts.dropStatsMapFd, opts.onMatchLabel)
-	} else if opts.trackFilterIndex {
-		matchLabel = fmt.Sprintf("track_filter_index_%d", index)
-		matchStub = asm.Instructions{
-			asm.StoreImm(opts.eventPtrReg, structRawPacketEventFilterIndexOffset, int64(index), asm.Word).WithSymbol(matchLabel),
-			asm.Ja.Label(opts.onMatchLabel),
-		}
-
-		// skip the filters whose budget raw_packet_sender already found spent for this packet
-		insts = append(asm.Instructions{
-			asm.LoadMem(cbpfcOpts.Result, opts.eventPtrReg, structRawPacketEventNextFilterOffset, asm.Word),
-			asm.JGT.Imm(cbpfcOpts.Result, int32(index), afterMatchStubLabel),
-		}, insts...)
+	} else if opts.rateLimiterMapFd != 0 {
+		matchLabel = fmt.Sprintf("rate_limit_%d", index)
+		matchStub = rateLimiterInsts(index, opts.rateLimiterSlots[filter.RuleID], opts, afterMatchStubLabel)
 	}
 
+	// Change labels if instructions run on match
 	if matchStub != nil {
 		skipLabel = afterMatchStubLabel
 		mismatchTail = asm.Instructions{
@@ -368,7 +419,16 @@ func FiltersToProgramSpecs(rawPacketEventMapFd, clsRouterMapFd int, filters []Fi
 	}
 
 	opts.tailCallMapFd = clsRouterMapFd
-	opts.trackFilterIndex = true
+
+	// the filters of a rule share its budget
+	if opts.rateLimiterMapFd != 0 {
+		opts.rateLimiterSlots = make(map[string]int)
+		for _, filter := range filters {
+			if _, ok := opts.rateLimiterSlots[filter.RuleID]; !ok {
+				opts.rateLimiterSlots[filter.RuleID] = len(opts.rateLimiterSlots)
+			}
+		}
+	}
 
 	headerInsts := getHeaderInsts(rawPacketEventMapFd, opts)
 

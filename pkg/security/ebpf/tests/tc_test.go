@@ -338,7 +338,9 @@ func TestTCActUnspec(t *testing.T) {
 				BPFFilter: "tcp dst port 5555 and tcp[tcpflags] == tcp-syn",
 			},
 		}
-		progSpecs, err := rawpacket.FiltersToProgramSpecs(1, 2, filters, rawpacket.DefaultProgOpts())
+		opts := rawpacket.DefaultProgOpts()
+		opts.WithRateLimiter(4, 10)
+		progSpecs, err := rawpacket.FiltersToProgramSpecs(1, 2, filters, opts)
 		if err != nil {
 			t.Error(err)
 		}
