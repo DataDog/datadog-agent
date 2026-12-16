@@ -17,6 +17,15 @@
 // This file performs ssl_certs_statem_args bookkeeping for functions that enter the SSL state machine
 
 
+static __always_inline ssl_handshake_key_t ssl_handshake_key(void *ssl_ctx, cert_side_t side) {
+    ssl_handshake_key_t key = {
+        .ssl_ctx = (__u64)ssl_ctx,
+        .tgid = TGID_FROM(bpf_get_current_pid_tgid()),
+        .side = side,
+    };
+    return key;
+}
+
 static __always_inline void enter_state_machine(const char *probe, void *ssl_ctx) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
     log_debug("%s: pid=%u tgid=%u", probe, PID_FROM(pid_tgid), TGID_FROM(pid_tgid));
@@ -62,7 +71,7 @@ static __always_inline void SSL_publish_state(ssl_handshake_state_t *state) {
 // machine, so it is complete when that call returns. The state is deleted once a connection
 // points at it.
 static __always_inline void SSL_publish_cert_side(void *ssl_ctx, cert_side_t side) {
-    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_key_t key = ssl_handshake_key(ssl_ctx, side);
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
     if (!state) {
         return;

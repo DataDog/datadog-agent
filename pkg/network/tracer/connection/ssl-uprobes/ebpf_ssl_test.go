@@ -19,6 +19,21 @@ import (
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 )
 
+// SSL addresses are only unique per process, so the handshake key carries the TGID, packed into
+// the 16 bytes the key had without it.
+func TestHandshakeKeyIncludesTGID(t *testing.T) {
+	var key netebpf.SSLHandshakeKey
+	assert.EqualValues(t, 16, unsafe.Sizeof(key))
+	assert.EqualValues(t, 0, unsafe.Offsetof(key.Ctx))
+	assert.EqualValues(t, 8, unsafe.Offsetof(key.Tgid))
+	assert.EqualValues(t, 12, unsafe.Offsetof(key.Side))
+
+	a := netebpf.SSLHandshakeKey{Ctx: 0x7f0000001000, Tgid: 100, Side: 0}
+	b := a
+	b.Tgid = 101
+	assert.NotEqual(t, a, b, "workers with an SSL at the same address must not share a key")
+}
+
 func TestHandshakeStateExpired(t *testing.T) {
 	const ttl = time.Second
 	now := int64(100 * time.Second)

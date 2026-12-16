@@ -26,7 +26,7 @@
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack and
 // values too large for the stack can't be written, so publishing is left to the uprobes.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
-    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_key_t key = ssl_handshake_key(ssl_ctx, side);
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
     if (state == NULL) {
         return;
@@ -37,7 +37,7 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     bool take = state->successor ? (cert_id && !*slot) : true;
     if (!state->reported && take) {
         *slot = cert_id;
-        log_debug("SSL_report_cert: side=%llu cert id=%llx", key.side, cert_id);
+        log_debug("SSL_report_cert: side=%u cert id=%llx", key.side, cert_id);
     }
 
     // the state is done with once it's both reported and published
@@ -96,7 +96,7 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
         bpf_memset(cert, 0, sizeof(*cert));
     }
 
-    ssl_handshake_key_t key = { .ssl_ctx = (__u64)ssl_ctx, .side = side };
+    ssl_handshake_key_t key = ssl_handshake_key(ssl_ctx, side);
     ssl_handshake_state_t *state = bpf_map_lookup_elem(&ssl_handshake_state, &key);
     if (!state || state->reported || state->published) {
         bool successor = state != NULL;

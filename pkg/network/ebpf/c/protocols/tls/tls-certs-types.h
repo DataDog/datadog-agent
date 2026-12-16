@@ -147,9 +147,12 @@ typedef enum {
     CERT_SIDE_PEER,
 } cert_side_t;
 
+// An SSL's address is only unique within a process: forked workers can hold SSLs at the same
+// address, so the key includes the TGID. Threads of one process share the SSL.
 typedef struct {
     __u64 ssl_ctx;
-    __u64 side;
+    __u32 tgid;
+    __u32 side;
 } ssl_handshake_key_t;
 
 typedef struct {
