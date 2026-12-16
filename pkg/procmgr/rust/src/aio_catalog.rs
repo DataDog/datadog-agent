@@ -1654,26 +1654,39 @@ fn default_entrypoint_selects_by_binary_and_marker() {
         !script.contains("/opt/entrypoints/"),
         "every /opt/entrypoints path in _default must be replaced, or the test would run the host entrypoint"
     );
+    assert!(
+        !script.contains("/opt/datadog-agent/"),
+        "every /opt/datadog-agent path in _default must be replaced, or the test would probe the host"
+    );
     let script_path = base.join("_default.sh");
     std::fs::write(&script_path, script).expect("write script");
 
-    // (dd-procmgrd mode or None when absent, marker present, expected stdout)
+    // A directory is executable (-x) but not a file (-f), so it must not select procmgr.
+    #[derive(Debug)]
+    enum Binary {
+        File(u32),
+        Dir,
+        Absent,
+    }
+    // (binary kind, marker present, expected stdout)
     let cases = [
-        (Some(0o755), true, "procmgr-all-in-one"),
-        (Some(0o755), false, "s6-all-in-one"),
-        (None, true, "s6-all-in-one"),
-        (Some(0o644), true, "s6-all-in-one"),
+        (Binary::File(0o755), true, "procmgr-all-in-one"),
+        (Binary::File(0o755), false, "s6-all-in-one"),
+        (Binary::Dir, true, "s6-all-in-one"),
+        (Binary::Absent, true, "s6-all-in-one"),
+        (Binary::File(0o644), true, "s6-all-in-one"),
     ];
-    for (binary_mode, has_marker, expected) in cases {
-        match binary_mode {
-            Some(mode) => {
+    for (binary_kind, has_marker, expected) in cases {
+        let _ = std::fs::remove_file(&binary);
+        let _ = std::fs::remove_dir(&binary);
+        match binary_kind {
+            Binary::File(mode) => {
                 std::fs::write(&binary, "").expect("binary");
                 std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(mode))
                     .expect("chmod");
             }
-            None => {
-                let _ = std::fs::remove_file(&binary);
-            }
+            Binary::Dir => std::fs::create_dir(&binary).expect("binary dir"),
+            Binary::Absent => {}
         }
         if has_marker {
             std::fs::write(&marker, "").expect("marker");
@@ -1688,13 +1701,13 @@ fn default_entrypoint_selects_by_binary_and_marker() {
             .expect("bash runs");
         assert!(
             output.status.success(),
-            "_default failed with binary={binary_mode:?} marker={has_marker}: {}",
+            "_default failed with binary={binary_kind:?} marker={has_marker}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).trim(),
             expected,
-            "binary={binary_mode:?} marker={has_marker}"
+            "binary={binary_kind:?} marker={has_marker}"
         );
     }
 }

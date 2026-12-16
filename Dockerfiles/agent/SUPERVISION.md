@@ -8,8 +8,9 @@ instead of s6.
 When `ENTRYPOINT` is not set, `/opt/entrypoints/_default` runs
 `/opt/entrypoints/procmgr-all-in-one` if `dd-procmgrd` is executable and the marker
 `/opt/datadog-agent/processes.d/aio/.procmgr-default` exists. Otherwise it runs
-`s6-all-in-one`. `agent-ddot` copies these entrypoints onto an older base that has the
-catalog but not the marker, so that base stays on s6.
+`s6-all-in-one`. When `agent-ddot` copies these entrypoints onto an older base that has the
+catalog but not the marker, that base stays on s6. A command that runs `/bin/entrypoint.sh`,
+including through a wrapper, selects the same entrypoint when `ENTRYPOINT` is not set.
 
 `procmgr-all-in-one` runs the cont-init scripts, then execs `dd-procmgrd`. When there are
 custom services or shipped `down` files, it first stages a copy of the catalog and the
@@ -37,9 +38,9 @@ A closed gate shows as `Skipped` with the reason.
 Auxiliary processes restart after a non-zero exit or a signal. The first wait is 2 seconds.
 The delay doubles up to 60 seconds while the process exits within 1 second of starting, and
 returns to 2 seconds after a run of at least 1 second. A process that exits 0 stays stopped.
-The burst limit is 5 restarts in 10 seconds. Once a process reaches it, automatic restarts stop
-until `dd-procmgr start <name>`. `datadog-agent-otel` always restarts 2 seconds after a failure
-with no backoff and no burst limit, and still stays stopped on exit 0.
+The burst limit is 5 restarts in 10 seconds. With these delays, a crash loop does not reach it,
+so automatic restarts continue, up to 60 seconds apart. `datadog-agent-otel` always restarts
+2 seconds after a failure with no backoff and no burst limit, and still stays stopped on exit 0.
 `datadog-agent` and `datadog-agent-action-executor` never restart.
 
 Every process inherits the container `PATH`, except `datadog-agent-par-control` and `datadog-agent-action-executor`, which pin a narrower `PATH`. `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
@@ -176,8 +177,7 @@ with code 0, so restart the container instead.
 - Start, exit, and restart messages stay in the container output and are no longer appended
   to `/var/log/datadog/init.log`.
 - Auxiliary processes other than `datadog-agent-otel` back off up to 60 seconds when they keep
-  exiting within 1 second of starting, and have a burst limit of 5 restarts in 10 seconds. s6
-  restarted them every 2 seconds with no limit.
+  exiting within 1 second of starting. s6 restarted them every 2 seconds with no limit.
 
 ## Rolling back to s6
 

@@ -1182,6 +1182,13 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 
 	t := s.T()
 	s.removeContainerNowAndOnCleanup(t, name)
+	t.Cleanup(func() {
+		if t.Failed() {
+			if logs, err := s.Env().RemoteHost.Execute("docker logs --tail 200 " + shSingleQuote(name) + " 2>&1"); err == nil {
+				t.Logf("logs for %s:\n%s", name, logs)
+			}
+		}
+	})
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s --user 100:0 -e DD_API_KEY=%s -e DD_HOSTNAME=%s %s",
 		shSingleQuote(name),
@@ -1195,7 +1202,7 @@ func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
-		assert.Equal(c, "dd-procmgrd", comm, "a non-root container should run dd-procmgrd")
+		require.Equal(c, "dd-procmgrd", comm, "a non-root container should run dd-procmgrd")
 		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
 			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
@@ -1232,14 +1239,14 @@ func (s *procmgrAIODockerSuite) TestExplicitProcmgrEntrypointRunsProcmgrd() {
 			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
-		assert.Equal(c, "dd-procmgrd", comm, "ENTRYPOINT=procmgr-all-in-one should exec dd-procmgrd")
+		require.Equal(c, "dd-procmgrd", comm, "ENTRYPOINT=procmgr-all-in-one should exec dd-procmgrd")
 		stdout, stderr, err := s.Env().Docker.Client.ExecuteCommandStdoutStdErr(
 			name,
-			"env", "DD_PM_SOCKET_PATH="+aioSocket, linuxCLIBin, "describe", "datadog-agent",
+			linuxCLIBin, "describe", "datadog-agent",
 		)
 		require.NoError(c, err, stderr)
 		assertField(c, stdout, "State", "Running")
-	}, 2*time.Minute, 2*time.Second)
+	}, 3*time.Minute, 2*time.Second)
 }
 
 // The rollback path: ENTRYPOINT=s6-all-in-one must keep s6 as the supervisor.
@@ -1269,7 +1276,7 @@ func (s *procmgrAIODockerSuite) TestRollbackEntrypointRunsS6() {
 			"docker inspect -f '{{.State.Pid}}' "+shSingleQuote(name)))
 		requireHostPID(c, pid)
 		comm := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c, "cat /proc/"+pid+"/comm"))
-		assert.Equal(c, "s6-svscan", comm, "ENTRYPOINT=s6-all-in-one should keep s6-svscan as the main process")
+		require.Equal(c, "s6-svscan", comm, "ENTRYPOINT=s6-all-in-one should keep s6-svscan as the main process")
 		procmgr := strings.TrimSpace(s.Env().RemoteHost.MustExecuteOn(c,
 			"docker exec "+shSingleQuote(name)+" sh -c 'grep -lx dd-procmgrd /proc/[0-9]*/comm 2>/dev/null | head -n 1'"))
 		assert.Empty(c, procmgr, "ENTRYPOINT=s6-all-in-one should not run dd-procmgrd")

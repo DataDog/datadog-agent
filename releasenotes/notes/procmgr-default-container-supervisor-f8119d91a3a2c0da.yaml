@@ -9,9 +9,10 @@
 upgrade:
   - |
     With its default entrypoint, the Linux Agent container now runs its
-    processes under ``dd-procmgrd`` instead of s6. Containers that override the
-    entrypoint or command are not affected. ``S6_*`` variables, ``s6-svc``, and
-    ``s6-svstat`` do not control ``dd-procmgrd``. Use ``dd-procmgr`` instead.
+    processes under ``dd-procmgrd`` instead of s6. Containers that replace the
+    entrypoint or command so that ``/bin/entrypoint.sh`` does not run are not
+    affected. ``S6_*`` variables, ``s6-svc``, and ``s6-svstat`` do not control
+    ``dd-procmgrd``. Use ``dd-procmgr`` instead.
 
     If the core Agent exits, the container now exits with the Agent's exit code
     instead of 0. Auxiliary processes (the shipped services other than the core
