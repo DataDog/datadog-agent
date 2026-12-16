@@ -106,9 +106,9 @@ jobs:
           dda inv -- -e tidy
           # Delete new empty go.sum files
           git ls-files --others --exclude-standard -- '*go.sum' | while read -r f; do [ -s "$f" ] || rm "$f"; done
-          git checkout -- MODULE.bazel.lock
           # Release branches never change the fakeintake image version
           if [ "$BASE" = main ]; then bazel run //test/fakeintake/version:write_version; fi
+          git checkout -- MODULE.bazel.lock
 
       - name: Verify
         if: steps.check.outputs.from
@@ -119,7 +119,8 @@ jobs:
           before="$(git diff; git status --porcelain)"
           dda inv -- -e tidy
           git checkout -- MODULE.bazel.lock
-          [ "$before" = "$(git diff; git status --porcelain)" ] || { git status --short; fail "tidy is not idempotent"; }
+          after="$(git diff; git status --porcelain)"
+          [ "$before" = "$after" ] || { diff <(echo "$before") <(echo "$after") | head -50; fail "tidy is not idempotent"; }
 
           # Each workspace module is tidy, and requires VERSION or higher if it uses MODULE
           mods="$(go list -m -f '{{.Dir}}')"
