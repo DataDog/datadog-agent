@@ -24,8 +24,6 @@ code.cloudfoundry.org/cfhttp/v2 v2.99.0 h1:A2NuxCLW2MuT8Hsiiky3KE6PDvQZ8rkzPimcI
 code.cloudfoundry.org/cfhttp/v2 v2.99.0/go.mod h1:xJ7XlnKyNnyR0+PGrIKARe0uBTqQK7T4BHMjVHnnb2k=
 code.cloudfoundry.org/garden v0.14.0 h1:alxDJ9/48dw+Ekr3r8G1EhzztiO1bgWzHW3HtDGBY7k=
 code.cloudfoundry.org/garden v0.14.0/go.mod h1:wdwGe3J4dl1jnyn+ZgcPCqTnp+OIsBJzVBISNp0YFRU=
-code.cloudfoundry.org/lager/v3 v3.97.0 h1:rbENHk56U4MpTkWJ7bmm0il9iu7ugLYItCP0aa+nKvg=
-code.cloudfoundry.org/lager/v3 v3.97.0/go.mod h1:jBRgS/HFbvVbw6LE/0ERvaTK2h2zss/M/nT0Qut0Q2o=
 code.cloudfoundry.org/lager/v3 v3.98.0 h1:hV1wJX0qwiEybeqjzH12Crht7aj3A7EEDn5sOvVZRfk=
 code.cloudfoundry.org/lager/v3 v3.98.0/go.mod h1:eymhxd4Q7nYWzJGC50Ues8+GZP24wNbrQKucKjSpYdk=
 code.cloudfoundry.org/tlsconfig v0.69.0 h1:bvlvdU2BKiSEcgeiv0Csomzmq7Gn8vGU4yeNXy5FN2M=
