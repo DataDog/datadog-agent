@@ -113,6 +113,8 @@ type scopedSubscription struct {
 }
 
 type scopedChildDispatcher struct {
+	mu                 sync.Mutex
+	evicted            bool
 	sub                *scopedSubscription
 	dispatcher         *severityeventsimpl.Dispatcher
 	deescalatedOnEvict atomic.Bool
@@ -159,6 +161,9 @@ type scopedAnomalyScorer struct {
 	workloadAnomalies atomic.Uint64
 	ignoredAnomalies  atomic.Uint64
 	unscopedAnomalies atomic.Uint64
+
+	// beforeAdvanceDeliver is an optional test hook invoked after snapshotting dispatchers and before feeding them.
+	beforeAdvanceDeliver func()
 }
 
 var (
@@ -503,7 +508,10 @@ func (router *scopedAnomalyScorer) evictEntryLocked(victim *scopedScorerEntry, e
 
 	var deescalations []pendingScopedDeescalation
 	for _, child := range victim.dispatchers {
+		child.mu.Lock()
+		child.evicted = true
 		deliveredLevel := child.dispatcher.Level()
+		child.mu.Unlock()
 		if deliveredLevel <= severityeventsdef.SeverityLow {
 			continue
 		}
@@ -601,18 +609,26 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	}
 	router.mu.Unlock()
 
+	if router.beforeAdvanceDeliver != nil {
+		router.beforeAdvanceDeliver()
+	}
+
 	for _, item := range snapshot {
 		if len(item.states) == 0 || len(item.dispatchers) == 0 {
 			continue
 		}
 		for _, child := range item.dispatchers {
-			child.sub.mu.Lock()
-			if !child.sub.unsubscribed.Load() {
-				for _, st := range item.states {
-					feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
+			child.mu.Lock()
+			if !child.evicted {
+				child.sub.mu.Lock()
+				if !child.sub.unsubscribed.Load() {
+					for _, st := range item.states {
+						feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
+					}
 				}
+				child.sub.mu.Unlock()
 			}
-			child.sub.mu.Unlock()
+			child.mu.Unlock()
 		}
 	}
 

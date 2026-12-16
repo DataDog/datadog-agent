@@ -709,6 +709,46 @@ func TestScopedAnomalyScorerFilterWatchedScopes(t *testing.T) {
 	require.Zero(t, router.ActiveScopeCount())
 }
 
+func TestScopedAnomalyScorerUnwatchDuringPausedAdvance(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.FilterWatchedScopes = true
+	router := newScopedAnomalyScorer(cfg)
+
+	listener := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, listener)
+	require.NoError(t, err)
+
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	router.WatchScope(checkoutKey)
+	router.Advance(100)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:checkout"))
+
+	// Pause Advance after snapshotting dispatchers (still Low) and before feeding them.
+	paused := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	router.beforeAdvanceDeliver = func() {
+		once.Do(func() {
+			close(paused)
+			<-resume
+		})
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		router.Advance(101)
+	}()
+
+	<-paused
+	router.UnwatchScope(checkoutKey)
+	close(resume)
+	<-done
+
+	require.Zero(t, router.ActiveScopeCount())
+	require.Empty(t, listener.eventsForService("checkout"))
+}
+
 func TestReadScopedAnomalyScorerConfig(t *testing.T) {
 	base := DefaultAnomalyScorerConfig()
 
