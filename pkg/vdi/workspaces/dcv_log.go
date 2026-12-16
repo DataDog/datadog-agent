@@ -26,7 +26,7 @@ const (
 // Time is the header token as written; it makes no zone or clock claim.
 type DCVRecord struct {
 	Kind             DCVRecordKind
-	Time             string
+	Time             string `json:"-"`
 	DCVSessionID     string
 	ConnectionID     uint64 // numeric client ID; zero for bindings
 	ConnectionSuffix string // trailing UUID of the opaque connection value

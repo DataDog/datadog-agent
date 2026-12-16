@@ -25,18 +25,25 @@ type fixtureDCVLog struct {
 	file  string
 	data  []byte
 	err   error
-	limit int // largest limit requested
+	limit int64 // largest limit requested
 }
 
-func (l *fixtureDCVLog) ReadFrom(offset int64, limit int) (DCVLogChunk, error) {
+func (l *fixtureDCVLog) ReadFrom(offset, limit int64, skipLine bool) (DCVLogChunk, error) {
 	l.limit = max(l.limit, limit)
 	if l.err != nil {
 		return DCVLogChunk{}, l.err
 	}
-	size := int64(len(l.data))
-	start := min(offset, size)
-	end := min(size, start+int64(limit))
-	return DCVLogChunk{File: l.file, Size: size, Data: bytes.Clone(l.data[start:end])}, nil
+	chunk, err := ReadDCVChunk(bytes.NewReader(l.data), l.file, int64(len(l.data)), DCVReadRequest{Offset: offset, Limit: limit, SkipLine: skipLine})
+	if err != nil {
+		return DCVLogChunk{}, err
+	}
+	data, err := json.Marshal(chunk)
+	if err != nil {
+		return DCVLogChunk{}, err
+	}
+	var decoded DCVLogChunk
+	err = json.Unmarshal(data, &decoded)
+	return decoded, err
 }
 
 func (l *fixtureDCVLog) add(lines ...string) {
@@ -541,7 +548,7 @@ func TestDCVGapsRotationAndBounds(t *testing.T) {
 		}
 		require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
 		require.Len(t, fwd.queue, 1)
-		require.Equal(t, maxDCVRead, log.limit)
+		require.EqualValues(t, maxDCVRead, log.limit)
 		require.Equal(t, int64(len(log.data)), tracker.state.DCV.Offset)
 	})
 }

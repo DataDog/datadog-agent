@@ -6,6 +6,8 @@ go_library(
     srcs = [
         "dcv_log.go",
         "dcv_poll.go",
+        "dcv_reader.go",
+        "dcv_reader_windows.go",
         "eventlog.go",
         "identity.go",
         "observation.go",
@@ -14,7 +16,14 @@ go_library(
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/vdi/workspaces",
     visibility = ["//visibility:public"],
-    deps = ["//pkg/vdi/lifecycleevents"],
+    deps = [
+        "//pkg/vdi/lifecycleevents",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 dd_agent_go_test(
@@ -22,6 +31,8 @@ dd_agent_go_test(
     srcs = [
         "dcv_log_test.go",
         "dcv_poll_test.go",
+        "dcv_reader_test.go",
+        "dcv_reader_windows_test.go",
         "workspaces_test.go",
     ],
     data = glob(["testdata/*"]),
@@ -31,5 +42,10 @@ dd_agent_go_test(
         "//pkg/logs/message",
         "//pkg/vdi/lifecycleevents",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
 )
