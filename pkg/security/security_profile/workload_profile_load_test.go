@@ -164,6 +164,9 @@ func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
 		"syscall missing from its header": func(sp *adprotov1.SecurityProfile) {
 			sp.ProfileContexts[wpTag2].Syscalls = nil
 		},
+		"last anomaly sent that isn't per image tag": func(sp *adprotov1.SecurityProfile) {
+			process(sp).NodeBase.LastAnomalySent = uint64(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			persisted := wpPersistedProfile(t)

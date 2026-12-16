@@ -74,13 +74,14 @@ func validateHeaderProto(imageTag string, header *adprotov1.ProfileContext) erro
 	return nil
 }
 
-// validateNodeBaseProto checks that a node is seen with at least one image tag, and only with image tags that have a
-// header.
+// validateNodeBaseProto checks that a node is seen with at least one image tag, only with image tags that have a
+// header, and that its last anomaly sent is stored per image tag.
 func validateNodeBaseProto(kind string, nodeBase *adprotov1.NodeBase, headers map[string]*adprotov1.ProfileContext) error {
 	if len(nodeBase.GetSeen()) == 0 {
 		return fmt.Errorf("%s node without seen", kind)
 	}
-	for imageTag := range nodeBase.GetSeen() {
+	perImageTag := false
+	for imageTag, times := range nodeBase.GetSeen() {
 		header, ok := headers[imageTag]
 		if !ok {
 			return fmt.Errorf("%s node seen with the image tag %q, which has no header", kind, imageTag)
@@ -89,6 +90,11 @@ func validateNodeBaseProto(kind string, nodeBase *adprotov1.NodeBase, headers ma
 		if header.GetFirstSeen() == 0 {
 			return fmt.Errorf("%s node seen with the image tag %q, whose header is unset", kind, imageTag)
 		}
+		perImageTag = perImageTag || times.GetLastAnomalySent() != 0
+	}
+	// the last anomaly sent is stored per image tag: a node that holds the single one alone is of an older format
+	if nodeBase.GetLastAnomalySent() != 0 && !perImageTag {
+		return fmt.Errorf("%s node with a last anomaly sent that isn't per image tag", kind)
 	}
 	return nil
 }
