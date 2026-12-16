@@ -49,6 +49,7 @@ func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats
 	delta := b.AppendImageTagID(imageTagID, timestamp)
 	if stats != nil {
 		stats.SizeBytes += delta
+		stats.recordImageTagAdded(b, delta)
 	}
 }
 
