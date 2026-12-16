@@ -21,6 +21,14 @@ upgrade:
     least 120 seconds to avoid a ``SIGKILL`` on shutdown, because processes can
     take up to 90 seconds to stop.
 
+    In images that include ``otel-agent`` (such as ``-full``),
+    ``datadog-agent-otel`` starts even when ``otelcollector.enabled`` is false
+    and exits 0 on its own, matching s6. If
+    ``/etc/datadog-agent/otel-config.yaml`` is missing or invalid, the process
+    fails before that check and restarts every 2 seconds. Fix or restore the
+    file, or add a ``down`` file to ``/etc/services.d/otel/`` to keep the
+    process stopped.
+
     Custom services under ``/etc/services.d/`` still start if their names are
     valid, do not match a shipped process, and other users can read their
     files. Their ``finish`` scripts, and scripts in ``/etc/cont-finish.d/`` and

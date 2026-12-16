@@ -28,7 +28,7 @@ A closed gate shows as `Skipped` with the reason.
 | `datadog-agent-process` | `process-agent` | Any `process_config` collection or discovery setting, or `network_config.enabled` or `system_probe_config.enabled` in `system-probe.yaml` |
 | `datadog-agent-sysprobe` | `system-probe` | `network_config.enabled`, `system_probe_config.enabled` or `runtime_security_config.enabled` in `system-probe.yaml`, or `software_inventory.enabled`, unless `system_probe_config.external` is set |
 | `datadog-agent-security` | `security-agent` | `compliance_config.enabled` or `runtime_security_config.enabled` |
-| `datadog-agent-otel` | `otel-agent` | Always. `otel-agent` exits 0 on its own when `otelcollector.enabled` is false |
+| `datadog-agent-otel` | `otel-agent` | Always. `otel-agent` exits 0 on its own when `otelcollector.enabled` is false. A missing or invalid `otel-config.yaml` fails before that check, so the process restarts every 2 seconds even when disabled. Add `/etc/services.d/otel/down` to keep it stopped |
 | `datadog-agent-data-plane` | `agent-data-plane` | `data_plane.enabled` |
 | `datadog-agent-par` | `privateactionrunner` | `private_action_runner.enabled` |
 | `datadog-agent-par-control` | `par-control` | The environment variable `DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED` is `true` (the YAML key is not read in the container), unless `fips.enabled` is set |
