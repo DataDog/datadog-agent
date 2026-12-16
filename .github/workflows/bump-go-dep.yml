@@ -31,7 +31,7 @@ jobs:
           [ "$branches" != "[]" ] || { echo "::error::No target branch"; exit 1; }
 
           # Only main and release branches
-          bad="$(jq -r '.[] | select(test("^(main|7\\.[0-9]+\\.x)$") | not)' <<< "$branches" | xargs)"
+          bad="$(jq -r 'map(select(test("^(main|7\\.[0-9]+\\.x)$") | not)) | join(" ")' <<< "$branches")"
           [ -z "$bad" ] || { echo "::error::Invalid target branches: $bad"; exit 1; }
 
           echo "branches=$branches" >> "$GITHUB_OUTPUT"
@@ -63,7 +63,7 @@ jobs:
           policy: self.bump-go-dep.create-pr
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.branch }}
+          ref: ${{ env.BASE }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -101,9 +101,12 @@ jobs:
           # The first tidy does not always clean everything, so run it twice
           dda inv -- -e tidy
           dda inv -- -e tidy
-          # Delete empty go.sum files
+          # Delete new empty go.sum files
           git ls-files --others --exclude-standard -- '*go.sum' | while read -r f; do [ -s "$f" ] || rm "$f"; done
           git checkout -- MODULE.bazel.lock
+          # Same fixups as deps-tidy.yml
+          dda inv -- -e generate-licenses
+          dda inv -- -e security-agent.gen-mocks
 
       - name: Verify
         if: steps.check.outputs.from
@@ -116,11 +119,16 @@ jobs:
           git checkout -- MODULE.bazel.lock
           [ "$before" = "$(git diff; git status --porcelain)" ] || { git status --short; fail "tidy is not idempotent"; }
 
-          # Each workspace module is tidy and requires VERSION or higher
+          # A newer go directive needs a Go version update first
+          if git diff -U0 -- '*go.mod' | grep -q '^+go '; then
+            git diff -U0 -- '*go.mod' | grep -B5 '^+go '; fail "the bump raises the go directive"
+          fi
+
+          # Each workspace module is tidy, and requires VERSION or higher if it uses MODULE
           mods="$(go list -m -f '{{.Dir}}')"
           for d in $mods; do
-            m="${d#"$PWD"/}"
-            go mod tidy -C "$d" -diff > /dev/null 2>&1 || fail "not tidy: $m"
+            m=".${d#"$PWD"}"
+            go mod tidy -C "$d" -diff 2> /dev/null || fail "not tidy: $m"
             v="$(grep -oE "^(require)?[[:space:]]+${MODULE//./\\.} v[^ ]+" "$d/go.mod" | grep -oE 'v[^ ]+$')" || continue
             printf '%s\n' "$VERSION" "$v" | sed 's/-/~/' | sort -VC || fail "$m requires $v"
           done
@@ -130,18 +138,18 @@ jobs:
         env:
           FROM: ${{ steps.check.outputs.from }}
         run: |
-          # Known vulnerabilities in FROM, from OSV
-          cves="$(curl -fsS https://api.osv.dev/v1/query \
-              -d "{\"package\":{\"name\":\"$MODULE\",\"ecosystem\":\"Go\"},\"version\":\"${FROM#v}\"}" \
-            | jq -r '.vulns[]? | "- \(([.aliases[]? | select(startswith("CVE-"))] | first) // .id) ([\(.id)](https://pkg.go.dev/vuln/\(.id)))"')" \
-            || true
+          # Query OSV for known vulnerabilities in FROM
+          osv="$(curl -fsS https://api.osv.dev/v1/query \
+            -d "{\"package\":{\"name\":\"$MODULE\",\"ecosystem\":\"Go\"},\"version\":\"${FROM#v}\"}")" \
+            || echo "::warning::OSV query failed"
+          cves="$(jq -r '.vulns[]? | "- \(([.aliases[]? | select(startswith("CVE-"))] | first) // .id) ([\(.id)](https://pkg.go.dev/vuln/\(.id)))"' <<< "$osv")"
           cat > "$RUNNER_TEMP/body.md" <<EOF
           ### What does this PR do?
           Update \`$MODULE\` from $FROM to $VERSION.
 
           ### Motivation
-          Fix vulnerabilities in \`$MODULE\`:
-          ${cves:-- CVE: not found, to be updated.}
+          Known vulnerabilities in \`$MODULE\` $FROM (from OSV):
+          ${cves:-- None found, to be updated.}
 
           ### Describe how you validated your changes
           CI.
@@ -151,6 +159,8 @@ jobs:
           \`\`\`sh
           go get $MODULE@$VERSION  # in each workspace module
           dda inv tidy
+          dda inv generate-licenses
+          dda inv security-agent.gen-mocks
           \`\`\`
           EOF
 
@@ -158,8 +168,8 @@ jobs:
         if: steps.check.outputs.from
         with:
           token: ${{ steps.octo-sts.outputs.token }}
-          base: ${{ matrix.branch }}
-          branch: bump-go-dep/${{ matrix.branch }}/${{ inputs.module }}-${{ inputs.version }}
+          base: ${{ env.BASE }}
+          branch: bump-go-dep/${{ env.BASE }}/${{ env.MODULE }}-${{ env.VERSION }}
           commit-message: ${{ env.TITLE }}
           title: ${{ env.TITLE }}
           body-path: ${{ runner.temp }}/body.md
