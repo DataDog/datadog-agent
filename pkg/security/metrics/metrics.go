@@ -316,6 +316,9 @@ var (
 	// MetricMountResolverPidNsCacheSize is the name of the metric used to report the size of the pid namespace cache
 	// Tags: -
 	MetricMountResolverPidNsCacheSize = newRuntimeMetric(".mount_resolver.pid_ns_cache_size")
+	// MetricMountResolverStaleEvictions is the counter of stale cached mounts evicted during path resolution
+	// Tags: reason
+	MetricMountResolverStaleEvictions = newRuntimeMetric(".mount_resolver.stale_evictions")
 
 	// Activity dump metrics
 
@@ -714,9 +717,13 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshHits = newRuntimeMetric(".security_profile_v2.sample_refresh.hits")
 
-	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted)
+	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
+	// or an open of the Agent's scanners that profiles skip)
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
+	// MetricSecurityProfileV2AgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
+	// Tags: -
+	MetricSecurityProfileV2AgentOpensSkipped = newRuntimeMetric(".security_profile_v2.agent_opens_skipped")
 
 	// Path pattern metrics
 

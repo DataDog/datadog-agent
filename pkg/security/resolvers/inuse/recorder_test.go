@@ -516,4 +516,67 @@ func TestHoldsCode(t *testing.T) {
 		file.Mode = syscall.S_IFREG | tc.perm
 		assert.Equal(t, tc.want, HoldsCode(file), "%s %o", tc.path, tc.perm)
 	}
+
+	// Only a regular file holds code, and a mode of unknown kind passes.
+	for _, tc := range []struct {
+		mode uint16
+		want bool
+	}{
+		{syscall.S_IFIFO | 0755, false},
+		{syscall.S_IFCHR | 0755, false},
+		{syscall.S_IFSOCK | 0755, false},
+		{syscall.S_IFDIR | 0755, false},
+		{0755, true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/usr/bin/tool")
+		file.Mode = tc.mode
+		assert.Equal(t, tc.want, HoldsCode(file), "%o", tc.mode)
+	}
+}
+
+// TestHoldsHostCode checks which host files hold code, and that a FIFO that a
+// writer holds open answers at once by its mode, while a read of it would wait
+// for data.
+func TestHoldsHostCode(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{"tool": "\x7fELF\x02\x01", "script": "#!/bin/sh\n", "data": "plain text"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fifo := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+
+	r, _, _ := testRecorder(t, knownImage)
+	r.hostRoot = root
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"tool", true},
+		{"script", true},
+		{"data", false},
+		{"pipe", true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/" + tc.name)
+		done := make(chan bool, 1)
+		go func() { done <- r.holdsHostCode(file) }()
+		select {
+		case got := <-done:
+			if got != tc.want {
+				t.Errorf("holdsHostCode(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("holdsHostCode(%s) waited for data", tc.name)
+		}
+	}
 }

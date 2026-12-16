@@ -143,5 +143,6 @@ properties:
   refresh_interval:
     node_type: setting
     type: string
+    format: duration
     default: 0s
 comment: Delegated authentication for remote_configuration
