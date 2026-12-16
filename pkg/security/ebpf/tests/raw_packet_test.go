@@ -345,9 +345,17 @@ func TestRawPacketRuleRateLimit(t *testing.T) {
 		assert.Equal(t, period|1, limiter(t, limiters, 0), "first rule not counted")
 		assert.Zero(t, limiter(t, limiters, 1), "second rule counted")
 
-		setLimiter(t, limiters, 0, period|rate)
+		// half a second into the period, the path most production packets take
+		start := (period - uint64(500*time.Millisecond)) &^ 0xffff
+		setLimiter(t, limiters, 0, start|1)
+		for range rate - 1 {
+			testRawPacketFilterOnVM(t, vm, filters, "test/raw_packet_tail_calls", sent, 1, opts, true)
+		}
+		assert.Equal(t, start|rate, limiter(t, limiters, 0), "first rule not counted")
+		assert.Zero(t, limiter(t, limiters, 1), "second rule counted")
+
 		testRawPacketFilterOnVM(t, vm, filters, "test/raw_packet_tail_calls", sent, 1, opts, true)
-		assert.Equal(t, period|rate, limiter(t, limiters, 0), "first rule counted over its rate")
+		assert.Equal(t, start|rate, limiter(t, limiters, 0), "first rule counted over its rate")
 		assert.Equal(t, period|1, limiter(t, limiters, 1), "second rule not counted")
 
 		setLimiter(t, limiters, 1, period|rate)
