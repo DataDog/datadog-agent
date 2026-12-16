@@ -8,7 +8,6 @@
 package tracer
 
 import (
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,9 +38,6 @@ func evictionTestConn(sport uint16, established uint16, tags tls.Tags) network.C
 }
 
 func TestEvictedHandshakes(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("pre-existing TLS connections are not tagged on Windows")
-	}
 	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
 
 	t.Run("evict then resume", func(t *testing.T) {
