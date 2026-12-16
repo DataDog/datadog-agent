@@ -305,6 +305,31 @@ func (suite *ProviderTestSuite) TestUnderLimitRecordsNothing() {
 	suite.False(ok)
 }
 
+// Scans run every second; the breakdown of files left out is built at most once a
+// minute, and the first scan over the limit after that builds it again.
+func (suite *ProviderTestSuite) TestLimitRecordsUntailedFilesOnceAMinute() {
+	metrics.ResetUntailedFilesForTest()
+	suite.T().Cleanup(metrics.ResetUntailedFilesForTest)
+	status.InitStatus(configmock.New(suite.T()), testutils.CreateSources(nil))
+
+	logSources := suite.newLogSources(suite.testDir + "/*/*.log")
+	provider := NewFileProvider(suite.filesLimit, WildcardUseFileName)
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	provider.now = func() time.Time { return now }
+	scan := func() bool {
+		metrics.ResetUntailedFilesForTest()
+		provider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+		_, ok := metrics.CurrentUntailedFiles()
+		return ok
+	}
+
+	suite.True(scan(), "the first scan over the limit records")
+	now = now.Add(untailedRecordInterval - time.Second)
+	suite.False(scan(), "a scan within the minute skips the breakdown")
+	now = now.Add(time.Second)
+	suite.True(scan(), "a minute later it records again")
+}
+
 // Global selection ranks every wildcard match together; the count must still land on
 // the right sources.
 func (suite *ProviderTestSuite) TestLimitRecordsUntailedFilesByModificationTime() {
@@ -1138,4 +1163,48 @@ func TestUntailedFileCounterCountsSharedFileOnce(t *testing.T) {
 
 	assert.Equal(t, 1, untailed.untailed[first])
 	assert.NotContains(t, untailed.untailed, second)
+}
+
+// A scan of one wildcard matching 10,000 files, against the default limit of 500
+// and one high enough to tail them all. Over the limit, "every scan" builds the
+// untailed-files breakdown each time (the worst case, once a minute in production)
+// and "throttled" is the other 59 scans of that minute.
+func BenchmarkFilesToTail(b *testing.B) {
+	fs := newTempFs(b)
+	for i := 0; i < 10_000; i++ {
+		fs.createFile(fmt.Sprintf("%05d.log", i))
+	}
+	status.InitStatus(configmock.New(b), testutils.CreateSources(nil))
+	b.Cleanup(status.Clear)
+	metrics.ResetUntailedFilesForTest()
+	b.Cleanup(metrics.ResetUntailedFilesForTest)
+	logSources := []*sources.LogSource{sources.NewLogSource("", &config.LogsConfig{
+		Type: config.FileType, Path: fs.path("*.log"), Source: "nginx", Service: "web",
+	})}
+	registry := auditor.NewMockAuditor()
+
+	for _, bc := range []struct {
+		name     string
+		limit    int
+		throttle bool
+	}{
+		{"under-limit", 20_000, false},
+		{"over-limit/every-scan", 500, false},
+		{"over-limit/throttled", 500, true},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			provider := NewFileProvider(bc.limit, WildcardUseFileName)
+			if bc.throttle {
+				provider.FilesToTail(context.Background(), false, logSources, registry)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if !bc.throttle {
+					provider.untailedRecordedAt = time.Time{}
+				}
+				provider.FilesToTail(context.Background(), false, logSources, registry)
+			}
+		})
+	}
 }

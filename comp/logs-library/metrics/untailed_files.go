@@ -24,9 +24,9 @@ const (
 	// A path pattern is user config and legitimately longer than a name.
 	untailedFilesMaxPathLen = 256
 
-	// Caps the sources held; source and service are unbounded user text. The
-	// issue lists far fewer, but totals cover every source.
-	untailedFilesMaxSources = 200
+	// Caps the sources held, at the number the issue lists; source and service are
+	// unbounded user text. Totals and the omitted count cover every source.
+	untailedFilesMaxSources = 10
 )
 
 // UntailedFilesSource is one log source's share of a scan that hit the open files

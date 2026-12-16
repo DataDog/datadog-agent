@@ -25,7 +25,7 @@ const remediationSummary = "Let the Agent tail every file your log configuration
 const overMatchFactor = 2
 
 const (
-	statusStep = "Run the Agent `status` command (`sudo datadog-agent status` on Linux). In the Logs Agent section, each wildcard source shows how many of its matching files are tailed, and a warning says the open files limit was reached."
+	statusStep = "Run the Agent `status` command (`sudo datadog-agent status` on Linux). In the Logs Agent section, each wildcard source shows how many of its matching files are tailed, and a warning says the open files limit was reached. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`."
 	narrowStep = "Narrow wildcard `path` patterns to the files you need, or skip rotated and archived files with `exclude_paths` (for example `/var/log/app/*.gz`)."
 	recentStep = "If the limit cannot go higher, set `logs_config.file_wildcard_selection_mode` to `by_modification_time` so the most recently written files are tailed first."
 	checkStep  = "Run the Agent `status` command again and confirm every matching file is tailed. This issue clears an hour after the limit was last reached."
