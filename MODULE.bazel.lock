@@ -5559,11 +5559,6 @@
           "version": "v1.44.0"
         },
         {
-          "importpath": "github.com/go-quicktest/qt",
-          "sha256": "2f9fe3cadcc7baeeee7068510a4ae02486bd3807b222113e8711e81b14a5ad65",
-          "version": "v1.102.0"
-        },
-        {
           "importpath": "github.com/aarzilli/whydeadcode",
           "sha256": "1097187f087346213aef4d7731044fba1073528b7538ddce2ff840120559d9c2",
           "version": "v0.0.0-20260303092945-8d908f77de3a"
@@ -8152,6 +8147,11 @@
           "importpath": "github.com/go-openapi/testify/v2",
           "sha256": "076a5c97e9e8062c3d6b8661773a47bf09050d1f2467dff12531d4992c7ad6a7",
           "version": "v2.8.0"
+        },
+        {
+          "importpath": "github.com/go-quicktest/qt",
+          "sha256": "2f9fe3cadcc7baeeee7068510a4ae02486bd3807b222113e8711e81b14a5ad65",
+          "version": "v1.102.0"
         },
         {
           "importpath": "github.com/go-test/deep",
