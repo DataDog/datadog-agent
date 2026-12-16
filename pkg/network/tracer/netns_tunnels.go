@@ -541,13 +541,45 @@ func (r *netnsContainerResolver) classify(netns uint32, ids map[*intern.Value]ui
 	}()
 	for _, id := range untracked {
 		out[id] = containerUnknown
-		if pid := ids[id]; pid != 0 {
-			if procNS, err := r.readNetNS(int(pid)); err == nil && procNS != netns {
-				out[id] = containerOther
-			}
+		if procNS, ok := r.untrackedProcessNetNS(id, ids[id]); ok && procNS != netns {
+			out[id] = containerOther
 		}
 	}
 	return out
+}
+
+// untrackedNetNS is the namespace an untracked container's process was found in.
+type untrackedNetNS struct {
+	netns  uint32
+	readAt time.Time
+}
+
+// untrackedProcessNetNS returns the namespace of an untracked container's process, from the pid of one of its
+// connections. The first successful read is kept for streamRetryWindow, which bounds both the cost of reading it (it
+// stats the process's threads) and the chance that the pid was reused by another namespace's process. The caller holds
+// streamMtx.
+func (r *netnsContainerResolver) untrackedProcessNetNS(id *intern.Value, pid uint32) (uint32, bool) {
+	now := r.now()
+	if cached, ok := r.untrackedNetNS[id]; ok && now.Sub(cached.readAt) < streamRetryWindow {
+		return cached.netns, true
+	}
+	if pid == 0 {
+		return 0, false
+	}
+	netns, err := r.readNetNS(int(pid))
+	if err != nil {
+		return 0, false
+	}
+	if r.untrackedNetNS == nil {
+		r.untrackedNetNS = make(map[*intern.Value]untrackedNetNS)
+	}
+	for cid, cached := range r.untrackedNetNS {
+		if now.Sub(cached.readAt) >= streamRetryWindow {
+			delete(r.untrackedNetNS, cid)
+		}
+	}
+	r.untrackedNetNS[id] = untrackedNetNS{netns: netns, readAt: now}
+	return netns, true
 }
 
 // parseHostPort parses an "ip:port" or "[ip]:port" value, as found in a forwarded for= or an :authority.

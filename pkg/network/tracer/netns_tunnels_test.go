@@ -1209,6 +1209,137 @@ func TestAttributeStreamsPendingProxyNeverCompetes(t *testing.T) {
 	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
 }
 
+// createdContainerEvent is what the containerd collector sends on /containers/create, before /tasks/start: a Set
+// event with Running false and no PID (container_builder.go: the task doesn't exist yet).
+func createdContainerEvent(id, image string) workloadmeta.Event {
+	ev := testContainerEvent(workloadmeta.EventTypeSet, id, image, 0)
+	c := ev.Entity.(*workloadmeta.Container)
+	c.State = workloadmeta.ContainerState{Running: false, Status: workloadmeta.ContainerStatusCreated}
+	return ev
+}
+
+// A new container's create event arrives before its start event. Until the start event, it's a container not
+// known yet, never a removed one, so its connection competes with a member sibling's on the same podIP:port.
+func TestAttributeStreamsCreatedContainerCompetes(t *testing.T) {
+	const port = 40900
+	r := newPendingAppAResolver() // app-b member; app-a not tracked
+	r.process([]workloadmeta.Event{createdContainerEvent("tunnel-app-a", "app-a")})
+
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppA: 20})
+	assert.Equal(t, containerUnknown, got[tunnelTestAppA],
+		"a created-but-not-started container is a not-yet-known container, not a removed one")
+
+	sock := openSince(hboneSocket(40090, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	own.Pid = 20 // app-a's process, in the pod's namespace
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	sibling.Pid = 21
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40900"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t1)
+	assert.Equal(t, []string{""}, streamContainers(t1),
+		"app-a's own connection held the port too; app-b must not win because app-a's start event is late")
+
+	// the start event arrives; the decision was already final
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t2)
+	assert.Equal(t, []string{""}, streamContainers(t2), "still both containers' candidates")
+}
+
+// Control: the same scenario with no create event (container simply untracked) is correctly left empty.
+func TestAttributeStreamsUntrackedContainerControl(t *testing.T) {
+	const port = 40901
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40091, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	own.Pid = 20
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	sibling.Pid = 21
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40901"), 1000*sec+sec/2)
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+}
+
+// A merged workloadmeta entity can be Running with PID 0 until the runtime source fills the PID in; it hasn't
+// stopped, so it's unknown, not removed.
+func TestAttributeStreamsRunningWithoutPIDIsUnknown(t *testing.T) {
+	r := newPendingAppAResolver()
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 0)})
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppA: 20})
+	assert.Equal(t, containerUnknown, got[tunnelTestAppA])
+}
+
+// A tracked container that stops is removed: past its grace, a connection it left behind never competes.
+func TestAttributeStreamsStoppedContainerIsRemoved(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	now := time.Unix(60000, 0)
+	r.now = func() time.Time { return now }
+	ev := testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-b", "app-b", 0)
+	ev.Entity.(*workloadmeta.Container).State = workloadmeta.ContainerState{Running: false, Status: workloadmeta.ContainerStatusStopped}
+	r.process([]workloadmeta.Event{ev})
+	now = now.Add(removedContainerGrace + time.Minute)
+	r.purgeRemoved()
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppB: 0})
+	assert.Equal(t, containerOther, got[tunnelTestAppB])
+}
+
+// An untracked container's process namespace is read once per retry window.
+func TestAttributeStreamsUntrackedNetNSCached(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	now := time.Unix(50000, 0)
+	r.now = func() time.Time { return now }
+	reads := 0
+	r.readNetNS = func(int) (uint32, error) {
+		reads++
+		return tunnelTestZtunnelNS, nil
+	}
+	proxy := intern.GetByString("tunnel-ztunnel-new")
+	ids := map[*intern.Value]uint32{proxy: 10}
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, 1, reads)
+	now = now.Add(streamRetryWindow)
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, 2, reads, "read again once the window has passed")
+}
+
+// Only a container that stopped after being seen is remembered as removed: an unseen container's first, non-running
+// event, a running one that lost its PID, and a pending one's create event all leave it a container not known yet.
+func TestAttributeStreamsOnlyStoppedContainersAreRemoved(t *testing.T) {
+	withState := func(id string, pid int, state workloadmeta.ContainerState) workloadmeta.Event {
+		ev := testContainerEvent(workloadmeta.EventTypeSet, id, id, pid)
+		ev.Entity.(*workloadmeta.Container).State = state
+		return ev
+	}
+	pastGrace := func(t *testing.T, r *netnsContainerResolver, id *intern.Value) containerClass {
+		now := time.Now().Add(removedContainerGrace + time.Minute)
+		r.now = func() time.Time { return now }
+		r.purgeRemoved()
+		return r.classify(tunnelTestPodNS, map[*intern.Value]uint32{id: 0})[id]
+	}
+
+	t.Run("unseen container, not running", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{withState("tunnel-new", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusUnknown})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-new")))
+	})
+	t.Run("tracked container loses its PID", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{withState("tunnel-app-b", 0, workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, tunnelTestAppB))
+	})
+	t.Run("pending container's create event", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-pending", "app-c", 99)})
+		require.Contains(t, r.pending, intern.GetByString("tunnel-pending"))
+		r.process([]workloadmeta.Event{withState("tunnel-pending", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusCreated})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-pending")))
+	})
+}
+
 func TestAttributeStreamsSingleContainerPod(t *testing.T) {
 	r := newTunnelTestResolver(t)
 	// the single-container path already attributed the socket; the stream still gets its own container

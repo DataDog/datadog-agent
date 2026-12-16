@@ -100,14 +100,15 @@ type netnsContainerResolver struct {
 	byNetNS    map[uint32]map[*intern.Value]netnsMember
 	// pending holds running containers whose namespace read failed, retried every netnsRetryInterval
 	pending map[*intern.Value]*workloadmeta.Container
+	// removed holds containers that stopped or were deleted within removedContainerMemory, with their removal time
+	removed map[*intern.Value]time.Time
 
 	// streamMtx guards streamDecisions: attributeStreams' decision for each open stream, made in the cycle the
 	// stream first appears and reused until it closes
 	streamMtx       sync.Mutex
 	streamDecisions map[streamKey]*streamDecision
-
-	// removed holds containers removed within removedContainerMemory, with their removal time
-	removed map[*intern.Value]time.Time
+	// untrackedNetNS caches the namespace of an untracked container's process, also guarded by streamMtx
+	untrackedNetNS map[*intern.Value]untrackedNetNS
 }
 
 type trackedContainer struct {
@@ -253,6 +254,7 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	type update struct {
 		id        *intern.Value
 		container *workloadmeta.Container
+		unset     bool
 		running   bool
 		read      bool
 		netns     uint32
@@ -269,6 +271,7 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 		u := update{
 			id:        intern.GetByString(container.ID),
 			container: container,
+			unset:     event.Type == workloadmeta.EventTypeUnset,
 			running:   event.Type == workloadmeta.EventTypeSet && container.State.Running && container.PID > 0,
 		}
 		if u.running {
@@ -303,13 +306,17 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 	for _, u := range updates {
+		_, wasTracked := r.containers[u.id]
+		_, wasPending := r.pending[u.id]
 		r.removeLocked(u.id)
 		delete(r.pending, u.id)
 		if !u.running {
-			if r.removed == nil {
-				r.removed = make(map[*intern.Value]time.Time)
+			if u.unset || ((wasTracked || wasPending) && stopped(u.container)) {
+				if r.removed == nil {
+					r.removed = make(map[*intern.Value]time.Time)
+				}
+				r.removed[u.id] = r.now()
 			}
-			r.removed[u.id] = r.now()
 			continue
 		}
 		delete(r.removed, u.id)
@@ -331,6 +338,12 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	netnsAttributionTelemetry.trackedNetNS.Set(float64(len(r.byNetNS)))
 	netnsAttributionTelemetry.owners.Set(float64(owners))
 	netnsAttributionTelemetry.pendingReads.Set(float64(len(r.pending)))
+}
+
+// stopped reports whether a container that isn't running has stopped, rather than not having started yet: a created
+// container (containerd sends it before the task starts) and a running one whose PID isn't known yet haven't.
+func stopped(container *workloadmeta.Container) bool {
+	return !container.State.Running && container.State.Status != workloadmeta.ContainerStatusCreated
 }
 
 func (r *netnsContainerResolver) addLocked(id *intern.Value, container *workloadmeta.Container, netns uint32) {
