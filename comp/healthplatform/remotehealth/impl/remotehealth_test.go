@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -34,8 +35,21 @@ import (
 type healthTestRegistry struct {
 	remoteagentregistry.Component
 	agents map[string]*remoteagentregistry.HealthData
+	mu     sync.Mutex
 	calls  int
 	call   func(context.Context) []remoteagentregistry.HealthData
+}
+
+func (r *healthTestRegistry) callCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+func (r *healthTestRegistry) setCall(call func(context.Context) []remoteagentregistry.HealthData) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.call = call
 }
 
 func (r *healthTestRegistry) GetRegisteredAgents() []remoteagentregistry.RegisteredAgent {
@@ -47,9 +61,12 @@ func (r *healthTestRegistry) GetRegisteredAgents() []remoteagentregistry.Registe
 }
 
 func (r *healthTestRegistry) GetRegisteredAgentHealth(ctx context.Context) []remoteagentregistry.HealthData {
+	r.mu.Lock()
 	r.calls++
-	if r.call != nil {
-		return r.call(ctx)
+	call := r.call
+	r.mu.Unlock()
+	if call != nil {
+		return call(ctx)
 	}
 	var results []remoteagentregistry.HealthData
 	for _, data := range r.agents {
@@ -249,7 +266,7 @@ func TestHealthPollDisabledGates(t *testing.T) {
 				synctest.Wait()
 				component.pollHealth(context.Background())
 				require.NoError(t, lc.Stop(context.Background()))
-				require.Zero(t, registry.calls)
+				require.Zero(t, registry.callCount())
 				count, _ := store.GetAllIssues()
 				require.Zero(t, count)
 			})
@@ -269,7 +286,7 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 				addHealthTestAgent(registry, flavor.SystemProbe, healthTestReport())
 				<-time.After(time.Minute)
 				synctest.Wait()
-				require.Zero(t, registry.calls, "polling starts in OnStart")
+				require.Zero(t, registry.callCount(), "polling starts in OnStart")
 				require.NoError(t, lc.Start(context.Background()))
 				period := interval
 				if period <= 0 {
@@ -277,25 +294,25 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 				}
 				<-time.After(period - time.Nanosecond)
 				synctest.Wait()
-				require.Zero(t, registry.calls)
+				require.Zero(t, registry.callCount())
 				<-time.After(time.Nanosecond)
 				synctest.Wait()
-				require.Equal(t, 1, registry.calls)
+				require.Equal(t, 1, registry.callCount())
 				id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 				require.NotNil(t, store.GetIssue(id))
 
 				release := make(chan struct{})
-				registry.call = func(ctx context.Context) []remoteagentregistry.HealthData {
+				registry.setCall(func(ctx context.Context) []remoteagentregistry.HealthData {
 					<-ctx.Done()
 					<-release
 					return nil
-				}
+				})
 				<-time.After(period)
 				synctest.Wait()
-				require.Equal(t, 2, registry.calls)
+				require.Equal(t, 2, registry.callCount())
 				<-time.After(2 * period)
 				synctest.Wait()
-				require.Equal(t, 2, registry.calls, "polls must not overlap")
+				require.Equal(t, 2, registry.callCount(), "polls must not overlap")
 				stopped := make(chan error, 1)
 				go func() { stopped <- lc.Stop(context.Background()) }()
 				synctest.Wait()
@@ -304,7 +321,7 @@ func TestHealthPollIntervalAndShutdown(t *testing.T) {
 				require.NoError(t, <-stopped)
 				<-time.After(2 * period)
 				synctest.Wait()
-				require.Equal(t, 2, registry.calls, "OnStop stops polling")
+				require.Equal(t, 2, registry.callCount(), "OnStop stops polling")
 				require.Empty(t, store.ResolvedIDs())
 			})
 		})
