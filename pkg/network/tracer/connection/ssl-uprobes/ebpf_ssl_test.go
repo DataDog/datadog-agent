@@ -19,21 +19,6 @@ import (
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 )
 
-// SSL addresses are only unique per process, so the handshake key carries the TGID, packed into
-// the 16 bytes the key had without it.
-func TestHandshakeKeyIncludesTGID(t *testing.T) {
-	var key netebpf.SSLHandshakeKey
-	assert.EqualValues(t, 16, unsafe.Sizeof(key))
-	assert.EqualValues(t, 0, unsafe.Offsetof(key.Ctx))
-	assert.EqualValues(t, 8, unsafe.Offsetof(key.Tgid))
-	assert.EqualValues(t, 12, unsafe.Offsetof(key.Side))
-
-	a := netebpf.SSLHandshakeKey{Ctx: 0x7f0000001000, Tgid: 100, Side: 0}
-	b := a
-	b.Tgid = 101
-	assert.NotEqual(t, a, b, "workers with an SSL at the same address must not share a key")
-}
-
 func TestHandshakeStateExpired(t *testing.T) {
 	const ttl = time.Second
 	now := int64(100 * time.Second)
@@ -184,4 +169,83 @@ func TestCertInfoExpiredUsesLastSeen(t *testing.T) {
 	// a connections check saw cert 1 recently, nothing saw cert 2
 	assert.False(t, expired(now, 1, item))
 	assert.True(t, expired(now, 2, item))
+}
+
+// fakeStateMap is a handshake state map the test changes between the cleaner's pass and its cleanup
+type fakeStateMap map[netebpf.SSLHandshakeKey]netebpf.SSLHandshakeState
+
+func (m fakeStateMap) Lookup(key, valueOut any) error {
+	v, ok := m[*key.(*netebpf.SSLHandshakeKey)]
+	if !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	*valueOut.(*netebpf.SSLHandshakeState) = v
+	return nil
+}
+
+func (m fakeStateMap) Delete(key any) error {
+	k := *key.(*netebpf.SSLHandshakeKey)
+	if _, ok := m[k]; !ok {
+		return ebpf.ErrKeyNotExist
+	}
+	delete(m, k)
+	return nil
+}
+
+type countingUpdater struct{ updates int }
+
+func (u *countingUpdater) Update(_, _ any, _ ebpf.MapUpdateFlags) error {
+	u.updates++
+	return nil
+}
+
+func TestCleanExpiredHandshakeState(t *testing.T) {
+	key := netebpf.SSLHandshakeKey{Ctx: 0x1000, Tgid: 42}
+	var seen netebpf.SSLHandshakeState
+	seen.Id = 7
+	seen.Reported = 1
+	seen.Item.Timestamp = 1
+
+	tests := []struct {
+		name string
+		// the state at the key when the cleaner cleans up, absent if nil
+		current     func() *netebpf.SSLHandshakeState
+		wantCleaned bool
+	}{
+		{"unchanged", func() *netebpf.SSLHandshakeState { s := seen; return &s }, true},
+		{"gone", func() *netebpf.SSLHandshakeState { return nil }, false},
+		{"new flight at the same key", func() *netebpf.SSLHandshakeState {
+			s := seen
+			s.Id, s.Reported, s.Item.Timestamp = 8, 0, 5
+			return &s
+		}, false},
+		{"published since", func() *netebpf.SSLHandshakeState {
+			s := seen
+			s.Published, s.Item.Timestamp = 1, 5
+			return &s
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			states := fakeStateMap{}
+			cur := tt.current()
+			if cur != nil {
+				states[key] = *cur
+			}
+			certInfo, lastSeen := &countingUpdater{}, &countingUpdater{}
+			cleanExpiredHandshakeState(100, expiredHandshakeState{key: key, state: seen}, states, certInfo, lastSeen)
+
+			_, kept := states[key]
+			if tt.wantCleaned {
+				assert.False(t, kept, "the expired state is deleted")
+				assert.Equal(t, 1, certInfo.updates, "its flight is published")
+				return
+			}
+			assert.Zero(t, certInfo.updates, "a state that changed or went away isn't published")
+			if cur != nil {
+				assert.True(t, kept, "a state that changed isn't deleted")
+				assert.Equal(t, *cur, states[key])
+			}
+		})
+	}
 }

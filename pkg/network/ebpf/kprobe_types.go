@@ -66,6 +66,9 @@ const (
 	Assured ConnFlags = C.CONN_ASSURED
 )
 
+// CertIDNone in a connection's cert slot means its handshake's leaf couldn't be parsed
+const CertIDNone uint64 = C.CERT_ID_NONE
+
 const SizeofConn = C.sizeof_conn_t
 
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t

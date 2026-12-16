@@ -5576,6 +5576,17 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			keyFile:      "gentime-leaf-chain.key",
 			expectNoCert: true,
 		},
+		// the leaf can't be parsed, then the server serializes a parseable certificate in the same
+		// handshake call: the handshake decided the connection has no certificate, which that later
+		// flight must not change
+		"unparseable leaf, then another flight": {
+			serverAddr:     "127.0.0.1:8020",
+			certFile:       "gentime-leaf-chain.crt",
+			keyFile:        "gentime-leaf-chain.key",
+			lateCertFiles:  []string{"late-p256.der"},
+			lateCertSerial: "1003",
+			expectNoCert:   true,
+		},
 		// leaf, intermediate, and a root without an AKI: the top AKI stays the intermediate's
 		"root without aki": {
 			serverAddr: "127.0.0.1:8009",
@@ -5830,6 +5841,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 				collect.Errorf("unexpected cert %+v", c.CertInfo.Value())
 			}
 		}, time.Second*5, time.Millisecond*200)
+		assertLateFlight(t, tr, tc)
 		return
 	}
 
@@ -5848,24 +5860,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 	}, time.Second*5, time.Millisecond*200)
 
 	assert.Equal(t, tc.expected, cert)
-
-	if tc.lateCertSerial != "" {
-		// the late certificate was seen, as a flight of its own
-		certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
-		require.NoError(t, err)
-		depths := map[string]uint8{}
-		var id uint64
-		var item netebpf.CertItem
-		it := certInfoMap.Iterate()
-		for it.Next(&id, &item) {
-			var ci network.CertInfo
-			ci.FromCertItem(&item)
-			depths[ci.SerialNumber] = ci.ChainDepth
-		}
-		require.NoError(t, it.Err())
-		require.Contains(t, depths, tc.lateCertSerial)
-		assert.Equal(t, tc.lateCertDepth, depths[tc.lateCertSerial], "the late flight's chain")
-	}
+	assertLateFlight(t, tr, tc)
 
 	tags := cert.GetDynamicTags()
 	for _, tag := range tc.tags {
@@ -5876,6 +5871,28 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 			assert.Contains(t, tc.tags, tag, "unexpected CA tag")
 		}
 	}
+}
+
+// assertLateFlight checks that the case's late certificate, if it has one, was seen as a flight of
+// its own, which shows the late path ran
+func assertLateFlight(t *testing.T, tr *Tracer, tc tlsCertTestCase) {
+	if tc.lateCertSerial == "" {
+		return
+	}
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	depths := map[string]uint8{}
+	var id uint64
+	var item netebpf.CertItem
+	it := certInfoMap.Iterate()
+	for it.Next(&id, &item) {
+		var ci network.CertInfo
+		ci.FromCertItem(&item)
+		depths[ci.SerialNumber] = ci.ChainDepth
+	}
+	require.NoError(t, it.Err())
+	require.Contains(t, depths, tc.lateCertSerial)
+	assert.Equal(t, tc.lateCertDepth, depths[tc.lateCertSerial], "the late flight's chain")
 }
 
 // tlsCertClientConfig skips server verification and, for mTLS cases, sends the client certificate
@@ -6079,8 +6096,21 @@ func (s *TracerSuite) TestTLSCertHandshakeInRead() {
 	}
 
 	tr := setupTracer(t, cfg)
-	const serverAddr = "127.0.0.1:8017"
-	tc := tlsCertTestCases(t)["rsa"]
+	cases := tlsCertTestCases(t)
+	// a self-signed leaf is the whole flight, stored as it arrives
+	t.Run("self-signed leaf", func(t *testing.T) {
+		testTLSCertHandshakeInRead(t, tr, "127.0.0.1:8017", cases["rsa"])
+	})
+	// only the leaf is stored as it arrives: the chain is published when SSL_read returns or, while
+	// it blocks, by the handshake state cleaner once the reported state passes its TTL
+	t.Run("chained leaf", func(t *testing.T) {
+		testTLSCertHandshakeInRead(t, tr, "127.0.0.1:8021", cases["three certificate chain"])
+	})
+}
+
+// testTLSCertHandshakeInRead runs the handshake inside the server's SSL_read, which then blocks
+// waiting for the request, and checks the cert while it blocks
+func testTLSCertHandshakeInRead(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
 	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
 		EnableTLS:       true,
 		CertPath:        certTestdataPath(t, tc.certFile),
@@ -6097,9 +6127,8 @@ func (s *TracerSuite) TestTLSCertHandshakeInRead() {
 	require.NoError(t, conn.Handshake())
 	clientPort := raw.LocalAddr().(*net.TCPAddr).Port
 
-	// the server's SSL_read waits for the request, which isn't sent yet
 	server := netip.MustParseAddrPort(serverAddr)
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+	serverCert := func(collect *assert.CollectT) network.CertInfo {
 		conns, cleanup := getConnections(collect, tr)
 		defer cleanup()
 		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
@@ -6107,8 +6136,49 @@ func (s *TracerSuite) TestTLSCertHandshakeInRead() {
 		})
 		require.NotNil(collect, c)
 		require.True(collect, c.HasCertInfo(), "no cert while the server's SSL_read blocks")
-		assert.Equal(collect, tc.expected, c.CertInfo.Value())
+		return c.CertInfo.Value()
+	}
+
+	// the server's SSL_read waits for the request, which isn't sent yet
+	leafOnly := tc.expected
+	leafOnly.ChainDepth = 0
+	leafOnly.Chain = [network.MaxChainCAs]network.CertAlgorithms{}
+	leafOnly.ChainTopAKI = tc.expected.IssuerAKI
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		cert := serverCert(collect)
+		if tc.expected.ChainDepth == 0 {
+			assert.Equal(collect, tc.expected, cert)
+		} else {
+			// before the cleaner's TTL, only the leaf
+			assert.Equal(collect, leafOnly, cert)
+		}
 	}, 5*time.Second, 200*time.Millisecond)
+
+	// the blocked call holds the handshake state, keyed by the server's process
+	statesMap, err := tr.ebpfTracer.GetMap(probes.SSLHandshakeStateMap)
+	require.NoError(t, err)
+	var key netebpf.SSLHandshakeKey
+	var state netebpf.SSLHandshakeState
+	var tgids []uint32
+	it := statesMap.Iterate()
+	for it.Next(&key, &state) {
+		tgids = append(tgids, key.Tgid)
+	}
+	require.NoError(t, it.Err())
+	assert.Contains(t, tgids, uint32(cmd.Process.Pid), "handshake state keys carry the TGID")
+
+	if tc.expected.ChainDepth > 0 {
+		// the cleaner publishes the chain within its TTL plus its interval
+		var cert network.CertInfo
+		require.EventuallyWithT(t, func(collect *assert.CollectT) {
+			cert = serverCert(collect)
+			assert.Equal(collect, tc.expected, cert)
+		}, 25*time.Second, 500*time.Millisecond)
+		tags := cert.GetDynamicTags()
+		for _, tag := range tc.tags {
+			assert.Contains(t, tags, tag)
+		}
+	}
 
 	_, err = conn.Write([]byte("GET /status/200/foobar HTTP/1.1\r\nHost: example.com\r\n\r\n"))
 	require.NoError(t, err)

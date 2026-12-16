@@ -525,6 +525,10 @@ func TestLookupCertOnce(t *testing.T) {
 	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(0, refreshed, lookup))
 	assert.Empty(t, calls)
 	assert.Empty(t, refreshed)
+	// so is CertIDNone, a handshake whose leaf couldn't be parsed
+	assert.Equal(t, unique.Handle[network.CertInfo]{}, lookupCertOnce(netebpf.CertIDNone, refreshed, lookup))
+	assert.Empty(t, calls)
+	assert.Empty(t, refreshed)
 
 	assert.Equal(t, "1", lookupCertOnce(1, refreshed, lookup).Value().SerialNumber)
 	assert.Equal(t, "1", lookupCertOnce(1, refreshed, lookup).Value().SerialNumber)

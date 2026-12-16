@@ -254,18 +254,62 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 		return fmt.Errorf("setupHandshakeStateMapCleaner failed to create cleaner: %w", err)
 	}
 
+	// The uprobes can replace a state at the same key while the cleaner iterates, so it never
+	// deletes during its pass: it collects the expired states, then cleans each one only if it
+	// is still the state it saw.
+	var expired []expiredHandshakeState
+	var passNow int64
 	interval := min(cfg.CertCollectionMapCleanerInterval, maxHandshakeCleanerInterval)
-	p.handshakeStateMapCleaner.Start(interval, nil, nil, func(now int64, _ netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
-		if !handshakeStateExpired(now, val, handshakeStateTTL) {
-			return false
-		}
-		if err := publishExpiredHandshakeState(now, &val, certInfoMap, lastSeenMap); err != nil {
-			log.Debugf("failed to publish an expired TLS handshake state: %s", err)
-		}
+	p.handshakeStateMapCleaner.Start(interval, func() bool {
+		expired = expired[:0]
 		return true
+	}, func() {
+		for _, e := range expired {
+			cleanExpiredHandshakeState(passNow, e, mapObj, certInfoMap, lastSeenMap)
+		}
+	}, func(now int64, key netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
+		passNow = now
+		if handshakeStateExpired(now, val, handshakeStateTTL) {
+			expired = append(expired, expiredHandshakeState{key: key, state: val})
+		}
+		return false
 	})
 
 	return nil
+}
+
+type expiredHandshakeState struct {
+	key   netebpf.SSLHandshakeKey
+	state netebpf.SSLHandshakeState
+}
+
+// stateMap is the part of *ebpf.Map that cleaning a handshake state uses
+type stateMap interface {
+	Lookup(key, valueOut any) error
+	Delete(key any) error
+}
+
+// sameHandshakeState reports whether cur is still the state the cleaner saw: the uprobes refresh
+// the timestamp on every change, and a new flight at the same key has a new one too
+func sameHandshakeState(cur, seen netebpf.SSLHandshakeState) bool {
+	return cur.Item.Timestamp == seen.Item.Timestamp && cur.Id == seen.Id &&
+		cur.Reported == seen.Reported && cur.Published == seen.Published
+}
+
+// cleanExpiredHandshakeState publishes and deletes an expired handshake state, unless the uprobes
+// changed or removed it since the cleaner saw it. The check and the delete aren't atomic, so a
+// change between them is still lost, but no longer one made at any point in the pass.
+func cleanExpiredHandshakeState(now int64, e expiredHandshakeState, states stateMap, certInfoMap, lastSeenMap mapUpdater) {
+	var cur netebpf.SSLHandshakeState
+	if err := states.Lookup(&e.key, &cur); err != nil || !sameHandshakeState(cur, e.state) {
+		return
+	}
+	if err := publishExpiredHandshakeState(now, &cur, certInfoMap, lastSeenMap); err != nil {
+		log.Debugf("failed to publish an expired TLS handshake state: %s", err)
+	}
+	if err := states.Delete(&e.key); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+		log.Debugf("failed to delete an expired TLS handshake state: %s", err)
+	}
 }
 
 // handshakeStateExpired reports whether a handshake state has been idle for longer than ttl. The

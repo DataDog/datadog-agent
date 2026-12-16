@@ -111,6 +111,11 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
         hexdump((char *)actual.aki.data, actual.aki.len);
     }
 
+    if (expected.aki_uncaptured != actual.aki_uncaptured) {
+        passed = false;
+        printf("[%s] mismatched aki_uncaptured. expected: %u actual: %u\n", test_name, expected.aki_uncaptured, actual.aki_uncaptured);
+    }
+
     if (actual.cert_id == 0) {
         passed = false;
         printf("[%s] cert_id is 0\n", test_name);
@@ -328,6 +333,25 @@ bool test_from_request(char *name, __u16 serial, __u8 ca_status, cert_algs_t alg
     return run_test(name, path, expected);
 }
 
+/*
+ * Certificates with malformed or oversized fields are signed by openssl 3.0's `openssl ca -selfsign`
+ * from an EC P-256 request, with -startdate 20260101000000Z -enddate 20270101000000Z, the serial in
+ * the serial file, and an extfile with subjectKeyIdentifier=none, authorityKeyIdentifier=none and
+ * the extensions under test (raw ones as <oid>=DER:<bytes>).
+ */
+bool test_edge_case(char *name, __u8 *serial, size_t serial_len, __u8 ca_status, __u8 aki_uncaptured) {
+    cert_t expected = {0};
+    set_serial(&expected, serial, serial_len);
+    set_validity(&expected, "260101000000", "270101000000");
+    expected.ca_status = ca_status;
+    expected.aki_uncaptured = aki_uncaptured;
+    expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
+}
+
 int main(int argc, char **argv) {
     // under bazel, the fixtures directory is passed as an argument
     if (argc > 1 && chdir(argv[1])) {
@@ -368,6 +392,18 @@ int main(int argc, char **argv) {
     cert_algs_t pss_default = ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048);
     pss_default.signature_hash = OID_SHA1;
     fails += !test_from_request("rsapss1", 0x100e, CERT_CA_UNKNOWN, pss_default);
+    // serial 0x800102...13: 20 octets with the high bit set, so DER adds a leading zero
+    __u8 serial21[] = {0x80, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13};
+    fails += !test_edge_case("serial21", serial21, sizeof(serial21), CERT_CA_NO, 0);
+    // 2.5.29.35 with a 32-byte keyIdentifier, longer than KEY_ID_LEN
+    __u8 serial_longaki[] = {0x10, 0x0F};
+    fails += !test_edge_case("longaki", serial_longaki, sizeof(serial_longaki), CERT_CA_NO, 1);
+    // 2.5.29.19 holding a BOOLEAN instead of a SEQUENCE, and no keyUsage
+    __u8 serial_badbc[] = {0x10, 0x10};
+    fails += !test_edge_case("badbc", serial_badbc, sizeof(serial_badbc), CERT_CA_UNKNOWN, 0);
+    // longaki.der with the AKI's SEQUENCE tag patched to OCTET STRING (openssl won't emit an AKI it
+    // can't decode; the parser doesn't check signatures)
+    fails += !test_edge_case("badaki", serial_longaki, sizeof(serial_longaki), CERT_CA_NO, 1);
     fails += !test_without_extensions("noext");
     fails += !test_without_extensions("v1");
 

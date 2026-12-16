@@ -223,11 +223,20 @@ static __always_inline bool parse_cert_serial(data_t *data, cert_t *cert) {
     }
 
     __u32 size = data_size(serial_int);
-    if (size > 20) {
+    // a 20-octet serial with its high bit set takes a leading zero to stay positive
+    if (size == MAX_SERIAL_LEN + 1) {
+        __u8 lead = 0;
+        if (data_read(&lead, &serial_int, 1) || lead != 0) {
+            log_bail();
+            return true;
+        }
+        size = MAX_SERIAL_LEN;
+    }
+    if (size > MAX_SERIAL_LEN) {
         log_bail();
         return true;
     }
-    
+
     cert->serial.len = size;
     if (data_read(&cert->serial.data, &serial_int, size)) {
         log_bail();
@@ -584,6 +593,7 @@ static __always_inline bool parse_authority_key_id(data_t *data, cert_t *cert) {
 
     __u32 size = data_size(key_id);
     if (size == 0 || size > KEY_ID_LEN) {
+        cert->aki_uncaptured = 1;
         return false;
     }
     if (data_read(&cert->aki.data, &key_id, size)) {
@@ -753,11 +763,12 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
         }
     }
 
-    // read each value into a local first: the parsers advance it
+    // read each value into a local first: the parsers advance it.
+    // basicConstraints and the AKI are best-effort: a malformed one leaves its field unknown
+    // rather than failing the certificate.
     data_t value = exts->basic_constraints;
     if (value.buf && parse_basic_constraints(&value, cert)) {
-        log_bail();
-        return true;
+        cert->ca_status = CERT_CA_UNKNOWN;
     }
 
     value = exts->key_usage;
@@ -768,8 +779,8 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
 
     value = exts->authority_key_id;
     if (value.buf && parse_authority_key_id(&value, cert)) {
-        log_bail();
-        return true;
+        cert->aki.len = 0;
+        cert->aki_uncaptured = 1;
     }
 
     value = exts->alt_name;
@@ -898,8 +909,8 @@ static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
         __u64 rot = i * 8;
         id ^= rot ? (chunks[i] << rot) | (chunks[i] >> (64 - rot)) : chunks[i];
     }
-    // 0 means no certificate
-    if (!id) {
+    // 0 and CERT_ID_NONE mean no certificate
+    if (!id || id == CERT_ID_NONE) {
         id = 1;
     }
 

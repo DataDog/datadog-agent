@@ -120,12 +120,14 @@ rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf
 # parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-gentime.der
 # has a GeneralizedTime notAfter, which the parser rejects, late-deep-leaf.der is the leaf of
 # deep-chain.crt, and late-chain-leaf.der and late-chain-int.der are the second leaf and the
-# intermediate of two-leaf-chain.crt, which no case uses as its server's leaf
+# intermediate of two-leaf-chain.crt, which no case uses as its server's leaf, and late-p256.der is
+# the P-256 certificate of the parser tests, which no other case uses
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout late.key -subj "/CN=late.example" -out late.csr
 printf "subjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n" > late.ext
 openssl x509 -req -in late.csr -key late.key -set_serial 0x1010 -sha256 -not_before 20260101000000Z \
   -not_after 20510101000000Z -extfile late.ext -outform DER -out late-gentime.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/v1.der late-v1.der
+cp ../../ebpf/c/protocols/tls/tls-certs-tests/p256.der late-p256.der
 openssl x509 -in deep-chain.crt -outform DER -out late-deep-leaf.der
 openssl crl2pkcs7 -nocrl -certfile two-leaf-chain.crt | openssl pkcs7 -print_certs > two-leaf-chain.pem
 awk '/BEGIN/{c++} c==2' two-leaf-chain.pem | openssl x509 -outform DER -out late-chain-leaf.der

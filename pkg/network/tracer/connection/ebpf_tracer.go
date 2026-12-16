@@ -1145,10 +1145,15 @@ func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, refreshed map[uint64]stru
 	return lookupCertOnce(certID, refreshed, t.getSSLCertInfo)
 }
 
+// hasCert reports whether a connection's cert slot points at a certificate
+func hasCert(certID uint64) bool {
+	return certID != 0 && certID != netebpf.CertIDNone
+}
+
 // lookupCertOnce calls lookup for a nonzero cert ID, asking it to refresh the cert only the first
 // time the ID is in refreshed
 func lookupCertOnce(certID uint64, refreshed map[uint64]struct{}, lookup lookupCertCb) unique.Handle[network.CertInfo] {
-	if certID == 0 {
+	if !hasCert(certID) {
 		return unique.Handle[network.CertInfo]{}
 	}
 	_, seen := refreshed[certID]
@@ -1162,7 +1167,7 @@ func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error)
 	if t.sslCertInfoMap == nil {
 		return nil, nil
 	}
-	if certID == 0 {
+	if !hasCert(certID) {
 		return nil, nil
 	}
 

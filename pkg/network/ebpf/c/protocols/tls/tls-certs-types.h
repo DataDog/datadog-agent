@@ -23,6 +23,9 @@ typedef long long unsigned int __u64;
 
 
 typedef __u64 cert_id_t;
+// In a connection's cert slot: a handshake decided the slot, but its leaf couldn't be parsed.
+// Userspace reads it as no certificate; unlike 0, a later flight on the SSL can't fill it.
+#define CERT_ID_NONE 0xffffffffffffffffULL
 
 // RFC 5280 states that serial numbers can't be longer than 20 bytes
 #define MAX_SERIAL_LEN 20
@@ -107,6 +110,8 @@ typedef struct {
     cert_validity_t validity;
     cert_algs_t algs;
     cert_key_id_t aki;
+    // the AKI has a key identifier that couldn't be captured (malformed, or longer than KEY_ID_LEN)
+    __u8 aki_uncaptured;
     __u8 ca_status;
 
     // Parser scratch. Kept here rather than on the stack because cert_t lives in a map in eBPF,

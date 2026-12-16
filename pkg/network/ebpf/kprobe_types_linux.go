@@ -221,6 +221,8 @@ const (
 	Assured ConnFlags = 0x4
 )
 
+const CertIDNone uint64 = 0xffffffffffffffff
+
 const SizeofConn = 0xb0
 
 const SizeofQUICInitialEvent = 0x40

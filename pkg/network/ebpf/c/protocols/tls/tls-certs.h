@@ -19,10 +19,11 @@
 
 // Points the connection's slot for the side at the flight in its handshake state. The first
 // flight of an SSL is a new handshake and replaces what the slot held, which can be another
-// connection's on a reused tuple, even with cert ID 0 when its leaf couldn't be parsed. A later
+// connection's on a reused tuple; when its leaf couldn't be parsed it writes CERT_ID_NONE. A later
 // flight on the same SSL (a certificate serialized for another purpose, such as into a session
-// ticket) only fills an empty slot, so it can't replace the handshake's. That holds while the handshake's state lasts, which is until it is both
-// reported and published, so within the call that sent it.
+// ticket) only fills an empty slot, so it can't replace the handshake's, parsed or not. That holds
+// while the handshake's state lasts, which is until it is both reported and published, so within
+// the call that sent it.
 // This runs in the TCP probes on every kernel, where map helpers only take keys on the stack and
 // values too large for the stack can't be written, so publishing is left to the uprobes.
 static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *ssl_ctx, cert_side_t side) {
@@ -36,7 +37,8 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     __u64 *slot = side == CERT_SIDE_PEER ? &stats->peer_cert_id : &stats->cert_id;
     bool take = state->successor ? (cert_id && !*slot) : true;
     if (!state->reported && take) {
-        *slot = cert_id;
+        // a first flight decides the slot even when its leaf couldn't be parsed
+        *slot = cert_id ? cert_id : CERT_ID_NONE;
         log_debug("SSL_report_cert: side=%u cert id=%llx", key.side, cert_id);
     }
 
@@ -138,8 +140,9 @@ static __always_inline void SSL_add_cert(void *ssl_ctx, cert_side_t side, data_t
     if (depth < 255) {
         state->cert_item.chain_depth = depth + 1;
     }
-    // a root sent without an AKI keeps the AKI of the certificate it signed
-    if (cert->aki.len) {
+    // a root sent without an AKI keeps the AKI of the certificate it signed. One whose AKI
+    // couldn't be captured clears it, rather than leaving the AKI of the certificate below.
+    if (cert->aki.len || cert->aki_uncaptured) {
         state->cert_item.top_aki = cert->aki;
     }
 }
