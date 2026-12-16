@@ -826,6 +826,7 @@ func (fn *FileNode) mergeInto(src *FileNode, stats *Stats) {
 	if src == nil {
 		return
 	}
+	stats.recordEditedSubtree(src)
 	stats.recordMovedNode(&src.NodeBase, &fn.NodeBase)
 	fn.absorb(&src.NodeBase)
 
@@ -900,6 +901,8 @@ func collapseBucket(children map[string]*FileNode, template string, members []st
 		sizeBefore += fileSubtreeSizeBytes(existing)
 	}
 
+	// the head is renamed with its subtree
+	stats.recordEditedSubtree(head)
 	head.Name = template
 	head.IsPattern = true
 	head.pattern = nil

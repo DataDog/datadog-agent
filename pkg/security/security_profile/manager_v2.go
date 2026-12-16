@@ -784,7 +784,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	// directories below the insert-time fan-out threshold.
 	p.Lock()
 	if p.ActivityTree != nil {
-		p.ActivityTree.FinalizePatterns()
+		p.FinalizePatternsLocked()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
 	}
 	// the versions this send carries: they end their waiting period once it reached a storage
@@ -808,7 +808,9 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 			// The backend receives one activity dump per profile: one per image tag of the security profile
 			if request.Type == config.RemoteStorage {
-				sentImageTags, err := m.persistImageTagsToRemoteStorage(p, request)
+				// the periodic persistence only sends the versions edited since their last periodic dump, an
+				// on-demand flush sends them all
+				sentImageTags, err := m.persistImageTagsToRemoteStorage(p, request, markSent)
 				if errors.Is(err, storage.ErrNoActivityDumpHandler) {
 					// nothing to forward the dumps to: the backend isn't configured
 					continue
@@ -855,15 +857,17 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 }
 
 // persistImageTagsToRemoteStorage splits the security profile into one activity dump per image tag, and forwards
-// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. The security
-// profile itself isn't changed. Returns the image tags whose dump was sent.
-func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest) ([]string, error) {
+// each of them with the header of its image tag. An image tag that no node was seen for yet isn't sent. A periodic
+// persistence doesn't send an image tag whose nodes didn't change since its last periodic dump reached the backend;
+// an on-demand flush sends every image tag, and doesn't count as their last dump. The security profile itself isn't
+// changed. Returns the image tags whose dump was sent.
+func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]string, error) {
 	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
 	if !m.remoteStorage.HasHandler() {
 		return nil, storage.ErrNoActivityDumpHandler
 	}
 
-	dumps, errs := p.EncodeImageTagDumps(request.Format)
+	dumps, errs := p.EncodeImageTagDumps(request.Format, periodic)
 	if errs != nil {
 		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
 	}
@@ -879,6 +883,9 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 			continue
 		}
 		m.sendPersistenceMetrics(request, dump.Data.Len())
+		if periodic {
+			p.MarkImageTagDumpSent(dump.ImageTag, dump.EditNano)
+		}
 		sent = append(sent, dump.ImageTag)
 	}
 	return sent, errs
