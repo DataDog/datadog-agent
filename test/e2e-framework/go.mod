@@ -22,7 +22,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
 	github.com/aws/session-manager-plugin v0.0.0-20241119210807-82dc72922492
-	github.com/bazelbuild/rules_go v0.65.0
+	github.com/bazelbuild/rules_go v0.66.0
 	github.com/cenkalti/backoff/v7 v7.0.3
 	github.com/docker/cli v29.10.1+incompatible
 	github.com/google/gofuzz v1.2.0
