@@ -13,7 +13,9 @@ import (
 	lru "github.com/hashicorp/golang-lru/v2"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
 )
 
 // evictedHandshakeTTL is how long an evicted connection is remembered without being seen again. It bounds how
@@ -38,8 +40,21 @@ type evictedHandshakes struct {
 	now    func() time.Time
 	// classified is set when protocol classification marks TLS connections
 	classified bool
-	// unobserved is reused by markSharedSockets
-	unobserved map[network.ConnectionTuple][]int
+}
+
+// newEvictedHandshakesForConfig returns nil, which the methods accept, when no source can mark a connection as
+// TLS: neither protocol classification nor a USM TLS monitor.
+func newEvictedHandshakesForConfig(cfg *config.Config) (*evictedHandshakes, error) {
+	if cfg.EnableEbpfless {
+		return nil, nil
+	}
+	classified := kprobe.ClassificationSupported(cfg)
+	usmTLS := cfg.ServiceMonitoringEnabled &&
+		(cfg.EnableNativeTLSMonitoring || cfg.EnableGoTLSSupport || cfg.EnableNodeJSMonitoring || cfg.EnableIstioMonitoring)
+	if !classified && !usmTLS {
+		return nil, nil
+	}
+	return newEvictedHandshakes(max(int(cfg.MaxTrackedConnections), 1), classified)
 }
 
 func newEvictedHandshakes(size int, classified bool) (*evictedHandshakes, error) {
@@ -47,12 +62,7 @@ func newEvictedHandshakes(size int, classified bool) (*evictedHandshakes, error)
 	if err != nil {
 		return nil, err
 	}
-	return &evictedHandshakes{
-		tuples:     tuples,
-		now:        time.Now,
-		classified: classified,
-		unobserved: make(map[network.ConnectionTuple][]int),
-	}, nil
+	return &evictedHandshakes{tuples: tuples, now: time.Now, classified: classified}, nil
 }
 
 // candidate reports whether c can carry the tls.preexisting tag
@@ -156,12 +166,15 @@ func (e *evictedHandshakes) markSharedSockets(conns []network.ConnectionStats) {
 	if e == nil {
 		return
 	}
-	unobserved := e.unobserved
-	clear(unobserved)
+	// local to the call, which can run concurrently, and usually small: only candidates go in
+	var unobserved map[network.ConnectionTuple][]int
 	for i := range conns {
 		c := &conns[i]
 		if c.Type != network.TCP || handshakeObserved(c) || !e.candidate(c) {
 			continue
+		}
+		if unobserved == nil {
+			unobserved = make(map[network.ConnectionTuple][]int)
 		}
 		key := handshakeKey(c)
 		unobserved[key] = append(unobserved[key], i)
@@ -178,5 +191,4 @@ func (e *evictedHandshakes) markSharedSockets(conns []network.ConnectionStats) {
 			conns[j].HandshakeObserved = true
 		}
 	}
-	clear(unobserved)
 }

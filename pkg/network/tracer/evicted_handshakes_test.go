@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/config"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
@@ -223,12 +224,6 @@ func TestMarkSharedSockets(t *testing.T) {
 		assert.True(t, got[2].IsPreexistingTLS(0))
 		assert.True(t, got[3].HandshakeObserved, "sharer of a tagged connection")
 		assert.False(t, got[5].HandshakeObserved, "plain TCP is not a candidate")
-		assert.Empty(t, e.unobserved, "map not cleared")
-
-		// the map is reused
-		again := conns()
-		e.markSharedSockets(again)
-		assert.True(t, again[0].HandshakeObserved)
 	})
 
 	t.Run("classification off", func(t *testing.T) {
@@ -237,5 +232,55 @@ func TestMarkSharedSockets(t *testing.T) {
 		got := conns()
 		e.markSharedSockets(got)
 		assert.True(t, got[5].HandshakeObserved, "plain TCP can be TLS through USM")
+	})
+}
+
+func TestNewEvictedHandshakesForConfig(t *testing.T) {
+	noTLS := func() *config.Config {
+		cfg := config.New()
+		cfg.ProtocolClassificationEnabled = false
+		cfg.ServiceMonitoringEnabled = false
+		return cfg
+	}
+
+	t.Run("no TLS source", func(t *testing.T) {
+		e, err := newEvictedHandshakesForConfig(noTLS())
+		require.NoError(t, err)
+		require.Nil(t, e)
+
+		// the methods accept the nil set
+		c := evictionTestConn(50000, 1, tls.Tags{})
+		e.evicted(&c)
+		e.mark(&c)
+		e.closed(&c)
+		e.prune()
+		e.markSharedSockets([]network.ConnectionStats{c})
+		assert.False(t, c.HandshakeObserved)
+	})
+
+	t.Run("eBPF-less", func(t *testing.T) {
+		cfg := config.New()
+		cfg.EnableEbpfless = true
+		e, err := newEvictedHandshakesForConfig(cfg)
+		require.NoError(t, err)
+		require.Nil(t, e)
+	})
+
+	t.Run("USM TLS without classification", func(t *testing.T) {
+		cfg := noTLS()
+		cfg.ServiceMonitoringEnabled = true
+		cfg.EnableGoTLSSupport = true
+		e, err := newEvictedHandshakesForConfig(cfg)
+		require.NoError(t, err)
+		require.NotNil(t, e)
+		assert.False(t, e.classified)
+	})
+
+	t.Run("USM TLS monitors without USM", func(t *testing.T) {
+		cfg := noTLS()
+		cfg.EnableGoTLSSupport = true
+		e, err := newEvictedHandshakesForConfig(cfg)
+		require.NoError(t, err)
+		require.Nil(t, e)
 	})
 }

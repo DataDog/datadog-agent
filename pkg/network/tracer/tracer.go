@@ -175,8 +175,7 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		}
 	}()
 
-	classified := kprobe.ClassificationSupported(cfg) && !cfg.EnableEbpfless
-	if tr.evictedHandshakes, err = newEvictedHandshakes(max(int(cfg.MaxTrackedConnections), 1), classified); err != nil {
+	if tr.evictedHandshakes, err = newEvictedHandshakesForConfig(cfg); err != nil {
 		return nil, fmt.Errorf("error creating the evicted handshakes set: %w", err)
 	}
 
