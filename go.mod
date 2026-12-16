@@ -502,14 +502,14 @@ require (
 	gopkg.in/zorkian/go-datadog-api.v2 v2.30.0
 	istio.io/api v1.32.1
 	istio.io/client-go v1.32.1
-	k8s.io/api v0.37.3
+	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.3
-	k8s.io/apimachinery v0.37.3
+	k8s.io/apimachinery v0.37.4
 	k8s.io/autoscaler/vertical-pod-autoscaler v1.8.1
 	k8s.io/cli-runtime v0.37.3
-	k8s.io/client-go v0.37.3
-	k8s.io/component-base v0.37.3
-	k8s.io/cri-api v0.37.3
+	k8s.io/client-go v0.37.4
+	k8s.io/component-base v0.37.4
+	k8s.io/cri-api v0.37.4
 	k8s.io/cri-client v0.37.3
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kube-aggregator v0.37.3
@@ -1091,7 +1091,7 @@ require (
 	k8s.io/kms v0.37.3 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/sample-controller v0.37.1 // indirect
-	k8s.io/streaming v0.37.3 // indirect
+	k8s.io/streaming v0.37.4 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
 	mellium.im/sasl v0.3.2 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect

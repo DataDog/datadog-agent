@@ -2645,8 +2645,8 @@
         },
         {
           "importpath": "k8s.io/api",
-          "sha256": "09d6d89afa537d56f50ad6311b25f04f3a694d7f4174a1e98f6782645f62275c",
-          "version": "v0.37.3"
+          "sha256": "98959a74491ae5d6d0c0c669cccb2f5c9bdb0853aca920c1e0199a1ea0298325",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/apiextensions-apiserver",
@@ -2655,8 +2655,8 @@
         },
         {
           "importpath": "k8s.io/apimachinery",
-          "sha256": "2f57e13dca0a0c6ae447007c79f2469bcb0f71560ebb49cfe3393e832389e68e",
-          "version": "v0.37.3"
+          "sha256": "a609573a7a530abfec3d741432ae1cbd725b791d2b5dafe30bd7ec62c8a94cf6",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/autoscaler/vertical-pod-autoscaler",
@@ -2670,18 +2670,18 @@
         },
         {
           "importpath": "k8s.io/client-go",
-          "sha256": "dcd11e43cb1abd9efb12c0c0d84aa8235a8c7f46e6335f71bda1192626d77e59",
-          "version": "v0.37.3"
+          "sha256": "d8bc14be9749b60b97a89456a1b69156f5d6ac1c6d1683478cb0c10affed3ad0",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/component-base",
-          "sha256": "3c81b4ac8a58309eeeee636aa077878cbd415ea55384378e8f07c73a67d03bff",
-          "version": "v0.37.3"
+          "sha256": "d6989349ed0cc44f0691034dc5470cc95504a1bf830223c43028f587aa95f07e",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/cri-api",
-          "sha256": "2bbd129fdb99fc748dacafc9562eaf493258714ae85c5c057e16ff1357180dba",
-          "version": "v0.37.3"
+          "sha256": "25c8b57467006a8fa4faba0c53d8c80a35721987f0758ff476111e889a0cbe42",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/cri-client",
@@ -5505,8 +5505,8 @@
         },
         {
           "importpath": "k8s.io/streaming",
-          "sha256": "f3d16c8033485036ff29b5c438f6976397c3a5af10415583ed6fae6cb81eddb9",
-          "version": "v0.37.3"
+          "sha256": "3e940df830950604bc599d628ef82ac2c0c70a6564c3079d18f9fe5bd34efa40",
+          "version": "v0.37.4"
         },
         {
           "importpath": "kernel.org/pub/linux/libs/security/libcap/psx",
