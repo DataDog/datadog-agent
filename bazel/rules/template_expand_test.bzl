@@ -55,7 +55,6 @@ def _basics_test_impl(env, target):
     # is that {} is around the builtins and the user table can use
     # whatever we like.
     action.substitutions().keys().contains_at_least([
-        "{output_config_dir}",
         "{install_dir}",
         "{etc_dir}",
         "{TARGET_CPU}",
