@@ -32,29 +32,15 @@ eBPF changes).
   `co-re/tracer-fentry.c` defines. Choose the variant per call site, not per object: the kprobe and
   `raw_tracepoint` programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
   `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
-- **A wrong direct load fails at load time, not build time,** sometimes quietly:
-  - Kprobe CO-RE tracer (`tracer.c`): a verifier error is fatal, with no runtime-compiled or prebuilt
-    fallback, so the network tracer doesn't start, including when it's the fentry tracer's fallback.
-  - Fentry tracer: falls back to the kprobe tracer (`allow_kprobe_fallback`, on by default), losing
-    only performance; with the fallback off, the network tracer doesn't start.
-  - `tp_btf/net_dev_queue` (fentry or kprobe CO-RE tracer): reloaded as a raw tracepoint whatever the
-    fallback setting, leaving only a `verifier rejected ... retrying with the raw tracepoint` warning.
-  - SK tracer (`ebpf/c/sk/`, direct loads without `BTF_OR_PROBE_READ`): no fallback; the network
-    tracer doesn't start.
-- **Load the changed tracer on a real kernel.** The kprobe tracer loads by default; for the fentry or
-  SK tracer, set `network_config.enable_fentry` or `network_config.enable_sk_tracer` to `true`, then
-  look for `fentry tracer loaded successfully` or `sk tracer loaded successfully` in the log. Neither
-  the kprobe nor the fentry tracer loads `net_dev_queue` while it shares the eBPF conntracker's NAT
-  map (the default), so when it can reach your change (a shared `*_btf` reader), also set
-  `network_config.share_conntrack_nat_map: false`. Check that `bpftool prog show` lists a `tracing`
-  program named `tp_btf__net__ne` (names are cut to 15 characters) and that the log has no `verifier
-  rejected` warning; without tp_btf support or protocol classification, the raw tracepoint loads
-  instead, with no warning.
-- **Prove the objects you didn't mean to change didn't.** Disassemble (`llvm-objdump -d`) the prebuilt
-  and CO-RE kprobe tracers, the SK tracer and USM before and after, and diff the runtime tracer's
-  flattened `pkg/ebpf/bytecode/build/runtime/tracer.c`. A `tracer-fentry.c`-only change leaves all of
-  them identical; a change to a shared `*_btf` reader changes at most the kprobe CO-RE tracer's
-  `tp_btf/net_dev_queue`. Neutral-looking refactors can still shuffle clang's stack slots and branch
+- **A wrong direct load is caught only at load time, and may be silent.** The fentry tracer falls back
+  to kprobe, and a rejected `tp_btf/net_dev_queue` retries as a raw tracepoint, each leaving only a
+  warning. The kprobe CO-RE and SK tracers fail to start.
+- **Check that the program you changed actually loaded** (`bpftool prog show`), not just that the
+  tracer started. Config decides which programs load (`enabledPrograms` in `fentry/probes.go`,
+  `enabledProbes` in `kprobe/config.go`). For example, `net_dev_queue` doesn't load while the
+  conntracker's NAT map is shared, which is the default.
+- **Prove the objects you didn't mean to change didn't.** Disassemble the network objects before and
+  after (`llvm-objdump -d`). Neutral-looking refactors can still shuffle clang's stack slots and branch
   order.
 
 ## Performance claims
