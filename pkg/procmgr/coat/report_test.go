@@ -92,26 +92,38 @@ func TestReportSetsDaemonServiceStateWhenConnectFails(t *testing.T) {
 }
 
 // The notes are the only thing in the report that tells a reader where to look when a process will
-// not start, so they must not name an artifact this platform never produces. Only the Windows
-// service writes a log file the flare collects: the Unix daemon starts with no log file and its
-// systemd unit sets no StandardOutput, so its lines go to the journal, which the flare cannot read
-// as dd-agent and therefore does not ship.
+// not start, so they must not name an artifact this platform never produces. Windows and Linux
+// write dd-procmgr.log (collected into the flare when the Agent logs to its default directory);
+// Linux systemd hosts also send supervised-process output and fallback lines to the journal.
+// macOS writes no dd-procmgr.log and captures stdout/stderr via launchd to launchd_procmgr.log.
 func TestReportNotesPointAtALogThisPlatformActuallyHas(t *testing.T) {
 	notes := strings.Join(reportNotes(), "\n")
 
 	require.Contains(t, notes, daemonLogLocation(),
 		"the notes must name where the daemon log can be read on this platform")
 
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		assert.Contains(t, notes, "dd-procmgr.log",
 			"the Windows service writes this file and the flare collects it")
-		return
+	case "linux":
+		assert.Contains(t, notes, "dd-procmgr.log",
+			"the Linux daemon writes this file, and the flare collects it when the Agent logs to its default directory")
+		assert.Contains(t, notes, "journalctl",
+			"on systemd hosts the journal carries supervised-process output and any fallback output")
+	case "darwin":
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"nothing writes dd-procmgr.log on macOS, so pointing support at it sends them nowhere")
+		assert.NotContains(t, notes, "journalctl",
+			"macOS has no systemd journal, so pointing support at journalctl sends them nowhere")
+		assert.Contains(t, notes, "launchd_procmgr.log",
+			"launchd captures dd-procmgrd stdout and stderr to launchd_procmgr.log on macOS")
+	default:
+		assert.NotContains(t, notes, "dd-procmgr.log",
+			"nothing writes this file off Linux and Windows, so pointing support at it sends them nowhere")
+		assert.Contains(t, notes, "journalctl",
+			"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
 	}
-
-	assert.NotContains(t, notes, "dd-procmgr.log",
-		"nothing writes this file off Windows, so pointing support at it sends them nowhere")
-	assert.Contains(t, notes, "journalctl",
-		"the daemon logs to stdout and systemd captures it, so the journal is where the reason is")
 }
 
 // dd-procmgrd reports Failed both for a spawn that never produced a process and for a process that

@@ -1,4 +1,5 @@
 diff --git a/BUILD.bazel b/BUILD.bazel
+index 360e100..756278f 100644
 --- a/BUILD.bazel
 +++ b/BUILD.bazel
 @@ -106,6 +106,7 @@ go_config(
@@ -10,6 +11,7 @@ diff --git a/BUILD.bazel b/BUILD.bazel
          "//go/private:stamp": True,
          "//conditions:default": False,
 diff --git a/go/config/BUILD.bazel b/go/config/BUILD.bazel
+index 72c73ee..eafcc2b 100644
 --- a/go/config/BUILD.bazel
 +++ b/go/config/BUILD.bazel
 @@ -103,3 +103,9 @@ bool_flag(
@@ -23,21 +25,23 @@ diff --git a/go/config/BUILD.bazel b/go/config/BUILD.bazel
 +    visibility = ["//visibility:public"],
 +)
 diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
+index 20ba8e4..6035f79 100644
 --- a/go/private/actions/link.bzl
 +++ b/go/private/actions/link.bzl
-@@ -81,7 +81,7 @@ def emit_link(
+@@ -88,7 +88,7 @@ def emit_link(
      # in archives via CGO_LDFLAGS if it's needed.
      extldflags = [f for f in extldflags_from_cc_toolchain(go) if f not in ("-lstdc++", "-lc++", "-static")]
  
 -    if go.coverage_enabled:
 +    if go.coverage_enabled and not (go.standalone_cover_binary and not test_archives):
          extldflags.append("--coverage")
-     gc_linkopts = gc_linkopts + go.mode.gc_linkopts
-     gc_linkopts, extldflags = _extract_extldflags(gc_linkopts, extldflags)
+     if go.mode.linkmode == LINKMODE_C_SHARED and go.mode.goos in ("darwin", "ios"):
+         # The Go linker doesn't pass -install_name, so ld64 would use the
 diff --git a/go/private/context.bzl b/go/private/context.bzl
+index cfa8657..2524fc1 100644
 --- a/go/private/context.bzl
 +++ b/go/private/context.bzl
-@@ -568,6 +568,7 @@ _DEFAULT_GO_CONFIG_INFO = GoConfigInfo(
+@@ -600,6 +600,7 @@ default_go_config_info = GoConfigInfo(
      arm = None,
      pgoprofile = None,
      export_stdlib = False,
@@ -45,7 +49,7 @@ diff --git a/go/private/context.bzl b/go/private/context.bzl
  )
  
  def _cc_runtime_libs_for_mode(mode, cgo_tools):
-@@ -780,6 +781,7 @@ def go_context(ctx, attr = None, include_deprecated_properties = True):
+@@ -813,6 +814,7 @@ def go_context(
          coverage_enabled = ctx.configuration.coverage_enabled,
          coverage_instrumented = ctx.coverage_instrumented(),
          export_stdlib = go_config_info.export_stdlib,
@@ -53,7 +57,7 @@ diff --git a/go/private/context.bzl b/go/private/context.bzl
          env = env,
          # Path mapping can't map the values of environment variables, so we pass GOROOT to the action
          # via an argument instead in builder_args. We need to drop it from the environment to get cache
-@@ -1112,6 +1114,7 @@ def _go_config_impl(ctx):
+@@ -1164,6 +1166,7 @@ def _go_config_impl(ctx):
          arm = ctx.attr.arm,
          pgoprofile = pgoprofile,
          export_stdlib = ctx.attr.export_stdlib[BuildSettingInfo].value,
@@ -61,7 +65,7 @@ diff --git a/go/private/context.bzl b/go/private/context.bzl
      )
      validate_mode(go_config_info)
  
-@@ -1172,6 +1175,10 @@ go_config = rule(
+@@ -1224,6 +1227,10 @@ go_config = rule(
              mandatory = False,
              providers = [BuildSettingInfo],
          ),
@@ -73,14 +77,15 @@ diff --git a/go/private/context.bzl b/go/private/context.bzl
      },
      provides = [GoConfigInfo],
 diff --git a/go/private/rules/binary.bzl b/go/private/rules/binary.bzl
+index 051ed79..94127fa 100644
 --- a/go/private/rules/binary.bzl
 +++ b/go/private/rules/binary.bzl
-@@ -142,7 +142,7 @@ def _go_binary_impl(ctx):
-     generated_srcs = []
+@@ -165,7 +165,7 @@ def _go_binary_impl(ctx):
+     generated_srcs, generated_cover_srcs = [], []
      deps = ctx.attr.deps
  
--    if go.coverage_enabled:
-+    if go.coverage_enabled and not go.standalone_cover_binary:
+-    if _needs_coverage_shim(go, ctx):
++    if not go.standalone_cover_binary and _needs_coverage_shim(go, ctx):
          coverage_shim = ctx.actions.declare_file(ctx.attr.name + "_coverage_shim.go")
          ctx.actions.symlink(
              output = coverage_shim,

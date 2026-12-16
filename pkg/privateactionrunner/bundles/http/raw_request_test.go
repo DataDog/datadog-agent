@@ -445,3 +445,111 @@ func TestRawRequestRejectsInvalidInputs(t *testing.T) {
 		})
 	}
 }
+
+const tokenFormTemplate = "grant_type=refresh_token&client_id={{ client_id }}&client_secret={{ client_secret }}&refresh_token={{ refresh_token }}"
+
+// oauthConnection mirrors the HTTP_PAR_OAUTH2 token connection: Datadog sends the token values
+// URL-encoded, so the runner inserts them in the form as is.
+func oauthConnection(baseURL, template string) *privateconnection.PrivateCredentials {
+	return &privateconnection.PrivateCredentials{
+		Type: privateconnection.TokenAuthType,
+		Tokens: []privateconnection.PrivateCredentialsToken{
+			{Name: "client_id", Value: "client-1"},
+			{Name: "client_secret", Value: "s%2Bcret%26value"},
+			{Name: "refresh_token", Value: "refresh-secret"},
+		},
+		HttpDetails: privateconnection.HttpDetails{
+			BaseURL: baseURL,
+			Body:    privateconnection.HttpDetailsBody{Content: template, ContentType: "application/x-www-form-urlencoded"},
+		},
+	}
+}
+
+func TestRawRequestSendsConnectionBody(t *testing.T) {
+	tokenResponse := `{"access_token":"at","refresh_token":"rt"}`
+	var gotBody, gotContentType string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody, gotContentType = string(body), r.Header.Get("Content-Type")
+		_, _ = w.Write([]byte(tokenResponse))
+	}))
+	defer server.Close()
+	privateKey, err := hpke.DHKEM(ecdh.P256()).GenerateKey()
+	require.NoError(t, err)
+
+	output, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{
+		"method":            "POST",
+		"url":               server.URL + "/oauth/token",
+		"encryptResponseTo": responseKeyInput(privateKey),
+	}, oauthConnection(server.URL, tokenFormTemplate))
+	require.NoError(t, err)
+	assert.Equal(t, "grant_type=refresh_token&client_id=client-1&client_secret=s%2Bcret%26value&refresh_token=refresh-secret", gotBody)
+	assert.Equal(t, "application/x-www-form-urlencoded", gotContentType)
+	sealed, err := base64.StdEncoding.DecodeString(output.EncryptedBody)
+	require.NoError(t, err)
+	assert.NotContains(t, string(sealed), "refresh_token")
+	assert.Equal(t, tokenResponse, openResponse(t, privateKey, output.EncryptedBody))
+}
+
+func TestRawRequestKeepsCallerContentTypeWithConnectionBody(t *testing.T) {
+	var gotContentType string
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		gotContentType = r.Header.Get("Content-Type")
+	}))
+	defer server.Close()
+
+	_, err := runRawRequest(t, []*httptest.Server{server}, map[string]interface{}{
+		"method":  "POST",
+		"url":     server.URL + "/oauth/token",
+		"headers": map[string]interface{}{"Content-Type": []string{"application/x-www-form-urlencoded; charset=utf-8"}},
+	}, oauthConnection(server.URL, tokenFormTemplate))
+	require.NoError(t, err)
+	assert.Equal(t, "application/x-www-form-urlencoded; charset=utf-8", gotContentType)
+}
+
+func TestRawRequestRejectsConnectionBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	}))
+	defer server.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("no request expected")
+	}))
+	defer other.Close()
+	servers := []*httptest.Server{server, other}
+
+	for name, test := range map[string]struct {
+		inputs     map[string]interface{}
+		credential *privateconnection.PrivateCredentials
+		wantErr    string
+	}{
+		"task body": {
+			inputs:     map[string]interface{}{"method": "POST", "url": server.URL + "/oauth/token", "bodyBase64": base64.StdEncoding.EncodeToString([]byte("grant_type=client_credentials"))},
+			credential: oauthConnection(server.URL, tokenFormTemplate),
+			wantErr:    "both the request and the connection set a body",
+		},
+		"no base URL": {
+			inputs:     map[string]interface{}{"method": "POST", "url": server.URL + "/oauth/token"},
+			credential: oauthConnection("", tokenFormTemplate),
+			wantErr:    "requires a base URL",
+		},
+		"other origin": {
+			inputs:     map[string]interface{}{"method": "POST", "url": other.URL + "/oauth/token"},
+			credential: oauthConnection(server.URL, tokenFormTemplate),
+			wantErr:    "only sent to the connection's base URL host",
+		},
+		"invalid template": {
+			inputs:     map[string]interface{}{"method": "POST", "url": server.URL + "/oauth/token"},
+			credential: oauthConnection(server.URL, "client_secret={{ client_secret"),
+			wantErr:    "cannot evaluate variables in the connection body",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := runRawRequest(t, servers, test.inputs, test.credential)
+			require.ErrorContains(t, err, test.wantErr)
+			for _, secret := range []string{test.credential.HttpDetails.Body.Content, "client_secret", "s%2Bcret%26value", "refresh-secret"} {
+				assert.NotContains(t, err.Error(), secret)
+			}
+		})
+	}
+}
