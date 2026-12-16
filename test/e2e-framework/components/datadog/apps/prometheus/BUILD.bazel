@@ -11,6 +11,7 @@ go_library(
     deps = [
         "//test/e2e-framework/common/config",
         "//test/e2e-framework/common/utils",
+        "//test/e2e-framework/common/utils/kubeutils",
         "//test/e2e-framework/components/datadog/apps",
         "//test/e2e-framework/components/ecs",
         "//test/e2e-framework/components/kubernetes",

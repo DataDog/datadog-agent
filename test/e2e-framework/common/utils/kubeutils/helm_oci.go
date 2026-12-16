@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-package utils
+package kubeutils
 
 import (
 	"fmt"
@@ -13,6 +13,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 )
 
 // HelmOCIRepositoryOpts returns the Helm repository options to pull the OCI chart chartRef
@@ -45,13 +46,13 @@ func HelmOCIRepositoryOpts(e config.Env, chartRef string) helm.RepositoryOptsPtr
 
 // imagePullCredential returns the credential of the registry at position index in the
 // comma-separated lists of the imagePull parameters, with the same validation as DockerConfigJSON.
-func imagePullCredential(index int, registries, usernames, passwords string) (ImagePullCredential, error) {
-	credentials, err := ParseImagePullCredentials(registries, usernames, passwords)
+func imagePullCredential(index int, registries, usernames, passwords string) (utils.ImagePullCredential, error) {
+	credentials, err := utils.ParseImagePullCredentials(registries, usernames, passwords)
 	if err != nil {
-		return ImagePullCredential{}, err
+		return utils.ImagePullCredential{}, err
 	}
 	if index < 0 || index >= len(credentials) {
-		return ImagePullCredential{}, fmt.Errorf("no image pull credential for registry %d of %q", index, registries)
+		return utils.ImagePullCredential{}, fmt.Errorf("no image pull credential for registry %d of %q", index, registries)
 	}
 	return credentials[index], nil
 }

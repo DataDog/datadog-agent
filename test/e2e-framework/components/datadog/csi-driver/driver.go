@@ -15,6 +15,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 )
 
 func NewDatadogCSIDriver(e config.Env, kubeProvider *kubernetes.Provider, csiDriverTag string) error {
@@ -36,7 +37,7 @@ func NewDatadogCSIDriver(e config.Env, kubeProvider *kubernetes.Provider, csiDri
 
 	var imgPullSecret *corev1.Secret
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err = utils.NewImagePullSecret(e, CSINamespace, opts...)
+		imgPullSecret, err = kubeutils.NewImagePullSecret(e, CSINamespace, opts...)
 		if err != nil {
 			return err
 		}

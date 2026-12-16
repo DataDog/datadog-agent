@@ -8,6 +8,7 @@ go_library(
         "eniConfig.go",
         "nodeGroups.go",
         "nodesVersion.go",
+        "provider.go",
         "role.go",
     ],
     embedsrcs = ["nodes_versions.json"],

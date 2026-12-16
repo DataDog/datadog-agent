@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	componentskube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 )
@@ -115,7 +116,7 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, opts ...p
 	var imagePullSecrets corev1.LocalObjectReferenceArray
 	etcdImage := "quay.io/coreos/etcd:v3.5.1"
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err := utils.NewImagePullSecret(e, Namespace, opts...)
+		imgPullSecret, err := kubeutils.NewImagePullSecret(e, Namespace, opts...)
 		if err != nil {
 			return nil, err
 		}

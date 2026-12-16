@@ -11,6 +11,7 @@ import (
 	"dario.cat/mergo"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentwithoperatorparams"
 	componentskube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 	"github.com/pulumi/pulumi-kubernetes/sdk/v4/go/kubernetes"
@@ -68,7 +69,7 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, params *a
 	// Create imagePullSecret
 	var imagePullSecret *corev1.Secret
 	if e.ImagePullRegistry() != "" {
-		imagePullSecret, err = utils.NewImagePullSecret(e, params.Namespace, opts...)
+		imagePullSecret, err = kubeutils.NewImagePullSecret(e, params.Namespace, opts...)
 		if err != nil {
 			return nil, err
 		}

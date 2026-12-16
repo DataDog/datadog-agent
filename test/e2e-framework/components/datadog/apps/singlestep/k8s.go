@@ -17,6 +17,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	componentskube "github.com/DataDog/datadog-agent/test/e2e-framework/components/kubernetes"
 )
 
@@ -94,7 +95,7 @@ func Scenario(e config.Env, kubeProvider *kubernetes.Provider, scenarioName stri
 
 		var imagePullSecrets corev1.LocalObjectReferenceArray
 		if e.ImagePullRegistry() != "" {
-			imgPullSecret, err := utils.NewImagePullSecret(e, namespace.Name, o...)
+			imgPullSecret, err := kubeutils.NewImagePullSecret(e, namespace.Name, o...)
 			if err != nil {
 				return nil, fmt.Errorf("could not create image pull secret in namespace %s: %w", namespace.Name, err)
 			}

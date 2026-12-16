@@ -69,6 +69,21 @@ func DockerFullAgentImagePath(e config.Env) string {
 	return dockerAgentFullImagePath(e, "", "", true, false, false, false)
 }
 
+// DockerAgentFullImagePathWithParams resolves the node-agent image with explicit overrides.
+func DockerAgentFullImagePathWithParams(e config.Env, repositoryPath, imageTag string, fullFlavor, fips, jmx, windowsImage bool) string {
+	return dockerAgentFullImagePath(e, repositoryPath, imageTag, fullFlavor, fips, jmx, windowsImage)
+}
+
+// DockerClusterAgentFullImagePathWithParams resolves the cluster-agent image with explicit overrides.
+func DockerClusterAgentFullImagePathWithParams(e config.Env, repositoryPath, imageTag string, fips bool) string {
+	return dockerClusterAgentFullImagePath(e, repositoryPath, imageTag, fips)
+}
+
+// DockerOTelAgentGatewayFullImagePath resolves the OTel agent gateway image with explicit overrides.
+func DockerOTelAgentGatewayFullImagePath(e config.Env, repositoryPath, imageTag string) string {
+	return dockerOTelAgentGatewayFullImagePath(e, repositoryPath, imageTag)
+}
+
 // dockerAgentFullImagePath resolves the node-agent image. Precedence:
 // an explicit imageTag > the environment-level full image path > pipeline+SHA >
 // the environment-level version > latest. That is, a caller asking for a specific

@@ -8,6 +8,7 @@ package istio
 import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/apps"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/resources/helm"
 
@@ -137,7 +138,7 @@ func NewHttpbinServiceInstallation(e config.Env, opts ...pulumi.ResourceOption) 
 
 	var imagePullSecrets corev1.LocalObjectReferenceArray
 	if e.ImagePullRegistry() != "" {
-		imgPullSecret, err := utils.NewImagePullSecret(e, "default", optsWithSA...)
+		imgPullSecret, err := kubeutils.NewImagePullSecret(e, "default", optsWithSA...)
 		if err != nil {
 			return nil, err
 		}

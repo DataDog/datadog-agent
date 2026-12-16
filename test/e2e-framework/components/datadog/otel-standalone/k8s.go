@@ -24,6 +24,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/fakeintake"
@@ -181,7 +182,7 @@ func K8sAppDefinition(e config.Env, kubeProvider *kubernetes.Provider, namespace
 		// Image pull secret (required in CI where images are pulled from internal registry)
 		var imagePullSecrets corev1.LocalObjectReferenceArray
 		if e.ImagePullRegistry() != "" {
-			secret, err := utils.NewImagePullSecret(e, namespace, nsOpts...)
+			secret, err := kubeutils.NewImagePullSecret(e, namespace, nsOpts...)
 			if err != nil {
 				return err
 			}

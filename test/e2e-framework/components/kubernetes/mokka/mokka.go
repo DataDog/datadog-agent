@@ -28,7 +28,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/config"
-	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
+	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils/kubeutils"
 )
 
 // Component is a Mokka installation: the nvml-mock Helm release and either the NVIDIA device
@@ -62,7 +62,7 @@ func NewInstallation(e config.Env, params *Params, kubeProvider *kubernetes.Prov
 		// Let Helm create the namespace: several installations (GPU pools) can share it.
 		CreateNamespace: pulumi.Bool(true),
 		Chart:           pulumi.String(chart),
-		RepositoryOpts:  utils.HelmOCIRepositoryOpts(e, chart),
+		RepositoryOpts:  kubeutils.HelmOCIRepositoryOpts(e, chart),
 		Version:         pulumi.String(params.ChartVersion),
 		Values:          chartValues(params),
 		// The node pods restart containerd and stage the mock driver before becoming ready.

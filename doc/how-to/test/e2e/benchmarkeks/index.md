@@ -133,7 +133,7 @@ The parameters start with `ddagent:baseline` or `ddagent:comparison`, followed b
 | Cluster Agent | `ClusterAgentFullImagePath` | `ClusterAgentVersion` |
 
 /// warning
-Set the Cluster Agent image too: without it, both versions run the same default Cluster Agent image. Without an explicit image, the E2E framework picks one in its usual <<<repo("test/e2e-framework/components/datadog/agent/docker_image.go", "resolution order", match="^func DockerClusterAgentFullImagePath")>>>, which uses the images of the pipeline when `E2E_PIPELINE_ID` and `E2E_COMMIT_SHA` are set.
+Set the Cluster Agent image too: without it, both versions run the same default Cluster Agent image. Without an explicit image, the E2E framework picks one in its usual <<<repo("test/e2e-framework/components/datadog/agent/docker_image.go", "resolution order", match="^func DockerClusterAgentFullImagePath\\(")>>>, which uses the images of the pipeline when `E2E_PIPELINE_ID` and `E2E_COMMIT_SHA` are set.
 ///
 
 The test reads these environment variables, whose defaults are set in <<<repo("test/new-e2e/tests/containers/benchmarkeks_test.go", "the suite", match="defaultBenchmarkPhases +=")>>>:

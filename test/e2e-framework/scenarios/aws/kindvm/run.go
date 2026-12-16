@@ -14,6 +14,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/common/utils"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent/helm"
+	agentoperator "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agent/operator"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/agentwithoperatorparams"
 	csidriver "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/csi-driver"
 	dogstatsdstandalone "github.com/DataDog/datadog-agent/test/e2e-framework/components/datadog/dogstatsd-standalone"
@@ -266,7 +267,7 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 		if params.kaiSchedulerOptions != nil {
 			newOpts = append(newOpts, kubernetesagentparams.WithHelmValues(kaischeduler.AgentHelmValues()))
 			// Older charts silently ignore datadog.kaiScheduler: bump the chart if the default is older.
-			if semver.MustParse(agent.HelmVersion).LessThan(semver.MustParse(kaischeduler.MinDatadogChartVersion)) {
+			if semver.MustParse(helm.HelmVersion).LessThan(semver.MustParse(kaischeduler.MinDatadogChartVersion)) {
 				newOpts = append(newOpts, kubernetesagentparams.WithHelmChartVersion(kaischeduler.MinDatadogChartVersion))
 			}
 		}
@@ -352,7 +353,7 @@ func RunWithEnv(ctx *pulumi.Context, awsEnv resAws.Environment, env outputs.Kube
 				return err
 			}
 		}
-		ddaWithOperatorComp, err := agent.NewDDAWithOperator(&awsEnv, awsEnv.CommonNamer().ResourceName("kind-with-operator"), kubeProvider, params.operatorDDAOptions...)
+		ddaWithOperatorComp, err := agentoperator.NewDDAWithOperator(&awsEnv, awsEnv.CommonNamer().ResourceName("kind-with-operator"), kubeProvider, params.operatorDDAOptions...)
 		if err != nil {
 			return err
 		}
