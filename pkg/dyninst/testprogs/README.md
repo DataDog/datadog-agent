@@ -16,8 +16,8 @@ The Bazel module extension in `deps/dyninst_go_sdks/extension.bzl` validates the
 manifest and declares SDK downloads and the fixture matrix. Exact SDK archive
 filenames and SHA-256 checksums are pinned in `MODULE.bazel.lock` as extension
 facts. Existing facts are reused without fetching Go's release index; adding a
-compiler fetches its metadata once and records the new pins. Commit the lockfile
-changes alongside a matrix update.
+compiler to the manifest fetches its metadata once and records the new pins.
+Commit the lockfile changes alongside a matrix update.
 
 Fixtures are native `go_binary` targets. The matrix selects registered SDKs by
 `@rules_go//go/toolchain:sdk_name` and uses `go_cross_binary` for Linux amd64 and
@@ -64,8 +64,9 @@ Direct Bazel users can build `//pkg/dyninst/testprogs/progs:testprogs_binaries_f
 or a per-program group such as `:testprogs_binaries_simple`. Select an explicit
 compiler list with `--repo_env=DYNINST_GO_TOOLCHAINS=go1.27.3`; omit the flag (or
 supply an empty value) for the defaults. This changes only fixture compilers, not
-the Agent toolchain. Archive pins for explicitly requested versions are cached in
-the lockfile too.
+the Agent toolchain. Only versions listed in `toolchains.json` are pinned in the
+lockfile. Unlisted overrides can resolve and download SDKs without adding their
+pins to the lockfile.
 
 When changing the default matrix, review and add the corresponding golden
 snapshots in `gotype`, `irgen`, `compiler`, `gosym`, and `symdb`. Changes to the
