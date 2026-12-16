@@ -8,3 +8,32 @@ docker_build_agent6_windows2022_core:
     VARIANT: ltsc2022
     TAG_SUFFIX: -6
     WITH_JMX: "false"
+
+# Sign the Windows image from Linux: the signer needs ddsign and a runner
+# identity allowed to sign, which the Windows runners do not have.
+docker_sign_agent6_windows:
+  stage: container_build
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$DATADOG_AGENT_BUILDIMAGES_SUFFIX:$DATADOG_AGENT_BUILDIMAGES
+  # Dedicated runners: their identity is allowed to sign images.
+  tags: ["arch:amd64", "specific:true"]
+  rules:
+    - !reference [.except_mergequeue]
+    - when: on_success
+  needs:
+    - docker_build_agent6_windows2022_core
+  id_tokens:
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
+  script:
+    - |
+      shopt -s nullglob
+      ref_files=(signing/*.ref)
+      if [[ ${#ref_files[@]} -eq 0 ]]; then
+        echo "No image to sign: the build job's signing/*.ref artifact is missing" >&2
+        exit 1
+      fi
+      for ref_file in "${ref_files[@]}"; do
+        ref="$(tr -d '\r\n' < "${ref_file}")"
+        ddsign sign "${ref}"
+      done
+  retry: 2

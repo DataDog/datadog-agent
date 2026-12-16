@@ -77,6 +77,7 @@ deploy_windows_testing*              @DataDog/agent-delivery
 
 # Image build
 docker_build*                        @DataDog/agent-delivery
+docker_sign*                         @DataDog/agent-delivery
 
 # Image scan
 scan_*                               @Datadog/agent-delivery
