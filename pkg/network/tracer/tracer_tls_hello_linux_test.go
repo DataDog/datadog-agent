@@ -200,27 +200,22 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	// replaced them.
 	afterHandshake := func(payloads ...[]byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
-			all := append([][]byte{serverHelloRecord(false)}, payloads...)
-			lens := make([]int, len(all))
-			for i, payload := range all {
-				lens[i] = len(payload)
+			recs := []tlsTestRecord{{data: serverHelloRecord(false)}}
+			for _, payload := range payloads {
+				recs = append(recs, tlsTestRecord{data: payload})
 			}
-			addr, read := startRecordServer(t, lens)
+			addr, done := startExchangeServer(t, recs)
 			serverAddr, err := net.ResolveTCPAddr("tcp", addr)
 			require.NoError(t, err)
 			conn, err := tracertestutil.DialTCP("tcp", addr)
 			require.NoError(t, err)
 			defer tracertestutil.GracefulCloseTCP(conn)
-			for _, payload := range all {
-				_, err = conn.Write(payload)
-				require.NoError(t, err)
-			}
-			for range all {
-				select {
-				case <-read:
-				case <-time.After(3 * time.Second):
-					require.FailNow(t, "the server didn't read every payload")
-				}
+			tracertestutil.SetTestDeadline(conn)
+			require.NoError(t, runExchangeSide(conn, recs, false))
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "the server didn't read every payload")
 			}
 
 			tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
