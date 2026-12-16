@@ -383,14 +383,11 @@ func noImageTag(uint64) string { return "" }
 // its own seen elements, per image tag, and its own last anomaly sent.
 func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 	node := &DNSNode{
-		NodeBase: NewNodeBase(),
 		Requests: []*DNSRequestNode{
 			{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 1}},
 			{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 28}},
 		},
 	}
-	node.RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(300, 0))
-	node.RecordWithTimestamps(2, time.Unix(500, 0), time.Unix(500, 0))
 	node.Requests[0].RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(100, 0))
 	node.Requests[1].RecordWithTimestamps(1, time.Unix(300, 0), time.Unix(300, 0))
 	node.Requests[1].RecordWithTimestamps(2, time.Unix(500, 0), time.Unix(500, 0))
@@ -398,7 +395,9 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
-	decoded := protoDecodeDNSNode(dnsNodeToProto(node, func(id uint64) string { return tags[id] }), func(tag string) uint64 { return ids[tag] })
+	encoded := dnsNodeToProto(node, func(id uint64) string { return tags[id] })
+	assert.Nil(t, encoded.NodeBase, "a DNS node only groups its requests: its node_base is no longer written")
+	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
 	require.Len(t, decoded.Requests, 2)
 	for i, request := range decoded.Requests {
@@ -418,34 +417,38 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 }
 
 // TestDNSRequestDecodeInheritsSeen checks that a DNS request written before requests had a base node holds the seen
-// elements of its DNS node once decoded: a request without them would be evicted at once.
+// elements and the last anomaly sent of the node_base of its DNS node once decoded: a request without them would be
+// evicted at once.
 func TestDNSRequestDecodeInheritsSeen(t *testing.T) {
 	seenAt := time.Unix(1000, 0)
 	node := &DNSNode{
-		NodeBase: NewNodeBase(),
 		Requests: []*DNSRequestNode{{NodeBase: NewNodeBase(), Question: model.DNSQuestion{Name: "replica.redis.local", Type: 1}}},
 	}
-	node.AppendImageTagID(1, seenAt)
-	node.AppendImageTagID(2, seenAt.Add(time.Minute))
-	node.RecordAnomalySent(seenAt.Add(2 * time.Minute))
+	legacy := NewNodeBase()
+	legacy.AppendImageTagID(1, seenAt)
+	legacy.AppendImageTagID(2, seenAt.Add(time.Minute))
+	legacy.RecordAnomalySent(seenAt.Add(2 * time.Minute))
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
-	encoded := dnsNodeToProto(node, func(id uint64) string { return tags[id] })
-	encoded.Requests[0].NodeBase = nil // written before DNS requests had a base node
+	tagOf := func(id uint64) string { return tags[id] }
+	// written before DNS requests had a base node: the seen was on the DNS node
+	encoded := dnsNodeToProto(node, tagOf)
+	encoded.NodeBase = nodeBaseToProto(&legacy, tagOf)
+	encoded.Requests[0].NodeBase = nil
 	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
 	require.Len(t, decoded.Requests, 1)
 	request := decoded.Requests[0]
 	for _, id := range []uint64{1, 2} {
-		firstSeen, lastSeen, ok := decoded.GetSeenTimes(id)
+		firstSeen, lastSeen, ok := legacy.GetSeenTimes(id)
 		require.True(t, ok)
 		requestFirstSeen, requestLastSeen, ok := request.GetSeenTimes(id)
 		require.True(t, ok, "the request is seen with its DNS node for the image tag %s", tags[id])
 		assert.Equal(t, firstSeen, requestFirstSeen)
 		assert.Equal(t, lastSeen, requestLastSeen)
 	}
-	lastAnomalySent, ok := decoded.Requests[0].GetLastAnomalySent()
+	lastAnomalySent, ok := request.GetLastAnomalySent()
 	require.True(t, ok, "the request inherits the last anomaly sent of its DNS node")
 	assert.Equal(t, seenAt.Add(2*time.Minute).UnixNano(), lastAnomalySent.UnixNano())
 }
