@@ -642,7 +642,7 @@ func (g *generator) appendConditionOps(
 		case *ir.ConditionCheckPreserveErrorOp:
 			ops = append(ops, ConditionCheckPreserveErrorOp{})
 		case *ir.ExprLoadAddressOp:
-			ops = appendExprLoadAddress(ops, injectionPC, op)
+			ops = appendExprLoadAddress(ops, injectionPC, op, exprStatusIdxNone)
 		case *ir.ArrayLoopBeginOp:
 			ops = append(ops, ArrayLoopBeginOp{
 				Quantifier:     op.Quantifier,
@@ -806,7 +806,7 @@ func (g *generator) addExpressionHandler(injectionPC uint64, rootType *ir.EventR
 		case *ir.CondLabelOp:
 			ops = append(ops, CondLabelOp{ID: op.ID})
 		case *ir.ExprLoadAddressOp:
-			ops = appendExprLoadAddress(ops, injectionPC, op)
+			ops = appendExprLoadAddress(ops, injectionPC, op, exprIdx)
 		case *ir.ArrayLoopBeginOp:
 			ops = append(ops, ArrayLoopBeginOp{
 				Quantifier:     op.Quantifier,
@@ -1592,14 +1592,15 @@ outer:
 				overlapStart := max(op.Offset, paddedOffset)
 				overlapEnd := min(op.Offset+op.ByteSize, paddedOffset+piece.Size)
 				if overlapStart < overlapEnd {
-					ops, err = appendMemoryLocationAddress(ops, p)
+					ops, err = appendMemoryLocationAddress(ops, p, exprStatusIdx)
 					if err != nil {
 						return nil, err
 					}
 					ops = append(ops, ExprLocationReadOp{
-						Offset:       overlapStart - paddedOffset,
-						Len:          overlapEnd - overlapStart,
-						OutputOffset: overlapStart - op.Offset,
+						Offset:        overlapStart - paddedOffset,
+						Len:           overlapEnd - overlapStart,
+						OutputOffset:  overlapStart - op.Offset,
+						ExprStatusIdx: exprStatusIdx,
 					})
 				}
 			case ir.Addr:
@@ -1652,11 +1653,11 @@ func swissMapOps(op *ir.SwissMapLookupOp, exprStatusIdx uint32) []Op {
 // appendMemoryLocationAddress evaluates the address, not the variable value.
 // Each explicit DW_OP_deref reads one pointer; the caller performs the implicit
 // final memory read (or uses the address directly when taking an address).
-func appendMemoryLocationAddress(ops []Op, p ir.Memory) ([]Op, error) {
+func appendMemoryLocationAddress(ops []Op, p ir.Memory, exprStatusIdx uint32) ([]Op, error) {
 	if p.PointerSize != 4 && p.PointerSize != 8 {
 		return nil, fmt.Errorf("unsupported location pointer size: %d", p.PointerSize)
 	}
-	var init ExprLocationInitOp
+	init := ExprLocationInitOp{ExprStatusIdx: exprStatusIdx}
 	switch base := p.Base.(type) {
 	case ir.Cfa:
 		init.Kind, init.Offset = LocationBaseCfa, uint64(int64(base.CfaOffset))
@@ -1669,7 +1670,7 @@ func appendMemoryLocationAddress(ops []Op, p ir.Memory) ([]Op, error) {
 	}
 	ops = append(ops, init)
 	for range p.DereferenceCount {
-		ops = append(ops, ExprLocationDerefOp{PointerSize: p.PointerSize})
+		ops = append(ops, ExprLocationDerefOp{PointerSize: p.PointerSize, ExprStatusIdx: exprStatusIdx})
 	}
 	return ops, nil
 }
@@ -1687,7 +1688,7 @@ var errUnsupportedAddrLocationOp = errors.New("unsupported addr location op")
 // register-resident value cannot be taken. If the variable is unavailable
 // or not memory-backed, we emit a ReturnOp to leave the expression as absent (same
 // fallback EncodeLocationOp uses).
-func appendExprLoadAddress(ops []Op, pc uint64, op *ir.ExprLoadAddressOp) []Op {
+func appendExprLoadAddress(ops []Op, pc uint64, op *ir.ExprLoadAddressOp, exprStatusIdx uint32) []Op {
 	if op.Variable == nil {
 		return append(ops, ExprLoadAddressOp{
 			LocationKind: ExprAddressInPlace,
@@ -1711,7 +1712,7 @@ func appendExprLoadAddress(ops []Op, pc uint64, op *ir.ExprLoadAddressOp) []Op {
 				PointerBias:  op.PointerBias,
 			})
 		case ir.Memory:
-			addressOps, err := appendMemoryLocationAddress(ops, p)
+			addressOps, err := appendMemoryLocationAddress(ops, p, exprStatusIdx)
 			if err != nil {
 				break
 			}

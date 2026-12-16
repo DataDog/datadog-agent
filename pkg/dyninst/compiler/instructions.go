@@ -72,15 +72,18 @@ func makeInstruction(functionID FunctionID, op Op) codeFragment {
 	case ExprLocationInitOp:
 		bytes := []byte{byte(op.Kind), op.Register}
 		bytes = binary.LittleEndian.AppendUint64(bytes, op.Offset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.ExprStatusIdx)
 		return staticInstruction{opcode: OpcodeExprLocationInit, bytes: bytes}
 
 	case ExprLocationDerefOp:
-		return staticInstruction{opcode: OpcodeExprLocationDeref, bytes: []byte{op.PointerSize}}
+		bytes := binary.LittleEndian.AppendUint32([]byte{op.PointerSize}, op.ExprStatusIdx)
+		return staticInstruction{opcode: OpcodeExprLocationDeref, bytes: bytes}
 
 	case ExprLocationReadOp:
 		bytes := binary.LittleEndian.AppendUint32(nil, op.Offset)
 		bytes = binary.LittleEndian.AppendUint32(bytes, op.Len)
 		bytes = binary.LittleEndian.AppendUint32(bytes, op.OutputOffset)
+		bytes = binary.LittleEndian.AppendUint32(bytes, op.ExprStatusIdx)
 		return staticInstruction{opcode: OpcodeExprLocationRead, bytes: bytes}
 
 	case ExprReadRegisterOp:

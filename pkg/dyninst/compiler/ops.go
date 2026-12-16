@@ -71,11 +71,14 @@ type ExprDereferenceCfaOp struct {
 // These three operations evaluate a DWARF memory location in value_0, separate
 // from the expression output. Pointer reads must not overwrite earlier pieces
 // or use the size/offset of a narrowed field as the pointer width/offset.
+// ExprStatusIdx distinguishes ordinary captures from conditions, which have no
+// status slot (exprStatusIdxNone) and report failures via condition_eval_error.
 type ExprLocationInitOp struct {
 	baseOp
-	Kind     LocationBaseKind
-	Register uint8
-	Offset   uint64 // address for absolute bases; two's-complement shift otherwise
+	Kind          LocationBaseKind
+	Register      uint8
+	Offset        uint64 // address for absolute bases; two's-complement shift otherwise
+	ExprStatusIdx uint32
 }
 
 type LocationBaseKind uint8
@@ -88,14 +91,16 @@ const (
 
 type ExprLocationDerefOp struct {
 	baseOp
-	PointerSize uint8
+	PointerSize   uint8
+	ExprStatusIdx uint32
 }
 
 type ExprLocationReadOp struct {
 	baseOp
-	Offset       uint32
-	Len          uint32
-	OutputOffset uint32
+	Offset        uint32
+	Len           uint32
+	OutputOffset  uint32
+	ExprStatusIdx uint32
 }
 
 type ExprReadRegisterOp struct {

@@ -73,7 +73,7 @@ func TestEncodeLocationDeref(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/ptr%d", tc.name, ptrSize), func(t *testing.T) {
 				v := locationVariable(t, tc.expr, ptrSize)
 				g := generator{}
-				ops, err := g.EncodeLocationOp(150, &ir.LocationOp{Variable: v, Offset: tc.offset, ByteSize: tc.size}, exprStatusIdxNone, nil)
+				ops, err := g.EncodeLocationOp(150, &ir.LocationOp{Variable: v, Offset: tc.offset, ByteSize: tc.size}, 0, nil)
 				require.NoError(t, err)
 				require.Equal(t, tc.want, ops)
 				ops, err = g.EncodeLocationOp(200, &ir.LocationOp{Variable: v, ByteSize: tc.size}, exprStatusIdxNone, nil)
@@ -86,12 +86,45 @@ func TestEncodeLocationDeref(t *testing.T) {
 
 func TestLoadAddressDeref(t *testing.T) {
 	v := locationVariable(t, []byte{0x91, 0x68, 0x06}, 8)
-	ops := appendExprLoadAddress(nil, 150, &ir.ExprLoadAddressOp{Variable: v, Offset: 8, PointerBias: 3})
+	ops := appendExprLoadAddress(nil, 150, &ir.ExprLoadAddressOp{Variable: v, Offset: 8, PointerBias: 3}, 0)
 	require.Equal(t, []Op{
 		ExprLocationInitOp{Kind: LocationBaseCfa, Offset: ^uint64(23)},
 		ExprLocationDerefOp{PointerSize: 8},
 		ExprLoadAddressOp{LocationKind: ExprAddressFromLocation, Offset: 8, PointerBias: 3},
 	}, ops, "taking an address must not perform the implicit final read")
+}
+
+// Every failing memory-location operation must distinguish a capture (including
+// status slot zero) from a condition. This also covers taking an address, which
+// evaluates the pointer chain without a final variable-value read.
+func TestMemoryLocationErrorChannel(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		exprStatusIdx uint32
+	}{
+		{"first capture", 0},
+		{"later capture", 7},
+		{"condition", exprStatusIdxNone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := locationVariable(t, []byte{0x91, 0x68, 0x06}, 8)
+			g := generator{}
+			ops, err := g.EncodeLocationOp(150, &ir.LocationOp{Variable: v, ByteSize: 24}, tc.exprStatusIdx, nil)
+			require.NoError(t, err)
+			init := ExprLocationInitOp{Kind: LocationBaseCfa, Offset: ^uint64(23), ExprStatusIdx: tc.exprStatusIdx}
+			deref := ExprLocationDerefOp{PointerSize: 8, ExprStatusIdx: tc.exprStatusIdx}
+			require.Equal(t, []Op{
+				init,
+				deref,
+				ExprLocationReadOp{Len: 24, ExprStatusIdx: tc.exprStatusIdx},
+			}, ops)
+			require.Equal(t, []Op{
+				init,
+				deref,
+				ExprLoadAddressOp{LocationKind: ExprAddressFromLocation},
+			}, appendExprLoadAddress(nil, 150, &ir.ExprLoadAddressOp{Variable: v}, tc.exprStatusIdx))
+		})
+	}
 }
 
 func TestLocationInstructionEncoding(t *testing.T) {
@@ -100,11 +133,15 @@ func TestLocationInstructionEncoding(t *testing.T) {
 		opcode Opcode
 		bytes  []byte
 	}{
-		{ExprLocationInitOp{Kind: LocationBaseRegister, Register: 3, Offset: ^uint64(7)}, OpcodeExprLocationInit, []byte{1, 3, 0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}},
-		{ExprLocationDerefOp{PointerSize: 8}, OpcodeExprLocationDeref, []byte{8}},
-		{ExprLocationDerefOp{PointerSize: 4}, OpcodeExprLocationDeref, []byte{4}},
+		{ExprLocationInitOp{Kind: LocationBaseRegister, Register: 3, Offset: ^uint64(7)}, OpcodeExprLocationInit, []byte{1, 3, 0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}},
+		{ExprLocationInitOp{ExprStatusIdx: exprStatusIdxNone}, OpcodeExprLocationInit, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff}},
+		{ExprLocationDerefOp{PointerSize: 8}, OpcodeExprLocationDeref, []byte{8, 0, 0, 0, 0}},
+		{ExprLocationDerefOp{PointerSize: 4}, OpcodeExprLocationDeref, []byte{4, 0, 0, 0, 0}},
+		{ExprLocationDerefOp{PointerSize: 8, ExprStatusIdx: exprStatusIdxNone}, OpcodeExprLocationDeref, []byte{8, 0xff, 0xff, 0xff, 0xff}},
 		{ExprLoadAddressOp{LocationKind: ExprAddressFromLocation, Offset: 8, PointerBias: 3}, OpcodeExprLoadAddress, []byte{3, 8, 0, 0, 0, 3, 0, 0, 0}},
-		{ExprLocationReadOp{Offset: 0x102, Len: 24, OutputOffset: 8}, OpcodeExprLocationRead, []byte{2, 1, 0, 0, 24, 0, 0, 0, 8, 0, 0, 0}},
+		{ExprLocationReadOp{Offset: 0x102, Len: 24, OutputOffset: 8}, OpcodeExprLocationRead, []byte{2, 1, 0, 0, 24, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0}},
+		{ExprLocationReadOp{Len: 8, ExprStatusIdx: exprStatusIdxNone}, OpcodeExprLocationRead, []byte{0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff}},
+		{ExprLocationReadOp{Len: 8, ExprStatusIdx: 0x01020304}, OpcodeExprLocationRead, []byte{0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 4, 3, 2, 1}},
 	} {
 		inst, ok := makeInstruction(nil, tc.op).(staticInstruction)
 		require.True(t, ok)
