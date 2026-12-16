@@ -35,3 +35,15 @@ func TestProfileRatesFollowTheConfig(t *testing.T) {
 	assert.Equal(t, 7, profiling.GetMutexProfileFraction())
 	assert.Equal(t, 11, profiling.GetBlockProfileRate())
 }
+
+// Set applies the config's resulting value, so a value written by a higher-priority source still wins.
+func TestProfileRateSetAppliesTheConfigValue(t *testing.T) {
+	previous := profiling.GetMutexProfileFraction()
+	t.Cleanup(func() { profiling.SetMutexProfileFraction(previous) })
+	cfg := configcomp.NewMock(t)
+	cfg.Set("internal_profiling.mutex_profile_fraction", 9, model.SourceCLI)
+
+	_ = NewRuntimeMutexProfileFraction().Set(cfg, 5, model.SourceLocalConfigProcess)
+
+	assert.Equal(t, 9, profiling.GetMutexProfileFraction())
+}

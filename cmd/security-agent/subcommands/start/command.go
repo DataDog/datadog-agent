@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -429,6 +430,10 @@ func setupInternalProfiling(config config.Component) error {
 	return nil
 }
 
+// profilingMu serializes starting and stopping the process-wide profiler, so the last config value written is the one
+// applied whichever source wrote it.
+var profilingMu sync.Mutex
+
 // profilingRuntimeSetting toggles the security-agent internal profiler at runtime. It reuses
 // buildProfilingSettings so the runtime configuration matches the boot-time path exactly, rather
 // than going through the generic ProfilingRuntimeSetting which reads a different set of config keys.
@@ -459,7 +464,10 @@ func (s profilingRuntimeSetting) Set(config config.Component, v interface{}, sou
 		return fmt.Errorf("unsupported type for internal_profiling runtime setting: %w", err)
 	}
 
-	if err := s.apply(config, enable); err != nil {
+	profilingMu.Lock()
+	err = s.apply(config, enable)
+	profilingMu.Unlock()
+	if err != nil {
 		return err
 	}
 	config.Set(secAgentKey("internal_profiling.enabled"), enable, source)
@@ -472,6 +480,8 @@ func (s profilingRuntimeSetting) OnConfigUpdate(config config.Component, setting
 	if setting != secAgentKey("internal_profiling.enabled") {
 		return
 	}
+	profilingMu.Lock()
+	defer profilingMu.Unlock()
 	if err := s.apply(config, config.GetBool(setting)); err != nil {
 		pkglog.Warnf("Unable to start internal profiling: %v", err)
 	}

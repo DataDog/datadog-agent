@@ -264,12 +264,19 @@ func applyDatadogConfig(c *config.AgentConfig, core corecompcfg.Component) error
 		if err != nil {
 			return fmt.Errorf("cannot construct MRF endpoint: %s", err)
 		}
-		c.MRFFailoverAPMDefault = core.GetBool("multi_region_failover.failover_apm")
+		// Subscribe before reconciling so an update streamed in between isn't missed.
+		var failoverMu sync.Mutex
+		reconcileFailover := func() {
+			failoverMu.Lock()
+			defer failoverMu.Unlock()
+			c.SetMRFFailoverAPMDefault(core.GetBool("multi_region_failover.failover_apm"))
+		}
 		core.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
 			if setting == "multi_region_failover.failover_apm" {
-				c.SetMRFFailoverAPMDefault(core.GetBool(setting))
+				reconcileFailover()
 			}
 		})
+		reconcileFailover()
 
 		c.Endpoints = append(c.Endpoints, &config.Endpoint{
 			Host:   mrfURL,

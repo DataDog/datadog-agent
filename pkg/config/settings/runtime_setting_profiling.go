@@ -76,7 +76,10 @@ func (l *ProfilingRuntimeSetting) Set(config config.Component, v interface{}, so
 		return fmt.Errorf("Unsupported type for profile runtime setting: %v", err)
 	}
 
-	if err := l.apply(config, profile); err == nil {
+	profilingMu.Lock()
+	err = l.apply(config, profile)
+	profilingMu.Unlock()
+	if err == nil {
 		config.Set(l.enabledKey(), profile, source)
 	}
 
@@ -88,6 +91,8 @@ func (l *ProfilingRuntimeSetting) OnConfigUpdate(config config.Component, settin
 	if setting != l.enabledKey() {
 		return
 	}
+	profilingMu.Lock()
+	defer profilingMu.Unlock()
 	if err := l.apply(config, config.GetBool(setting)); err != nil {
 		log.Warnf("Unable to start internal profiling: %v", err)
 	}

@@ -7,9 +7,14 @@ package settings
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
 )
+
+// profilingMu serializes applying the process-wide profiling state, so the last config value written is the one
+// applied whichever source wrote it.
+var profilingMu sync.Mutex
 
 func checkProfilingNeedsRestart(old, new int) error {
 	if old == 0 && new != 0 && profiling.IsRunning() {
