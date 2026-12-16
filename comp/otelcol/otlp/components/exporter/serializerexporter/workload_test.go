@@ -33,6 +33,7 @@ func clearWorkloadIdentityEnv(t *testing.T) {
 		websiteOwnerNameEnvVar,
 		websiteResourceGroupEnvVar,
 		functionsWorkerRuntimeEnvVar,
+		functionsExtensionVersionEnvVar,
 		cloudRunServiceEnvVar,
 		cloudRunFunctionTargetEnvVar,
 	} {
@@ -153,6 +154,23 @@ func TestDetectWorkloadIdentity_AzureFunctions(t *testing.T) {
 	require.NotNil(t, wi.azureAppService)
 	assert.True(t, wi.azureAppService.isFunction)
 	assert.Equal(t, "my-func", wi.azureAppService.name)
+}
+
+// On the Flex Consumption plan FUNCTIONS_WORKER_RUNTIME is deprecated, so a
+// function app may only have the platform-managed FUNCTIONS_EXTENSION_VERSION.
+func TestDetectWorkloadIdentity_AzureFunctionsFlexConsumption(t *testing.T) {
+	clearWorkloadIdentityEnv(t)
+
+	t.Setenv(websiteSiteNameEnvVar, "my-flex-func")
+	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
+	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
+	t.Setenv(functionsExtensionVersionEnvVar, "~4")
+
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
+
+	require.NotNil(t, wi.azureAppService)
+	assert.True(t, wi.azureAppService.isFunction)
 }
 
 // The platform doesn't always set WEBSITE_OWNER_NAME and WEBSITE_RESOURCE_GROUP,

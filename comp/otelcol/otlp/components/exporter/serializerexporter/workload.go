@@ -32,16 +32,23 @@ const (
 	awsExecutionEnvEnvVar = "AWS_EXECUTION_ENV"
 )
 
-// Azure App Service env var names. The App Service platform sets them for web
-// apps and function apps alike; FUNCTIONS_WORKER_RUNTIME is set only for
-// function apps. They mirror pkg/trace/traceutil/azure.go and
-// cmd/serverless-init/cloudservice/appservice.go, redeclared locally for the
-// same module-boundary reason as the Container Apps names above.
+// Azure App Service env var names. The App Service platform sets the WEBSITE_*
+// ones for web apps and function apps alike. They mirror
+// pkg/trace/traceutil/azure.go and cmd/serverless-init/cloudservice/appservice.go,
+// redeclared locally for the same module-boundary reason as the Container Apps
+// names above.
+//
+// A function app is one with FUNCTIONS_WORKER_RUNTIME or
+// FUNCTIONS_EXTENSION_VERSION set, the same check as the OTel azurefunctions
+// resource detector. FUNCTIONS_WORKER_RUNTIME alone isn't enough: the Flex
+// Consumption plan deprecates it in favor of functionAppConfig.runtime, while
+// FUNCTIONS_EXTENSION_VERSION is managed by the platform there.
 const (
-	websiteSiteNameEnvVar        = "WEBSITE_SITE_NAME"
-	websiteOwnerNameEnvVar       = "WEBSITE_OWNER_NAME"
-	websiteResourceGroupEnvVar   = "WEBSITE_RESOURCE_GROUP"
-	functionsWorkerRuntimeEnvVar = "FUNCTIONS_WORKER_RUNTIME"
+	websiteSiteNameEnvVar           = "WEBSITE_SITE_NAME"
+	websiteOwnerNameEnvVar          = "WEBSITE_OWNER_NAME"
+	websiteResourceGroupEnvVar      = "WEBSITE_RESOURCE_GROUP"
+	functionsWorkerRuntimeEnvVar    = "FUNCTIONS_WORKER_RUNTIME"
+	functionsExtensionVersionEnvVar = "FUNCTIONS_EXTENSION_VERSION"
 )
 
 // Cloud Run env var names, mirroring cmd/serverless-init/cloudservice/cloudrun.go.
@@ -264,7 +271,7 @@ func detectAzureAppServiceIdentity() *azureAppServiceIdentity {
 	if resourceGroup == "" {
 		resourceGroup = os.Getenv(azureResourceGroupEnvVar)
 	}
-	_, isFunction := os.LookupEnv(functionsWorkerRuntimeEnvVar)
+	isFunction := os.Getenv(functionsWorkerRuntimeEnvVar) != "" || os.Getenv(functionsExtensionVersionEnvVar) != ""
 	return &azureAppServiceIdentity{
 		isFunction:     isFunction,
 		name:           os.Getenv(websiteSiteNameEnvVar),
