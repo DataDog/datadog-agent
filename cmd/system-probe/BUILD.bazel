@@ -144,8 +144,7 @@ check_elf_test(
 )
 
 # Native macOS system-probe tests: every package with darwin-only test files.
-# Manual so `bazel test //...` does not run these twice. Kept in sync by
-# tasks/unit_tests/system_probe_tests.py.
+# Manual so `bazel test //...` does not run these twice.
 #   bazel test //cmd/system-probe:macos_tests
 test_suite(
     name = "macos_tests",

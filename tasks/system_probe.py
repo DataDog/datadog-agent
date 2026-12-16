@@ -333,10 +333,6 @@ def get_sysprobe_test_buildtags(is_windows, bundle_ebpf):
 
 
 _GO_DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
-_BUILD_EXPR_TOKEN_RE = re.compile(r"\s*(?:(&&|\|\||[()!])|([A-Za-z0-9_.-]+))")
-_DARWIN_TEST_FILE_RE = re.compile(
-    r"_darwin(?:_(?:386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm))?_test\.go$"
-)
 _GO_TEST_BINARY_FLAGS = frozenset(
     {
         "bench",
@@ -370,77 +366,6 @@ _GO_TEST_BINARY_FLAGS = frozenset(
         "v",
     }
 )
-
-
-def _has_positive_darwin_tag(expr: str) -> bool:
-    tokens = [m.group(1) or m.group(2) for m in _BUILD_EXPR_TOKEN_RE.finditer(expr)]
-    pos = 0
-
-    def parse_or(negated: bool) -> bool:
-        nonlocal pos
-        found = parse_and(negated)
-        while pos < len(tokens) and tokens[pos] == "||":
-            pos += 1
-            found = parse_and(negated) or found
-        return found
-
-    def parse_and(negated: bool) -> bool:
-        nonlocal pos
-        found = parse_unary(negated)
-        while pos < len(tokens) and tokens[pos] == "&&":
-            pos += 1
-            found = parse_unary(negated) or found
-        return found
-
-    def parse_unary(negated: bool) -> bool:
-        nonlocal pos
-        if pos >= len(tokens):
-            return False
-        tok = tokens[pos]
-        if tok == "!":
-            pos += 1
-            return parse_unary(not negated)
-        if tok == "(":
-            pos += 1
-            found = parse_or(negated)
-            if pos < len(tokens) and tokens[pos] == ")":
-                pos += 1
-            return found
-        pos += 1
-        return tok == "darwin" and not negated
-
-    return parse_or(False)
-
-
-def _has_darwin_build_constraint(path: Path) -> bool:
-    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        stripped = line.strip()
-        if stripped.startswith("package "):
-            return False
-        if stripped.startswith("//go:build"):
-            return _has_positive_darwin_tag(stripped[len("//go:build") :])
-    return False
-
-
-def darwin_test_packages(root: Path) -> list[str]:
-    """Return Gazelle Bazel test labels for system-probe packages with Darwin-specific tests."""
-    scan_roots = ["cmd/system-probe", "pkg/system-probe"]
-    for entry in TEST_PACKAGES_LIST:
-        rel = entry.removeprefix("./").removesuffix("/...").rstrip("/")
-        if rel not in scan_roots:
-            scan_roots.append(rel)
-
-    packages: set[str] = set()
-    for rel_root in scan_roots:
-        base_dir = root / rel_root
-        if not base_dir.is_dir():
-            continue
-        for test_file in base_dir.rglob("*_test.go"):
-            if _DARWIN_TEST_FILE_RE.search(test_file.name) or _has_darwin_build_constraint(test_file):
-                pkg_dir = test_file.parent.relative_to(root).as_posix()
-                packages.add(f"//{pkg_dir}:{test_file.parent.name}_test")
-
-    return sorted(packages)
 
 
 def _go_duration_seconds(value: str) -> int:
@@ -522,70 +447,6 @@ def _test_macos(
     bazel("test", *bazel_flags, *targets)
 
 
-def _test_on_kmt(
-    ctx: Context,
-    kmt_vms: str | None,
-    alien_vms: str | None,
-    packages: str | None,
-    bundle_ebpf: bool,
-    output_path: str | None,
-    skip_object_files: bool,
-    run: str | None,
-    failfast: bool,
-    timeout: str | None,
-    extra_arguments: str,
-    bazel_args: str,
-    functional: bool,
-) -> None:
-    if kmt_vms is not None and alien_vms is not None:
-        raise Exit(code=1, message="--kmt-vms and --alien-vms are mutually exclusive")
-    if kmt_vms is not None:
-        kmt_vms = kmt_vms.strip()
-        if not kmt_vms:
-            raise Exit(code=1, message="--kmt-vms cannot be empty")
-    if alien_vms is not None:
-        alien_vms = alien_vms.strip()
-        if not alien_vms:
-            raise Exit(code=1, message="--alien-vms cannot be empty")
-    if output_path:
-        raise Exit(code=1, message="--output-path cannot be used with --kmt-vms/--alien-vms")
-    if bundle_ebpf:
-        raise Exit(code=1, message="--bundle-ebpf cannot be used with --kmt-vms/--alien-vms")
-    if skip_object_files:
-        raise Exit(code=1, message="--skip-object-files cannot be used with --kmt-vms/--alien-vms")
-    if functional:
-        raise Exit(code=1, message="--functional cannot be used with --kmt-vms/--alien-vms")
-    if bazel_args:
-        raise Exit(code=1, message="--bazel-args cannot be used with --kmt-vms/--alien-vms")
-
-    kmt_packages: str | None = None
-    if packages is not None:
-        pkg_list = packages.split()
-        if not pkg_list:
-            raise Exit(code=1, message="--packages cannot be empty")
-        kmt_packages = ",".join(pkg_list)
-
-    extra = _test_binary_flags(extra_arguments)
-    if failfast:
-        extra.append("-test.failfast")
-    if timeout is not None:
-        normalized_timeout = timeout.strip()
-        _go_duration_seconds(normalized_timeout)
-        extra.append(f"-test.timeout={normalized_timeout}")
-
-    from tasks import kmt  # tasks/kmt.py imports tasks.system_probe at module level
-
-    kmt.test(
-        ctx,
-        component="system-probe",
-        vms=kmt_vms,
-        alien_vms=alien_vms,
-        packages=kmt_packages,
-        run=run,
-        test_extra_arguments=" ".join(extra) or None,
-    )
-
-
 @task(
     help={
         "packages": "Space-separated Go packages to test (defaults to macOS native suite on macOS, TEST_PACKAGES elsewhere).",
@@ -595,11 +456,9 @@ def _test_on_kmt(
         "run": "Regular expression selecting tests to run.",
         "failfast": "Stop after the first test failure.",
         "timeout": "Go duration timeout for tests (for example '5m' or '1h30m').",
-        "extra_arguments": "Additional Go test flags (for example '-short -count=1'). Note: the KMT test runner splits extra arguments on spaces.",
+        "extra_arguments": "Additional Go test flags (for example '-short -count=1').",
         "bazel_args": "Additional flags passed directly to `bazel test` (macOS only).",
         "functional": "Enable live nstat functional tests via RUN_NSTAT_FUNCTIONAL_TEST=1 (macOS only).",
-        "kmt_vms": "Delegate Linux eBPF tests to `kmt.test` on these KMT VMs (mutually exclusive with --alien-vms). Requires Docker, a one-time `dda inv -e kmt.init`, and a running KMT stack.",
-        "alien_vms": "Delegate Linux eBPF tests to `kmt.test` using this alien VM profile JSON (mutually exclusive with --kmt-vms).",
     }
 )
 def test(
@@ -614,33 +473,13 @@ def test(
     extra_arguments="",
     bazel_args="",
     functional=False,
-    kmt_vms=None,
-    alien_vms=None,
 ):
     """
     Run tests on system-probe packages (native Bazel suite on macOS; eBPF/Windows go test elsewhere).
-    Pass --kmt-vms or --alien-vms to delegate Linux eBPF tests to `kmt.test`.
     If skip_object_files is set to True, this won't rebuild object files.
     If output_path is set, we run `go test` with the flags `-c -o output_path`, which *compiles* the test suite
     into a single binary. This artifact is meant to be used in conjunction with e2e tests.
     """
-    if kmt_vms is not None or alien_vms is not None:
-        _test_on_kmt(
-            ctx=ctx,
-            kmt_vms=kmt_vms,
-            alien_vms=alien_vms,
-            packages=packages,
-            bundle_ebpf=bundle_ebpf,
-            output_path=output_path,
-            skip_object_files=skip_object_files,
-            run=run,
-            failfast=failfast,
-            timeout=timeout,
-            extra_arguments=extra_arguments,
-            bazel_args=bazel_args,
-            functional=functional,
-        )
-        return
 
     if is_macos:
         _test_macos(

@@ -28,8 +28,6 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
    dda inv -e kmt.gen-config --vms=ubuntu_22.04-local-distro
    dda inv -e kmt.launch-stack
    dda inv -e kmt.test --vms=ubuntu_22.04-local-distro --packages=./pkg/network/tracer --run=TestName
-   # Equivalent via system-probe.test (also accepts --alien-vms=<profile.json>):
-   dda inv -e system-probe.test --kmt-vms=ubuntu_22.04-local-distro --packages=./pkg/network/tracer --run=TestName
    dda inv -e kmt.destroy-stack                       # when done
    ```
 
