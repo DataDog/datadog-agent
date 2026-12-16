@@ -45,32 +45,38 @@ static __always_inline tls_info_t* __get_tls_enhanced_tags(conn_tuple_t* normali
 // Returns the TLS tags for an already-normalized tuple, creating an empty entry if there isn't one.
 // There's deliberately no wrapper that normalizes the tuple: it would be unused, which fails runtime compilation
 // against kernel headers whose `inline` doesn't imply __maybe_unused (e.g. CentOS 7's 3.10).
-static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
-    tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-    if (!tags) {
+static __always_inline tls_info_wrapper_t* __get_or_create_tls_enhanced_tags_wrapper(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_tls_enhanced_tags_wrapper(normalized_tup);
+    if (!wrapper) {
         tls_info_wrapper_t empty_tags_wrapper = {};
         empty_tags_wrapper.updated = bpf_ktime_get_ns();
 
         bpf_map_update_with_telemetry(tls_enhanced_tags, normalized_tup, &empty_tags_wrapper, BPF_ANY);
-        tls_info_wrapper_t *wrapper_ptr = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
-        if (!wrapper_ptr) {
-            return NULL;
-        }
-        tags = &wrapper_ptr->info;
+        wrapper = bpf_map_lookup_elem(&tls_enhanced_tags, normalized_tup);
     }
-    return tags;
+    return wrapper;
+}
+
+// Like __get_or_create_tls_enhanced_tags_wrapper, returning only the tags.
+static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_t *normalized_tup) {
+    tls_info_wrapper_t *wrapper = __get_or_create_tls_enhanced_tags_wrapper(normalized_tup);
+    return wrapper ? &wrapper->info : NULL;
 }
 
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
 // The version, cipher suite and key exchange group come from a ServerHello, so they are filled only when `that` has
 // none from another ServerHello: a view of another handshake, such as that of a tuple that saw no ClientHello, must not
-// give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is recorded only before a ServerHello, so it is
-// filled only while `this` has no ServerHello tags: an alert after them is from another handshake.
+// give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is filled under the same condition, and an alert
+// from a view without ServerHello tags only while `this` has none either: such a view's alert came before any
+// ServerHello, so it is from another handshake when `this` has one. A view with the connection's ServerHello tags
+// gives its alert even after them, as parse_tls_alert also records an alert sent after the ServerHello.
 static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
     if (!this || !that) {
         return;
     }
 
+    const bool this_server_hello = this->cipher_suite != 0 || this->chosen_version != 0;
+    const bool that_server_hello = that->cipher_suite != 0 || that->chosen_version != 0;
     const bool other_server_hello =
         (this->cipher_suite != 0 && that->cipher_suite != 0 && this->cipher_suite != that->cipher_suite) ||
         (this->chosen_version != 0 && that->chosen_version != 0 && this->chosen_version != that->chosen_version);
@@ -84,14 +90,16 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         if (this->key_exchange_group == 0) {
             this->key_exchange_group = that->key_exchange_group;
         }
-    }
-
-    if (this->alert_description == 0 && this->cipher_suite == 0 && this->chosen_version == 0) {
-        this->alert_description = that->alert_description;
+        if (this->alert_description == 0 && (that_server_hello || !this_server_hello)) {
+            this->alert_description = that->alert_description;
+        }
     }
 
     // Merge offered_versions bitmask
     this->offered_versions |= that->offered_versions;
+
+    // Merge offered_pq_groups bitmask
+    this->offered_pq_groups |= that->offered_pq_groups;
 }
 
 // take_tls_tags updates the connection's TLS tags from a tuple's view of a handshake. A view of a handshake the
@@ -263,11 +271,12 @@ static __always_inline void update_conn_stats(conn_tuple_t *t, size_t sent_bytes
     __u32 packets_out, __u32 packets_in, packet_count_increment_t segs_type, struct sock *sk) {
     conn_stats_ts_t *val = NULL;
     val = get_conn_stats(t, sk);
+    // The 4.4 verifier marks only the checked register as non-null, not a copy taken before the check, so make the
+    // compiler check the register it keeps and take its copies of val after the check.
+    barrier_var(val);
     if (!val) {
         return;
     }
-    // The 4.4 verifier marks only the checked register as non-null, not a copy spilled before the check, so make the
-    // compiler take its copies of val after the check.
     barrier_var(val);
 
     SSL_report_cert(val);

@@ -372,6 +372,10 @@ entries:
   function: macosAWSProvisioner
   status: debt
   reason: Shared by TestMacosInstallScript and TestMacosInstallScriptUpgradeFromStable, which fetch the macOS install script from install.datadoghq.com or the dd-agent-macostesting bucket, and the released Agent .dmg the upgrade installs first; should use a QA-account mirror.
+- file: test/new-e2e/tests/agent-data-plane/macos-startup/adp_macos_startup_test.go
+  function: macosProvisioner
+  status: debt
+  reason: Used by TestADPStartupMacOSSuite, which installs the pipeline .dmg with the macOS install script from the dd-agent-macostesting bucket, as TestMacosInstallScript does; should use a QA-account mirror.
 - file: test/new-e2e/tests/agent-platform/tests/package_signing_test.go
   function: TestPackageSigningComponent
   status: debt
