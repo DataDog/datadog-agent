@@ -299,6 +299,9 @@ func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 		d.pendingOrder = append(d.pendingOrder, pendingSlot{hk: hk, gen: pb.gen})
 	}
 	if len(pb.events) >= d.cfg.MaxPendingPerHandle {
+		d.dropAgedPendingLocked(pb, hdr.TsNs)
+	}
+	if len(pb.events) >= d.cfg.MaxPendingPerHandle {
 		// Likely non-HBONE control plane traffic (e.g., istiod:15012); stop buffering.
 		d.stats.UnboundDropped++
 		return
@@ -316,6 +319,20 @@ func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 		}
 		d.pendingOrder = kept
 	}
+}
+
+// dropAgedPendingLocked frees slots held by records too old to replay at a BIND at tsNs,
+// so an earlier connection whose close was lost cannot fill the cap.
+func (d *Decoder) dropAgedPendingLocked(pb *pendingBuf, tsNs uint64) {
+	kept := pb.events[:0]
+	for _, bev := range pb.events {
+		if bev.hdr.TsNs+uint64(d.cfg.MaxPendingAge) < tsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
+		kept = append(kept, bev)
+	}
+	pb.events = kept
 }
 
 func (d *Decoder) livePendingSlot(slot pendingSlot) bool {

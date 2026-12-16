@@ -62,7 +62,10 @@ dd_agent_go_test(
         "types_drift_test.go",
         "types_test.go",
     ],
-    data = ["//pkg/network/ebpf/c/mesh:types.h"],
+    data = [
+        "types.go",
+        "//pkg/network/ebpf/c/mesh:types.h",
+    ],
     embed = [":mesh"],
     gotags_sets = [["bpf"]],
     deps = [
