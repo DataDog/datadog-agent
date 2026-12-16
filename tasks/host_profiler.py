@@ -125,12 +125,13 @@ def publish(ctx, internal=False, devtest=False, git_ref=""):
     from tasks.libs.pipeline.tools import trigger_agent_pipeline
 
     # Read by the rules of publish_internal_container_image-host_profiler_standalone and dev_deploy-host-profiler-devtest.
-    # SKIP_WINDOWS avoids creating unrelated Windows jobs when branch changes touch cross-cutting or CI files.
-    variables = {"SKIP_WINDOWS": "true"}
+    variables = {}
     if internal or not devtest:
         variables["PUBLISH_HOST_PROFILER_INTERNAL"] = "true"
     if devtest:
         variables["DEPLOY_HOST_PROFILER_DEVTEST"] = "true"
+    # Windows jobs are irrelevant to this Linux-only image, even when the branch touches Windows or Bazel paths.
+    variables["SKIP_WINDOWS"] = "true"
 
     ref = git_ref or get_current_branch(ctx)
     pipeline = trigger_agent_pipeline(get_gitlab_repo(), ref, "dev", variables=variables)
