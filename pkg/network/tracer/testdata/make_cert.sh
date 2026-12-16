@@ -119,16 +119,16 @@ rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf
 # certificates the server serializes after its own: late-v1.der is the v1 certificate of the
 # parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-gentime.der
 # has a GeneralizedTime notAfter, which the parser rejects, late-deep-leaf.der is the leaf of
-# deep-chain.crt, and late-chain-leaf.der and late-chain-int.der are the first two certificates of
-# noroot-chain.crt
+# deep-chain.crt, and late-chain-leaf.der and late-chain-int.der are the second leaf and the
+# intermediate of two-leaf-chain.crt, which no case uses as its server's leaf
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout late.key -subj "/CN=late.example" -out late.csr
 printf "subjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n" > late.ext
 openssl x509 -req -in late.csr -key late.key -set_serial 0x1010 -sha256 -not_before 20260101000000Z \
   -not_after 20510101000000Z -extfile late.ext -outform DER -out late-gentime.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/v1.der late-v1.der
 openssl x509 -in deep-chain.crt -outform DER -out late-deep-leaf.der
-openssl crl2pkcs7 -nocrl -certfile noroot-chain.crt | openssl pkcs7 -print_certs > noroot-chain.pem
-awk '/BEGIN/{c++} c==1' noroot-chain.pem | openssl x509 -outform DER -out late-chain-leaf.der
-awk '/BEGIN/{c++} c==2' noroot-chain.pem | openssl x509 -outform DER -out late-chain-int.der
-rm noroot-chain.pem
+openssl crl2pkcs7 -nocrl -certfile two-leaf-chain.crt | openssl pkcs7 -print_certs > two-leaf-chain.pem
+awk '/BEGIN/{c++} c==2' two-leaf-chain.pem | openssl x509 -outform DER -out late-chain-leaf.der
+awk '/BEGIN/{c++} c==3' two-leaf-chain.pem | openssl x509 -outform DER -out late-chain-int.der
+rm two-leaf-chain.pem
 rm late.key late.csr late.ext

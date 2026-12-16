@@ -5685,7 +5685,7 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			certFile:       "example.com.crt",
 			keyFile:        "example.com.key",
 			lateCertFiles:  []string{"late-chain-leaf.der", "late-chain-int.der"},
-			lateCertSerial: "0c04",
+			lateCertSerial: "1304",
 			lateCertDepth:  1,
 			expected: network.CertInfo{
 				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
@@ -5781,23 +5781,8 @@ func leafValidity(t *testing.T, certFile string) network.CertValidity {
 	return network.CertValidity{NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
 }
 
-func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
-	cfg := testConfig()
-	cfg.EnableCertCollection = true
-	if isPrebuilt(cfg) {
-		t.Skip("tls certs not supported on prebuilt")
-	}
-	if err := ssluprobes.ValidateSupported(); err != nil {
-		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
-	}
-	skipOnEbpflessNotSupported(t, cfg)
-	if ebpftest.GetBuildMode() == ebpftest.SK {
-		// TODO support certs
-		t.Skip("certs not supported on SK tracer yet")
-	}
-
-	tr := setupTracer(t, cfg)
-
+// startTLSCertServer starts the case's Python TLS server and waits until the cert uprobes trace it
+func startTLSCertServer(t *testing.T, tc tlsCertTestCase) {
 	opts := usmtestutil.Options{
 		EnableTLS: true,
 		CertPath:  certTestdataPath(t, tc.certFile),
@@ -5824,7 +5809,9 @@ func testTLSCertParsing(t *testing.T, tc tlsCertTestCase, client *http.Client, m
 	// each library separately, so wait until both are registered for this pid.
 	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
 		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+}
 
+func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *http.Client, matcher func(c *network.ConnectionStats) bool) {
 	code, _, err := tracertestutil.HTTPGet(client, "https://"+tc.serverAddr+"/status/200/foobar")
 	require.NoError(t, err)
 	require.Equal(t, 200, code)
@@ -5905,9 +5892,28 @@ func tlsCertClientConfig(t *testing.T, tc tlsCertTestCase) *tls.Config {
 
 func (s *TracerSuite) TestTLSCertParsing() {
 	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		// TODO support certs
+		t.Skip("certs not supported on SK tracer yet")
+	}
 
+	// One tracer for all cases, and one server per case for both connection kinds: starting them
+	// is most of each case's time. Cases use distinct ports, and late certificates that are checked
+	// in ssl_cert_info aren't any other case's leaf, so cases don't see each other's state.
+	tr := setupTracer(t, cfg)
 	for name, tc := range tlsCertTestCases(t) {
 		t.Run(name, func(t *testing.T) {
+			startTLSCertServer(t, tc)
+
 			t.Run("closed connection", func(t *testing.T) {
 				transport := &http.Transport{
 					TLSClientConfig:   tlsCertClientConfig(t, tc),
@@ -5915,7 +5921,7 @@ func (s *TracerSuite) TestTLSCertParsing() {
 				}
 				client := &http.Client{Transport: transport}
 
-				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+				testTLSCertParsing(t, tr, tc, client, func(c *network.ConnectionStats) bool {
 					return c.IsClosed
 				})
 			})
@@ -5926,7 +5932,7 @@ func (s *TracerSuite) TestTLSCertParsing() {
 				}
 				client := &http.Client{Transport: transport}
 
-				testTLSCertParsing(t, tc, client, func(c *network.ConnectionStats) bool {
+				testTLSCertParsing(t, tr, tc, client, func(c *network.ConnectionStats) bool {
 					return !c.IsClosed
 				})
 			})
