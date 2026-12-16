@@ -1006,15 +1006,15 @@ func TestManagerV2_insertEventIntoProfile_evictsLeastRecentlySeenVersion(t *test
 			v2, ok := p.GetVersionContext("v2")
 			require.True(t, ok)
 			// Explicit timestamps make eviction order independent of clock resolution.
-			v1.FirstSeenNano, v1.LastEditNano = 1, 1
-			v2.LastEditNano = 2
+			v1.FirstSeenNano, v1.LastSeenNano = 1, 1
+			v2.LastSeenNano = 2
 			originalTags := append([]string(nil), v1.Tags...)
 
 			event := newTestEventV2(eventType, "v1", "known")
 			event.ProcessContext.Process.ContainerContext.Tags = append(event.ProcessContext.Process.ContainerContext.Tags, "service:another-container")
 			_, inserted, _ = m.insertEventIntoProfile(event)
 			require.False(t, inserted)
-			assert.Greater(t, v1.LastEditNano, uint64(2), "known activities must refresh the version's last seen time")
+			assert.Greater(t, v1.LastSeenNano, uint64(2), "known activities must refresh the version's last seen time")
 			assert.Equal(t, uint64(1), v1.FirstSeenNano)
 			assert.Equal(t, append(originalTags, "service:another-container"), v1.Tags, "refreshing a version must add the tags it doesn't hold yet")
 
@@ -1081,7 +1081,7 @@ func TestManagerV2_insertEventIntoProfile_limitsPersistedVersions(t *testing.T) 
 		ctx, ok := p.GetVersionContext(tag)
 		require.True(t, ok)
 		// A saved profile can carry larger monotonic timestamps from a previous boot.
-		ctx.LastEditNano = ^uint64(0) - 2 + uint64(i)
+		ctx.LastSeenNano = ^uint64(0) - 2 + uint64(i)
 	}
 	encoded, err := p.Encode(config.Profile)
 	require.NoError(t, err)
@@ -1115,7 +1115,7 @@ func TestManagerV2_versionEviction_sampleRefresh(t *testing.T) {
 		require.NotNil(t, p)
 		ctx, ok := p.GetVersionContext(tag)
 		require.True(t, ok)
-		ctx.LastEditNano = uint64(i + 1)
+		ctx.LastSeenNano = uint64(i + 1)
 	}
 	p := m.profiles[testSelector]
 	v1Cookie, ok := m.sampleCookieMap.Peek(1)
@@ -1129,7 +1129,7 @@ func TestManagerV2_versionEviction_sampleRefresh(t *testing.T) {
 	m.HandleSampleRefresh(1)
 	v1, ok := p.GetVersionContext("v1")
 	require.True(t, ok)
-	assert.Greater(t, v1.LastEditNano, uint64(2), "sample refreshes must count as version activity")
+	assert.Greater(t, v1.LastSeenNano, uint64(2), "sample refreshes must count as version activity")
 
 	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.FileOpenEventType, "v3", "known"))
 	assert.ElementsMatch(t, []string{"v1", "v3"}, p.GetVersions())

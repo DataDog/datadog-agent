@@ -482,7 +482,7 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string, sysca
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
-			LastSeen:       ctx.LastEditNano,
+			LastSeen:       ctx.LastSeenNano,
 			EventTypeState: make(map[uint32]*adprotov1.EventTypeState),
 			Syscalls:       make([]uint32, len(syscalls)),
 			Tags:           make([]string, len(ctx.Tags)),
@@ -535,6 +535,7 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	for key, ctx := range input.ProfileContexts {
 		outCtx := &VersionContext{
 			FirstSeenNano:  ctx.FirstSeen,
+			LastSeenNano:   ctx.LastSeen,
 			LastEditNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
