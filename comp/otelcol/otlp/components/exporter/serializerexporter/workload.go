@@ -8,6 +8,7 @@ package serializerexporter
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -168,6 +169,20 @@ func detectWorkloadIdentity(ctx context.Context) (workloadIdentity, error) {
 	default:
 		return workloadIdentity{}, nil
 	}
+}
+
+// metadataHTTPClient is used for the instance-local metadata endpoints (the ECS
+// Task Metadata Endpoint v4 and the GCP metadata server). Unlike
+// http.DefaultClient it never goes through HTTP_PROXY/HTTPS_PROXY: a proxy can't
+// reach these endpoints, so without a NO_PROXY entry for them every lookup would
+// fail and the workload would never be identified. Google's own metadata client
+// disables proxying for the same reason. It's a variable so tests can swap it.
+var metadataHTTPClient = newMetadataHTTPClient()
+
+func newMetadataHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &http.Client{Transport: transport}
 }
 
 // workloadIdentityRetryInterval is how long workloadIdentityCache waits after a

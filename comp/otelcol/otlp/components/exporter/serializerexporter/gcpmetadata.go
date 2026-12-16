@@ -68,7 +68,7 @@ func fetchGCPMetadataValue(ctx context.Context, path string) (string, error) {
 	}
 	req.Header.Set("Metadata-Flavor", "Google")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := metadataHTTPClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch GCP metadata %s: %w", path, err)
 	}

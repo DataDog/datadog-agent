@@ -309,3 +309,38 @@ func TestWorkloadIdentityCache_WarnsOnlyOnFirstFailure(t *testing.T) {
 	assert.Equal(t, zap.DebugLevel, logs.All()[1].Level)
 	assert.Equal(t, zap.DebugLevel, logs.All()[2].Level)
 }
+
+// A proxy can't reach the instance-local metadata endpoints, so the metadata
+// client must ignore HTTP_PROXY/HTTPS_PROXY.
+func TestMetadataHTTPClientIgnoresProxy(t *testing.T) {
+	transport, ok := newMetadataHTTPClient().Transport.(*http.Transport)
+	require.True(t, ok)
+	assert.Nil(t, transport.Proxy)
+}
+
+// recordingTransport counts requests and fails them, so a test can tell which
+// client a lookup went through.
+type recordingTransport struct{ calls int }
+
+func (r *recordingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	r.calls++
+	return nil, errors.New("recorded")
+}
+
+// Both metadata lookups must go through metadataHTTPClient, not
+// http.DefaultClient, or they'd pick up the environment's proxy.
+func TestMetadataLookupsUseMetadataHTTPClient(t *testing.T) {
+	recorder := &recordingTransport{}
+	prev := metadataHTTPClient
+	metadataHTTPClient = &http.Client{Transport: recorder}
+	t.Cleanup(func() { metadataHTTPClient = prev })
+
+	t.Setenv(ecsMetadataURIv4EnvVar, "http://169.254.170.2/v4")
+	_, err := fetchECSTaskARN(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, 1, recorder.calls, "ECS task metadata lookup bypassed metadataHTTPClient")
+
+	_, err = fetchGCPServerlessMetadata(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, 2, recorder.calls, "GCP metadata lookup bypassed metadataHTTPClient")
+}
