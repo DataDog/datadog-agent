@@ -7,17 +7,6 @@ docker_build_fakeintake:
     - !reference [.on_fakeintake_changes]
     - !reference [.on_fakeintake_changes_on_main]
     - !reference [.on_fakeintake_changes_on_release_branch]
-  variables:
-    TARGET: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
-  script:
-    - bazel run //test/fakeintake:push -- --tag="${TARGET##*:}"
-  retry: 2
-
-docker_sign_fakeintake:
-  extends: .docker_build_amd64
-  stage: container_build
-  rules: !reference [docker_build_fakeintake, rules]
-  needs: [docker_build_fakeintake]
   id_tokens:
     # A job's own id_tokens replace the default ones: keep the CI identities token.
     CI_IDENTITIES_GITLAB_ID_TOKEN:
@@ -25,15 +14,26 @@ docker_sign_fakeintake:
     DDSIGN_ID_TOKEN:
       aud: image-integrity
   variables:
-    TARGET: !reference [docker_build_fakeintake, variables, TARGET]
+    TARGET: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
   script:
-    # Sign the multi-arch index and each per-arch child manifest.
+    # Push via rules_img, then sign the exact locally built OCI index and per-arch
+    # child manifests from Bazel outputs without resolving a mutable registry tag.
     - |
       set -euo pipefail
       REPO="${TARGET%:*}"
-      DIGEST="$(crane digest "${TARGET}")"
-      CHILDREN="$(crane manifest "${REPO}@${DIGEST}" | jq -er '[.manifests[] | select(.platform.architecture != "unknown") | .digest] | if length == 0 then error("no child manifests") else .[] end')"
+      TAG="${TARGET##*:}"
+      bazel run //test/fakeintake:push -- --tag="${TAG}"
+      bazel build --remote_download_toplevel --output_groups=default,digest //test/fakeintake:image
+      BAZEL_BIN="$(bazel info bazel-bin)"
+      INDEX_JSON="${BAZEL_BIN}/test/fakeintake/image_index.json"
+      DIGEST="$(tr -d '[:space:]' < "${BAZEL_BIN}/test/fakeintake/image_digest")"
+      [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid index digest: ${DIGEST}" >&2; exit 1; }
+      ACTUAL_DIGEST="sha256:$(sha256sum "${INDEX_JSON}" | awk '{print $1}')"
+      [[ "${ACTUAL_DIGEST}" == "${DIGEST}" ]] || { echo "index digest mismatch: expected ${DIGEST}, got ${ACTUAL_DIGEST}" >&2; exit 1; }
+      CHILDREN="$(jq -er '[.manifests[] | select((.platform.architecture // "") != "unknown") | .digest] | if length == 0 then error("no child manifests") else .[] end' "${INDEX_JSON}")"
       ddsign sign "${TARGET}@${DIGEST}"
       while IFS= read -r child; do
+        [[ "${child}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid child digest: ${child}" >&2; exit 1; }
         ddsign sign "${REPO}@${child}"
       done <<< "${CHILDREN}"
+  retry: 2
