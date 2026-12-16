@@ -354,6 +354,30 @@ func TestGPUModuleDriverEventTerminalErrorKeepsFailureTimeAcrossPollingGaps(t *t
 	})
 }
 
+func TestGPUModuleDriverEventHandlerKeepsFailureTimeAfterPollingGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		err := errors.New("reader stopped")
+		m := &GPUMonitoringModule{
+			coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, DriverEventsEnabled: true},
+			driverEventSubscriber: &testDriverEventSubscriber{err: err},
+		}
+		router := http.NewServeMux()
+		require.NoError(t, m.Register(module.NewRouter("gpu", router)))
+		poll := func() {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gpu/driver-events", nil))
+			require.Equal(t, http.StatusServiceUnavailable, w.Code)
+		}
+		poll()
+		<-time.After(gpuenvironment.SourceFailureThreshold + time.Nanosecond)
+		// The handler running first after the gap must not restart the failure time either.
+		poll()
+		require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: err.Error(),
+		}}, gpuReportedFailures(t, m.HealthReports(time.Now())))
+	})
+}
+
 func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
 	for _, agentEnabled := range []bool{false, true} {
 		for _, moduleEnabled := range []bool{false, true} {
