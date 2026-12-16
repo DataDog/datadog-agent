@@ -181,19 +181,26 @@ PY
   fi
 fi
 
-if [[ "$WORK_DIR" != *.noindex ]]; then
-  >&2 echo "Error: WORK_DIR must end with .noindex to exclude Spotlight indexing (got: $WORK_DIR)."
-  exit 1
-fi
-
-# Canonicalize WORK_DIR so owner-lock and mount-prefix comparisons match consistently.
+# Reject symlinked leaf WORK_DIR before resolving macOS parent aliases (/tmp -> /private/tmp).
 canonicalize_work_dir() {
   python3 - "$1" <<'PY'
 import os, sys
-print(os.path.realpath(os.path.expanduser(sys.argv[1])))
+
+raw = os.path.expanduser(sys.argv[1])
+raw_norm = os.path.normpath(raw)
+if os.path.islink(raw_norm):
+    sys.stderr.write(f"Error: WORK_DIR must not be a symlink: {raw_norm}\n")
+    sys.exit(2)
+resolved = os.path.realpath(raw_norm)
+if not raw_norm.endswith(".noindex") or not resolved.endswith(".noindex"):
+    sys.stderr.write(
+        f"Error: WORK_DIR must end with .noindex to exclude Spotlight indexing (got: {sys.argv[1]}).\n"
+    )
+    sys.exit(2)
+print(resolved)
 PY
 }
-WORK_DIR=$(canonicalize_work_dir "$WORK_DIR")
+WORK_DIR=$(canonicalize_work_dir "$WORK_DIR") || exit $?
 
 BIN_DIR="$WORK_DIR/bin"
 LOG_DIR="$WORK_DIR/logs"
@@ -1205,6 +1212,7 @@ cmd_start() {
 }
 
 cmd_reset_worker() {
+  validate_owned_dir "$WORK_DIR"
   acquire_socket_owner
   if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"     || [[ ! -f "$RUN_DIR/bb_frontend.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_frontend.pid"; then
     echo "bb_storage or bb_frontend not running; performing full start..."
