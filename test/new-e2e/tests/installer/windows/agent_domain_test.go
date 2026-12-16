@@ -14,6 +14,7 @@ import (
 	scenwin "github.com/DataDog/datadog-agent/test/e2e-framework/scenarios/aws/ec2/windows"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 	windowsagent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
@@ -242,7 +243,7 @@ func (s *testUpgradeWithMissingPasswordSuite) createStableAgentWithVersion(versi
 	agent, err := NewAgentVersionManager(
 		version,
 		versionPackage,
-		TestPackageConfig{},
+		packages.Package{},
 		previousMSI,
 	)
 	s.Require().NoError(err, "Stable agent version was in an incorrect format")
