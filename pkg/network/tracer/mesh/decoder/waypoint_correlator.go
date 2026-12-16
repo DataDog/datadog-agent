@@ -333,6 +333,9 @@ type l7InEntry struct {
 	exact bool
 	// owner is the outbound record whose fallback pick took the entry.
 	owner *L7Record
+	// candRefs counts the pending fallback pairs (tracked by the decoder) that list
+	// this entry among their candidates.
+	candRefs int
 }
 
 // maxFallbackCandidates bounds the candidate set kept for one fallback pair. A pick
@@ -539,13 +542,15 @@ func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (l7
 }
 
 // rebindOut records that the outbound request with x-request-id xrid belongs to
-// inbound entry e, as confirmed on the response path, so its retries pair with e.
+// inbound entry e, as settled on the response path, so its retries pair with e.
 func (c *waypointL7Correlator) rebindOut(pid uint32, xrid string, e *l7InEntry) {
 	if xrid == "" {
 		return
 	}
 	if op := c.byOutReqID[l7IDKey{pid: pid, id: xrid}]; op != nil {
-		op.l7Match = l7Match{entry: e}
+		// Keep it a fallback pair with its candidates, so a retry's own response can
+		// still correct it.
+		op.entry = e
 	}
 }
 

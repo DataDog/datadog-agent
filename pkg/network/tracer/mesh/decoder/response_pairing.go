@@ -52,6 +52,9 @@ type responseRead struct {
 	recs []*L7Record
 	// multi: the read completed more than one response, so none of them is matched.
 	multi bool
+	// serverError: a 5xx response. Envoy may retry it rather than write it
+	// downstream, so it can confirm a pair but never correct one.
+	serverError bool
 }
 
 // fallbackPair tracks an outbound record paired by the tuple fallback until a
@@ -68,19 +71,53 @@ type heldRecord struct {
 	deadlineNs uint64
 }
 
+// forgetFallbackPairLocked stops tracking rec's fallback pair.
+func (d *Decoder) forgetFallbackPairLocked(rec *L7Record, fp *fallbackPair) {
+	delete(d.fallbackPairs, rec)
+	for _, e := range fp.match.cands {
+		e.candRefs--
+	}
+	if rec.XRequestID == "" {
+		return
+	}
+	k := l7IDKey{pid: fp.pid, id: rec.XRequestID}
+	l := d.fallbackByOutID[k]
+	for i, r := range l {
+		if r == rec {
+			l = append(l[:i:i], l[i+1:]...)
+			break
+		}
+	}
+	if len(l) == 0 {
+		delete(d.fallbackByOutID, k)
+	} else {
+		d.fallbackByOutID[k] = l
+	}
+}
+
+// resetFallbackPairsLocked stops tracking every fallback pair, counting them unconfirmed.
+func (d *Decoder) resetFallbackPairsLocked() {
+	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
+	for _, fp := range d.fallbackPairs {
+		for _, e := range fp.match.cands {
+			e.candRefs--
+		}
+	}
+	d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+	d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
+}
+
 // markFallbackPairLocked records that rec was paired by the tuple fallback.
 func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
 	if len(d.fallbackPairs) >= maxFallbackPairs {
 		d.flushHeldLocked()
-		d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
-		d.fallbackPairs = make(map[*L7Record]*fallbackPair)
-		d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
+		d.resetFallbackPairsLocked()
 	}
 	d.fallbackPairs[rec] = &fallbackPair{pid: pid, match: m}
+	for _, e := range m.cands {
+		e.candRefs++
+	}
 	if rec.XRequestID != "" {
-		if len(d.fallbackByOutID) >= maxFallbackPairs {
-			d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
-		}
 		k := l7IDKey{pid: pid, id: rec.XRequestID}
 		d.fallbackByOutID[k] = append(d.fallbackByOutID[k], rec)
 	}
@@ -88,7 +125,7 @@ func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
 
 // noteResponseReadLocked records that the read in hdr carried the response to the
 // outbound request rec.
-func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record) {
+func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, serverError bool) {
 	if fp := d.fallbackPairs[rec]; fp != nil && fp.respReadNs == 0 {
 		fp.respReadNs = hdr.TsNs
 	}
@@ -107,7 +144,7 @@ func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record) {
 	if _, ok := d.respReads[k]; !ok && len(d.respReads) >= maxFallbackPairs {
 		d.respReads = make(map[pidTid][]*responseRead)
 	}
-	d.respReads[k] = append(reads, &responseRead{tsNs: hdr.TsNs, recs: []*L7Record{rec}})
+	d.respReads[k] = append(reads, &responseRead{tsNs: hdr.TsNs, recs: []*L7Record{rec}, serverError: serverError})
 }
 
 // pruneReads drops reads too old for a write at nowNs to match.
@@ -159,6 +196,9 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record)
 				rr.recs = append(rr.recs[:i:i], rr.recs[i+1:]...)
 				return
 			}
+			if rr.serverError && e != fp.match.entry {
+				continue // likely retried, not written: look for the read this write answers
+			}
 			reads = append(reads[:ri:ri], reads[ri+1:]...)
 			d.applyResponsePairLocked(rec, fp, e)
 			return
@@ -180,9 +220,7 @@ func candidateFor(cands []*l7InEntry, in *L7Record) *l7InEntry {
 // (same x-request-id), which a retry's response write settles too.
 func (d *Decoder) applyResponsePairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
 	if rec.XRequestID != "" {
-		k := l7IDKey{pid: fp.pid, id: rec.XRequestID}
-		attempts := d.fallbackByOutID[k]
-		delete(d.fallbackByOutID, k)
+		attempts := append([]*L7Record(nil), d.fallbackByOutID[l7IDKey{pid: fp.pid, id: rec.XRequestID}]...)
 		for _, r := range attempts {
 			if afp := d.fallbackPairs[r]; r != rec && afp != nil {
 				d.settleFallbackPairLocked(r, afp, e)
@@ -194,7 +232,7 @@ func (d *Decoder) applyResponsePairLocked(rec *L7Record, fp *fallbackPair, e *l7
 }
 
 func (d *Decoder) settleFallbackPairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
-	delete(d.fallbackPairs, rec)
+	d.forgetFallbackPairLocked(rec, fp)
 	if e == fp.match.entry {
 		d.stats.FallbackPairsConfirmed++
 	} else {
@@ -203,9 +241,12 @@ func (d *Decoder) settleFallbackPairLocked(rec *L7Record, fp *fallbackPair, e *l
 			rec.PeerOuterStreamID = e.peerOuterStreamID
 		}
 		d.stats.FallbackPairsCorrected++
-		// The entry the fallback took belongs to another outbound, which may not have
-		// been dispatched yet.
-		d.waypointL7.release(fp.match.entry, rec)
+		// The entry the fallback took belongs to another outbound. Unless a pending
+		// fallback pair could still turn out to be that outbound, it has not been
+		// dispatched yet, so give the entry back.
+		if fp.match.entry.candRefs == 0 {
+			d.waypointL7.release(fp.match.entry, rec)
+		}
 	}
 	if fp.held {
 		d.appendL7RecordLocked(*rec)
@@ -222,7 +263,7 @@ func (d *Decoder) emitL7Locked(rec *L7Record) {
 	}
 	if fp.respReadNs == 0 || fp.respReadNs+responsePairHoldNs < d.nowNs {
 		// No response read, or its write is overdue: nothing can confirm it any more.
-		delete(d.fallbackPairs, rec)
+		d.forgetFallbackPairLocked(rec, fp)
 		d.stats.FallbackPairsUnconfirmed++
 		d.appendL7RecordLocked(*rec)
 		return
@@ -255,7 +296,7 @@ func (d *Decoder) releaseHeldLocked(rec *L7Record) {
 	if !ok || !fp.held {
 		return // already confirmed and emitted
 	}
-	delete(d.fallbackPairs, rec)
+	d.forgetFallbackPairLocked(rec, fp)
 	d.stats.FallbackPairsUnconfirmed++
 	d.appendL7RecordLocked(*rec)
 }

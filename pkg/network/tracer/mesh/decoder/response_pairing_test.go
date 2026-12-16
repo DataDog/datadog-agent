@@ -527,3 +527,80 @@ func TestResponsePairingRetryCorrectsHeldFirstAttempt(t *testing.T) {
 	assert.Equal(t, leg1SrcY, src["100.64.1.70:8080"], "retry attribution not corrected")
 	assert.Equal(t, leg1SrcY, src[rpDestA], "first attempt not corrected")
 }
+
+// Two correct fallback pairs on one worker: r-1 (X) on A, r-2 (Y) on B. A answers
+// 503, which Envoy reads and retries without writing downstream. B's response is
+// read and written to Y within the window. A 5xx read can confirm a pair but not
+// correct one, so Y's write passes A's read and confirms B; the retry of r-1 keeps X.
+func TestResponsePairingRetriedReadDoesNotTakeWrite(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg2C := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+	resp503 := []byte("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r-1"))) // X's
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, leg2WithID("r-2"))) // Y's
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, resp503))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+200*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionTX, 10, base+20*ms, leg2WithID("r-1")))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionRX, 10, base+25*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+25*ms+100*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA], "first attempt of r-1 moved to Y")
+	assert.Equal(t, leg1SrcY, src[rpDestB], "r-2 moved off its correct source")
+	assert.Equal(t, leg1SrcX, src["100.64.1.70:8080"], "retry of r-1 inherited the wrong source")
+	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
+}
+
+// Swapped picks: Y's outbound (A) took X, X's outbound (B) took Y. Y's write
+// corrects A, but X's entry stays taken because B, still pending, lists it as a
+// candidate (B may be X's outbound, as it is here). Z's outbound pairs with Z.
+func TestResponsePairingNoReleaseWhileCandidate(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg2C := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, rpReq)) // X's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+12*ms, rpReq))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionTX, 10, base+13*ms, rpReq)) // Z's
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, "100.64.6.8:51800", src["100.64.1.70:8080"], "Z's outbound took X's released entry")
+}
+
+// Settled and expired pairs leave no index or candidate references behind.
+func TestResponsePairingStateCleanedUp(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r-1")))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, leg2WithID("r-2")))
+	require.Len(t, dec.fallbackByOutID, 2)
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+100*us, rpResp, false))  // settles r-1
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+20*ms, rpResp)) // r-2 held, never written
+	dec.HandleEvent(leg1Event(rpLeg1Z, 20, base+40*ms, rpReq))                  // time passes the hold
+
+	assert.Empty(t, dec.fallbackPairs)
+	assert.Empty(t, dec.fallbackByOutID)
+	for _, e := range dec.waypointL7.order {
+		assert.Zero(t, e.candRefs)
+	}
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.FallbackPairsConfirmed)
+	assert.Equal(t, uint64(1), st.FallbackPairsUnconfirmed)
+}

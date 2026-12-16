@@ -824,7 +824,7 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
 			if !strings.HasPrefix(status, "1") {
-				d.noteResponseLocked(hdr, rec)
+				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1032,7 +1032,7 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 			// this request downstream; 1xx informational headers do not.
 			if !strings.HasPrefix(status, "1") {
 				d.waypointL7.retire(rec)
-				d.noteResponseLocked(hdr, rec)
+				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1086,12 +1086,13 @@ func (d *Decoder) completeH2L7Locked(k h2L7Key) {
 // noteResponseLocked handles Envoy reading or writing the final response to rec.
 // Reading the response to an outbound request is noted for response-path pairing;
 // writing the response to a waypoint inbound request confirms that pairing.
-func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record) {
+// serverError marks a 5xx response, which Envoy may retry instead of relaying.
+func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, serverError bool) {
 	if hdr.ProxyType != mesh.ProxyTypeEnvoy || rec.Dir == hdr.Dir {
 		return
 	}
 	if rec.Dir == mesh.DirectionTX {
-		d.noteResponseReadLocked(hdr, rec)
+		d.noteResponseReadLocked(hdr, rec, serverError)
 		return
 	}
 	if rec.OuterStreamID != 0 {
@@ -1237,6 +1238,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			continue
 		}
 
+		statusCode, _ := http1StatusCode(ps.buf)
 		var bodyBytes uint64
 		totalConsumed := hdrConsumed
 		if resp.chunked {
@@ -1273,7 +1275,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			}
 			// For an inbound waypoint request this is Envoy answering it downstream.
 			d.waypointL7.retire(req)
-			d.noteResponseLocked(hdr, req)
+			d.noteResponseLocked(hdr, req, statusCode >= 500)
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.emitL7Locked(req)
@@ -1414,9 +1416,7 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 		delete(d.h2L7InFlight, k)
 	}
 	// Fallback pairs still tracked belong to records just flushed or already gone.
-	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
-	d.fallbackPairs = make(map[*L7Record]*fallbackPair)
-	d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
+	d.resetFallbackPairsLocked()
 
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)
