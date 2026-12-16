@@ -115,12 +115,24 @@ func NewTaskVerificationKey(id string, key DecodedKey, proof *DirectorKeyProof) 
 	var publicKey any
 	switch decoded := key.(type) {
 	case *X509RSAKey:
+		if decoded == nil || decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
 		publicKey = decoded.Key
 	case X509RSAKey:
+		if decoded.Key == nil {
+			return nil, errors.New("verification public key is nil")
+		}
 		publicKey = decoded.Key
 	case *ED25519Key:
+		if decoded == nil || len(decoded.Key) != ed25519.PublicKeySize {
+			return nil, errors.New("verification public key is nil or malformed")
+		}
 		publicKey = decoded.Key
 	case ED25519Key:
+		if len(decoded.Key) != ed25519.PublicKeySize {
+			return nil, errors.New("verification public key is nil or malformed")
+		}
 		publicKey = decoded.Key
 	case *ECDSAP256Key:
 		if decoded == nil || decoded.Key == nil {
