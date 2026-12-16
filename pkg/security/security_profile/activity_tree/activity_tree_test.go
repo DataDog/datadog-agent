@@ -1287,7 +1287,7 @@ func TestInsertReturnsActivityNodes(t *testing.T) {
 	assert.True(t, inserted)
 	dnsNode := proc.DNSNames["example.com"]
 	require.NotNil(t, dnsNode)
-	require.Equal(t, []*NodeBase{&dnsNode.NodeBase}, nodes)
+	require.Equal(t, []*NodeBase{&dnsNode.Requests[0].NodeBase}, nodes)
 
 	inserted, _, again, err = tree.Insert(event, true, "v1", Runtime, nil)
 	require.NoError(t, err)

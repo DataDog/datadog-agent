@@ -319,10 +319,14 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 	pdn := &DNSNode{
 		MatchedRules: make([]*model.MatchedRule, 0, len(dn.MatchedRules)),
 		Requests:     make([]*DNSRequestNode, 0, len(dn.Requests)),
-		NodeBase:     NewNodeBase(),
 	}
 
-	protoDecodeNodeBase(&pdn.NodeBase, dn.NodeBase, getIDFromImageTag)
+	// the DNS node has no base node of its own: the one written before the requests had theirs only fills them
+	var legacy NodeBase
+	if len(dn.GetNodeBase().GetSeen()) > 0 {
+		legacy = NewNodeBase()
+		protoDecodeNodeBase(&legacy, dn.NodeBase, getIDFromImageTag)
+	}
 
 	for _, rule := range dn.MatchedRules {
 		pdn.MatchedRules = append(pdn.MatchedRules, protoDecodeProtoMatchedRule(rule))
@@ -334,8 +338,8 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 			protoDecodeNodeBase(&request.NodeBase, req.NodeBase, getIDFromImageTag)
 		} else {
 			// written before DNS requests had a base node: the request was seen with its DNS node
-			request.copySeenFrom(&pdn.NodeBase)
-			request.lastAnomalySent = pdn.lastAnomalySent
+			request.copySeenFrom(&legacy)
+			request.lastAnomalySent = legacy.lastAnomalySent
 		}
 		pdn.Requests = append(pdn.Requests, request)
 	}
@@ -517,7 +521,6 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 	socketNode := &SocketNode{
 		Family: sn.Family,
 	}
-	socketNode.NodeBase = NewNodeBase()
 
 	for _, bindNode := range sn.GetBind() {
 		psn := &BindNode{
@@ -553,18 +556,6 @@ func protoDecodeProtoSocket(sn *adproto.SocketNode, getIDFromImageTag func(strin
 		}
 
 		socketNode.Connect = append(socketNode.Connect, cn)
-	}
-
-	if len(sn.GetNodeBase().GetSeen()) > 0 {
-		protoDecodeNodeBase(&socketNode.NodeBase, sn.NodeBase, getIDFromImageTag)
-	} else {
-		// written before sockets had a base node: the socket was seen with each of its bind and connect
-		for _, bind := range socketNode.Bind {
-			socketNode.mergeSeen(&bind.NodeBase)
-		}
-		for _, conn := range socketNode.Connect {
-			socketNode.mergeSeen(&conn.NodeBase)
-		}
 	}
 
 	return socketNode
