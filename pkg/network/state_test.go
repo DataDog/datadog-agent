@@ -2562,33 +2562,69 @@ func TestConnectionRollupPreexistingTLS(t *testing.T) {
 		}
 	}
 
-	conns := []ConnectionStats{
-		conn(50000, 1, 1, protocols.TLS, tls12),
-		conn(50001, 2, 0, protocols.TLS, tls.Tags{}),
-		conn(50002, 3, 0, protocols.TLS, tls.Tags{ChosenVersion: 0x0301}),
-		// a new TLS connection whose handshake has not been parsed yet
-		conn(50003, 4, 1, protocols.TLS, tls.Tags{}),
-		// non-TLS connections roll up regardless
-		conn(50004, 5, 1, protocols.Unknown, tls.Tags{}),
-		conn(50005, 6, 0, protocols.Unknown, tls.Tags{}),
+	rollup := func(conns ...ConnectionStats) []ConnectionStats {
+		ns := newDefaultState()
+		ns.enableConnectionRollup = true
+		ns.RegisterClient("foo")
+		return ns.GetDelta("foo", 0, conns, nil, nil).Conns
 	}
 
-	ns := newDefaultState()
-	ns.enableConnectionRollup = true
-	ns.RegisterClient("foo")
-	delta := ns.GetDelta("foo", 0, conns, nil, nil)
-	require.Len(t, delta.Conns, 2, "connections: %v", delta.Conns)
-
-	for _, c := range delta.Conns {
-		require.Equal(t, protocols.TLS, c.ProtocolStack.Encryption)
-		if c.Monotonic.TCPEstablished == 0 {
-			assert.Equal(t, uint64(300), c.Monotonic.SentBytes, "pre-existing group")
-			assert.Equal(t, tls.Tags{ChosenVersion: 0x0301}, c.TLSTags)
-		} else {
-			assert.Equal(t, uint64(300), c.Monotonic.SentBytes, "established group")
-			assert.Equal(t, tls12, c.TLSTags)
+	t.Run("pre-existing apart from observed", func(t *testing.T) {
+		got := rollup(
+			conn(50000, 1, 1, protocols.TLS, tls12),
+			conn(50001, 2, 0, protocols.TLS, tls.Tags{}),
+			conn(50002, 3, 0, protocols.TLS, tls.Tags{ChosenVersion: 0x0301}),
+			// a new TLS connection whose handshake has not been parsed yet
+			conn(50003, 4, 1, protocols.TLS, tls.Tags{}),
+			// non-TLS connections are not pre-existing TLS, so they join the observed group
+			conn(50004, 5, 1, protocols.Unknown, tls.Tags{}),
+			conn(50005, 6, 0, protocols.Unknown, tls.Tags{}),
+		)
+		require.Len(t, got, 2, "connections: %v", got)
+		for _, c := range got {
+			require.Equal(t, protocols.TLS, c.ProtocolStack.Encryption)
+			if c.IsPreexistingTLS(c.StaticTags) {
+				assert.Equal(t, uint64(200), c.Monotonic.SentBytes, "pre-existing group")
+				assert.Equal(t, tls.Tags{ChosenVersion: 0x0301}, c.TLSTags)
+			} else {
+				assert.Equal(t, uint64(400), c.Monotonic.SentBytes, "observed group")
+				assert.Equal(t, tls12, c.TLSTags)
+			}
 		}
-	}
+	})
+
+	t.Run("handshake tags without established", func(t *testing.T) {
+		// a connection first seen mid-handshake has handshake tags but no TCPEstablished;
+		// merging it into a pre-existing one would drop the tag of the latter
+		got := rollup(
+			conn(50000, 1, 0, protocols.TLS, tls.Tags{}),
+			conn(50001, 2, 0, protocols.TLS, tls12),
+		)
+		require.Len(t, got, 2, "connections: %v", got)
+	})
+
+	t.Run("resumed after eviction", func(t *testing.T) {
+		resumed := conn(50001, 2, 0, protocols.TLS, tls.Tags{})
+		resumed.HandshakeSeenBeforeEviction = true
+		got := rollup(conn(50000, 1, 0, protocols.TLS, tls.Tags{}), resumed)
+		require.Len(t, got, 2, "connections: %v", got)
+
+		// a non-TLS member first in the group must not make the resumed one pre-existing
+		got = rollup(conn(50000, 1, 0, protocols.Unknown, tls.Tags{}), resumed)
+		require.Len(t, got, 1, "connections: %v", got)
+		assert.False(t, got[0].IsPreexistingTLS(got[0].StaticTags))
+	})
+
+	t.Run("unknown encryption", func(t *testing.T) {
+		// USM TLS library tags are added at encoding time, after rollup, so two connections without
+		// TLS encryption roll up even when only one was seen established; the aggregate is not tagged
+		got := rollup(
+			conn(50000, 1, 0, protocols.Unknown, tls.Tags{}),
+			conn(50001, 2, 1, protocols.Unknown, tls.Tags{}),
+		)
+		require.Len(t, got, 1, "connections: %v", got)
+		assert.NotZero(t, got[0].Monotonic.TCPEstablished)
+	})
 }
 
 func TestFilterConnections(t *testing.T) {

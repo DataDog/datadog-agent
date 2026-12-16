@@ -158,7 +158,7 @@ func (d *directSender) addTags(builder *model.ConnectionBuilder, nc *network.Con
 		}
 		maps.Copy(dynamicTags, encoderDynamicTags)
 	}
-	if marshal.IsPreexistingTLS(nc, nc.StaticTags|staticTags) {
+	if nc.IsPreexistingTLS(nc.StaticTags | staticTags) {
 		if dynamicTags == nil {
 			dynamicTags = make(map[string]struct{}, 1)
 		}

@@ -139,7 +139,7 @@ func FormatConnection(builder *model.ConnectionBuilder, conn *network.Connection
 		certInfo := conn.CertInfo.Value()
 		dynamicTags = mergeDynamicTags(dynamicTags, certInfo.GetDynamicTags())
 	}
-	if IsPreexistingTLS(conn, conn.StaticTags|staticTags) {
+	if conn.IsPreexistingTLS(conn.StaticTags | staticTags) {
 		// the fresh map goes first so that an encoder's map is not modified
 		dynamicTags = mergeDynamicTags(map[string]struct{}{tls.TagTLSPreexisting: {}}, dynamicTags)
 	}

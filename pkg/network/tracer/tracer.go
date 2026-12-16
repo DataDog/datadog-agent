@@ -114,6 +114,8 @@ type Tracer struct {
 
 	// set while the connection tracer shares the eBPF conntracker's map
 	closedNATTranslations *deferredTranslationDeletes
+
+	evictedHandshakes *evictedHandshakes
 }
 
 // NewTracer creates a Tracer
@@ -172,6 +174,10 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 			tr.Stop()
 		}
 	}()
+
+	if tr.evictedHandshakes, err = newEvictedHandshakes(max(int(cfg.MaxTrackedConnections), 1)); err != nil {
+		return nil, fmt.Errorf("error creating the evicted handshakes set: %w", err)
+	}
 
 	// the conntracker comes first so the connection tracer can share the eBPF conntracker's map
 	tr.conntracker, err = newConntracker(cfg, telemetryComponent)
@@ -435,6 +441,7 @@ func newReverseDNS(c *config.Config, telemetrycomp telemetryComponent.Component)
 // matching failed connections to closed connections
 func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	cs.IsClosed = true
+	t.evictedHandshakes.closed(cs)
 	if t.shouldSkipConnection(cs) {
 		tracerTelemetry.skippedConns.IncWithTags(cs.Type.Tags())
 		return
@@ -701,6 +708,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 	var expired []network.ConnectionStats
 	err = t.ebpfTracer.GetConnections(activeBuffer, func(c *network.ConnectionStats) bool {
 		if t.connectionExpired(c, uint64(latestTime), cachedConntrack) {
+			t.evictedHandshakes.evicted(c)
 			expired = append(expired, *c)
 			if c.Type == network.TCP {
 				tracerTelemetry.expiredTCPConns.Inc()
@@ -729,6 +737,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 		// endpoint)
 		t.connVia(&activeConnections[i])
 		t.addProcessInfo(&activeConnections[i])
+		t.evictedHandshakes.mark(&activeConnections[i])
 	}
 
 	// get rid of stale process entries in the cache

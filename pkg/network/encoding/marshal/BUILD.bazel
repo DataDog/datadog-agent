@@ -14,7 +14,6 @@ go_library(
         "modeler.go",
         "protobuf.go",
         "resolv_conf.go",
-        "tls_preexisting.go",
         "usm.go",
         "usm_encoders_linux.go",
         "usm_encoders_unsupported.go",

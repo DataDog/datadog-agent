@@ -29,37 +29,6 @@ func tlsConn(established uint16, tags tls.Tags) network.ConnectionStats {
 	return c
 }
 
-func TestIsPreexistingTLS(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("pre-existing connections are not detected on Windows")
-	}
-
-	udp := tlsConn(0, tls.Tags{})
-	udp.Type = network.UDP
-	plain := tlsConn(0, tls.Tags{})
-	plain.ProtocolStack = protocols.Stack{Application: protocols.HTTP}
-
-	tests := []struct {
-		desc string
-		conn network.ConnectionStats
-		want bool
-	}{
-		{desc: "pre-existing TLS", conn: tlsConn(0, tls.Tags{}), want: true},
-		{desc: "pre-existing TLS with hello tags", conn: tlsConn(0, helloTags), want: false},
-		{desc: "pre-existing TLS with a record header version", conn: tlsConn(0, tls.Tags{ChosenVersion: 0x0301}), want: true},
-		{desc: "pre-existing TLS with an alert", conn: tlsConn(0, tls.Tags{AlertDescription: 40}), want: false},
-		{desc: "new TLS with hello tags", conn: tlsConn(1, helloTags), want: false},
-		{desc: "new TLS without hello tags", conn: tlsConn(1, tls.Tags{}), want: false},
-		{desc: "pre-existing non-TLS", conn: plain, want: false},
-		{desc: "UDP", conn: udp, want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.desc, func(t *testing.T) {
-			require.Equal(t, tt.want, IsPreexistingTLS(&tt.conn, tt.conn.StaticTags))
-		})
-	}
-}
-
 func formatConnectionTags(t *testing.T, conn *network.ConnectionStats) []string {
 	conns := &network.Connections{}
 	ipc := make(ipCache)
