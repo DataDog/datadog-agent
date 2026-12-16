@@ -517,6 +517,13 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 		return fmt.Errorf("couldn't decode protobuf activity dump file: %w", err)
 	}
 
+	// a workload profile written in an older format is dropped, and learned again from scratch
+	if p.observedRollups {
+		if err := validateWorkloadProfileProto(inter); err != nil {
+			return fmt.Errorf("%w: %w", ErrIncompatibleProfile, err)
+		}
+	}
+
 	protoToSecurityProfile(p, inter)
 
 	return nil

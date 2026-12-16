@@ -107,9 +107,8 @@ func protoDecodeProcessActivityNode(parent ProcessNodeParent, pan *adproto.Proce
 	}
 
 	for _, dns := range pan.DnsNames {
-		// a DNS node is only loaded with at least one request
 		protoDecodedDNS := protoDecodeDNSNode(dns, getIDFromImageTag)
-		if protoDecodedDNS != nil && len(protoDecodedDNS.Requests) != 0 {
+		if len(protoDecodedDNS.Requests) != 0 {
 			name := protoDecodedDNS.Requests[0].Question.Name
 			ppan.DNSNames[name] = protoDecodedDNS
 		}
@@ -327,11 +326,6 @@ func protoDecodeDNSNode(dn *adproto.DNSNode, getIDFromImageTag func(string) uint
 	}
 
 	for _, req := range dn.Requests {
-		// a request is only loaded with its own seen: one written before the requests had a base node belongs to no
-		// image tag, it is dropped and learned again
-		if len(req.GetNodeBase().GetSeen()) == 0 {
-			continue
-		}
 		request := protoDecodeDNSInfo(req)
 		protoDecodeNodeBase(&request.NodeBase, req.NodeBase, getIDFromImageTag)
 		pdn.Requests = append(pdn.Requests, request)
