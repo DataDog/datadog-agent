@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTestDatabase(ctx context.Context) error {
+func setupTestDatabase() error {
 	timeout, err := testDatabaseReadyTimeout()
 	if err != nil {
 		return err
@@ -37,7 +37,7 @@ func setupTestDatabase(ctx context.Context) error {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()

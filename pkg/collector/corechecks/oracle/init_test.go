@@ -8,11 +8,9 @@
 package oracle
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,9 +36,7 @@ func TestNoop(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	if os.Getenv("SKIP_TEST_MAIN") != "1" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := setupTestDatabase(ctx); err != nil {
+		if err := setupTestDatabase(); err != nil {
 			fmt.Fprintf(os.Stderr, "Oracle test setup failed: %s\n", err)
 			os.Exit(1)
 		}

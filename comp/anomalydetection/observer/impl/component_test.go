@@ -6,9 +6,15 @@
 package observerimpl
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/servicefilter"
 	observerdef "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -23,9 +29,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/tagset"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-	"time"
 )
 
 type testLifecycle struct {
@@ -473,7 +476,7 @@ anomaly_detection:
 	t.Cleanup(func() {
 		for idx := len(lc.hooks) - 1; idx >= 0; idx-- {
 			if lc.hooks[idx].OnStop != nil {
-				_ = lc.hooks[idx].OnStop(t.Context())
+				_ = lc.hooks[idx].OnStop(context.Background())
 			}
 		}
 	})

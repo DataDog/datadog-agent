@@ -24,7 +24,7 @@ linters:
     - staticcheck               # staticcheck is a go vet on steroids, applying a ton of static analysis checks
     - unconvert                 # Remove unnecessary type conversions
     - unused                    # Checks Go code for unused constants, variables, functions and 
-    # TODO: Re-enable this rule once we have migrated to t.Context() over context.Background()/TODO() in tests
+    # TODO: Re-enable this rule once we have migrated to t.Context() over context.Background()/TODO() in tests and types
     # - usetesting                # Enforces t.Context() over context.Background()/TODO() in tests
   settings:
     depguard:

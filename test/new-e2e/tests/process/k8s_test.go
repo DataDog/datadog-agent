@@ -97,9 +97,10 @@ func TestK8sTestSuite(t *testing.T) {
 
 func (s *K8sSuite) TestProcessCheck() {
 	t := s.T()
+	ctx := t.Context()
 
 	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		status := k8sAgentStatus(s.T().Context(), c, s.Env().KubernetesCluster)
+		status := k8sAgentStatus(ctx, c, s.Env().KubernetesCluster)
 		// On Linux, process checks run in the core agent's process component
 		assert.ElementsMatch(c, []string{"process", "rtprocess", "service_discovery"}, status.ProcessComponentStatus.Expvars.Map.EnabledChecks)
 	}, 5*time.Minute, 10*time.Second)
@@ -136,6 +137,7 @@ func (s *K8sSuite) TestManualContainerCheck() {
 
 func (s *K8sSuite) TestProcessDiscoveryCheck() {
 	t := s.T()
+	ctx := t.Context()
 
 	helmValues, err := createHelmValues(helmConfig{
 		ProcessDiscoveryCollection: true,
@@ -160,7 +162,7 @@ func (s *K8sSuite) TestProcessDiscoveryCheck() {
 		}
 	}()
 	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		status = k8sAgentStatus(s.T().Context(), c, s.Env().KubernetesCluster)
+		status = k8sAgentStatus(ctx, c, s.Env().KubernetesCluster)
 		// On Linux, process discovery runs in the core agent's process component
 		assert.ElementsMatch(c, []string{"process_discovery"}, status.ProcessComponentStatus.Expvars.Map.EnabledChecks)
 	}, 5*time.Minute, 10*time.Second)
@@ -180,6 +182,7 @@ func (s *K8sSuite) TestProcessCheckWithNPM() {
 	// https://datadoghq.atlassian.net/browse/CXP-2767
 	flake.Mark(s.T())
 	t := s.T()
+	ctx := t.Context()
 
 	helmValues, err := createHelmValues(helmConfig{
 		ProcessCollection:            true,
@@ -205,7 +208,7 @@ func (s *K8sSuite) TestProcessCheckWithNPM() {
 		}
 	}()
 	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		status = k8sAgentStatus(s.T().Context(), c, s.Env().KubernetesCluster)
+		status = k8sAgentStatus(ctx, c, s.Env().KubernetesCluster)
 		assert.ElementsMatch(c, []string{"process", "rtprocess", "service_discovery"}, status.ProcessComponentStatus.Expvars.Map.EnabledChecks)
 		assert.ElementsMatch(c, []string{"connections"}, status.ProcessAgentStatus.Expvars.Map.EnabledChecks)
 	}, 5*time.Minute, 10*time.Second)
