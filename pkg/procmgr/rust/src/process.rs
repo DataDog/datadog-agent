@@ -54,6 +54,11 @@ impl RestartTracker {
     }
 
     fn is_burst_limited(&self, burst: u32, interval: Duration) -> bool {
+        // A zero interval disables the limit. Without this guard a zero burst would
+        // count zero recent starts and refuse every restart.
+        if interval.is_zero() {
+            return false;
+        }
         // An `Instant` is measured from boot, so an interval longer than the current uptime
         // has no representable cutoff. Everything recorded so far is inside that window.
         let recent = match Instant::now().checked_sub(interval) {
@@ -2189,21 +2194,26 @@ pub mod tests {
         );
     }
 
-    #[test]
-    fn test_zero_start_limit_interval_never_limits() {
-        let (cmd, args) = test_helpers::true_cmd();
-        let mut cfg = test_helpers::make_config(cmd, args);
-        cfg.restart = RestartPolicy::Always;
-        cfg.start_limit_burst = Some(1);
-        cfg.start_limit_interval_sec = Some(0);
-        let mut proc = ManagedProcess::new_config("zero".into(), test_helpers::test_uuid(), cfg);
-        let burst = proc.config.burst_limit();
-        let interval = proc.config.burst_interval();
+    /// A zero `start_limit_interval_sec` disables the burst limit, whatever the burst is.
+    /// Goes through `handle_restart` so the check the restart path makes is the one tested.
+    #[tokio::test]
+    async fn test_zero_start_limit_interval_never_limits() {
+        for burst in [0, 1] {
+            let (cmd, args) = test_helpers::exit_cmd(1);
+            let mut cfg = test_helpers::make_config(cmd, args);
+            cfg.restart = RestartPolicy::Always;
+            cfg.start_limit_burst = Some(burst);
+            cfg.start_limit_interval_sec = Some(0);
+            let mut proc =
+                ManagedProcess::new_config("zero".into(), test_helpers::test_uuid(), cfg);
 
-        for _ in 0..10 {
-            proc.restarts
-                .record(proc.config.restart_delay(), proc.config.runtime_success());
-            assert!(!proc.restarts.is_burst_limited(burst, interval));
+            for _ in 0..5 {
+                run_to_exit(&mut proc).await;
+                assert!(
+                    proc.handle_restart().is_some(),
+                    "burst {burst} with a zero interval must not limit restarts"
+                );
+            }
         }
     }
 
