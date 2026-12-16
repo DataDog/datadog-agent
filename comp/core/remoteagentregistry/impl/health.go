@@ -64,16 +64,10 @@ func (ra *remoteAgentRegistry) pollHealth(ctx context.Context) {
 		return
 	}
 	results := ra.getRegisteredAgentHealth(ctx)
+	// Ownership survives registration gaps: only a successful poll confirms that a reported issue recovered.
 	registered := make(map[string]string)
-	flavors := make(map[string]bool)
 	for _, agent := range ra.GetRegisteredAgents() {
 		registered[agent.SessionID] = agent.Flavor
-		flavors[agent.Flavor] = true
-	}
-	for agentFlavor := range ra.healthReported {
-		if !flavors[agentFlavor] {
-			delete(ra.healthReported, agentFlavor)
-		}
 	}
 	reportedByFlavor := make(map[string]map[string]struct{})
 	failedFlavors := make(map[string]bool)

@@ -165,19 +165,20 @@ func TestHealthPollSkipsInvalidReports(t *testing.T) {
 	}
 }
 
-func TestHealthPollForgetsUnregisteredFlavorWithoutResolving(t *testing.T) {
+func TestHealthPollKeepsOwnershipAcrossRegistrationGaps(t *testing.T) {
 	registry, store, _, _ := newHealthTestRegistry(t)
 	client := addHealthTestAgent(t, registry, flavor.SystemProbe, healthTestReport())
+	id := issues.HostScopedIssueID(gpuenvironment.SystemProbeDataIssueID, "test-host")
 	registry.pollHealth(context.Background())
 	delete(registry.agentMap, client.session)
 	registry.pollHealth(context.Background())
-	require.Empty(t, registry.healthReported)
+	require.Contains(t, registry.healthReported[flavor.SystemProbe], id, "disconnecting is not a recovery")
 	require.Empty(t, store.ResolvedIDs())
-	count, _ := store.GetAllIssues()
-	require.Equal(t, 1, count)
+	require.NotNil(t, store.GetIssue(id))
+
 	addHealthTestAgent(t, registry, flavor.SystemProbe)
 	registry.pollHealth(context.Background())
-	require.Empty(t, store.ResolvedIDs(), "a new session must not inherit forgotten IDs")
+	require.Equal(t, []string{id}, store.ResolvedIDs(), "a healthy reconnected session resolves the issue reported before the gap")
 }
 
 func TestHealthPollDisabledGates(t *testing.T) {

@@ -9734,6 +9734,8 @@ properties:
             default: 30s
             format: duration
             description: Interval between remote agent health report polls.
+            tags:
+            - golang_type:duration
           recommended_refresh_interval:
             node_type: setting
             type: string
