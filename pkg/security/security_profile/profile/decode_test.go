@@ -106,23 +106,54 @@ func TestDecodeUncompressed(t *testing.T) {
 	assert.Equal(t, "plain-profile", p.Metadata.Name)
 }
 
-// A security profile written before its versions used the wall clock holds a monotonic first seen: once loaded by the
-// v2, the first seen is dropped, so that the next event of the version records it. The v1 keeps it.
-func TestDecodeDropsMonotonicFirstSeen(t *testing.T) {
+// A version persisted before the versions used the wall clock holds a monotonic first and last seen, while its nodes
+// already hold wall clock times: the v2 rebuilds both from its nodes on load, the v1 keeps them.
+func TestDecodeRebuildsMonotonicVersionSeen(t *testing.T) {
 	const monotonic = uint64(5 * 3600 * 1e9) // 5 hours after the boot
-	wallClock := uint64(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
-	input := &adprotov1.SecurityProfile{ProfileContexts: map[string]*adprotov1.ProfileContext{
-		"old": {FirstSeen: monotonic, LastSeen: monotonic},
-		"new": {FirstSeen: wallClock, LastSeen: wallClock},
-	}}
+	at := func(minutes int) uint64 {
+		return uint64(time.Date(2026, 1, 1, 0, minutes, 0, 0, time.UTC).UnixNano())
+	}
+	seen := func(tag string, first, last uint64) *adprotov1.NodeBase {
+		return &adprotov1.NodeBase{Seen: map[string]*adprotov1.ImageTagTimes{tag: {FirstSeen: first, LastSeen: last}}}
+	}
+	process := func(path string) *adprotov1.ProcessInfo {
+		return &adprotov1.ProcessInfo{File: &adprotov1.FileInfo{Path: path}}
+	}
+	// "old" is seen by a root process (t2-t3), its child (t1-t5) and a mount (t4-t4): its header becomes t1-t5
+	input := &adprotov1.SecurityProfile{
+		ProfileContexts: map[string]*adprotov1.ProfileContext{
+			"old":   {FirstSeen: monotonic, LastSeen: monotonic},
+			"empty": {FirstSeen: monotonic, LastSeen: monotonic},
+			"mixed": {FirstSeen: at(10), LastSeen: monotonic},
+			"new":   {FirstSeen: at(20), LastSeen: at(30)},
+		},
+		Tree: []*adprotov1.ProcessActivityNode{{
+			Process:  process("/bin/root"),
+			NodeBase: seen("old", at(2), at(3)),
+			Children: []*adprotov1.ProcessActivityNode{{
+				Process:  process("/bin/child"),
+				NodeBase: seen("old", at(1), at(5)),
+			}},
+		}},
+		Mounts: []*adprotov1.MountNode{
+			{NodeBase: seen("old", at(4), at(4)), MountPoint: "/data"},
+			{NodeBase: seen("mixed", at(11), at(12)), MountPoint: "/var"},
+		},
+	}
 
 	v2 := New(WithObservedRollups())
 	protoToSecurityProfile(v2, input)
-	assert.Zero(t, v2.versionContexts["old"].FirstSeenNano, "a monotonic first seen is dropped")
-	assert.Equal(t, monotonic, v2.versionContexts["old"].LastSeenNano)
-	assert.Equal(t, wallClock, v2.versionContexts["new"].FirstSeenNano, "a wall clock first seen is kept")
+	assert.Equal(t, at(1), v2.versionContexts["old"].FirstSeenNano, "the first seen is the earliest of the nodes")
+	assert.Equal(t, at(5), v2.versionContexts["old"].LastSeenNano, "the last seen is the latest of the nodes")
+	assert.Zero(t, v2.versionContexts["empty"].FirstSeenNano, "a version without nodes is reset")
+	assert.Zero(t, v2.versionContexts["empty"].LastSeenNano, "a version without nodes is reset")
+	assert.Equal(t, at(11), v2.versionContexts["mixed"].FirstSeenNano, "a monotonic last seen rebuilds both")
+	assert.Equal(t, at(12), v2.versionContexts["mixed"].LastSeenNano, "a monotonic last seen rebuilds both")
+	assert.Equal(t, at(20), v2.versionContexts["new"].FirstSeenNano, "a wall clock version is kept")
+	assert.Equal(t, at(30), v2.versionContexts["new"].LastSeenNano, "a wall clock version is kept")
 
 	v1 := New()
 	protoToSecurityProfile(v1, input)
 	assert.Equal(t, monotonic, v1.versionContexts["old"].FirstSeenNano, "the v1 keeps its monotonic first seen")
+	assert.Equal(t, monotonic, v1.versionContexts["old"].LastSeenNano, "the v1 keeps its monotonic last seen")
 }
