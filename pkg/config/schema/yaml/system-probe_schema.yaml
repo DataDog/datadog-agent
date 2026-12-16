@@ -848,6 +848,10 @@ properties:
         node_type: setting
         type: integer
         default: 15008
+      mesh_stitching_pairing_debug:
+        node_type: setting
+        type: boolean
+        default: false
       mesh_stitching_ring_buffer_size:
         node_type: setting
         type: integer

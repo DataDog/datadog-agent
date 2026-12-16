@@ -63,6 +63,12 @@ type Config struct {
 	MaxPendingAge       time.Duration // default 500ms: pre-bind records older than this at BIND are dropped
 	IdleStreamTTL       time.Duration // default 5m, against the bpf_ktime_get_ns clock and the newest event seen
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
+
+	// PairingDebug counts why fallback pairs were emitted unconfirmed and, when
+	// PairingDebugLog is set, reports each unconfirmed or corrected pair to it. The
+	// callback runs with the decoder locked, so it must not call back into it.
+	PairingDebug    bool
+	PairingDebugLog func(PairingDebugEvent)
 }
 
 func (c *Config) setDefaults() {
@@ -210,8 +216,19 @@ type Stats struct {
 	FallbackPairsConfirmed   uint64 `json:"fallback_pairs_confirmed"`
 	FallbackPairsCorrected   uint64 `json:"fallback_pairs_corrected"`
 	FallbackPairsUnconfirmed uint64 `json:"fallback_pairs_unconfirmed"`
-	OpaqueTCPBypassed        uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams            int    `json:"active_streams"`
-	ActiveTunnels            int    `json:"active_tunnels"`
-	PendingBindHandles       int    `json:"pending_bind_handles"`
+	// FallbackUnconfirmed* split FallbackPairsUnconfirmed by reason (only with
+	// Config.PairingDebug): no response read; read, but no write for one of its
+	// candidate requests matched or listed it; a write for a candidate matched no read; its only
+	// match was a write past responsePairWindowNs; a single write matched it and others;
+	// several ambiguous writes matched it and neither elimination nor read order settled it.
+	FallbackUnconfirmedNoRead         uint64 `json:"fallback_unconfirmed_no_read"`
+	FallbackUnconfirmedNoWrite        uint64 `json:"fallback_unconfirmed_no_write"`
+	FallbackUnconfirmedWriteNoMatch   uint64 `json:"fallback_unconfirmed_write_no_match"`
+	FallbackUnconfirmedWriteLate      uint64 `json:"fallback_unconfirmed_write_late"`
+	FallbackUnconfirmedWriteAmbiguous uint64 `json:"fallback_unconfirmed_write_ambiguous"`
+	FallbackUnconfirmedUnsettled      uint64 `json:"fallback_unconfirmed_unsettled"`
+	OpaqueTCPBypassed                 uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams                     int    `json:"active_streams"`
+	ActiveTunnels                     int    `json:"active_tunnels"`
+	PendingBindHandles                int    `json:"pending_bind_handles"`
 }

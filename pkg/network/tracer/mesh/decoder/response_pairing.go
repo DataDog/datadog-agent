@@ -88,6 +88,10 @@ type fallbackPair struct {
 	match      l7Match // the request-time pick and its candidates
 	respReadNs uint64  // when its response was read; 0 until then
 	held       bool    // emitted by its stream and waiting in d.held
+
+	// Pairing debug only.
+	readOn pidTid            // the worker that read its response
+	reason unconfirmedReason // the most specific outcome a write gave it
 }
 
 type heldRecord struct {
@@ -122,7 +126,8 @@ func (d *Decoder) forgetFallbackPairLocked(rec *L7Record, fp *fallbackPair) {
 // resetFallbackPairsLocked stops tracking every fallback pair, counting them unconfirmed.
 func (d *Decoder) resetFallbackPairsLocked() {
 	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
-	for _, fp := range d.fallbackPairs {
+	for rec, fp := range d.fallbackPairs {
+		d.debugUnconfirmedLocked(rec, fp)
 		for _, e := range fp.match.cands {
 			e.candRefs--
 		}
@@ -152,6 +157,7 @@ func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
 func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, status int, length int64) {
 	if fp := d.fallbackPairs[rec]; fp != nil && fp.respReadNs == 0 {
 		fp.respReadNs = hdr.TsNs
+		fp.readOn = pidTid{pid: hdr.Pid, tid: hdr.Tid}
 	}
 	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
 	reads := pruneReads(d.respReads[k], hdr.TsNs)
@@ -234,12 +240,19 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 				continue
 			}
 			if e.exact {
-				return // in was paired by an exact ID with another outbound
+				// in was paired by an exact ID with another outbound
+				if d.cfg.PairingDebug {
+					d.debugWriteLocked(k, hdr.TsNs, in, reads, nil, amb, true)
+				}
+				return
 			}
 			matches = append(matches, writeMatch{rr: rr, rec: r.rec, e: e, late: late})
 		}
 	}
 
+	if d.cfg.PairingDebug {
+		d.debugWriteLocked(k, hdr.TsNs, in, reads, matches, amb, false)
+	}
 	switch {
 	case len(matches) == 0:
 		return
@@ -312,6 +325,9 @@ func (d *Decoder) eliminateLocked(amb []*ambiguousWrite) []*ambiguousWrite {
 			kept = append(kept, w)
 		}
 		amb = kept
+	}
+	if d.cfg.PairingDebug {
+		d.debugUnsettledLocked(amb)
 	}
 	return amb
 }
@@ -401,6 +417,7 @@ func (d *Decoder) settleFallbackPairLocked(rec *L7Record, fp *fallbackPair, e *l
 	if e == fp.match.entry {
 		d.stats.FallbackPairsConfirmed++
 	} else {
+		d.debugCorrectedLocked(rec, fp, e)
 		setPairSource(rec, e)
 		d.stats.FallbackPairsCorrected++
 	}
@@ -433,6 +450,7 @@ func (d *Decoder) reassignTakenLocked(rec *L7Record, e, taken *l7InEntry) {
 				// The swap is settled by elimination.
 				taken.owner = other
 				d.forgetFallbackPairLocked(other, p)
+				d.debugCorrectedLocked(other, p, taken)
 				setPairSource(other, taken)
 				d.stats.FallbackPairsCorrected++
 				d.waypointL7.rebindOut(p.pid, other.XRequestID, taken)
@@ -540,18 +558,20 @@ func (d *Decoder) releaseHeldLocked(rec *L7Record) {
 // emittedPair is a fallback pair emitted unconfirmed, kept until the next Drain so a
 // later swap can still correct the emitted record.
 type emittedPair struct {
-	fp  *fallbackPair
-	abs uint64 // absolute index of the emitted copy in l7Records
+	fp     *fallbackPair
+	abs    uint64            // absolute index of the emitted copy in l7Records
+	reason unconfirmedReason // pairing debug: why it was emitted unconfirmed
 }
 
 // emitUnconfirmedLocked emits rec unconfirmed and keeps its pair until the next Drain.
 func (d *Decoder) emitUnconfirmedLocked(rec *L7Record, fp *fallbackPair) {
 	d.forgetFallbackPairLocked(rec, fp)
 	d.stats.FallbackPairsUnconfirmed++
+	r := d.debugUnconfirmedLocked(rec, fp)
 	if len(d.unconfirmed) >= maxFallbackPairs {
 		d.unconfirmed = make(map[*L7Record]*emittedPair)
 	}
-	d.unconfirmed[rec] = &emittedPair{fp: fp, abs: d.l7Evicted + uint64(len(d.l7Records))}
+	d.unconfirmed[rec] = &emittedPair{fp: fp, abs: d.l7Evicted + uint64(len(d.l7Records)), reason: r}
 	d.appendL7RecordLocked(*rec)
 }
 
@@ -559,6 +579,10 @@ func (d *Decoder) emitUnconfirmedLocked(rec *L7Record, fp *fallbackPair) {
 // in the record and in its emitted copy if that is still undrained.
 func (d *Decoder) correctEmittedLocked(rec *L7Record, ep *emittedPair, e *l7InEntry) {
 	delete(d.unconfirmed, rec)
+	if d.cfg.PairingDebug {
+		d.countUnconfirmed(ep.reason, -1)
+		d.debugCorrectedLocked(rec, ep.fp, e)
+	}
 	setPairSource(rec, e)
 	if ep.abs >= d.l7Evicted {
 		if i := ep.abs - d.l7Evicted; i < uint64(len(d.l7Records)) {
