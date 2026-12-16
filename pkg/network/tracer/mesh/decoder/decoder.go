@@ -142,7 +142,9 @@ type Decoder struct {
 	// retry's confirmation also settles the earlier attempts.
 	fallbackByOutID map[l7IDKey][]*L7Record
 	respReads       map[pidTid][]*responseRead
-	ambWrites       map[pidTid]*ambiguousWrite
+	ambWrites       map[pidTid][]*ambiguousWrite
+	unconfirmed     map[*L7Record]*emittedPair
+	l7Evicted       uint64 // records evicted from the front of l7Records since the last Drain
 	held            []heldRecord
 	nowNs           uint64 // timestamp of the event being handled
 
@@ -164,7 +166,8 @@ func New(cfg Config) *Decoder {
 		fallbackPairs:   make(map[*L7Record]*fallbackPair),
 		fallbackByOutID: make(map[l7IDKey][]*L7Record),
 		respReads:       make(map[pidTid][]*responseRead),
-		ambWrites:       make(map[pidTid]*ambiguousWrite),
+		ambWrites:       make(map[pidTid][]*ambiguousWrite),
+		unconfirmed:     make(map[*L7Record]*emittedPair),
 	}
 }
 
@@ -1395,6 +1398,7 @@ func (d *Decoder) closeConnTunnelsLocked(ck mesh.ConnKey, tsNs uint64, reason Cl
 func (d *Decoder) appendL7RecordLocked(rec L7Record) {
 	if len(d.l7Records) >= d.cfg.MaxTrackedL7Records {
 		d.l7Records = d.l7Records[1:]
+		d.l7Evicted++
 		d.stats.L7RecordsEvicted++
 	}
 	d.l7Records = append(d.l7Records, rec)
@@ -1440,6 +1444,8 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)
 	d.l7Records = d.l7Records[:0]
+	d.l7Evicted = 0
+	d.unconfirmed = make(map[*L7Record]*emittedPair)
 
 	// Evict idle stream reassembly buffers.
 	if nowNs > 0 && d.cfg.IdleStreamTTL > 0 {
