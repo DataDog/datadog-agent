@@ -163,6 +163,7 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	classificationSupported := ClassificationSupported(config)
 	util.AddBoolConst(&mgrOpts, "protocol_classification_enabled", classificationSupported)
 	util.AddBoolConst(&mgrOpts, "cert_collection_enabled", config.EnableCertCollection)
+	util.AddBoolConst(&mgrOpts, "tls_server_key_exchange_enabled", config.EnableTLSServerKeyExchange)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
 	if !classificationSupported || !quic.Supported(config) {
@@ -170,6 +171,12 @@ func loadTracerFromAsset(buf bytecode.AssetReader, runtimeTracer, coreTracer boo
 	}
 	if classificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
+		if !config.EnableTLSServerKeyExchange {
+			// The server flight walk program isn't loaded.
+			pcTailCalls = slices.DeleteFunc(pcTailCalls, func(tc manager.TailCallRoute) bool {
+				return tc.Key == netebpf.ClassificationTLSServerFlight
+			})
+		}
 		if quic.Supported(config) {
 			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
 			quic.AddConstants(&mgrOpts, config)

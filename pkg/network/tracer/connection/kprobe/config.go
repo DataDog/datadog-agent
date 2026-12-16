@@ -87,7 +87,9 @@ func enabledProbes(c *config.Config, runtimeTracer, coreTracer, natFromConntrack
 			enableProbe(enabled, probes.ProtocolClassifierTLSClientSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSHelloContinuationSocketFilter)
-			enableProbe(enabled, probes.ProtocolClassifierTLSServerFlightSocketFilter)
+			if c.EnableTLSServerKeyExchange {
+				enableProbe(enabled, probes.ProtocolClassifierTLSServerFlightSocketFilter)
+			}
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierQueuesSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierDBsSocketFilter)

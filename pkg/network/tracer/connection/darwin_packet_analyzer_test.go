@@ -1400,9 +1400,17 @@ func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
 		{"ECDHE-X25519", tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, testDarwinECDHEParams(tls.X25519, 32), tls.X25519, 0},
 		{"DHE-2048", 0x009E, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
 		{"DHE-1024", 0x0033, testDarwinDHEParams(testDarwinPrime(128)), 0, 1024},
-		// Leading zero bytes are not part of the prime's size
+		// The size is 8 times the byte length without a leading zero byte, rounded down to a multiple of 64, as on
+		// Linux.
 		{"DHE-1024-Zero-Padded", 0x0033, testDarwinDHEParams(append([]byte{0, 0}, testDarwinPrime(128)...)), 0, 1024},
-		{"DHE-Odd-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 9},
+		{"DHE-Size-Is-Byte-Length", 0x0033, testDarwinDHEParams(append([]byte{0x0F}, testDarwinPrime(127)...)), 0, 1024},
+		{"DHE-1000-Rounds-Down", 0x0033, testDarwinDHEParams(testDarwinPrime(125)), 0, 960},
+		{"DHE-Under-64-Bits", 0x0033, testDarwinDHEParams([]byte{0x01, 0xFF}), 0, 0},
+		{"DHE-Largest-Reported", 0x0033, testDarwinDHEParams(testDarwinPrime(2040)), 0, 16320},
+		{"DHE-Too-Large-To-Report", 0x0033, testDarwinDHEParams(testDarwinPrime(2048)), 0, 0},
+		// Anonymous suites send the same parameters, without a signature
+		{"DH-Anon", 0x0034, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
+		{"ECDH-Anon", 0xC018, testDarwinECDHEParams(tls.CurveP256, 65), tls.CurveP256, 0},
 		// Explicit curves are not a NamedGroup
 		{"ECDHE-Explicit-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, 0, 0},
 		{"ECDHE-Empty-Point", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{tlsNamedCurve, 0, 23, 0}, 0, 0},

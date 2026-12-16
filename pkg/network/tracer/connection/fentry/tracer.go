@@ -198,6 +198,7 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	var closeProtocolClassifierSocketFilterFn func()
 	util.AddBoolConst(&o, "protocol_classification_enabled", isClassificationSupported)
 	util.AddBoolConst(&o, "cert_collection_enabled", config.EnableCertCollection)
+	util.AddBoolConst(&o, "tls_server_key_exchange_enabled", config.EnableTLSServerKeyExchange)
 	var tailCallsIdentifiersSet map[manager.ProbeIdentificationPair]struct{}
 
 	if !isClassificationSupported || !quic.Supported(config) {
@@ -205,6 +206,12 @@ func initFentryTracer(ar bytecode.AssetReader, o manager.Options, config *config
 	}
 	if isClassificationSupported {
 		pcTailCalls := protocolClassificationTailCalls()
+		if !config.EnableTLSServerKeyExchange {
+			// The server flight walk program isn't loaded.
+			pcTailCalls = slices.DeleteFunc(pcTailCalls, func(tc manager.TailCallRoute) bool {
+				return tc.Key == netebpf.ClassificationTLSServerFlight
+			})
+		}
 		if quic.Supported(config) {
 			pcTailCalls = append(pcTailCalls, quic.TailCall(probeUID))
 			quic.AddConstants(&o, config)

@@ -482,13 +482,15 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         return;
     }
     pending = *entry;
+    if (pending.sport != classification_ctx->tuple.sport) {
+        // A segment from the peer. The entry program sent it here only because something continues: its alerts,
+        // ChangeCipherSpec and application data records go to the TLS server program, as when nothing does.
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
+        return;
+    }
     if (pending.kind == TLS_CONTINUATION_SERVER_FLIGHT) {
         classification_ctx->tls_flight_reentries = 0;
         bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
-        return;
-    }
-    if (pending.sport != classification_ctx->tuple.sport) {
-        // A segment from the peer
         return;
     }
     bool server_hello = !is_client_hello;
@@ -744,8 +746,16 @@ __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_b
 }
 
 // start_tls_server_flight_after_hello starts the walk of the server flight to its ServerKeyExchange after a ServerHello
-// parsed in one segment, if its key exchange has one.
+// parsed in one segment, if its key exchange has one. A ServerHello that continues in a later segment doesn't start
+// one: it starts the server's first segment, so only a segment shorter than the ServerHello, about 100 bytes, splits
+// it.
 __maybe_unused static __always_inline void start_tls_server_flight_after_hello(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_hello_bounds_t *bounds) {
+    // network_config.enable_tls_server_key_exchange; the walk program isn't loaded when it is off.
+    __u64 walk_enabled = 0;
+    LOAD_CONSTANT("tls_server_key_exchange_enabled", walk_enabled);
+    if (!walk_enabled) {
+        return;
+    }
     tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(normalized_tup);
     if (!tls_info) {
         return;

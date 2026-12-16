@@ -283,6 +283,10 @@ type Config struct {
 	// their Initial packets
 	EnableQUICTLSTags bool
 
+	// EnableTLSServerKeyExchange walks TLS 1.0 to 1.2 server flights to their ServerKeyExchange in the protocol
+	// classifier, for the ECDHE curve and the DHE prime size
+	EnableTLSServerKeyExchange bool
+
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
 	DirectSend bool
@@ -386,6 +390,7 @@ func New() *Config {
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
 		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
+		EnableTLSServerKeyExchange:       cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_tls_server_key_exchange")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}

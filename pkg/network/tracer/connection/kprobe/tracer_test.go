@@ -459,3 +459,20 @@ func TestLoadCORETracerRetriesWithoutTPBTF(t *testing.T) {
 		})
 	}
 }
+
+func TestTLSServerFlightProbeSelection(t *testing.T) {
+	cfg := config.New()
+	// prebuilt rejects UDPv6 on 5.18+
+	cfg.CollectUDPv6Conns = false
+	if !ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+	flight := manager.ProbeIdentificationPair{EBPFFuncName: probes.ProtocolClassifierTLSServerFlightSocketFilter, UID: probeUID}
+	for _, walk := range []bool{true, false} {
+		cfg.EnableTLSServerKeyExchange = walk
+		enabled, err := enabledProbes(cfg, false, false, false)
+		require.NoError(t, err)
+		_, ok := enabled[flight]
+		assert.Equal(t, walk, ok, "enable_tls_server_key_exchange: %v", walk)
+	}
+}

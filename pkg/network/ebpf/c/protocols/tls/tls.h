@@ -1112,17 +1112,21 @@ typedef enum {
     TLS_FLIGHT_OUT_OF_STEPS,
 } tls_flight_status_t;
 
-// tls12_key_exchange tells whether a TLS 1.0 to 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange. PSK suites
-// are left out, as their ServerKeyExchange starts with a PSK identity hint. A static (EC)DH suite in the list would
-// only make the walk end at ServerHelloDone.
+// tls12_key_exchange tells whether a TLS 1.0 to 1.2 cipher suite has an ECDHE or DHE ServerKeyExchange, anonymous
+// ones included, which start it with the same parameters. It lists the same suites as darwinTLS12KeyExchange. PSK
+// suites are left out, as their ServerKeyExchange starts with a PSK identity hint.
 static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite) {
     switch (cipher_suite) {
-    // ECDHE_ECDSA and ECDHE_RSA with NULL, RC4, 3DES, AES-128 and AES-256 (RFC 8422)
+    // ECDHE_ECDSA, ECDHE_RSA and ECDH_anon with NULL, RC4, 3DES, AES-128 and AES-256 (RFC 8422)
     case 0xC006: case 0xC007: case 0xC008: case 0xC009: case 0xC00A:
     case 0xC010: case 0xC011: case 0xC012: case 0xC013: case 0xC014:
+    case 0xC015: case 0xC016: case 0xC017: case 0xC018: case 0xC019:
     // AES with SHA-2 and GCM (RFC 5289)
     case 0xC023: case 0xC024: case 0xC027: case 0xC028:
     case 0xC02B: case 0xC02C: case 0xC02F: case 0xC030:
+    // ARIA (RFC 6209)
+    case 0xC048: case 0xC049: case 0xC04C: case 0xC04D:
+    case 0xC05C: case 0xC05D: case 0xC060: case 0xC061:
     // Camellia (RFC 6367)
     case 0xC072: case 0xC073: case 0xC076: case 0xC077:
     case 0xC086: case 0xC087: case 0xC08A: case 0xC08B:
@@ -1131,16 +1135,22 @@ static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite)
     // ChaCha20-Poly1305 (RFC 7905)
     case 0xCCA8: case 0xCCA9:
         return TLS_KEY_EXCHANGE_ECDHE;
-    // DHE_DSS and DHE_RSA with export, DES and 3DES (RFC 4346)
+    // DHE_DSS, DHE_RSA and DH_anon with export, RC4, DES and 3DES (RFC 4346)
     case 0x0011: case 0x0012: case 0x0013: case 0x0014: case 0x0015: case 0x0016:
+    case 0x0017: case 0x0018: case 0x0019: case 0x001A: case 0x001B:
     // AES (RFC 5246, RFC 5288)
-    case 0x0032: case 0x0033: case 0x0038: case 0x0039:
-    case 0x0040: case 0x0067: case 0x006A: case 0x006B:
-    case 0x009E: case 0x009F: case 0x00A2: case 0x00A3:
+    case 0x0032: case 0x0033: case 0x0034: case 0x0038: case 0x0039: case 0x003A:
+    case 0x0040: case 0x0067: case 0x006A: case 0x006B: case 0x006C: case 0x006D:
+    case 0x009E: case 0x009F: case 0x00A2: case 0x00A3: case 0x00A6: case 0x00A7:
     // Camellia (RFC 5932, RFC 6367)
-    case 0x0044: case 0x0045: case 0x0087: case 0x0088:
-    case 0x00BD: case 0x00BE: case 0x00C3: case 0x00C4:
-    case 0xC07C: case 0xC07D:
+    case 0x0044: case 0x0045: case 0x0046: case 0x0087: case 0x0088: case 0x0089:
+    case 0x00BD: case 0x00BE: case 0x00BF: case 0x00C3: case 0x00C4: case 0x00C5:
+    case 0xC07C: case 0xC07D: case 0xC080: case 0xC081: case 0xC084: case 0xC085:
+    // SEED (RFC 4162)
+    case 0x0099: case 0x009A: case 0x009B:
+    // ARIA (RFC 6209)
+    case 0xC042: case 0xC043: case 0xC044: case 0xC045: case 0xC046: case 0xC047:
+    case 0xC052: case 0xC053: case 0xC056: case 0xC057: case 0xC05A: case 0xC05B:
     // AES-CCM (RFC 6655)
     case 0xC09E: case 0xC09F: case 0xC0A2: case 0xC0A3:
     // ChaCha20-Poly1305 (RFC 7905)
@@ -1156,10 +1166,10 @@ static __always_inline tls_key_exchange_t tls12_key_exchange(__u16 cipher_suite)
 // ECDHE (RFC 8422 Section 5.4): curve_type(1), then for a named curve the NamedCurve(2), which goes to
 // key_exchange_group. Explicit curves are reported as the code points that stand for them.
 // DHE (RFC 5246 Section 7.4.3): the length(2) of dh_p, in bytes, which must fit in the message of length msg_length,
-// then its first byte. Without a leading zero byte, the length goes to dhe_prime_size in 64-bit units, rounded down
-// so that a weak prime is never reported as a stronger one. The size is the prime's length in bytes, not its bit
-// length, so a 1020-bit prime in 128 bytes counts as 1024 bits. A prime shorter than 8 bytes is malformed, and one of
-// 2,048 bytes or more, too large for the byte, is left unknown.
+// then its first byte. Without a leading zero byte, the length goes to dhe_prime_size in 64-bit units, rounded down,
+// as darwin_packet_analyzer.go computes it. It counts bytes, not bits: a 1020-bit prime in 128 bytes is reported as
+// 1024 bits, while a 1000-bit prime in 125 bytes is reported as 960. A prime shorter than 8 bytes is malformed, and one
+// of 2,048 bytes or more, too large for the byte, is left unknown.
 static __always_inline tls_flight_status_t parse_server_key_exchange(__u32 field, __u32 msg_length, __u8 key_exchange, tls_info_t *found) {
     if (key_exchange == TLS_KEY_EXCHANGE_ECDHE) {
         __u16 group = 0;

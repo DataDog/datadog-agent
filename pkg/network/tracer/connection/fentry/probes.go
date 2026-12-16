@@ -265,7 +265,9 @@ func enabledPrograms(c *config.Config, isClassificationSupported, natFromConntra
 			enableProgram(enabled, protocolClassifierTLSClient)
 			enableProgram(enabled, protocolClassifierTLSServer)
 			enableProgram(enabled, protocolClassifierTLSHelloContinuation)
-			enableProgram(enabled, protocolClassifierTLSServerFlight)
+			if c.EnableTLSServerKeyExchange {
+				enableProgram(enabled, protocolClassifierTLSServerFlight)
+			}
 			enableProgram(enabled, protocolClassifierTLSServerHelloContinuation)
 			enableProgram(enabled, protocolClassifierQueues)
 			enableProgram(enabled, protocolClassifierDBs)

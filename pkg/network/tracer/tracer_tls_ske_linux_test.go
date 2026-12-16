@@ -108,9 +108,9 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 					clientSeq += skeWalkClientSegmentPayloadSize
 					runClassifier(t, prog, frame)
 				}
-				if hello, ok := tt.clientHellos[j]; ok {
-					runClassifier(t, prog, ipv4TCPFrame(skeWalkClientAddressLastByte, skeWalkServerAddressLastByte, clientPort, serverPort, clientSeq, hello))
-					clientSeq += uint32(len(hello))
+				if records, ok := tt.clientRecords[j]; ok {
+					runClassifier(t, prog, ipv4TCPFrame(skeWalkClientAddressLastByte, skeWalkServerAddressLastByte, clientPort, serverPort, clientSeq, records))
+					clientSeq += uint32(len(records))
 				}
 				seq := uint32(skeWalkInitialSequenceNumber + seg[0])
 				runClassifier(t, prog, ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, serverPort, clientPort, seq, tt.flight[seg[0]:seg[1]]))
@@ -125,6 +125,9 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			}
 			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
 			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
+			if tt.alert != 0 {
+				assert.Equal(t, tt.alert, tags.Alert_description, "alert_description")
+			}
 			pending, found := skeWalkPending(t, tr, serverPort, clientPort)
 			assert.Equal(t, tt.pending, found, "walk pending")
 			if found {
@@ -147,6 +150,46 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 	}
 }
 
+// TestTLSServerKeyExchangeWalkDisabled checks that the tracer loads without the server flight walk program when
+// network_config.enable_tls_server_key_exchange is off, and that a server flight then starts no walk.
+func (s *TracerSuite) TestTLSServerKeyExchangeWalkDisabled() {
+	t := s.T()
+	cfg := testConfig()
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+	cfg.EnableTLSServerKeyExchange = false
+	tr := setupTracer(t, cfg)
+	if !cfg.ProtocolClassificationEnabled {
+		t.Skip("protocol classification is disabled for this tracer")
+	}
+	prog, err := tr.classifierEntryProgram()
+	require.NoError(t, err)
+	if _, err := prog.Run(&ebpf.RunOptions{Data: make([]byte, 64)}); errors.Is(err, ebpf.ErrNotSupported) {
+		t.Skipf("kernel can't test-run socket filters: %s", err)
+	}
+
+	hello := tls12ServerHello(uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256))
+	flight := recordPerMessage(hello, certificateMessage(2000), ecdheServerKeyExchange(tlsECCurveTypeNamedCurve, uint16(tls.CurveP256)), handshakeMessage(tlsHandshakeServerHelloDone, nil))
+	// Past the ports of TestTLSServerKeyExchangeWalk
+	serverPort := uint16(skeWalkFirstPort + 2*len(skeWalkTests()))
+	clientPort := serverPort + 1
+	t.Cleanup(func() { deleteSKEWalkState(t, tr, serverPort, clientPort) })
+	// Cut in the Certificate, so a walk started by mistake would still be pending
+	cut := len(recordPerMessage(hello)) + 1000
+	for _, seg := range cuts(flight, cut) {
+		runClassifier(t, prog, ipv4TCPFrame(skeWalkServerAddressLastByte, skeWalkClientAddressLastByte, serverPort, clientPort, uint32(skeWalkInitialSequenceNumber+seg[0]), flight[seg[0]:seg[1]]))
+	}
+
+	wrapper, found := skeWalkTags(t, tr, serverPort, clientPort)
+	require.True(t, found, "no TLS tags for the connection")
+	assert.Equal(t, uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256), wrapper.Info.Cipher_suite, "the ServerHello is still parsed")
+	assert.Zero(t, wrapper.Server_flight_walked, "server flight walk started")
+	assert.Zero(t, wrapper.Info.Key_exchange_group, "key_exchange_group")
+	_, pending := skeWalkPending(t, tr, serverPort, clientPort)
+	assert.False(t, pending, "walk pending")
+}
+
 // skeWalkTest is a server flight that TestTLSServerKeyExchangeWalk sends, and what the walk must make of it.
 type skeWalkTest struct {
 	name   string
@@ -155,10 +198,12 @@ type skeWalkTest struct {
 	segments [][2]int
 	// clientBefore lists the segments before which the client sends one of its own
 	clientBefore []int
-	// clientHellos holds the ClientHello records the client sends before the segment of each index
-	clientHellos map[int][]byte
-	group        uint16
-	primeSize    uint8
+	// clientRecords holds the records, such as a ClientHello, that the client sends before the segment of each index
+	clientRecords map[int][]byte
+	// alert is the alert description the connection must be tagged with, if not 0
+	alert     uint8
+	group     uint16
+	primeSize uint8
 	// outcome is the counter that grows when the walk ends, or nil if the flight isn't walked or is still pending
 	outcome *tlsTelemetryCounter
 	// walks is how many walks end with outcome, if more than one
@@ -191,6 +236,13 @@ func skeWalkTests() []skeWalkTest {
 	// Short records, cut so the first segment uses up more than one call's steps and the walk then goes on in the
 	// next one
 	shortRecords := fragmentedRecords(100, hello, certificateMessage(2400), p256, done)
+	// A whole flight in one record, too large for one segment, and its cuts after the ServerHello and then every
+	// 1000 bytes
+	largeRecord := oneRecord(hello, certificateMessage(4000), p256, done)
+	largeRecordCuts := []int{tlsRecordHeaderLen + len(hello)}
+	for off := largeRecordCuts[0] + 1000; off < len(largeRecord); off += 1000 {
+		largeRecordCuts = append(largeRecordCuts, off)
+	}
 	// Two cuts in the Certificate, so the ServerKeyExchange is in the third segment
 	firstCut, secondCut := skeRecord/2, skeRecord-64
 
@@ -275,7 +327,7 @@ func skeWalkTests() []skeWalkTest {
 			outcome:   parsed,
 		},
 		{
-			// Sizes between 64-bit steps round down, so a weak prime is never reported as a stronger one.
+			// Sizes between 64-bit steps round down.
 			name:      "DHE-2016-Rounds-Down",
 			flight:    oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(252), done),
 			segments:  whole(oneRecord(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(252), done)),
@@ -473,23 +525,61 @@ func skeWalkTests() []skeWalkTest {
 		},
 		{
 			// The pending walk of a connection that went away without closing doesn't stop the next connection's.
-			name:         "Tuple-Reuse-With-A-Walk-Pending",
-			flight:       slices.Concat(dheFlight, perMessage),
-			segments:     [][2]int{{0, firstCut}, {dheFlightLen, dheFlightLen + len(perMessage)}},
-			clientHellos: map[int][]byte{0: dheClientHello(0x3e, tls.VersionTLS12), 1: dheClientHello(0x3f, tls.VersionTLS12)},
-			group:        uint16(tls.CurveP256),
-			outcome:      parsed,
+			name:          "Tuple-Reuse-With-A-Walk-Pending",
+			flight:        slices.Concat(dheFlight, perMessage),
+			segments:      [][2]int{{0, firstCut}, {dheFlightLen, dheFlightLen + len(perMessage)}},
+			clientRecords: map[int][]byte{0: dheClientHello(0x3e, tls.VersionTLS12), 1: dheClientHello(0x3f, tls.VersionTLS12)},
+			group:         uint16(tls.CurveP256),
+			outcome:       parsed,
 		},
 		{
 			// A new connection on the tuple, told by its ClientHello random, gets its own walk and none of the
 			// previous connection's tags.
-			name:         "Tuple-Reuse-DHE-Then-ECDHE",
-			flight:       slices.Concat(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done), perMessage),
-			segments:     [][2]int{{0, dheFlightLen}, {dheFlightLen, dheFlightLen + len(perMessage)}},
-			clientHellos: map[int][]byte{0: dheClientHello(0x3c, tls.VersionTLS12), 1: dheClientHello(0x3d, tls.VersionTLS12)},
-			group:        uint16(tls.CurveP256),
-			outcome:      parsed,
-			walks:        2,
+			name:          "Tuple-Reuse-DHE-Then-ECDHE",
+			flight:        slices.Concat(recordPerMessage(tls12ServerHello(tlsDHERSAWithAES128GCMSHA256), cert, dheServerKeyExchange(256), done), perMessage),
+			segments:      [][2]int{{0, dheFlightLen}, {dheFlightLen, dheFlightLen + len(perMessage)}},
+			clientRecords: map[int][]byte{0: dheClientHello(0x3c, tls.VersionTLS12), 1: dheClientHello(0x3d, tls.VersionTLS12)},
+			group:         uint16(tls.CurveP256),
+			outcome:       parsed,
+			walks:         2,
+		},
+		{
+			// OpenSSL and Java servers send the flight in one record, which a real network cuts into segments.
+			name:      "ECDHE-P256-One-Record-Over-Segments",
+			flight:    largeRecord,
+			segments:  chunks(largeRecord, 1000),
+			group:     uint16(tls.CurveP256),
+			outcome:   parsed,
+			continued: true,
+		},
+		{
+			// The first segment ends with the ServerHello, inside the record.
+			name:      "ECDHE-P256-One-Record-ServerHello-Ends-Segment",
+			flight:    largeRecord,
+			segments:  cuts(largeRecord, largeRecordCuts...),
+			group:     uint16(tls.CurveP256),
+			outcome:   parsed,
+			continued: true,
+		},
+		{
+			// A ServerHello split in its extensions continues in the next segment, and doesn't start a walk (see
+			// start_tls_server_flight_after_hello).
+			name:      "ServerHello-Split-In-Extensions-Not-Walked",
+			notWalked: true,
+			flight:    perMessage,
+			segments:  cuts(perMessage, tlsRecordHeaderLen+len(hello)-3, firstCut),
+		},
+		{
+			// The client's plaintext alert while the walk waits for the next server segment is tagged, and the walk
+			// goes on.
+			name:          "Client-Alert-While-Walk-Pending",
+			flight:        perMessage,
+			segments:      cuts(perMessage, firstCut),
+			clientRecords: map[int][]byte{1: tlsRecordOf(tlsContentAlert, []byte{tlsAlertLevelFatal, tlsAlertBadCertificate})},
+			alert:         tlsAlertBadCertificate,
+			group:         uint16(tls.CurveP256),
+			outcome:       parsed,
+			continued:     true,
 		},
 		{
 			// Cut in the Certificate, so a walk started by mistake would still be pending.

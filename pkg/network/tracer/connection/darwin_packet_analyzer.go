@@ -13,7 +13,6 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"math"
-	"math/bits"
 	"slices"
 	"sync"
 
@@ -967,12 +966,15 @@ func parseDarwinServerKeyExchangeParams(kind darwinKeyExchange, body []byte, tag
 		if 2+length > len(body) {
 			return
 		}
-		prime := bytes.TrimLeft(body[2:2+length], "\x00")
-		if len(prime) == 0 {
-			return
+		// As parse_server_key_exchange computes it on Linux, which keeps it in a byte of 64-bit units: 8 times the
+		// byte length without a leading zero byte, rounded down to a multiple of 64. A prime under 64 bits, or over
+		// 255 units, is left unknown.
+		prime := body[2 : 2+length]
+		if len(prime) > 0 && prime[0] == 0 {
+			prime = prime[1:]
 		}
-		if primeBits := 8*len(prime) - bits.LeadingZeros8(prime[0]); primeBits <= math.MaxUint16 {
-			tags.DHEPrimeBits = uint16(primeBits)
+		if units := len(prime) / 8; units > 0 && units <= math.MaxUint8 {
+			tags.DHEPrimeBits = uint16(units * 64)
 		}
 	}
 }

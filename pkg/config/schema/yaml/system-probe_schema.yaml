@@ -779,6 +779,10 @@ properties:
         default: true
         env_vars:
         - DD_SYSTEM_PROBE_NETWORK_ENABLE_FAILED_CONNS
+      enable_tls_server_key_exchange:
+        node_type: setting
+        type: boolean
+        default: true
       http_max_request_fragment:
         node_type: setting
         type: integer
