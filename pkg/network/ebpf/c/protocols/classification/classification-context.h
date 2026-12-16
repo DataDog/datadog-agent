@@ -6,6 +6,7 @@
 #include "protocols/classification/defs.h"
 #include "protocols/classification/maps.h"
 #include "protocols/classification/stack-helpers.h"
+#include "protocols/tls/tls.h"
 
 // from uapi/linux/if_packet.h
 #define PACKET_OUTGOING 4
@@ -32,6 +33,9 @@ typedef struct {
     // for the TLS program it sends the packet to (see classify_tls_layer)
     __u8 tls_upgrade_budget;
     bool tls_layer_known;
+    // The TLS record header that starts the packet, in host byte order (see read_tls_record_header), which the entry
+    // program's is_tls read, for the TLS program it sends the packet to, so that it doesn't read it again
+    tls_record_header_slot_t tls_hdr;
 } classification_context_t;
 
 // Kernels before 4.7 do not know about per-cpu array maps.

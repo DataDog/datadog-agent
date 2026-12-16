@@ -120,7 +120,16 @@ typedef struct {
     // nothing left to learn from, so the socket filter stops sending it those, and TLS_CLASSIFICATION_DONE once the
     // socket filter can skip the connection. Also in the padding.
     __u8 tls_encrypted_sides;
+    // While FLAG_TLS_CONTINUATION is set: the TLS_SIDE_* bit of the side whose segments continue the parse, and above
+    // it the classification_progs index of the program that resumes it (see tls_continuation_route). The entry program
+    // skips the other side's segments and tail calls that program directly. 0 otherwise. Also in the padding.
+    __u8 tls_continuation;
 } protocol_stack_wrapper_t;
+
+// The tls_continuation of a protocol_stack_wrapper_t holds the TLS_SIDE_* bit of the side that sends a continued
+// handshake in its low bits, and the program that resumes its parse from TLS_CONTINUATION_PROG_SHIFT up.
+#define TLS_CONTINUATION_PROG_SHIFT 2
+#define tls_continuation_route(sender, prog) ((__u8)((sender) | ((prog) << TLS_CONTINUATION_PROG_SHIFT)))
 
 // The number of packets after the plaintext exchange in which a TLS handshake is still looked for. The socket filter
 // can see each packet once per interface it crosses (for example a veth and its bridge), and a MySQL client sends an
@@ -160,6 +169,9 @@ typedef enum {
 
 // The number of entries of classification_progs
 #define CLASSIFICATION_PROGS_SIZE CLASSIFICATION_TLS_PROG_MAX
+
+_Static_assert((CLASSIFICATION_TLS_PROG_MAX << TLS_CONTINUATION_PROG_SHIFT) <= 0xff,
+               "the tls_continuation of a protocol_stack_wrapper_t must hold the index of a continuation program");
 
 typedef enum {
     DISPATCHER_KAFKA_PROG = 0,

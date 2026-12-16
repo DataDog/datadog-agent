@@ -120,6 +120,12 @@ typedef struct {
     __u16 length;
 } __attribute__((packed)) tls_record_header_t;
 
+// A TLS record header in an 8-byte slot, so that it's copied in one load and one store rather than byte by byte
+typedef union {
+    tls_record_header_t hdr;
+    __u64 raw;
+} tls_record_header_slot_t;
+
 // Checks if the TLS version is valid: SSL 3.0 through TLS 1.3. SSL 2.0 (0x0002) has its own record format, so a TLS
 // record never carries it. Accepting other values, such as 0x0200, a little-endian 2 that is common in binary data,
 // would let plaintext pass as TLS.
@@ -980,19 +986,17 @@ typedef struct {
 } tls_hello_bounds_t;
 
 // parse_tls_hello parses the ClientHello or ServerHello that starts the handshake record at record_offset, which
-// is_tls has already accepted, populates the tags in wrapper, and counts the outcome.
+// is_tls has already accepted, populates the tags in wrapper, and counts the outcome. record_length is the length in the
+// record header that is_tls read, which the entry program hands over (see classification_context_t) so that the header
+// isn't read again.
 // A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
 // connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
 // HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello publishes its version,
 // cipher suite and key exchange group (see publish_server_hello). resume is filled if the hello continues in the next
 // segment and its parse can resume there; the outcome is then counted once that segment is parsed. bounds tells where
 // the hello and its record end. Hellos that can't be read return TLS_HELLO_MALFORMED.
-static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume, tls_hello_bounds_t *bounds) {
-    tls_record_header_t record_header;
-    if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {
-        return TLS_HELLO_MALFORMED;
-    }
-    __u32 offset = record_offset + sizeof(record_header);
+static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, __u16 record_length, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume, tls_hello_bounds_t *bounds) {
+    __u32 offset = record_offset + sizeof(tls_record_header_t);
     tls_hello_prefix_t prefix;
     if (bpf_skb_load_bytes(skb, offset, &prefix, sizeof(prefix)) < 0) {
         return TLS_HELLO_MALFORMED;
@@ -1003,7 +1007,7 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
         return TLS_HELLO_MALFORMED;
     }
 
-    __u32 record_end = offset + bpf_ntohs(record_header.length);
+    __u32 record_end = offset + record_length;
     offset += TLS_HELLO_MESSAGE_HEADER_SIZE;
     __u32 hello_end = offset + tls_handshake_length(&prefix);
     bounds->hello_end = hello_end;

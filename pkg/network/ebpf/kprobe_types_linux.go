@@ -125,7 +125,8 @@ type ProtocolStackWrapper struct {
 	Stack           ProtocolStack
 	Upgrade_budget  uint8
 	Encrypted_sides uint8
-	Pad_cgo_0       [2]byte
+	Continuation    uint8
+	Pad_cgo_0       [1]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
