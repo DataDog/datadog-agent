@@ -21,6 +21,8 @@
 // An alert record holds level(1) and description(1). Encrypted alerts are longer.
 #define TLS_ALERT_LENGTH      2
 #define TLS_ALERT_LEVEL_FATAL 2
+// A ChangeCipherSpec record holds a single byte
+#define TLS_CHANGE_CIPHER_SPEC_LENGTH 1
 
 // TLS Handshake Types
 #define TLS_HANDSHAKE_CLIENT_HELLO 0x01
@@ -199,13 +201,20 @@ static __always_inline bool read_tls_record_header(struct __sk_buff *skb, __u32 
     tls_hdr->version = bpf_ntohs(tls_hdr->version);
     tls_hdr->length = bpf_ntohs(tls_hdr->length);
 
-    // Validate version and length
+    // Validate version and length. An invalid version clears content_type, so callers can't mistake the bytes for a
+    // record header.
     if (!is_valid_tls_version(tls_hdr->version)) {
+        tls_hdr->content_type = 0;
         return false;
     }
-    // Application data is encrypted, so it can exceed the plaintext limit.
+    // Application data is encrypted, so it can exceed the plaintext limit. Past the ciphertext limit, content_type is
+    // cleared too: the entry program trusts the header of an application data record that doesn't fit.
     if (tls_hdr->content_type == TLS_APPLICATION_DATA) {
-        return tls_hdr->length <= TLS_MAX_CIPHERTEXT_LENGTH;
+        if (tls_hdr->length <= TLS_MAX_CIPHERTEXT_LENGTH) {
+            return true;
+        }
+        tls_hdr->content_type = 0;
+        return false;
     }
     return tls_hdr->length <= TLS_MAX_PAYLOAD_LENGTH;
 }
@@ -302,16 +311,27 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
     }
 }
 
-// parse_tls_alert records the description of a fatal alert sent before any ServerHello, which is how a server rejects
-// a ClientHello (for example handshake_failure, protocol_version, or insufficient_security).
+// parse_tls_alert records the description of the first plaintext fatal alert of a handshake, which is how a peer
+// rejects it: a server refusing a ClientHello (handshake_failure, protocol_version, insufficient_security), a TLS 1.2
+// server refusing a client certificate (handshake_failure, bad_certificate, unknown_ca), or a TLS 1.3 server
+// refusing the ClientHello that answers a HelloRetryRequest.
 // Reference: RFC 8446 Section 6, https://tools.ietf.org/html/rfc8446#section-6
-// Only plaintext alerts are read: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them longer than 2 bytes,
-// and TLS 1.3 sends them as application data. offset points at the alert, after the record header.
-static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_t *tags) {
+// A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec, making them
+// longer, and TLS 1.3 sends them as application data. This length check is the guard that matters: the socket filter
+// reads only a segment's first record, and a TLS 1.2 ChangeCipherSpec rarely starts one (the client's follows
+// ClientKeyExchange; the server's follows NewSessionTicket when it issues a ticket, or the ServerHello on resumption,
+// and starts the server's final flight only otherwise). encrypted_sides is then set by the sender's first application
+// data record that starts a segment, and stays clear for a side that never starts one with a record header. It is a
+// best-effort second guard against ciphertext that happens to start a segment like an alert. offset points at the
+// alert, after the record header, and sender is the TLS_SIDE_* bit of the side that sent it.
+static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset, __u32 data_end, tls_record_header_t *tls_hdr, tls_info_wrapper_t *wrapper, __u8 sender) {
     if (tls_hdr->length != TLS_ALERT_LENGTH || offset + TLS_ALERT_LENGTH > data_end) {
         return;
     }
-    if (tags->chosen_version != 0 || tags->cipher_suite != 0 || tags->alert_description != 0) {
+    if (wrapper->info.alert_description != 0) {
+        return;
+    }
+    if (wrapper->encrypted_sides & sender) {
         return;
     }
     __u8 alert[TLS_ALERT_LENGTH];
@@ -322,8 +342,12 @@ static __always_inline void parse_tls_alert(struct __sk_buff *skb, __u32 offset,
     if (alert[0] != TLS_ALERT_LEVEL_FATAL || alert[1] == 0) {
         return;
     }
-    tags->alert_description = alert[1];
-    increment_telemetry_count(tls_alert_before_server_hello);
+    wrapper->info.alert_description = alert[1];
+    if (wrapper->info.chosen_version != 0 || wrapper->info.cipher_suite != 0) {
+        increment_telemetry_count(tls_alert_after_server_hello);
+    } else {
+        increment_telemetry_count(tls_alert_before_server_hello);
+    }
 }
 
 // Outcome of parsing a Client or Server Hello
@@ -1008,6 +1032,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->info.offered_versions = 0;
             wrapper->info.key_exchange_group = 0;
             wrapper->info.alert_description = 0;
+            wrapper->encrypted_sides = 0;
             wrapper->info.offered_pq_groups = 0;
             wrapper->client_random = client_random;
         }

@@ -649,7 +649,9 @@ impl ManagedProcess {
         self.record_start_hold(reasons, extra);
     }
 
-    pub(crate) fn spawn(&mut self, exit_tx: mpsc::Sender<ExitEvent>) -> Result<()> {
+    /// Start the child and return its PID, so the manager can record the child's process group.
+    /// The PID is read before the exit watcher starts, so a child that exits at once still has it.
+    pub(crate) fn spawn(&mut self, exit_tx: mpsc::Sender<ExitEvent>) -> Result<Option<u32>> {
         if !self.state.can_transition_to(ProcessState::Starting) {
             bail!("[{}] cannot spawn: invalid state {}", self.name, self.state);
         }
@@ -662,8 +664,9 @@ impl ManagedProcess {
         self.transition_to(ProcessState::Starting);
         match self.try_spawn() {
             Ok(handle) => {
+                let pid = self.pid;
                 self.start_exit_watcher(handle, exit_tx);
-                Ok(())
+                Ok(pid)
             }
             Err(e) => {
                 #[cfg(windows)]

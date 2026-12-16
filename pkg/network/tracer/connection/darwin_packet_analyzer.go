@@ -34,10 +34,13 @@ const (
 	darwinReorderLimit = 64 << 10
 	// darwinCloseLimit is how far a stream can advance before its window closes: a gap left at its start is then
 	// loss, and bytes that would fill it once the sequence numbers wrap are not the start of the stream.
-	darwinCloseLimit     = darwinPrefixLimit + darwinReorderLimit
-	tlsAlertRecord       = 21
-	tlsHandshakeRecord   = 22
-	tlsApplicationData   = 23
+	darwinCloseLimit          = darwinPrefixLimit + darwinReorderLimit
+	tlsChangeCipherSpecRecord = 20
+	tlsAlertRecord            = 21
+	tlsHandshakeRecord        = 22
+	tlsApplicationData        = 23
+	// A plaintext alert holds level(1) and description(1). Encrypted alerts are longer.
+	tlsAlertLength       = 2
 	tlsAlertLevelFatal   = 2
 	tlsClientHello       = 1
 	tlsServerHello       = 2
@@ -91,7 +94,6 @@ type darwinPrefixClassifier struct {
 	need    int    // prefix length the last hello parse stopped short of, or 0
 	appRuns int    // application checks run
 	runs    int    // classifications run
-	alert   uint8  // description of a fatal plaintext alert that opens the prefix
 	settled bool
 }
 
@@ -187,7 +189,7 @@ func (a *darwinPacketAnalyzer) remove(cookie uint64) {
 // darwinSegmentLimit times.
 func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwinPrefixClassifier) {
 	if c.start != prefix.start {
-		c.start, c.seen, c.parsed, c.need, c.alert, c.settled = prefix.start, 0, 0, 0, 0, false
+		c.start, c.seen, c.parsed, c.need, c.settled = prefix.start, 0, 0, 0, false
 	}
 	data := prefix.bytes()
 	if c.settled || len(data) <= c.seen {
@@ -226,11 +228,10 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 	}
 
 	if data[0] == tlsAlertRecord {
-		// An alert record that opens this direction: a fatal plaintext one is kept for applyAlert.
-		if len(data) < tlsAlertLength {
+		// An alert record that opens this direction isn't an application protocol: applyAlert reads it.
+		if len(data) < tlsRecordHeaderLength+tlsAlertLength {
 			return
 		}
-		c.alert = parseDarwinTLSAlert(data)
 		c.settled = true
 		c.runs++
 		s.classifyCount++
@@ -259,13 +260,51 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 	s.protocolStack.MergeWith(protocols.Stack{Application: classifyDarwinApplication(data)})
 }
 
-// applyAlert tags the alert that opens either direction once the flow is TLS: an alert counts only when the other
-// side's prefix holds a ClientHello.
+// applyAlert tags the first plaintext fatal alert that either direction's prefix holds, once the flow is TLS. The walk
+// needs the version the server chose, which is in the other direction's prefix.
 func (s *darwinPacketFlowState) applyAlert() {
 	if s.protocolStack.Encryption != protocols.TLS || s.tlsTags.AlertDescription != 0 {
 		return
 	}
-	s.tlsTags.AlertDescription = cmp.Or(s.outgoingClassifier.alert, s.incomingClassifier.alert)
+	version := s.tlsTags.ChosenVersion
+	s.tlsTags.AlertDescription = cmp.Or(darwinTLSAlert(s.outgoingPrefix.bytes(), version), darwinTLSAlert(s.incomingPrefix.bytes(), version))
+}
+
+// darwinTLSAlert returns the description of the first plaintext fatal alert in the records one side sent, or 0 if
+// there is none. A plaintext alert record holds exactly 2 bytes: TLS 1.2 encrypts alerts after ChangeCipherSpec,
+// making them longer, and TLS 1.3 sends them as application data. The walk stops at the first record that isn't a
+// handshake, alert, or ChangeCipherSpec, such as application data, and at a ChangeCipherSpec unless chosenVersion is
+// TLS 1.3, where it is only for middlebox compatibility (RFC 8446 Appendix D.4) and a fatal alert can follow in
+// plaintext, as after a HelloRetryRequest. records is the side's reassembled prefix (darwinPrefixLimit), so an alert
+// after a larger handshake flight, such as a long certificate chain and a large CertificateRequest CA list, isn't seen.
+func darwinTLSAlert(records []byte, chosenVersion uint16) uint8 {
+	for offset := 0; offset+tlsRecordHeaderLength <= len(records); {
+		header := records[offset : offset+tlsRecordHeaderLength]
+		if header[1] != 3 || header[2] > 4 {
+			return 0
+		}
+		body := offset + tlsRecordHeaderLength
+		length := int(binary.BigEndian.Uint16(header[3:5]))
+		if body+length > len(records) {
+			return 0
+		}
+		switch header[0] {
+		case tlsAlertRecord:
+			// close_notify (0) isn't a rejection, and 0 means "no alert" in the tags
+			if length == tlsAlertLength && records[body] == tlsAlertLevelFatal && records[body+1] != 0 {
+				return records[body+1]
+			}
+		case tlsChangeCipherSpecRecord:
+			if chosenVersion != tls.VersionTLS13 {
+				return 0
+			}
+		case tlsHandshakeRecord:
+		default:
+			return 0
+		}
+		offset = body + length
+	}
+	return 0
 }
 
 // darwinPrefixRange is a range of stream offsets, relative to the assembler's start, whose bytes are in its buffer.
@@ -464,7 +503,7 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 		stack.Encryption = protocols.TLS
 		tags.ChosenVersion = version
 	}
-	tags.AlertDescription = parseDarwinTLSAlert(prefix)
+	tags.AlertDescription = darwinTLSAlert(prefix, tags.ChosenVersion)
 	stack.Application = classifyDarwinApplication(prefix)
 	return stack, tags
 }
@@ -511,21 +550,6 @@ func darwinTLSRecordVersion(data []byte) (uint16, bool) {
 		return 0, false
 	}
 	return version, true
-}
-
-// tlsAlertLength is the length of a record header and a plaintext alert's level and description.
-const tlsAlertLength = tlsRecordHeaderLength + 2
-
-// parseDarwinTLSAlert returns the description of a fatal plaintext alert that opens a direction's prefix, or 0. As
-// the first record from that side, it precedes any ServerHello. An encrypted alert is longer than two bytes.
-func parseDarwinTLSAlert(data []byte) uint8 {
-	if len(data) < tlsAlertLength || data[0] != tlsAlertRecord || data[1] != 3 || binary.BigEndian.Uint16(data[3:5]) != 2 {
-		return 0
-	}
-	if data[5] != tlsAlertLevelFatal {
-		return 0
-	}
-	return data[6]
 }
 
 // darwinHelloStatus is the outcome of parsing a ClientHello or ServerHello.

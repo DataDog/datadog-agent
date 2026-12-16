@@ -24,7 +24,7 @@ const (
 	TagTLSClientOfferedGroup = "tls.client_offered_group:"
 	// TagTLSDHEPrimeBits is the bit length of the TLS 1.2 DHE prime, in decimal
 	TagTLSDHEPrimeBits = "tls.dhe_prime_bits:"
-	// TagTLSAlert is the description code of a fatal alert sent before the ServerHello, i.e. a rejected handshake
+	// TagTLSAlert is the description code of a plaintext fatal alert sent during the handshake, i.e. a rejected handshake
 	TagTLSAlert = "tls.alert:"
 	version30   = "ssl_3.0"
 	version10   = "tls_1.0"
@@ -125,7 +125,7 @@ type Tags struct {
 	KeyExchangeGroup uint16
 	// DHEPrimeBits is the bit length of the ServerKeyExchange dh_p for a TLS 1.2 DHE suite
 	DHEPrimeBits uint16
-	// AlertDescription is the description of the first fatal alert sent before a ServerHello, or 0 if none
+	// AlertDescription is the description of the first plaintext fatal alert of the handshake, or 0 if none
 	AlertDescription uint8
 	// OfferedPQGroups holds the post-quantum and hybrid groups of the ClientHello supported_groups extension, as
 	// OfferedPQGroup* bits
@@ -232,7 +232,7 @@ func (t *Tags) GetDynamicTags() map[string]struct{} {
 		tags[fmt.Sprintf("%s%d", TagTLSDHEPrimeBits, t.DHEPrimeBits)] = struct{}{}
 	}
 
-	// Pre-ServerHello alert description as hex string
+	// Handshake alert description as hex string
 	if t.AlertDescription != 0 {
 		tags[hexAlertTag(t.AlertDescription)] = struct{}{}
 	}
