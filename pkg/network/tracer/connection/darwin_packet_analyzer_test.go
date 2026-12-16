@@ -857,9 +857,9 @@ func TestClassifyDarwinTLSClientHelloWithoutSupportedVersions(t *testing.T) {
 
 // TestClassifyDarwinTLSClientHelloUnreadExtensions checks that the legacy version is not published as an offer when
 // the extensions, which can hold supported_versions, can't be read.
-// TestClassifyDarwinTLSClientHelloStopsAtSupportedVersions cuts a ClientHello inside an extension header after
-// supported_versions: the walk stops at supported_versions, so the offered versions are published.
-func TestClassifyDarwinTLSClientHelloStopsAtSupportedVersions(t *testing.T) {
+// TestClassifyDarwinTLSClientHelloTruncatedAfterSupportedVersions cuts a ClientHello inside an extension header after
+// supported_versions: supported_versions has been read, so the offered versions are published.
+func TestClassifyDarwinTLSClientHelloTruncatedAfterSupportedVersions(t *testing.T) {
 	hello := testDarwinClientHelloWithExtensions(
 		testDarwinClientSupportedVersionsExtension(tls.VersionTLS13, tls.VersionTLS12),
 		testDarwinExtension(0x0000, make([]byte, 20)), // server_name
@@ -869,6 +869,102 @@ func TestClassifyDarwinTLSClientHelloStopsAtSupportedVersions(t *testing.T) {
 	stack, tags := classifyDarwinPrefix(hello[:len(hello)-8-2])
 	require.Equal(t, protocols.TLS, stack.Encryption)
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, tags.OfferedVersions)
+}
+
+func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
+	supportedVersions := testDarwinClientSupportedVersionsExtension(tls.VersionTLS13)
+	for _, tt := range []struct {
+		name       string
+		extensions [][]byte
+		offered    uint8
+	}{
+		{
+			name:       "X25519MLKEM768-Before-Supported-Versions",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x0a0a, 0x11EC, uint16(tls.X25519), uint16(tls.CurveP256)), supportedVersions},
+			offered:    tlstags.OfferedPQGroupX25519MLKEM768,
+		},
+		{
+			name:       "Several-After-Supported-Versions",
+			extensions: [][]byte{supportedVersions, testDarwinSupportedGroupsExtension(0x11EB, 0x6399, uint16(tls.X25519), 0x0201)},
+			offered:    tlstags.OfferedPQGroupSecP256r1MLKEM768 | tlstags.OfferedPQGroupX25519Kyber768Draft00 | tlstags.OfferedPQGroupMLKEM768,
+		},
+		{
+			name:       "Classical-Only",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(uint16(tls.X25519), uint16(tls.CurveP256)), supportedVersions},
+		},
+		{
+			name:       "No-Supported-Groups",
+			extensions: [][]byte{supportedVersions},
+		},
+		{
+			// The list length says more than the extension holds
+			name:       "List-Length-Too-Long",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x04, 0x11, 0xEC}), supportedVersions},
+		},
+		{
+			// The list ends before the extension does
+			name:       "List-Shorter-Than-Extension",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x02, 0x11, 0xEC, 0x00, 0x00}), supportedVersions},
+		},
+		{
+			name:       "Odd-List-Length",
+			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x03, 0x11, 0xEC, 0x00}), supportedVersions},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(testDarwinClientHelloWithExtensions(tt.extensions...))
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, tlstags.OfferedTLSVersion13, tags.OfferedVersions)
+			require.Equal(t, tt.offered, tags.OfferedPQGroups)
+		})
+	}
+}
+
+// TestClassifyDarwinTLSClientOfferedPQGroupsTruncated checks that supported_groups is published only once read whole,
+// and that a malformed extension after it publishes nothing.
+func TestClassifyDarwinTLSClientOfferedPQGroupsTruncated(t *testing.T) {
+	supportedVersions := testDarwinClientSupportedVersionsExtension(tls.VersionTLS13)
+	supportedGroups := testDarwinSupportedGroupsExtension(uint16(tls.X25519), 0x11EC)
+
+	t.Run("Groups-After-Supported-Versions", func(t *testing.T) {
+		hello := testDarwinClientHelloWithExtensions(supportedVersions, supportedGroups)
+		for _, tt := range []struct {
+			name string
+			cut  int
+			want tlstags.Tags
+		}{
+			{"Inside-Groups", 1, tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion13}},
+			{"Inside-Groups-Header", len(supportedGroups) - 2, tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion13}},
+			{"Complete", 0, tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion13, OfferedPQGroups: tlstags.OfferedPQGroupX25519MLKEM768}},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				_, tags := classifyDarwinPrefix(hello[:len(hello)-tt.cut])
+				require.Equal(t, tt.want, tags)
+			})
+		}
+	})
+
+	t.Run("Groups-Before-Supported-Versions", func(t *testing.T) {
+		// supported_versions is cut, so the offered versions aren't known, but the groups were read whole.
+		hello := testDarwinClientHelloWithExtensions(supportedGroups, supportedVersions)
+		_, tags := classifyDarwinPrefix(hello[:len(hello)-1])
+		require.Equal(t, tlstags.Tags{OfferedPQGroups: tlstags.OfferedPQGroupX25519MLKEM768}, tags)
+	})
+
+	t.Run("Malformed-After-Groups", func(t *testing.T) {
+		// An extension whose length runs past the end of the extensions
+		hello := testDarwinClientHelloWithExtensions(supportedVersions, supportedGroups, []byte{0x00, 0x17, 0x00, 0x10})
+		_, tags := classifyDarwinPrefix(hello)
+		require.True(t, tags.IsEmpty(), "tags: %+v", tags)
+	})
+}
+
+func testDarwinSupportedGroupsExtension(groups ...uint16) []byte {
+	data := binary.BigEndian.AppendUint16(nil, uint16(2*len(groups)))
+	for _, group := range groups {
+		data = binary.BigEndian.AppendUint16(data, group)
+	}
+	return testDarwinExtension(tlsSupportedGroups, data)
 }
 
 // TestClassifyDarwinTLSMalformedClientHello checks the ClientHello malformations the eBPF parser rejects: they publish
@@ -1156,6 +1252,40 @@ func testDarwinTLSRecord(handshakeType byte, body []byte) []byte {
 	return testDarwinHandshakeRecord(testDarwinHandshakeMessage(handshakeType, body))
 }
 
+func testDarwinRecord(contentType byte, version uint16, length int) []byte {
+	record := []byte{contentType}
+	record = binary.BigEndian.AppendUint16(record, version)
+	record = binary.BigEndian.AppendUint16(record, uint16(length))
+	return append(record, make([]byte, length)...)
+}
+
+func TestDarwinTLSRecordVersion(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		data    []byte
+		version uint16
+	}{
+		{"TLS10-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32), tls.VersionTLS10},
+		{"TLS11-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS11, 32), tls.VersionTLS11},
+		// TLS 1.2 and 1.3 both write 0x0303.
+		{"TLS12-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionTLS12, 32), 0},
+		{"SSL30-Application-Data", testDarwinRecord(tlsApplicationData, tls.VersionSSL30, 32), 0}, //nolint:staticcheck // SA1019: the test covers an SSL 3.0 record version on purpose
+		// Only application data records carry the negotiated version.
+		{"TLS10-Handshake", testDarwinRecord(tlsHandshakeRecord, tls.VersionTLS10, 32), 0},
+		{"TLS10-Alert", testDarwinRecord(21, tls.VersionTLS10, 2), 0},
+		{"TLS10-Change-Cipher-Spec", testDarwinRecord(20, tls.VersionTLS10, 1), 0},
+		{"Empty-Record", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 0), 0},
+		{"Record-Past-Prefix", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32)[:20], 0},
+		{"Header-Only", testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 32)[:4], 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			version, ok := darwinTLSRecordVersion(tt.data)
+			require.Equal(t, tt.version != 0, ok)
+			require.Equal(t, tt.version, version)
+		})
+	}
+}
+
 func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
@@ -1417,6 +1547,50 @@ func TestClassifyDarwinTLSAlert(t *testing.T) {
 			require.Equal(t, tc.want, tags.AlertDescription)
 		})
 	}
+}
+
+// TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord covers a connection whose handshake was not captured: its first
+// segment is application data.
+func TestDarwinPacketAnalyzerTagsLegacyVersionFromRecord(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		version    uint16
+		encryption protocols.ProtocolType
+		chosen     uint16
+	}{
+		{"TLS10", tls.VersionTLS10, protocols.TLS, tls.VersionTLS10},
+		{"TLS11", tls.VersionTLS11, protocols.TLS, tls.VersionTLS11},
+		{"TLS12", tls.VersionTLS12, protocols.Unknown, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			analyzer := newDarwinPacketAnalyzer(10)
+			analysis := analyzer.process(4, true, false, &layers.TCP{
+				Seq:       1000,
+				ACK:       true,
+				BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tt.version, 48)},
+			})
+			require.Equal(t, tt.encryption, analysis.protocolStack.Encryption)
+			require.Equal(t, tt.chosen, analysis.tlsTags.ChosenVersion)
+		})
+	}
+}
+
+// TestDarwinPacketAnalyzerHelloVersionWinsOverRecord checks that a record header never replaces the version of a
+// ServerHello, whichever direction each was seen in.
+func TestDarwinPacketAnalyzerHelloVersionWinsOverRecord(t *testing.T) {
+	analyzer := newDarwinPacketAnalyzer(10)
+	analyzer.process(5, false, false, &layers.TCP{
+		Seq:       5000,
+		ACK:       true,
+		BaseLayer: layers.BaseLayer{Payload: testDarwinServerHello()},
+	})
+	analysis := analyzer.process(5, true, false, &layers.TCP{
+		Seq:       1000,
+		ACK:       true,
+		BaseLayer: layers.BaseLayer{Payload: testDarwinRecord(tlsApplicationData, tls.VersionTLS10, 48)},
+	})
+	require.Equal(t, protocols.TLS, analysis.protocolStack.Encryption)
+	require.Equal(t, uint16(tls.VersionTLS13), analysis.tlsTags.ChosenVersion)
 }
 
 func TestDarwinFlowKeepsAlertOnlyOnTLSFlows(t *testing.T) {

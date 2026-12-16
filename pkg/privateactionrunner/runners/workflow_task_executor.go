@@ -7,6 +7,7 @@ package runners
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -207,7 +208,6 @@ func (e *WorkflowTaskExecutor) RunTask(
 	}
 
 	logger := log.FromContext(ctx)
-	ctx, executionDetails := observability.WithExecutionDetails(ctx)
 
 	ctx = telemetry.WithService(ctx, observability.ParService)
 	span, ctx := telemetry.StartSpanFromUint64IDs(ctx, observability.ActionRunOperation, task.Data.Attributes.TraceId, task.Data.Attributes.SpanId)
@@ -217,13 +217,27 @@ func (e *WorkflowTaskExecutor) RunTask(
 
 	startTime := observability.ReportExecutionStart(e.metricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, logger)
 	output, err = action.Run(ctx, task, preparedTask.Credential)
-	observability.ReportExecutionCompleted(e.metricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, startTime, err, logger, executionDetails)
+	observability.ReportExecutionCompleted(e.metricsClient, task.Data.Attributes.Client, fqn, task.Data.ID, startTime, loggableError(action, err), logger)
 
 	if err != nil {
 		return nil, util.DefaultActionError(err)
 	}
 
 	return output, nil
+}
+
+var errSensitiveErrorOmitted = errors.New("error omitted from the log because it may contain sensitive data")
+
+// loggableError returns the error to write to the Agent log, replacing errors of
+// actions that report sensitive errors. It never turns a failure into a success.
+func loggableError(action types.Action, err error) error {
+	if err == nil {
+		return nil
+	}
+	if sensitive, ok := action.(types.WithSensitiveErrors); ok && sensitive.HasSensitiveErrors() {
+		return errSensitiveErrorOmitted
+	}
+	return err
 }
 
 // getAllowedAction is shared by preparation and execution so both apply the
