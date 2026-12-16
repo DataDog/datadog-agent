@@ -31,7 +31,7 @@ rc:
         schema: public
         table: accounts
 apply_state: acknowledged
-# dd-sds disables the rule: both sub tasks succeed with no matches.
+# The check fails and reports the reason on every sub task.
 expected:
   - resource:
       type: postgres_table
@@ -49,15 +49,12 @@ expected:
             databaseName: labdb
             schemaName: public
             tableName: accounts
-            scannedRowCount: 200
-            scannedColumns:
-              - name: owner
-                dataType: text
         scanMetadata:
           scanTaskMetadata:
             taskId: ${TASK_ID}
             subTaskId: ${SUB_TASK_ID_A}
-            status: SUCCESS
+            status: ERROR
+            failureReason: 'failed to create sds scanner: scanning rule "e2e-owner-pattern" has validator type "FutureChecksum" that this agent version does not support, and no default_response'
   - resource:
       type: postgres_table
       name: e2e-instance.labdb.public.accounts
@@ -74,12 +71,9 @@ expected:
             databaseName: labdb
             schemaName: public
             tableName: accounts
-            scannedRowCount: 200
-            scannedColumns:
-              - name: owner
-                dataType: text
         scanMetadata:
           scanTaskMetadata:
             taskId: ${TASK_ID}
             subTaskId: ${SUB_TASK_ID_B}
-            status: SUCCESS
+            status: ERROR
+            failureReason: 'failed to create sds scanner: scanning rule "e2e-owner-pattern" has validator type "FutureChecksum" that this agent version does not support, and no default_response'

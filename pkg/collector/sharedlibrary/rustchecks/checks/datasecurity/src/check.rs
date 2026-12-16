@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use shlib_core::*;
@@ -25,7 +25,9 @@ pub fn check(check: &AgentCheck) -> Result<()> {
 
 /// Check implementation.
 fn run(check: &AgentCheck) -> Result<()> {
-    let config = CheckConfig::from_instance(check)?;
+    let ids = CheckConfig::ids_from_instance(check)?;
+    let config = CheckConfig::from_instance(check)
+        .map_err(|err| report_failure(check, &ids, &ids.scan_data, err))?;
     check.log(
         LogLevel::Info,
         &format!(
@@ -36,14 +38,52 @@ fn run(check: &AgentCheck) -> Result<()> {
         ),
     );
 
-    let scanner = Scanner::new(&config.scanning_rules).context("failed to create sds scanner")?;
-
-    for sub_task in &config.scan_data {
-        run_sub_task(check, &config, &scanner, sub_task)?;
-    }
+    let mut reported = 0;
+    run_sub_tasks(check, &config, &mut reported)
+        .map_err(|err| report_failure(check, &config, &config.scan_data[reported..], err))?;
 
     check.log(LogLevel::Info, "datasecurity: check completed");
     Ok(())
+}
+
+/// Runs every sub task in order; `reported` counts those that sent their result.
+fn run_sub_tasks(check: &AgentCheck, config: &CheckConfig, reported: &mut usize) -> Result<()> {
+    let scanner = Scanner::new(&config.scanning_rules).context("failed to create sds scanner")?;
+    for sub_task in &config.scan_data {
+        run_sub_task(check, config, &scanner, sub_task)?;
+        *reported += 1;
+    }
+    Ok(())
+}
+
+/// Sends a status=ERROR result with `err` for each of `sub_tasks`; returns `err`, or the first
+/// send error.
+fn report_failure(
+    check: &AgentCheck,
+    config: &CheckConfig,
+    sub_tasks: &[SubTask],
+    err: anyhow::Error,
+) -> anyhow::Error {
+    let reason = format!("{err:#}");
+    for sub_task in sub_tasks {
+        let payload = build_sds_result(
+            config,
+            sub_task,
+            ScanStatus::Error,
+            &reason,
+            ScanOutcome::default(),
+            ScanTiming {
+                started_at: SystemTime::now(),
+                duration: Duration::ZERO,
+            },
+        );
+        if let Err(send_err) =
+            check.event_platform_event_bytes(&proto::encode(&payload), SDS_RESULT_EVENT_TYPE)
+        {
+            return send_err;
+        }
+    }
+    err
 }
 
 fn run_sub_task(
@@ -200,7 +240,11 @@ scan_data:
                 (m.task_id, m.sub_task_id, m.status, m.failure_reason)
             })
             .collect();
-        assert_eq!(failures, []);
+        let failure = |id: &str| {
+            let error = Status::Error as i32;
+            ("task-1".into(), id.into(), error, Some(reason.into()))
+        };
+        assert_eq!(failures, [failure("sub-1"), failure("sub-2")]);
     }
 
     #[test]
