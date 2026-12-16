@@ -226,11 +226,11 @@ func (d *Decoder) HandleEvent(ev mesh.Event) {
 }
 
 func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
-	d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple)
+	d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple, hdr.TsNs)
 }
 
 // replayPendingLocked feeds the buffered unbound events of hk, in order, as bound to tuple.
-func (d *Decoder) replayPendingLocked(hk handleKey, tuple mesh.RawConnTuple) {
+func (d *Decoder) replayPendingLocked(hk handleKey, tuple mesh.RawConnTuple, tsNs uint64) {
 	ph, ok := d.pending[hk]
 	if !ok {
 		return
@@ -266,6 +266,12 @@ func (d *Decoder) replayPendingLocked(hk handleKey, tuple mesh.RawConnTuple) {
 		}
 	}
 	for _, bev := range ph.events {
+		// The seal-to-BIND gap is microseconds. A much older record belongs to an earlier
+		// connection whose close never reached us (ringbuf drop, LRU eviction, KeyUpdate).
+		if bev.hdr.TsNs+uint64(d.cfg.MaxPendingAge) < tsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
 		bev.hdr.Tuple = tuple
 		bev.hdr.Flags |= mesh.FlagTupleBound
 		d.stats.PreBindReplayed++
@@ -297,7 +303,7 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	}
 	if !sockClose {
 		// Decode whatever was still waiting for this handle before tearing the connection down.
-		d.replayPendingLocked(hk, hdr.Tuple)
+		d.replayPendingLocked(hk, hdr.Tuple, hdr.TsNs)
 	}
 	ck := hdr.Tuple.ToConnKey()
 	reason := CloseReasonSSLShutdown
@@ -381,7 +387,7 @@ func (d *Decoder) handleDataLocked(hdr mesh.EventHeader, payload []byte) {
 	}
 
 	if len(d.pending) > 0 {
-		d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple)
+		d.replayPendingLocked(handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}, hdr.Tuple, hdr.TsNs)
 	}
 	ck := hdr.Tuple.ToConnKey()
 	d.processBoundDataLocked(ck, hdr, payload)
@@ -398,6 +404,13 @@ func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 		}
 		ph = &pendingHandle{}
 		d.pending[hk] = ph
+		// Drop a slot an earlier buffer on this handle left, so the handle keeps its new age.
+		for i, k := range d.pendingOrder {
+			if k == hk {
+				d.pendingOrder = append(d.pendingOrder[:i:i], d.pendingOrder[i+1:]...)
+				break
+			}
+		}
 		d.pendingOrder = append(d.pendingOrder, hk)
 	}
 

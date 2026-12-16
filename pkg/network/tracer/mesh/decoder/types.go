@@ -60,6 +60,7 @@ type Config struct {
 	MaxPendingPerHandle int           // default 32: unbound events buffered per handle (oldest dropped first)
 	MaxPendingBytes     int           // default 4 MiB: unbound payload bytes buffered across all handles
 	MaxStreamBufBytes   int           // default 256 KiB
+	MaxPendingAge       time.Duration // default 500ms: pre-bind records older than this at BIND are dropped
 	IdleStreamTTL       time.Duration // default 5m, against the bpf_ktime_get_ns clock and the newest event seen
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
 }
@@ -82,6 +83,9 @@ func (c *Config) setDefaults() {
 	}
 	if c.MaxPendingBytes <= 0 {
 		c.MaxPendingBytes = 4 * 1024 * 1024
+	}
+	if c.MaxPendingAge <= 0 {
+		c.MaxPendingAge = 500 * time.Millisecond
 	}
 	if c.MaxStreamBufBytes <= 0 {
 		c.MaxStreamBufBytes = 256 * 1024
