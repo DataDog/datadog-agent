@@ -2963,6 +2963,7 @@ func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 		m.statsdClient = recorder
 		m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout = time.Hour
 		m.evictionRuns = atomic.NewUint64(0)
+		m.agentOpensSkipped = atomic.NewUint64(0)
 
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		p := profile.New(profile.WithWorkloadSelector(selector))
@@ -3047,6 +3048,7 @@ func TestManagerV2_SendStats_eventsDroppedReasons(t *testing.T) {
 	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 	m.tagResolutionCappedTotal = atomic.NewUint64(0)
 	m.evictionRuns = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
 	m.initEventMetrics()
 
 	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
@@ -3101,6 +3103,7 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 	m.tagResolutionCappedCgroup = atomic.NewUint64(0)
 	m.tagResolutionCappedTotal = atomic.NewUint64(0)
 	m.evictionRuns = atomic.NewUint64(0)
+	m.agentOpensSkipped = atomic.NewUint64(0)
 	m.initEventMetrics()
 
 	em := m.eventMetrics[metricSourceRuntime][model.FileOpenEventType]
