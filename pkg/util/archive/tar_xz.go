@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
-	"github.com/xi2/xz"
+	"github.com/ulikunitz/xz"
 )
 
 // ErrStopWalk can be returned in WalkTarXZArchive to stop walking
@@ -35,7 +35,7 @@ func WalkTarXZArchive(tarxzArchive string, walkFunc func(*tar.Reader, *tar.Heade
 // WalkTarXZArchiveReader walks the provided .tar.xz archive reader, calling walkFunc for each entry.
 // If ErrStopWalk is returned from walkFunc, then the walk is stopped.
 func WalkTarXZArchiveReader(rdr io.Reader, walkFunc func(*tar.Reader, *tar.Header) error) error {
-	zr, err := xz.NewReader(rdr, 0)
+	zr, err := xz.NewReader(rdr)
 	if err != nil {
 		return err
 	}

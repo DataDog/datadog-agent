@@ -11,7 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_cyphar_filepath_securejoin//:filepath-securejoin",
-        "@com_github_xi2_xz//:xz",
+        "@com_github_ulikunitz_xz//:xz",
     ],
 )
 
