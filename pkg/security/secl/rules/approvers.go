@@ -175,6 +175,14 @@ func (c Comparison) Glob() (string, bool) {
 	return ast.StringVal(c.Value), true
 }
 
+// Regexp returns the regular expression of `field =~ r"regexp"`.
+func (c Comparison) Regexp() (string, bool) {
+	if c.Op != ast.ScalarEqual || c.Value.Kind() != ast.Regexp {
+		return "", false
+	}
+	return ast.StringVal(c.Value), true
+}
+
 // Int returns the integer of `field == value`.
 func (c Comparison) Int() (int, bool) {
 	if c.Op != ast.ScalarEqual || c.masked() {
@@ -278,6 +286,9 @@ func (c Comparison) report() (eval.FieldValueType, interface{}) {
 	}
 	if pattern, ok := c.Glob(); ok {
 		return eval.GlobValueType, pattern
+	}
+	if regexp, ok := c.Regexp(); ok {
+		return eval.RegexpValueType, regexp
 	}
 	switch c.Value.Kind() {
 	case ast.Int:

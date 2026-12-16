@@ -62,6 +62,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/eventstream/reorderer"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/eventstream/ringbuffer"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters/regexdfa"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
@@ -407,6 +408,15 @@ func (p *EBPFProbe) selectFentryMode() {
 	p.useFentry = true
 }
 
+// selectRegexApproversMode disables the regex approvers when the probe doesn't run in fentry mode: the kernel
+// matcher needs bounded loops, it is only built in the fentry programs.
+func (p *EBPFProbe) selectRegexApproversMode() {
+	if p.config.Probe.EnableRegexApprovers && !p.useFentry {
+		seclog.Warnf("regex approvers require fentry, disabling them")
+		p.config.Probe.EnableRegexApprovers = false
+	}
+}
+
 func (p *EBPFProbe) isCgroupSysCtlNotSupported() bool {
 	return IsCgroupSysCtlNotSupported(p.kernelVersion, p.cgroup2MountPath)
 }
@@ -684,6 +694,8 @@ func (p *EBPFProbe) Init() error {
 
 		seclog.Warnf("fentry not supported, fallback to kprobes: %v", err)
 		p.useFentry = false
+		// the kprobe programs have no regex approvers
+		p.selectRegexApproversMode()
 
 		if err := p.Manager.Stop(manager.CleanAll); err != nil {
 			seclog.Errorf("failed to clean manager while deactivating fentry mode: %v", err)
@@ -2708,6 +2720,52 @@ func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Appro
 	return nil
 }
 
+// applyRegexApprovers merges the regular expression approvers of all the event types into the automaton the kernel
+// walks over the file names. It returns the event types having some when the automaton can't be built or written:
+// the kernel has to accept all their events.
+func (p *EBPFProbe) applyRegexApprovers(filterReport *kfilters.FilterReport) map[eval.EventType]bool {
+	if !p.config.Probe.EnableRegexApprovers {
+		return nil
+	}
+
+	var (
+		entries   []regexdfa.Entry
+		withRegex = make(map[eval.EventType]bool)
+	)
+	for eventType, report := range filterReport.ApproverReports {
+		eventEntries, err := kfilters.RegexEntries(eventType, report.Approvers)
+		if err != nil {
+			seclog.Errorf("couldn't get the regex approvers of `%s`: %s", eventType, err)
+			withRegex[eventType] = true
+			continue
+		}
+		if len(eventEntries) > 0 {
+			withRegex[eventType] = true
+			entries = append(entries, eventEntries...)
+		}
+	}
+
+	var dfa *regexdfa.DFA
+	if len(entries) > 0 {
+		var err error
+		if dfa, err = regexdfa.Compile(entries, kfilters.RegexDFAMaxStates); err != nil {
+			seclog.Errorf("couldn't merge %d regex approvers, falling back to the in-kernel policy `%s` for %v: %s", len(entries), kfilters.PolicyModeAccept, slices.Sorted(maps.Keys(withRegex)), err)
+			dfa = nil
+		} else {
+			seclog.Debugf("merged %d regex approvers into an automaton of %d states", len(entries), dfa.NumStates())
+		}
+	}
+
+	if err := kfilters.ApplyRegexDFA(p.Manager.Get(), dfa); err != nil {
+		seclog.Errorf("couldn't apply the regex approvers, falling back to the in-kernel policy `%s` for %v: %s", kfilters.PolicyModeAccept, slices.Sorted(maps.Keys(withRegex)), err)
+		return withRegex
+	}
+	if dfa == nil {
+		return withRegex
+	}
+	return nil
+}
+
 func (p *EBPFProbe) isNeededForActivityDump(eventType eval.EventType) bool {
 	if p.config.RuntimeSecurity.ActivityDumpEnabled {
 		for _, e := range p.config.RuntimeSecurity.ActivityDumpTracedEventTypes {
@@ -3192,7 +3250,16 @@ func (p *EBPFProbe) ApplyRuleSet(rs *rules.RuleSet) (*kfilters.FilterReport, boo
 
 	fpb := newFilterPolicyBlock()
 
+	regexFallback := p.applyRegexApprovers(filterReport)
+
 	for eventType, report := range filterReport.ApproverReports {
+		if regexFallback[eventType] {
+			if err := fpb.add(eventType, kfilters.PolicyModeAccept); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
+
 		if err := p.setApprovers(eventType, report.Approvers); err != nil {
 			seclog.Errorf("Error while adding approvers fallback in-kernel policy to `%s` for `%s`: %s", kfilters.PolicyModeAccept, eventType, err)
 			if err := fpb.add(eventType, kfilters.PolicyModeAccept); err != nil {
@@ -3609,6 +3676,10 @@ func (p *EBPFProbe) initManagerOptionsConstants() {
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.SecurityProfileV2Enabled) * uint64(p.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout.Nanoseconds()),
 		},
 		manager.ConstantEditor{
+			Name:  "regex_approvers_enabled",
+			Value: utils.BoolTouint64(p.config.Probe.EnableApprovers && p.config.Probe.EnableRegexApprovers),
+		},
+		manager.ConstantEditor{
 			Name:  "dynamic_sampling_enabled",
 			Value: utils.BoolTouint64(p.config.RuntimeSecurity.EventSamplingDynamicEnabled),
 		},
@@ -3921,6 +3992,7 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	}
 
 	p.selectFentryMode()
+	p.selectRegexApproversMode()
 	p.selectRingBuffersMode()
 	p.selectSyscallTaskStorageMode()
 	p.useMmapableMaps = p.kernelVersion.HaveMmapableMaps()

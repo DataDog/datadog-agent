@@ -97,6 +97,9 @@ event_monitoring_config:
 {{if .DisableApprovers}}
   enable_approvers: false
 {{end}}
+{{if .EnableRegexApprovers}}
+  enable_regex_approvers: true
+{{end}}
 {{if .DisableDiscarders}}
   enable_discarders: false
 {{end}}

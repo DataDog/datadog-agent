@@ -1209,6 +1209,17 @@ properties:
         env_vars:
         - DD_EVENT_MONITORING_CONFIG_ENABLE_APPROVERS
         - DD_RUNTIME_SECURITY_CONFIG_ENABLE_APPROVERS
+      enable_regex_approvers:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |
+          Enables in-kernel approvers on regular expressions of file names
+          (`open.file.name =~ r"..."`). All the regular expressions are merged into
+          one automaton that the kernel walks over the basename of the files.
+        env_vars:
+        - DD_EVENT_MONITORING_CONFIG_ENABLE_REGEX_APPROVERS
+        - DD_RUNTIME_SECURITY_CONFIG_ENABLE_REGEX_APPROVERS
       enable_discarders:
         node_type: setting
         type: boolean

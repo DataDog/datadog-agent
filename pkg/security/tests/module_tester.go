@@ -806,6 +806,7 @@ func genTestConfigs(t testing.TB, cfgDir string, opts testOpts) (*emconfig.Confi
 		"TestPoliciesDir":                         cfgDir,
 		"DisableFilters":                          opts.disableFilters,
 		"DisableApprovers":                        opts.disableApprovers,
+		"EnableRegexApprovers":                    opts.enableRegexApprovers,
 		"DisableDiscarders":                       opts.disableDiscarders,
 		"EnableSecurityProfile":                   opts.enableSecurityProfile,
 		"EnableSecurityProfileV2":                 true,

@@ -214,6 +214,7 @@ dd_agent_go_test(
         "process_test.go",
         "process_windows_test.go",
         "ptrace_test.go",
+        "regex_approvers_test.go",
         "registry_windows_test.go",
         "rename_test.go",
         "replay_test.go",

@@ -71,6 +71,7 @@ func (r *FilterReport) String() string {
 
 func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, []*rules.Rule, error) {
 	// get the approvers and accept mode rules
+	models := modelsFor(config)
 	approvers, stats, noDiscarderRules, err := rs.GetApprovers(models)
 	if err != nil {
 		return nil, nil, err

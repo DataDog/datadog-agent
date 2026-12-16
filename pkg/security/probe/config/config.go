@@ -50,6 +50,9 @@ type Config struct {
 	// EnableApprovers defines if in-kernel approvers should be activated or not
 	EnableApprovers bool
 
+	// EnableRegexApprovers defines if in-kernel approvers on regular expressions of file names should be activated
+	EnableRegexApprovers bool
+
 	// BasenameApproversSize defines the size of the map used for the basename approvers
 	BasenameApproversSize int
 
@@ -226,6 +229,7 @@ func NewConfig() (*Config, error) {
 		EnableAllProbes:                       getBool("enable_all_probes"),
 		EnableKernelFilters:                   getBool("enable_kernel_filters"),
 		EnableApprovers:                       getBool("enable_approvers"),
+		EnableRegexApprovers:                  getBool("enable_regex_approvers"),
 		BasenameApproversSize:                 getInt("basename_approvers_size"),
 		EnableDiscarders:                      getBool("enable_discarders"),
 		FlushDiscarderWindow:                  getInt("flush_discarder_window"),

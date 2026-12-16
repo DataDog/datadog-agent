@@ -7,6 +7,7 @@
 #define MAX_XATTR_NAME_LEN 200
 #define CHAR_TO_UINT32_BASE_10_MAX_LEN 11
 #define BASENAME_FILTER_SIZE 32 // has to be in sync with the userspace definition
+#define REGEX_DFA_MAX_STATES 512 // power of 2, has to be in sync with RegexDFAMaxStates in userspace
 #define FSTYPE_LEN 16
 #define MAX_PATH_LEN 256
 #define REVISION_ARRAY_SIZE 4096

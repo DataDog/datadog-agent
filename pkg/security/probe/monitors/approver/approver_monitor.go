@@ -32,6 +32,7 @@ type Stats struct {
 	EventApprovedByFlag         uint64
 	EventApprovedByAUID         uint64
 	EventApprovedByInUpperLayer uint64
+	EventApprovedByRegex        uint64
 }
 
 // Monitor defines an approver monitor
@@ -66,6 +67,7 @@ func (d *Monitor) SendStats() error {
 			statsByEventType[eventType].EventApprovedByFlag += stat.EventApprovedByFlag
 			statsByEventType[eventType].EventApprovedByAUID += stat.EventApprovedByAUID
 			statsByEventType[eventType].EventApprovedByInUpperLayer += stat.EventApprovedByInUpperLayer
+			statsByEventType[eventType].EventApprovedByRegex += stat.EventApprovedByRegex
 		}
 	}
 
@@ -123,6 +125,15 @@ func (d *Monitor) SendStats() error {
 				categoryTag,
 			}
 			_ = d.statsdClient.Count(metrics.MetricEventApproved, int64(stats.EventApprovedByInUpperLayer), tagsForInUpperLayerApprovedEvents, 1.0)
+		}
+
+		if stats.EventApprovedByRegex != 0 {
+			tagsForRegexApprovedEvents := []string{
+				"approver_type:" + kfilters.RegexApproverType,
+				eventTypeTag,
+				categoryTag,
+			}
+			_ = d.statsdClient.Count(metrics.MetricEventApproved, int64(stats.EventApprovedByRegex), tagsForRegexApprovedEvents, 1.0)
 		}
 	}
 	for i := uint32(0); i <= uint32(model.LastApproverEventType); i++ {
