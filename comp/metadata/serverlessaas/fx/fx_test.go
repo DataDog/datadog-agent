@@ -66,7 +66,7 @@ func TestRunnerHonorsConfiguration(t *testing.T) {
 	require.NoError(t, os.Unsetenv("FUNCTIONS_WORKER_RUNTIME"))
 	t.Setenv("WEBSITE_STACK", "")
 	t.Setenv("WEBSITE_NODE_DEFAULT_VERSION", "")
-	t.Setenv("WEBSITE_DEFAULT_HOSTNAME", "my-app.azurewebsites.net")
+	t.Setenv("DD_AAS_SLOT_NAME", "production")
 	for _, tc := range []struct {
 		name       string
 		aas        bool
