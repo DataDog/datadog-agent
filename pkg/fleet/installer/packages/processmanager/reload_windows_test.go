@@ -40,10 +40,11 @@ func TestIsReloadRefused(t *testing.T) {
 func TestReloadOrRestartWith(t *testing.T) {
 	const testCLI = `C:\Program Files\Datadog\Datadog Agent\bin\agent\dd-procmgr.exe`
 
+	// stopErrs holds the error returned by each successive `stop` call.
 	tests := []struct {
 		name             string
 		reloadErr        error
-		stopErr          error
+		stopErrs         []error
 		expectedCLICalls [][]string
 		expectedRestarts int
 	}{
@@ -56,15 +57,22 @@ func TestReloadOrRestartWith(t *testing.T) {
 		{
 			name:             "reload refused stops DDOT without restarting service",
 			reloadErr:        exitWith(ddProcmgrReloadRefusedExitCode),
-			stopErr:          nil,
+			stopErrs:         []error{nil},
 			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}},
 			expectedRestarts: 0,
 		},
 		{
-			name:             "reload refused does not restart service even if stop fails",
+			name:             "reload refused retries a failed stop once and does not restart service",
 			reloadErr:        exitWith(ddProcmgrReloadRefusedExitCode),
-			stopErr:          exitWith(1),
-			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}},
+			stopErrs:         []error{exitWith(1), nil},
+			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}, {"stop", ddotProcmgrProcessName}},
+			expectedRestarts: 0,
+		},
+		{
+			name:             "reload refused does not restart service when both stops fail",
+			reloadErr:        exitWith(ddProcmgrReloadRefusedExitCode),
+			stopErrs:         []error{exitWith(1), exitWith(1)},
+			expectedCLICalls: [][]string{{"reload"}, {"stop", ddotProcmgrProcessName}, {"stop", ddotProcmgrProcessName}},
 			expectedRestarts: 0,
 		},
 		{
@@ -85,6 +93,7 @@ func TestReloadOrRestartWith(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var cliCalls [][]string
 			restarts := 0
+			stopCalls := 0
 
 			runCLI := func(cli string, args ...string) ([]byte, error) {
 				assert.Equal(t, testCLI, cli)
@@ -92,7 +101,12 @@ func TestReloadOrRestartWith(t *testing.T) {
 				if len(args) > 0 && args[0] == "reload" {
 					return []byte("reload output"), tc.reloadErr
 				}
-				return []byte("stop output"), tc.stopErr
+				var stopErr error
+				if stopCalls < len(tc.stopErrs) {
+					stopErr = tc.stopErrs[stopCalls]
+				}
+				stopCalls++
+				return []byte("stop output"), stopErr
 			}
 			restartService := func() error {
 				restarts++

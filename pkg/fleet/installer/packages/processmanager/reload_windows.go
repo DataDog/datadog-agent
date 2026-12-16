@@ -59,6 +59,10 @@ func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]
 		log.Warnf("DDOT: dd-procmgr refused the reload and kept its current processes (output: %s); stopping %s only", strings.TrimSpace(string(out)), ddotProcmgrProcessName)
 		stopOut, stopErr := runCLI(cli, "stop", ddotProcmgrProcessName)
 		if stopErr != nil {
+			log.Warnf("DDOT: targeted stop failed (%v); retrying once; output: %s", stopErr, strings.TrimSpace(string(stopOut)))
+			stopOut, stopErr = runCLI(cli, "stop", ddotProcmgrProcessName)
+		}
+		if stopErr != nil {
 			log.Warnf("DDOT: dd-procmgr stop %s failed (%v); output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
 			return
 		}
