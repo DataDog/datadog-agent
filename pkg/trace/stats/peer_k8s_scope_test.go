@@ -41,7 +41,7 @@ func TestPeerK8sNamespace(t *testing.T) {
 		{host: "pod_0.orders.shop.svc", caller: "caller"},
 		// ports
 		{host: "orders:8080", caller: "caller", namespace: "caller"},
-		{host: "orders.shop:8080", namespace: "shop"},
+		{host: "orders.shop:8080", caller: "caller"},
 		{host: "orders.shop.svc:8080", namespace: "shop"},
 		{host: "orders.shop.svc.cluster.local:5432", namespace: "shop"},
 		{host: "orders.shop:http", caller: "caller"},
@@ -59,19 +59,25 @@ func TestPeerK8sNamespace(t *testing.T) {
 		{host: "http://orders.shop:80", caller: "caller"},
 		{host: "http://orders.shop.svc:80", caller: "caller"},
 		{host: "orders.shop.svc.", caller: "caller"},
-		// <service>.<namespace>
-		{host: "orders.shop", caller: "caller", namespace: "shop"},
-		{host: "orders.shop", namespace: "shop"},
+		// "a.b" first resolves to pod a of headless service b in the caller's namespace,
+		// and only then to service a in namespace b: no tags
+		{host: "orders.shop", caller: "caller"},
+		{host: "kafka-0.kafka-headless", caller: "caller"},
 		{host: "orders.shop."},
-		{host: "orders.svc", namespace: "svc"},
-		{host: "example.com", namespace: "com"}, // indistinguishable from a service in namespace com
-		// <service>
+		{host: "orders.svc", caller: "caller"},
+		{host: "example.com", caller: "caller"},
+		{host: "db.internal", caller: "caller"},
+		// bare service names resolve in the caller's namespace
 		{host: "orders", caller: "caller", namespace: "caller"},
 		{host: "ORDERS", caller: "caller", namespace: "caller"},
-		{host: "orders"},
-		{host: "orders."},
+		{host: "orders"}, // caller namespace unknown
+		{host: "orders.", caller: "caller"},
 		{host: "orders", caller: "Bad_Namespace"},
 		{host: "localhost", caller: "caller"},
+		// service names are DNS-1035 labels, which start with a letter
+		{host: "8080", caller: "caller"},
+		{host: "1orders", caller: "caller"},
+		{host: "0x7f000001", caller: "caller"},
 		// IP addresses, raw and quantized
 		{host: "10.1.2.3", caller: "caller"},
 		{host: "127.0.0.1", caller: "caller"},
@@ -107,10 +113,14 @@ func TestPeerK8sNamespace(t *testing.T) {
 		{host: strings.Repeat("a", 64) + ".shop.svc", caller: "caller"},
 		{host: "orders." + strings.Repeat("a", 64), caller: "caller"},
 		{host: "orders." + strings.Repeat("a", 64) + ".svc", caller: "caller"},
-		{host: strings.Repeat("a", 63) + ".shop", caller: "caller", namespace: "shop"},
+		{host: strings.Repeat("a", 63), caller: "caller", namespace: "caller"},
 		{host: strings.Repeat("a", 63) + ".shop.svc", caller: "caller", namespace: "shop"},
 	} {
-		t.Run(tc.host+"/"+tc.caller, func(t *testing.T) {
+		name := tc.host
+		if tc.caller != "" {
+			name += " from " + tc.caller
+		}
+		t.Run(name, func(t *testing.T) {
 			namespace, ok := peerK8sNamespace(tc.host, tc.caller)
 			assert.Equal(t, tc.namespace, namespace)
 			assert.Equal(t, tc.namespace != "", ok)
@@ -162,12 +172,17 @@ func TestPeerK8sScopeAppendTags(t *testing.T) {
 			// empty values are skipped, like the backend does
 			{in: []string{"peer.hostname:", "out.host:orders.shop.svc"}, namespace: "shop"},
 			{in: []string{"peer.hostname:"}},
-			// short names, also when they take precedence over a fully qualified name
-			{in: []string{"out.host:orders.shop"}, namespace: "shop"},
+			// bare service names resolve in the caller's namespace, also when they take
+			// precedence over a fully qualified name
 			{in: []string{"grpc.host:orders:50051"}, namespace: "caller"},
 			{in: []string{"peer.hostname:", "out.host:svc"}, namespace: "caller"},
-			{in: []string{"peer.hostname:orders.other", "out.host:orders.shop.svc"}, namespace: "other"},
 			{in: []string{"peer.hostname:orders", "out.host:orders.shop.svc"}, namespace: "caller"},
+			// every peer.hostname source counts, like in the backend: a bare host name in the
+			// hostname tag is a hint too, which no service may match
+			{in: []string{"hostname:ip-10-0-1-2"}, namespace: "caller"},
+			// "a.b" names get no tags, also when they take precedence over a fully qualified name
+			{in: []string{"out.host:orders.shop"}},
+			{in: []string{"peer.hostname:orders.other", "out.host:orders.shop.svc"}},
 		} {
 			out := scope.appendTagsCopy(tc.in)
 			if tc.namespace == "" {
@@ -187,6 +202,8 @@ func TestPeerK8sScopeAppendTags(t *testing.T) {
 			{"peer.hostname:db.example.org"},
 			{"peer.hostname:dns:///orders.shop.svc"},
 			{"peer.hostname:dns:///orders.shop"},
+			{"peer.hostname:orders.shop"},
+			{"peer.hostname:8080"},
 			{"peer.hostname:orders.shop", "peer.k8s.namespace:other"},
 			{"peer.hostname:orders.shop.svc", "peer.k8s.namespace:other"},
 		} {

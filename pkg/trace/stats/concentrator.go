@@ -154,7 +154,8 @@ type Input struct {
 	ContainerTags []string
 	ProcessTags   string
 	// KubeNamespace is the Kubernetes namespace of the container that sent the payload.
-	// When empty, it is taken from the kube_namespace tag in ContainerTags.
+	// When empty, the kube_namespace tag in ContainerTags is used, for callers that only
+	// set ContainerTags, such as the OpenTelemetry connector.
 	KubeNamespace string
 }
 
@@ -165,7 +166,8 @@ type InputV1 struct {
 	ContainerTags []string
 	ProcessTags   string
 	// KubeNamespace is the Kubernetes namespace of the container that sent the payload.
-	// When empty, it is taken from the kube_namespace tag in ContainerTags.
+	// When empty, the kube_namespace tag in ContainerTags is used, for callers that only
+	// set ContainerTags, such as the OpenTelemetry connector.
 	KubeNamespace string
 }
 
@@ -192,7 +194,7 @@ func (c *Concentrator) Add(t Input) {
 		containerTags:   t.ContainerTags,
 		processTagsHash: processTagsHash(t.ProcessTags),
 		processTags:     t.ProcessTags,
-		kubeNamespace:   c.callerKubeNamespace(t.KubeNamespace, t.ContainerTags),
+		kubeNamespace:   kubeNamespace(t.KubeNamespace, t.ContainerTags),
 	}
 	for _, trace := range t.Traces {
 		c.addNow(&trace, tags)
@@ -206,7 +208,7 @@ func (c *Concentrator) AddV1(t InputV1) {
 		containerTags:   t.ContainerTags,
 		processTagsHash: processTagsHash(t.ProcessTags),
 		processTags:     t.ProcessTags,
-		kubeNamespace:   c.callerKubeNamespace(t.KubeNamespace, t.ContainerTags),
+		kubeNamespace:   kubeNamespace(t.KubeNamespace, t.ContainerTags),
 	}
 	for _, trace := range t.Traces {
 		c.addNowV1(&trace, tags)
@@ -218,26 +220,22 @@ type infraTags struct {
 	containerTags   []string
 	processTagsHash uint64
 	processTags     string
-	kubeNamespace   string
+	// kubeNamespace is the Kubernetes namespace of the container that sent the payload, or "".
+	kubeNamespace string
 }
 
-// callerKubeNamespace returns the Kubernetes namespace of the container that sent a payload,
-// or "" when the peer.k8s.* tags are disabled.
-func (c *Concentrator) callerKubeNamespace(kubeNamespace string, containerTags []string) string {
-	if !c.conf.PeerTagsK8sScope || c.conf.KubeClusterUID == nil || kubeNamespace != "" {
-		return kubeNamespace
+// kubeNamespace returns the Kubernetes namespace of the container that sent a payload:
+// inputNamespace if set, or else the kube_namespace tag in containerTags.
+func kubeNamespace(inputNamespace string, containerTags []string) string {
+	if inputNamespace != "" {
+		return inputNamespace
 	}
 	return KubeNamespaceFromTags(containerTags)
 }
 
-// peerK8sScope returns the peer.k8s.* scope for spans of a payload with the given infra tags.
-func (c *Concentrator) peerK8sScope(tags infraTags) peerK8sScope {
-	return newPeerK8sScope(c.peerK8sClusterUIDTag.get(c.conf), tags.kubeNamespace)
-}
-
 // addNow adds the given input into the concentrator.
 func (c *Concentrator) addNow(pt *traceutil.ProcessedTrace, tags infraTags) {
-	k8sScope := c.peerK8sScope(tags)
+	k8sScope := newPeerK8sScope(c.peerK8sClusterUIDTag.get(c.conf), tags.kubeNamespace)
 	if !c.cidStats {
 		tags.containerID = ""
 	}
@@ -277,7 +275,7 @@ func (c *Concentrator) addNow(pt *traceutil.ProcessedTrace, tags infraTags) {
 }
 
 func (c *Concentrator) addNowV1(pt *traceutil.ProcessedTraceV1, tags infraTags) {
-	k8sScope := c.peerK8sScope(tags)
+	k8sScope := newPeerK8sScope(c.peerK8sClusterUIDTag.get(c.conf), tags.kubeNamespace)
 	if !c.cidStats {
 		tags.containerID = ""
 	}

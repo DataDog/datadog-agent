@@ -1410,6 +1410,7 @@ func TestConcentratorInputKubeNamespace(t *testing.T) {
 		kubeClusterUID func() string
 		expected       string
 	}{
+		// The namespace is set as soon as KubeClusterUID is set, even before it returns the cluster UID.
 		{name: "in Kubernetes", kubeClusterUID: func() string { return "" }, expected: "shop"},
 		{name: "not in Kubernetes", kubeClusterUID: nil, expected: ""},
 	} {

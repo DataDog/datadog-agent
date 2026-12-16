@@ -1785,7 +1785,7 @@ func TestPeerK8sScopeTags(t *testing.T) {
 			expected: []string{"peer.hostname:orders", uidTag, "peer.k8s.namespace:caller-ns"},
 		},
 		{
-			name: "bare service with namespace from the payload",
+			name: "Input.KubeNamespace takes precedence over container tags",
 			in: func() Input {
 				in := input(clientSpanMeta("orders"), "kube_namespace:ignored")
 				in.KubeNamespace = "caller-ns"
@@ -1799,9 +1799,9 @@ func TestPeerK8sScopeTags(t *testing.T) {
 			expected: []string{"peer.hostname:orders"},
 		},
 		{
-			name:     "service and namespace",
+			name:     "service and namespace: ambiguous with a headless service pod",
 			in:       input(clientSpanMeta("orders.shop"), "kube_namespace:caller-ns"),
-			expected: []string{"peer.hostname:orders.shop", uidTag, "peer.k8s.namespace:shop"},
+			expected: []string{"peer.hostname:orders.shop"},
 		},
 		{
 			name:     "bare grpc.host with port",
@@ -1909,7 +1909,7 @@ func TestPeerK8sScopeTags(t *testing.T) {
 			},
 			{
 				attrs:    map[string]string{"out.host": "orders.shop"},
-				expected: []string{"out.host:orders.shop", uidTag, "peer.k8s.namespace:shop"},
+				expected: []string{"out.host:orders.shop"},
 			},
 			{
 				attrs:    map[string]string{"out.host": "orders.shop.svc"},

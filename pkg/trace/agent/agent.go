@@ -527,12 +527,8 @@ func (a *Agent) Process(p *api.Payload) {
 			p.ContainerTags = cTags
 		}
 	}
-	if a.conf.PeerTagsK8sScope && a.conf.KubeClusterUID != nil {
-		statsInput.KubeNamespace = stats.KubeNamespaceFromTags(p.ContainerTags)
-		if statsInput.KubeNamespace == "" {
-			// e.g. OTLP payloads, whose container tags come from resource attributes
-			statsInput.KubeNamespace = stats.KubeNamespaceFromTagString(p.TracerPayload.Tags[tagContainersTags])
-		}
+	if a.conf.PeerK8sScopeEnabled() {
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, p.TracerPayload.Tags[tagContainersTags])
 	}
 
 	if a.TracerPayloadModifier != nil {
@@ -692,6 +688,17 @@ func enrichTracesWithCtags(p *writer.SampledChunks, ctags []string, err error, d
 	p.TracerPayload.Tags[tagContainersTags] = strings.Join(ctags, ",")
 }
 
+// callerKubeNamespace returns the Kubernetes namespace of the container that sent a
+// payload, for the peer.k8s.* stats tags. It prefers the container tags resolved by the
+// Agent over payloadContainerTags, the comma-separated container tags sent with the
+// payload, which OTLP payloads take from resource attributes.
+func callerKubeNamespace(containerTags []string, payloadContainerTags string) string {
+	if ns := stats.KubeNamespaceFromTags(containerTags); ns != "" {
+		return ns
+	}
+	return stats.KubeNamespaceFromTagString(payloadContainerTags)
+}
+
 // ProcessV1 is the default work unit for a V1 payload that receives a trace, transforms it and
 // passes it downstream.
 // The payload and its nested pointer slices must not contain nil entries;
@@ -720,13 +727,9 @@ func (a *Agent) ProcessV1(p *api.PayloadV1) {
 			p.ContainerTags = cTags
 		}
 	}
-	if a.conf.PeerTagsK8sScope && a.conf.KubeClusterUID != nil {
-		statsInput.KubeNamespace = stats.KubeNamespaceFromTags(p.ContainerTags)
-		if statsInput.KubeNamespace == "" {
-			if ctags, ok := p.TracerPayload.GetAttributeAsString(tagContainersTags); ok {
-				statsInput.KubeNamespace = stats.KubeNamespaceFromTagString(ctags)
-			}
-		}
+	if a.conf.PeerK8sScopeEnabled() {
+		payloadContainerTags, _ := p.TracerPayload.GetAttributeAsString(tagContainersTags)
+		statsInput.KubeNamespace = callerKubeNamespace(p.ContainerTags, payloadContainerTags)
 	}
 
 	if a.TracerPayloadModifierV1 != nil {

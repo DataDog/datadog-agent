@@ -31,21 +31,22 @@ const (
 )
 
 // peerK8sScope adds peer.k8s.cluster.uid and peer.k8s.namespace to the peer tags
-// of stats whose peer hostname is a fully qualified in-cluster name or a short name
-// that resolves in the cluster under standard DNS: the candidate scope for a
-// best-effort lookup of the Kubernetes service. It is built once per payload.
-// The zero value is inactive.
+// of stats whose peer hostname names a Kubernetes service: a fully qualified
+// in-cluster name, or a bare service name, which resolves in the namespace of the
+// calling container. The tags are a hint for finding the service: the Agent does
+// not check that it exists. The zero value is inactive.
 type peerK8sScope struct {
 	// clusterUIDTag is the peer.k8s.cluster.uid tag, empty when inactive.
 	clusterUIDTag string
-	// callerNamespace is the kube_namespace of the container that sent the payload,
-	// used to resolve bare service names. May be empty.
+	// callerNamespace is the namespace of the container that sent the payload, for
+	// bare service names. It is empty when unknown.
 	callerNamespace string
 	// hostnamePrefixes are the "key:" prefixes of the peer.hostname sources, by precedence.
 	hostnamePrefixes []string
 }
 
 // newPeerK8sScope returns an active scope, or an inactive one when clusterUIDTag is empty.
+// callerNamespace is the namespace of the container that sent the payload, or "".
 func newPeerK8sScope(clusterUIDTag, callerNamespace string) peerK8sScope {
 	if clusterUIDTag == "" {
 		return peerK8sScope{}
@@ -93,8 +94,9 @@ func peerHostname(peerTags, prefixes []string) (string, bool) {
 	return "", false
 }
 
-// namespace returns the namespace for the peer.k8s.namespace tag of peerTags.
-func (s peerK8sScope) namespace(peerTags []string) (string, bool) {
+// candidateHostname returns the peer hostname of peerTags, unless the scope is inactive
+// or peerTags already have peer.k8s.* tags.
+func (s peerK8sScope) candidateHostname(peerTags []string) (string, bool) {
 	if s.clusterUIDTag == "" || len(peerTags) == 0 {
 		return "", false
 	}
@@ -104,16 +106,21 @@ func (s peerK8sScope) namespace(peerTags []string) (string, bool) {
 			return "", false
 		}
 	}
-	host, ok := peerHostname(peerTags, s.hostnamePrefixes)
+	// A lower precedence source is never used: the peer is the one the backend sees.
+	return peerHostname(peerTags, s.hostnamePrefixes)
+}
+
+// namespace returns the namespace for the peer.k8s.namespace tag of peerTags.
+func (s peerK8sScope) namespace(peerTags []string) (string, bool) {
+	host, ok := s.candidateHostname(peerTags)
 	if !ok {
 		return "", false
 	}
-	// A lower precedence source is never used: the peer is the one the backend sees.
 	return peerK8sNamespace(host, s.callerNamespace)
 }
 
 // appendTags returns peerTags with the peer.k8s.* tags added when the peer
-// hostname is an in-cluster name, sorted. It may modify peerTags and reuse
+// hostname names a Kubernetes service, sorted. It may modify peerTags and reuse
 // its backing array. It returns peerTags unchanged, without allocating, otherwise.
 func (s peerK8sScope) appendTags(peerTags []string) []string {
 	namespace, ok := s.namespace(peerTags)
@@ -138,36 +145,56 @@ func (s peerK8sScope) appendTagsCopy(peerTags []string) []string {
 	return scoped
 }
 
-// needsCallerNamespace reports whether the peer hostname of peerTags is a bare
-// name, which resolves in the caller's namespace.
+// needsCallerNamespace reports whether the tags for peerTags depend on the namespace
+// of the calling container, because the peer hostname is a bare service name.
 func (s peerK8sScope) needsCallerNamespace(peerTags []string) bool {
-	host, ok := peerHostname(peerTags, s.hostnamePrefixes)
-	return ok && isBareServiceName(strings.ToLower(stripPort(host)))
+	host, ok := s.candidateHostname(peerTags)
+	return ok && isServiceName(normalizeHost(host))
 }
 
-// isBareServiceName reports whether the lowercase, port-less host is a service
-// name without namespace, which resolves in the caller's namespace.
-func isBareServiceName(host string) bool {
-	return host != "localhost" && !strings.Contains(host, blockedIPAddress) && isDNS1123Label(host)
+// normalizeHost returns host in lowercase, without a trailing ":<port>".
+func normalizeHost(host string) string {
+	return strings.ToLower(stripPort(host))
 }
 
-// peerK8sNamespace returns the candidate Kubernetes namespace of host. Kubernetes
-// DNS defines what fully qualified in-cluster names mean:
+// peerK8sNamespace returns the Kubernetes namespace of the service that host names:
+//   - for a bare service name, such as "orders", callerNamespace, the namespace of
+//     the container that sent the span, if it is a valid namespace,
+//   - for a fully qualified in-cluster name, the namespace in the name (see fqdnNamespace).
+//
+// A trailing ":<port>" is ignored and case does not matter. It returns false for any
+// other name. The namespace of a bare name assumes standard cluster DNS: pods with a
+// custom DNS policy, custom search domains or host networking can resolve it elsewhere.
+func peerK8sNamespace(host, callerNamespace string) (string, bool) {
+	host = normalizeHost(host)
+	if isServiceName(host) {
+		if !isDNS1123Label(callerNamespace) {
+			return "", false
+		}
+		return callerNamespace, true
+	}
+	return fqdnNamespace(host)
+}
+
+// isServiceName reports whether the normalized host is a bare Kubernetes service
+// name: a DNS-1035 label, that is a DNS-1123 label that starts with a letter.
+// localhost and names with the placeholder of quantized IP addresses are not service names.
+func isServiceName(host string) bool {
+	return isDNS1123Label(host) && host[0] >= 'a' && host[0] <= 'z' &&
+		host != "localhost" && !strings.Contains(host, blockedIPAddress)
+}
+
+// fqdnNamespace returns the Kubernetes namespace of the normalized host when host is
+// a fully qualified in-cluster name, whose meaning Kubernetes DNS defines:
 //   - "a.b.svc.cluster.local" and "a.b.svc" name service a in namespace b,
 //   - "p.a.b.svc.cluster.local" and "p.a.b.svc" name pod p of headless service a in namespace b.
 //
-// Short names resolve through the search path of a pod in callerNamespace under
-// standard cluster DNS. Custom DNS policies or searches and host networking can
-// resolve them elsewhere, so their namespace is only a hint:
-//   - "a.b" resolves to service a in namespace b,
-//   - a bare "a" resolves to service a in callerNamespace.
-//
-// A trailing ":<port>" is ignored. A trailing dot makes host absolute: only the
-// ".svc.cluster.local." forms apply. It returns false for any other name, IP
-// addresses, localhost, and names with labels that are not DNS-1123 labels, which
-// includes names with a scheme. It does not check that the service exists.
-func peerK8sNamespace(host, callerNamespace string) (string, bool) {
-	host = strings.ToLower(stripPort(host))
+// A trailing dot makes host absolute: only the ".svc.cluster.local." forms apply.
+// It returns false for any other name, including names with a scheme or with labels
+// that are not DNS-1123 labels. Short names such as "a.b" get no namespace: under
+// standard cluster DNS, "a.b" first resolves to pod a of headless service b in the
+// caller's namespace, and only then to service a in namespace b.
+func fqdnNamespace(host string) (string, bool) {
 	if strings.Contains(host, blockedIPAddress) {
 		return "", false
 	}
@@ -181,20 +208,7 @@ func peerK8sNamespace(host, callerNamespace string) (string, bool) {
 		return "", false
 	}
 	if rest, ok := strings.CutSuffix(host, svcSuffix); ok {
-		if ns, ok := svcNamespace(rest); ok {
-			return ns, true
-		}
-	}
-	// IPv4 addresses have three dots and IPv6 addresses contain colons, so the
-	// shapes below never match them.
-	switch strings.Count(host, ".") {
-	case 0:
-		if !isBareServiceName(host) || !isDNS1123Label(callerNamespace) {
-			return "", false
-		}
-		return callerNamespace, true
-	case 1:
-		return serviceNamespace(host)
+		return svcNamespace(rest)
 	}
 	return "", false
 }
@@ -282,7 +296,7 @@ type peerK8sClusterUIDTag struct {
 // get returns the peer.k8s.cluster.uid tag, or "" when the k8s scope is disabled
 // or the cluster UID is not known (yet).
 func (c *peerK8sClusterUIDTag) get(conf *config.AgentConfig) string {
-	if !conf.PeerTagsAggregation || !conf.PeerTagsK8sScope || conf.KubeClusterUID == nil {
+	if !conf.PeerK8sScopeEnabled() {
 		return ""
 	}
 	uid := conf.KubeClusterUID()
