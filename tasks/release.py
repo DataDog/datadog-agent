@@ -997,6 +997,70 @@ def create_github_release(ctx, release_branch, draft=True):
         print(f"Link to the release note: {release.html_url}")
 
 
+# Versions the agentrelease worker regenerates the generatedsettings snapshot for, e.g. 7.86.0-rc.11.
+# The update-generatedsettings workflow checks the same pattern.
+GENERATEDSETTINGS_VERSION_RE = re.compile(r"^7\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$")
+
+# Markers of the block of the generatedsettings README that names the Agent version the snapshot was last
+# regenerated for, the same as in pkg/config/example/README.md
+GENERATEDSETTINGS_README_VERSION_START = "<!-- agent-version:start -->"
+GENERATEDSETTINGS_README_VERSION_END = "<!-- agent-version:end -->"
+
+
+def set_generatedsettings_readme_version(readme: str, version: str) -> str:
+    """Return the generatedsettings README with its version block naming `version`.
+
+    Adds the block under the title of a README that has none.
+    """
+    block = (
+        f"{GENERATEDSETTINGS_README_VERSION_START}\n"
+        f"This snapshot was last regenerated from the config schema of Agent `{version}`.\n"
+        f"{GENERATEDSETTINGS_README_VERSION_END}"
+    )
+    start = readme.find(GENERATEDSETTINGS_README_VERSION_START)
+    end = readme.find(GENERATEDSETTINGS_README_VERSION_END)
+    if start != -1 and end > start:
+        return readme[:start] + block + readme[end + len(GENERATEDSETTINGS_README_VERSION_END) :]
+    title, _, rest = readme.partition("\n")
+    return f"{title}\n\n{block}\n{rest}"
+
+
+def _update_generatedsettings_readme(snapshot_dir: str, version: str):
+    readme_path = os.path.join(snapshot_dir, "README.md")
+    with open(readme_path) as f:
+        readme = f.read()
+    with open(readme_path, "w") as f:
+        f.write(set_generatedsettings_readme_version(readme, version))
+
+
+@task
+def update_generatedsettings(ctx, version):
+    """
+    Regenerate the pkg/config/setup/generatedsettings snapshot of the current checkout for an Agent version.
+
+    The agentrelease worker runs this task, through the update-generatedsettings workflow, on the release
+    branch (7.X.x) of each RC and final version. It then commits the snapshot from the workflow's artifact to
+    the release.json PR of the version, before it updates the Go modules there. That way every module tag ships a
+    snapshot that matches the schema of its Agent version.
+
+    The README of the snapshot names the version it was regenerated for, so each new version changes at least
+    the README.
+
+    Args:
+        version: The Agent version, e.g. 7.86.0-rc.11.
+    """
+    from tasks.schema.generate import GENERATED_SETTINGS_SNAPSHOT_DIR
+
+    if not GENERATEDSETTINGS_VERSION_RE.match(version):
+        raise Exit(color_message(f"Invalid version {version}: expected 7.X.Y[-rc.N]", "red"), code=1)
+    if not os.path.isdir(GENERATED_SETTINGS_SNAPSHOT_DIR):
+        raise Exit(color_message(f"This checkout has no {GENERATED_SETTINGS_SNAPSHOT_DIR} snapshot", "red"), code=1)
+
+    ctx.run("dda inv -- -e schema.codegen-snapshot")
+    _update_generatedsettings_readme(GENERATED_SETTINGS_SNAPSHOT_DIR, version)
+    print(f"Regenerated the {GENERATED_SETTINGS_SNAPSHOT_DIR} snapshot for {version}")
+
+
 @task
 def check_previous_agent6_rc(ctx):
     """

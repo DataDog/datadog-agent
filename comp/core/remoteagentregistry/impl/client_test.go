@@ -22,7 +22,13 @@ import (
 	remoteagentregistry "github.com/DataDog/datadog-agent/comp/core/remoteagentregistry/def"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider"
 )
+
+func TestHealthProviderServiceName(t *testing.T) {
+	assert.Equal(t, "datadog.remoteagent.health.v1.Provider", HealthProviderServiceName)
+	assert.Equal(t, HealthProviderServiceName, healthprovider.Provider_ServiceDesc.ServiceName)
+}
 
 func TestCallAgentsForService(t *testing.T) {
 	ipcComp := ipcmock.New(t)
@@ -160,7 +166,7 @@ func TestCallAgentsForService(t *testing.T) {
 			for _, remoteAgent := range testCase.remoteAgent {
 				sessionID, _, err := component.RegisterRemoteAgent(&remoteAgent.RegistrationData)
 				require.NoError(t, err)
-				remoteAgent.registeredSessionID = sessionID
+				remoteAgent.setRegisteredSessionID(sessionID)
 			}
 
 			if testCase.withEphemeralAgent {

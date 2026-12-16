@@ -41,8 +41,6 @@ type DockerUtil struct {
 	sync.Mutex
 	cli          *client.Client
 	queryTimeout time.Duration
-	// tracks the last time we invalidate our internal caches
-	lastInvalidate time.Time
 	// image sha mapping cache
 	imageNameBySha map[string]string
 	// event subscribers and state
@@ -64,7 +62,6 @@ func (d *DockerUtil) init() error {
 
 	d.cli = cli
 	d.imageNameBySha = make(map[string]string)
-	d.lastInvalidate = time.Now()
 	d.eventState = newEventStreamState()
 
 	return nil
@@ -124,31 +121,6 @@ func (d *DockerUtil) CountVolumes(ctx context.Context) (int, int, error) {
 // RawClient returns the underlying docker client being used by this object.
 func (d *DockerUtil) RawClient() *client.Client {
 	return d.cli
-}
-
-// CopyFromContainer wraps the Docker archive API for a single path.
-// The caller is responsible for closing the returned archive stream.
-func (d *DockerUtil) CopyFromContainer(ctx context.Context, containerID string, path string) (io.ReadCloser, error) {
-	ctx, cancel := context.WithTimeout(ctx, d.queryTimeout)
-	result, err := d.cli.CopyFromContainer(ctx, containerID, client.CopyFromContainerOptions{SourcePath: path})
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	return readCloserWithCancel{
-		ReadCloser: result.Content,
-		cancel:     cancel,
-	}, nil
-}
-
-type readCloserWithCancel struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (r readCloserWithCancel) Close() error {
-	r.cancel()
-	return r.ReadCloser.Close()
 }
 
 // RawContainerList wraps around the docker client's ContainerList method.
@@ -249,6 +221,8 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 			return image, err
 		}
 		d.imageNameBySha[image] = image
+		d.Unlock()
+		return image, nil
 	}
 
 	d.Unlock()

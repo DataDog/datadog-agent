@@ -1,0 +1,28 @@
+{
+  "methodConfig": [
+    {
+      "name": [
+        { "service": "build.bazel.remote.execution.v2.ActionCache", "method": "GetActionResult" },
+        { "service": "build.bazel.remote.execution.v2.ActionCache", "method": "UpdateActionResult" },
+        { "service": "build.bazel.remote.execution.v2.ContentAddressableStorage", "method": "FindMissingBlobs" }
+      ],
+      "timeout": "10s"
+    },
+    {
+      "name": [
+        { "service": "google.bytestream.ByteStream", "method": "Write" }
+      ],
+      "timeout": "180s"
+    },
+    {
+      "name": [
+        { "service": "build.bazel.remote.execution.v2.ActionCache" },
+        { "service": "build.bazel.remote.execution.v2.Capabilities" },
+        { "service": "build.bazel.remote.execution.v2.ContentAddressableStorage" },
+        { "service": "google.bytestream.ByteStream" },
+        { "service": "build.bazel.remote.asset.v1.Fetch" }
+      ],
+      "timeout": "30s"
+    }
+  ]
+}

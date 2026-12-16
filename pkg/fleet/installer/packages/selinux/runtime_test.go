@@ -99,6 +99,73 @@ func TestRuntimePermissions(t *testing.T) {
 	}
 }
 
+func TestRestoreContexts(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, wantError           string
+		noRestorecon, noGetenforce, fail bool
+		wantRestore                      bool
+	}{
+		{name: "enforcing", state: "Enforcing", wantRestore: true},
+		{name: "permissive", state: "Permissive", wantRestore: true},
+		{name: "disabled", state: "Disabled"},
+		{name: "no restorecon", state: "Enforcing", noRestorecon: true},
+		{name: "no detection tool", noGetenforce: true},
+		{name: "restore failure", state: "Enforcing", fail: true, wantRestore: true, wantError: "restorecon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			calls := filepath.Join(t.TempDir(), "calls")
+			require.NoError(t, os.WriteFile(calls, nil, 0600))
+			t.Setenv("PATH", bin)
+			t.Setenv("CALLS", calls)
+			pkg, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			link := filepath.Join(t.TempDir(), "stable")
+			require.NoError(t, os.Symlink(pkg, link))
+			write := func(name, body string) {
+				require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho \"${0##*/} $*\" >> \"$CALLS\"\n"+body), 0755))
+			}
+			if !tc.noGetenforce {
+				write("getenforce", "echo '"+tc.state+"'\n")
+			}
+			if !tc.noRestorecon {
+				body := ""
+				if tc.fail {
+					body = "exit 2\n"
+				}
+				write("restorecon", body)
+			}
+
+			err = RestoreContexts(context.Background(), link)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+			output, err := os.ReadFile(calls)
+			require.NoError(t, err)
+			if tc.wantRestore {
+				require.Contains(t, string(output), "restorecon -R "+pkg+"\n")
+			} else {
+				require.NotContains(t, string(output), "restorecon")
+			}
+			if tc.noRestorecon {
+				require.Empty(t, string(output))
+			}
+		})
+	}
+}
+
+func TestRestoreContextsMissingPath(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	for _, name := range []string{"getenforce", "restorecon"} {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho Enforcing\n"), 0755))
+	}
+	err := RestoreContexts(context.Background(), filepath.Join(t.TempDir(), "missing"))
+	require.ErrorContains(t, err, "resolve")
+}
+
 func TestRuntimeContextRule(t *testing.T) {
 	require.Equal(t, "/opt/datadog-packages/datadog-agent/[^/]+/run(/.*)?", runtimeContextRule("/opt/datadog-packages/datadog-agent/7.80.0-1/run"))
 	require.Equal(t, `/opt/custom\.agent/run(/.*)?`, runtimeContextRule("/opt/custom.agent/run"))

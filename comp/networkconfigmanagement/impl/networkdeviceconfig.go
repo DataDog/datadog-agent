@@ -58,6 +58,10 @@ func newNetworkDeviceConfigImpl(
 // at the same time that the NCM check tries to fetch the config.
 const deviceTimeout = time.Second * 30
 
+// checkTimeout is the maximum time to wait across every step of an entire
+// config check.
+const checkTimeout = time.Minute * 5
+
 type networkDeviceConfigImpl struct {
 	log    log.Component
 	store  ncmstore.ConfigStore
@@ -107,6 +111,8 @@ func (n *networkDeviceConfigImpl) SetMaxReportInterval(interval time.Duration) {
 func (n *networkDeviceConfigImpl) ReportConfig(ctx context.Context, deviceID string, baseSender sender.Sender) error {
 	var log log.Component = NewLogWrapper(n.log, fmt.Sprintf("ncm[%s]: ", deviceID))
 	log.Debug("Running config check.")
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
 	ctx = WithLogger(ctx, log)
 	dc, err := n.devices.GetAndLock(ctx, deviceID)
 	if err != nil {
@@ -127,7 +133,7 @@ func (n *networkDeviceConfigImpl) reportConfig(ctx context.Context, dc *DeviceCo
 	sender.SetDeviceTags(dc.GetTags())
 	defer sender.Commit()
 
-	if dc.noMatchingProfile {
+	if dc.profileSearchBlocked(startTime) {
 		log.Debugf("All profiles tested on past runs with no matches.")
 		sender.SendNCMCheckFailure(types.ErrNoProfile)
 		return fmt.Errorf("no matching NCM profile for device %s", deviceID)
@@ -229,10 +235,15 @@ func (n *networkDeviceConfigImpl) connectAndEnsureProfile(ctx context.Context, d
 	}
 	if dc.profile == nil {
 		log.Debug("No profile specified, testing known profiles")
-		prof, ok := n.findMatchingProfile(ctx, conn)
+		prof, ok, retryErr := n.findMatchingProfile(ctx, conn)
 		if !ok {
-			dc.noMatchingProfile = true
 			_ = conn.Close()
+			if retryErr != nil {
+				// We couldn't tell whether any profile matches, so don't
+				// remember a miss: try again on the next run.
+				return nil, types.WrapErrorf(types.ErrCannotConnect, "unable to determine NCM profile for device %s: %w", dc.device.DeviceID(), retryErr)
+			}
+			dc.noMatchingProfileUntil = n.clock.Now().Add(noMatchingProfileRetryInterval)
 			return nil, types.WrapErrorf(types.ErrNoProfile, "no matching NCM profile for device %s", dc.device.DeviceID())
 		}
 		dc.profile = prof
@@ -242,8 +253,15 @@ func (n *networkDeviceConfigImpl) connectAndEnsureProfile(ctx context.Context, d
 	return conn, nil
 }
 
-// findMatchingProfile tests each profile until one is successful.
-func (n *networkDeviceConfigImpl) findMatchingProfile(ctx context.Context, conn ncmremote.Connection) (*ncmprofile.NCMProfile, bool) {
+// noMatchingProfileRetryInterval is how long a device that matched no profile
+// is left alone before we test the profiles again.
+const noMatchingProfileRetryInterval = time.Hour
+
+// findMatchingProfile tests each profile until one is successful. If none
+// match, retryErr is non-nil when at least one profile could not be tested
+// because of a retryable problem (e.g. lost connectivity), meaning the lack of a
+// match is not definitive.
+func (n *networkDeviceConfigImpl) findMatchingProfile(ctx context.Context, conn ncmremote.Connection) (_ *ncmprofile.NCMProfile, matched bool, retryErr error) {
 	logger := LoggerFromContext(ctx)
 	logger.Debugf("Testing %d profiles", len(n.profiles))
 	for profName, prof := range n.profiles {
@@ -254,12 +272,19 @@ func (n *networkDeviceConfigImpl) findMatchingProfile(ctx context.Context, conn 
 		conn.SetProfile(prof)
 		if err := conn.Verify(ctx); err != nil {
 			logger.Debugf("Profile %s does not match: %s", profName, err)
+			var typed types.TypedError
+			if errors.As(err, &typed) && typed.Type() == types.ErrCannotConnect {
+				retryErr = err
+			}
 			continue
 		}
 		logger.Infof("Profile match: %s", profName)
-		return prof, true
+		return prof, true, nil
 	}
-	return nil, false
+	if retryErr == nil {
+		retryErr = ctx.Err()
+	}
+	return nil, false, retryErr
 }
 
 func (n *networkDeviceConfigImpl) getLastInventoryTime() time.Time {

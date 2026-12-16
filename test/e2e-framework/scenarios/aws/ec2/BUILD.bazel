@@ -1,8 +1,10 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 
 go_library(
     name = "ec2",
     srcs = [
+        "host_selection.go",
         "os_resolver.go",
         "os_win.go",
         "run.go",
@@ -35,5 +37,16 @@ go_library(
         "//test/e2e-framework/testing/utils/optional",
         "@com_github_pulumi_pulumi_random_sdk_v4//go/random",
         "@com_github_pulumi_pulumi_sdk_v3//go/pulumi",
+    ],
+)
+
+dd_agent_go_test(
+    name = "ec2_test",
+    srcs = ["host_selection_test.go"],
+    embed = [":ec2"],
+    deps = [
+        "//test/e2e-framework/components/os",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

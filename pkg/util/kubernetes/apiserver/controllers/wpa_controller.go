@@ -62,7 +62,10 @@ func (h *autoscalersController) runWPA(stopCh <-chan struct{}, wpaClient dynamic
 		return
 	}
 
-	wait.Until(h.workerWPA, time.Second, stopCh)
+	// Same as runHPA: the worker is run in the background so that the deferred
+	// ShutDown can make it return once stopCh is closed.
+	go wait.Until(h.workerWPA, time.Second, stopCh)
+	<-stopCh
 }
 
 type checkAPI func() error
@@ -158,7 +161,7 @@ func (h *autoscalersController) workerWPA() {
 func (h *autoscalersController) processNextWPA() bool {
 	key, quit := h.wpaQueue.Get()
 	if quit {
-		log.Error("WPA controller hpaQueue is shutting down, stopping processing")
+		log.Infof("WPA controller wpaQueue is shutting down, stopping processing")
 		return false
 	}
 	log.Tracef("Processing %s", key)

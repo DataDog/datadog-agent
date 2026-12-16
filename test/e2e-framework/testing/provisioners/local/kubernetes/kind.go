@@ -45,6 +45,8 @@ type ProvisionerParams struct {
 	extraConfigParams   runner.ConfigMap
 	workloadAppFuncs    []kubeComp.WorkloadAppFunc
 	depWorkloadAppFuncs []kubeComp.AgentDependentWorkloadAppFunc
+	// fakeintakeWorkloadAppFuncs are workloads that need the fakeintake, e.g. to send it data.
+	fakeintakeWorkloadAppFuncs []FakeintakeWorkloadAppFunc
 	// standaloneDdotFunc, when non-nil, deploys a standalone DDOT (Datadog
 	// Distribution of OpenTelemetry) agent DaemonSet in addition to (or instead
 	// of) the Datadog Helm chart. See StandaloneDdotDeployFunc.
@@ -80,6 +82,10 @@ type PreAgentHook func(e config.Env, kubeProvider *kubernetes.Provider) error
 // (e.g. otel-agent with DD_OTEL_STANDALONE=true) after the cluster and
 // fakeintake have been provisioned.
 type StandaloneDdotDeployFunc func(e config.Env, kubeProvider *kubernetes.Provider, fakeIntake *fakeintakeComp.Fakeintake) (*agent.KubernetesAgent, error)
+
+// FakeintakeWorkloadAppFunc deploys a workload that needs the fakeintake, e.g. a standalone
+// dogstatsd that sends it metrics. fakeIntake is nil when the environment has no fakeintake.
+type FakeintakeWorkloadAppFunc func(e config.Env, kubeProvider *kubernetes.Provider, fakeIntake *fakeintakeComp.Fakeintake) (*kubeComp.Workload, error)
 
 // WithName sets the name of the provisioner
 func WithName(name string) ProvisionerOption {
@@ -144,6 +150,14 @@ func WithWorkloadApp(appFunc kubeComp.WorkloadAppFunc) ProvisionerOption {
 func WithAgentDependentWorkloadApp(appFunc kubeComp.AgentDependentWorkloadAppFunc) ProvisionerOption {
 	return func(params *ProvisionerParams) error {
 		params.depWorkloadAppFuncs = append(params.depWorkloadAppFuncs, appFunc)
+		return nil
+	}
+}
+
+// WithFakeintakeWorkloadApp adds a workload app to the environment with the fakeintake passed in
+func WithFakeintakeWorkloadApp(appFunc FakeintakeWorkloadAppFunc) ProvisionerOption {
+	return func(params *ProvisionerParams) error {
+		params.fakeintakeWorkloadAppFuncs = append(params.fakeintakeWorkloadAppFuncs, appFunc)
 		return nil
 	}
 }
@@ -323,16 +337,21 @@ func KindRunFunc(ctx *pulumi.Context, env *environments.Kubernetes, params *Prov
 
 	if deployHelmAgent {
 		kindClusterName := ctx.Stack()
-		helmValues := fmt.Sprintf(`
+		helmValues := `
 datadog:
   kubelet:
     tlsVerify: false
-  clusterName: "%s"
 agents:
   useHostNetwork: true
-`, kindClusterName)
+`
 
-		newOpts := []kubernetesagentparams.Option{kubernetesagentparams.WithHelmValues(helmValues)}
+		newOpts := []kubernetesagentparams.Option{
+			kubernetesagentparams.WithHelmValues(helmValues),
+			// Like the kind VM scenario. Use the cluster name instead of ctx.Stack(): the cluster
+			// name is truncated when the stack name is long, and the tests match the tags against it.
+			kubernetesagentparams.WithClusterName(kindCluster.ClusterName),
+			kubernetesagentparams.WithStackIDTag(kindCluster.ClusterName),
+		}
 		params.agentOptions = append(newOpts, params.agentOptions...)
 		params.agentOptions = append(params.agentOptions, imageLoadOptions...)
 		agent, err := helm.NewKubernetesAgent(&localEnv, kindClusterName, kubeProvider, params.agentOptions...)
@@ -369,6 +388,13 @@ agents:
 
 	for _, appFunc := range params.workloadAppFuncs {
 		_, err := appFunc(&localEnv, kubeProvider)
+		if err != nil {
+			return err
+		}
+	}
+
+	for _, appFunc := range params.fakeintakeWorkloadAppFuncs {
+		_, err := appFunc(&localEnv, kubeProvider, fakeIntake)
 		if err != nil {
 			return err
 		}

@@ -21,8 +21,9 @@ def _test_wires_checker_action(name):
 
 def _test_wires_checker_action_impl(env, target):
     subject = env.expect.that_target(target)
-    out_path = target.label.package + "/" + target.label.name + ".status"
-    subject.default_outputs().contains(out_path)
+    validation_files = target[OutputGroupInfo]._validation.to_list()
+    env.expect.that_int(len(validation_files)).equals(1)
+    env.expect.that_str(validation_files[0].basename).equals(target.label.name + ".status")
 
     action = subject.actual.actions[0]
     env.expect.that_str(action.mnemonic).equals("CheckForSymbols")
@@ -35,10 +36,27 @@ def _test_wires_checker_action_impl(env, target):
         "unwanted_symbol",
     ])
 
+def _test_noop_when_empty(name):
+    util.helper_target(
+        check_for_symbols,
+        name = name + "_subject",
+        binary = "//bazel/rules/check_for_symbols:test_binary",
+        testonly = True,
+    )
+    analysis_test(
+        name = name,
+        impl = _test_noop_when_empty_impl,
+        target = name + "_subject",
+    )
+
+def _test_noop_when_empty_impl(env, target):
+    env.expect.that_int(len(target.actions)).equals(0)
+
 def check_for_symbols_test_suite(name):
     test_suite(
         name = name,
         tests = [
             _test_wires_checker_action,
+            _test_noop_when_empty,
         ],
     )

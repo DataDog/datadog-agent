@@ -12,7 +12,7 @@ When a change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`, or `*.baz
 bazel run //bazel/buildifier:test
 ```
 
-That is the `bazel:run-buildifier-test` CI job. If it fails:
+That check runs in the `bazel:lint` CI job. If it fails:
 
 ```sh
 bazel run //bazel/buildifier

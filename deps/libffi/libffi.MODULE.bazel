@@ -1,0 +1,26 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBFFI_VERSION = "3.4.8"
+
+LIBFFI_URL = "https://github.com/libffi/libffi/releases/download/v{0}/libffi-{0}.tar.gz".format(LIBFFI_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl and fficonfig.h.
+constants_repo(
+    name = "libffi_constants",
+    items = {
+        "URL": LIBFFI_URL,
+        "VERSION": LIBFFI_VERSION,
+    },
+)
+
+http_archive(
+    name = "libffi",
+    build_file = "//deps/libffi:libffi.BUILD.bazel",
+    sha256 = "bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b",
+    strip_prefix = "libffi-{}".format(LIBFFI_VERSION),
+    urls = [
+        LIBFFI_URL,
+    ],
+)

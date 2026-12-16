@@ -30,6 +30,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.ConnectionProtocolMap},
 		{Name: probes.ClassificationProgsMap},
 		{Name: probes.EnhancedTLSTagsMap},
+		{Name: probes.TLSHelloContinuationMap},
 		{Name: probes.ConnectionTupleToSocketSKBConnMap},
 		{Name: probes.TCPFailureTelemetry},
 		// SSL cert maps
@@ -37,6 +38,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.SSLCertsI2DX509ArgsMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertScratchMap},
 	}
 
 	for funcName := range programs {

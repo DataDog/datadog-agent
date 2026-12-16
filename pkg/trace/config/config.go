@@ -432,6 +432,12 @@ type AgentConfig struct {
 	PeerTagsAggregation    bool          // enables/disables stats aggregation for peer entity tags, used by Concentrator and ClientStatsAggregator
 	ComputeStatsBySpanKind bool          // enables/disables the computing of stats based on a span's `span.kind` field
 	PeerTags               []string      // additional tags to use for peer entity stats aggregation
+	// PeerTagsK8sScope enables the peer.k8s.cluster.uid and peer.k8s.namespace peer tags on stats of
+	// peers addressed by a fully qualified in-cluster hostname. It has no effect when PeerTagsAggregation is disabled.
+	PeerTagsK8sScope bool
+	// KubeClusterUID returns the UID of the Kubernetes cluster the Agent runs in, or "" while it is
+	// not known. It must not block. It is nil outside of Kubernetes, which disables PeerTagsK8sScope.
+	KubeClusterUID func() string `json:"-"`
 	// Deprecated/Experimental: only populated when the agent runs in a serverless
 	// context (Datadog AAS extension or cmd/serverless-init). See
 	// ConfiguredSpanDerivedPrimaryTagKeys.
@@ -472,6 +478,11 @@ type AgentConfig struct {
 	Decoders                int           // specifies the number of traces that can be concurrently decoded.
 	MaxConnections          int           // specifies the maximum number of concurrent incoming connections allowed.
 	DecoderTimeout          int           // specifies the maximum time in milliseconds that the decoders will wait for a turn to accept a payload before returning 429
+
+	// OnReceiverServing, if set, is called at the end of the receiver's Start
+	// once at least one listener is serving. It is not called if the receiver
+	// is disabled or no listener could be started. It must not block.
+	OnReceiverServing func() `json:"-"`
 
 	WindowsPipeName        string
 	PipeBufferSize         int
@@ -803,6 +814,7 @@ func New() *AgentConfig {
 
 		Features:               make(map[string]struct{}),
 		PeerTagsAggregation:    true,
+		PeerTagsK8sScope:       true,
 		ComputeStatsBySpanKind: true,
 	}
 }

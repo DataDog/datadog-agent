@@ -102,6 +102,11 @@ func GetPackagePath(localPath string, flavor tifos.Flavor, agentFlavor string, a
 					if !strings.Contains(entry.Name(), "x86_64") && !strings.Contains(entry.Name(), "amd64") {
 						continue
 					}
+				} else if arch == tifos.ARM64Arch {
+					// deb packages use "arm64", rpm packages use "aarch64"
+					if !strings.Contains(entry.Name(), "arm64") && !strings.Contains(entry.Name(), "aarch64") {
+						continue
+					}
 				} else if !strings.Contains(entry.Name(), archStr) {
 					continue
 				}
