@@ -87,14 +87,6 @@ func (s *agentServer) GetHostname(ctx context.Context, _ *pb.HostnameRequest) (*
 	return &pb.HostnameReply{Hostname: h}, nil
 }
 
-// AuthFuncOverride implements the `grpc_auth.ServiceAuthFuncOverride` interface which allows
-// override of the AuthFunc registered with the unary interceptor.
-//
-// see: https://godoc.org/github.com/grpc-ecosystem/go-grpc-middleware/auth#ServiceAuthFuncOverride
-func (s *agentServer) AuthFuncOverride(ctx context.Context, _ string) (context.Context, error) {
-	return ctx, nil
-}
-
 func (s *serverSecure) TaggerStreamEntities(req *pb.StreamTagsRequest, srv pb.AgentSecure_TaggerStreamEntitiesServer) error {
 	return s.taggerServer.TaggerStreamEntities(req, srv)
 }
@@ -344,6 +336,9 @@ func (s *serverSecure) ReportHealthIssue(_ context.Context, in *pb.ReportHealthI
 	}
 
 	if err := s.healthPlatformStore.ReportIssue(issue); err != nil {
+		if errors.Is(err, healthplatformstore.ErrQueueFull) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
 		return nil, status.Errorf(codes.Internal, "failed to store issue: %v", err)
 	}
 	return &emptypb.Empty{}, nil
@@ -357,7 +352,13 @@ func (s *serverSecure) ResolveHealthIssue(_ context.Context, in *pb.ResolveHealt
 		return nil, status.Error(codes.InvalidArgument, "issue_id cannot be empty")
 	}
 
-	s.healthPlatformStore.ResolveIssue(in.GetIssueId())
+	if err := s.healthPlatformStore.ResolveIssue(in.GetIssueId()); err != nil {
+		// Dropped (see ErrQueueFull): tell the remote reporter rather than report success.
+		if errors.Is(err, healthplatformstore.ErrQueueFull) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		return nil, status.Errorf(codes.Internal, "failed to resolve issue: %v", err)
+	}
 	return &emptypb.Empty{}, nil
 }
 

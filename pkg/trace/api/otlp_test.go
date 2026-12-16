@@ -876,6 +876,63 @@ func TestCreateChunks(t *testing.T) {
 	}
 }
 
+// TestCreateChunksDecisionMakerOnlyOnKeep checks that createChunks sets the `_dd.p.dm` decision
+// maker only for the keep priorities (1 and 2): a user priority outside of them, such as 3, is kept
+// on the chunk as is, without a decision maker.
+func TestCreateChunksDecisionMakerOnlyOnKeep(t *testing.T) {
+	cfg := NewTestConfig(t)
+	cfg.ProbabilisticSamplerEnabled = false // otherwise no sampling decision is made here
+	o := NewOTLPReceiver(nil, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+	traces := map[uint64]pb.Trace{
+		1: {{TraceID: 1, SpanID: 1}},
+		2: {{TraceID: 2, SpanID: 1}},
+		3: {{TraceID: 3, SpanID: 1}},
+		4: {{TraceID: 4, SpanID: 1}},
+	}
+	priorities := map[uint64]sampler.SamplingPriority{
+		1: sampler.PriorityAutoKeep,
+		2: sampler.PriorityUserKeep,
+		3: sampler.SamplingPriority(3),
+		4: sampler.PriorityUserDrop,
+	}
+	chunks := o.createChunks(traces, priorities)
+	require.Len(t, chunks, len(traces))
+	for _, c := range chunks {
+		id := c.Spans[0].TraceID
+		require.Equal(t, int32(priorities[id]), c.Priority, "trace %d: priority", id)
+		dm, ok := c.Spans[0].Meta["_dd.p.dm"]
+		if id == 1 || id == 2 {
+			require.Equal(t, "-4", dm, "trace %d: a keep priority must set the decision maker", id)
+		} else {
+			require.False(t, ok, "trace %d: a priority that isn't a keep priority must not set the decision maker, got %q", id, dm)
+		}
+	}
+}
+
+// TestReceiveResourceSpansV2ChunkGrouping checks that receiveResourceSpansV2 creates one chunk per
+// trace, even when the spans of a trace aren't adjacent. The order of the chunks is unspecified.
+func TestReceiveResourceSpansV2ChunkGrouping(t *testing.T) {
+	traceID := func(n byte) [16]byte { return [16]byte{15: n} }
+	var spans []*testutil.OTLPSpan
+	for i, tid := range []byte{3, 1, 3, 2, 1, 3} {
+		spans = append(spans, &testutil.OTLPSpan{TraceID: traceID(tid), SpanID: [8]byte{7: byte(i + 1)}, Name: "span"})
+	}
+	rspans := testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{
+		{LibName: "libname", LibVersion: "1.2", Spans: spans},
+	}).Traces().ResourceSpans().At(0)
+	o := NewOTLPReceiver(nil, NewTestConfig(t), &statsd.NoOpClient{}, &timing.NoopReporter{})
+	p, _ := o.receiveResourceSpansV2(context.Background(), rspans, false, nil)
+	spansByTrace := map[uint64]int{}
+	for _, c := range p.TracerPayload.Chunks {
+		for _, sp := range c.Spans {
+			assert.Equal(t, c.Spans[0].TraceID, sp.TraceID, "every span of a chunk must belong to its trace")
+		}
+		spansByTrace[c.Spans[0].TraceID] = len(c.Spans)
+	}
+	assert.Len(t, p.TracerPayload.Chunks, 3)
+	assert.Equal(t, map[uint64]int{1: 2, 2: 1, 3: 3}, spansByTrace)
+}
+
 func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV1", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(false, t)
@@ -884,6 +941,54 @@ func TestOTLPReceiveResourceSpans(t *testing.T) {
 	t.Run("ReceiveResourceSpansV2", func(t *testing.T) {
 		testOTLPReceiveResourceSpans(true, t)
 	})
+}
+
+func TestOTLPReceiveStructuredBytes(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			cfg := NewTestConfig(t)
+			if legacy {
+				cfg.Features["disable_receive_resource_spans_v2"] = struct{}{}
+			}
+			out := make(chan *Payload, 1)
+			rcv := NewOTLPReceiver(out, cfg, &statsd.NoOpClient{}, &timing.NoopReporter{})
+			report := []byte{0x81, 0xa8, 't', 'r', 'i', 'g', 'g', 'e', 'r', 's', 0x90}
+			rspans := testutil.NewOTLPTracesRequest([]testutil.OTLPResourceSpan{{
+				Attributes: map[string]interface{}{"telemetry.sdk.name": "opentelemetry", "appsec": "resource fallback"},
+				Spans: []*testutil.OTLPSpan{{Attributes: map[string]interface{}{
+					"appsec.event": "true", "_dd.appsec.enabled": 1,
+				}}},
+			}}).Traces().ResourceSpans().At(0)
+			inputSpan := rspans.ScopeSpans().At(0).Spans().At(0)
+			inputSpan.Attributes().PutEmptyBytes("appsec").FromRaw(report)
+			inputSpan.Attributes().PutEmptyBytes("_dd.stack").FromRaw(report)
+			inputSpan.Attributes().PutEmptyBytes("custom.report").FromRaw(report)
+			if legacy {
+				inputSpan.Attributes().PutStr("http.request.method", "GET")
+				inputSpan.Attributes().PutEmptyBytes("http.method").FromRaw([]byte{1})
+			}
+			_, err := rcv.ReceiveResourceSpans(context.Background(), rspans, http.Header{}, nil)
+			require.NoError(t, err)
+			select {
+			case p := <-out:
+				require.Len(t, p.TracerPayload.Chunks, 1)
+				require.Len(t, p.TracerPayload.Chunks[0].Spans, 1)
+				span := p.TracerPayload.Chunks[0].Spans[0]
+				assert.Equal(t, report, span.MetaStruct["appsec"])
+				assert.Equal(t, report, span.MetaStruct["_dd.stack"])
+				assert.NotContains(t, span.MetaStruct, "custom.report")
+				assert.Equal(t, "gah0cmlnZ2Vyc5A=", span.Meta["custom.report"])
+				assert.NotContains(t, span.Meta, "appsec")
+				assert.Equal(t, "true", span.Meta["appsec.event"])
+				assert.Equal(t, float64(1), span.Metrics["_dd.appsec.enabled"])
+				if legacy {
+					assert.Equal(t, "GET", span.Meta["http.method"])
+				}
+			default:
+				t.Fatal("the OTLP receiver did not emit the converted trace")
+			}
+		})
+	}
 }
 
 func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.T) {
@@ -1515,7 +1620,7 @@ func testOTLPHostname(enableReceiveResourceSpansV2 bool, t *testing.T) {
 			},
 		}).Traces().ResourceSpans().At(0), http.Header{}, nil)
 		assert.Equal(t, src.Kind, source.HostnameKind)
-		assert.Equal(t, src.Identifier, tt.out) //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+		assert.Equal(t, src.SourceIdentifier.Primary, tt.out)
 		timeout := time.After(500 * time.Millisecond)
 		select {
 		case <-timeout:
@@ -4394,6 +4499,36 @@ func TestConvertSpanSpanAttributePrecedence(t *testing.T) {
 			} else {
 				assert.NotContains(t, ddspan.Metrics, "team")
 			}
+		})
+	}
+}
+
+// TestTracerDecisionMakerPrefersRealDecision checks that "-0", the tracer's startup fallback, is returned
+// only when no other decision maker is present on the chunk, from either `_dd.p.dm` or the tracestate.
+func TestTracerDecisionMakerPrefersRealDecision(t *testing.T) {
+	dm := func(v string) *pb.Span { return &pb.Span{Meta: map[string]string{"_dd.p.dm": v}} }
+	ts := func(v string) *pb.Span { return &pb.Span{Meta: map[string]string{"w3c.tracestate": v}} }
+	tests := []struct {
+		name     string
+		spans    pb.Trace
+		expected string
+		ok       bool
+	}{
+		{"default then rule", pb.Trace{dm("-0"), dm("-3")}, "-3", true},
+		{"rule then default", pb.Trace{dm("-3"), dm("-0")}, "-3", true},
+		{"first real decision wins", pb.Trace{dm("-0"), dm("-3"), dm("-8")}, "-3", true},
+		{"tracestate beats default attribute", pb.Trace{dm("-0"), ts("dd=s:2;t.dm:-11")}, "-11", true},
+		{"attribute beats tracestate", pb.Trace{ts("dd=s:2;t.dm:-11"), dm("-3")}, "-3", true},
+		{"only default", pb.Trace{dm("-0"), ts("dd=s:1;t.dm:-0")}, "-0", true},
+		{"out of range attribute skipped", pb.Trace{dm("-0"), dm("-99999999999")}, "-0", true},
+		{"out of range tracestate skipped", pb.Trace{dm("-0"), ts("dd=s:2;t.dm:-99999999999")}, "-0", true},
+		{"no decision maker", pb.Trace{{}, dm("abc")}, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := tracerDecisionMaker(tt.spans)
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.expected, got)
 		})
 	}
 }

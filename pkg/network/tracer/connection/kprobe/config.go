@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/quic"
 	ssluprobes "github.com/DataDog/datadog-agent/pkg/network/tracer/connection/ssl-uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
@@ -44,9 +45,10 @@ func enableProbe(enabled map[manager.ProbeIdentificationPair]struct{}, name prob
 	enabled[probeIdentifier] = struct{}{}
 }
 
-// enabledProbes returns a map of probes that are enabled per config settings.
+// enabledProbes returns the probes to attach. With natFromConntrack, the eBPF conntracker's map supplies NAT'd
+// connections' packet tuples, so the net_dev_queue probe isn't needed.
 // This map does not include the probes used exclusively in the offset guessing process.
-func enabledProbes(c *config.Config, runtimeTracer, coreTracer bool) (map[manager.ProbeIdentificationPair]struct{}, error) {
+func enabledProbes(c *config.Config, runtimeTracer, coreTracer, natFromConntrack bool) (map[manager.ProbeIdentificationPair]struct{}, error) {
 	enabled := make(map[manager.ProbeIdentificationPair]struct{}, 0)
 
 	kv410 := kernel.VersionCode(4, 1, 0)
@@ -84,10 +86,17 @@ func enabledProbes(c *config.Config, runtimeTracer, coreTracer bool) (map[manage
 			enableProbe(enabled, probes.ProtocolClassifierEntrySocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSClientSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierTLSServerSocketFilter)
+			enableProbe(enabled, probes.ProtocolClassifierTLSHelloContinuationSocketFilter)
+			enableProbe(enabled, probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierQueuesSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierDBsSocketFilter)
 			enableProbe(enabled, probes.ProtocolClassifierGRPCSocketFilter)
-			enableProbe(enabled, netDevQueue)
+			if quic.Supported(c) {
+				enableProbe(enabled, probes.ProtocolClassifierQUICSocketFilter)
+			}
+			if !natFromConntrack {
+				enableProbe(enabled, netDevQueue)
+			}
 			enableProbe(enabled, probes.TCPCloseCleanProtocolsReturn)
 		}
 		enableProbe(enabled, selectVersionBasedProbe(runtimeTracer, kv, probes.TCPSendMsg, probes.TCPSendMsgPre410, kv410))
@@ -205,6 +214,22 @@ func protocolClassificationTailCalls() []manager.TailCallRoute {
 			Key:           netebpf.ClassificationTLSServer,
 			ProbeIdentificationPair: manager.ProbeIdentificationPair{
 				EBPFFuncName: probes.ProtocolClassifierTLSServerSocketFilter,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSHelloContinuation,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: probes.ProtocolClassifierTLSHelloContinuationSocketFilter,
+				UID:          probeUID,
+			},
+		},
+		{
+			ProgArrayName: probes.ClassificationProgsMap,
+			Key:           netebpf.ClassificationTLSServerHelloContinuation,
+			ProbeIdentificationPair: manager.ProbeIdentificationPair{
+				EBPFFuncName: probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter,
 				UID:          probeUID,
 			},
 		},

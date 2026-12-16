@@ -47,11 +47,11 @@ func (c *SystemProbeCache) SetStatsForTest(stats *model.GPUStats) {
 }
 
 // SetCountersForTest replaces the cached PRM counters. Intended for testing only.
-func (c *PRMCache) SetCountersForTest(deviceUUID string, port int, counters map[string]uint64) {
+func (c *PRMCache) SetCountersForTest(deviceUUID string, port, group int, counters map[string]uint64) {
 	if c.responses == nil {
-		c.responses = map[prmCacheKey]prmCacheEntry{}
+		c.responses = map[model.PRMRequest]prmCacheEntry{}
 	}
-	c.responses[prmCacheKey{deviceUUID: deviceUUID, port: port}] = prmCacheEntry{counters: counters}
+	c.responses[model.PRMRequest{DeviceUUID: deviceUUID, Port: port, Group: group}] = prmCacheEntry{counters: counters}
 }
 
 // WithDeviceEventsSetWaitTimeoutForTest temporarily overrides the event wait
@@ -88,4 +88,12 @@ func (c *DeviceEventsGatherer) InjectEventsForTest(deviceUUID string, events []d
 // for asserting that the collector creation process is correct.
 func NumCollectors() int {
 	return len(factory)
+}
+
+// NewStateChangesPollForTest returns a function that runs one read of the watched values of
+// every GPU of the device cache, as the state changes gatherer worker does every second,
+// without starting it.
+func NewStateChangesPollForTest(deviceCache ddnvml.DeviceCache, deps *CollectorDependencies) func() {
+	g := NewStateChangesGatherer(deviceCache, deps)
+	return func() { g.pollAll(time.Now()) }
 }

@@ -30,6 +30,7 @@ type imageTestEnv struct {
 	ctx              *pulumi.Context
 	publicRegistry   string
 	dockerhubMirror  string
+	devRegistry      string
 	agentFIPS        bool
 	agentLinuxOnly   bool
 	agentFullImage   string
@@ -39,6 +40,7 @@ type imageTestEnv struct {
 func (e *imageTestEnv) Ctx() *pulumi.Context              { return e.ctx }
 func (e *imageTestEnv) DatadogPublicRegistry() string     { return e.publicRegistry }
 func (e *imageTestEnv) InternalDockerhubMirror() string   { return e.dockerhubMirror }
+func (e *imageTestEnv) DatadogDevRegistry() string        { return e.devRegistry }
 func (e *imageTestEnv) InternalRegistry() string          { return "internal.example.com" }
 func (e *imageTestEnv) PipelineID() string                { return "" }
 func (e *imageTestEnv) CommitSHA() string                 { return "" }
@@ -77,12 +79,13 @@ func withEnv(t *testing.T, env *imageTestEnv, resolve func(config.Env) string) s
 
 func TestDockerAgentFullImagePathDefaults(t *testing.T) {
 	tests := []struct {
-		name     string
-		env      imageTestEnv
-		jmx      bool
-		otel     bool
-		fips     bool
-		expected string
+		name       string
+		env        imageTestEnv
+		jmx        bool
+		fullFlavor bool
+		fips       bool
+		imageTag   string
+		expected   string
 	}{
 		{
 			name:     "aws pulls the agent through the pull-through cache",
@@ -103,10 +106,31 @@ func TestDockerAgentFullImagePathDefaults(t *testing.T) {
 			expected: awsDockerhubMirror + "/datadog/agent-dev:main-fips",
 		},
 		{
-			name:     "otel uses the dev repository behind the dockerhub mirror",
-			env:      imageTestEnv{publicRegistry: awsPublicRegistry, dockerhubMirror: awsDockerhubMirror},
-			otel:     true,
-			expected: awsDockerhubMirror + "/datadog/agent-dev:nightly-full-main-jmx",
+			name:       "full flavor uses the dev repository behind the dockerhub mirror",
+			env:        imageTestEnv{publicRegistry: awsPublicRegistry, dockerhubMirror: awsDockerhubMirror, devRegistry: awsDockerhubMirror + "/datadog"},
+			fullFlavor: true,
+			expected:   awsDockerhubMirror + "/datadog/agent-dev:nightly-full-main-jmx",
+		},
+		{
+			name:       "full flavor uses the environment dev registry when there is no dockerhub mirror",
+			env:        imageTestEnv{publicRegistry: gcpPublicRegistry, dockerhubMirror: publicDockerhubMirror, devRegistry: gcpPublicRegistry},
+			fullFlavor: true,
+			expected:   "registry.datadoghq.com/agent-dev:nightly-full-main-jmx",
+		},
+		{
+			// registry.datadoghq.com keeps only recent dev tags, so an explicit tag keeps Docker Hub.
+			name:       "full flavor with an explicit tag keeps Docker Hub when there is no dockerhub mirror",
+			env:        imageTestEnv{publicRegistry: gcpPublicRegistry, dockerhubMirror: publicDockerhubMirror, devRegistry: gcpPublicRegistry},
+			fullFlavor: true,
+			imageTag:   "main-fips-jmx",
+			expected:   publicDockerhubMirror + "/datadog/agent-dev:main-fips-jmx",
+		},
+		{
+			// registry.datadoghq.com does not publish the main-fips dev tags.
+			name:     "fips keeps Docker Hub when there is no dockerhub mirror",
+			env:      imageTestEnv{publicRegistry: gcpPublicRegistry, dockerhubMirror: publicDockerhubMirror},
+			fips:     true,
+			expected: publicDockerhubMirror + "/datadog/agent-dev:main-fips",
 		},
 		{
 			name:     "an explicit full image path wins over the registry",
@@ -119,7 +143,7 @@ func TestDockerAgentFullImagePathDefaults(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env := tt.env
 			got := withEnv(t, &env, func(e config.Env) string {
-				return dockerAgentFullImagePath(e, "", "", tt.otel, tt.fips, tt.jmx, false)
+				return dockerAgentFullImagePath(e, "", tt.imageTag, tt.fullFlavor, tt.fips, tt.jmx, false)
 			})
 			assert.Equal(t, tt.expected, got)
 		})

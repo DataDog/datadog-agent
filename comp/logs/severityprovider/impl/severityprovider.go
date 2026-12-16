@@ -10,6 +10,7 @@ package severityproviderimpl
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,8 +41,22 @@ type readerState struct {
 	reader severityeventsdef.Reader
 }
 
+type scopedState struct {
+	elevated   map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
+	host       severityeventsdef.SeverityLevel
+	hostEffect severityeventsdef.SeverityLevel
+	workload   severityeventsdef.SeverityLevel
+}
+
 type component struct {
-	reader atomic.Pointer[readerState]
+	reader          atomic.Pointer[readerState]
+	scoped          atomic.Pointer[scopedState]
+	mu              sync.Mutex
+	active          bool
+	hostMaxSeverity severityeventsdef.SeverityLevel
+	staging         map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
+	stagingHost     severityeventsdef.SeverityLevel
+	stagingWorkload severityeventsdef.SeverityLevel
 }
 
 const smartSeverityProfilesCooldownConfigKey = "logs_config.experimental_adaptive_sampling.smart_severity_profiles.cooldown"
@@ -73,6 +88,61 @@ func NewComponent(reqs Requires) (Provides, error) {
 				return nil
 			}
 
+			if anomalydetectionconfig.AnomalyScorerScopedEnabled(reqs.Config) {
+				hostMaxSeverity := severityeventsdef.SeverityHigh
+				maxSevStr, validMaxSev := anomalydetectionconfig.AnomalyScorerScopedHostMaxSeverity(reqs.Config)
+				if !validMaxSev {
+					reqs.Log.Warnf("[severityprovider] invalid %s value; falling back to %q", anomalydetectionconfig.AnomalyScorerScopedHostMaxSeverityConfigKey, maxSevStr)
+				}
+				if maxSevStr == "medium" {
+					hostMaxSeverity = severityeventsdef.SeverityMedium
+				}
+
+				comp.mu.Lock()
+				comp.active = true
+				comp.hostMaxSeverity = hostMaxSeverity
+				comp.staging = make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel)
+				comp.stagingHost = severityeventsdef.SeverityLow
+				comp.stagingWorkload = severityeventsdef.SeverityLow
+				comp.mu.Unlock()
+
+				subscription, err := observer.SubscribeScopedSeverityEvents(smartSeverityProfilesSubscriptionConfig(reqs.Config), comp)
+				if err != nil {
+					comp.mu.Lock()
+					comp.active = false
+					comp.staging = nil
+					comp.stagingHost = severityeventsdef.SeverityLow
+					comp.stagingWorkload = severityeventsdef.SeverityLow
+					comp.scoped.Store(nil)
+					comp.mu.Unlock()
+					return err
+				}
+
+				comp.mu.Lock()
+				if comp.active {
+					var initial map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel
+					if len(comp.staging) > 0 {
+						initial = comp.staging
+					}
+					hostLevel := comp.stagingHost
+					workloadLevel := comp.stagingWorkload
+					comp.staging = nil
+					comp.stagingHost = severityeventsdef.SeverityLow
+					comp.stagingWorkload = severityeventsdef.SeverityLow
+					comp.scoped.Store(&scopedState{
+						elevated:   initial,
+						host:       hostLevel,
+						hostEffect: min(hostLevel, comp.hostMaxSeverity),
+						workload:   workloadLevel,
+					})
+				}
+				comp.mu.Unlock()
+
+				unsubscribe = subscription.Unsubscribe
+				reqs.Log.Debugf("registered scoped smart adaptive-sampling severity listener")
+				return nil
+			}
+
 			subscription, err := observer.SubscribeSeverityEventsReader(smartSeverityProfilesSubscriptionConfig(reqs.Config))
 			if err != nil {
 				return err
@@ -88,6 +158,13 @@ func NewComponent(reqs Requires) (Provides, error) {
 				unsubscribe()
 				unsubscribe = nil
 			}
+			comp.mu.Lock()
+			comp.active = false
+			comp.staging = nil
+			comp.stagingHost = severityeventsdef.SeverityLow
+			comp.stagingWorkload = severityeventsdef.SeverityLow
+			comp.scoped.Store(nil)
+			comp.mu.Unlock()
 			comp.reader.Store(nil)
 			return nil
 		},
@@ -104,4 +181,137 @@ func (c *component) Current() (severityeventsdef.SeverityLevel, bool) {
 	return severityeventsdef.SeverityLow, false
 }
 
-var _ severityprovider.Component = (*component)(nil)
+// OnScopedSeverityTransition updates the elevated COW snapshot for evt.ScopeKey.
+func (c *component) OnScopedSeverityTransition(evt severityeventsdef.ScopedSeverityEvent) {
+	level := evt.Event.ToLevel
+	if level < severityeventsdef.SeverityLow {
+		level = severityeventsdef.SeverityLow
+	} else if level > severityeventsdef.SeverityHigh {
+		level = severityeventsdef.SeverityHigh
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if !c.active {
+		return
+	}
+
+	old := c.scoped.Load()
+	switch evt.ScopeKind {
+	case severityeventsdef.ScopeKindHost:
+		if old == nil {
+			c.stagingHost = level
+			return
+		}
+		effect := min(level, c.hostMaxSeverity)
+		if old.host == level && old.hostEffect == effect {
+			return
+		}
+		c.scoped.Store(&scopedState{
+			elevated:   old.elevated,
+			host:       level,
+			hostEffect: effect,
+			workload:   old.workload,
+		})
+		return
+	case severityeventsdef.ScopeKindWorkload:
+		if old == nil {
+			c.stagingWorkload = level
+			return
+		}
+		if old.workload == level {
+			return
+		}
+		c.scoped.Store(&scopedState{
+			elevated:   old.elevated,
+			host:       old.host,
+			hostEffect: old.hostEffect,
+			workload:   level,
+		})
+		return
+	case severityeventsdef.ScopeKindService:
+		if evt.ScopeKey == 0 {
+			return
+		}
+	default:
+		return
+	}
+
+	if old == nil {
+		if c.staging != nil {
+			if level <= severityeventsdef.SeverityLow {
+				delete(c.staging, evt.ScopeKey)
+			} else {
+				c.staging[evt.ScopeKey] = level
+			}
+		}
+		return
+	}
+
+	prevLevel, exists := old.elevated[evt.ScopeKey]
+	if level <= severityeventsdef.SeverityLow {
+		if !exists {
+			return
+		}
+		if len(old.elevated) == 1 {
+			c.scoped.Store(&scopedState{
+				host:       old.host,
+				hostEffect: old.hostEffect,
+				workload:   old.workload,
+			})
+			return
+		}
+		next := make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel, len(old.elevated)-1)
+		for key, val := range old.elevated {
+			if key != evt.ScopeKey {
+				next[key] = val
+			}
+		}
+		c.scoped.Store(&scopedState{
+			elevated:   next,
+			host:       old.host,
+			hostEffect: old.hostEffect,
+			workload:   old.workload,
+		})
+		return
+	} else if exists && prevLevel == level {
+		return
+	}
+
+	next := make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel, len(old.elevated)+1)
+	for key, val := range old.elevated {
+		next[key] = val
+	}
+	next[evt.ScopeKey] = level
+	c.scoped.Store(&scopedState{
+		elevated:   next,
+		host:       old.host,
+		hostEffect: old.hostEffect,
+		workload:   old.workload,
+	})
+}
+
+// CurrentForScope returns the severity level for getScope, falling back to Current when scoped mode is inactive.
+func (c *component) CurrentForScope(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+	state := c.scoped.Load()
+	if state == nil {
+		return c.Current()
+	}
+	if state.host == severityeventsdef.SeverityLow && state.workload == severityeventsdef.SeverityLow && len(state.elevated) == 0 {
+		return severityeventsdef.SeverityLow, true
+	}
+	if getScope == nil {
+		return max(state.workload, state.host), true
+	}
+	key := getScope()
+	if key == 0 {
+		return max(state.workload, state.host), true
+	}
+	return max(state.elevated[key], state.hostEffect), true
+}
+
+var (
+	_ severityprovider.Component                    = (*component)(nil)
+	_ severityeventsdef.ScopedSeverityEventListener = (*component)(nil)
+)

@@ -18,15 +18,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/compliance/types"
 	"github.com/DataDog/datadog-agent/pkg/compliance/utils"
+	"github.com/moby/sys/mountinfo"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.yaml.in/yaml/v3"
 )
@@ -38,18 +43,30 @@ const (
 	k8sKubeconfigsDir = "/etc/kubernetes"
 )
 
+// redacted stands in for the static pod URL of the kubelet and its HTTP
+// headers, which can hold credentials.
+const redacted = "<redacted>"
+
 type procsLoader func(ctx context.Context) []proc
 type proc struct {
 	name  string
 	flags map[string]string
+	// mounts are the mounts of the process, through which it reads the
+	// files its flags name.
+	mounts []*mountinfo.Info
 }
 
 type loader struct {
 	hostroot string
 	errs     []error
-	// dropins holds each kubelet --config-dir, which both the kubelet
-	// configuration and its metadata read.
+	// dropins holds each kubelet --config-dir of the process being read,
+	// which both the kubelet configuration and its metadata read.
 	dropins map[string]*dropinDir
+	// agentMounts are the mounts of the agent itself, through which it
+	// reaches the files of the host under hostroot, and mounts those of the
+	// process whose files the loader reads.
+	agentMounts []*mountinfo.Info
+	mounts      []*mountinfo.Info
 }
 
 // dropinDir is a kubelet --config-dir: the lstat of the directory, nil when it
@@ -68,6 +85,9 @@ type dropinDir struct {
 // specificities (see types_generated.go).
 func LoadConfiguration(ctx context.Context, hostroot string) (types.ResourceType, *K8sNodeConfig) {
 	l := &loader{hostroot: hostroot}
+	mounts, err := utils.GetSelfMounts()
+	l.pushError(err)
+	l.agentMounts = mounts
 	return l.load(ctx, l.loadProcesses)
 }
 
@@ -88,23 +108,36 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 	if c, ok := l.loadKubeconfigMeta(filepath.Join(k8sKubeconfigsDir, "admin.conf")); ok {
 		node.AdminKubeconfig = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-apiserver.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-apiserver"); ok {
 		node.Manifests.KubeApiserver = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-controller-manager.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-controller-manager"); ok {
 		node.Manifests.KubeControllerManager = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "kube-scheduler.yaml")); ok {
+	if c, ok := l.loadManifestMeta("kube-scheduler"); ok {
 		node.Manifests.KubeScheduler = c
 	}
-	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, "etcd.yaml")); ok {
+	if c, ok := l.loadManifestMeta("etcd"); ok {
 		node.Manifests.Etcd = c
 	}
 
 	for _, proc := range loadProcesses(ctx) {
+		// Skip a bare command, such as a zombie with its empty command line: it
+		// would replace the configuration of the live process of that name.
+		if proc.flags == nil {
+			continue
+		}
+		l.mounts = proc.mounts
+		l.dropins = nil
 		switch proc.name {
 		case "etcd":
-			node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			// The subcommands grpc-proxy and gateway start etcd proxies, and buildProc
+			// records them as flags. OpenShift runs a grpc-proxy beside the server.
+			_, grpcProxy := proc.flags["grpc-proxy"]
+			_, gateway := proc.flags["gateway"]
+			if !grpcProxy && !gateway {
+				node.Components.Etcd = l.newK8sEtcdConfig(proc.flags)
+			}
 		case "apiserver":
 			// excludes apiserver process that is running on Bottlerocket OS.
 			// identified via --datastore-path flag that is not a valid flag of K8s's apiserver
@@ -112,18 +145,26 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 				node.Components.KubeApiserver = l.newK8sKubeApiserverConfig(proc.flags)
 			}
 		case "kube-apiserver":
-			node.Components.KubeApiserver = l.newK8sKubeApiserverConfig(proc.flags)
+			if l.foldOpenShiftConfig(proc.flags) {
+				node.Components.KubeApiserver = l.newK8sKubeApiserverConfig(proc.flags)
+			}
 		case "kube-controller-manager", "kube-controller", "controller-manager":
 			node.Components.KubeControllerManager = l.newK8sKubeControllerManagerConfig(proc.flags)
 		case "kube-scheduler":
 			node.Components.KubeScheduler = l.newK8sKubeSchedulerConfig(proc.flags)
 		case "kubelet":
+			for _, f := range []string{"--manifest-url", "--manifest-url-header"} {
+				if _, ok := proc.flags[f]; ok {
+					proc.flags[f] = redacted
+				}
+			}
 			node.Components.Kubelet = l.newK8sKubeletConfig(proc.flags)
 			node.ManagedEnvironment = l.detectManagedEnvironment(proc.flags, node.Components.Kubelet)
 		case "kube-proxy":
 			node.Components.KubeProxy = l.newK8sKubeProxyConfig(proc.flags)
 		}
 	}
+	l.mounts = nil
 
 	// azure.json holds the cluster credentials: stat it, do not read it.
 	if env := node.ManagedEnvironment; env != nil && env.Name == "aks" {
@@ -228,18 +269,41 @@ func flagDefault(config *K8sConfigFileMeta, cli, file string) string {
 	return file
 }
 
-// loadMeta stats name under the host root and, if loadContent is set, reads it.
-// The content is nil when the read failed. An empty file yields an empty slice,
-// so the two stay apart.
-func (l *loader) loadMeta(name string, loadContent bool) (string, os.FileInfo, []byte, bool) {
-	name = filepath.Join(l.hostroot, name)
+// hostFile returns where the loader finds the file that the process being read
+// names name: the path at which the agent reaches the file through its mounts,
+// or else name under the host root.
+func (l *loader) hostFile(name string) string {
+	if p, ok := hostPath(name, l.mounts, l.agentMounts, l.hostroot); ok {
+		return p
+	}
+	return filepath.Join(l.hostroot, name)
+}
+
+// processMounts returns the mounts of the process pid, or nil on a read error.
+// The mountinfo of a zombie reads as EINVAL, its mount namespace gone.
+func (l *loader) processMounts(pid int32) []*mountinfo.Info {
+	mounts, err := utils.GetProcessMounts(pid)
+	if err != nil {
+		if !errors.Is(err, syscall.EINVAL) {
+			l.pushError(err)
+		}
+		return nil
+	}
+	return mounts
+}
+
+// loadMeta stats the file hostFile finds for name and, if loadContent is set,
+// reads it. The content is nil after a read error, and an empty slice for an
+// empty file.
+func (l *loader) loadMeta(name string, loadContent bool) (os.FileInfo, []byte, bool) {
+	name = l.hostFile(name)
 	info, err := os.Stat(name)
 	if err != nil {
 		l.pushError(err)
-		return name, nil, nil, false
+		return nil, nil, false
 	}
 	if loadContent && info.IsDir() {
-		return name, nil, nil, false
+		return nil, nil, false
 	}
 	var b []byte
 	const maxSize = 512 * 1024
@@ -256,11 +320,11 @@ func (l *loader) loadMeta(name string, loadContent bool) (string, os.FileInfo, [
 			}
 		}
 	}
-	return name, info, b, true
+	return info, b, true
 }
 
 func (l *loader) loadDirMeta(name string) *K8sDirMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sDirMeta{Path: name}
 	}
@@ -275,7 +339,7 @@ func (l *loader) loadDirMeta(name string) *K8sDirMeta {
 // loadFileMeta stats name and returns its ownership and permissions, or nil
 // when the stat fails.
 func (l *loader) loadFileMeta(name string) *K8sFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return nil
 	}
@@ -291,7 +355,7 @@ func (l *loader) loadServiceFileMeta(names []string) *K8sConfigFileMeta {
 	// Stat each unit and leave its content out: YAML decodes a systemd unit
 	// to the name of its first section.
 	for _, name := range names {
-		if _, info, _, ok := l.loadMeta(name, false); ok && !info.IsDir() {
+		if info, _, ok := l.loadMeta(name, false); ok && !info.IsDir() {
 			return &K8sConfigFileMeta{
 				Path:  name,
 				User:  utils.GetFileUser(info),
@@ -304,7 +368,7 @@ func (l *loader) loadServiceFileMeta(names []string) *K8sConfigFileMeta {
 }
 
 func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sConfigFileMeta{Path: name}, false
 	}
@@ -325,6 +389,262 @@ func (l *loader) loadConfigFileMeta(name string) (*K8sConfigFileMeta, bool) {
 		Mode:    uint32(info.Mode()),
 		Content: content,
 	}, true
+}
+
+// loadManifestMeta loads the static pod manifest of a control plane component,
+// which kubeadm names name.yaml and OpenShift name-pod.yaml.
+func (l *loader) loadManifestMeta(name string) (*K8sConfigFileMeta, bool) {
+	if c, ok := l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+".yaml")); ok {
+		return c, true
+	}
+	return l.loadConfigFileMeta(filepath.Join(k8sManifestsDir, name+"-pod.yaml"))
+}
+
+// foldOpenShiftConfig adds to flags the flags that kube-apiserver derives
+// from the KubeAPIServerConfig file given to --openshift-config with
+// GetOpenshiftConfig and ConfigToFlags of openshift/kubernetes, all but those
+// of the admission plugins, the audit, the SNI certificates and the curves:
+// https://github.com/openshift/kubernetes/blob/0a10535355e2b423814e8eed4eb133195b8de7eb/openshift-kube-apiserver/openshiftkubeapiserver/flags.go#L19
+// It reports false when the file cannot be read, as kube-apiserver then exits.
+func (l *loader) foldOpenShiftConfig(flags map[string]string) bool {
+	name := flags["--openshift-config"]
+	if name == "" {
+		return true
+	}
+	_, b, ok := l.loadMeta(name, true)
+	if !ok || b == nil {
+		l.pushError(fmt.Errorf("kube-apiserver configuration %q given to --openshift-config could not be read", name))
+		return false
+	}
+	var config k8sOpenShiftConfigSource
+	if err := yaml.Unmarshal(b, &config); err != nil {
+		l.pushError(fmt.Errorf("kube-apiserver configuration loaded from %q: %w", name, err))
+		return false
+	}
+	// The defaults of SetRecommendedKubeAPIServerConfigDefaults, but for the
+	// cipher suites, which change with the version of library-go.
+	setDefault := func(s *string, v string) {
+		if *s == "" {
+			*s = v
+		}
+	}
+	setDefault(&config.ServingInfo.BindAddress, "0.0.0.0:6443")
+	setDefault(&config.ServingInfo.MinTLSVersion, "VersionTLS12")
+	setDefault(&config.ServicesSubnet, "10.0.0.0/24")
+	if len(config.ServiceAccountPublicKeyFiles) == 0 {
+		config.ServiceAccountPublicKeyFiles = []string{"/etc/kubernetes/static-pod-resources/configmaps/sa-token-signing-certs"}
+	}
+
+	args := make(map[string][]string)
+	for k, v := range config.APIServerArguments {
+		if len(v) > 0 {
+			args[k] = v
+		}
+	}
+	setIfUnset := func(k string, v ...string) {
+		if _, ok := args[k]; !ok {
+			args[k] = v
+		}
+	}
+	if host, port, err := net.SplitHostPort(config.ServingInfo.BindAddress); err == nil {
+		// pflag ignores an empty IP address.
+		if host != "" {
+			setIfUnset("bind-address", host)
+		}
+		setIfUnset("secure-port", port)
+	}
+	setIfUnset("cors-allowed-origins", config.CORSAllowedOrigins...)
+	setIfUnset("service-account-key-file", l.openShiftKeyFiles(name, config.ServiceAccountPublicKeyFiles)...)
+	setIfUnset("service-cluster-ip-range", config.ServicesSubnet)
+	setIfUnset("tls-cipher-suites", config.ServingInfo.CipherSuites...)
+	setIfUnset("tls-min-version", config.ServingInfo.MinTLSVersion)
+
+	// ConfigToFlags emits the flags in the order of their names, and pflag
+	// reads _ in a name as -.
+	values := make(map[string][]string)
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		f := "--" + strings.ReplaceAll(k, "_", "-")
+		values[f] = append(values[f], args[k]...)
+	}
+	// kube-apiserver parses these flags after its command line.
+	kinds := componentFlags["kube-apiserver"]
+	for f, v := range values {
+		if len(v) == 0 {
+			continue
+		}
+		if cli, ok := flags[f]; ok {
+			v = append([]string{cli}, v...)
+		}
+		flags[f] = kinds[f].combine(v)
+	}
+	return true
+}
+
+// openShiftKeyFiles resolves the service account key files of the OpenShift
+// kube-apiserver configuration loaded from config as GetOpenshiftConfig does: a
+// relative name against the directory of config, a directory into its regular
+// files.
+func (l *loader) openShiftKeyFiles(config string, names []string) []string {
+	var files []string
+	for _, name := range names {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(filepath.Dir(config), name)
+		}
+		dir := l.hostFile(name)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			files = append(files, name)
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		l.pushError(err)
+		for _, e := range entries {
+			if e.Type().IsRegular() {
+				files = append(files, filepath.Join(name, e.Name()))
+			}
+		}
+	}
+	return files
+}
+
+// A flagKind is the way a component combines the values of a flag given
+// several times.
+type flagKind int
+
+const (
+	lastValue  flagKind = iota // the last value
+	listValues                 // every value, as string slices add them up
+	mapValues                  // the pairs of every value, the last of a key winning
+	firstValue                 // the first value
+)
+
+// combine returns the value that a flag of kind k takes from values, one or
+// more, in the order the component reads them.
+func (k flagKind) combine(values []string) string {
+	switch k {
+	case listValues:
+		var list []string
+		for _, v := range values {
+			if v != "" {
+				list = append(list, v)
+			}
+		}
+		return strings.Join(list, ",")
+	case mapValues:
+		var keys []string
+		pairs := make(map[string]string)
+		for _, v := range values {
+			for pair := range strings.SplitSeq(v, ",") {
+				if strings.TrimSpace(pair) == "" {
+					continue
+				}
+				// A key ends at = or, in an eviction threshold, at <.
+				key := pair
+				if i := strings.IndexAny(pair, "=<"); i >= 0 {
+					key = pair[:i]
+				}
+				key = strings.TrimSpace(key)
+				if _, ok := pairs[key]; !ok {
+					keys = append(keys, key)
+				}
+				pairs[key] = pair
+			}
+		}
+		list := make([]string, len(keys))
+		for i, key := range keys {
+			list[i] = pairs[key]
+		}
+		return strings.Join(list, ",")
+	case firstValue:
+		return values[0]
+	}
+	return values[len(values)-1]
+}
+
+// componentFlags holds, by component, the kinds of the flags whose repeated
+// values the node combines. Any other flag keeps its last value.
+var componentFlags = map[string]map[string]flagKind{
+	"etcd": {
+		"--feature-gates": mapValues,
+	},
+	"kube-apiserver": {
+		"--admission-control":                    listValues,
+		"--api-audiences":                        listValues,
+		"--authorization-mode":                   listValues,
+		"--cors-allowed-origins":                 listValues,
+		"--disable-admission-plugins":            listValues,
+		"--enable-admission-plugins":             listValues,
+		"--etcd-servers":                         listValues,
+		"--etcd-servers-overrides":               listValues,
+		"--feature-gates":                        mapValues,
+		"--kubelet-preferred-address-types":      listValues,
+		"--requestheader-allowed-names":          listValues,
+		"--requestheader-extra-headers-prefix":   listValues,
+		"--requestheader-group-headers":          listValues,
+		"--requestheader-uid-headers":            listValues,
+		"--requestheader-username-headers":       listValues,
+		"--runtime-config":                       mapValues,
+		"--service-account-issuer":               firstValue, // the first signs the tokens
+		"--strict-transport-security-directives": listValues,
+		"--tls-cipher-suites":                    listValues,
+		"--watch-cache-sizes":                    listValues,
+	},
+	"kube-controller-manager": {
+		"--authorization-always-allow-paths":   listValues,
+		"--controllers":                        listValues,
+		"--feature-gates":                      mapValues,
+		"--requestheader-allowed-names":        listValues,
+		"--requestheader-extra-headers-prefix": listValues,
+		"--requestheader-group-headers":        listValues,
+		"--requestheader-uid-headers":          listValues,
+		"--requestheader-username-headers":     listValues,
+		"--tls-cipher-suites":                  listValues,
+	},
+	"kube-scheduler": {
+		"--authorization-always-allow-paths":   listValues,
+		"--feature-gates":                      mapValues,
+		"--requestheader-allowed-names":        listValues,
+		"--requestheader-extra-headers-prefix": listValues,
+		"--requestheader-group-headers":        listValues,
+		"--requestheader-uid-headers":          listValues,
+		"--requestheader-username-headers":     listValues,
+		"--tls-cipher-suites":                  listValues,
+	},
+	"kubelet": {
+		"--allowed-unsafe-sysctls":          listValues,
+		"--cluster-dns":                     listValues,
+		"--cpu-manager-policy-options":      mapValues,
+		"--enforce-node-allocatable":        listValues,
+		"--eviction-hard":                   mapValues,
+		"--eviction-minimum-reclaim":        mapValues,
+		"--eviction-soft":                   mapValues,
+		"--eviction-soft-grace-period":      mapValues,
+		"--feature-gates":                   mapValues,
+		"--kube-reserved":                   mapValues,
+		"--node-labels":                     mapValues,
+		"--qos-reserved":                    mapValues,
+		"--system-reserved":                 mapValues,
+		"--tls-cipher-suites":               listValues,
+		"--topology-manager-policy-options": mapValues,
+	},
+	"kube-proxy": {
+		"--feature-gates":      mapValues,
+		"--ipvs-exclude-cidrs": listValues,
+		"--nodeport-addresses": listValues,
+	},
+}
+
+// processComponents maps the name of each process that the loader reads to
+// the component it runs.
+var processComponents = map[string]string{
+	"etcd":                    "etcd",
+	"kube-apiserver":          "kube-apiserver",
+	"apiserver":               "kube-apiserver",
+	"kube-controller-manager": "kube-controller-manager",
+	"kube-controller":         "kube-controller-manager",
+	"controller-manager":      "kube-controller-manager",
+	"kube-scheduler":          "kube-scheduler",
+	"kubelet":                 "kubelet",
+	"kube-proxy":              "kube-proxy",
 }
 
 func (l *loader) getConfigFromPath(meta *K8sConfigFileMeta, path string) (map[string]interface{}, string, bool) {
@@ -382,6 +702,12 @@ func (l *loader) loadKubeletConfigFileMeta(name, dropinDir string) *K8sConfigFil
 			mergeConfig(content, dropin)
 		}
 	}
+	// The kubelet matches the keys of its drop-ins case-insensitively.
+	for k := range content {
+		if strings.EqualFold(k, "staticPodURL") || strings.EqualFold(k, "staticPodURLHeader") {
+			content[k] = redacted
+		}
+	}
 	// specifically parse key/cert files path to load their associated meta info.
 	if keyPath, ok := content["tlsPrivateKeyFile"].(string); ok {
 		content["tlsPrivateKeyFile"] = l.loadKeyFileMeta(keyPath)
@@ -409,7 +735,7 @@ func (l *loader) kubeletDropinDir(dir string) *dropinDir {
 		return d
 	}
 	d := &dropinDir{}
-	root := filepath.Join(l.hostroot, dir)
+	root := l.hostFile(dir)
 	if strings.HasSuffix(dir, "/") {
 		root += "/"
 	}
@@ -434,7 +760,7 @@ func (l *loader) kubeletDropinDir(dir string) *dropinDir {
 // walkKubeletDropins returns the files named *.conf of a lexical walk of the
 // tree under dir.
 func (l *loader) walkKubeletDropins(dir string) []string {
-	entries, err := os.ReadDir(filepath.Join(l.hostroot, dir))
+	entries, err := os.ReadDir(l.hostFile(dir))
 	if err != nil {
 		l.pushError(err)
 		return nil
@@ -524,7 +850,7 @@ func mergeConfig(content, patch map[string]interface{}) {
 }
 
 func (l *loader) loadAdmissionConfigFileMeta(name string) *K8sAdmissionConfigFileMeta {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sAdmissionConfigFileMeta{Path: name}
 	}
@@ -553,7 +879,7 @@ func (l *loader) loadAdmissionConfigFileMeta(name string) *K8sAdmissionConfigFil
 }
 
 func (l *loader) loadEncryptionProviderConfigFileMeta(name string) *K8sEncryptionProviderConfigFileMeta {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sEncryptionProviderConfigFileMeta{Path: name}
 	}
@@ -570,7 +896,7 @@ func (l *loader) loadEncryptionProviderConfigFileMeta(name string) *K8sEncryptio
 }
 
 func (l *loader) loadTokenFileMeta(name string) *K8sTokenFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sTokenFileMeta{Path: name}
 	}
@@ -583,7 +909,7 @@ func (l *loader) loadTokenFileMeta(name string) *K8sTokenFileMeta {
 }
 
 func (l *loader) loadKeyFileMeta(name string) *K8sKeyFileMeta {
-	_, info, _, ok := l.loadMeta(name, false)
+	info, _, ok := l.loadMeta(name, false)
 	if !ok {
 		return &K8sKeyFileMeta{Path: name}
 	}
@@ -597,7 +923,7 @@ func (l *loader) loadKeyFileMeta(name string) *K8sKeyFileMeta {
 
 // https://github.com/kubernetes/kubernetes/blob/ad18954259eae3db51bac2274ed4ca7304b923c4/cmd/kubeadm/test/kubeconfig/util.go#L77-L87
 func (l *loader) loadCertFileMeta(name string) *K8sCertFileMeta {
-	fullpath, info, certData, ok := l.loadMeta(name, true)
+	info, certData, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sCertFileMeta{
 			Path: name,
@@ -613,8 +939,7 @@ func (l *loader) loadCertFileMeta(name string) *K8sCertFileMeta {
 	meta.User = utils.GetFileUser(info)
 	meta.Group = utils.GetFileGroup(info)
 	meta.Mode = uint32(info.Mode())
-	dir := filepath.Dir(fullpath)
-	if dirInfo, err := os.Stat(dir); err == nil {
+	if dirInfo, err := os.Stat(filepath.Dir(l.hostFile(name))); err == nil {
 		meta.DirMode = uint32(dirInfo.Mode())
 		meta.DirUser = utils.GetFileUser(dirInfo)
 		meta.DirGroup = utils.GetFileGroup(dirInfo)
@@ -661,7 +986,7 @@ func (l *loader) extractCertData(certData []byte) *K8sCertFileMeta {
 }
 
 func (l *loader) loadKubeconfigMeta(name string) (*K8sKubeconfigMeta, bool) {
-	_, info, b, ok := l.loadMeta(name, true)
+	info, b, ok := l.loadMeta(name, true)
 	if !ok {
 		return &K8sKubeconfigMeta{Path: name}, false
 	}
@@ -783,16 +1108,14 @@ func (l *loader) loadProcesses(ctx context.Context) []proc {
 			l.pushError(err)
 			continue
 		}
-		switch name {
-		case "etcd",
-			"kube-apiserver", "apiserver",
-			"kube-controller-manager", "kube-controller", "controller-manager",
-			"kube-scheduler", "kubelet", "kube-proxy":
+		if _, ok := processComponents[name]; ok {
 			cmdline, err := p.CmdlineSlice()
 			if err != nil {
 				l.pushError(err)
 			} else {
-				procs = append(procs, buildProc(name, cmdline))
+				proc := buildProc(name, cmdline)
+				proc.mounts = l.processMounts(p.Pid)
+				procs = append(procs, proc)
 			}
 		}
 	}
@@ -856,35 +1179,40 @@ func (l *loader) parseDuration(v string) *time.Duration {
 
 func buildProc(name string, cmdline []string) proc {
 	p := proc{name: name}
-	if len(cmdline) > 1 {
-		cmdline = normalizeFlagNames(cmdline[1:])
-		p.flags = make(map[string]string)
-		pendingFlagValue := false
-		for i, arg := range cmdline {
-			if strings.HasPrefix(arg, "--") && len(arg) > 2 {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = "true"
-				}
-				pendingFlagValue = false
-				parts := strings.SplitN(arg, "=", 2)
-				if len(parts) == 2 {
-					p.flags[parts[0]] = parts[1]
-				} else {
-					p.flags[parts[0]] = ""
-					pendingFlagValue = true
-				}
-			} else {
-				if pendingFlagValue {
-					p.flags[cmdline[i-1]] = arg
-					pendingFlagValue = false
-				} else {
-					p.flags[arg] = ""
-				}
+	if len(cmdline) <= 1 {
+		return p
+	}
+	values := make(map[string][]string)
+	add := func(k, v string) {
+		values[k] = append(values[k], v)
+	}
+	pending := ""
+	for _, arg := range normalizeFlagNames(cmdline[1:]) {
+		switch {
+		case strings.HasPrefix(arg, "--") && len(arg) > 2:
+			if pending != "" {
+				add(pending, "true")
 			}
+			pending = ""
+			if k, v, ok := strings.Cut(arg, "="); ok {
+				add(k, v)
+			} else {
+				pending = arg
+			}
+		case pending != "":
+			add(pending, arg)
+			pending = ""
+		default:
+			add(arg, "")
 		}
-		if pendingFlagValue {
-			p.flags[cmdline[len(cmdline)-1]] = "true"
-		}
+	}
+	if pending != "" {
+		add(pending, "true")
+	}
+	kinds := componentFlags[processComponents[name]]
+	p.flags = make(map[string]string, len(values))
+	for k, v := range values {
+		p.flags[k] = kinds[k].combine(v)
 	}
 	return p
 }

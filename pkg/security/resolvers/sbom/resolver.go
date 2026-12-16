@@ -414,6 +414,11 @@ type Resolver struct {
 	loadedModules func() ([]string, error)
 	// scanWorkload reads the packages installed in the root of a workload.
 	scanWorkload func(*SBOM) ([]sbomtypes.PackageWithInstalledFiles, error)
+	// snapshot closes once the probe has played its snapshot, the processes
+	// that ran before it started, so that the reports carry their usage. It
+	// stays nil, and waits for nothing, unless the probe calls AwaitSnapshot.
+	snapshot     chan struct{}
+	snapshotOnce sync.Once
 
 	sbomGenerations       *atomic.Uint64
 	failedSBOMGenerations *atomic.Uint64
@@ -545,20 +550,20 @@ func (r *Resolver) Start(ctx context.Context) error {
 	return nil
 }
 
-// scanFailed releases the scan slot of sbom and, when processes of it remain on
-// its own root, queues it again after a delay that doubles at each failure.
+// scanFailed releases the scan slot of sbom and, even with no process of it on
+// its own root yet, queues it again after a delay that doubles at each failure.
 func (r *Resolver) scanFailed(sbom *SBOM, err error) {
 	r.removePendingScan(sbom.ContainerID)
-
-	if errors.Is(err, errNoProcessForContainerID) || errors.Is(err, errNoContainerRoot) {
-		seclog.Debugf("Couldn't generate SBOM for '%s': %v", sbom.ContainerID, err)
-		return
-	}
 	sbom.Lock()
 	delay := min(failedScanRetryDelay<<min(sbom.failedScans, 6), maxFailedScanRetryDelay)
 	sbom.failedScans++
 	sbom.Unlock()
-	seclog.Warnf("Failed to generate SBOM for '%s', next try in %s: %v", sbom.ContainerID, delay, err)
+
+	if errors.Is(err, errNoProcessForContainerID) || errors.Is(err, errNoContainerRoot) {
+		seclog.Debugf("Couldn't generate SBOM for '%s', next try in %s: %v", sbom.ContainerID, delay, err)
+	} else {
+		seclog.Warnf("Failed to generate SBOM for '%s', next try in %s: %v", sbom.ContainerID, delay, err)
+	}
 	time.AfterFunc(delay, func() { r.retryScan(sbom) })
 }
 
@@ -955,44 +960,128 @@ func (r *Resolver) triggerForwarding(sbom *SBOM) {
 	sbom.forwarder.Call()
 }
 
+// closedChan is the channel Ready returns when nothing is awaited.
+var closedChan = func() chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
+
+// AwaitSnapshot makes the reports wait for SnapshotPlayed. The probe that plays
+// a snapshot calls it before the resolver starts.
+func (r *Resolver) AwaitSnapshot() {
+	r.snapshot = make(chan struct{})
+}
+
+// SnapshotPlayed records that the probe played its snapshot, the processes that
+// ran before it started, which the reports wait for so that they carry their
+// usage.
+func (r *Resolver) SnapshotPlayed() {
+	if r.snapshot != nil {
+		r.snapshotOnce.Do(func() { close(r.snapshot) })
+	}
+}
+
+// Ready returns a channel that closes once the probe has played its snapshot.
+func (r *Resolver) Ready() <-chan struct{} {
+	if r.snapshot == nil {
+		return closedChan
+	}
+	return r.snapshot
+}
+
+// ready reports whether the probe has played its snapshot.
+func (r *Resolver) ready() bool {
+	select {
+	case <-r.Ready():
+		return true
+	default:
+		return false
+	}
+}
+
 // forward hands the current SBOM data with LastAccess to the listeners, which
 // send it to the remote collector. The core agent keeps the report until the
-// SBOM it enriches is ready. It returns at once for a stopped SBOM.
+// SBOM it enriches is ready. It returns at once for a stopped SBOM, and waits
+// for the next tick until the probe has played its snapshot.
 func (r *Resolver) forward(sbom *SBOM) {
 	sbom.Lock()
 	defer sbom.Unlock()
 
-	if sbom.state.Load() == stoppedState {
+	if !r.ready() {
+		if sbom.forwarder != nil {
+			sbom.forwarder.Call()
+		}
 		return
 	}
 
-	if sbom.data == nil || len(sbom.data.packages) == 0 {
+	report := sbom.report(true)
+	if report == nil {
 		return
 	}
-
 	seclog.Debugf("Forwarding SBOM with LastAccess for container %s (%d packages)", sbom.ContainerID, len(sbom.data.packages))
+	r.Notifier.NotifyListeners(SBOMComputed, report)
+}
+
+// Replay hands a stream that opens the current report of every SBOM, as
+// forward does, since the reports forwarded before went to the streams open
+// then. For each SBOM, it calls push with the report while it holds the lock of
+// the SBOM, so that a later forward supersedes the report, then flush, which
+// sends it. It leaves the time of the last forward as it is, and returns the
+// first error of flush.
+func (r *Resolver) Replay(push func(*sbompkg.ScanResult), flush func() error) error {
+	r.sbomsLock.RLock()
+	sboms := r.sboms.Values()
+	r.sbomsLock.RUnlock()
+	if r.hostSBOM != nil {
+		sboms = append(sboms, r.hostSBOM)
+	}
+
+	for _, sbom := range sboms {
+		sbom.Lock()
+		report := sbom.report(false)
+		if report != nil {
+			push(report)
+		}
+		sbom.Unlock()
+		if report == nil {
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// report returns the current report of s, or nil for a stopped SBOM or one
+// without packages. A forward records its time. The lock of s must be held.
+func (s *SBOM) report(forward bool) *sbompkg.ScanResult {
+	if s.state.Load() == stoppedState || s.data == nil || len(s.data.packages) == 0 {
+		return nil
+	}
 
 	// Snapshot the package metadata: the forwarded report outlives the
 	// lock and the backing slice keeps being mutated (LastAccess) at runtime.
 	// Take the Data lock because *Data is shared across SBOMs via the data
 	// cache, so the SBOM lock alone does not protect the packages slice.
-	sbom.data.mu.Lock()
-	packages := make([]sbomtypes.Package, len(sbom.data.packages))
-	copy(packages, sbom.data.packages)
-	observedSince := sbom.data.observedSince
-	sbom.data.forwardedAt = time.Now()
-	sbom.data.mu.Unlock()
+	s.data.mu.Lock()
+	packages := make([]sbomtypes.Package, len(s.data.packages))
+	copy(packages, s.data.packages)
+	observedSince := s.data.observedSince
+	if forward {
+		s.data.forwardedAt = time.Now()
+	}
+	s.data.mu.Unlock()
 
-	// Create SBOM report and notify listeners
-	packagesReport := NewPackagesReport(packages, sbom.ContainerID)
+	packagesReport := NewPackagesReport(packages, s.ContainerID)
 	packagesReport.observedSince = observedSince
-	scanResult := &sbompkg.ScanResult{
+	return &sbompkg.ScanResult{
 		Report:           packagesReport,
 		CreatedAt:        time.Now(),
 		GenerationMethod: "security-agent",
-		RequestID:        string(sbom.ContainerID),
+		RequestID:        string(s.ContainerID),
 	}
-	r.Notifier.NotifyListeners(SBOMComputed, scanResult)
 }
 
 // generateSBOM calls the collector to generate the SBOM of a sbom
@@ -1148,10 +1237,14 @@ var codeSuffixes = []string{
 var sharedLibrary = regexp.MustCompile(`\.so(\.[0-9][0-9A-Za-z_]*)*$`)
 
 // holdsCode reports whether file can hold code that a process runs: an
-// executable, a shared library, a kernel module or a module of an interpreter.
+// executable, a shared library, a kernel module or a module of an interpreter,
+// all regular files, as the mode of the event tells when it names a kind.
 // Files under /etc hold configuration, the shell snippets of profile.d that
 // every login sources included.
 func holdsCode(file *model.FileEvent) bool {
+	if kind := file.Mode & syscall.S_IFMT; kind != 0 && kind != syscall.S_IFREG {
+		return false
+	}
 	if strings.HasPrefix(file.PathnameStr, "/etc/") {
 		return false
 	}
@@ -1171,7 +1264,8 @@ func codeName(name string) bool {
 
 // holdsHostCode reports whether the host file of an open holds code, as its
 // name tells or its start as an ELF file or a script does. Some packages give
-// data files the mode of an executable. On a read error, the mode decides.
+// data files the mode of an executable. For a file other than a regular one,
+// and on a read error, the mode decides.
 func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 	if codeName(path.Base(file.PathnameStr)) {
 		return true
@@ -1181,6 +1275,11 @@ func (r *Resolver) holdsHostCode(file *model.FileEvent) bool {
 		return true
 	}
 	defer f.Close()
+	// A read of a FIFO or a device waits for data in the runtime poller,
+	// whatever O_NONBLOCK says.
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return true
+	}
 	head := make([]byte, 4)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -1413,9 +1512,10 @@ func (r *Resolver) getSBOM(containerID containerutils.ContainerID) *SBOM {
 // ResolvePackage returns the package that owns file, which the process of pc
 // runs or opens, and records the access as usage of the package. The path of
 // file must be resolved. It returns nil for a file procfs names with
-// deletedSuffix, after recording its usage.
+// deletedSuffix, after recording its usage, and for the placeholder of a
+// process the probe could not resolve, whose zero credentials read as root.
 func (r *Resolver) ResolvePackage(pc *model.ProcessContext, file *model.FileEvent) *sbomtypes.Package {
-	if !file.IsPathnameStrResolved || file.PathResolutionError != nil {
+	if !file.IsPathnameStrResolved || file.PathResolutionError != nil || isPlaceholder(pc) {
 		return nil
 	}
 
@@ -1512,6 +1612,14 @@ func (r *Resolver) latches(d *Data, previous, now time.Time) bool {
 	return false
 }
 
+// isPlaceholder reports whether pc is the placeholder the probe gives the event
+// of a process it could not resolve. The placeholder holds the container of the
+// cgroup the kernel reports, with zero credentials and an empty name, so the
+// gates on the name and the root flag would misread it.
+func isPlaceholder(pc *model.ProcessContext) bool {
+	return pc.Source == model.ProcessCacheEntryFromPlaceholder
+}
+
 // runsAsRoot reports whether a process runs as root, by its real or effective
 // UID, as a setuid-root binary run by another user does.
 func runsAsRoot(pc *model.ProcessContext) bool {
@@ -1596,7 +1704,7 @@ func (r *Resolver) HostPackageVersion(path string) string {
 // waited settleDelay, and only if the file is still at its path then and holds
 // code. An open arriving while maxOpened opens wait is dropped.
 func (r *Resolver) ResolveOpen(pc *model.ProcessContext, file *model.FileEvent) {
-	if !holdsCode(file) || readsCode(pc) {
+	if isPlaceholder(pc) || !holdsCode(file) || readsCode(pc) {
 		return
 	}
 	if pc.ContainerContext.ContainerID != "" {

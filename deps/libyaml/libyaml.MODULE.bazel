@@ -1,0 +1,26 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBYAML_VERSION = "0.2.5"
+
+LIBYAML_URL = "https://pyyaml.org/download/libyaml/yaml-{}.tar.gz".format(LIBYAML_VERSION)
+
+# Read by libyaml.BUILD.bazel (package_metadata purl, version defines, packaged library version).
+constants_repo(
+    name = "libyaml_constants",
+    items = {
+        "URL": LIBYAML_URL,
+        "VERSION": LIBYAML_VERSION,
+    },
+)
+
+http_archive(
+    name = "libyaml",
+    build_file = "//deps/libyaml:libyaml.BUILD.bazel",
+    sha256 = "c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4",
+    strip_prefix = "yaml-{}".format(LIBYAML_VERSION),
+    urls = [
+        LIBYAML_URL,
+    ],
+)

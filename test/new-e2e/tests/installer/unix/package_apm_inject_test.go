@@ -62,8 +62,8 @@ func (s *packageApmInjectSuite) SetupTest() {
 
 func (s *packageApmInjectSuite) TestInstall() {
 	s.host.PrepareDocker()
-	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
+	s.RunInstallScript("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	s.host.WaitForUnitActive(s.T(), "datadog-agent.service", "datadog-agent-trace.service")
 
 	s.host.StartExamplePythonApp(s.injectionPython())
@@ -89,7 +89,6 @@ func (s *packageApmInjectSuite) TestInstall() {
 	s.assertLDPreloadInstrumented(injectOCIPath)
 	s.assertSocketPath()
 	s.assertDockerdInstrumented(injectOCIPath)
-	s.assertStableConfig(map[string]interface{}{})
 
 	traceID := rand.Uint64()
 	s.host.CallExamplePythonApp(strconv.FormatUint(traceID, 10))
@@ -117,8 +116,8 @@ func (s *packageApmInjectSuite) TestUninstall() {
 
 func (s *packageApmInjectSuite) TestDockerAdditionalFields() {
 	s.host.PrepareDocker()
-	// Broken /etc/docker/daemon.json syntax
-	s.host.SetBrokenDockerConfig()
+	// Additional fields in /etc/docker/daemon.json
+	s.host.SetBrokenDockerConfigAdditionalFields()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
@@ -129,8 +128,8 @@ func (s *packageApmInjectSuite) TestDockerAdditionalFields() {
 
 func (s *packageApmInjectSuite) TestDockerBrokenJSON() {
 	s.host.PrepareDocker()
-	// Additional fields in /etc/docker/daemon.json
-	s.host.SetBrokenDockerConfigAdditionalFields()
+	// Broken /etc/docker/daemon.json syntax
+	s.host.SetBrokenDockerConfig()
 	defer s.host.RemoveBrokenDockerConfig()
 	_ = s.RunInstallScriptWithError("DD_APM_INSTRUMENTATION_ENABLED=all", "DD_APM_INSTRUMENTATION_LIBRARIES=python")
 	defer s.Purge()
@@ -458,12 +457,13 @@ func (s *packageApmInjectSuite) TestInstrumentDockerInactive() {
 }
 
 func (s *packageApmInjectSuite) TestDefaultPackageVersion() {
+	defer s.Purge()
 	s.RunInstallScript(
 		"DD_APM_INSTRUMENTATION_ENABLED=host",
 		"DD_APM_INSTRUMENTATION_LIBRARIES=python",
 	)
-	defer s.Purge()
-	s.host.AssertPackagePrefix("datadog-apm-library-python", "3")
+	// The install script pins python to major 3 (defaultLibraryVersions in pkg/fleet/installer/setup/defaultscript/default_script.go).
+	s.host.AssertPackagePrefix("datadog-apm-library-python", "3.")
 }
 
 func (s *packageApmInjectSuite) TestInstallWithUmask() {

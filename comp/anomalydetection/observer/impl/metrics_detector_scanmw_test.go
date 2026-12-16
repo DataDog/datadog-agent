@@ -6,6 +6,7 @@
 package observerimpl
 
 import (
+	"math"
 	"testing"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -271,7 +272,7 @@ func TestScanMW_Reset(t *testing.T) {
 
 	d.Reset()
 	assert.Empty(t, d.series, "reset should clear all state")
-	assert.Nil(t, d.cachedRefs, "reset should clear cached refs")
+	assert.Nil(t, d.selection.refs, "reset should clear cached refs")
 }
 
 // TestScanMW_PreloadedReplayFiresAsDataTimeAdvances reproduces the testbench
@@ -304,4 +305,163 @@ func TestScanMW_PreloadedReplayFiresAsDataTimeAdvances(t *testing.T) {
 	}
 
 	assert.True(t, fired, "preloaded replay should detect the step change as dataTime advances")
+}
+
+func TestScanMW_MinSegmentLargerThanHalfWindowDoesNotPanic(t *testing.T) {
+	for _, minSegment := range []int{12, 40, math.MaxInt} {
+		dCfg := DefaultScanMWConfig()
+		dCfg.MinPoints = 4
+		dCfg.MinSegment = minSegment
+		dCfg.MaxPoints = 24
+		d := NewScanMWDetector(dCfg)
+		d.config.MinSegment = minSegment
+		storage := newTimeSeriesStorage()
+
+		for timestamp := int64(1); timestamp <= 12; timestamp++ {
+			storage.Add("ns", "metric", 100, timestamp, nil)
+		}
+
+		require.NotPanics(t, func() {
+			result := d.Detect(storage, 12, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+			assert.Empty(t, result.Anomalies)
+		})
+	}
+}
+
+func TestScanMW_OnsetLocalization_RightEdgeStep(t *testing.T) {
+	// 49 baseline points (timestamps 1..49) followed by 11 post-change points
+	// (timestamps 50..60), which is fewer than MinSegment (12). Without onset
+	// refinement, the scan cap k <= n-MinSegment forces bestK=48 (timestamp 49).
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 49; i++ {
+		storage.Add("ns", "metric", 50, int64(i+1), nil)
+	}
+	for i := 49; i < 60; i++ {
+		storage.Add("ns", "metric", 200, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect late step change")
+	assert.Equal(t, int64(50), result.Anomalies[0].Timestamp, "timestamp should land on first post-change point, not n-MinSegment")
+	require.NotNil(t, result.Anomalies[0].LevelChange)
+	assert.InDelta(t, 50, result.Anomalies[0].LevelChange.BeforeMedian, 1e-9)
+	assert.InDelta(t, 200, result.Anomalies[0].LevelChange.AfterMedian, 1e-9)
+}
+
+func TestScanMW_OnsetLocalization_SlightBaselineDriftBeforeStep(t *testing.T) {
+	// 30 flat baseline points (10.0) followed by 10 points with slight upward
+	// drift (10.01..10.10, within the baseline band) and then 20 fault points
+	// at 100.0 (timestamps 41..60). Because ranks strictly increase at index 30,
+	// Mann-Whitney z maximizes at k=n/2=30 (timestamp 31); onset refinement
+	// should advance to the actual step at index 40 (timestamp 41).
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 30; i++ {
+		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
+	}
+	for i := 30; i < 40; i++ {
+		storage.Add("ns", "metric", 10.0+0.01*float64(i-29), int64(i+1), nil)
+	}
+	for i := 40; i < 60; i++ {
+		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect step after slight baseline drift")
+	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should land on the step rather than n/2")
+	require.NotNil(t, result.Anomalies[0].LevelChange)
+	require.NotNil(t, result.Anomalies[0].DebugInfo)
+	assert.InDelta(t, 10.0, result.Anomalies[0].LevelChange.BeforeMedian, 1e-9)
+	assert.InDelta(t, 100.0, result.Anomalies[0].LevelChange.AfterMedian, 1e-9)
+	assert.Equal(t, result.Anomalies[0].LevelChange.BeforeMedian, result.Anomalies[0].DebugInfo.BaselineMedian)
+	assert.Equal(t, result.Anomalies[0].LevelChange.AfterMedian, result.Anomalies[0].DebugInfo.CurrentValue)
+}
+
+func TestScanMW_OnsetLocalization_GradualRampStopsAtFirstDeparture(t *testing.T) {
+	// Baseline alternating 9.5/10.5 (median 10.0, MAD 0.5, 3*MAD = 1.5),
+	// followed by 5 points slightly above 10.5 but still within 3*MAD of median
+	// (10.6..11.0, timestamps 31..35), then a gradual ramp starting with a
+	// partial first fault bucket at 15.0 (timestamp 36) up to 100.0.
+	// Refinement must skip 31..35 and stop at 36 (first departure), not the
+	// ramp midpoint (~55).
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 30; i++ {
+		val := 9.5
+		if i%2 == 1 {
+			val = 10.5
+		}
+		storage.Add("ns", "metric", val, int64(i+1), nil)
+	}
+	for i := 30; i < 35; i++ {
+		storage.Add("ns", "metric", 10.6+0.1*float64(i-30), int64(i+1), nil)
+	}
+	ramp := []float64{15, 25, 35, 45, 55, 65, 75, 85, 95, 100}
+	for i, val := range ramp {
+		storage.Add("ns", "metric", val, int64(36+i), nil)
+	}
+	for i := 45; i < 60; i++ {
+		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect gradual ramp")
+	assert.Equal(t, int64(36), result.Anomalies[0].Timestamp, "timestamp should stop at first bucket departing baseline, not ramp midpoint")
+}
+
+func TestScanMW_OnsetLocalization_DownwardStepFreeze(t *testing.T) {
+	// Symmetric downward shift / freeze (10 -> 0):
+	// 30 baseline points at 10.0, 10 points with slight downward drift
+	// (9.99..9.90, within the baseline band), then 20 frozen points at 0.0
+	// (timestamps 41..60).
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 30; i++ {
+		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
+	}
+	for i := 30; i < 40; i++ {
+		storage.Add("ns", "metric", 10.0-0.01*float64(i-29), int64(i+1), nil)
+	}
+	for i := 40; i < 60; i++ {
+		storage.Add("ns", "metric", 0.0, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect downward step / freeze")
+	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should land on first frozen point for downward shift")
+	require.NotNil(t, result.Anomalies[0].LevelChange)
+	assert.InDelta(t, 10.0, result.Anomalies[0].LevelChange.BeforeMedian, 1e-9)
+	assert.InDelta(t, 0.0, result.Anomalies[0].LevelChange.AfterMedian, 1e-9)
+}
+
+func TestScanMW_OnsetLocalization_IgnoresIsolatedPreFaultSpike(t *testing.T) {
+	// Baseline at 10.0 with a single isolated spike at timestamp 33 followed by
+	// a return to baseline (34..40) and then the sustained fault at 100.0
+	// (timestamps 41..60). A greedy first-departure walk would stop early on
+	// timestamp 33; capped CUSUM must ignore the transient spike and land on 41.
+	d := testScanMWDetector()
+	storage := newTimeSeriesStorage()
+
+	for i := 0; i < 30; i++ {
+		storage.Add("ns", "metric", 10.0, int64(i+1), nil)
+	}
+	for i := 30; i < 40; i++ {
+		val := 10.0 + 0.01*float64(i-29)
+		if i == 32 { // timestamp 33: isolated pre-fault spike
+			val = 100.0
+		}
+		storage.Add("ns", "metric", val, int64(i+1), nil)
+	}
+	for i := 40; i < 60; i++ {
+		storage.Add("ns", "metric", 100.0, int64(i+1), nil)
+	}
+
+	result := d.Detect(storage, 60, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
+	require.Len(t, result.Anomalies, 1, "should detect sustained step despite pre-fault spike")
+	assert.Equal(t, int64(41), result.Anomalies[0].Timestamp, "timestamp should ignore isolated pre-fault spike and land on sustained onset")
 }

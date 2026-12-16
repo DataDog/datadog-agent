@@ -15,6 +15,7 @@ from tasks.libs.common.gomodules import get_default_modules
 GO_VERSION_FILE = "./.go-version"
 
 # list of references of Go versions
+# docs, READMEs, unit tests and comments should refer to .go-version instead of being added here
 # each tuple is (path, pre_pattern, post_pattern, minor), where
 # - path is the path of the file to update
 # - pre_pattern and post_pattern delimit the version to update
@@ -22,12 +23,6 @@ GO_VERSION_FILE = "./.go-version"
 GO_VERSION_REFERENCES: list[tuple[str, str, str, bool]] = [
     (GO_VERSION_FILE, "", "", True),  # the version is the only content of the file
     ("./tools/gdb/Dockerfile", "https://go.dev/dl/go", ".linux-", True),
-    ("./test/fakeintake/Dockerfile", "GO_VERSION=", "", True),
-    ("./tasks/unit_tests/modules_tests.py", 'Go": "', '",', False),
-    ("./tasks/go.py", '"go version go', ' linux/amd64"', True),
-    ("./test/fakeintake/docs/README.md", "[Golang ", "]", False),
-    ("./cmd/process-agent/README.md", "`go >= ", "`", False),
-    ("./pkg/logs/launchers/windowsevent/README.md", "install go ", "+,", False),
     ("./tools/host-profiler/Dockerfile", "FROM golang:", "-trixie", True),
     ("./.wwhrd.yml", "raw.githubusercontent.com/golang/go/go", "/LICENSE", True),
     ("./go.work", "go ", "", True),
@@ -89,10 +84,10 @@ def update_go(
                 raise
 
     _update_references(warn, version)
-    _bump_fakeintake_version()
     _update_go_mods(warn, version, include_otel_modules)
     bazel("run", "//pkg/template:generate")
     tidy(ctx)
+    bazel("run", "//test/fakeintake/version:write_version")  # last
 
     if release_note:
         releasenote_path = _create_releasenote(ctx, version)
@@ -159,15 +154,6 @@ def _get_pattern(pre_pattern: str, post_pattern: str, is_bugfix: bool) -> str:
     version_pattern = PATTERN_MAJOR_MINOR_BUGFIX if is_bugfix else PATTERN_MAJOR_MINOR
     pattern = rf'({re.escape(pre_pattern)}){version_pattern}({re.escape(post_pattern)})'
     return pattern
-
-
-def _bump_fakeintake_version() -> None:
-    from tasks.fakeintake import VERSION_FILE
-
-    with open(VERSION_FILE) as f:
-        current = int(f.read().strip()[1:])
-    with open(VERSION_FILE, "w") as f:
-        f.write(f"v{current + 1}\n")
 
 
 def _update_references(warn: bool, version: str, dry_run: bool = False):

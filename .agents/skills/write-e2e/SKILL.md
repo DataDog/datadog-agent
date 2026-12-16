@@ -1,6 +1,6 @@
 ---
 name: write-e2e
-description: Write or extend Datadog Agent new-e2e tests, including fakeintake coverage and the GitLab wiring that runs them; derives scope from the current diff when no target is named. Not for running tests that already exist (run-e2e, run-windows-e2e), or for judging whether a behavior belongs in E2E at all (e2e-audit).
+description: Write or extend Datadog Agent new-e2e tests, including fakeintake coverage and the GitLab wiring that runs them; derives scope from the current diff when no target is named. Use when the request explicitly asks for new-e2e, such as "add a new-e2e test for this on Windows", "extend this fakeintake E2E suite", or "wire this new-e2e package into CI". Not for requests that leave the test level open (use write-test), running tests that already exist (run-e2e, run-windows-e2e), or judging whether a behavior belongs in E2E at all (e2e-audit).
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash, Skill, AskUserQuestion
 argument-hint: "[behavior or feature to cover — omit to derive it from the current diff] [--area <tests-dir>] [--env host|docker|k8s|ecs] [--os linux|windows|both]"
 ---
@@ -44,7 +44,7 @@ Resolve the owning team and its `<area>` directory from `.github/CODEOWNERS`, th
 
 ## Step 1 — Gate the scope
 
-Invoke `e2e-audit` with the behavior. Continue to Step 2 only if the verdict is that E2E is justified; on any other verdict, report it, name the package where the test belongs instead, and stop. Gating before Step 2 is deliberate — reading implementations for the literals a test would assert on is wasted if the behavior belongs in a unit test.
+Invoke `e2e-audit` with the behavior. When it returns **Uncertain** for an assertion, ask for the missing assertion or boundary it names and audit again. Then continue to Step 2 with the assertions it classifies as **E2E justified**, plus any **Should be a binary test** assertions whose required binaries, platform, build flavor, or runtime capabilities (such as Python) are not yet supported by the `rules_itest` harness in the repository (temporary E2E coverage during rollout per `doc/guidelines/testing/test-categories.md#rollout` — note their binary-test verdict and the binaries involved under `Scope` so they can be migrated once the harness supports them and removed after verifying coverage equivalence with a failure probe and stability in the dedicated `main` CI job). List every assertion routed elsewhere under `Scope` as dropped, one entry per assertion with its `e2e-audit` classification and destination: the target package for unit or integration tests, a `rules_itest` Bazel `service_test` target and the binaries involved for binary tests whose required binaries, platform, build flavor, and runtime capabilities the harness already supports, or the named check for questions owned by another check. When no assertion remains for E2E, emit the early-stop `Scope` block (see Output) and stop without writing files. Gating before Step 2 is deliberate — reading implementations for the literals a test would assert on is wasted if the behavior belongs in a unit test.
 
 Some areas own their own template and lifecycle rules through a directory-scoped skill: `ls test/new-e2e/tests/<area>/.claude/skills/*/SKILL.md`. If one exists, invoke it by its `name` and stop; directory-scoped skills are only offered when the working directory matches, so read the file directly when it is not in the skill list. Sibling skills named elsewhere in this file live under `.agents/skills/<name>/SKILL.md`.
 
@@ -193,7 +193,7 @@ Needed when you created a new package, and whenever a test starts consuming a bu
 
 ## Step 9 — Verify
 
-Needs `dda`, `pulumi`, `~/.test_infra_config.yaml` (created by `dda inv e2e.setup`), sandbox AWS credentials, and AppGate connected; `run-e2e` covers setup failures. Run the gates in order and stop at the first failure.
+Needs `dda`, `bazelisk`, `~/.test_infra_config.yaml` (created by `dda inv e2e.setup`), sandbox AWS credentials, and AppGate connected; `run-e2e` covers setup failures. Run the gates in order and stop at the first failure.
 
 | Gate | Command | Catches |
 |---|---|---|
@@ -224,7 +224,10 @@ Show these commands and get agreement before running any of them. Compilation al
 ## Output
 
 ```
-Scope        behaviors covered, behaviors dropped and why, e2e-audit verdict
+Scope        behaviors covered (noting any temporary E2E coverage for binary
+             tests during rollout and the binaries involved), behaviors
+             dropped (one entry per assertion with its e2e-audit
+             classification and destination), e2e-audit verdict
 Files        created and modified
 Environment  env struct, cloud, OS, and one line on why that combination
 Assertions   observable -> how it is checked -> timeout, one row each
@@ -233,15 +236,28 @@ CI           the rule/job/JOBOWNERS diffs, or "none needed" and why
 Follow-ups   flake exposure, budget headroom, QA label, PR-branch coverage
 ```
 
-Filled in, for a diff that added a `disk.free` metric:
+When Step 1 routes every assertion elsewhere (early stop), emit only `Scope`—omit `Files`, `Environment`, `Assertions`, `Local run`, `CI`, and `Follow-ups`—with `Covered: none`, one `Dropped:` entry per assertion naming its `e2e-audit` classification and destination (package or check), and the overall `Verdict:` line (`Verdict: no overall verdict` when every assertion is owned by another check). That gives callers like `write-test` every dropped assertion explicitly without having to infer what was dropped.
+
+Filled in, for a mixed-scope diff covering a `disk.free` metric, its `agent status` collector entry, config parsing, and package size:
 
 ```
-Scope        Covers disk.free reaching the intake. Dropped the config-parsing
-             change — e2e-audit called it a unit test. Verdict: E2E justified.
+Scope        Covered:
+               - disk.free reaching fakeintake from the installed Agent (E2E justified)
+               - agent status collector --json reporting the disk check running
+                 (Should be a binary test: agent — temporary E2E coverage during rollout)
+             Dropped:
+               - config-parsing defaults -> Should be a unit test ->
+                 pkg/collector/corechecks/system/disk/diskv2
+               - installed Agent package stays under its size limit ->
+                 No verdict — owned by another check ->
+                 artifact verification (static quality gates)
+             Verdict: E2E justified.
 Files        test/new-e2e/tests/agent-runtimes/disk_free_test.go (new)
-Environment  environments.Host, AWS, Ubuntu2204 — host metric, no container
-             or cluster behavior involved.
+Environment  environments.Host, AWS, Ubuntu2204 — host metric and running Agent
+             CLI on a host, no container or cluster behavior involved.
 Assertions   disk.free -> FilterMetrics + WithMetricValueHigherThan(0) -> 2m/10s
+             agent status disk check -> Agent.Client.Status(agentclient.WithArgs([]string{"collector", "--json"}))
+             runnerStats.Checks["disk"] has an instance with TotalRuns > 0 -> 1m/5s
 Local run    dda inv new-e2e-tests.run --targets=./tests/agent-runtimes/...
              --run '^TestDiskFree$'  — passed, 11m4s
 CI           None needed. new-e2e-agent-runtimes already covers ./tests/
@@ -250,6 +266,19 @@ Follow-ups   Test-only change, so qa/no-code-change. Runs on PR branches
              via .on_arun_or_e2e_changes. 11m of the 15m budget used.
 ```
 
-Recommend a QA label, and note that the checks accept exactly one. A pull request that only adds tests or CI wiring takes `qa/no-code-change`, whichever branches its job runs on. `qa/rc-required` is for changes that can only be validated on a release candidate — a workload that cannot be emulated, or behavior observable only during RC deployment — so reach for it based on what the *change* needs, not on whether the new job happens to skip pull-request branches. `doc/guidelines/contributing.md` has the full list.
+Early-stop example when Step 1 routes every assertion elsewhere:
+
+```
+Scope        Covered: none
+             Dropped:
+               - invalid settings in datadog.yaml reach fakeintake as health issues ->
+                 Should be an integration test -> comp/healthplatform
+               - installed Agent package stays under its size limit ->
+                 No verdict — owned by another check ->
+                 artifact verification (static quality gates)
+             Verdict: Should be an integration test (stopped before Step 2).
+```
+
+Recommend a QA label, and note that the checks accept exactly one. A pull request that only adds tests or CI wiring takes `qa/no-code-change`, whichever branches its job runs on. `qa/rc-required` is for changes that can only be validated on a release candidate — a workload that cannot be emulated, or behavior observable only during RC deployment — so reach for it based on what the *change* needs, not on whether the new job happens to skip pull-request branches. Changes to Agent binary behavior that were validated locally before opening the PR take `qa/done` instead; the two are mutually exclusive. If local validation is feasible but has not been run, report it as pending rather than recommending a label. `doc/guidelines/contributing.md` has the full definitions.
 
 When a repository document turns out to be wrong, correct it in the same change — the root `AGENTS.md` asks for exactly that.

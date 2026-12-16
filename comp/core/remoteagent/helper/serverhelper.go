@@ -24,8 +24,6 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 
-	grpc_auth "github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/auth"
-
 	"github.com/DataDog/datadog-agent/comp/api/api/apiimpl/listener"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
@@ -33,7 +31,6 @@ import (
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 
 	pbcore "github.com/DataDog/datadog-agent/pkg/proto/pbgo/core"
-	grpcutil "github.com/DataDog/datadog-agent/pkg/util/grpc"
 	"github.com/DataDog/datadog-agent/pkg/util/system/socket"
 )
 
@@ -135,15 +132,6 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 		return handler(ctx, req)
 	}
 
-	chainedInterceptor := func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		// first apply auth interceptor
-		authHandler := grpc_auth.UnaryServerInterceptor(grpcutil.StaticAuthInterceptor(remoteAgentServer.ipcComp.GetAuthToken()))
-		return authHandler(ctx, req, info, func(ctx context.Context, req any) (any, error) {
-			// then apply session ID interceptor
-			return sessionIDInterceptor(ctx, req, info, handler)
-		})
-	}
-
 	streamSessionIDInterceptor := func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		remoteAgentServer.sessionIDMutex.RLock()
 		sessionID := remoteAgentServer.sessionID
@@ -157,17 +145,15 @@ func NewUnimplementedRemoteAgentServer(ipcComp ipc.Component, log log.Component,
 		return handler(srv, stream)
 	}
 
-	chainedStreamInterceptor := func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		authHandler := grpc_auth.StreamServerInterceptor(grpcutil.StaticAuthInterceptor(remoteAgentServer.ipcComp.GetAuthToken()))
-		return authHandler(srv, stream, info, func(srv any, stream grpc.ServerStream) error {
-			return streamSessionIDInterceptor(srv, stream, info, handler)
-		})
-	}
+	// Authentication is mTLS: connections must present a certificate signed by
+	// the IPC CA.
+	serverTLSConfig := remoteAgentServer.ipcComp.GetTLSServerConfig()
+	serverTLSConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
 	serverOpts := []grpc.ServerOption{
-		grpc.Creds(credentials.NewTLS(remoteAgentServer.ipcComp.GetTLSServerConfig())),
-		grpc.UnaryInterceptor(chainedInterceptor),
-		grpc.StreamInterceptor(chainedStreamInterceptor),
+		grpc.Creds(credentials.NewTLS(serverTLSConfig)),
+		grpc.UnaryInterceptor(sessionIDInterceptor),
+		grpc.StreamInterceptor(streamSessionIDInterceptor),
 	}
 
 	remoteAgentServer.grpcServer = grpc.NewServer(serverOpts...)
@@ -436,7 +422,7 @@ func removeStaleSocket(socketPath string) error {
 }
 
 func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg config.Component, log log.Component) (pbcore.RemoteAgentClient, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetAuthToken(), ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), log)
+	conn, err := dialCoreAgent(agentIpcAddress, ipcComp.GetTLSClientConfig(), cfg.GetString("vsock_addr"), log)
 	if err != nil {
 		return nil, err
 	}
@@ -446,18 +432,17 @@ func newRemoteAgentClient(ipcComp ipc.Component, agentIpcAddress string, cfg con
 // NewAgentSecureClient dials the core agent for pre-FX consumers that don't yet
 // have an ipc.Component / config.Component. The returned ClientConn is owned by
 // the caller. vsockAddr non-empty switches to vsock.
-func NewAgentSecureClient(agentIpcAddress, authToken string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
-	conn, err := dialCoreAgent(agentIpcAddress, authToken, tlsConfig, vsockAddr, log)
+func NewAgentSecureClient(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (pbcore.AgentSecureClient, *grpc.ClientConn, error) {
+	conn, err := dialCoreAgent(agentIpcAddress, tlsConfig, vsockAddr, log)
 	if err != nil {
 		return nil, nil, err
 	}
 	return pbcore.NewAgentSecureClient(conn), conn, nil
 }
 
-func dialCoreAgent(agentIpcAddress, authToken string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (*grpc.ClientConn, error) {
+func dialCoreAgent(agentIpcAddress string, tlsConfig *tls.Config, vsockAddr string, log log.Component) (*grpc.ClientConn, error) {
 	opts := []grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
-		grpc.WithPerRPCCredentials(grpcutil.NewBearerTokenAuth(authToken)),
 	}
 
 	if vsockAddr != "" {

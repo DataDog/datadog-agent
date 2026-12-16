@@ -40,6 +40,7 @@ func TestKubeletConfigDirCSPM(t *testing.T) {
 		provkindvm.Provisioner(
 			provkindvm.WithRunOptions(
 				scenkindvm.WithInternetAccess(),
+				scenkindvm.WithoutFakeIntake(),
 				scenkindvm.WithAgentOptions(kubernetesagentparams.WithHelmValues(complianceValues)),
 				scenkindvm.WithKindWorkerNodes(kubecomp.KindWorkerNode{
 					KubeletExtraArgs: map[string]string{"config-dir": kubeletConfigDir},
@@ -76,6 +77,22 @@ func (s *kubeletConfigDirTestSuite) TestConfigDir() {
 	for i, name := range want {
 		assertFileMeta(s.T(), statFile(s.T(), s.Env(), pod, name), dir.Files[i])
 	}
+}
+
+// TestKubeProxyConfig checks that the node configuration reads the
+// kube-proxy --config file, which the kube-proxy DaemonSet of kubeadm mounts
+// from a ConfigMap at a path that exists only in its container.
+func (s *kubeletConfigDirTestSuite) TestKubeProxyConfig() {
+	pod := nodeAgentPod(s.T(), s.Env(), s.workerNode())
+	_, out := loadNodeConfig(s.T(), s.Env(), pod)
+
+	var node nodeConfig
+	require.NoError(s.T(), json.Unmarshal([]byte(out), &node), out)
+	proxy := node.Components.KubeProxy
+	require.NotNil(s.T(), proxy, "kube-proxy missing from the node configuration")
+	require.NotNil(s.T(), proxy.Config, "config missing from the kube-proxy configuration")
+	assert.Equal(s.T(), "/var/lib/kube-proxy/config.conf", proxy.Config.Path)
+	assert.Equal(s.T(), "KubeProxyConfiguration", proxy.Config.Content["kind"])
 }
 
 // workerNode returns the name of the kind worker.

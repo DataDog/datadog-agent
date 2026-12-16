@@ -21,6 +21,7 @@ import (
 
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/comp/metadata/host/impl/hosttags"
 	collectoraggregator "github.com/DataDog/datadog-agent/pkg/collector/aggregator"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -407,6 +408,7 @@ var defaultSQLPlanNormalizeSettings = obfuscate.JSONConfig{
 		"CTE Name",
 		"Custom Plan Provider",
 		"Deforming",
+		"Disabled",
 		"Emission",
 		"Exact Heap Blocks",
 		"Execution Time",
@@ -492,8 +494,8 @@ var defaultSQLPlanNormalizeSettings = obfuscate.JSONConfig{
 	},
 }
 
-// defaultSQLPlanObfuscateSettings builds upon sqlPlanNormalizeSettings by including cost & row estimates in the keep
-// list
+// defaultSQLPlanObfuscateSettings builds upon defaultSQLPlanNormalizeSettings by including cost & row estimates and
+// display-only plan metadata in the keep list without changing normalized plan signatures
 var defaultSQLPlanObfuscateSettings = obfuscate.JSONConfig{
 	Enabled: true,
 	KeepValues: append([]string{
@@ -504,6 +506,8 @@ var defaultSQLPlanObfuscateSettings = obfuscate.JSONConfig{
 		"rows_examined_per_scan",
 		"rows_produced_per_join",
 		// postgres
+		"Inner Unique",
+		"Operation",
 		"Plan Rows",
 		"Plan Width",
 		"Startup Cost",
@@ -721,6 +725,11 @@ func ReportIssue(checkName, reportJSON *C.char, errOut **C.char) {
 	report.Source = goCheckName
 
 	err = hp.ReportIssue(report)
+	if errors.Is(err, healthplatformstore.ErrQueueFull) {
+		// Not fatal to the check: an exception here would fail its whole run, and
+		// the store already logs and counts the dropped report.
+		return
+	}
 	if err != nil {
 		*errOut = TrackedCString(err.Error())
 	}
@@ -742,7 +751,14 @@ func ResolveIssue(issueID *C.char, errOut **C.char) {
 	if issueID != nil {
 		id = C.GoString(issueID)
 	}
-	hp.ResolveIssue(id)
+	err := hp.ResolveIssue(id)
+	if errors.Is(err, healthplatformstore.ErrQueueFull) {
+		// Not fatal to the check: an exception here would fail its whole run.
+		return
+	}
+	if err != nil {
+		*errOut = TrackedCString(err.Error())
+	}
 }
 
 // httpHeaders returns a http headers including various basic information (User-Agent, Content-Type...).

@@ -10,21 +10,37 @@ package python
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	healthplatformpayload "github.com/DataDog/agent-payload/v5/healthplatform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 	yaml "go.yaml.in/yaml/v3"
 
+	"github.com/DataDog/datadog-agent/comp/core/config"
+	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/mock"
+	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	"github.com/DataDog/datadog-agent/comp/healthplatform/issueregistry/utils/selfident"
+	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
+	storefx "github.com/DataDog/datadog-agent/comp/healthplatform/store/fx"
+	storeimpl "github.com/DataDog/datadog-agent/comp/healthplatform/store/impl"
 	healthplatformmock "github.com/DataDog/datadog-agent/comp/healthplatform/store/mock"
+	remotenoopfx "github.com/DataDog/datadog-agent/comp/healthplatform/store/remote/fx-noop"
 	"github.com/DataDog/datadog-agent/pkg/collector/externalhost"
+	"github.com/DataDog/datadog-agent/pkg/config/env"
 	pkgconfigmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/obfuscate"
+	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/clustername"
 	"github.com/DataDog/datadog-agent/pkg/version"
@@ -176,6 +192,41 @@ func testObfuscaterConfig(t *testing.T) {
 	assert.Equal(t, expected, obfuscaterConfig)
 }
 
+func testPostgresPlanKeepValues(t *testing.T) {
+	o := obfuscate.NewObfuscator(obfuscate.Config{
+		SQLExecPlan:          defaultSQLPlanObfuscateSettings,
+		SQLExecPlanNormalize: defaultSQLPlanNormalizeSettings,
+	})
+	defer o.Stop()
+
+	rawPlan := `{"Plan":{"Node Type":"ModifyTable","Operation":"Update","Disabled":false,"Plans":[{"Node Type":"Nested Loop","Join Type":"Inner","Inner Unique":true,"Disabled":true,"Startup Cost":0.42,"Total Cost":12.34,"Plan Rows":5,"Plan Width":16,"Filter":"(id = 42)"}]}}`
+
+	obfuscated, err := o.ObfuscateSQLExecPlan(rawPlan, false)
+	require.NoError(t, err)
+	assert.JSONEq(t,
+		`{"Plan":{"Node Type":"ModifyTable","Operation":"Update","Disabled":false,"Plans":[{"Node Type":"Nested Loop","Join Type":"Inner","Inner Unique":true,"Disabled":true,"Startup Cost":0.42,"Total Cost":12.34,"Plan Rows":5,"Plan Width":16,"Filter":"( id = ? )"}]}}`,
+		obfuscated,
+		"plan definition should preserve Disabled, Inner Unique, and Operation while obfuscating SQL literals",
+	)
+
+	normalized, err := o.ObfuscateSQLExecPlan(rawPlan, true)
+	require.NoError(t, err)
+	assert.JSONEq(t,
+		`{"Plan":{"Node Type":"ModifyTable","Operation":"?","Disabled":false,"Plans":[{"Node Type":"Nested Loop","Join Type":"Inner","Inner Unique":"?","Disabled":true,"Startup Cost":"?","Total Cost":"?","Plan Rows":"?","Plan Width":"?","Filter":"( id = ? )"}]}}`,
+		normalized,
+		"plan normalization should preserve Disabled for PG 18+ signatures while keeping Inner Unique and Operation obfuscated to avoid pre-PG18 signature churn",
+	)
+
+	// Confirm toggling Disabled changes the normalized output (and therefore db.plan.signature).
+	planDisabledFalse := `{"Plan":{"Node Type":"Seq Scan","Disabled":false}}`
+	planDisabledTrue := `{"Plan":{"Node Type":"Seq Scan","Disabled":true}}`
+	normFalse, err := o.ObfuscateSQLExecPlan(planDisabledFalse, true)
+	require.NoError(t, err)
+	normTrue, err := o.ObfuscateSQLExecPlan(planDisabledTrue, true)
+	require.NoError(t, err)
+	assert.NotEqual(t, normFalse, normTrue)
+}
+
 func testReportIssue(t *testing.T) {
 	hp := healthplatformmock.New(t)
 	SetHealthPlatform(hp)
@@ -214,11 +265,127 @@ func testReportIssue(t *testing.T) {
 		assert.Contains(t, C.GoString(errOut), "empty or null id")
 	})
 
+	t.Run("queue_full_not_fatal", func(t *testing.T) {
+		SetHealthPlatform(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("dropped", healthplatformstore.ErrQueueFull)))
+		t.Cleanup(func() { SetHealthPlatform(hp) })
+		var errOut *C.char
+		ReportIssue(C.CString("c"), C.CString(`{"id":"dropped","issueName":"n"}`), &errOut)
+		assert.Nil(t, errOut, "a report dropped on a full queue must not raise in the check: %s", reportIssueErrMsg(errOut))
+	})
+
+	t.Run("other_store_errors_raise", func(t *testing.T) {
+		SetHealthPlatform(healthplatformmock.New(t, healthplatformmock.WithReportIssueError("rejected", errors.New("store failure"))))
+		t.Cleanup(func() { SetHealthPlatform(hp) })
+		var errOut *C.char
+		ReportIssue(C.CString("c"), C.CString(`{"id":"rejected","issueName":"n"}`), &errOut)
+		require.NotNil(t, errOut)
+		assert.Contains(t, C.GoString(errOut), "store failure")
+	})
+
 	t.Run("invalid_json_rejected", func(t *testing.T) {
 		var errOut *C.char
 		ReportIssue(C.CString("c"), C.CString(`{`), &errOut)
 		require.NotNil(t, errOut)
 		assert.NotEmpty(t, C.GoString(errOut))
+	})
+}
+
+// testReportIssueRealStore checks the report_issue binding against the real health platform store rather than a mock:
+// what a check gets back while the store runs, and once it stops, when it returns ErrQueueFull for every report, as it
+// does when its queue is full. rtloader's own tests check that the binding's error becomes a RuntimeError in Python.
+func testReportIssueRealStore(t *testing.T) {
+	// Not on Kubernetes, wherever the test runs: the store would look up this agent's cluster identity.
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
+	t.Setenv("KUBERNETES", "")
+	env.SetFeatures(t)
+	// in memory: file I/O in the bubble would keep its time from advancing, so the stop timeout couldn't fire
+	saved := storeimpl.UseMemoryPersistence(t)
+	synctest.Test(t, func(t *testing.T) {
+		app, store, err := fxutil.TestApp[healthplatformstore.Component](
+			storefx.Module(),
+			remotenoopfx.Module(),
+			fx.Provide(func() *selfident.SelfIdent { return selfident.New(nil) }),
+			fx.Provide(func() log.Component { return logmock.New(t) }),
+			fx.Provide(func() config.Component {
+				cfg := config.NewMock(t)
+				cfg.SetInTest("health_platform.enabled", true)
+				return cfg
+			}),
+			// a registry of its own: the store doesn't unregister its metrics when it stops, so a shared one would panic
+			// on duplicate registration when the test runs again in the same process
+			fx.Provide(func() telemetry.Component { return telemetryimpl.NewMockComponent() }),
+			hostnameinterface.MockModule(),
+		)
+		stop := func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return app.Stop(ctx)
+		}
+		stopped := false
+		// Registered before checking err: TestApp can return a started app with an error.
+		t.Cleanup(func() {
+			if app != nil && !stopped {
+				_ = stop()
+			}
+		})
+		require.NoError(t, err)
+		SetHealthPlatform(store)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+
+		var errOut *C.char
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"real-store","issueName":"n"}`), &errOut)
+		require.Nil(t, errOut, reportIssueErrMsg(errOut))
+
+		errOut = nil
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"no-name"}`), &errOut)
+		require.NotNil(t, errOut, "an invalid report must still raise")
+		assert.Contains(t, C.GoString(errOut), "issue name cannot be empty")
+
+		stopped = true
+		require.NoError(t, stop())
+		// stopping drains the queued reports and saves them
+		assert.NotNil(t, store.GetIssue("real-store"), "the valid report never reached the store")
+		require.NotNil(t, saved.Last(), "the store didn't save when it stopped")
+		assert.Contains(t, saved.Last().Issues, "real-store", "the final save is missing the valid report")
+		require.ErrorIs(t, store.ReportIssue(&healthplatformpayload.Issue{Id: "after-stop", IssueName: "n"}), healthplatformstore.ErrQueueFull,
+			"the stopped store drops every report, as a full one does")
+		errOut = nil
+		ReportIssue(C.CString("py:check"), C.CString(`{"id":"after-stop","issueName":"n"}`), &errOut)
+		assert.Nil(t, errOut, "a report the store drops must not raise in the check: %s", reportIssueErrMsg(errOut))
+		assert.Nil(t, store.GetIssue("after-stop"), "the report must have been dropped")
+	})
+}
+
+func testResolveIssue(t *testing.T) {
+	t.Run("resolves", func(t *testing.T) {
+		hp := healthplatformmock.New(t, healthplatformmock.WithIssue(&healthplatformpayload.Issue{Id: "to-resolve", IssueName: "n"}))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("to-resolve"), &errOut)
+		require.Nil(t, errOut, reportIssueErrMsg(errOut))
+		assert.Nil(t, hp.GetIssue("to-resolve"))
+	})
+
+	t.Run("queue_full_not_fatal", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(healthplatformstore.ErrQueueFull)
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("dropped"), &errOut)
+		assert.Nil(t, errOut, "a resolution dropped on a full queue must not raise in the check: %s", reportIssueErrMsg(errOut))
+	})
+
+	t.Run("other_store_errors_raise", func(t *testing.T) {
+		hp := healthplatformmock.New(t)
+		hp.SetResolveIssueError(errors.New("store failure"))
+		SetHealthPlatform(hp)
+		t.Cleanup(func() { SetHealthPlatform(nil) })
+		var errOut *C.char
+		ResolveIssue(C.CString("rejected"), &errOut)
+		require.NotNil(t, errOut)
+		assert.Contains(t, C.GoString(errOut), "store failure")
 	})
 }
 

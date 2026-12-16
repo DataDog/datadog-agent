@@ -16,29 +16,12 @@ from tasks.libs.common.status import Status
 
 class TestPulumiRequirement(unittest.TestCase):
     def test_pulumi_user_logged_in(self):
-        logged_out_output = """
-        Backend
-Name           pulumi.com
-URL            https://app.pulumi.com
-User           Unknown
-Organizations
-Token type     personal
-"""
+        with patch("tasks.kernel_matrix_testing.setup.common.bazel", side_effect=SystemExit(255)):
+            self.assertEqual(Pulumi()._check_user_logged_in(MockContext()).state, Status.FAIL)
 
-        ctx = MockContext(run={"pulumi about": logged_out_output})
-        self.assertEqual(Pulumi()._check_user_logged_in(ctx).state, Status.FAIL)
-
-        logged_in_output = """
-Backend
-Name           COMPNAME
-URL            file://~
-User           user.name
-Organizations
-Token type     personal
-"""
-
-        ctx = MockContext(run={"pulumi about": logged_in_output})
-        self.assertEqual(Pulumi()._check_user_logged_in(ctx).state, Status.OK)
+        with patch("tasks.kernel_matrix_testing.setup.common.bazel", return_value="") as bazel:
+            self.assertEqual(Pulumi()._check_user_logged_in(MockContext()).state, Status.OK)
+        bazel.assert_called_once_with("run", "@pulumi", "whoami")
 
 
 class MockContextWithTempFile:
