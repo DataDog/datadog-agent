@@ -131,27 +131,25 @@ fi
 
 if [[ "$SUBCMD" == "start" || "$SUBCMD" == "reset-worker" ]]; then
   python3 - "$SLOTS" "$RUNNER_UID_BASE" "$RUNNER_GID" <<'PY' || exit 2
+import re
 import sys
 
 slots_s, uid_base_s, gid_s = sys.argv[1:4]
 MAX_ID = 2147483647
 
-if not (slots_s.isascii() and slots_s.isdigit()):
+if not re.fullmatch(r"[1-4]", slots_s):
     sys.stderr.write(f"Error: --slots must be an integer between 1 and 4 (got: '{slots_s}').\n")
     sys.exit(2)
 slots = int(slots_s)
-if not (1 <= slots <= 4):
-    sys.stderr.write(f"Error: --slots must be an integer between 1 and 4 (got: '{slots_s}').\n")
-    sys.exit(2)
 
 if uid_base_s:
-    if not (uid_base_s.isascii() and uid_base_s.isdigit()):
+    if not re.fullmatch(r"[1-9][0-9]*", uid_base_s):
         sys.stderr.write(
-            f"Error: RUNNER_UID_BASE must be a positive integer >= 1 (got: '{uid_base_s}').\n"
+            f"Error: RUNNER_UID_BASE must be a canonical positive decimal integer >= 1 (got: '{uid_base_s}').\n"
         )
         sys.exit(2)
     uid_base = int(uid_base_s)
-    if uid_base < 1 or uid_base + slots - 1 > MAX_ID:
+    if uid_base + slots - 1 > MAX_ID:
         sys.stderr.write(
             f"Error: RUNNER_UID_BASE={uid_base_s} with slots={slots} out of valid range "
             f"[1..{MAX_ID - slots + 1}] (UID 0 and 32-bit overflow are rejected).\n"
@@ -159,11 +157,13 @@ if uid_base_s:
         sys.exit(2)
 
 if gid_s:
-    if not (gid_s.isascii() and gid_s.isdigit()):
-        sys.stderr.write(f"Error: RUNNER_GID must be a non-negative integer (got: '{gid_s}').\n")
+    if not re.fullmatch(r"0|[1-9][0-9]*", gid_s):
+        sys.stderr.write(
+            f"Error: RUNNER_GID must be a canonical non-negative decimal integer (got: '{gid_s}').\n"
+        )
         sys.exit(2)
     gid = int(gid_s)
-    if gid < 0 or gid > MAX_ID:
+    if gid > MAX_ID:
         sys.stderr.write(f"Error: RUNNER_GID={gid_s} out of valid range [0..{MAX_ID}].\n")
         sys.exit(2)
 PY
@@ -433,7 +433,22 @@ try:
             f"Error: owner file {path} is owned by UID {st.st_uid}, expected current UID {os.getuid()}\n"
         )
         sys.exit(1)
-    raw = os.read(fd, 8192).decode("utf-8", errors="strict")
+    max_bytes = 8192
+    if st.st_size > max_bytes:
+        sys.stderr.write(f"Error: oversized owner file {path} ({st.st_size} > {max_bytes} bytes)\n")
+        sys.exit(1)
+    chunks = []
+    total = 0
+    while total <= max_bytes:
+        chunk = os.read(fd, max_bytes + 1 - total)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    if total > max_bytes:
+        sys.stderr.write(f"Error: oversized owner file {path} (> {max_bytes} bytes)\n")
+        sys.exit(1)
+    raw = b"".join(chunks).decode("utf-8", errors="strict")
 except UnicodeDecodeError as exc:
     sys.stderr.write(f"Error: corrupt owner file {path}: {exc}\n")
     sys.exit(1)
@@ -897,6 +912,12 @@ try:
     if uid_s:
         uid = int(uid_s)
         gid = int(gid_s)
+        if st.st_uid not in (os.getuid(), uid):
+            sys.stderr.write(
+                f"Error: slot directory {os.path.join(parent, name)} is owned by unexpected UID {st.st_uid}, "
+                f"expected launcher UID {os.getuid()} or target UID {uid}\n"
+            )
+            sys.exit(1)
         os.fchown(fd, uid, gid)
         os.fchmod(fd, 0o700)
     else:
@@ -933,7 +954,7 @@ start_runners_and_worker() {
     uid_val=""
     gid_val=""
     if [[ -n "$RUNNER_UID_BASE" ]]; then
-      uid_val=$((RUNNER_UID_BASE + i))
+      uid_val=$((10#$RUNNER_UID_BASE + i))
       gid_val="${RUNNER_GID:-$(id -g)}"
     fi
 
@@ -1212,7 +1233,21 @@ cmd_reset_worker() {
 
   stop_worker_and_scheduler
   # unmount_stale_builds inside stop_worker_and_scheduler fails closed before any rm -rf.
-  rm -rf "$WORK_DIR/worker/cas" "$WORK_DIR"/worker/cache-* "$WORK_DIR/worker/filepool" "$WORK_DIR"/worker/build-* "$WORK_DIR"/worker/tmp-*
+  if [[ -L "$WORK_DIR" ]]; then
+    >&2 echo "Error: refusing symlinked WORK_DIR during reset-worker: $WORK_DIR"
+    return 1
+  fi
+  if [[ -L "$WORK_DIR/worker" || -e "$WORK_DIR/worker" ]]; then
+    validate_owned_dir "$WORK_DIR/worker"
+    local p
+    for p in "$WORK_DIR/worker/cas" "$WORK_DIR/worker/filepool" "$WORK_DIR"/worker/cache-* "$WORK_DIR"/worker/build-* "$WORK_DIR"/worker/tmp-*; do
+      if [[ -L "$p" ]]; then
+        >&2 echo "Error: refusing symlinked worker path during reset-worker: $p"
+        return 1
+      fi
+    done
+    rm -rf "$WORK_DIR/worker/cas" "$WORK_DIR"/worker/cache-* "$WORK_DIR/worker/filepool" "$WORK_DIR"/worker/build-* "$WORK_DIR"/worker/tmp-*
+  fi
   mkdir -p "$WORK_DIR/worker/cas/persistent_state"
 
   nohup "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
@@ -1298,6 +1333,7 @@ cmd_verify_isolation() {
   python3 - "$sb_profile" "$st_mode" "$st_slots" "$st_uid_base" "$st_gid"     "$WORK_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" "$worker_pid" <<'PY'
 import errno
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -1315,7 +1351,7 @@ import sys
     worker_pid_str,
 ) = sys.argv[1:10]
 MAX_ID = 2147483647
-if not (st_slots_str.isascii() and st_slots_str.isdigit()) or not (1 <= int(st_slots_str) <= 4):
+if not re.fullmatch(r"[1-4]", st_slots_str):
     sys.stderr.write(f"Error: invalid SLOTS='{st_slots_str}' in state.env.\n")
     sys.exit(1)
 st_slots = int(st_slots_str)
@@ -1325,16 +1361,16 @@ drop_uid = None
 drop_gid = None
 
 if st_uid_base:
-    if not (st_uid_base.isascii() and st_uid_base.isdigit()):
+    if not re.fullmatch(r"[1-9][0-9]*", st_uid_base):
         sys.stderr.write(f"Error: invalid RUNNER_UID_BASE='{st_uid_base}' in state.env.\n")
         sys.exit(1)
     uid_base_val = int(st_uid_base)
-    if uid_base_val < 1 or uid_base_val + st_slots - 1 > MAX_ID:
+    if uid_base_val + st_slots - 1 > MAX_ID:
         sys.stderr.write(
             f"Error: RUNNER_UID_BASE='{st_uid_base}' with SLOTS={st_slots} out of valid range in state.env.\n"
         )
         sys.exit(1)
-    if not st_gid or not (st_gid.isascii() and st_gid.isdigit()) or int(st_gid) > MAX_ID:
+    if not st_gid or not re.fullmatch(r"0|[1-9][0-9]*", st_gid) or int(st_gid) > MAX_ID:
         sys.stderr.write(f"Error: missing or invalid effective RUNNER_GID='{st_gid}' in state.env.\n")
         sys.exit(1)
     if os.geteuid() != 0:
