@@ -102,7 +102,7 @@ jobs:
             if (addedMetrics.length > 0 && removedMetrics.length === 0) {
               baltoLine = `- [ ] Added the new metric name(s) ${addedMetrics.map(asName).join(', ')} to the ${baltoLink}; otherwise the intake strips them`;
             } else if (removedMetrics.length > 0 && addedMetrics.length === 0) {
-              baltoLine = `- [ ] Decided whether to remove ${removedMetrics.map(asName).join(', ')} from the ${baltoLink}; removing an entry is what stops already-deployed agents from sending it`;
+              baltoLine = `- [ ] Decided whether to remove ${removedMetrics.map(asName).join(', ')} from the ${baltoLink}; deployed agents keep sending it either way, but the intake discards it once no entry (including a wildcard) matches`;
             } else if (addedMetrics.length > 0 && removedMetrics.length > 0) {
               baltoLine = `- [ ] Added ${addedMetrics.map(asName).join(', ')} to the ${baltoLink}, and decided whether to remove ${removedMetrics.map(asName).join(', ')} from it`;
             } else {

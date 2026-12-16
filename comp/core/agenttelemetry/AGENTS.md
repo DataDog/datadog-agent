@@ -175,8 +175,10 @@ and `agent_telemetry.profiles` lets anyone send arbitrary metric names.
   allows a whole group; prefer exact names so a group can't silently grow.
 - **When:** before the agent release containing the profile change ships, or the metric is
   silently stripped. Adding it early is harmless.
-- **Removing a metric:** deleting it from `defaultProfiles.yaml` does not stop agents that are
-  already deployed from sending it; removing it from the allowlist does.
+- **Removing a metric:** deleting it from `defaultProfiles.yaml` only stops agents that upgrade
+  to a release without it. Removing it from the allowlist does not stop deployed agents from
+  collecting or sending it; the intake discards it after it arrives. If a wildcard entry (e.g.
+  `checks.*`) also matches it, narrow or remove that wildcard, or the metric is still kept.
 - A payload whose only surviving key is `agent_metadata` is dropped entirely. The list must stay
   non-empty: an empty or invalid value is rejected and the last good list is kept.
 - Only `agent-metrics` payloads are filtered; events (below) are not affected.
