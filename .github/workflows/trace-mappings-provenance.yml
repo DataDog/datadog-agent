@@ -1,0 +1,53 @@
+name: Trace mappings provenance
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pkg/trace/semantics/mappings.json
+      - .github/scripts/check-trace-mappings.sh
+      - .github/workflows/trace-mappings-provenance.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  trace-mappings-provenance:
+    name: Trace mappings provenance
+    if: github.repository == 'DataDog/datadog-agent' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    # Do not add an `environment:` block: the IAM OIDC trust policy on
+    # datadog-agent-semantic-core-mappings-reader pins `sub` to `ref:refs/heads/main`.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read published Semantic Core mappings
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::486234852809:role/datadog-agent-semantic-core-mappings-reader
+          allowed-account-ids: '486234852809'
+          aws-region: us-east-1
+          role-duration-seconds: 900
+          role-session-name: trace-mappings-${{ github.run_id }}
+
+      - name: Compare mappings with the matching published version
+        env:
+          AWS_MAX_ATTEMPTS: '3'
+        run: bash .github/scripts/check-trace-mappings.sh "$GITHUB_SHA"
+
+      - name: Notify Slack on failure
+        if: failure()
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.SLACK_DATADOG_AGENT_BOT_TOKEN }}
+          payload: |
+            channel: CK4KK761W
+            text: ":x: *trace-mappings-provenance* failed on `main` (`${{ github.sha }}`)\nRun: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
