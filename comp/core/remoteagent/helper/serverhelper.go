@@ -183,7 +183,6 @@ func (s *UnimplementedRemoteAgentServer) Start() {
 
 	// Start the gRPC server
 	s.wg.Go(func() {
-
 		if err := s.grpcServer.Serve(s.listener); err != nil {
 			s.log.Errorf("failed to serve: %v", err)
 			// Cancel the context to stop the registration loop
@@ -194,7 +193,6 @@ func (s *UnimplementedRemoteAgentServer) Start() {
 
 	// Start the registration loop
 	s.wg.Go(func() {
-
 		// Create exponential backoff for registration retries
 		registrationBackoff := backoff.NewExponentialBackOff()
 		registrationBackoff.InitialInterval = 500 * time.Millisecond

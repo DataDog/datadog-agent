@@ -115,7 +115,6 @@ func (l *UDPListener) LocalAddr() string {
 
 // Listen runs the intake loop. Should be called in its own goroutine
 func (l *UDPListener) Listen() {
-
 	l.listenWg.Go(func() {
 		l.listen()
 	})

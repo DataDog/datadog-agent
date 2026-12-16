@@ -280,12 +280,19 @@ func (f *flare) create(flareArgs types.FlareArgs, providerTimeout time.Duration,
 			msg = fmt.Sprintf("unable to contact the agent to retrieve flare: %s", ipcError)
 		}
 		var content strings.Builder
-		content.WriteString(fmt.Sprintf("%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version()))
+		content.WriteString(msg)
+		content.WriteString("\nFlare creation time: ")
+		content.WriteString(time.Now().UTC().Format(time.RFC3339))
+		content.WriteString("\nGo version: ")
+		content.WriteString(runtime.Version())
 		if bi, ok := runtimedebug.ReadBuildInfo(); ok {
 			for _, s := range bi.Settings {
 				switch s.Key {
 				case "vcs.revision", "vcs.time", "vcs.modified":
-					content.WriteString(fmt.Sprintf("\n%s: %s", s.Key, s.Value))
+					content.WriteByte('\n')
+					content.WriteString(s.Key)
+					content.WriteString(": ")
+					content.WriteString(s.Value)
 				}
 			}
 		}

@@ -1644,10 +1644,8 @@ func matchesSeriesFilter(stats *seriesStats, filter observer.SeriesFilter) bool 
 		if stats.Namespace != filter.Namespace {
 			return false
 		}
-	} else {
-		if slices.Contains(filter.ExcludeNamespaces, stats.Namespace) {
-			return false
-		}
+	} else if slices.Contains(filter.ExcludeNamespaces, stats.Namespace) {
+		return false
 	}
 	if filter.NamePattern != "" && !strings.HasPrefix(stats.Name, filter.NamePattern) {
 		return false
