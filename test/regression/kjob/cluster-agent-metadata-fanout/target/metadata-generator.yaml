@@ -1,10 +1,10 @@
 # The Pod-to-Service metadata that the Cluster Agent streams to the mock Node Agents.
 # A Python script writes headless Services without a selector and their EndpointSlices, in the namespace of the case.
-# Each EndpointSlice endpoint names a Pod in one of the Namespaces of namespaces.yaml, and a Node, so the Cluster
-# Agent maps the Pods of every fake Node to Services, with no Pod or Node object. The Pod becomes ready when the data
-# exists, so the measurement starts with the full data set. Then the script changes some of the data every 10 seconds.
-# A KJob admission policy stops Pods from writing resources outside the case, so the script writes only in the
-# namespace of the case, and namespaces.yaml declares the Namespaces.
+# Each EndpointSlice endpoint names a Pod and a Node, so the Cluster Agent maps the Pods of every fake Node to Services,
+# with no Pod, Node or Namespace object. The Pod becomes ready when the data exists, so the measurement starts with the
+# full data set. Then the script changes some of the data every 10 seconds.
+# KJob does not accept Namespace manifests, and its admission policy stops Pods from writing resources outside the
+# case. So the script writes only in the namespace of the case, and the Pod namespaces are names only.
 # The script does not use double braces, because KJob renders the manifests as templates.
 apiVersion: v1
 kind: ServiceAccount
@@ -35,8 +35,9 @@ subjects:
   - kind: ServiceAccount
     name: metadata-generator
 ---
-# The script also tries to change an annotation of a Namespace of namespaces.yaml every 30 seconds. If the KJob
-# admission policy denies it, the script stops these changes and keeps the Service rollouts.
+# The script also tries to change an annotation of the namespace of the case every 30 seconds, which the Cluster
+# Agent sends to every Node Agent. If the KJob admission policy denies it, the script stops these changes and keeps
+# the Service rollouts.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -70,8 +71,9 @@ data:
 
     Pod p runs on fake Node p % NODES and belongs to Service p // PODS_PER_SERVICE, so every Node has
     PODS_PER_NODE Pods and the Pods of a Service run on PODS_PER_SERVICE different Nodes. The Pods of Service s are in
-    Namespace s % NAMESPACES of namespaces.yaml. Every HEADLESS_EVERY-th Service has a second Service with the same
-    Pods. The Services and EndpointSlices are in the namespace of this Pod.
+    the namespace named smp-app-(s % NAMESPACES), which does not exist: the Cluster Agent only uses the name. Every
+    HEADLESS_EVERY-th Service has a second Service with the same Pods. The Services and EndpointSlices are in the
+    namespace of this Pod.
     """
 
     import hashlib
@@ -129,7 +131,6 @@ data:
 
 
     def namespace_name(namespace):
-        # namespaces.yaml declares the same names.
         return "smp-app-%03d" % namespace
 
 
@@ -232,10 +233,10 @@ data:
             apply(path, endpoint_slice_object(service, name, generation))
 
 
-    def change_namespace(namespace, revision):
+    def change_namespace(revision):
         annotations = {"smp.datadoghq.com/revision": str(revision)}
         metadata = {"annotations": annotations}
-        patch("/api/v1/namespaces/" + namespace_name(namespace), {"metadata": metadata}, "application/merge-patch+json")
+        patch("/api/v1/namespaces/" + OWN_NAMESPACE, {"metadata": metadata}, "application/merge-patch+json")
 
 
     def run_all(pool, function, items):
@@ -245,7 +246,7 @@ data:
 
     def main():
         log(
-            "%d Nodes, %d Pods, %d Services, Pods in %d Namespaces"
+            "%d Nodes, %d Pods, %d Services, Pods in %d namespaces"
             % (NODES, PODS, sum(len(service_names(s)) for s in range(SERVICES)), NAMESPACES)
         )
         start = time.monotonic()
@@ -256,7 +257,7 @@ data:
             open(READY_FILE, "w").close()
 
             # A rollout replaces all Pods of a Service, which changes the Pod-to-Service mappings of its Nodes.
-            # A Namespace change goes to every Node Agent.
+            # A change of the namespace of the case goes to every Node Agent.
             rng = random.Random(42)
             generations = [0] * SERVICES
             namespace_changes = NAMESPACE_CHANGE_EVERY_INTERVALS > 0
@@ -270,7 +271,7 @@ data:
                 run_all(pool, lambda s: apply_endpoint_slices(s, generations[s]), rolled)
                 if namespace_changes and interval % NAMESPACE_CHANGE_EVERY_INTERVALS == 0:
                     try:
-                        change_namespace(interval // NAMESPACE_CHANGE_EVERY_INTERVALS % NAMESPACES, interval)
+                        change_namespace(interval)
                     except ApplyError as err:
                         if not 400 <= err.status < 500:
                             raise
@@ -314,7 +315,7 @@ spec:
               value: "500"
             - name: PODS_PER_NODE
               value: "30"
-            # namespaces.yaml declares this number of Namespaces.
+            # The Pod namespaces are names only.
             - name: NAMESPACES
               value: "200"
           volumeMounts:
