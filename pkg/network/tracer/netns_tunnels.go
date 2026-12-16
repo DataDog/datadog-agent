@@ -125,8 +125,9 @@ func (s containerSet) add(id *intern.Value) containerSet {
 // Linux reuses an ephemeral port for connections to different destinations, so a source ip:port can name
 // connections of several containers in one cycle; their lifetimes tell them apart.
 //
-// When no connection has the forwarded address as its source, it's looked up among the sources conntrack says NAT
-// gave connections instead, with the same checks, since nf_nat can remap a redirected connection's source port.
+// nf_nat can remap a redirected connection's source port, so a connection whose conntrack reply destination differs
+// from its socket's source is matched by that NAT'd source only, with the same checks. Incoming connections never
+// match. Candidates found either way count together: a direct and a translated one open at once leave it empty.
 //
 // It never guesses: a stream with no forwarded address, or whose address matches no container or several, is left
 // empty, and nothing is inferred from the stream's destination. Tunnel sockets themselves aren't touched: in a pod
@@ -155,18 +156,20 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 	byTranslatedSource := make(map[endpointKey][]appConnRef)
 	for i := range conns {
 		c := &conns[i]
-		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
+		// only outgoing connections carry a for= source; an incoming one's Source is the pod's listening address
+		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP || c.Direction != network.OUTGOING {
 			continue
 		}
 		ref := appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)}
 		k := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		bySource[k] = append(bySource[k], ref)
 		if tr := c.IPTranslation; tr != nil && tr.ReplDstPort != 0 && tr.ReplDstIP.IsValid() {
-			tk := endpointKey{c.NetNS, tr.ReplDstIP.Addr.Unmap(), tr.ReplDstPort}
-			if tk != k {
+			if tk := (endpointKey{c.NetNS, tr.ReplDstIP.Addr.Unmap(), tr.ReplDstPort}); tk != k {
+				// ztunnel saw this connection from its NAT'd source, never from the socket's
 				byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
+				continue
 			}
 		}
+		bySource[k] = append(bySource[k], ref)
 	}
 
 	members := make(map[uint32]map[*intern.Value]struct{}, len(streamNS))
@@ -187,12 +190,12 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		}
 		key := endpointKey{t.NetNS, src.Addr(), src.Port()}
 		matched, excluded := memberContainersOpenAt(bySource[key], t.OpenTimestampNs, nsMembers)
-		viaTranslation := false
-		if len(matched) == 0 {
-			var translatedExcluded bool
-			matched, translatedExcluded = memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
-			excluded = excluded || translatedExcluded
-			viaTranslation = len(matched) > 0
+		translated, translatedExcluded := memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
+		excluded = excluded || translatedExcluded
+		viaTranslation := len(matched) == 0 && len(translated) > 0
+		// a direct and a translated candidate that could both have been open are as ambiguous as two direct ones
+		for _, cid := range translated {
+			matched = matched.add(cid)
 		}
 		if excluded {
 			netnsAttributionTelemetry.streamLifetimeExcluded.Inc()

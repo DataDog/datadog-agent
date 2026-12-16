@@ -314,8 +314,8 @@ func TestAttributeStreamsRemappedSourcePort(t *testing.T) {
 	assert.Equal(t, []string{"tunnel-app-b", "tunnel-app-a"}, streamContainers(tunnels))
 	assertUnchanged(t, conns[2])
 	assertUnchanged(t, conns[3])
-	// the old stream rules out app-a's connection by its lifetime; the new one finds app-a only by translation
-	assert.Equal(t, streamCounters{matched: 2, lifetimeExcluded: 1, viaTranslation: 1}, readStreamCounters().since(before))
+	// app-a's remapped connection is indexed only by its NAT'd source, so the old stream never sees it
+	assert.Equal(t, streamCounters{matched: 2, viaTranslation: 1}, readStreamCounters().since(before))
 }
 
 func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
@@ -359,6 +359,81 @@ func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
 		tunnels := []network.ProxyTunnel{streamB}
 		r.attributeStreams([]network.ConnectionStats{own}, tunnels)
 		assert.Equal(t, []string{""}, streamContainers(tunnels))
+	})
+}
+
+func TestAttributeStreamsSocketPortsThatZtunnelNeverSees(t *testing.T) {
+	// nf_nat remapped app-a's connection to 22129; for=10.1.0.7:22129 must not match a connection whose socket
+	// port is 22129 but which ztunnel never saw from it
+	sock := hboneSocket(40001, "10.3.0.4")
+	stream := streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/1000)
+	remappedA := openSince(remappedAppConn(tunnelTestAppA, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec)
+
+	for name, other := range map[string]network.ConnectionStats{
+		// app-b's own connection from 22129 was remapped too, so ztunnel saw it as 10.1.0.7:30000
+		"a remapped connection's socket port": openSince(remappedAppConn(tunnelTestAppB, 22129, "172.20.10.77", 9090, 30000), 1020*sec, 1031*sec),
+		// app-b serves on 22129: an incoming connection's Source is the pod's listening address
+		"an incoming connection's local port": openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 22129, "10.1.0.9", 51515, network.INCOMING, tunnelTestAppB), 1020*sec, 1031*sec),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTunnelTestResolver(t)
+			before := readStreamCounters()
+			tunnels := []network.ProxyTunnel{stream}
+			r.attributeStreams([]network.ConnectionStats{other, remappedA, sock}, tunnels)
+			assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+			assert.Equal(t, streamCounters{matched: 1, viaTranslation: 1}, readStreamCounters().since(before))
+		})
+	}
+}
+
+func TestAttributeStreamsConcurrentSharedPortOneRemapped(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	before := readStreamCounters()
+
+	// app-a and app-b both hold 43344, to different destinations, at the same time: app-a's redirect kept the port
+	// and app-b's was remapped to 22129, so ztunnel saw 10.1.0.7:43344 for app-a only
+	sockA := hboneSocket(40000, "10.2.0.9")
+	sockB := hboneSocket(40001, "10.3.0.4")
+	conns := []network.ConnectionStats{
+		openSince(appConn(tunnelTestAppA, 43344, "172.20.10.66", 8080), 1000*sec, 1031*sec),
+		openSince(remappedAppConn(tunnelTestAppB, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec),
+		sockA, sockB,
+	}
+	tunnels := []network.ProxyTunnel{
+		streamAt(outboundStream(sockA, 1, "10.2.0.9:8080", "10.1.0.7:43344"), 1030*sec+sec/2),
+		streamAt(outboundStream(sockB, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/2),
+	}
+	r.attributeStreams(conns, tunnels)
+	assert.Equal(t, []string{"tunnel-app-a", "tunnel-app-b"}, streamContainers(tunnels))
+	assert.Equal(t, streamCounters{matched: 2, viaTranslation: 1}, readStreamCounters().since(before))
+}
+
+func TestAttributeStreamsDirectAndTranslatedCandidatesStayAmbiguous(t *testing.T) {
+	sock := hboneSocket(40001, "10.3.0.4")
+	// app-a's connection kept 22129 while app-b's was remapped to 22129, and both were open when the stream opened
+	direct := openSince(appConn(tunnelTestAppA, 22129, "172.20.10.66", 8080), 1000*sec, 1031*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/2)
+
+	t.Run("different containers", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{
+			direct, openSince(remappedAppConn(tunnelTestAppB, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec), sock,
+		}, tunnels)
+		assert.Equal(t, []string{""}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("the same container", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{
+			direct, openSince(remappedAppConn(tunnelTestAppA, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec), sock,
+		}, tunnels)
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
 	})
 }
 
