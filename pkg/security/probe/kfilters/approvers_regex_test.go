@@ -125,3 +125,55 @@ func TestRegexEntriesOfEventTypes(t *testing.T) {
 	assert.True(t, dfa.Matches("libc.so", link))
 	assert.False(t, dfa.Matches("libc.so", open))
 }
+
+// The regular expressions of the ransomware note rule of the default policy each fit in the automaton, but not
+// together: the approvers are computed without them, the rule keeping its flags approver.
+func TestComputeFiltersRegexOverflow(t *testing.T) {
+	const (
+		notes   = `r"(?i)(restore|recover|instruction|help|how_to|how\ to|ransom).*(your_|recover|crypt|lock|ransom|instruction|files)"`
+		recover = `r"RECOVER.*\.txt"`
+	)
+	ransomwareNote := func(names ...string) string {
+		var exprs []string
+		for _, name := range names {
+			exprs = append(exprs, `open.file.name in [`+name+`]`)
+		}
+		return `open.flags & O_CREAT > 0 && open.file.path in [~"/home/**", ~"/root/**"] && (` + strings.Join(exprs, " || ") + `)`
+	}
+
+	computeFilters := func(t *testing.T, cfg *config.Config, expr string) *FilterReport {
+		t.Helper()
+		ruleOpts, evalOpts := rules.NewBothOpts(map[eval.EventType]bool{"*": true})
+		rs := rules.NewRuleSet(&model.Model{}, newFakeEvent, ruleOpts, evalOpts)
+		rules.AddTestRuleExpr(t, rs, expr)
+		report, err := ComputeFilters(cfg, rs)
+		require.NoError(t, err)
+		return report
+	}
+
+	cfg := &config.Config{EnableKernelFilters: true, EnableApprovers: true, EnableRegexApprovers: true}
+	open := uint64(1 << (model.FileOpenEventType - 1))
+
+	t.Run("fits", func(t *testing.T) {
+		report := computeFilters(t, cfg, ransomwareNote(notes))
+		require.NotNil(t, report.RegexDFA)
+		assert.Equal(t, PolicyModeDeny, report.ApproverReports["open"].Mode)
+		assert.Contains(t, report.ApproverReports["open"].Approvers, eval.Field("open.file.name"))
+		assert.True(t, report.RegexDFA.Matches("HOW_TO_RECOVER_YOUR_FILES.txt", open))
+	})
+
+	t.Run("overflows", func(t *testing.T) {
+		report := computeFilters(t, cfg, ransomwareNote(notes, recover))
+		assert.Nil(t, report.RegexDFA)
+		assert.Equal(t, PolicyModeDeny, report.ApproverReports["open"].Mode)
+		approvers := report.ApproverReports["open"].Approvers
+		assert.Contains(t, approvers, eval.Field("open.flags"))
+		assert.NotContains(t, approvers, eval.Field("open.file.name"))
+	})
+
+	t.Run("disabled", func(t *testing.T) {
+		report := computeFilters(t, &config.Config{EnableKernelFilters: true, EnableApprovers: true}, ransomwareNote(notes))
+		assert.Nil(t, report.RegexDFA)
+		assert.Contains(t, report.ApproverReports["open"].Approvers, eval.Field("open.flags"))
+	})
+}

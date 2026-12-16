@@ -62,7 +62,6 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/probe/eventstream/reorderer"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/eventstream/ringbuffer"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters"
-	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters/regexdfa"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/procfs"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/sysctl"
@@ -2720,47 +2719,26 @@ func (p *EBPFProbe) setApprovers(eventType eval.EventType, approvers rules.Appro
 	return nil
 }
 
-// applyRegexApprovers merges the regular expression approvers of all the event types into the automaton the kernel
-// walks over the file names. It returns the event types having some when the automaton can't be built or written:
+// applyRegexApprovers writes the automaton of the regular expression approvers, merged by kfilters.ComputeFilters, for
+// the kernel to walk over the file names. It returns the event types having some when the automaton can't be written:
 // the kernel has to accept all their events.
 func (p *EBPFProbe) applyRegexApprovers(filterReport *kfilters.FilterReport) map[eval.EventType]bool {
 	if !p.config.Probe.EnableRegexApprovers {
 		return nil
 	}
 
-	var (
-		entries   []regexdfa.Entry
-		withRegex = make(map[eval.EventType]bool)
-	)
-	for eventType, report := range filterReport.ApproverReports {
-		eventEntries, err := kfilters.RegexEntries(eventType, report.Approvers)
-		if err != nil {
-			seclog.Errorf("couldn't get the regex approvers of `%s`: %s", eventType, err)
-			withRegex[eventType] = true
-			continue
-		}
-		if len(eventEntries) > 0 {
-			withRegex[eventType] = true
-			entries = append(entries, eventEntries...)
-		}
+	dfa := filterReport.RegexDFA
+	if dfa != nil {
+		seclog.Debugf("applying an automaton of %d states for the regex approvers", dfa.NumStates())
 	}
-
-	var dfa *regexdfa.DFA
-	if len(entries) > 0 {
-		var err error
-		if dfa, err = regexdfa.Compile(entries, kfilters.RegexDFAMaxStates); err != nil {
-			seclog.Errorf("couldn't merge %d regex approvers, falling back to the in-kernel policy `%s` for %v: %s", len(entries), kfilters.PolicyModeAccept, slices.Sorted(maps.Keys(withRegex)), err)
-			dfa = nil
-		} else {
-			seclog.Debugf("merged %d regex approvers into an automaton of %d states", len(entries), dfa.NumStates())
-		}
-	}
-
 	if err := kfilters.ApplyRegexDFA(p.Manager.Get(), dfa); err != nil {
+		withRegex := make(map[eval.EventType]bool)
+		for eventType, report := range filterReport.ApproverReports {
+			if entries, err := kfilters.RegexEntries(eventType, report.Approvers); err != nil || len(entries) > 0 {
+				withRegex[eventType] = true
+			}
+		}
 		seclog.Errorf("couldn't apply the regex approvers, falling back to the in-kernel policy `%s` for %v: %s", kfilters.PolicyModeAccept, slices.Sorted(maps.Keys(withRegex)), err)
-		return withRegex
-	}
-	if dfa == nil {
 		return withRegex
 	}
 	return nil

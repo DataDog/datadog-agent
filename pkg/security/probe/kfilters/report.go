@@ -11,8 +11,10 @@ import (
 	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/security/probe/config"
+	"github.com/DataDog/datadog-agent/pkg/security/probe/kfilters/regexdfa"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
+	"github.com/DataDog/datadog-agent/pkg/security/seclog"
 )
 
 // AcceptModeRule describes a rule that is in accept mode
@@ -33,6 +35,9 @@ type FilterReport struct {
 	ApproverReports  map[eval.EventType]*ApproverReport `json:"approvers,omitempty"`
 	DiscardersReport *rules.DiscardersReport            `json:"discarders,omitempty"`
 	Stats            *rules.ApproverStats               `json:"stats,omitempty"`
+
+	// RegexDFA is the automaton of the regular expression approvers of all the event types, nil without any
+	RegexDFA *regexdfa.DFA `json:"-"`
 }
 
 // MarshalJSON marshals the FilterReport to JSON
@@ -70,8 +75,22 @@ func (r *FilterReport) String() string {
 }
 
 func computeApprovers(config *config.Config, rs *rules.RuleSet) (*FilterReport, []*rules.Rule, error) {
+	approverModels := modelsFor(config)
+	filterReport, noDiscarderRules, err := computeApproversWithModels(config, rs, approverModels)
+	if err != nil || !config.EnableRegexApprovers || len(regexModels) == 0 {
+		return filterReport, noDiscarderRules, err
+	}
+
+	// each regular expression approver fits in the automaton on its own, but they may not all fit together
+	if filterReport.RegexDFA, err = mergeRegexApprovers(filterReport); err != nil {
+		seclog.Warnf("couldn't merge the regex approvers, computing the approvers without them: %s", err)
+		return computeApproversWithModels(config, rs, models)
+	}
+	return filterReport, noDiscarderRules, nil
+}
+
+func computeApproversWithModels(config *config.Config, rs *rules.RuleSet, models map[eval.EventType]rules.ApproverModel) (*FilterReport, []*rules.Rule, error) {
 	// get the approvers and accept mode rules
-	models := modelsFor(config)
 	approvers, stats, noDiscarderRules, err := rs.GetApprovers(models)
 	if err != nil {
 		return nil, nil, err

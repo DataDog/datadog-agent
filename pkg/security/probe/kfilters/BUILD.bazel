@@ -11,18 +11,21 @@ go_library(
         "models_linux.go",
         "models_windows.go",
         "policy.go",
+        "regex_linux.go",
+        "regex_others.go",
         "report.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/security/probe/kfilters",
     visibility = ["//visibility:public"],
     deps = [
         "//pkg/security/probe/config",
+        "//pkg/security/probe/kfilters/regexdfa",
         "//pkg/security/secl/compiler/eval",
         "//pkg/security/secl/rules",
+        "//pkg/security/seclog",
     ] + select({
         "@rules_go//go/platform:android": [
             "//pkg/security/ebpf",
-            "//pkg/security/probe/kfilters/regexdfa",
             "//pkg/security/probe/managerhelper",
             "//pkg/security/secl/model",
             "//pkg/security/secl/model/sharedconsts",
@@ -31,7 +34,6 @@ go_library(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/security/ebpf",
-            "//pkg/security/probe/kfilters/regexdfa",
             "//pkg/security/probe/managerhelper",
             "//pkg/security/secl/model",
             "//pkg/security/secl/model/sharedconsts",
