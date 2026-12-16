@@ -395,18 +395,20 @@ __maybe_unused static __always_inline void end_tls_hello_continuation_truncated(
     end_tls_hello_continuation(normalized_tup, TLS_HELLO_TRUNCATED);
 }
 
-// parse_tls_hello_segment parses the ClientHello or ServerHello that starts the segment, and saves where its parse
-// resumes if it continues in the next segment.
-__maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_buff *skb, bool is_client_hello) {
+// save_tls_hello_segment parses the ClientHello or ServerHello that starts the segment, and saves where its parse
+// resumes if it continues in the next segment. groups is where the supported_groups of a ClientHello is. It returns
+// true if the continuation program must walk the rest of this segment, for the supported_groups of a ClientHello whose
+// supported_versions was parsed.
+__maybe_unused static __always_inline bool save_tls_hello_segment(struct __sk_buff *skb, bool is_client_hello, tls_extension_t *groups) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
-        return;
+        return false;
     }
     conn_tuple_t normalized_tup = classification_ctx->tuple;
     normalize_tuple(&normalized_tup);
     tls_info_wrapper_t* tls_info = __get_or_create_tls_enhanced_tags_wrapper(&normalized_tup);
     if (!tls_info) {
-        return;
+        return false;
     }
     skb_info_t skb_info = classification_ctx->skb_info;
     __u16 sport = classification_ctx->tuple.sport;
@@ -414,9 +416,18 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
         .expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off),
         .sport = sport,
     };
-    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, &pending.resume);
+    parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, groups, &pending.resume);
     if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
-        return;
+        return false;
+    }
+    bool walk_again = is_client_hello && pending.resume.groups_only;
+    if (walk_again) {
+        // The walk goes on from where it stopped in this segment, so the offsets count from its start.
+        pending.resume.skip -= skb_info.data_off;
+        pending.resume.remaining -= skb_info.data_off;
+        pending.expected_seq = skb_info.tcp_seq;
+        // The run that walks the rest of this segment doesn't count as a continuation segment.
+        pending.segments--;
     }
 
     // ClientHellos and ServerHellos share the entry of the normalized tuple. A server answers once it has the whole
@@ -431,21 +442,43 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
         if (existing_sport != sport) {
             increment_telemetry_count(tls_hello_truncated);
             if (is_client_hello) {
-                return;
+                return false;
             }
         }
     }
     if (bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_hello_truncated);
-        return;
+        return false;
     }
     protocol_stack_t *stack = __get_protocol_stack_if_exists(&normalized_tup);
     if (!stack) {
         bpf_map_delete_elem(&tls_hello_continuation, &normalized_tup);
         increment_telemetry_count(tls_hello_truncated);
-        return;
+        return false;
     }
     stack->flags |= FLAG_TLS_HELLO_CONTINUATION;
+    return walk_again;
+}
+
+// parse_tls_hello_segment parses the hello that starts the segment, then tail calls the program that walks the rest
+// of the segment for the supported_groups of a ClientHello, or the one that reads them. Doing either here would take
+// the verifier past its limit on 4.x kernels.
+__maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_buff *skb, bool is_client_hello) {
+    tls_extension_t groups = {0};
+    if (save_tls_hello_segment(skb, is_client_hello, &groups)) {
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG);
+        return;
+    }
+    if (!is_client_hello || groups.end == 0) {
+        return;
+    }
+    classification_context_t *classification_ctx = classification_context(skb);
+    if (!classification_ctx) {
+        return;
+    }
+    classification_ctx->tls_groups_start = groups.start;
+    classification_ctx->tls_groups_end = groups.end;
+    bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG);
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_client(struct __sk_buff *skb) {
@@ -662,7 +695,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             next.remaining = extensions_end - next_start;
         }
     } else {
-        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, false, !resume.groups_seen, &groups, &next);
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, !resume.groups_seen, false, &groups, &next);
     }
     // Like those of a first segment, the groups are published once read, unless the hello is malformed. They are read
     // in their own program, as reading them here too would take this one past the instruction limit of kernels
@@ -733,7 +766,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
 }
 
-// read_tls_client_hello_groups reads the supported_groups extension of a continued ClientHello that
+// read_tls_client_hello_groups reads the supported_groups extension of a ClientHello that parse_tls_hello_segment or
 // resume_tls_hello found in the segment, and publishes its post-quantum groups.
 __maybe_unused static __always_inline void read_tls_client_hello_groups(struct __sk_buff *skb) {
     classification_context_t *classification_ctx = classification_context(skb);
