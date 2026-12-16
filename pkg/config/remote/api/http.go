@@ -35,8 +35,10 @@ const (
 
 	// requestTimeout bounds each Remote Config HTTP request, including reading the
 	// response body. Without it, a request that never receives a response on a
-	// connection that stays open blocks the poll loop indefinitely.
-	requestTimeout = time.Minute
+	// connection that stays open blocks the poll loop indefinitely. The value is
+	// far above normal request durations, so slow but progressing responses are
+	// not cut.
+	requestTimeout = 10 * time.Minute
 )
 
 var (

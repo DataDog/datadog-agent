@@ -14,5 +14,5 @@ fixes:
     Previously the agent stopped fetching updates until it was restarted, so
     cached Remote Config data eventually expired and features that depend on
     it stopped working, for example HA Agents remained in the ``unknown``
-    state. Remote Config HTTP requests now time out after one minute, and the
+    state. Remote Config HTTP requests now time out after ten minutes, and the
     agent retries with its usual backoff.
