@@ -17,7 +17,6 @@ go_library(
         "//comp/core/delegatedauth/def",
         "//comp/core/hostname/hostnameinterface/def",
         "//pkg/config/model",
-        "//pkg/config/utils",
         "//pkg/privateactionrunner",
         "//pkg/privateactionrunner/adapters/logging",
         "//pkg/privateactionrunner/adapters/modes",

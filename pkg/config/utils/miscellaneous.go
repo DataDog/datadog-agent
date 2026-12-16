@@ -13,7 +13,6 @@ import (
 
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	pkgfips "github.com/DataDog/datadog-agent/pkg/fips"
-	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/log/types"
 )
@@ -26,10 +25,7 @@ var (
 // ConfFileDirectory returns the absolute path to the folder containing the config
 // file used to populate the registry
 func ConfFileDirectory(c pkgconfigmodel.Reader) string {
-	if used := c.ConfigFileUsed(); used != "" {
-		return filepath.Dir(used)
-	}
-	return defaultpaths.GetDefaultConfPath()
+	return filepath.Dir(c.ConfigFileUsed())
 }
 
 // SetLogLevel validates and sets the "log_level" setting in the configuration. The logger will automatically react to this configuration change.
