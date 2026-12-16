@@ -38,6 +38,7 @@ properties:
                 node_type: setting
                 type: number
                 default: 5
+                comment: The value is in seconds, and can be fractional.
               compression_kind:
                 node_type: setting
                 type: string
@@ -50,6 +51,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 0
+                comment: The value is in seconds.
               dd_url:
                 node_type: setting
                 type: string
@@ -144,6 +146,7 @@ properties:
         node_type: setting
         type: number
         default: 5
+        comment: The value is in seconds, and can be fractional.
       compression_kind:
         node_type: setting
         type: string
@@ -156,6 +159,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string
