@@ -111,7 +111,7 @@ class TestSystemProbeTestMacos(unittest.TestCase):
             " --test_env=RUN_NSTAT_FUNCTIONAL_TEST=1 --nocache_test_results"
             " --config=gorace --test_output=streamed //pkg/network/dns:all //pkg/network/filter/..."
         ).split()
-        self.assertEqual(list(mock_bazel.call_args.args), expected)
+        mock_bazel.assert_called_once_with(*expected)
 
     @patch("tasks.system_probe.bazel")
     def test_unsupported_macos_options_fail_closed(self, mock_bazel):
@@ -141,6 +141,29 @@ class TestSystemProbeTestLinuxRegression(unittest.TestCase):
         with patch.dict("os.environ", {}, clear=True), self.assertRaises(Exit) as cm:
             system_probe.test(MagicMock(spec=Context))
         self.assertIn("GOPATH is not set", cm.exception.message)
+
+    def test_linux_and_windows_go_test_dispatch(self):
+        for is_win, expected_prefix in ((False, "sudo -E go test "), (True, "go test ")):
+            ctx = MagicMock(spec=Context, cwd="/repo")
+            ctx.run.return_value = MagicMock(exited=0)
+            with (
+                self.subTest(is_windows=is_win),
+                patch.dict("os.environ", {"GOPATH": "/go"}, clear=True),
+                patch.multiple(
+                    system_probe,
+                    is_windows=is_win,
+                    build_object_files=MagicMock(),
+                    schema_codegen=MagicMock(),
+                    get_sysprobe_test_buildtags=MagicMock(return_value=["test"]),
+                    is_root=MagicMock(return_value=False),
+                    go_package_dirs=MagicMock(return_value=["/repo/pkg/network"]),
+                    get_build_flags=MagicMock(return_value=("", "", {})),
+                ),
+            ):
+                system_probe.test(ctx, packages="./pkg/network", skip_object_files=True)
+            cmd = ctx.run.call_args[0][0]
+            self.assertTrue(cmd.startswith(expected_prefix), cmd)
+            self.assertEqual("sudo" in cmd, not is_win)
 
 
 class TestSystemProbeTestKmtDelegation(unittest.TestCase):
