@@ -23,38 +23,52 @@ class XcoffImportsTest(unittest.TestCase):
         self.pkg = self.root / "package"
         self.libs = self.pkg / "embedded" / "lib"
         self.libs.mkdir(parents=True)
+        self.data = self.root / "fixtures"
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.tool(
             "dump",
             '''#!/bin/sh
-cat "$3.dump"
-if [ -f "$3.fail" ]; then exit 1; fi
+relative=${3#"$MOCK_ROOT/"}
+cat "$MOCK_DATA/$relative.dump" || exit 1
+if [ -f "$MOCK_DATA/$relative.fail" ]; then exit 1; fi
 ''',
         )
         self.tool(
             "ar",
             '''#!/bin/sh
-cat "$3.members" 2>/dev/null
-exit 0
+relative=${3#"$MOCK_ROOT/"}
+cat "$MOCK_DATA/$relative.members" 2>/dev/null
 ''',
         )
-        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", TMPDIR=str(self.root))
+        self.env = dict(
+            os.environ,
+            PATH=f"{self.bin}:{os.environ['PATH']}",
+            TMPDIR=str(self.root),
+            MOCK_ROOT=str(self.root),
+            MOCK_DATA=str(self.data),
+        )
 
     def tool(self, name, contents):
         path = self.bin / name
         path.write_text(contents)
         path.chmod(0o755)
 
-    def obj(self, name, imports, members=()):
+    def fixture(self, path, suffix):
+        path = self.data / path.relative_to(self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.with_name(f"{path.name}.{suffix}")
+
+    def obj(self, name, imports, members=(), search_path="/opt/freeware/lib:/usr/lib:/lib"):
         path = self.libs / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-        Path(f"{path}.dump").write_text(
+        self.fixture(path, "dump").write_text(
             f"\n{path}:\n\n                        ***Import File Strings***\n"
             "INDEX  PATH                          BASE                MEMBER\n"
-            "0      /opt/freeware/lib:/usr/lib:/lib\n" + imports
+            f"0      {search_path}\n" + imports
         )
-        Path(f"{path}.members").write_text("".join(f"{m}\n" for m in members))
+        self.fixture(path, "members").write_text("".join(f"{m}\n" for m in members))
         return path
 
     def run_check(self, *dirs):
@@ -84,11 +98,30 @@ exit 0
         self.assertEqual(len(errors), 4, output)
         self.assertTrue(all("/libxslt.a " in line or "/libexslt.a " in line for line in errors), output)
 
-    def test_new_libraries_and_lxml_resolve(self):
+    def test_only_runtime_reachable_libraries_resolve(self):
         self.obj("libxml2.so.16", "")
         self.obj("libxslt.so.1", "1 libxml2.so.16\n")
         self.obj("libexslt.so.0", "1 libxslt.so.1\n2 libxml2.so.16\n")
-        self.obj("etree.so", "1 libxslt.so.1\n2 libexslt.so.0\n3 libxml2.so.16\n")
+        private_dir = "python3.13/site-packages/private"
+        self.obj(f"{private_dir}/libprivate.so", "")
+        self.obj(
+            "private-consumer.so",
+            "1 libprivate.so\n",
+            search_path=f"/opt/datadog-agent/embedded/lib/{private_dir}:/usr/lib:/lib",
+        )
+        imports = "1 libxslt.so.1\n2 libexslt.so.0\n3 libxml2.so.16\n"
+        # Exercise long loader paths too: AIX awk rejects long -v arguments.
+        search_path = "/opt/freeware/lib:/usr/lib:/lib:" + ":".join(["/build-only"] * 40)
+        self.obj("etree.so", imports + "4 libprivate.so\n", search_path=search_path)
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        errors = [line for line in output.splitlines() if line.startswith("ERROR:")]
+        self.assertEqual(len(errors), 1, output)
+        self.assertIn("etree.so imports libprivate.so", errors[0])
+
+        # The same private library is reachable by the consumer that declares
+        # its directory in index 0; normal embedded imports use wrapper LIBPATH.
+        self.obj("etree.so", imports)
         code, output = self.run_check()
         self.assertEqual(code, 0, output)
 
@@ -107,7 +140,7 @@ exit 0
     def test_dump_failure_cannot_be_hidden_by_other_objects(self):
         self.obj("good.so", "")
         bad = self.obj("bad.so", "")
-        Path(f"{bad}.fail").touch()
+        self.fixture(bad, "fail").touch()
         code, output = self.run_check()
         self.assertNotEqual(code, 0, output)
         self.assertIn("bad.so", output)

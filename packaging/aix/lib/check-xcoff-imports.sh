@@ -4,8 +4,9 @@
 #
 # Usage: check-xcoff-imports.sh PKG_ROOT SCAN_DIR...
 #
-#   PKG_ROOT  root of the package tree (e.g. $STAGING/opt/datadog-agent). A
-#             bare-name import is satisfied by any file of that name under it.
+#   PKG_ROOT  root of the package tree (e.g. $STAGING/opt/datadog-agent).
+#             Package imports must be reachable through agent-wrapper.sh's
+#             LIBPATH or the importing object's index-0 search path.
 #   SCAN_DIR  directories whose *.a, *.so and *.so.* files are checked.
 #
 # For every import entry in the loader section (`dump -X64 -H`), except
@@ -31,7 +32,7 @@ if [ $# -lt 2 ]; then
     printf 'Usage: %s PKG_ROOT SCAN_DIR...\n' "$0" >&2
     exit 2
 fi
-PKG_ROOT=$1
+PKG_ROOT=$(cd "$1" && pwd)
 shift
 
 # Base AIX has no mktemp.
@@ -40,11 +41,16 @@ umask 077
 mkdir "$_tmp"
 trap 'rm -rf "$_tmp"' EXIT
 
-# Basenames of every file and symlink in the package.
-find "$PKG_ROOT" \( -type f -o -type l \) > "$_tmp/package-files"
-sed 's|.*/||' "$_tmp/package-files" | sort -u > "$_tmp/shipped"
+# Read the wrapper's literal search paths without evaluating shell code or
+# inheriting the build host's LIBPATH. Host Toolbox libraries do not count.
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+WRAPPER_LIBPATH=$(sed -n 's/^export LIBPATH=\([^$]*\).*/\1/p' "$SCRIPT_DIR/../agent-wrapper.sh")
+if [ -z "$WRAPPER_LIBPATH" ]; then
+    printf 'ERROR: could not read agent-wrapper.sh library search paths\n' >&2
+    exit 1
+fi
 
-# One line per import entry: OBJECT|INDEX|PATH|BASE|MEMBER
+# One line per import entry: OBJECT|INDEX|PATH|BASE|MEMBER|SEARCH_PATH
 # dump prints a "<file>:" or "<file>[<member>]:" header per object, then an
 # "Import File Strings" table with columns INDEX PATH BASE MEMBER; PATH and
 # MEMBER may be empty. A PATH always contains "/", a BASE never does.
@@ -60,12 +66,13 @@ while IFS= read -r _f; do
     fi
 done < "$_tmp/sorted-files"
 awk '
-    /^\/.*:$/                       { obj = substr($0, 1, length($0) - 1); inimp = 0; next }
+    /^\/.*:$/                       { obj = substr($0, 1, length($0) - 1); inimp = 0; search = ""; next }
     /\*\*\*Import File Strings\*\*\*/ { inimp = 1; next }
     inimp && $1 == "INDEX"          { next }
     inimp && $1 ~ /^[0-9]+$/ {
         if (NF >= 2 && $2 ~ /\//) { p = $2; b = $3; m = $4 } else { p = ""; b = $2; m = $3 }
-        print obj "|" $1 "|" p "|" b "|" m
+        if ($1 == "0") search = p
+        print obj "|" $1 "|" p "|" b "|" m "|" search
         next
     }
     inimp && NF > 0                 { inimp = 0 }
@@ -87,28 +94,31 @@ member_in() {
     return 1
 }
 
-# resolves BASE MEMBER — true if a shipped or base AIX file satisfies the import
+# resolves BASE MEMBER SEARCH_PATH — check only runtime-reachable directories.
+# Final install paths are mapped into PKG_ROOT for inspection of a staged tree;
+# build-only paths and arbitrary host directories cannot satisfy an import.
 resolves() {
     _base=$1; _member=$2
-    : > "$_tmp/candidates"
-    if grep -qxF "$_base" "$_tmp/shipped"; then
-        find "$PKG_ROOT" -name "$_base" \( -type f -o -type l \) > "$_tmp/candidates"
-    fi
-    for _d in /usr/lib /lib; do
-        if [ ! -f "$_d/$_base" ]; then
-            continue
-        fi
-        case $(ls -ld "$_d/$_base") in
-            *"-> "*opt/freeware/*) continue ;;
+    printf '%s\n' "$WRAPPER_LIBPATH:$3:/usr/lib:/lib" | tr ':' '\n' > "$_tmp/search-dirs"
+    while IFS= read -r _d; do
+        case "$_d" in
+            /opt/datadog-agent|/opt/datadog-agent/*) _c="$PKG_ROOT${_d#/opt/datadog-agent}/$_base" ;;
+            /usr/lib|/lib)
+                _c="$_d/$_base"
+                if [ ! -f "$_c" ]; then
+                    continue
+                fi
+                case $(ls -ld "$_c" 2>/dev/null) in
+                    *"-> "*opt/freeware/*) continue ;;
+                esac
+                ;;
+            *) continue ;;
         esac
-        printf '%s\n' "$_d/$_base" >> "$_tmp/candidates"
-    done
-    while IFS= read -r _c; do
         # A dangling symlink in the package cannot satisfy an import.
         if [ -f "$_c" ] && { [ -z "$_member" ] || member_in "$_c" "$_member"; }; then
             return 0
         fi
-    done < "$_tmp/candidates"
+    done < "$_tmp/search-dirs"
     return 1
 }
 
@@ -116,25 +126,29 @@ _fail=0
 
 # Stored paths
 awk -F'|' '$2 != "0" && $3 != "" { print }' "$_tmp/imports" > "$_tmp/stored"
-while IFS='|' read -r _obj _idx _path _base _member; do
+while IFS='|' read -r _obj _idx _path _base _member _search; do
     printf 'ERROR: %s imports %s/%s%s by stored path; the loader ignores LIBPATH for it\n' \
         "$_obj" "$_path" "$_base" "${_member:+($_member)}" >&2
     _fail=1
 done < "$_tmp/stored"
 
 # Bare names. "." and ".." are the loading module and the main program.
-awk -F'|' '$2 != "0" && $3 == "" && $4 != "." && $4 != ".." { print $4 "|" $5 }' "$_tmp/imports" \
+# Keep search paths distinct: one object's private path cannot resolve
+# another object's import. Group identical paths to avoid repeated ar calls.
+awk -F'|' '$2 != "0" && $3 == "" && $4 != "." && $4 != ".." { print $4 "|" $5 "|" $6 }' "$_tmp/imports" \
     | sort -u > "$_tmp/bare"
-while IFS='|' read -r _base _member; do
+while IFS='|' read -r _base _member _search; do
     case " $ALLOWED_MISSING " in
         *" $_base "*) continue ;;
     esac
-    if resolves "$_base" "$_member"; then
+    if resolves "$_base" "$_member" "$_search"; then
         continue
     fi
-    awk -F'|' -v b="$_base" -v m="$_member" '$3 == "" && $4 == b && $5 == m { print $1 }' "$_tmp/imports" \
+    # AIX awk limits -v string arguments to 399 bytes; loader paths can be longer.
+    XCOFF_SEARCH="$_search" awk -F'|' -v b="$_base" -v m="$_member" \
+        '$2 != "0" && $3 == "" && $4 == b && $5 == m && $6 == ENVIRON["XCOFF_SEARCH"] { print $1 }' "$_tmp/imports" \
         | sort -u | while IFS= read -r _obj; do
-            printf 'ERROR: %s imports %s%s, which neither the package nor base AIX provides\n' \
+            printf 'ERROR: %s imports %s%s, which neither the package nor base AIX provides on its runtime search path\n' \
                 "$_obj" "$_base" "${_member:+($_member)}" >&2
         done
     _fail=1
