@@ -10,7 +10,7 @@ require (
 
 require (
 	cloud.google.com/go/auth v0.24.1 // indirect
-	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0 // indirect
+	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1 // indirect
 	github.com/aws/aws-sdk-go-v2 v1.49.0 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.26 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7 // indirect
@@ -32,7 +32,7 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/api v0.317.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	k8s.io/client-go v0.37.3 // indirect
+	k8s.io/client-go v0.37.4 // indirect
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
 )
 

@@ -199,9 +199,7 @@ func (e *LogPatternExtractor) ProcessLog(log observerdef.LogView) observerdef.Lo
 }
 
 func (e *LogPatternExtractor) processLogWithGroup(log observerdef.LogView, groupKey TagGroupByKey) observerdef.LogMetricsExtractorOutput {
-	if e.telemetry != nil {
-		defer func() { e.telemetry.setLogPatternCount(e.activePatternCount) }()
-	}
+	prevCount := e.activePatternCount
 
 	logUnixSec := log.GetTimestampUnixMilli() / 1000
 	if logUnixSec == 0 {
@@ -230,10 +228,16 @@ func (e *LogPatternExtractor) processLogWithGroup(log observerdef.LogView, group
 		e.activePatternCount -= len(evicted)
 	}
 	if !ok {
+		if e.telemetry != nil && e.activePatternCount != prevCount {
+			e.telemetry.setLogPatternCount(e.activePatternCount)
+		}
 		return result
 	}
 	if cluster.Count == 1 {
 		e.activePatternCount++
+	}
+	if e.telemetry != nil && e.activePatternCount != prevCount {
+		e.telemetry.setLogPatternCount(e.activePatternCount)
 	}
 	// Not enough patterns yet, don't emit metric
 	// The active-pattern gauge includes patterns below this emission threshold.

@@ -33,7 +33,10 @@ import (
 // defaultMapper is the default implementation of the mapper interface.
 // It provides the standard mapping logic for converting OTLP metrics to Datadog format.
 type defaultMapper struct {
-	prevPts       *ttlCache
+	histPts       *ttlCache
+	bucketPts     *ttlCache
+	summaryPts    *ttlCache
+	expHistPts    *ttlCache
 	logger        *zap.Logger
 	cfg           translatorConfig
 	warnedMetrics sync.Map
@@ -43,9 +46,12 @@ type defaultMapper struct {
 // defaultMapper implements mapper and uses Consumer which includes both sketch and histogram interfaces.
 func newDefaultMapper(prevPts *ttlCache, logger *zap.Logger, cfg translatorConfig) mapper {
 	return &defaultMapper{
-		prevPts: prevPts,
-		logger:  logger,
-		cfg:     cfg,
+		histPts:    prevPts.withNamespace(histogramNamespace),
+		bucketPts:  prevPts.withNamespace(histogramBucketNamespace),
+		summaryPts: prevPts.withNamespace(summaryNamespace),
+		expHistPts: prevPts.withNamespace(exponentialHistogramNamespace),
+		logger:     logger,
+		cfg:        cfg,
 	}
 }
 
@@ -100,7 +106,7 @@ func (m *defaultMapper) MapHistogramMetrics(
 		countDims := pointDims.WithSuffix("count").WithoutUnit()
 		if delta {
 			histInfo.count = p.Count()
-		} else if dx, ok := m.prevPts.Diff(countDims, startTs, ts, float64(p.Count())); ok && dx >= 0 {
+		} else if dx, ok := m.histPts.Diff(countDims, startTs, ts, float64(p.Count())); ok && dx >= 0 {
 			histInfo.count = uint64(dx)
 		} else {
 			// A count going down is a reset, and leaves no delta to report.
@@ -111,7 +117,7 @@ func (m *defaultMapper) MapHistogramMetrics(
 		if !isSkippable(m.logger, sumDims.name, p.Sum()) {
 			if delta {
 				histInfo.sum = p.Sum()
-			} else if dx, ok := m.prevPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
+			} else if dx, ok := m.histPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
 				histInfo.sum = dx
 			} else { // not ok
 				histInfo.ok = false
@@ -122,12 +128,12 @@ func (m *defaultMapper) MapHistogramMetrics(
 
 		minDims := pointDims.WithSuffix("min")
 		if p.HasMin() {
-			histInfo.hasMinFromLastTimeWindow = delta || m.prevPts.PutAndCheckMin(minDims, startTs, ts, p.Min())
+			histInfo.hasMinFromLastTimeWindow = delta || m.histPts.PutAndCheckMin(minDims, startTs, ts, p.Min())
 		}
 
 		maxDims := pointDims.WithSuffix("max")
 		if p.HasMax() {
-			histInfo.hasMaxFromLastTimeWindow = delta || m.prevPts.PutAndCheckMax(maxDims, startTs, ts, p.Max())
+			histInfo.hasMaxFromLastTimeWindow = delta || m.histPts.PutAndCheckMax(maxDims, startTs, ts, p.Max())
 		}
 
 		if m.cfg.SendHistogramAggregations && histInfo.ok {
@@ -189,7 +195,7 @@ func (m *defaultMapper) MapSummaryMetrics(
 			// `.count` counts observations, so we drop the unit.
 			countDims := pointDims.WithSuffix("count").WithoutUnit()
 			val := float64(p.Count())
-			dx, isFirstPoint, shouldDropPoint := m.prevPts.MonotonicDiff(countDims, startTs, ts, val)
+			dx, isFirstPoint, shouldDropPoint := m.summaryPts.MonotonicDiff(countDims, startTs, ts, val)
 			if !shouldDropPoint && !isSkippable(m.logger, countDims.name, dx) {
 				if !isFirstPoint {
 					consumer.ConsumeTimeSeries(ctx, countDims, Count, ts, 0, dx)
@@ -203,7 +209,7 @@ func (m *defaultMapper) MapSummaryMetrics(
 		{
 			sumDims := pointDims.WithSuffix("sum")
 			if !isSkippable(m.logger, sumDims.name, p.Sum()) {
-				if dx, ok := m.prevPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
+				if dx, ok := m.summaryPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
 					consumer.ConsumeTimeSeries(ctx, sumDims, Count, ts, 0, dx)
 				}
 			}
@@ -263,7 +269,7 @@ func (m *defaultMapper) MapExponentialHistogramMetrics(
 		countDims := pointDims.WithSuffix("count").WithoutUnit()
 		if delta {
 			histInfo.count = p.Count()
-		} else if dx, ok := m.prevPts.Diff(countDims, startTs, ts, float64(p.Count())); ok {
+		} else if dx, ok := m.expHistPts.Diff(countDims, startTs, ts, float64(p.Count())); ok {
 			histInfo.count = uint64(dx)
 		} else { // not ok
 			histInfo.ok = false
@@ -273,7 +279,7 @@ func (m *defaultMapper) MapExponentialHistogramMetrics(
 		if !isSkippable(m.logger, sumDims.name, p.Sum()) {
 			if delta {
 				histInfo.sum = p.Sum()
-			} else if dx, ok := m.prevPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
+			} else if dx, ok := m.expHistPts.Diff(sumDims, startTs, ts, p.Sum()); ok {
 				histInfo.sum = dx
 			} else { // not ok
 				histInfo.ok = false
@@ -406,7 +412,7 @@ func (m *defaultMapper) getSketchBuckets(
 		lowerBound, upperBound := getBounds(explicitBounds, j)
 		originalLowerBound, originalUpperBound := lowerBound, upperBound
 
-		// Compute temporary bucketTags to have unique keys in the m.prevPts cache for each bucket
+		// Compute temporary bucketTags to have unique keys in the m.bucketPts cache for each bucket
 		// The bucketTags are computed from the bounds before the InsertInterpolate fix is done,
 		// otherwise in the case where p.MExplicitBounds() has a size of 1 (eg. [0]), the two buckets
 		// would have the same bucketTags (lower_bound:0 and upper_bound:0), resulting in a buggy behavior.
@@ -436,7 +442,7 @@ func (m *defaultMapper) getSketchBuckets(
 		count := float64(bucketCounts.At(j))
 		if !delta {
 			var ok bool
-			if count, ok = m.prevPts.Diff(bucketDims, startTs, ts, count); !ok || count < 0 {
+			if count, ok = m.bucketPts.Diff(bucketDims, startTs, ts, count); !ok || count < 0 {
 				continue
 			}
 		}
@@ -546,7 +552,7 @@ func (m *defaultMapper) getLegacyBuckets(
 		count := float64(p.BucketCounts().At(idx))
 		if delta {
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, count)
-		} else if dx, ok := m.prevPts.Diff(bucketDims, startTs, ts, count); ok {
+		} else if dx, ok := m.bucketPts.Diff(bucketDims, startTs, ts, count); ok {
 			consumer.ConsumeTimeSeries(ctx, bucketDims, Count, ts, 0, dx)
 		}
 	}
