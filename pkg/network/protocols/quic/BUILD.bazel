@@ -56,7 +56,9 @@ dd_agent_go_test(
     name = "quic_test",
     srcs = [
         "fuzz_test.go",
+        "hello_test.go",
         "initial_test.go",
+        "monitor_linux_test.go",
         "tracker_test.go",
     ],
     embed = [":quic"],
@@ -64,5 +66,13 @@ dd_agent_go_test(
     deps = [
         "//pkg/network/protocols/tls",
         "@com_github_stretchr_testify//require",
-    ],
+    ] + select({
+        "@rules_go//go/platform:android": [
+            "//pkg/network/ebpf",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/network/ebpf",
+        ],
+        "//conditions:default": [],
+    }),
 )

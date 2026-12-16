@@ -9,18 +9,25 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
 const (
 	handshakeClientHello uint8 = 1
 	handshakeServerHello uint8 = 2
 
+	extSupportedGroups   = 10
 	extSupportedVersions = 43
 	extKeyShare          = 51
+
+	// maxSupportedGroups is the number of supported_groups entries read, as in the eBPF parser
+	maxSupportedGroups = 16
 )
 
 type clientHello struct {
 	offeredVersions []uint16
+	offeredPQGroups uint8
 }
 
 type serverHello struct {
@@ -64,7 +71,28 @@ func u16list(b []byte) []uint16 {
 	return out
 }
 
-// parseClientHello reads the offered versions from a ClientHello body.
+// offeredPQGroups returns the post-quantum and hybrid groups of a supported_groups extension, as
+// tls.OfferedPQGroup* bits. Only the first maxSupportedGroups entries are read, and a malformed list gives 0.
+func offeredPQGroups(ext []byte) uint8 {
+	if len(ext) < 2 {
+		return 0
+	}
+	length := int(binary.BigEndian.Uint16(ext))
+	if length != len(ext)-2 || length%2 != 0 {
+		return 0
+	}
+	list := ext[2:]
+	if len(list) > maxSupportedGroups*2 {
+		list = list[:maxSupportedGroups*2]
+	}
+	var groups uint8
+	for i := 0; i < len(list); i += 2 {
+		groups |= tls.OfferedPQGroupBit(binary.BigEndian.Uint16(list[i:]))
+	}
+	return groups
+}
+
+// parseClientHello reads the offered versions and post-quantum groups from a ClientHello body.
 func parseClientHello(body []byte) (*clientHello, error) {
 	if len(body) < 35 {
 		return nil, errors.New("client hello too short")
@@ -88,6 +116,7 @@ func parseClientHello(body []byte) (*clientHello, error) {
 	if sv, ok := ext[extSupportedVersions]; ok && len(sv) >= 1 && int(sv[0]) <= len(sv)-1 {
 		ch.offeredVersions = u16list(sv[1 : 1+int(sv[0])])
 	}
+	ch.offeredPQGroups = offeredPQGroups(ext[extSupportedGroups])
 	return ch, nil
 }
 
