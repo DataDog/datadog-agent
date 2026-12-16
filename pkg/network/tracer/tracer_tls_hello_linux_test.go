@@ -1337,6 +1337,14 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			validate: expectAlert(0),
 		},
 		{
+			// A HelloRetryRequest chooses TLS 1.3 but doesn't make the server's records encrypted: it can still refuse
+			// the second ClientHello in plaintext, so its alert right after the HelloRetryRequest is recorded.
+			name:     "TLS13-Alert-Right-After-HelloRetryRequest",
+			run:      exchange(fromClient(tls13Hello), fromServer(helloRetryRequest), fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(tlsAlertHandshakeFailure),
+			counter:  &alertAfterServerHelloCounter,
+		},
+		{
 			// A TLS 1.3 ChangeCipherSpec is for middlebox compatibility, and the alert after it is still plaintext.
 			name: "TLS13-Alert-After-HelloRetryRequest",
 			run: exchange(fromClient(tls13Hello), fromServer(helloRetryRequest), fromServer(changeCipherSpec),

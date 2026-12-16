@@ -406,18 +406,22 @@ __maybe_unused static __always_inline void end_tls_hello_continuation_truncated(
 // resumes if it continues in the next segment. bounds tells where the hello and its record end.
 __maybe_unused static __always_inline tls_hello_status_t parse_tls_hello_segment(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_info_wrapper_t *tls_info, bool is_client_hello, tls_hello_bounds_t *bounds) {
     skb_info_t skb_info = classification_ctx->skb_info;
-    __u16 sport = classification_ctx->tuple.sport;
-    // Zeroed as a whole: old verifiers reject padding left uninitialized in a map value on the stack. The kind,
-    // TLS_CONTINUATION_CLIENT_HELLO, covers both hello types.
+    // The parse fills only the fields of the resume point it stops at, so the rest start at zero.
+    tls_hello_resume_t resume;
+    bpf_memset(&resume, 0, sizeof(resume));
+    tls_hello_status_t status = parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, &resume, bounds);
+    if (resume.mode == TLS_HELLO_RESUME_NONE) {
+        return status;
+    }
+
+    // Built only for a hello that continues, which few do. Zeroed as a whole: old verifiers reject padding left
+    // uninitialized in a map value on the stack. The kind, TLS_CONTINUATION_CLIENT_HELLO, covers both hello types.
     tls_handshake_continuation_t pending;
     bpf_memset(&pending, 0, sizeof(pending));
     pending.started = bpf_ktime_get_ns();
     pending.expected_seq = skb_info.tcp_seq + (skb_info.data_end - skb_info.data_off);
-    pending.sport = sport;
-    tls_hello_status_t status = parse_tls_hello(skb, skb_info.data_off, skb_info.data_end, tls_info, is_client_hello, &pending.resume, bounds);
-    if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {
-        return status;
-    }
+    pending.sport = classification_ctx->tuple.sport;
+    pending.resume = resume;
 
     if (bpf_map_update_elem(&tls_handshake_continuation, normalized_tup, &pending, BPF_ANY) < 0) {
         increment_telemetry_count(tls_continuation_insert_failed);
