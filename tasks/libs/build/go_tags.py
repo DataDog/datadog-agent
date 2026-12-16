@@ -23,6 +23,7 @@ GRAPH_KINDS = f"{GO_RULE_KINDS}|alias"  # keep `alias` out of deps() roots: some
 QUERY = f'kind("{GRAPH_KINDS}", deps(kind("{GO_RULE_KINDS}", //...)))'
 MANIFEST_PATH = "bazel/go_tags/closure_tags.bzl"
 _SCAN_CACHE = "go_tag_scan_cache.json"
+# TODO(DEBUG-6733): Drop the fixture exclusion once fixtures use the Agent's shared dependency graph.
 _FIXTURE_PACKAGE = "pkg/dyninst/testprogs/progs"
 
 _LIBRARY_KINDS = {"go_library", "go_proto_library", "go_source"}
@@ -193,8 +194,6 @@ def build_manifest(nodes: dict[str, dict], scan) -> tuple[list[str], dict[str, l
 
     `scan` maps a source label to its build tags, or None when it can't be read (generated, not yet built).
     Import paths whose closure can't be fully scanned map to None, so the transition keeps all their tags.
-    Different versions sharing an import path also share a manifest entry; propagate their merged requirements
-    back to every dependent until stable, so a parent never drops tags its dependency will retain.
     Raises ValueError when the graph has no main-repository library or a dependency is missing from it, i.e. its
     package failed to load.
     """
@@ -210,10 +209,7 @@ def build_manifest(nodes: dict[str, dict], scan) -> tuple[list[str], dict[str, l
         node = nodes.get(label)
         if node is None:
             raise ValueError(f"{label} is missing from the `bazel query` graph, check the query errors above")
-        known = manifest.get(node["importpath"], set()) if node["kind"] == "go_library" else set()
-        if known is None:
-            return None
-        tags = set(known)
+        tags = set()
         for src in node["srcs"]:
             if src in TAG_FREE_GENERATORS:
                 continue
@@ -230,26 +226,18 @@ def build_manifest(nodes: dict[str, dict], scan) -> tuple[list[str], dict[str, l
 
     manifest: dict[str, set[str] | None] = {}
     main_paths = set()
-    # Merging versions can introduce cycles between import paths. Requirements only grow within the finite
-    # tag universe (or become unknown), so repeated closures converge without recursing over that merged graph.
-    while True:
-        closure.cache_clear()
-        updated: dict[str, set[str] | None] = {}
-        for label, node in nodes.items():
-            if node["kind"] != "go_library" or not node["importpath"]:
-                continue
-            path = node["importpath"]
-            tags = closure(label)
-            known = updated.get(path, set())
-            updated[path] = None if tags is None or known is None else known | tags
-            if _is_main_repo(label):
-                main_paths.add(path)
-        # The transition treats omitted import paths as tag-free, so an incomplete graph must not be written.
-        if not main_paths:
-            raise ValueError("`bazel query` returned no main-repository go_library, check the query errors above")
-        if updated == manifest:
-            break
-        manifest = updated
+    for label, node in nodes.items():
+        if node["kind"] != "go_library" or not node["importpath"]:
+            continue
+        path = node["importpath"]
+        tags = closure(label)
+        known = manifest.get(path, set())
+        manifest[path] = None if tags is None or known is None else known | tags
+        if _is_main_repo(label):
+            main_paths.add(path)
+    # The transition treats omitted import paths as tag-free, so an incomplete graph must not be written.
+    if not main_paths:
+        raise ValueError("`bazel query` returned no main-repository go_library, check the query errors above")
     return sorted(universe), {
         path: None if tags is None else sorted(tags) for path, tags in manifest.items() if tags != set()
     }

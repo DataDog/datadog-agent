@@ -86,45 +86,6 @@ class TestBuildManifest(unittest.TestCase):
         self.assertEqual(universe, ["docker"])
         self.assertEqual(manifest, {"ex/a": ["docker"], "ex/b": ["docker"]})
 
-    def test_multiple_versions_propagate_merged_tags_to_dependents(self):
-        _, manifest = self._manifest(
-            [
-                _rule("//cmd:bin", "go_binary", gotags=["docker"]),
-                _rule("//a:a", "go_library", importpath="ex/a", deps=["@@new//b:b"]),
-                _rule("@@new//b:b", "go_library", importpath="ex/b"),
-                _rule("@@old//b:b", "go_library", importpath="ex/b", srcs=["@@old//b:b.go"]),
-            ],
-            {"@@old//b:b.go": {"docker"}},
-        )
-        self.assertEqual(manifest, {"ex/a": ["docker"], "ex/b": ["docker"]})
-
-    def test_multiple_versions_propagate_unknown_sources_to_dependents(self):
-        _, manifest = self._manifest(
-            [
-                _rule("//cmd:bin", "go_binary", gotags=["docker"]),
-                _rule("//a:a", "go_library", importpath="ex/a", deps=["@@new//b:b"]),
-                _rule("@@new//b:b", "go_library", importpath="ex/b"),
-                _rule("@@old//b:b", "go_library", importpath="ex/b", srcs=["@@old//b:generated.go"]),
-            ],
-            {},
-        )
-        self.assertEqual(manifest, {"ex/a": None, "ex/b": None})
-
-    def test_multiple_versions_with_opposing_dependencies_converge(self):
-        # Neither version has an import cycle, but merging their import paths does.
-        _, manifest = self._manifest(
-            [
-                _rule("//cmd:bin", "go_binary", gotags=["docker"]),
-                _rule("//a:a", "go_library", importpath="ex/a", deps=["@@new//b:b"]),
-                _rule("@@new//b:b", "go_library", importpath="ex/b", deps=["@@new//c:c"]),
-                _rule("@@new//c:c", "go_library", importpath="ex/c"),
-                _rule("@@old//c:c", "go_library", importpath="ex/c", deps=["@@old//b:b"]),
-                _rule("@@old//b:b", "go_library", importpath="ex/b", srcs=["@@old//b:b.go"]),
-            ],
-            {"@@old//b:b.go": {"docker"}},
-        )
-        self.assertEqual(manifest, {"ex/a": ["docker"], "ex/b": ["docker"], "ex/c": ["docker"]})
-
     def test_external_roots_do_not_extend_universe(self):
         universe, _ = self._manifest(
             [_rule("@@ext//cmd:bin", "go_binary", gotags=["docker"]), _rule("//a:a", "go_library", importpath="ex/a")],
@@ -230,11 +191,10 @@ class TestAgentGraph(unittest.TestCase):
             )
         )
         sources = {"@@old//b:b.go": {"serverless", "grpcnotrace"}}
-        # Negative control: including the fixture graph retains tags on both Agent packages.
+        # Negative control: including the fixture graph pollutes the shared import-path entry.
         self.assertEqual(
             go_tags.build_manifest(nodes, sources.get)[1],
             {
-                "ex/a": ["grpcnotrace", "serverless"],
                 "ex/b": ["grpcnotrace", "serverless"],
                 "ex/helper": ["grpcnotrace", "serverless"],
             },

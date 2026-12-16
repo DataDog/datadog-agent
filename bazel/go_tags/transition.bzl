@@ -29,6 +29,7 @@ def _go_library_tags_transition_impl(settings, attr):
     original = settings[_ORIGINAL_TAGS]
     unchanged = {_TAGS: tags, _ORIGINAL_TAGS: original}
 
+    # TODO(DEBUG-6733): Drop this exception once fixtures use the Agent's shared dependency graph.
     # Fixture-only dependencies use older module versions that are deliberately
     # excluded from the Agent's import-path manifest. Keep the fixture's fixed
     # tags throughout that graph, including packages sharing Agent import paths.
