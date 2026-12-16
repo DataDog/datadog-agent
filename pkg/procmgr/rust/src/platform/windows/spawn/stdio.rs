@@ -197,7 +197,6 @@ fn open_append_file(path: &str) -> Result<HANDLE> {
         )
     };
     if h == INVALID_HANDLE_VALUE || h.is_null() {
-        // Typed, so `is_stalled_open` can see a timeout kind.
         let error = std::io::Error::last_os_error();
         return Err(anyhow::Error::new(error).context(format!("CreateFileW({path}) failed")));
     }
@@ -284,6 +283,7 @@ fn duplicate_inheritable_handle(source: HANDLE) -> Result<HANDLE> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, mpsc};
     use windows_sys::Win32::System::Console::STD_OUTPUT_HANDLE;
 
@@ -296,10 +296,13 @@ mod tests {
 
     /// Released by the stall test. An opener is a plain function, so this is a static.
     static OPEN_RELEASE: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    /// Set by the stalled opener, so the stall test can tell that the opener actually ran.
+    static OPENER_STARTED: AtomicBool = AtomicBool::new(false);
 
     #[test]
     fn a_stalled_stdio_open_falls_back_to_inherit() {
         fn stalled_open(_: &str, _: &str, _: SpawnCredential) -> Result<MappedStdioHandle> {
+            OPENER_STARTED.store(true, Ordering::SeqCst);
             let release = OPEN_RELEASE.lock().unwrap().take().unwrap();
             let _ = release.recv();
             bail!("opener returned after the deadline")
@@ -312,6 +315,10 @@ mod tests {
         assert!(
             matches!(timed_out, Ok(None)),
             "a stalled open falls back to inherit"
+        );
+        assert!(
+            OPENER_STARTED.load(Ordering::SeqCst),
+            "the stall test must run the opener, or it proves nothing about the deadline"
         );
 
         let refused = open_log_file("test-proc", path, &credential, |_, _, _| {
