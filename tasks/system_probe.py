@@ -1375,7 +1375,7 @@ def save_test_dockers(ctx, output_dir, arch, use_crane=False):
         output_path = image.translate(str.maketrans('', '', string.punctuation))
         output_file = f"{os.path.join(output_dir, output_path)}.tar"
         if use_crane:
-            ctx.run(f"crane pull --platform linux/{crane_arch} {image} {output_file}")
+            bazel("run", "//:crane", "--", "pull", "--platform", f"linux/{crane_arch}", image, output_file)
         else:
             ctx.run(f"docker pull --platform linux/{crane_arch} {image}")
             ctx.run(f"docker save {image} > {output_file}")

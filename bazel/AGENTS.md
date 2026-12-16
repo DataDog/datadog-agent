@@ -1135,10 +1135,10 @@ asserting on wall-clock time fail. Prefer waiting on a signal over a fixed durat
 
 **Go test link memory.** Windows race/cgo Go test binaries can exhaust the container or host commit limit during
 external linking (`VirtualAlloc ... errno=1455`).
-Linking tests depending on the Pulumi k8s SDK peaks at 25x to 35x their binary's on-disk footprint, beyond what `GoLink`
-books: tagging those that fail `go_link:enormous` makes `dd_agent_go_test` add the `resources:memory:6144` tag, honored
-locally since Bazel 9.2.0. Prefer that tag over a `resources:memory` entry in `exec_properties`: the latter is also sent
-as a remote execution platform property, and RBE workers that don't advertise it can't be scheduled.
+Linking binaries or tests depending on the Pulumi k8s SDK peaks at 25x to 35x their binary's on-disk footprint, beyond
+the 2048 MB `GoLink` books: tag those that fail `go_link:enormous` to book 6144 MB (`rules_go-link-resource-set.patch`).
+Neither a `resources:memory` tag, which only books test actions, nor an `exec_properties` entry, also sent as a remote
+execution platform property that no RBE worker advertises, reaches `GoLink`.
 
 ## Testing
 
