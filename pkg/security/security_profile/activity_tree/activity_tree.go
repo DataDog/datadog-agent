@@ -1659,9 +1659,9 @@ func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInPro
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
-	refreshed := make(map[uint64]bool)
 	var refreshedImageTags []string
 	if len(filepathsInProcessCache) > 0 {
+		refreshed := make(map[uint64]bool)
 		// A profile is shared by all the tags of an image: the process cache is looked up with the tag of each
 		// seen entry of a node, so map the IDs back to their tags once for the whole tree.
 		imageTags := make(map[uint64]string, len(at.imageTagIDs))
