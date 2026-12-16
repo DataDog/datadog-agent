@@ -37,10 +37,14 @@ typedef struct {
     __u16 chosen_version;
     __u16 cipher_suite;
     __u8  offered_versions;
-    // Description of the first fatal alert seen before a ServerHello, or 0 if none
+    // Description of the first plaintext fatal alert of the handshake, or 0 if none
     __u8  alert_description;
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
+    // Reserved for the DHE prime size of a TLS 1.2 ServerKeyExchange, in 64-bit units (2048 bits is 32)
+    __u8  dhe_prime_size;
+    // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
+    __u8  offered_pq_groups;
 } tls_info_t;
 
 typedef struct {
@@ -49,7 +53,14 @@ typedef struct {
     // Two handshakes share it with a probability of 1 in 2^32. Placed before info to avoid an interior hole.
     __u32 client_random;
     tls_info_t info;
+    // TLS_SIDE_* bits of the sides whose records are encrypted from now on in this handshake: they sent a TLS 1.2
+    // ChangeCipherSpec, or an application data record. Fills tail padding.
+    __u8 encrypted_sides;
 } tls_info_wrapper_t;
+
+// Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
+#define TLS_SIDE_SOURCE      (1 << 0)
+#define TLS_SIDE_DESTINATION (1 << 1)
 
 // What a hello parse resumes in the next segment
 typedef enum {
@@ -159,7 +170,6 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
     // The client_random of the handshake that tls_tags come from
     __u32 tls_client_random;
@@ -238,6 +248,7 @@ typedef struct {
     __u64 tls_hello_extension_limit;
     __u64 tls_hello_malformed;
     __u64 tls_alert_before_server_hello;
+    __u64 tls_alert_after_server_hello;
     __u64 tls_hello_continued;
 } telemetry_t;
 

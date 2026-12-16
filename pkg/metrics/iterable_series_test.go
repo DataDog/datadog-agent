@@ -106,6 +106,7 @@ func TestIterableSeriesSeveralValues(t *testing.T) {
 type testDistribution struct{ name string }
 
 func (d *testDistribution) GetName() string                    { return d.name }
+func (d *testDistribution) GetSource() MetricSource            { return MetricSourceUnknown }
 func (d *testDistribution) WriteTo(_ DistributionWriter) error { return nil }
 
 func TestIterableSketchesDistributions(t *testing.T) {
