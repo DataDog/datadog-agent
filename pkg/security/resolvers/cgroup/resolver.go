@@ -12,8 +12,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
+	"syscall"
 
 	"go.uber.org/atomic"
 
@@ -42,7 +44,44 @@ const (
 	maxhostWorkloadEntries      = 3072
 	maxContainerWorkloadEntries = 3072
 	maxCacheEntries             = 6144
+
+	fallbackFailedReasonStatFailed    = "stat_failed"
+	fallbackFailedReasonNotFound      = "not_found"
+	fallbackFailedReasonNoMountpoint  = "no_mountpoint"
+	fallbackFailedReasonEmptyCGroupID = "empty_cgroup_id"
+	fallbackFailedReasonUnknown       = "unknown"
 )
+
+var fallbackFailedReasons = []string{
+	fallbackFailedReasonStatFailed,
+	fallbackFailedReasonNotFound,
+	fallbackFailedReasonNoMountpoint,
+	fallbackFailedReasonEmptyCGroupID,
+	fallbackFailedReasonUnknown,
+}
+
+func newFallbackFailedCounters() map[string]*atomic.Int64 {
+	counters := make(map[string]*atomic.Int64, len(fallbackFailedReasons))
+	for _, reason := range fallbackFailedReasons {
+		counters[reason] = atomic.NewInt64(0)
+	}
+	return counters
+}
+
+func classifyFallbackError(err error) string {
+	switch {
+	case err == nil:
+		return fallbackFailedReasonEmptyCGroupID
+	case errors.Is(err, utils.ErrStatCGroupPath):
+		return fallbackFailedReasonStatFailed
+	case errors.Is(err, utils.ErrNoCGroupMountpoint):
+		return fallbackFailedReasonNoMountpoint
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, syscall.ESRCH):
+		return fallbackFailedReasonNotFound
+	default:
+		return fallbackFailedReasonUnknown
+	}
+}
 
 // FSInterface defines the interface for CGroupFS operations
 type FSInterface interface {
@@ -75,8 +114,7 @@ type Resolver struct {
 	addedCgroups    atomic.Int64
 	deletedCgroups  atomic.Int64
 	fallbackSucceed atomic.Int64
-	fallbackFailed  atomic.Int64
-	statFailed      atomic.Int64
+	fallbackFailed  map[string]*atomic.Int64
 	remainingPids   atomic.Int64
 }
 
@@ -186,6 +224,7 @@ func NewResolver(statsdClient statsd.ClientInterface, cgroupFS FSInterface, dent
 		cacheEntriesByPID: make(map[uint32]*cgroupModel.CacheEntry),
 		containerCGroups:  make(map[containerutils.ContainerID][]*cgroupModel.CacheEntry),
 		extraPathKeys:     make(map[*cgroupModel.CacheEntry][]uint64),
+		fallbackFailed:    newFallbackFailedCounters(),
 	}
 
 	var err error
@@ -505,9 +544,8 @@ func (cr *Resolver) resolveFromFallback(pid uint32) *cgroupModel.CacheEntry {
 	}
 
 	seclog.Debugf("failed to add pid %d, error on fallback to resolve its cgroup", pid)
-	cr.fallbackFailed.Inc()
-	if errors.Is(err, utils.ErrStatCGroupPath) {
-		cr.statFailed.Inc()
+	if counter, ok := cr.fallbackFailed[classifyFallbackError(err)]; ok {
+		counter.Inc()
 	}
 
 	return nil
@@ -759,14 +797,11 @@ func (cr *Resolver) SendStats() error {
 			return fmt.Errorf("failed to send cgroup_resolver metric: %w", err)
 		}
 	}
-	if count := cr.fallbackFailed.Swap(0); count > 0 {
-		if err := cr.statsdClient.Count(metrics.MetricCGroupResolverFallbackFailed, count, []string{}, 1.0); err != nil {
-			return fmt.Errorf("failed to send cgroup_resolver metric: %w", err)
-		}
-	}
-	if count := cr.statFailed.Swap(0); count > 0 {
-		if err := cr.statsdClient.Count(metrics.MetricCGroupResolverStatFailed, count, []string{}, 1.0); err != nil {
-			return fmt.Errorf("failed to send cgroup_resolver metric: %w", err)
+	for _, reason := range fallbackFailedReasons {
+		if count := cr.fallbackFailed[reason].Swap(0); count > 0 {
+			if err := cr.statsdClient.Count(metrics.MetricCGroupResolverFallbackFailed, count, []string{"reason:" + reason}, 1.0); err != nil {
+				return fmt.Errorf("failed to send cgroup_resolver metric: %w", err)
+			}
 		}
 	}
 	if count := cr.remainingPids.Swap(0); count > 0 {

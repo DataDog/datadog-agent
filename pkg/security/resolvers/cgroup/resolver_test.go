@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -295,44 +296,67 @@ type countRecorder struct {
 	counts map[string]int64
 }
 
-func (r *countRecorder) Count(name string, value int64, _ []string, _ float64) error {
-	r.counts[name] += value
+func (r *countRecorder) Count(name string, value int64, tags []string, _ float64) error {
+	key := strings.Join(append([]string{name}, tags...), ":")
+	r.counts[key] += value
 	return nil
 }
 
-func TestResolvePidCgroupFallback_StatFailedMetric(t *testing.T) {
+func TestResolvePidCgroupFallback_FallbackFailedReasons(t *testing.T) {
 	mockFS := &MockCGroupFS{}
 	recorder := &countRecorder{counts: make(map[string]int64)}
 	resolver, err := NewResolver(recorder, mockFS, nil)
 	require.NoError(t, err)
 
-	mockFS.On("FindCGroupContext", uint32(1234), uint32(1234)).Return(
+	mockFS.On("FindCGroupContext", uint32(1001), uint32(1001)).Return(
 		containerutils.ContainerID(""),
 		utils.CGroupContext{},
 		"",
 		fmt.Errorf("%w: %w", utils.ErrStatCGroupPath, os.ErrNotExist),
 	).Once()
 
-	mockFS.On("FindCGroupContext", uint32(5678), uint32(5678)).Return(
+	mockFS.On("FindCGroupContext", uint32(1002), uint32(1002)).Return(
 		containerutils.ContainerID(""),
 		utils.CGroupContext{},
 		"",
 		os.ErrNotExist,
 	).Once()
 
-	assert.Nil(t, resolver.resolveFromFallback(1234))
-	assert.Equal(t, int64(1), resolver.fallbackFailed.Load())
-	assert.Equal(t, int64(1), resolver.statFailed.Load())
+	mockFS.On("FindCGroupContext", uint32(1003), uint32(1003)).Return(
+		containerutils.ContainerID(""),
+		utils.CGroupContext{},
+		"",
+		utils.ErrNoCGroupMountpoint,
+	).Once()
 
-	assert.Nil(t, resolver.resolveFromFallback(5678))
-	assert.Equal(t, int64(2), resolver.fallbackFailed.Load())
-	assert.Equal(t, int64(1), resolver.statFailed.Load())
+	mockFS.On("FindCGroupContext", uint32(1004), uint32(1004)).Return(
+		containerutils.ContainerID(""),
+		utils.CGroupContext{},
+		"",
+		nil,
+	).Once()
+
+	mockFS.On("FindCGroupContext", uint32(1005), uint32(1005)).Return(
+		containerutils.ContainerID(""),
+		utils.CGroupContext{},
+		"",
+		errors.New("unexpected error"),
+	).Once()
+
+	for _, pid := range []uint32{1001, 1002, 1003, 1004, 1005} {
+		assert.Nil(t, resolver.resolveFromFallback(pid))
+	}
+
+	for _, reason := range fallbackFailedReasons {
+		assert.Equal(t, int64(1), resolver.fallbackFailed[reason].Load(), "reason=%s", reason)
+	}
 
 	require.NoError(t, resolver.SendStats())
-	assert.Equal(t, int64(2), recorder.counts[metrics.MetricCGroupResolverFallbackFailed])
-	assert.Equal(t, int64(1), recorder.counts[metrics.MetricCGroupResolverStatFailed])
-	assert.Zero(t, resolver.fallbackFailed.Load())
-	assert.Zero(t, resolver.statFailed.Load())
+	for _, reason := range fallbackFailedReasons {
+		key := metrics.MetricCGroupResolverFallbackFailed + ":reason:" + reason
+		assert.Equal(t, int64(1), recorder.counts[key], "metric=%s", key)
+		assert.Zero(t, resolver.fallbackFailed[reason].Load(), "reason=%s", reason)
+	}
 
 	mockFS.AssertExpectations(t)
 }
