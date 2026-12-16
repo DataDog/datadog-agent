@@ -25,7 +25,6 @@ const (
 	keyMainBytes   = "main_endpoint_bytes_dropped"
 	keyCopyLogs    = "log_copies_dropped"
 	keyCopyBytes   = "log_copy_bytes_dropped"
-	keyProcessed   = "logs_processed"
 	keySourceCount = "source_count"
 	keyTopSources  = "top_sources"
 	keyReasons     = "reasons"
@@ -66,17 +65,17 @@ type facts struct {
 	MainLogs, MainBytes int64
 	// Copies lost at additional, best-effort or failover endpoints.
 	CopyLogs, CopyBytes int64
-	// Logs the Agent processed since the incident started: the severity denominator.
-	Processed int64
-
-	SourceCount int
-	TopSources  []sourceLoss
+	SourceCount         int
+	TopSources          []sourceLoss
 
 	// Reasons seen, in reasonOrder; topReason lost the most logs.
 	Reasons   []logsmetrics.DropReason
 	TopReason logsmetrics.DropReason
 	// Logs the main endpoint lost, per reason seen there: severity depends on it.
 	MainByReason map[logsmetrics.DropReason]int64
+	// The longest incident at the main endpoint per reason, from its first drop to
+	// its last: severity tells a one-off refusal from a sustained one by it.
+	MainSpanByReason map[logsmetrics.DropReason]time.Duration
 	// Hosts each reason was seen at. Absent or empty when it happened before sending.
 	Endpoints map[logsmetrics.DropReason][]string
 
@@ -85,8 +84,12 @@ type facts struct {
 	LastDropAt time.Time
 }
 
-func summarize(drops []logsmetrics.DroppedLogsSummary, processed int64) facts {
-	f := facts{Processed: processed, Endpoints: map[logsmetrics.DropReason][]string{}, MainByReason: map[logsmetrics.DropReason]int64{}}
+func summarize(drops []logsmetrics.DroppedLogsSummary) facts {
+	f := facts{
+		Endpoints:        map[logsmetrics.DropReason][]string{},
+		MainByReason:     map[logsmetrics.DropReason]int64{},
+		MainSpanByReason: map[logsmetrics.DropReason]time.Duration{},
+	}
 
 	type origin struct{ Source, Service string }
 	bySource := map[origin]int64{}
@@ -109,6 +112,9 @@ func summarize(drops []logsmetrics.DroppedLogsSummary, processed int64) facts {
 		rl.all += d.Logs
 		if d.Target.Main {
 			rl.main += d.Logs
+			if span := d.LastDropAt.Sub(d.StartedAt); span > f.MainSpanByReason[d.Reason] {
+				f.MainSpanByReason[d.Reason] = span
+			}
 		}
 		byReason[d.Reason] = rl
 		if d.Target.Host != "" {
@@ -190,12 +196,13 @@ func parseFacts(ctx map[string]string) facts {
 		MainBytes:    max(raw.MainBytes, 0),
 		CopyLogs:     max(raw.CopyLogs, 0),
 		CopyBytes:    max(raw.CopyBytes, 0),
-		Processed:    max(raw.Processed, 0),
 		SourceCount:  max(raw.SourceCount, 0),
 		Endpoints:    map[logsmetrics.DropReason][]string{},
 		MainByReason: map[logsmetrics.DropReason]int64{},
 		StartedAt:    raw.StartedAt,
 		LastDropAt:   raw.LastDropAt,
+
+		MainSpanByReason: map[logsmetrics.DropReason]time.Duration{},
 	}
 	for _, s := range raw.TopSources[:min(len(raw.TopSources), maxTopSources)] {
 		f.TopSources = append(f.TopSources, sourceLoss{
@@ -212,6 +219,9 @@ func parseFacts(ctx map[string]string) facts {
 		f.Reasons = append(f.Reasons, r)
 		if main := raw.MainByReason[r]; main > 0 {
 			f.MainByReason[r] = main
+			if span := raw.MainSpanByReason[r]; span > 0 {
+				f.MainSpanByReason[r] = span
+			}
 		}
 		for _, h := range raw.Endpoints[r][:min(len(raw.Endpoints[r]), maxEndpoints)] {
 			f.Endpoints[r] = append(f.Endpoints[r], logsissue.SanitizeTo(h, maxHostLen))

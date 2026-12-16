@@ -6,6 +6,7 @@
 package droppedlogs
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,4 +85,64 @@ func TestTargetMain(t *testing.T) {
 	assert.False(t, Target("a", true, 0, true).Main, "failover")
 	assert.Equal(t, "a", Target("a", true, 0, false).Host)
 	assert.Equal(t, metrics.DropTarget{Main: true}, BeforeSending)
+}
+
+// payloadOf builds a payload of lines spread evenly over origins.
+func payloadOf(origins, lines int) *message.Payload {
+	cfgs := make([]*config.LogsConfig, origins)
+	for i := range cfgs {
+		cfgs[i] = &config.LogsConfig{Source: fmt.Sprintf("source-%d", i), Service: "svc"}
+	}
+	metas := make([]*message.MessageMetadata, lines)
+	for i := range metas {
+		metas[i] = meta(cfgs[i%origins], 512)
+	}
+	return &message.Payload{MessageMetas: metas}
+}
+
+// The drop path for one payload, as a 403 or buffer-full storm hits it: attribute
+// every line to its origin, then record once. ns/line is the cost per dropped log.
+func BenchmarkRecordPayload(b *testing.B) {
+	for _, bc := range []struct{ origins, lines int }{{1, 100}, {8, 100}, {1, 1000}} {
+		payload := payloadOf(bc.origins, bc.lines)
+		b.Run(fmt.Sprintf("origins=%d/lines=%d", bc.origins, bc.lines), func(b *testing.B) {
+			metrics.ResetDroppedLogsForTest()
+			b.Cleanup(metrics.ResetDroppedLogsForTest)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				RecordPayload(payload, metrics.DropReasonAuth, testTarget)
+			}
+			b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*bc.lines), "ns/line")
+		})
+	}
+
+	b.Run("origins=8/lines=100/parallel", func(b *testing.B) {
+		metrics.ResetDroppedLogsForTest()
+		b.Cleanup(metrics.ResetDroppedLogsForTest)
+		payload := payloadOf(8, 100)
+		b.ReportAllocs()
+		b.ResetTimer()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				RecordPayload(payload, metrics.DropReasonBufferFull, testTarget)
+			}
+		})
+	})
+
+	// Event platform payloads (DBM, NDM, ...) carry no Origin and must cost nothing.
+	b.Run("event-platform/lines=100", func(b *testing.B) {
+		metrics.ResetDroppedLogsForTest()
+		b.Cleanup(metrics.ResetDroppedLogsForTest)
+		metas := make([]*message.MessageMetadata, 100)
+		for i := range metas {
+			metas[i] = &message.MessageMetadata{RawDataLen: 512}
+		}
+		payload := &message.Payload{MessageMetas: metas}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			RecordPayload(payload, metrics.DropReasonAuth, testTarget)
+		}
+	})
 }

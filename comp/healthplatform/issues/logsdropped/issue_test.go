@@ -25,7 +25,6 @@ func authOutage() facts {
 	return facts{
 		MainLogs:    12400,
 		MainBytes:   38 << 20,
-		Processed:   12400,
 		StartedAt:   lastDrop.Add(-2 * time.Hour),
 		SourceCount: 2,
 		TopSources:  []sourceLoss{{"nginx", "web", 12000}, {"redis", "cache", 400}},
@@ -34,7 +33,8 @@ func authOutage() facts {
 		Endpoints:   map[logsmetrics.DropReason][]string{logsmetrics.DropReasonAuth: {intake}},
 		LastDropAt:  lastDrop,
 
-		MainByReason: map[logsmetrics.DropReason]int64{logsmetrics.DropReasonAuth: 12400},
+		MainByReason:     map[logsmetrics.DropReason]int64{logsmetrics.DropReasonAuth: 12400},
+		MainSpanByReason: map[logsmetrics.DropReason]time.Duration{logsmetrics.DropReasonAuth: 2 * time.Hour},
 	}
 }
 
@@ -90,10 +90,11 @@ func TestBuildIssue_MainEndpointAuthRejection(t *testing.T) {
 	issue := build(t, authOutage())
 
 	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, issue.Severity)
-	assert.Equal(t, "Dropped 12,400 logs (40 MB) from 2 sources", issue.Title)
+	assert.Equal(t, "Dropped 12,400 logs (40 MB) from 2 sources: API key rejected or missing (HTTP 401/403)", issue.Title)
 	assert.Contains(t, issue.Description, "Since 2026-11-12 08:00 UTC, logs from 2 sources were read by the Agent but never delivered because the intake rejected the API key")
 	assert.Contains(t, issue.Description, "Most affected: nginx/web: 12,000, redis/cache: 400.")
-	assert.Contains(t, issue.Description, "lost 100% of the 12,400 logs the Agent processed since then")
+	assert.NotContains(t, issue.Description, "%", "severity ignores the share lost, so the description doesn't state it")
+	assert.NotContains(t, issue.Extra.GetFields(), "logs_processed", "nothing counts processed logs any more")
 	assert.Equal(t, "Lost 12,400 logs from nginx/web and redis/cache: the intake rejected the API key, or the Agent had none (HTTP 401/403).",
 		issue.Extra.GetFields()["impact"].GetStringValue())
 	assert.Contains(t, issue.Tags, "auth")
@@ -109,7 +110,6 @@ func TestBuildIssue_CopiesOnlyIsMedium(t *testing.T) {
 	f := facts{
 		CopyLogs:    10,
 		CopyBytes:   1000,
-		Processed:   1000,
 		SourceCount: 1,
 		TopSources:  []sourceLoss{{"nginx", "web", 10}},
 		Reasons:     []logsmetrics.DropReason{logsmetrics.DropReasonBufferFull},
@@ -119,7 +119,7 @@ func TestBuildIssue_CopiesOnlyIsMedium(t *testing.T) {
 	issue := build(t, f)
 
 	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.Severity)
-	assert.Equal(t, `Dropped 10 log copies (1.0 kB) from source "nginx" (service "web")`, issue.Title)
+	assert.Equal(t, `Dropped 10 logs bound for an additional endpoint (1.0 kB) from source "nginx" (service "web"): Endpoint fell behind (buffer full)`, issue.Title)
 	assert.Contains(t, issue.Description, "only copies bound for other endpoints were lost")
 	assert.True(t, strings.HasSuffix(issue.Extra.GetFields()["impact"].GetStringValue(), "The main endpoint was not affected."))
 }
@@ -145,6 +145,7 @@ func TestBuildIssue_EveryReasonHasPhraseAndStep(t *testing.T) {
 	seen := map[string]bool{}
 	for i, r := range reasonOrder {
 		assert.NotEmpty(t, reasonPhrases[r], r)
+		assert.NotEmpty(t, reasonLabels[r], r)
 		assert.False(t, seen[steps[i+2]], "%s duplicates another reason's step", r)
 		seen[steps[i+2]] = true
 		assert.Contains(t, issue.Tags, string(r))
@@ -159,8 +160,8 @@ type drop struct {
 }
 
 // lossFacts builds the facts the check would hand over for these drops.
-func lossFacts(processed int64, drops ...drop) facts {
-	f := facts{Processed: processed, SourceCount: 1, MainByReason: map[logsmetrics.DropReason]int64{}}
+func lossFacts(drops ...drop) facts {
+	f := facts{SourceCount: 1, MainByReason: map[logsmetrics.DropReason]int64{}}
 	for _, d := range drops {
 		if d.main {
 			f.MainLogs += d.logs
@@ -175,57 +176,70 @@ func lossFacts(processed int64, drops ...drop) facts {
 	return f
 }
 
+// lasting marks every reason the main endpoint lost logs to as refused for span.
+func lasting(f facts, span time.Duration) facts {
+	f.MainSpanByReason = map[logsmetrics.DropReason]time.Duration{}
+	for r := range f.MainByReason {
+		f.MainSpanByReason[r] = span
+	}
+	return f
+}
+
 func TestBuildIssue_SeverityByReason(t *testing.T) {
 	const (
 		high   = healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
 		medium = healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM
 	)
-	// Broken at the main endpoint, from one log in a million; Warning anywhere else.
-	want := map[logsmetrics.DropReason]healthplatform.IssueSeverity{
-		logsmetrics.DropReasonAuth:         high,
-		logsmetrics.DropReasonTooLarge:     high,
-		logsmetrics.DropReasonMalformed:    high,
-		logsmetrics.DropReasonBufferFull:   medium,
-		logsmetrics.DropReasonSendFailed:   medium,
-		logsmetrics.DropReasonEncodeFailed: medium,
+	// At the main endpoint: a rejected key is Broken from the first drop, a 400 or
+	// 413 only once the refusal has lasted sustainedRefusal. Warning anywhere else.
+	want := map[logsmetrics.DropReason]struct{ oneOff, sustained healthplatform.IssueSeverity }{
+		logsmetrics.DropReasonAuth:         {high, high},
+		logsmetrics.DropReasonTooLarge:     {medium, high},
+		logsmetrics.DropReasonMalformed:    {medium, high},
+		logsmetrics.DropReasonBufferFull:   {medium, medium},
+		logsmetrics.DropReasonSendFailed:   {medium, medium},
+		logsmetrics.DropReasonEncodeFailed: {medium, medium},
 	}
 	require.Len(t, want, len(reasonOrder), "every reason has a severity case")
 	for _, r := range reasonOrder {
-		t.Run(string(r)+" main", func(t *testing.T) {
-			assert.Equal(t, want[r], build(t, lossFacts(1_000_000, drop{r, true, 1})).Severity)
+		t.Run(string(r)+" main, one-off", func(t *testing.T) {
+			assert.Equal(t, want[r].oneOff, build(t, lossFacts(drop{r, true, 1})).Severity)
 		})
-		t.Run(string(r)+" main, all logs", func(t *testing.T) {
-			assert.Equal(t, want[r], build(t, lossFacts(1000, drop{r, true, 1000})).Severity, "volume never changes severity")
+		t.Run(string(r)+" main, just short of sustained", func(t *testing.T) {
+			assert.Equal(t, want[r].oneOff, build(t, lasting(lossFacts(drop{r, true, 1000}), sustainedRefusal-time.Second)).Severity,
+				"volume never changes severity")
 		})
-		t.Run(string(r)+" main, processed unknown", func(t *testing.T) {
-			assert.Equal(t, want[r], build(t, lossFacts(0, drop{r, true, 1})).Severity)
+		t.Run(string(r)+" main, sustained", func(t *testing.T) {
+			assert.Equal(t, want[r].sustained, build(t, lasting(lossFacts(drop{r, true, 1}), sustainedRefusal)).Severity)
 		})
-		t.Run(string(r)+" additional", func(t *testing.T) {
-			assert.Equal(t, medium, build(t, lossFacts(1000, drop{r, false, 1000})).Severity)
+		t.Run(string(r)+" additional, sustained", func(t *testing.T) {
+			assert.Equal(t, medium, build(t, lasting(lossFacts(drop{r, false, 1000}), time.Hour)).Severity)
 		})
 	}
 
 	for name, tc := range map[string]struct {
 		drops []drop
+		span  time.Duration
 		want  healthplatform.IssueSeverity
 	}{
-		"auth wins over congestion":    {[]drop{{logsmetrics.DropReasonBufferFull, true, 990}, {logsmetrics.DropReasonAuth, true, 1}}, high},
-		"one bad request wins":         {[]drop{{logsmetrics.DropReasonEncodeFailed, true, 500}, {logsmetrics.DropReasonMalformed, true, 1}}, high},
-		"warnings only stay a warning": {[]drop{{logsmetrics.DropReasonBufferFull, true, 500}, {logsmetrics.DropReasonSendFailed, true, 400}, {logsmetrics.DropReasonEncodeFailed, true, 100}}, medium},
-		"broken reason on a copy only": {[]drop{{logsmetrics.DropReasonBufferFull, true, 500}, {logsmetrics.DropReasonAuth, false, 500}}, medium},
+		"auth wins over congestion":           {[]drop{{logsmetrics.DropReasonBufferFull, true, 990}, {logsmetrics.DropReasonAuth, true, 1}}, 0, high},
+		"one-off bad request stays a warning": {[]drop{{logsmetrics.DropReasonEncodeFailed, true, 500}, {logsmetrics.DropReasonMalformed, true, 1}}, 0, medium},
+		"sustained bad request wins":          {[]drop{{logsmetrics.DropReasonEncodeFailed, true, 500}, {logsmetrics.DropReasonMalformed, true, 1}}, 10 * time.Minute, high},
+		"warnings only stay a warning":        {[]drop{{logsmetrics.DropReasonBufferFull, true, 500}, {logsmetrics.DropReasonSendFailed, true, 400}, {logsmetrics.DropReasonEncodeFailed, true, 100}}, time.Hour, medium},
+		"broken reason on a copy only":        {[]drop{{logsmetrics.DropReasonBufferFull, true, 500}, {logsmetrics.DropReasonAuth, false, 500}}, time.Hour, medium},
 	} {
 		t.Run("mixed: "+name, func(t *testing.T) {
-			assert.Equal(t, tc.want, build(t, lossFacts(1000, tc.drops...)).Severity)
+			assert.Equal(t, tc.want, build(t, lasting(lossFacts(tc.drops...), tc.span)).Severity)
 		})
 	}
 }
 
-func TestFormatRatio(t *testing.T) {
-	assert.Equal(t, "0%", formatRatio(0))
-	assert.Equal(t, "less than 0.01%", formatRatio(0.00001))
-	assert.Equal(t, "0.25%", formatRatio(0.0025))
-	assert.Equal(t, "2.5%", formatRatio(0.025))
-	assert.Equal(t, "25%", formatRatio(0.25))
+// A 413 that lasts only on a copy, or lasted on another reason, does not make the
+// main endpoint's one-off 413 Broken: the span is per reason.
+func TestBuildIssue_SustainedIsPerReason(t *testing.T) {
+	f := lossFacts(drop{logsmetrics.DropReasonTooLarge, true, 1}, drop{logsmetrics.DropReasonBufferFull, true, 500})
+	f.MainSpanByReason = map[logsmetrics.DropReason]time.Duration{logsmetrics.DropReasonBufferFull: time.Hour}
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, build(t, f).Severity)
 }
 
 func TestFacts_ContextRoundTrip(t *testing.T) {
@@ -246,6 +260,7 @@ func TestBuildIssue_SanitizesContext(t *testing.T) {
 	raw.TopReason = "made_up"
 	raw.MainLogs = -5
 	raw.MainByReason = map[logsmetrics.DropReason]int64{logsmetrics.DropReasonAuth: -1, "made_up": 9, logsmetrics.DropReasonMalformed: 9}
+	raw.MainSpanByReason = map[logsmetrics.DropReason]time.Duration{logsmetrics.DropReasonAuth: -time.Hour, "made_up": time.Hour, logsmetrics.DropReasonMalformed: time.Hour}
 	ctx := raw.context()
 
 	f := parseFacts(ctx)
@@ -256,6 +271,7 @@ func TestBuildIssue_SanitizesContext(t *testing.T) {
 	assert.Equal(t, logsmetrics.DropReasonAuth, f.TopReason)
 	assert.Zero(t, f.MainLogs, "negative counts read as zero")
 	assert.Empty(t, f.MainByReason, "only positive counts for reasons the context lists survive")
+	assert.Empty(t, f.MainSpanByReason, "only spans for reasons the main endpoint lost logs to survive")
 
 	issue, err := LogsDroppedIssue{}.BuildIssue(ctx)
 	require.NoError(t, err)
