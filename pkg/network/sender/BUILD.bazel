@@ -185,6 +185,7 @@ dd_agent_go_test(
         "service_resolver_test.go",
         "sort_test.go",
         "tagcache_test.go",
+        "tls_preexisting_linux_test.go",
         "zstdreuse_test.go",
     ],
     embed = [":sender"],

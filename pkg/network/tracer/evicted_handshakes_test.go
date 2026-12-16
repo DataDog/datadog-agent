@@ -9,6 +9,7 @@ package tracer
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,25 +38,46 @@ func evictionTestConn(sport uint16, established uint16, tags tls.Tags) network.C
 	}
 }
 
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time { return c.t }
+
+func newTestEvictedHandshakes(t *testing.T, size int) (*evictedHandshakes, *fakeClock) {
+	e, err := newEvictedHandshakes(size)
+	require.NoError(t, err)
+	clock := &fakeClock{t: time.Unix(1_000_000, 0)}
+	e.now = clock.now
+	return e, clock
+}
+
+// resumes reports whether the stats recreated for conn's socket after its eviction are flagged
+func resumes(e *evictedHandshakes, conn network.ConnectionStats) bool {
+	resumed := conn
+	resumed.Monotonic = network.StatCounters{SentBytes: 10}
+	resumed.TLSTags = tls.Tags{}
+	e.mark(&resumed)
+	return resumed.HandshakeSeenBeforeEviction
+}
+
 func TestEvictedHandshakes(t *testing.T) {
 	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
 
 	t.Run("evict then resume", func(t *testing.T) {
-		e, err := newEvictedHandshakes(16)
-		require.NoError(t, err)
+		e, _ := newTestEvictedHandshakes(t, 16)
 
 		observed := evictionTestConn(50000, 1, tls12)
 		observed.Direction = network.OUTGOING
 		e.evicted(&observed)
 
-		// the recreated stats have neither TCPEstablished nor handshake tags
+		// the recreated stats have neither TCPEstablished nor handshake tags, and another task may use the socket
 		resumed := evictionTestConn(50000, 0, tls.Tags{})
+		resumed.Pid = 43
 		require.True(t, resumed.IsPreexistingTLS(0))
 		e.mark(&resumed)
 		assert.True(t, resumed.HandshakeSeenBeforeEviction)
 		assert.False(t, resumed.IsPreexistingTLS(0))
 
-		// it stays flagged in later intervals and after another eviction
+		// it stays flagged after another eviction
 		again := evictionTestConn(50000, 0, tls.Tags{})
 		e.evicted(&again)
 		e.mark(&again)
@@ -66,39 +88,97 @@ func TestEvictedHandshakes(t *testing.T) {
 		final.IsClosed = true
 		e.closed(&final)
 		assert.True(t, final.HandshakeSeenBeforeEviction)
-		reused := evictionTestConn(50000, 0, tls.Tags{})
-		e.mark(&reused)
-		assert.False(t, reused.HandshakeSeenBeforeEviction)
+		assert.Zero(t, e.tuples.Len())
+		assert.False(t, resumes(e, observed))
 	})
 
-	t.Run("evicted by handshake tags only", func(t *testing.T) {
-		e, err := newEvictedHandshakes(16)
-		require.NoError(t, err)
+	t.Run("handshake tags without established", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
 		midHandshake := evictionTestConn(50000, 0, tls12)
 		e.evicted(&midHandshake)
-		resumed := evictionTestConn(50000, 0, tls.Tags{})
-		e.mark(&resumed)
-		assert.True(t, resumed.HandshakeSeenBeforeEviction)
+		assert.True(t, resumes(e, midHandshake))
 	})
 
-	t.Run("pre-existing stays pre-existing", func(t *testing.T) {
-		e, err := newEvictedHandshakes(16)
-		require.NoError(t, err)
-		pre := evictionTestConn(50000, 0, tls.Tags{})
-		e.evicted(&pre)
-		resumed := evictionTestConn(50000, 0, tls.Tags{})
-		e.mark(&resumed)
-		assert.False(t, resumed.HandshakeSeenBeforeEviction)
-		assert.True(t, resumed.IsPreexistingTLS(0))
+	t.Run("USM TLS library tag", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		usm := evictionTestConn(50000, 1, tls.Tags{})
+		usm.ProtocolStack = protocols.Stack{}
+		usm.StaticTags = tls.ConnTagGo
+		e.evicted(&usm)
+		assert.True(t, resumes(e, usm))
+	})
+
+	t.Run("not recorded", func(t *testing.T) {
+		plain := evictionTestConn(50000, 1, tls.Tags{})
+		plain.ProtocolStack = protocols.Stack{Application: protocols.HTTP}
+		udp := evictionTestConn(50000, 1, tls12)
+		udp.Type = network.UDP
+		closed := evictionTestConn(50000, 1, tls12)
+		closed.IsClosed = true
+
+		for desc, conn := range map[string]network.ConnectionStats{
+			"pre-existing":                       evictionTestConn(50000, 0, tls.Tags{}),
+			"pre-existing with a record version": evictionTestConn(50000, 0, tls.Tags{ChosenVersion: 0x0301}),
+			"plain TCP":                          plain,
+			"UDP":                                udp,
+			"closed":                             closed,
+		} {
+			t.Run(desc, func(t *testing.T) {
+				e, _ := newTestEvictedHandshakes(t, 16)
+				e.evicted(&conn)
+				assert.Zero(t, e.tuples.Len())
+			})
+		}
 	})
 
 	t.Run("other tuple", func(t *testing.T) {
-		e, err := newEvictedHandshakes(16)
-		require.NoError(t, err)
+		e, _ := newTestEvictedHandshakes(t, 16)
 		observed := evictionTestConn(50000, 1, tls12)
 		e.evicted(&observed)
-		other := evictionTestConn(50001, 0, tls.Tags{})
-		e.mark(&other)
-		assert.False(t, other.HandshakeSeenBeforeEviction)
+		assert.False(t, resumes(e, evictionTestConn(50001, 0, tls.Tags{})))
+	})
+
+	t.Run("expiry", func(t *testing.T) {
+		e, clock := newTestEvictedHandshakes(t, 16)
+		observed := evictionTestConn(50000, 1, tls12)
+		e.evicted(&observed)
+
+		// being seen again restarts the countdown
+		clock.t = clock.t.Add(evictedHandshakeTTL - time.Minute)
+		assert.True(t, resumes(e, observed))
+		clock.t = clock.t.Add(evictedHandshakeTTL - time.Minute)
+		assert.True(t, resumes(e, observed))
+
+		clock.t = clock.t.Add(evictedHandshakeTTL + time.Minute)
+		assert.False(t, resumes(e, observed))
+	})
+
+	t.Run("prune", func(t *testing.T) {
+		e, clock := newTestEvictedHandshakes(t, 16)
+		old := evictionTestConn(50000, 1, tls12)
+		e.evicted(&old)
+		clock.t = clock.t.Add(evictedHandshakeTTL / 2)
+		recent := evictionTestConn(50001, 1, tls12)
+		e.evicted(&recent)
+
+		clock.t = clock.t.Add(evictedHandshakeTTL/2 + time.Minute)
+		e.prune()
+		require.Equal(t, 1, e.tuples.Len())
+		assert.True(t, resumes(e, recent))
+	})
+
+	t.Run("full", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 2)
+		conns := []network.ConnectionStats{
+			evictionTestConn(50000, 1, tls12),
+			evictionTestConn(50001, 1, tls12),
+			evictionTestConn(50002, 1, tls12),
+		}
+		for i := range conns {
+			e.evicted(&conns[i])
+		}
+		assert.False(t, resumes(e, conns[0]), "least recently seen entry kept")
+		assert.True(t, resumes(e, conns[1]))
+		assert.True(t, resumes(e, conns[2]))
 	})
 }

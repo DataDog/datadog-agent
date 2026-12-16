@@ -8,32 +8,80 @@
 package tracer
 
 import (
+	"time"
+
 	lru "github.com/hashicorp/golang-lru/v2"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
-// evictedHandshakes remembers TCP connections whose handshake the tracer saw and whose stats it evicted
-// while they were idle. The stats recreated when such a connection resumes have no TCPEstablished and no
-// handshake tags, like those of a connection that predates the tracer, so they are flagged instead.
-// When the set is full the oldest entries go first, and those connections can look pre-existing again.
+// evictedHandshakeTTL is how long an evicted connection is remembered without being seen again. It bounds how
+// long a connection can stay idle and still be recognized when it resumes, and it ages out connections whose
+// close was never reported.
+const evictedHandshakeTTL = time.Hour
+
+// evictedHandshakes remembers TLS connections whose handshake the tracer saw and whose stats it evicted while
+// they were idle. The stats recreated when such a connection resumes have no TCPEstablished and no handshake
+// tags, like those of a connection that predates the tracer, so they are flagged instead. An entry expires
+// evictedHandshakeTTL after the connection was last seen; when the set is full the least recently seen entries
+// go first, and those connections can look pre-existing again.
+//
+// Expiry is checked on lookup and pruned from the oldest end, rather than with the expirable LRU, whose cleanup
+// goroutine cannot be stopped.
 type evictedHandshakes struct {
-	tuples *lru.Cache[network.ConnectionTuple, struct{}]
+	// expiry time in nanoseconds since the epoch, by tuple
+	tuples *lru.Cache[network.ConnectionTuple, int64]
+	now    func() time.Time
 }
 
 func newEvictedHandshakes(size int) (*evictedHandshakes, error) {
-	tuples, err := lru.New[network.ConnectionTuple, struct{}](size)
+	tuples, err := lru.New[network.ConnectionTuple, int64](size)
 	if err != nil {
 		return nil, err
 	}
-	return &evictedHandshakes{tuples: tuples}, nil
+	return &evictedHandshakes{tuples: tuples, now: time.Now}, nil
 }
 
-// handshakeKey drops the direction, which is resolved after the connection is read
+// handshakeKey identifies the socket across evictions. The direction is resolved after the connection is read,
+// and the PID is the one of the task that last used the socket, which can differ when the connection resumes.
 func handshakeKey(c *network.ConnectionStats) network.ConnectionTuple {
 	key := c.ConnectionTuple
 	key.Direction = network.UNKNOWN
+	key.Pid = 0
 	return key
+}
+
+func (e *evictedHandshakes) touch(key network.ConnectionTuple) {
+	e.tuples.Add(key, e.now().Add(evictedHandshakeTTL).UnixNano())
+}
+
+func (e *evictedHandshakes) contains(key network.ConnectionTuple) bool {
+	expiry, ok := e.tuples.Get(key)
+	if !ok {
+		return false
+	}
+	if e.now().UnixNano() > expiry {
+		e.tuples.Remove(key)
+		return false
+	}
+	return true
+}
+
+// prune removes expired entries. Entries are refreshed in the order they are seen, so the oldest expire first.
+func (e *evictedHandshakes) prune() {
+	if e == nil {
+		return
+	}
+	now := e.now().UnixNano()
+	for {
+		key, expiry, ok := e.tuples.GetOldest()
+		if !ok || expiry >= now {
+			return
+		}
+		e.tuples.Remove(key)
+	}
 }
 
 // evicted records an expired connection whose stats are about to be removed
@@ -41,8 +89,19 @@ func (e *evictedHandshakes) evicted(c *network.ConnectionStats) {
 	if e == nil || c.Type != network.TCP || c.IsClosed {
 		return
 	}
-	if c.Monotonic.TCPEstablished != 0 || c.HandshakeSeenBeforeEviction || c.TLSTags.HasHandshakeTags() {
-		e.tuples.Add(handshakeKey(c), struct{}{})
+	key := handshakeKey(c)
+	// a connection that resumed after an earlier eviction has neither TCPEstablished nor handshake tags,
+	// and is not flagged yet at this point
+	if e.contains(key) {
+		e.touch(key)
+		return
+	}
+	// only TLS connections can carry the tag
+	if c.ProtocolStack.Encryption != protocols.TLS && !c.TLSTags.HasHandshakeTags() && !tls.IsTLSTag(c.StaticTags) {
+		return
+	}
+	if c.Monotonic.TCPEstablished != 0 || c.TLSTags.HasHandshakeTags() {
+		e.touch(key)
 	}
 }
 
@@ -51,7 +110,9 @@ func (e *evictedHandshakes) mark(c *network.ConnectionStats) {
 	if e == nil || c.Type != network.TCP || c.Monotonic.TCPEstablished != 0 {
 		return
 	}
-	if _, ok := e.tuples.Get(handshakeKey(c)); ok {
+	key := handshakeKey(c)
+	if e.contains(key) {
+		e.touch(key)
 		c.HandshakeSeenBeforeEviction = true
 	}
 }
@@ -62,7 +123,7 @@ func (e *evictedHandshakes) closed(c *network.ConnectionStats) {
 		return
 	}
 	key := handshakeKey(c)
-	if _, ok := e.tuples.Peek(key); !ok {
+	if !e.contains(key) {
 		return
 	}
 	e.tuples.Remove(key)

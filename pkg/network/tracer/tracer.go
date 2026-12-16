@@ -753,6 +753,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 
 	// Remove expired entries
 	t.removeEntries(expired)
+	t.evictedHandshakes.prune()
 	t.deleteClosedNATTranslations(activeConnections)
 
 	// check for expired clients in the state
