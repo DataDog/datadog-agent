@@ -550,7 +550,7 @@ func testServeExitsWhenIdle(t *testing.T, ready bool) {
 	lis, err := Listen(socketPath)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	served := make(chan error, 1)
