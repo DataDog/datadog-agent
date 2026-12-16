@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -83,6 +84,10 @@ func TestNewArtifactResolver(t *testing.T) {
 }
 
 func TestArtifactResolverResolveReusesValidArtifact(t *testing.T) {
+	if runtime.GOOS == "aix" {
+		t.Skip("gofrs/flock's fcntl backend allows only one lock per process per file, so the second lease on the same artifact hangs; fix pending upstream, see https://github.com/gofrs/flock")
+	}
+
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
 	cacheRoot := filepath.Join(t.TempDir(), "cache")
 	resolver, err := NewArtifactResolver(cacheRoot, materializer)
@@ -174,6 +179,10 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 }
 
 func TestArtifactResolverResolveTreatsFQNCaseInsensitively(t *testing.T) {
+	if runtime.GOOS == "aix" {
+		t.Skip("gofrs/flock's fcntl backend allows only one lock per process per file, so the second lease on the same artifact hangs; fix pending upstream, see https://github.com/gofrs/flock")
+	}
+
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
 	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
 	require.NoError(t, err)
