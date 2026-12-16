@@ -176,7 +176,8 @@ func wpHeader(t *testing.T, p *profile.Profile, tag string) *profile.VersionCont
 	return ctx
 }
 
-// wpWalkNodeBases calls fn with the node base of every node of the dump, with a label naming the node.
+// wpWalkNodeBases calls fn with the node base of every node of the dump, with a label naming the node. The DNS and
+// socket nodes only group their requests, bind and connect nodes, and have no node base of their own.
 func wpWalkNodeBases(dump *adproto.SecDump, fn func(label string, base *adproto.NodeBase)) {
 	var walkFile func(label string, file *adproto.FileActivityNode)
 	walkFile = func(label string, file *adproto.FileActivityNode) {
@@ -198,13 +199,11 @@ func wpWalkNodeBases(dump *adproto.SecDump, fn func(label string, base *adproto.
 			if len(dns.GetRequests()) > 0 {
 				name = dns.GetRequests()[0].GetName()
 			}
-			fn(label+" dns "+name, dns.GetNodeBase())
 			for _, request := range dns.GetRequests() {
 				fn(fmt.Sprintf("%s dns %s request %d", label, name, request.GetType()), request.GetNodeBase())
 			}
 		}
 		for _, sock := range node.GetSockets() {
-			fn(label+" socket "+sock.GetFamily(), sock.GetNodeBase())
 			for _, bind := range sock.GetBind() {
 				fn(label+" bind", bind.GetNodeBase())
 			}
@@ -1572,7 +1571,11 @@ func wpRenderProcess(node *adproto.ProcessActivityNode, t0 time.Time) wpRenderBl
 		if len(dnsNode.GetRequests()) > 0 {
 			name = dnsNode.GetRequests()[0].GetName()
 		}
-		dnsBlock := wpRenderBlock{line: "? " + name + " " + wpSeenLabel(dnsNode.GetNodeBase(), t0)}
+		var requests []*adproto.NodeBase
+		for _, request := range dnsNode.GetRequests() {
+			requests = append(requests, request.GetNodeBase())
+		}
+		dnsBlock := wpRenderBlock{line: "? " + name + " " + wpSeenLabel(wpGroupSeen(requests...), t0)}
 		for _, request := range dnsNode.GetRequests() {
 			dnsBlock.children = append(dnsBlock.children, wpRenderBlock{line: wpDNSRequestLine(request, t0)})
 		}
@@ -1633,9 +1636,34 @@ func wpDNSRequestLine(request *adproto.DNSInfo, t0 time.Time) string {
 	return wpDNSTypeNames[request.GetType()] + " " + wpSeenLabel(request.GetNodeBase(), t0)
 }
 
-// wpSocketLine renders a socket of a dump, keyed by its family, with its seen entries.
+// wpSocketLine renders a socket of a dump, keyed by its family, with the seen entries of its bind and connect nodes.
 func wpSocketLine(sock *adproto.SocketNode, t0 time.Time) string {
-	return "& " + sock.GetFamily() + " " + wpSeenLabel(sock.GetNodeBase(), t0)
+	var leaves []*adproto.NodeBase
+	for _, bind := range sock.GetBind() {
+		leaves = append(leaves, bind.GetNodeBase())
+	}
+	for _, connect := range sock.GetConnect() {
+		leaves = append(leaves, connect.GetNodeBase())
+	}
+	return "& " + sock.GetFamily() + " " + wpSeenLabel(wpGroupSeen(leaves...), t0)
+}
+
+// wpGroupSeen returns the seen of a DNS or socket node of a dump, which only groups its leaves and has no node base
+// of its own: for each image tag, the earliest first seen and the latest last seen of its leaves.
+func wpGroupSeen(leaves ...*adproto.NodeBase) *adproto.NodeBase {
+	group := &adproto.NodeBase{Seen: map[string]*adproto.ImageTagTimes{}}
+	for _, leaf := range leaves {
+		for tag, times := range leaf.GetSeen() {
+			cur, ok := group.Seen[tag]
+			if !ok {
+				group.Seen[tag] = &adproto.ImageTagTimes{FirstSeen: times.GetFirstSeen(), LastSeen: times.GetLastSeen()}
+				continue
+			}
+			cur.FirstSeen = min(cur.FirstSeen, times.GetFirstSeen())
+			cur.LastSeen = max(cur.LastSeen, times.GetLastSeen())
+		}
+	}
+	return group
 }
 
 // The example through the security profile manager: the header of each image tag holds its first and last seen and the
