@@ -261,7 +261,7 @@ EXPOSE 8125/udp 8126/tcp
 HEALTHCHECK --interval=30s --timeout=5s --retries=2 \
   CMD ["/probe.sh"]
 
-# Leave following directories RW for Docker --read-only (Kubernetes readOnlyRootFilesystem requires explicit mounts).
+# Leave following directories RW for Docker --read-only and Kubernetes readOnlyRootFilesystem
 # /var/run/datadog-procmgr-staging is root-owned and sticky, so dd-agent cannot rename or remove
 # root's staged entries in it, while non-root containers can still stage there.
 VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/var/run/datadog-procmgrd", "/opt/datadog-agent/run", "/var/log/datadog"]

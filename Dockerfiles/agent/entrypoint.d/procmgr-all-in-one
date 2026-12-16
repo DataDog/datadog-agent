@@ -455,16 +455,21 @@ EOF
     export DD_PM_CONFIG_DIR=$processes_dir
 fi
 # Picks the default supervisor socket path when DD_PM_SOCKET_PATH is unset.
-# Prefers /var/run/datadog-procmgrd (container-private and a Docker VOLUME under --read-only),
-# falling back to /opt/datadog-agent/run when /var/run/datadog-procmgrd is not writable (for
-# example on Kubernetes readOnlyRootFilesystem pods that only mount /opt/datadog-agent/run).
-# Uses a real write probe rather than [ -w ] because [ -w ] ignores read-only mounts for root.
+# Prefers /var/run/datadog-procmgrd (container-private and an image VOLUME), falling back to
+# /opt/datadog-agent/run when /var/run/datadog-procmgrd is missing or not writable (for example
+# on read-only runtimes that do not mount image VOLUMEs writable without an explicit emptyDir).
+# Uses a real write probe rather than [ -w ] to verify actual file creation under read-only
+# mounts, LSM/MAC policies, and permission configurations.
 select_default_socket_path() {
     local primary_dir="${1:-/var/run/datadog-procmgrd}"
     local fallback_dir="${2:-/opt/datadog-agent/run}"
     local probe
-    if [[ -d "$primary_dir" ]] \
-        && probe=$(mktemp -- "$primary_dir/.dd-procmgrd-probe.XXXXXX" 2>/dev/null); then
+    if [[ ! -d "$primary_dir" ]]; then
+        echo "warning: $primary_dir does not exist or is not a directory; falling back to $fallback_dir/dd-procmgrd.sock" >&2
+        printf '%s/dd-procmgrd.sock\n' "$fallback_dir"
+        return 0
+    fi
+    if probe=$(mktemp -- "$primary_dir/.dd-procmgrd-probe.XXXXXX" 2>/dev/null); then
         rm -f -- "$probe"
         printf '%s/dd-procmgrd.sock\n' "$primary_dir"
         return 0
