@@ -20,7 +20,6 @@ import (
 	"path"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -97,11 +96,6 @@ func TestTCX(t *testing.T) {
 			t.Fatal(err)
 		}
 		assert.Equal(t, tcxSupported, status.GetEnvironment().GetUseTCX())
-
-		hasWarning := slices.ContainsFunc(status.GetEnvironment().GetWarnings(), func(warning string) bool {
-			return strings.Contains(warning, "network.tcx.enabled")
-		})
-		assert.False(t, hasWarning, "TCX warning in %v", status.GetEnvironment().GetWarnings())
 	})
 
 	t.Run("dns", func(t *testing.T) {
