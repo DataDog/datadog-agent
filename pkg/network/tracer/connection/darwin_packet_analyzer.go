@@ -37,6 +37,7 @@ const (
 	darwinCloseLimit     = darwinPrefixLimit + darwinReorderLimit
 	tlsAlertRecord       = 21
 	tlsHandshakeRecord   = 22
+	tlsApplicationData   = 23
 	tlsAlertLevelFatal   = 2
 	tlsClientHello       = 1
 	tlsServerHello       = 2
@@ -45,6 +46,8 @@ const (
 	tlsNamedCurve        = 3
 	tlsSupportedVersion  = 43
 	tlsKeyShare          = 51
+	// Largest TLSCiphertext fragment (RFC 5246 Section 6.2.3)
+	tlsMaxCiphertextLength = 1<<14 + 2048
 )
 
 type darwinPacketAnalysis struct {
@@ -230,6 +233,17 @@ func (s *darwinPacketFlowState) classify(prefix *darwinPrefixAssembler, c *darwi
 		c.settled = true
 		c.runs++
 		s.classifyCount++
+		return
+	}
+
+	if version, ok := darwinTLSRecordVersion(data); ok {
+		// An application data record that opens this direction shows the version of a TLS 1.0 or 1.1 connection whose
+		// handshake was not captured. MergeWith keeps a version that a hello already set.
+		c.settled = true
+		c.runs++
+		s.classifyCount++
+		s.protocolStack.MergeWith(protocols.Stack{Encryption: protocols.TLS})
+		s.tlsTags.MergeWith(tlstags.Tags{ChosenVersion: version})
 		return
 	}
 
@@ -444,6 +458,10 @@ func classifyDarwinPrefix(prefix []byte) (protocols.Stack, tlstags.Tags) {
 	if parsed, ok := parseDarwinTLSHandshake(prefix); ok {
 		stack.Encryption = protocols.TLS
 		tags.MergeWith(parsed)
+	} else if version, ok := darwinTLSRecordVersion(prefix); ok {
+		// MergeWith keeps a version that a hello already set.
+		stack.Encryption = protocols.TLS
+		tags.ChosenVersion = version
 	}
 	tags.AlertDescription = parseDarwinTLSAlert(prefix)
 	stack.Application = classifyDarwinApplication(prefix)
@@ -473,6 +491,25 @@ func isDarwinHTTPPrefix(prefix []byte) bool {
 		}
 	}
 	return false
+}
+
+// darwinTLSRecordVersion returns the version of a TLS 1.0 or 1.1 connection from an application data record that
+// starts data, so that a connection whose handshake was not captured still gets its version. After the handshake,
+// those versions write the negotiated version in each record header. TLS 1.2 and 1.3 both write 0x0303 (RFC 8446
+// Section 5.1), so that value can't tell them apart and is ignored.
+func darwinTLSRecordVersion(data []byte) (uint16, bool) {
+	if len(data) < 5 || data[0] != tlsApplicationData {
+		return 0, false
+	}
+	version := binary.BigEndian.Uint16(data[1:3])
+	if version != tls.VersionTLS10 && version != tls.VersionTLS11 {
+		return 0, false
+	}
+	recordLength := int(binary.BigEndian.Uint16(data[3:5]))
+	if recordLength == 0 || recordLength > tlsMaxCiphertextLength || recordLength+5 > len(data) {
+		return 0, false
+	}
+	return version, true
 }
 
 // tlsAlertLength is the length of a record header and a plaintext alert's level and description.

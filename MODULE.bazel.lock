@@ -1134,8 +1134,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/models",
-          "sha256": "a1a01efa659a0725dc0dad4381afa4e4234d493371ab4d577e9aa0afbb688ecf",
-          "version": "v1.34.0"
+          "sha256": "519209efbc44ec5cc2b52a9974399ad9c2382005264be407ca2581174514e353",
+          "version": "v1.37.0"
         },
         {
           "importpath": "code.cloudfoundry.org/garden",
@@ -2204,8 +2204,8 @@
         },
         {
           "importpath": "gitlab.com/gitlab-org/api/client-go/v3",
-          "sha256": "4013a4991b6f0ea1b4ba6a0349546225c080c1e5623e66715c8e1f2856c6e73c",
-          "version": "v3.62.0"
+          "sha256": "5d4faaa003643081e279d999692d145768352ebd5153ef0f6996570b5a32f693",
+          "version": "v3.63.0"
         },
         {
           "importpath": "go.etcd.io/bbolt",
@@ -2779,13 +2779,13 @@
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/encryption",
-          "sha256": "7d0b43f4313a4cc1dbd58836a564070d028212f3ac0bb707c8366a1eebd91ecc",
-          "version": "v1.31.0"
+          "sha256": "d1ebbb497692aa3e9d427e219fbacf69bfa3393a42c40c05b8e0cd4b8ebb8b68",
+          "version": "v1.35.0"
         },
         {
           "importpath": "code.cloudfoundry.org/bbs/format",
-          "sha256": "d5f8ccff83b24dd3a3b16af1469289cc3d2147b9bb741bc8011f348271310e64",
-          "version": "v1.22.0"
+          "sha256": "31df9a46b27e42d9290cc80535361280564b66ff1d2a92d3ad3b130d33a75b8c",
+          "version": "v1.24.0"
         },
         {
           "importpath": "code.cloudfoundry.org/cfhttp/v2",
@@ -3575,7 +3575,7 @@
         {
           "importpath": "github.com/google/pprof",
           "sha256": "fd2f90bd81ea77110fb737e57bf73a6bb0d1a6d53bcdd90fdea9d26272c46ac3",
-          "version": "v0.0.0-20261118010117-084b33a85f63"
+          "version": "v0.0.0-20261207092506-5fc685c84086"
         },
         {
           "importpath": "github.com/google/s2a-go",
@@ -11596,6 +11596,7 @@
       "vsock_0.5.4": "{\"dependencies\":[{\"name\":\"libc\",\"req\":\"^0.2.182\"},{\"features\":[\"ioctl\",\"socket\"],\"name\":\"nix\",\"req\":\"^0.31.2\"},{\"kind\":\"dev\",\"name\":\"rand\",\"req\":\"^0.10.0\"},{\"kind\":\"dev\",\"name\":\"sha2\",\"req\":\"^0.10.8\"}],\"features\":{}}",
       "walkdir_2.5.0": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"name\":\"same-file\",\"req\":\"^1.0.1\"},{\"name\":\"winapi-util\",\"req\":\"^0.1.1\",\"target\":\"cfg(windows)\"}],\"features\":{}}",
       "walkdir_2.5.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"name\":\"same-file\",\"req\":\"^1.0.1\"},{\"name\":\"winapi-util\",\"req\":\"^0.1.1\",\"target\":\"cfg(windows)\"}],\"features\":{}}",
+      "walkdir_3.1.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"anyhow\",\"req\":\"^1.0.105\"},{\"kind\":\"build\",\"name\":\"cc\",\"req\":\"^1.0.36\",\"target\":\"cfg(target_os = \\\"dragonfly\\\")\"},{\"kind\":\"dev\",\"name\":\"doc-comment\",\"req\":\"^0.3\"},{\"kind\":\"dev\",\"name\":\"insta\",\"req\":\"^1.49\"},{\"name\":\"libc\",\"req\":\"^0.2.190\",\"target\":\"cfg(any(unix, all(target_os = \\\"wasi\\\", target_env = \\\"p1\\\")))\"},{\"name\":\"same-file\",\"req\":\"^1.0.6\"},{\"kind\":\"dev\",\"name\":\"tempfile\",\"req\":\"^3.27.0\"},{\"features\":[\"Wdk_Foundation\",\"Wdk_Storage_FileSystem\",\"Win32_Foundation\",\"Win32_Security\",\"Win32_Storage_FileSystem\",\"Win32_System_IO\",\"Win32_System_Ioctl\",\"Win32_System_LibraryLoader\",\"Win32_System_SystemServices\",\"Win32_System_Threading\",\"Win32_System_WindowsProgramming\"],\"name\":\"windows-sys\",\"req\":\">=0.60, <0.102\",\"target\":\"cfg(windows)\"}],\"features\":{}}",
       "walrus-macro_0.24.0": "{\"dependencies\":[{\"name\":\"heck\",\"req\":\"^0.5.0\"},{\"name\":\"proc-macro2\",\"req\":\"^1.0.86\"},{\"name\":\"quote\",\"req\":\"^1.0.37\"},{\"features\":[\"extra-traits\"],\"name\":\"syn\",\"req\":\"^2.0.77\"}],\"features\":{}}",
       "walrus_0.24.5": "{\"dependencies\":[{\"name\":\"anyhow\",\"req\":\"^1.0\"},{\"kind\":\"dev\",\"name\":\"criterion\",\"req\":\"^0.5.0\"},{\"kind\":\"dev\",\"name\":\"env_logger\",\"req\":\"^0.11.0\"},{\"name\":\"gimli\",\"req\":\"^0.26.0\"},{\"name\":\"id-arena\",\"req\":\"^2.2.1\"},{\"name\":\"leb128\",\"req\":\"^0.2.4\"},{\"name\":\"log\",\"req\":\"^0.4.8\"},{\"name\":\"rayon\",\"optional\":true,\"req\":\"^1.1.0\"},{\"name\":\"walrus-macro\",\"req\":\"=0.24.0\"},{\"name\":\"wasm-encoder\",\"req\":\"^0.240.0\"},{\"name\":\"wasmparser\",\"req\":\"^0.240.0\"}],\"features\":{\"parallel\":[\"rayon\",\"id-arena/rayon\"]}}",
       "want_0.3.1": "{\"dependencies\":[{\"kind\":\"dev\",\"name\":\"tokio-executor\",\"req\":\"^0.2.0-alpha.2\"},{\"kind\":\"dev\",\"name\":\"tokio-sync\",\"req\":\"^0.2.0-alpha.2\"},{\"name\":\"try-lock\",\"req\":\"^0.2.4\"}],\"features\":{}}",
