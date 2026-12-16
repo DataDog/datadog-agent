@@ -274,3 +274,139 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 	assert.Equal(t, "/mnt/renamed/file.txt", fullPath)
 	assert.Equal(t, "/mnt/renamed", mountPath)
 }
+
+func TestResolveFullFilePathRecycledMountID(t *testing.T) {
+	const (
+		recycledID = uint32(2471)
+		staleNs    = uint32(4026532500)
+		livePid    = uint32(4242)
+		deadPid    = uint32(4343)
+	)
+	dev := func(major, minor uint32) uint32 { return major<<20 | minor }
+
+	newResolver := func(t *testing.T) (*Resolver, *mount.Resolver, string) {
+		fakeProc := t.TempDir()
+		origProcFSRoot := kernel.ProcFSRoot
+		kernel.ProcFSRoot = func() string { return fakeProc }
+		t.Cleanup(func() {
+			kernel.ProcFSRoot = origProcFSRoot
+		})
+
+		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: true})
+		require.NoError(t, err)
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        2400,
+			NamespaceInode: staleNs,
+			Device:         dev(0, 400),
+			FSType:         "overlay",
+			MountPointStr:  "/",
+			Path:           "/",
+			RootStr:        "/",
+			Origin:         model.MountOriginProcfs,
+		}))
+		// the cache missed the release of this tmpfs, whose ID the kernel then gave to a mount
+		// of another namespace that the cache never saw being created
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        recycledID,
+			ParentPathKey:  model.PathKey{MountID: 2400},
+			NamespaceInode: staleNs,
+			Device:         dev(0, 412),
+			FSType:         "tmpfs",
+			MountPointStr:  "/data/credentials",
+			Path:           "/data/credentials",
+			RootStr:        "/",
+			Origin:         model.MountOriginProcfs,
+		}))
+		return NewResolver(nil, mr), mr, fakeProc
+	}
+
+	for _, tc := range []struct {
+		name       string
+		ns         uint32
+		mountinfo  string
+		dentryPath string
+		device     uint32
+		wantPath   string
+		wantMount  string
+	}{
+		{
+			name: "sysfs",
+			ns:   4026532600,
+			mountinfo: "2460 2459 0:520 / / rw,relatime - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n" +
+				"2471 2460 0:22 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro\n",
+			dentryPath: "/devices/system/cpu/possible",
+			device:     dev(0, 22),
+			wantPath:   "/sys/devices/system/cpu/possible",
+			wantMount:  "/sys",
+		},
+		{
+			name: "kubelet file bind mount",
+			ns:   4026532601,
+			mountinfo: "2460 2459 0:521 / / rw,relatime - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n" +
+				"2471 2460 259:1 /var-lib-kubelet/pods/0d6f/etc-hosts /etc/hosts rw,relatime - ext4 /dev/nvme1n1 rw\n",
+			dentryPath: "/var-lib-kubelet/pods/0d6f/etc-hosts",
+			device:     dev(259, 1),
+			wantPath:   "/etc/hosts",
+			wantMount:  "/etc/hosts",
+		},
+		{
+			name: "procfs",
+			ns:   4026532602,
+			mountinfo: "2460 2459 0:522 / / rw,relatime - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n" +
+				"2471 2460 0:610 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw\n",
+			dentryPath: "/1/setgroups",
+			device:     dev(0, 610),
+			wantPath:   "/proc/1/setgroups",
+			wantMount:  "/proc",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, mr, fakeProc := newResolver(t)
+			pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(livePid), 10))
+			require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+			require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", tc.ns), filepath.Join(pidDir, "ns", "mnt")))
+			require.NoError(t, os.WriteFile(filepath.Join(pidDir, "mountinfo"), []byte(tc.mountinfo), 0o644))
+
+			fullPath, mountPath, _, _, err := r.resolveFullFilePathWithDentry(
+				tc.dentryPath,
+				&model.FileFields{PathKey: model.PathKey{MountID: recycledID}, Device: tc.device},
+				&model.PIDContext{Pid: livePid},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPath, fullPath)
+			assert.Equal(t, tc.wantMount, mountPath)
+			assert.Equal(t, int64(1), mr.StaleEvictions(mount.StaleMountReasonDeviceMismatch))
+
+			mnt, _, _, err := mr.ResolveMount(recycledID, livePid)
+			require.NoError(t, err)
+			assert.NotEqual(t, "tmpfs", mnt.FSType)
+		})
+
+		t.Run(tc.name+", process exited", func(t *testing.T) {
+			r, _, _ := newResolver(t)
+
+			fullPath, mountPath, _, _, err := r.resolveFullFilePathWithDentry(
+				tc.dentryPath,
+				&model.FileFields{PathKey: model.PathKey{MountID: recycledID}, Device: tc.device},
+				&model.PIDContext{Pid: deadPid},
+			)
+			require.Error(t, err)
+			assert.Equal(t, tc.dentryPath, fullPath)
+			assert.Empty(t, mountPath)
+		})
+	}
+
+	t.Run("file on the tmpfs", func(t *testing.T) {
+		r, mr, _ := newResolver(t)
+
+		fullPath, mountPath, _, _, err := r.resolveFullFilePathWithDentry(
+			"/token",
+			&model.FileFields{PathKey: model.PathKey{MountID: recycledID}, Device: dev(0, 412)},
+			&model.PIDContext{Pid: livePid},
+		)
+		require.NoError(t, err)
+		assert.Equal(t, "/data/credentials/token", fullPath)
+		assert.Equal(t, "/data/credentials", mountPath)
+		assert.Equal(t, int64(0), mr.StaleEvictions(mount.StaleMountReasonDeviceMismatch))
+	})
+}
