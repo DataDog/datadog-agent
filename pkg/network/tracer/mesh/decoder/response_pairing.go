@@ -74,8 +74,16 @@ func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
 		d.flushHeldLocked()
 		d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
 		d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+		d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
 	}
 	d.fallbackPairs[rec] = &fallbackPair{pid: pid, match: m}
+	if rec.XRequestID != "" {
+		if len(d.fallbackByOutID) >= maxFallbackPairs {
+			d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
+		}
+		k := l7IDKey{pid: pid, id: rec.XRequestID}
+		d.fallbackByOutID[k] = append(d.fallbackByOutID[k], rec)
+	}
 }
 
 // noteResponseReadLocked records that the read in hdr carried the response to the
@@ -167,8 +175,25 @@ func candidateFor(cands []*l7InEntry, in *L7Record) *l7InEntry {
 	return nil
 }
 
-// applyResponsePairLocked settles rec's fallback pair on inbound entry e.
+// applyResponsePairLocked settles rec's fallback pair on inbound entry e, together
+// with the still-tracked records of earlier attempts of the same outbound request
+// (same x-request-id), which a retry's response write settles too.
 func (d *Decoder) applyResponsePairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
+	if rec.XRequestID != "" {
+		k := l7IDKey{pid: fp.pid, id: rec.XRequestID}
+		attempts := d.fallbackByOutID[k]
+		delete(d.fallbackByOutID, k)
+		for _, r := range attempts {
+			if afp := d.fallbackPairs[r]; r != rec && afp != nil {
+				d.settleFallbackPairLocked(r, afp, e)
+			}
+		}
+	}
+	d.settleFallbackPairLocked(rec, fp, e)
+	d.waypointL7.rebindOut(fp.pid, rec.XRequestID, e)
+}
+
+func (d *Decoder) settleFallbackPairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
 	delete(d.fallbackPairs, rec)
 	if e == fp.match.entry {
 		d.stats.FallbackPairsConfirmed++
@@ -182,7 +207,6 @@ func (d *Decoder) applyResponsePairLocked(rec *L7Record, fp *fallbackPair, e *l7
 		// been dispatched yet.
 		d.waypointL7.release(fp.match.entry, rec)
 	}
-	d.waypointL7.rebindOut(fp.pid, rec.XRequestID, e)
 	if fp.held {
 		d.appendL7RecordLocked(*rec)
 	}

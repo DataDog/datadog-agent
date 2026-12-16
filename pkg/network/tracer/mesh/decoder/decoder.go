@@ -135,9 +135,12 @@ type Decoder struct {
 
 	// Response-path pairing state; see response_pairing.go.
 	fallbackPairs map[*L7Record]*fallbackPair
-	respReads     map[pidTid][]*responseRead
-	held          []heldRecord
-	nowNs         uint64 // timestamp of the event being handled
+	// fallbackByOutID indexes fallback-paired records by outbound x-request-id, so a
+	// retry's confirmation also settles the earlier attempts.
+	fallbackByOutID map[l7IDKey][]*L7Record
+	respReads       map[pidTid][]*responseRead
+	held            []heldRecord
+	nowNs           uint64 // timestamp of the event being handled
 
 	stats Stats
 }
@@ -146,16 +149,17 @@ type Decoder struct {
 func New(cfg Config) *Decoder {
 	cfg.setDefaults()
 	return &Decoder{
-		cfg:           cfg,
-		pending:       make(map[handleKey][]bufferedEvent),
-		streams:       make(map[streamKey]*streamState),
-		tunnels:       make(map[tunnelKey]*tunnelState),
-		http1InFlight: make(map[http1QueueKey][]*L7Record),
-		h2L7InFlight:  make(map[h2L7Key]*L7Record),
-		waypointL4:    newWaypointL4Correlator(),
-		waypointL7:    newWaypointL7Correlator(),
-		fallbackPairs: make(map[*L7Record]*fallbackPair),
-		respReads:     make(map[pidTid][]*responseRead),
+		cfg:             cfg,
+		pending:         make(map[handleKey][]bufferedEvent),
+		streams:         make(map[streamKey]*streamState),
+		tunnels:         make(map[tunnelKey]*tunnelState),
+		http1InFlight:   make(map[http1QueueKey][]*L7Record),
+		h2L7InFlight:    make(map[h2L7Key]*L7Record),
+		waypointL4:      newWaypointL4Correlator(),
+		waypointL7:      newWaypointL7Correlator(),
+		fallbackPairs:   make(map[*L7Record]*fallbackPair),
+		fallbackByOutID: make(map[l7IDKey][]*L7Record),
+		respReads:       make(map[pidTid][]*responseRead),
 	}
 }
 
@@ -1412,6 +1416,7 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 	// Fallback pairs still tracked belong to records just flushed or already gone.
 	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
 	d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+	d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
 
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)
