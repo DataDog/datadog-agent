@@ -2,13 +2,16 @@
 
 load(
     "@rules_pkg//pkg:mappings.bzl",
+    "pkg_attributes",
     "pkg_filegroup",
+    "pkg_files",
 )
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -44,6 +47,20 @@ pkg_filegroup(
 package_licenses(
     name = "license_files",
     src = ":everything",
+    licenses_dir = "LICENSES-ddot",
+)
+
+project_license(
+    name = "project_license",
+    out = "LICENSE-ddot",
+    project = "ddot",
+)
+
+pkg_files(
+    name = "third_party_license_texts",
+    srcs = ["@third_party_licenses//:all_files"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "LICENSES-ddot",
 )
 
 pkg_filegroup(
@@ -51,6 +68,8 @@ pkg_filegroup(
     srcs = [
         ":everything",
         ":license_files",
+        ":project_license",
+        ":third_party_license_texts",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",
