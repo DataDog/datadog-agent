@@ -1,0 +1,166 @@
+name: Bump a Go dependency
+on:
+  workflow_dispatch:
+    inputs:
+      module:
+        description: "Go module, for example golang.org/x/net"
+        required: true
+      version:
+        description: "Target version, for example v0.62.0"
+        required: true
+      target_branches:
+        description: "Comma-separated main or 7.<n>.x, for example main or main, 7.85.x"
+        required: true
+
+permissions: {}
+
+jobs:
+  parse_target_branches:
+    name: Parse target branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      branches: ${{ steps.parse_target_branches.outputs.branches }}
+    steps:
+      - id: parse_target_branches
+        env:
+          TARGET_BRANCHES: ${{ inputs.target_branches }}
+        run: |
+          # "main, 7.85.x" -> ["7.85.x","main"]
+          branches="$(jq -cRs 'split(",") | map(gsub("\\s"; "")) | map(select(. != "")) | unique' <<< "$TARGET_BRANCHES")"
+          [ "$branches" != "[]" ] || { echo "::error::No target branch"; exit 1; }
+
+          # Only main and release branches
+          bad="$(jq -r '.[] | select(test("^(main|7\\.[0-9]+\\.x)$") | not)' <<< "$branches" | xargs)"
+          [ -z "$bad" ] || { echo "::error::Invalid target branches: $bad"; exit 1; }
+
+          echo "branches=$branches" >> "$GITHUB_OUTPUT"
+
+  bump:
+    name: ${{ matrix.branch }}
+    needs: parse_target_branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.parse_target_branches.outputs.branches) }}
+    permissions:
+      contents: read
+      id-token: write # Required for dd-octo-sts OIDC token
+    environment:
+      name: main
+    env:
+      MODULE: ${{ inputs.module }}
+      VERSION: ${{ inputs.version }}
+      BASE: ${{ matrix.branch }}
+      TITLE: ${{ matrix.branch != 'main' && format('[{0}] ', matrix.branch) || '' }}bump ${{ inputs.module }} to ${{ inputs.version }}
+    steps:
+      - uses: DataDog/dd-octo-sts-action@c85802a58e202b7e764b5441e4378c76043c8108 # v1.0.5
+        id: octo-sts
+        with:
+          scope: ${{ github.repository }}
+          policy: self.bump-go-dep.create-pr
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ".go-version"
+      - uses: ./.github/actions/install-dda
+        with:
+          features: legacy-tasks
+      - uses: ./.github/actions/bazel-cache
+
+      - name: Check
+        id: check
+        run: |
+          # Fail on an unknown module or version
+          go list -m "$MODULE@$VERSION" > /dev/null
+
+          from="$(git grep -hE "^(require)?[[:space:]]+${MODULE//./\\.} v" -- '*go.mod' \
+            | grep -oE ' v[0-9][^ ]*' | tr -d ' ' | sort -uV | tail -1)"
+          if [ -z "$from" ]; then
+            echo "::notice::$MODULE is not used on $BASE"; exit 0
+          fi
+          if [ "$(printf '%s\n' "$from" "$VERSION" | sort -V | tail -1)" = "$from" ]; then
+            echo "::notice::$BASE already has $MODULE $from"; exit 0
+          fi
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+
+      - name: Bump
+        if: steps.check.outputs.from
+        run: |
+          dda inv -- -e modules.for-each "go get $MODULE@$VERSION"
+          # The first tidy does not always clean everything, so run it twice
+          dda inv -- -e tidy
+          dda inv -- -e tidy
+          # Delete empty go.sum files
+          git ls-files --others --exclude-standard -- '*go.sum' | while read -r f; do [ -s "$f" ] || rm "$f"; done
+          git checkout -- MODULE.bazel.lock
+          # A fakeintake change needs a new image version
+          if ! git diff --quiet -- test/fakeintake/go.mod test/fakeintake/go.sum; then
+            printf 'v%d\n' $(( $(tr -dc '0-9' < test/fakeintake/version/VERSION) + 1 )) > test/fakeintake/version/VERSION
+          fi
+
+      - name: Verify
+        if: steps.check.outputs.from
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+
+          # One more tidy changes nothing
+          before="$(git diff; git status --porcelain)"
+          dda inv -- -e tidy
+          git checkout -- MODULE.bazel.lock
+          [ "$before" = "$(git diff; git status --porcelain)" ] || { git status --short; fail "tidy is not idempotent"; }
+
+          # Each workspace module is tidy and requires the target version or higher
+          for d in $(go list -m -f '{{.Dir}}'); do
+            m="${d#"$PWD"/}"
+            go mod tidy -C "$d" -diff > /dev/null 2>&1 || fail "not tidy: $m"
+            v="$(grep -oE "^(require)?[[:space:]]+${MODULE//./\\.} v[^ ]+" "$d/go.mod" | grep -oE 'v[^ ]+$')" || continue
+            [ "$(printf '%s\n' "$v" "$VERSION" | sort -V | head -1)" = "$VERSION" ] || fail "$m requires $v"
+          done
+
+      - name: Write PR body
+        if: steps.check.outputs.from
+        env:
+          FROM: ${{ steps.check.outputs.from }}
+        run: |
+          # Known vulnerabilities in FROM, from OSV
+          cves="$(curl -fsS https://api.osv.dev/v1/query \
+              -d "{\"package\":{\"name\":\"$MODULE\",\"ecosystem\":\"Go\"},\"version\":\"${FROM#v}\"}" \
+            | jq -r '.vulns[]? | "- \(([.aliases[]? | select(startswith("CVE-"))] | first) // .id) ([\(.id)](https://pkg.go.dev/vuln/\(.id)))"')" \
+            || true
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          ### What does this PR do?
+          Update \`$MODULE\` from $FROM to $VERSION.
+
+          ### Motivation
+          Fix vulnerabilities in \`$MODULE\`:
+          ${cves:-- CVE: not found, to be updated.}
+
+          ### Describe how you validated your changes
+          CI.
+
+          ### Additional Notes
+          Generated by the \`bump-go-dep\` workflow:
+          \`\`\`sh
+          dda inv modules.for-each "go get $MODULE@$VERSION"
+          dda inv tidy
+          \`\`\`
+          EOF
+
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        if: steps.check.outputs.from
+        with:
+          token: ${{ steps.octo-sts.outputs.token }}
+          base: ${{ matrix.branch }}
+          branch: bump-go-dep/${{ matrix.branch }}/${{ inputs.module }}-${{ inputs.version }}
+          commit-message: ${{ env.TITLE }}
+          title: ${{ env.TITLE }}
+          body-path: ${{ runner.temp }}/body.md
+          sign-commits: true
+          draft: true
+          labels: changelog/no-changelog,qa/done
