@@ -456,6 +456,59 @@ func TestReviewSockCloseKeepsPreClosePending(t *testing.T) {
 	}
 }
 
+// A record pending from an earlier connection whose close never reached userspace
+// (ringbuf drop, LRU eviction, KeyUpdate) must not replay under the next connection.
+func TestReviewStalePendingReplaysWithoutSockClose(t *testing.T) {
+	dec := New(DefaultConfig())
+	const h = 0x7777
+	tupleB := makeTuple("100.64.69.246", 47621, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1_000,
+		connectRecord(t, encA, &bufA, 5, "100.64.131.21:8080", true), false))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1_000_000_000,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
+	dec.HandleEvent(bindEvent(tupleB, h, 1_000_000_100))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindReplayed)
+	assert.Equal(t, uint64(1), st.PreBindStaleDropped)
+	res := dec.Drain(2_000_000_000)
+	for _, r := range res.Tunnels {
+		assert.NotEqual(t, "100.64.131.21:8080", r.TunnelDestination)
+	}
+	tunB := tunnelsByConn(res, tupleB.ToConnKey())
+	require.Len(t, tunB, 1)
+	assert.Equal(t, "100.64.131.21:9000", tunB[0].TunnelDestination)
+}
+
+// A handle emptied by a socket close and buffered again must be evicted by its new
+// position, not by the slot its earlier buffer left behind.
+func TestReviewSockCloseLeavesStaleOrderSlot(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxPendingHandles = 2
+	dec := New(cfg)
+	const h1, h2, h3 = 0x1001, 0x1002, 0x1003
+	tupleA := makeTuple("100.64.69.246", 47630, "100.64.132.19", 15008, 4026532744)
+	tupleB := makeTuple("100.64.69.246", 47631, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h1, 1000,
+		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), false))
+	dec.HandleEvent(sockCloseEvent(tupleA, h1, mesh.DirectionTX, 2000))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h2, 2500, []byte("older"), false))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h1, 3000,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h3, 3500, []byte("newest"), false))
+	dec.HandleEvent(bindEvent(tupleB, h1, 3600))
+
+	assert.Equal(t, uint64(1), dec.Stats().PreBindReplayed, "h1 (newer than h2) was evicted first")
+	assert.Equal(t, uint64(1), dec.Stats().PreBindEvicted)
+	assert.Equal(t, 1, dec.Stats().PendingBindHandles)
+}
+
 // Pending records on both sides of a socket close: only the later one survives.
 func TestZtunnelSockCloseSplitsPending(t *testing.T) {
 	dec := New(DefaultConfig())
