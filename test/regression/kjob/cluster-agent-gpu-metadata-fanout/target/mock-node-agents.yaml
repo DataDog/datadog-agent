@@ -1,11 +1,9 @@
-# Mock Node Agents. They are in target/, not activity/, because with KWOK, KJob puts the activity Pods on the fake Node,
-# where their containers do not run. KJob also measures their container, but no check uses it.
-# Each mock Node Agent opens the gRPC stream StreamKubeMetadata to the Cluster Agent, with its own TLS
+# Mock Node Agents. Each one opens the gRPC stream StreamKubeMetadata to the Cluster Agent, with its own TLS
 # connection, and reads the stream, as the kubemetadata collector of a Node Agent does. It does nothing else.
 # NODES streams use fake Node names: they get only the metadata that the Cluster Agent sends to every Node, the Kueue
-# LocalQueues. KWOK_NODE_STREAMS streams use the name of the KWOK Node, where the Pods of the GPU jobs and of the
-# inference Deployments run: they also get the Kueue Workloads, KAI PodGroups and autoscalers of these Pods, and
-# their changes. Each of them stands for one GPU Node.
+# LocalQueues (and in 7.86, all Kueue Workloads). JOB_NODE_STREAMS streams use the name of the Node where the metadata
+# generator runs the Pods of the GPU jobs and of the inference Deployments: they also get the Kueue Workloads, KAI
+# PodGroups and autoscalers of these Pods, and their changes. Each of them stands for one GPU Node.
 # curl speaks gRPC over HTTP/2 here: a POST of one length-prefixed KubeMetadataStreamRequest message.
 # One curl process opens STREAMS_PER_CURL streams in parallel. A distinct host name per stream keeps curl
 # from sharing one HTTP/2 connection between streams.
@@ -15,29 +13,27 @@ kind: ServiceAccount
 metadata:
   name: mock-node-agents
 ---
-# configure.py waits for the KWOK Node in the Node list.
+# configure.py reads the Node of the metadata generator Pod.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
-  name: smp-gpu-mock-node-agents
+  name: mock-node-agents
 rules:
   - apiGroups: [""]
-    resources: [nodes]
+    resources: [pods]
     verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
-  name: smp-gpu-mock-node-agents
+  name: mock-node-agents
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: smp-gpu-mock-node-agents
+  kind: Role
+  name: mock-node-agents
 subjects:
   - kind: ServiceAccount
     name: mock-node-agents
-    # KJob uses the case name as the namespace.
-    namespace: cluster-agent-gpu-metadata-fanout
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -47,8 +43,8 @@ data:
   configure.py: |
     """Writes the gRPC requests of mock Node Agents and their curl configuration files.
 
-    "configure.py fake" writes the streams of the fake Nodes. "configure.py kwok" waits for the KWOK Node, with no time
-    limit, because KJob can create it after the target Pods are ready, then writes the streams of the KWOK Node.
+    "configure.py fake" writes the streams of the fake Nodes. "configure.py node" waits until the metadata generator Pod
+    is on a Node, then writes the streams of this Node.
     """
 
     import json
@@ -60,7 +56,7 @@ data:
     import urllib.request
 
     NODES = int(os.environ["NODES"])
-    KWOK_NODE_STREAMS = int(os.environ["KWOK_NODE_STREAMS"])
+    JOB_NODE_STREAMS = int(os.environ["JOB_NODE_STREAMS"])
     STREAMS_PER_CURL = int(os.environ["STREAMS_PER_CURL"])
     PORT = os.environ["CLUSTER_AGENT_PORT"]
     TARGET = os.environ["CLUSTER_AGENT_HOST"] + ":" + PORT
@@ -70,33 +66,24 @@ data:
     SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 
 
-    def is_kwok_node(node):
-        """KWOK reports a kubelet version that starts with kwok, marks its fake Nodes with an annotation, and its
-        examples also use a label and a taint."""
-        meta = node["metadata"]
-        if node.get("status", dict()).get("nodeInfo", dict()).get("kubeletVersion", "").startswith("kwok"):
-            return True
-        if meta.get("annotations", dict()).get("kwok.x-k8s.io/node") == "fake":
-            return True
-        if meta.get("labels", dict()).get("type") == "kwok":
-            return True
-        return any(t.get("key") == "kwok.x-k8s.io/node" for t in node.get("spec", dict()).get("taints", []))
-
-
-    def find_kwok_node():
-        url = "https://%s:%s/api/v1/nodes" % (os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"])
+    def find_job_node():
+        """Returns the Node of the metadata generator Pod, where it runs the Pods of the jobs and Deployments."""
+        namespace = open(SA_DIR + "/namespace").read().strip()
+        url = "https://%s:%s/api/v1/namespaces/%s/pods?labelSelector=app%%3Dmetadata-generator" % (
+            os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"], namespace)
         context = ssl.create_default_context(cafile=SA_DIR + "/ca.crt")
         while True:
             with open(SA_DIR + "/token") as f:
                 req = urllib.request.Request(url, headers={"Authorization": "Bearer " + f.read().strip()})
             try:
                 with urllib.request.urlopen(req, context=context, timeout=30) as resp:
-                    for node in json.load(resp)["items"]:
-                        if is_kwok_node(node):
-                            return node["metadata"]["name"]
+                    for pod in json.load(resp)["items"]:
+                        node = pod.get("spec", dict()).get("nodeName")
+                        if node:
+                            return node
             except OSError as err:
-                print("listing the Nodes failed: %s" % err, flush=True)
-            time.sleep(5)
+                print("listing the metadata generator Pod failed: %s" % err, flush=True)
+            time.sleep(2)
 
 
     def write_streams(prefix, first, node_names):
@@ -150,12 +137,11 @@ data:
         shards = write_streams("fake", 0, ["smp-gpu-node-%05d" % i for i in range(NODES)])
         print("wrote %d streams of fake Nodes in %d curl configurations" % (NODES, shards), flush=True)
     else:
-        kwok_node = find_kwok_node()
-        # The metadata generator puts the Pods on the same Node.
-        shards = write_streams("kwok", NODES, [kwok_node] * KWOK_NODE_STREAMS)
-        with open(os.path.join(WORK_DIR, "kwok-streams"), "w") as f:
-            f.write(" ".join("stream-%05d" % s for s in range(NODES, NODES + KWOK_NODE_STREAMS)))
-        print("KWOK Node %s: wrote %d streams in %d curl configurations" % (kwok_node, KWOK_NODE_STREAMS, shards), flush=True)
+        job_node = find_job_node()
+        shards = write_streams("node", NODES, [job_node] * JOB_NODE_STREAMS)
+        with open(os.path.join(WORK_DIR, "node-streams"), "w") as f:
+            f.write(" ".join("stream-%05d" % s for s in range(NODES, NODES + JOB_NODE_STREAMS)))
+        print("Node %s: wrote %d streams in %d curl configurations" % (job_node, JOB_NODE_STREAMS, shards), flush=True)
   run.sh: |
     #!/bin/bash
     set -euo pipefail
@@ -187,23 +173,21 @@ data:
 
     "$PYTHON" /scripts/configure.py fake
     start_shards fake
-    # The streams of the KWOK Node start when the Node exists.
-    ( "$PYTHON" /scripts/configure.py kwok && start_shards kwok ) &
+    "$PYTHON" /scripts/configure.py node
+    start_shards node
 
-    # The streams that got data, and the bytes of all streams and of the streams of the KWOK Node.
+    # The streams that got data, and the bytes of all streams and of the streams of the Node of the jobs.
     while true; do
       sleep 30
       streaming=$(find /tmp/mock/streams -type f -size +0 | wc -l)
       total=$(du -sb /tmp/mock/streams | cut -f1)
-      kwok=0
-      if [[ -f /tmp/mock/kwok-streams ]]; then
-        for stream in $(cat /tmp/mock/kwok-streams); do
-          if [[ -f "/tmp/mock/streams/$stream" ]]; then
-            kwok=$((kwok + $(stat -c %s "/tmp/mock/streams/$stream")))
-          fi
-        done
-      fi
-      echo "$(date +%T) $streaming streams got data, $total bytes in total, $kwok bytes in the streams of the KWOK Node"
+      node=0
+      for stream in $(cat /tmp/mock/node-streams); do
+        if [[ -f "/tmp/mock/streams/$stream" ]]; then
+          node=$((node + $(stat -c %s "/tmp/mock/streams/$stream")))
+        fi
+      done
+      echo "$(date +%T) $streaming streams got data, $total bytes in total, $node bytes in the streams of the Node of the jobs"
     done
 ---
 apiVersion: apps/v1
@@ -228,7 +212,7 @@ spec:
           env:
             - name: NODES
               value: "500"
-            - name: KWOK_NODE_STREAMS
+            - name: JOB_NODE_STREAMS
               value: "50"
             - name: STREAMS_PER_CURL
               value: "110"

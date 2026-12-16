@@ -1,13 +1,14 @@
 # The GPU scheduling metadata that the Cluster Agent streams to the mock Node Agents.
 # A Python script writes, in the namespace of the case: Kueue LocalQueues and Workloads, KAI PodGroups, inference
-# Deployments with HPAs, and the Pods of the running jobs. All Pods run on the KWOK fake Node, because the Cluster
-# Agent sends a Kueue Workload, a KAI PodGroup or an autoscaler only to the Nodes of its Pods. The Pod becomes ready
-# when the shared data exists (LocalQueues and pending Workloads). It writes the objects on the KWOK Node when the Node
-# exists, because KJob can create this Node after the target Pods are ready. Then the script changes the data: jobs
-# finish and start, Deployments roll out, and queues, Deployments and HPAs are replaced.
-# KJob does not accept Namespace manifests, and its admission policy stops Pods from writing resources outside the
-# case, so the script writes only in the namespace of the case. No Kueue or KAI controller runs: the script also
-# writes the status of the Workloads.
+# Deployments with HPAs, and the Pods of the running jobs. The Cluster Agent sends a Kueue Workload, a KAI PodGroup or
+# an autoscaler only to the Nodes of its Pods, so the Pods run on a real Node: the Node of this Pod, the target worker.
+# They run `sleep` in the Node Agent image, which the Node already has. The Pod becomes ready when the data exists, so
+# the measurement starts with the full data set. Then the script changes the data: jobs finish and start, Deployments
+# roll out, and queues, Deployments and HPAs are replaced.
+# KJob admission policies stop Pods of the case from writing resources outside the case (kjob-controller-ownership)
+# and from assigning Pods to another Node than the target worker (kjob-placement). So the script writes only in the
+# namespace of the case, and puts its Pods on its own Node. No Kueue or KAI controller runs: the script also writes the
+# status of the Workloads.
 # The script does not use double braces, because KJob renders the manifests as templates.
 apiVersion: v1
 kind: ServiceAccount
@@ -47,30 +48,6 @@ subjects:
   - kind: ServiceAccount
     name: metadata-generator
 ---
-# The script finds the KWOK fake Node in the Node list.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: smp-gpu-metadata-generator
-rules:
-  - apiGroups: [""]
-    resources: [nodes]
-    verbs: [list]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: smp-gpu-metadata-generator
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: smp-gpu-metadata-generator
-subjects:
-  - kind: ServiceAccount
-    name: metadata-generator
-    # KJob uses the case name as the namespace.
-    namespace: cluster-agent-gpu-metadata-fanout
----
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -79,7 +56,7 @@ data:
   generator.py: |
     """Writes the GPU scheduling metadata of a cluster, then changes it.
 
-    On the KWOK Node: NODE_KUEUE_JOBS Kueue Workloads and NODE_KAI_JOBS KAI PodGroups, with one Pod each, and
+    On the Node of this Pod: NODE_KUEUE_JOBS Kueue Workloads and NODE_KAI_JOBS KAI PodGroups, with one Pod each, and
     NODE_DEPLOYMENTS inference Deployments of DEPLOYMENT_REPLICAS Pods, each with an HPA. In the cluster:
     LOCAL_QUEUES Kueue LocalQueues and PENDING_WORKLOADS Workloads that wait in the queues and have no Pod.
     """
@@ -109,8 +86,9 @@ data:
     ROLLOUT_EVERY_INTERVALS = env_int("ROLLOUT_EVERY_INTERVALS", 3)
     REPLACE_EVERY_INTERVALS = env_int("REPLACE_EVERY_INTERVALS", 6)
     READY_FILE = os.environ.get("READY_FILE", "/tmp/seeded")
-    POD_IMAGE = os.environ.get("POD_IMAGE", "registry.k8s.io/pause:3.10.1")
+    POD_IMAGE = os.environ["POD_IMAGE"]
     NS = os.environ["POD_NAMESPACE"]
+    NODE = os.environ["NODE_NAME"]
 
     FIELD_MANAGER = "smp-gpu-metadata-generator"
     TEAMS = ["research", "vision", "nlp", "speech", "recsys", "robotics", "search", "ads", "safety", "infra"]
@@ -181,37 +159,6 @@ data:
                 raise
 
 
-    def is_kwok_node(node):
-        """KWOK reports a kubelet version that starts with kwok, marks its fake Nodes with an annotation, and its
-        examples also use a label and a taint."""
-        meta = node["metadata"]
-        if node.get("status", dict()).get("nodeInfo", dict()).get("kubeletVersion", "").startswith("kwok"):
-            return True
-        if meta.get("annotations", dict()).get("kwok.x-k8s.io/node") == "fake":
-            return True
-        if meta.get("labels", dict()).get("type") == "kwok":
-            return True
-        return any(t.get("key") == "kwok.x-k8s.io/node" for t in node.get("spec", dict()).get("taints", []))
-
-
-    def find_kwok_node(log_nodes):
-        """Returns the name of the KWOK fake Node, or None. With log_nodes, logs the Nodes when none matches."""
-        nodes = request("GET", "/api/v1/nodes")["items"]
-        for node in nodes:
-            if is_kwok_node(node):
-                return node["metadata"]["name"]
-        if log_nodes:
-            for node in nodes:
-                meta = node["metadata"]
-                info = node.get("status", dict()).get("nodeInfo", dict())
-                log(
-                    "no KWOK Node yet; Node %s: kubelet %s, labels %s, annotations %s, taints %s"
-                    % (meta["name"], info.get("kubeletVersion"), meta.get("labels"), meta.get("annotations"),
-                       node.get("spec", dict()).get("taints"))
-                )
-        return None
-
-
     def path(api, resource, name):
         prefix = "/api/v1" if api == "v1" else "/apis/" + api
         return "%s/namespaces/%s/%s/%s" % (prefix, NS, resource, name)
@@ -245,8 +192,7 @@ data:
 
     def apply_workload(name, queue, flavor=None):
         """A Workload with one pod set. With a flavor, Kueue has admitted it to a ClusterQueue."""
-        container = dict(name="trainer", image=POD_IMAGE)
-        template = dict(metadata=dict(labels={"app": name}), spec=dict(containers=[container]))
+        template = dict(metadata=dict(labels={"app": name}), spec=dict(containers=[container("trainer")]))
         pod_set = dict(name="main", count=1, template=template)
         labels = {"kueue.x-k8s.io/queue-name": queue}
         obj = dict(
@@ -262,14 +208,18 @@ data:
         apply(path("kueue.x-k8s.io/v1beta1", "workloads", name), obj)
 
 
+    def container(name):
+        """A container that only sleeps, with small requests."""
+        requests = dict(cpu="1m", memory="4Mi")
+        return dict(name=name, image=POD_IMAGE, command=["sleep", "infinity"], resources=dict(requests=requests))
+
+
     def apply_pod(name, labels, annotations, node):
-        container = dict(name="main", image=POD_IMAGE)
-        toleration = dict(operator="Exists")
         obj = dict(
             apiVersion="v1",
             kind="Pod",
             metadata=metadata(name, labels, annotations),
-            spec=dict(nodeName=node, containers=[container], tolerations=[toleration]),
+            spec=dict(nodeName=node, containers=[container("main")], terminationGracePeriodSeconds=0),
         )
         apply(path("v1", "pods", name), obj)
 
@@ -286,9 +236,7 @@ data:
 
     def apply_deployment(name, node, restart=0):
         labels = {"app": name, "team": TEAMS[int(short_hash(name), 16) % len(TEAMS)]}
-        container = dict(name="server", image=POD_IMAGE)
-        toleration = dict(operator="Exists")
-        pod_spec = dict(nodeName=node, containers=[container], tolerations=[toleration])
+        pod_spec = dict(nodeName=node, containers=[container("server")], terminationGracePeriodSeconds=0)
         annotations = {"smp.datadoghq.com/restart": str(restart)}
         template = dict(metadata=dict(labels=labels, annotations=annotations), spec=pod_spec)
         spec = dict(replicas=DEPLOYMENT_REPLICAS, selector=dict(matchLabels={"app": name}), template=template)
@@ -306,7 +254,7 @@ data:
 
 
     class Jobs:
-        """Running jobs on the KWOK Node. A job is a Kueue Workload or a KAI PodGroup, with one Pod."""
+        """Running jobs on the Node. A job is a Kueue Workload or a KAI PodGroup, with one Pod."""
 
         def __init__(self, kind, node):
             self.kind = kind
@@ -336,20 +284,11 @@ data:
                 delete(path("scheduling.run.ai/v2alpha2", "podgroups", name))
 
 
-    def seed_node(node, deployments, jobs):
-        """Writes the Deployments, HPAs and running jobs on the KWOK Node."""
-        for name in deployments:
-            apply_deployment(name, node)
-            apply_hpa(name)
-        for _ in range(NODE_KUEUE_JOBS):
-            jobs[0].start()
-        for _ in range(NODE_KAI_JOBS):
-            jobs[1].start()
-        log("KWOK Node %s: %d Kueue jobs, %d KAI jobs, %d Deployments with HPAs" % (node, NODE_KUEUE_JOBS, NODE_KAI_JOBS, len(deployments)))
-
-
     def main():
-        log("%d LocalQueues, %d pending Workloads" % (LOCAL_QUEUES, PENDING_WORKLOADS))
+        log(
+            "Node %s: %d Kueue jobs, %d KAI jobs, %d Deployments with HPAs; %d LocalQueues, %d pending Workloads"
+            % (NODE, NODE_KUEUE_JOBS, NODE_KAI_JOBS, NODE_DEPLOYMENTS, LOCAL_QUEUES, PENDING_WORKLOADS)
+        )
         start = time.monotonic()
         queues = deque(range(LOCAL_QUEUES))
         for i in queues:
@@ -359,27 +298,30 @@ data:
             name = "pending-%06d" % i
             apply_workload(name, queue_name(i))
             pending.append(name)
-        log("wrote the shared metadata in %.0f seconds" % (time.monotonic() - start))
-        # The Pod is ready without the KWOK Node, because KJob can create this Node after the target Pods are ready.
+        deployments = deque("inference-%03d" % i for i in range(NODE_DEPLOYMENTS))
+        for name in deployments:
+            apply_deployment(name, NODE)
+            apply_hpa(name)
+        jobs = [Jobs("kueue", NODE), Jobs("kai", NODE)]
+        for _ in range(NODE_KUEUE_JOBS):
+            jobs[0].start()
+        for _ in range(NODE_KAI_JOBS):
+            jobs[1].start()
+        log("wrote the metadata in %.0f seconds" % (time.monotonic() - start))
         open(READY_FILE, "w").close()
 
-        node = None
-        deployments = deque("inference-%03d" % i for i in range(NODE_DEPLOYMENTS))
-        jobs = None
         next_pending = PENDING_WORKLOADS
         next_queue = LOCAL_QUEUES
         next_deployment = NODE_DEPLOYMENTS
         restarts = 0
         interval = 0
-        node_intervals = 0
         while True:
-            if node is None:
-                node = find_kwok_node(log_nodes=interval % 6 == 0)
-                if node is not None:
-                    jobs = [Jobs("kueue", node), Jobs("kai", node)]
-                    seed_node(node, deployments, jobs)
             time.sleep(CHURN_INTERVAL_SECONDS)
             interval += 1
+            # A Kueue job and a KAI job finish on the Node, and new ones start.
+            for job in jobs:
+                job.finish_oldest()
+                job.start()
             # Workloads wait in the queues and leave them, with no Pod on the Node.
             for _ in range(PENDING_TURNOVER_PER_INTERVAL):
                 delete(path("kueue.x-k8s.io/v1beta1", "workloads", pending.popleft()))
@@ -387,34 +329,25 @@ data:
                 apply_workload(name, queue_name(next_pending))
                 pending.append(name)
                 next_pending += 1
-            # A LocalQueue is replaced. The new queue goes to every stream.
-            if REPLACE_EVERY_INTERVALS > 0 and interval % REPLACE_EVERY_INTERVALS == 0:
-                delete(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(queues.popleft())))
-                apply_local_queue(next_queue)
-                queues.append(next_queue)
-                next_queue += 1
-            if node is None:
-                continue
-            node_intervals += 1
-            # A Kueue job and a KAI job finish on the Node, and new ones start.
-            for job in jobs:
-                job.finish_oldest()
-                job.start()
             # An inference Deployment rolls out: its Pods are replaced on the Node.
-            if ROLLOUT_EVERY_INTERVALS > 0 and node_intervals % ROLLOUT_EVERY_INTERVALS == 0:
+            if ROLLOUT_EVERY_INTERVALS > 0 and interval % ROLLOUT_EVERY_INTERVALS == 0:
                 restarts += 1
-                apply_deployment(deployments[restarts % len(deployments)], node, restarts)
-            # A Deployment and its HPA are replaced.
-            if REPLACE_EVERY_INTERVALS > 0 and node_intervals % REPLACE_EVERY_INTERVALS == 0:
+                apply_deployment(deployments[restarts % len(deployments)], NODE, restarts)
+            # A Deployment and its HPA are replaced, and a LocalQueue is replaced. The new queue goes to every stream.
+            if REPLACE_EVERY_INTERVALS > 0 and interval % REPLACE_EVERY_INTERVALS == 0:
                 old = deployments.popleft()
                 delete(path("autoscaling/v2", "horizontalpodautoscalers", old))
                 delete(path("apps/v1", "deployments", old))
                 name = "inference-%03d" % next_deployment
-                apply_deployment(name, node)
+                apply_deployment(name, NODE)
                 apply_hpa(name)
                 deployments.append(name)
                 next_deployment += 1
-            if node_intervals % 6 == 0:
+                delete(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(queues.popleft())))
+                apply_local_queue(next_queue)
+                queues.append(next_queue)
+                next_queue += 1
+            if interval % 6 == 0:
                 log("interval %d: %d Kueue jobs and %d KAI jobs started" % (interval, jobs[0].started, jobs[1].started))
 
     main()
@@ -443,6 +376,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            # The Pods of the jobs and Deployments run on the Node of this Pod, with the image of this Pod.
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: POD_IMAGE
+              value: "{{overrides.mock_agent_image}}"
           volumeMounts:
             - name: scripts
               mountPath: /scripts
