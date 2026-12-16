@@ -570,30 +570,16 @@ func ProtoDecodeTimestamp(nanos uint64) time.Time {
 }
 
 // protoDecodeNodeBase restores the per image tag timestamps of a node and the last anomaly sent of each image tag.
-// Profiles written before the last anomaly sent was stored per image tag hold a single one, which applies to every
-// image tag; profiles written before last_anomaly_sent existed decode it as 0: no anomaly was sent.
 func protoDecodeNodeBase(nb *NodeBase, pnb *adproto.NodeBase, getIDFromImageTag func(string) uint64) {
 	if pnb == nil {
 		return
 	}
-	perImageTag := false
 	for tag, imageTagTimes := range pnb.Seen {
 		id := getIDFromImageTag(tag)
-		firstSeen := ProtoDecodeTimestamp(imageTagTimes.FirstSeen)
-		lastSeen := ProtoDecodeTimestamp(imageTagTimes.LastSeen)
-		nb.RecordWithTimestamps(id, firstSeen, lastSeen)
+		nb.RecordWithTimestamps(id, ProtoDecodeTimestamp(imageTagTimes.FirstSeen), ProtoDecodeTimestamp(imageTagTimes.LastSeen))
 		if imageTagTimes.LastAnomalySent != 0 {
 			nb.RecordAnomalySentForImageTag(id, ProtoDecodeTimestamp(imageTagTimes.LastAnomalySent))
-			perImageTag = true
 		}
-	}
-	if !perImageTag && pnb.LastAnomalySent != 0 {
-		// written before the last anomaly sent was per image tag: it applies to the image tags the node was seen
-		// with, never to an image tag seen later
-		lastAnomalySent := ProtoDecodeTimestamp(pnb.LastAnomalySent)
-		nb.EachSeen(func(id uint64, _, _ int64) {
-			nb.RecordAnomalySentForImageTag(id, lastAnomalySent)
-		})
 	}
 }
 
