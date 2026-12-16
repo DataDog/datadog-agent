@@ -144,7 +144,8 @@ type Decoder struct {
 	respReads       map[pidTid][]*responseRead
 	ambWrites       map[pidTid][]*ambiguousWrite
 	unconfirmed     map[*L7Record]*emittedPair
-	l7Evicted       uint64 // records evicted from the front of l7Records since the last Drain
+	debugWrites     map[pidTid][]PairingDebugWrite // pairing debug: recent downstream writes per worker
+	l7Evicted       uint64                         // records evicted from the front of l7Records since the last Drain
 	held            []heldRecord
 	nowNs           uint64 // timestamp of the event being handled
 
@@ -168,6 +169,7 @@ func New(cfg Config) *Decoder {
 		respReads:       make(map[pidTid][]*responseRead),
 		ambWrites:       make(map[pidTid][]*ambiguousWrite),
 		unconfirmed:     make(map[*L7Record]*emittedPair),
+		debugWrites:     make(map[pidTid][]PairingDebugWrite),
 	}
 }
 

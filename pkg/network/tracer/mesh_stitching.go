@@ -32,6 +32,9 @@ type MeshStitchingDebugSnapshot struct {
 	L7Records      []meshdecoder.L7Record     `json:"l7_records,omitempty"`
 }
 
+// pairingDebugLogsPerSec bounds the pairing debug log lines.
+const pairingDebugLogsPerSec = 50
+
 type meshStitcher struct {
 	envoyEnabled   bool
 	ztunnelEnabled bool
@@ -44,7 +47,12 @@ func newMeshStitcher(cfg *config.Config) (*meshStitcher, error) {
 		return nil, nil
 	}
 
-	dec := meshdecoder.New(meshdecoder.DefaultConfig())
+	decCfg := meshdecoder.DefaultConfig()
+	if cfg.MeshStitchingPairingDebug {
+		decCfg.PairingDebug = true
+		decCfg.PairingDebugLog = meshdecoder.NewRateLimitedPairingLog(pairingDebugLogsPerSec, func(s string) { log.Info(s) }, time.Now)
+	}
+	dec := meshdecoder.New(decCfg)
 	capture, err := mesh.NewCaptureManager(mesh.CaptureConfig{
 		EbpfConfig:       &cfg.Config,
 		EnableEnvoy:      cfg.EnableMeshEnvoyStitching,

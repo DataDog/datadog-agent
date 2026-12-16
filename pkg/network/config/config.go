@@ -294,6 +294,10 @@ type Config struct {
 	// MeshStitchingRingBufferSize is the BPF ring buffer size in bytes for mesh flow-stitching capture
 	MeshStitchingRingBufferSize int
 
+	// MeshStitchingPairingDebug counts why Envoy fallback pairs stay unconfirmed and logs each unconfirmed
+	// or corrected pair (rate-limited), for checking pairing against known traffic
+	MeshStitchingPairingDebug bool
+
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
 	// Not supported on Windows
 	DirectSend bool
@@ -402,6 +406,7 @@ func New() *Config {
 		MeshStitchingHBONEPort:        uint16(cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_hbone_port"))),
 		MeshStitchingEnvoyCapturePort: uint16(cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_envoy_capture_port"))),
 		MeshStitchingRingBufferSize:   cfg.GetInt(sysconfig.FullKeyPath(netNS, "mesh_stitching_ring_buffer_size")),
+		MeshStitchingPairingDebug:     cfg.GetBool(sysconfig.FullKeyPath(netNS, "mesh_stitching_pairing_debug")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
 	}
