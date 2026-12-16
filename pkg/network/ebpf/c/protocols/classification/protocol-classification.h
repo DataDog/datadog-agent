@@ -388,7 +388,7 @@ __maybe_unused static __always_inline void set_tls_version_from_record(conn_tupl
 __maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, __u16 cipher_suite, bool server_hello) {
     if (server_hello && key_exchange_group != 0) {
         tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
-        if (tags && tags->cipher_suite == cipher_suite) {
+        if (tags) {
             tags->key_exchange_group = key_exchange_group;
         }
     }
