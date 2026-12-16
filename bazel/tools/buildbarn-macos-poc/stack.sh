@@ -27,6 +27,7 @@ UPSTREAM_FRONTEND_EXPLICIT="${UPSTREAM_FRONTEND+1}"
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
 RUNNER_UID_BASE="${RUNNER_UID_BASE:-}"
 RUNNER_GID="${RUNNER_GID:-}"
+PREFLIGHT_TOKEN_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -1193,7 +1194,7 @@ _stop_stack_locked() {
   stop_pidfile "$RUN_DIR/bb_frontend.pid"
   stop_pidfile "$RUN_DIR/bb_storage.pid"
   stop_pidfile "$RUN_DIR/token-refresher.pid"
-  rm -f "$RUN_DIR/state.env"
+  rm -f "$RUN_DIR/state.env" "$RUN_DIR/storage.env" "$RUN_DIR"/storage.env.tmp.*
   rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
   unmount_stale_builds || rc=$?
   local other_owner="" own_rc=0
@@ -1278,6 +1279,7 @@ _start_stack_locked() {
     >"$LOG_DIR/bb_storage.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_storage.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/storage.jsonnet"
   wait_http "bb_storage" "http://127.0.0.1:9981/metrics" "$RUN_DIR/bb_storage.pid" 30
+  write_storage_env
 
   assert_tcp_ports_free "bb_scheduler" 7982 8982 8983 8984 9982
   nohup /usr/bin/env -i \
@@ -1306,6 +1308,16 @@ _start_stack_locked() {
   STARTED_OK=1
   trap - EXIT INT TERM
   echo "macOS Buildbarn PoC stack started (mode=$MODE, slots=$SLOTS, sandbox=$SANDBOX, fallback=$ENABLE_FALLBACK, frontend=grpc://127.0.0.1:8980)."
+}
+
+write_storage_env() {
+  local tmp="$RUN_DIR/storage.env.tmp.$$"
+  cat >"$tmp" <<EOF
+ENABLE_FALLBACK=$ENABLE_FALLBACK
+FALLBACK_AC=$FALLBACK_AC
+UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND
+EOF
+  mv -f "$tmp" "$RUN_DIR/storage.env"
 }
 
 write_state_env() {
@@ -1340,38 +1352,38 @@ cmd_reset_worker() {
     return
   fi
 
-  # Preserve live bb_storage fallback settings recorded in state.env and fail closed on conflicting flags.
-  if [[ -f "$RUN_DIR/state.env" ]]; then
-    local st_enable_fallback="" st_fallback_ac="" st_upstream="" key val
-    while IFS='=' read -r key val; do
-      case "$key" in
-        ENABLE_FALLBACK) st_enable_fallback="$val" ;;
-        FALLBACK_AC) st_fallback_ac="$val" ;;
-        UPSTREAM_FRONTEND) st_upstream="$val" ;;
-      esac
-    done <"$RUN_DIR/state.env"
-    if [[ -n "$st_enable_fallback" ]]; then
-      if [[ -n "$ENABLE_FALLBACK_EXPLICIT" && "$ENABLE_FALLBACK" != "$st_enable_fallback" ]]; then
-        >&2 echo "Error: reset-worker keeps live bb_storage running (ENABLE_FALLBACK=$st_enable_fallback), which conflicts with requested ENABLE_FALLBACK=$ENABLE_FALLBACK. Run '$0 start' to change fallback settings."
-        return 2
-      fi
-      ENABLE_FALLBACK="$st_enable_fallback"
-    fi
-    if [[ -n "$st_fallback_ac" ]]; then
-      if [[ -n "$FALLBACK_AC_EXPLICIT" && "$FALLBACK_AC" != "$st_fallback_ac" ]]; then
-        >&2 echo "Error: reset-worker keeps live bb_storage running (FALLBACK_AC=$st_fallback_ac), which conflicts with requested FALLBACK_AC=$FALLBACK_AC. Run '$0 start' to change fallback settings."
-        return 2
-      fi
-      FALLBACK_AC="$st_fallback_ac"
-    fi
-    if [[ -n "$st_upstream" ]]; then
-      if [[ -n "$UPSTREAM_FRONTEND_EXPLICIT" && "$UPSTREAM_FRONTEND" != "$st_upstream" ]]; then
-        >&2 echo "Error: reset-worker keeps live bb_storage running (UPSTREAM_FRONTEND=$st_upstream), which conflicts with requested UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND. Run '$0 start' to change upstream settings."
-        return 2
-      fi
-      UPSTREAM_FRONTEND="$st_upstream"
-    fi
+  # Require and preserve live bb_storage fallback settings from $RUN_DIR/storage.env (never deleted by reset-worker).
+  if [[ ! -f "$RUN_DIR/storage.env" || -L "$RUN_DIR/storage.env" ]]; then
+    >&2 echo "Error: live bb_storage is running without $RUN_DIR/storage.env; cannot verify fallback settings. Run '$0 stop --work-dir $WORK_DIR' and '$0 start' to recreate storage state."
+    return 2
   fi
+  local st_enable_fallback="" st_fallback_ac="" st_upstream="" key val
+  while IFS='=' read -r key val; do
+    case "$key" in
+      ENABLE_FALLBACK) st_enable_fallback="$val" ;;
+      FALLBACK_AC) st_fallback_ac="$val" ;;
+      UPSTREAM_FRONTEND) st_upstream="$val" ;;
+    esac
+  done <"$RUN_DIR/storage.env"
+  if [[ -z "$st_enable_fallback" || -z "$st_fallback_ac" || -z "$st_upstream" ]]; then
+    >&2 echo "Error: incomplete storage state in $RUN_DIR/storage.env; run '$0 stop --work-dir $WORK_DIR' and '$0 start' to recreate storage state."
+    return 2
+  fi
+  if [[ -n "$ENABLE_FALLBACK_EXPLICIT" && "$ENABLE_FALLBACK" != "$st_enable_fallback" ]]; then
+    >&2 echo "Error: reset-worker keeps live bb_storage running (ENABLE_FALLBACK=$st_enable_fallback), which conflicts with requested ENABLE_FALLBACK=$ENABLE_FALLBACK. Run '$0 start' to change fallback settings."
+    return 2
+  fi
+  if [[ -n "$FALLBACK_AC_EXPLICIT" && "$FALLBACK_AC" != "$st_fallback_ac" ]]; then
+    >&2 echo "Error: reset-worker keeps live bb_storage running (FALLBACK_AC=$st_fallback_ac), which conflicts with requested FALLBACK_AC=$FALLBACK_AC. Run '$0 start' to change fallback settings."
+    return 2
+  fi
+  if [[ -n "$UPSTREAM_FRONTEND_EXPLICIT" && "$UPSTREAM_FRONTEND" != "$st_upstream" ]]; then
+    >&2 echo "Error: reset-worker keeps live bb_storage running (UPSTREAM_FRONTEND=$st_upstream), which conflicts with requested UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND. Run '$0 start' to change upstream settings."
+    return 2
+  fi
+  ENABLE_FALLBACK="$st_enable_fallback"
+  FALLBACK_AC="$st_fallback_ac"
+  UPSTREAM_FRONTEND="$st_upstream"
 
   require_grpcurl
 
@@ -1752,8 +1764,60 @@ if st_mode.startswith("nfsv4."):
 # 2. Sensitive worker/auth state and credential read denials.
 check_read_denied(os.path.join(work_dir, "auth"), os.path.join(work_dir, "auth"))
 check_read_denied(os.path.join(work_dir, "worker", "cas"), os.path.join(work_dir, "worker", "cas"))
-vault_token = os.path.join(os.path.expanduser("~"), ".vault-token")
-if os.path.exists(vault_token):
+def extract_deny_rw_blocks(sb_text: str):
+    """Extract balanced (deny file-read* file-write* ...) s-expressions from a Seatbelt profile."""
+    blocks = []
+    needle = "(deny file-read* file-write*"
+    idx = 0
+    while True:
+        start = sb_text.find(needle, idx)
+        if start == -1:
+            break
+        depth = 0
+        in_str = False
+        escaped = False
+        end = -1
+        for pos in range(start, len(sb_text)):
+            ch = sb_text[pos]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end = pos + 1
+                        break
+        if end == -1:
+            break
+        blocks.append(sb_text[start:end])
+        idx = end
+    return blocks
+
+
+home_dir = os.path.expanduser("~")
+vault_token = os.path.join(home_dir, ".vault-token")
+vault_token_variants = [vault_token]
+vault_token_real = os.path.realpath(vault_token)
+if vault_token_real != vault_token:
+    vault_token_variants.append(vault_token_real)
+
+deny_rw_blocks = extract_deny_rw_blocks(profile_text)
+missing_vt_variants = [
+    v for v in vault_token_variants
+    if not any(f'(literal "{v}")' in blk for blk in deny_rw_blocks)
+]
+if missing_vt_variants:
+    bad(f"{vault_token} missing from (deny file-read* file-write* ...) in {sb_profile}: {missing_vt_variants}")
+elif os.path.exists(vault_token):
     try:
         with open(vault_token, "rb") as _vt:
             _vt.read(1)
@@ -1775,25 +1839,15 @@ except OSError as e:
         )
         assert_denied(res, f"reading {vault_token}")
 else:
-    if f'(literal "{vault_token}")' not in profile_text and f'(literal "{os.path.realpath(vault_token)}")' not in profile_text:
-        bad(f"{vault_token} is missing from Seatbelt denylist in {sb_profile}")
-    else:
-        res = run_in_sandbox(
-            """
-import errno, os, sys
-try:
-    fd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(fd)
-    sys.exit(0)
-except OSError as e:
-    print(errno.errorcode.get(e.errno, str(e.errno)))
-    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
-""",
-            vault_token,
-        )
-        if os.path.exists(vault_token):
-            os.unlink(vault_token)
-        assert_denied(res, "~/.vault-token (absent on host; profile denylist + create probe)")
+    # Never create or unlink the real ~/.vault-token path. Rule membership in the
+    # active (deny file-read* file-write* ...) form is verified above; also run a
+    # read-only functional denial check against an existing denylisted $HOME path if present.
+    ok(f"{vault_token} absent on host; verified in active (deny file-read* file-write* ...) rule (no host file touched)")
+    for cred_rel in (".ssh", ".aws", ".config/gh", ".kube", ".gnupg", "Library/Keychains"):
+        cred_path = os.path.join(home_dir, cred_rel)
+        if os.path.isdir(cred_path):
+            check_read_denied(cred_path, cred_path)
+            break
 
 # 3. Sibling slot isolation when >= 2 slots.
 if st_mode != "native-1dir" and st_slots >= 2:
@@ -1922,28 +1976,32 @@ print("Isolation verification PASSED.")
 PY
 }
 
+cleanup_preflight_auth() {
+  if [[ -n "${PREFLIGHT_TOKEN_FILE:-}" ]]; then
+    rm -f "$PREFLIGHT_TOKEN_FILE" "$PREFLIGHT_TOKEN_FILE".tmp.*
+    PREFLIGHT_TOKEN_FILE=""
+  fi
+}
+
 cmd_preflight_fallback() {
   require_grpcurl
   validate_trusted_upstream
   ensure_dirs
-  # Use an isolated temp file so preflight never overwrites or deletes a live stack's auth/authorization.
-  local preflight_token
-  preflight_token=$(umask 077 && mktemp "$AUTH_DIR/.preflight-authorization.XXXXXX")
-  cleanup_preflight_auth() {
-    rm -f "$preflight_token" "$preflight_token".tmp.*
-  }
+  # Use a script-level global so the EXIT trap stays valid after function return under Bash 3.2 + set -u,
+  # and keep preflight isolated from any live stack's auth/authorization file.
+  PREFLIGHT_TOKEN_FILE=$(umask 077 && mktemp "$AUTH_DIR/.preflight-authorization.XXXXXX")
   trap cleanup_preflight_auth EXIT
   trap 'cleanup_preflight_auth; exit 130' INT
   trap 'cleanup_preflight_auth; exit 143' TERM
 
   echo "1. Checking credential helper ($REPO_ROOT/bazel/tools/credential-helper)..."
-  refresh_auth_header "$preflight_token"
+  refresh_auth_header "$PREFLIGHT_TOKEN_FILE"
   echo "   OK: obtained Authorization header via credential-helper (stored mode 0600 in isolated temp file)"
 
   echo "2. Checking REv2 GetCapabilities on $UPSTREAM_FRONTEND (instance=ci/datadog-agent)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$preflight_token") \
+  BB_AUTH_HEADER=$(cat "$PREFLIGHT_TOKEN_FILE") \
     grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
       -d '{"instance_name":"ci/datadog-agent"}' \
       "$UPSTREAM_FRONTEND" \
@@ -1952,12 +2010,14 @@ cmd_preflight_fallback() {
   echo "3. Checking authenticated FindMissingBlobs (read-only probe of empty blob SHA-256)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$preflight_token") \
+  BB_AUTH_HEADER=$(cat "$PREFLIGHT_TOKEN_FILE") \
     grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
       -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}' \
       "$UPSTREAM_FRONTEND" \
       build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs
 
+  cleanup_preflight_auth
+  trap - EXIT INT TERM
   echo "Preflight passed: $UPSTREAM_FRONTEND is reachable and authenticated (read-only)."
 }
 
