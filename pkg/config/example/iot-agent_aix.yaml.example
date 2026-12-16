@@ -1271,14 +1271,12 @@ api_key:
 
 ## @param secret_image_to_handle - object - optional - default: {}
 ## @env DD_SECRET_IMAGE_TO_HANDLE - JSON object - optional - default: {}
-## Map container image short names (for example `webserver` for `registry.example/team/webserver:1.2`) to the secret
-## handles that integration configurations discovered on those containers can resolve, on Kubernetes or not.
-## While this setting is non-empty, a handle not listed for the container's image is not resolved, whatever the
-## secret backend, and configurations of containers without an image name resolve no handle.
-## Configurations that are not attached to a container, such as datadog.yaml or integration configuration files,
-## are not restricted.
+## When using `k8s_secret@` notation to pull secrets from Kubernetes, you can fully control which Kubernetes secret can
+## be access by which image. Any secrets using the `k8s_secret@` prefix not listed for the image being monitored will
+## not be resolved.
+## The limitation will only apply integration's config and secret using `k8s_secret@` secrets.
 ##
-## This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_allowed_k8s_namespace'
+## This setting is incompatible with 'secret_scope_integration_to_their_k8s_namespace' and 'secret_image_to_handle'
 ##
 ## See https://docs.datadoghq.com/agent/configuration/secrets-management for more information on using Kubernetes
 ## secrets in your configuration.
@@ -1287,7 +1285,7 @@ api_key:
 #   webserver:
 #     - "k8s_secret@prod/weserver/db_password"
 #     - "k8s_secret@prod/weserver/db_password"
-#   <container image short name>:
+#   <Kubernetes image name>:
 #     - "<full secret handle>"
 #     - ...
 
