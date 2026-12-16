@@ -588,6 +588,51 @@ func TestTLSInspectorRetransmissionStraddlingStart(t *testing.T) {
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
 }
 
+// TestTLSInspectorRetransmittedPreamble retransmits the first segment of a two-segment preamble, which lies wholly
+// before the stream's start: it is ignored.
+func TestTLSInspectorRetransmittedPreamble(t *testing.T) {
+	client, _ := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+	sslRequest := []byte{0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, sslRequest[:4])
+	f.send(true, sslRequest[4:])
+	inspector := f.tcp.tlsInspectors[MakeEbpflessTuple(f.conn.ConnectionTuple)]
+	require.NotNil(t, inspector)
+	require.Equal(t, 2, inspector.plaintext)
+	f.packet(true, f.clientSeq-uint32(len(sslRequest)), f.serverSeq, ACK, sslRequest[:4], 4)
+	require.Equal(t, 2, inspector.plaintext)
+	f.send(true, client)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+}
+
+// TestTLSInspectorSegmentLimit sends more distinct segments ahead of the stream's start than the prefix keeps: the
+// stream can't be reassembled, so the inspection ends.
+func TestTLSInspectorSegmentLimit(t *testing.T) {
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	for i := range prefixSegmentLimit + 1 {
+		// one byte every other byte, so no two segments join
+		f.sendAt(true, uint32(1+2*i), []byte{tlstags.ContentTypeHandshake})
+	}
+	require.False(t, f.inspecting())
+}
+
+// TestTLSInspectorEstablishedMapFull establishes a connection when the established connections map is full: its
+// inspection is dropped with it.
+func TestTLSInspectorEstablishedMapFull(t *testing.T) {
+	cfg := config.New()
+	cfg.MaxTrackedConnections = 1
+	f := newTLSTestFlow(t, cfg)
+	f.handshake()
+	require.True(t, f.inspecting())
+	other := f.otherFlow(defaultLocalPort + 1)
+	other.handshake()
+	require.False(t, other.stored)
+	require.False(t, other.inspecting())
+	require.True(t, f.inspecting())
+}
+
 // TestTLSInspectorReusedTupleLiveInspector starts a TLS connection on the tuple of a short plaintext one whose close
 // was missed while its inspection was still live: the new connection is inspected from its own SYN.
 func TestTLSInspectorReusedTupleLiveInspector(t *testing.T) {
@@ -826,7 +871,7 @@ func TestTLSInspectorLimits(t *testing.T) {
 	})
 
 	t.Run("plaintext-timeout-from-last-segment", func(t *testing.T) {
-		client, _ := handshakeBytes(t, &tls.Config{}, &tls.Config{})
+		client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{})
 		f := newTLSTestFlow(t, config.New())
 		f.handshake()
 		// an HTTP CONNECT whose proxy answers after the plaintext timeout
@@ -837,6 +882,11 @@ func TestTLSInspectorLimits(t *testing.T) {
 		require.True(t, f.inspecting(), "the timeout should count from the last plaintext segment")
 		f.send(true, client)
 		require.Equal(t, protocols.TLS, f.conn.ProtocolStack.Encryption)
+		// once TLS records follow the preamble, the plaintext timeout no longer applies
+		f.tcp.CleanupExpiredPendingConns(f.nowNs + tlsPlaintextTimeoutNs)
+		require.True(t, f.inspecting(), "a connection past its preamble keeps the full timeout")
+		f.send(false, server)
+		require.NotZero(t, f.conn.TLSTags.ChosenVersion)
 
 		other := f.otherFlow(defaultLocalPort + 1)
 		other.nowNs = 0
