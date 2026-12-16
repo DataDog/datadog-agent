@@ -667,12 +667,13 @@ type anomalyScorer struct {
 	// late holds arrivals for already-scored seconds until the next forward Advance.
 	late []observerdef.Anomaly
 
-	// windowMap tracks the highest anomaly level seen per series within the
+	// refWindow and strWindow track the highest anomaly level seen per series within the
 	// active window [lastAdvancedSec-WindowSecs+1, lastAdvancedSec].
 	// Entries are evicted once lastSeenSec falls outside the window.
-	windowMap map[string]windowEntry
+	refWindow map[observerdef.QueryHandle]windowEntry
+	strWindow map[string]windowEntry
 	// failureFloors records each failure detector's latest evidence second and
-	// weight; fresh entries floor the scorer input. Replay rebuilds it with windowMap.
+	// weight; fresh entries floor the scorer input. Replay rebuilds it with the active windows.
 	failureFloors map[string]failureFloor
 	// topAnomalies retains bounded five-minute attribution only when
 	// correlation events are enabled.
@@ -768,7 +769,7 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 		config:        cfg,
 		algorithm:     parseScoringAlgorithm(cfg.ScoringAlgorithm),
 		pending:       make(map[int64][]observerdef.Anomaly),
-		windowMap:     make(map[string]windowEntry),
+		refWindow:     make(map[observerdef.QueryHandle]windowEntry),
 		failureFloors: make(map[string]failureFloor),
 	}
 	if cfg.CorrelationEvents {
@@ -1139,7 +1140,8 @@ func (s *anomalyScorer) Reset() {
 	s.mu.Lock()
 	s.pending = make(map[int64][]observerdef.Anomaly)
 	s.late = nil
-	s.windowMap = make(map[string]windowEntry)
+	s.refWindow = make(map[observerdef.QueryHandle]windowEntry)
+	s.strWindow = nil
 	s.failureFloors = make(map[string]failureFloor)
 	if s.topAnomalies != nil {
 		s.topAnomalies.reset()
@@ -1258,7 +1260,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 		s.replay = newScorerReplayHistory(cfg.ReorderingWindowSecs, cfg.WindowSecs)
 		s.replay.firstSecond = sec
 	}
-	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.windowMap, s.failureFloors, s.score)
+	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.refWindow, &s.strWindow, s.failureFloors, s.score)
 	var discovery severityDiscovery
 	if next.level > s.score.level {
 		discovery = severityDiscovery{level: next.level, crossing: sec}
@@ -1286,26 +1288,32 @@ func (s *anomalyScorer) bucketCap() int64 {
 	return s.config.WindowSecs
 }
 
-func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]windowEntry, floors map[string]failureFloor) {
+func updateWindowEntry[K comparable](sec int64, window map[K]windowEntry, key K, level uint8) {
+	entry := window[key]
+	if sec > entry[level] {
+		entry[level] = sec
+	}
+	window[key] = entry
+}
+
+func mergeScoringInputs(sec int64, inputs []scoringInput, refWindow map[observerdef.QueryHandle]windowEntry, strWindow *map[string]windowEntry, floors map[string]failureFloor) {
 	for _, input := range inputs {
 		if input.failureWeight > 0 && sec >= floors[input.failureDetector].lastSec {
 			floors[input.failureDetector] = failureFloor{lastSec: sec, weight: input.failureWeight}
 		}
-		entry := window[input.series]
-		if sec > entry[input.level] {
-			entry[input.level] = sec
+		if input.hasRef {
+			updateWindowEntry(sec, refWindow, input.handle, input.level)
+			continue
 		}
-		window[input.series] = entry
+		if *strWindow == nil {
+			*strWindow = make(map[string]windowEntry)
+		}
+		updateWindowEntry(sec, *strWindow, input.series, input.level)
 	}
 }
 
-// scoreSecond updates the evidence window in place and computes the next score
-// and raw severity from the previous second.
-func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
-	mergeScoringInputs(sec, inputs, window, floors)
-
+func expireAndAccumulateWindow[K comparable](window map[K]windowEntry, windowStart int64, bins *[5]int, count *int, weightSum *float64) {
 	// A newer, weaker anomaly must not extend the lifetime of an older peak.
-	windowStart := sec - cfg.WindowSecs + 1
 	for sid, entry := range window {
 		alive := false
 		for level := 0; level < 5; level++ {
@@ -1322,21 +1330,32 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 		}
 		window[sid] = entry
 	}
-
 	// Each series contributes at the highest level that still has an active timestamp.
-	var bins [5]int
-	var count int
-	var weightSum float64
 	for _, entry := range window {
 		for level := 4; level >= 0; level-- {
 			if entry[level] == 0 {
 				continue
 			}
 			bins[level]++
-			count++
-			weightSum += levelWeights[level]
+			*count++
+			*weightSum += levelWeights[level]
 			break
 		}
+	}
+}
+
+// scoreSecond updates the evidence window in place and computes the next score
+// and raw severity from the previous second.
+func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, refWindow map[observerdef.QueryHandle]windowEntry, strWindow *map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
+	mergeScoringInputs(sec, inputs, refWindow, strWindow, floors)
+
+	windowStart := sec - cfg.WindowSecs + 1
+	var bins [5]int
+	var count int
+	var weightSum float64
+	expireAndAccumulateWindow(refWindow, windowStart, &bins, &count, &weightSum)
+	if len(*strWindow) > 0 {
+		expireAndAccumulateWindow(*strWindow, windowStart, &bins, &count, &weightSum)
 	}
 
 	var input float64
@@ -1440,15 +1459,23 @@ func validReorderingWindow(seconds int64) bool {
 
 // scoringInput is the evidence needed to score an anomaly. It retains no payload or attribution.
 type scoringInput struct {
+	handle observerdef.QueryHandle
 	series string
-	level  int
+	hasRef bool
+	level  uint8
 	// failureDetector and failureWeight carry fresh failure evidence's floor.
 	failureDetector string
 	failureWeight   float64
 }
 
 func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) scoringInput {
-	input := scoringInput{series: scoringSeriesID(a, dedupByMetric), level: anomalyLevel(a, cfg)}
+	level := uint8(anomalyLevel(a, cfg))
+	var input scoringInput
+	if !dedupByMetric && a.SourceRef != nil {
+		input = scoringInput{handle: *a.SourceRef, hasRef: true, level: level}
+	} else {
+		input = scoringInput{series: scoringSeriesID(a, dedupByMetric), level: level}
+	}
 	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
 		input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
 	}
@@ -1495,7 +1522,8 @@ type scorerReplayHistory struct {
 	stride                 int64
 	evidenceWindow         int64
 	firstSecond            int64
-	scratchWindow          map[string]windowEntry
+	scratchRefWindow       map[observerdef.QueryHandle]windowEntry
+	scratchStrWindow       map[string]windowEntry
 	scratchFloors          map[string]failureFloor
 }
 
@@ -1642,18 +1670,19 @@ func (h *scorerReplayHistory) stateAt(
 	if anchor == target {
 		return state, true
 	}
-	if h.scratchWindow == nil {
-		h.scratchWindow = make(map[string]windowEntry)
+	if h.scratchRefWindow == nil {
+		h.scratchRefWindow = make(map[observerdef.QueryHandle]windowEntry)
 		h.scratchFloors = make(map[string]failureFloor)
 	} else {
-		clear(h.scratchWindow)
+		clear(h.scratchRefWindow)
+		clear(h.scratchStrWindow)
 		clear(h.scratchFloors)
 	}
 	for sec := max(h.firstSecond, (anchor+1)-cfg.WindowSecs+1); sec <= anchor; sec++ {
-		mergeScoringInputs(sec, h.journal[sec], h.scratchWindow, h.scratchFloors)
+		mergeScoringInputs(sec, h.journal[sec], h.scratchRefWindow, &h.scratchStrWindow, h.scratchFloors)
 	}
 	for sec := anchor + 1; sec <= target; sec++ {
-		_, state = scoreSecond(sec, h.journal[sec], cfg, algorithm, h.scratchWindow, h.scratchFloors, state)
+		_, state = scoreSecond(sec, h.journal[sec], cfg, algorithm, h.scratchRefWindow, &h.scratchStrWindow, h.scratchFloors, state)
 	}
 	return state, true
 }
@@ -1741,13 +1770,14 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 		h.firstSecond = start
 	}
 	anchor, previous := h.seedForSecond(start - 1)
-	clear(s.windowMap)
+	clear(s.refWindow)
+	clear(s.strWindow)
 	clear(s.failureFloors)
 	for sec := max(h.firstSecond, (anchor+1)-cfg.WindowSecs+1); sec <= anchor; sec++ {
-		mergeScoringInputs(sec, h.journal[sec], s.windowMap, s.failureFloors)
+		mergeScoringInputs(sec, h.journal[sec], s.refWindow, &s.strWindow, s.failureFloors)
 	}
 	for sec := anchor + 1; sec < start; sec++ {
-		_, previous = scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
+		_, previous = scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.refWindow, &s.strWindow, s.failureFloors, previous)
 	}
 
 	retainBuckets := s.bucketCap() > 0 && len(s.buckets) > 0
@@ -1782,7 +1812,7 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	sawHighDiscovery := false
 	forwardStart := forward[0].sec
 	for sec := start; sec <= s.lastAdvancedSec; sec++ {
-		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
+		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.refWindow, &s.strWindow, s.failureFloors, previous)
 		var ordinary severityDiscovery
 		if sec >= forwardStart {
 			st := &forward[sec-forwardStart]

@@ -3006,3 +3006,45 @@ func TestScorerPackedCheckpointRoundTrip(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 1.65, got.ewma)
 }
+
+func TestScorerNumericSourceRefWindowAndJournal(t *testing.T) {
+	cfg := DefaultAnomalyScorerConfig()
+	cfg.ReorderingWindowSecs = 30
+	cfg.WindowSecs = 5
+	cfg.MaxBuckets = 50
+
+	s := NewAnomalyScorer(cfg).(*anomalyScorer)
+	ref1 := observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateAverage}
+	ref2 := observer.QueryHandle{Ref: 42, Aggregate: observer.AggregateSum}
+	a1 := makeAnomaly("bocpd", 1000, nil)
+	a1.SourceRef = &ref1
+	a2 := makeAnomaly("scanmw", 1000, scorePtr(25))
+	a2.SourceRef = &ref2
+	s.ProcessAnomaly(a1)
+	s.ProcessAnomaly(a2)
+	s.Advance(1002)
+	require.Nil(t, s.strWindow, "ref-only anomalies must not allocate strWindow")
+	require.Len(t, s.refWindow, 2)
+
+	// Nil SourceRef falls back to strWindow and matches the refWindow score when distinct.
+	aNil := makeAnomaly("bocpd", 1001, nil)
+	s.ProcessAnomaly(aNil)
+	s.Advance(1003)
+	require.NotNil(t, s.strWindow)
+	require.Len(t, s.strWindow, 1)
+
+	// deduplicateByMetricName collapses per-tag series into strWindow.
+	hostScorer := newAnomalyScorerBase(cfg)
+	hostScorer.deduplicateByMetricName = true
+	h1 := makeAnomaly("bocpd", 1000, nil)
+	h1.Source.Name = "system.cpu.user"
+	h1.SourceRef = &observer.QueryHandle{Ref: 1, Aggregate: observer.AggregateAverage}
+	h2 := makeAnomaly("bocpd", 1000, nil)
+	h2.Source.Name = "system.cpu.user"
+	h2.SourceRef = &observer.QueryHandle{Ref: 2, Aggregate: observer.AggregateAverage}
+	hostScorer.ProcessAnomaly(h1)
+	hostScorer.ProcessAnomaly(h2)
+	hostScorer.Advance(1000)
+	require.Empty(t, hostScorer.refWindow)
+	require.Len(t, hostScorer.strWindow, 1)
+}
