@@ -1,0 +1,159 @@
+diff --git a/internal/bzlmod/go_deps.bzl b/internal/bzlmod/go_deps.bzl
+index 6348f7b8..046a6634 100644
+--- a/internal/bzlmod/go_deps.bzl
++++ b/internal/bzlmod/go_deps.bzl
+@@ -14,7 +14,7 @@
+ 
+ load("@bazel_skylib//lib:paths.bzl", "paths")
+ load("//internal:common.bzl", "env_execute", "executable_extension", "path_str", "watch")
+-load("//internal:env.bzl", "host_network_env", "parse_go_env_file", "resolve_env", "resolve_go_env")
++load("//internal:env.bzl", "host_network_env", "host_vcs_env", "parse_go_env_file", "resolve_env", "resolve_go_env")
+ load("//internal:go_repository.bzl", "go_repository")
+ load(
+     ":default_gazelle_overrides.bzl",
+@@ -117,10 +117,10 @@ def go_deps_impl(module_ctx):
+     if version_selection_mode == SLOW_CORRECT_MODE:
+         # Resolve GOROOT and the cache directories to run the go tool. 'go list -m'
+         # may download go.mod files and verify checksums, so like go_repository,
+-        # pass the host's HTTP proxy and TLS settings through. Explicit settings
+-        # from the cache repo and go_deps.config take precedence.
++        # pass the host's HTTP proxy, TLS, and VCS settings through. Explicit
++        # settings from the cache repo and go_deps.config take precedence.
+         cache_go_env_label = Label("@bazel_gazelle_go_repository_cache//:go.env")
+-        go_exec_env = host_network_env(module_ctx.os.environ) | resolve_go_env(
++        go_exec_env = host_network_env(module_ctx.os.environ) | host_vcs_env(module_ctx.os.environ) | resolve_go_env(
+             module_ctx,
+             parse_go_env_file(module_ctx, cache_go_env_label) | go_env_overrides,
+             cache_go_env_label,
+diff --git a/internal/env.bzl b/internal/env.bzl
+index 2a766baf..691ec546 100644
+--- a/internal/env.bzl
++++ b/internal/env.bzl
+@@ -52,6 +52,22 @@ NETWORK_HOST_SETTINGS = [
+     "no_proxy",
+ ]
+ 
++# Host VCS settings forwarded to go commands; see host_vcs_env.
++VCS_HOST_SETTINGS = [
++    # keep sorted
++    "GIT_CONFIG",
++    "GIT_CONFIG_COUNT",
++    "GIT_CONFIG_GLOBAL",
++    "GIT_CONFIG_NOSYSTEM",
++    "GIT_CONFIG_SYSTEM",
++    "GIT_SSH",
++    "GIT_SSH_COMMAND",
++    "GIT_SSL_CAINFO",
++    "HOME",
++    "PATH",
++    "SSH_AUTH_SOCK",
++]
++
+ def compute_env(
+         ctx,
+         *,
+@@ -172,6 +188,35 @@ def host_network_env(environ):
+     """
+     return {k: environ[k] for k in NETWORK_HOST_SETTINGS if k in environ}
+ 
++def host_vcs_env(environ):
++    """
++    Returns the host's VCS settings for running the go command.
++
++    Forwarded by go_deps and go_repository so Go can locate and configure VCS
++    tools for direct fetches without persisting host paths in go.env.
++
++    Args:
++        environ: the host environment, usually ctx.os.environ.
++
++    Returns:
++        A dict of environment variable settings.
++    """
++    env = {k: environ[k] for k in VCS_HOST_SETTINGS if k in environ}
++
++    # https://git-scm.com/docs/git-config/2.47.0#Documentation/git-config.txt-GITCONFIGCOUNT
++    count = environ.get("GIT_CONFIG_COUNT")
++    if count:
++        if not count.isdigit():
++            fail("GIT_CONFIG_COUNT has to be a non-negative integer")
++        count = int(count)
++        for i in range(count):
++            for name in ("GIT_CONFIG_KEY_%d" % i, "GIT_CONFIG_VALUE_%d" % i):
++                if name not in environ:
++                    fail("%s is not defined as an environment variable, but you asked for GIT_CONFIG_COUNT=%d" % (name, count))
++                env[name] = environ[name]
++
++    return env
++
+ def write_go_env_file(ctx, env_dict):
+     """Writes a go.env file that can be read by Go or read_go_env_file"""
+     env_content = "\n".join([
+diff --git a/internal/go_repository.bzl b/internal/go_repository.bzl
+index fff1421c..4c0f34ce 100644
+--- a/internal/go_repository.bzl
++++ b/internal/go_repository.bzl
+@@ -14,7 +14,7 @@
+ 
+ load("@bazel_tools//tools/build_defs/repo:utils.bzl", "patch", "read_user_netrc", "use_netrc")
+ load("//internal:common.bzl", "env_execute", "executable_extension", "repository_config_input_path", "watch")
+-load("//internal:env.bzl", "host_network_env", "read_go_env_file")
++load("//internal:env.bzl", "host_network_env", "host_vcs_env", "read_go_env_file")
+ 
+ _DOC = """
+ `go_repository` downloads a Go project and generates build files with Gazelle
+@@ -248,52 +248,14 @@ def _go_repository_impl(ctx):
+     # Proxy, sumdb, and auth settings come from go.env, which
+     # go_repository_cache computes from 'go env' (see compute_env), so that
+     # go_deps, go_repository, and @rules_go//go use the same values. The host's
+-    # HTTP proxy and TLS settings can't be persisted there, so they are read
+-    # from the host environment, like the settings needed to run VCS tools for
+-    # modules that no proxy serves.
++    # HTTP proxy, TLS, and VCS settings can't be persisted there, so they are
++    # read from the host environment.
+     # TODO(jayconrod): gazelle in go_repository mode should probably
+     # not go out to the network at all. This means *the build*
+     # goes out to the network. We tolerate this for downloading
+     # archives, but finding module roots is a bit much.
+-    env_keys = [
+-        # keep sorted
+-
+-        # PATH is needed to locate git and other vcs tools.
+-        "PATH",
+-
+-        # HOME is needed to locate vcs configuration files (.gitconfig).
+-        "HOME",
+-
+-        # Settings below are used by vcs tools.
+-        "GIT_CONFIG",
+-        "GIT_CONFIG_COUNT",
+-        "GIT_CONFIG_GLOBAL",
+-        "GIT_CONFIG_NOSYSTEM",
+-        "GIT_CONFIG_SYSTEM",
+-        "GIT_SSH",
+-        "GIT_SSH_COMMAND",
+-        "GIT_SSL_CAINFO",
+-        "SSH_AUTH_SOCK",
+-    ]
+-
+-    # Git allows passing configuration through environmental variables, this will be picked
+-    # by go get properly: https://www.git-scm.com/docs/git-config/#Documentation/git-config.txt-GITCONFIGCOUNT
+-    if "GIT_CONFIG_COUNT" in ctx.os.environ:
+-        count = ctx.os.environ["GIT_CONFIG_COUNT"]
+-        if count:
+-            if not count.isdigit or int(count) < 1:
+-                fail("GIT_CONFIG_COUNT has to be a positive integer")
+-            count = int(count)
+-            for i in range(count):
+-                key = "GIT_CONFIG_KEY_%d" % i
+-                value = "GIT_CONFIG_VALUE_%d" % i
+-                for j in [key, value]:
+-                    if j not in ctx.os.environ:
+-                        fail("%s is not defined as an environment variable, but you asked for GIT_COUNT_COUNT=%d" % (j, count))
+-                env_keys = env_keys + [key, value]
+-
+     env.update(host_network_env(ctx.os.environ))
+-    env.update({k: ctx.os.environ[k] for k in env_keys if k in ctx.os.environ})
++    env.update(host_vcs_env(ctx.os.environ))
+ 
+     # Clean existing build files if requested
+     if ctx.attr.build_file_generation == "clean":

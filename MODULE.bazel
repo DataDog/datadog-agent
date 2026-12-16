@@ -119,6 +119,19 @@ bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
 bazel_dep(name = "pigz", version = "2.8.bcr.3", dev_dependency = True)
 bazel_dep(name = "rules_testing", version = "0.9.0", dev_dependency = True)
 
+# Temporary: forward host VCS env (PATH, HOME, GIT_*, SSH_AUTH_SOCK) in go_deps
+# so direct VCS fetches find git. Drop once #2540 ships in a Gazelle release:
+# https://github.com/bazel-contrib/bazel-gazelle/issues/2539
+# https://github.com/bazel-contrib/bazel-gazelle/pull/2540
+single_version_override(
+    module_name = "gazelle",
+    patch_strip = 1,
+    patches = [
+        "//bazel/patches:gazelle-go-deps-vcs-env.patch",
+    ],
+    version = "0.55.0",
+)
+
 single_version_override(
     module_name = "protobuf",
     patch_strip = 1,
