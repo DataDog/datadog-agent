@@ -1744,17 +1744,29 @@ fn procmgr_all_in_one_select_default_socket_path_falls_back_when_unwritable_or_m
 
     // Missing directory, non-directory, and an existing directory whose mktemp write probe fails
     // (stubbed so this branch is exercised even when tests run as root in CI).
-    for (prelude, primary) in [
-        ("", &missing),
-        ("", &blocked_primary),
-        ("mktemp() { return 1; }", &existing_stubbed),
+    for (prelude, primary, expected_warning) in [
+        (
+            "",
+            &missing,
+            "does not exist or is not a directory; falling back to",
+        ),
+        (
+            "",
+            &blocked_primary,
+            "does not exist or is not a directory; falling back to",
+        ),
+        (
+            "mktemp() { return 1; }",
+            &existing_stubbed,
+            "is not writable; falling back to",
+        ),
     ] {
         let (code, stdout, stderr) = run_select_default_socket_path(prelude, primary, &fallback);
         assert_eq!(code, 0);
         assert_eq!(stdout, expected_fallback);
         assert!(
-            stderr.contains("is not writable; falling back to"),
-            "fallback must log a warning to stderr, got: {stderr:?}"
+            stderr.contains(expected_warning),
+            "fallback must log expected warning ({expected_warning:?}) to stderr, got: {stderr:?}"
         );
     }
 
@@ -2150,6 +2162,7 @@ fn procmgr_all_in_one_skips_custom_services_with_owner_only_entries() {
         .arg(&entrypoint)
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
         .env("TMPDIR", &staging_parent)
         .output()
         .expect("run entrypoint");
@@ -2357,6 +2370,7 @@ fn procmgr_all_in_one_stages_custom_services_and_loads_catalog() {
             .arg(&entrypoint)
             .env_remove("BASH_ENV")
             .env_remove("ENV")
+            .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
             .env("TMPDIR", &staging_parent)
             .output()
             .expect("run entrypoint")
@@ -2564,6 +2578,7 @@ fn procmgr_all_in_one_stages_nested_other_only_dir_as_non_root() {
         .arg(&entrypoint)
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env("DD_PM_SOCKET_PATH", root.path().join("dd-procmgrd.sock"))
         .env("TMPDIR", &staging_parent);
     if drop_to_nobody {
         cmd.uid(65534).gid(65534);
