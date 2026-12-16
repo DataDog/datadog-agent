@@ -1685,6 +1685,56 @@ func TestWorkloadProfile_ExecBackIntoParentBinary(t *testing.T) {
 	requireWPInvariants(t, tree)
 }
 
+// The node excluded from a search among siblings is skipped together with its exec children, which the caller already
+// searched as the children of that node.
+func TestWorkloadProfile_FindInTreeSkipsExcludedExecChildren(t *testing.T) {
+	//	* /bin/sh              excluded
+	//	└─ * /usr/bin/env      exec, matches the entry
+	tree := newWPTree()
+	shEntry := newCookieTestEntry(20, "/bin/sh", newCookieTestShim())
+	sh := NewProcessNode(shEntry, Runtime, nil)
+	envEntry := newCookieTestEntry(21, "/usr/bin/env", shEntry)
+	envEntry.IsExecExec = true
+	env := NewProcessNode(envEntry, Runtime, nil)
+	sh.AppendChild(env)
+
+	lookup := newCookieTestEntry(22, "/usr/bin/env", shEntry)
+	lookup.IsExecExec = true
+	found, index := tree.findProcessCacheEntryInTree([]*ProcessNode{sh}, lookup, sh)
+	assert.Nil(t, found, "the exec children of the excluded node should be skipped")
+	assert.Equal(t, -1, index)
+
+	found, index = tree.findProcessCacheEntryInTree([]*ProcessNode{sh}, lookup, nil)
+	assert.Same(t, env, found, "without exclusion, the exec child should be found")
+	assert.Equal(t, 0, index)
+}
+
+// Rebasing a node below itself keeps the tree as it is, even when the branch to insert starts with a match of that node.
+func TestWorkloadProfile_RebaseBelowItselfKeepsTree(t *testing.T) {
+	//	* /bin/foo
+	//	└─ * /bin/sh           rebased below itself, with the branch /bin/sh -> /usr/bin/env
+	tree := newWPTree()
+	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
+	shEntry := newCookieTestEntry(20, "/bin/sh", foo)
+	_, _, err := tree.CreateProcessNode(shEntry, wpTag1, Runtime, false, nil)
+	require.NoError(t, err)
+	require.Len(t, tree.ProcessNodes, 1)
+	fooNode := tree.ProcessNodes[0]
+	require.Len(t, fooNode.Children, 1)
+	sh := fooNode.Children[0]
+	processNodes := tree.Stats.ProcessNodes
+
+	envEntry := newCookieTestEntry(21, "/usr/bin/env", shEntry)
+	envEntry.IsExecExec = true
+	branch := []*model.ProcessCacheEntry{envEntry, newCookieTestEntry(22, "/bin/sh", foo)}
+	got := tree.rebaseTree(fooNode, 0, sh, branch, Runtime, nil)
+
+	assert.Same(t, sh, got)
+	assert.Empty(t, sh.Children, "no branch should be inserted below the node")
+	assert.Equal(t, processNodes, tree.Stats.ProcessNodes)
+	assert.Same(t, sh, fooNode.Children[0])
+}
+
 // A rebase inserts the processes of an exec chain above a process of the profile, or moves a process below another
 // one: the rebased process keeps its image tags, and its new ancestors get them too.
 func TestWorkloadProfile_RebaseKeepsTagInvariant(t *testing.T) {
