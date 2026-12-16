@@ -107,6 +107,8 @@ jobs:
           # Same fixups as deps-tidy.yml
           dda inv -- -e generate-licenses
           dda inv -- -e security-agent.gen-mocks
+          # Release branches never change the fakeintake image version
+          if [ "$BASE" = main ]; then bazel run //test/fakeintake/version:write_version; fi
 
       - name: Verify
         if: steps.check.outputs.from
@@ -161,6 +163,7 @@ jobs:
           dda inv tidy
           dda inv generate-licenses
           dda inv security-agent.gen-mocks
+          bazel run //test/fakeintake/version:write_version  # main only
           \`\`\`
           EOF
 
