@@ -157,7 +157,7 @@ func NewDefaultTranslator(set component.TelemetrySettings, attributesTranslator 
 	logger := set.Logger.With(zap.String("component", "metrics translator"))
 
 	t := &defaultTranslator{
-		prevPts:              cache,
+		prevPts:              cache.withNamespace(sumNamespace),
 		logger:               logger,
 		attributesTranslator: attributesTranslator,
 		cfg:                  cfg,
@@ -408,6 +408,26 @@ func tagsFromDimensions(dims map[string]string) []string {
 	}
 	slices.Sort(tags)
 	return tags
+}
+
+// consumeContainerSource reports the container a host-attributed resource
+// describes as the tag set [<container identity>..., host:<host>], so the
+// consumer can emit otel.datadog_exporter.metrics.running.container. It's
+// called in addition to ConsumeHost, never instead of it. Serverless sources
+// don't reach it: they already have their own running metrics.
+func consumeContainerSource(consumer Consumer, rattrs pcommon.Map, host string) {
+	if host == "" {
+		return
+	}
+	c, ok := consumer.(TagSetConsumer)
+	if !ok {
+		return
+	}
+	tags, ok := attributes.ContainerIdentityTagsFromAttributes(rattrs)
+	if !ok {
+		return
+	}
+	c.ConsumeTagSet("container", append(tags, "host:"+host))
 }
 
 func consumeGCPServerlessSource(consumer Consumer, src source.Source) {
@@ -664,6 +684,7 @@ func (t *defaultTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})
