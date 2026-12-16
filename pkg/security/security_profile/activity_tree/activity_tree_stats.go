@@ -42,6 +42,8 @@ type Stats struct {
 	// movedNodes maps the NodeBase of every node folded by a merge to the
 	// NodeBase that absorbed it, until drained by TakeMovedNodes.
 	movedNodes map[*NodeBase]*NodeBase
+	// editedImageTagIDs are the image tags whose nodes a merge or an eviction changed, see TakeEditedImageTagIDs
+	editedImageTagIDs map[uint64]struct{}
 	// taggedNodes holds the nodes that got an image tag they didn't have, while recordTaggedNodes is set: an
 	// insertion turns it on to tell whether its activity is new for its image tag.
 	taggedNodes       []*NodeBase
@@ -57,6 +59,42 @@ func (stats *Stats) recordImageTagAdded(node *NodeBase, added bool) {
 		return
 	}
 	stats.taggedNodes = append(stats.taggedNodes, node)
+}
+
+// recordEditedImageTag records that a merge or an eviction changed the nodes of an image tag: its dump changes.
+func (stats *Stats) recordEditedImageTag(imageTagID uint64) {
+	if stats == nil || imageTagID == 0 {
+		return
+	}
+	if stats.editedImageTagIDs == nil {
+		stats.editedImageTagIDs = make(map[uint64]struct{})
+	}
+	stats.editedImageTagIDs[imageTagID] = struct{}{}
+}
+
+// recordEditedSubtree records the image tags of a file node and of its whole subtree as edited: a path-pattern merge
+// renames or moves these nodes. The subtree is walked because its parents don't hold the image tags of their
+// children until the tree is synced.
+func (stats *Stats) recordEditedSubtree(fn *FileNode) {
+	if stats == nil || fn == nil {
+		return
+	}
+	fn.eachNodeBase(func(b *NodeBase) {
+		b.EachSeen(func(imageTagID uint64, _, _ int64) {
+			stats.recordEditedImageTag(imageTagID)
+		})
+	})
+}
+
+// TakeEditedImageTagIDs returns the image tags whose nodes a merge or an eviction changed since the last call, and
+// clears the record.
+func (stats *Stats) TakeEditedImageTagIDs() map[uint64]struct{} {
+	if stats == nil {
+		return nil
+	}
+	edited := stats.editedImageTagIDs
+	stats.editedImageTagIDs = nil
+	return edited
 }
 
 func (stats *Stats) recordMovedNode(from, to *NodeBase) {

@@ -387,7 +387,7 @@ func requireWPExampleInvariants(t *testing.T, p *profile.Profile) {
 		}
 		for _, node := range nodes {
 			if _, lastSeen, found := node.GetSeenTimes(id); found {
-				assert.GreaterOrEqual(t, header.LastSeenNano, uint64(lastSeen), "the header of %s should be at least as recent as its nodes", imageTag)
+				assert.GreaterOrEqual(t, header.LastEditNano, uint64(lastSeen), "the header of %s should be at least as recent as its nodes", imageTag)
 			}
 		}
 	}
@@ -635,7 +635,7 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 		require.NotNil(t, header2)
 		for imageTag, header := range map[string]*profile.VersionContext{wpExampleTag1: header1, wpExampleTag2: header2} {
 			assert.NotZero(t, header.FirstSeenNano, "first seen of %s", imageTag)
-			assert.LessOrEqual(t, header.FirstSeenNano, header.LastSeenNano, "first and last seen of %s", imageTag)
+			assert.LessOrEqual(t, header.FirstSeenNano, header.LastEditNano, "first and last seen of %s", imageTag)
 			assert.Equal(t, []string{imageTag}, tagValues(header.Tags, "image_tag"), "the header of %s holds its own image tag", imageTag)
 		}
 		assert.Less(t, header1.FirstSeenNano, header2.FirstSeenNano, "%s ran before %s", wpExampleTag1, wpExampleTag2)
@@ -661,7 +661,7 @@ func TestWorkloadProfileDedicatedExample(t *testing.T) {
 			header, ok := p.GetVersionContext(imageTag)
 			if assert.True(t, ok) {
 				assert.Equal(t, header.FirstSeenNano, d.dump.GetMetadata().GetStart(), "the start of the dump of %s is the first seen of its header", imageTag)
-				assert.LessOrEqual(t, d.dump.GetMetadata().GetEnd(), header.LastSeenNano, "the end of the dump of %s is the last seen of its header when it was sent", imageTag)
+				assert.LessOrEqual(t, d.dump.GetMetadata().GetEnd(), header.LastEditNano, "the end of the dump of %s is the last seen of its header when it was sent", imageTag)
 				for _, syscall := range d.dump.GetSyscalls() {
 					assert.Contains(t, header.Syscalls, syscall, "the syscalls of the dump of %s come from its header", imageTag)
 				}
@@ -1015,7 +1015,7 @@ func wpDrawProfile(p *profile.Profile) string {
 	}
 	for _, imageTag := range imageTags {
 		if ctx, ok := p.GetVersionContext(imageTag); ok {
-			fmt.Fprintf(&sb, "header %s: first seen %+.1fs, last seen %+.1fs, syscalls %v\n", imageTag, float64(int64(ctx.FirstSeenNano)-origin)/1e9, float64(int64(ctx.LastSeenNano)-origin)/1e9, ctx.Syscalls)
+			fmt.Fprintf(&sb, "header %s: first seen %+.1fs, last seen %+.1fs, syscalls %v\n", imageTag, float64(int64(ctx.FirstSeenNano)-origin)/1e9, float64(int64(ctx.LastEditNano)-origin)/1e9, ctx.Syscalls)
 		}
 	}
 	return sb.String()
