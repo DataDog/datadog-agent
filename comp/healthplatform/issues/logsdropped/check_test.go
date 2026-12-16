@@ -30,23 +30,10 @@ var (
 // The tracker is a singleton, so these tests must not run in parallel.
 func newTestChecker(t *testing.T, hostname string) *checker {
 	t.Helper()
-	c, _, _ := newTestCheckerWithCounter(t, hostname)
-	return c
-}
-
-// newTestCheckerWithCounter returns a checker reading a fake logs-processed counter
-// and clock, both of which the test advances.
-func newTestCheckerWithCounter(t *testing.T, hostname string) (*checker, *int64, *time.Time) {
-	t.Helper()
 	logsmetrics.ResetDroppedLogsForTest()
 	t.Cleanup(logsmetrics.ResetDroppedLogsForTest)
 	hn, _ := hostnamemock.NewMock(hostnamemock.MockHostname(hostname))
-	processed := new(int64)
-	// The tracker stamps incidents with the real clock, so the fake one starts there.
-	now := new(time.Time)
-	*now = time.Now()
-	c := newCheckerWith(hn, func() int64 { return *processed }, func() time.Time { return *now })
-	return c, processed, now
+	return newChecker(hn)
 }
 
 func record(reason logsmetrics.DropReason, target logsmetrics.DropTarget, source, service string, logs int64) {
@@ -155,9 +142,31 @@ func TestCheck_EncodeFailureIsAWarning(t *testing.T) {
 	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.Severity)
 
 	record(logsmetrics.DropReasonMalformed, primary, "java", "api", 1)
-	issue, err = LogsDroppedIssue{}.BuildIssue(runOnce(t, c))
+	ctx = runOnce(t, c)
+	assert.Equal(t, int64(1), parseFacts(ctx).MainByReason[logsmetrics.DropReasonMalformed], "recorded apart from encode failures")
+	issue, err = LogsDroppedIssue{}.BuildIssue(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, issue.Severity, "one HTTP 400 at the main endpoint")
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, issue.Severity, "one HTTP 400 at the main endpoint is a one-off until it lasts")
+}
+
+// The facts keep, per reason, the main endpoint's longest incident from first to
+// last drop, so a 400 that keeps coming reads Broken and a single one does not.
+func TestSummarize_MainSpanByReason(t *testing.T) {
+	t0 := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	malformed := logsmetrics.DropReasonMalformed
+	drops := []logsmetrics.DroppedLogsSummary{
+		{Reason: malformed, Target: primary, Source: "a", Logs: 1, StartedAt: t0, LastDropAt: t0.Add(2 * time.Minute)},
+		{Reason: malformed, Target: primary, Source: "b", Logs: 1, StartedAt: t0, LastDropAt: t0.Add(6 * time.Minute)},
+		{Reason: malformed, Target: additional, Source: "c", Logs: 1, StartedAt: t0, LastDropAt: t0.Add(time.Hour)},
+		{Reason: logsmetrics.DropReasonTooLarge, Target: beforeSending, Source: "a", Logs: 1, StartedAt: t0, LastDropAt: t0},
+	}
+	f := summarize(drops)
+	assert.Equal(t, map[logsmetrics.DropReason]time.Duration{malformed: 6 * time.Minute}, f.MainSpanByReason,
+		"the longest main-endpoint incident; copies and one-off drops add nothing")
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH, parseFacts(f.context()).severity())
+
+	f = summarize(drops[:1])
+	assert.Equal(t, healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM, parseFacts(f.context()).severity(), "2 minutes of 400s is not yet sustained")
 }
 
 // Main-endpoint loss picks the headline reason even when copies lost more.
@@ -197,62 +206,4 @@ func TestCheck_StableAcrossTicks(t *testing.T) {
 	}
 
 	assert.Equal(t, runOnce(t, c), runOnce(t, c))
-}
-
-// The denominator is the logs processed since the incident started, not since the
-// agent started: a drop after a day of clean traffic is measured against the
-// traffic around it.
-func TestCheck_ProcessedSinceIncidentStart(t *testing.T) {
-	logsmetrics.ResetDroppedLogsForTest()
-	t.Cleanup(logsmetrics.ResetDroppedLogsForTest)
-	logsmetrics.MarkLogsAgentRunning()
-	hn, _ := hostnamemock.NewMock(hostnamemock.MockHostname("host-a"))
-
-	// Fifteen-minute checks for the 30 hours before now, 1000 logs between each.
-	var processed int64
-	now := time.Now().Add(-30 * time.Hour)
-	c := newCheckerWith(hn, func() int64 { return processed }, func() time.Time { return now })
-	for i := 0; i < 119; i++ {
-		now = now.Add(15 * time.Minute)
-		processed += 1000
-		c.sample()
-	}
-	assert.LessOrEqual(t, len(c.samples), int(processedRetention/(15*time.Minute))+2, "samples stay bounded")
-
-	record(logsmetrics.DropReasonBufferFull, primary, "nginx", "web", 3)
-	now = time.Now().Add(15 * time.Minute)
-	processed += 1000
-	ctx := runOnce(t, c)
-	f := parseFacts(ctx)
-	assert.Equal(t, int64(1000), f.Processed, "only the interval the incident started in")
-	assert.Equal(t, int64(3), f.MainLogs)
-}
-
-// Copies lost at other endpoints don't set the ratio's stretch: it follows the main
-// endpoint's earliest incident.
-func TestMainIncidentStart(t *testing.T) {
-	t0 := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
-	drops := []logsmetrics.DroppedLogsSummary{
-		{Target: additional, StartedAt: t0},
-		{Target: primary, StartedAt: t0.Add(2 * time.Hour)},
-		{Target: beforeSending, StartedAt: t0.Add(time.Hour)},
-	}
-	assert.Equal(t, t0.Add(time.Hour), mainIncidentStart(drops))
-	assert.True(t, mainIncidentStart(drops[:1]).IsZero(), "no main-endpoint loss, no stretch")
-}
-
-// Right after start the window is just the time since start.
-func TestCheck_ProcessedSinceStart(t *testing.T) {
-	c, processed, now := newTestCheckerWithCounter(t, "host-a")
-	logsmetrics.MarkLogsAgentRunning()
-	*processed = 500
-	*now = now.Add(time.Minute)
-	record(logsmetrics.DropReasonAuth, primary, "nginx", "web", 500)
-
-	ctx := runOnce(t, c)
-	assert.Equal(t, int64(500), parseFacts(ctx).Processed)
-
-	issue, err := LogsDroppedIssue{}.BuildIssue(ctx)
-	require.NoError(t, err)
-	assert.Contains(t, issue.Description, "lost 100% of the 500 logs")
 }

@@ -20,7 +20,7 @@ import (
 const remediationSummary = "Fix what makes the intake or a destination reject logs, so the Agent stops dropping logs it has already read."
 
 const (
-	firstStep = "Run the Agent `status` command (`sudo datadog-agent status` on Linux) and check the Logs Agent section for the endpoints in use, their API key status, and any errors."
+	firstStep = "Run the Agent `status` command (`sudo datadog-agent status` on Linux) and check the Logs Agent section for the endpoints in use, their API key status, and any errors. On Kubernetes, run the Agent commands in these steps inside the Agent pod, for example `kubectl exec <agent-pod> -- agent status`."
 	logStep   = "Search the Agent log file (`agent.log` in the Agent's log directory) for `failed to post http payload`, `could not send payload`, `dropped message` or `dropping payload` to see each status code and endpoint (on Linux, `grep -iE \"failed to post http payload|could not send payload|dropped message|dropping payload\" /var/log/datadog/agent.log`). An endpoint whose buffer fills logs nothing."
 	lastStep  = "Run the Agent `status` command again and confirm the Logs Agent section shows no new errors. This issue clears about an hour after the last dropped log."
 )

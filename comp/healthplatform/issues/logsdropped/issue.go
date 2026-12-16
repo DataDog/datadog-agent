@@ -27,32 +27,45 @@ var reasonPhrases = map[logsmetrics.DropReason]string{
 	logsmetrics.DropReasonEncodeFailed: "the Agent could not serialize or compress a batch of logs",
 }
 
+// reasonLabels name the top reason at the end of the title, short enough for a
+// list view.
+var reasonLabels = map[logsmetrics.DropReason]string{
+	logsmetrics.DropReasonAuth:         "API key rejected or missing (HTTP 401/403)",
+	logsmetrics.DropReasonTooLarge:     "Payload too large (HTTP 413)",
+	logsmetrics.DropReasonMalformed:    "Bad request (HTTP 400)",
+	logsmetrics.DropReasonBufferFull:   "Endpoint fell behind (buffer full)",
+	logsmetrics.DropReasonSendFailed:   "Best-effort send failed",
+	logsmetrics.DropReasonEncodeFailed: "Agent could not encode logs",
+}
+
+// sustainedRefusal is how long the main endpoint must keep refusing logs as too
+// large or as a bad request before the issue reads Broken: one odd batch is a
+// Warning, a proxy that rejects every upload is not.
+const sustainedRefusal = 5 * time.Minute
+
 // LogsDroppedIssue is the template for "logs-dropped-before-delivery" issues.
 type LogsDroppedIssue struct{}
 
 // BuildIssue builds the proto Issue from the check's context.
 func (LogsDroppedIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue, error) {
 	f := parseFacts(ctx)
-	ratio, ratioKnown := f.lossRatio()
 
 	startedAt, lastDropAt := formatTime(f.StartedAt), formatTime(f.LastDropAt)
 
 	// Flat on purpose: Fleet renders scalars as rows and string lists as tags, and
 	// drops lists of objects.
 	extra, err := structpb.NewStruct(map[string]any{
-		"impact":                   f.impact(),
-		keyMainLogs:                f.MainLogs,
-		keyMainBytes:               f.MainBytes,
-		keyCopyLogs:                f.CopyLogs,
-		keyCopyBytes:               f.CopyBytes,
-		keyProcessed:               f.Processed,
-		"main_endpoint_loss_ratio": ratio,
-		keySourceCount:             f.SourceCount,
-		keyTopSources:              stringsAsExtra(f.sourceLabels(true)),
-		keyReasons:                 stringsAsExtra(reasonNames(f.Reasons)),
-		"endpoints":                stringsAsExtra(f.allEndpoints()),
-		keyStartedAt:               startedAt,
-		keyLastDropAt:              lastDropAt,
+		"impact":       f.impact(),
+		keyMainLogs:    f.MainLogs,
+		keyMainBytes:   f.MainBytes,
+		keyCopyLogs:    f.CopyLogs,
+		keyCopyBytes:   f.CopyBytes,
+		keySourceCount: f.SourceCount,
+		keyTopSources:  stringsAsExtra(f.sourceLabels(true)),
+		keyReasons:     stringsAsExtra(reasonNames(f.Reasons)),
+		"endpoints":    stringsAsExtra(f.allEndpoints()),
+		keyStartedAt:   startedAt,
+		keyLastDropAt:  lastDropAt,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("logsdropped: build issue extra: %w", err)
@@ -64,7 +77,7 @@ func (LogsDroppedIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 		Title:     f.title(),
 		// One block, no newlines or markdown: `agent diagnose` prints this verbatim
 		// behind a fixed prefix (comp/core/diagnose/format/format.go).
-		Description: f.description(ratio, ratioKnown),
+		Description: f.description(),
 		Category:    logsissue.Category,
 		Location:    logsissue.Location,
 		Severity:    f.severity(),
@@ -75,37 +88,25 @@ func (LogsDroppedIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 	}, nil
 }
 
-// brokenReasons are the reasons the main endpoint permanently refuses logs for,
-// until the customer fixes something: a rejected API key, payloads too large, or a
-// bad request (often a proxy that changed the upload).
-var brokenReasons = []logsmetrics.DropReason{
-	logsmetrics.DropReasonAuth,
-	logsmetrics.DropReasonTooLarge,
-	logsmetrics.DropReasonMalformed,
-}
-
-// severity is HIGH (the Fleet UI's "Agent Health: Broken") from the first log the
-// main endpoint lost to one of brokenReasons, and MEDIUM (Warning) otherwise: an
-// endpoint that fell behind, a best-effort send that failed, the Agent's own encode
-// failures, and copies lost at additional endpoints. Volume never matters.
+// severity is HIGH (the Fleet UI's "Agent Health: Broken") when the main endpoint
+// refuses logs until the customer fixes something, and MEDIUM (Warning) otherwise.
+// Volume never matters.
+//   - auth at the main endpoint: HIGH from the first drop. A rejected or missing key
+//     refuses every payload, so a first drop and a sustained one are the same.
+//   - too_large or malformed at the main endpoint: HIGH once one incident has kept
+//     refusing logs for sustainedRefusal, MEDIUM before that.
+//   - buffer_full, send_failed, encode_failed, and copies lost at additional
+//     endpoints: MEDIUM.
 func (f facts) severity() healthplatform.IssueSeverity {
-	for _, r := range brokenReasons {
-		if f.MainByReason[r] > 0 {
+	if f.MainByReason[logsmetrics.DropReasonAuth] > 0 {
+		return healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
+	}
+	for _, r := range []logsmetrics.DropReason{logsmetrics.DropReasonTooLarge, logsmetrics.DropReasonMalformed} {
+		if f.MainByReason[r] > 0 && f.MainSpanByReason[r] >= sustainedRefusal {
 			return healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
 		}
 	}
 	return healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM
-}
-
-// lossRatio is the share of processed logs the main endpoint lost. It is unknown
-// when nothing was counted as Processed: every dropped log was processed first, so
-// that only happens on a context without the key.
-func (f facts) lossRatio() (float64, bool) {
-	if f.Processed <= 0 {
-		return 0, false
-	}
-	// The two windows line up only to the hour; never report more than all of it.
-	return min(float64(f.MainLogs)/float64(f.Processed), 1), true
 }
 
 // headline is what the title counts: logs the main endpoint lost, or, when it lost
@@ -114,13 +115,18 @@ func (f facts) headline() (logs, bytes int64, noun string) {
 	if f.MainLogs > 0 {
 		return f.MainLogs, f.MainBytes, plural(f.MainLogs, "log", "logs")
 	}
-	return f.CopyLogs, f.CopyBytes, plural(f.CopyLogs, "log copy", "log copies")
+	return f.CopyLogs, f.CopyBytes, plural(f.CopyLogs, "log bound for an additional endpoint", "logs bound for an additional endpoint")
 }
 
+// title says what was lost, from where, and the top reason.
 func (f facts) title() string {
 	logs, bytes, noun := f.headline()
-	return fmt.Sprintf("Dropped %s %s (%s) from %s",
+	title := fmt.Sprintf("Dropped %s %s (%s) from %s",
 		logsissue.HumanizeCount(logs), noun, logsissue.HumanizeBytes(bytes), f.scope())
+	if label, ok := reasonLabels[f.TopReason]; ok {
+		title += ": " + label
+	}
+	return title
 }
 
 // scope names the one source and service when they are the whole loss.
@@ -133,7 +139,7 @@ func (f facts) scope() string {
 	return fmt.Sprintf("%d %s", n, logsissue.Pluralize(n, "source"))
 }
 
-func (f facts) description(ratio float64, ratioKnown bool) string {
+func (f facts) description() string {
 	causes := make([]string, 0, len(f.Reasons))
 	for _, r := range f.Reasons {
 		causes = append(causes, reasonPhrases[r])
@@ -150,12 +156,8 @@ func (f facts) description(ratio float64, ratioKnown bool) string {
 	if labels := f.sourceLabels(false); len(labels) > 1 {
 		sentences = append(sentences, "Most affected: "+strings.Join(labels, ", ")+".")
 	}
-	switch {
-	case f.MainLogs == 0:
+	if f.MainLogs == 0 {
 		sentences = append(sentences, "The main endpoint still received these logs; only copies bound for other endpoints were lost.")
-	case ratioKnown:
-		sentences = append(sentences, fmt.Sprintf("The main endpoint lost %s of the %s logs the Agent processed since then.",
-			formatRatio(ratio), logsissue.HumanizeCount(f.Processed)))
 	}
 	return strings.Join(sentences, " ")
 }
@@ -240,20 +242,4 @@ func plural(n int64, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// formatRatio renders a ratio as a percentage a reader can compare at a glance.
-func formatRatio(r float64) string {
-	pct := r * 100
-	switch {
-	case pct >= 10:
-		return fmt.Sprintf("%.0f%%", pct)
-	case pct >= 1:
-		return fmt.Sprintf("%.1f%%", pct)
-	case pct >= 0.01:
-		return fmt.Sprintf("%.2f%%", pct)
-	case pct > 0:
-		return "less than 0.01%"
-	}
-	return "0%"
 }
