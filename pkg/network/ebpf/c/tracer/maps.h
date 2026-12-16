@@ -150,6 +150,10 @@ BPF_HASH_MAP(quic_flow_budget, conn_tuple_t, quic_flow_budget_t, 4096)
 // few CPUs gets the whole limit, and a burst of one protocol doesn't spend the other's
 BPF_ARRAY_MAP(quic_rate_limit, quic_rate_limit_t, 2)
 
+// Per protocol (QUIC_RATE_LIMIT_QUIC, QUIC_RATE_LIMIT_DTLS), the datagrams of flows still being copied that weren't,
+// because userspace reads only QUIC Initial and Retry packets and DTLS hellos. Read by userspace for telemetry.
+BPF_PERCPU_ARRAY_MAP(quic_skipped, __u64, 2)
+
 // Map to store telemetry for TCP failures [code -> count]
 BPF_HASH_MAP(tcp_failure_telemetry, int, __u64, 1024)
 

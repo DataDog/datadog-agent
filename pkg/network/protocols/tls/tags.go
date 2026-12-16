@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"strconv"
+	"sync"
 )
 
 // Constants for tag keys
@@ -221,20 +222,54 @@ func parseOfferedVersions(offeredVersions uint8) []string {
 	return versions
 }
 
+// hexTags caches the tags formatted from code points, since connections share a few of them and GetDynamicTags runs
+// for each connection in every payload. It stops growing at maxCachedHexTags, past which tags are formatted each time.
+var hexTags struct {
+	sync.RWMutex
+	m map[hexTagKey]string
+}
+
+type hexTagKey struct {
+	prefix string
+	value  uint16
+}
+
+const maxCachedHexTags = 4096
+
+func cachedHexTag(prefix string, value uint16, format string) string {
+	key := hexTagKey{prefix, value}
+	hexTags.RLock()
+	tag, ok := hexTags.m[key]
+	hexTags.RUnlock()
+	if ok {
+		return tag
+	}
+	tag = fmt.Sprintf(format, prefix, value)
+	hexTags.Lock()
+	if hexTags.m == nil {
+		hexTags.m = make(map[hexTagKey]string)
+	}
+	if len(hexTags.m) < maxCachedHexTags {
+		hexTags.m[key] = tag
+	}
+	hexTags.Unlock()
+	return tag
+}
+
 func hexCipherSuiteTag(cipherSuite uint16) string {
-	return fmt.Sprintf("%s0x%04X", TagTLSCipherSuiteID, cipherSuite)
+	return cachedHexTag(TagTLSCipherSuiteID, cipherSuite, "%s0x%04X")
 }
 
 func hexKeyExchangeGroupTag(group uint16) string {
-	return fmt.Sprintf("%s0x%04X", TagTLSKeyExchangeGroup, group)
+	return cachedHexTag(TagTLSKeyExchangeGroup, group, "%s0x%04X")
 }
 
 func hexAlertTag(description uint8) string {
-	return fmt.Sprintf("%s0x%02X", TagTLSAlert, description)
+	return cachedHexTag(TagTLSAlert, uint16(description), "%s0x%02X")
 }
 
 func hexClientOfferedGroupTag(group uint16) string {
-	return fmt.Sprintf("%s0x%04X", TagTLSClientOfferedGroup, group)
+	return cachedHexTag(TagTLSClientOfferedGroup, group, "%s0x%04X")
 }
 
 // GetDynamicTags generates dynamic tags based on TLS information

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
@@ -32,6 +33,8 @@ func newTestMonitor(t *testing.T, maxDTLSFlows int) *Monitor {
 		t.Skip("creating eBPF maps requires root")
 	}
 	require.NoError(t, rlimit.RemoveMemlock())
+	clock, err := newKtimeClock()
+	require.NoError(t, err)
 	return &Monitor{
 		tags:       newTestMap[netebpf.ConnTuple, netebpf.TLSTagsWrapper](t),
 		protocols:  newTestMap[netebpf.ConnTuple, netebpf.ProtocolStackWrapper](t),
@@ -40,6 +43,7 @@ func newTestMonitor(t *testing.T, maxDTLSFlows int) *Monitor {
 		maxWritten: 64,
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 		dtls:       NewDTLSTracker[netebpf.ConnTuple](maxDTLSFlows, flowIdle),
+		clock:      clock,
 	}
 }
 
@@ -137,6 +141,36 @@ func TestMonitorSharedMapsFullDTLS(t *testing.T) {
 
 // Each protocol's new flows per second limit is lower for small connection maps, halved when both protocols are on,
 // and at least 1.
+// TestKtimeClock checks that the clock converts time.Now readings to CLOCK_MONOTONIC time, which bpf_ktime_get_ns reads.
+func TestKtimeClock(t *testing.T) {
+	clock, err := newKtimeClock()
+	require.NoError(t, err)
+	before, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	got := clock.at(time.Now())
+	after, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	// the readings in newKtimeClock are a few hundred nanoseconds apart
+	slack := time.Millisecond.Nanoseconds()
+	assert.GreaterOrEqual(t, got, before-slack)
+	assert.LessOrEqual(t, got, after+slack)
+}
+
+func TestBudgetEntries(t *testing.T) {
+	perProtocol := max(minBudgetEntries, 256*onlineCPUs())
+	for _, tt := range []struct {
+		quic, dtls bool
+		want       int
+	}{
+		{true, false, perProtocol},
+		{false, true, perProtocol},
+		{true, true, 2 * perProtocol},
+	} {
+		c := &config.Config{EnableQUICTLSTags: tt.quic, EnableDTLSTLSTags: tt.dtls}
+		assert.Equal(t, tt.want, budgetEntries(c), "quic %v, dtls %v", tt.quic, tt.dtls)
+	}
+}
+
 func TestNewFlowsPerSecond(t *testing.T) {
 	for _, tt := range []struct {
 		name        string

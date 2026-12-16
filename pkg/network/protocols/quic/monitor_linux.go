@@ -21,6 +21,7 @@ import (
 	"github.com/cilium/ebpf/features"
 	"github.com/cilium/ebpf/perf"
 
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
@@ -48,22 +49,31 @@ const (
 	// maps sized for TCP.
 	sharedEntryTTL = 5 * time.Second
 	purgeInterval  = 2 * time.Second
-	// minBudgetEntries sizes the budget map. The LRU keeps a free list per CPU, so it is sized up on hosts with many.
+	// minBudgetEntries sizes the budget map per protocol on, since QUIC and DTLS flows share it. The LRU keeps a free
+	// list per CPU, so it is sized up on hosts with many.
 	minBudgetEntries = 4096
 	// perCPUBufferBytes is rounded up to whole pages, which are 64 KiB on some arm64 kernels
 	perCPUBufferBytes = 64 << 10
 )
 
+// The counters are bound to their tag values once, so the per-datagram path doesn't look them up.
 var (
-	datagramsRead  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams", []string{}, "Counter measuring the QUIC datagrams copied to userspace")
-	datagramsLost  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_lost", []string{}, "Counter measuring the QUIC datagrams lost in the perf buffer")
-	handshakesRead = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "handshakes", []string{}, "Counter measuring the QUIC handshakes whose TLS tags were read")
-	flowsRejected  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{"protocol"}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by that protocol's new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
-	dtlsDropped    = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_fragments_dropped", []string{}, "Counter measuring the DTLS datagrams whose hello fragments were dropped, or made another flow's be released, to bound reassembly memory")
-	dtlsHandshakes = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "dtls_handshakes", []string{}, "Counter measuring the DTLS handshakes whose TLS tags were read")
-	flowsEvicted   = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "flows_evicted", []string{}, "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
-	sharedMapsFull = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "shared_maps_full", []string{}, "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")
-	mapErrors      = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
+	datagramsRead     = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "datagrams", "Counter measuring the QUIC datagrams copied to userspace")
+	datagramsLost     = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "datagrams_lost", "Counter measuring the QUIC datagrams lost in the perf buffer")
+	handshakesRead    = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "handshakes", "Counter measuring the QUIC handshakes whose TLS tags were read")
+	flowsRejected     = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "new_flow_datagrams_rejected", []string{"protocol"}, "Counter measuring the datagrams that would have started a QUIC or DTLS flow but were refused by that protocol's new flows per second limit. A flow's copies on each interface and its retransmissions each count.")
+	datagramsSkipped  = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "datagrams_skipped", []string{"protocol"}, "Counter measuring the datagrams of QUIC or DTLS flows still being copied that the kernel didn't copy, because they hold no QUIC Initial or Retry packet or DTLS hello")
+	dtlsDropped       = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "dtls_fragments_dropped", "Counter measuring the DTLS datagrams whose hello fragments were dropped, or made another flow's be released, to bound reassembly memory")
+	dtlsHandshakes    = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "dtls_handshakes", "Counter measuring the DTLS handshakes whose TLS tags were read")
+	flowsEvicted      = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "flows_evicted", "Counter measuring the QUIC handshakes forgotten to make room for newer ones")
+	sharedMapsFull    = telemetryimpl.GetCompatComponent().NewSimpleCounter(telemetryModule, "shared_maps_full", "Counter measuring the QUIC flows not tagged because they already hold their share of the connection maps")
+	mapErrors         = telemetryimpl.GetCompatComponent().NewCounter(telemetryModule, "map_errors", []string{"map"}, "Counter measuring failed writes to the QUIC tags and budget maps")
+	tagsMapErrors     = mapErrors.WithValues(string(probes.EnhancedTLSTagsMap))
+	budgetMapErrors   = mapErrors.WithValues(string(probes.QUICFlowBudgetMap))
+	protocolMapErrors = mapErrors.WithValues(string(probes.ConnectionProtocolMap))
+	// indexed by QUIC_RATE_LIMIT_QUIC and QUIC_RATE_LIMIT_DTLS, like rateLimitProtocols
+	flowsRejectedBy    = [2]telemetry.SimpleCounter{flowsRejected.WithValues(rateLimitProtocols[0]), flowsRejected.WithValues(rateLimitProtocols[1])}
+	datagramsSkippedBy = [2]telemetry.SimpleCounter{datagramsSkipped.WithValues(rateLimitProtocols[0]), datagramsSkipped.WithValues(rateLimitProtocols[1])}
 
 	supportedOnce sync.Once
 	supportedErr  error
@@ -97,7 +107,7 @@ func AddConstants(o *manager.Options, c *config.Config) {
 	// Always written, since the editors are shared by each loader attempt and an earlier one may have shrunk the map.
 	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
 		Type:       ebpf.LRUHash,
-		MaxEntries: uint32(max(minBudgetEntries, 256*onlineCPUs())),
+		MaxEntries: uint32(budgetEntries(c)),
 		EditorFlag: manager.EditType | manager.EditMaxEntries,
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
@@ -106,6 +116,19 @@ func AddConstants(o *manager.Options, c *config.Config) {
 		manager.ConstantEditor{Name: "quic_tags_enabled", Value: boolConst(c.EnableQUICTLSTags)},
 		manager.ConstantEditor{Name: "dtls_tags_enabled", Value: boolConst(c.EnableDTLSTLSTags)},
 	)
+}
+
+// budgetEntries sizes the budget map for every protocol on, so DTLS flows don't evict QUIC flows' entries before they
+// expire, or the other way around.
+func budgetEntries(c *config.Config) int {
+	protocols := 0
+	if c.EnableQUICTLSTags {
+		protocols++
+	}
+	if c.EnableDTLSTLSTags {
+		protocols++
+	}
+	return max(protocols, 1) * max(minBudgetEntries, 256*onlineCPUs())
 }
 
 func boolConst(b bool) uint64 {
@@ -195,10 +218,38 @@ type Monitor struct {
 	tracker    *Tracker[netebpf.ConnTuple]
 	dtls       *DTLSTracker[netebpf.ConnTuple]
 	rateLimit  *maps.GenericMap[uint32, rateLimit]
+	// skippedMap is the kernel's per-CPU count of skipped datagrams per protocol
+	skippedMap *ebpf.Map
 	// rejected is the kernel's count of rate-limited datagrams per protocol at the last purge
 	rejected [2]uint32
-	wg       sync.WaitGroup
-	started  bool
+	// skipped is the kernel's count of skipped datagrams per protocol at the last purge, summed over CPUs
+	skipped [2]uint64
+	// clock converts time.Now readings to bpf_ktime_get_ns time
+	clock   ktimeClock
+	wg      sync.WaitGroup
+	started bool
+}
+
+// ktimeClock converts a time.Time to bpf_ktime_get_ns time, CLOCK_MONOTONIC, from one reading of both clocks. Go's
+// monotonic clock is CLOCK_MONOTONIC on Linux, so the readings stay in step, and the per-datagram path makes no clock
+// syscall: time.Now uses the vDSO, while ddebpf.NowNanoseconds is a system call.
+type ktimeClock struct {
+	base  time.Time
+	ktime int64
+}
+
+func newKtimeClock() (ktimeClock, error) {
+	base := time.Now()
+	ktime, err := ddebpf.NowNanoseconds()
+	if err != nil {
+		return ktimeClock{}, err
+	}
+	return ktimeClock{base: base, ktime: ktime}, nil
+}
+
+// at returns now in bpf_ktime_get_ns time. now must hold a monotonic clock reading, as time.Now's do.
+func (c ktimeClock) at(now time.Time) int64 {
+	return c.ktime + int64(now.Sub(c.base))
 }
 
 // RemoveTailCall clears the QUIC program's tail-call slot, so a tracer without a Monitor doesn't copy datagrams nobody
@@ -243,6 +294,16 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 	if err != nil {
 		return nil, err
 	}
+	skippedMap, ok, err := m.GetMap(probes.QUICSkippedMap)
+	if err != nil {
+		return nil, fmt.Errorf("getting %s: %w", probes.QUICSkippedMap, err)
+	} else if !ok {
+		return nil, fmt.Errorf("%s not found", probes.QUICSkippedMap)
+	}
+	clock, err := newKtimeClock()
+	if err != nil {
+		return nil, fmt.Errorf("reading the monotonic clock: %w", err)
+	}
 	reader, err := perf.NewReader(events, max(perCPUBufferBytes/os.Getpagesize(), 1)*os.Getpagesize())
 	if err != nil {
 		return nil, fmt.Errorf("opening QUIC perf reader: %w", err)
@@ -264,6 +325,8 @@ func NewMonitor(m *manager.Manager, c *config.Config) (*Monitor, error) {
 		tracker:    NewTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 		dtls:       NewDTLSTracker[netebpf.ConnTuple](maxFlows, flowIdle),
 		rateLimit:  rateLimitMap,
+		skippedMap: skippedMap,
+		clock:      clock,
 	}, nil
 }
 
@@ -351,11 +414,9 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if res.Evicted {
 		flowsEvicted.Inc()
 		if isDTLS {
-			evicted := m.dtls.TakeEvicted()
-			if ts, err := ddebpf.NowNanoseconds(); err == nil {
-				for _, k := range evicted {
-					m.markDone(&k, ts)
-				}
+			ts := m.clock.at(now)
+			for _, k := range m.dtls.TakeEvicted() {
+				m.markDone(&k, ts)
 			}
 		}
 	}
@@ -365,10 +426,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	if !res.Rejected && !res.Failed && !res.Started && !res.Done && !res.Finished {
 		return
 	}
-	ts, err := ddebpf.NowNanoseconds()
-	if err != nil {
-		return
-	}
+	ts := m.clock.at(now)
 	if res.Rejected || res.Failed || res.Finished {
 		// a finished flow's budget entry may have been evicted and restarted
 		m.markDone(&key, ts)
@@ -405,7 +463,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 	}
 	wrapper := netebpf.TLSTagsWrapper{Updated: uint64(ts), Info: info}
 	if err := m.tags.Put(&key, &wrapper); err != nil {
-		mapErrors.Inc(probes.EnhancedTLSTagsMap)
+		tagsMapErrors.Inc()
 		log.Debugf("writing QUIC or DTLS TLS tags: %s", err)
 		return
 	}
@@ -424,7 +482,7 @@ func (m *Monitor) handle(sample []byte, now time.Time) {
 func (m *Monitor) markDone(key *netebpf.ConnTuple, ts int64) {
 	done := netebpf.QUICFlowBudget{Updated: uint64(ts), Client_count: flowDone, Server_count: flowDone}
 	if err := m.budget.Put(key, &done); err != nil {
-		mapErrors.Inc(probes.QUICFlowBudgetMap)
+		budgetMapErrors.Inc()
 		log.Debugf("marking QUIC flow done: %s", err)
 	}
 }
@@ -437,7 +495,7 @@ func (m *Monitor) markEncrypted(key *netebpf.ConnTuple, ts int64, now time.Time)
 	w.Stack.Encryption = protocols.FromProtocolType(protocols.TLS)
 	w.Updated = uint64(ts)
 	if err := m.protocols.Put(key, &w); err != nil {
-		mapErrors.Inc(probes.ConnectionProtocolMap)
+		protocolMapErrors.Inc()
 		log.Debugf("writing QUIC protocol stack: %s", err)
 		return
 	}
@@ -465,15 +523,24 @@ type sharedEntries struct {
 }
 
 // purge deletes the shared map entries the monitor created, once sharedEntryTTL has passed since they were last
-// written, and reports the datagrams the kernel rate-limited since the last purge.
+// written, and reports the datagrams the kernel rate-limited or skipped since the last purge.
 func (m *Monitor) purge(now time.Time) {
-	for i, protocol := range rateLimitProtocols {
+	for i := range rateLimitProtocols {
 		key := uint32(i)
 		var rl rateLimit
 		if m.rateLimit.Lookup(&key, &rl) == nil {
 			// unsigned subtraction keeps the delta right when the kernel's count wraps
-			flowsRejected.Add(float64(rl.Rejected-m.rejected[i]), protocol)
+			flowsRejectedBy[i].Add(float64(rl.Rejected - m.rejected[i]))
 			m.rejected[i] = rl.Rejected
+		}
+		var perCPU []uint64
+		if m.skippedMap.Lookup(&key, &perCPU) == nil {
+			var total uint64
+			for _, n := range perCPU {
+				total += n
+			}
+			datagramsSkippedBy[i].Add(float64(total - m.skipped[i]))
+			m.skipped[i] = total
 		}
 	}
 	for k, e := range m.written {

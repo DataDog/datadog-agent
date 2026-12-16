@@ -103,7 +103,7 @@ type EbpfTracerTelemetryData struct {
 	PidCollisions               *telemetryComponent.StatCounterWrapper
 	iterationDups               telemetryComponent.Counter
 	iterationAborts             telemetryComponent.Counter
-	sslCertMissed               telemetryComponent.Counter
+	sslCertMissed               telemetryComponent.SimpleCounter
 	tlsCertInfoUpdateFailed     *prometheus.Desc
 	tlsCertHandshakeUpdateFail  *prometheus.Desc
 	tlsPeerCertFlights          *prometheus.Desc
@@ -147,7 +147,7 @@ var EbpfTracerTelemetry = EbpfTracerTelemetryData{
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), connTracerModuleName, "pid_collisions", []string{}, "Counter measuring number of process collisions"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_dups", []string{}, "Counter measuring the number of connections iterated more than once"),
 	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "iteration_aborts", []string{}, "Counter measuring how many times ebpf iteration of connection map was aborted"),
-	telemetryimpl.GetCompatComponent().NewCounter(connTracerModuleName, "__ssl_cert_missed", []string{}, "Counter measuring the number of times the agent tried to fetch a cert that was missing from the cert info map (probably because it was full)"),
+	telemetryimpl.GetCompatComponent().NewSimpleCounter(connTracerModuleName, "__ssl_cert_missed", "Counter measuring the number of times the agent tried to fetch a cert that was missing from the cert info map (probably because it was full)"),
 	prometheus.NewDesc(connTracerModuleName+"__tls_cert_info_update_failed", "Counter measuring the number of TLS certificates that could not be stored in the cert info map (probably because it was full), and so were not reported", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_cert_handshake_update_failed", "Counter measuring the number of TLS certificate flights that could not be tracked in the handshake state map (probably because it was full)", nil, nil),
 	prometheus.NewDesc(connTracerModuleName+"__tls_peer_cert_flights", "Counter measuring the number of TLS certificate flights received from peers and stored in the peer maps, which evict their least recently used entries when full", nil, nil),

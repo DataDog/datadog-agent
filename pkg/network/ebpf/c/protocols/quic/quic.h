@@ -11,8 +11,9 @@
 
 // QUIC Initial packets are encrypted with keys derived from the client's first Destination Connection ID, so
 // userspace can decrypt them and read the ClientHello and ServerHello (RFC 9001 Section 5.2). DTLS sends its hellos in
-// plaintext records. This program copies the first few QUIC long-header or DTLS handshake datagrams of each UDP flow
-// that starts with a client Initial or a ClientHello.
+// plaintext records. This program copies the first few QUIC Initial or Retry datagrams, or DTLS datagrams that start with
+// a ClientHello or ServerHello fragment, of each UDP flow that starts with a client Initial or a ClientHello. Userspace
+// reads nothing else, so the flow's other long-header and handshake datagrams are only counted in quic_skipped.
 
 // The header form bit. The fixed bit next to it isn't checked: a peer that greases it (RFC 9287) may clear it in an
 // Initial, and the version check rejects other UDP.
@@ -40,6 +41,7 @@
 #define DTLS_HANDSHAKE_HEADER 12
 #define DTLS_CONTENT_HANDSHAKE 22
 #define DTLS_CLIENT_HELLO 1
+#define DTLS_SERVER_HELLO 2
 // A ClientHello's fixed fields: version, random, empty session ID and cookie, one cipher suite, and one compression
 // method.
 #define DTLS_MIN_CLIENT_HELLO 42
@@ -69,9 +71,10 @@ static __always_inline bool quic_new_flow_allowed(__u64 now, bool is_quic) {
     return true;
 }
 
-// is_quic_long_header matches a QUIC v1 or v2 long-header packet and reports whether it is an Initial, and its
-// Destination Connection ID length.
-static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off, bool *initial, __u8 *dcid_len) {
+// is_quic_long_header matches a QUIC v1 or v2 long-header packet and reports whether it is an Initial, whether it is an
+// Initial or a Retry, the only packets userspace reads, and its Destination Connection ID length. A datagram's
+// coalesced packets are sent Initial first (RFC 9000 Section 12.2), so its first packet's type tells.
+static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off, bool *initial, bool *useful, __u8 *dcid_len) {
     __u8 hdr[6] = {0};
     if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
         return false;
@@ -81,10 +84,13 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
     }
     __u32 version = (__u32)hdr[1] << 24 | (__u32)hdr[2] << 16 | (__u32)hdr[3] << 8 | hdr[4];
     __u8 type = (hdr[0] >> 4) & 0x3;
+    // RFC 9000 Section 17.2 and RFC 9369 Section 3.2: v1 numbers Initial 0 and Retry 3, v2 Initial 1 and Retry 0
     if (version == QUIC_V1) {
         *initial = type == 0;
+        *useful = type == 0 || type == 3;
     } else if (version == QUIC_V2) {
         *initial = type == 1;
+        *useful = type == 1 || type == 0;
     } else {
         return false;
     }
@@ -93,10 +99,11 @@ static __always_inline bool is_quic_long_header(struct __sk_buff *skb, __u32 off
 }
 
 // is_dtls_handshake matches an epoch 0 DTLS 1.0, 1.2, or 1.3 handshake record, where the hellos are sent. It reports
-// whether the record starts a ClientHello that can start a flow: its first fragment, with a message_seq a hello has, at
-// least a minimal hello long, in a record that fits the datagram. Userspace reads nothing else, so anything else would
-// spend a new-flow token and budget copies on a flow it never marks done.
-static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, __u32 payload_len, bool *client_hello) {
+// whether the record starts with a fragment of a ClientHello or ServerHello with a message_seq a hello has, the only
+// messages userspace reads, and whether it starts a ClientHello that can start a flow: its first fragment, at least a
+// minimal hello long, in a record that fits the datagram. Anything else would spend a new-flow token and budget copies on
+// a flow userspace never marks done.
+static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, __u32 payload_len, bool *client_hello, bool *hello) {
     __u8 hdr[DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER] = {0};
     if (bpf_skb_load_bytes(skb, off, hdr, DTLS_RECORD_HEADER + 1) < 0) {
         return false;
@@ -108,19 +115,37 @@ static __always_inline bool is_dtls_handshake(struct __sk_buff *skb, __u32 off, 
         return false;
     }
     *client_hello = false;
-    if (hdr[DTLS_RECORD_HEADER] != DTLS_CLIENT_HELLO || payload_len < DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER + DTLS_MIN_CLIENT_HELLO) {
+    *hello = false;
+    __u8 type = hdr[DTLS_RECORD_HEADER];
+    if ((type != DTLS_CLIENT_HELLO && type != DTLS_SERVER_HELLO) || payload_len < DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER) {
         return true;
     }
     if (bpf_skb_load_bytes(skb, off, hdr, sizeof(hdr)) < 0) {
         return true;
     }
-    __u32 record_len = (__u32)hdr[11] << 8 | hdr[12];
     __u32 message_seq = (__u32)hdr[17] << 8 | hdr[18];
+    if (message_seq > DTLS_MAX_HELLO_SEQ) {
+        return true;
+    }
+    *hello = true;
+    if (type != DTLS_CLIENT_HELLO || payload_len < DTLS_RECORD_HEADER + DTLS_HANDSHAKE_HEADER + DTLS_MIN_CLIENT_HELLO) {
+        return true;
+    }
+    __u32 record_len = (__u32)hdr[11] << 8 | hdr[12];
     __u32 frag_off = (__u32)hdr[19] << 16 | (__u32)hdr[20] << 8 | hdr[21];
     __u32 frag_len = (__u32)hdr[22] << 16 | (__u32)hdr[23] << 8 | hdr[24];
-    *client_hello = message_seq <= DTLS_MAX_HELLO_SEQ && frag_off == 0 && frag_len >= DTLS_MIN_CLIENT_HELLO && DTLS_HANDSHAKE_HEADER + frag_len <= record_len &&
+    *client_hello = frag_off == 0 && frag_len >= DTLS_MIN_CLIENT_HELLO && DTLS_HANDSHAKE_HEADER + frag_len <= record_len &&
                     DTLS_RECORD_HEADER + record_len <= payload_len;
     return true;
+}
+
+// quic_count_skipped counts a datagram of a flow still being copied that userspace wouldn't read
+static __always_inline void quic_count_skipped(bool is_quic) {
+    __u32 key = is_quic ? QUIC_RATE_LIMIT_QUIC : QUIC_RATE_LIMIT_DTLS;
+    __u64 *skipped = bpf_map_lookup_elem(&quic_skipped, &key);
+    if (skipped) {
+        *skipped += 1;
+    }
 }
 
 static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
@@ -137,15 +162,17 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
     // initial is set for a datagram that may start a flow: a client Initial padded as RFC 9000 requires, or a DTLS
     // ClientHello
     bool initial = false;
+    // useful is set for a datagram userspace reads: a QUIC Initial or Retry, or a DTLS ClientHello or ServerHello
+    bool useful = false;
     __u8 dcid_len = 0;
     __u64 quic_enabled = 0;
     __u64 dtls_enabled = 0;
     LOAD_CONSTANT("quic_tags_enabled", quic_enabled);
     LOAD_CONSTANT("dtls_tags_enabled", dtls_enabled);
-    bool is_quic = quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &dcid_len);
+    bool is_quic = quic_enabled && is_quic_long_header(skb, skb_info.data_off, &initial, &useful, &dcid_len);
     if (is_quic) {
         initial = initial && payload_len >= QUIC_MIN_CLIENT_INITIAL && dcid_len >= QUIC_MIN_CLIENT_DCID;
-    } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, payload_len, &initial)) {
+    } else if (!dtls_enabled || !is_dtls_handshake(skb, skb_info.data_off, payload_len, &initial, &useful)) {
         return;
     }
 
@@ -178,15 +205,18 @@ static __always_inline void quic_copy_initials(struct __sk_buff *skb) {
         }
     } else {
         from_client = flipped == budget->client_flipped;
+        __u32 count = from_client ? budget->client_count : budget->server_count;
+        if (count >= QUIC_MAX_DATAGRAMS) {
+            return;
+        }
+        // the budget is only spent on datagrams userspace reads
+        if (!useful) {
+            quic_count_skipped(is_quic);
+            return;
+        }
         if (from_client) {
-            if (budget->client_count >= QUIC_MAX_DATAGRAMS) {
-                return;
-            }
             __sync_fetch_and_add(&budget->client_count, 1);
         } else {
-            if (budget->server_count >= QUIC_MAX_DATAGRAMS) {
-                return;
-            }
             __sync_fetch_and_add(&budget->server_count, 1);
         }
         budget->updated = now;
