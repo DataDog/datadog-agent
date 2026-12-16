@@ -41,14 +41,7 @@ func snap(expiresAt time.Time, tagLists ...[]string) []byte {
 }
 
 func andScope(elements ...string) string {
-	parts := make([]string, len(elements))
-	for i, e := range elements {
-		if strings.ContainsAny(e, " ()") {
-			e = "(" + e + ")"
-		}
-		parts[i] = e
-	}
-	return strings.Join(parts, " AND ")
+	return strings.Join(elements, " AND ")
 }
 
 // tailer is a source with static tags, sending logs as a tailer does.
@@ -106,29 +99,9 @@ var vocab = []string{
 
 func oneOf[T any](rng *rand.Rand, xs ...T) T { return xs[rng.IntN(len(xs))] }
 
-func randomScope(rng *rand.Rand, depth int) string {
-	if depth == 0 || rng.IntN(3) == 0 {
-		t := oneOf(rng, vocab...)
-		if rng.IntN(4) == 0 {
-			return "NOT " + t
-		}
-		return t
-	}
-	op := oneOf(rng, " AND ", " OR ")
-	parts := make([]string, 2+rng.IntN(2))
-	for i := range parts {
-		parts[i] = randomScope(rng, depth-1)
-	}
-	s := "(" + strings.Join(parts, op) + ")"
-	if rng.IntN(5) == 0 {
-		return "NOT " + s
-	}
-	return s
-}
-
 // referenceMatch is the matching rule written out directly: a filter is present if it is a host tag on a local log,
 // one of the log's transport tags, or names the service, source or hostname (its own, else the agent's) it is sent
-// with. It evaluates scopes on the tree, without the index or truth tables.
+// with. It checks every filter of every quota, without the index.
 func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname string, hostTags []string) *quota {
 	local := logHostname == "" || logHostname == agentHostname
 	have := o.TransportTags()
@@ -144,43 +117,27 @@ func referenceMatch(rs *ruleSet, o *message.Origin, logHostname, agentHostname s
 	present := func(t string) bool {
 		return local && slices.Contains(hostTags, t) || slices.Contains(have, t)
 	}
-	var holds func(n *scopeNode) bool
-	holds = func(n *scopeNode) bool {
-		switch n.op {
-		case opLeaf:
-			return present(n.tag)
-		case opNot:
-			return !holds(n.kids[0])
-		case opAnd:
-			return !slices.ContainsFunc(n.kids, func(k *scopeNode) bool { return !holds(k) })
-		}
-		return slices.ContainsFunc(n.kids, holds)
-	}
 	for _, q := range rs.quotas {
-		if q.expr == nil || holds(q.expr.root) {
+		if q.expr == nil || !slices.ContainsFunc(q.expr.leaves, func(t string) bool { return !present(t) }) {
 			return q
 		}
 	}
 	return nil
 }
 
-// podQuotas names pod_name:p0 to p<pods-1>, plainly and in expressions, alongside quotas on tags every tailer shares.
+// podQuotas names pod_name:p0 to p<pods-1>, alone and with other filters, alongside quotas on tags every tailer
+// shares.
 func podQuotas(rng *rand.Rand, pods int) [][]string {
 	var tagLists [][]string
 	for range 4 + rng.IntN(20) {
 		pod := "pod_name:p" + strconv.Itoa(rng.IntN(pods))
-		switch rng.IntN(5) {
+		switch rng.IntN(3) {
 		case 0:
 			tagLists = append(tagLists, []string{pod})
 		case 1:
-			tagLists = append(tagLists, []string{pod, oneOf(rng, vocab...)})
-		case 2:
-			tagLists = append(tagLists, []string{"(" + pod + " OR " + randomScope(rng, 1) + ") AND NOT " + oneOf(rng, vocab...)})
-		case 3:
-			// Holds when the pod is absent, so the less specific indexes must skip it.
-			tagLists = append(tagLists, []string{"NOT " + pod + " AND " + oneOf(rng, vocab...)})
+			tagLists = append(tagLists, []string{oneOf(rng, vocab...), pod})
 		default:
-			tagLists = append(tagLists, []string{randomScope(rng, 2)})
+			tagLists = append(tagLists, []string{oneOf(rng, vocab...), oneOf(rng, vocab...)})
 		}
 	}
 	for i := range pods {
@@ -229,14 +186,7 @@ func TestMatchesReference(t *testing.T) {
 					tagLists = podQuotas(rng, c.pods)
 				}
 				for range 1 + rng.IntN(8) {
-					switch rng.IntN(3) {
-					case 0:
-						tagLists = append(tagLists, pick(3))
-					case 1:
-						tagLists = append(tagLists, append([]string{randomScope(rng, 2)}, pick(2)...))
-					default:
-						tagLists = append(tagLists, []string{randomScope(rng, 2)})
-					}
+					tagLists = append(tagLists, pick(4))
 				}
 				var quotas []*quota
 				for _, tags := range tagLists {
@@ -300,24 +250,20 @@ func TestMatchExamples(t *testing.T) {
 	}{
 		{"all tags required", [][]string{{"env:prod", "team:a"}}, []string{"env:prod"}, nil, []string{"team:b"}, "", "", -1},
 		{"earlier partial match beats later full", [][]string{{"env:prod", "stream:stderr"}, {"env:prod"}}, []string{"env:prod"}, nil, []string{"stream:stderr"}, "", "", 0},
-		{"case sensitive", [][]string{{"Env:PROD"}, {"ENV:prod OR source:NGINX"}}, []string{"env:prod"}, nil, nil, "", "", -1},
+		{"case sensitive", [][]string{{"Env:PROD"}, {"ENV:prod"}, {"Source:NGINX"}}, []string{"env:prod"}, nil, nil, "", "", -1},
+		{"repeated filter", [][]string{{"env:prod", "env:prod"}}, []string{"env:prod"}, nil, nil, "", "", 0},
 		{"filtered tag is absent", [][]string{{"env:prod", "team:a"}, {"env:prod"}}, []string{"env:prod", "team:a"}, []string{"team:*"}, nil, "", "", 1},
 		{"filtered message tag is absent", [][]string{{"stream:stderr"}}, nil, []string{"stream:*"}, []string{"stream:stderr"}, "", "", -1},
 		{"service survives its filter", [][]string{{"service:web"}}, nil, []string{"service:*"}, nil, "web", "", 0},
 		{"filtered service tag isn't the service", [][]string{{"service:stale"}}, []string{"service:stale"}, []string{"service:*"}, nil, "web", "", -1},
-		{"source", [][]string{{"source:apache OR source:nginx"}}, nil, nil, nil, "", "", 0},
+		{"source", [][]string{{"source:apache"}, {"source:nginx"}}, nil, nil, nil, "", "", 1},
 		{"host is the log's hostname", [][]string{{"host:web-2", "env:prod"}}, []string{"env:prod"}, nil, nil, "", "web-2", 0},
 		{"host defaults to the agent's", [][]string{{"host:my-host"}}, nil, []string{"host:*"}, nil, "", "", 0},
-		{"remote log isn't on the agent's host", [][]string{{"NOT host:my-host"}}, nil, nil, nil, "", "other", 0},
+		{"remote log isn't on the agent's host", [][]string{{"host:my-host"}}, nil, nil, nil, "", "other", -1},
 		{"host tags apply to local logs", [][]string{{"region:us", "app:x"}}, []string{"app:x"}, nil, nil, "", "my-host", 0},
 		{"host tags don't apply to remote logs", [][]string{{"region:us", "app:x"}}, []string{"app:x"}, nil, nil, "", "other", -1},
 		{"host tags ignore the filter", [][]string{{"region:us"}}, nil, []string{"region:*"}, nil, "", "", 0},
-		{"OR", [][]string{{"team:a OR team:b"}}, []string{"team:b"}, nil, nil, "", "", 0},
-		{"NOT a missing tag", [][]string{{"NOT env:dev"}}, nil, nil, nil, "", "", 0},
-		{"NOT a present tag", [][]string{{"NOT env:dev"}}, []string{"env:dev"}, nil, nil, "", "", -1},
-		{"NOT a filtered tag", [][]string{{"NOT team:a"}, {"team:a OR env:x"}}, []string{"team:a"}, []string{"team:*"}, nil, "", "", 0},
-		{"filtered required leaf", [][]string{{"team:a AND (env:x OR app:y)"}}, []string{"team:a", "env:x"}, []string{"team:*"}, nil, "", "", -1},
-		{"expression before a host-only quota", [][]string{{"NOT env:x"}, {"region:us"}}, []string{"env:x"}, nil, nil, "", "", 1},
+		{"host-only quota after a partial match", [][]string{{"env:x", "app:y"}, {"region:us"}}, []string{"env:x"}, nil, nil, "", "", 1},
 		{"empty scope matches everything", [][]string{{"team:z"}, {}}, nil, nil, nil, "", "other", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -338,85 +284,36 @@ func TestMatchExamples(t *testing.T) {
 	}
 }
 
-// TestExpressionUsesAllTwentyTerms checks the 17th to 20th leaves of a scope count, with no truth table past
-// maxTableLeaves.
-func TestExpressionUsesAllTwentyTerms(t *testing.T) {
-	leaves := make([]string, maxTerms)
-	for i := range leaves {
-		leaves[i] = fmt.Sprintf("k%d:v", i)
+// TestScopeUsesAllTwentyFilters checks every filter of a 20-filter scope is required.
+func TestScopeUsesAllTwentyFilters(t *testing.T) {
+	filters := make([]string, maxTerms)
+	for i := range filters {
+		filters[i] = fmt.Sprintf("k%d:v", i)
 	}
-	anyOf := strings.Join(leaves, " OR ")
-	allButLast := strings.Join(leaves[:maxTerms-1], " AND ") + " AND NOT " + leaves[maxTerms-1]
-	rs := ruleSetOf(t, []string{anyOf})
-	for i := range leaves {
-		assert.NotNil(t, rs.match(newMsg(leaves[i]).Origin, ""), "only %s", leaves[i])
-	}
-	assert.Nil(t, rs.match(newMsg("k20:v").Origin, ""))
-
-	rs = ruleSetOf(t, []string{allButLast})
-	assert.NotNil(t, rs.match(newMsg(leaves[:maxTerms-1]...).Origin, ""))
-	assert.Nil(t, rs.match(newMsg(leaves...).Origin, ""), "the NOT on the 20th leaf must count")
-	assert.Nil(t, rs.match(newMsg(leaves[1:maxTerms-1]...).Origin, ""), "the 1st leaf is required")
-	assert.Nil(t, rs.match(newMsg(append(slices.Clone(leaves[:16]), leaves[17:maxTerms-1]...)...).Origin, ""), "the 17th leaf is required")
-
-	for _, s := range []string{anyOf, allButLast} {
-		x, err := compileScope(s)
-		require.NoError(t, err)
-		require.Len(t, x.leaves, maxTerms)
-		assert.Nil(t, x.table, "no 128 KiB table for %d leaves", maxTerms)
-		assert.Equal(t, s == anyOf, x.eval(1<<(maxTerms-1)))
+	rs := ruleSetOf(t, filters)
+	assert.NotNil(t, rs.match(newMsg(filters...).Origin, ""))
+	for i := range filters {
+		missing := slices.Delete(slices.Clone(filters), i, i+1)
+		assert.Nil(t, rs.match(newMsg(missing...).Origin, ""), "without %s", filters[i])
 	}
 }
 
-func TestCoverLeaves(t *testing.T) {
-	for _, c := range []struct {
-		elements []string
-		want     []string
-	}{
-		{[]string{"scase:s07 AND (env:prod OR team:web)"}, []string{"scase:s07"}},
-		{[]string{"scase:s07 AND NOT env:dev"}, []string{"scase:s07"}},
-		{[]string{"(a:1 OR b:2) AND (c:3 OR d:4 OR e:5)"}, []string{"a:1", "b:2"}},
-		{[]string{"(a:1 OR NOT b:2) AND c:3"}, []string{"c:3"}},
-		{[]string{"env:prod OR team:web"}, []string{"env:prod", "team:web"}},
-		{[]string{"NOT env:dev"}, nil},
-		{[]string{"NOT (env:dev AND team:a)"}, nil},
-	} {
-		x, err := compileScope(andScope(c.elements...))
-		require.NoError(t, err, c.elements)
-		ids := make([]tagID, len(x.leaves))
-		for i := range ids {
-			ids[i] = tagID(i)
-		}
-		under, _, _ := cover(x.root, ids, func(tagID) int { return 1 })
-		var got []string
-		for _, id := range under {
-			got = append(got, x.leaves[id])
-		}
-		assert.ElementsMatch(t, c.want, got, c.elements)
-	}
-}
-
-func TestEvalTableMatchesTree(t *testing.T) {
-	rng := rand.New(rand.NewPCG(7, 8))
-	scopes := []string{
-		"k0:v OR k1:v OR k2:v OR k3:v OR k4:v OR k5:v OR k6:v OR k7:v OR k8:v OR k9:v",
-		"(k0:v AND NOT k1:v) OR (k2:v AND (k3:v OR NOT k4:v)) OR (k5:v AND k6:v AND NOT (k7:v OR k8:v)) OR k9:v",
-	}
-	for range 500 {
-		scopes = append(scopes, randomScope(rng, 3))
-	}
-	for _, s := range scopes {
-		x, err := compileScope(s)
-		if err != nil {
-			continue
-		}
-		if len(x.leaves) > maxTableLeaves {
-			require.Nil(t, x.table, s)
-			continue
-		}
-		require.NotNil(t, x.table, s)
-		for m := range leafMask(1) << len(x.leaves) {
-			require.Equal(t, x.root.eval(m), x.eval(m), "%s, mask %b", s, m)
-		}
-	}
+// TestIndexAnchors checks a quota is filed under its least-shared filter, under a host tag only when it has no other,
+// and checked for every log only when its scope is empty.
+func TestIndexAnchors(t *testing.T) {
+	quotas, rejected, err := parseSnapshot(snap(t0.Add(time.Hour),
+		[]string{"region:us", "env:prod", "team:a"},
+		[]string{"env:prod", "team:b"},
+		[]string{"region:us"},
+		[]string{},
+	))
+	require.NoError(t, err)
+	require.Empty(t, rejected)
+	ix := newRuleSet(quotas, t0, "my-host", []string{"region:us"}).index
+	anchored := func(tag string) []int { return ix.anchors[ix.ids[tag]] }
+	assert.Equal(t, []int{0}, anchored("team:a"))
+	assert.Equal(t, []int{1}, anchored("team:b"))
+	assert.Empty(t, anchored("env:prod"))
+	assert.Equal(t, []int{2}, anchored("region:us"))
+	assert.Equal(t, []int{3}, ix.always)
 }

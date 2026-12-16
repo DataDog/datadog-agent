@@ -88,12 +88,12 @@ func parseEntry(e entry) (*quota, error) {
 		q.scope = "*"
 		return q, nil
 	}
-	root, err := parseScope(*e.TagScopeQuery)
+	filters, err := parseScope(*e.TagScopeQuery)
 	if err != nil {
 		return nil, fmt.Errorf("%q: %w", *e.TagScopeQuery, err)
 	}
-	q.scope = root.String()
-	q.expr = newExpr(root)
+	q.scope = strings.Join(filters, " AND ")
+	q.expr = newExpr(filters)
 	return q, nil
 }
 

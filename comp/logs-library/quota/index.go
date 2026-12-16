@@ -16,7 +16,7 @@ import (
 // tagID numbers the distinct tags a rule set's quotas name.
 type tagID = int32
 
-// index files each quota under tags a log must carry one of to match it, so a log tests only the quotas filed
+// index files each quota under one of the tags a log must carry to match it, so a log tests only the quotas filed
 // under its own tags.
 type index struct {
 	ids map[string]tagID
@@ -26,7 +26,7 @@ type index struct {
 	hostIDs []tagID
 	// anchors[id] lists, ascending, the quotas filed under tag id.
 	anchors [][]int
-	// always lists, ascending, the quotas a log carrying no named tag can match.
+	// always lists, ascending, the quotas with an empty scope, which match every log.
 	always []int
 	// need[i] is the ids of quota i's leaves, in order.
 	need [][]tagID
@@ -72,57 +72,20 @@ func newIndex(quotas []*quota, hostname string, hostTags []string) *index {
 		return shared[id]
 	}
 	ix.anchors = make([][]int, len(ix.ids))
-	for i, q := range quotas {
-		ids := ix.need[i]
-		var under []tagID
-		if q.expr != nil && !q.expr.eval(0) {
-			var ok bool
-			if under, _, ok = cover(q.expr.root, ids, cost); !ok {
-				under = slices.Clone(ids)
-			}
-		}
-		if under == nil {
+	for i, ids := range ix.need {
+		if len(ids) == 0 {
 			ix.always = append(ix.always, i)
 			continue
 		}
-		slices.Sort(under)
-		for _, id := range slices.Compact(under) {
-			ix.anchors[id] = append(ix.anchors[id], i)
+		under := ids[0]
+		for _, id := range ids[1:] {
+			if cost(id) < cost(under) {
+				under = id
+			}
 		}
+		ix.anchors[under] = append(ix.anchors[under], i)
 	}
 	return ix
-}
-
-// cover returns leaves of n, one of which a log must carry for n to hold, and their total cost.
-func cover(n *scopeNode, ids []tagID, cost func(tagID) int) ([]tagID, int, bool) {
-	if n.eval(0) {
-		return nil, 0, false
-	}
-	switch n.op {
-	case opLeaf:
-		return []tagID{ids[n.leaf]}, cost(ids[n.leaf]), true
-	case opOr:
-		var out []tagID
-		total := 0
-		for _, k := range n.kids {
-			c, w, ok := cover(k, ids, cost)
-			if !ok {
-				return nil, 0, false
-			}
-			out, total = append(out, c...), total+w
-		}
-		return out, total, true
-	case opAnd:
-		var best []tagID
-		bestW := 0
-		for _, k := range n.kids {
-			if c, w, ok := cover(k, ids, cost); ok && (best == nil || w < bestW) {
-				best, bestW = c, w
-			}
-		}
-		return best, bestW, best != nil
-	}
-	return nil, 0, false
 }
 
 func (ix *index) addValue(t string, id tagID) {
@@ -212,15 +175,10 @@ func firstMatch(rs *ruleSet, ascending []int, best int, have []tagID) int {
 }
 
 func (rs *ruleSet) matches(i int, have []tagID) bool {
-	x := rs.quotas[i].expr
-	if x == nil {
-		return true
-	}
-	var mask leafMask
-	for b, id := range rs.index.need[i] {
-		if slices.Contains(have, id) {
-			mask |= 1 << b
+	for _, id := range rs.index.need[i] {
+		if !slices.Contains(have, id) {
+			return false
 		}
 	}
-	return x.eval(mask)
+	return true
 }
