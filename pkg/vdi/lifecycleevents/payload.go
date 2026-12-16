@@ -96,7 +96,6 @@ func BuildPayload(host string, ev Event) ([]byte, error) {
 func eventText(host string, ev Event) (string, string) {
 	const prefix = "WorkSpaces Personal"
 	var action, neutral string
-	subject := "Windows session "
 	switch {
 	case ev.Action == ActionSignedIn && ev.EventType == "session.started":
 		action, neutral = "signed in", "started"
@@ -107,10 +106,6 @@ func eventText(host string, ev Event) (string, string) {
 		action, neutral = "disconnected", "disconnected"
 	case ev.Action == ActionReconnected && ev.EventType == "session.active" && ev.SessionFields != nil && ev.ConnectionState == "connected":
 		action, neutral = "reconnected", "reconnected"
-	case ev.Action == ActionClientConnected && ev.EventType == "connection.connected":
-		subject, action, neutral = "DCV client ", "connected a DCV client", "connected"
-	case ev.Action == ActionClientDisconnected && ev.EventType == "connection.disconnected":
-		subject, action, neutral = "DCV client ", "disconnected a DCV client", "disconnected"
 	}
 
 	var summary string
@@ -122,14 +117,11 @@ func eventText(host string, ev Event) (string, string) {
 		}
 		summary = account + " " + action
 	case action != "":
-		summary = subject + neutral
+		summary = "Windows session " + neutral
 	case ev.EventType == "session.active":
 		summary = "Session state updated"
 	default:
 		detail := "Windows session " + ev.SessionUID
-		if ev.ConnectionFields != nil {
-			detail += ", DCV connection " + ev.ConnectionUID
-		}
 		return prefix + " " + ev.EventType, ev.EventType + ": " + detail
 	}
 	return prefix + ": " + summary, summary + " on " + host + "."
