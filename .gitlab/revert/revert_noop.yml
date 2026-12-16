@@ -1,0 +1,17 @@
+---
+# Minimal no-op job for revert PR pipelines so GitLab creates a green pipeline
+# (GitLab rejects 0-job pipelines, which would leave dd-gitlab/default-pipeline pending).
+# Trigger a full pipeline manually (e.g. via Doggo "trigger all jobs" or `dda inv pipeline.run --here`)
+# whenever full CI validation is needed on a revert PR.
+revert_pr_noop:
+  stage: setup
+  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
+  tags: ["arch:arm64", "specific:true"]
+  needs: []
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - when: on_success
+  script:
+    - echo "Skipping full CI for revert PR ($CI_COMMIT_BRANCH)."
+    - echo "To run a full pipeline, trigger one manually (e.g. via Doggo 'trigger all jobs' or 'dda inv pipeline.run --here')."

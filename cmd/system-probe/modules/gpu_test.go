@@ -26,7 +26,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/gpuenvironment"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
@@ -315,7 +314,6 @@ func TestGPUModuleHealthRestartsAfterPollingGap(t *testing.T) {
 		status int
 	}{
 		{source: gpuenvironment.SystemProbeSourceEBPF, path: "/gpu/check", status: http.StatusInternalServerError},
-		{source: gpuenvironment.SystemProbeSourceDriverEvents, path: "/gpu/driver-events", status: http.StatusServiceUnavailable},
 	} {
 		for _, healthPollDuringGap := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/health_poll_during_gap=%t", tt.source, healthPollDuringGap), func(t *testing.T) {
@@ -363,6 +361,22 @@ func TestGPUModuleHealthRestartsAfterPollingGap(t *testing.T) {
 	}
 }
 
+func TestGPUModuleDriverEventTerminalErrorKeepsFailureTimeAcrossPollingGaps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		err := errors.New("reader stopped")
+		m := &GPUMonitoringModule{
+			coreConfig: newGPUHealthTestConfig(t), cfg: &gpuconfig.Config{Enabled: true, DriverEventsEnabled: true},
+			driverEventSubscriber: &testDriverEventSubscriber{err: err},
+		}
+		start := time.Now()
+		require.Empty(t, m.HealthReports(start))
+		// A health poll after a gap longer than the threshold must not restart the timer of a terminal error.
+		require.Equal(t, []gpuenvironment.SystemProbeSourceFailure{{
+			Source: gpuenvironment.SystemProbeSourceDriverEvents, ErrorClass: gpuenvironment.SystemProbeErrorSourceUnavailable, Error: err.Error(),
+		}}, gpuReportedFailures(t, m.HealthReports(start.Add(2*gpuenvironment.SourceFailureThreshold))))
+	})
+}
+
 func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
 	for _, agentEnabled := range []bool{false, true} {
 		for _, moduleEnabled := range []bool{false, true} {
@@ -382,9 +396,7 @@ func TestGPUModuleHealthOnlyReportsConsumedSources(t *testing.T) {
 						m := &GPUMonitoringModule{
 							cfg: gpuconfig.New(), coreConfig: agentCfg, driverEventSubscriber: &testDriverEventSubscriber{err: err},
 						}
-						for _, source := range []string{
-							gpuenvironment.SystemProbeSourceEBPF, gpuenvironment.SystemProbeSourcePRM, gpuenvironment.SystemProbeSourceDriverEvents, "unknown",
-						} {
+						for _, source := range gpuEnabledHealthSources(m.cfg) {
 							m.recordLocked(source, err, now.Add(-gpuenvironment.SourceFailureThreshold))
 						}
 						reports := m.HealthReports(now)

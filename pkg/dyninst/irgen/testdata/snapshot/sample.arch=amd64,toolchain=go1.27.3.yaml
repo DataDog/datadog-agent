@@ -670,7 +670,7 @@ Probes:
                   EventKind: Entry
                   EventExpressionIndex: 1
                 - ', '
-                - Error: failed to resolve reference "y"
+                - Error: 'cannot evaluate "y": reading floating-point registers is not supported'
                   DSL: "y"
     - id: testConflictingReturn
       version: 0
@@ -4796,7 +4796,9 @@ Probes:
               Condition: null
           probeTemplate:
             TemplateString: '{x}'
-            Segments: [{Error: failed to resolve reference "x", DSL: x}]
+            Segments:
+                - Error: 'cannot evaluate "x": reading floating-point registers is not supported'
+                  DSL: x
     - id: testSingleFloat64
       version: 0
       type: LOG_PROBE
@@ -4814,7 +4816,9 @@ Probes:
               Condition: null
           probeTemplate:
             TemplateString: '{x}'
-            Segments: [{Error: failed to resolve reference "x", DSL: x}]
+            Segments:
+                - Error: 'cannot evaluate "x": reading floating-point registers is not supported'
+                  DSL: x
     - id: testSingleInt
       version: 0
       type: LOG_PROBE

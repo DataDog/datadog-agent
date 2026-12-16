@@ -137,6 +137,12 @@
         "enabled": true
       },
       {
+        "description": "aquasecurity/trivy is replaced by the DataDog fork, pinned on a commit that a repin moves: bumping the upstream require is a no-op, and go mod tidy raises it when ddtrivy requires more. Remove this rule together with the replace in go.mod",
+        "matchManagers": ["gomod"],
+        "matchDepNames": ["github.com/aquasecurity/trivy"],
+        "enabled": false
+      },
+      {
         "description": "Disable when pinned on a commit (->forks)",
         "matchManagers": ["gomod"],
         "matchUpdateTypes": ["digest"],
