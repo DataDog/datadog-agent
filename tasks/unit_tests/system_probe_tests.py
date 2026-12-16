@@ -43,6 +43,14 @@ class TestSystemProbeTestMacos(unittest.TestCase):
         mock_bazel.assert_called_once_with(*expected)
 
     @patch("tasks.system_probe.bazel")
+    @patch.object(system_probe, "is_macos", True)
+    def test_count_flag_disables_bazel_cache(self, mock_bazel):
+        system_probe.test(MagicMock(spec=Context), extra_arguments="-count=1")
+        args = mock_bazel.call_args.args
+        self.assertIn("--test_arg=-test.count=1", args)
+        self.assertEqual(args.count("--nocache_test_results"), 1)
+
+    @patch("tasks.system_probe.bazel")
     def test_invalid_options_fail_closed(self, mock_bazel):
         ctx = MagicMock(spec=Context)
         cases = (

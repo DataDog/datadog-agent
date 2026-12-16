@@ -437,10 +437,13 @@ def _test_macos(
         normalized_timeout = timeout.strip()
         seconds = _go_duration_seconds(normalized_timeout)
         bazel_flags.extend([f"--test_arg=-test.timeout={normalized_timeout}", f"--test_timeout={seconds}"])
-    for flag in _test_binary_flags(extra_arguments):
+    binary_flags = _test_binary_flags(extra_arguments)
+    for flag in binary_flags:
         bazel_flags.append(f"--test_arg={flag}")
     if functional:
-        bazel_flags.extend(["--test_env=RUN_NSTAT_FUNCTIONAL_TEST=1", "--nocache_test_results"])
+        bazel_flags.append("--test_env=RUN_NSTAT_FUNCTIONAL_TEST=1")
+    if functional or any(f == "-test.count" or f.startswith("-test.count=") for f in binary_flags):
+        bazel_flags.append("--nocache_test_results")
     if bazel_args:
         bazel_flags.extend(shlex.split(bazel_args))
 
