@@ -101,7 +101,10 @@ func (s *throttler) calculateNumFlowsOverInterval(flushInterval struct {
 
 	total := s.k * (1 + flushInterval.endInclusive - flushInterval.startInclusive)
 	if s.numFlushesWithExtraRows-1 >= flushInterval.startInclusive {
-		end := min(s.numFlushesWithExtraRows-1, flushInterval.endInclusive)
+		end := s.numFlushesWithExtraRows - 1
+		if end > flushInterval.endInclusive {
+			end = flushInterval.endInclusive
+		}
 
 		total += end - flushInterval.startInclusive + 1
 	}

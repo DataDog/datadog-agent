@@ -40,7 +40,8 @@ func (pe PARError) Error() string {
 
 // DefaultPARError generates the default PAR error with a default error code, and default internal error message.
 func DefaultPARError(e error) PARError {
-	if pe, ok := errors.AsType[PARError](e); ok {
+	var pe PARError
+	if errors.As(e, &pe) {
 		return pe
 	} else {
 		return NewPARError(aperrorpb.ActionPlatformErrorCode_INTERNAL_ERROR, e)
@@ -55,7 +56,8 @@ func DefaultActionError(e error) PARError {
 // DefaultActionErrorWithDisplayError generates the default PAR action error with a default action error code
 // and display error.
 func DefaultActionErrorWithDisplayError(e error, displayError string) PARError {
-	if pe, ok := errors.AsType[PARError](e); ok {
+	var pe PARError
+	if errors.As(e, &pe) {
 		return pe
 	} else {
 		return NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_ACTION_ERROR, e, displayError)

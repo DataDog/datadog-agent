@@ -163,8 +163,8 @@ func parseLibraryVersionsFromCSI(csiVolumes []corev1.Volume) map[string]string {
 			continue
 		}
 		// Extract language from volume name (e.g., "dd-lib-python" -> "python")
-		if after, ok := strings.CutPrefix(vol.Name, "dd-lib-"); ok {
-			lang := after
+		if strings.HasPrefix(vol.Name, "dd-lib-") {
+			lang := strings.TrimPrefix(vol.Name, "dd-lib-")
 			if version, ok := attrs["dd.csi.datadog.com/library.version"]; ok {
 				versions[lang] = version
 			}

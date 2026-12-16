@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -249,7 +248,9 @@ func (a *AWSAuth) generateAwsAuthDataWithHeaders(ctx context.Context, orgUUID st
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	maps.Copy(req.Header, headers)
+	for name, values := range headers {
+		req.Header[name] = values
+	}
 
 	// Set required headers before signing
 	req.Header.Set(contentTypeHeader, applicationForm)
@@ -278,7 +279,9 @@ func (a *AWSAuth) generateAwsAuthDataWithHeaders(ctx context.Context, orgUUID st
 
 	// Extract headers from the signed request
 	headerMap := make(map[string][]string)
-	maps.Copy(headerMap, req.Header)
+	for key, values := range req.Header {
+		headerMap[key] = values
+	}
 	headerMap["Host"] = []string{host}
 
 	// Marshal headers to JSON

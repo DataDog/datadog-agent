@@ -84,7 +84,7 @@ func TestTCPPollerFallsBackToProcNet(t *testing.T) {
 	}
 
 	var diff string
-	for range 5 {
+	for attempt := 0; attempt < 5; attempt++ {
 		got, _, err := NewTCPPoller(true, failing).Poll()
 		if err != nil {
 			t.Fatal(err)

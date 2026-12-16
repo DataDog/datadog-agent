@@ -243,7 +243,7 @@ func enrichBits(variable trapVariable, varMetadata oidresolver.VariableMetadata,
 	}
 	enabledValues := make([]interface{}, 0)
 	for i, b := range bytes {
-		for j := range 8 {
+		for j := 0; j < 8; j++ {
 			position := j + i*8 // position is the index in the current byte plus 8 * the position in the byte array
 			enabled, err := isBitEnabled(uint8(b), j)
 			if err != nil {

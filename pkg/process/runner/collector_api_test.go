@@ -491,14 +491,17 @@ func newMockEndpoint(t *testing.T, config *endpointConfig) *mockEndpoint {
 func (m *mockEndpoint) start() *url.URL {
 	addrC := make(chan net.Addr, 1)
 
-	m.stopper.Go(func() {
+	m.stopper.Add(1)
+	go func() {
+		defer m.stopper.Done()
+
 		listener, err := net.Listen("tcp", "127.0.0.1:")
 		require.NoError(m.t, err)
 
 		addrC <- listener.Addr()
 
 		_ = m.collectorServer.Serve(listener)
-	})
+	}()
 
 	collectorAddr := <-addrC
 

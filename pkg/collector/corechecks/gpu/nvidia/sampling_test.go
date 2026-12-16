@@ -169,7 +169,8 @@ func TestCollectProcessUtilization_Error(t *testing.T) {
 			}
 
 			errCode := nvml.ERROR_UNKNOWN
-			if nvmlErr, ok := errors.AsType[*safenvml.NvmlAPIError](tt.apiError); ok {
+			var nvmlErr *safenvml.NvmlAPIError
+			if errors.As(tt.apiError, &nvmlErr) {
 				errCode = nvmlErr.NvmlErrorCode
 			}
 			mockDevice := setupMockDevice(t, testutil.WithProcessData(nil, errCode))

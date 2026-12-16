@@ -72,8 +72,8 @@ func buildSnippet(existingSnippet, ddDirectives string) string {
 
 // stripDDSnippet removes the DD-injected section (between markers, inclusive) from a snippet
 func stripDDSnippet(snippet string) string {
-	before, _, ok := strings.Cut(snippet, ddSnippetMarkerStart)
-	if !ok {
+	startIdx := strings.Index(snippet, ddSnippetMarkerStart)
+	if startIdx == -1 {
 		return snippet
 	}
 	endIdx := strings.Index(snippet, ddSnippetMarkerEnd)
@@ -85,7 +85,7 @@ func stripDDSnippet(snippet string) string {
 	if endIdx < len(snippet) && snippet[endIdx] == '\n' {
 		endIdx++
 	}
-	return before + snippet[endIdx:]
+	return snippet[:startIdx] + snippet[endIdx:]
 }
 
 // validateConfigMapTarget enforces Kubernetes DNS-1123 naming on the namespace
@@ -174,7 +174,7 @@ func createOrUpdateDDConfigMap(ctx context.Context, client dynamic.Interface, na
 	if err != nil {
 		// Update existing DD ConfigMap. Retry on conflict since concurrent MutatePod
 		// calls (e.g. during rollouts) may race on the same ConfigMap's resourceVersion.
-		for range 3 {
+		for retries := 0; retries < 3; retries++ {
 			existing, getErr := client.Resource(configMapGVR).Namespace(namespace).Get(ctx, ddName, metav1.GetOptions{})
 			if getErr != nil {
 				return fmt.Errorf("failed to get existing DD ConfigMap for update: %w", getErr)
@@ -208,7 +208,7 @@ func createOrUpdateDDConfigMap(ctx context.Context, client dynamic.Interface, na
 // to the original ConfigMap so the reconciler informer can discover and reconcile it.
 // It is idempotent: if the label and annotation are already set correctly, no update is performed.
 func labelOriginalConfigMap(ctx context.Context, client dynamic.Interface, namespace, originalCMName, ddCMName string) error {
-	for range 3 {
+	for retries := 0; retries < 3; retries++ {
 		cm, err := client.Resource(configMapGVR).Namespace(namespace).Get(ctx, originalCMName, metav1.GetOptions{})
 		if err != nil {
 			if k8serrors.IsNotFound(err) {
@@ -251,7 +251,7 @@ func labelOriginalConfigMap(ctx context.Context, client dynamic.Interface, names
 // from the original ConfigMap. It is safe to call if the original no longer exists.
 // It retries on conflict, consistent with labelOriginalConfigMap.
 func unlabelOriginalConfigMap(ctx context.Context, client dynamic.Interface, namespace, originalCMName string) error {
-	for range 3 {
+	for retries := 0; retries < 3; retries++ {
 		cm, err := client.Resource(configMapGVR).Namespace(namespace).Get(ctx, originalCMName, metav1.GetOptions{})
 		if err != nil {
 			if k8serrors.IsNotFound(err) {

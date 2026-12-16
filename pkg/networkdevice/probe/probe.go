@@ -92,10 +92,12 @@ func scan(ctx context.Context, workers int, targets []string, run func(context.C
 			return collected(results), ctx.Err()
 		}
 
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			defer func() { <-sem }()
 			results[i] = run(ctx, target)
-		})
+		}()
 	}
 	wg.Wait()
 

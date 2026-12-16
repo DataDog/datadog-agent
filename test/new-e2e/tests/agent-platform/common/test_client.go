@@ -362,7 +362,7 @@ func execWithRetry(exec func(string) (string, error), cmd string) (string, error
 	var output string
 	maxTries := 5
 
-	for try := range maxTries {
+	for try := 0; try < maxTries; try++ {
 		output, err = exec(cmd)
 		if err == nil {
 			break

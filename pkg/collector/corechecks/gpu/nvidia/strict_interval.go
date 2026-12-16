@@ -75,7 +75,7 @@ func (p *StrictIntervalProcessor) processSample(out []Sample, sample Sample, tim
 	tolerance := time.Duration(float64(interval) * strictIntervalTolerance)
 
 	caughtUp := false
-	for points := range maxStrictIntervalPoints {
+	for points := 0; points < maxStrictIntervalPoints; points++ {
 		diff := timestamp.Sub(last)
 		if diff < interval-tolerance {
 			caughtUp = true

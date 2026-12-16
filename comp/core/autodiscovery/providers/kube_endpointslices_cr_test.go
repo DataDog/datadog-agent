@@ -9,7 +9,6 @@ package providers
 
 import (
 	"context"
-	"maps"
 	"sync"
 	"testing"
 
@@ -55,7 +54,9 @@ func (m *mockTemplateStore) AllTemplatesByService() map[string][]integration.Con
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make(map[string][]integration.Config, len(m.templates))
-	maps.Copy(out, m.templates)
+	for k, v := range m.templates {
+		out[k] = v
+	}
 	return out
 }
 

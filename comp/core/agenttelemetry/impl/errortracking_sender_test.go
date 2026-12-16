@@ -394,7 +394,7 @@ func TestFlushErrortracking_DrainsWholeBufferInOneCall(t *testing.T) {
 	a := newTestAtelMinimal(t, sm, total)
 	defer a.cancel()
 
-	for i := range total {
+	for i := 0; i < total; i++ {
 		a.SubmitErrorLog(errorLog(fmt.Sprintf("r-%d", i)))
 	}
 

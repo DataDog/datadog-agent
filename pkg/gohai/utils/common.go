@@ -55,7 +55,7 @@ func getValueMethod(fieldTy reflect.StructField) (reflect.Method, bool) {
 	}
 
 	// check that the second return value is an error
-	reflErrorInterface := reflect.TypeFor[error]()
+	reflErrorInterface := reflect.TypeOf((*error)(nil)).Elem()
 	secondRetType := valueMethod.Type.Out(1)
 	if !secondRetType.Implements(reflErrorInterface) {
 		return reflect.Method{}, false

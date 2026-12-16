@@ -284,7 +284,7 @@ func buildHarmlessSO(t *testing.T, dir, dst string) error {
 // splitLines splits a string into non-empty, trimmed lines.
 func splitLines(s string) []string {
 	var lines []string
-	for l := range strings.SplitSeq(s, "\n") {
+	for _, l := range strings.Split(s, "\n") {
 		l = strings.TrimSpace(l)
 		if l != "" {
 			lines = append(lines, l)

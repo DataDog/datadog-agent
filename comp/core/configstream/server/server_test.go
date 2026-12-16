@@ -148,11 +148,13 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 		stream.On("Send", testEvent).Return(terminalError).Once()
 
 		var wg sync.WaitGroup
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			err := server.StreamConfigEvents(testReq, stream)
 			assert.Error(t, err)
 			assert.Equal(t, terminalError, err)
-		})
+		}()
 
 		eventsCh <- testEvent
 		wg.Wait()
@@ -185,11 +187,13 @@ func TestStreamConfigEventsErrors(t *testing.T) {
 		}).Once()
 
 		var wg sync.WaitGroup
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			err := server.StreamConfigEvents(testReq, stream)
 			// Expect a context canceled error because we cancel it to end the test
 			assert.ErrorIs(t, err, context.Canceled)
-		})
+		}()
 
 		// First event fails with non-terminal error
 		eventsCh <- testEvent

@@ -64,7 +64,9 @@ func startServerTCP(t testing.TB, ip net.IP, port int, probeNS netns.NsHandle) i
 	ln, err := net.Listen(network, addr)
 	require.NoError(t, err)
 	l := &tcpTestServer{Listener: ln, conns: make(map[net.Conn]struct{})}
-	l.wg.Go(func() {
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
 		close(ch)
 		for {
 			conn, err := l.Accept()
@@ -85,7 +87,7 @@ func startServerTCP(t testing.TB, ip net.IP, port int, probeNS netns.NsHandle) i
 				respondAndCloseTCP(conn)
 			}()
 		}
-	})
+	}()
 	<-ch
 
 	// EventuallyWithT runs each attempt in a new goroutine, which doesn't run

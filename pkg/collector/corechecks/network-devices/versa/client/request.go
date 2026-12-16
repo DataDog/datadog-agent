@@ -50,7 +50,8 @@ func requestErrorClass(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	}
-	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
 		if urlErr.Timeout() {
 			return urlErr.Op + " timeout"
 		}

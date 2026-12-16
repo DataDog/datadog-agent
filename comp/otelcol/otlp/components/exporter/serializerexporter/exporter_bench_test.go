@@ -107,7 +107,7 @@ func makeGaugeMetrics(n int) pmetric.Metrics {
 	rm := md.ResourceMetrics().AppendEmpty()
 	sm := rm.ScopeMetrics().AppendEmpty()
 	now := pcommon.NewTimestampFromTime(time.Now())
-	for i := range n {
+	for i := 0; i < n; i++ {
 		m := sm.Metrics().AppendEmpty()
 		m.SetName("bench.gauge." + strconv.Itoa(i%64))
 		dp := m.SetEmptyGauge().DataPoints().AppendEmpty()
@@ -126,7 +126,7 @@ func makeSketchMetrics(n int) pmetric.Metrics {
 	rm := md.ResourceMetrics().AppendEmpty()
 	sm := rm.ScopeMetrics().AppendEmpty()
 	now := pcommon.NewTimestampFromTime(time.Now())
-	for i := range n {
+	for i := 0; i < n; i++ {
 		m := sm.Metrics().AppendEmpty()
 		m.SetName("bench.histogram." + strconv.Itoa(i%64))
 		h := m.SetEmptyHistogram()

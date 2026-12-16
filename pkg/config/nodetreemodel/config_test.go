@@ -1919,11 +1919,13 @@ func TestSetWithLockSerializesConcurrentWriters(t *testing.T) {
 	const writers = 100
 	var wg sync.WaitGroup
 	for range writers {
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			config.SetWithLock("a", model.SourceAgentRuntime, func(current interface{}, _ model.Source) (interface{}, bool) {
 				return current.(int) + 1, true
 			})
-		})
+		}()
 	}
 	wg.Wait()
 
@@ -2271,7 +2273,7 @@ func TestCheckKnownKeyConcurrentAccess(t *testing.T) {
 	var done sync.WaitGroup
 	done.Add(numGoroutines)
 
-	for i := range numGoroutines {
+	for i := 0; i < numGoroutines; i++ {
 		go func(id int) {
 			defer done.Done()
 			ready.Wait() // all goroutines wait here until released

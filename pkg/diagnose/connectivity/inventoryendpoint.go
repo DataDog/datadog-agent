@@ -222,8 +222,10 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 
 	// Start workers
 	var wg sync.WaitGroup
-	for range workerCount {
-		wg.Go(func() {
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			for endpoint := range endpointChan {
 				select {
 				case <-ctx.Done():
@@ -265,7 +267,7 @@ func checkEndpoints(ctx context.Context, endpoints []resolvedEndpoint, client *h
 					return
 				}
 			}
-		})
+		}()
 	}
 
 	// Send all endpoints to workers

@@ -145,20 +145,20 @@ func TestPipeline(t *testing.T) {
 			input := make(chan int, 100)
 
 			const budgetCapacity int64 = 15
-			var inflightCost atomic.Int64
-			var maxCost atomic.Int64
+			var inflightCost int64
+			var maxCost int64
 			processingFunction := func(_ context.Context, i int) {
-				inflightCost.Add(int64(i))
+				atomic.AddInt64(&inflightCost, int64(i))
 
-				newCost := inflightCost.Load()
+				newCost := atomic.LoadInt64(&inflightCost)
 				for {
-					oldMax := maxCost.Load()
-					if newCost <= oldMax || maxCost.CompareAndSwap(oldMax, newCost) {
+					oldMax := atomic.LoadInt64(&maxCost)
+					if newCost <= oldMax || atomic.CompareAndSwapInt64(&maxCost, oldMax, newCost) {
 						break
 					}
 				}
 				time.Sleep(time.Millisecond * 2)
-				inflightCost.Add(-int64(i))
+				atomic.AddInt64(&inflightCost, -int64(i))
 			}
 
 			budgetedProcessingFunc := NewBudgetedProcessingFunc(budgetCapacity,
@@ -175,7 +175,7 @@ func TestPipeline(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond * 40)
 			p.Stop()
-			if maxInFlight := maxCost.Load(); maxInFlight > budgetCapacity {
+			if maxInFlight := atomic.LoadInt64(&maxCost); maxInFlight > budgetCapacity {
 				t.Fatal("the max in flight is higher than the overall budget!")
 			}
 

@@ -15,7 +15,6 @@
 package metrics
 
 import (
-	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -212,8 +211,12 @@ func TestContainerRunningMetricHostBranches(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(translatorName+"/"+tt.name, func(t *testing.T) {
 				attrs := map[string]string{}
-				maps.Copy(attrs, container)
-				maps.Copy(attrs, tt.hostAttr)
+				for k, v := range container {
+					attrs[k] = v
+				}
+				for k, v := range tt.hostAttr {
+					attrs[k] = v
+				}
 				consumer := &mockContainerConsumer{}
 				_, err := translator.MapMetrics(t.Context(), containerMetrics(attrs), consumer, nil)
 				require.NoError(t, err)
@@ -326,8 +329,12 @@ func TestContainerRunningMetricSkipsServerlessSources(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(translatorName+"/"+tt.name, func(t *testing.T) {
 				attrs := map[string]string{}
-				maps.Copy(attrs, container)
-				maps.Copy(attrs, tt.attrs)
+				for k, v := range container {
+					attrs[k] = v
+				}
+				for k, v := range tt.attrs {
+					attrs[k] = v
+				}
 				consumer := &mockContainerConsumer{}
 				_, err := translator.MapMetrics(t.Context(), containerMetrics(attrs), consumer, nil)
 				require.NoError(t, err)

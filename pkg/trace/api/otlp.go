@@ -163,11 +163,13 @@ func (o *OTLPReceiver) Start() {
 
 			o.grpcsrv = grpc.NewServer(opts...)
 			ptraceotlp.RegisterGRPCServer(o.grpcsrv, o)
-			o.wg.Go(func() {
+			o.wg.Add(1)
+			go func() {
+				defer o.wg.Done()
 				if err := o.grpcsrv.Serve(ln); err != nil {
 					log.Criticalf("Error starting OpenTelemetry gRPC server: %v", err)
 				}
-			})
+			}()
 			log.Debugf("Listening to core Agent for OTLP traces on internal gRPC port (http://%s:%d, internal use only). Check core Agent logs for information on the OTLP ingest status.", cfg.BindHost, cfg.GRPCPort)
 		}
 	}

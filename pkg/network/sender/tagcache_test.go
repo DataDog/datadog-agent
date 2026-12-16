@@ -70,7 +70,7 @@ func useFixtureConsumer(t *testing.T, pids int) {
 		"system_probe_config.process_service_inference.enabled": true,
 	}))
 	cwd := t.TempDir()
-	for i := range pids {
+	for i := 0; i < pids; i++ {
 		p := &process{Pid: uint32(1000 + i), Cwd: cwd, EventType: evmodel.ExecEventType}
 		switch i % 3 {
 		case 0:

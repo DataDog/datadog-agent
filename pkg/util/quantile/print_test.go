@@ -68,7 +68,7 @@ func TestPrintBins(t *testing.T) {
 
 	t.Run("demo", func(t *testing.T) {
 		var bins binList
-		for i := range defaultBinPerLine*2 + 1 {
+		for i := 0; i < defaultBinPerLine*2+1; i++ {
 			bins = append(bins, bin{k: Key(i), n: 1})
 		}
 

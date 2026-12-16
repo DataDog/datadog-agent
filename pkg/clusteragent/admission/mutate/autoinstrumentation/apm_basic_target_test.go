@@ -8,7 +8,6 @@
 package autoinstrumentation
 
 import (
-	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -208,7 +207,9 @@ gpu:
 `
 	optedIn := func(extra map[string]string) map[string]string {
 		labels := map[string]string{apmBasicEnabledLabelKey: "true"}
-		maps.Copy(labels, extra)
+		for k, v := range extra {
+			labels[k] = v
+		}
 		return labels
 	}
 	enabled := map[string]string{admissioncommon.EnabledLabelKey: "true"}

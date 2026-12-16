@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -173,7 +172,12 @@ func newFilterValidationError(msg string) error {
 }
 
 func isAllowedOperator(operator string, allowedOperators []string) bool {
-	return slices.Contains(allowedOperators, operator)
+	for _, op := range allowedOperators {
+		if operator == op {
+			return true
+		}
+	}
+	return false
 }
 
 func isLogicalOperator(operator string) bool {

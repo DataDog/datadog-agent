@@ -215,10 +215,12 @@ func (n *WorkflowRunner) run(parentCtx context.Context) {
 		}
 
 		n.sem <- struct{}{}
-		n.wg.Go(func() {
+		n.wg.Add(1)
+		go func() {
+			defer n.wg.Done()
 			defer func() { <-n.sem }()
 			n.handleTask(taskCtx, preparedTask)
-		})
+		}()
 	}
 }
 

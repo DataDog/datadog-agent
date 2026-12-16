@@ -9,7 +9,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -96,7 +95,12 @@ func (suite *k8sSuite) eventuallyHasExpectedAPIKey(apiKey string) {
 			return false
 		}
 
-		return slices.Contains(keys, apiKey)
+		for _, key := range keys {
+			if key == apiKey {
+				return true
+			}
+		}
+		return false
 	}
 
 	assert.Eventually(suite.T(), hasKey, 10*time.Minute, 10*time.Second)

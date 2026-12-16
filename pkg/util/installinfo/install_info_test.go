@@ -129,7 +129,7 @@ func Test_logVersionHistoryToFile_maxVersionHistoryEntries(t *testing.T) {
 
 	entries := make([]versionHistoryEntry, maxVersionHistoryEntries)
 	expected := make([]versionHistoryEntry, maxVersionHistoryEntries)
-	for i := range maxVersionHistoryEntries {
+	for i := 0; i < maxVersionHistoryEntries; i++ {
 		entries[i] = versionHistoryEntry{
 			Version:   strconv.Itoa(i),
 			Timestamp: now.Add(time.Duration(i) * time.Second),

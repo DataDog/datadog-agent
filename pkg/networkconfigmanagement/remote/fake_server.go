@@ -49,7 +49,7 @@ func Fail(stderr string, exit uint32) FakeResponse {
 func FakeData(data map[string]FakeResponse) ShellFunc {
 	return func(commands string, shell *ShellContext) uint32 {
 		var exitStatus uint32
-		for command := range strings.SplitSeq(commands, "\n") {
+		for _, command := range strings.Split(commands, "\n") {
 			command = strings.TrimSpace(command)
 			if command == "" {
 				continue

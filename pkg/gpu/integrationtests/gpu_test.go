@@ -70,7 +70,7 @@ func TestDeviceBasicProperties(t *testing.T) {
 	deviceCount, err := lib.DeviceGetCount()
 	require.NoError(t, err)
 
-	for i := range deviceCount {
+	for i := 0; i < deviceCount; i++ {
 		device, err := lib.DeviceGetHandleByIndex(i)
 		require.NoError(t, err, "Should get device handle for index %d", i)
 

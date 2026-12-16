@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -104,11 +103,21 @@ func shouldRunFlavor(onlyFlavors []e2eos.Descriptor, flavor e2eos.Descriptor) bo
 	if len(onlyFlavors) == 0 {
 		return true
 	}
-	return slices.Contains(onlyFlavors, flavor)
+	for _, f := range onlyFlavors {
+		if f == flavor {
+			return true
+		}
+	}
+	return false
 }
 
 func shouldSkipInstallMethod(methods []InstallMethodOption, method InstallMethodOption) bool {
-	return slices.Contains(methods, method)
+	for _, m := range methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
 }
 
 func TestPackages(t *testing.T) {
@@ -248,7 +257,7 @@ func (s *packageBaseSuite) RunInstallScript(params ...string) {
 		if collectionVersion == "" {
 			collectionVersion = "6.5.0"
 		}
-		for i := range 3 {
+		for i := 0; i < 3; i++ {
 			collectionInstallCmd := fmt.Sprintf("%sansible-galaxy collection install -vvv datadog.dd:%s", ansiblePrefix, collectionVersion)
 			if _, err := s.Env().RemoteHost.Execute(collectionInstallCmd); err == nil {
 				break

@@ -373,7 +373,7 @@ func sendTraces(t *testing.T) {
 	}()
 
 	tracer := otel.Tracer("test-tracer")
-	for i := range 10 {
+	for i := 0; i < 10; i++ {
 		_, span := tracer.Start(ctx, fmt.Sprintf("TestSpan%d", i), apitrace.WithSpanKind(apitrace.SpanKindClient))
 
 		if i == 3 {

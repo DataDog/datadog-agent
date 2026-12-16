@@ -8,8 +8,6 @@
 package customresources
 
 import (
-	"slices"
-
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -221,8 +219,10 @@ func matchesDeviceClasses(c *unstructured.Unstructured, deviceClasses []string) 
 		return true
 	}
 	for _, class := range claimDeviceClasses(c) {
-		if slices.Contains(deviceClasses, class) {
-			return true
+		for _, wanted := range deviceClasses {
+			if class == wanted {
+				return true
+			}
 		}
 	}
 	return false

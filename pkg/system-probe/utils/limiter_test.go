@@ -32,7 +32,7 @@ func TestWithConcurrencyLimit(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		})
 
-		for range concurrentRequests {
+		for i := 0; i < concurrentRequests; i++ {
 			wg.Add(1)
 			request := httptest.NewRequest("GET", "http://example.com", nil)
 			responseRecorder := httptest.NewRecorder()
@@ -49,7 +49,7 @@ func TestWithConcurrencyLimit(t *testing.T) {
 
 		// The requests above should all hang and the next ones should return
 		// immediately with a `StatusTooManyRequests` as they're being limitted
-		for range concurrentRequests {
+		for i := 0; i < concurrentRequests; i++ {
 			r := httptest.NewRequest("GET", "http://example.com", nil)
 			w := httptest.NewRecorder()
 			handler(w, r)

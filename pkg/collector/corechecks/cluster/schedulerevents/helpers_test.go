@@ -8,7 +8,6 @@
 package schedulerevents
 
 import (
-	"slices"
 	"testing"
 	"time"
 
@@ -67,7 +66,12 @@ func (c *collected) types() []string {
 var firstIndex = int(started.Unix())
 
 func hasTag(tags []string, tag string) bool {
-	return slices.Contains(tags, tag)
+	for _, t := range tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
 }
 
 func requireTag(t *testing.T, e event.Event, tag string) {

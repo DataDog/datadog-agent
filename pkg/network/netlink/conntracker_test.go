@@ -438,7 +438,7 @@ func TestConntrackerCloseConcurrentRegister(_ *testing.T) {
 	const cacheSize = 5000
 	genIP := randomIPGen()
 
-	for range 20 {
+	for i := 0; i < 20; i++ {
 		rt := newConntracker(cacheSize)
 		rt.consumer = &Consumer{
 			breaker:   NewCircuitBreaker(-1, time.Second),
@@ -447,7 +447,7 @@ func TestConntrackerCloseConcurrentRegister(_ *testing.T) {
 		rt.compactTicker = time.NewTicker(time.Hour)
 		rt.exit = make(chan struct{})
 
-		for range cacheSize {
+		for j := 0; j < cacheSize; j++ {
 			rt.register(makeTranslatedConn(genIP(), genIP(), genIP(), unix.IPPROTO_TCP, 12345, 80, 80))
 		}
 
@@ -484,7 +484,7 @@ func TestConntrackerConcurrentDumpAndCollect(t *testing.T) {
 	genIP := randomIPGen()
 
 	rt := newConntracker(cacheSize)
-	for range cacheSize {
+	for j := 0; j < cacheSize; j++ {
 		rt.register(makeTranslatedConn(genIP(), genIP(), genIP(), unix.IPPROTO_TCP, 12345, 80, 80))
 	}
 
@@ -504,7 +504,7 @@ func TestConntrackerConcurrentDumpAndCollect(t *testing.T) {
 	}()
 
 	metrics := make(chan prometheus.Metric, 2)
-	for range 20 {
+	for i := 0; i < 20; i++ {
 		table, err := rt.DumpCachedTable(context.Background())
 		require.NoError(t, err)
 		assert.NotEmpty(t, table[0])

@@ -920,7 +920,7 @@ func TestBurstOfReportsIsPersistedOnce(t *testing.T) {
 	mem := h.persistence.(*memPersistence)
 	require.NoError(t, h.start(context.Background()))
 
-	for i := range 100 {
+	for i := 0; i < 100; i++ {
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i%10), IssueName: "t"}))
 	}
 	h.ResolveIssue("t:0")
@@ -1854,7 +1854,9 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 		)
 		stopped := make(chan struct{})
 		for r := range 8 {
-			wg.Go(func() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
 				for i := 0; ; i++ {
 					select {
 					case <-stopped:
@@ -1873,7 +1875,7 @@ func TestReportsRacingStopAreAllAppliedAndSaved(t *testing.T) {
 					}
 					mu.Unlock()
 				}
-			})
+			}()
 		}
 		require.Eventually(t, func() bool { return flowing.Load() >= 50 }, 5*time.Second, time.Millisecond)
 		require.NoError(t, h.stop(context.Background()))
@@ -1919,7 +1921,9 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 	const rounds = 200
 	var wg sync.WaitGroup
 	for w := range 4 {
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			for i := range rounds {
 				id := fmt.Sprintf("t:%d:%d", w, i%10)
 				_ = h.ReportIssue(&healthplatformpayload.Issue{Id: id, IssueName: "t", IssueType: "t_type"})
@@ -1927,10 +1931,12 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 					h.ResolveIssue(id)
 				}
 			}
-		})
+		}()
 	}
 	for range 4 {
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			for i := range rounds {
 				h.GetAllIssues()
 				h.GetIssue(fmt.Sprintf("t:0:%d", i%10))
@@ -1938,7 +1944,7 @@ func TestReadsRaceWithWorkerAndPersister(t *testing.T) {
 				h.getIssuesHandler(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health-platform/issues", nil))
 				assert.NoError(t, h.fillFlare(context.Background(), newMockFlareBuilder()))
 			}
-		})
+		}()
 	}
 	// No flush: the writers can leave the queue full, and stop in the
 	// cleanup drains it.

@@ -56,6 +56,8 @@ func TestInstallScript(t *testing.T) {
 		t.Fatalf("failed to parse cws supported os version: %v", err)
 	}
 	for _, osDesc := range osDescriptorsList {
+		osDesc := osDesc
+
 		cwsSupported := false
 		for _, cwsSupportedOs := range cwsSupportedOsVersionList {
 			if cwsSupportedOs == osDesc {

@@ -464,7 +464,7 @@ func TestSweepCountsIgnoredAddressesTowardsProgress(t *testing.T) {
 
 func TestSweepFullyIgnoredChunkHasNoTargets(t *testing.T) {
 	ignored := make([]string, 0, 64)
-	for i := range 64 {
+	for i := 0; i < 64; i++ {
 		ignored = append(ignored, "10.0.0."+strconv.Itoa(i))
 	}
 

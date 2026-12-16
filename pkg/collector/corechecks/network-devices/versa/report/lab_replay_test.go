@@ -9,13 +9,11 @@ package report
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -132,7 +130,9 @@ func labClient(t *testing.T, ep labEndpoint, queryType string) (*client.Client, 
 		mu.Lock()
 		defer mu.Unlock()
 		out := make(map[string]int, len(counts))
-		maps.Copy(out, counts)
+		for k, v := range counts {
+			out[k] = v
+		}
 		return out
 	}
 }
@@ -180,7 +180,7 @@ func expectedBuckets(t *testing.T, raw []byte) (map[string][]int64, int) {
 		for ts := range byTime {
 			all = append(all, ts)
 		}
-		slices.Sort(all)
+		sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 		for _, ts := range all {
 			// Buckets older than the dedupe horizon are not submitted either.
 			if ts != newest && ts >= labNow(newest).Add(-dedupeHorizon).UnixMilli() && byTime[ts] == len(metricsPerEntity[name]) {

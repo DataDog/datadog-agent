@@ -33,7 +33,7 @@ func nvlinkLinkStates(device ddnvml.Device) (map[int]bool, error) {
 
 	var multiErr []error
 	states := make(map[int]bool, totalNVLinks)
-	for i := range totalNVLinks {
+	for i := 0; i < totalNVLinks; i++ {
 		active, ok, err := nvlinkLinkState(device, i)
 		if err != nil {
 			multiErr = append(multiErr, err)
@@ -67,7 +67,7 @@ func nvlinkSample(device ddnvml.Device) ([]Sample, uint64, error) {
 	totalNVLinks := device.GetDeviceInfo().NVLinkLinkCount
 	active, inactive := 0, 0
 	var samples []Sample
-	for i := range totalNVLinks {
+	for i := 0; i < totalNVLinks; i++ {
 		isActive, ok := states[i]
 		if !ok {
 			continue
@@ -757,7 +757,7 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 				}
 
 				var multiErr []error
-				for i := range numFans {
+				for i := 0; i < numFans; i++ {
 					speed, err := device.GetFanSpeed_v2(i)
 					if err != nil {
 						multiErr = append(multiErr, fmt.Errorf("failed to get fan speed for fan %d: %w", i, err))
@@ -990,9 +990,16 @@ func createStatelessAPIs(deps *CollectorDependencies) []apiCallInfo {
 
 	// Create APIs for corrected and uncorrected ECC errors.
 	for errorType, errorTypeName := range eccErrorTypeToName {
-		// Each range iteration has its own variables, so the handlers retain these values.
+		// Handlers close over these values and run after the loops finish, so rebind
+		// each range variable to preserve the values for this API.
+		errorType := errorType
+		errorTypeName := errorTypeName
 		for memoryLocation, memoryLocationName := range memoryLocationToName {
+			memoryLocation := memoryLocation
+			memoryLocationName := memoryLocationName
 			for counterType, counterTypeName := range eccCounterTypeToName {
+				counterType := counterType
+				counterTypeName := counterTypeName
 				apis = append(apis, apiCallInfo{
 					Name: fmt.Sprintf("ecc_errors.%s.%s.%s", errorTypeName, memoryLocationName, counterTypeName),
 					Handler: func(device ddnvml.Device, _ uint64) ([]Sample, uint64, error) {

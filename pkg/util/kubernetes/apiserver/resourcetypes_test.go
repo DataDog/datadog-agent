@@ -278,7 +278,7 @@ func TestCacheRefreshOnMiss(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Add(goroutineCount)
 
-		for range goroutineCount {
+		for i := 0; i < goroutineCount; i++ {
 			go func() {
 				defer wg.Done()
 				<-start // wait until all goroutines are ready

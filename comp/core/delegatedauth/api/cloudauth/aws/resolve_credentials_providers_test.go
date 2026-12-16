@@ -572,9 +572,9 @@ func TestContainerProvider_Retrieve_ResponseIsBounded(t *testing.T) {
 // single transient response must not cost an hour without an API key.
 func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 	t.Run("retries a 503 and then succeeds", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if calls.Add(1) == 1 {
+			if atomic.AddInt32(&calls, 1) == 1 {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -586,13 +586,13 @@ func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 		got, err := p.Retrieve(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, "AKID", got.AccessKeyID)
-		assert.Equal(t, int32(2), calls.Load(), "should have retried exactly once")
+		assert.Equal(t, int32(2), atomic.LoadInt32(&calls), "should have retried exactly once")
 	})
 
 	t.Run("retries a 429", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if calls.Add(1) == 1 {
+			if atomic.AddInt32(&calls, 1) == 1 {
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
@@ -603,15 +603,15 @@ func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 		p := &containerProvider{endpoint: srv.URL, client: srv.Client()}
 		_, err := p.Retrieve(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, int32(2), calls.Load())
+		assert.Equal(t, int32(2), atomic.LoadInt32(&calls))
 	})
 
 	// A 4xx other than 429 is a configuration problem (ex: a wrong authorization token). Retrying
 	// cannot fix it and would only delay the error.
 	t.Run("does not retry a 403", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
+			atomic.AddInt32(&calls, 1)
 			w.WriteHeader(http.StatusForbidden)
 		}))
 		defer srv.Close()
@@ -620,14 +620,14 @@ func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 		_, err := p.Retrieve(context.Background())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "403")
-		assert.Equal(t, int32(1), calls.Load(), "a 403 must not be retried")
+		assert.Equal(t, int32(1), atomic.LoadInt32(&calls), "a 403 must not be retried")
 	})
 
 	// A malformed document is not transient either.
 	t.Run("does not retry an unparseable body", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
+			atomic.AddInt32(&calls, 1)
 			w.Write([]byte("not json"))
 		}))
 		defer srv.Close()
@@ -635,13 +635,13 @@ func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 		p := &containerProvider{endpoint: srv.URL, client: srv.Client()}
 		_, err := p.Retrieve(context.Background())
 		require.Error(t, err)
-		assert.Equal(t, int32(1), calls.Load())
+		assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
 	})
 
 	t.Run("gives up after the attempt cap and returns the last error", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
+			atomic.AddInt32(&calls, 1)
 			w.WriteHeader(http.StatusBadGateway)
 		}))
 		defer srv.Close()
@@ -650,13 +650,13 @@ func TestContainerProvider_RetriesTransientFailures(t *testing.T) {
 		_, err := p.Retrieve(context.Background())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "502")
-		assert.Equal(t, int32(containerCredentialsMaxAttempts), calls.Load())
+		assert.Equal(t, int32(containerCredentialsMaxAttempts), atomic.LoadInt32(&calls))
 	})
 
 	t.Run("stops immediately when the context is cancelled", func(t *testing.T) {
-		var calls atomic.Int32
+		var calls int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			calls.Add(1)
+			atomic.AddInt32(&calls, 1)
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 		defer srv.Close()

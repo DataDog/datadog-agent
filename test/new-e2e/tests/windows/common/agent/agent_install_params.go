@@ -64,7 +64,8 @@ type InstallAgentOption = func(*InstallAgentParams) error
 func (p *InstallAgentParams) toArgs() []string {
 	var args []string
 	typeOfInstallAgentParams := reflect.TypeOf(*p)
-	for field := range typeOfInstallAgentParams.Fields() {
+	for fieldIndex := 0; fieldIndex < typeOfInstallAgentParams.NumField(); fieldIndex++ {
+		field := typeOfInstallAgentParams.Field(fieldIndex)
 		installerArg := field.Tag.Get("installer_arg")
 		if installerArg != "" {
 			installerArgValue := reflect.ValueOf(*p).FieldByName(field.Name).String()

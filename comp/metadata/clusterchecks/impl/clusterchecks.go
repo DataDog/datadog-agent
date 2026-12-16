@@ -321,7 +321,7 @@ func (cc *clusterChecksImpl) collectClusterCheckMetadata(payload *Payload) {
 			if !s.IsClusterCheck || s.TotalRuns == 0 {
 				continue
 			}
-			checkName, _, _ := strings.Cut(statsID, ":")
+			checkName := strings.SplitN(statsID, ":", 2)[0]
 			status := "OK"
 			if s.LastExecFailed {
 				status = "ERROR"

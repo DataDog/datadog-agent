@@ -81,7 +81,7 @@ func TestNvmlStateTelemetry_CheckMultipleErrors(t *testing.T) {
 	tracker := NewNvmlStateTelemetry(telemetryMock)
 
 	// Multiple checks before threshold
-	for range 5 {
+	for i := 0; i < 5; i++ {
 		tracker.Check()
 	}
 

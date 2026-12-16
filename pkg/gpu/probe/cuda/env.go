@@ -46,9 +46,9 @@ func ParseVisibleDevices(devices []ddnvml.Device, cudaVisibleDevicesForProcess s
 	}
 
 	var filteredDevices []ddnvml.Device
-	visibleDevicesList := strings.SplitSeq(cudaVisibleDevicesForProcess, ",")
+	visibleDevicesList := strings.Split(cudaVisibleDevicesForProcess, ",")
 
-	for visibleDevice := range visibleDevicesList {
+	for _, visibleDevice := range visibleDevicesList {
 		var matchingDevice ddnvml.Device
 		var err error
 		switch {

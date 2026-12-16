@@ -281,7 +281,10 @@ func (r *ResourceTypeCache) refreshCache(ctx context.Context) error {
 		}
 
 		// wait until next retry or context timeout.
-		sleepFor := max(time.Until(refreshRetrier.NextRetry()), 0)
+		sleepFor := time.Until(refreshRetrier.NextRetry())
+		if sleepFor < 0 {
+			sleepFor = 0
+		}
 
 		select {
 		case <-ctx.Done():

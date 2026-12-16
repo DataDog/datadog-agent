@@ -2232,7 +2232,7 @@ metric_tags:
 	err = chk.Run()
 	assert.Nil(t, err)
 
-	for i := range 4 {
+	for i := 0; i < 4; i++ {
 		ip := fmt.Sprintf("10.10.0.%d", i)
 		snmpTags := []string{"snmp_device:" + ip, "device_ip:" + ip, "device_id:default:" + ip}
 		snmpGlobalTags := utils.CopyStrings(snmpTags)

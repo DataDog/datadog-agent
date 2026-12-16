@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -50,8 +49,10 @@ func openExtractionDirectory(directory string) (*extractionDirectory, error) {
 // rather than silently rewritten to a different destination.
 func archivePath(name string) (string, error) {
 	name = strings.TrimLeft(name, "/")
-	if slices.Contains(strings.Split(name, "/"), "..") {
-		return "", fmt.Errorf("archive path contains parent traversal: %q", name)
+	for _, part := range strings.Split(name, "/") {
+		if part == ".." {
+			return "", fmt.Errorf("archive path contains parent traversal: %q", name)
+		}
 	}
 	name = filepath.Clean(name)
 	if !filepath.IsLocal(name) {
@@ -107,7 +108,7 @@ func linkTarget(name, target string) (string, error) {
 		return filepath.Rel(filepath.Dir(name), installation)
 	}
 	named := false
-	for part := range strings.SplitSeq(target, "/") {
+	for _, part := range strings.Split(target, "/") {
 		switch part {
 		case "", ".":
 		case "..":
@@ -158,7 +159,7 @@ func (destination *extractionDirectory) realParents(name string) error {
 		return err
 	}
 	current := ""
-	for part := range strings.SplitSeq(parent, "/") {
+	for _, part := range strings.Split(parent, "/") {
 		current = filepath.Join(current, part)
 		info, err := destination.root.Lstat(current)
 		if err != nil {

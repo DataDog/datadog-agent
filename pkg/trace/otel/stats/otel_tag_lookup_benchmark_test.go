@@ -40,11 +40,11 @@ func buildTagLookupTraces(primaryTagKeys []string) ptrace.Traces {
 	rs := traces.ResourceSpans().AppendEmpty()
 	rattrs := rs.Resource().Attributes()
 	rattrs.PutStr("service.name", "svc")
-	for i := range tagLookupResourceAttrs {
+	for i := 0; i < tagLookupResourceAttrs; i++ {
 		rattrs.PutStr(fmt.Sprintf("resource.attr.%02d", i), "value")
 	}
 	spans := rs.ScopeSpans().AppendEmpty().Spans()
-	for s := range tagLookupSpans {
+	for s := 0; s < tagLookupSpans; s++ {
 		span := spans.AppendEmpty()
 		span.SetTraceID(pcommon.TraceID{15: byte(s), 14: byte(s >> 8)})
 		span.SetSpanID(pcommon.SpanID{7: byte(s), 6: byte(s >> 8)})
@@ -53,7 +53,7 @@ func buildTagLookupTraces(primaryTagKeys []string) ptrace.Traces {
 		span.SetStartTimestamp(start)
 		span.SetEndTimestamp(end)
 		attrs := span.Attributes()
-		for i := range tagLookupSpanAttrs {
+		for i := 0; i < tagLookupSpanAttrs; i++ {
 			attrs.PutStr(fmt.Sprintf("span.attr.%02d", i), "value")
 		}
 		for _, k := range tagLookupPeerAttrs[:2+s%2] {

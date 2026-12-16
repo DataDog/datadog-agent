@@ -18,7 +18,6 @@ import (
 	"runtime"
 	runtimedebug "runtime/debug"
 	"strconv"
-	"strings"
 	"time"
 
 	"go.uber.org/fx"
@@ -28,7 +27,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	"github.com/DataDog/datadog-agent/comp/core/flare/helpers"
 	"github.com/DataDog/datadog-agent/comp/core/flare/types"
-	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
+	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -279,24 +278,16 @@ func (f *flare) create(flareArgs types.FlareArgs, providerTimeout time.Duration,
 		if ipcError != nil {
 			msg = fmt.Sprintf("unable to contact the agent to retrieve flare: %s", ipcError)
 		}
-		var content strings.Builder
-		content.WriteString(msg)
-		content.WriteString("\nFlare creation time: ")
-		content.WriteString(time.Now().UTC().Format(time.RFC3339))
-		content.WriteString("\nGo version: ")
-		content.WriteString(runtime.Version())
+		content := fmt.Sprintf("%s\nFlare creation time: %s\nGo version: %s", msg, time.Now().UTC().Format(time.RFC3339), runtime.Version())
 		if bi, ok := runtimedebug.ReadBuildInfo(); ok {
 			for _, s := range bi.Settings {
 				switch s.Key {
 				case "vcs.revision", "vcs.time", "vcs.modified":
-					content.WriteByte('\n')
-					content.WriteString(s.Key)
-					content.WriteString(": ")
-					content.WriteString(s.Value)
+					content += fmt.Sprintf("\n%s: %s", s.Key, s.Value)
 				}
 			}
 		}
-		fb.AddFile("local", []byte(content.String())) //nolint:errcheck
+		fb.AddFile("local", []byte(content)) //nolint:errcheck
 	}
 
 	for name, data := range pdata {

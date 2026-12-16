@@ -176,9 +176,9 @@ func expectedMessage(h processors.Handlers, m interface{}) model.MessageBody {
 	fields.FieldByName("GroupSize").SetInt(2)
 	fields.FieldByName("Tags").Set(reflect.ValueOf([]string{"extra:tag", "collector:tag"}))
 	models := reflect.Append(reflect.MakeSlice(reflect.SliceOf(reflect.TypeOf(m)), 0, 1), reflect.ValueOf(m))
-	for _, field := range fields.Fields() {
-		if field.Type() == models.Type() {
-			field.Set(models)
+	for i := range fields.NumField() {
+		if fields.Field(i).Type() == models.Type() {
+			fields.Field(i).Set(models)
 		}
 	}
 	return message.Interface().(model.MessageBody)

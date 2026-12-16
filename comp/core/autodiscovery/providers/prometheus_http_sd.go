@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -225,7 +224,9 @@ func (h *PrometheusHTTPSDConfigProvider) GetConfigErrors() map[string]types.Erro
 	h.configErrorsMu.RLock()
 	defer h.configErrorsMu.RUnlock()
 	result := make(map[string]types.ErrorMsgSet, len(h.configErrors))
-	maps.Copy(result, h.configErrors)
+	for k, v := range h.configErrors {
+		result[k] = v
+	}
 	return result
 }
 
@@ -375,8 +376,8 @@ func labelsToTags(labels, renameLabels map[string]string) []string {
 	var tags []string
 	for k, v := range labels {
 		tagKey := k
-		if after, ok := strings.CutPrefix(k, "__meta_"); ok {
-			tagKey = after
+		if strings.HasPrefix(k, "__meta_") {
+			tagKey = strings.TrimPrefix(k, "__meta_")
 		} else if strings.HasPrefix(k, "__") {
 			continue
 		}
@@ -435,7 +436,7 @@ func compileExcludeFilter(expr string) (cel.Program, error) {
 		return nil, nil
 	}
 	env, err := cel.NewEnv(
-		ext.NativeTypes(reflect.TypeFor[httpSDTarget](), ext.ParseStructTag("json")),
+		ext.NativeTypes(reflect.TypeOf(httpSDTarget{}), ext.ParseStructTag("json")),
 		cel.Variable("target", cel.ObjectType("providers.httpSDTarget")),
 	)
 	if err != nil {

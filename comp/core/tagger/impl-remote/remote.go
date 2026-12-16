@@ -267,9 +267,11 @@ func start(remoteTagger *remoteTagger) error {
 	remoteTagger.log.Info("remote tagger initialized successfully")
 
 	// Start the tagger stream.
-	remoteTagger.wg.Go(func() {
+	remoteTagger.wg.Add(1)
+	go func() {
+		defer remoteTagger.wg.Done()
 		remoteTagger.run()
-	})
+	}()
 	return nil
 }
 

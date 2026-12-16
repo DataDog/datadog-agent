@@ -106,7 +106,7 @@ func TestClientConnectsAndReceivesStream(t *testing.T) {
 		timeout := time.After(2 * time.Second)
 
 	loop:
-		for range 3 {
+		for i := 0; i < 3; i++ {
 			select {
 			case event := <-eventChan:
 				update := event.GetUpdate()
@@ -193,7 +193,7 @@ func TestMultipleSubscribers(t *testing.T) {
 	subs := make([]<-chan *pb.ConfigEvent, 3)
 	unsubFuncs := make([]func(), 3)
 
-	for i := range 3 {
+	for i := 0; i < 3; i++ {
 		req := &pb.ConfigStreamRequest{Name: "test-client"}
 		eventChan, unsub := cs.Subscribe(req)
 		subs[i] = eventChan
@@ -261,7 +261,7 @@ func TestDiscontinuityResync(t *testing.T) {
 	}
 
 	// Create a rapid series of updates (may cause discontinuity)
-	for i := range 20 {
+	for i := 0; i < 20; i++ {
 		cfg.Set("rapid_update", i, model.SourceAgentRuntime)
 	}
 

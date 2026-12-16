@@ -11,7 +11,6 @@ package versa
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -627,8 +626,10 @@ func (v *VersaCheck) collectsLookbackTimeseries() bool {
 		if q.enabled == nil || !*q.enabled {
 			continue
 		}
-		if slices.ContainsFunc(q.endpoints, client.HasTimeseriesLayout) {
-			return true
+		for _, endpoint := range q.endpoints {
+			if client.HasTimeseriesLayout(endpoint) {
+				return true
+			}
 		}
 	}
 	return false

@@ -198,12 +198,14 @@ func (c *EgressController) runOnceAsync() {
 	if c.stopped.Load() {
 		return
 	}
-	c.asyncRunWG.Go(func() {
+	c.asyncRunWG.Add(1)
+	go func() {
+		defer c.asyncRunWG.Done()
 		if c.stopped.Load() {
 			return
 		}
 		c.RunOnce()
-	})
+	}()
 }
 
 // OnDecision applies a monitor decision and asynchronously wakes egress so the

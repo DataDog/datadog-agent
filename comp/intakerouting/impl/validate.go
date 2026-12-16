@@ -38,7 +38,7 @@ func validateOverride(host string, port int) error {
 	if len(name) > maxHostnameLen {
 		return fmt.Errorf("host %q is too long", host)
 	}
-	for label := range strings.SplitSeq(name, ".") {
+	for _, label := range strings.Split(name, ".") {
 		if !isHostnameLabel(label) {
 			return fmt.Errorf("host %q is not a valid hostname", host)
 		}

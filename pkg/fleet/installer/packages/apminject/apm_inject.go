@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 
 	"go.uber.org/multierr"
@@ -121,22 +120,22 @@ type InjectorInstaller struct {
 func (a *InjectorInstaller) Finish(err error) {
 	if err != nil {
 		// Run rollbacks in reverse order
-		for _, v := range slices.Backward(a.rollbacks) {
-			if v == nil {
+		for i := len(a.rollbacks) - 1; i >= 0; i-- {
+			if a.rollbacks[i] == nil {
 				continue
 			}
-			if rollbackErr := v(); rollbackErr != nil {
+			if rollbackErr := a.rollbacks[i](); rollbackErr != nil {
 				log.Warnf("rollback failed: %v", rollbackErr)
 			}
 		}
 	}
 
 	// Run cleanups in reverse order
-	for _, v := range slices.Backward(a.cleanups) {
-		if v == nil {
+	for i := len(a.cleanups) - 1; i >= 0; i-- {
+		if a.cleanups[i] == nil {
 			continue
 		}
-		v()
+		a.cleanups[i]()
 	}
 }
 

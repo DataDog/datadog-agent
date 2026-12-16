@@ -4,7 +4,6 @@
 package datadogconnector
 
 import (
-	"maps"
 	"regexp"
 	"testing"
 	"time"
@@ -181,8 +180,12 @@ func TestIgnoredRootsFilter(t *testing.T) {
 func TestIgnoredTracesByTags(t *testing.T) {
 	withAttrs := func(base map[string]string, extra map[string]string) map[string]string {
 		attrs := map[string]string{}
-		maps.Copy(attrs, base)
-		maps.Copy(attrs, extra)
+		for k, v := range base {
+			attrs[k] = v
+		}
+		for k, v := range extra {
+			attrs[k] = v
+		}
 		return attrs
 	}
 	healthcheckRoot := withAttrs(healthcheckAttrs, map[string]string{"http.useragent": "kube-probe/1.30"})

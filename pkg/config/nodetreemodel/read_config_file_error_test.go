@@ -222,7 +222,7 @@ func TestFormatYAMLErrorContextNoTrailingWhitespace(t *testing.T) {
 		errors.New("yaml: line 3: mapping values are not allowed in this context"))
 
 	require.NotEmpty(t, got)
-	for line := range strings.SplitSeq(got, "\n") {
+	for _, line := range strings.Split(got, "\n") {
 		assert.Equal(t, strings.TrimRight(line, " "), line, "line must not have trailing whitespace: %q", line)
 	}
 }

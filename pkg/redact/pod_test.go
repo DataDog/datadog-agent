@@ -33,7 +33,7 @@ func benchmarkMatching(nbContainers int, b *testing.B) {
 	for _, testCase := range getScrubCases() {
 		containersToBenchmark = append(containersToBenchmark, testCase.input)
 	}
-	for range nbContainers {
+	for i := 0; i < nbContainers; i++ {
 		containersBenchmarks = append(containersBenchmarks, containersToBenchmark...)
 	}
 	b.ResetTimer()
@@ -60,7 +60,7 @@ func benchmarkMatchingCustomRegex(nbContainers int, b *testing.B) {
 	for _, testCase := range getScrubCases() {
 		containersToBenchmark = append(containersToBenchmark, testCase.input)
 	}
-	for range nbContainers {
+	for i := 0; i < nbContainers; i++ {
 		containersBenchmarks = append(containersBenchmarks, containersToBenchmark...)
 	}
 

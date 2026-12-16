@@ -90,11 +90,13 @@ func TestRunnerWithRealTime(t *testing.T) {
 			}
 
 			var wg sync.WaitGroup
-			wg.Go(func() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
 				runner.run()
-			})
+			}()
 
-			for range 7 {
+			for i := 0; i < 7; i++ {
 				tickerCh <- time.Now()
 			}
 
@@ -134,9 +136,11 @@ func TestRunnerWithRealTime_ReconfigureInterval(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	wg.Go(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		r.run()
-	})
+	}()
 
 	tickerCh <- time.Now()
 

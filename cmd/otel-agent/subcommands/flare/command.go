@@ -692,8 +692,8 @@ var (
 // extractExtensionType extracts the extension type from a full extension name
 // e.g., "pprof/dd-autoconfigured" -> "pprof"
 func extractExtensionType(extensionName string) string {
-	if before, _, ok := strings.Cut(extensionName, "/"); ok {
-		return before
+	if idx := strings.Index(extensionName, "/"); idx != -1 {
+		return extensionName[:idx]
 	}
 	return extensionName
 }

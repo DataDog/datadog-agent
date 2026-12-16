@@ -326,8 +326,8 @@ func readDDServiceFromEnviron(pid int32) string {
 
 	// First priority: DD_SERVICE
 	for _, env := range envVars {
-		if after, ok := strings.CutPrefix(env, "DD_SERVICE="); ok {
-			service := after
+		if strings.HasPrefix(env, "DD_SERVICE=") {
+			service := strings.TrimPrefix(env, "DD_SERVICE=")
 			if service != "" {
 				return service
 			}
@@ -336,12 +336,12 @@ func readDDServiceFromEnviron(pid int32) string {
 
 	// Second priority: service: tag in DD_TAGS
 	for _, env := range envVars {
-		if after, ok := strings.CutPrefix(env, "DD_TAGS="); ok {
-			tags := after
+		if strings.HasPrefix(env, "DD_TAGS=") {
+			tags := strings.TrimPrefix(env, "DD_TAGS=")
 			// Parse comma-separated tags
-			for tag := range strings.SplitSeq(tags, ",") {
-				if after, ok := strings.CutPrefix(tag, "service:"); ok {
-					service := after
+			for _, tag := range strings.Split(tags, ",") {
+				if strings.HasPrefix(tag, "service:") {
+					service := strings.TrimPrefix(tag, "service:")
 					if service != "" {
 						return service
 					}

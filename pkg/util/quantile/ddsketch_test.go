@@ -371,7 +371,7 @@ func TestConvertDDSketchIntoSketchPoolSafety(t *testing.T) {
 	makeSketch := func(value float64) *ddsketch.DDSketch {
 		s, err := ddsketch.NewDefaultDDSketch(0.01)
 		require.NoError(t, err)
-		for i := range 100 {
+		for i := 0; i < 100; i++ {
 			require.NoError(t, s.Add(value*float64(i+1)))
 		}
 		return s
@@ -403,7 +403,7 @@ func createTestDDSketch(cfg *Config, value float64, count int) (*ddsketch.DDSket
 		return nil, err
 	}
 	sketch := ddsketch.NewDDSketch(m, store.NewDenseStore(), store.NewDenseStore())
-	for range count {
+	for i := 0; i < count; i++ {
 		if err := sketch.Add(value); err != nil {
 			return nil, err
 		}

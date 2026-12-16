@@ -261,7 +261,7 @@ func (g *gatedSetter) GetSource(key string) model.Source {
 func releaseBlockedOnLock() bool {
 	buf := make([]byte, 1<<20)
 	buf = buf[:runtime.Stack(buf, true)]
-	for g := range strings.SplitSeq(string(buf), "\n\n") {
+	for _, g := range strings.Split(string(buf), "\n\n") {
 		if strings.Contains(g, "configKeyHandler).OnNoConfig") &&
 			(strings.Contains(g, "sync.(*Mutex).Lock") || strings.Contains(g, "sync.runtime_SemacquireMutex")) {
 			return true

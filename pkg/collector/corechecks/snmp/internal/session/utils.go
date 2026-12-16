@@ -23,7 +23,7 @@ func GetNextColumnOidNaive(oid string) (string, error) {
 	}
 	tableOid := oid[0:idx]
 	rowFullIndex := oid[idx+3:] // +3 to skip `.1.`
-	rowFirstIndex, _, _ := strings.Cut(rowFullIndex, ".")
+	rowFirstIndex := strings.Split(rowFullIndex, ".")[0]
 	rowFirstIndexNum, err := strconv.Atoi(rowFirstIndex)
 	if err != nil {
 		return "", fmt.Errorf("index is expected to be a integer, but it was not: %s", oid)

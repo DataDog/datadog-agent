@@ -9,7 +9,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -506,8 +505,12 @@ func (s *linuxPARSplitSuite) writeConfig(override string) error {
 		return fmt.Errorf("parsing config override: %w", err)
 	}
 	merged := make(map[string]interface{}, len(s.configBase)+len(overrides))
-	maps.Copy(merged, s.configBase)
-	maps.Copy(merged, overrides)
+	for k, v := range s.configBase {
+		merged[k] = v
+	}
+	for k, v := range overrides {
+		merged[k] = v
+	}
 	config, err := yaml.Marshal(merged)
 	if err != nil {
 		return err

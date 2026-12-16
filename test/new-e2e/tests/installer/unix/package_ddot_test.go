@@ -40,7 +40,13 @@ func testDDOT(os e2eos.Descriptor, arch e2eos.Architecture, method InstallMethod
 }
 
 func (s *packageDDOTSuite) RunInstallScriptWithError(params ...string) error {
-	hasOTelCollector := slices.Contains(params, "DD_OTELCOLLECTOR_ENABLED=true")
+	hasOTelCollector := false
+	for _, param := range params {
+		if param == "DD_OTELCOLLECTOR_ENABLED=true" {
+			hasOTelCollector = true
+			break
+		}
+	}
 	if hasOTelCollector {
 		// This is temporary until the install script is updated to support calling the installer script
 		scriptURLPrefix := "https://" + InstallerScriptBaseURL() + "/scripts/"

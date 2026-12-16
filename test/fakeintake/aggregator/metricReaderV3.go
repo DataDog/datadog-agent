@@ -185,7 +185,7 @@ func (r *metricReaderV3) unpackTagsetsDictV3() ([][]string, error) {
 		tags := make([]string, 0, int(size)+len(metadataTags))
 
 		idx := int64(0)
-		for i := range size {
+		for i := int64(0); i < size; i++ {
 			idx += packed[i]
 
 			if idx < 0 {
@@ -260,7 +260,7 @@ func (r *metricReaderV3) unpackResourcesDictV3() ([][]*v3resource, error) {
 		}
 		pairs := len(metadataResources) / 2
 		metaResources = make([]*v3resource, pairs)
-		for i := range pairs {
+		for i := 0; i < pairs; i++ {
 			t := metadataResources[2*i]
 			n := metadataResources[2*i+1]
 			metaResources[i] = &v3resource{t, n}
@@ -283,7 +283,7 @@ func (r *metricReaderV3) unpackResourcesDictV3() ([][]*v3resource, error) {
 		typeRef := int64(0)
 		nameRef := int64(0)
 		resourcesSet := make([]*v3resource, 0, size+int64(len(metaResources)))
-		for i := range size {
+		for i := int64(0); i < size; i++ {
 			typeRef += packedType[start+i]
 			nameRef += packedName[start+i]
 

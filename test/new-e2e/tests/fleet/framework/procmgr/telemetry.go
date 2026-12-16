@@ -78,7 +78,7 @@ func AssertTelemetry(t *testing.T, remoteHost *components.RemoteHost, serviceID,
 func assertTelemetryGaugeTrue(c *assert.CollectT, output, metric string, labels map[string]string) {
 	c.Helper()
 
-	for line := range strings.SplitSeq(output, "\n") {
+	for _, line := range strings.Split(output, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

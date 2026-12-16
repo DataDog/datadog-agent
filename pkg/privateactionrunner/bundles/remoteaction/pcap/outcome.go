@@ -60,7 +60,8 @@ func withReason(reason string, err error) error {
 // captureFailureReason maps an error returned by a captureTrigger to an
 // outcome reason. Errors that carry no reason are capture errors.
 func captureFailureReason(err error) string {
-	if re, ok := errors.AsType[*reasonError](err); ok {
+	var re *reasonError
+	if errors.As(err, &re) {
 		return re.reason
 	}
 	return reasonCaptureError

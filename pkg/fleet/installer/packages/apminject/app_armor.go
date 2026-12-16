@@ -63,7 +63,7 @@ func baseProfileIncludesBaseD(filename string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for line := range strings.SplitSeq(string(profile), "\n") {
+	for _, line := range strings.Split(string(profile), "\n") {
 		switch strings.TrimSpace(line) {
 		case "#include <abstractions/base.d>", "include <abstractions/base.d>",
 			"include if exists <abstractions/base.d>":

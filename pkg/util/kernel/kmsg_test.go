@@ -190,15 +190,17 @@ func TestKmsgReaderConcurrentSubscribeUnsubscribeAndStop(t *testing.T) {
 	}()
 
 	var producers sync.WaitGroup
-	producers.Go(func() {
-		for i := range recordCount {
+	producers.Add(1)
+	go func() {
+		defer producers.Done()
+		for i := 0; i < recordCount; i++ {
 			source.enqueue(recordResult(fmt.Sprintf("6,%d,100,-;record\n", i)))
 		}
-	})
+	}()
 
 	subscriberErrors := make(chan error, subscriberCount)
 	var subscribers sync.WaitGroup
-	for i := range subscriberCount {
+	for i := 0; i < subscriberCount; i++ {
 		subscribers.Add(1)
 		go func(id int) {
 			defer subscribers.Done()
@@ -226,7 +228,7 @@ func TestKmsgReaderConcurrentSubscribeUnsubscribeAndStop(t *testing.T) {
 
 	start := make(chan struct{})
 	var shutdown sync.WaitGroup
-	for i := range subscriberCount {
+	for i := 0; i < subscriberCount; i++ {
 		shutdown.Add(1)
 		go func(id int) {
 			defer shutdown.Done()
@@ -237,10 +239,12 @@ func TestKmsgReaderConcurrentSubscribeUnsubscribeAndStop(t *testing.T) {
 			}
 		}(i)
 	}
-	shutdown.Go(func() {
+	shutdown.Add(1)
+	go func() {
+		defer shutdown.Done()
 		<-start
 		reader.Stop()
-	})
+	}()
 
 	close(start)
 	shutdown.Wait()

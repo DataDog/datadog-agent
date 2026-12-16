@@ -605,12 +605,15 @@ func start(log log.Component,
 	// Autoscaler Controller Goroutine
 	if config.GetBool("external_metrics_provider.enabled") {
 		// Start the k8s custom metrics server. This is a blocking call
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
 			errServ := custommetrics.RunServer(mainCtx, apiCl, dc)
 			if errServ != nil {
 				pkglog.Errorf("Error in the External Metrics API Server: %v", errServ)
 			}
-		})
+		}()
 	}
 
 	// Autoscaling Product
@@ -698,11 +701,14 @@ func start(log log.Component,
 
 	// Compliance
 	if config.GetBool("compliance_config.enabled") {
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
 			if err := runCompliance(mainCtx, demultiplexer, wmeta, filterStore, apiCl, compression, le.IsLeader, secretResolver); err != nil {
 				pkglog.Errorf("Error while running compliance agent: %v", err)
 			}
-		})
+		}()
 	}
 
 	if config.GetBool("language_detection.enabled") && config.GetBool("cluster_agent.language_detection.patcher.enabled") {
@@ -795,12 +801,15 @@ func start(log log.Component,
 			}
 
 			// Start the k8s admission webhook server
-			wg.Go(func() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+
 				errServ := server.Run(mainCtx, webhookReadiness)
 				if errServ != nil {
 					pkglog.Errorf("Error in the Admission Controller Webhook Server: %v", errServ)
 				}
-			})
+			}()
 		}
 	} else {
 		pkglog.Info("Admission controller is disabled")

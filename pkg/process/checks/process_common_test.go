@@ -387,7 +387,7 @@ func floatEquals(a, b float32) bool {
 
 func yieldConnections(count int) []*model.Connection {
 	result := make([]*model.Connection, count)
-	for i := range count {
+	for i := 0; i < count; i++ {
 		result[i] = &model.Connection{LastBytesReceived: 10, LastBytesSent: 20}
 	}
 	return result

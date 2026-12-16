@@ -326,7 +326,7 @@ func teardownCrossNsDNAT6(t *testing.T) {
 func AddNS(tb testing.TB) string {
 	tb.Helper()
 	var err error
-	for range 10 {
+	for i := 0; i < 10; i++ {
 		ns := "test" + strconv.Itoa(rand.Intn(99))
 		_, err = nettestutil.RunCommand("ip netns add " + ns)
 		if err == nil {

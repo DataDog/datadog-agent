@@ -91,7 +91,8 @@ func (n *nginxSidecarPattern) MutatePod(pod *corev1.Pod, ns string, client dynam
 
 	containerIdx, argIdx, cmNamespace, cmName, found, err := findControllerConfigMapArg(pod, ns)
 	if err != nil {
-		if skipped, ok := errors.AsType[*appsecconfig.MutationSkippedReason](err); ok {
+		var skipped *appsecconfig.MutationSkippedReason
+		if errors.As(err, &skipped) {
 			n.eventRecorder.recordCrossNamespaceConfigMapRefused(pod, err)
 			return appsecconfig.MutationSkipped, skipped
 		}

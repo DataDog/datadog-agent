@@ -189,10 +189,12 @@ func TestReplace(t *testing.T) {
 	receivedInitialBundle := make(chan struct{})
 
 	var wg sync.WaitGroup
+	wg.Add(1)
 	// Create a goroutine that subscribes to workloadmeta and that has a filter
 	// that will panic if the event sent to workloadmeta by Replace() is not of
 	// the expected type.
-	wg.Go(func() {
+	go func() {
+		defer wg.Done()
 		filter := workloadmeta.NewFilterBuilder().AddKind(workloadmeta.KindKubernetesNode).Build()
 
 		wmetaEventsCh := workloadmetaComponent.Subscribe("test-subscriber", workloadmeta.NormalPriority, filter)
@@ -230,7 +232,7 @@ func TestReplace(t *testing.T) {
 		}
 
 		require.ElementsMatch(t, expectedEvents, events)
-	})
+	}()
 
 	nodeStore := &reflectorStore{
 		wlmetaStore: workloadmetaComponent,

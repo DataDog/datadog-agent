@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"maps"
 	"strconv"
 	"sync/atomic"
 
@@ -71,7 +70,9 @@ func getProbeStatus() map[string]interface{} {
 	}
 
 	result["HasStats"] = true
-	maps.Copy(result, stats)
+	for k, v := range stats {
+		result[k] = v
+	}
 	return result
 }
 

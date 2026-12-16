@@ -279,7 +279,7 @@ func TestKAIUnsetForgetsThePodGroup(t *testing.T) {
 
 func TestKAIPendingOnSeveralNodePoolsIsSentInNodePoolOrder(t *testing.T) {
 	// Map iteration order is random, so repeat to catch an unsorted result.
-	for range 20 {
+	for i := 0; i < 20; i++ {
 		kai, out := newTestKAI(t, nil)
 		pg := podGroup(afterSeconds(5))
 		pg.SchedulingConditions = []podGroupCondition{
@@ -294,8 +294,8 @@ func TestKAIPendingOnSeveralNodePoolsIsSentInNodePoolOrder(t *testing.T) {
 		var pools []string
 		for _, e := range out.events[1:] {
 			for _, tag := range e.Tags {
-				if after, ok := strings.CutPrefix(tag, "kai_nodepool:"); ok {
-					pools = append(pools, after)
+				if strings.HasPrefix(tag, "kai_nodepool:") {
+					pools = append(pools, strings.TrimPrefix(tag, "kai_nodepool:"))
 				}
 			}
 		}

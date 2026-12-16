@@ -8,7 +8,6 @@ package orchestrator
 import (
 	"context"
 	_ "embed"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +108,12 @@ func (suite *k8sSuite) TestAutoTeamTagCollection() {
 				return false
 			}
 			// Check that the team tag was auto-collected from the Redis deployment label
-			return slices.Contains(payload.Deployment.Tags, "team:container-integrations")
+			for _, tag := range payload.Deployment.Tags {
+				if tag == "team:container-integrations" {
+					return true
+				}
+			}
+			return false
 		},
 		message: "find redis deployment with auto-collected team tag",
 		timeout: defaultTimeout,

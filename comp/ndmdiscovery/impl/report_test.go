@@ -98,7 +98,7 @@ func TestReportDevicesSplitsAtBatchSize(t *testing.T) {
 
 	total := metadata.PayloadMetadataBatchSize*2 + 5
 	devices := make([]metadata.DiscoveredDeviceMetadata, 0, total)
-	for i := range total {
+	for i := 0; i < total; i++ {
 		devices = append(devices, metadata.DiscoveredDeviceMetadata{
 			AutodiscoveryID: "ad-1", RunID: "run-1", IPAddress: fmt.Sprintf("10.0.0.%d", i),
 		})

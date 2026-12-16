@@ -88,7 +88,7 @@ func FuzzUnitMapperMap(f *testing.F) {
 		}
 		require.NotEmpty(t, got, "Map(%q) returned ok=true but an empty unit", unit)
 
-		for component := range strings.SplitSeq(got, "/") {
+		for _, component := range strings.Split(got, "/") {
 			_, recognized := recognizedUnits[component]
 			_, annotation := allowedAnnotations[component]
 			require.True(t, recognized || annotation,

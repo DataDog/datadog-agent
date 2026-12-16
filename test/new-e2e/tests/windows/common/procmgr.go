@@ -26,7 +26,7 @@ func ProcmgrDescribe(host *components.RemoteHost, cliPath, processName string) (
 		return nil, out, fmt.Errorf("dd-procmgr describe %s failed: %w, output: %s", processName, err, out)
 	}
 	fields := make(map[string]string)
-	for line := range strings.SplitSeq(out, "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		// Cut on the first colon: values such as Command carry their own (C:\...).
 		label, value, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if !ok {

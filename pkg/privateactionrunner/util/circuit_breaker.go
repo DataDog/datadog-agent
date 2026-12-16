@@ -51,7 +51,10 @@ func (breaker *CircuitBreaker) Do(ctx context.Context, fn func() error) {
 
 		err := fn()
 		if err != nil {
-			backoff := min(time.Duration(float64(breaker.minBackoff)*math.Pow(2, float64(attempt-1))), breaker.maxBackoff)
+			backoff := time.Duration(float64(breaker.minBackoff) * math.Pow(2, float64(attempt-1)))
+			if backoff > breaker.maxBackoff {
+				backoff = breaker.maxBackoff
+			}
 
 			sleepWithCtx(ctx, backoff)
 			attempt++

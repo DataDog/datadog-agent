@@ -79,7 +79,10 @@ func (p *chunkPlan) chunk(index int) probeChunk {
 	}
 
 	start := index * chunkSize
-	end := min(start+chunkSize, p.total)
+	end := start + chunkSize
+	if end > p.total {
+		end = p.total
+	}
 
 	addr := addrAt(p.prefix.Addr(), start)
 	c.Targets = make([]string, 0, end-start)

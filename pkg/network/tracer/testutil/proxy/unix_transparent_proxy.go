@@ -79,7 +79,9 @@ func (p *UnixTransparentProxyServer) Run() error {
 		return err
 	}
 	p.ln = ln
-	p.wg.Go(func() {
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
 		p.isReady.Store(true)
 
 		for {
@@ -93,7 +95,7 @@ func (p *UnixTransparentProxyServer) Run() error {
 			}
 			go p.handleConnection(unixSocketConn)
 		}
-	})
+	}()
 
 	return nil
 }
@@ -116,7 +118,7 @@ func (p *UnixTransparentProxyServer) WaitUntilServerIsReady() {
 // WaitForConnectionReady blocks until the server is ready to accept connections.
 // meant for external servers.
 func WaitForConnectionReady(unixSocket string) error {
-	for range connectionRetries {
+	for i := 0; i < connectionRetries; i++ {
 		c, err := net.DialTimeout("unix", unixSocket, time.Second)
 		if err == nil {
 			_ = c.Close()
@@ -200,7 +202,10 @@ func (p *UnixTransparentProxyServer) handleConnection(unixSocketConn net.Conn) {
 	var streamWait sync.WaitGroup
 
 	if p.useControl {
-		streamWait.Go(func() {
+		streamWait.Add(1)
+		go func() {
+			defer streamWait.Done()
+
 			unixReader := bufio.NewReader(unixSocketConn)
 			remoteReader := bufio.NewReader(remoteConn)
 
@@ -261,7 +266,7 @@ func (p *UnixTransparentProxyServer) handleConnection(unixSocketConn net.Conn) {
 					}
 				}
 			}
-		})
+		}()
 	} else {
 		streamWait.Add(2)
 		streamConn := func(dst io.Writer, src io.Reader, cleanup func()) {

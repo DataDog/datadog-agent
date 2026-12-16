@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1167,7 +1166,7 @@ func TestHandleSuspend_WithForwarder_FlushCompletesBeforeForwardReturns(t *testi
 	const flushWorkerCount = 3 // metric, trace, logs flushers signaled below
 	flushesDone := make(chan struct{}, flushWorkerCount)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		for i := range flushWorkerCount {
+		for i := 0; i < flushWorkerCount; i++ {
 			select {
 			case <-flushesDone:
 			case <-time.After(2 * time.Second):
@@ -2172,7 +2171,9 @@ func (m *mockTraceTagSetter) SetTraceTags(tags map[string]string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := make(map[string]string, len(tags))
-	maps.Copy(cp, tags)
+	for k, v := range tags {
+		cp[k] = v
+	}
 	m.calls = append(m.calls, cp)
 }
 

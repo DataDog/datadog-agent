@@ -270,7 +270,8 @@ func (w *Webhook) injectAgentSidecar(requestContext context.Context, pod *corev1
 		for _, vol := range volumes {
 			err := attachVolume(pod, vol)
 			if err != nil {
-				if _, ok := errors.AsType[VolumeAlreadyAttached](err); ok {
+				var attached VolumeAlreadyAttached
+				if errors.As(err, &attached) {
 					log.Error(err)
 				} else {
 					// This should never happen
@@ -282,7 +283,8 @@ func (w *Webhook) injectAgentSidecar(requestContext context.Context, pod *corev1
 		for _, m := range mounts {
 			err := mountVolume(agentSidecarContainer, m)
 			if err != nil {
-				if _, ok := errors.AsType[PathAlreadyMounted](err); ok {
+				var mounted PathAlreadyMounted
+				if errors.As(err, &mounted) {
 					log.Error(err)
 				} else {
 					// This should never happen

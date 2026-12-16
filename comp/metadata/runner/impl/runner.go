@@ -122,9 +122,11 @@ func (r *runnerImpl) start() error {
 	r.log.Debugf("Starting metadata runner with %d providers", len(r.providers))
 
 	for _, provider := range r.providers {
-		r.wg.Go(func() {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
 			r.handleProvider(provider)
-		})
+		}()
 	}
 
 	return nil

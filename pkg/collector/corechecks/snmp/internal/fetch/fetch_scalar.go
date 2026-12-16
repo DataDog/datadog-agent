@@ -36,7 +36,8 @@ func fetchScalarOidsWithBatching(sess session.Session, oids []string, batchSizeO
 	for _, batchOids := range batches {
 		results, err := fetchScalarOids(sess, batchOids)
 		if err != nil {
-			if _, ok := errors.AsType[*fetchError](err); ok {
+			var fetchErr *fetchError
+			if errors.As(err, &fetchErr) {
 				shouldRetry := batchSizeOptimizer.onBatchSizeFailure()
 				if shouldRetry {
 					return fetchScalarOidsWithBatching(sess, oids, batchSizeOptimizer)

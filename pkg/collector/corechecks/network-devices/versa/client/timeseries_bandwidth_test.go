@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,7 +74,9 @@ func (c *requestCounts) snapshot() map[string]int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := make(map[string]int, len(c.counts))
-	maps.Copy(out, c.counts)
+	for k, v := range c.counts {
+		out[k] = v
+	}
 	return out
 }
 
@@ -196,7 +197,7 @@ func TestWarnLimiterHoldsAcrossClients(t *testing.T) {
 	// goroutine where a failed require cannot stop the test.
 	timeseries := timeseriesBody(t, []string{"site-001,circuit-a"}, interfaceMetricNames, 1)
 	table := tableBody(t, [][]any{{"site-001,circuit-a,eth-1", "site-001", "circuit-a", "eth-1", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}})
-	for range 2 {
+	for run := 0; run < 2; run++ {
 		counts := newRequestCounts()
 		mock := SetupMockAPIServer()
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -222,7 +223,7 @@ func TestWarnLimiterHoldsAcrossClients(t *testing.T) {
 	}
 	logger.Flush()
 	var warnings, debugs int
-	for line := range strings.SplitSeq(logs.String(), "\n") {
+	for _, line := range strings.Split(logs.String(), "\n") {
 		if !strings.Contains(line, "an entity key has 2 parts where 3 were expected") {
 			continue
 		}
@@ -380,7 +381,7 @@ func TestFallbackLogsNameSamples(t *testing.T) {
 	out := logs()
 	assert.Contains(t, out, `Timeseries query "intfUtil(site,accCkt,intf)" returned 40 series for 5 entities`)
 	var sample string
-	for line := range strings.SplitSeq(out, "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		if strings.Contains(line, "fell back to tableData; timeseries series names") {
 			sample = line
 		}
@@ -569,9 +570,9 @@ func responseLines(t *testing.T, status int, body string) (warnings []string, de
 	})
 	_, err := client.GetSLAMetrics("datadog")
 	require.NoError(t, err)
-	for line := range strings.SplitSeq(logs(), "\n") {
-		if _, after, ok := strings.Cut(line, "| WARN | "); ok {
-			msg := after
+	for _, line := range strings.Split(logs(), "\n") {
+		if i := strings.Index(line, "| WARN | "); i >= 0 {
+			msg := line[i+len("| WARN | "):]
 			warnings = append(warnings, msg[strings.Index(msg, ") | ")+len(") | "):])
 		} else if strings.Contains(line, "| DEBUG |") || strings.Contains(line, "| TRACE |") {
 			debugs = append(debugs, line)
@@ -647,7 +648,7 @@ func TestTimeseriesRejectionWarningOmitsVersaText(t *testing.T) {
 func TestQoSFallbackMatchesTableDataWithZeroVolume(t *testing.T) {
 	row := func(key, a, b string) []any {
 		r := []any{key, a, b}
-		for range 12 {
+		for i := 0; i < 12; i++ {
 			r = append(r, 1.0)
 		}
 		// volume-tx, totaldrop, percentdrop, bandwidth
@@ -801,7 +802,7 @@ func TestFailedRequestLogOmitsURLs(t *testing.T) {
 	require.Error(t, err)
 
 	var line string
-	for l := range strings.SplitSeq(logs(), "\n") {
+	for _, l := range strings.Split(logs(), "\n") {
 		if strings.Contains(l, "Versa API call GET") && strings.Contains(l, "failed after") {
 			line = l
 		}

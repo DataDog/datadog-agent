@@ -82,7 +82,8 @@ func (t *sysprobeDataTracker) failures(now time.Time) []gpuenvironment.SystemPro
 }
 
 func classifySysprobeError(err error) string {
-	if statusErr, ok := errors.AsType[*sysprobeclient.StatusCodeError](err); ok {
+	var statusErr *sysprobeclient.StatusCodeError
+	if errors.As(err, &statusErr) {
 		switch statusErr.StatusCode {
 		case http.StatusNotFound:
 			return gpuenvironment.SystemProbeErrorModuleNotLoaded

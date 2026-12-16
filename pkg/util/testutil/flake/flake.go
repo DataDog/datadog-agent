@@ -62,7 +62,7 @@ func MarkOnJobName(t testing.TB, jobNames ...string) {
 // Get the test function package which is the topmost function in the stack that is part of the datadog-agent package
 func getPackageName() (string, error) {
 	fullPackageName := ""
-	for i := range 42 {
+	for i := 0; i < 42; i++ {
 		pc, _, _, ok := runtime.Caller(i)
 		if !ok {
 			// Top of the stack

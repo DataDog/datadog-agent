@@ -7,7 +7,6 @@ package com_datadoghq_kubernetes_autoscaling
 
 import (
 	"encoding/json"
-	"maps"
 
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -98,7 +97,9 @@ func (suite *AutoscalingTestSuite) TestUpdateAutoscalerLimits() {
 			}
 			handler := &UpdateAutoscalerLimitsHandler{client: client}
 			inputs := map[string]any{"namespace": namespace, "name": hpaName}
-			maps.Copy(inputs, test.inputs)
+			for key, value := range test.inputs {
+				inputs[key] = value
+			}
 
 			outputs, err := handler.Run(testContext, newTestTask(inputs), newTestCredentials())
 

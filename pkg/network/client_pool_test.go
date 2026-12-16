@@ -21,7 +21,7 @@ func TestClientBufferPool(t *testing.T) {
 	// Add twice the elements the buffer originally supports
 	assert.Equal(t, 0, buffer.Len())
 	assert.Equal(t, defaultClientBufferSize, buffer.Capacity())
-	for i := range 2 * defaultClientBufferSize {
+	for i := 0; i < 2*defaultClientBufferSize; i++ {
 		buffer.Next().Pid = uint32(i)
 	}
 	assert.Equal(t, 2*defaultClientBufferSize, buffer.Len())

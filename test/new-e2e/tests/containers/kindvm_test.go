@@ -9,7 +9,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -269,8 +268,12 @@ func (suite *kindSuite) testInferenceTagsOnContainerMetric(podLabels map[string]
 		return err
 	}
 	labels := make(map[string]string, len(originalLabels)+len(podLabels))
-	maps.Copy(labels, originalLabels)
-	maps.Copy(labels, podLabels)
+	for key, value := range originalLabels {
+		labels[key] = value
+	}
+	for key, value := range podLabels {
+		labels[key] = value
+	}
 	suite.Require().NoError(setLabels(ctx, labels))
 	defer func() {
 		suite.Require().NoError(setLabels(context.Background(), originalLabels), "restore stress-ng pod labels")

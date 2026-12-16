@@ -81,7 +81,7 @@ func headerOnlyRPM(t *testing.T, original []byte, key *openpgp.Entity) []byte {
 	size := int(binary.BigEndian.Uint32(blob[108:112]))
 	result := append([]byte(nil), blob[:112]...)
 	kept := uint32(0)
-	for i := range count {
+	for i := 0; i < count; i++ {
 		entry := blob[112+16*i : 112+16*(i+1)]
 		tag := binary.BigEndian.Uint32(entry[:4])
 		if tag == 1002 || tag == 1005 {

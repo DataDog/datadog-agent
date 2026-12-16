@@ -8,7 +8,6 @@ package infraattributesprocessor
 import (
 	"context"
 	"errors"
-	"maps"
 	"sync"
 	"testing"
 
@@ -180,7 +179,7 @@ func newTestMetricsProcessor(t testing.TB, tc types.TaggerClient, cfg *Config, n
 
 func repeatResource(attrs map[string]any, n int) []metricWithResource {
 	mwrs := make([]metricWithResource, 0, n)
-	for range n {
+	for i := 0; i < n; i++ {
 		mwrs = append(mwrs, metricWithResource{metricNames: inMetricNames, resourceAttributes: attrs})
 	}
 	return mwrs
@@ -221,7 +220,9 @@ func TestTagBatchUsesConfiguredCardinality(t *testing.T) {
 	require.NoError(t, proc.ConsumeMetrics(context.Background(), testResourceMetrics(repeatResource(batchResourceAttributes, 3))))
 
 	want := map[string]any{"container_id_short": "cid"}
-	maps.Copy(want, batchResourceWantAttributes)
+	for k, v := range batchResourceWantAttributes {
+		want[k] = v
+	}
 	require.Len(t, next.AllMetrics(), 1)
 	rms := next.AllMetrics()[0].ResourceMetrics()
 	for i := 0; i < rms.Len(); i++ {
@@ -296,7 +297,9 @@ func TestTagBatchDoesNotOutliveBatch(t *testing.T) {
 	assert.Equal(t, 2, tc.totalGlobalTagsCalls())
 
 	want := map[string]any{}
-	maps.Copy(want, batchResourceWantAttributes)
+	for k, v := range batchResourceWantAttributes {
+		want[k] = v
+	}
 	want["kube_node"] = "node-2"
 	want["global"] = "updated"
 
@@ -319,7 +322,9 @@ func TestTagBatchMemoizesLookupFailures(t *testing.T) {
 	require.NoError(t, proc.ConsumeMetrics(context.Background(), testResourceMetrics(repeatResource(batchResourceAttributes, 3))))
 
 	want := map[string]any{}
-	maps.Copy(want, batchResourceWantAttributes)
+	for k, v := range batchResourceWantAttributes {
+		want[k] = v
+	}
 	delete(want, "container_name")
 	delete(want, "image_tag")
 
@@ -341,10 +346,12 @@ func TestTagBatchConcurrentBatches(t *testing.T) {
 
 	const goroutines = 8
 	var wg sync.WaitGroup
-	for range goroutines {
-		wg.Go(func() {
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			assert.NoError(t, proc.ConsumeMetrics(context.Background(), testResourceMetrics(repeatResource(batchResourceAttributes, 3))))
-		})
+		}()
 	}
 	wg.Wait()
 

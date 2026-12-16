@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 )
 
 const agentConfigOrderID = "configuration_order"
@@ -150,16 +149,16 @@ func MergeRCAgentConfig(applyStatus func(cfgPath string, status ApplyStatus), up
 	// NOTE: every field in ConfigContent must follow the same non-empty guard pattern used for
 	// LogLevel below — omitting it for a new field reintroduces the same silent-overwrite bug.
 	mergedConfig := ConfigContent{}
-	for _, v := range slices.Backward(orderFile.Config.Order) {
-		if layer, found := parsedLayers[v]; found {
+	for i := len(orderFile.Config.Order) - 1; i >= 0; i-- {
+		if layer, found := parsedLayers[orderFile.Config.Order[i]]; found {
 			if layer.Config.Config.LogLevel != "" {
 				mergedConfig.LogLevel = layer.Config.Config.LogLevel
 			}
 		}
 	}
 	// Same for internal config
-	for _, v := range slices.Backward(orderFile.Config.InternalOrder) {
-		if layer, found := parsedLayers[v]; found {
+	for i := len(orderFile.Config.InternalOrder) - 1; i >= 0; i-- {
+		if layer, found := parsedLayers[orderFile.Config.InternalOrder[i]]; found {
 			if layer.Config.Config.LogLevel != "" {
 				mergedConfig.LogLevel = layer.Config.Config.LogLevel
 			}

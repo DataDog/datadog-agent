@@ -196,8 +196,10 @@ func parseSNMP(body json.RawMessage, logger log.Component) (*snmpParams, error) 
 	if len(opts.CredIDs) == 0 {
 		return nil, errors.New("cred_ids must hold at least one credential id")
 	}
-	if slices.Contains(opts.CredIDs, "") {
-		return nil, errors.New("every entry of cred_ids must be a credential id")
+	for _, id := range opts.CredIDs {
+		if id == "" {
+			return nil, errors.New("every entry of cred_ids must be a credential id")
+		}
 	}
 
 	port := defaultSNMPPort

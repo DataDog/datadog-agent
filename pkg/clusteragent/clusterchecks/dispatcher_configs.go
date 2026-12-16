@@ -74,7 +74,9 @@ func (d *dispatcher) getState(scrub bool) (types.StateResponse, error) {
 		node.RLock()
 		if len(node.clcRunnerStats) > 0 {
 			stats = make(types.CLCRunnersStats, len(node.clcRunnerStats))
-			maps.Copy(stats, node.clcRunnerStats)
+			for k, v := range node.clcRunnerStats {
+				stats[k] = v
+			}
 		}
 		nodeType, workers, heartbeat := node.nodetype, node.workers, node.heartbeat
 		node.RUnlock()

@@ -287,7 +287,7 @@ func (s *linuxPrivateActionRunnerEnabledSuite) assertPrivilegedHelperUIDs() {
 	s.Require().NotEqual("0", pid)
 	ddAgentUID := strings.TrimSpace(host.MustExecute("id -u dd-agent"))
 	status := host.MustExecute("sudo cat /proc/" + pid + "/status")
-	for line := range strings.SplitSeq(status, "\n") {
+	for _, line := range strings.Split(status, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 5 && fields[0] == "Uid:" {
 			s.Require().Equal("0", fields[1], "helper must retain real UID 0")

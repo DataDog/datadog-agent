@@ -116,7 +116,10 @@ func (n *NvmlStateTelemetry) LastNvmlInitSuccess() bool {
 
 // Start begins periodic checking of the NVML library status in a background goroutine.
 func (n *NvmlStateTelemetry) Start() {
-	n.wg.Go(func() {
+	n.wg.Add(1)
+	go func() {
+		defer n.wg.Done()
+
 		ticker := time.NewTicker(defaultCheckInterval)
 		defer ticker.Stop()
 
@@ -131,7 +134,7 @@ func (n *NvmlStateTelemetry) Start() {
 				n.Check()
 			}
 		}
-	})
+	}()
 }
 
 // Stop stops the background checking goroutine and waits for it to finish.

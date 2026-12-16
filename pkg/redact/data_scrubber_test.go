@@ -114,7 +114,7 @@ func benchmarkEnvScrubbing(nEnvs int, b *testing.B) {
 	runningEnvs := make([]string, nEnvs)
 	var c bool
 
-	for i := range nEnvs {
+	for i := 0; i < nEnvs; i++ {
 		runningEnvs[i] = "randomEnv" + string(rune(i))
 	}
 	scrubber := NewDefaultDataScrubber()

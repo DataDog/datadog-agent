@@ -223,7 +223,7 @@ func setupTestProcessesForBench() []testProcess {
 
 	nbProcesses := 1200
 	fps := make([]testProcess, 0, len(cases))
-	for i := range nbProcesses {
+	for i := 0; i < nbProcesses; i++ {
 		fps = append(fps, testProcess{
 			Process{
 				Pid: int32(i),
@@ -492,7 +492,7 @@ func benchmarkRegexMatching(nbProcesses int, b *testing.B) {
 	scrubber := NewDefaultDataScrubber()
 	scrubber.AddCustomSensitiveWords(customSensitiveWords)
 
-	for i := range nbProcesses {
+	for i := 0; i < nbProcesses; i++ {
 		runningProcesses[i] = foolCmdline
 	}
 
@@ -530,7 +530,7 @@ func benchmarkWithCache(b *testing.B) {
 	var r []string
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		for i := range fps {
+		for i := 0; i < len(fps); i++ {
 			r = scrubber.ScrubProcessCommand(&fps[i].Process)
 		}
 	}
@@ -550,7 +550,7 @@ func benchmarkWithoutCache(b *testing.B) {
 	var r []string
 	b.ResetTimer()
 	for n := 0; n < b.N; n++ {
-		for i := range fps {
+		for i := 0; i < len(fps); i++ {
 			r, _ = scrubber.ScrubCommand(fps[i].Cmdline)
 		}
 	}

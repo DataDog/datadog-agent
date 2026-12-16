@@ -278,8 +278,8 @@ func checkConfigWarnings(runtimeConfigYAML string, cfg config.Component) []strin
 	}
 	for name := range receiversMap {
 		baseName := name
-		if before, _, ok := strings.Cut(name, "/"); ok {
-			baseName = before
+		if idx := strings.IndexByte(name, '/'); idx >= 0 {
+			baseName = name[:idx]
 		}
 		// host_metrics is the receiver's current name; hostmetrics its deprecated alias.
 		if baseName == "hostmetrics" || baseName == "host_metrics" {

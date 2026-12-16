@@ -24,7 +24,7 @@ import (
 	hostnameinterface "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	resources "github.com/DataDog/datadog-agent/comp/metadata/resources/def"
+	"github.com/DataDog/datadog-agent/comp/metadata/resources/def"
 	resourcesmock "github.com/DataDog/datadog-agent/comp/metadata/resources/mock"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -179,7 +179,7 @@ func TestBackoffWhenEarlyIntervalEqualsCollectionInterval(t *testing.T) {
 	h := ret.Comp.(*host)
 
 	h.backoffPolicy.Reset()
-	for range 5 {
+	for i := 0; i < 5; i++ {
 		next := h.nextInterval()
 		assert.LessOrEqual(t, next, 300*time.Second)
 		assert.GreaterOrEqual(t, next, time.Duration(float64(300*time.Second)*(1-intervalJitter)))

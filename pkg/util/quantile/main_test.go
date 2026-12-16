@@ -26,7 +26,7 @@ func ParseBuf(t *testing.T, dsl string) []float64 {
 			t.Fatal("n > max", n, maxBinWidth)
 		}
 
-		for range n {
+		for i := uint64(0); i < n; i++ {
 			out = append(out, c.f64(k))
 		}
 	})

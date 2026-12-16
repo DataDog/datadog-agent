@@ -9,7 +9,6 @@
 package metrics
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -64,7 +63,7 @@ func baseAutoscalerTags(internal *model.PodAutoscalerInternal) []string {
 	tags = append(tags, keyTagsFromObjectMetadata(internal)...)
 	// Cap to prevent slice aliasing when callers append to this slice multiple times
 	// (e.g. horizontalTags and conditionTags loop both append to baseTags)
-	return slices.Clip(tags)
+	return tags[:len(tags):len(tags)]
 }
 
 func resourceTags(containerName, resourceName string) []string {
@@ -243,7 +242,7 @@ func GeneratePodAutoscalerMetrics(internal *model.PodAutoscalerInternal) metrics
 	}
 	baseWithHorizontalSourceTags = append(baseWithHorizontalSourceTags, baseTags...)
 	// Cap to prevent slice aliasing in the container resources loop below
-	baseWithHorizontalSourceTags = slices.Clip(baseWithHorizontalSourceTags)
+	baseWithHorizontalSourceTags = baseWithHorizontalSourceTags[:len(baseWithHorizontalSourceTags):len(baseWithHorizontalSourceTags)]
 
 	var baseWithVerticalSourceTags []string
 	if scalingValues.Vertical != nil {
@@ -251,7 +250,7 @@ func GeneratePodAutoscalerMetrics(internal *model.PodAutoscalerInternal) metrics
 	}
 	baseWithVerticalSourceTags = append(baseWithVerticalSourceTags, baseTags...)
 	// Cap to prevent slice aliasing in the container resources loop below
-	baseWithVerticalSourceTags = slices.Clip(baseWithVerticalSourceTags)
+	baseWithVerticalSourceTags = baseWithVerticalSourceTags[:len(baseWithVerticalSourceTags):len(baseWithVerticalSourceTags)]
 	// TODO: containerExtraTags will be used in the future when we add container-level metrics, to include tags from "ad.datadoghq.com/<container-name>.tags" annotations
 	/* containerExtraTags, err := parseContainerAnnotationTags(internal.Annotations())
 	if err != nil {
@@ -378,7 +377,7 @@ func GeneratePodAutoscalerMetrics(internal *model.PodAutoscalerInternal) metrics
 	}
 	horizontalTags := append(baseTags, "source:"+actionSource)
 	// Cap the slice to its length so each status append allocates independently
-	horizontalTags = slices.Clip(horizontalTags)
+	horizontalTags = horizontalTags[:len(horizontalTags):len(horizontalTags)]
 
 	if len(lastHorizontalActions) > 0 {
 		lastAction := lastHorizontalActions[len(lastHorizontalActions)-1]

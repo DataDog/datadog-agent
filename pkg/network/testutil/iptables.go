@@ -45,7 +45,7 @@ func IptablesRestore(tb testing.TB, state []byte) {
 	var restoreErr error
 	// The attempt mechanism is necessary because we noticed that iptables-restore fails with error code 4 when it can't acquire the lock.
 	// We can't rely on the --wait flag as it's not available on older versions of iptables.
-	for range 3 {
+	for attempt := 0; attempt < 3; attempt++ {
 		cmd := exec.Command("iptables-restore", "--counters")
 		cmd.Stdin = bytes.NewReader(state)
 		restoreErr = cmd.Run()

@@ -859,7 +859,7 @@ func (s *packageAgentSuite) assertRuntimeLabels() {
 		s.assertRuntimeType(run + "/" + process.file)
 	}
 	files := remote.MustExecute("find -H " + run + " -maxdepth 1 -type f -name '*.pid'")
-	for file := range strings.FieldsSeq(files) {
+	for _, file := range strings.Fields(files) {
 		s.assertRuntimeType(file)
 	}
 }

@@ -831,7 +831,10 @@ func (d *delegatedAuthComponent) refreshAndGetAPIKey(ctx context.Context, instan
 		return nil, 0, err
 	}
 
-	age := max(d.componentClock().Now().Sub(fetchedAt), 0)
+	age := d.componentClock().Now().Sub(fetchedAt)
+	if age < 0 {
+		age = 0
+	}
 
 	// Now acquire write lock briefly to update state
 	d.mu.Lock()
@@ -898,7 +901,7 @@ func (d *delegatedAuthComponent) fetchSharedAPIKey(ctx context.Context, instance
 	// let them take another turn. Bounded, because a leader that is merely slow is waited on
 	// rather than retried, so each extra pass costs a real abandonment.
 	var lastErr error
-	for range maxSharedExchangeAttempts {
+	for attempt := 0; attempt < maxSharedExchangeAttempts; attempt++ {
 		apiKey, fetchedAt, retry, err := d.exchangeOnceShared(ctx, instance, cell, held, refreshInterval)
 		if !retry {
 			return apiKey, fetchedAt, err

@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,8 +65,10 @@ func validate(ctx context.Context, client *http.Client, endpoint, apiKey string,
 	if !*result.Data.Attributes.Valid {
 		return discovery{reason: phonehomedef.ReasonInvalidCredentials, delay: slowRetry}
 	}
-	if slices.Contains(result.Data.Attributes.Scopes, "private_action_runner_enroll") {
-		return discovery{eligible: true, reason: phonehomedef.ReasonScopePresent, delay: pollInterval}
+	for _, scope := range result.Data.Attributes.Scopes {
+		if scope == "private_action_runner_enroll" {
+			return discovery{eligible: true, reason: phonehomedef.ReasonScopePresent, delay: pollInterval}
+		}
 	}
 	return discovery{reason: phonehomedef.ReasonMissingEnrollmentScope, delay: pollInterval}
 }

@@ -81,20 +81,20 @@ func TestDataConcurrentAccess(t *testing.T) {
 	const iterations = 100
 
 	var wg sync.WaitGroup
-	for g := range writers {
+	for g := 0; g < writers; g++ {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := range iterations {
+			for i := 0; i < iterations; i++ {
 				d.Set(fmt.Sprintf("writer-%d", g), i)
 			}
 		}(g)
 	}
-	for g := range readers {
+	for g := 0; g < readers; g++ {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for range iterations {
+			for i := 0; i < iterations; i++ {
 				_ = d.Get()["writer-0"]
 				payload := d.GetPayload(map[string]interface{}{"reader": g}, "uuid")
 				_ = payload.Metadata["writer-0"]
@@ -103,7 +103,7 @@ func TestDataConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 
-	for g := range writers {
+	for g := 0; g < writers; g++ {
 		assert.Equal(t, iterations-1, d.Get()[fmt.Sprintf("writer-%d", g)])
 	}
 }

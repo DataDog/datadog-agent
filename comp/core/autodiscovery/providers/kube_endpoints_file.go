@@ -10,7 +10,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 
@@ -131,7 +130,9 @@ func (p *KubeEndpointsFileConfigProvider) GetConfigErrors() map[string]types.Err
 	defer p.RUnlock()
 
 	errors := make(map[string]types.ErrorMsgSet, len(p.configErrors))
-	maps.Copy(errors, p.configErrors)
+	for k, v := range p.configErrors {
+		errors[k] = v
+	}
 	return errors
 }
 

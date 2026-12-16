@@ -131,7 +131,8 @@ With --analyze, the walk is matched against SNMP device profiles and a summary r
 				ipcfx.ModuleReadOnly(),
 			)
 			if err != nil {
-				if _, ok := errors.AsType[configErr](err); ok {
+				var ue configErr
+				if errors.As(err, &ue) {
 					fmt.Println("Usage:", cmd.UseLine())
 				}
 				return err
@@ -195,7 +196,8 @@ With --analyze, the walk is matched against SNMP device profiles and a summary r
 				ipcfx.ModuleReadOnly(),
 			)
 			if err != nil {
-				if _, ok := errors.AsType[configErr](err); ok {
+				var ue configErr
+				if errors.As(err, &ue) {
 					fmt.Println("Usage:", cmd.UseLine())
 				}
 				return err

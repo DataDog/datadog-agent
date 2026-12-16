@@ -373,10 +373,12 @@ func isRetryableFlareError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return true
 	}
-	if opErr, ok := errors.AsType[*net.OpError](err); ok {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
 		return opErr.Op == "dial"
 	}
 	// net/http's TLS handshake timeout error is unexported, so match on its message.

@@ -19,8 +19,8 @@ type (
 )
 
 var (
-	timeType            = reflect.TypeFor[time.Time]()
-	portSliceType       = reflect.TypeFor[[]ContainerPort]()
+	timeType            = reflect.TypeOf(time.Time{})
+	portSliceType       = reflect.TypeOf([]ContainerPort{})
 	containerHealthType = reflect.TypeOf(ContainerHealthUnknown)
 	containerStatusType = reflect.TypeOf(ContainerStatusUnknown)
 	mergerInstance      = merger{}

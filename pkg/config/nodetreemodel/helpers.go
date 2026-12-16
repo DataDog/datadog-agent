@@ -100,7 +100,7 @@ func ToMapStringInterface(data any, path string) (map[string]interface{}, error)
 }
 
 func mapToMapString(m reflect.Value) map[string]interface{} {
-	if v, ok := reflect.TypeAssert[map[string]interface{}](m); ok {
+	if v, ok := m.Interface().(map[string]interface{}); ok {
 		// no need to convert the map
 		return v
 	}

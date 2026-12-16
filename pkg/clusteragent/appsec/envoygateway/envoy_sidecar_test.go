@@ -254,7 +254,7 @@ func TestEnvoyGatewaySidecarMutatePodFailOpenWhenEnvoyContainerMissing(t *testin
 	assert.Nil(t, findContainer(pod, sidecar.SidecarContainerName))
 
 	event := ""
-	for range 3 {
+	for i := 0; i < 3; i++ {
 		select {
 		case evt := <-recorder.Events:
 			if strings.Contains(evt, EventReasonSidecarInjectionSkipped) {

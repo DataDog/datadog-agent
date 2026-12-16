@@ -29,7 +29,7 @@ func TestNVMLDeviceEnumeration(t *testing.T) {
 	require.NoError(t, err, "Should be able to get device count")
 	require.Greater(t, deviceCount, 0, "Should have at least one GPU")
 
-	for i := range deviceCount {
+	for i := 0; i < deviceCount; i++ {
 		device, err := lib.DeviceGetHandleByIndex(i)
 		require.NoError(t, err, "Should be able to get device handle for index %d", i)
 		require.NotNil(t, device, "Device handle should not be nil")

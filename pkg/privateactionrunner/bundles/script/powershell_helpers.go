@@ -134,7 +134,8 @@ func transformInlineScript(scriptTemplate string, parameters any) (*evaluatedPow
 		// path[1:] strips the "parameters" root.
 		val, err := tmpl.EvaluatePathParts(parameters, entry.path[1:])
 		if err != nil {
-			if _, ok := errors.AsType[tmpl.ErrPathNotFound](err); !ok {
+			var notFound tmpl.ErrPathNotFound
+			if !errors.As(err, &notFound) {
 				return nil, fmt.Errorf("failed to evaluate parameter %q: %w", strings.Join(entry.path, "."), err)
 			}
 			// Parameter not provided — assign $null so the variable exists.

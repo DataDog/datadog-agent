@@ -100,7 +100,7 @@ func (c *testowners) getFileForTest(ev testEvent, testBinary string) string {
 		return ""
 	}
 
-	testName, _, _ := strings.Cut(ev.Test, "/")
+	testName := strings.Split(ev.Test, "/")[0]
 
 	var testFunc *gosym.Func
 	// Test name to function name is not a 1:1 mapping, so we need to iterate over all functions to find the right one

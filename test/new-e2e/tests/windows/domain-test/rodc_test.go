@@ -83,7 +83,7 @@ func (suite *testRODCInstallSuite) TestInstallUsesLocalReadOnlyRole() {
 	suite.Require().NoError(json.Unmarshal([]byte(resultJSON), &locator))
 
 	localName := strings.TrimSpace(host.MustExecute("hostname"))
-	selectedName, _, _ := strings.Cut(strings.TrimPrefix(locator.DomainControllerName, `\\`), ".")
+	selectedName := strings.Split(strings.TrimPrefix(locator.DomainControllerName, `\\`), ".")[0]
 	suite.Require().True(locator.LocalIsReadOnly, "the installation target must be an RODC")
 	suite.Require().NotEqual(strings.ToLower(localName), strings.ToLower(selectedName),
 		"DS_AVOID_SELF must observe the remote controller used to simulate the customer topology")

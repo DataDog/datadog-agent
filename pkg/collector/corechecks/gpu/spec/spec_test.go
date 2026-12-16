@@ -535,7 +535,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 			require.NoError(t, err, "should be able to get device count")
 			assert.Equal(t, 1, count, "should be 1 device for physical and vgpu modes")
 
-			for i := range count {
+			for i := 0; i < count; i++ {
 				dev, err := lib.DeviceGetHandleByIndex(i)
 				require.NoError(t, err, "should be able to get device %d", i)
 
@@ -562,7 +562,7 @@ func TestBuildMockOptionsCreatesCorrectDevices(t *testing.T) {
 					require.NoError(t, err, "should be able to get MIG children count")
 					assert.Equal(t, 1, migChildrenCount, "should have 1 MIG child for mig mode")
 
-					for j := range migChildrenCount {
+					for j := 0; j < migChildrenCount; j++ {
 						migChild, err := dev.GetMigDeviceHandleByIndex(j)
 						require.NoError(t, err, "should be able to get MIG child %d", j)
 

@@ -140,7 +140,7 @@ func (m *snmpScanManagerImpl) start() {
 	m.wg.Add(1)
 	go m.scanSchedulerWorker()
 
-	for range scanWorkers {
+	for i := 0; i < scanWorkers; i++ {
 		m.wg.Add(1)
 		go m.scanWorker()
 	}
@@ -214,9 +214,12 @@ func (m *snmpScanManagerImpl) processScanRequest(req snmpscanmanager.ScanRequest
 		return err
 	}
 
-	// A negative value would wrap around when cast to uint32; fall back to
-	// letting the scanner apply its own default instead.
-	bulkBatchSize := max(m.agentConfig.GetInt("network_devices.default_scan.bulk_batch_size"), 0)
+	bulkBatchSize := m.agentConfig.GetInt("network_devices.default_scan.bulk_batch_size")
+	if bulkBatchSize < 0 {
+		// A negative value would wrap around when cast to uint32; fall back to
+		// letting the scanner apply its own default instead.
+		bulkBatchSize = 0
+	}
 
 	err = m.scanner.ScanDeviceAndSendData(m.ctx, snmpConfig, namespace,
 		snmpscan.ScanParams{

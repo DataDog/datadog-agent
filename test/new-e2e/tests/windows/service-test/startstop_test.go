@@ -397,9 +397,9 @@ func (s *agentServiceDisabledProcessAgentSuite) TestProcessAgentNotRunningUnderP
 // procmgrDescribeField pulls a single "Label: value" field out of dd-procmgr describe output.
 func procmgrDescribeField(output, label string) string {
 	prefix := label + ":"
-	for line := range strings.SplitSeq(output, "\n") {
-		if _, after, ok := strings.Cut(line, prefix); ok {
-			return strings.TrimSpace(after)
+	for _, line := range strings.Split(output, "\n") {
+		if idx := strings.Index(line, prefix); idx >= 0 {
+			return strings.TrimSpace(line[idx+len(prefix):])
 		}
 	}
 	return ""

@@ -10,7 +10,6 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"maps"
 	"strings"
 
 	datadoghq "github.com/DataDog/datadog-operator/api/datadoghq/v1alpha1"
@@ -141,7 +140,9 @@ func ddiAPMConfigFromCR(crRef types.NamespacedName, apm *datadoghq.DatadogInstru
 	}
 	if len(apm.TracerVersions) > 0 {
 		config.TracerVersions = make(map[string]string, len(apm.TracerVersions))
-		maps.Copy(config.TracerVersions, apm.TracerVersions)
+		for lang, version := range apm.TracerVersions {
+			config.TracerVersions[lang] = version
+		}
 	}
 	if len(apm.TracerConfigs) > 0 {
 		config.TracerConfigs = append([]corev1.EnvVar(nil), apm.TracerConfigs...)

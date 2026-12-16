@@ -317,7 +317,7 @@ func (s *testUpgradeRollbackWithoutCWSSuite) SetupSuite() {
 	// CWS was GA in X.52, so start by installing X.51
 	// match X to the major version from CURRENT_AGENT_VERSION
 	var err error
-	majorVersion, _, _ := strings.Cut(s.AgentPackage.Version, ".")
+	majorVersion := strings.Split(s.AgentPackage.Version, ".")[0]
 	s.previousAgentPackage = &windowsAgent.Package{
 		Version: majorVersion + ".51.0-1",
 		Arch:    "x86_64",

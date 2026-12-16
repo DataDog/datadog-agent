@@ -9,7 +9,6 @@ package autoinstrumentation
 
 import (
 	"fmt"
-	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -104,5 +103,10 @@ func nodeUsesNamespaceLabels(n *policies.Node) bool {
 	if n.Eval != nil {
 		return n.Eval.ID == policies.IDNamespaceLabel
 	}
-	return slices.ContainsFunc(n.Children, nodeUsesNamespaceLabels)
+	for _, c := range n.Children {
+		if nodeUsesNamespaceLabels(c) {
+			return true
+		}
+	}
+	return false
 }

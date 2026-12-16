@@ -283,7 +283,7 @@ func (s *apiKeyRotationTestSuite) otelAgentLogs(ctx context.Context, podName str
 // linesWith returns the log lines that contain every one of substrs.
 func linesWith(logs string, substrs ...string) []string {
 	var matched []string
-	for line := range strings.SplitSeq(logs, "\n") {
+	for _, line := range strings.Split(logs, "\n") {
 		keep := true
 		for _, substr := range substrs {
 			if !strings.Contains(line, substr) {

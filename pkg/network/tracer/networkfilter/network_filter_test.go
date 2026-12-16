@@ -119,7 +119,7 @@ func BenchmarkIsBlacklistedConnectionIPv6(b *testing.B) {
 }
 
 func randIPv4(count int) (addrs []netip.Addr) {
-	for range count {
+	for i := 0; i < count; i++ {
 		r := rand.Intn(999999999) + 999999
 		addrs = append(addrs, util.V4Address(uint32(r)).Addr)
 	}
@@ -127,7 +127,7 @@ func randIPv4(count int) (addrs []netip.Addr) {
 }
 
 func randIPv6(count int) (addrs []netip.Addr) {
-	for range count {
+	for i := 0; i < count; i++ {
 		r := rand.Intn(999999999) + 999999
 		addrs = append(addrs, util.V6Address(uint64(r), uint64(r)).Addr)
 	}

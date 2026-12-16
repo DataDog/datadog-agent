@@ -290,9 +290,9 @@ func TestCreateConnection_ErrorResponses(t *testing.T) {
 }
 
 func TestCreateConnection_RetriesOn5xxThenSucceeds(t *testing.T) {
-	var hits atomic.Int32
+	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		n := hits.Add(1)
+		n := atomic.AddInt32(&hits, 1)
 		if n < 3 {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"errors": ["temporary"]}`))
@@ -317,13 +317,13 @@ func TestCreateConnection_RetriesOn5xxThenSucceeds(t *testing.T) {
 	err := client.CreateConnection(context.Background(), httpDef, "runner-id-123", "runner-name", []string{"tag:1"})
 
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, hits.Load(), "should have retried until success")
+	assert.EqualValues(t, 3, atomic.LoadInt32(&hits), "should have retried until success")
 }
 
 func TestCreateConnection_NoRetryOn4xx(t *testing.T) {
-	var hits atomic.Int32
+	var hits int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
+		atomic.AddInt32(&hits, 1)
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"errors": ["forbidden"]}`))
 	}))
@@ -341,7 +341,7 @@ func TestCreateConnection_NoRetryOn4xx(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")
-	assert.EqualValues(t, 1, hits.Load(), "4xx must not be retried")
+	assert.EqualValues(t, 1, atomic.LoadInt32(&hits), "4xx must not be retried")
 }
 
 func TestCreateConnection_5xxExhaustsBudgetThenFails(t *testing.T) {

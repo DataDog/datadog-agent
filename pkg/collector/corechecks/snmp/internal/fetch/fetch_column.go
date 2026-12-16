@@ -35,7 +35,8 @@ func fetchColumnOidsWithBatching(sess session.Session, oids []string, batchSizeO
 	for i, batchColumnOids := range batches {
 		results, err := fetchColumnOids(sess, batchColumnOids, bulkMaxRepetitions, fetchStrategy)
 		if err != nil {
-			if _, ok := errors.AsType[*fetchError](err); ok {
+			var fetchErr *fetchError
+			if errors.As(err, &fetchErr) {
 				shouldRetry := batchSizeOptimizer.onBatchSizeFailure()
 				if shouldRetry {
 					return fetchColumnOidsWithBatching(sess, oids, batchSizeOptimizer, bulkMaxRepetitions, fetchStrategy)

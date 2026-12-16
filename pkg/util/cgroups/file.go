@@ -115,7 +115,10 @@ func parseColumnStats(fr fileReader, path string, valueParser func([]string) err
 
 // columns are 0-indexed, we skip malformed lines
 func parse2ColumnStats(fr fileReader, path string, keyColumn, valueColumn int, valueParser func(string, string) error) error {
-	lastIdx := max(keyColumn, valueColumn)
+	lastIdx := valueColumn
+	if keyColumn > lastIdx {
+		lastIdx = keyColumn
+	}
 
 	err := parseFile(fr, path, func(line string) error {
 		splits := strings.SplitN(line, spaceSeparator, lastIdx+1)

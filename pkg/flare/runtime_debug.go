@@ -54,7 +54,10 @@ func writeBuildInfo(buf *bytes.Buffer) {
 
 	if len(info.Deps) > 0 {
 		fmt.Fprintf(buf, "\nDependencies (%d total):\n", len(info.Deps))
-		limit := min(len(info.Deps), maxDepsInFlare)
+		limit := len(info.Deps)
+		if limit > maxDepsInFlare {
+			limit = maxDepsInFlare
+		}
 		for _, dep := range info.Deps[:limit] {
 			if dep.Replace != nil {
 				fmt.Fprintf(buf, "  %s@%s => %s@%s\n", dep.Path, dep.Version, dep.Replace.Path, dep.Replace.Version)
@@ -100,8 +103,11 @@ func writeGCStats(buf *bytes.Buffer) {
 
 	if len(stats.Pause) > 0 {
 		fmt.Fprintf(buf, "Recent Pauses (most recent first):\n")
-		limit := min(len(stats.Pause), 10)
-		for i := range limit {
+		limit := len(stats.Pause)
+		if limit > 10 {
+			limit = 10
+		}
+		for i := 0; i < limit; i++ {
 			fmt.Fprintf(buf, "  %s\n", stats.Pause[i])
 		}
 		if len(stats.Pause) > 10 {
@@ -111,8 +117,11 @@ func writeGCStats(buf *bytes.Buffer) {
 
 	if len(stats.PauseEnd) > 0 {
 		fmt.Fprintf(buf, "Recent Pause End Times (most recent first):\n")
-		limit := min(len(stats.PauseEnd), 10)
-		for i := range limit {
+		limit := len(stats.PauseEnd)
+		if limit > 10 {
+			limit = 10
+		}
+		for i := 0; i < limit; i++ {
 			fmt.Fprintf(buf, "  %s\n", stats.PauseEnd[i])
 		}
 		if len(stats.PauseEnd) > 10 {

@@ -6,7 +6,6 @@
 package workloadmeta
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,7 +99,13 @@ func Test_filterStructuredResponse(t *testing.T) {
 
 			// Ensure no unexpected kinds
 			for kind := range result.Entities {
-				found := slices.Contains(tt.expectedKinds, kind)
+				found := false
+				for _, expected := range tt.expectedKinds {
+					if kind == expected {
+						found = true
+						break
+					}
+				}
 				assert.True(t, found, "unexpected kind in result: %s", kind)
 			}
 		})
@@ -205,7 +210,13 @@ func Test_filterTextResponse(t *testing.T) {
 
 			// Ensure no unexpected kinds
 			for kind := range result.Entities {
-				found := slices.Contains(tt.expectedKinds, kind)
+				found := false
+				for _, expected := range tt.expectedKinds {
+					if kind == expected {
+						found = true
+						break
+					}
+				}
 				assert.True(t, found, "unexpected kind in result: %s", kind)
 			}
 		})

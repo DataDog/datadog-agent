@@ -67,7 +67,8 @@ func ForwarderTransportErrorType(err error) string {
 		return ""
 	}
 
-	if _, ok := errors.AsType[*net.DNSError](err); ok {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return ForwarderErrorTypeDNS
 	}
 

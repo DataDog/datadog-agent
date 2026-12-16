@@ -144,7 +144,7 @@ func parseHexIPv6(hexStr string) netip.Addr {
 		return netip.Addr{}
 	}
 	var b [16]byte
-	for i := range 4 {
+	for i := 0; i < 4; i++ {
 		v, err := strconv.ParseUint(hexStr[i*8:(i+1)*8], 16, 32)
 		if err != nil {
 			return netip.Addr{}

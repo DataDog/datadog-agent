@@ -447,7 +447,7 @@ func testServiceDiscoveryConsecutiveTimeoutsDisableRequests(t *testing.T, c coll
 	)
 
 	alivePids, procs := makeAlivePidsAndProcesses([]int32{101})
-	for range maxConsecutiveTimeouts {
+	for i := 0; i < maxConsecutiveTimeouts; i++ {
 		entities, injectedPids := c.collector.updateServices(context.Background(), alivePids, procs)
 		require.Empty(t, entities)
 		require.Empty(t, injectedPids)
@@ -536,7 +536,7 @@ func TestServiceDiscoveryTimeoutGuardDisabledWhenThresholdIsZero(t *testing.T) {
 	}
 	c := setUpCollectorTest(t, nil, sysConfigOverrides, nil)
 
-	for range 10 {
+	for i := 0; i < 10; i++ {
 		c.collector.handleServiceDiscoveryRequestError(fmt.Errorf("%w: %w", errServiceDiscoveryRequestTimeout, context.DeadlineExceeded))
 	}
 

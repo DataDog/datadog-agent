@@ -178,7 +178,7 @@ func TestFindBuildInfoAlignment(t *testing.T) {
 // offset is unaligned, a valid aligned header further into the buffer.
 func TestFindBuildInfoOffsetSweep(t *testing.T) {
 	const validHeaderOffset = 4096
-	for off := range 64 {
+	for off := 0; off < 64; off++ {
 		t.Run(strconv.Itoa(off), func(t *testing.T) {
 			var data []byte
 			wantOffset := off

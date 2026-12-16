@@ -13,7 +13,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -213,7 +212,9 @@ func (c *collector) processEvents(pidToGPUs map[int][]string, complete bool) []w
 		})
 	}
 	if !complete {
-		maps.Copy(c.seenPIDsToGPUs, pidToGPUs)
+		for pid, uuids := range pidToGPUs {
+			c.seenPIDsToGPUs[pid] = uuids
+		}
 		return events
 	}
 	for pid := range c.seenPIDsToGPUs {

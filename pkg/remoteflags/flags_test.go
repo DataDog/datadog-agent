@@ -279,11 +279,13 @@ func TestSubscribeWithHandler(t *testing.T) {
 func TestConcurrentSubscriptions(t *testing.T) {
 	client := NewClient()
 	var wg sync.WaitGroup
-	for range 10 {
-		wg.Go(func() {
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			h := newStubHandler(testFlag1)
 			_ = client.SubscribeWithHandler(h)
-		})
+		}()
 	}
 	wg.Wait()
 	client.mu.Lock()

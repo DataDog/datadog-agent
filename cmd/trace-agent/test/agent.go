@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"math/big"
 	"net"
 	"os"
@@ -452,7 +451,9 @@ func (s *agentRunner) createConfigFile(conf []byte) (string, error) {
 func configSettings(settings map[string]interface{}) ([]*pb.ConfigSetting, error) {
 	flat := map[string]interface{}{}
 	flattenConfigSettings("", settings, flat)
-	maps.Copy(flat, envConfigSettings())
+	for key, value := range envConfigSettings() {
+		flat[key] = value
+	}
 
 	out := make([]*pb.ConfigSetting, 0, len(flat))
 	for key, raw := range flat {

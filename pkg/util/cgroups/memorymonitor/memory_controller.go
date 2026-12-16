@@ -154,7 +154,7 @@ func (mc *MemoryController) Start() {
 				break
 			}
 
-			for ev := range nevents {
+			for ev := 0; ev < nevents; ev++ {
 				fd := int(events[ev].Fd)
 
 				if _, err := syscall.Read(fd, buf[:]); err != nil {

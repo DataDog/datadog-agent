@@ -770,8 +770,8 @@ func resolvePathDepth(p string, depth int) (string, error) {
 	for {
 		resolved, err := filepath.EvalSymlinks(cur)
 		if err == nil {
-			for _, t := range slices.Backward(tail) {
-				resolved = filepath.Join(resolved, t)
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
 			}
 			return resolved, nil
 		}
@@ -790,8 +790,8 @@ func resolvePathDepth(p string, depth int) (string, error) {
 			if rerr != nil {
 				return "", rerr
 			}
-			for _, t := range slices.Backward(tail) {
-				resolved = filepath.Join(resolved, t)
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
 			}
 			return resolved, nil
 		}

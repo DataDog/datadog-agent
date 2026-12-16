@@ -287,7 +287,7 @@ func locate(path string) (string, error) {
 	}
 	// Fall back to walking up, which covers running the test directly.
 	prefix := ""
-	for range 8 {
+	for i := 0; i < 8; i++ {
 		prefix = filepath.Join(prefix, "..")
 		candidates = append(candidates, filepath.Join(prefix, path))
 	}

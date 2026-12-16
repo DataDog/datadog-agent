@@ -46,8 +46,8 @@ func normalizeVolumes(volumes []corev1.Volume) ([]corev1.Volume, error) {
 	}
 
 	// Iterate in reverse (to avoid index shifting) and delete any duplicates
-	for _, duplicate := range slices.Backward(duplicates) {
-		volumes = slices.Delete(volumes, duplicate, duplicate+1)
+	for i := len(duplicates) - 1; i >= 0; i-- {
+		volumes = slices.Delete(volumes, duplicates[i], duplicates[i]+1)
 	}
 
 	return volumes, nil

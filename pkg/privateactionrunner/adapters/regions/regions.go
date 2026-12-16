@@ -11,8 +11,8 @@ func GetRegionFromDDSite(ddSite string) string {
 	if ddSite == "datadoghq.eu" {
 		return "eu1"
 	}
-	if before, ok := strings.CutSuffix(ddSite, ".datadoghq.com"); ok {
-		region := before
+	if strings.HasSuffix(ddSite, ".datadoghq.com") {
+		region := strings.TrimSuffix(ddSite, ".datadoghq.com")
 		return region
 	}
 	return "us1"

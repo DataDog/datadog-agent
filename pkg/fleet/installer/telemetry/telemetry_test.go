@@ -167,7 +167,7 @@ func TestSpanFromEnv(t *testing.T) {
 func TestLimit(t *testing.T) {
 	totalSpans := maxSpansInFlight + 2
 	ctx := context.Background()
-	for range totalSpans {
+	for i := 0; i < totalSpans; i++ {
 		_, ctx = StartSpanFromContext(ctx, "test")
 	}
 	assert.Len(t, globalTracer.spans, maxSpansInFlight)
@@ -203,7 +203,7 @@ func TestRemapOnFlush(t *testing.T) {
 	globalTracer = &tracer{spans: make(map[uint64]*Span)}
 
 	// traces with 2 spans
-	for range numTraces {
+	for i := 0; i < numTraces; i++ {
 		parentSpan, ctx := StartSpanFromContext(context.Background(), "parent")
 		childSpan, _ := StartSpanFromContext(ctx, "child")
 		childSpan.Finish(errors.New("test_error"))

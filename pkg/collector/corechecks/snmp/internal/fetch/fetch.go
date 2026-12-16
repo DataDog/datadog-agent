@@ -57,7 +57,8 @@ func Fetch(sess session.Session, scalarOIDs, columnOIDs []string, batchSizeOptim
 
 		columnResults = make(valuestore.ColumnResultValuesType)
 		remainingOIDs := columnOIDs
-		if batchErr, ok := errors.AsType[*columnBatchError](bulkErr); ok {
+		var batchErr *columnBatchError
+		if errors.As(bulkErr, &batchErr) {
 			columnResults = batchErr.fetchedValues
 			remainingOIDs = batchErr.unfetchedOIDs
 		}

@@ -254,7 +254,7 @@ func missingDeviceAllowLines(lines []string, sectionHeader, wanted string) strin
 		}
 	}
 	var missing strings.Builder
-	for line := range strings.SplitSeq(strings.TrimSpace(wanted), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(wanted), "\n") {
 		if _, ok := present[normalizeSystemdAssignment(line)]; !ok {
 			missing.WriteString(strings.TrimSpace(line) + "\n")
 		}

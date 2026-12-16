@@ -466,7 +466,7 @@ func AddAgentVersionToDomain(DDURL string, app string) (string, error) {
 		return DDURL, nil
 	}
 
-	subdomain, _, _ := strings.Cut(u.Host, ".")
+	subdomain := strings.Split(u.Host, ".")[0]
 	newSubdomain := getDomainPrefix(app)
 
 	u.Host = strings.Replace(u.Host, subdomain, newSubdomain, 1)

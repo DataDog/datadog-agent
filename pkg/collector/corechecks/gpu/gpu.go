@@ -1141,7 +1141,10 @@ func (c *Check) releaseNVML() {
 // mid-window. Best-effort: on failure the lease expires on its own, and the
 // warn is rate-limited by the caller.
 func (c *Check) pushNvmlStateToSysprobe(state gpumodel.NvmlState) error {
-	ttl := max(3*c.Interval(), 30*time.Second)
+	ttl := 3 * c.Interval()
+	if ttl < 30*time.Second {
+		ttl = 30 * time.Second
+	}
 	return c.sysprobeNvmlState(state, ttl)
 }
 

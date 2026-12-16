@@ -107,7 +107,7 @@ func TestReportIssueDoesNotWaitForUnresolvedIdentity(t *testing.T) {
 	startTestStore(t, h)
 
 	const reports = 20
-	for i := range reports {
+	for i := 0; i < reports; i++ {
 		require.NoError(t, h.ReportIssue(&healthplatformpayload.Issue{Id: fmt.Sprintf("t:%d", i), IssueName: "t"}))
 		h.ResolveIssue("unknown")
 	}

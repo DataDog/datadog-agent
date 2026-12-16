@@ -185,7 +185,7 @@ func TestBackoffExponentialGrowth(t *testing.T) {
 
 	// Simulate multiple failures and verify exponential growth
 	// Note: Due to jitter, we can only verify approximate bounds
-	for range 5 {
+	for i := 0; i < 5; i++ {
 		interval := b.NextBackOff()
 		// Each interval should be capped at maxBackoffInterval
 		assert.LessOrEqual(t, interval, maxBackoffInterval+time.Duration(float64(maxBackoffInterval)*backoffRandomizationFactor),
@@ -2865,16 +2865,20 @@ func runSiblingsAgainstHeldExchange(t *testing.T, comp *delegatedAuthComponent, 
 	var wg sync.WaitGroup
 
 	leader := sharedTestInstance("slot-0", awsConfig, "org-a", sharedTestSite)
-	wg.Go(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		keys[0], _, errs[0] = comp.fetchSharedAPIKey(t.Context(), leader)
-	})
+	}()
 	<-entered // the leader is inside the exchange, so the rest must join it
 
 	for i := 1; i < siblings; i++ {
-		wg.Go(func() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			instance := sharedTestInstance(fmt.Sprintf("slot-%d", i), awsConfig, "org-a", sharedTestSite)
 			keys[i], _, errs[i] = comp.fetchSharedAPIKey(t.Context(), instance)
-		})
+		}()
 	}
 
 	for i := 1; i < siblings; i++ {

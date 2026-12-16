@@ -71,7 +71,7 @@ func createBenchmarkGaugeMetrics(n int, additionalAttributes map[string]string) 
 	metricsArray := ilm.Metrics()
 	metricsArray.AppendEmpty() // first one is TypeNone to test that it's ignored
 
-	for i := range n {
+	for i := 0; i < n; i++ {
 		// IntGauge
 		met := metricsArray.AppendEmpty()
 		met.SetName(fmt.Sprintf("int.gauge.%d", i))
@@ -102,7 +102,7 @@ func createBenchmarkDeltaExponentialHistogramMetrics(n int, b int, additionalAtt
 	ilm := ilms.AppendEmpty()
 	metricsArray := ilm.Metrics()
 
-	for range n {
+	for i := 0; i < n; i++ {
 		met := metricsArray.AppendEmpty()
 		met.SetName("expHist.test")
 		met.SetEmptyExponentialHistogram()
@@ -117,7 +117,7 @@ func createBenchmarkDeltaExponentialHistogramMetrics(n int, b int, additionalAtt
 		point.SetSum(math.Pi)
 
 		buckets := make([]uint64, b)
-		for i := range b {
+		for i := 0; i < b; i++ {
 			buckets[i] = 10
 		}
 
@@ -150,7 +150,7 @@ func createBenchmarkDeltaSumMetrics(n int, additionalAttributes map[string]strin
 	metricsArray := ilm.Metrics()
 	metricsArray.AppendEmpty() // first one is TypeNone to test that it's ignored
 
-	for range n {
+	for i := 0; i < n; i++ {
 		met := metricsArray.AppendEmpty()
 		met.SetName("double.delta.monotonic.sum")
 		met.SetEmptySum()
@@ -186,7 +186,7 @@ func createBenchmarkRuntimeMetric(metricName string, metricType pmetric.MetricTy
 
 	if metricType != pmetric.MetricTypeHistogram {
 		dpsInt.EnsureCapacity(dataPoints)
-		for i := range dataPoints {
+		for i := 0; i < dataPoints; i++ {
 			startTs := int(getProcessStartTime()) + 1
 			dpInt := dpsInt.AppendEmpty()
 			for _, attr := range attributes {
@@ -200,7 +200,7 @@ func createBenchmarkRuntimeMetric(metricName string, metricType pmetric.MetricTy
 	}
 
 	hpsCount.EnsureCapacity(dataPoints)
-	for i := range dataPoints {
+	for i := 0; i < dataPoints; i++ {
 		startTs := int(getProcessStartTime()) + 1
 		hpCount := hpsCount.AppendEmpty()
 		for _, attr := range attributes {

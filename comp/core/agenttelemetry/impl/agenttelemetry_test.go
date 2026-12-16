@@ -3644,7 +3644,7 @@ func TestRemoteFlagHealthFollowsFlushFailures(t *testing.T) {
 	// Fewer than maxConsecutiveFlushFailures failures: still healthy, so a
 	// single transient intake error does not revert a debugging session.
 	sndr.fail = true
-	for i := range maxConsecutiveFlushFailures - 1 {
+	for i := 0; i < maxConsecutiveFlushFailures-1; i++ {
 		a.run(a.atelCfg.Profiles)
 		assert.True(t, h.IsHealthy(), "still healthy after %d failures", i+1)
 	}

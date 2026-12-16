@@ -164,7 +164,7 @@ func (e *EntityTagsWithMultipleSources) computeCache() {
 	insertWithPriority := func(source string, tags []string, cardinality types.TagCardinality) {
 		prio := collectors.CollectorPriorities[source]
 		for _, t := range tags {
-			tagName, _, _ := strings.Cut(t, ":")
+			tagName := strings.SplitN(t, ":", 2)[0]
 			existingPrio, exists := tagMap[tagName]
 			if exists && prio < existingPrio {
 				continue

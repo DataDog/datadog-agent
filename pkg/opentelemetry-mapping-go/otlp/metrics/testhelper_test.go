@@ -232,19 +232,19 @@ func (t *testConsumer) ConsumeExponentialHistogram(
 
 // TestTestDimensions tests that TestDimensions fields match those of Dimensions.
 func TestTestDimensions(t *testing.T) {
-	testType := reflect.TypeFor[TestDimensions]()
+	testType := reflect.TypeOf(TestDimensions{})
 	var testFields []string
-	for field := range testType.Fields() {
+	for i := 0; i < testType.NumField(); i++ {
 		testFields = append(testFields,
-			strings.ToLower(field.Name),
+			strings.ToLower(testType.Field(i).Name),
 		)
 	}
 
-	trueType := reflect.TypeFor[Dimensions]()
+	trueType := reflect.TypeOf(Dimensions{})
 	var trueFields []string
-	for field := range trueType.Fields() {
+	for i := 0; i < trueType.NumField(); i++ {
 		trueFields = append(trueFields,
-			strings.ToLower(field.Name),
+			strings.ToLower(trueType.Field(i).Name),
 		)
 	}
 

@@ -405,7 +405,7 @@ func IsUtilityOnlyContainer(container *workloadmeta.Container) bool {
 	}
 
 	hasCapability := false
-	for capability := range strings.SplitSeq(capabilities, ",") {
+	for _, capability := range strings.Split(capabilities, ",") {
 		switch strings.ToLower(strings.TrimSpace(capability)) {
 		case "":
 			continue

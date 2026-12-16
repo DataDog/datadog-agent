@@ -9,7 +9,6 @@ package goflowlib
 
 import (
 	"encoding/hex"
-	"maps"
 
 	flowpb "github.com/netsampler/goflow2/pb"
 
@@ -127,7 +126,9 @@ func splitBiflow(flow *common.Flow) (*common.Flow, *common.Flow) {
 
 	if flow.AdditionalFields != nil {
 		rev.AdditionalFields = make(common.AdditionalFields, len(flow.AdditionalFields))
-		maps.Copy(rev.AdditionalFields, flow.AdditionalFields)
+		for k, v := range flow.AdditionalFields {
+			rev.AdditionalFields[k] = v
+		}
 	}
 	return flow, &rev
 }

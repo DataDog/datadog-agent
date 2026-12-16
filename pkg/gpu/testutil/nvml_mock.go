@@ -65,7 +65,7 @@ func NewMockNVML(options ...NvmlMockOption) *MockNVML {
 		gpmState:   opts.gpmState,
 	}
 
-	for deviceIdx := range deviceCount {
+	for deviceIdx := 0; deviceIdx < deviceCount; deviceIdx++ {
 		deviceOpts := newDeviceOptions(
 			opts.defaultDeviceOptions,
 			opts.physicalDeviceUUIDs[deviceIdx],

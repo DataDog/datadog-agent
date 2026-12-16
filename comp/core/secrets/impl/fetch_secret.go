@@ -88,7 +88,8 @@ func (r *secretResolver) execCommand(inputPayload string, timeout int) ([]byte, 
 		log.Errorf("secret_backend_command stderr: %s", stderr.buf.String())
 
 		exitCode := "unknown"
-		if e, ok := errors.AsType[*exec.ExitError](err); ok {
+		var e *exec.ExitError
+		if errors.As(err, &e) {
 			exitCode = strconv.Itoa(e.ExitCode())
 		} else if ctx.Err() == context.DeadlineExceeded {
 			exitCode = "timeout"
@@ -179,11 +180,11 @@ func (r *secretResolver) fetchSecretBackendVersion() (string, error) {
 // multi_secret_backends is set; the first token is the backend ID.
 func splitSecretHandle(handle string) (backendID, secretKey string) {
 	const delim = ";"
-	before, after, ok := strings.Cut(handle, delim)
-	if !ok {
+	idx := strings.Index(handle, delim)
+	if idx == -1 {
 		return "", handle
 	}
-	return before, after
+	return handle[:idx], handle[idx+len(delim):]
 }
 
 // resolveBackendConfig returns the type, config, and timeout for backendID in multi_secret_backends.

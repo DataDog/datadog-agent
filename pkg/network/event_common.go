@@ -11,7 +11,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 	"unique"
@@ -412,7 +411,12 @@ func (c *ConnectionStats) hasInternedTag(tag *intern.Value) bool {
 	if c == nil {
 		return false
 	}
-	return slices.Contains(c.Tags, tag)
+	for _, existing := range c.Tags {
+		if existing == tag {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *ConnectionStats) addInternedTag(tag *intern.Value) {

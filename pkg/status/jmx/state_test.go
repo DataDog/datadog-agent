@@ -18,7 +18,7 @@ import (
 // lastJMXStatusMutex instead of lastJMXStartupErrorMutex.
 func TestSetStartupErrorConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
-	for range 100 {
+	for i := 0; i < 100; i++ {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()

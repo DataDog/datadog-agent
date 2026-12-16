@@ -25,7 +25,7 @@ import (
 // variable it was read from: node names are DNS subdomains, so anything else
 // can't match a pod's spec.nodeName.
 func FromEnv(envVars string) (nodeName, envVar string, err error) {
-	for name := range strings.SplitSeq(envVars, ",") {
+	for _, name := range strings.Split(envVars, ",") {
 		name = strings.TrimSpace(name)
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 			nodeName, envVar = value, name

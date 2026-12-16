@@ -83,7 +83,9 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 	finish := make(chan struct{})
 	var tasks sync.WaitGroup
 	for i := range 2 {
-		tasks.Go(func() {
+		tasks.Add(1)
+		go func() {
+			defer tasks.Done()
 			ctx := telemetry.WithService(context.Background(), observability.ParService)
 			action, ctx := telemetry.StartSpanFromUint64IDs(ctx, observability.ActionRunOperation, uint64(9007199254740993+i), 42)
 			child, _ := telemetry.StartSpanFromContext(telemetry.WithService(ctx, observability.RshellService), "rshell.run")
@@ -96,7 +98,7 @@ func testStopFlushesTracesAfterDraining(t *testing.T, executorMode bool) {
 			ready <- struct{}{}
 			<-finish
 			action.Finish(actionErr)
-		})
+		}()
 	}
 	<-ready
 	<-ready

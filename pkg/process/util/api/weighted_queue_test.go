@@ -19,17 +19,20 @@ func TestWeightedQueue(t *testing.T) {
 	q := NewWeightedQueue(10, math.MaxInt64)
 
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		for i := range 10 {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+
+		for i := 0; i < 10; i++ {
 			item, ok := q.Poll()
 
 			assert.True(t, ok)
 			assert.Equal(t, "item", item.Type())
 			assert.Equal(t, int64(i), item.Weight())
 		}
-	})
+	}()
 
-	for i := range 10 {
+	for i := 0; i < 10; i++ {
 		q.Add(newItem("item", int64(i)))
 	}
 

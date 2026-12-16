@@ -165,14 +165,16 @@ func (c *Client) Consume(queue string, numberOfMessages int) ([]string, error) {
 
 	res := make([]string, 0, numberOfMessages)
 	wg := sync.WaitGroup{}
-	wg.Go(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		for msg := range msgs {
 			res = append(res, string(msg.Body))
 			if len(res) == numberOfMessages {
 				return
 			}
 		}
-	})
+	}()
 
 	wg.Wait()
 

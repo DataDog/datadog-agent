@@ -354,7 +354,9 @@ func TestUpdateApplyStatusConcurrentWithReset(t *testing.T) {
 	// state: the c.state pointer must be read under the client lock.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Go(func() {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
 		for {
 			select {
 			case <-stop:
@@ -363,7 +365,7 @@ func TestUpdateApplyStatusConcurrentWithReset(t *testing.T) {
 			}
 			client.UpdateApplyStatus(dcA.targetPath, state.ApplyStatus{State: state.ApplyStateAcknowledged})
 		}
-	})
+	}()
 
 	// A DC switch fails the update and drops the state; the fresh join then
 	// re-latches on the old DC. Run several reset cycles, bypassing the

@@ -21,7 +21,7 @@ import (
 // Without this, populateStruct would set a string like "test_Runtime" which
 // doesn't map to a valid proto enum.
 var enumValues = map[reflect.Type]interface{}{
-	reflect.TypeFor[workloadmeta.Kind](): workloadmeta.KindContainer,
+	reflect.TypeOf(workloadmeta.Kind("")): workloadmeta.KindContainer,
 }
 
 // maxPopulateDepth prevents infinite recursion when populating self-referencing
@@ -45,7 +45,7 @@ func populateStruct(t *testing.T, v reflect.Value, path string, depth int) {
 	switch v.Kind() {
 	case reflect.Struct:
 		// Handle time.Time specially
-		if v.Type() == reflect.TypeFor[time.Time]() {
+		if v.Type() == reflect.TypeOf(time.Time{}) {
 			v.Set(reflect.ValueOf(time.Unix(1700000000, 0)))
 			return
 		}
@@ -73,7 +73,7 @@ func populateStruct(t *testing.T, v reflect.Value, path string, depth int) {
 	case reflect.Int, reflect.Int32, reflect.Int64:
 		if ev, ok := enumValues[v.Type()]; ok {
 			v.Set(reflect.ValueOf(ev))
-		} else if v.Type() == reflect.TypeFor[time.Duration]() {
+		} else if v.Type() == reflect.TypeOf(time.Duration(0)) {
 			v.Set(reflect.ValueOf(time.Duration(42)))
 		} else {
 			v.SetInt(42)
@@ -89,7 +89,7 @@ func populateStruct(t *testing.T, v reflect.Value, path string, depth int) {
 		v.SetBool(true)
 
 	case reflect.Slice:
-		if v.Type() == reflect.TypeFor[[]byte]() {
+		if v.Type() == reflect.TypeOf([]byte(nil)) {
 			v.SetBytes([]byte("test"))
 			return
 		}
@@ -147,7 +147,7 @@ func compareFields(t *testing.T, original, result reflect.Value, path string) {
 	}
 
 	// Handle time.Time: compare via Unix() since proto loses nanoseconds
-	if original.Type() == reflect.TypeFor[time.Time]() {
+	if original.Type() == reflect.TypeOf(time.Time{}) {
 		origTime := original.Interface().(time.Time)
 		resultTime := result.Interface().(time.Time)
 		if origTime.Unix() != resultTime.Unix() {

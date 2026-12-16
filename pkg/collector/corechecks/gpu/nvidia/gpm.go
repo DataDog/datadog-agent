@@ -125,7 +125,7 @@ func newGPMCollectorWithMetrics(device ddnvml.Device, metricsToCollect map[nvml.
 		}
 	}()
 
-	for i := range sampleBufferSize {
+	for i := 0; i < sampleBufferSize; i++ {
 		sample, err := collector.lib.GpmSampleAlloc()
 		if err != nil {
 			// the driver does not support GPM, retrying cannot help
@@ -164,7 +164,7 @@ func newGPMCollectorWithMetrics(device ddnvml.Device, metricsToCollect map[nvml.
 
 func (c *gpmCollector) removeUnsupportedMetrics() error {
 	// Now collect two samples and try to get the metrics, to discard any unsupported ones.
-	for range 2 {
+	for i := 0; i < 2; i++ {
 		err := c.collectSample()
 		if err != nil {
 			return err

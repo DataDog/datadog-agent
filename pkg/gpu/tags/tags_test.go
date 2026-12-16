@@ -76,7 +76,7 @@ func TestGetTags(t *testing.T) {
 					return err
 				}
 				// Create multiple dummy GPU entries
-				for i := range 2 {
+				for i := 0; i < 2; i++ {
 					if err := os.WriteFile(filepath.Join(nvidiaPath, strconv.Itoa(i)), []byte("dummy"), 0644); err != nil {
 						return err
 					}
