@@ -41,8 +41,6 @@ type DockerUtil struct {
 	sync.Mutex
 	cli          *client.Client
 	queryTimeout time.Duration
-	// tracks the last time we invalidate our internal caches
-	lastInvalidate time.Time
 	// image sha mapping cache
 	imageNameBySha map[string]string
 	// event subscribers and state
@@ -64,7 +62,6 @@ func (d *DockerUtil) init() error {
 
 	d.cli = cli
 	d.imageNameBySha = make(map[string]string)
-	d.lastInvalidate = time.Now()
 	d.eventState = newEventStreamState()
 
 	return nil
@@ -224,6 +221,8 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 			return image, err
 		}
 		d.imageNameBySha[image] = image
+		d.Unlock()
+		return image, nil
 	}
 
 	d.Unlock()
