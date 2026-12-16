@@ -53,6 +53,15 @@ const (
 	tlsMaxCiphertextLength = 1<<14 + 2048
 )
 
+// ECParameters curve types for explicit curves, and the NamedCurve code points that stand for them (RFC 8422
+// Section 5.1.1)
+const (
+	tlsExplicitPrimeCurve           = 1
+	tlsExplicitChar2Curve           = 2
+	tlsArbitraryExplicitPrimeCurves = 0xFF01
+	tlsArbitraryExplicitChar2Curves = 0xFF02
+)
+
 type darwinPacketAnalysis struct {
 	direction      network.ConnectionDirection
 	retransmits    uint32
@@ -953,11 +962,22 @@ func parseDarwinServerKeyExchange(data []byte, tags *tlstags.Tags) int {
 func parseDarwinServerKeyExchangeParams(kind darwinKeyExchange, body []byte, tags *tlstags.Tags) {
 	switch kind {
 	case darwinKeyExchangeECDHE:
-		// curve_type, named curve, then a non-empty public point
-		if len(body) < 5 || body[0] != tlsNamedCurve || body[3] == 0 || 4+int(body[3]) > len(body) {
+		if len(body) < 4 {
 			return
 		}
-		tags.KeyExchangeGroup = binary.BigEndian.Uint16(body[1:3])
+		switch body[0] {
+		case tlsNamedCurve:
+			// curve_type, named curve, then a non-empty public point
+			if len(body) < 5 || body[3] == 0 || 4+int(body[3]) > len(body) {
+				return
+			}
+			tags.KeyExchangeGroup = binary.BigEndian.Uint16(body[1:3])
+		// Explicit curves get the NamedCurve code points that stand for them (RFC 8422 Section 5.1.1), as on Linux.
+		case tlsExplicitPrimeCurve:
+			tags.KeyExchangeGroup = tlsArbitraryExplicitPrimeCurves
+		case tlsExplicitChar2Curve:
+			tags.KeyExchangeGroup = tlsArbitraryExplicitChar2Curves
+		}
 	case darwinKeyExchangeDHE:
 		if len(body) < 2 {
 			return

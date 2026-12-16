@@ -702,6 +702,16 @@ __maybe_unused static __always_inline void end_tls_server_flight(conn_tuple_t *n
     clear_tls_continuation(normalized_tup);
 }
 
+// end_stale_tls_server_flight drops a server flight walk that a ServerHello starting no walk finds: it is from an
+// earlier connection on the tuple, and would otherwise take this connection's server records until the cleaner runs.
+__maybe_unused static __always_inline void end_stale_tls_server_flight(conn_tuple_t *normalized_tup) {
+    tls_handshake_continuation_t *existing = bpf_map_lookup_elem(&tls_handshake_continuation, normalized_tup);
+    if (existing && existing->kind == TLS_CONTINUATION_SERVER_FLIGHT) {
+        increment_telemetry_count(tls_ske_truncated);
+        clear_tls_continuation(normalized_tup);
+    }
+}
+
 // start_tls_server_flight starts the walk of a TLS 1.0 to 1.2 server flight from the end of its ServerHello to the
 // ServerKeyExchange, in this segment if the flight goes on in it.
 __maybe_unused static __always_inline void start_tls_server_flight(struct __sk_buff *skb, classification_context_t *classification_ctx, conn_tuple_t *normalized_tup, tls_hello_bounds_t *bounds, __u8 key_exchange) {
@@ -758,6 +768,7 @@ __maybe_unused static __always_inline void start_tls_server_flight_after_hello(s
     }
     tls_info_wrapper_t* tls_info = __get_tls_enhanced_tags_wrapper(normalized_tup);
     if (!tls_info) {
+        end_stale_tls_server_flight(normalized_tup);
         return;
     }
 
@@ -765,11 +776,9 @@ __maybe_unused static __always_inline void start_tls_server_flight_after_hello(s
     // same ServerDHParams or ServerECDHParams. TLS 1.3 has none. The ServerHello must end in its record, which the
     // next handshake message then starts or follows.
     __u16 version = tls_info->info.chosen_version;
-    if (version < TLS_VERSION10 || version > TLS_VERSION12 || bounds->hello_end > bounds->record_end) {
-        return;
-    }
     __u8 key_exchange = tls12_key_exchange(tls_info->info.cipher_suite);
-    if (key_exchange == TLS_KEY_EXCHANGE_NONE) {
+    if (version < TLS_VERSION10 || version > TLS_VERSION12 || bounds->hello_end > bounds->record_end || key_exchange == TLS_KEY_EXCHANGE_NONE) {
+        end_stale_tls_server_flight(normalized_tup);
         return;
     }
     if (tls_info->server_flight_walked) {
@@ -869,6 +878,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_se
     skb_info_t skb_info = classification_ctx->skb_info;
     __u32 payload_length = skb_info.data_end - skb_info.data_off;
 
+    // Whether a record header starts the segment, as it does for an alert or ChangeCipherSpec that ends the flight.
+    bool record_at_start = false;
     // A call that goes on in the same packet finds the walk where the previous one left it.
     if (classification_ctx->tls_flight_reentries == 0) {
         tls_handshake_continuation_t *entry = bpf_map_lookup_elem(&tls_handshake_continuation, &normalized_tup);
@@ -899,6 +910,7 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_se
             increment_telemetry_count(tls_server_flight_continued);
         }
         classification_ctx->tls_flight_offset = skb_info.data_off + seq_delta;
+        record_at_start = seq_delta == 0 && pending->flight.record_remaining == 0 && pending->flight.rec_read == 0;
     }
 
     tls_info_t found = {0};
@@ -909,6 +921,12 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_se
             bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
         }
         status = TLS_FLIGHT_LIMIT;
+    }
+    if (status == TLS_FLIGHT_ABSENT && record_at_start && classification_ctx->tls_flight_offset == skb_info.data_off + sizeof(tls_record_header_t)) {
+        // The segment starts with a record other than a handshake one, which the TLS server program parses.
+        end_tls_server_flight(&normalized_tup, status);
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_PROG);
+        return;
     }
     if (status == TLS_FLIGHT_CONTINUES) {
         pending->expected_seq = skb_info.tcp_seq + payload_length;

@@ -237,7 +237,9 @@ func loadSKOrFallbackTracer(config *config.Config, mgrOptions manager.Options, c
 func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options, connCloseEventHandler *perf.EventHandler) (*ddebpf.Manager, func(), TracerType, error) {
 	m, closeTracerFn, err := loadUnsharingOnFailure(config, &mgrOptions, "fentry", func(o manager.Options) (*ddebpf.Manager, func(), error) {
 		return quic.LoadFallingBack(config, "fentry", func() (*ddebpf.Manager, func(), error) {
-			return fentryTracerLoader(config, o, connCloseEventHandler)
+			return util.LoadFallingBackWithoutTLSServerKeyExchange(config, "fentry", func() (*ddebpf.Manager, func(), error) {
+				return fentryTracerLoader(config, o, connCloseEventHandler)
+			}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
 		}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
 	})
 	if err == nil {

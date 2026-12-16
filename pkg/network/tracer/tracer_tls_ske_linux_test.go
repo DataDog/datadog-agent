@@ -247,6 +247,7 @@ func skeWalkTests() []skeWalkTest {
 	firstCut, secondCut := skeRecord/2, skeRecord-64
 
 	parsed, absent, truncated, limit, malformed := &skeParsedCounter, &skeAbsentCounter, &skeTruncatedCounter, &skeLimitCounter, &skeMalformedCounter
+	serverAlert := tlsRecordOf(tlsContentAlert, []byte{tlsAlertLevelFatal, tlsAlertHandshakeFailure})
 
 	tests := []skeWalkTest{
 		{
@@ -582,6 +583,14 @@ func skeWalkTests() []skeWalkTest {
 			continued:     true,
 		},
 		{
+			// A server alert that starts a segment while the walk waits for it ends the walk, and is tagged.
+			name:     "Server-Alert-Ends-Flight",
+			flight:   slices.Concat(recordPerMessage(hello, cert), serverAlert),
+			segments: cuts(slices.Concat(recordPerMessage(hello, cert), serverAlert), len(recordPerMessage(hello, cert))),
+			alert:    tlsAlertHandshakeFailure,
+			outcome:  absent,
+		},
+		{
 			// Cut in the Certificate, so a walk started by mistake would still be pending.
 			name:      "RSA-Key-Exchange-Not-Walked",
 			notWalked: true,
@@ -639,6 +648,32 @@ func skeWalkTests() []skeWalkTest {
 			segments:  whole(append(serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), tlsRecordOf(tlsContentChangeCipherSpec, []byte{1})...)),
 			group:     uint16(tls.X25519),
 		},
+	}
+
+	// A walk left pending by an earlier connection on the tuple ends when the next one's ServerHello starts none, so
+	// the server records that follow are parsed as the new connection's.
+	for _, next := range []struct {
+		name  string
+		hello []byte
+		group uint16
+	}{
+		{"RSA", recordPerMessage(tls12ServerHello(tlsRSAWithAES128GCMSHA256)), 0},
+		{"TLS13", serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, []byte{0x03, 0x04}), serverKeyShare(tls.X25519, 32)), uint16(tls.X25519)},
+	} {
+		// The new connection's segments come first in the flight, so their sequence numbers are behind the one the
+		// stale walk waits for, which would otherwise keep it pending.
+		start := len(next.hello) + len(serverAlert)
+		flight := slices.Concat(next.hello, serverAlert, perMessage)
+		tests = append(tests, skeWalkTest{
+			name:          "Stale-Walk-Ended-By-" + next.name + "-ServerHello",
+			flight:        flight,
+			segments:      [][2]int{{start, start + firstCut}, {0, len(next.hello)}, {len(next.hello), start}},
+			clientRecords: map[int][]byte{1: dheClientHello(0x3e, tls.VersionTLS12)},
+			alert:         tlsAlertHandshakeFailure,
+			group:         next.group,
+			outcome:       truncated,
+			notWalked:     true,
+		})
 	}
 
 	// A segment boundary splits each header, and the start of the ServerKeyExchange, at each byte.

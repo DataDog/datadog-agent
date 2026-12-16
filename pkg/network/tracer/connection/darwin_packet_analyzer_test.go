@@ -1411,8 +1411,10 @@ func TestClassifyDarwinTLS12ServerKeyExchange(t *testing.T) {
 		// Anonymous suites send the same parameters, without a signature
 		{"DH-Anon", 0x0034, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
 		{"ECDH-Anon", 0xC018, testDarwinECDHEParams(tls.CurveP256, 65), tls.CurveP256, 0},
-		// Explicit curves are not a NamedGroup
-		{"ECDHE-Explicit-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, 0, 0},
+		// Explicit curves get the NamedCurve code points that stand for them, as on Linux
+		{"ECDHE-Explicit-Prime-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{1, 0, 23, 1, 4}, tls.CurveID(0xFF01), 0},
+		{"ECDHE-Explicit-Char2-Curve", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{2, 0, 23, 1, 4}, tls.CurveID(0xFF02), 0},
+		{"ECDHE-Unknown-Curve-Type", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{4, 0, 23, 1, 4}, 0, 0},
 		{"ECDHE-Empty-Point", tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, []byte{tlsNamedCurve, 0, 23, 0}, 0, 0},
 		{"DHE-Empty-Prime", 0x0033, []byte{0, 0}, 0, 0},
 		{"DHE-Prime-Overruns-Message", 0x0033, []byte{0xFF, 0xFF, 0x80}, 0, 0},
