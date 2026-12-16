@@ -440,12 +440,9 @@ func loadCLIComponentSettings(configFile, enableStr, disableStr, onlyStr string,
 				}
 			}
 		}
-		componentSettings = observerimpl.ComponentSettings{Enabled: overrides}
+		componentSettings = observerimpl.ComponentSettings{Enabled: overrides, UseMetricPipeline: useMetricPipeline}
 	}
 
-	if !componentSettings.UseMetricPipeline {
-		fmt.Println("Warning: use_metric_pipeline=false is deprecated and ignored; running the metric pipeline")
-	}
 	componentSettings.UseMetricPipeline = true
 	return componentSettings, nil
 }
