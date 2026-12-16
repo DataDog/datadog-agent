@@ -1404,6 +1404,11 @@
           "version": "v2.3.0"
         },
         {
+          "importpath": "github.com/cilium/ebpf",
+          "sha256": "a04af7b376e6a411f750930b2c905349b85d1c0d573ef35cf1ce288e3d16bb9a",
+          "version": "v0.22.1-0.20261119135504-862b60f0fc93"
+        },
+        {
           "importpath": "github.com/clbanning/mxj/v2",
           "sha256": "11691959e04e2bf1aa20cd71e0d477e576ced1fb548dfe78c3a7b4a0f9595c0e",
           "version": "v2.7.0"
@@ -2005,8 +2010,8 @@
         },
         {
           "importpath": "github.com/redis/go-redis/v9",
-          "sha256": "42696e8ca12f06cbf1d87eb3bc39bbf9cc7221d169ab03c70205be8b28b32543",
-          "version": "v9.23.0"
+          "sha256": "60e8eae52af8f9081e8319561191b8fa9c46e862fb270a9bab61264c71fca6da",
+          "version": "v9.24.1"
         },
         {
           "importpath": "github.com/rickar/props",
@@ -5384,6 +5389,11 @@
           "version": "v0.0.0-20231121144256-b99613f794b6"
         },
         {
+          "importpath": "golang.org/x/exp/typeparams",
+          "sha256": "9063625b1bca45408240bdb14793b678ded64c36f9e482870988946bd1092ec4",
+          "version": "v0.0.0-20261011100332-faecfb24eb49"
+        },
+        {
           "importpath": "golang.org/x/lint",
           "sha256": "4be743c2c22d63cc685d604114b0ab9312ab1f1c35266441e503317b78b7cf50",
           "version": "v0.0.0-20241112194109-818c5a804067"
@@ -8302,6 +8312,11 @@
           "importpath": "github.com/jsimonetti/rtnetlink",
           "sha256": "b22bb97c9b0804a70a710325cebdc5f1adc21d122c3e090472dda2cbb7f76ee1",
           "version": "v0.0.0-20200117123717-f846d4f6c1f4"
+        },
+        {
+          "importpath": "github.com/jsimonetti/rtnetlink/v2",
+          "sha256": "3a588463073b7f11ddc06a53b837fd511bf9c37cda5db53d4947385db23b4c78",
+          "version": "v2.2.0"
         },
         {
           "importpath": "github.com/keybase/go-keychain",
