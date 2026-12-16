@@ -531,7 +531,7 @@ func TestCloudRunJobsSpanModifier_UpdateJobSpan_NilJobSpan(t *testing.T) {
 
 // Run with -race: the job span is read and upgraded by ModifySpan on the trace
 // agent workers while the final update is applied.
-func TestCloudRunJobsSpanModifier_UpdateJobSpan_ConcurrentWithModifySpan(t *testing.T) {
+func TestCloudRunJobsSpanModifier_UpdateJobSpan_ConcurrentWithModifySpan(_ *testing.T) {
 	jobSpan := InitSpan("gcp.run.job", "gcp.run.job.task", "my-job", "", time.Now().UnixNano(), map[string]string{})
 	modifier := NewCloudRunJobsSpanModifier(jobSpan)
 
