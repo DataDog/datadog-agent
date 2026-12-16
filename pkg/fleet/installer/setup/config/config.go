@@ -176,8 +176,10 @@ type DatadogConfigInstaller struct {
 
 // DatadogConfigInstallerRegistry represents the configuration for the installer registry
 type DatadogConfigInstallerRegistry struct {
-	URL  string `yaml:"url,omitempty"`
-	Auth string `yaml:"auth,omitempty"`
+	URL      string `yaml:"url,omitempty"`
+	Auth     string `yaml:"auth,omitempty"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
 // IntegrationConfig represents the configuration for an integration under conf.d/
