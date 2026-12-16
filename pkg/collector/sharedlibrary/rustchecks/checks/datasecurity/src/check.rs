@@ -177,6 +177,33 @@ scan_data:
 "#;
 
     #[test]
+    fn invalid_sub_task_config() {
+        let instance = INSTANCE.replace("timeout_seconds: 5", "timeout_seconds: 0")
+            + "  - sub_task_id: sub-2\n";
+
+        let aggregator = AggregatorStub::new();
+        let err = check(&aggregator.agent_check("{}", &instance)).expect_err("check should fail");
+
+        let reason =
+            "failed to read scan_data from instance config: timeout_seconds must be greater than 0";
+        assert_eq!(err.to_string(), reason);
+        let failures: Vec<_> = aggregator
+            .event_platform_events()
+            .iter()
+            .map(|e| {
+                let payload = SdsResultPayload::decode(e.raw_event.as_slice()).unwrap();
+                let m = payload.scan_results[0]
+                    .scan_metadata
+                    .clone()
+                    .and_then(|m| m.scan_task_metadata)
+                    .unwrap();
+                (m.task_id, m.sub_task_id, m.status, m.failure_reason)
+            })
+            .collect();
+        assert_eq!(failures, []);
+    }
+
+    #[test]
     fn scans_data_and_emits_sds_result() {
         // The mock engine returns this in place of a real query: two scanned
         // columns, `email` (which matches) and `name` (which does not).
