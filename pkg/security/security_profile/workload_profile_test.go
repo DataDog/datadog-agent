@@ -1419,15 +1419,6 @@ func TestWorkloadProfile_DumpCarriesHeader(t *testing.T) {
 		assert.NotContains(t, ddtags, map[string]string{wpTag1: "env:dev", wpTag2: "env:prod"}[tag])
 	}
 
-	// a profile persisted before its versions recorded their syscalls still carries the ones of its syscall nodes
-	wpInsert(t, m, wpSyscalls(wpTag1, base.Add(3*time.Minute), model.SysOpenat))
-	header := wpHeader(t, p, wpTag1)
-	p.Lock()
-	header.Syscalls = nil
-	p.Unlock()
-	handler.dumps = nil
-	m.persistAllProfiles()
-	assert.Equal(t, []uint32{uint32(model.SysOpenat)}, handler.byTag()[wpTag1].dump.GetSyscalls(), "the dump carries the syscalls of the syscall nodes of its tag")
 }
 
 // Splitting the security profile into dumps doesn't change it: the next tick sees the same tree.

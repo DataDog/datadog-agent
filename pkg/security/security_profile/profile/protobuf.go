@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
@@ -272,8 +273,7 @@ func profileToSecDumpProto(p *Profile) *adprotov1.SecDump {
 // profileToSecDumpProtoForImageTag converts the profile of one image tag of a Profile to a SecDump protobuf object.
 // The dump carries the header of the image tag: the service of its workloads, its tags, its first and last seen as
 // the start and end of the dump, and its syscalls.
-// syscallsByImageTagID is the result of syscallsByImageTagIDLocked, computed once for all the image tags.
-func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, syscallsByImageTagID map[uint64][]uint32) *adprotov1.SecDump {
+func profileToSecDumpProtoForImageTag(p *Profile, imageTag string) *adprotov1.SecDump {
 	if p == nil {
 		return nil
 	}
@@ -285,7 +285,7 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, syscallsByIma
 		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
 		metadata.End = time.Unix(0, int64(ctx.LastEditNano))
 		tags = slices.Clone(ctx.Tags)
-		syscalls = slices.Clone(p.versionSyscallsLocked(imageTag, ctx, syscallsByImageTagID))
+		syscalls = slices.Clone(ctx.Syscalls)
 	}
 
 	pad := adprotov1.SecDumpFromVTPool()
@@ -303,26 +303,6 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, syscallsByIma
 	}
 
 	return pad
-}
-
-// versionSyscallsLocked returns the syscalls of a version. They only grow: the ones of its syscall nodes are
-// recorded on insertion, and the union with the syscall nodes of the tree also covers the profiles persisted before
-// the recording.
-// syscallsByImageTagID is the result of ActivityTree.SyscallsByImageTagID, computed once for all the versions.
-func (p *Profile) versionSyscallsLocked(imageTag string, ctx *VersionContext, syscallsByImageTagID map[uint64][]uint32) []uint32 {
-	if !p.observedRollups {
-		return ctx.Syscalls
-	}
-	return sortedUnion(ctx.Syscalls, syscallsByImageTagID[p.ActivityTree.GetImageTagID(imageTag)])
-}
-
-// syscallsByImageTagIDLocked returns the syscalls of the syscall nodes of the tree per image tag, for the profiles
-// whose versions follow their nodes.
-func (p *Profile) syscallsByImageTagIDLocked() map[uint64][]uint32 {
-	if !p.observedRollups {
-		return nil
-	}
-	return p.ActivityTree.SyscallsByImageTagID()
 }
 
 // secDumpProtoToProfile converts a SecDump protobuf object to a Profile
@@ -347,8 +327,8 @@ func secDumpProtoToProfile(p *Profile, ad *adprotov1.SecDump) {
 
 // encodeSecDumpProtobufForImageTagLocked encodes the profile of one image tag of a Profile to its SecDump protobuf
 // binary representation. The caller holds p's lock, and synced the tree.
-func (p *Profile) encodeSecDumpProtobufForImageTagLocked(imageTag string, syscallsByImageTagID map[uint64][]uint32) (*bytes.Buffer, error) {
-	pad := profileToSecDumpProtoForImageTag(p, imageTag, syscallsByImageTagID)
+func (p *Profile) encodeSecDumpProtobufForImageTagLocked(imageTag string) (*bytes.Buffer, error) {
+	pad := profileToSecDumpProtoForImageTag(p, imageTag)
 	defer pad.ReturnToVTPool()
 
 	raw, err := pad.MarshalVT()
@@ -442,13 +422,13 @@ func profileToSecurityProfileProto(p *Profile) (*adprotov1.SecurityProfile, erro
 	if p.ActivityTree != nil {
 		p.ActivityTree.SyncLastSeen()
 	}
-	return profileToSecurityProfileProtoForImageTag(p, "", p.syscallsByImageTagIDLocked())
+	return profileToSecurityProfileProtoForImageTag(p, "")
 }
 
 // profileToSecurityProfileProtoForImageTag creates a protobuf SecurityProfile object holding the nodes and the
 // profile context of one image tag of the given Profile, or of all of them when imageTag is empty. The caller synced
-// the tree, and computed syscallsByImageTagID with syscallsByImageTagIDLocked.
-func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string, syscallsByImageTagID map[uint64][]uint32) (*adprotov1.SecurityProfile, error) {
+// the tree.
+func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string) (*adprotov1.SecurityProfile, error) {
 	if p == nil {
 		return nil, errors.New("imput == nil")
 	}
@@ -478,7 +458,7 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string, sysca
 		if imageTag != "" && key != imageTag {
 			continue
 		}
-		syscalls := p.versionSyscallsLocked(key, ctx, syscallsByImageTagID)
+		syscalls := ctx.Syscalls
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
@@ -610,13 +590,4 @@ func (p *Profile) DecodeSecurityProfileProtobuf(reader io.Reader) error {
 	protoToSecurityProfile(p, inter)
 
 	return nil
-}
-
-// sortedUnion returns the sorted union of two lists of syscalls, each syscall once
-func sortedUnion(a, b []uint32) []uint32 {
-	out := make([]uint32, 0, len(a)+len(b))
-	out = append(out, a...)
-	out = append(out, b...)
-	slices.Sort(out)
-	return slices.Compact(out)
 }

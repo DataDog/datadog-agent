@@ -72,9 +72,12 @@ func newTestManagerV2WithLocalStorage(t *testing.T) (*ManagerV2, string) {
 func newTestProfileWithNodes(name string, nodeCount int) *profile.Profile {
 	p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
 	p.Metadata = mtdt.Metadata{Name: name}
+	imageTagID := p.ActivityTree.GetOrInsertImageTag("v1")
 	for i := 0; i < nodeCount; i++ {
+		nodeBase := activity_tree.NewNodeBase()
+		nodeBase.AppendImageTagID(imageTagID, time.Now())
 		p.ActivityTree.ProcessNodes = append(p.ActivityTree.ProcessNodes, &activity_tree.ProcessNode{
-			NodeBase: activity_tree.NewNodeBase(),
+			NodeBase: nodeBase,
 			Process: activity_tree.ProcessInfo{
 				FileEvent: model.FileEvent{
 					PathnameStr: "/usr/bin/proc",
