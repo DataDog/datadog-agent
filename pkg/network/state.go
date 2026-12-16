@@ -7,6 +7,7 @@ package network
 
 import (
 	"fmt"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -1147,6 +1148,19 @@ func (a *connectionAggregator) canAggregateTLSTags(t1, t2 tls.Tags) bool {
 	return t1.IsEmpty() || t2.IsEmpty() || t1 == t2
 }
 
+// canAggregatePreexistingTLS keeps a TLS connection whose handshake was not observed apart from one whose
+// handshake was, so the aggregated connection keeps the tls.preexisting tag of the first.
+func (a *connectionAggregator) canAggregatePreexistingTLS(c1, c2 *ConnectionStats) bool {
+	// the tag is not emitted on Windows, where TCPEstablished does not mean the handshake was observed
+	if runtime.GOOS == "windows" || c1.Type != TCP {
+		return true
+	}
+	if (c1.Monotonic.TCPEstablished == 0) == (c2.Monotonic.TCPEstablished == 0) {
+		return true
+	}
+	return c1.ProtocolStack.Encryption != protocols.TLS && c2.ProtocolStack.Encryption != protocols.TLS
+}
+
 func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.QueryType]dns.Stats {
 	key, isDNS := DNSKey(c, a.dnsMonitoringPorts)
 	if !isDNS {
@@ -1172,6 +1186,7 @@ func (a *connectionAggregator) dns(c *ConnectionStats) map[dns.Hostname]map[dns.
 //   - the other connection's protocol stack is unknown
 //   - the other connection's protocol stack is not unknown AND equal
 //   - the TLS tags of either connection are empty OR equal
+//   - both or neither TCP connections were seen established, unless neither is TLS
 func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	key, sportRolledUp, dportRolledUp := a.key(c)
 
@@ -1194,7 +1209,8 @@ func (a *connectionAggregator) Aggregate(c *ConnectionStats) bool {
 	for _, aggrConn := range aggrConns {
 		if !a.canAggregateIPTranslation(aggrConn.IPTranslation, c.IPTranslation, sportRolledUp, dportRolledUp) ||
 			!a.canAggregateProtocolStack(aggrConn.ProtocolStack, c.ProtocolStack) ||
-			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) {
+			!a.canAggregateTLSTags(aggrConn.TLSTags, c.TLSTags) ||
+			!a.canAggregatePreexistingTLS(aggrConn.ConnectionStats, c) {
 			continue
 		}
 
