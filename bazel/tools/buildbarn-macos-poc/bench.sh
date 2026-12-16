@@ -92,7 +92,12 @@ IFS=',' read -r -a MODES <<< "$MODES_CSV"
 IFS=',' read -r -a SCENARIOS <<< "$SCENARIOS_CSV"
 
 SAMPLER_PID=""
+CLEANUP_DONE=0
 cleanup() {
+  if [[ "${CLEANUP_DONE:-0}" -eq 1 ]]; then
+    return 0
+  fi
+  CLEANUP_DONE=1
   if [[ -n "$SAMPLER_PID" ]]; then
     kill "$SAMPLER_PID" 2>/dev/null || true
     wait "$SAMPLER_PID" 2>/dev/null || true
@@ -100,7 +105,9 @@ cleanup() {
   DD_BAZEL_REMOTE_CACHE=off bazel --output_base="$OUTPUT_BASE" --max_idle_secs=5 shutdown >/dev/null 2>&1 || true
   env -u SANDBOX "$STACK_SH" stop --work-dir "$WORK_DIR" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 start_cpu_rss_sampler() {
   local csv_out="$1"
@@ -111,11 +118,15 @@ start_cpu_rss_sampler() {
       ts=$(date +%s)
       ps -axo pcpu=,rss=,comm= | awk -v ts="$ts" '
         {
-          cmd = $3
+          pcpu = $1
+          rss_val = $2
+          cmd = $0
+          sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+/, "", cmd)
+          sub(/[[:space:]]+$/, "", cmd)
           sub(".*/", "", cmd)
           if (cmd == "kernel_task" || cmd == "bb_worker" || cmd == "bb_runner" || cmd == "bb_storage") {
-            cpu[cmd] += $1
-            rss[cmd] += $2
+            cpu[cmd] += pcpu
+            rss[cmd] += rss_val
           }
         }
         END {

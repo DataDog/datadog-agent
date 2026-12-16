@@ -19,8 +19,11 @@ MODE="${MODE:-native-4dir}"
 SLOTS="${SLOTS:-4}"
 SANDBOX_EXPLICIT="${SANDBOX+1}"
 SANDBOX="${SANDBOX:-}"
+ENABLE_FALLBACK_EXPLICIT="${ENABLE_FALLBACK+1}"
 ENABLE_FALLBACK="${ENABLE_FALLBACK:-0}"
+FALLBACK_AC_EXPLICIT="${FALLBACK_AC+1}"
 FALLBACK_AC="${FALLBACK_AC:-0}"
+UPSTREAM_FRONTEND_EXPLICIT="${UPSTREAM_FRONTEND+1}"
 UPSTREAM_FRONTEND="${UPSTREAM_FRONTEND:-buildbarn-frontend-datadog-agent.us1.ddbuild.io:443}"
 RUNNER_UID_BASE="${RUNNER_UID_BASE:-}"
 RUNNER_GID="${RUNNER_GID:-}"
@@ -82,14 +85,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     --enable-fallback)
       ENABLE_FALLBACK=1
+      ENABLE_FALLBACK_EXPLICIT=1
       shift
       ;;
     --fallback-ac)
       FALLBACK_AC=1
+      FALLBACK_AC_EXPLICIT=1
       shift
       ;;
     --upstream)
       UPSTREAM_FRONTEND="$2"
+      UPSTREAM_FRONTEND_EXPLICIT=1
       shift 2
       ;;
     -h|--help)
@@ -575,6 +581,7 @@ unmount_stale_builds() {
 
 stop_pidfile() {
   local pf="$1"
+  local max_tenths="${2:-40}"
   [[ -f "$pf" ]] || return 0
   local pid name
   IFS= read -r pid <"$pf" || true
@@ -590,7 +597,7 @@ stop_pidfile() {
 
   kill -TERM "$pid" 2>/dev/null || true
   local i
-  for ((i = 0; i < 40; i++)); do
+  for ((i = 0; i < max_tenths; i++)); do
     if ! is_pid_alive "$pid"; then
       break
     fi
@@ -603,11 +610,72 @@ stop_pidfile() {
   rm -f "$pf"
 }
 
+require_grpcurl() {
+  if ! command -v grpcurl >/dev/null 2>&1; then
+    >&2 echo "Error: 'grpcurl' is not installed or not on PATH (required for bb_scheduler worker registration and preflight-fallback). Install with: brew install grpcurl"
+    return 1
+  fi
+}
+
+# Fail closed before launching a TCP-listening daemon if any of its loopback ports are already occupied.
+assert_tcp_ports_free() {
+  local name="$1"
+  shift
+  local port lsof_out
+  for port in "$@"; do
+    lsof_out=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+    if [[ -n "$lsof_out" ]]; then
+      >&2 echo "Error: cannot start $name; TCP port $port is already occupied:"
+      >&2 echo "$lsof_out"
+      return 1
+    fi
+    # Catch listeners owned by another UID (invisible to unprivileged lsof) via a loopback connect probe.
+    if python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(0.2)
+try:
+    sys.exit(0 if s.connect_ex(("127.0.0.1", int(sys.argv[1]))) == 0 else 1)
+finally:
+    s.close()
+' "$port"; then
+      >&2 echo "Error: cannot start $name; TCP port 127.0.0.1:$port is already accepting connections (listener owned by another user)."
+      return 1
+    fi
+  done
+}
+
 wait_http() {
   local name="$1" url="$2" pidfile="$3" timeout_secs="${4:-30}"
+  local port=""
+  port=$(python3 -c '
+from urllib.parse import urlparse
+import sys
+p = urlparse(sys.argv[1]).port
+print(p if p else "")
+' "$url")
   local deadline=$((SECONDS + timeout_secs))
   while (( SECONDS < deadline )); do
     if curl -fsS --max-time 1 "$url" >/dev/null 2>&1; then
+      if [[ ! -f "$pidfile" ]] || ! pidfile_matches_process "$pidfile"; then
+        >&2 echo "Error: $url responded, but $name pidfile ($pidfile) does not match a live expected process (stale listener?)."
+        return 1
+      fi
+      local pid="" listener_pids="" matched=0 lp
+      IFS= read -r pid <"$pidfile" || true
+      if [[ -n "$port" ]]; then
+        listener_pids=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p' || true)
+        for lp in $listener_pids; do
+          if [[ "$lp" == "$pid" ]]; then
+            matched=1
+            break
+          fi
+        done
+        if [[ "$matched" -ne 1 ]]; then
+          >&2 echo "Error: $url responded, but TCP port $port is not owned by $name pid $pid (listeners: ${listener_pids:-none/foreign-uid})."
+          return 1
+        fi
+      fi
       return 0
     fi
     if [[ -f "$pidfile" ]]; then
@@ -645,7 +713,11 @@ wait_socket() {
 }
 
 # Writes Authorization header atomically via stdin so tokens never appear on any CLI argv.
+# bb_storage's addMetadataJmespathExpression.files reloads this file every 60s
+# (github.com/buildbarn/bb-storage/pkg/jmespath/expression.go) and retains the
+# previous value if a reload fails, so atomic os.replace updates live without restart.
 refresh_auth_header() {
+  local target="${1:-$AUTH_DIR/authorization}"
   validate_trusted_upstream
   local helper="$REPO_ROOT/bazel/tools/credential-helper"
   if [[ ! -x "$helper" ]]; then
@@ -676,7 +748,7 @@ except Exception:
     if os.path.exists(tmp):
         os.unlink(tmp)
     raise
-' "$AUTH_DIR/authorization"
+' "$target"
 }
 
 start_token_refresher() {
@@ -684,7 +756,11 @@ start_token_refresher() {
   (
     while true; do
       sleep 1800
-      refresh_auth_header || true
+      if ! refresh_auth_header; then
+        printf '[%s] Warning: auth token refresh failed; bb_storage will keep the previous token until a future refresh succeeds (reloaded every 60s).
+' \
+          "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
+      fi
     done
   ) >"$LOG_DIR/token-refresher.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/token-refresher.pid" "$!" "stack.sh"
@@ -777,6 +853,8 @@ denied_subpaths = [
     os.path.join(home_dir, ".ssh"),
     os.path.join(home_dir, ".aws"),
     os.path.join(home_dir, ".config", "gh"),
+    os.path.join(home_dir, ".config", "gcloud"),
+    os.path.join(home_dir, ".docker"),
     os.path.join(home_dir, ".kube"),
     os.path.join(home_dir, ".gnupg"),
     os.path.join(home_dir, "Library", "Keychains"),
@@ -784,6 +862,10 @@ denied_subpaths = [
 denied_literals = [
     *sibling_socks,
     os.path.join(home_dir, ".netrc"),
+    os.path.join(home_dir, ".vault-token"),
+    os.path.join(home_dir, ".git-credentials"),
+    os.path.join(home_dir, ".npmrc"),
+    os.path.join(home_dir, ".pypirc"),
 ]
 
 unix_deny_clauses = []
@@ -792,11 +874,12 @@ for v in path_variants(nfs_sock_dir):
     if ("subpath", v) not in seen_unix:
         seen_unix.add(("subpath", v))
         unix_deny_clauses.append(f'  (remote unix-socket (subpath "{sb_escape(v)}"))')
-for s in sibling_socks:
+for s in [*sibling_socks, os.path.join(home_dir, ".docker", "run", "docker.sock")]:
     for v in path_variants(s):
         if ("literal", v) not in seen_unix:
             seen_unix.add(("literal", v))
             unix_deny_clauses.append(f'  (remote unix-socket (literal "{sb_escape(v)}"))')
+unix_deny_clauses.append('  (remote unix-socket (regex #"^/(private/)?tmp/com\\.apple\\.launchd\\.[^/]+/"))')
 
 lines = [
     "(version 1)",
@@ -806,11 +889,13 @@ lines = [
     "; 1. Default-deny filesystem writes; allowlist only slot build/tmp dirs, own socket, and safe devices.",
     "(deny file-write*)",
     "(allow file-write*",
-    emit_filters("subpath", [build_dir, runner_tmp]),
+    emit_filters("subpath", [build_dir, runner_tmp, "/dev/fd"]),
     emit_filters("literal", [
         sock,
         "/dev/null",
         "/dev/zero",
+        "/dev/stdout",
+        "/dev/stderr",
         "/dev/dtracehelper",
         "/dev/tty",
         "/dev/urandom",
@@ -968,6 +1053,7 @@ start_runners_and_worker() {
     local runner_tmp="$WORK_DIR/worker/tmp-$i"
     prepare_slot_tmp_dir "$WORK_DIR/worker" "tmp-$i" "$uid_val" "$gid_val"
 
+    assert_tcp_ports_free "bb_runner-$i" "$metrics_port"
     sb_profile="$RUN_DIR/sandbox-slot-$i.sb"
     local -a runner_cmd=("$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet")
     if [[ "$SANDBOX" == "1" ]]; then
@@ -976,14 +1062,17 @@ start_runners_and_worker() {
     else
       rm -f "$sb_profile"
     fi
-    TMPDIR="$runner_tmp" \
+    nohup /usr/bin/env -i \
+      PATH=/usr/bin:/bin \
+      HOME="$HOME" \
+      TMPDIR="$runner_tmp" \
       BB_RUNNER_SLOT="$i" \
       BB_RUNNER_BUILD_DIR="$build_dir" \
       BB_RUNNER_SOCKET="$sock" \
       BB_RUNNER_METRICS_PORT="$metrics_port" \
       BB_RUNNER_UID="$uid_val" \
       BB_RUNNER_GID="$gid_val" \
-      nohup "${runner_cmd[@]}" \
+      "${runner_cmd[@]}" \
       >"$LOG_DIR/bb_runner-$i.log" 2>&1 9>&- &
     write_pidfile "$RUN_DIR/bb_runner-$i.pid" "$!" "$BIN_DIR/bb_runner $CONFIG_DIR/runner.jsonnet"
   done
@@ -993,11 +1082,16 @@ start_runners_and_worker() {
     wait_http "bb_runner-$i" "http://127.0.0.1:$((9990 + i))/metrics" "$RUN_DIR/bb_runner-$i.pid" 15
   done
 
-  BB_WORK_DIR="$WORK_DIR" \
+  assert_tcp_ports_free "bb_worker" 9986
+  nohup /usr/bin/env -i \
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+    HOME="$HOME" \
+    TMPDIR="$RUN_DIR" \
+    BB_WORK_DIR="$WORK_DIR" \
     BB_MODE="$MODE" \
     BB_SLOTS="$SLOTS" \
     BB_SOCKET_DIR="$SOCKET_DIR" \
-    nohup "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet" \
+    "$BIN_DIR/bb_worker" "$CONFIG_DIR/worker.jsonnet" \
     >"$LOG_DIR/bb_worker.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_worker.pid" "$!" "$BIN_DIR/bb_worker $CONFIG_DIR/worker.jsonnet"
   wait_http "bb_worker" "http://127.0.0.1:9986/metrics" "$RUN_DIR/bb_worker.pid" 30
@@ -1023,6 +1117,7 @@ start_runners_and_worker() {
     done
   fi
 
+  require_grpcurl
   # Fail closed until all expected workerId slots/threads register on bb_scheduler.
   local deadline=$((SECONDS + 20))
   local expected_distinct_slots="$n"
@@ -1070,8 +1165,8 @@ print(f"{status} workers={len(workers)} expected_slots={exp_s} seen_slots={seen_
 
 stop_worker_and_scheduler() {
   local rc=0
-  # Stop bb_worker first so in-process NFSv4 servers cleanly unmount.
-  stop_pidfile "$RUN_DIR/bb_worker.pid"
+  # Stop bb_worker first with a 15s grace window so all 4 NFSv4 mounts unmount cleanly.
+  stop_pidfile "$RUN_DIR/bb_worker.pid" 150
   local pf
   for pf in "$RUN_DIR"/bb_runner-*.pid; do
     [[ -f "$pf" ]] || continue
@@ -1138,6 +1233,8 @@ _start_stack_locked() {
     fi
   done
 
+  require_grpcurl
+
   if [[ "$ENABLE_FALLBACK" == "1" ]]; then
     validate_trusted_upstream
   fi
@@ -1168,15 +1265,37 @@ _start_stack_locked() {
     start_token_refresher
   fi
 
-  BB_WORK_DIR="$WORK_DIR"     BB_ENABLE_FALLBACK="$ENABLE_FALLBACK"     BB_FALLBACK_AC="$FALLBACK_AC"     BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND"     nohup "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet"     >"$LOG_DIR/bb_storage.log" 2>&1 9>&- &
+  assert_tcp_ports_free "bb_storage" 8981 9981
+  nohup /usr/bin/env -i \
+    PATH=/usr/bin:/bin \
+    HOME="$HOME" \
+    TMPDIR="$RUN_DIR" \
+    BB_WORK_DIR="$WORK_DIR" \
+    BB_ENABLE_FALLBACK="$ENABLE_FALLBACK" \
+    BB_FALLBACK_AC="$FALLBACK_AC" \
+    BB_UPSTREAM_FRONTEND="$UPSTREAM_FRONTEND" \
+    "$BIN_DIR/bb_storage" "$CONFIG_DIR/storage.jsonnet" \
+    >"$LOG_DIR/bb_storage.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_storage.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/storage.jsonnet"
   wait_http "bb_storage" "http://127.0.0.1:9981/metrics" "$RUN_DIR/bb_storage.pid" 30
 
-  nohup "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
+  assert_tcp_ports_free "bb_scheduler" 7982 8982 8983 8984 9982
+  nohup /usr/bin/env -i \
+    PATH=/usr/bin:/bin \
+    HOME="$HOME" \
+    TMPDIR="$RUN_DIR" \
+    "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet" \
+    >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
-  nohup "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet"     >"$LOG_DIR/bb_frontend.log" 2>&1 9>&- &
+  assert_tcp_ports_free "bb_frontend" 8980 9980
+  nohup /usr/bin/env -i \
+    PATH=/usr/bin:/bin \
+    HOME="$HOME" \
+    TMPDIR="$RUN_DIR" \
+    "$BIN_DIR/bb_storage" "$CONFIG_DIR/frontend.jsonnet" \
+    >"$LOG_DIR/bb_frontend.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_frontend.pid" "$!" "$BIN_DIR/bb_storage $CONFIG_DIR/frontend.jsonnet"
   wait_http "bb_frontend" "http://127.0.0.1:9980/metrics" "$RUN_DIR/bb_frontend.pid" 30
 
@@ -1214,11 +1333,47 @@ cmd_start() {
 cmd_reset_worker() {
   validate_owned_dir "$WORK_DIR"
   acquire_socket_owner
-  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid"     || [[ ! -f "$RUN_DIR/bb_frontend.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_frontend.pid"; then
+  if [[ ! -f "$RUN_DIR/bb_storage.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_storage.pid" \
+    || [[ ! -f "$RUN_DIR/bb_frontend.pid" ]] || ! pidfile_matches_process "$RUN_DIR/bb_frontend.pid"; then
     echo "bb_storage or bb_frontend not running; performing full start..."
     _start_stack_locked
     return
   fi
+
+  # Preserve live bb_storage fallback settings recorded in state.env and fail closed on conflicting flags.
+  if [[ -f "$RUN_DIR/state.env" ]]; then
+    local st_enable_fallback="" st_fallback_ac="" st_upstream="" key val
+    while IFS='=' read -r key val; do
+      case "$key" in
+        ENABLE_FALLBACK) st_enable_fallback="$val" ;;
+        FALLBACK_AC) st_fallback_ac="$val" ;;
+        UPSTREAM_FRONTEND) st_upstream="$val" ;;
+      esac
+    done <"$RUN_DIR/state.env"
+    if [[ -n "$st_enable_fallback" ]]; then
+      if [[ -n "$ENABLE_FALLBACK_EXPLICIT" && "$ENABLE_FALLBACK" != "$st_enable_fallback" ]]; then
+        >&2 echo "Error: reset-worker keeps live bb_storage running (ENABLE_FALLBACK=$st_enable_fallback), which conflicts with requested ENABLE_FALLBACK=$ENABLE_FALLBACK. Run '$0 start' to change fallback settings."
+        return 2
+      fi
+      ENABLE_FALLBACK="$st_enable_fallback"
+    fi
+    if [[ -n "$st_fallback_ac" ]]; then
+      if [[ -n "$FALLBACK_AC_EXPLICIT" && "$FALLBACK_AC" != "$st_fallback_ac" ]]; then
+        >&2 echo "Error: reset-worker keeps live bb_storage running (FALLBACK_AC=$st_fallback_ac), which conflicts with requested FALLBACK_AC=$FALLBACK_AC. Run '$0 start' to change fallback settings."
+        return 2
+      fi
+      FALLBACK_AC="$st_fallback_ac"
+    fi
+    if [[ -n "$st_upstream" ]]; then
+      if [[ -n "$UPSTREAM_FRONTEND_EXPLICIT" && "$UPSTREAM_FRONTEND" != "$st_upstream" ]]; then
+        >&2 echo "Error: reset-worker keeps live bb_storage running (UPSTREAM_FRONTEND=$st_upstream), which conflicts with requested UPSTREAM_FRONTEND=$UPSTREAM_FRONTEND. Run '$0 start' to change upstream settings."
+        return 2
+      fi
+      UPSTREAM_FRONTEND="$st_upstream"
+    fi
+  fi
+
+  require_grpcurl
 
   # Invalidate stale state immediately so a partial/failed reset never looks healthy.
   rm -f "$RUN_DIR/state.env"
@@ -1258,7 +1413,13 @@ cmd_reset_worker() {
   fi
   mkdir -p "$WORK_DIR/worker/cas/persistent_state"
 
-  nohup "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet"     >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
+  assert_tcp_ports_free "bb_scheduler" 7982 8982 8983 8984 9982
+  nohup /usr/bin/env -i \
+    PATH=/usr/bin:/bin \
+    HOME="$HOME" \
+    TMPDIR="$RUN_DIR" \
+    "$BIN_DIR/bb_scheduler" "$CONFIG_DIR/scheduler.jsonnet" \
+    >"$LOG_DIR/bb_scheduler.log" 2>&1 9>&- &
   write_pidfile "$RUN_DIR/bb_scheduler.pid" "$!" "$BIN_DIR/bb_scheduler $CONFIG_DIR/scheduler.jsonnet"
   wait_http "bb_scheduler" "http://127.0.0.1:9982/metrics" "$RUN_DIR/bb_scheduler.pid" 30
 
@@ -1322,23 +1483,46 @@ cmd_verify_isolation() {
     >&2 echo "Error: running stack has SANDBOX=${st_sandbox:-0} (mode=$st_mode); Seatbelt isolation is active on nfsv4.* without --no-sandbox."
     return 1
   fi
-  if [[ ! -f "$sb_profile" ]]; then
-    >&2 echo "Error: missing Seatbelt profile $sb_profile."
+  if ! [[ "$st_slots" =~ ^[1-4]$ ]]; then
+    >&2 echo "Error: invalid SLOTS='$st_slots' in $state_file."
     return 1
   fi
-  local svc
-  for svc in bb_frontend bb_worker bb_runner-0; do
+  local expected_runners="$st_slots"
+  if [[ "$st_mode" == "native-1dir" ]]; then
+    expected_runners=1
+  fi
+
+  local svc i rpid runner_pids=""
+  for svc in bb_frontend bb_worker; do
     if ! pidfile_matches_process "$RUN_DIR/$svc.pid"; then
       >&2 echo "Error: $svc is not running under $WORK_DIR."
       return 1
     fi
   done
+  for ((i = 0; i < expected_runners; i++)); do
+    if [[ ! -f "$RUN_DIR/sandbox-slot-$i.sb" ]]; then
+      >&2 echo "Error: missing Seatbelt profile $RUN_DIR/sandbox-slot-$i.sb."
+      return 1
+    fi
+    if ! pidfile_matches_process "$RUN_DIR/bb_runner-$i.pid"; then
+      >&2 echo "Error: bb_runner-$i is not running under $WORK_DIR."
+      return 1
+    fi
+    IFS= read -r rpid <"$RUN_DIR/bb_runner-$i.pid" || true
+    if [[ -n "$runner_pids" ]]; then
+      runner_pids="$runner_pids,$rpid"
+    else
+      runner_pids="$rpid"
+    fi
+  done
   local worker_pid
   IFS= read -r worker_pid <"$RUN_DIR/bb_worker.pid" || true
 
-  echo "Verifying slot-0 isolation ($sb_profile, mode=$st_mode, slots=$st_slots, uid_base=${st_uid_base:-none})..."
+  echo "Verifying live confinement for all $expected_runners runner slot(s) + slot-0 functional probes ($sb_profile, mode=$st_mode, slots=$st_slots, uid_base=${st_uid_base:-none})..."
 
-  python3 - "$sb_profile" "$st_mode" "$st_slots" "$st_uid_base" "$st_gid"     "$WORK_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" "$worker_pid" <<'PY'
+  python3 - "$sb_profile" "$st_mode" "$st_slots" "$st_uid_base" "$st_gid" \
+    "$WORK_DIR" "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" "$worker_pid" "$runner_pids" <<'PY'
+import ctypes
 import errno
 import os
 import re
@@ -1357,7 +1541,9 @@ import sys
     runner_sock_dir,
     nfs_sock_dir,
     worker_pid_str,
-) = sys.argv[1:10]
+    runner_pids_csv,
+) = sys.argv[1:11]
+runner_pids = [int(p) for p in runner_pids_csv.split(",") if p]
 MAX_ID = 2147483647
 if not re.fullmatch(r"[1-4]", st_slots_str):
     sys.stderr.write(f"Error: invalid SLOTS='{st_slots_str}' in state.env.\n")
@@ -1540,6 +1726,19 @@ except OSError as e:
     assert_denied(res, f"outbound TCP to {label} ({host}:{port})")
 
 
+# 0. Verify EVERY live bb_runner-<i> PID is actually Seatbelt-confined in the kernel.
+libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+libsystem.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+libsystem.sandbox_check.restype = ctypes.c_int
+for slot_idx, rpid in enumerate(runner_pids):
+    rc = libsystem.sandbox_check(rpid, None, 0)
+    if rc == 1:
+        ok(f"live bb_runner-{slot_idx} (pid={rpid}) is Seatbelt-confined (sandbox_check=1)")
+    elif rc == 0:
+        bad(f"live bb_runner-{slot_idx} (pid={rpid}) is NOT Seatbelt-confined (sandbox_check=0)")
+    else:
+        bad(f"sandbox_check failed for live bb_runner-{slot_idx} (pid={rpid}, rc={rc}, errno={ctypes.get_errno()})")
+
 # 1. Kernel-facing NFSv4 socket directory and socket permissions + denials.
 check_dir_mode(nfs_sock_dir, 0o700)
 check_read_denied(nfs_sock_dir, nfs_sock_dir)
@@ -1550,9 +1749,51 @@ if st_mode.startswith("nfsv4."):
         expected_mode=0o600,
     )
 
-# 2. Sensitive worker/auth state read denials.
+# 2. Sensitive worker/auth state and credential read denials.
 check_read_denied(os.path.join(work_dir, "auth"), os.path.join(work_dir, "auth"))
 check_read_denied(os.path.join(work_dir, "worker", "cas"), os.path.join(work_dir, "worker", "cas"))
+vault_token = os.path.join(os.path.expanduser("~"), ".vault-token")
+if os.path.exists(vault_token):
+    try:
+        with open(vault_token, "rb") as _vt:
+            _vt.read(1)
+    except OSError as exc:
+        bad(f"precheck failed: {vault_token} is not readable outside sandbox ({exc})")
+    else:
+        res = run_in_sandbox(
+            """
+import errno, sys
+try:
+    with open(sys.argv[1], "rb") as fh:
+        fh.read(1)
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
+""",
+            vault_token,
+        )
+        assert_denied(res, f"reading {vault_token}")
+else:
+    if f'(literal "{vault_token}")' not in profile_text and f'(literal "{os.path.realpath(vault_token)}")' not in profile_text:
+        bad(f"{vault_token} is missing from Seatbelt denylist in {sb_profile}")
+    else:
+        res = run_in_sandbox(
+            """
+import errno, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    sys.exit(0)
+except OSError as e:
+    print(errno.errorcode.get(e.errno, str(e.errno)))
+    sys.exit(42 if e.errno in (errno.EPERM, errno.EACCES) else 43)
+""",
+            vault_token,
+        )
+        if os.path.exists(vault_token):
+            os.unlink(vault_token)
+        assert_denied(res, "~/.vault-token (absent on host; profile denylist + create probe)")
 
 # 3. Sibling slot isolation when >= 2 slots.
 if st_mode != "native-1dir" and st_slots >= 2:
@@ -1641,7 +1882,20 @@ os.listdir(sys.argv[1])
     else:
         bad(f"sandbox blocked reading own slot-0 mount {build0} (rc={res.returncode}, err={res.stderr.strip()!r})")
 
-# 8. Positive check: writing inside slot-0's own tmp-0 succeeds.
+# 8. Positive check: writing inside slot-0's own tmp-0 and /dev/fd, /dev/stdout, /dev/stderr succeeds.
+res_dev = run_in_sandbox(
+    """
+import os, sys
+for p in ("/dev/stdout", "/dev/stderr", "/dev/fd/1", "/dev/fd/2"):
+    with open(p, "wb") as fh:
+        fh.write(b"")
+"""
+)
+if res_dev.returncode == 0:
+    ok("writing to /dev/stdout, /dev/stderr, and /dev/fd/{1,2} allowed")
+else:
+    bad(f"sandbox blocked writing to /dev/stdout|/dev/stderr|/dev/fd (rc={res_dev.returncode}, err={res_dev.stderr.strip()!r})")
+
 inside_probe = os.path.join(work_dir, "worker", "tmp-0", f".isolation-probe-{os.getpid()}")
 res = run_in_sandbox(
     """
@@ -1669,29 +1923,27 @@ PY
 }
 
 cmd_preflight_fallback() {
+  require_grpcurl
   validate_trusted_upstream
   ensure_dirs
-  local had_live_stack=0
-  if work_dir_has_live_processes "$WORK_DIR"; then
-    had_live_stack=1
-  fi
+  # Use an isolated temp file so preflight never overwrites or deletes a live stack's auth/authorization.
+  local preflight_token
+  preflight_token=$(umask 077 && mktemp "$AUTH_DIR/.preflight-authorization.XXXXXX")
   cleanup_preflight_auth() {
-    if [[ "$had_live_stack" -eq 0 ]]; then
-      rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
-    fi
+    rm -f "$preflight_token" "$preflight_token".tmp.*
   }
   trap cleanup_preflight_auth EXIT
   trap 'cleanup_preflight_auth; exit 130' INT
   trap 'cleanup_preflight_auth; exit 143' TERM
 
   echo "1. Checking credential helper ($REPO_ROOT/bazel/tools/credential-helper)..."
-  refresh_auth_header
-  echo "   OK: obtained Authorization header via credential-helper (stored mode 0600)"
+  refresh_auth_header "$preflight_token"
+  echo "   OK: obtained Authorization header via credential-helper (stored mode 0600 in isolated temp file)"
 
   echo "2. Checking REv2 GetCapabilities on $UPSTREAM_FRONTEND (instance=ci/datadog-agent)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization") \
+  BB_AUTH_HEADER=$(cat "$preflight_token") \
     grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
       -d '{"instance_name":"ci/datadog-agent"}' \
       "$UPSTREAM_FRONTEND" \
@@ -1700,7 +1952,7 @@ cmd_preflight_fallback() {
   echo "3. Checking authenticated FindMissingBlobs (read-only probe of empty blob SHA-256)..."
   # grpcurl -expand-headers expands BB_AUTH_HEADER internally so tokens stay off argv.
   # shellcheck disable=SC2016
-  BB_AUTH_HEADER=$(cat "$AUTH_DIR/authorization") \
+  BB_AUTH_HEADER=$(cat "$preflight_token") \
     grpcurl -connect-timeout 5 -max-time 15 -expand-headers -H 'authorization: ${BB_AUTH_HEADER}' \
       -d '{"instance_name":"ci/datadog-agent","blob_digests":[{"hash":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":"0"}]}' \
       "$UPSTREAM_FRONTEND" \
