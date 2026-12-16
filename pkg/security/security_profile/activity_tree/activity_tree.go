@@ -1687,7 +1687,8 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 
 // EvictUnusedNodesAt runs the eviction tick at now: once the tree is synced, the process cache refreshes the lineage of
 // the processes it still runs, as seen now, then every node evicts the image tags it last saw before the given timestamp. Returns
-// the number of process nodes evicted, and the image tags the process cache refreshed.
+// the number of process nodes evicted, and the image tags the process cache refreshed. The image tags that lose a seen
+// element are recorded as edited (Stats.TakeEditedImageTagIDs).
 func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, []string) {
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
@@ -1710,6 +1711,19 @@ func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInPro
 		for imageTagID := range refreshed {
 			refreshedImageTags = append(refreshedImageTags, imageTags[imageTagID])
 		}
+	}
+
+	// the image tags that lose a seen element, here or below a removed node: their dumps change
+	recordExpired := func(b *NodeBase) {
+		for _, imageTagID := range b.expiredImageTags(before) {
+			at.Stats.recordEditedImageTag(imageTagID)
+		}
+	}
+	for _, node := range at.ProcessNodes {
+		node.eachNodeBase(recordExpired)
+	}
+	if at.UnattributedActivity != nil {
+		at.UnattributedActivity.eachNodeBase(recordExpired)
 	}
 
 	totalEvicted := 0

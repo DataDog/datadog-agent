@@ -283,7 +283,7 @@ func profileToSecDumpProtoForImageTag(p *Profile, imageTag string, syscallsByIma
 	var syscalls []uint32
 	if ctx, ok := p.versionContexts[imageTag]; ok {
 		metadata.Start = time.Unix(0, int64(ctx.FirstSeenNano))
-		metadata.End = time.Unix(0, int64(ctx.LastSeenNano))
+		metadata.End = time.Unix(0, int64(ctx.LastEditNano))
 		tags = slices.Clone(ctx.Tags)
 		syscalls = slices.Clone(p.versionSyscallsLocked(imageTag, ctx, syscallsByImageTagID))
 	}
@@ -482,7 +482,7 @@ func profileToSecurityProfileProtoForImageTag(p *Profile, imageTag string, sysca
 
 		outCtx := &adprotov1.ProfileContext{
 			FirstSeen:      ctx.FirstSeenNano,
-			LastSeen:       ctx.LastSeenNano,
+			LastSeen:       ctx.LastEditNano,
 			EventTypeState: make(map[uint32]*adprotov1.EventTypeState),
 			Syscalls:       make([]uint32, len(syscalls)),
 			Tags:           make([]string, len(ctx.Tags)),
@@ -535,7 +535,7 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	for key, ctx := range input.ProfileContexts {
 		outCtx := &VersionContext{
 			FirstSeenNano:  ctx.FirstSeen,
-			LastSeenNano:   ctx.LastSeen,
+			LastEditNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
 			Tags:           make([]string, len(ctx.Tags)),

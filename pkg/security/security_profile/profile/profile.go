@@ -40,8 +40,11 @@ import (
 
 // VersionContext holds the context of one version (defined by its image tag)
 type VersionContext struct {
+	// FirstSeenNano is the first time a node of the version was seen
 	FirstSeenNano uint64
-	LastSeenNano  uint64
+	// LastEditNano is the last time the nodes of the version changed: an event of the version created or refreshed
+	// them, or a path-pattern merge or an eviction changed them. It is at least as recent as every node of the version
+	LastEditNano uint64
 
 	EventTypeState map[model.EventType]*EventTypeState
 
@@ -54,6 +57,9 @@ type VersionContext struct {
 	// sent is set once a send of the profile carried this version: in the default waiting period mode, the version
 	// reports anomalies from then on. It isn't persisted, a reloaded version waits for the next send.
 	sent bool
+	// lastSentEditNano is the last edit of the version that its last dump reached the backend with, see
+	// MarkImageTagDumpSent. It isn't persisted, a reloaded version sends its dump again.
+	lastSentEditNano uint64
 }
 
 // AddTags adds to the version context the tags it doesn't hold yet. Two values of the
@@ -375,14 +381,17 @@ type ImageTagDump struct {
 	ImageTag string
 	Header   ActivityDumpHeader
 	Data     *bytes.Buffer
+	// EditNano is the last edit of the version the dump was encoded at, see MarkImageTagDumpSent
+	EditNano uint64
 }
 
 // EncodeImageTagDumps encodes, in the given format, the activity dump of each image tag of the profile for which a
 // node was seen, sorted by image tag: the nodes of the image tag, each with the seen element of the image tag only,
 // and the header of the image tag. The dumps are encoded under one lock, so that they are consistent with each other
-// and with their header, even when an image tag is evicted at the same time. Returns the dumps encoded, and the
+// and with their header, even when an image tag is evicted at the same time. With onlyEdited, a version whose nodes
+// didn't change since its last dump reached the backend isn't encoded again. Returns the dumps encoded, and the
 // errors of the image tags that couldn't be.
-func (p *Profile) EncodeImageTagDumps(format config.StorageFormat) ([]ImageTagDump, error) {
+func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bool) ([]ImageTagDump, error) {
 	if format != config.Protobuf && format != config.Profile {
 		return nil, fmt.Errorf("couldn't encode the image tags of activity dump [%s] as [%s]: unsupported format", p.GetSelectorStr(), format)
 	}
@@ -393,9 +402,14 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat) ([]ImageTagDu
 	imageTags := make([]string, 0, len(p.versionContexts))
 	for imageTag, ctx := range p.versionContexts {
 		// a version without any node seen yet has no dump to send
-		if ctx.FirstSeenNano != 0 {
-			imageTags = append(imageTags, imageTag)
+		if ctx.FirstSeenNano == 0 {
+			continue
 		}
+		// nor a version whose last dump already carries its nodes
+		if onlyEdited && ctx.LastEditNano <= ctx.lastSentEditNano {
+			continue
+		}
+		imageTags = append(imageTags, imageTag)
 	}
 	if len(imageTags) == 0 {
 		return nil, nil
@@ -422,9 +436,20 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat) ([]ImageTagDu
 			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))
 			continue
 		}
-		dumps = append(dumps, ImageTagDump{ImageTag: imageTag, Header: p.dumpHeaderForImageTagLocked(imageTag), Data: data})
+		dumps = append(dumps, ImageTagDump{ImageTag: imageTag, Header: p.dumpHeaderForImageTagLocked(imageTag), Data: data, EditNano: p.versionContexts[imageTag].LastEditNano})
 	}
 	return dumps, errs
+}
+
+// MarkImageTagDumpSent records that the dump of the version, encoded at its last edit editNano, reached the backend:
+// the version isn't sent again until its nodes change.
+func (p *Profile) MarkImageTagDumpSent(imageTag string, editNano uint64) {
+	p.Lock()
+	defer p.Unlock()
+
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		ctx.lastSentEditNano = max(ctx.lastSentEditNano, editNano)
+	}
 }
 
 // dumpHeaderForImageTagLocked returns the header of the activity dump of one image tag: the service and the tags of
@@ -548,6 +573,8 @@ func (p *Profile) InsertLocked(event *model.Event, insertMissingProcesses bool, 
 			p.recordVersionSyscallsLocked(imageTag, event.Syscalls.Syscalls)
 		}
 	}
+	// a path-pattern merge of the insertion can change the nodes of other image tags
+	p.recordEditedVersionsLocked(time.Now())
 	return inserted, processNode, activityNodes, err
 }
 
@@ -970,7 +997,7 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 	if created {
 		ctx.FirstSeenNano = nowTimestamp
 	}
-	ctx.LastSeenNano = nowTimestamp
+	ctx.LastEditNano = nowTimestamp
 	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
 }
 
@@ -1044,7 +1071,7 @@ func (p *Profile) recordVersionSeenLocked(imageTag string, seenAt time.Time) boo
 	if ctx.FirstSeenNano == 0 || ns < ctx.FirstSeenNano {
 		ctx.FirstSeenNano = ns
 	}
-	ctx.LastSeenNano = max(ctx.LastSeenNano, ns)
+	ctx.LastEditNano = max(ctx.LastEditNano, ns)
 	return true
 }
 
@@ -1078,7 +1105,37 @@ func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCac
 	for _, imageTag := range refreshed {
 		p.recordVersionSeenLocked(imageTag, now)
 	}
+	p.recordEditedVersionsLocked(now)
 	return evicted
+}
+
+// FinalizePatternsLocked groups the sibling files of the tree into patterns, and records the versions whose nodes it
+// changed as edited now. Callers must hold p's lock.
+func (p *Profile) FinalizePatternsLocked() {
+	if p.ActivityTree == nil {
+		return
+	}
+	p.ActivityTree.FinalizePatterns()
+	p.recordEditedVersionsLocked(time.Now())
+}
+
+// recordEditedVersionsLocked moves the last edit of the versions whose nodes a path-pattern merge or an eviction
+// changed to now, so that their dumps are sent again. Callers must hold p's lock.
+func (p *Profile) recordEditedVersionsLocked(now time.Time) {
+	if p.ActivityTree == nil {
+		return
+	}
+	edited := p.ActivityTree.Stats.TakeEditedImageTagIDs()
+	if !p.observedRollups {
+		return
+	}
+	ns := uint64(now.UnixNano())
+	for imageTagID := range edited {
+		// a version that saw no event has no node to edit
+		if ctx, ok := p.versionContexts[p.ActivityTree.GetTagFromID(imageTagID)]; ok && ctx.FirstSeenNano != 0 {
+			ctx.LastEditNano = max(ctx.LastEditNano, ns)
+		}
+	}
 }
 
 // AddVersionContext adds a new version context to the profile
@@ -1105,8 +1162,8 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) string {
 		if imageTag == retainedImageTag {
 			continue
 		}
-		if oldestImageTag == "" || profileCtx.LastSeenNano < oldest {
-			oldest = profileCtx.LastSeenNano
+		if oldestImageTag == "" || profileCtx.LastEditNano < oldest {
+			oldest = profileCtx.LastEditNano
 			oldestImageTag = imageTag
 		}
 	}
@@ -1250,7 +1307,7 @@ func (p *Profile) ListAllVersionStates() {
 			fmt.Printf("Version %d:\n", i)
 			fmt.Printf("  - Tags: %+v\n", version.Tags)
 			fmt.Printf("  - First seen: %v\n", time.Unix(0, int64(version.FirstSeenNano)))
-			fmt.Printf("  - Last seen: %v\n", time.Unix(0, int64(version.LastSeenNano)))
+			fmt.Printf("  - Last seen: %v\n", time.Unix(0, int64(version.LastEditNano)))
 			fmt.Printf("  - Event types:\n")
 			for et, ets := range version.EventTypeState {
 				fmt.Printf("    . %s: %+v\n", et, ets.State.String())
