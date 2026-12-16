@@ -304,6 +304,14 @@ func (fn *FileNode) syncLastSeen() int64 {
 	return delta
 }
 
+// eachNodeBase calls fn on the base node of the file and of every node below it.
+func (fn *FileNode) eachNodeBase(visit func(*NodeBase)) {
+	visit(&fn.NodeBase)
+	for _, child := range fn.Children {
+		child.eachNodeBase(visit)
+	}
+}
+
 func (fn *FileNode) tagAllNodes(imageTagID uint64, timestamp time.Time) {
 	fn.AppendImageTagID(imageTagID, timestamp)
 	for _, child := range fn.Children {
