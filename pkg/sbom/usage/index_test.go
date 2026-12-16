@@ -37,16 +37,19 @@ func owners(x *Index, p string) []string {
 }
 
 func TestBuild(t *testing.T) {
-	var b Builder
+	b := Builder{MergedSbin: true}
 	b.Add(bash, "bin/bash", "/usr/share/doc/bash/copyright", "/usr/share/man/man1/bash.1.gz")
 	b.Add(coreu, "/usr/bin/ls", "/bin/ls", "/usr/bin/env")
 	b.Add(expr, "app/node_modules/express/package.json")
 	// A second package claims /usr/bin/env.
 	b.Add(Component{BOMRef: "env", Class: ClassOS}, "/usr/bin/env")
+	// A package that /usr/sbin, merged into /usr/bin, still lists in.
+	sshd := Component{BOMRef: "openssh-server", Class: ClassOS}
+	b.Add(sshd, "/usr/sbin/sshd")
 	start := time.Unix(1000, 0)
 	x := b.Build("urn:uuid:1", start, start.Add(time.Second))
 
-	if x.Serial() != "urn:uuid:1" || !x.ScanStart().Equal(start) || x.Len() != 4 {
+	if x.Serial() != "urn:uuid:1" || !x.ScanStart().Equal(start) || x.Len() != 5 {
 		t.Fatalf("Build = serial %q, start %v, %d components", x.Serial(), x.ScanStart(), x.Len())
 	}
 	for _, tc := range []struct {
@@ -64,9 +67,49 @@ func TestBuild(t *testing.T) {
 		{"/usr/share/doc/bash/copyright", nil},
 		{"/app/node_modules/express/lib/router/index.js", []string{expr.BOMRef}},
 		{"/usr/bin/zsh", nil},
+		{"/usr/sbin/sshd", []string{sshd.BOMRef}},
+		{"/usr/bin/sshd", []string{sshd.BOMRef}},
+		{"/sbin/sshd", []string{sshd.BOMRef}},
 	} {
 		if got := owners(x, tc.path); !slices.Equal(got, tc.want) {
 			t.Errorf("owners of %s = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+// TestBuildSbinAliases checks that the sbin directories alias /usr/bin on a
+// root that merges them alone, and that an alias of paths of two components
+// credits neither.
+func TestBuildSbinAliases(t *testing.T) {
+	tool := Component{BOMRef: "tool", Class: ClassOS}
+	admin := Component{BOMRef: "admin-tool", Class: ClassOS}
+	both := Component{BOMRef: "both", Class: ClassOS}
+	for _, mergedSbin := range []bool{false, true} {
+		b := Builder{MergedSbin: mergedSbin}
+		b.Add(tool, "/bin/tool")
+		b.Add(admin, "/sbin/tool")
+		// One component that lists a file at both of its sbin paths.
+		b.Add(both, "/sbin/x", "/usr/sbin/x")
+		x := b.Build("", time.Time{}, time.Time{})
+
+		toolBin, bothX := []string{tool.BOMRef}, []string(nil)
+		if mergedSbin {
+			toolBin, bothX = nil, []string{both.BOMRef}
+		}
+		for _, tc := range []struct {
+			path string
+			want []string
+		}{
+			{"/bin/tool", []string{tool.BOMRef}},
+			{"/sbin/tool", []string{admin.BOMRef}},
+			{"/usr/sbin/tool", []string{admin.BOMRef}},
+			// The alias of /bin/tool and, merged, of /sbin/tool.
+			{"/usr/bin/tool", toolBin},
+			{"/usr/bin/x", bothX},
+		} {
+			if got := owners(x, tc.path); !slices.Equal(got, tc.want) {
+				t.Errorf("merged sbin %t: owners of %s = %q, want %q", mergedSbin, tc.path, got, tc.want)
+			}
 		}
 	}
 }

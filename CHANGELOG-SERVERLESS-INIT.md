@@ -8,6 +8,14 @@
      it, and the PR is merged after the release.
      See the "Releasing Serverless-Init" runbook in Confluence (SLS space). -->
 
+## 1.13.0
+[Agent Tag](https://github.com/DataDog/datadog-agent/releases/tag/serverless-init-1.13.0)
+
+* serverless-init no longer accepts `DD_APM_API_KEY` (`apm_config.api_key`) in place of `DD_API_KEY`. The long-deprecated setting has been removed from the Agent. Before upgrading, set `DD_API_KEY` if you only set `DD_APM_API_KEY`; otherwise serverless-init logs `DD_API_KEY is not set` and disables trace and metric collection, while your application keeps running. Traces now use the top-level API key, including when it is refreshed at runtime. [#62714](https://github.com/DataDog/datadog-agent/pull/62714)
+* Update Debian `libc6` to `2.41-12+deb13u6` in the regular image to fix [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270), [CVE-2026-84243](https://avd.aquasec.com/nvd/cve-2026-84243), [CVE-2026-115819](https://avd.aquasec.com/nvd/cve-2026-115819), [CVE-2026-121757](https://avd.aquasec.com/nvd/cve-2026-121757), [CVE-2026-121758](https://avd.aquasec.com/nvd/cve-2026-121758), [CVE-2026-124024](https://avd.aquasec.com/nvd/cve-2026-124024), [CVE-2026-100290](https://avd.aquasec.com/nvd/cve-2026-100290), [CVE-2026-126765](https://avd.aquasec.com/nvd/cve-2026-126765). The alpine image does not ship glibc.
+* Fix `serverless-init` occasionally crashing with `fatal error: concurrent map iteration and map write` in Google Cloud Run jobs when several traced processes flush traces at the same time. The Cloud Run job span no longer shares its tags with the trace agent's global tags, so user spans also no longer pick up the job span's `_dd.p.tid`, `error.msg` and `exit_code` tags. [#62150](https://github.com/DataDog/datadog-agent/pull/62150)
+* serverless-init now includes the `env`, `service`, and `version` values from `DD_ENV`, `DD_SERVICE`, and `DD_VERSION` in the function tags it sends with traces. Previously only `DD_TAGS` and `DD_EXTRA_TAGS` were included, so Usage Attribution for Serverless APM (Managed Apps) showed no `env` when it was set only through `DD_ENV`. [#61904](https://github.com/DataDog/datadog-agent/pull/61904)
+
 ## 1.12.1
 [Agent Tag](https://github.com/DataDog/datadog-agent/releases/tag/serverless-init-1.12.1)
 

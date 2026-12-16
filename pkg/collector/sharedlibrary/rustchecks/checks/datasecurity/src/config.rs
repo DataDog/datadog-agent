@@ -85,7 +85,7 @@ where
 /// No `Debug`: a derived one would print `password` and `ssl_password` in clear text.
 #[derive(Default, Deserialize)]
 pub struct Connection {
-    /// Hostname, or a directory path for a Unix socket (e.g. `/var/run/postgresql`).
+    /// Hostname, or a Unix socket directory for engines that support it (MySQL is TCP only).
     pub host: String,
     /// `None` means the engine's default port.
     #[serde(default)]

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 )
 
 func TestURLAllowlistClient(t *testing.T) {
@@ -64,7 +65,7 @@ func TestURLAllowlistClient(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{Allowlist: tt.allowlist}
+			cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": tt.allowlist}))
 			inner := &fakeHTTPClient{response: &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}}
 			client := &urlAllowlistClient{inner: inner, config: cfg}
 
@@ -89,7 +90,7 @@ func TestURLAllowlistClient(t *testing.T) {
 }
 
 func TestNewDefaultProvider_EnforcesAllowlistByDefault(t *testing.T) {
-	cfg := &config.Config{Allowlist: []string{"allowed.example.com"}}
+	cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"allowed.example.com"}}))
 	provider := NewDefaultProvider(cfg)
 
 	client, err := provider.NewDefaultClient()
@@ -100,7 +101,7 @@ func TestNewDefaultProvider_EnforcesAllowlistByDefault(t *testing.T) {
 }
 
 func TestNewDefaultProvider_WithURLAllowlistDisabled(t *testing.T) {
-	cfg := &config.Config{Allowlist: []string{"allowed.example.com"}}
+	cfg := config.New(parconfigmock.New(map[string]any{"private_action_runner.http_allowlist": []string{"allowed.example.com"}}))
 	provider := NewDefaultProvider(cfg, WithURLAllowlistDisabled())
 
 	client, err := provider.NewDefaultClient()

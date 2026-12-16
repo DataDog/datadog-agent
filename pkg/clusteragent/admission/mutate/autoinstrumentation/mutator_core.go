@@ -221,7 +221,7 @@ func (m *mutatorCore) resolveLibraryImage(lib libInfo) libraryinjection.LibraryI
 // This allows users to customize library behavior via annotations.
 func (m *mutatorCore) libConfigFromAnnotationsMutator(config extractedPodLibInfo, autoDetected bool, injectionType string) podMutator {
 	return podMutatorFunc(func(pod *corev1.Pod) error {
-		configInjector := &libConfigInjector{}
+		configInjector := &libConfigInjector{containerFilter: m.config.containerFilter}
 		var lastError error
 
 		// Inject config for each language
