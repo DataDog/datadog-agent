@@ -27,9 +27,9 @@ eBPF changes).
   `__get_tcp_failure`). So the `*_btf` readers in `sock.h`, `netns.h`, `skb.h` and `tracer/stats.h`
   must exist in every CO-RE object, gated by `COMPILE_CORE` only. `tcp_sk_btf()` and the
   `handle_*_btf` wrappers in `tracer/stats.h` are also gated by `SOCK_PTR_IS_BTF`, which only
-  `co-re/tracer-fentry.c` defines. Choose the variant per call site, not per object: the kprobe,
-  `raw_tracepoint` and socket-filter programs in `tracer-fentry.c` keep probe reads, while the kprobe
-  CO-RE tracer's `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
+  `co-re/tracer-fentry.c` defines. Choose the variant per call site, not per object: the kprobe and
+  `raw_tracepoint` programs in `tracer-fentry.c` keep probe reads, while the kprobe CO-RE tracer's
+  `tp_btf/net_dev_queue` in `tracer.c` uses the `*_btf` readers.
 - **A wrong direct load fails at load time, not build time,** often quietly:
   - Fentry tracer: falls back to the kprobe tracer (`allow_kprobe_fallback`, on by default), losing
     only performance; with the fallback off, the network tracer doesn't start.
@@ -40,8 +40,8 @@ eBPF changes).
 - **Load the changed tracer on a real kernel.** The kprobe tracer loads by default; for the fentry or
   SK tracer, set `network_config.enable_fentry` or `network_config.enable_sk_tracer` to `true`, then
   look for `fentry tracer loaded successfully` or `sk tracer loaded successfully` in the log. Neither
-  tracer loads `net_dev_queue` while it shares the eBPF conntracker's NAT map (the default), so when
-  it can reach your change (a shared `*_btf` reader), also set
+  the kprobe nor the fentry tracer loads `net_dev_queue` while it shares the eBPF conntracker's NAT
+  map (the default), so when it can reach your change (a shared `*_btf` reader), also set
   `network_config.share_conntrack_nat_map: false` and check for no `verifier rejected` warning.
 - **Prove the objects you didn't mean to change didn't.** Disassemble (`llvm-objdump -d`) the prebuilt
   and CO-RE kprobe tracers, the SK tracer and USM before and after, and diff the runtime tracer's
