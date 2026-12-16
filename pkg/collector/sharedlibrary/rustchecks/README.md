@@ -39,11 +39,14 @@ The shared library will be created in `target/release` under the name `lib<check
 ## Packaging with the Agent
 
 Checks are built and staged into `checks.d` with Bazel (Linux only). Each check
-provides a `BUILD.bazel` with a `rust_shared_library` (the cdylib) and a
-`pkg_files` target named `checks_d_files` (renames the cdylib to
-`libdatadog-agent-<check>.so` and sets root/root-group-only `0550` perms).
+declares its cdylib in its `BUILD.bazel` with `dd_rust_check` (from
+`rust_check.bzl`), which takes the same attributes as `rust_shared_library`. It
+names the library `libdatadog-agent-<check>.so`, as the loader expects, and
+declares a `<check>_package` target that installs it with root/root-group-only
+`0550` perms, its rpath set to the Agent's embedded lib dir, and its debug
+symbols split out for the `-dbg` packages.
 
-To ship a check with the Agent, add its `checks_d_files` target to
+To ship a check with the Agent, add its `<check>_package` target to
 `ENABLED_CHECKS` in this folder's `BUILD.bazel`.
 
 The `:install` target aggregates all enabled checks to push them

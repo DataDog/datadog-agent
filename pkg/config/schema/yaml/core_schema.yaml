@@ -1045,6 +1045,67 @@ properties:
     - full-agent-only:true
   gpu:
     $ref: gpu.yaml
+  gpu_topology:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        description: |-
+          Collect in the Cluster Agent the data needed to report how GPUs are used across the
+          Kueue or KAI Scheduler topology levels (block, rack, host...): Kueue Topologies and
+          ResourceFlavors, KAI Scheduler Topologies, node GPU capacity, and the pods with their
+          GPU requests. Requires cluster_agent.kueue.enabled or
+          cluster_agent.kai_scheduler.enabled, and leader_election: only the leader reports.
+        comment: |-
+          Cluster Agent only. It reuses the pod store that cluster_agent.kueue.enabled or
+          cluster_agent.kai_scheduler.enabled starts, and adds the GPU requests of each
+          container. Without leader election no replica is the leader, as for the
+          job_scheduler_events check.
+      assumed_tolerations:
+        node_type: setting
+        type: array
+        default: []
+        env_parser: json
+        items:
+          type: object
+          unevaluatedProperties: false
+          properties:
+            key:
+              type: string
+            operator:
+              type: string
+            value:
+              type: string
+            effect:
+              type: string
+            tolerationSeconds:
+              type: integer
+        description: |-
+          Tolerations that the GPU topology assumes every workload has, in addition to the
+          tolerations of the Kueue ResourceFlavor (with Kueue). Nodes with taints that are not tolerated
+          are not counted as available. Uses the Kubernetes toleration format, for example:
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+          DD_GPU_TOPOLOGY_ASSUMED_TOLERATIONS is a JSON-encoded list of objects.
+        comment: Read by the Cluster Agent gpu_topology check.
+      kai:
+        node_type: section
+        type: object
+        description: GPU topology settings for the KAI Scheduler.
+        properties:
+          node_pool_label:
+            node_type: setting
+            type: string
+            default: kai.scheduler/node-pool
+            description: |-
+              Node label key that assigns nodes to KAI Scheduler node pools (KAI's
+              nodePoolLabelKey). The GPU topology is reported per KAI Topology and node pool.
+              Nodes without this label belong to the default node pool.
+            comment: Read by the Cluster Agent gpu_topology check.
   azure_metadata_timeout:
     node_type: setting
     type: integer
@@ -1148,6 +1209,15 @@ properties:
     tags:
     - template_section:Common
     - full-agent-only:true
+  inventories_full_configuration_enabled:
+    node_type: setting
+    type: boolean
+    default: true
+    description: |-
+      When set to false, the `full_configuration` entry is omitted from the
+      agent metadata payload sent to Datadog.
+
+      The setting `inventories_configuration_enabled` still takes precedence.
   metadata_ip_resolution_from_hostname:
     node_type: setting
     type: boolean
@@ -1908,7 +1978,6 @@ properties:
             visibility: public
             description: Enables Network Path Dynamic Test for monitoring network
               connections via Network Path.
-            example: 'true'
           basic_tests_enabled:
             node_type: setting
             type: boolean
@@ -1972,6 +2041,7 @@ properties:
           pathtest_ttl:
             node_type: setting
             type: string
+            format: duration
             default: 70m
             visibility: public
             description: |-
@@ -1983,6 +2053,7 @@ properties:
           pathtest_interval:
             node_type: setting
             type: string
+            format: duration
             default: 30m
             visibility: public
             description: The traceroute run interval for monitored connections.
@@ -2095,6 +2166,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
           icmp_mode:
             node_type: setting
@@ -2107,6 +2179,7 @@ properties:
           pathtest_max_burst_duration:
             node_type: setting
             type: string
+            format: duration
             default: 30s
           pathtest_max_per_minute:
             node_type: setting
@@ -2124,6 +2197,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 5000
+                comment: The value is in milliseconds.
           source_excludes:
             node_type: setting
             type: object
@@ -2167,6 +2241,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2179,6 +2254,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -2244,11 +2320,20 @@ properties:
       remote_config:
         node_type: section
         type: object
+        visibility: public
+        description: Configurations for receiving Network Path tests created in the
+          Datadog UI through Remote Configuration.
+        tags:
+        - template_section:CoreAgent
         properties:
           enabled:
             node_type: setting
             type: boolean
             default: false
+            visibility: public
+            description: Enables receiving Network Path scheduled tests and dynamic
+              test filters created in the Datadog UI through Remote Configuration.
+              Requires Remote Configuration to be enabled.
   network_pcap:
     node_type: section
     title: Network Pcap Configuration
@@ -2393,6 +2478,7 @@ properties:
           flush_interval:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             visibility: public
             description: The `flush_interval` refers to the synthetics run interval
@@ -2424,6 +2510,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -2436,6 +2523,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -3234,6 +3322,19 @@ properties:
     tags:
     - template_section:CoreAgent
     - full-agent-only:true
+  disable_jmx_serial_filter:
+    node_type: setting
+    type: boolean
+    default: false
+    visibility: public
+    description: |-
+      By default, the Agent starts JMXFetch with a `jdk.serialFilter` that only accepts the
+      classes used by JMX over RMI, Open MBean data and common JDK exceptions. Set to true to
+      start JMXFetch without it, for example to keep a filter configured in the JVM's
+      `java.security` file.
+    tags:
+    - template_section:CoreAgent
+    - full-agent-only:true
   jmx_java_tool_options:
     node_type: setting
     type: string
@@ -3624,7 +3725,7 @@ properties:
     type: integer
     default: 5
     visibility: public
-    description: Set the default timeout value when connecting to the Docker daemon.
+    description: Set the default timeout value when connecting to the Docker daemon. The value is in seconds.
     tags:
     - golang_type:int64
     - template_section:CoreAgent
@@ -4262,7 +4363,7 @@ properties:
     default: 10
     visibility: public
     description: Set the timeout for the Agent when connecting to the Kubernetes API
-      server.
+      server. The value is in seconds.
     tags:
     - template_section:KubeApiServer
   collect_kubernetes_events:
@@ -5202,7 +5303,6 @@ properties:
             description: |-
               Set to true to enable logs support in the OTLP ingest endpoint.
               To enable the OTLP ingest, the otlp_config.receiver section must be set.
-            example: 'true'
           infra_attributes:
             node_type: section
             type: object
@@ -5324,6 +5424,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       grpc_max_message_size:
         node_type: setting
         type: integer
@@ -5473,6 +5574,139 @@ properties:
             node_type: setting
             type: number
             default: 5
+          scoring_algorithm:
+            node_type: setting
+            type: string
+            default: max_weight_saturation
+            enum:
+            - max_weight_saturation
+            - mean_saturation
+            description: >
+              Input combination formula used before EWMA smoothing.
+              max_weight_saturation is monotonic when weak anomalies are added;
+              mean_saturation is the legacy formula.
+          scoped:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables service-scoped anomaly scoring and scoped adaptive
+                  log sampling severity lookups.
+              idle_eviction_ttl:
+                node_type: setting
+                type: string
+                default: 1h
+                format: duration
+                description: >
+                  How long an idle service-scoped anomaly scorer stays alive
+                  after returning to low severity before being evicted.
+              max_scopes:
+                node_type: setting
+                type: integer
+                default: 128
+                description: >
+                  Maximum number of active service-scoped anomaly scorers
+                  retained before least-recently-used eviction.
+              per_service_telemetry:
+                node_type: setting
+                type: boolean
+                default: false
+                description: >
+                  Enables per-service EWMA and severity telemetry gauges on the
+                  scoped anomaly scorer.
+              host_scoring:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    description: >
+                      Enables the shared host-level scorer inside the scoped
+                      anomaly scorer for unscoped host metrics.
+                  max_severity:
+                    node_type: setting
+                    type: string
+                    default: high
+                    enum:
+                    - medium
+                    - high
+                    description: >
+                      Maximum severity level that host anomalies can apply to
+                      tagged services ("medium" or "high").
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the host scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
+              workload_scoring:
+                node_type: section
+                type: object
+                properties:
+                  enabled:
+                    node_type: setting
+                    type: boolean
+                    default: true
+                    description: >
+                      Enables the untagged-workload scorer inside the scoped
+                      anomaly scorer for container, pod, and log anomalies
+                      without a service tag.
+                  low_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional Low threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.low_threshold when unset.
+                  high_threshold:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional High threshold override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.high_threshold when unset.
+                  saturation_k:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional saturation_k override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.saturation_k when unset.
+                  margin_pct:
+                    node_type: setting
+                    type: number
+                    default: 0
+                    description: >
+                      Optional margin_pct override for the workload scorer.
+                      Inherits anomaly_detection.anomaly_scorer.margin_pct when unset.
           window:
             node_type: setting
             type: string
@@ -5487,6 +5721,7 @@ properties:
           duration:
             node_type: setting
             type: string
+            format: duration
             default: 10m
           enabled:
             node_type: setting
@@ -5576,6 +5811,26 @@ properties:
                 type: number
                 default: 0.6
                 description: Fraction of structural tokens that must match an existing log pattern.
+          log_failure:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                description: |
+                  Detect repeated application errors without statistical warmup: three or more ERROR-level
+                  logs across two five-second intervals within thirty seconds, per host, service and environment.
+                  While enabled, logs that declare ERROR or higher are admitted below an input's min_severity.
+                  Does not activate Observer by itself.
+              failure_weight:
+                node_type: setting
+                type: number
+                default: 3
+                description: |
+                  Minimum anomaly-scorer weight while this detector's evidence is fresh. The default lets
+                  sustained repeated errors reach High on their own. 0 gives the ordinary contribution; maximum 6.
           log_pattern_extractor:
             node_type: section
             type: object
@@ -5653,6 +5908,55 @@ properties:
                 node_type: setting
                 type: integer
                 default: 80
+      ingest:
+        node_type: section
+        type: object
+        properties:
+          allowed_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names allowed for anomaly detection ingestion when
+              default_service_policy is "block". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          blocked_services:
+            node_type: setting
+            type: array
+            default: []
+            items:
+              type: string
+            description: >
+              Service names blocked from anomaly detection ingestion when
+              default_service_policy is "allow". Matches service:<name> tags on
+              external metrics and logs; log-derived virtual metrics bypass this
+              filter.
+          default_service_policy:
+            node_type: setting
+            type: string
+            default: allow
+            enum:
+            - allow
+            - block
+            description: >
+              Default ingest policy for tagged services: "allow" ingests all
+              services except blocked_services; "block" ingests only
+              allowed_services.
+          untagged_policy:
+            node_type: setting
+            type: string
+            default: inherit
+            enum:
+            - inherit
+            - allow
+            - block
+            description: >
+              Ingest policy for telemetry without a service:<name> tag:
+              "inherit" follows default_service_policy; "allow" always ingests
+              untagged telemetry; "block" always rejects untagged telemetry.
       logs:
         node_type: section
         type: object
@@ -5840,6 +6144,7 @@ properties:
           retention:
             node_type: setting
             type: string
+            format: duration
             default: 24h
       reporting:
         node_type: section
@@ -5965,6 +6270,27 @@ properties:
                     node_type: setting
                     type: integer
                     default: 120
+          linear:
+            node_type: section
+            type: object
+            properties:
+              enabled:
+                node_type: setting
+                type: boolean
+                default: false
+                comment: Enable the LINEAR metric route in MetricPipeline.
+              holt_residual:
+                node_type: section
+                type: object
+                properties:
+                  warmup_points:
+                    node_type: setting
+                    type: integer
+                    default: 24
+                  residual_window:
+                    node_type: setting
+                    type: integer
+                    default: 60
           enabled:
             node_type: setting
             type: boolean
@@ -6086,14 +6412,17 @@ properties:
               fallback_duration:
                 node_type: setting
                 type: string
+                format: duration
                 default: 2m
               rebalance_stabilization_period:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
               schedule_timeout:
                 node_type: setting
                 type: string
+                format: duration
                 default: 1m
       endpoint:
         node_type: section
@@ -6423,12 +6752,14 @@ properties:
     default: 10
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   clc_runner_server_write_timeout:
     node_type: setting
     type: integer
     default: 15
     tags:
     - full-agent-only:true
+    comment: The value is in seconds.
   cloud_foundry:
     node_type: setting
     type: boolean
@@ -6449,6 +6780,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in seconds.
       shell_path:
         node_type: setting
         type: string
@@ -6505,128 +6837,6 @@ properties:
     node_type: setting
     type: string
     default: ${conf_path}
-  config_files_discovery:
-    node_type: section
-    type: object
-    properties:
-      enabled:
-        node_type: setting
-        type: boolean
-        default: false
-      forwarder:
-        node_type: section
-        type: object
-        properties:
-          additional_endpoints:
-            node_type: setting
-            sensitive: true
-            type: array
-            default: []
-            items:
-              type: object
-          batch_max_concurrent_send:
-            node_type: setting
-            type: integer
-            default: 0
-          batch_max_content_size:
-            node_type: setting
-            type: integer
-            default: 5000000
-          batch_max_size:
-            node_type: setting
-            type: integer
-            default: 1000
-          batch_wait:
-            node_type: setting
-            type: number
-            default: 5
-          compression_kind:
-            node_type: setting
-            type: string
-            default: zstd
-          compression_level:
-            node_type: setting
-            type: integer
-            default: 6
-          connection_reset_interval:
-            node_type: setting
-            type: integer
-            default: 0
-          dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          dev_mode_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-            tags:
-            - no-env
-          input_chan_size:
-            node_type: setting
-            type: integer
-            default: 100
-          logs_dd_url:
-            node_type: setting
-            type: string
-            default: ''
-          logs_no_ssl:
-            node_type: setting
-            type: boolean
-            default: false
-          sender_backoff_base:
-            node_type: setting
-            type: number
-            default: 1
-          sender_backoff_factor:
-            node_type: setting
-            type: number
-            default: 2
-          sender_backoff_max:
-            node_type: setting
-            type: number
-            default: 120
-          sender_recovery_interval:
-            node_type: setting
-            type: integer
-            default: 2
-          sender_recovery_reset:
-            node_type: setting
-            type: boolean
-            default: false
-          use_compression:
-            node_type: setting
-            type: boolean
-            default: true
-          use_v2_api:
-            node_type: setting
-            type: boolean
-            default: true
-          zstd_compression_level:
-            node_type: setting
-            type: integer
-            default: 1
-      heartbeat_interval:
-        node_type: setting
-        type: string
-        default: 1h0m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      heartbeat_jitter:
-        node_type: setting
-        type: string
-        default: 10m0s
-        format: duration
-        tags:
-        - golang_type:duration
-      startup_jitter:
-        node_type: setting
-        type: string
-        default: 1m0s
-        format: duration
-        tags:
-        - golang_type:duration
   container_exclude:
     node_type: setting
     type: array
@@ -6739,6 +6949,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -6751,6 +6962,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -6830,7 +7042,9 @@ properties:
       enabled:
         node_type: setting
         type: boolean
-        default: false
+        platform_default:
+          aix: true
+          other: false
       experimental:
         node_type: section
         type: object
@@ -7028,7 +7242,7 @@ properties:
             node_type: setting
             type: number
             default: 0.1
-            comment: 100ms for low-latency forwarding
+            comment: 100ms for low-latency forwarding. The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7041,6 +7255,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7130,6 +7345,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7142,6 +7358,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7212,6 +7429,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7224,6 +7442,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7247,6 +7466,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 300
+                comment: The value is in seconds.
               enabled:
                 node_type: setting
                 type: boolean
@@ -7259,6 +7479,7 @@ properties:
                 node_type: setting
                 type: integer
                 default: 10
+                comment: The value is in seconds.
               region:
                 node_type: setting
                 type: string
@@ -7297,6 +7518,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7309,6 +7531,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7390,6 +7613,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -7402,6 +7626,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -7472,6 +7697,15 @@ properties:
             node_type: setting
             type: string
             default: ''
+      oidc:
+        node_type: section
+        type: object
+        properties:
+          token_file:
+            node_type: setting
+            type: string
+            default: ''
+            comment: Absolute path to a Datadog-scoped workload JWT (audience datadog/<org_uuid>) used when provider is oidc. Re-read on every exchange.
       org_uuid:
         node_type: setting
         type: string
@@ -7668,10 +7902,6 @@ properties:
             node_type: setting
             type: number
             default: 0.01
-  dogstatsd_origin_optout_enabled:
-    node_type: setting
-    type: boolean
-    default: true
   dogstatsd_packet_buffer_flush_timeout:
     node_type: setting
     type: string
@@ -7905,6 +8135,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -8025,6 +8256,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
   experimental:
     node_type: section
     type: object
@@ -8033,6 +8265,13 @@ properties:
         node_type: section
         type: object
         properties:
+          dogstatsd_only:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Apply the endpoint allowlists only to Dogstatsd (and JMXFetch) metrics, like ADP.
+              Other metrics reach every endpoint unfiltered.
           metric_allowlist:
             node_type: setting
             type: object
@@ -8258,6 +8497,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string
@@ -8450,6 +8690,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           port:
             node_type: setting
             type: integer
@@ -8843,6 +9084,22 @@ properties:
       Maximum number of logs_metadata entries reported per logs source name in the
       inventory checks payload; extra entries are dropped (sources in error first) and
       counted in logs_metadata_truncated. 0 or a negative value disables the cap.
+  temporary_disable_ipc_mtls_process_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      process-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
+  temporary_disable_ipc_mtls_security_agent:
+    node_type: setting
+    type: boolean
+    default: false
+    description: |-
+      [INSECURE] Disables the client certificate requirement (mTLS) on the
+      security-agent API server, which then accepts requests authenticated with
+      the auth token only. Temporary rollback lever, to be removed.
   inventories_collect_cloud_provider_account_id:
     node_type: setting
     type: boolean
@@ -8860,7 +9117,7 @@ properties:
   inventories_first_run_delay:
     node_type: setting
     type: integer
-    default: 60
+    default: 5
     comment: Seconds to wait to sent metadata payload to the backend after startup
   inventories_max_interval:
     node_type: setting
@@ -8869,11 +9126,12 @@ properties:
     comment: |-
       when updating the default here also update pkg/metadata/inventories/README.md
       0 == default interval from inventories
+      The value is in seconds.
   inventories_min_interval:
     node_type: setting
     type: integer
     default: 0
-    comment: 0 == default interval from inventories
+    comment: 0 == default interval from inventories. The value is in seconds.
   iot_host:
     node_type: setting
     type: boolean
@@ -8966,6 +9224,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -8978,6 +9237,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -9084,6 +9344,7 @@ properties:
     node_type: setting
     type: integer
     default: 0
+    comment: The value is in seconds.
   kubernetes_events_source_detection:
     node_type: section
     type: object
@@ -9188,6 +9449,7 @@ properties:
           buffer_period:
             node_type: setting
             type: string
+            format: duration
             default: 10s
             comment: buffer period represents how frequently newly detected languages
               buffer is flushed by reporting its content to the language detection
@@ -9199,6 +9461,7 @@ properties:
           refresh_period:
             node_type: setting
             type: string
+            format: duration
             default: 20m
             comment: TTL refresh period represents how frequently actively detected
               languages are refreshed by reporting them again to the language detection
@@ -9629,6 +9892,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -10133,6 +10397,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -10145,6 +10410,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -10203,6 +10469,7 @@ properties:
         node_type: setting
         type: integer
         default: 10
+        comment: The value is in minutes.
       jitter:
         node_type: setting
         type: integer
@@ -10297,6 +10564,7 @@ properties:
           heartbeat_interval:
             node_type: setting
             type: string
+            format: duration
             default: 5s
       python_memory:
         node_type: setting

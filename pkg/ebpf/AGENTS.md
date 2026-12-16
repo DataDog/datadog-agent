@@ -19,8 +19,9 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
    the Go compiles for Linux, nothing more: it doesn't compile the eBPF C code or load anything.
 2. **Develop against local KMT VMs.** KMT launches VMs with the right kernels, and `kmt.test` builds
    the objects and test binaries from your tree and copies them to the VM, so each run tests your
-   current change. Setup, including macOS hosts, is in `tasks/kernel_matrix_testing/README.md`; the
-   minimal loop from it is:
+   current change. It runs the VMs on your machine, so it needs a Linux or macOS workstation; it isn't
+   supported in workspaces, where local VMs are `blocked`. Setup, including macOS hosts, is in
+   `tasks/kernel_matrix_testing/README.md`; the minimal loop from it is:
 
    ```bash
    dda inv -e kmt.init --images=ubuntu_22.04          # once; resets existing KMT state
@@ -43,15 +44,14 @@ Run `uname -sm` first. Results only hold for the OS, kernel, and architecture th
      suite.
    - `kmt.build` and `kmt.test` compile inside a Docker container (`tasks/kernel_matrix_testing/compiler.py`),
      so Docker must be running.
-   - **KMT builds one self-contained clone.** The compiler container bind-mounts the clone it was
-     started from and is reused per architecture, so run KMT from a single clone, or run
-     `kmt.start-compiler` after switching. That clone's `.git` must be a directory holding all its
-     objects: git worktrees are refused, and `--reference` or `--shared` clones fail with
-     `error obtaining VCS status`.
+   - **KMT builds one checkout at a time.** The compiler container bind-mounts the checkout it was
+     started from and is reused per architecture; building from another checkout fails until you
+     run `kmt.start-compiler` there. Clones, git worktrees, and `--reference` or `--shared` clones
+     all work, as long as the worktree's `gitdir:` and any `objects/info/alternates` entries are
+     absolute paths (`git worktree repair --no-relative-paths` fixes a relative `gitdir:`).
    - On macOS, `kmt.init` needs `sudo` (libvirt and virtlogd services, bootpd, NFS, IP forwarding), so
      a person must run it in a terminal first; until then, local VMs are `blocked`. Pass
-     `--skip-ssh-setup` when only local VMs are needed: until DataDog/datadog-agent#60814 merges,
-     `kmt.init`'s SSH key discovery crashes on key names that contain dots. After `kmt.init`, the loop
+     `--skip-ssh-setup` when only local VMs are needed. After `kmt.init`, the loop
      above runs on an Apple Silicon Mac without `sudo`, given the workarounds in
      [`TESTING_GOTCHAS.md`](TESTING_GOTCHAS.md).
    - The compiler image comes from Datadog's internal registry. Outside contributors can use any Linux

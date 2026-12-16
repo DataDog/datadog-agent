@@ -84,18 +84,20 @@ const (
 	preflightModeDurationMetric = "data_plane.preflight_mode_duration_seconds"
 )
 
-// The tag keys each metric carries in the payload: the profile's preserve_tags, plus the emitter
-// tag agent telemetry adds to every series. A series carries every one of its keys, including
-// those whose value is empty for that finding.
+// The tag keys each metric can carry in the payload: the profile's preserve_tags, plus the emitter
+// tag agent telemetry adds to every series. Agent telemetry does not send a preserved tag whose
+// value is empty, so a finding series carries only the keys that are set for that finding: emitter
+// and finding always, the others only when they apply (the log site and what it is about for a
+// log finding, the spawn stage and error for spawn_failed). See assertFindingTagSet.
 //
 // preflightModeFindingTagKeys must match the preserve_tags of data_plane.preflight_mode_finding
-// in comp/core/agenttelemetry/impl/defaultProfiles.yaml exactly. datadog-agent#61182 adds
-// config_key and worker_name to that list: whichever of #61182 and #61183 merges second must add
-// the other's keys here.
+// in comp/core/agenttelemetry/impl/defaultProfiles.yaml exactly, so a label added to that list
+// must be added here too.
 var (
-	preflightModeResultTagKeys   = []string{"emitter", "result"}
-	preflightModeFindingTagKeys  = []string{"emitter", "finding", "source_file", "source_line", "spawn_stage", "spawn_error"}
-	preflightModeDurationTagKeys = []string{"emitter"}
+	preflightModeResultTagKeys          = []string{"emitter", "result"}
+	preflightModeFindingTagKeys         = []string{"emitter", "finding", "source_file", "source_line", "config_key", "worker_name", "spawn_stage", "spawn_error"}
+	preflightModeFindingRequiredTagKeys = []string{"emitter", "finding"}
+	preflightModeDurationTagKeys        = []string{"emitter"}
 )
 
 // preflightModeSuite is the platform-agnostic body of the suite.
@@ -271,8 +273,8 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 }
 
 // TestFindingTagsInAgentTelemetry provokes a warnings_in_log finding and asserts that findings
-// reach the agent telemetry payload with every label the profile preserves, including those that
-// are empty for that finding.
+// reach the agent telemetry payload with the labels the profile preserves that are set for that
+// finding, and without those that are empty for it.
 //
 // min_tls_version is a partially supported key in ADP's schema overlay, so ADP's configuration
 // compatibility check logs a warning for it when it is set. tlsv1.0 is not the default, so it
@@ -317,12 +319,10 @@ func (s *preflightModeSuite) TestFindingTagsInAgentTelemetry() {
 		assert.NotEmpty(s.T(), w.Tags["source_file"], "warnings_in_log finding has no source_file: %v", w.Tags)
 		assert.NotEmpty(s.T(), w.Tags["source_line"], "warnings_in_log finding has no source_line: %v", w.Tags)
 
-		// The spawn labels only apply to spawn_failed, but every series still carries them.
+		// The spawn labels only apply to spawn_failed. They are empty for a log finding, and agent
+		// telemetry does not send a preserved label whose value is empty.
 		for _, key := range []string{"spawn_stage", "spawn_error"} {
-			value, present := w.Tags[key]
-			if assert.True(s.T(), present, "warnings_in_log finding is missing %s: %v", key, w.Tags) {
-				assert.Empty(s.T(), value, "warnings_in_log finding has a non-empty %s: %v", key, w.Tags)
-			}
+			assert.NotContains(s.T(), w.Tags, key, "warnings_in_log finding carries %s: %v", key, w.Tags)
 		}
 	}
 }
@@ -395,11 +395,9 @@ func (s *preflightModeSuite) restartAndAwaitOutcome() (map[string][]atelMetric, 
 			"%s is shorter than the configured window", preflightModeDurationMetric)
 	}
 
-	// Every finding series carries every label, including those that do not apply to it, which
-	// arrive with an empty value.
+	// A finding series carries only the labels that are set for it.
 	for _, f := range metrics[preflightModeFindingMetric] {
-		assert.ElementsMatch(s.T(), preflightModeFindingTagKeys, tagKeys(f.Tags),
-			"unexpected tag set on %s", preflightModeFindingMetric)
+		assertFindingTagSet(s.T(), f.Tags)
 	}
 
 	return metrics, true

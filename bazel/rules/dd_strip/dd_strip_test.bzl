@@ -1,9 +1,39 @@
 """Tests for dd_strip_symbols."""
 
+load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cc_toolchain", "use_cc_toolchain")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
 load(":dd_strip.bzl", "dd_strip_symbols")
 load(":dd_strip_info.bzl", "DdStripInfo")
+
+def _binary_with_stale_debuglink_impl(ctx):
+    cc_toolchain = find_cc_toolchain(ctx)
+    old_debug = ctx.actions.declare_file(ctx.label.name + ".old.dbg")
+    ctx.actions.write(old_debug, "Stale debug contents, not the newly extracted symbols.\n")
+    binary = ctx.actions.declare_file(ctx.label.name)
+    args = ctx.actions.args()
+    args.add("--add-gnu-debuglink=" + old_debug.path)
+    args.add(ctx.file.src)
+    args.add(binary)
+    ctx.actions.run(
+        mnemonic = "AddStaleDebuglink",
+        executable = cc_toolchain.objcopy_executable,
+        arguments = [args],
+        inputs = [ctx.file.src, old_debug],
+        tools = cc_toolchain.all_files,
+        outputs = [binary],
+    )
+    return [DefaultInfo(files = depset([binary]))]
+
+binary_with_stale_debuglink = rule(
+    implementation = _binary_with_stale_debuglink_impl,
+    doc = "Creates an ELF fixture referencing an obsolete debug file.",
+    attrs = CC_TOOLCHAIN_ATTRS | {
+        "src": attr.label(allow_single_file = True, mandatory = True),
+    },
+    toolchains = use_cc_toolchain(),
+    fragments = ["cpp"],
+)
 
 def harness(name, impl, config_settings = {}):
     dd_strip_symbols(

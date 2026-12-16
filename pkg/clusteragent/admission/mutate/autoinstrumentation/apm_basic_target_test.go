@@ -28,17 +28,17 @@ func TestAPMBasicConfig(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		cfg, err := NewInstrumentationConfig(mutatecommon.FakeConfigWithValues(t, nil))
 		require.NoError(t, err)
-		assert.False(t, cfg.APMBasic.Enabled)
+		assert.True(t, cfg.APMBasic.Enabled)
 		assert.Equal(t, map[string]string{"c": "0"}, cfg.APMBasic.TracerVersions)
 	})
 
-	t.Run("overridden", func(t *testing.T) {
+	t.Run("explicitly disabled", func(t *testing.T) {
 		cfg, err := NewInstrumentationConfig(mutatecommon.FakeConfigWithValues(t, map[string]any{
-			"apm_config.instrumentation.apm_basic.enabled":         true,
+			"apm_config.instrumentation.apm_basic.enabled":         false,
 			"apm_config.instrumentation.apm_basic.tracer_versions": map[string]string{"c": "0.24.0"},
 		}))
 		require.NoError(t, err)
-		assert.True(t, cfg.APMBasic.Enabled)
+		assert.False(t, cfg.APMBasic.Enabled)
 		assert.Equal(t, map[string]string{"c": "0.24.0"}, cfg.APMBasic.TracerVersions)
 	})
 }
@@ -66,10 +66,24 @@ func TestMatching_APMBasicTarget(t *testing.T) {
 		cfg   string
 		cases []matchCase
 	}{
-		"apm basic disabled by default": {
+		"apm basic is opt-in by default": {
 			cfg: `{}`,
 			cases: []matchCase{
-				{name: "apm basic pod is not matched", podLabels: apmBasicPodLabels, want: ""},
+				{name: "labelled pod hits apm basic", podLabels: apmBasicPodLabels, want: apmBasicTargetName},
+				{name: "unlabelled pod is not matched", podLabels: map[string]string{"app": "web"}, want: ""},
+				{name: "false label is not matched", podLabels: map[string]string{apmBasicEnabledLabelKey: "false"}, want: ""},
+				{name: "explicit opt-out is respected", podLabels: map[string]string{apmBasicEnabledLabelKey: "true", admissioncommon.EnabledLabelKey: "false"}, want: ""},
+			},
+		},
+		"apm basic can be explicitly disabled": {
+			cfg: `
+apm_config:
+  instrumentation:
+    apm_basic:
+      enabled: false
+`,
+			cases: []matchCase{
+				{name: "labelled pod is not matched", podLabels: apmBasicPodLabels, want: ""},
 			},
 		},
 		"apm basic without SSI": {
@@ -143,12 +157,7 @@ gpu:
 }
 
 func TestAPMBasicTargetInjection(t *testing.T) {
-	const cfg = `
-apm_config:
-  instrumentation:
-    apm_basic:
-      enabled: true
-`
+	const cfg = `{}`
 	m := newMatchMutator(t, cfg, newMatchTestWmeta(t))
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "web", Labels: apmBasicPodLabels}}
 
@@ -281,8 +290,6 @@ func TestAPMBasicLayeredInjection(t *testing.T) {
 apm_config:
   instrumentation:
     enabled: true
-    apm_basic:
-      enabled: true
     targets:
       - name: "python"
         ddTraceVersions:

@@ -91,10 +91,48 @@ func tagKeys(tags map[string]string) []string {
 	return keys
 }
 
+// assertFindingTagSet asserts the tag set of one data_plane.preflight_mode_finding series: it
+// carries emitter and finding, every other key is one the profile preserves, and no value is empty.
+// Agent telemetry does not send a preserved tag whose value is empty, so the labels that do not
+// apply to a finding are absent rather than present with an empty value.
+func assertFindingTagSet(t assert.TestingT, tags map[string]string) bool {
+	ok := true
+	for _, key := range preflightModeFindingRequiredTagKeys {
+		ok = assert.Containsf(t, tags, key, "%s series is missing %s: %v", preflightModeFindingMetric, key, tags) && ok
+	}
+	ok = assert.Subsetf(t, preflightModeFindingTagKeys, tagKeys(tags), "unexpected tag set on %s", preflightModeFindingMetric) && ok
+	for key, value := range tags {
+		ok = assert.NotEmptyf(t, value, "%s series has an empty %s tag: %v", preflightModeFindingMetric, key, tags) && ok
+	}
+	return ok
+}
+
+// TestAssertFindingTagSet checks that assertFindingTagSet accepts the tag sets agent telemetry
+// sends and rejects the ones it must not.
+func TestAssertFindingTagSet(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tags map[string]string
+		want bool
+	}{
+		{"log finding", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "config_key": "min_tls_version"}, true},
+		{"spawn_failed", map[string]string{"emitter": "agent", "finding": "spawn_failed", "spawn_stage": "workdir", "spawn_error": "read_only"}, true},
+		{"finding without location", map[string]string{"emitter": "agent", "finding": "probe_failed"}, true},
+		{"empty value", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "spawn_stage": ""}, false},
+		{"missing finding", map[string]string{"emitter": "agent", "source_file": "src/config.rs"}, false},
+		{"tag not in profile", map[string]string{"emitter": "agent", "finding": "errors_in_log", "message": "boom"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, assertFindingTagSet(new(assert.CollectT), tc.tags))
+		})
+	}
+}
+
 // TestParseAgentTelemetryMetrics runs without any infrastructure. The fixtures are trimmed from
 // what comp/core/agenttelemetry's getAsJSON produces for the data-plane-preflight-mode profile:
 // a payload with nothing to report is an empty batch, and one with several metrics is a single
-// agent-metrics message keyed by the profile's metric names. Empty label values are kept.
+// agent-metrics message keyed by the profile's metric names. Preserved tags with an empty value
+// are not in the payload.
 func TestParseAgentTelemetryMetrics(t *testing.T) {
 	t.Run("empty batch", func(t *testing.T) {
 		metrics, err := parseAgentTelemetryMetrics(`{"api_version":"v2","payload":[],"request_type":"message-batch"}`)
@@ -112,7 +150,7 @@ func TestParseAgentTelemetryMetrics(t *testing.T) {
 			"agent_metadata": {"hostname": "h", "os": "linux"},
 			"data_plane.preflight_mode_duration_seconds": {"tags": {"emitter": "agent"}, "type": "gauge", "value": 181.5},
 			"data_plane.preflight_mode_finding": {
-				"tags": {"emitter": "agent", "finding": "spawn_failed", "source_file": "", "source_line": "", "spawn_error": "read_only", "spawn_stage": "workdir"},
+				"tags": {"emitter": "agent", "finding": "spawn_failed", "spawn_error": "read_only", "spawn_stage": "workdir"},
 				"type": "counter",
 				"value": 1
 			},
@@ -128,8 +166,8 @@ func TestParseAgentTelemetryMetrics(t *testing.T) {
 
 		require.Len(t, metrics[preflightModeFindingMetric], 1)
 		finding := metrics[preflightModeFindingMetric][0]
-		assert.ElementsMatch(t, preflightModeFindingTagKeys, tagKeys(finding.Tags))
-		assert.Equal(t, "", finding.Tags["source_file"])
+		assertFindingTagSet(t, finding.Tags)
+		assert.ElementsMatch(t, []string{"emitter", "finding", "spawn_stage", "spawn_error"}, tagKeys(finding.Tags))
 		assert.Equal(t, "workdir", finding.Tags["spawn_stage"])
 
 		require.Len(t, metrics[preflightModeResultMetric], 1)

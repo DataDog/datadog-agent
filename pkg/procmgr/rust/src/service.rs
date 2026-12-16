@@ -42,16 +42,9 @@ use crate::platform;
 use crate::uuid_gen::V4UuidGenerator;
 
 const SERVICE_NAME: &str = "dd-procmgr-service";
-/// SCM wait-hint: advisory value telling SCM how long to wait before
-/// considering the stop stalled. Set generously so that
-/// `ProcessManager::shutdown` can gracefully stop + force-kill every
-/// child without SCM intervening. The actual shutdown budget is driven
-/// by each child's `stop_timeout` (default 90s) + `FORCE_KILL_TIMEOUT`
-/// (10s).
-///
-/// NOTE: some Windows tools ignore this hint entirely (see WINA-180).
-/// Do not rely on it for correctness — the shutdown logic must be
-/// self-contained with its own timeouts.
+/// SCM wait hint. Covers one default link (90s stop_timeout plus the 10s
+/// force-kill wait) with margin. Longer chains can exceed it. Advisory only
+/// (WINA-180). Shutdown has its own timeouts.
 const SCM_STOP_WAIT_HINT: Duration = Duration::from_secs(180);
 const EXIT_GATE: Duration = Duration::from_secs(5);
 
@@ -124,6 +117,8 @@ unsafe extern "system" fn ctrl_handler(
                 0,
                 SCM_STOP_WAIT_HINT.as_millis() as u32,
             );
+            // Lets the spawn and reload checks see the stop before shutdown_notify is polled.
+            crate::stop::request_stop();
             platform::shutdown_notify().notify_one();
             NO_ERROR
         }
@@ -169,12 +164,7 @@ fn default_log_file() -> PathBuf {
 /// Core service logic: creates the tokio runtime, runs ProcessManager, then
 /// waits for the exit gate before reporting stopped.
 fn run_service_inner() -> Result<i32> {
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: Some(default_log_file()),
-    })
-    .context("failed to initialize logging")?;
+    crate::logging::init(Some(default_log_file())).context("failed to initialize logging")?;
 
     info!("dd-procmgrd starting (SCM mode)");
 
@@ -246,12 +236,7 @@ pub fn run_as_service() -> Result<i32> {
 /// Fallback console mode: runs the process manager directly without SCM,
 /// useful for interactive debugging.
 fn run_console_fallback() -> Result<i32> {
-    dd_agent_log::init(dd_agent_log::LogConfig {
-        logger_name: "PROCMGR",
-        level: log::Level::Info,
-        log_file: None,
-    })
-    .context("failed to initialize logging")?;
+    crate::logging::init(None).context("failed to initialize logging")?;
 
     info!("dd-procmgrd starting (console mode)");
 

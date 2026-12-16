@@ -56,6 +56,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 	// Add your gRPC services implementations here: e.g.
 	// pbcore.RegisterStatusProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl)
+	// healthprovider.RegisterProviderServer(remoteAgentServer.GetGRPCServer(), remoteagentImpl) // optional, see ../README.md
 
 	// Call Start() after registering all gRPC services on the server.
 	remoteAgentServer.Start()

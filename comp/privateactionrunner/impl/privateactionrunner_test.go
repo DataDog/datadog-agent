@@ -8,6 +8,7 @@ package privateactionrunnerimpl
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -28,6 +29,27 @@ func TestExecutorIdleTimeout(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, executorIdleTimeout(tt.idleSeconds))
+		})
+	}
+}
+
+func TestExecutorDrainTimeout(t *testing.T) {
+	for _, tt := range []struct {
+		override string
+		want     time.Duration
+	}{
+		{override: "", want: 65 * time.Second},
+		{override: "10", want: 15 * time.Second},
+		{override: " 10 ", want: 15 * time.Second},
+		{override: "60", want: 65 * time.Second},
+		{override: "61", want: 65 * time.Second},
+		{override: "9223372037", want: 65 * time.Second},
+		{override: "0", want: 65 * time.Second},
+		{override: "-1", want: 65 * time.Second},
+		{override: "abc", want: 65 * time.Second},
+	} {
+		t.Run(strconv.Quote(tt.override), func(t *testing.T) {
+			assert.Equal(t, tt.want, executorDrainTimeout(tt.override))
 		})
 	}
 }

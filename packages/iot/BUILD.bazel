@@ -11,11 +11,13 @@ load(
 load("//bazel/rules/dd_packaging:agent_binary.bzl", "agent_binary_for_package")
 load("//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dependencies")
 load("//bazel/rules/dd_strip:get_debug_symbols.bzl", "get_debug_symbols")
+load("//bazel/tools/healthcheck:gate.bzl", "healthcheck_gate")
 load("//compliance:package_licenses.bzl", "package_licenses")
 load("//packages/rules:agent_path.bzl", "etc_dir")
 load("//packages/rules:dd_pkg_deb.bzl", "dd_pkg_deb")
 load("//packages/rules:dd_pkg_rpm.bzl", "dd_pkg_rpm")
 load("//packages/rules:package_naming.bzl", "make_version", "package_name_variables")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -36,6 +38,10 @@ agent_binary_for_package(
     name = "iot_agent_binary",
     prefix = "bin/agent",
     target = "//cmd/iot-agent",
+    target_compatible_with = select({
+        "//packages/agent:iot_flavor": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 dd_collect_dependencies(
@@ -58,18 +64,34 @@ pkg_filegroup(
     ],
 )
 
+project_license(
+    name = "project_license",
+    project = "iot-agent",
+    # The omnibus iot-agent project has historically not shipped these notices.
+    # This will be reviewed as the picture w.r.t. how we'll be handling licenses moving forward
+    # becomes clearer.
+    third_party_licenses = "",
+)
+
 # Gather licenses for all pieces of the distribution.
 package_licenses(
     name = "license_files",
     src = ":all_files",
 )
 
+healthcheck_gate(
+    name = "all_files_checked",
+    srcs = ":all_files",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # Everything here lands under //:install_dir (/opt/datadog-agent by default)
 pkg_filegroup(
     name = "everything",
     srcs = [
-        ":all_files",
+        ":all_files_checked",
         ":license_files",
+        ":project_license",
     ],
     package_variables = ":variables",
     prefix = "$(install_dir)",

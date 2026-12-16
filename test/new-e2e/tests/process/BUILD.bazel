@@ -45,6 +45,7 @@ go_library(
 dd_agent_go_test(
     name = "process_test",
     srcs = [
+        "command_line_secrets_win_test.go",
         "docker_test.go",
         "ecs_test.go",
         "fargate_test.go",
@@ -56,11 +57,15 @@ dd_agent_go_test(
     ],
     data = [
         "config/helm-template.tmpl",
+        "fixtures/start_process.ps1",
+        "fixtures/stop_process_tree.ps1",
         "fixtures/zombie_parent.py",
     ],
     embed = [":process"],
     embedsrcs = [
         "config/helm-template.tmpl",
+        "fixtures/start_process.ps1",
+        "fixtures/stop_process_tree.ps1",
         "fixtures/zombie_parent.py",
     ],
     tags = ["manual"],

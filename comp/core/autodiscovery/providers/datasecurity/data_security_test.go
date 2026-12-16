@@ -19,26 +19,11 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	noopautoconfig "github.com/DataDog/datadog-agent/comp/core/autodiscovery/noopimpl"
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/types"
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
-
-// mockedRcClient captures the product and callback the controller registers so the test can
-// drive updates through the same callback the controller subscribes with, rather than calling
-// the unexported update method directly.
-type mockedRcClient struct {
-	product  data.Product
-	callback func(map[string]state.RawConfig, func(string, state.ApplyStatus))
-}
-
-func (m *mockedRcClient) SubscribeAgentTask() {}
-
-func (m *mockedRcClient) Subscribe(product data.Product, callback func(map[string]state.RawConfig, func(string, state.ApplyStatus))) {
-	m.product = product
-	// callback is the controller's update method, which RC would normally invoke on each config change.
-	m.callback = callback
-}
 
 type mockedAutodiscovery struct {
 	autodiscovery.Component
@@ -154,7 +139,7 @@ const scanTaskPartialConfig = `{
       "sub_task_id": "sub-bad-platform",
       "query": "SELECT 1",
       "timeout_seconds": 30,
-      "entity": {"platform": "mysql", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "t"}
+      "entity": {"platform": "oracle", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "t"}
     }
   ]
 }`
@@ -203,10 +188,25 @@ func postgresIntegration() integration.Config {
 	}
 }
 
+const mysqlInstanceConfig = `
+host: localhost
+username: datadog
+password: secret
+ssl:
+  ca: /etc/mysql/ca.pem
+`
+
+func mysqlIntegration() integration.Config {
+	return integration.Config{
+		Name:      mysqlIntegrationName,
+		Instances: []integration.Data{integration.Data(mysqlInstanceConfig)},
+	}
+}
+
 // newTestController builds a controller with the given autodiscovery configs and returns the mock
 // RC client it subscribes through along with the provider.
-func newTestController(t *testing.T, adConfigs []integration.Config) (*mockedRcClient, types.ConfigProvider) {
-	rc := &mockedRcClient{}
+func newTestController(t *testing.T, adConfigs []integration.Config) (*rcmock.Component, types.ConfigProvider) {
+	rc := rcmock.NewComponent()
 	provider := NewController(getMockedAutodiscovery(t, adConfigs), rc, false)
 	return rc, provider
 }
@@ -253,7 +253,251 @@ func TestPostgresSSLMode(t *testing.T) {
 func TestControllerDoesNotSubscribeWithoutPostgres(t *testing.T) {
 	rc, _ := newTestController(t, nil)
 
-	assert.Nil(t, rc.callback, "controller should not subscribe without a postgres integration")
+	assert.Zero(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should not subscribe without a postgres integration")
+}
+
+func TestBuildMySQLConnection(t *testing.T) {
+	e := entity{Platform: mysqlPlatform, Database: "shop", Table: "users"}
+	tests := []struct {
+		name       string
+		instance   map[string]any
+		enforceSSL bool
+		want       connection
+		wantErr    string
+	}{
+		{
+			name:     "default port and no TLS mapping",
+			instance: map[string]any{"host": "db", "username": "datadog", "password": "secret"},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", Username: "datadog", Password: "secret", SSLMode: "disable"},
+		},
+		{
+			name:     "instance port",
+			instance: map[string]any{"host": "db", "port": 3307},
+			want:     connection{Host: "db", Port: 3307, DBName: "shop", SSLMode: "disable"},
+		},
+		{
+			name:     "legacy user and pass",
+			instance: map[string]any{"host": "db", "user": "legacy", "pass": "legacy-pw"},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", Username: "legacy", Password: "legacy-pw", SSLMode: "disable"},
+		},
+		{
+			name:     "empty TLS mapping is no mapping",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
+		},
+		{
+			name:       "enforcing requires TLS with an empty mapping",
+			instance:   map[string]any{"host": "db", "ssl": map[string]any{}},
+			enforceSSL: true,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "CA verifies the host name by default",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "CA named system is a file path",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "system"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "system"},
+		},
+		{
+			name:     "empty CA verifies against the default CAs",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": ""}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full"},
+		},
+		{
+			name:     "non-string CA fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": 123}},
+			wantErr:  `mysql host "db": ssl ca must be a file path`,
+		},
+		{
+			name:     "non-mapping ssl fails",
+			instance: map[string]any{"host": "db", "ssl": true},
+			wantErr:  `mysql host "db": ssl must be a mapping`,
+		},
+		{
+			name:     "null ssl is no mapping",
+			instance: map[string]any{"host": "db", "ssl": nil},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
+		},
+		{
+			name:     "CA without host name check",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "client certificate is forwarded",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"cert": "/c.pem", "key": "/k.pem", "password": "pw"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require", SSLCert: "/c.pem", SSLKey: "/k.pem", SSLPassword: "pw"},
+		},
+		{
+			name:       "enforcing requires TLS without a mapping",
+			instance:   map[string]any{"host": "db"},
+			enforceSSL: true,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:       "enforcing keeps a verifying mode",
+			instance:   map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem"}},
+			enforceSSL: true,
+			want:       connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "verify_mode true without CA verifies against the default CAs",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": true}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
+		},
+		{
+			name:     "verify_mode strings are case-insensitive, optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "Required"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
+		},
+		{
+			name:     "verify_mode optional verifies",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": "optional"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-ca"},
+		},
+		{
+			name:     "verify_mode true keeps the CA mapping",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "yes"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "verify_mode false with CA and no host name check requires TLS only",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "check_hostname": false, "verify_mode": "NONE"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "verify_mode false with CA and host name check fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": false}},
+			wantErr:  "ssl verify_mode disables certificate verification, which requires check_hostname false",
+		},
+		{
+			name:     "verify_mode false without CA requires TLS only, check_hostname needs a CA",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"check_hostname": true, "verify_mode": "0"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "verify_mode int is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"verify_mode": 1}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "require"},
+		},
+		{
+			name:     "unknown verify_mode is ignored",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "verify_mode": "CERT_NONE"}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "capath fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "capath": "/certs"}},
+			wantErr:  `mysql host "db": capath is not supported, use ca`,
+		},
+		{
+			name:     "cipher fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": "ECDHE-RSA-AES256-GCM-SHA384"}},
+			wantErr:  `mysql host "db": cipher is not supported: the scan cannot restrict TLS ciphers`,
+		},
+		{
+			name:     "non-string cipher fails",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": []any{"ECDHE-RSA-AES256-GCM-SHA384"}}},
+			wantErr:  `mysql host "db": cipher is not supported: the scan cannot restrict TLS ciphers`,
+		},
+		{
+			name:     "empty cipher is unset",
+			instance: map[string]any{"host": "db", "ssl": map[string]any{"ca": "/ca.pem", "cipher": ""}},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "verify-full", SSLRootCert: "/ca.pem"},
+		},
+		{
+			name:     "defaults_file fails",
+			instance: map[string]any{"host": "db", "defaults_file": "/etc/my.cnf"},
+			wantErr:  `mysql host "db": defaults_file is not supported: set connection and TLS settings in the instance`,
+		},
+		{
+			name:     "empty defaults_file is unset",
+			instance: map[string]any{"host": "db", "defaults_file": ""},
+			want:     connection{Host: "db", Port: 3306, DBName: "shop", SSLMode: "disable"},
+		},
+		{
+			name:     "socket-only instance fails",
+			instance: map[string]any{"sock": "/var/run/mysqld/mysqld.sock"},
+			wantErr:  "the scan connects over TCP only",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			instance, err := yaml.Marshal(tt.instance)
+			require.NoError(t, err)
+			c := &controller{
+				ac:         getMockedAutodiscovery(t, []integration.Config{{Name: "mysql", Instances: []integration.Data{instance}}}),
+				enforceSSL: tt.enforceSSL,
+			}
+			te := e
+			te.DatabaseHostName = instanceString(tt.instance, "host")
+			got, err := c.resolveConnection(te)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestControllerSubscribesWithMySQLOnly(t *testing.T) {
+	rc, _ := newTestController(t, []integration.Config{mysqlIntegration()})
+
+	assert.Positive(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should subscribe when a mysql integration is present")
+}
+
+func TestControllerSchedulesMySQLSubTasks(t *testing.T) {
+	const scanTask = `{
+  "task_id": "task-1",
+  "scanning_rules": [{"id": "rule-1", "pattern": "x"}],
+  "scan_data": [
+    {"sub_task_id": "sub-pg", "query": "SELECT 1", "timeout_seconds": 30,
+     "entity": {"platform": "postgres", "database_host_name": "db-host", "database": "app", "schema": "public", "table": "users"}},
+    {"sub_task_id": "sub-mysql", "query": "SELECT * FROM ` + "`shop`.`users`" + `", "timeout_seconds": 30,
+     "entity": {"platform": "mysql", "database_cluster_name": "localhost:3306", "database_instance_name": "localhost:3306", "database_host_name": "localhost", "database": "shop", "schema": "shop", "table": "users"}},
+    {"sub_task_id": "sub-mysql-miss", "query": "SELECT 1", "timeout_seconds": 30,
+     "entity": {"platform": "mysql", "database_host_name": "127.0.0.1", "database": "shop", "schema": "shop", "table": "users"}}
+  ]
+}`
+	const want = `
+min_collection_interval: 0
+task_id: task-1
+scanning_rules:
+  - id: rule-1
+    pattern: x
+scan_data:
+  - sub_task_id: sub-pg
+    query: SELECT 1
+    timeout_seconds: 30
+    entity: {platform: postgres, database_cluster_name: "", database_instance_name: "", database_host_name: db-host, database: app, schema: public, table: users}
+    connection: {host: db-host, port: 5678, dbname: app, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/ssl/root.crt}
+  - sub_task_id: sub-mysql
+    query: SELECT * FROM ` + "`shop`.`users`" + `
+    timeout_seconds: 30
+    entity: {platform: mysql, database_cluster_name: "localhost:3306", database_instance_name: "localhost:3306", database_host_name: localhost, database: shop, schema: shop, table: users}
+    connection: {host: localhost, port: 3306, dbname: shop, username: datadog, password: secret, ssl: verify-full, ssl_root_cert: /etc/mysql/ca.pem}
+`
+	rc, provider := newTestController(t, []integration.Config{postgresIntegration(), mysqlIntegration()})
+	changes := provider.(types.StreamingConfigProvider).Stream(context.Background())
+	receiveChanges(t, changes)
+
+	statuses := map[string]state.ApplyStatus{}
+	rc.Update(string(data.ProductDataSecurityDBScanTasks), map[string]state.RawConfig{"rc-1": rawScanTask("rc-1", scanTask)},
+		func(path string, status state.ApplyStatus) { statuses[path] = status })
+
+	assertConfigChangesEqual(t, integration.ConfigChanges{Schedule: []integration.Config{{
+		Name:      dataSecurityCheckName,
+		Instances: []integration.Data{integration.Data(want)},
+	}}}, receiveChanges(t, changes))
+	assert.Equal(t, map[string]state.ApplyStatus{"rc-1": {
+		State: state.ApplyStateError,
+		Error: `failed to build sub task "sub-mysql-miss": mysql integration with host="127.0.0.1" not found`,
+	}}, statuses)
 }
 
 func TestControllerUpdate(t *testing.T) {
@@ -294,7 +538,7 @@ func TestControllerUpdate(t *testing.T) {
 			wantStatus: map[string]state.ApplyStatus{"rc-1": {
 				State: state.ApplyStateError,
 				Error: `failed to build sub task "sub-bad-host": postgres integration with host="unknown-host" not found; ` +
-					`failed to build sub task "sub-bad-platform": unsupported platform "mysql"`,
+					`failed to build sub task "sub-bad-platform": unsupported platform "oracle"`,
 			}},
 			// only sub-1 is scheduled
 			wantChanges: []integration.ConfigChanges{{Schedule: []integration.Config{wantScheduledConfig}}},
@@ -362,11 +606,8 @@ func TestControllerUpdate(t *testing.T) {
 			// can drive the update through the callback it registered.
 			rc, provider := newTestController(t, []integration.Config{postgresIntegration()})
 
-			// rc.callback is equal to update method the controller subscribes with
-			require.NotNil(t, rc.callback, "controller should subscribe when a postgres integration is present")
-
 			// check if the controller subscribes to the correct product
-			assert.Equal(t, data.ProductDataSecurityDBScanTasks, rc.product)
+			require.Positive(t, rc.Subscribers(string(data.ProductDataSecurityDBScanTasks)), "controller should subscribe when a postgres integration is present")
 
 			streaming, ok := provider.(types.StreamingConfigProvider)
 			require.True(t, ok, "controller should be a streaming config provider")
@@ -380,7 +621,7 @@ func TestControllerUpdate(t *testing.T) {
 			updateStatus := map[string]state.ApplyStatus{}
 			for i, remoteConfig := range tt.remoteConfigs {
 				// simulate an RC update carrying the full set of active scan tasks
-				rc.callback(remoteConfig, func(path string, status state.ApplyStatus) {
+				rc.Update(string(data.ProductDataSecurityDBScanTasks), remoteConfig, func(path string, status state.ApplyStatus) {
 					updateStatus[path] = status
 				})
 

@@ -6,6 +6,11 @@
 // Package resources builds and publishes static GPU device inventory to REDAPL.
 package resources
 
+import (
+	"encoding/json"
+	"strings"
+)
+
 // Device contains a physical GPU's static resource fields. Unknown values are
 // omitted; pointers mark fields where zero is a valid value.
 type Device struct {
@@ -96,4 +101,14 @@ type UnresolvedNVLink struct {
 	RemoteType     string `json:"remote_type,omitempty"`
 	RemotePCIBusID string `json:"remote_pci_bus_id,omitempty"`
 	Version        string `json:"version,omitempty"`
+}
+
+// ResourceKey returns the normalized, globally unique key for a physical GPU.
+func (d Device) ResourceKey() string { return strings.ToLower(d.UUID) }
+
+// MarshalJSON normalizes gpu_uuid so it always matches ResourceKey.
+func (d Device) MarshalJSON() ([]byte, error) {
+	type deviceJSON Device
+	d.UUID = strings.ToLower(d.UUID)
+	return json.Marshal(deviceJSON(d))
 }

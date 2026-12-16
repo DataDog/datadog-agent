@@ -1,0 +1,35 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "home",
+    srcs = [
+        "home.go",
+        "home_nix.go",
+        "home_windows.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_rogpeppe_go_internal//lockedfile",
+        "@rules_go//go/runfiles",
+    ] + select({
+        "@rules_go//go/platform:windows": [
+            "@org_golang_x_sys//windows",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+dd_agent_go_test(
+    name = "home_test",
+    srcs = ["home_test.go"],
+    embed = [":home"],
+    deps = [
+        "@com_github_pulumi_pulumi_sdk_v3//go/common/util/securestore",
+        "@com_github_pulumi_pulumi_sdk_v3//go/common/workspace",
+        "@com_github_rogpeppe_go_internal//lockedfile",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)

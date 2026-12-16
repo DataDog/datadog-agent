@@ -21,6 +21,7 @@ import (
 
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
+	healthplatformstore "github.com/DataDog/datadog-agent/comp/healthplatform/store/def"
 	"github.com/DataDog/datadog-agent/comp/metadata/host/impl/hosttags"
 	collectoraggregator "github.com/DataDog/datadog-agent/pkg/collector/aggregator"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
@@ -724,6 +725,11 @@ func ReportIssue(checkName, reportJSON *C.char, errOut **C.char) {
 	report.Source = goCheckName
 
 	err = hp.ReportIssue(report)
+	if errors.Is(err, healthplatformstore.ErrQueueFull) {
+		// Not fatal to the check: an exception here would fail its whole run, and
+		// the store already logs and counts the dropped report.
+		return
+	}
 	if err != nil {
 		*errOut = TrackedCString(err.Error())
 	}
@@ -745,7 +751,14 @@ func ResolveIssue(issueID *C.char, errOut **C.char) {
 	if issueID != nil {
 		id = C.GoString(issueID)
 	}
-	hp.ResolveIssue(id)
+	err := hp.ResolveIssue(id)
+	if errors.Is(err, healthplatformstore.ErrQueueFull) {
+		// Not fatal to the check: an exception here would fail its whole run.
+		return
+	}
+	if err != nil {
+		*errOut = TrackedCString(err.Error())
+	}
 }
 
 // httpHeaders returns a http headers including various basic information (User-Agent, Content-Type...).

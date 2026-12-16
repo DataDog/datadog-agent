@@ -4,6 +4,7 @@ import os
 import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from string import Template
 
 import requests
 from invoke import Context
@@ -30,9 +31,50 @@ except ImportError:
     pass
 from invoke.exceptions import Exit
 
-__all__ = ["GithubAPI"]
+__all__ = ["GithubAPI", "get_ci_api_url", "get_ci_repository"]
+
+
+def get_ci_repository(default=GITHUB_REPO_NAME):
+    """Returns the repository the CI job is running on.
+
+    In GitHub Actions GITHUB_REPOSITORY is always set, so API lookups keyed by PR
+    numbers target the PR under review even on a private copy of this repository,
+    instead of the public repository that shares the PR numbering.
+
+    Fails closed in CI: if the variable is ever missing on GitHub Actions, guessing a
+    repository could silently target the public one, whose PR numbering is unrelated.
+    """
+    from tasks.libs.common.utils import running_in_github_actions
+
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    if running_in_github_actions():
+        if not repository:
+            raise RuntimeError("GITHUB_REPOSITORY is not set; refusing to guess which repository to target")
+        return repository
+    return default
+
+
+def get_ci_api_url(default="https://api.github.com"):
+    """Returns the GitHub API URL of the instance the CI job runs on.
+
+    On GitHub Enterprise Server clones (GITHUB_API_URL is always set in GitHub
+    Actions, e.g. https://<host>/api/v3) the API is not api.github.com, so API calls
+    must follow it to reach the repository the job runs on.
+    """
+    from tasks.libs.common.utils import running_in_github_actions
+
+    api_url = os.environ.get("GITHUB_API_URL")
+    if running_in_github_actions():
+        if not api_url:
+            raise RuntimeError("GITHUB_API_URL is not set; refusing to guess which GitHub instance to target")
+        return api_url
+    return default
+
 
 RELEASE_BRANCH_PATTERN = re.compile(r"^\d+\.\d+\.x$")
+TEMPLATED_TEAM_QUERY = Template(
+    '{ organization(login: "$organization") { team(slug: "$team")  { members(membership: IMMEDIATE) { nodes { login } } } } }'
+)
 
 
 class GithubAPI:
@@ -42,9 +84,10 @@ class GithubAPI:
 
     BASE_URL = "https://api.github.com"
 
-    def __init__(self, repository="DataDog/datadog-agent", public_repo=False):
+    def __init__(self, repository=None, public_repo=False):
+        repository = repository or get_ci_repository()
         self._auth = self._chose_auth(public_repo)
-        self._github = Github(auth=self._auth, per_page=100)
+        self._github = Github(auth=self._auth, per_page=100, base_url=get_ci_api_url())
         org = repository.split("/")
         self._organization = org[0] if len(org) > 1 else None
         self._repository = self._github.get_repo(repository)
@@ -279,7 +322,7 @@ class GithubAPI:
     def get_pr_for_branch(self, head_branch_name=None, base_branch_name=None):
         query_params = {"state": "open"}
         if head_branch_name:
-            query_params["head"] = f'DataDog:{head_branch_name}'
+            query_params["head"] = f'{self._organization}:{head_branch_name}'
         if base_branch_name:
             query_params["base"] = base_branch_name
         return self._repository.get_pulls(**query_params)
@@ -593,9 +636,10 @@ class GithubAPI:
         return actors
 
     def get_direct_team_members(self, team):
-        query = '{ organization(login: "datadog") { team(slug: "TEAM")  { members(membership: IMMEDIATE) { nodes { login } } } } }'.replace(
-            "TEAM", team
-        )
+        # Template.substitute applies in a single pass: a value containing another
+        # placeholder (e.g. a team slug with the organization name) cannot be
+        # rewritten by a later replace().
+        query = TEMPLATED_TEAM_QUERY.substitute(organization=self._organization, team=team)
         data = self.graphql(query)
         return [member["login"] for member in data["data"]["organization"]["team"]["members"]["nodes"]]
 

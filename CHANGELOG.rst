@@ -2,6 +2,160 @@
 Release Notes
 =============
 
+.. _Release Notes_7.86.1:
+
+7.86.1
+======
+
+.. _Release Notes_7.86.1_Prelude:
+
+Prelude
+-------
+
+Released on: 2026-12-09
+
+- Please refer to the `7.86.1 tag on integrations-core <https://github.com/DataDog/integrations-core/blob/master/AGENT_CHANGELOG.md#datadog-agent-version-7861>`_ for the list of changes on the Core Checks
+
+
+.. _Release Notes_7.86.1_Upgrade Notes:
+
+Upgrade Notes
+-------------
+
+- GPU Monitoring: the ``kai_fraction`` value of the ``gpu_sharing_mode`` tag,
+  added in 7.86.0 for GPUs shared by KAI Scheduler fractional workloads, is
+  renamed to ``kai-fraction``. Update dashboards and monitors that filter on
+  ``gpu_sharing_mode:kai_fraction``.
+
+
+.. _Release Notes_7.86.1_Security Notes:
+
+Security Notes
+--------------
+
+- Update the embedded OpenSSL from 3.5.9 to 3.5.10, which brings security fixes.
+
+- On Windows, process collection in the Process Agent and system-probe no
+  longer logs full process command lines when parsing fails. Command-line
+  arguments may contain credentials. Warnings report only parsing metadata,
+  including the process ID and executable when available. Parsing behavior
+  is unchanged. Security process resolver trace logs report process IDs and
+  argument counts instead of full process entries or argument values.
+
+
+.. _Release Notes_7.86.1_Bug Fixes:
+
+Bug Fixes
+---------
+
+- On AIX, the embedded libxml2 is now built with Schematron support. This fixes
+  a bug which prevented the IBM WAS check from loading.
+
+- APM : The trace-agent no longer fails to obfuscate PostgreSQL dollar-quoted
+  strings whose content starts with ``$``, including empty strings such as
+  ``$tag$$tag$``.
+
+- APM: When ``apm_config.debugger_additional_endpoints`` or
+  ``apm_config.symdb_additional_endpoints`` is set, the Agent now finishes
+  sending Dynamic Instrumentation and Symbol Database data to the additional
+  endpoints when the tracing library closes its connection early. Before,
+  this data could be lost for the additional endpoints.
+
+- APM: When Multi-Region Failover is set up but not active, the Agent no
+  longer sends Data Streams Monitoring pipeline stats to the failover data
+  center. Traces and APM stats already work this way. Errors from additional
+  pipeline stats endpoints now name the endpoint that failed.
+
+- APM: Fixes a rare crash of the trace-agent when Remote Configuration turns
+  Multi-Region Failover for APM on or off while the Agent is sending data.
+
+- APM: The Agent no longer writes the raw SQL query to its error log when it
+  cannot obfuscate a query in the stats that a tracing library sends. The
+  raw query could contain sensitive values. The message is now logged at
+  debug level, without the query.
+
+- APM : Repair invalid UTF-8 in strings received through the v1.0 trace protocol
+  to prevent trace payloads from being rejected when a string contains a
+  truncated multi-byte character.
+
+- Fix ECS Fargate tasks missing from Cloud Network Monitoring on Agent
+  7.85+, where ``network_config.direct_send`` is enabled by default. On
+  ECS Fargate, CNM connections payloads now include the Agent's global
+  tags (such as ``task_arn``, ``ecs_cluster_name`` and ``task_family``)
+  as host tags, so the task can be identified without a hostname. This
+  applies to payloads from both system-probe and the process-agent.
+
+- Fix a ``system-probe`` crash caused by a race condition when updating OpenTelemetry process tracer metadata concurrently with event processing.
+
+- CWS evaluates rules again on the processes started after systemd
+  re-executes itself, as it does on ``systemctl daemon-reexec`` or on a
+  systemd package upgrade. The Agent reported a broken process lineage
+  for them and skipped most of their events until it restarted.
+
+- The DDOT Collector in standalone mode with
+  ``otelcollector.standalone.use_kubelet_collector`` set to ``false`` no
+  longer tries to reach the kubelet, to collect container metrics or host
+  metadata, which made it log ``Impossible to reach Kubelet`` warnings
+  indefinitely when the kubelet is unreachable or when its service account
+  has no kubelet API permissions. It now resolves container IDs from the
+  ``k8s.pod.uid`` and ``k8s.container.name`` resource attributes using the
+  pods it watches through the Kubernetes API server.
+
+- Fix a system-probe crash loop on macOS when Cloud Network Monitoring is
+  enabled and another application has created a ``pktap`` packet capture
+  interface. system-probe now skips ``pktap`` interfaces, and truncates
+  captured packets that are longer than the snapshot length instead of
+  crashing.
+
+- Fix missing Kueue workload tags on pods and containers.
+
+- Fix Windows multi-instance PDH performance counter collection dropping all instances when the last instance in a wildcard counter array returns ``PDH_CALC_NEGATIVE_VALUE``, ``PDH_CALC_NEGATIVE_DENOMINATOR``, or ``PDH_CALC_NEGATIVE_TIMEBASE``.
+
+- Fix a steady growth of kernel memory (reclaimable slab) on Linux hosts with
+  ``logs_enabled: true``, introduced in 7.84.4. After each successful write of
+  ``registry.json``, the logs auditor removed a temporary file that no longer
+  existed, leaving one negative dentry in the kernel per write.
+
+- Reduced the chance that CNM and USM connections from long-running
+  processes are missing their container ID and process tags after
+  system-probe restarts. When system-probe starts, it replays all running
+  processes to the network module, and the module's event channel was
+  small enough that part of this burst could be dropped. The channel is
+  now larger, though a very large burst can still overflow it.
+
+- Private Action Runner: stop auto-creating a Remote Action connection when
+  an owned runner enrolls with ``com.datadoghq.remoteaction`` actions in its
+  allowlist. Datadog no longer runs Remote Actions through connections, so
+  these connections always failed. Run Remote Actions through Execution
+  Policies on a runner enrolled with ``api_key_only_enrollment``. To move an
+  existing owned runner to API-key-only enrollment, make sure
+  ``private_action_runner.api_key_only_enrollment`` is ``true`` (the default
+  since 7.84, so remove any explicit ``false``), then run the
+  ``rotate-identity`` command and restart the runner.
+
+- Limit the inflated size of Helm release payloads in the Helm check to 32 MiB
+  to prevent memory exhaustion from highly compressed releases or malicious payloads.
+
+- Fix privileged logs rejecting valid UTF-8 log files with ``not a text file``
+  when the first 128 bytes of the file end partway through a multi-byte
+  character, which was common with Japanese and other CJK text. The
+  character that crosses byte 128 is now read in full and accepted when it
+  is valid. Files with invalid UTF-8 in their first 128 bytes or in that
+  character are still rejected, as are files that end partway through a
+  character.
+
+- Fix the remote workloadmeta stream when the name, executable path, working
+  directory or command line of a process contains bytes that are not valid
+  UTF-8. Before this fix, one such process made the core Agent end the stream
+  on each connection attempt, so remote clients such as ``system-probe`` got
+  no container, pod or process updates. The Agent now replaces the invalid
+  bytes with the Unicode replacement character (U+FFFD).
+
+- Fix a deadlock that could stop Workloadmeta from processing updates when a
+  remote Workloadmeta or remote process collector resync happened while the
+  store's event queue was full.
+
+
 .. _Release Notes_7.86.0:
 
 7.86.0

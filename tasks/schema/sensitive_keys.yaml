@@ -1,0 +1,22 @@
+# Key patterns of the flare scrubber (pkg/util/scrubber/default.go): the YAML keys whose value it masks.
+#
+# `dda inv schema.lint` requires every setting whose name matches one of them to be `sensitive: true`
+# (check_sensitive_names in lint.py). Each entry is the scrubber's YAMLKeyRegex, matched against the lowercased
+# setting name. TestSchemaLinterSensitiveKeysInSync in pkg/util/scrubber fails when this list and the scrubber
+# differ: update both together.
+- '(pass(word)?|pwd)'
+- '^.*_?(token|jwt)$'
+- '^.*_secret(_id)?$'
+- '^.*access_key$'
+- '^(consumer_key|token_id)$'
+- '^(community_string|auth_?[kk]ey|priv_?[kk]ey|community|authentication_key|privacy_key|authorization|authorization)$'
+- '(community_strings)'
+- 'api[-_]?key'
+- 'ap(?:p|plication)[-_]?key'
+- '^x-.*key$'
+- '^x-.*token$'
+- '^x-.*auth$'
+- '^x-.*secret$'
+- '^(auth-tenantid|authority|cainzapp-api-key|cms-svc-api-key|dd-api-key|lodauth|sec-websocket-key|statuskey|cookie|private-token|kong-admin-token|accesstoken|session_token)$'
+- '^.*private_key$'
+- '(?:aws[_.-]?secret[_.-]?(?:access[_.-]?)?key|secret[_.-]?access[_.-]?key|(?:aws[_.-]?)?session[_.-]?token|aws[_.-]?security[_.-]?token|s3a[_.-]secret[_.-]key)'
