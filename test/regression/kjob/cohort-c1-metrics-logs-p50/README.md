@@ -26,7 +26,15 @@ With `kube-proxy` and `kindnet`, the Node runs 10 non-Datadog containers. The Po
 
 ## Assertions
 
-The bounds are very high, so the checks pass. They report the peak working-set memory of the `agent`, `trace-agent` and `cluster-agent` containers, and the peak CPU use of the `agent` and `cluster-agent` containers. The KJob metrics notebook has the average CPU use and the other containers.
+The bounds are very high, so the checks pass. They report, for each container:
+
+| Container | Memory | CPU |
+|---|---|---|
+| `agent` | peak and mean working set | peak and mean |
+| `trace-agent` | peak and mean working set | |
+| `cluster-agent` | peak and mean working set | peak and mean |
+
+A peak is the highest one-second sample. A mean is the mean of one series over the measurement, and the comment shows the highest mean of all replicates. The KJob metrics notebook has the other containers.
 
 ## Special Considerations
 

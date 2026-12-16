@@ -48,30 +48,58 @@ blackhole:
       response_delay_millis: 0
 
 # The bounds are high on purpose: the case measures the footprint of the cohort, and the comment shows the highest value.
+# A direct selector reports the peak sample. avg(...) reports the mean of each series over the measurement.
 checks:
   - name: node_agent_memory_peak
     description: Peak working-set memory of the Node Agent container.
     bounds:
       series: "target.memory.working_set_bytes{container:agent}"
       upper_bound: "10 GiB"
+  - name: node_agent_memory_mean
+    description: Mean working-set memory of the Node Agent container.
+    bounds:
+      series: "avg(target.memory.working_set_bytes{container:agent})"
+      upper_bound: "10 GiB"
   - name: trace_agent_memory_peak
     description: Peak working-set memory of the Trace Agent container.
     bounds:
       series: "target.memory.working_set_bytes{container:trace-agent}"
+      upper_bound: "10 GiB"
+  - name: trace_agent_memory_mean
+    description: Mean working-set memory of the Trace Agent container.
+    bounds:
+      series: "avg(target.memory.working_set_bytes{container:trace-agent})"
       upper_bound: "10 GiB"
   - name: cluster_agent_memory_peak
     description: Peak working-set memory of the Cluster Agent container.
     bounds:
       series: "target.memory.working_set_bytes{container:cluster-agent}"
       upper_bound: "10 GiB"
-  # CPU is a counter in nanoseconds. rate(...) takes the difference between one-second samples, so its maximum is the peak CPU use in cores.
+  - name: cluster_agent_memory_mean
+    description: Mean working-set memory of the Cluster Agent container.
+    bounds:
+      series: "avg(target.memory.working_set_bytes{container:cluster-agent})"
+      upper_bound: "10 GiB"
+  # The CPU counter is in nanoseconds. rate(...) takes the difference between one-second samples, so its maximum is the peak CPU use in cores.
   - name: node_agent_cpu_peak
     description: Peak CPU use of the Node Agent container, per one-second sample.
     bounds:
       series: "rate(target.cpu.usage_core_nanoseconds{container:agent})"
       upper_bound: 100000000000
+  # The usage_nanocores gauge is the CPU use of each sample. avg(...) of it is the mean CPU use.
+  # avg(...) of the counter would average its running total instead.
+  - name: node_agent_cpu_mean
+    description: Mean CPU use of the Node Agent container.
+    bounds:
+      series: "avg(target.cpu.usage_nanocores{container:agent})"
+      upper_bound: 100000000000
   - name: cluster_agent_cpu_peak
     description: Peak CPU use of the Cluster Agent container, per one-second sample.
     bounds:
       series: "rate(target.cpu.usage_core_nanoseconds{container:cluster-agent})"
+      upper_bound: 100000000000
+  - name: cluster_agent_cpu_mean
+    description: Mean CPU use of the Cluster Agent container.
+    bounds:
+      series: "avg(target.cpu.usage_nanocores{container:cluster-agent})"
       upper_bound: 100000000000
