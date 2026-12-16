@@ -16,55 +16,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSocketNodeBaseRoundTrip checks that the encoding carries the base node of a socket: its own seen elements, per
-// image tag, and its last anomaly sent.
-func TestSocketNodeBaseRoundTrip(t *testing.T) {
+// TestSocketNodeRoundTrip checks that the encoding of a socket carries the seen elements and the last anomaly sent of
+// its bind and connect nodes, which hold them: the socket only groups them.
+func TestSocketNodeRoundTrip(t *testing.T) {
 	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
-	bind.RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(100, 0))
-	socket := &SocketNode{NodeBase: NewNodeBase(), Family: "AF_INET", Bind: []*BindNode{bind}}
-	socket.RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(900, 0))
-	socket.RecordWithTimestamps(2, time.Unix(1000, 0), time.Unix(2000, 0))
-	socket.RecordAnomalySent(time.Unix(950, 0))
+	bind.RecordWithTimestamps(1, time.Unix(100, 0), time.Unix(900, 0))
+	bind.RecordAnomalySent(time.Unix(950, 0))
+	conn := &ConnectNode{NodeBase: NewNodeBase(), IP: "10.0.1.8", Port: 6379}
+	conn.RecordWithTimestamps(1, time.Unix(500, 0), time.Unix(500, 0))
+	conn.RecordWithTimestamps(2, time.Unix(1000, 0), time.Unix(2000, 0))
+	socket := &SocketNode{Family: "AF_INET", Bind: []*BindNode{bind}, Connect: []*ConnectNode{conn}}
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
 	decoded := protoDecodeProtoSocket(socketNodeToProto(socket, func(id uint64) string { return tags[id] }), func(tag string) uint64 { return ids[tag] })
 
-	for _, id := range []uint64{1, 2} {
-		wantFirst, wantLast, _ := socket.GetSeenTimes(id)
-		first, last, ok := decoded.GetSeenTimes(id)
-		require.True(t, ok, "image tag %s", tags[id])
-		assert.Equal(t, wantFirst, first, "the socket keeps its own first seen, not the one of its children")
-		assert.Equal(t, wantLast, last, "the socket keeps its own last seen, not the one of its children")
+	require.Len(t, decoded.Bind, 1)
+	require.Len(t, decoded.Connect, 1)
+	for _, pair := range []struct{ want, got *NodeBase }{{&bind.NodeBase, &decoded.Bind[0].NodeBase}, {&conn.NodeBase, &decoded.Connect[0].NodeBase}} {
+		for _, id := range []uint64{1, 2} {
+			wantFirst, wantLast, wantOK := pair.want.GetSeenTimes(id)
+			first, last, ok := pair.got.GetSeenTimes(id)
+			require.Equal(t, wantOK, ok, "image tag %s", tags[id])
+			assert.Equal(t, wantFirst, first)
+			assert.Equal(t, wantLast, last)
+		}
 	}
-	lastAnomalySent, sent := decoded.GetLastAnomalySent()
+	lastAnomalySent, sent := decoded.Bind[0].GetLastAnomalySent()
 	require.True(t, sent)
 	assert.Equal(t, time.Unix(950, 0).UnixNano(), lastAnomalySent.UnixNano())
-}
-
-// TestSocketDecodeDerivesSeen checks that a socket written before sockets had a base node holds the seen elements of
-// its bind and connect nodes once decoded: a parent holds every image tag of its children, at least as recently as
-// they do.
-func TestSocketDecodeDerivesSeen(t *testing.T) {
-	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
-	bind.AppendImageTagID(1, time.Unix(1000, 0))
-	conn := &ConnectNode{NodeBase: NewNodeBase(), IP: "10.0.1.8", Port: 6379}
-	conn.AppendImageTagID(1, time.Unix(500, 0))
-	conn.AppendImageTagID(2, time.Unix(2000, 0))
-	socket := &SocketNode{NodeBase: NewNodeBase(), Family: "AF_INET", Bind: []*BindNode{bind}, Connect: []*ConnectNode{conn}}
-
-	tags := map[uint64]string{1: "7.2", 2: "7.4"}
-	ids := map[string]uint64{"7.2": 1, "7.4": 2}
-	encoded := socketNodeToProto(socket, func(id uint64) string { return tags[id] })
-	encoded.NodeBase = nil // written before sockets had a base node
-	decoded := protoDecodeProtoSocket(encoded, func(tag string) uint64 { return ids[tag] })
-
-	firstSeen, lastSeen, ok := decoded.GetSeenTimes(1)
-	require.True(t, ok)
-	assert.Equal(t, time.Unix(500, 0).UnixNano(), firstSeen, "first seen of the earliest child")
-	assert.Equal(t, time.Unix(1000, 0).UnixNano(), lastSeen, "last seen of the most recent child")
-	firstSeen, lastSeen, ok = decoded.GetSeenTimes(2)
-	require.True(t, ok)
-	assert.Equal(t, time.Unix(2000, 0).UnixNano(), firstSeen)
-	assert.Equal(t, time.Unix(2000, 0).UnixNano(), lastSeen)
+	_, sent = decoded.Connect[0].GetLastAnomalySent()
+	assert.False(t, sent)
 }

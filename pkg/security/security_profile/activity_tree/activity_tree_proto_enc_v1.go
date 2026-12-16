@@ -367,7 +367,7 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, tagIDToImageTag))
 	}
 
-	pdn.NodeBase = nodeBaseToProto(&dn.NodeBase, tagIDToImageTag)
+	// the node_base of a DNS node is no longer written: its requests hold the seen in their own node_base
 
 	return pdn
 }
@@ -459,10 +459,9 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 	}
 
 	psn := &adproto.SocketNode{
-		Family:   sn.Family,
-		Bind:     make([]*adproto.BindNode, 0, len(sn.Bind)),
-		Connect:  make([]*adproto.ConnectNode, 0, len(sn.Connect)),
-		NodeBase: nodeBaseToProto(&sn.NodeBase, tagIDToImageTag),
+		Family:  sn.Family,
+		Bind:    make([]*adproto.BindNode, 0, len(sn.Bind)),
+		Connect: make([]*adproto.ConnectNode, 0, len(sn.Connect)),
 	}
 
 	for _, bn := range sn.Bind {

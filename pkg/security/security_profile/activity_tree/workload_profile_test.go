@@ -218,18 +218,20 @@ func wpEdges(tree *ActivityTree) []wpEdge {
 			walkFile(&pn.NodeBase, label+" file ", fn)
 		}
 		for name, dns := range pn.DNSNames {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &dns.NodeBase, label: label + " dns " + name})
+			dnsSeen := wpDNSSeen(dns)
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: dnsSeen, label: label + " dns " + name})
 			for _, request := range dns.Requests {
-				edges = append(edges, wpEdge{parent: &dns.NodeBase, child: &request.NodeBase, label: fmt.Sprintf("%s dns %s request %d", label, name, request.Question.Type)})
+				edges = append(edges, wpEdge{parent: dnsSeen, child: &request.NodeBase, label: fmt.Sprintf("%s dns %s request %d", label, name, request.Question.Type)})
 			}
 		}
 		for _, sock := range pn.Sockets {
-			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: &sock.NodeBase, label: label + " socket " + sock.Family})
+			sockSeen := wpSocketSeen(sock)
+			edges = append(edges, wpEdge{parent: &pn.NodeBase, child: sockSeen, label: label + " socket " + sock.Family})
 			for _, bind := range sock.Bind {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
+				edges = append(edges, wpEdge{parent: sockSeen, child: &bind.NodeBase, label: fmt.Sprintf("%s bind %s:%d", label, bind.IP, bind.Port)})
 			}
 			for _, connect := range sock.Connect {
-				edges = append(edges, wpEdge{parent: &sock.NodeBase, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
+				edges = append(edges, wpEdge{parent: sockSeen, child: &connect.NodeBase, label: fmt.Sprintf("%s connect %s:%d", label, connect.IP, connect.Port)})
 			}
 		}
 		for nr, sc := range pn.Syscalls {
@@ -276,6 +278,29 @@ func requireWPInvariants(t *testing.T, tree *ActivityTree) {
 			assert.GreaterOrEqual(t, parentLastSeen, childLastSeen, "%s: the parent's last seen for %s should be at least as recent as its child's", edge.label, tree.GetTagFromID(id))
 		})
 	}
+}
+
+// wpDNSSeen returns the seen of a DNS node, which only groups its requests and has no base node of its own: for each
+// image tag, the earliest first seen and the latest last seen of its requests.
+func wpDNSSeen(dns *DNSNode) *NodeBase {
+	seen := NewNodeBase()
+	for _, request := range dns.Requests {
+		seen.mergeSeen(&request.NodeBase)
+	}
+	return &seen
+}
+
+// wpSocketSeen returns the seen of a socket node, which only groups its bind and connect nodes and has no base node
+// of its own: for each image tag, the earliest first seen and the latest last seen of its bind and connect nodes.
+func wpSocketSeen(sock *SocketNode) *NodeBase {
+	seen := NewNodeBase()
+	for _, bind := range sock.Bind {
+		seen.mergeSeen(&bind.NodeBase)
+	}
+	for _, connect := range sock.Connect {
+		seen.mergeSeen(&connect.NodeBase)
+	}
+	return &seen
 }
 
 func wpFindProcess(nodes []*ProcessNode, path string) *ProcessNode {
@@ -767,9 +792,9 @@ type wpActivity struct {
 //	   ├─ / data
 //	   │  └─ / redis                 directory
 //	   │     └─ / dump.rdb           file
-//	   ├─ ? replica.redis.local      dns
-//	   │  └─ A
-//	   ├─ & AF_INET                  socket
+//	   ├─ ? replica.redis.local      (groups its requests, no base node)
+//	   │  └─ A                       dns request
+//	   ├─ & AF_INET                  (groups its binds and connects, no base node)
 //	   │  ├─ > 0.0.0.0:6379          bind
 //	   │  └─ < 10.0.1.8:6379         connect
 //	   ├─ # openat                   syscall
@@ -790,20 +815,10 @@ var wpActivities = []wpActivity{
 		tree.SyncLastSeen() // a directory catches up with the last seen of its children at the sync
 		return &wpFile(pn, "/data/redis").NodeBase
 	}},
-	{"dns", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, pn, _ := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
-		tree.SyncLastSeen() // a DNS node catches up with the last seen of its requests at the sync
-		return &pn.DNSNames["replica.redis.local"].NodeBase
-	}},
 	{"dns request", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, pn, nodes := wpInsert(t, tree, tag, wpDNS(at, "replica.redis.local", 1, wpEntrypoint, wpRedis))
 		require.Same(t, &pn.DNSNames["replica.redis.local"].Requests[0].NodeBase, nodes[0], "the node of a DNS event is its request")
 		return nodes[0]
-	}},
-	{"socket", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
-		_, pn, _ := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
-		tree.SyncLastSeen() // a socket catches up with the last seen of its binds and connects at the sync
-		return &pn.Sockets[0].NodeBase
 	}},
 	{"bind", func(t *testing.T, tree *ActivityTree, tag string, at time.Time) *NodeBase {
 		_, _, nodes := wpInsert(t, tree, tag, wpBind(at, "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis))
@@ -1014,19 +1029,19 @@ func TestWorkloadProfile_InsertRefreshesChain(t *testing.T) {
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
 			dns := check.DNSNames["replica.redis.local"]
-			return append(processChain(tree), &dns.NodeBase, &dns.Requests[0].NodeBase)
+			return append(processChain(tree), wpDNSSeen(dns), &dns.Requests[0].NodeBase)
 		}},
 		{"bind", func(at time.Time) *model.Event {
 			return wpBind(at, "0.0.0.0", 6379, 0, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Bind[0].NodeBase)
+			return append(processChain(tree), wpSocketSeen(check.Sockets[0]), &check.Sockets[0].Bind[0].NodeBase)
 		}},
 		{"connect", func(at time.Time) *model.Event {
 			return wpConnect(at, "10.0.1.8", 6379, 0, lineage...)
 		}, func(tree *ActivityTree) []*NodeBase {
 			check := wpFindProcess(tree.ProcessNodes, worker.FileEvent.PathnameStr)
-			return append(processChain(tree), &check.Sockets[0].NodeBase, &check.Sockets[0].Connect[0].NodeBase)
+			return append(processChain(tree), wpSocketSeen(check.Sockets[0]), &check.Sockets[0].Connect[0].NodeBase)
 		}},
 		{"syscall", func(at time.Time) *model.Event {
 			return wpSyscalls(at, []model.Syscall{model.SysOpenat}, lineage...)
@@ -1711,8 +1726,8 @@ func TestWorkloadProfile_EvictionIntermediateLosesTag(t *testing.T) {
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
 	require.Len(t, redis.Sockets, 1)
-	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.Sockets[0].NodeBase), "the socket only has a child of %s left", wpTag2)
-	assert.Equal(t, []string{wpTag2}, wpTags(tree, &redis.DNSNames["replica.redis.local"].NodeBase))
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, wpSocketSeen(redis.Sockets[0])), "the socket only has a child of %s left", wpTag2)
+	assert.Equal(t, []string{wpTag2}, wpTags(tree, wpDNSSeen(redis.DNSNames["replica.redis.local"])))
 	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data/redis").NodeBase))
 	assert.Equal(t, []string{wpTag2}, wpTags(tree, &wpFile(redis, "/data").NodeBase))
 	requireWPInvariants(t, tree)
@@ -2308,7 +2323,7 @@ func wpRenderProcess(tree *ActivityTree, pn *ProcessNode) wpRenderBlock {
 		files = append(files, wpRenderFile(tree, fn))
 	}
 	for name, dnsNode := range pn.DNSNames {
-		dnsBlock := wpRenderBlock{line: "? " + name + " " + wpSeenLabel(tree, &dnsNode.NodeBase)}
+		dnsBlock := wpRenderBlock{line: "? " + name + " " + wpSeenLabel(tree, wpDNSSeen(dnsNode))}
 		for i := range dnsNode.Requests {
 			dnsBlock.children = append(dnsBlock.children, wpRenderBlock{line: wpDNSRequestLine(tree, dnsNode, i)})
 		}
@@ -2316,7 +2331,7 @@ func wpRenderProcess(tree *ActivityTree, pn *ProcessNode) wpRenderBlock {
 		dns = append(dns, dnsBlock)
 	}
 	for _, sock := range pn.Sockets {
-		sockBlock := wpRenderBlock{line: "& " + sock.Family + " " + wpSeenLabel(tree, &sock.NodeBase)}
+		sockBlock := wpRenderBlock{line: "& " + sock.Family + " " + wpSeenLabel(tree, wpSocketSeen(sock))}
 		var binds, connects []wpRenderBlock
 		for _, bind := range sock.Bind {
 			binds = append(binds, wpRenderBlock{line: fmt.Sprintf("> %s:%d %s", bind.IP, bind.Port, wpSeenLabel(tree, &bind.NodeBase))})
