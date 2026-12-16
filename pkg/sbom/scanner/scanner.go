@@ -407,6 +407,11 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 	if scanResult.Error != nil {
 		telemetry.SBOMFailures.Inc(request.Collector(), request.Type(), errorType)
 		if errors.Is(scanResult.Error, sbom.ErrScanNotSupported) {
+			// The OS scan that follows a timeout can fail, as the host collector
+			// fails one that finds no OS package, and still holds its report.
+			if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
+				scanOSOnly(collector, request)
+			}
 			// This request can never succeed, so retrying it would keep the scan
 			// worker busy forever. Drop it.
 			log.Infof("dropping unsupported SBOM scan for '%s': %v", request.ID(), scanResult.Error)
@@ -420,10 +425,7 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 	telemetry.SBOMGenerationDuration.Observe(scanResult.Duration.Seconds(), request.Collector(), request.Type())
 	if osFallback {
 		if sbom.IsOSFallbackAfterTimeout(scanResult.Report) {
-			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "timeout")
-			if c, ok := collector.(collectors.OSOnlyScanner); ok {
-				c.ScanOSOnly()
-			}
+			scanOSOnly(collector, request)
 		} else {
 			telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "error")
 			s.scanQueue.AddRateLimited(request)
@@ -431,6 +433,15 @@ func (s *Scanner) handleScanResult(scanResult *sbom.ScanResult, collector collec
 		}
 	}
 	s.scanQueue.Forget(request)
+}
+
+// scanOSOnly makes collector scan the OS packages of its targets alone, as its
+// application scan of request ran out of time.
+func scanOSOnly(collector collectors.Collector, request sbom.ScanRequest) {
+	telemetry.SBOMOSFallbacks.Inc(request.Collector(), request.Type(), "timeout")
+	if c, ok := collector.(collectors.OSOnlyScanner); ok {
+		c.ScanOSOnly()
+	}
 }
 
 func waitAfterScanIfNecessary(ctx context.Context, collector collectors.Collector) {
