@@ -8,11 +8,15 @@
 package com_datadoghq_script
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
 const predefinedScriptConfig = `
@@ -44,7 +48,7 @@ func loadPredefinedScript(t *testing.T, name string) RunPredefinedScriptConfig {
 func TestEvaluateScriptWithParametersAcceptsSchemaConformingInput(t *testing.T) {
 	script := loadPredefinedScript(t, "restart")
 
-	command, err := evaluateScriptWithParameters(script, map[string]interface{}{"unit": "nginx"})
+	command, _, err := evaluateScriptWithParameters(script, map[string]interface{}{"unit": "nginx"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"systemctl", "restart", "nginx"}, command)
 }
@@ -61,9 +65,95 @@ func TestEvaluateScriptWithParametersEnforcesRootSchemaKeywords(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			command, err := evaluateScriptWithParameters(script, tt.parameters)
+			command, _, err := evaluateScriptWithParameters(script, tt.parameters)
 			require.Error(t, err)
 			assert.Nil(t, command)
 		})
 	}
+}
+
+const envScriptConfig = `
+schemaId: script-credentials-v1
+runPredefinedScript:
+  env:
+    command: ["/bin/sh", "-c", "printf %s \"$TOKEN\""]
+    env:
+      ZED: fixed
+      TOKEN: "{{ parameters.token }}"
+      ALPHA: "a-{{ parameters.token }}"
+    parameterSchema:
+      properties:
+        token:
+          type: string
+      additionalProperties: false
+`
+
+func loadEnvScriptConfig(t *testing.T) *ScriptBundleConfig {
+	t.Helper()
+	config := &ScriptBundleConfig{}
+	require.NoError(t, yaml.Unmarshal([]byte(envScriptConfig), config))
+	return config
+}
+
+func TestEvaluateScriptWithParametersRendersEnv(t *testing.T) {
+	script := loadEnvScriptConfig(t).RunPredefinedScript["env"]
+
+	command, env, err := evaluateScriptWithParameters(script, map[string]interface{}{"token": "v-41"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ALPHA=a-v-41", "TOKEN=v-41", "ZED=fixed"}, env)
+	assert.Equal(t, []string{"/bin/sh", "-c", "printf %s \"$TOKEN\""}, command)
+}
+
+func TestEvaluateScriptWithParametersValidatesBeforeRenderingEnv(t *testing.T) {
+	script := loadEnvScriptConfig(t).RunPredefinedScript["env"]
+
+	command, env, err := evaluateScriptWithParameters(script, map[string]interface{}{"token": "v-41", "extra": "x"})
+	require.Error(t, err)
+	assert.Nil(t, command)
+	assert.Nil(t, env)
+}
+
+func TestEvaluateScriptWithParametersRejectsInvalidEnvNames(t *testing.T) {
+	for _, name := range []string{"", "A=B"} {
+		t.Run(name, func(t *testing.T) {
+			script := RunPredefinedScriptConfig{
+				Command: []string{"true"},
+				Env:     map[string]string{name: "{{ parameters.token }}"},
+			}
+			command, env, err := evaluateScriptWithParameters(script, map[string]interface{}{"token": "v-41"})
+			require.ErrorContains(t, err, "invalid env variable name")
+			assert.Nil(t, command)
+			assert.Nil(t, env)
+		})
+	}
+}
+
+func TestRunPredefinedScriptPassesEnvToScript(t *testing.T) {
+	credentials := &privateconnection.PrivateCredentials{Tokens: []privateconnection.PrivateCredentialsToken{
+		{Name: "configFileLocation", Value: envScriptConfig},
+	}}
+	task := &types.Task{}
+	task.Data.Attributes = &types.Attributes{Inputs: map[string]interface{}{
+		"scriptName": "env",
+		"parameters": map[string]interface{}{"token": "v-7c1e"},
+	}}
+
+	output, err := NewRunPredefinedScriptHandler().Run(context.Background(), task, credentials)
+	require.NoError(t, err)
+	outputs, ok := output.(*RunPredefinedScriptOutputs)
+	require.True(t, ok)
+	assert.Equal(t, "v-7c1e", outputs.Stdout)
+	assert.NotContains(t, outputs.ExecutedCommand, "v-7c1e")
+}
+
+func TestTestConnectionReportsScriptEnv(t *testing.T) {
+	credentials := &privateconnection.PrivateCredentials{Tokens: []privateconnection.PrivateCredentialsToken{
+		{Name: "configFileLocation", Value: envScriptConfig},
+	}}
+
+	output, err := NewTestConnectionHandler().Run(context.Background(), &types.Task{}, credentials)
+	require.NoError(t, err)
+	outputs, ok := output.(*TestConnectionOutputs)
+	require.True(t, ok)
+	assert.Equal(t, "{{ parameters.token }}", outputs.AvailableScripts["env"].Env["TOKEN"])
 }

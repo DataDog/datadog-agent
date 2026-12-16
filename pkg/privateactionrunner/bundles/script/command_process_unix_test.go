@@ -24,7 +24,7 @@ import (
 
 func processTestCommand(t *testing.T, ctx context.Context, exe string, args []string) *exec.Cmd {
 	t.Helper()
-	cmd, err := NewPredefinedScriptCommand(ctx, append([]string{exe}, args...), nil)
+	cmd, err := NewPredefinedScriptCommand(ctx, append([]string{exe}, args...), nil, nil)
 	require.NoError(t, err)
 	return cmd
 }
