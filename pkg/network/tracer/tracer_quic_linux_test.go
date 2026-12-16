@@ -338,6 +338,48 @@ func (s *TracerSuite) TestUDPTLSTagsRateLimit() {
 	assert.GreaterOrEqual(t, rejected(1), uint32(1))
 }
 
+// TestUDPTLSTagsSkipUnreadDatagrams checks that the kernel doesn't copy a flow's datagrams that userspace wouldn't read,
+// a QUIC Handshake or 0-RTT packet or a DTLS handshake record that holds no hello, and counts them instead, while the
+// flow's hellos are still copied and tagged.
+func (s *TracerSuite) TestUDPTLSTagsSkipUnreadDatagrams() {
+	t := s.T()
+	tr := setupUDPTLSTagsTracer(t, true, true, nil)
+
+	// QUIC v1 long headers: a server's Handshake packet and a client's 0-RTT packet
+	handshake := append([]byte{0xe0, 0, 0, 0, 1, 8}, make([]byte, 120)...)
+	zeroRTT := append([]byte{0xd0, 0, 0, 0, 1, 8}, make([]byte, 120)...)
+	q := quicHandshake(t)
+	firstServer := slices.IndexFunc(q, func(d quic.CapturedDatagram) bool { return !d.FromClient })
+	require.Positive(t, firstServer)
+	unread := []quic.CapturedDatagram{{Payload: handshake}, {FromClient: true, Payload: zeroRTT}, {Payload: handshake}}
+	quicFlow := replayUDP(t, slices.Concat(q[:firstServer], unread, q[firstServer:]))
+	requireTagged(t, tr, quicFlow, quicOneRTT, quicTags())
+
+	// an epoch 0 DTLS 1.2 record holding a Certificate fragment, message_seq 2
+	certificate := []byte{0x16, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 5, 0, 16, 11, 0, 0, 4, 0, 2, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4}
+	c := quic.DTLSCaptures[0]
+	d := quic.DTLSCapture(t, c.Name)
+	require.True(t, d[0].FromClient)
+	dtlsUnread := []quic.CapturedDatagram{{Payload: certificate}, {Payload: certificate}, {FromClient: true, Payload: certificate}}
+	dtlsFlow := replayUDP(t, slices.Concat(d[:1], dtlsUnread, d[1:]))
+	requireTagged(t, tr, dtlsFlow, dtlsAppData, c.Tags.GetDynamicTags())
+
+	m, err := tr.GetMap(probes.QUICSkippedMap)
+	require.NoError(t, err)
+	skipped := func(key uint32) uint64 {
+		var perCPU []uint64
+		require.NoError(t, m.Lookup(unsafe.Pointer(&key), &perCPU))
+		var total uint64
+		for _, n := range perCPU {
+			total += n
+		}
+		return total
+	}
+	// QUIC_RATE_LIMIT_QUIC and QUIC_RATE_LIMIT_DTLS. Loopback shows the socket filter each datagram at least once.
+	assert.GreaterOrEqual(t, skipped(0), uint64(len(unread)))
+	assert.GreaterOrEqual(t, skipped(1), uint64(len(dtlsUnread)))
+}
+
 // TestUDPTLSTagsBothOn checks that QUIC and DTLS flows are both tagged when both flags are on, so the program with
 // both branches loads and runs.
 func (s *TracerSuite) TestUDPTLSTagsBothOn() {

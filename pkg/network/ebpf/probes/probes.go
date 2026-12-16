@@ -272,6 +272,8 @@ const (
 	QUICFlowBudgetMap BPFMapName = "quic_flow_budget"
 	// QUICRateLimitMap limits how many new QUIC flows are copied per second
 	QUICRateLimitMap BPFMapName = "quic_rate_limit"
+	// QUICSkippedMap counts, per CPU and protocol, the datagrams of copied flows that the QUIC program skipped
+	QUICSkippedMap BPFMapName = "quic_skipped"
 	// TLSHandshakeContinuationMap is the map storing where to resume parsing TLS client hellos and TLS 1.2 server flights that continue in a later segment
 	TLSHandshakeContinuationMap BPFMapName = "tls_handshake_continuation"
 	// ClassificationProgsMap is the map storing the programs to run on classification events
