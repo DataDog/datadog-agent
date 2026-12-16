@@ -140,13 +140,19 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         return;
     }
 
-    // A SYN starts a connection (or answers one), so the connection_protocol entry of its tuple, if any, is from an
-    // earlier connection whose entry leaked. It is deleted below, so the new connection gets its own handshake parsed
-    // even though the early return below skips a classified connection's packets. A SYN-ACK counts too: a tuple can
-    // see the server's packets but not the client's, where load balancing rewrites the client's packets after the
-    // socket filter saw them. Only TCP segments have flags.
-    const bool syn = skb_info.tcp_flags & TCPHDR_SYN;
-    if (is_payload_empty(&skb_info) && !syn) {
+    if (is_payload_empty(&skb_info)) {
+        // A SYN starts a connection (or answers one), so the connection_protocol entry of its tuple, if any, is from
+        // an earlier connection whose entry leaked. Delete it, so the new connection gets its own handshake parsed even
+        // though the early return below skips a classified connection's packets. A SYN-ACK counts too: a tuple can see
+        // the server's packets but not the client's, where load balancing rewrites the client's packets after the
+        // socket filter saw them. Only TCP segments have flags. This branch ends here and normalizes its own copy of
+        // the tuple: a flag kept live through the rest of the program doubles the states the verifier explores, which
+        // took kernel 4.19 past its limits. A SYN with data (TCP Fast Open) is left out.
+        if (skb_info.tcp_flags & TCPHDR_SYN) {
+            conn_tuple_t syn_tup = skb_tup;
+            normalize_tuple(&syn_tup);
+            bpf_map_delete_elem(&connection_protocol, &syn_tup);
+        }
         return;
     }
 
@@ -167,13 +173,6 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
     conn_tuple_t normalized_tup = skb_tup;
     // The side that sent this segment: TLS_SIDE_SOURCE, or TLS_SIDE_DESTINATION if the tuple was flipped
     const __u8 tls_sender = 1 << normalize_tuple(&normalized_tup);
-
-    if (syn) {
-        bpf_map_delete_elem(&connection_protocol, &normalized_tup);
-        if (is_payload_empty(&skb_info)) {
-            return;
-        }
-    }
 
     // Snapshot the stack by value so all reads below share this one lookup. Older verifiers (e.g. 4.14) lose track
     // of a nullable map-value pointer that is held live across helper calls; a copy in our own frame has no such issue.
