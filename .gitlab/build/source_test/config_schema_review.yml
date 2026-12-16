@@ -1,7 +1,8 @@
 ---
 # Compares the Agent config schemas of the PR with the ones of its merge base (added, removed, renamed and changed
 # settings and sections), raises warnings about the settings the PR changes (see WARNING_CHECKS in
-# tasks/schema/review.py), and comments both on the PR.
+# tasks/schema/review.py), and comments both on the PR: the report as a PR comment, and each warning as a review
+# comment on the schema line that raises it.
 # Report-only: it never blocks the PR, lint errors are enforced by lint_config_schema. Locally: dda inv schema.review
 .config_schema_review_rules:
   - !reference [.on_dev_branches]
@@ -24,10 +25,11 @@ config_schema_review:
   variables:
     GIT_DEPTH: 0  # Full history: schema.review uses git merge-base
   script:
-    - dda inv -- -e schema.review --report-file=config-schema-review.md
+    - dda inv -- -e schema.review --report-file=config-schema-review.md --comments-file=config-schema-review-comments.json
   artifacts:
     paths:
       - config-schema-review.md
+      - config-schema-review-comments.json
     expire_in: 2 weeks
 
 config_schema_review_commenter:
@@ -42,11 +44,23 @@ config_schema_review_commenter:
   before_script:
     - !reference [.setup_github_token_comment_pr]
   script:
-    # No report when config_schema_review failed (it is allowed to): keep the comment of the last report.
+    # No report when config_schema_review failed (it is allowed to): keep the comments of the last report.
     - if [ ! -f config-schema-review.md ]; then
-        echo "config_schema_review produced no report, leaving the PR comment as is" ;
-      elif [ ! -s config-schema-review.md ]; then
+        echo "config_schema_review produced no report, leaving the PR comments as is" ;
+        exit 0 ;
+      fi
+    # Review comments first: the summary gets the full text of the warnings whose comment can't be posted.
+    - COMMENTS_STATUS=0
+    - dda inv -- -e schema.post-review-comments --comments-file=config-schema-review-comments.json
+        --report-file=config-schema-review.md || COMMENTS_STATUS=$?
+    # 3 (STALE_PIPELINE_EXIT_CODE in tasks/schema/review.py): the PR head is a newer commit, whose pipeline comments.
+    - if [ "$COMMENTS_STATUS" -eq 3 ]; then
+        echo "The PR head is a newer commit, leaving the PR comments as is" ;
+        exit 0 ;
+      fi
+    - if [ ! -s config-schema-review.md ]; then
         dda inv -- -e github.pr-commenter --title="Config schema review" --force-delete ;
       else
         dda inv -- -e github.pr-commenter --title="Config schema review" --body-file=config-schema-review.md ;
       fi
+    - exit "$COMMENTS_STATUS"

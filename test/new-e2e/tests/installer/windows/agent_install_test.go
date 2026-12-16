@@ -48,7 +48,7 @@ func (s *testAgentInstallSuite) installAgent() {
 	// Arrange
 
 	// Act
-	output, err := s.Installer().InstallPackage(consts.AgentPackage)
+	output, err := s.Installer().InstallPackage(s.CurrentAgentVersion().OCIPackage())
 
 	// Assert
 	s.Require().NoErrorf(err, "failed to install the Datadog Agent package: %s", output)
