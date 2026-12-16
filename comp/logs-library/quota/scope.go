@@ -12,25 +12,37 @@ import (
 	"unicode/utf8"
 )
 
-// Error codes from the tag_scope_query spec, plus unsupported_operator for the Boolean operators the Agent doesn't
-// evaluate, in order of precedence.
+// Error codes from the tag_scope_query spec, in its order of precedence.
 const (
 	codeEmpty               = "empty"
 	codeInvalidCharacter    = "invalid_character"
-	codeUnsupportedOperator = "unsupported_operator"
 	codeSyntax              = "syntax"
 	codeNotKeyValue         = "not_key_value"
 	codeInvalidKey          = "invalid_key"
 	codeUnsupportedWildcard = "unsupported_wildcard"
 	codeInvalidValue        = "invalid_value"
 	codeTooManyTerms        = "too_many_terms"
+	codeTooDeep             = "too_deep"
 )
 
-var filterCodeRank = map[string]int{
-	codeNotKeyValue: 0, codeInvalidKey: 1, codeUnsupportedWildcard: 2, codeInvalidValue: 3,
+var codeRank = map[string]int{
+	codeEmpty: 0, codeInvalidCharacter: 1, codeSyntax: 2, codeNotKeyValue: 3, codeInvalidKey: 4,
+	codeUnsupportedWildcard: 5, codeInvalidValue: 6, codeTooManyTerms: 7, codeTooDeep: 8,
 }
 
-const maxTerms = 20
+const (
+	maxTerms = 20
+	maxDepth = 4
+	// maxTableLeaves is the most distinct leaves an expression gets a truth table for (2^12 bits, 512 B). Past it,
+	// eval walks the tree, so a scope of 20 distinct filters doesn't cost 128 KiB.
+	maxTableLeaves = 12
+)
+
+// leafMask has bit i set for leaf i of an expression. It holds maxTerms bits, the most distinct leaves a scope can have.
+type leafMask = uint32
+
+// A scope with more filters than leafMask has bits would lose its last leaves.
+var _ [32 - maxTerms]struct{}
 
 type scopeError struct {
 	code   string
@@ -46,6 +58,225 @@ func (e *scopeError) Error() string {
 
 func errScope(code, detail string) *scopeError {
 	return &scopeError{code: code, detail: detail}
+}
+
+type scopeOp uint8
+
+const (
+	opLeaf scopeOp = iota
+	opNot
+	opAnd
+	opOr
+)
+
+type scopeNode struct {
+	op   scopeOp
+	tag  string
+	leaf int // index into expr.leaves
+	kids []*scopeNode
+}
+
+func (n *scopeNode) String() string {
+	var b strings.Builder
+	n.write(&b)
+	return b.String()
+}
+
+func (n *scopeNode) write(b *strings.Builder) {
+	switch n.op {
+	case opLeaf:
+		b.WriteString(n.tag)
+	case opNot:
+		b.WriteString("NOT ")
+		n.kids[0].writeIn(b, opNot)
+	default:
+		sep := " AND "
+		if n.op == opOr {
+			sep = " OR "
+		}
+		for i, k := range n.kids {
+			if i > 0 {
+				b.WriteString(sep)
+			}
+			k.writeIn(b, n.op)
+		}
+	}
+}
+
+// writeIn writes n inside a parent, adding parentheses where precedence needs them, and around a negated NOT,
+// since the grammar rejects NOT NOT.
+func (n *scopeNode) writeIn(b *strings.Builder, parent scopeOp) {
+	if ((n.op == opAnd || n.op == opOr) && n.op != parent) || (n.op == opNot && parent == opNot) {
+		b.WriteByte('(')
+		n.write(b)
+		b.WriteByte(')')
+		return
+	}
+	n.write(b)
+}
+
+func (n *scopeNode) terms() int {
+	if n.op == opLeaf {
+		return 1
+	}
+	c := 0
+	for _, k := range n.kids {
+		c += k.terms()
+	}
+	return c
+}
+
+func (n *scopeNode) depth() int {
+	switch n.op {
+	case opLeaf:
+		return 0
+	case opNot:
+		return n.kids[0].depth()
+	}
+	d := 0
+	for _, k := range n.kids {
+		d = max(d, k.depth())
+	}
+	return d + 1
+}
+
+// checkLimits counts filters and nesting on the tree as parsed: duplicate filters count each time they appear,
+// and redundant parentheses around a group add a level.
+func checkLimits(n *scopeNode) error {
+	if c := n.terms(); c > maxTerms {
+		return errScope(codeTooManyTerms, "more than 20 filters")
+	}
+	if n.depth() > maxDepth {
+		return errScope(codeTooDeep, "nested more than 4 levels")
+	}
+	return nil
+}
+
+type tokenKind uint8
+
+const (
+	tokFilter tokenKind = iota
+	tokLParen
+	tokRParen
+	tokAnd
+	tokOr
+	tokNot
+)
+
+type token struct {
+	kind tokenKind
+	text string
+}
+
+func tokenize(s string) []token {
+	var toks []token
+	word := func(w string) {
+		switch w {
+		case "":
+		case "AND":
+			toks = append(toks, token{kind: tokAnd})
+		case "OR":
+			toks = append(toks, token{kind: tokOr})
+		case "NOT":
+			toks = append(toks, token{kind: tokNot})
+		default:
+			toks = append(toks, token{kind: tokFilter, text: w})
+		}
+	}
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '(', ')':
+			word(s[start:i])
+			start = i + 1
+			if s[i] == '(' {
+				toks = append(toks, token{kind: tokLParen})
+			} else if s[i] == ')' {
+				toks = append(toks, token{kind: tokRParen})
+			}
+		}
+	}
+	word(s[start:])
+	return toks
+}
+
+type parser struct {
+	toks []token
+	pos  int
+}
+
+func (p *parser) peek() (tokenKind, bool) {
+	if p.pos >= len(p.toks) {
+		return 0, false
+	}
+	return p.toks[p.pos].kind, true
+}
+
+func (p *parser) parseOr() (*scopeNode, error) {
+	return p.parseGroup(opOr, tokOr, p.parseAnd)
+}
+
+func (p *parser) parseAnd() (*scopeNode, error) {
+	return p.parseGroup(opAnd, tokAnd, p.parseUnary)
+}
+
+func (p *parser) parseGroup(op scopeOp, sep tokenKind, next func() (*scopeNode, error)) (*scopeNode, error) {
+	n, err := next()
+	if err != nil {
+		return nil, err
+	}
+	kids := []*scopeNode{n}
+	for k, ok := p.peek(); ok && k == sep; k, ok = p.peek() {
+		p.pos++
+		if n, err = next(); err != nil {
+			return nil, err
+		}
+		kids = append(kids, n)
+	}
+	if len(kids) == 1 {
+		return kids[0], nil
+	}
+	return &scopeNode{op: op, kids: kids}, nil
+}
+
+func (p *parser) parseUnary() (*scopeNode, error) {
+	if k, ok := p.peek(); ok && k == tokNot {
+		p.pos++
+		if k, ok := p.peek(); ok && k == tokNot {
+			return nil, errScope(codeSyntax, "NOT NOT")
+		}
+		n, err := p.parsePrimary()
+		if err != nil {
+			return nil, err
+		}
+		return &scopeNode{op: opNot, kids: []*scopeNode{n}}, nil
+	}
+	return p.parsePrimary()
+}
+
+func (p *parser) parsePrimary() (*scopeNode, error) {
+	k, ok := p.peek()
+	if !ok {
+		return nil, errScope(codeSyntax, "missing filter")
+	}
+	switch k {
+	case tokFilter:
+		t := p.toks[p.pos]
+		p.pos++
+		return &scopeNode{op: opLeaf, tag: t.text}, nil
+	case tokLParen:
+		p.pos++
+		n, err := p.parseOr()
+		if err != nil {
+			return nil, err
+		}
+		if k, ok := p.peek(); !ok || k != tokRParen {
+			return nil, errScope(codeSyntax, "unbalanced parentheses")
+		}
+		p.pos++
+		return n, nil
+	}
+	return nil, errScope(codeSyntax, "missing filter")
 }
 
 func validChar(r rune) bool {
@@ -84,56 +315,105 @@ func checkFilter(f string) string {
 	return ""
 }
 
-// parseScope returns the filters of s, which must be key:value filters joined by AND.
-func parseScope(s string) ([]string, error) {
+func checkFilters(n *scopeNode) string {
+	if n.op == opLeaf {
+		return checkFilter(n.tag)
+	}
+	worst := ""
+	for _, k := range n.kids {
+		if c := checkFilters(k); c != "" && (worst == "" || codeRank[c] < codeRank[worst]) {
+			worst = c
+		}
+	}
+	return worst
+}
+
+func parseScope(s string) (*scopeNode, error) {
 	if strings.Trim(s, " ") == "" {
 		return nil, errScope(codeEmpty, "")
 	}
 	if !utf8.ValidString(s) || strings.IndexFunc(s, func(r rune) bool { return !validChar(r) }) >= 0 {
 		return nil, errScope(codeInvalidCharacter, "")
 	}
-	words := strings.Fields(s)
-	if strings.ContainsAny(s, "()") || slices.ContainsFunc(words, func(w string) bool { return w == "OR" || w == "NOT" }) {
-		return nil, errScope(codeUnsupportedOperator, "only AND is supported")
+	p := &parser{toks: tokenize(s)}
+	n, err := p.parseOr()
+	if err != nil {
+		return nil, err
 	}
-	if len(words)%2 == 0 {
-		return nil, errScope(codeSyntax, "missing filter")
+	if p.pos < len(p.toks) {
+		return nil, errScope(codeSyntax, "unexpected token")
 	}
-	filters := make([]string, 0, len(words)/2+1)
-	for i, w := range words {
-		if (i%2 == 1) != (w == "AND") {
-			return nil, errScope(codeSyntax, "filters must be joined by AND")
-		}
-		if i%2 == 0 {
-			filters = append(filters, w)
-		}
+	if code := checkFilters(n); code != "" {
+		return nil, errScope(code, "")
 	}
-	worst := ""
-	for _, f := range filters {
-		if c := checkFilter(f); c != "" && (worst == "" || filterCodeRank[c] < filterCodeRank[worst]) {
-			worst = c
-		}
+	if err := checkLimits(n); err != nil {
+		return nil, err
 	}
-	if worst != "" {
-		return nil, errScope(worst, "")
-	}
-	if len(filters) > maxTerms {
-		return nil, errScope(codeTooManyTerms, "more than 20 filters")
-	}
-	return filters, nil
+	return n, nil
 }
 
-// expr is a compiled quota scope: the distinct filters a log must all carry.
+// expr is a compiled quota scope, evaluated against a bitmask of present leaves.
 type expr struct {
+	root   *scopeNode
 	leaves []string
+	// table has bit m set if the expression holds when present == m, or is nil past maxTableLeaves leaves.
+	table []uint64
 }
 
-func newExpr(filters []string) *expr {
-	x := &expr{}
-	for _, f := range filters {
-		if !slices.Contains(x.leaves, f) {
-			x.leaves = append(x.leaves, f)
+func newExpr(root *scopeNode) *expr {
+	x := &expr{root: root}
+	var walk func(*scopeNode)
+	walk = func(n *scopeNode) {
+		if n.op == opLeaf {
+			n.leaf = slices.Index(x.leaves, n.tag)
+			if n.leaf < 0 {
+				n.leaf = len(x.leaves)
+				x.leaves = append(x.leaves, n.tag)
+			}
+			return
+		}
+		for _, k := range n.kids {
+			walk(k)
+		}
+	}
+	walk(root)
+	if len(x.leaves) <= maxTableLeaves {
+		x.table = make([]uint64, (1<<len(x.leaves)+63)/64)
+		for m := range 1 << len(x.leaves) {
+			if root.eval(leafMask(m)) {
+				x.table[m/64] |= 1 << (m % 64)
+			}
 		}
 	}
 	return x
+}
+
+// eval reports whether the expression holds when bit i of present is set iff leaves[i] is present.
+func (x *expr) eval(present leafMask) bool {
+	if x.table == nil {
+		return x.root.eval(present)
+	}
+	return x.table[present/64]>>(present%64)&1 != 0
+}
+
+func (n *scopeNode) eval(present leafMask) bool {
+	switch n.op {
+	case opLeaf:
+		return present&(1<<n.leaf) != 0
+	case opNot:
+		return !n.kids[0].eval(present)
+	case opAnd:
+		for _, k := range n.kids {
+			if !k.eval(present) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, k := range n.kids {
+		if k.eval(present) {
+			return true
+		}
+	}
+	return false
 }
