@@ -304,7 +304,6 @@ func (c *waypointL4Correlator) matchOutbound(pid, tid uint32, dstPort uint16, ts
 
 type l7TupleKey struct {
 	pid    uint32
-	proto  Protocol
 	method string
 	host   string
 	path   string
@@ -360,7 +359,7 @@ type outPair struct {
 
 // waypointL7Correlator pairs inbound and outbound L7 requests inside Envoy, for
 // waypoint inner HBONE requests and for sidecar Leg 1 to Leg 2, by traceparent, then
-// x-request-id, then the (proto, method, host, path) tuple. Plain clients send
+// x-request-id, then the (method, host, path) tuple. Plain clients send
 // neither ID (Envoy adds x-request-id after the inbound read), so identical
 // concurrent requests share one tuple list and are paired by pickFIFO. The decoder
 // retires an inbound entry when the inbound side writes its response, so a request
@@ -399,7 +398,9 @@ func newWaypointL7Correlator() *waypointL7Correlator {
 }
 
 func l7TupleOf(pid uint32, rec *L7Record) l7TupleKey {
-	return l7TupleKey{pid: pid, proto: rec.Protocol, method: rec.Method, host: rec.Host, path: rec.Path}
+	// The protocol is not part of the key: Envoy can serve an HTTP/1.1 downstream
+	// over an HTTP/2 upstream and the reverse.
+	return l7TupleKey{pid: pid, method: rec.Method, host: rec.Host, path: rec.Path}
 }
 
 func expired(nowNs, tsNs uint64) bool {
