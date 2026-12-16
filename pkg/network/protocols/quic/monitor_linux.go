@@ -95,6 +95,9 @@ func Supported(c *config.Config) bool {
 		if supportedErr == nil {
 			supportedErr = features.HaveMapType(ebpf.LRUHash)
 		}
+		if supportedErr == nil {
+			supportedErr = features.HaveMapType(ebpf.PerCPUArray)
+		}
 		if supportedErr != nil {
 			log.Warnf("QUIC and DTLS TLS tags are not supported on this kernel: %s", supportedErr)
 		}
@@ -109,6 +112,10 @@ func AddConstants(o *manager.Options, c *config.Config) {
 		Type:       ebpf.LRUHash,
 		MaxEntries: uint32(budgetEntries(c)),
 		EditorFlag: manager.EditType | manager.EditMaxEntries,
+	}
+	o.MapSpecEditors[probes.QUICSkippedMap] = manager.MapSpecEditor{
+		Type:       ebpf.PerCPUArray,
+		EditorFlag: manager.EditType,
 	}
 	o.ConstantEditors = append(o.ConstantEditors,
 		manager.ConstantEditor{Name: "quic_new_flows_per_second", Value: newFlowsPerSecond(c)},
@@ -183,12 +190,17 @@ func LoadFallingBack(c *config.Config, name string, load func() (*ddebpf.Manager
 }
 
 // ShrinkMaps sizes the QUIC maps down for a tracer that doesn't load the QUIC program. The budget map becomes a plain
-// hash, because kernels before 4.10 can't create an LRU map and every map in the object is created.
+// hash and the skipped counts a plain array, because kernels before 4.10 can't create an LRU map, kernels before 4.6
+// can't create a per-CPU array, and every map in the object is created.
 func ShrinkMaps(o *manager.Options) {
 	o.MapSpecEditors[probes.QUICFlowBudgetMap] = manager.MapSpecEditor{
 		Type:       ebpf.Hash,
 		MaxEntries: 1,
 		EditorFlag: manager.EditType | manager.EditMaxEntries,
+	}
+	o.MapSpecEditors[probes.QUICSkippedMap] = manager.MapSpecEditor{
+		Type:       ebpf.Array,
+		EditorFlag: manager.EditType,
 	}
 }
 
