@@ -1139,8 +1139,8 @@
         },
         {
           "importpath": "code.cloudfoundry.org/garden",
-          "sha256": "ae8c39c60d595a8e983c7afa5787d1e20bd24bb64eacb2f4ef448198d2c486aa",
-          "version": "v0.14.0"
+          "sha256": "438c1dea1c0e80e87b51706c71f8b7421b2464885169820a3d82c29482516cd4",
+          "version": "v0.15.0"
         },
         {
           "importpath": "code.cloudfoundry.org/lager/v3",
@@ -4104,8 +4104,8 @@
         },
         {
           "importpath": "github.com/onsi/ginkgo/v2",
-          "sha256": "b4dfa28221978abd453802855249e8a72b63a3f198d192196916f5c5669fe9ee",
-          "version": "v2.35.0"
+          "sha256": "5b6cc006bd5d4e40a652d655d6e8b24f76809f0f87943e23f6071dfdc3e9a809",
+          "version": "v2.36.0"
         },
         {
           "importpath": "github.com/open-telemetry/opamp-go",
@@ -4784,8 +4784,8 @@
         },
         {
           "importpath": "github.com/tidwall/gjson",
-          "sha256": "76d537db5e88d743912461ec74fb05625e4294c88a959e0617405832906b55d5",
-          "version": "v1.20.6"
+          "sha256": "42db003e31a5c19fefa9da0db7c746fb8ec33ec19968d5b5f0db0f6ad72bd408",
+          "version": "v1.21.3"
         },
         {
           "importpath": "github.com/tidwall/match",
@@ -4799,8 +4799,8 @@
         },
         {
           "importpath": "github.com/tidwall/sjson",
-          "sha256": "d5fd2d7e6e2ed605f1f45a7fdc7c80f3fef9ee7849c6c37d602acdd42fd7eb54",
-          "version": "v1.2.11"
+          "sha256": "e806c1ec22d5971dd68c42296bc11918b5bb88d380471ffc1351b3243250420e",
+          "version": "v1.2.12"
         },
         {
           "importpath": "github.com/tilinna/clock",
@@ -5569,8 +5569,8 @@
         },
         {
           "importpath": "github.com/onsi/gomega",
-          "sha256": "125fce8da0766ef36b4b25db7249a5eba453afa9f3ca703d19df9031acb7e89b",
-          "version": "v1.44.0"
+          "sha256": "99aaf8c77a7dc2d3f1aff9f91d051242617dd7f6c243bc13db1caead24aed384",
+          "version": "v1.45.0"
         },
         {
           "importpath": "github.com/go-quicktest/qt",
@@ -5659,8 +5659,8 @@
         },
         {
           "importpath": "charm.land/lipgloss/v2",
-          "sha256": "a53ac4e91e3cad3a953594f11035a9379573ebbf72d3d4c52a73c45ee48599dc",
-          "version": "v2.0.6"
+          "sha256": "292a8f7afbb47f0d703f7c1a58b59eba8fb2a27c06cf3edd72527e1d4e192f8b",
+          "version": "v2.1.0"
         },
         {
           "importpath": "codeberg.org/chavacava/garif",
@@ -6470,7 +6470,7 @@
         {
           "importpath": "github.com/sergi/go-diff",
           "sha256": "1eb393c3f9006362fe3044798890e578af6ae6d69270aaf3eb9bfe819ce654db",
-          "version": "v1.4.0"
+          "version": "v1.4.5"
         },
         {
           "importpath": "github.com/shogo82148/go-shuffle",
@@ -6575,7 +6575,7 @@
         {
           "importpath": "github.com/xo/terminfo",
           "sha256": "12b94fc7704c723ed862da212257099bacb248ad07eeeb03da5d7cba9f8871e4",
-          "version": "v1.2.0"
+          "version": "v1.3.1"
         },
         {
           "importpath": "github.com/yagipy/maintidx",
@@ -8170,17 +8170,12 @@
         {
           "importpath": "github.com/gkampitakis/ciinfo",
           "sha256": "73116a39667482a07842a367d597bb0c5934e603513e2701c02461d8f76a49ef",
-          "version": "v0.3.2"
-        },
-        {
-          "importpath": "github.com/gkampitakis/go-diff",
-          "sha256": "a9329fec3e9388189e8d528a652a8f18c1b9dbc15dd738e45ee1cf64a26030a2",
-          "version": "v1.3.2"
+          "version": "v0.3.5"
         },
         {
           "importpath": "github.com/gkampitakis/go-snaps",
-          "sha256": "1385af8fe2442c4dd1cad50e1beab2a16e7a670dcfd411eac30a74f520749e59",
-          "version": "v0.5.15"
+          "sha256": "d4952a262a168ccc9629b5e150c57d140e7edbb09f654f1e6f2b60021556a8e7",
+          "version": "v0.5.26"
         },
         {
           "importpath": "github.com/gliderlabs/ssh",
@@ -8365,7 +8360,7 @@
         {
           "importpath": "github.com/maruel/natural",
           "sha256": "da971df8265df5c39d599b32e5d5b516dbd4a7a7eb423c9f36f0240caad9f246",
-          "version": "v1.1.1"
+          "version": "v1.3.0"
         },
         {
           "importpath": "github.com/matryer/is",
@@ -8379,8 +8374,8 @@
         },
         {
           "importpath": "github.com/mfridman/tparse",
-          "sha256": "d2b732bdc4fcdc50649ff77d1647d75c63fa3b6e924e20ee6892db8c21a09d58",
-          "version": "v0.18.0"
+          "sha256": "0c8c8fb9d2524045445c97ef70164ce039e55436ea6f9b61a8832eccf460a449",
+          "version": "v0.20.0"
         },
         {
           "importpath": "github.com/moby/go-archive",
