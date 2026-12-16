@@ -11,4 +11,6 @@ claim_pattern:
 
 permissions:
   contents: read
+  # Reads who added a label, through the issue events API.
+  issues: read
   pull_requests: write

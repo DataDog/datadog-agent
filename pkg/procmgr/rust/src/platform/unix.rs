@@ -21,9 +21,28 @@ pub fn setup_process_group(cmd: &mut tokio::process::Command) {
     cmd.process_group(0);
 }
 
+/// Clears `O_NONBLOCK` so reads on the handle block normally. Used once a file is known to be a
+/// regular file, after a nonblocking open.
+pub(crate) fn clear_nonblock(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: `fd` belongs to `file`, which outlives both calls.
+    let flags = unsafe { nix::libc::fcntl(fd, nix::libc::F_GETFL) };
+    if flags < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: as above.
+    if unsafe { nix::libc::fcntl(fd, nix::libc::F_SETFL, flags & !nix::libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Negate a PID to produce the process group ID for `kill(2)`.
 /// Sending a signal to `-pgid` targets every process in the group.
 pub(crate) fn process_group_id(pid: u32) -> Result<Pid> {
+    // PID 0 and PID 1 would make `kill` target our own group or every process we may signal.
+    anyhow::ensure!(pid > 1, "refusing process group for PID {pid}");
     let raw = i32::try_from(pid).context("PID overflows i32")?;
     Ok(Pid::from_raw(-raw))
 }
@@ -241,6 +260,20 @@ mod runtime_user_tests {
         let status = "Name:\tsleep\nUid:\t1000\t0\t0\t0\n";
         let reader = Cursor::new(status.as_bytes());
         assert_eq!(parse_effective_uid(reader).expect("effective uid"), 0);
+    }
+}
+
+#[cfg(test)]
+mod process_group_id_tests {
+    use super::*;
+
+    /// PIDs 0 and 1 would name our own group or every process we may signal, so they never become
+    /// a group ID.
+    #[test]
+    fn process_group_id_refuses_pids_that_name_many_processes() {
+        assert!(process_group_id(0).is_err());
+        assert!(process_group_id(1).is_err());
+        assert_eq!(process_group_id(2).unwrap(), Pid::from_raw(-2));
     }
 }
 

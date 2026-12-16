@@ -195,9 +195,11 @@ func (e *LogPatternExtractor) SetObserverTelemetry(t *observerTelemetry) {
 
 // ProcessLog clusters the log message and emits a count metric for its pattern.
 func (e *LogPatternExtractor) ProcessLog(log observerdef.LogView) observerdef.LogMetricsExtractorOutput {
-	if e.telemetry != nil {
-		defer func() { e.telemetry.setLogPatternCount(e.activePatternCount) }()
-	}
+	return e.processLogWithGroup(log, resolveLogGroup(log))
+}
+
+func (e *LogPatternExtractor) processLogWithGroup(log observerdef.LogView, groupKey TagGroupByKey) observerdef.LogMetricsExtractorOutput {
+	prevCount := e.activePatternCount
 
 	logUnixSec := log.GetTimestampUnixMilli() / 1000
 	if logUnixSec == 0 {
@@ -211,10 +213,6 @@ func (e *LogPatternExtractor) ProcessLog(log observerdef.LogView) observerdef.Lo
 		e.activePatternCount -= gc.clustersEvicted
 	}
 	message := log.GetContent()
-	groupKey := tagGroupForPatternGrouping(log.Tags(), log.GetHostname())
-	if service := log.GetService(); service != "" {
-		groupKey.Service = service
-	}
 	groupHash, cluster, ok := e.taggedClusterer.Process(groupKey, message, logUnixSec)
 	// Drain LRU evictions — from per-group MaxClusters or whole-group MaxTagGroups
 	// caps. Treated identically to GC evictions: drop engine context and decrement
@@ -230,10 +228,16 @@ func (e *LogPatternExtractor) ProcessLog(log observerdef.LogView) observerdef.Lo
 		e.activePatternCount -= len(evicted)
 	}
 	if !ok {
+		if e.telemetry != nil && e.activePatternCount != prevCount {
+			e.telemetry.setLogPatternCount(e.activePatternCount)
+		}
 		return result
 	}
 	if cluster.Count == 1 {
 		e.activePatternCount++
+	}
+	if e.telemetry != nil && e.activePatternCount != prevCount {
+		e.telemetry.setLogPatternCount(e.activePatternCount)
 	}
 	// Not enough patterns yet, don't emit metric
 	// The active-pattern gauge includes patterns below this emission threshold.

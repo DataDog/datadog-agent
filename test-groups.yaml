@@ -1,0 +1,46 @@
+# Named groups of CI test jobs, for `dda test trigger --group <name>`.
+#
+# Each group lists job name patterns (`*` and `?` are wildcards; brackets are literal) matched
+# against the test jobs of the pipeline (unit, integration, E2E, KMT, ...). A group can also:
+#   - exclude patterns from what it matches (`exclude`),
+#   - include other groups (`groups`).
+# The jobs these tests need (KMT setup, E2E init, builds) are started by the command as dependencies.
+#
+# `tasks/unit_tests/ci_trigger_tests.py` checks that every pattern still matches a test job.
+
+groups:
+  kmt-system-probe:
+    description: system-probe tests on the KMT kernel matrix
+    jobs:
+      - kmt_run_sysprobe_tests_*
+
+  kmt-security-agent:
+    description: security-agent tests on the KMT kernel matrix
+    jobs:
+      - kmt_run_secagent_tests_*
+
+  kmt:
+    description: every KMT test job
+    groups:
+      - kmt-system-probe
+      - kmt-security-agent
+
+  windows:
+    description: E2E tests on Windows hosts
+    jobs:
+      - new-e2e-*windows*
+
+  containers:
+    description: container, Kubernetes and ECS E2E tests, without the EKS benchmarks
+    jobs:
+      - new-e2e-containers*
+      - new-e2e-orchestrator*
+      - new-e2e-autoscaling
+    exclude:
+      - new-e2e-containers-benchmarkeks*
+
+  installer:
+    description: installer and fleet E2E tests
+    jobs:
+      - new-e2e-installer*
+      - new-e2e-fleet-*

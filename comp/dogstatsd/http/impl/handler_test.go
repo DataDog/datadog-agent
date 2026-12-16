@@ -6,14 +6,18 @@
 package httpimpl
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -24,8 +28,10 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	workloadmetaimpl "github.com/DataDog/datadog-agent/comp/core/workloadmeta/impl"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
+	"github.com/DataDog/datadog-agent/comp/dogstatsd/http/impl/internal/stream"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
+	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/dogstatsdhttp"
 )
 
 // newFakeTagger builds a mock tagger without fx. SetupFakeTagger cannot be used
@@ -152,19 +158,56 @@ func TestHandlerPayloadSizeLimit(t *testing.T) {
 		require.Zero(t, requestCount(t, f.tlm, "series", "ok"))
 		require.Zero(t, requestCount(t, f.tlm, "series", "parse_error"))
 	})
+}
 
-	t.Run("a limit of zero disables the cap", func(t *testing.T) {
-		f := newHandlerFixture(t, 0)
-		// A run of continuation bytes never terminates a varint, so this is
-		// unparseable rather than a payload full of skipped unknown fields.
-		body := bytes.Repeat([]byte{0xFF}, 512<<10)
+// unsized hides the length of a body, as a chunked request does.
+func unsized(b []byte) io.Reader {
+	return io.MultiReader(bytes.NewReader(b))
+}
 
-		// It fails to parse, but it must get past the read to do so, which is
-		// what proves the cap is off.
+func TestHandlerBody(t *testing.T) {
+	payload, err := seriesTestPayload().MarshalVT()
+	require.NoError(t, err)
+
+	t.Run("bytes read are counted", func(t *testing.T) {
+		f := newHandlerFixture(t, 256<<10)
+		require.Equal(t, http.StatusOK, f.post(t, unsized(payload)).Code)
+
+		found, err := f.tlm.GetCountMetric(telemetrySubsystem, "request_bytes")
+		require.NoError(t, err)
+		require.Len(t, found, 1)
+		require.Equal(t, float64(len(payload)), found[0].Value())
+	})
+
+	t.Run("an unsized body over the limit is rejected with 413", func(t *testing.T) {
+		f := newHandlerFixture(t, 1024)
+		// The skipped leading field takes the read past the limit before the
+		// message is reached.
+		body := protowire.AppendTag(nil, 100, protowire.BytesType)
+		body = protowire.AppendBytes(body, make([]byte, 2048))
+		w := f.post(t, unsized(append(body, payload...)))
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "series", "too_large"))
+	})
+
+	t.Run("a message over the limit is rejected with 413", func(t *testing.T) {
+		f := newHandlerFixture(t, 1024)
+		body := protowire.AppendTag(nil, 3, protowire.BytesType)
+		body = protowire.AppendVarint(body, 2048)
+
 		w := f.post(t, bytes.NewReader(body))
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+		require.Contains(t, w.Body.String(), "payload exceeds the 1024 byte limit")
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "series", "too_large"))
+		require.Zero(t, requestCount(t, f.tlm, "series", "parse_error"))
+	})
+
+	t.Run("a read error is reported as such", func(t *testing.T) {
+		f := newHandlerFixture(t, 1024)
+		w := f.post(t, io.MultiReader(bytes.NewReader(payload[:10]), iotest.ErrReader(errors.New("broken"))))
 		require.Equal(t, http.StatusBadRequest, w.Code)
-		require.Equal(t, 1.0, requestCount(t, f.tlm, "series", "parse_error"))
-		require.Zero(t, requestCount(t, f.tlm, "series", "too_large"))
+		require.Contains(t, w.Body.String(), "error reading body: broken")
+		require.Equal(t, 1.0, requestCount(t, f.tlm, "series", "read_error"))
 	})
 }
 
@@ -312,4 +355,86 @@ func TestHandlerConcurrencyLimit(t *testing.T) {
 			require.Zero(t, requestCount(t, f.tlm, "series", "overloaded"))
 		})
 	})
+}
+
+// parseBody parses body as a request body.
+func parseBody(r *stream.Reader, body []byte) error {
+	return parsePayload(r, bufio.NewReader(bytes.NewReader(body)), len(body))
+}
+
+func TestParsePayload(t *testing.T) {
+	metricData := func(t *testing.T) []byte {
+		b, err := seriesTestPayload().MetricData.MarshalVT()
+		require.NoError(t, err)
+		return b
+	}
+	frame := func(md []byte) []byte {
+		b := protowire.AppendTag(nil, 3, protowire.BytesType)
+		return protowire.AppendBytes(b, md)
+	}
+	numMetrics := func(r *stream.Reader) int {
+		n := 0
+		for r.NextMetric() {
+			n++
+		}
+		return n
+	}
+
+	t.Run("one message", func(t *testing.T) {
+		var r stream.Reader
+		require.NoError(t, parseBody(&r, frame(metricData(t))))
+		require.Equal(t, 3, numMetrics(&r))
+		require.NoError(t, r.Err())
+	})
+
+	t.Run("metadata first", func(t *testing.T) {
+		b, err := (&pb.Payload{Metadata: &pb.Metadata{Tags: []string{"a"}}}).MarshalVT()
+		require.NoError(t, err)
+		var r stream.Reader
+		require.NoError(t, parseBody(&r, append(b, frame(metricData(t))...)))
+		require.Equal(t, 3, numMetrics(&r))
+		require.NoError(t, r.Err())
+	})
+
+	errorCases := map[string]func(t *testing.T) []byte{
+		"empty body": func(*testing.T) []byte {
+			return nil
+		},
+		"second message": func(t *testing.T) []byte {
+			return append(frame(metricData(t)), frame(metricData(t))...)
+		},
+		"metadata": func(t *testing.T) []byte {
+			b, err := (&pb.Payload{Metadata: &pb.Metadata{Tags: []string{"a"}}}).MarshalVT()
+			require.NoError(t, err)
+			return append(frame(metricData(t)), b...)
+		},
+		"malformed metric data": func(*testing.T) []byte {
+			return frame([]byte{0x0a, 5, 'a'})
+		},
+		"truncated message": func(t *testing.T) []byte {
+			b := frame(metricData(t))
+			return b[:len(b)-1]
+		},
+	}
+	for name, body := range errorCases {
+		t.Run(name, func(t *testing.T) {
+			var r stream.Reader
+			require.Error(t, parseBody(&r, body(t)))
+		})
+	}
+
+	missingCases := map[string]func(md *pb.MetricData){
+		"timestamps": func(md *pb.MetricData) { md.Timestamps = nil },
+		"intervals":  func(md *pb.MetricData) { md.Intervals = nil },
+	}
+	for col, drop := range missingCases {
+		t.Run("missing "+col, func(t *testing.T) {
+			md := seriesTestPayload().MetricData
+			drop(md)
+			b, err := md.MarshalVT()
+			require.NoError(t, err)
+			var r stream.Reader
+			require.EqualError(t, parseBody(&r, frame(b)), "malformed metric data: missing required field "+col)
+		})
+	}
 }

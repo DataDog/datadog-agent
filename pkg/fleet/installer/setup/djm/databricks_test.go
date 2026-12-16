@@ -9,11 +9,13 @@ package djm
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/common"
 	"github.com/DataDog/datadog-agent/pkg/fleet/installer/setup/config"
@@ -456,4 +458,21 @@ func TestSetupGPUIntegration(t *testing.T) {
 			assert.Equal(t, tt.expectedEnableGPUM, s.Config.DatadogYAML.GPUCheck.Enabled)
 		})
 	}
+}
+
+func TestSetupDatabricksAPMConfig(t *testing.T) {
+	s := &common.Setup{}
+	setupDatabricksAPMConfig(s)
+
+	dir := t.TempDir()
+	require.NoError(t, config.WriteConfigs(s.Config, dir))
+	raw, err := os.ReadFile(filepath.Join(dir, "datadog.yaml"))
+	require.NoError(t, err)
+	var written struct {
+		APMConfig struct {
+			TraceWriter map[string]any `yaml:"trace_writer"`
+		} `yaml:"apm_config"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &written))
+	assert.Equal(t, map[string]any{"flush_period_seconds": 1}, written.APMConfig.TraceWriter)
 }

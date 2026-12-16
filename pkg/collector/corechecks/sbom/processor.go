@@ -56,6 +56,13 @@ var /* const */ (
 // once, already carrying its usage.
 const usageGracePeriod = 2 * time.Minute
 
+// usageReachWait bounds how long system-probe may stay out of reach before the
+// SBOMs stop waiting for its usage. It covers the start of system-probe, which
+// waits for the core agent, loads its eBPF programs and scans the host before it
+// listens, and the backoff of the collector and of gRPC, whose attempts to reach
+// it come a minute or more apart by then.
+const usageReachWait = 5 * time.Minute
+
 // scanRequester queues SBOM scan requests, as the global scanner does.
 type scanRequester interface {
 	Scan(sbom.ScanRequest) error
@@ -112,7 +119,7 @@ func (p *processor) now() time.Time {
 // usageAvailable reports whether runtime usage can still come at now, as the
 // stream of usage reports tells it.
 func (p *processor) usageAvailable(now time.Time) bool {
-	return p.usageStream == nil || p.usageStream.Available(now, usageGracePeriod)
+	return p.usageStream == nil || p.usageStream.Available(now, usageReachWait)
 }
 
 func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workloadfilter.Component, sender sender.Sender, tagger tagger.Component, cfg config.Component, maxNbItem int, maxRetentionTime time.Duration, hostHeartbeatValidity time.Duration) (*processor, error) {
@@ -485,7 +492,7 @@ func (p *processor) releaseExpiredHolds(now time.Time) {
 	available := p.usageAvailable(now)
 	reason := "after waiting " + usageGracePeriod.String() + " for it"
 	if !available {
-		reason = "as system-probe serves none"
+		reason = "as system-probe serves none or is out of reach"
 	}
 
 	if p.hostHeld != nil && (!available || now.Sub(p.hostHeldSince) >= usageGracePeriod) {
@@ -737,7 +744,7 @@ func (p *processor) processImageSBOM(img *workloadmeta.ContainerImageMetadata, r
 
 	// An SBOM sent before the first container of the image runs leaves the
 	// image waiting, as the usage comes with that container. An SBOM of the
-	// OS packages alone leaves the full SBOM that replaces it waiting.
+	// OS packages alone leaves the full SBOM of a later scan waiting.
 	if p.usageEnrichment && cyclosbom.Status == workloadmeta.Success && !cyclosbom.OSFallback {
 		delete(p.heldImages, img.ID)
 		if inUse {

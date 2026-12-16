@@ -8,6 +8,7 @@ package cws
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,10 @@ const (
 	guestConfigPath = "/tmp/sysprobe-guest.yaml"
 
 	forwarderLogPath = "/var/log/datadog/system-probe.log"
+
+	// forwarderCmdSocketPath is where the forwarder serves its command API, as
+	// its event socket is a vsock address and it sets no cmd_socket.
+	forwarderCmdSocketPath = "/opt/datadog-agent/run/cmd-runtime-security.sock"
 
 	// guestHostname must match DD_HOSTNAME in the env fixture.
 	guestHostname = "terrapin"
@@ -212,6 +217,28 @@ func (s *vsockForwardingSuite) TestForwarderListensOnVSock() {
 	assertLogsEventually(s.T(), s, forwarderLogPath, []string{
 		fmt.Sprintf("starting system-probe remote event server on vsock:%d", vsockEventPort),
 	}, 2*time.Minute)
+}
+
+// TestForwarderCmdAPIIsNotOnVSock checks that the forwarder serves its command
+// API on a local unix socket. vsock endpoints are unauthenticated, so only the
+// event server may listen there: the command API was once derived as the next
+// vsock port, where any guest could reach it.
+func (s *vsockForwardingSuite) TestForwarderCmdAPIIsNotOnVSock() {
+	cmdVSockPort := regexp.MustCompile(fmt.Sprintf(`\b2:%d\b`, vsockEventPort+1))
+
+	s.EventuallyWithT(func(c *assert.CollectT) {
+		out := s.Env().RemoteHost.MustExecuteOn(c, "sudo ss -a --vsock || true")
+		if !assert.Contains(c, out, fmt.Sprintf("2:%d", vsockEventPort),
+			"the forwarder is not listening on vsock 2:%d yet", vsockEventPort) {
+			return
+		}
+		assert.NotRegexp(c, cmdVSockPort, out, "the forwarder serves its command API over vsock")
+	}, 3*time.Minute, 10*time.Second)
+
+	s.EventuallyWithT(func(c *assert.CollectT) {
+		_, err := s.Env().RemoteHost.Execute("sudo test -S " + forwarderCmdSocketPath)
+		assert.NoError(c, err, "the forwarder command socket %s does not exist", forwarderCmdSocketPath)
+	}, 2*time.Minute, 10*time.Second)
 }
 
 // TestGuestConnectsOverVSock checks the guest picked the vsock transport and got

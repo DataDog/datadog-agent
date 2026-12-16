@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "packages",
+    srcs = ["packages.go"],
+    importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//test/e2e-framework/testing/runner",
+        "//test/e2e-framework/testing/runner/parameters",
+    ],
+)
