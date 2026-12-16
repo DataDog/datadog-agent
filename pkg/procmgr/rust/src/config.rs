@@ -384,6 +384,7 @@ pub struct ProcessConfig {
     pub restart_sec: Option<f64>,
     pub restart_max_delay_sec: Option<f64>,
     pub start_limit_burst: Option<u32>,
+    /// Window for `start_limit_burst`. `0` disables the burst limit.
     pub start_limit_interval_sec: Option<u64>,
     pub runtime_success_sec: Option<u64>,
     #[serde(default)]

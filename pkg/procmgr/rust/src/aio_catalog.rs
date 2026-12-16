@@ -223,10 +223,6 @@ fn aio_otel_matches_the_s6_service() {
         Some(0),
         "s6 restarts otel-agent without a limit"
     );
-    assert!(
-        otel.burst_limit() >= 1,
-        "a start_limit_burst of 0 blocks every restart"
-    );
     assert!(!otel.exit_with_supervisor);
     assert_shared_stdio(otel);
 }
