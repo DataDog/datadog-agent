@@ -7,8 +7,10 @@
 package pointer
 
 // Ptr returns a pointer from a value. It will allocate a new heap object for it.
+//
+//go:fix inline
 func Ptr[T any](v T) *T {
-	return &v
+	return new(v)
 }
 
 // UIntPtrToFloatPtr converts a uint64 value to float64 and returns a pointer.
