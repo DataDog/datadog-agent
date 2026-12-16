@@ -1525,9 +1525,9 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 		}
 	}
 	// expectOffered checks that the connection is classified as TLS with exactly the client offered group tags of
-	// offered, with the key exchange group tag of group unless it is 0, and with the TLS 1.3 client version tag if
-	// version is set, or with no client version tag otherwise.
-	expectOffered := func(offered []uint16, group tls.CurveID, version bool) func(t *testing.T, port uint16) {
+	// offered, with the key exchange group tag of group unless it is 0, with the TLS 1.3 client version tag if
+	// version is set, or with no client version tag otherwise, and without any of the absent tags.
+	expectOffered := func(offered []uint16, group tls.CurveID, version bool, absent ...string) func(t *testing.T, port uint16) {
 		return func(t *testing.T, port uint16) {
 			expected := make([]string, 0, len(offered))
 			for _, g := range offered {
@@ -1561,20 +1561,14 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				}
 			}
 			require.ElementsMatch(t, expected, got, "client offered group tags")
+			for _, tag := range absent {
+				require.NotContains(t, tags, tag)
+			}
 		}
 	}
-	// withoutTLS12 adds to validate a check that the connection has no TLS 1.2 client version tag: a hello that offers
-	// only TLS 1.3 in supported_versions, read in its first segment, must not get the legacy version too.
-	withoutTLS12 := func(validate func(t *testing.T, port uint16)) func(t *testing.T, port uint16) {
-		return func(t *testing.T, port uint16) {
-			validate(t, port)
-			require.EventuallyWithT(t, func(ct *assert.CollectT) {
-				tags, ok := tlsConnectionTags(ct, tr, port)
-				require.True(ct, ok, "couldn't find TLS connection matching: dst port %v", port)
-				require.NotContains(ct, tags, ddtls.ClientVersionTags[tls.VersionTLS12])
-			}, 3*time.Second, 100*time.Millisecond)
-		}
-	}
+	// A hello that offers only TLS 1.3 in supported_versions, read in an earlier segment, must not get the legacy
+	// version too.
+	noTLS12 := ddtls.ClientVersionTags[tls.VersionTLS12]
 
 	supportedVersions := tlsExtension(tlsExtSupportedVersions, []byte{4, 0x03, 0x04, 0x03, 0x03})
 	supportedVersions13 := tlsExtension(tlsExtSupportedVersions, []byte{2, 0x03, 0x04})
@@ -1732,7 +1726,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			// the next one for supported_groups only.
 			name:      "Split-Before-Supported-Groups",
 			run:       rawSplit(clientHelloWithEncodedExtensions(supportedVersions13, supportedGroups(x25519MLKEM768, x25519)), splitBeforeExtension(tlsHandshakeClientHello, tlsExtSupportedGroups)),
-			validate:  withoutTLS12(expectOffered([]uint16{x25519MLKEM768}, 0, true)),
+			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1743,7 +1737,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				start, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return start + 2
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{secp384r1MLKEM1024}, 0, true)),
+			validate:  expectOffered([]uint16{secp384r1MLKEM1024}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1755,7 +1749,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{padding + 8, groups}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{mlkem768}, 0, true)),
+			validate:  expectOffered([]uint16{mlkem768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1790,7 +1784,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			name: "Supported-Groups-After-Supported-Versions-In-Continued-Segment",
 			run: rawSplit(clientHelloWithEncodedExtensions(tlsExtension(tlsExtPadding, make([]byte, 8)), supportedVersions13, supportedGroups(x25519Kyber768Draft00, x25519)),
 				splitBeforeExtension(tlsHandshakeClientHello, tlsExtSupportedVersions)),
-			validate:  withoutTLS12(expectOffered([]uint16{x25519Kyber768Draft00}, 0, true)),
+			validate:  expectOffered([]uint16{x25519Kyber768Draft00}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1803,7 +1797,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{versions, groups}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{mlkem1024}, 0, true)),
+			validate:  expectOffered([]uint16{mlkem1024}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1827,7 +1821,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{versions + 4 + 1 + 1, groups}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{mlkem512}, 0, true)),
+			validate:  expectOffered([]uint16{mlkem512}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1840,7 +1834,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				versions, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedVersions)
 				return []int{padding + 8, padding + 30, versions + 4 + 1 + 1}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{x25519MLKEM768}, 0, true)),
+			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1853,7 +1847,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{padding + 8, padding + 24, padding + 40, groups}
 			}),
-			validate:  withoutTLS12(expectOffered(nil, 0, true)),
+			validate:  expectOffered(nil, 0, true, noTLS12),
 			outcome:   &helloTruncatedCounter,
 			continued: true,
 		},
@@ -1866,7 +1860,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				start, end := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{start + 2, end}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{mlkem768}, 0, true)),
+			validate:  expectOffered([]uint16{mlkem768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
@@ -1878,7 +1872,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				start, end := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
 				return []int{start + 2, end}
 			}),
-			validate:  withoutTLS12(expectOffered([]uint16{secp256r1MLKEM768}, 0, true)),
+			validate:  expectOffered([]uint16{secp256r1MLKEM768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
