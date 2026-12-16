@@ -514,12 +514,15 @@ func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptr
 	}
 	numResourceAttrs := rspans.Resource().Attributes().Len()
 	strs := idx.NewStringTableWithCapacity(min(48+2*numResourceAttrs+4*numSpans, 1024))
+	conv := transform.NewIdxSpanConverter(otelres, o.conf, strs, numSpans)
 	builderByID := make(map[uint64]*idxChunkBuilder)
 	var builders []*idxChunkBuilder // in the order the traces are first seen
 	var spancount int64
 	for i := 0; i < rspans.ScopeSpans().Len(); i++ {
 		libspans := rspans.ScopeSpans().At(i)
-		for j := 0; j < libspans.Spans().Len(); j++ {
+		scopeSpansLen := libspans.Spans().Len()
+		conv.SetScope(libspans.Scope(), scopeSpansLen)
+		for j := 0; j < scopeSpansLen; j++ {
 			otelspan := libspans.Spans().At(j)
 			spancount++
 			otelTraceID := otelspan.TraceID()
@@ -539,9 +542,9 @@ func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptr
 			if otelTraceID == b.otelTraceID {
 				traceIDHex = b.traceIDHex
 			}
-			span, samplingTags := transform.OtelSpanToIdxSpanWithConvertedFields(otelspan, otelres, libspans.Scope(), o.conf, strs, &b.fields, traceIDHex)
+			span, samplingTags := conv.ConvertSpan(otelspan, &b.fields, traceIDHex)
 			b.rootSampling.ReconcileSamplingPriorityAfterChunkSpan(&b.fields, span.ParentID())
-			if _, ok := idxDoubleAttribute(span, string(semantics.ConceptSamplingPriority)); ok {
+			if samplingTags.HasSamplingPriority {
 				b.hasPriority = true
 			}
 			if len(b.spans) > 0 && b.tailSamplingMechanism == 0 && samplingTags.DecisionMaker != "" {
@@ -594,6 +597,9 @@ func (o *OTLPReceiver) receiveResourceSpansV2Idx(ctx context.Context, rspans ptr
 // decisions as createChunks, and the chunk fields promoted from the spans the same way as
 // ConvertToIdx. The fields promoted from the chunks to the payload are set in chunkConvertedFields.
 func (o *OTLPReceiver) createChunksIdx(builders []*idxChunkBuilder, strs *idx.StringTable, chunkConvertedFields *idx.ChunkConvertedFields) []*idx.InternalTraceChunk {
+	if len(builders) == 0 {
+		return nil
+	}
 	chunks := make([]*idx.InternalTraceChunk, 0, len(builders))
 	rateRef := strs.Add(strconv.FormatFloat(o.samplingRate(), 'f', 2, 64))
 	srKeyRef := strs.Add("_dd.otlp_sr")
