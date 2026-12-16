@@ -31,11 +31,21 @@ type endpointKey struct {
 	port  uint16
 }
 
-// appConnRef is an application connection a stream may carry: its container and the bounds of its lifetime, in
-// bpf ktime nanoseconds, when they're known.
+// appConnRef is an application connection a stream may carry: its container, its identity across cycles, whether
+// it's closed, and the bounds of its lifetime, in bpf ktime nanoseconds, when they're known.
 type appConnRef struct {
 	container *intern.Value
+	id        connIdentity
+	closed    bool
+	pid       uint32
 	lifetime  connLifetime
+}
+
+// connIdentity names a connection across check cycles.
+type connIdentity struct {
+	container    *intern.Value
+	source, dest netip.Addr
+	sport, dport uint16
 }
 
 // connLifetime bounds the interval a connection was open. The bounds may be wider than the connection's actual
@@ -80,32 +90,6 @@ func (l connLifetime) excludes(openedAt uint64) bool {
 	return openedAt+streamLifetimeSlack < l.from || (l.to != math.MaxUint64 && openedAt > l.to+streamLifetimeSlack)
 }
 
-// containersOpenAt returns the containers of refs whose connections could have been open at openedAt, and
-// whether any were excluded by their lifetime.
-func containersOpenAt(refs []appConnRef, openedAt uint64) (found containerSet, excluded bool) {
-	for _, ref := range refs {
-		if ref.lifetime.excludes(openedAt) {
-			excluded = true
-			continue
-		}
-		found = found.add(ref.container)
-	}
-	return found, excluded
-}
-
-// memberContainersOpenAt returns the containers of refs, among the namespace's members, whose connections could
-// have been open at openedAt, and whether any were excluded by their lifetime. Only the namespace's own containers
-// count; this drops the proxy's own sockets.
-func memberContainersOpenAt(refs []appConnRef, openedAt uint64, members map[*intern.Value]struct{}) (matched containerSet, excluded bool) {
-	found, excluded := containersOpenAt(refs, openedAt)
-	for _, cid := range found {
-		if _, member := members[cid]; member {
-			matched = matched.add(cid)
-		}
-	}
-	return matched, excluded
-}
-
 // containerSet is the set of containers matched to one stream. It's almost always a single
 // container, so it avoids allocating a map.
 type containerSet []*intern.Value
@@ -119,12 +103,18 @@ func (s containerSet) add(id *intern.Value) containerSet {
 	return append(s, id)
 }
 
-// streamUndecidedCycles is how many cycles a stream that matched no candidate is decided again before it's kept
-// empty. Its connection can be missing from its first cycle (opened after the connections were read, before the
-// decoder was drained) and its container can't be a namespace member yet (workloadmeta's event or the namespace read,
-// retried every netnsRetryInterval, is still pending). In those early cycles the connection is new and active, so it's
-// in the cycle's delta.
-const streamUndecidedCycles = 3
+// streamRetryWindow is how long a stream that matched no candidate, or only competitors that had closed, is decided
+// again before its decision is final. Its connection can be missing from its first cycle (opened after the
+// connections were read, before the decoder was drained), and its container can't be a namespace member yet
+// (workloadmeta's event or the namespace read, retried every netnsRetryInterval, is still pending). It's measured in
+// time, not calls, since every client's GetActiveConnections calls attributeStreams.
+const streamRetryWindow = 3 * netnsRetryInterval
+
+// streamNewConnWindow is how long before a stream opened a connection first seen on a retry may have been created and
+// still be taken as the stream's own: ztunnel opens the stream as soon as it accepts the connection, so the
+// connection that missed the first attempt's read was created just before the stream opened. Older connections first
+// seen on a retry are other connections, idle in the first attempt, that happen to share the address.
+const streamNewConnWindow = uint64(time.Second)
 
 // streamKey names one stream: HTTP/2 stream IDs are only unique within their HBONE connection, and a socket's
 // 4-tuple can be reused by a later connection.
@@ -140,12 +130,30 @@ func streamKeyOf(t *network.ProxyTunnel) streamKey {
 	return streamKey{t.NetNS, t.Source.Addr.Unmap(), t.Dest.Addr.Unmap(), t.SPort, t.DPort, t.StreamID, t.OpenTimestampNs}
 }
 
-// streamDecision is the container chosen for a stream, empty when none or several matched. A stream that matched
-// no candidate isn't final until it has been tried for streamUndecidedCycles cycles.
+// streamDecision is a stream's decision: the container chosen for it, empty when none or several matched, and
+// whether it's final. A pending decision keeps what a retry builds on.
 type streamDecision struct {
 	containerID string
 	final       bool
-	attempts    int
+	// firstAttempt is when the stream was first tried, which starts its retry window
+	firstAttempt time.Time
+	attempted    bool
+	// last is the outcome of the last attempt, counted if the stream goes away while pending
+	last streamOutcome
+	// excluded is set once any attempt ruled a connection out by its lifetime
+	excluded bool
+	// known are the connections that could have carried the stream, from every container but the proxy's, seen in
+	// an earlier attempt or accepted by a retry as new. A retry accepts no other connection, and decides over every
+	// known one that's still open and those seen again, with the namespace's current membership.
+	known map[connIdentity]knownCandidate
+}
+
+// knownCandidate is a connection a pending stream may carry.
+type knownCandidate struct {
+	container  *intern.Value
+	pid        uint32
+	closed     bool
+	translated bool
 }
 
 type streamOutcomeKind uint8
@@ -154,14 +162,19 @@ const (
 	streamOutcomeNoCandidate streamOutcomeKind = iota
 	streamOutcomeMatched
 	streamOutcomeAmbiguous
+	// streamOutcomeUnknownOnly is undecided because only containers not known yet matched
+	streamOutcomeUnknownOnly
 )
 
-// streamOutcome is one cycle's attempt at deciding a stream.
+// streamOutcome is one attempt at deciding a stream.
 type streamOutcome struct {
 	kind        streamOutcomeKind
 	containerID string
-	// unparseable is set when the forwarded address isn't an ip:port, which no later cycle changes
-	unparseable    bool
+	// unparseable is set when the forwarded address isn't an ip:port, which no later attempt changes
+	unparseable bool
+	// retryable is set on an ambiguous outcome when at most one of the containers had a connection still open:
+	// a later attempt, once the closed connections are gone, may find one container
+	retryable      bool
 	excluded       bool
 	viaTranslation bool
 }
@@ -173,11 +186,16 @@ type streamOutcome struct {
 // connections of several containers in one cycle; their lifetimes tell them apart.
 //
 // A stream is decided in the cycle it first appears, when the connection it carries has just opened and sent bytes,
-// so it's among the cycle's connections; one that matched no candidate is tried again for up to
-// streamUndecidedCycles cycles. Its decision is then reused while the decoder keeps draining it: in a later cycle the
-// stream's own connection may be idle, so missing from the cycle, which could leave another container's connection
-// as the only one with that address. The decoder drains every open stream each cycle, so a decision is dropped as
-// soon as its stream closes or is no longer drained. Telemetry counts each stream once, when its decision is final.
+// so it's among the cycle's connections. A stream that matched no member, or several containers of which all but one
+// had only closed connections, is tried again until streamRetryWindow has passed. A container that isn't known yet
+// counts as a candidate that can't be chosen: alone it leaves the stream undecided, and beside a member it makes it
+// ambiguous. The proxy's not-yet-tracked containers and removed ones never count. A retry accepts only connections that were candidates before, of any container, or new ones started just
+// before the stream opened, so another container's connection that was idle in the first attempt can't win when the
+// stream's own connection goes idle. Each attempt decides over the known candidates with the current membership; a
+// closed one from an earlier attempt is dropped once other candidates come back, unless the stream itself is closing. The decision is then reused while the
+// decoder keeps draining the stream, for the same reason, and dropped as soon as the stream closes or is no longer
+// drained (the decoder drains every open stream each cycle). Telemetry counts each stream once, when its decision is
+// final or with its last outcome when the stream goes away.
 //
 // nf_nat can remap a redirected connection's source port, so a connection that conntrack shows redirected to the proxy
 // in its namespace, with another source port, is matched by that NAT'd port only, with the same checks. Every other
@@ -195,12 +213,14 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 	r.streamMtx.Lock()
 	defer r.streamMtx.Unlock()
 	if r.streamDecisions == nil {
-		r.streamDecisions = make(map[streamKey]streamDecision)
+		r.streamDecisions = make(map[streamKey]*streamDecision)
 	}
+	now := r.now()
 
 	drained := make(map[streamKey]struct{}, len(tunnels))
 	streamNS := make(map[uint32]struct{})
 	var undecided []int
+	var pending []*streamDecision
 	for ti := range tunnels {
 		t := &tunnels[ti]
 		t.SourceContainerID = ""
@@ -209,53 +229,59 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		}
 		key := streamKeyOf(t)
 		drained[key] = struct{}{}
-		if d, ok := r.streamDecisions[key]; ok && d.final {
+		d, ok := r.streamDecisions[key]
+		if ok && d.final {
 			t.SourceContainerID = d.containerID
 			continue
 		}
+		if !ok {
+			d = &streamDecision{firstAttempt: now}
+			r.streamDecisions[key] = d
+		}
 		undecided = append(undecided, ti)
+		pending = append(pending, d)
 		streamNS[t.NetNS] = struct{}{}
 	}
 
 	if len(undecided) > 0 {
-		outcomes := r.decideStreams(conns, tunnels, undecided, streamNS)
+		outcomes := r.decideStreams(conns, tunnels, undecided, pending, streamNS)
 		for i, ti := range undecided {
-			t, o := &tunnels[ti], outcomes[i]
-			key := streamKeyOf(t)
-			d := r.streamDecisions[key]
-			d.attempts++
-			d.containerID = o.containerID
-			d.final = o.kind != streamOutcomeNoCandidate || o.unparseable || d.attempts >= streamUndecidedCycles
-			t.SourceContainerID = d.containerID
-			r.streamDecisions[key] = d
+			d, o := pending[i], outcomes[i]
+			d.containerID, d.last = o.containerID, o
+			switch o.kind {
+			case streamOutcomeMatched:
+				d.final = true
+			case streamOutcomeAmbiguous:
+				d.final = !o.retryable
+			case streamOutcomeUnknownOnly:
+			default:
+				d.final = o.unparseable
+			}
+			if !d.final && now.Sub(d.firstAttempt) >= streamRetryWindow {
+				d.final = true
+			}
 			if d.final {
+				d.known = nil
 				countStreamOutcome(o)
 			}
+			tunnels[ti].SourceContainerID = d.containerID
 		}
 	}
 
+	for ti := range tunnels {
+		if t := &tunnels[ti]; t.Closed && isAttributableStream(t) {
+			delete(drained, streamKeyOf(t))
+		}
+	}
 	for key, d := range r.streamDecisions {
 		if _, ok := drained[key]; ok {
 			continue
 		}
 		if !d.final {
-			// it closed or the decoder dropped it before a candidate turned up
-			netnsAttributionTelemetry.streamNoCandidate.Inc()
+			// it closed or the decoder dropped it while pending
+			countStreamOutcome(d.last)
 		}
 		delete(r.streamDecisions, key)
-	}
-	for ti := range tunnels {
-		t := &tunnels[ti]
-		if !t.Closed || !isAttributableStream(t) {
-			continue
-		}
-		key := streamKeyOf(t)
-		if d, ok := r.streamDecisions[key]; ok {
-			if !d.final {
-				netnsAttributionTelemetry.streamNoCandidate.Inc()
-			}
-			delete(r.streamDecisions, key)
-		}
 	}
 }
 
@@ -271,14 +297,16 @@ func countStreamOutcome(o streamOutcome) {
 		}
 	case streamOutcomeAmbiguous:
 		netnsAttributionTelemetry.streamAmbiguous.Inc()
+	case streamOutcomeUnknownOnly:
+		netnsAttributionTelemetry.streamUnknownContainer.Inc()
 	default:
 		netnsAttributionTelemetry.streamNoCandidate.Inc()
 	}
 }
 
-// decideStreams tries to decide the streams at the undecided indexes from this cycle's connections, returning one
-// outcome per index.
-func (r *netnsContainerResolver) decideStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel, undecided []int, streamNS map[uint32]struct{}) []streamOutcome {
+// decideStreams makes one attempt at deciding each stream at the undecided indexes from this cycle's connections,
+// returning one outcome per index. pending holds each stream's decision so far, whose candidates it updates.
+func (r *netnsContainerResolver) decideStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel, undecided []int, pending []*streamDecision, streamNS map[uint32]struct{}) []streamOutcome {
 	bySource := make(map[endpointKey][]appConnRef)
 	// byTranslatedSource indexes connections by the source NAT gave them, when it differs from the socket's: when
 	// an app reuses an ephemeral port toward another destination while the old redirected connection's conntrack
@@ -295,8 +323,14 @@ func (r *netnsContainerResolver) decideStreams(conns []network.ConnectionStats, 
 		if c.NetNSOriginalContainerID != nil || r.onTunnel(c.SPort, c.DPort) {
 			continue
 		}
-		ref := appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)}
 		k := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
+		ref := appConnRef{
+			container: c.ContainerID.Source,
+			id:        connIdentity{c.ContainerID.Source, k.addr, c.Dest.Addr.Unmap(), c.SPort, c.DPort},
+			closed:    c.IsClosed,
+			pid:       c.Pid,
+			lifetime:  lifetimeOf(c),
+		}
 		redirected, natPort := proxyRedirect(c)
 		switch {
 		case redirected && natPort != c.SPort:
@@ -312,39 +346,130 @@ func (r *netnsContainerResolver) decideStreams(conns []network.ConnectionStats, 
 	}
 
 	outcomes := make([]streamOutcome, len(undecided))
-	members := make(map[uint32]map[*intern.Value]struct{}, len(streamNS))
+	decide := make([]bool, len(undecided))
+	// the containers to classify, per namespace, with a pid of one of their connections
+	toClassify := make(map[uint32]map[*intern.Value]uint32, len(streamNS))
 	for i, ti := range undecided {
-		t := &tunnels[ti]
+		t, d := &tunnels[ti], pending[i]
 		src, ok := parseHostPort(t.OriginalSource)
 		if !ok {
 			outcomes[i] = streamOutcome{unparseable: true}
 			continue
 		}
-		nsMembers, ok := members[t.NetNS]
-		if !ok {
-			nsMembers = r.streamMembers(t.NetNS)
-			members[t.NetNS] = nsMembers
-		}
 		key := endpointKey{t.NetNS, src.Addr(), src.Port()}
-		matched, excluded := memberContainersOpenAt(bySource[key], t.OpenTimestampNs, nsMembers)
-		translated, translatedExcluded := memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
-		o := streamOutcome{excluded: excluded || translatedExcluded, viaTranslation: len(matched) == 0 && len(translated) > 0}
-		// a direct and a translated candidate that could both have been open are as ambiguous as two direct ones
-		for _, cid := range translated {
-			matched = matched.add(cid)
+		retry := d.attempted
+		d.attempted = true
+		if d.known == nil {
+			d.known = make(map[connIdentity]knownCandidate)
 		}
-		switch len(matched) {
-		case 0:
-		case 1:
-			if id, ok := matched[0].Get().(string); ok {
-				o.kind, o.containerID = streamOutcomeMatched, id
+
+		seen := make(map[connIdentity]struct{})
+		consider := func(refs []appConnRef, translated bool) {
+			for _, ref := range refs {
+				if ref.lifetime.excludes(t.OpenTimestampNs) {
+					d.excluded = true
+					continue
+				}
+				if _, known := d.known[ref.id]; retry && !known && !newConnFor(ref, t.OpenTimestampNs) {
+					// another connection with the address, idle when the stream was first tried
+					continue
+				}
+				d.known[ref.id] = knownCandidate{container: ref.container, pid: ref.pid, closed: ref.closed, translated: translated}
+				seen[ref.id] = struct{}{}
 			}
-		default:
-			o.kind = streamOutcomeAmbiguous
 		}
-		outcomes[i] = o
+		consider(bySource[key], false)
+		consider(byTranslatedSource[key], true)
+
+		// A closed connection is reported once, so one from an earlier attempt is gone; when candidates came back,
+		// the stream is decided over them and the known ones still open. With none back there's nothing new but
+		// membership, so every known candidate still counts. A closing stream keeps them too: the closed connection
+		// may well be the one it carried.
+		if len(seen) > 0 && !t.Closed {
+			for id, k := range d.known {
+				if _, ok := seen[id]; !ok && k.closed {
+					delete(d.known, id)
+				}
+			}
+		}
+		ns := toClassify[t.NetNS]
+		if ns == nil {
+			ns = make(map[*intern.Value]uint32)
+			toClassify[t.NetNS] = ns
+		}
+		for _, k := range d.known {
+			ns[k.container] = k.pid
+		}
+		decide[i] = true
+	}
+
+	classes := make(map[uint32]map[*intern.Value]containerClass, len(toClassify))
+	for netns, ids := range toClassify {
+		classes[netns] = r.classify(netns, ids)
+	}
+	for i, ti := range undecided {
+		if decide[i] {
+			outcomes[i] = decideOver(pending[i], classes[tunnels[ti].NetNS])
+		}
 	}
 	return outcomes
+}
+
+// decideOver decides a stream over its known candidates. Only the namespace's members count, which drops the proxy's
+// own sockets, but a container that's not known yet (workloadmeta's event or its namespace read is pending) can
+// still be the stream's: it leaves the stream undecided, or ambiguous alongside a member.
+func decideOver(d *streamDecision, classes map[*intern.Value]containerClass) streamOutcome {
+	type candidateContainer struct {
+		open, allTranslated bool
+	}
+	byContainer := make(map[*intern.Value]*candidateContainer, 2)
+	var members, unknown containerSet
+	for _, k := range d.known {
+		c, ok := byContainer[k.container]
+		if !ok {
+			c = &candidateContainer{allTranslated: true}
+			byContainer[k.container] = c
+			switch classes[k.container] {
+			case containerMember:
+				members = members.add(k.container)
+			case containerUnknown:
+				unknown = unknown.add(k.container)
+			}
+		}
+		c.open = c.open || !k.closed
+		c.allTranslated = c.allTranslated && k.translated
+	}
+
+	o := streamOutcome{excluded: d.excluded}
+	switch {
+	case len(members) == 0 && len(unknown) > 0:
+		o.kind = streamOutcomeUnknownOnly
+	case len(members) == 0:
+		// no candidate
+	case len(members) == 1 && len(unknown) == 0:
+		if id, ok := members[0].Get().(string); ok {
+			o.kind, o.containerID, o.viaTranslation = streamOutcomeMatched, id, byContainer[members[0]].allTranslated
+		}
+	default:
+		// a direct and a translated candidate that could both have been open are as ambiguous as two direct ones
+		o.kind = streamOutcomeAmbiguous
+		stillOpen := 0
+		for _, id := range append(members, unknown...) {
+			if byContainer[id].open {
+				stillOpen++
+			}
+		}
+		o.retryable = stillOpen <= 1
+	}
+	return o
+}
+
+// newConnFor reports whether a connection first seen on a retry can be the stream's own: it started within
+// streamNewConnWindow before the stream opened, so it could have missed the first attempt's read. A closed one's
+// lifetime starts no earlier than its from bound, so the same check holds for it.
+func newConnFor(ref appConnRef, openedAt uint64) bool {
+	l := ref.lifetime
+	return l.known && openedAt != 0 && l.from+streamNewConnWindow >= openedAt
 }
 
 // proxyRedirect reports whether conntrack shows c redirected to a proxy's capture port in its own namespace (istio-cni's
@@ -365,23 +490,96 @@ func isAttributableStream(t *network.ProxyTunnel) bool {
 	return t.ProxyType == network.ProxyTypeZtunnel && t.Direction == network.OUTGOING && t.OriginalSource != ""
 }
 
-// streamMembers returns the containers of a pod's network namespace that a stream's connection may belong to:
-// every live application and helper container, never an allowlisted proxy.
-func (r *netnsContainerResolver) streamMembers(netns uint32) map[*intern.Value]struct{} {
+type containerClass uint8
+
+const (
+	// containerOther is the proxy, a container tracked outside the namespace, or one removed from it
+	containerOther containerClass = iota
+	// containerMember is a live application or helper container of the namespace
+	containerMember
+	// containerUnknown isn't tracked yet, or its namespace read is pending
+	containerUnknown
+)
+
+// classify says, for each container, whether a stream in netns may belong to it. ids maps each container to the pid
+// of one of its connections in netns. A container workloadmeta hasn't reported yet is unknown unless its process
+// lives in another namespace (the proxy calls setns before connecting, so its sockets are in the pod's namespace and
+// its process isn't), and a pending one is unknown unless its image is an allowlisted proxy.
+func (r *netnsContainerResolver) classify(netns uint32, ids map[*intern.Value]uint32) map[*intern.Value]containerClass {
+	out := make(map[*intern.Value]containerClass, len(ids))
 	if netns == 0 || netns == r.rootNetNS {
-		return nil
+		return out
 	}
-	r.mtx.RLock()
-	defer r.mtx.RUnlock()
-	now := r.now()
-	out := make(map[*intern.Value]struct{}, len(r.byNetNS[netns]))
-	for id, m := range r.byNetNS[netns] {
-		if m.expired(now) || r.containers[id].owner {
-			continue
+	var untracked []*intern.Value
+	func() {
+		r.mtx.RLock()
+		defer r.mtx.RUnlock()
+		now := r.now()
+		for id := range ids {
+			tracked, isTracked := r.containers[id]
+			pendingContainer, isPending := r.pending[id]
+			m, inNS := r.byNetNS[netns][id]
+			_, removed := r.removed[id]
+			switch {
+			case isTracked && tracked.owner:
+				out[id] = containerOther
+			case inNS && !m.expired(now):
+				out[id] = containerMember
+			case inNS || isTracked || removed:
+				// tracked in another namespace, or removed
+				out[id] = containerOther
+			case isPending:
+				if _, owner := r.ownerImages[pendingContainer.Image.ShortName]; owner {
+					out[id] = containerOther
+				} else {
+					out[id] = containerUnknown
+				}
+			default:
+				untracked = append(untracked, id)
+			}
 		}
-		out[id] = struct{}{}
+	}()
+	for _, id := range untracked {
+		out[id] = containerUnknown
+		if procNS, ok := r.untrackedProcessNetNS(id, ids[id]); ok && procNS != netns {
+			out[id] = containerOther
+		}
 	}
 	return out
+}
+
+// untrackedNetNS is the namespace an untracked container's process was found in.
+type untrackedNetNS struct {
+	netns  uint32
+	readAt time.Time
+}
+
+// untrackedProcessNetNS returns the namespace of an untracked container's process, from the pid of one of its
+// connections. The first successful read is kept for streamRetryWindow, which bounds both the cost of reading it (it
+// stats the process's threads) and the chance that the pid was reused by another namespace's process. The caller holds
+// streamMtx.
+func (r *netnsContainerResolver) untrackedProcessNetNS(id *intern.Value, pid uint32) (uint32, bool) {
+	now := r.now()
+	if cached, ok := r.untrackedNetNS[id]; ok && now.Sub(cached.readAt) < streamRetryWindow {
+		return cached.netns, true
+	}
+	if pid == 0 {
+		return 0, false
+	}
+	netns, err := r.readNetNS(int(pid))
+	if err != nil {
+		return 0, false
+	}
+	if r.untrackedNetNS == nil {
+		r.untrackedNetNS = make(map[*intern.Value]untrackedNetNS)
+	}
+	for cid, cached := range r.untrackedNetNS {
+		if now.Sub(cached.readAt) >= streamRetryWindow {
+			delete(r.untrackedNetNS, cid)
+		}
+	}
+	r.untrackedNetNS[id] = untrackedNetNS{netns: netns, readAt: now}
+	return netns, true
 }
 
 // parseHostPort parses an "ip:port" or "[ip]:port" value, as found in a forwarded for= or an :authority.

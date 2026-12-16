@@ -134,7 +134,7 @@ func streamAt(s network.ProxyTunnel, openedAt uint64) network.ProxyTunnel {
 }
 
 type streamCounters struct {
-	matched, ambiguous, noCandidate, lifetimeExcluded, viaTranslation float64
+	matched, ambiguous, noCandidate, lifetimeExcluded, viaTranslation, unknownOnly float64
 }
 
 func readStreamCounters() streamCounters {
@@ -144,6 +144,7 @@ func readStreamCounters() streamCounters {
 		noCandidate:      netnsAttributionTelemetry.streamNoCandidate.WithValues().Get(),
 		lifetimeExcluded: netnsAttributionTelemetry.streamLifetimeExcluded.WithValues().Get(),
 		viaTranslation:   netnsAttributionTelemetry.streamMatchedViaTranslation.WithValues().Get(),
+		unknownOnly:      netnsAttributionTelemetry.streamUnknownContainer.WithValues().Get(),
 	}
 }
 
@@ -151,6 +152,7 @@ func (c streamCounters) since(before streamCounters) streamCounters {
 	return streamCounters{
 		c.matched - before.matched, c.ambiguous - before.ambiguous, c.noCandidate - before.noCandidate,
 		c.lifetimeExcluded - before.lifetimeExcluded, c.viaTranslation - before.viaTranslation,
+		c.unknownOnly - before.unknownOnly,
 	}
 }
 
@@ -286,6 +288,8 @@ func TestAttributeStreamsSharedSourcePortStaysAmbiguous(t *testing.T) {
 			tunnels := []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "100.64.0.24:8080", "10.1.0.7:51000"), tc.openedAt)}
 			r.attributeStreams([]network.ConnectionStats{tc.appA, tc.appB, sock}, tunnels)
 			assert.Equal(t, []string{""}, streamContainers(tunnels))
+			// a closed competitor keeps it pending; it's counted once it's final or no longer drained
+			r.attributeStreams(nil, nil)
 			assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
 		})
 	}
@@ -350,6 +354,7 @@ func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
 		tunnels := []network.ProxyTunnel{streamB}
 		r.attributeStreams(conns, tunnels)
 		assert.Equal(t, []string{""}, streamContainers(tunnels))
+		r.attributeStreams(nil, nil)
 		assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
 	})
 
@@ -656,25 +661,29 @@ func TestAttributeStreamsDecisionLifecycle(t *testing.T) {
 		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
 	})
 
-	t.Run("no candidate is retried for a few cycles, then kept", func(t *testing.T) {
+	t.Run("no candidate is retried within the window, then kept", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
+		now := time.Unix(1_000_000, 0)
+		r.now = func() time.Time { return now }
 		before := readStreamCounters()
-		for range streamUndecidedCycles - 1 {
-			assert.Equal(t, "", attribute(r, stream, sock))
+		for range 5 {
+			assert.Equal(t, "", attribute(r, stream, sock), "back-to-back calls don't spend the window")
 		}
 		assert.Equal(t, streamCounters{}, readStreamCounters().since(before), "not counted until final")
-		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock), "the last retry finds it")
+		now = now.Add(streamRetryWindow - time.Second)
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock), "a retry within the window finds it")
 
 		r = newTunnelTestResolver(t)
+		r.now = func() time.Time { return now }
 		before = readStreamCounters()
-		for range streamUndecidedCycles {
-			assert.Equal(t, "", attribute(r, stream, sock))
-		}
-		assert.Equal(t, "", attribute(r, stream, conn, sock), "kept empty after the retries")
+		assert.Equal(t, "", attribute(r, stream, sock))
+		now = now.Add(streamRetryWindow)
+		assert.Equal(t, "", attribute(r, stream, sock), "the window has passed")
+		assert.Equal(t, "", attribute(r, stream, conn, sock), "kept empty after the window")
 		assert.Equal(t, streamCounters{noCandidate: 1}, readStreamCounters().since(before))
 	})
 
-	t.Run("an ambiguous decision is kept at once", func(t *testing.T) {
+	t.Run("an ambiguous decision between open connections is kept at once", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
 		sibling := openSince(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), 1000*sec, 1001*sec)
 		assert.Equal(t, "", attribute(r, stream, conn, sibling, sock))
@@ -797,6 +806,538 @@ func TestAttributeStreamsDecisionsDontOutliveTheDrain(t *testing.T) {
 		r.attributeStreams([]network.ConnectionStats{sock}, tunnels)
 	}
 	assert.LessOrEqual(t, len(r.streamDecisions), 100, "only the streams the last drain returned can still be open")
+}
+
+// newPendingAppAResolver returns a resolver where app-a isn't a namespace member yet (workloadmeta pending).
+func newPendingAppAResolver() *netnsContainerResolver {
+	r := newTestNetNSResolver(map[int]uint32{10: tunnelTestZtunnelNS, 20: tunnelTestPodNS, 21: tunnelTestPodNS})
+	r.tunnelPorts = map[uint16]struct{}{15008: {}}
+	r.process([]workloadmeta.Event{
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-ztunnel", "ztunnel", 10),
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-b", "app-b", 21),
+	})
+	return r
+}
+
+// cycle 1 has app-a's own connection, but app-a isn't a member yet, so
+// the stream has no candidate and stays pending. App-b holds a non-redirected connection from the same ephemeral
+// port (different 4-tuple), open since before the stream, but idle in cycle 1. In cycle 2 app-a is a member, its
+// pooled connection is idle and absent, and app-b's connection moves bytes. App-b's connection wasn't a candidate in
+// cycle 1 and is too old to have missed its read, so the retry must not accept it; app-a's known one decides.
+func TestAttributeStreamsRetryRejectsIdleSibling(t *testing.T) {
+	const port = 40600
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40010, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1059*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40600"), 1000*sec+sec/2)
+
+	// cycle 1: own present (not a member), sibling idle
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	// cycle 2: app-a now a member; own idle, sibling active
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{sibling, sock}, t2)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t2),
+		"app-b's same-port connection must not become a candidate; app-a's known connection is now a member's")
+}
+
+// attempts count attributeStreams calls, one per GetActiveConnections, not check cycles.
+// Several clients (a second clientID, a /debug endpoint, a process-agent restart with a new ID) each call it; the
+// retry window must be measured in time, so back-to-back calls don't spend it before the container is a member.
+func TestAttributeStreamsRetryWindowIsTime(t *testing.T) {
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40011, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40601, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40601"), 1000*sec+sec/2)
+
+	// three clients call within the same second
+	for i := 0; i < 3; i++ {
+		ts := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{own, sock}, ts)
+		require.Equal(t, []string{""}, streamContainers(ts))
+	}
+	// app-a becomes a member a few seconds later, well within one check interval of the stream's first cycle
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	ts := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, ts)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(ts),
+		"the window was spent by back-to-back calls, not by cycles")
+}
+
+// app-b's non-redirected connection from the same port closed 2s before the
+// stream opened, after living 60s; lifetimeOf's close bound (last+Duration) can't exclude it, so cycle 1 is
+// ambiguous. The only competitor was closed, so it's retried: cycle 2 has only app-a's connection (the closed one
+// is reported once).
+func TestAttributeStreamsAmbiguityWithClosedCompetitorRetried(t *testing.T) {
+	const port = 40602
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40012, "10.3.0.4"), 900*sec, 1029*sec)
+	pred := closedAt(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 60*sec, 1018*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1020*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40602"), 1020*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{pred, own, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1), "both could have been open")
+
+	own.LastUpdateEpoch = 1059 * sec
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t2)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t2), "the closed predecessor is gone; only app-a remains")
+}
+
+// each stream counts once. A pending stream that vanishes, one that closes while pending, one
+// that matches on retry, and one that exhausts the window each count exactly one outcome.
+func TestAttributeStreamsTelemetryOncePerStream(t *testing.T) {
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40013, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40603, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	mk := func(id uint32, fwd string) network.ProxyTunnel {
+		return streamAt(outboundStream(sock, id, "10.96.0.20:5432", fwd), 1000*sec+sec/2)
+	}
+	vanish := mk(1, "10.1.0.7:41001")
+	closes := mk(3, "10.1.0.7:41002")
+	retry := mk(5, "10.1.0.7:40603")
+	exhaust := mk(7, "10.1.0.7:41003")
+
+	before := readStreamCounters()
+	r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{vanish, closes, retry, exhaust})
+	c := closes
+	c.Closed = true
+	r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{c, retry, exhaust})
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	ts := []network.ProxyTunnel{retry, exhaust}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, ts)
+	require.Equal(t, []string{"tunnel-app-a", ""}, streamContainers(ts))
+	for i := 0; i < 3; i++ {
+		r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{retry, exhaust})
+	}
+	r.attributeStreams(nil, nil)
+	got := readStreamCounters().since(before)
+	assert.Equal(t, float64(1), got.matched)
+	assert.Equal(t, float64(3), got.noCandidate)
+	assert.Equal(t, float64(0), got.ambiguous)
+	assert.Empty(t, r.streamDecisions)
+}
+
+// a stream whose decision is final keeps it while drained even after its own connection goes idle and a
+// sibling with the same port appears (the 365eb4c386 property survives the retry change for matched decisions).
+func TestAttributeStreamsFinalMatchSurvivesIdleOwnConn(t *testing.T) {
+	const port = 40604
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40014, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1059*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40604"), 1000*sec+sec/2)
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t1)
+	require.Equal(t, []string{"tunnel-app-a"}, streamContainers(t1))
+	for i := 0; i < 4; i++ {
+		ts := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{sibling, sock}, ts)
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(ts))
+	}
+}
+
+// newPendingAppsResolver tracks ztunnel only: neither app-a nor app-b is a namespace member yet (a new two-container pod).
+func newPendingAppsResolver() *netnsContainerResolver {
+	r := newTestNetNSResolver(map[int]uint32{10: tunnelTestZtunnelNS, 20: tunnelTestPodNS, 21: tunnelTestPodNS})
+	r.tunnelPorts = map[uint16]struct{}{15008: {}}
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-ztunnel", "ztunnel", 10)})
+	return r
+}
+
+// Both containers of a new pod are pending. Attempt 1 sees app-a's own connection and app-b's same-port
+// connection: two containers' candidates, so the truth is ambiguous. On the retry both are members; app-a's pooled
+// connection is idle and absent, app-b's moves bytes. The retry decides over both known candidates, so it stays empty.
+func TestAttributeStreamsBothPendingStaysAmbiguous(t *testing.T) {
+	const port = 40700
+	r := newPendingAppsResolver()
+	sock := openSince(hboneSocket(40020, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40700"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	r.process([]workloadmeta.Event{
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20),
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-b", "app-b", 21),
+	})
+	sibling.LastUpdateEpoch = 1059 * sec
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{sibling, sock}, t2)
+	assert.Equal(t, []string{""}, streamContainers(t2),
+		"attempt 1 saw candidates of two containers; app-b reappearing alone doesn't make it the stream's")
+}
+
+// app-a is pending; app-b is a member whose same-port connection closed after the stream opened could have
+// been open (lifetime overlaps). Attempt 1 has app-a's open own connection (not a member yet) and app-b's closed one:
+// app-a still competes, so app-b mustn't win.
+func TestAttributeStreamsPendingContainerCompetes(t *testing.T) {
+	const port = 40701
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40021, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	// lived 60s, last activity at 998s: the close bound is 1058s, so it can't be excluded at 1000.5s
+	pred := closedAt(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 60*sec, 998*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40701"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, pred, sock}, t1)
+	assert.Equal(t, []string{""}, streamContainers(t1),
+		"a not-yet-member container's candidate competes; app-b must not win because app-a isn't a member yet")
+}
+
+// The stream's own short-lived connection is created between attempt 1's connection read and drain, so it's
+// missing from attempt 1. By the retry the connection and the stream have both closed; the retry must still accept
+// it as new.
+func TestAttributeStreamsMissedReadShortLivedConn(t *testing.T) {
+	const port = 40702
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40022, "10.3.0.4"), 900*sec, 1029*sec)
+	read := 1030 * sec
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.10:80", "10.1.0.7:40702"), read+80*uint64(time.Millisecond))
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	// created at read+50ms, lived 200ms
+	created := read + 50*uint64(time.Millisecond)
+	own := closedAt(appConn(tunnelTestAppA, port, "10.96.0.10", 80), 200*uint64(time.Millisecond), created+200*uint64(time.Millisecond))
+	closed := stream
+	closed.Closed = true
+	t2 := []network.ProxyTunnel{closed}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t2)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t2),
+		"the only candidate was created 30ms before the stream opened; it's the stream's own even though closed")
+}
+
+// A pending stream that goes away is counted with everything its attempts found, lifetime exclusion included.
+func TestAttributeStreamsPendingVanishKeepsExcluded(t *testing.T) {
+	const port = 40703
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40023, "10.3.0.4"), 900*sec, 1029*sec)
+	// closed long before the stream opened: excluded by lifetime
+	old := closedAt(appConn(tunnelTestAppB, port, "10.96.0.10", 80), sec, 500*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.10:80", "10.1.0.7:40703"), 1000*sec)
+
+	before := readStreamCounters()
+	r.attributeStreams([]network.ConnectionStats{old, sock}, []network.ProxyTunnel{stream})
+	r.attributeStreams(nil, nil)
+	got := readStreamCounters().since(before)
+	assert.Equal(t, float64(1), got.noCandidate)
+	assert.Equal(t, float64(1), got.lifetimeExcluded, "the excluded candidate isn't counted when the pending stream goes away")
+}
+
+// Ambiguous (closed competitor) then nothing on retries: the stream is counted as ambiguous, not as no candidate.
+func TestAttributeStreamsAmbiguousRetryCountedAmbiguous(t *testing.T) {
+	const port = 40704
+	r := newTunnelTestResolver(t)
+	base := time.Unix(10000, 0)
+	now := base
+	r.now = func() time.Time { return now }
+	sock := openSince(hboneSocket(40024, "10.3.0.4"), 900*sec, 1029*sec)
+	pred := closedAt(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 60*sec, 1018*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1020*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40704"), 1020*sec+sec/2)
+
+	before := readStreamCounters()
+	r.attributeStreams([]network.ConnectionStats{pred, own, sock}, []network.ProxyTunnel{stream})
+	// app-a's pooled connection stays idle for the whole window
+	for i := 1; i <= 4; i++ {
+		now = base.Add(time.Duration(i) * netnsRetryInterval)
+		r.attributeStreams([]network.ConnectionStats{sock}, []network.ProxyTunnel{stream})
+	}
+	got := readStreamCounters().since(before)
+	assert.Equal(t, float64(1), got.ambiguous, "the stream named two containers' connections")
+	assert.Equal(t, float64(0), got.noCandidate)
+}
+
+// A new pod's first connection: app-a is not known yet in attempt 1, so the stream stays undecided. workloadmeta
+// catches up seconds later, but the pooled connection then goes idle (empty delta, absent from every later read).
+// The retry must still apply the new membership to the known, still-open connection.
+func TestAttributeStreamsMembershipArrivesWhileConnIdle(t *testing.T) {
+	const port = 40800
+	r := newPendingAppAResolver()
+	base := time.Unix(20000, 0)
+	now := base
+	r.now = func() time.Time { return now }
+	sock := openSince(hboneSocket(40080, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40800"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	var last []network.ProxyTunnel
+	for i := 1; i <= 4; i++ {
+		now = base.Add(time.Duration(i) * netnsRetryInterval)
+		last = []network.ProxyTunnel{stream}
+		// the pooled connection is idle: absent from the delta
+		r.attributeStreams([]network.ConnectionStats{sock}, last)
+	}
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(last),
+		"the only known candidate is open and its container is now a member; nothing else can carry the stream")
+}
+
+// Attempt 1: app-a's connection (closed, the stream's carrier) and app-b's open connection both held the port when
+// the stream opened: ambiguous, retryable because only one is still open. The stream's close is decoded one cycle
+// after its connection's: the retry runs on the closing stream, app-b's connection moves bytes, app-a's closed one
+// isn't reported again. A closing stream is exactly the case where a closed candidate is still its likely carrier,
+// so it must stay known.
+func TestAttributeStreamsClosingStreamKeepsClosedCandidate(t *testing.T) {
+	const port = 40801
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40081, "10.3.0.4"), 900*sec, 1029*sec)
+	// created 1000s, closed at ~1002s after a short request
+	own := closedAt(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 2*sec, 1002*sec)
+	other := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40801"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, other, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	closing := stream
+	closing.Closed = true
+	other.LastUpdateEpoch = 1059 * sec
+	t2 := []network.ProxyTunnel{closing}
+	r.attributeStreams([]network.ConnectionStats{other, sock}, t2)
+	assert.Equal(t, []string{""}, streamContainers(t2),
+		"both connections held the port when the stream opened; the closing stream may be app-a's closed one")
+}
+
+// purgeRemovedLocked deletes expired members, after which a removed container is neither tracked nor in the
+// namespace. It must still classify as other, not unknown: a removed container's lingering open connection
+// (tcp_close missed, awaiting userspace expiry) mustn't make a member's stream ambiguous.
+func TestAttributeStreamsRemovedContainerNeverCompetes(t *testing.T) {
+	const port = 40802
+	r := newTunnelTestResolver(t)
+	base := time.Unix(30000, 0)
+	now := base
+	r.now = func() time.Time { return now }
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeUnset, "tunnel-app-b", "app-b", 21)})
+	now = base.Add(removedContainerGrace + time.Minute)
+	r.purgeRemoved()
+
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppB: 0})
+	assert.Equal(t, containerOther, got[tunnelTestAppB], "documented: removed longer ago than its grace is other")
+
+	sock := openSince(hboneSocket(40082, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	stale := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 800*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40802"), 1000*sec+sec/2)
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, stale, sock}, t1)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t1),
+		"a container removed minutes ago isn't a candidate")
+}
+
+// ztunnel restarted: its new container isn't tracked yet (workloadmeta lag), so it isn't recognized as the owner. Its
+// passthrough socket in the pod's namespace (podIP, not on the tunnel port) shares the app's ephemeral source port
+// toward another destination. Its process lives in ztunnel's own namespace, so it must not compete.
+func TestAttributeStreamsUntrackedProxyNeverCompetes(t *testing.T) {
+	const port = 40803
+	r := newTunnelTestResolver(t)
+	newZtunnel := intern.GetByString("tunnel-ztunnel-restarted")
+	sock := openSince(hboneSocket(40083, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	passthrough := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, "52.1.2.3", 443, network.OUTGOING, newZtunnel), 999*sec, 1029*sec)
+	passthrough.Pid = 10 // ztunnel's process, in its own namespace
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40803"), 1000*sec+sec/2)
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, passthrough, sock}, t1)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t1),
+		"the proxy's own socket shouldn't compete, tracked or not")
+}
+
+// An untracked container whose process is in the pod's namespace is a real not-yet-known container and still competes.
+func TestAttributeStreamsUntrackedAppStillCompetes(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	r.readNetNS = func(pid int) (uint32, error) {
+		if pid == 22 {
+			return tunnelTestPodNS, nil
+		}
+		return 0, assert.AnError
+	}
+	newApp := intern.GetByString("tunnel-app-c")
+	sock := openSince(hboneSocket(40084, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40804, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 40804, tunnelTestPodIP, 9090, network.OUTGOING, newApp), 999*sec, 1029*sec)
+	sibling.Pid = 22
+	tunnels := []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40804"), 1000*sec+sec/2)}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, tunnels)
+	assert.Equal(t, []string{""}, streamContainers(tunnels))
+}
+
+// A stream whose only candidate is a not-yet-known container counts as such once the window passes.
+func TestAttributeStreamsUnknownOnlyCounted(t *testing.T) {
+	r := newPendingAppAResolver()
+	now := time.Unix(40000, 0)
+	r.now = func() time.Time { return now }
+	sock := openSince(hboneSocket(40085, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40805, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40805"), 1000*sec+sec/2)
+	before := readStreamCounters()
+	r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{stream})
+	now = now.Add(streamRetryWindow)
+	r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{stream})
+	assert.Equal(t, streamCounters{unknownOnly: 1}, readStreamCounters().since(before))
+}
+
+// A restarted proxy whose namespace read is still pending is recognized by its image and never competes.
+func TestAttributeStreamsPendingProxyNeverCompetes(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	// pid 99 has no namespace to read, so the container stays pending
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-ztunnel-pending", "ztunnel", 99)})
+	require.Contains(t, r.pending, intern.GetByString("tunnel-ztunnel-pending"))
+	sock := openSince(hboneSocket(40086, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40806, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	passthrough := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 40806, "52.1.2.3", 443, network.OUTGOING, intern.GetByString("tunnel-ztunnel-pending")), 999*sec, 1029*sec)
+	tunnels := []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40806"), 1000*sec+sec/2)}
+	r.attributeStreams([]network.ConnectionStats{own, passthrough, sock}, tunnels)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+}
+
+// createdContainerEvent is what the containerd collector sends on /containers/create, before /tasks/start: a Set
+// event with Running false and no PID (container_builder.go: the task doesn't exist yet).
+func createdContainerEvent(id, image string) workloadmeta.Event {
+	ev := testContainerEvent(workloadmeta.EventTypeSet, id, image, 0)
+	c := ev.Entity.(*workloadmeta.Container)
+	c.State = workloadmeta.ContainerState{Running: false, Status: workloadmeta.ContainerStatusCreated}
+	return ev
+}
+
+// A new container's create event arrives before its start event. Until the start event, it's a container not
+// known yet, never a removed one, so its connection competes with a member sibling's on the same podIP:port.
+func TestAttributeStreamsCreatedContainerCompetes(t *testing.T) {
+	const port = 40900
+	r := newPendingAppAResolver() // app-b member; app-a not tracked
+	r.process([]workloadmeta.Event{createdContainerEvent("tunnel-app-a", "app-a")})
+
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppA: 20})
+	assert.Equal(t, containerUnknown, got[tunnelTestAppA],
+		"a created-but-not-started container is a not-yet-known container, not a removed one")
+
+	sock := openSince(hboneSocket(40090, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	own.Pid = 20 // app-a's process, in the pod's namespace
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	sibling.Pid = 21
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40900"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t1)
+	assert.Equal(t, []string{""}, streamContainers(t1),
+		"app-a's own connection held the port too; app-b must not win because app-a's start event is late")
+
+	// the start event arrives; the decision was already final
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t2)
+	assert.Equal(t, []string{""}, streamContainers(t2), "still both containers' candidates")
+}
+
+// Control: the same scenario with no create event (container simply untracked) is correctly left empty.
+func TestAttributeStreamsUntrackedContainerControl(t *testing.T) {
+	const port = 40901
+	r := newPendingAppAResolver()
+	sock := openSince(hboneSocket(40091, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	own.Pid = 20
+	sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1029*sec)
+	sibling.Pid = 21
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40901"), 1000*sec+sec/2)
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sibling, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+}
+
+// A merged workloadmeta entity can be Running with PID 0 until the runtime source fills the PID in; it hasn't
+// stopped, so it's unknown, not removed.
+func TestAttributeStreamsRunningWithoutPIDIsUnknown(t *testing.T) {
+	r := newPendingAppAResolver()
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 0)})
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppA: 20})
+	assert.Equal(t, containerUnknown, got[tunnelTestAppA])
+}
+
+// A tracked container that stops is removed: past its grace, a connection it left behind never competes.
+func TestAttributeStreamsStoppedContainerIsRemoved(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	now := time.Unix(60000, 0)
+	r.now = func() time.Time { return now }
+	ev := testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-b", "app-b", 0)
+	ev.Entity.(*workloadmeta.Container).State = workloadmeta.ContainerState{Running: false, Status: workloadmeta.ContainerStatusStopped}
+	r.process([]workloadmeta.Event{ev})
+	now = now.Add(removedContainerGrace + time.Minute)
+	r.purgeRemoved()
+	got := r.classify(tunnelTestPodNS, map[*intern.Value]uint32{tunnelTestAppB: 0})
+	assert.Equal(t, containerOther, got[tunnelTestAppB])
+}
+
+// An untracked container's process namespace is read once per retry window.
+func TestAttributeStreamsUntrackedNetNSCached(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	now := time.Unix(50000, 0)
+	r.now = func() time.Time { return now }
+	reads := 0
+	r.readNetNS = func(int) (uint32, error) {
+		reads++
+		return tunnelTestZtunnelNS, nil
+	}
+	proxy := intern.GetByString("tunnel-ztunnel-new")
+	ids := map[*intern.Value]uint32{proxy: 10}
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, 1, reads)
+	now = now.Add(streamRetryWindow)
+	assert.Equal(t, containerOther, r.classify(tunnelTestPodNS, ids)[proxy])
+	assert.Equal(t, 2, reads, "read again once the window has passed")
+}
+
+// Only a container that stopped after being seen is remembered as removed: an unseen container's first, non-running
+// event, a running one that lost its PID, and a pending one's create event all leave it a container not known yet.
+func TestAttributeStreamsOnlyStoppedContainersAreRemoved(t *testing.T) {
+	withState := func(id string, pid int, state workloadmeta.ContainerState) workloadmeta.Event {
+		ev := testContainerEvent(workloadmeta.EventTypeSet, id, id, pid)
+		ev.Entity.(*workloadmeta.Container).State = state
+		return ev
+	}
+	pastGrace := func(t *testing.T, r *netnsContainerResolver, id *intern.Value) containerClass {
+		now := time.Now().Add(removedContainerGrace + time.Minute)
+		r.now = func() time.Time { return now }
+		r.purgeRemoved()
+		return r.classify(tunnelTestPodNS, map[*intern.Value]uint32{id: 0})[id]
+	}
+
+	t.Run("unseen container, not running", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{withState("tunnel-new", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusUnknown})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-new")))
+	})
+	t.Run("tracked container loses its PID", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{withState("tunnel-app-b", 0, workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, tunnelTestAppB))
+	})
+	t.Run("pending container's create event", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-pending", "app-c", 99)})
+		require.Contains(t, r.pending, intern.GetByString("tunnel-pending"))
+		r.process([]workloadmeta.Event{withState("tunnel-pending", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusCreated})})
+		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-pending")))
+	})
 }
 
 func TestAttributeStreamsSingleContainerPod(t *testing.T) {
