@@ -250,7 +250,8 @@ func (t *GPUMonitoringModule) recordSourceResult(source string, err error) {
 }
 
 func (t *GPUMonitoringModule) recordLocked(source string, err error, now time.Time) {
-	if last, ok := t.lastRecorded[source]; ok && now.Sub(last) > gpuenvironment.SourceFailureThreshold {
+	// Driver-event failures are terminal, so a polling gap must not restart their failure time.
+	if last, ok := t.lastRecorded[source]; ok && source != gpuenvironment.SystemProbeSourceDriverEvents && now.Sub(last) > gpuenvironment.SourceFailureThreshold {
 		t.sourceFailures.Record(source, nil, now)
 	}
 	t.sourceFailures.Record(source, err, now)
@@ -319,12 +320,7 @@ func (t *GPUMonitoringModule) HealthReports(now time.Time) []module.HealthReport
 	t.healthMu.Lock()
 	defer t.healthMu.Unlock()
 	if t.cfg != nil && t.cfg.DriverEventsEnabled {
-		// Record without the polling-gap reset: a startup or terminal subscriber error keeps its original failure time.
-		t.sourceFailures.Record(gpuenvironment.SystemProbeSourceDriverEvents, t.driverEventsTerminalErr(), now)
-		if t.lastRecorded == nil {
-			t.lastRecorded = make(map[string]time.Time)
-		}
-		t.lastRecorded[gpuenvironment.SystemProbeSourceDriverEvents] = now
+		t.recordLocked(gpuenvironment.SystemProbeSourceDriverEvents, t.driverEventsTerminalErr(), now)
 	}
 	for source, last := range t.lastRecorded {
 		if now.Sub(last) > gpuenvironment.SourceFailureThreshold {
