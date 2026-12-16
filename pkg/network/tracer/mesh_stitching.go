@@ -222,6 +222,9 @@ func convertCloseReason(r meshdecoder.CloseReason) network.ProxyTunnelCloseReaso
 		return network.ProxyTunnelCloseReasonCloseNotify
 	case meshdecoder.CloseReasonSSLShutdown:
 		return network.ProxyTunnelCloseReasonSSLShutdown
+	case meshdecoder.CloseReasonSocketClose:
+		// The payload has no socket-close reason yet; report the nearest connection-level close.
+		return network.ProxyTunnelCloseReasonSSLShutdown
 	default:
 		return network.ProxyTunnelCloseReasonNone
 	}

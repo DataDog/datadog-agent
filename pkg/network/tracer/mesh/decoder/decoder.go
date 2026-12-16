@@ -55,6 +55,18 @@ type bufferedEvent struct {
 	payload []byte
 }
 
+// pendingBuf holds a handle's pre-bind events. gen matches the handle's live
+// pendingOrder slot, so slots left by an earlier buffer on the same handle are skipped.
+type pendingBuf struct {
+	gen    uint64
+	events []bufferedEvent
+}
+
+type pendingSlot struct {
+	hk  handleKey
+	gen uint64
+}
+
 type http1ParserState struct {
 	buf           []byte
 	bodyRemaining int64 // > 0 when skipping remaining fixed Content-Length body across chunks
@@ -91,8 +103,9 @@ type Decoder struct {
 	mu  sync.Mutex
 
 	// Pre-bind buffer for ztunnel TX call #1 (emitted before kprobe/tcp_sendmsg binds ctx -> tuple).
-	pending      map[handleKey][]bufferedEvent
-	pendingOrder []handleKey
+	pending      map[handleKey]*pendingBuf
+	pendingOrder []pendingSlot
+	pendingGen   uint64
 
 	// Unidirectional stream parsers keyed by (ConnKey, ProxyType, Dir).
 	// Keying by ConnKey makes TLS 1.3 KeyUpdate ctx rotations completely transparent.
@@ -126,7 +139,7 @@ func New(cfg Config) *Decoder {
 	cfg.setDefaults()
 	return &Decoder{
 		cfg:           cfg,
-		pending:       make(map[handleKey][]bufferedEvent),
+		pending:       make(map[handleKey]*pendingBuf),
 		streams:       make(map[streamKey]*streamState),
 		tunnels:       make(map[tunnelKey]*tunnelState),
 		http1InFlight: make(map[http1QueueKey][]*L7Record),
@@ -158,14 +171,20 @@ func (d *Decoder) HandleEvent(ev mesh.Event) {
 
 func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	bufs, ok := d.pending[hk]
+	pb, ok := d.pending[hk]
 	if !ok {
 		return
 	}
 	delete(d.pending, hk)
 
 	ck := hdr.Tuple.ToConnKey()
-	for _, bev := range bufs {
+	for _, bev := range pb.events {
+		// The seal-to-BIND gap is microseconds. A much older record belongs to an earlier
+		// connection whose close never reached us (ringbuf drop, LRU eviction, KeyUpdate).
+		if bev.hdr.TsNs+uint64(d.cfg.MaxPendingAge) < hdr.TsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
 		bev.hdr.Tuple = hdr.Tuple
 		bev.hdr.Flags |= mesh.FlagTupleBound
 		d.stats.PreBindReplayed++
@@ -175,15 +194,22 @@ func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
 
 func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	delete(d.pending, hk)
+	if (hdr.Flags & mesh.FlagSockClose) == 0 {
+		delete(d.pending, hk)
+	} else {
+		d.dropPendingBeforeLocked(hk, hdr.TsNs)
+	}
 
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
 		return
 	}
 	ck := hdr.Tuple.ToConnKey()
 	reason := CloseReasonSSLShutdown
-	if (hdr.Flags & mesh.FlagCloseNotify) != 0 {
+	switch {
+	case (hdr.Flags & mesh.FlagCloseNotify) != 0:
 		reason = CloseReasonCloseNotify
+	case (hdr.Flags & mesh.FlagSockClose) != 0:
+		reason = CloseReasonSocketClose
 	}
 
 	d.closeConnTunnelsLocked(ck, hdr.TsNs, reason)
@@ -196,6 +222,29 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionTX})
 		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionRX})
 	}
+}
+
+// dropPendingBeforeLocked drops records pending on hk that were sealed before a socket
+// close at tsNs. The kernel stamps the close before it unbinds the handle, so a seal that
+// found the handle unbound by this close is stamped later and belongs to the next connection.
+func (d *Decoder) dropPendingBeforeLocked(hk handleKey, tsNs uint64) {
+	pb, ok := d.pending[hk]
+	if !ok {
+		return
+	}
+	kept := pb.events[:0]
+	for _, bev := range pb.events {
+		if bev.hdr.TsNs < tsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
+		kept = append(kept, bev)
+	}
+	if len(kept) == 0 {
+		delete(d.pending, hk)
+		return
+	}
+	pb.events = kept
 }
 
 func (d *Decoder) flushConnInFlightL7Locked(ck mesh.ConnKey) {
@@ -237,41 +286,66 @@ func (d *Decoder) handleDataLocked(hdr mesh.EventHeader, payload []byte) {
 
 func (d *Decoder) bufferPreBindLocked(hdr mesh.EventHeader, payload []byte) {
 	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
-	existing := d.pending[hk]
-	if len(existing) == 0 {
+	pb := d.pending[hk]
+	if pb == nil {
 		for len(d.pending) >= d.cfg.MaxPendingHandles {
 			if !d.evictOldestPendingLocked() {
 				break
 			}
 		}
-		d.pendingOrder = append(d.pendingOrder, hk)
+		d.pendingGen++
+		pb = &pendingBuf{gen: d.pendingGen}
+		d.pending[hk] = pb
+		d.pendingOrder = append(d.pendingOrder, pendingSlot{hk: hk, gen: pb.gen})
 	}
-	if len(existing) >= d.cfg.MaxPendingPerHandle {
+	if len(pb.events) >= d.cfg.MaxPendingPerHandle {
+		d.dropAgedPendingLocked(pb, hdr.TsNs)
+	}
+	if len(pb.events) >= d.cfg.MaxPendingPerHandle {
 		// Likely non-HBONE control plane traffic (e.g., istiod:15012); stop buffering.
 		d.stats.UnboundDropped++
 		return
 	}
 	cp := append([]byte(nil), payload...)
-	d.pending[hk] = append(existing, bufferedEvent{hdr: hdr, payload: cp})
+	pb.events = append(pb.events, bufferedEvent{hdr: hdr, payload: cp})
 	d.stats.PreBindBuffered++
 
 	if len(d.pendingOrder) > orderCompactBase && len(d.pendingOrder) > 2*len(d.pending) {
 		kept := d.pendingOrder[:0]
-		for _, k := range d.pendingOrder {
-			if _, ok := d.pending[k]; ok {
-				kept = append(kept, k)
+		for _, slot := range d.pendingOrder {
+			if d.livePendingSlot(slot) {
+				kept = append(kept, slot)
 			}
 		}
 		d.pendingOrder = kept
 	}
 }
 
+// dropAgedPendingLocked frees slots held by records too old to replay at a BIND at tsNs,
+// so an earlier connection whose close was lost cannot fill the cap.
+func (d *Decoder) dropAgedPendingLocked(pb *pendingBuf, tsNs uint64) {
+	kept := pb.events[:0]
+	for _, bev := range pb.events {
+		if bev.hdr.TsNs+uint64(d.cfg.MaxPendingAge) < tsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
+		kept = append(kept, bev)
+	}
+	pb.events = kept
+}
+
+func (d *Decoder) livePendingSlot(slot pendingSlot) bool {
+	pb, ok := d.pending[slot.hk]
+	return ok && pb.gen == slot.gen
+}
+
 func (d *Decoder) evictOldestPendingLocked() bool {
 	for len(d.pendingOrder) > 0 {
-		k := d.pendingOrder[0]
+		slot := d.pendingOrder[0]
 		d.pendingOrder = d.pendingOrder[1:]
-		if _, ok := d.pending[k]; ok {
-			delete(d.pending, k)
+		if d.livePendingSlot(slot) {
+			delete(d.pending, slot.hk)
 			d.stats.PreBindEvicted++
 			return true
 		}

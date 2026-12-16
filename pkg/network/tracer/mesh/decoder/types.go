@@ -29,6 +29,8 @@ const (
 	CloseReasonCloseNotify CloseReason = "close_notify"
 	// CloseReasonSSLShutdown indicates Envoy SSL_shutdown / SSL_free closed the connection.
 	CloseReasonSSLShutdown CloseReason = "ssl_shutdown"
+	// CloseReasonSocketClose indicates tcp_close on the bound socket closed the connection.
+	CloseReasonSocketClose CloseReason = "socket_close"
 )
 
 // Protocol classifies the L7 protocol detected on an Envoy or inner-HBONE stream.
@@ -57,6 +59,7 @@ type Config struct {
 	MaxPendingHandles   int           // default 1024
 	MaxPendingPerHandle int           // default 4
 	MaxStreamBufBytes   int           // default 256 KiB
+	MaxPendingAge       time.Duration // default 500ms: pre-bind records older than this at BIND are dropped
 	IdleStreamTTL       time.Duration // default 5m
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
 }
@@ -76,6 +79,9 @@ func (c *Config) setDefaults() {
 	}
 	if c.MaxPendingPerHandle <= 0 {
 		c.MaxPendingPerHandle = 4
+	}
+	if c.MaxPendingAge <= 0 {
+		c.MaxPendingAge = 500 * time.Millisecond
 	}
 	if c.MaxStreamBufBytes <= 0 {
 		c.MaxStreamBufBytes = 256 * 1024
@@ -157,6 +163,7 @@ type Stats struct {
 	PreBindBuffered       uint64 `json:"pre_bind_buffered"`
 	PreBindReplayed       uint64 `json:"pre_bind_replayed"`
 	PreBindEvicted        uint64 `json:"pre_bind_evicted"`
+	PreBindStaleDropped   uint64 `json:"pre_bind_stale_dropped"` // pending records older than a socket close on their handle, or too old at BIND
 	UnboundDropped        uint64 `json:"unbound_dropped"`
 	CloseEvents           uint64 `json:"close_events"`
 	H2Frames              uint64 `json:"h2_frames"`
