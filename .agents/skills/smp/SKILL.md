@@ -13,6 +13,7 @@ metadata:
 Owner: `@DataDog/single-machine-performance`.
 
 This needs Mise, Git, and SSH access to `ddoghq/claude-marketplace` on the laptop or Workspace.
+Before refreshing, record the installed SMP revision from `plugins.smp.resolved_commit` in `agents.lock`, if available.
 From the checkout root, refresh the shared skills once before the first SMP workflow in each session:
 
 ```sh
@@ -21,6 +22,12 @@ mise run dotagents install
 
 If Mise reports an untrusted configuration, inspect `mise.toml`, then run `mise trust` for this checkout.
 If setup fails, explain the error and stop the SMP workflow.
+If the instructions appear wrong or the failure remains unexplained, offer to report it in [SMP issues](https://github.com/ddoghq/single-machine-performance/issues).
+
+If the developer requests reporting, check for an existing issue and verify the destination's visibility before submission.
+Include the goal, failed step, expected and observed results, installed revision if known, and relevant environment details.
+Use brief excerpts or access-controlled links. Exclude credentials, customer data, and raw conversations or logs.
+If submission is unavailable, provide a copyable report without installing more tools or repeatedly retrying.
 
 Read these installed files directly so the current session can continue without a skill index reload:
 
