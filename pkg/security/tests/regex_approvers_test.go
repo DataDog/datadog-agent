@@ -25,12 +25,16 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/rules"
 )
 
-// newRegexApproversTestModule returns a test module with the regex approvers enabled, skipping the test when the
-// probe doesn't run in fentry mode, the only one the kernel matcher is built for.
+// regexApproversOpts is the static config of the regex approver tests.
+var regexApproversOpts = testOpts{enableRegexApprovers: true}
+
+// newRegexApproversTestModule returns a test module with the regex approvers enabled (each test declares
+// regexApproversOpts), skipping the test when the probe doesn't run in fentry mode, the only one the kernel
+// matcher is built for.
 func newRegexApproversTestModule(t *testing.T, ruleDefs ...*rules.RuleDefinition) *testModule {
 	t.Helper()
 
-	test, err := newTestModule(t, nil, ruleDefs, withStaticOpts(testOpts{enableRegexApprovers: true}), withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
+	test, err := newTestModule(t, nil, ruleDefs, withDynamicOpts(dynamicTestOpts{disableBundledRules: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +69,8 @@ func assertRegexApproverMetric(t *testing.T, test *testModule) {
 	}, backoff.WithBackOff(backoff.NewConstantBackOff(1*time.Second)), backoff.WithMaxTries(5))
 	assert.NoError(t, err)
 }
+
+var _ = declare(TestFilterOpenRegexApprover, regexApproversOpts)
 
 func TestFilterOpenRegexApprover(t *testing.T) {
 	SkipIfNotAvailable(t)
@@ -105,6 +111,8 @@ func TestFilterOpenRegexApprover(t *testing.T) {
 
 // The kernel only sees the first bytes of a long name: it approves it unless they already
 // rule out a match.
+var _ = declare(TestFilterOpenRegexApproverLongName, regexApproversOpts)
+
 func TestFilterOpenRegexApproverLongName(t *testing.T) {
 	SkipIfNotAvailable(t)
 
@@ -147,6 +155,8 @@ func TestFilterOpenRegexApproverLongName(t *testing.T) {
 }
 
 // The regular expressions of all the event types are merged into one automaton.
+var _ = declare(TestFilterRegexApproverEventTypes, regexApproversOpts)
+
 func TestFilterRegexApproverEventTypes(t *testing.T) {
 	SkipIfNotAvailable(t)
 
