@@ -51,11 +51,11 @@ func l7Out(t *testing.T, c *waypointL7Correlator, tid uint32, tsNs uint64) strin
 
 func l7OutRec(t *testing.T, c *waypointL7Correlator, tid uint32, rec *L7Record) string {
 	t.Helper()
-	src, _, _, ok := c.matchOutbound(corrTestPid, tid, rec)
+	m, ok := c.matchOutbound(corrTestPid, tid, rec)
 	if !ok {
 		return ""
 	}
-	return src
+	return m.entry.originalSource
 }
 
 func TestWaypointL7TupleFIFOSameTID(t *testing.T) {
