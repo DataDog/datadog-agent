@@ -611,7 +611,7 @@ impl ManagedProcess {
                     );
                 } else {
                     warn!(
-                        "[{}] {condition} held: {path} did not answer ({detail}). Holding until a reload reads the path again. An explicit start bypasses the hold",
+                        "[{}] {condition} held: {path} did not answer ({detail}). Holding until a later reload can read the path. An explicit start bypasses the hold",
                         self.name
                     );
                 }

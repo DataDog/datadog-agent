@@ -185,6 +185,10 @@ pub(crate) fn bounded<T: Send + 'static>(
     path: &Path,
     op: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {
+    // Recorded before any check, so an attempt that a stop refuses still counts. A test can then
+    // see that code tried to read a gate, not only that a read completed.
+    #[cfg(test)]
+    testing::record_read(path);
     if forced_stop() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -303,9 +307,6 @@ fn bounded_on<T: Send + 'static>(
         ));
     }
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
-    // Recorded before admission, so an attempt that is refused still counts as a read attempt.
-    #[cfg(test)]
-    testing::record_read(path);
     if let Err(reason) = admit(state, path, retry_after, ticket) {
         return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
     }

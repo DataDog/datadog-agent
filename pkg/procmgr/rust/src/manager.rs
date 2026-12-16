@@ -10,7 +10,7 @@ use crate::config::{self, ConfigLoader, InvalidConfigEntry, ProcessDefinition};
 use crate::grpc;
 use crate::ordering;
 use crate::platform;
-use crate::process::{ExitEvent, ManagedProcess, ProcessOrigin};
+use crate::process::{ExitEvent, ManagedProcess, ProcessOrigin, ReloadGateEval};
 use crate::shutdown;
 use crate::state::ProcessState;
 use crate::uuid_gen::UuidGenerator;
@@ -1186,8 +1186,8 @@ impl ProcessManager {
                 let holds = match eval {
                     // Same decision as the start pass, so a `Skipped` row logs its holds like
                     // other recovery candidates. A stalled read is reported, not silenced.
-                    crate::process::ReloadGateEval::StartPass => proc.evaluate_start_pass(),
-                    crate::process::ReloadGateEval::Respawn => proc.evaluate_respawn(),
+                    ReloadGateEval::StartPass => proc.evaluate_start_pass(),
+                    ReloadGateEval::Respawn => proc.evaluate_respawn(),
                 };
                 // A stop during the read makes `holds` nonempty. Do not store that as a
                 // closed gate, and do not start.
@@ -4176,7 +4176,12 @@ mod tests {
         {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), false);
-            let def = gated_on_failure_sleep_def("gated", &yaml);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("gated", &yaml);
+            // The path condition is open, so the config gate is the label under test. It is also
+            // a read that an unguarded evaluation would make under the stop.
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
 
@@ -4187,19 +4192,67 @@ mod tests {
                 assert_eq!(procs[0].skip_reasons(), &["config_gate"]);
             }
 
+            // The gate opens on disk, so a re-evaluation would clear the label. The first check is
+            // the commit check, which passes. The second is the recovery loop's check before it
+            // evaluates the row, so the stop lands exactly there.
             write_agent_yaml(dir.path(), true);
-            let _stop = crate::stop::testing::force_stop();
+            let _stop = crate::stop::testing::stop_after(1);
             let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
             let before = crate::stop::testing::reads_of(path);
-            let Err(err) = mgr.handle_reload_config(&exit_tx).await else {
-                panic!("reload must be refused once stop is requested");
-            };
-            assert_eq!(err.code(), tonic::Code::Unavailable);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
+            mgr.handle_reload_config(&exit_tx).await?;
 
             assert_eq!(
                 crate::stop::testing::reads_of(path) - before,
                 0,
-                "reload during shutdown must not read gate files"
+                "reload that a stop reaches must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "reload that a stop reaches must not read path conditions"
+            );
+            let procs = mgr.processes().await;
+            assert_eq!(procs[0].state(), ProcessState::Skipped);
+            assert_eq!(procs[0].skip_reasons(), &["config_gate"]);
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn test_finalize_start_holds_under_stop_keeps_labels_without_reading()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), false);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("gated", &yaml);
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+
+            mgr.start(&exit_tx).await;
+            write_agent_yaml(dir.path(), true);
+
+            let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
+            let before = crate::stop::testing::reads_of(path);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
+            let _stop = crate::stop::testing::force_stop();
+            {
+                let mut procs = mgr.processes.write().await;
+                finalize_start_holds(&mut procs, &[0], &HashSet::new());
+            }
+
+            assert_eq!(
+                crate::stop::testing::reads_of(path) - before,
+                0,
+                "finalization during shutdown must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "finalization during shutdown must not read path conditions"
             );
             let procs = mgr.processes().await;
             assert_eq!(procs[0].state(), ProcessState::Skipped);
@@ -4212,7 +4265,11 @@ mod tests {
         -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let def = gated_on_failure_sleep_def("crasher", &yaml);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            // Open path condition, so an unguarded restart reaches the path read.
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
             let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
@@ -4222,13 +4279,20 @@ mod tests {
 
             let _stop = crate::stop::testing::force_stop();
             let path = std::path::Path::new(&yaml);
+            let gate_path = gate.as_path();
             let before = crate::stop::testing::reads_of(path);
+            let gate_before = crate::stop::testing::reads_of(gate_path);
             mgr.complete_restart("crasher", &exit_tx).await;
 
             assert_eq!(
                 crate::stop::testing::reads_of(path) - before,
                 0,
                 "queued restart during shutdown must not read gate files"
+            );
+            assert_eq!(
+                crate::stop::testing::reads_of(gate_path) - gate_before,
+                0,
+                "queued restart during shutdown must not read path conditions"
             );
             let procs = mgr.processes().await;
             assert!(!procs[0].is_running());
