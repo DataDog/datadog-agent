@@ -35,6 +35,11 @@ const (
 	contextKeySources = "sources"
 )
 
+// sustainedLoss is how long one incident must keep losing data before the issue
+// reads Broken: one rotation that outran the tailer is a Warning, files that keep
+// rotating faster than the Agent reads them for an hour are not.
+const sustainedLoss = time.Hour
+
 // sourceLoss is one tuple's share of the host total. Its JSON tags are the wire
 // contract with the check.
 type sourceLoss struct {
@@ -114,16 +119,27 @@ func (MissedBytesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Issue
 		Description: strings.Join(sentences, " "),
 		Category:    logsissue.Category,
 		Location:    logsissue.Location,
-		// HIGH lands in the Fleet UI's "Agent Health: Broken" bucket.
-		Severity: healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH,
-		Source:   logsissue.Source,
-		Extra:    extra,
-		Tags:     []string{"logs", "file-tailing", "rotation", "data-loss"},
+		Severity:    severity(startedAt, lastLossAt),
+		Source:      logsissue.Source,
+		Extra:       extra,
+		Tags:        []string{"logs", "file-tailing", "rotation", "data-loss"},
 		Remediation: &healthplatform.Remediation{
 			Summary: remediationSummary,
 			Steps:   logsissue.Steps(remediationSteps...),
 		},
 	}, nil
+}
+
+// severity is HIGH (the Fleet UI's "Agent Health: Broken") once the incident has
+// kept losing data for sustainedLoss, from its start to its last loss, and MEDIUM
+// (Warning) before that or when either time is unknown.
+func severity(startedAt, lastLossAt string) healthplatform.IssueSeverity {
+	start, startErr := time.Parse(time.RFC3339, startedAt)
+	last, lastErr := time.Parse(time.RFC3339, lastLossAt)
+	if startErr == nil && lastErr == nil && last.Sub(start) >= sustainedLoss {
+		return healthplatform.IssueSeverity_ISSUE_SEVERITY_HIGH
+	}
+	return healthplatform.IssueSeverity_ISSUE_SEVERITY_MEDIUM
 }
 
 // decodeSources tolerates a malformed value: totals stay usable, so a failure only

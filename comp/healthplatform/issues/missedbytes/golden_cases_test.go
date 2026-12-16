@@ -18,7 +18,7 @@ var goldenCases = map[string]map[string]string{
 	},
 	"single_named_source": {
 		contextKeyBytes: "1024", contextKeyRotations: "1", contextKeySourceCount: "1",
-		contextKeyPairsOmitted: "0", contextKeyLastLossAt: "2026-11-16T10:00:00Z",
+		contextKeyPairsOmitted: "0", contextKeyLastLossAt: "2026-11-16T08:00:00Z",
 		contextKeyStartedAt: "2026-11-16T08:00:00Z",
 		contextKeySources:   `[{"source":"nginx","service":"web","bytes":1024,"rotations":1}]`,
 	},

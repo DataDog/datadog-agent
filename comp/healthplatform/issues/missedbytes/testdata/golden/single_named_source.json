@@ -4,11 +4,11 @@
   "description": "Since 2026-11-16 08:00 UTC, logs from source \"nginx\" (service \"web\") never reached Datadog: 1 log rotation closed the file before the Agent finished reading it.",
   "category": "logs_pipeline",
   "location": "logs-agent",
-  "severity": "ISSUE_SEVERITY_HIGH",
+  "severity": "ISSUE_SEVERITY_MEDIUM",
   "source": "logs",
   "extra": {
     "bytes_missed": 1024,
-    "last_loss_at": "2026-11-16T10:00:00Z",
+    "last_loss_at": "2026-11-16T08:00:00Z",
     "rotation_count": 1,
     "source_count": 1,
     "source_service_pairs_omitted": 0,
@@ -27,7 +27,7 @@
     "steps": [
       {
         "order": 1,
-        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section."
+        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`."
       },
       {
         "order": 2,
