@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	stdlog "log"
@@ -1237,8 +1238,10 @@ func (r *HTTPReceiver) handleTracesV1(v Version, w http.ResponseWriter, req *htt
 		case msgp.ErrShortBytes:
 			ts.TracesDropped.MSGPShortBytes.Add(tracen)
 		default:
-			if err, ok := err.(net.Error); ok && err.Timeout() {
+			if nerr, ok := err.(net.Error); ok && nerr.Timeout() {
 				ts.TracesDropped.Timeout.Add(tracen)
+			} else if errors.Is(err, idx.ErrDuplicateStreamingString) {
+				ts.TracesDropped.DuplicateStreamingString.Add(tracen)
 			} else {
 				ts.TracesDropped.DecodingError.Add(tracen)
 			}

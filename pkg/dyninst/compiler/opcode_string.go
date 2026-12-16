@@ -85,9 +85,9 @@ const _Opcode_name = "InvalidCallReturnIllegalIncrementOutputOffsetExprPrepareEx
 var _Opcode_index = [...]uint16{0, 7, 11, 17, 24, 45, 56, 64, 82, 98, 116, 130, 142, 162, 182, 204, 217, 240, 258, 275, 288, 305, 328, 341, 357, 371, 386, 400, 411, 424, 438, 452, 468, 488, 501, 515, 533, 546, 563, 570, 585, 599, 615, 633, 652, 669, 696, 717, 735, 752, 765, 780, 794, 806, 820, 832, 849, 864, 881, 899, 920, 941, 960, 979, 1001, 1019, 1036, 1056, 1072, 1092, 1104}
 
 func (i Opcode) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_Opcode_index)-1 {
+	if i < 0 || i > 69 {
 		return "Opcode(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _Opcode_name[_Opcode_index[idx]:_Opcode_index[idx+1]]
 }

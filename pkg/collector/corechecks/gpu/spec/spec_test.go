@@ -341,6 +341,14 @@ support:
 	require.Equal(t, "absolute_usage", spec.Metadata.Aggregation)
 }
 
+// count is the type of interval deltas such as monotonic counts, which the
+// metadata generator lists as count rather than rate.
+func TestMetricMetadataSpecUnmarshalYAMLAcceptsCount(t *testing.T) {
+	var metadata MetricMetadataSpec
+	require.NoError(t, yaml.Unmarshal([]byte("metric_type: count\n"), &metadata))
+	require.Equal(t, "count", metadata.MetricType)
+}
+
 func TestMetricMetadataSpecUnmarshalYAMLRejectsInvalidMetricType(t *testing.T) {
 	var spec MetricSpec
 
@@ -360,7 +368,7 @@ support:
 `), &spec)
 
 	require.Error(t, err)
-	require.ErrorContains(t, err, `invalid metric_type "this-will-never-be-a-valid-metric-type": must be one of [gauge, counter, histogram]`)
+	require.ErrorContains(t, err, `invalid metric_type "this-will-never-be-a-valid-metric-type": must be one of [gauge, count, counter, histogram]`)
 }
 
 func TestLoadedMetricsIncludeMetadata(t *testing.T) {

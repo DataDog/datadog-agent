@@ -23,6 +23,7 @@ import (
 
 	par "github.com/DataDog/datadog-agent/pkg/privateactionrunner"
 	parconfig "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
 	"github.com/DataDog/datadog-agent/pkg/rshell/interp"
@@ -1383,9 +1384,7 @@ func TestNewRshellBundleRegistersBothModes(t *testing.T) {
 	operatorServices := map[string][]string{
 		"mysql.service": {"read", "restart"},
 	}
-	bundle := NewRshellBundle(&parconfig.Config{
-		RShellAllowedSystemServices: operatorServices,
-	})
+	bundle := NewRshellBundle(parconfig.New(parconfigmock.New(map[string]any{"private_action_runner.restricted_shell.allowed_system_services": operatorServices})))
 
 	runCommand, ok := bundle.GetAction("runCommand").(*RunCommandHandler)
 	require.True(t, ok, "runCommand should be registered")

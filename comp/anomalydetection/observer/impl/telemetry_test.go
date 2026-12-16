@@ -7,10 +7,13 @@ package observerimpl
 
 import (
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	severityeventsdef "github.com/DataDog/datadog-agent/comp/anomalydetection/severityevents/def"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	noopsimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl/noops"
@@ -29,6 +32,9 @@ func TestObserverTelemetry_NoopsDoNotPanic(_ *testing.T) {
 	tel.recordLogAccepted("internal", 256)
 	tel.recordFilteredLog()
 	tel.recordMetricAccepted("dogstatsd")
+	tel.recordMetricsAccepted("dogstatsd", 0)
+	tel.recordMetricsAccepted("dogstatsd", 1)
+	tel.recordMetricsAccepted("dogstatsd", 3)
 	tel.recordFilteredMetric("dogstatsd")
 	tel.incrementLogsInFlight("internal")
 	tel.decrementLogsInFlight("internal")
@@ -42,8 +48,12 @@ func TestObserverTelemetry_NoopsDoNotPanic(_ *testing.T) {
 	tel.recordInputRateLimiterDropped("internal", "high")
 	tel.recordFreshSeries(3)
 	tel.recordDetectorEmission("bocpd", "unset", "medium", 1)
-	tel.scorerSeverity.Set(2, "anomaly_scorer")
-	tel.scorerEwmaFinalized.Set(1, "anomaly_scorer")
+	tel.scorerGauges.record("anomaly_scorer", 0, severityeventsdef.SeverityHigh, 1, true)
+	tel.setScopedScorerActiveScopes(2)
+	tel.recordScopedScorerEvicted("idle")
+	tel.recordScopedScorerAnomalies("scoped", 1)
+	tel.scopedScorerGauges.record("checkout", 0.5, severityeventsdef.SeverityHigh, 0.4, true)
+	tel.scopedScorerGauges.deleteAll("checkout")
 }
 
 func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
@@ -64,8 +74,8 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	tel.setLogPatternCount(3)
 	tel.setLogMetricsPatternCount(7)
 	tel.recordFreshSeries(2)
-	tel.scorerSeverity.Set(2, "anomaly_scorer")
-	tel.scorerEwmaFinalized.Set(3, "anomaly_scorer")
+	tel.scorerGauges.record("anomaly_scorer", 0, severityeventsdef.SeverityHigh, 3, true)
+	tel.flush()
 
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "logs", "source": "kubelet"}).GetCounter().GetValue())
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
@@ -87,6 +97,329 @@ func TestObserverTelemetry_EmitsNewMetrics(t *testing.T) {
 	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScorerEWMAFinalized, map[string]string{"scorer": "anomaly_scorer"}).GetGauge().GetValue())
 }
 
+func TestObserverTelemetry_DirectReplayAndBatchedStorage(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.recordMetricAcceptedDirect("dogstatsd")
+	tel.recordLogAcceptedDirect("kubelet", 64)
+	tel.recordFilteredMetricDirect("check")
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "logs", "source": "kubelet"}).GetCounter().GetValue())
+	assert.Equal(t, 64.0, observerMetric(t, telComp, telemetryLogsAcceptedBytes, map[string]string{"source": "kubelet"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryFilteredMetrics, map[string]string{"source": "check"}).GetCounter().GetValue())
+
+	tel.recordStorageCapacityHit()
+	tel.recordStorageSeriesEvicted("capacity", 3)
+	tel.recordErrorCountCapacityHit()
+	tel.flushEngine()
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryStorageCapacityHit, nil).GetCounter().GetValue())
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryStorageSeriesEvicted, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryErrorCountCapacityDropped, nil).GetCounter().GetValue())
+}
+
+func TestObserver_FinishReplayStreamConcurrentWithRunNoRace(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	eng, err := newEngine(engineConfig{
+		storage: newTimeSeriesStorageWith(StorageConfig{}),
+	})
+	require.NoError(t, err)
+	eng.onStorageCapacityHit = tel.recordStorageCapacityHit
+	eng.onStorageSeriesEvicted = tel.recordStorageSeriesEvicted
+	eng.onErrorCountCapacityHit = tel.recordErrorCountCapacityHit
+
+	obs := &observerImpl{
+		engine:       eng,
+		metricsCh:    make(chan observation, 1024),
+		logsCh:       make(chan observation, 1024),
+		telemetry:    tel,
+		metricFilter: &metricsFilterRules{},
+		logFilter:    &logAdmissionFilter{containers: newLogSourceRateState("info", -1, -1, -1)},
+	}
+
+	done := make(chan struct{})
+	go func() {
+		obs.run()
+		close(done)
+	}()
+	defer func() {
+		close(obs.metricsCh)
+		close(obs.logsCh)
+		<-done
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for idx := 0; idx < 200; idx++ {
+			obs.logsCh <- observation{
+				source: "logs",
+				log: &logObs{
+					source:      "containerd",
+					logSource:   "containers",
+					content:     "error line",
+					status:      "error",
+					timestampMs: int64(1_000_000 + idx*1000),
+				},
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for idx := 0; idx < 50; idx++ {
+			obs.FinishReplayStream()
+		}
+	}()
+	wg.Wait()
+	obs.Flush()
+}
+
+func TestObserverTelemetry_LazySeriesNotCreatedBeforeUse(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+	tel.flush()
+	tel.flushEngine()
+
+	families, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+
+	lazyNames := map[string]bool{
+		"observer__" + telemetryFilteredLogs:                    true,
+		"observer__" + telemetryStorageCapacityHit:              true,
+		"observer__" + telemetryErrorCountCapacityDropped:       true,
+		"observer__" + telemetryLogPatternExtractorPatternCount: true,
+		"observer__" + telemetryLogMetricsExtractorPatternCount: true,
+		"observer__" + telemetryLogsInFlightCount:               true,
+	}
+	for _, family := range families {
+		if lazyNames[family.GetName()] {
+			assert.Empty(t, family.GetMetric(), "expected no eager series for %s", family.GetName())
+		}
+	}
+}
+
+func TestTelemetryBatcher_SimpleCounter(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	batch := &telemetryBatcher{}
+	raw := telComp.NewCounter("observer", "test_batch_simple", nil, "test")
+	var resolved int
+	batched := newBatchedSimpleCounter(batch, func() telemetry.SimpleCounter {
+		resolved++
+		return raw.WithValues()
+	})
+
+	batch.FlushAll()
+	assert.Equal(t, 0, resolved)
+
+	batched.Add(3)
+	batched.Add(4)
+	assert.Equal(t, 0, resolved)
+
+	batch.FlushAll()
+	assert.Equal(t, 1, resolved)
+	assert.Equal(t, 7.0, raw.WithValues().Get())
+
+	batch.FlushAll()
+	assert.Equal(t, 1, resolved)
+	assert.Equal(t, 7.0, raw.WithValues().Get())
+}
+
+func TestTelemetryBatcher_TaggedCounterCachesSimpleHandle(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	batch := &telemetryBatcher{}
+	raw := telComp.NewCounter("observer", "test_batch_tagged", []string{"source"}, "test")
+
+	var tagCalls int
+	batched := newBatchedTaggedCounter(batch, raw, func(source string) []string {
+		tagCalls++
+		return []string{source}
+	})
+
+	batched.Add("dogstatsd", 2)
+	batched.Add("dogstatsd", 5)
+	batched.Add("check", 1)
+	assert.Equal(t, 0, tagCalls)
+
+	batch.FlushAll()
+	assert.Equal(t, 2, tagCalls)
+	assert.Equal(t, 7.0, raw.WithValues("dogstatsd").Get())
+	assert.Equal(t, 1.0, raw.WithValues("check").Get())
+
+	batched.Add("dogstatsd", 3)
+	batch.FlushAll()
+	assert.Equal(t, 2, tagCalls)
+	assert.Equal(t, 10.0, raw.WithValues("dogstatsd").Get())
+}
+
+func TestTelemetryBatcher_ShardedAtomicCounterLazyAndConcurrent(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	batch := &telemetryBatcher{}
+	raw := telComp.NewCounter("observer", "test_batch_sharded", []string{"source"}, "test")
+
+	var resolved atomic.Int32
+	sharded := newShardedAtomicCounter(batch, func() telemetry.SimpleCounter {
+		resolved.Add(1)
+		return raw.WithValues("dogstatsd")
+	})
+
+	batch.FlushAll()
+	assert.Equal(t, int32(0), resolved.Load())
+
+	const workers = 8
+	const perWorker = 500
+	stopFlush := make(chan struct{})
+	var flushWg sync.WaitGroup
+	flushWg.Add(1)
+	go func() {
+		defer flushWg.Done()
+		for {
+			select {
+			case <-stopFlush:
+				return
+			default:
+				batch.FlushAll()
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for worker := 0; worker < workers; worker++ {
+		go func(id int) {
+			defer wg.Done()
+			for iter := 0; iter < perWorker; iter++ {
+				sharded.Add(uint64(id*13+iter), 1)
+			}
+		}(worker)
+	}
+	wg.Wait()
+	close(stopFlush)
+	flushWg.Wait()
+	batch.FlushAll()
+
+	assert.Equal(t, int32(1), resolved.Load())
+	require.Equal(t, float64(workers*perWorker), raw.WithValues("dogstatsd").Get())
+}
+
+func TestTelemetryBatcher_PullGauge(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	batch := &telemetryBatcher{}
+	raw := telComp.NewSimpleGauge("observer", "test_batch_gauge", "test")
+
+	var value atomic.Int64
+	value.Store(12)
+	newPullGauge(batch, raw, func() float64 {
+		return float64(value.Load())
+	})
+
+	batch.FlushAll()
+	assert.Equal(t, 12.0, raw.Get())
+
+	value.Store(5)
+	batch.FlushAll()
+	assert.Equal(t, 5.0, raw.Get())
+}
+
+func TestObserverTelemetry_ScopedScorerMetrics(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.setScopedScorerActiveScopes(3)
+	tel.recordScopedScorerEvicted("idle")
+	tel.recordScopedScorerEvicted("capacity")
+	tel.recordScopedScorerEvicted("")
+	tel.recordScopedScorerAnomalies("scoped", 0)
+	tel.recordScopedScorerAnomalies("scoped", 4)
+	tel.recordScopedScorerAnomalies("host", 3)
+	tel.recordScopedScorerAnomalies("workload", 1)
+	tel.recordScopedScorerAnomalies("ignored", 5)
+	tel.recordScopedScorerAnomalies("unscoped", 2)
+
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "idle"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 4.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "scoped"}).GetCounter().GetValue())
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "host"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "workload"}).GetCounter().GetValue())
+	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "ignored"}).GetCounter().GetValue())
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "unscoped"}).GetCounter().GetValue())
+
+	tel.scopedScorerGauges.record("checkout", 0.42, severityeventsdef.SeverityHigh, 0.31, true)
+	assert.Equal(t, 0.42, observerMetric(t, telComp, telemetryScopedScorerEWMA, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+	assert.Equal(t, 0.31, observerMetric(t, telComp, telemetryScopedScorerEWMAFinalized, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryScopedScorerSeverity, map[string]string{"service": "checkout"}).GetGauge().GetValue())
+
+	tel.scopedScorerGauges.deleteAll("checkout")
+	metrics, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range metrics {
+		if family.GetName() == "observer__"+telemetryScopedScorerEWMA ||
+			family.GetName() == "observer__"+telemetryScopedScorerEWMAFinalized ||
+			family.GetName() == "observer__"+telemetryScopedScorerSeverity {
+			assert.Empty(t, family.GetMetric(), "expected %s series to be deleted", family.GetName())
+		}
+	}
+}
+
+func TestEnginePublishScopedScorerTelemetry(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	// No-op when scopedScorer or telemetry is nil.
+	plainEngine := mustNewEngine(engineConfig{storage: newDetectorTestStorage()})
+	plainEngine.publishScopedScorerTelemetry(nil)
+	plainEngine.publishScopedScorerTelemetry(tel)
+	before, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range before {
+		assert.NotEqual(t, "observer__"+telemetryScopedScorerActiveScopes, family.GetName())
+		assert.NotEqual(t, "observer__"+telemetryScopedScorerAnomalies, family.GetName())
+	}
+
+	cfg := fastScopedScorerConfig()
+	cfg.MaxScopes = 1
+	cfg.IdleEvictionSec = 1
+	cfg.Scorer.WindowSecs = 1
+	cfg.Scorer.ReorderingWindowSecs = 0
+	cfg.OnScopeEvicted = tel.recordScopedScorerEvicted
+	router := newScopedAnomalyScorer(cfg)
+
+	eng := mustNewEngine(engineConfig{
+		storage:      newDetectorTestStorage(),
+		scopedScorer: router,
+	})
+
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 100, "service:checkout"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 100))
+	eng.publishScopedScorerTelemetry(tel)
+
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "scoped"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerAnomalies, map[string]string{"status": "unscoped"}).GetCounter().GetValue())
+
+	// Idle drain must not emit extra anomaly samples.
+	afterFirst, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	eng.publishScopedScorerTelemetry(tel)
+	afterIdle, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	require.Len(t, afterIdle, len(afterFirst))
+
+	// Trigger capacity eviction and idle eviction via OnScopeEvicted.
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+	for sec := int64(101); sec <= 125; sec++ {
+		router.Advance(sec)
+	}
+	eng.publishScopedScorerTelemetry(tel)
+	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryScopedScorerActiveScopes, nil).GetGauge().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "capacity"}).GetCounter().GetValue())
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryScopedScorerEvictedScopes, map[string]string{"reason": "idle"}).GetCounter().GetValue())
+}
+
 func TestLogExtractorsPublishIndependentPatternCounts(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 	tel := newObserverTelemetry(telComp)
@@ -99,10 +432,12 @@ func TestLogExtractorsPublishIndependentPatternCounts(t *testing.T) {
 	legacy.ProcessLog(first)
 	legacy.ProcessLog(&logObs{content: "ERROR beta gamma", timestampMs: 2000})
 	modern.ProcessLog(first)
+	tel.flush()
 	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 	require.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 
 	modern.Reset()
+	tel.flush()
 	require.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 	require.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogMetricsExtractorPatternCount, nil).GetGauge().GetValue())
 }
@@ -439,4 +774,111 @@ func TestMetricPipelineGatedTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, stable.drainGatedRejections(), "drain must clear pending rejections")
 	require.Len(t, before, len(after), "an idle drain must not publish new gated samples")
+}
+
+func TestObserverTelemetry_RecordMetricsAccepted(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	tel := newObserverTelemetry(telComp)
+
+	tel.recordMetricsAccepted("dogstatsd", 0)
+	families, err := telComp.Gather(telemetry.NoFilter)
+	require.NoError(t, err)
+	for _, family := range families {
+		assert.NotEqual(t, "observer__"+telemetryObservationsAccepted, family.GetName())
+	}
+
+	tel.recordMetricsAccepted("dogstatsd", 1)
+	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+
+	tel.recordMetricsAccepted("dogstatsd", 4)
+	assert.Equal(t, 5.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+}
+
+func TestPendingAcceptedMetrics(t *testing.T) {
+	t.Run("flushes known and custom sources then resets", func(t *testing.T) {
+		telComp := telemetryimpl.NewMock(t)
+		tel := newObserverTelemetry(telComp)
+
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.add("dogstatsd")
+		pending.add("check")
+		pending.add(observer.AgentNamespace)
+		pending.add("custom")
+		pending.add("custom")
+		pending.add("custom")
+		pending.flush(tel)
+
+		assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "check"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": observer.AgentNamespace}).GetCounter().GetValue())
+		assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "custom"}).GetCounter().GetValue())
+
+		pending.flush(tel)
+		assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "check"}).GetCounter().GetValue())
+		assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": observer.AgentNamespace}).GetCounter().GetValue())
+		assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "custom"}).GetCounter().GetValue())
+	})
+
+	t.Run("unused sources do not emit zero series and nil telemetry resets", func(t *testing.T) {
+		telComp := telemetryimpl.NewMock(t)
+		tel := newObserverTelemetry(telComp)
+
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.flush(nil)
+		pending.flush(tel)
+
+		families, err := telComp.Gather(telemetry.NoFilter)
+		require.NoError(t, err)
+		for _, family := range families {
+			assert.NotEqual(t, "observer__"+telemetryObservationsAccepted, family.GetName())
+		}
+
+		pending.add("dogstatsd")
+		pending.flush(tel)
+		families, err = telComp.Gather(telemetry.NoFilter)
+		require.NoError(t, err)
+		var metricSeries int
+		for _, family := range families {
+			if family.GetName() == "observer__"+telemetryObservationsAccepted {
+				metricSeries = len(family.GetMetric())
+			}
+		}
+		assert.Equal(t, 1, metricSeries)
+	})
+}
+
+func TestPendingAcceptedMetrics_ObserverRunFlushAndDrain(t *testing.T) {
+	telComp := telemetryimpl.NewMock(t)
+	obs := &observerImpl{
+		engine:               mustNewEngine(engineConfig{storage: newTimeSeriesStorage()}),
+		metricsCh:            make(chan observation, 8),
+		logsCh:               make(chan observation, 1),
+		telemetry:            newObserverTelemetry(telComp),
+		ingestMetricsEnabled: true,
+		metricFilter:         &metricsFilterRules{},
+	}
+	obs.handleFunc = obs.innerHandle
+
+	done := make(chan struct{})
+	go func() {
+		obs.run()
+		close(done)
+	}()
+
+	h := obs.GetHandle("dogstatsd")
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 1, timestamp: 1000}, 1)
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 2, timestamp: 1001}, 1)
+	obs.Flush()
+
+	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
+
+	h.ObserveMetric(&metricObs{name: "system.cpu.user", value: 3, timestamp: 1002}, 1)
+	close(obs.metricsCh)
+	close(obs.logsCh)
+	<-done
+
+	assert.Equal(t, 3.0, observerMetric(t, telComp, telemetryObservationsAccepted, map[string]string{"kind": "metrics", "source": "dogstatsd"}).GetCounter().GetValue())
 }

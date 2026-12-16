@@ -26,6 +26,7 @@ go_library(
         "//comp/core/settings/def",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
+        "//comp/core/workloadfilter/def",
         "//pkg/api/security",
         "//pkg/api/util",
         "//pkg/config/helper",

@@ -249,6 +249,9 @@ const (
 	ALPNProtocolHTTP2  = 0x1
 	ALPNProtocolHTTP11 = 0x2
 
+	TLSVersion12 = 0x1
+	TLSVersion13 = 0x2
+
 	ClassificationResponseUnclassified = 0x0
 	ClassificationResponseHTTP         = 0x1
 )

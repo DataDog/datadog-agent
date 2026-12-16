@@ -1,0 +1,12 @@
+---
+fixes:
+  - |
+    Private Action Runner: stop auto-creating a Remote Action connection when
+    an owned runner enrolls with ``com.datadoghq.remoteaction`` actions in its
+    allowlist. Datadog no longer runs Remote Actions through connections, so
+    these connections always failed. Run Remote Actions through Execution
+    Policies on a runner enrolled with ``api_key_only_enrollment``. To move an
+    existing owned runner to API-key-only enrollment, make sure
+    ``private_action_runner.api_key_only_enrollment`` is ``true`` (the default
+    since 7.84, so remove any explicit ``false``), then run the
+    ``rotate-identity`` command and restart the runner.

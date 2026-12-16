@@ -6,3 +6,12 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib",
     visibility = ["//visibility:public"],
 )
+
+filegroup(
+    name = "srcs",
+    srcs = glob(
+        ["*.go"],
+        exclude = ["*_test.go"],
+    ),
+    visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"],
+)

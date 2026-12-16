@@ -48,6 +48,7 @@ go_library(
         "//pkg/util/containers/metrics",
         "//pkg/util/docker",
         "//pkg/util/ecs",
+        "//pkg/util/hostname",
         "//pkg/util/installinfo",
         "//pkg/util/kubernetes/kubelet",
         "//pkg/util/log",

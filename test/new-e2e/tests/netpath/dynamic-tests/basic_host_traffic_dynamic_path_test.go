@@ -27,6 +27,7 @@ type basicHostTrafficDynamicPathSuite struct {
 // TestBasicHostTrafficDynamicPathSuite verifies a CNM host gets a basic path
 // without setting basic_tests_enabled, through fakeintake.
 func TestBasicHostTrafficDynamicPathSuite(t *testing.T) {
+	t.Parallel()
 	e2e.Run(t, &basicHostTrafficDynamicPathSuite{}, e2e.WithProvisioner(hostTrafficDynamicPathProvisioner("basicHostTrafficDynamicPath", basicHostTrafficDynamicPathAgentConfig, hostTrafficSystemProbeConfig)))
 }
 

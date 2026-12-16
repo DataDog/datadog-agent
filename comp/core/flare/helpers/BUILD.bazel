@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "builder.go",
         "builder_mock.go",
+        "memory_builder.go",
         "perm_info.go",
         "perm_info_nix.go",
         "perm_info_win.go",
@@ -22,7 +23,6 @@ go_library(
         "//pkg/config/utils",
         "//pkg/util/archive",
         "//pkg/util/filesystem",
-        "//pkg/util/hostname",
         "//pkg/util/hostname/validate",
         "//pkg/util/http",
         "//pkg/util/log",
@@ -43,6 +43,7 @@ dd_agent_go_test(
     name = "helpers_test",
     srcs = [
         "builder_test.go",
+        "memory_builder_test.go",
         "perm_info_nix_test.go",
         "perm_info_win_test.go",
         "send_flare_fifo_test.go",
@@ -57,8 +58,8 @@ dd_agent_go_test(
     deps = [
         "//comp/core/config",
         "//comp/core/flare/builder",
+        "//comp/core/flare/types",
         "//pkg/util/archive",
-        "//pkg/util/hostname",
         "//pkg/util/hostname/validate",
         "//pkg/util/scrubber",
         "//pkg/version",

@@ -35,6 +35,10 @@ const (
 
 	// StableURL the location of the "stable" installers_v2 JSON
 	StableURL = "https://ddagent-windows-stable.s3.amazonaws.com/installers_v2.json"
+
+	// s3MaxAttempts is how many times an S3 request is tried. S3 sporadically answers
+	// 500 InternalError, which the SDK default of 3 attempts doesn't always outlast.
+	s3MaxAttempts = 10
 )
 
 // GetPipelineArtifact searches a public S3 bucket for a given artifact from a Gitlab pipeline
@@ -42,12 +46,19 @@ const (
 // predicate = A function taking the artifact name (from github.com/aws/aws-sdk-go-v2/service/s3/types.Object.Key)
 // and that returns true when the artifact matches.
 func GetPipelineArtifact(pipelineID, bucket, majorVersion string, predicate func(string) bool) (string, error) {
-	config, err := awsConfig.LoadDefaultConfig(context.Background(), awsConfig.WithCredentialsProvider(aws.AnonymousCredentials{}))
+	return getPipelineArtifact(pipelineID, bucket, majorVersion, predicate)
+}
+
+func getPipelineArtifact(pipelineID, bucket, majorVersion string, predicate func(string) bool, optFns ...func(*s3.Options)) (string, error) {
+	config, err := awsConfig.LoadDefaultConfig(context.Background(),
+		awsConfig.WithCredentialsProvider(aws.AnonymousCredentials{}),
+		awsConfig.WithRetryMaxAttempts(s3MaxAttempts),
+	)
 	if err != nil {
 		return "", err
 	}
 
-	s3Client := s3.NewFromConfig(config)
+	s3Client := s3.NewFromConfig(config, optFns...)
 
 	// Manual URL example: https://s3.amazonaws.com/dd-agent-mstesting?prefix=pipelines/A7/25309493
 	result, err := s3Client.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{

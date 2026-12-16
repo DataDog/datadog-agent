@@ -34,7 +34,7 @@ DD_DD_URL: "http://localhost:80"
 1. Run fakeintake
 
 ```bash
-go run $DATADOG_ROOT/datadog-agent/test/fakeintake/cmd/server/main.go
+bazel run //test:fakeintake
 ```
 
 2. Configure Datadog Agent to use fakeintake
@@ -48,12 +48,6 @@ DD_DD_URL: "http://localhost:80"
 
 The `fakeintake` container is built by the `datadog-agent` CI and available at https://hub.docker.com/r/datadog/fakeintake/tags. Here are the instructions to build a container locally, in case of changes to `fakeintake`.
 
-### Build fakeintake server and CLI
-
-```bash
-dda inv fakeintake.build
-```
-
 ### 🐳 Docker, locally
 
 1. `cd` to `fakeintake` root
@@ -62,9 +56,10 @@ dda inv fakeintake.build
 cd $DATADOG_ROOT/datadog-agent/test/fakeintake
 ```
 
-2. Build and run a new container image
+2. Build and load a new container image, then run it
 
 ```bash
+bazel run //test/fakeintake:load
 docker compose up --force-recreate
 ```
 
@@ -76,7 +71,7 @@ It provides a sub-command for each method of the fakeintake client API and prett
 Ex.:
 
 ```bash
-fakeintakectl --help
+bazel run //test:fakeintakectl -- --help
 ```
 ```
 fakeintakectl is a CLI for interacting with fake intake servers.

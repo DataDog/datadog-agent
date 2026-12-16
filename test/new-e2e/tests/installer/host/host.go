@@ -7,8 +7,6 @@
 package host
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os/user"
@@ -28,6 +26,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/procmgr"
 )
 
 // Host is a remote host environment.
@@ -73,114 +72,6 @@ func New(t func() *testing.T, remote *components.RemoteHost, os e2eos.Descriptor
 // GetPkgManager returns the package manager of the host.
 func (h *Host) GetPkgManager() string {
 	return h.pkgManager
-}
-
-// Procmgr enabled returns true if the procmgr is enabled on the host, ie if the folder processes.d exists
-func (h *Host) ProcmgrEnabled() bool {
-	_, err := h.remote.ReadDir("/opt/datadog-packages/datadog-agent/stable/processes.d")
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	require.NoError(h.t(), err)
-	return true
-}
-
-// procmgr COAT telemetry gauge names, reported via `datadog-agent diagnose show-metadata agent-full-telemetry`.
-const (
-	metricProcmgrDaemonReachable        = "runtime__procmgr_daemon_reachable"
-	metricProcmgrDaemonReady            = "runtime__procmgr_daemon_ready"
-	metricProcmgrDaemonServiceState     = "runtime__procmgr_daemon_service_state"
-	metricProcmgrProcessRunning         = "runtime__procmgr_process_running"
-	metricProcmgrProcessState           = "runtime__procmgr_process_state"
-	metricAgentServiceInstalled         = "runtime__agent_service_installed"
-	metricAgentServiceProcmgrConfigured = "runtime__agent_service_procmgr_configured"
-	metricAgentServiceManagementMode    = "runtime__agent_service_management_mode"
-	metricAgentServiceRunning           = "runtime__agent_service_running"
-	procmgrManagementModeProcmgr        = "procmgr"
-	procmgrProcessStateRunning          = "running"
-)
-
-// AssertProcmgrTelemetry verifies the agent's COAT gauges report serviceID/processName as managed
-// by dd-procmgrd. Call this after the process is confirmed running so procmgr is reachable.
-func (h *Host) AssertProcmgrTelemetry(t *testing.T, serviceID, processName string) {
-	t.Helper()
-
-	// The procmgr reporter refreshes every 5 minutes; poll until gauges reflect the current state.
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		out, err := h.remote.Execute("sudo datadog-agent diagnose show-metadata agent-full-telemetry")
-		require.NoError(c, err)
-
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonReachable, nil)
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonReady, nil)
-		// Reachable and ready come from the gRPC socket. This one comes from the systemd unit, so
-		// it stays reported when the daemon stops answering.
-		assertTelemetryGaugeTrue(c, out, metricProcmgrDaemonServiceState, map[string]string{
-			"state": procmgrProcessStateRunning,
-		})
-		assertTelemetryGaugeTrue(c, out, metricProcmgrProcessRunning, map[string]string{
-			"process": processName,
-		})
-		assertTelemetryGaugeTrue(c, out, metricProcmgrProcessState, map[string]string{
-			"process": processName,
-			"state":   procmgrProcessStateRunning,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceInstalled, map[string]string{
-			"service": serviceID,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceProcmgrConfigured, map[string]string{
-			"service": serviceID,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceManagementMode, map[string]string{
-			"service": serviceID,
-			"mode":    procmgrManagementModeProcmgr,
-		})
-		assertTelemetryGaugeTrue(c, out, metricAgentServiceRunning, map[string]string{
-			"service":    serviceID,
-			"supervisor": procmgrManagementModeProcmgr,
-		})
-	}, 7*time.Minute, 10*time.Second, "procmgr telemetry gauges should be emitted")
-}
-
-func assertTelemetryGaugeTrue(c *assert.CollectT, output, metric string, labels map[string]string) {
-	c.Helper()
-
-	for _, line := range strings.Split(output, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, metric) {
-			continue
-		}
-
-		fields := strings.Fields(trimmed)
-		if len(fields) < 2 {
-			continue
-		}
-		value := fields[len(fields)-1]
-		if value != "1" && value != "1.0" {
-			continue
-		}
-
-		missingLabel := false
-		for key, val := range labels {
-			if !strings.Contains(trimmed, key+`="`+val+`"`) {
-				missingLabel = true
-				break
-			}
-		}
-		if missingLabel {
-			continue
-		}
-
-		return
-	}
-
-	if len(labels) == 0 {
-		assert.Failf(c, "telemetry gauge not found", "expected %s with value 1", metric)
-		return
-	}
-	assert.Failf(c, "telemetry gauge not found", "expected %s with labels %v and value 1", metric, labels)
 }
 
 func (h *Host) setSystemdVersion() {
@@ -372,50 +263,6 @@ func (h *Host) WaitForUnitActive(t *testing.T, units ...string) {
 	}
 }
 
-// WaitForProcessesRunning waits for procmgr-supervised processes to report a Running state.
-// Unlike State.AssertProcessesRunning (a static snapshot check with no retry), this polls
-// dd-procmgrd directly: becoming Running takes a few extra hops after the hosting systemd unit
-// itself is active (daemon init, processes.d read, condition_path_exists check, process spawn), so
-// a plain WaitForUnitActive on the procmgr unit is not enough to avoid a race with State().
-func (h *Host) WaitForProcessesRunning(t *testing.T, names ...string) {
-	const procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
-	for _, rawName := range names {
-		name := processName(rawName)
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			out, err := h.remote.Execute("sudo -u dd-agent " + procmgrBin + " describe --json " + name)
-			if !assert.NoError(c, err, "dd-procmgr describe failed for process %s", name) {
-				return
-			}
-			var detail struct {
-				State string `json:"state"`
-			}
-			if !assert.NoError(c, json.Unmarshal([]byte(out), &detail), "failed to parse dd-procmgr describe output for %s", name) {
-				return
-			}
-			assert.Equal(c, "Running", detail.State, "process %s is not running", name)
-		}, 2*time.Minute, 5*time.Second)
-	}
-}
-
-// WaitForUnitActivating waits for a systemd unit to be activating
-func (h *Host) WaitForUnitActivating(t *testing.T, units ...string) {
-	for _, unit := range units {
-		assert.Eventually(t, func() bool {
-			_, err := h.remote.Execute(fmt.Sprintf("grep -q \"Active: activating\" <(sudo systemctl status %s)", unit))
-			return err == nil
-		},
-			time.Second*90,
-			time.Second*2,
-			"unit %s did not become activating. installer logs:\n%s\n\ninstaller exp logs:\n%sunit %s logs:\n%s",
-			unit,
-			h.remote.MustExecute("sudo journalctl -xeu datadog-installer"),
-			h.remote.MustExecute("sudo journalctl -xeu datadog-installer-exp"),
-			unit,
-			h.remote.MustExecute("sudo journalctl -xeu "+unit),
-		)
-	}
-}
-
 // WaitForUnitExited waits for a systemd unit to exit with a specific exit code
 func (h *Host) WaitForUnitExited(t *testing.T, exitCode int, units ...string) {
 	for _, unit := range units {
@@ -450,16 +297,6 @@ func (h *Host) WaitForTraceAgentSocketReady() {
 	}, 30*time.Second, 1*time.Second, "trace agent did not become ready")
 }
 
-// BootstrapperVersion returns the version of the bootstrapper on the host.
-func (h *Host) BootstrapperVersion() string {
-	return strings.TrimSpace(h.remote.MustExecute("sudo datadog-bootstrap version"))
-}
-
-// InstallerVersion returns the version of the installer on the host.
-func (h *Host) InstallerVersion() string {
-	return strings.TrimSpace(h.remote.MustExecute("sudo datadog-installer version"))
-}
-
 // AgentStableVersion returns the stable version of the agent on the host.
 func (h *Host) AgentStableVersion() string {
 	path := strings.TrimSpace(h.remote.MustExecute(`readlink /opt/datadog-packages/datadog-agent/stable`))
@@ -492,11 +329,6 @@ func (h *Host) AssertPackageNotInstalledByInstaller(pkgs ...string) {
 	}
 }
 
-// AgentRuntimeConfig returns the runtime agent config on the host.
-func (h *Host) AgentRuntimeConfig() (string, error) {
-	return h.remote.Execute("sudo -u dd-agent datadog-agent config --all")
-}
-
 // AssertPackageVersion checks if a package is installed with the correct version
 func (h *Host) AssertPackageVersion(pkg string, version string) {
 	state := h.State()
@@ -506,15 +338,13 @@ func (h *Host) AssertPackageVersion(pkg string, version string) {
 // AssertPackagePrefix checks if a package is installed with a version with the prefix
 func (h *Host) AssertPackagePrefix(pkg string, semver string) {
 	state := h.State()
-	packageDir := filepath.Join("/opt/datadog-packages/", pkg, "")
-	list := state.ListDirectory(packageDir)
-	for _, entry := range list {
-		version, _ := strings.CutPrefix(entry.Name, packageDir)
+	versions := state.packageVersions(pkg)
+	for _, version := range versions {
 		if strings.HasPrefix(version, semver) {
 			return
 		}
 	}
-	h.t().Errorf("Semver compatible version %v not found among list of installed package %v", semver, list)
+	h.t().Errorf("Semver compatible version %v not found among installed versions %v of package %v", semver, versions, pkg)
 }
 
 // AssertPackageInstalledByPackageManager checks if a package is installed by the package manager on the host.
@@ -706,9 +536,9 @@ func (h *Host) getSystemdUnitInfo() map[string]SystemdUnitInfo {
 	return units
 }
 
-func (h *Host) getProcessesUnitInfo() map[string]ProcessesUnitInfo {
-	processes := make(map[string]ProcessesUnitInfo)
-	if !h.ProcmgrEnabled() {
+func (h *Host) getProcessesUnitInfo() map[string]procmgr.Process {
+	processes := make(map[string]procmgr.Process)
+	if !procmgr.ProcmgrConfigured(h.t(), h.remote) {
 		return processes
 	}
 	// Return early if procmgr is not running
@@ -716,43 +546,10 @@ func (h *Host) getProcessesUnitInfo() map[string]ProcessesUnitInfo {
 		return processes
 	}
 
-	const procmgrBin = "/opt/datadog-packages/datadog-agent/stable/embedded/bin/dd-procmgr"
-	listOutput := h.remote.MustExecute("sudo -u dd-agent " + procmgrBin + " list --json")
-
-	var entries []struct {
-		Name         string   `json:"name"`
-		UUID         string   `json:"uuid"`
-		State        string   `json:"state"`
-		PID          int      `json:"pid"`
-		Command      string   `json:"command"`
-		Args         []string `json:"args"`
-		RestartCount int      `json:"restart_count"`
-		LastExitCode *int     `json:"last_exit_code"`
-		LastSignal   *int     `json:"last_signal"`
-	}
-	require.NoError(h.t(), json.Unmarshal([]byte(listOutput), &entries))
-
-	for _, e := range entries {
-		info := ProcessesUnitInfo{
-			Name:         e.Name,
-			UUID:         e.UUID,
-			State:        e.State,
-			PID:          e.PID,
-			Command:      e.Command,
-			Args:         e.Args,
-			RestartCount: e.RestartCount,
-			LastExitCode: e.LastExitCode,
-			LastSignal:   e.LastSignal,
-		}
-
-		describeOutput := h.remote.MustExecute("sudo -u dd-agent " + procmgrBin + " describe --json " + e.Name)
-		var detail struct {
-			AutoStart bool `json:"auto_start"`
-		}
-		require.NoError(h.t(), json.Unmarshal([]byte(describeOutput), &detail))
-		info.AutoStart = detail.AutoStart
-
-		processes[e.Name] = info
+	listed, err := procmgr.List(h.remote)
+	require.NoError(h.t(), err)
+	for _, process := range listed {
+		processes[process.Name] = process
 	}
 
 	return processes
@@ -852,20 +649,6 @@ type SystemdUnitInfo struct {
 	LoadState LoadState
 }
 
-// ProcessesUnitInfo is the info of a process managed by procmgr.
-type ProcessesUnitInfo struct {
-	Name         string
-	UUID         string
-	State        string
-	PID          int
-	Command      string
-	Args         []string
-	RestartCount int
-	LastExitCode *int
-	LastSignal   *int
-	AutoStart    bool
-}
-
 // FileInfo struct mimics os.FileInfo
 type FileInfo struct {
 	Name      string
@@ -886,7 +669,7 @@ type State struct {
 	Groups    []user.Group
 	FS        map[string]FileInfo
 	Units     map[string]SystemdUnitInfo
-	Processes map[string]ProcessesUnitInfo
+	Processes map[string]procmgr.Process
 }
 
 // Stat returns the FileInfo of a path on the host.
@@ -914,22 +697,6 @@ func (s *State) AssertGroupExists(groupName string) {
 		}
 	}
 	assert.Fail(s.t, "group does not exist", groupName)
-}
-
-// AssertUserHasGroup asserts that a user has a group on the host.
-func (s *State) AssertUserHasGroup(userName, groupName string) {
-	for _, user := range s.Users {
-		if user.Username == userName {
-			for _, group := range s.Groups {
-				if group.Name == groupName {
-					if user.Gid == group.Gid {
-						return
-					}
-				}
-			}
-		}
-	}
-	assert.Fail(s.t, "user does not have group", userName, groupName)
 }
 
 // evalSymlinkPath resolves the absolute path, resolving symlinks
@@ -994,6 +761,19 @@ func (s *State) ListDirectory(path string) []FileInfo {
 		}
 	}
 	return entryList
+}
+
+// packageVersions returns the names of the version directories directly under /opt/datadog-packages/<pkg>.
+func (s *State) packageVersions(pkg string) []string {
+	packageDir := evalSymlinkPath(filepath.Join("/opt/datadog-packages", pkg), s.FS)
+	var versions []string
+	for path, entry := range s.FS {
+		if entry.IsDir && filepath.Dir(path) == packageDir {
+			versions = append(versions, entry.Name)
+		}
+	}
+	sort.Strings(versions)
+	return versions
 }
 
 // AssertDirExists asserts that a directory exists on the host with the given perms, user, and group.
@@ -1088,15 +868,6 @@ func (s *State) AssertUnitsNotLoaded(names ...string) {
 	}
 }
 
-// AssertUnitsNotEnabled asserts that a systemd unit is not enabled
-func (s *State) AssertUnitsNotEnabled(names ...string) {
-	for _, name := range names {
-		unit, ok := s.Units[name]
-		assert.True(s.t, ok, "unit %v is enabled", name)
-		assert.Equal(s.t, "disabled", unit.Enabled, "unit %v is enabled", name)
-	}
-}
-
 // AssertUnitsDead asserts that a systemd unit is not running.
 func (s *State) AssertUnitsDead(names ...string) {
 	for _, name := range names {
@@ -1118,35 +889,6 @@ func (s *State) AssertProcessesLoaded(names ...string) {
 		name := processName(name)
 		_, ok := s.Processes[name]
 		assert.True(s.t, ok, "process %v is not loaded", name)
-	}
-}
-
-// AssertProcessesNotLoaded asserts that processes are not loaded (registered) by procmgr.
-func (s *State) AssertProcessesNotLoaded(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		_, ok := s.Processes[name]
-		assert.False(s.t, ok, "process %v is loaded", name)
-	}
-}
-
-// AssertProcessesEnabled asserts that processes are configured to auto-start under procmgr.
-func (s *State) AssertProcessesEnabled(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		process, ok := s.Processes[name]
-		assert.True(s.t, ok, "process %v is not loaded", name)
-		assert.True(s.t, process.AutoStart, "process %v is not enabled (auto_start)", name)
-	}
-}
-
-// AssertProcessesNotEnabled asserts that processes are loaded but not configured to auto-start.
-func (s *State) AssertProcessesNotEnabled(names ...string) {
-	for _, name := range names {
-		name := processName(name)
-		process, ok := s.Processes[name]
-		assert.True(s.t, ok, "process %v is not loaded", name)
-		assert.False(s.t, process.AutoStart, "process %v is enabled (auto_start)", name)
 	}
 }
 

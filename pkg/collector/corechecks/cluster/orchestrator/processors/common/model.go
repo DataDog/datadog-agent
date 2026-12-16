@@ -14,8 +14,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
+	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
 	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
@@ -31,8 +33,6 @@ type ModelSpec[P TypedObject[P], M any] struct {
 	Tags func(m M) *[]string
 	// YAML returns the YAML field of a model. Nil when the model does not carry the YAML.
 	YAML func(m M) *[]byte
-	// Entity returns the tagger entity of a resource, whose tags are added to the model. Nil adds no tagger tags.
-	Entity func(ctx processors.ProcessorContext, resource P) taggertypes.EntityID
 	// Scrub redacts the resource before marshalling when scrubbing is enabled. Nil scrubs nothing.
 	Scrub func(resource P, scrubber *redact.DataScrubber)
 	// Message builds the payload of a group of models.
@@ -70,13 +70,12 @@ func (h *ModelHandlers[P, M]) ExtractResource(ctx processors.ProcessorContext, r
 	return h.spec.Extract(ctx, resource.(P))
 }
 
-// EnrichModel adds the tagger tags of the resource to its model.
+// EnrichModel adds the resource's tagger tags and any derived tags to its model.
 func (h *ModelHandlers[P, M]) EnrichModel(ctx processors.ProcessorContext, resource, resourceModel interface{}) (skip bool) {
-	if h.spec.Entity == nil {
-		return
-	}
 	r := resource.(P)
-	taggerTags, err := h.tagger.Tag(h.spec.Entity(ctx, r), taggertypes.HighCardinality)
+	entity := taggercommon.BuildTaggerEntityID(wmutil.KubernetesObjectEntityID(ctx.GetCollectorGroup(), ctx.GetKind(),
+		ctx.GetCollectorName(), r.GetNamespace(), r.GetName(), string(r.GetUID())))
+	taggerTags, err := h.tagger.Tag(entity, taggertypes.HighCardinality)
 	if err != nil {
 		log.Debugf("Could not retrieve tags for %s %s: %s", strings.ToLower(ctx.GetKind()), objectRef(r), err)
 		return
@@ -84,6 +83,7 @@ func (h *ModelHandlers[P, M]) EnrichModel(ctx processors.ProcessorContext, resou
 
 	tags := h.spec.Tags(resourceModel.(M))
 	*tags = append(*tags, taggerTags...)
+	*tags = taggerutils.AppendUniqueTags(*tags, processors.GetAutoscalerTags(h.tagger, r)...)
 	return
 }
 
@@ -138,20 +138,4 @@ func (h *ModelHandlers[P, M]) BuildMessageBody(ctx processors.ProcessorContext, 
 		Tags:         util.ImmutableTagsJoin(pctx.Cfg.ExtraTags, pctx.GetCollectorTags()),
 		AgentVersion: ctx.GetAgentVersion(),
 	}, models)
-}
-
-// MetadataEntity returns the tagger entity of a namespaced resource, from the Kubernetes metadata collector.
-func MetadataEntity[P TypedObject[P]](ctx processors.ProcessorContext, r P) taggertypes.EntityID {
-	return taggertypes.NewEntityID(
-		taggertypes.KubernetesMetadata,
-		string(wmutil.GenerateKubeMetadataEntityID(ctx.GetCollectorGroup(), ctx.GetCollectorName(), r.GetNamespace(), r.GetName())),
-	)
-}
-
-// ClusterMetadataEntity returns the tagger entity of a cluster-scoped resource, from the Kubernetes metadata collector.
-func ClusterMetadataEntity[P TypedObject[P]](ctx processors.ProcessorContext, r P) taggertypes.EntityID {
-	return taggertypes.NewEntityID(
-		taggertypes.KubernetesMetadata,
-		string(wmutil.GenerateKubeMetadataEntityID(ctx.GetCollectorGroup(), ctx.GetCollectorName(), "", r.GetName())),
-	)
 }

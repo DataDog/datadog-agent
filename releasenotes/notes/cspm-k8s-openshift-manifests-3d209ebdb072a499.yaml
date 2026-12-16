@@ -1,0 +1,8 @@
+---
+fixes:
+  - |
+    CSM Misconfigurations: on OpenShift control plane nodes, the Kubernetes
+    node configuration now reports the static pod manifests, which OpenShift
+    names after their pod, such as ``kube-apiserver-pod.yaml``. The rules on
+    the ownership and permissions of the pod specification files skipped
+    these nodes.

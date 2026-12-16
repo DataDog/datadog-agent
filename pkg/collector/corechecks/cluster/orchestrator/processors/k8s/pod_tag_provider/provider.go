@@ -26,11 +26,12 @@ type PodTagProvider interface {
 
 // NewPodTagProvider returns a new PodTagProvider
 // In case of CLC runner, the provider will calculate tags based on the pod resource on demand each time
+// and enrich them with autoscaler tags from the remote tagger.
 // In case of Node agent or Cluster agent, the provider will get pod tags by querying the tagger
 func NewPodTagProvider(cfg config.Component, store workloadmeta.Component, tagger tagger.Component) PodTagProvider {
 	if helper.IsCLCRunner(pkgconfigsetup.Datadog()) {
 		// Running in a CLC Runner
-		return newCLCTagProvider(cfg, store)
+		return newCLCTagProvider(cfg, store, tagger)
 	}
 
 	// Running in the Node Agent or in the Cluster Agent
