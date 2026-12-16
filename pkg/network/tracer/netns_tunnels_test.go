@@ -314,8 +314,8 @@ func TestAttributeStreamsRemappedSourcePort(t *testing.T) {
 	assert.Equal(t, []string{"tunnel-app-b", "tunnel-app-a"}, streamContainers(tunnels))
 	assertUnchanged(t, conns[2])
 	assertUnchanged(t, conns[3])
-	// the old stream rules out app-a's connection by its lifetime; the new one finds app-a only by translation
-	assert.Equal(t, streamCounters{matched: 2, lifetimeExcluded: 1, viaTranslation: 1}, readStreamCounters().since(before))
+	// app-a's remapped connection is indexed only by its NAT'd source, so the old stream never sees it
+	assert.Equal(t, streamCounters{matched: 2, viaTranslation: 1}, readStreamCounters().since(before))
 }
 
 func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
@@ -359,6 +359,338 @@ func TestAttributeStreamsTranslatedPortSharedOverTime(t *testing.T) {
 		tunnels := []network.ProxyTunnel{streamB}
 		r.attributeStreams([]network.ConnectionStats{own}, tunnels)
 		assert.Equal(t, []string{""}, streamContainers(tunnels))
+	})
+}
+
+func TestAttributeStreamsSocketPortsThatZtunnelNeverSees(t *testing.T) {
+	// nf_nat remapped app-a's connection to 22129; for=10.1.0.7:22129 must not match a connection whose socket
+	// port is 22129 but which ztunnel never saw from it
+	sock := hboneSocket(40001, "10.3.0.4")
+	stream := streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/1000)
+	remappedA := openSince(remappedAppConn(tunnelTestAppA, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec)
+
+	for name, other := range map[string]network.ConnectionStats{
+		// app-b's own connection from 22129 was remapped too, so ztunnel saw it as 10.1.0.7:30000
+		"a remapped connection's socket port": openSince(remappedAppConn(tunnelTestAppB, 22129, "172.20.10.77", 9090, 30000), 1020*sec, 1031*sec),
+		// app-b serves on 22129: an incoming connection's Source is the pod's listening address
+		"an incoming connection's local port": openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 22129, "10.1.0.9", 51515, network.INCOMING, tunnelTestAppB), 1020*sec, 1031*sec),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newTunnelTestResolver(t)
+			before := readStreamCounters()
+			tunnels := []network.ProxyTunnel{stream}
+			r.attributeStreams([]network.ConnectionStats{other, remappedA, sock}, tunnels)
+			assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+			assert.Equal(t, streamCounters{matched: 1, viaTranslation: 1}, readStreamCounters().since(before))
+		})
+	}
+}
+
+func TestAttributeStreamsConcurrentSharedPortOneRemapped(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	before := readStreamCounters()
+
+	// app-a and app-b both hold 43344, to different destinations, at the same time: app-a's redirect kept the port
+	// and app-b's was remapped to 22129, so ztunnel saw 10.1.0.7:43344 for app-a only
+	sockA := hboneSocket(40000, "10.2.0.9")
+	sockB := hboneSocket(40001, "10.3.0.4")
+	conns := []network.ConnectionStats{
+		openSince(appConn(tunnelTestAppA, 43344, "172.20.10.66", 8080), 1000*sec, 1031*sec),
+		openSince(remappedAppConn(tunnelTestAppB, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec),
+		sockA, sockB,
+	}
+	tunnels := []network.ProxyTunnel{
+		streamAt(outboundStream(sockA, 1, "10.2.0.9:8080", "10.1.0.7:43344"), 1030*sec+sec/2),
+		streamAt(outboundStream(sockB, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/2),
+	}
+	r.attributeStreams(conns, tunnels)
+	assert.Equal(t, []string{"tunnel-app-a", "tunnel-app-b"}, streamContainers(tunnels))
+	assert.Equal(t, streamCounters{matched: 2, viaTranslation: 1}, readStreamCounters().since(before))
+}
+
+func TestAttributeStreamsDirectAndTranslatedCandidatesStayAmbiguous(t *testing.T) {
+	sock := hboneSocket(40001, "10.3.0.4")
+	// app-a's connection kept 22129 while app-b's was remapped to 22129, and both were open when the stream opened
+	direct := openSince(appConn(tunnelTestAppA, 22129, "172.20.10.66", 8080), 1000*sec, 1031*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:22129"), 1030*sec+sec/2)
+
+	t.Run("different containers", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{
+			direct, openSince(remappedAppConn(tunnelTestAppB, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec), sock,
+		}, tunnels)
+		assert.Equal(t, []string{""}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{ambiguous: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("the same container", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{
+			direct, openSince(remappedAppConn(tunnelTestAppA, 43344, "172.20.225.91", 8080, 22129), 1030*sec, 1031*sec), sock,
+		}, tunnels)
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
+	})
+}
+
+// A redirected app connection's translation has ReplSrcIP 127.0.0.1, so GetDelta marks it IntraHost, and
+// fixOutgoingConnectionDirection flips an IntraHost OUTGOING connection from a non-ephemeral source port (by the
+// host's ip_local_port_range) to an ephemeral destination port to INCOMING. A pod with a wider
+// net.ipv4.ip_local_port_range (a k8s safe sysctl) calling a service on 50051 hits this; the redirect, not the
+// Direction, must decide that the connection is a candidate.
+func TestAttributeStreamsRedirectedConnFlippedToIncoming(t *testing.T) {
+	lo, hi := network.EphemeralRange()
+	require.True(t, lo > 20000 && hi >= 50051, "needs the default ephemeral range, got %d-%d", lo, hi)
+
+	run := func(t *testing.T, extra ...network.ConnectionStats) ([]string, []network.ConnectionStats) {
+		state := network.NewState(nil, 2*time.Minute, 50000, 75000, 75000, 7500, 7500, 7500, 7500, false, false, []int{53})
+		state.RegisterClient("c")
+		sock := hboneSocket(40001, "10.3.0.4")
+		active := append([]network.ConnectionStats{
+			openSince(appConn(tunnelTestAppA, 20000, "172.20.10.66", 50051), 1000*sec, 1031*sec),
+			sock,
+		}, extra...)
+		for i := range active {
+			active[i].Monotonic.SentBytes = 100
+			active[i].Cookie = network.StatCookie(i + 1)
+		}
+		delta := state.GetDelta("c", 1031*sec, active, nil, nil)
+		require.NotEmpty(t, delta.Conns)
+		r := newTunnelTestResolver(t)
+		tunnels := []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "10.3.0.4:50051", "10.1.0.7:20000"), 1020*sec)}
+		r.attributeStreams(delta.Conns, tunnels)
+		return streamContainers(tunnels), delta.Conns
+	}
+
+	t.Run("only candidate dropped", func(t *testing.T) {
+		got, conns := run(t)
+		for _, c := range conns {
+			if c.SPort == 20000 {
+				require.Equal(t, network.INCOMING, c.Direction, "GetDelta no longer flips the redirected connection")
+			}
+		}
+		assert.Equal(t, []string{"tunnel-app-a"}, got)
+	})
+
+	t.Run("a sibling on the same port stays ambiguous", func(t *testing.T) {
+		// app-b holds 20000 toward another destination at the same time; its dport is not ephemeral, so it stays
+		// OUTGOING. Both are candidates, so the stream must not be pinned on app-b.
+		got, _ := run(t, openSince(appConn(tunnelTestAppB, 20000, "172.20.10.77", 443), 1000*sec, 1031*sec))
+		assert.Equal(t, []string{""}, got)
+	})
+}
+
+// A translation whose ReplDstIP isn't the socket's address isn't the pod-namespace redirect remap: it's a root-namespace
+// SNAT entry (the ebpf conntracker looks there first), e.g. a lingering masquerade entry from an earlier
+// non-redirected connection with the same 4-tuple, which deferredTranslationDeletes keeps while an active connection
+// reuses the tuple. ztunnel still saw the socket's own source, but the connection is now only indexed by node IP.
+func TestAttributeStreamsOtherTranslationKeepsSocketSource(t *testing.T) {
+	sock := hboneSocket(40001, "10.3.0.4")
+	stale := openSince(appConn(tunnelTestAppA, 43344, "93.184.216.34", 443), 1000*sec, 1031*sec)
+	stale.IPTranslation = &network.IPTranslation{
+		ReplSrcIP:   util.AddressFromString("93.184.216.34"),
+		ReplSrcPort: 443,
+		ReplDstIP:   util.AddressFromString("10.0.0.5"), // node IP
+		ReplDstPort: 43344,
+	}
+	stream := streamAt(outboundStream(sock, 1, "93.184.216.34:443", "10.1.0.7:43344"), 1020*sec)
+
+	t.Run("only candidate", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{stale, sock}, tunnels)
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+	})
+
+	t.Run("concurrent sibling on the same port", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		tunnels := []network.ProxyTunnel{stream}
+		r.attributeStreams([]network.ConnectionStats{
+			stale, openSince(appConn(tunnelTestAppB, 43344, "172.20.10.77", 9090), 1000*sec, 1031*sec), sock,
+		}, tunnels)
+		assert.Equal(t, []string{""}, streamContainers(tunnels), "must be ambiguous, never app-b")
+	})
+}
+
+// A non-redirected connection (an excluded port) goes through the root namespace, where kube-proxy DNAT plus a
+// reply-tuple clash can remap its source port onto a port a redirected sibling holds. Its translation keeps the pod
+// IP, so it lands in byTranslatedSource under the sibling's key, and the union now makes the sibling's stream
+// ambiguous though ztunnel never sees non-redirected traffic.
+func TestAttributeStreamsNonRedirectedRemapNeverCompetes(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	sock := hboneSocket(40001, "10.3.0.4")
+	nonRedirected := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 51000, "10.96.0.10", 5432, network.OUTGOING, tunnelTestAppB), 1000*sec, 1031*sec)
+	nonRedirected.IPTranslation = &network.IPTranslation{
+		ReplSrcIP:   util.AddressFromString("10.1.0.20"),
+		ReplSrcPort: 5432,
+		ReplDstIP:   util.AddressFromString(tunnelTestPodIP),
+		ReplDstPort: 43344,
+	}
+	tunnels := []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "10.3.0.4:8080", "10.1.0.7:43344"), 1020*sec)}
+	r.attributeStreams([]network.ConnectionStats{
+		openSince(appConn(tunnelTestAppA, 43344, "172.20.10.66", 8080), 1000*sec, 1031*sec), nonRedirected, sock,
+	}, tunnels)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tunnels))
+}
+
+// GetDelta drops an active connection that moved no bytes since the last check, but the decoder emits every
+// open stream every cycle. In a cycle where the stream's own connection was idle, another container's connection with
+// the same source ip:port (here app-b's non-redirected call to the pod's own IP, which istio-cni's `-o lo` rule never
+// redirects) would be the only candidate; the stream keeps the decision of the cycle it first appeared in.
+func TestAttributeStreamsIdleOwnConnLaterCycle(t *testing.T) {
+	lo, hi := network.EphemeralRange()
+	const port = 40100
+	require.True(t, lo <= port && port <= hi)
+
+	state := network.NewState(nil, 2*time.Minute, 50000, 75000, 75000, 7500, 7500, 7500, 7500, false, false, []int{53})
+	state.RegisterClient("c")
+
+	// app-a's connection, redirected to ztunnel; the stream below carries it
+	ownConn := openSince(appConn(tunnelTestAppA, port, "10.96.0.10", 80), 1000*sec, 1015*sec)
+	ownConn.Cookie = 1
+	// app-b's connection to the pod's own IP from the same ephemeral port (a different 4-tuple), never redirected
+	other := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 1010*sec, 1015*sec)
+	other.Cookie = 2
+	sock := hboneSocket(40001, "10.3.0.4")
+	sock.Cookie = 3
+
+	cycle := func(now uint64, ownBytes, otherBytes uint64) []network.ConnectionStats {
+		a, b, s := ownConn, other, sock
+		a.Monotonic.SentBytes, b.Monotonic.SentBytes, s.Monotonic.SentBytes = ownBytes, otherBytes, now
+		a.LastUpdateEpoch, b.LastUpdateEpoch, s.LastUpdateEpoch = now, now, now
+		return state.GetDelta("c", now, []network.ConnectionStats{a, b, s}, nil, nil).Conns
+	}
+	stream := func() []network.ProxyTunnel {
+		return []network.ProxyTunnel{streamAt(outboundStream(sock, 1, "10.96.0.10:80", "10.1.0.7:40100"), 1020*sec)}
+	}
+	r := newTunnelTestResolver(t)
+
+	// cycle 1: both connections moved bytes; two candidates, correctly left empty
+	t1 := stream()
+	r.attributeStreams(cycle(1030*sec, 100, 100), t1)
+	require.Equal(t, []string{""}, streamContainers(t1))
+
+	// cycle 2: app-a's connection is idle and dropped from the delta, app-b's moved bytes
+	conns := cycle(1060*sec, 100, 200)
+	for _, c := range conns {
+		require.NotEqual(t, tunnelTestAppA, c.ContainerID.Source, "the idle connection should be absent from the delta")
+	}
+	t2 := stream()
+	r.attributeStreams(conns, t2)
+	assert.Equal(t, []string{""}, streamContainers(t2), "the stream's own connection is absent, so nothing proves app-b")
+}
+
+// In a pod with one application container and a helper, addProcessInfo reattributes ztunnel's HBONE socket
+// (dport 15008) to the application container, so the membership filter doesn't drop it; it must still never compete
+// at its own source port, which Linux shares across destinations.
+func TestAttributeStreamsReattributedTunnelSocketNeverCompetes(t *testing.T) {
+	const (
+		ns     = 3001
+		podIP  = "10.1.0.9"
+		port   = 40200
+		helper = "vault-agent"
+	)
+	r := newTestNetNSResolver(map[int]uint32{10: tunnelTestZtunnelNS, 40: ns, 41: ns})
+	r.tunnelPorts = map[uint16]struct{}{15008: {}}
+	r.process([]workloadmeta.Event{
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-ztunnel", "ztunnel", 10),
+		testContainerEvent(workloadmeta.EventTypeSet, "zz4-app", "app", 40),
+		testContainerEvent(workloadmeta.EventTypeSet, helper, "vault", 41),
+	})
+	app, helperID := intern.GetByString("zz4-app"), intern.GetByString(helper)
+
+	// what addProcessInfo leaves on ztunnel's pooled HBONE socket in this pod
+	sock := tcpConn(ns, podIP, port, "10.3.0.4", 15008, network.OUTGOING, tunnelTestZtunnel)
+	require.True(t, r.onTunnel(sock.SPort, sock.DPort))
+	cid, ok := r.resolve(ns, tunnelTestZtunnel)
+	require.True(t, ok)
+	require.Equal(t, app, cid)
+	sock.NetNSOriginalContainerID, sock.ContainerID.Source = sock.ContainerID.Source, cid
+	sock = openSince(sock, 900*sec, 1030*sec)
+
+	// vault-agent's redirected connection from the same source port, to another destination
+	helperConn := tcpConn(ns, podIP, port, "10.96.5.5", 8200, network.OUTGOING, helperID)
+	helperConn.IPTranslation = &network.IPTranslation{
+		ReplSrcIP: util.AddressFromString("127.0.0.1"), ReplSrcPort: 15001,
+		ReplDstIP: util.AddressFromString(podIP), ReplDstPort: port,
+	}
+	helperConn = openSince(helperConn, 1000*sec, 1030*sec)
+
+	newStream := func(streamID uint32) []network.ProxyTunnel {
+		return []network.ProxyTunnel{streamAt(outboundStream(sock, streamID, "10.96.5.5:8200", "10.1.0.9:40200"), 1001*sec)}
+	}
+
+	// the helper's connection is in the cycle: the stream should be the helper's
+	withHelper := newStream(5)
+	r.attributeStreams([]network.ConnectionStats{helperConn, sock}, withHelper)
+	assert.Equal(t, []string{helper}, streamContainers(withHelper), "ztunnel's own socket must not compete")
+
+	// another stream first seen in a cycle where the helper's connection was idle: nothing proves the app
+	idle := newStream(7)
+	r.attributeStreams([]network.ConnectionStats{sock}, idle)
+	assert.Equal(t, []string{""}, streamContainers(idle), "only ztunnel's socket matched the forwarded address")
+}
+
+func TestAttributeStreamsDecisionLifecycle(t *testing.T) {
+	sock := hboneSocket(40000, "10.2.0.9")
+	stream := streamAt(outboundStream(sock, 1, "10.2.0.9:8080", "10.1.0.7:51000"), 1000*sec+sec/2)
+	conn := openSince(appConn(tunnelTestAppA, 51000, "172.20.10.66", 8080), 1000*sec, 1001*sec)
+	// in a later cycle app-a's connection is idle and app-b holds the same port toward the pod's own IP
+	other := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, 51000, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 999*sec, 1030*sec)
+	attribute := func(r *netnsContainerResolver, s network.ProxyTunnel, conns ...network.ConnectionStats) string {
+		tunnels := []network.ProxyTunnel{s}
+		r.attributeStreams(conns, tunnels)
+		return tunnels[0].SourceContainerID
+	}
+
+	t.Run("reused while open, counted once", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock))
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, other, sock))
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, sock))
+		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("an empty decision is kept too", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		assert.Equal(t, "", attribute(r, stream, sock))
+		assert.Equal(t, "", attribute(r, stream, conn, sock))
+	})
+
+	t.Run("another stream on the same socket is decided on its own", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock))
+		later := streamAt(outboundStream(sock, 3, "10.2.0.9:8080", "10.1.0.7:51000"), 1030*sec)
+		assert.Equal(t, "tunnel-app-b", attribute(r, later, other, sock))
+	})
+
+	t.Run("dropped when the stream closes", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		closed := stream
+		closed.Closed = true
+		assert.Equal(t, "tunnel-app-a", attribute(r, closed, conn, sock), "a stream that closes in its first cycle is still decided")
+		assert.Empty(t, r.streamDecisions)
+		assert.Equal(t, "", attribute(r, stream, sock), "a record after the close is decided again")
+	})
+
+	t.Run("expires when no longer drained", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		now := time.Unix(1_000_000, 0)
+		r.now = func() time.Time { return now }
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock))
+		now = now.Add(streamDecisionTTL / 2)
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, sock), "draining it refreshes the decision")
+		now = now.Add(streamDecisionTTL/2 + time.Second)
+		r.attributeStreams(nil, nil)
+		assert.Len(t, r.streamDecisions, 1, "drained within the TTL")
+		now = now.Add(streamDecisionTTL)
+		r.attributeStreams(nil, nil)
+		assert.Empty(t, r.streamDecisions)
 	})
 }
 

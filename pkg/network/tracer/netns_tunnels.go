@@ -119,14 +119,46 @@ func (s containerSet) add(id *intern.Value) containerSet {
 	return append(s, id)
 }
 
+// streamDecisionTTL is how long a stream's decision is kept after the stream was last drained without closing. The
+// decoder drains every open stream each cycle, so this only drops streams whose close was never seen.
+const streamDecisionTTL = 10 * time.Minute
+
+// streamKey names one stream: HTTP/2 stream IDs are only unique within their HBONE connection, and a socket's
+// 4-tuple can be reused by a later connection.
+type streamKey struct {
+	netns           uint32
+	source, dest    netip.Addr
+	sport, dport    uint16
+	streamID        uint32
+	openTimestampNs uint64
+}
+
+func streamKeyOf(t *network.ProxyTunnel) streamKey {
+	return streamKey{t.NetNS, t.Source.Addr.Unmap(), t.Dest.Addr.Unmap(), t.SPort, t.DPort, t.StreamID, t.OpenTimestampNs}
+}
+
+// streamDecision is the container chosen for a stream, empty when none or several matched.
+type streamDecision struct {
+	containerID string
+	lastSeen    time.Time
+}
+
 // attributeStreams sets SourceContainerID on each outbound ztunnel stream whose forwarded for= address names
 // exactly one container's connection, in the stream's network namespace, that was open when the stream opened, so
 // the backend can attribute each stream of a pooled HBONE socket on its own. A pod's containers share its IP, and
 // Linux reuses an ephemeral port for connections to different destinations, so a source ip:port can name
 // connections of several containers in one cycle; their lifetimes tell them apart.
 //
-// When no connection has the forwarded address as its source, it's looked up among the sources conntrack says NAT
-// gave connections instead, with the same checks, since nf_nat can remap a redirected connection's source port.
+// Each stream is decided once, in the cycle it first appears, when the connection it carries has just opened and
+// sent bytes, so it's among the cycle's connections. The decision, empty ones included, is reused while the decoder
+// keeps draining the stream, and dropped when it closes: in a later cycle the stream's own connection may be idle,
+// so missing from the cycle, which could leave another container's connection as the only one with that address.
+//
+// nf_nat can remap a redirected connection's source port, so a connection that conntrack shows redirected to the proxy
+// in its namespace, with another source port, is matched by that NAT'd port only, with the same checks. Every other
+// outgoing or redirected connection is matched by its socket's source; other incoming connections, and the proxy's
+// own tunnel sockets, even when resolve moved them to a pod's container, never match. Candidates found either way
+// count together: a direct and a translated one open at once leave it empty.
 //
 // It never guesses: a stream with no forwarded address, or whose address matches no container or several, is left
 // empty, and nothing is inferred from the stream's destination. Tunnel sockets themselves aren't touched: in a pod
@@ -135,18 +167,53 @@ func (s containerSet) add(id *intern.Value) containerSet {
 //
 // conns must have been through addProcessInfo; it's called once per check cycle under the tracer's buffer lock.
 func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel) {
+	r.streamMtx.Lock()
+	defer r.streamMtx.Unlock()
+	if r.streamDecisions == nil {
+		r.streamDecisions = make(map[streamKey]streamDecision)
+	}
+	now := r.now()
+
 	streamNS := make(map[uint32]struct{})
+	var undecided []int
 	for ti := range tunnels {
 		t := &tunnels[ti]
 		t.SourceContainerID = ""
-		if isAttributableStream(t) {
-			streamNS[t.NetNS] = struct{}{}
+		if !isAttributableStream(t) {
+			continue
 		}
-	}
-	if len(streamNS) == 0 {
-		return
+		key := streamKeyOf(t)
+		if d, ok := r.streamDecisions[key]; ok {
+			t.SourceContainerID = d.containerID
+			d.lastSeen = now
+			r.streamDecisions[key] = d
+			continue
+		}
+		undecided = append(undecided, ti)
+		streamNS[t.NetNS] = struct{}{}
 	}
 
+	if len(undecided) > 0 {
+		r.decideStreams(conns, tunnels, undecided, streamNS)
+		for _, ti := range undecided {
+			r.streamDecisions[streamKeyOf(&tunnels[ti])] = streamDecision{containerID: tunnels[ti].SourceContainerID, lastSeen: now}
+		}
+	}
+
+	for ti := range tunnels {
+		if t := &tunnels[ti]; t.Closed && isAttributableStream(t) {
+			delete(r.streamDecisions, streamKeyOf(t))
+		}
+	}
+	for key, d := range r.streamDecisions {
+		if now.Sub(d.lastSeen) > streamDecisionTTL {
+			delete(r.streamDecisions, key)
+		}
+	}
+}
+
+// decideStreams sets SourceContainerID on the streams at the undecided indexes from this cycle's connections.
+func (r *netnsContainerResolver) decideStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel, undecided []int, streamNS map[uint32]struct{}) {
 	bySource := make(map[endpointKey][]appConnRef)
 	// byTranslatedSource indexes connections by the source NAT gave them, when it differs from the socket's: when
 	// an app reuses an ephemeral port toward another destination while the old redirected connection's conntrack
@@ -158,23 +225,30 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
 			continue
 		}
+		// the proxy's own tunnel sockets: resolve moves them to a single-app pod's container, but they carry no
+		// application connection, and Linux shares their source port with connections to other destinations
+		if c.NetNSOriginalContainerID != nil || r.onTunnel(c.SPort, c.DPort) {
+			continue
+		}
 		ref := appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)}
 		k := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		bySource[k] = append(bySource[k], ref)
-		if tr := c.IPTranslation; tr != nil && tr.ReplDstPort != 0 && tr.ReplDstIP.IsValid() {
-			tk := endpointKey{c.NetNS, tr.ReplDstIP.Addr.Unmap(), tr.ReplDstPort}
-			if tk != k {
-				byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
-			}
+		redirected, natPort := proxyRedirect(c)
+		switch {
+		case redirected && natPort != c.SPort:
+			// ztunnel saw this connection from its NAT'd source, never from the socket's
+			tk := endpointKey{c.NetNS, k.addr, natPort}
+			byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
+		case redirected || c.Direction == network.OUTGOING:
+			// a redirected connection counts whatever its Direction: GetDelta flips an intra-host outgoing
+			// connection from a non-ephemeral port to an ephemeral one to incoming, and a redirect is intra-host
+			bySource[k] = append(bySource[k], ref)
 		}
+		// any other incoming connection's Source is the pod's listening address, which no for= carries
 	}
 
 	members := make(map[uint32]map[*intern.Value]struct{}, len(streamNS))
-	for ti := range tunnels {
+	for _, ti := range undecided {
 		t := &tunnels[ti]
-		if !isAttributableStream(t) {
-			continue
-		}
 		src, ok := parseHostPort(t.OriginalSource)
 		if !ok {
 			netnsAttributionTelemetry.streamNoCandidate.Inc()
@@ -187,12 +261,12 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		}
 		key := endpointKey{t.NetNS, src.Addr(), src.Port()}
 		matched, excluded := memberContainersOpenAt(bySource[key], t.OpenTimestampNs, nsMembers)
-		viaTranslation := false
-		if len(matched) == 0 {
-			var translatedExcluded bool
-			matched, translatedExcluded = memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
-			excluded = excluded || translatedExcluded
-			viaTranslation = len(matched) > 0
+		translated, translatedExcluded := memberContainersOpenAt(byTranslatedSource[key], t.OpenTimestampNs, nsMembers)
+		excluded = excluded || translatedExcluded
+		viaTranslation := len(matched) == 0 && len(translated) > 0
+		// a direct and a translated candidate that could both have been open are as ambiguous as two direct ones
+		for _, cid := range translated {
+			matched = matched.add(cid)
 		}
 		if excluded {
 			netnsAttributionTelemetry.streamLifetimeExcluded.Inc()
@@ -212,6 +286,18 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 			netnsAttributionTelemetry.streamAmbiguous.Inc()
 		}
 	}
+}
+
+// proxyRedirect reports whether conntrack shows c redirected to a proxy's capture port in its own namespace (istio-cni's
+// in-pod REDIRECT to 127.0.0.1:15001): the reply comes from loopback to the socket's own address. natPort is the source
+// port the proxy saw, which nf_nat may have remapped. Any other translation (a root-namespace SNAT or DNAT entry)
+// says nothing about the source the proxy saw, so the connection keeps its socket's source.
+func proxyRedirect(c *network.ConnectionStats) (redirected bool, natPort uint16) {
+	tr := c.IPTranslation
+	if tr == nil || tr.ReplDstPort == 0 || !tr.ReplSrcIP.IsLoopback() || tr.ReplDstIP.Addr.Unmap() != c.Source.Addr.Unmap() {
+		return false, 0
+	}
+	return true, tr.ReplDstPort
 }
 
 // isAttributableStream reports whether a decoded stream is one attributeStreams can name a container for: an

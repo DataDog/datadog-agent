@@ -95,6 +95,11 @@ type netnsContainerResolver struct {
 	byNetNS    map[uint32]map[*intern.Value]netnsMember
 	// pending holds running containers whose namespace read failed, retried every netnsRetryInterval
 	pending map[*intern.Value]*workloadmeta.Container
+
+	// streamMtx guards streamDecisions: attributeStreams' decision for each open stream, made in the cycle the
+	// stream first appears and reused until it closes
+	streamMtx       sync.Mutex
+	streamDecisions map[streamKey]streamDecision
 }
 
 type trackedContainer struct {
