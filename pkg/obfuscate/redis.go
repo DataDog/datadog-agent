@@ -314,9 +314,23 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "FUNCTION":
-		// Obfuscate the serialized value of the RESTORE sub-command.
+		// Obfuscate the library code of the LOAD sub-command, which can embed
+		// values, and the serialized value of the RESTORE sub-command. Everything
+		// after LOAD [REPLACE] is masked, in case unquoted code was split on its
+		// spaces.
+		// • FUNCTION LOAD [REPLACE] function-code
 		// • FUNCTION RESTORE serialized-value [FLUSH|APPEND|REPLACE]
-		if strings.ToUpper(args[0]) == "RESTORE" {
+		switch strings.ToUpper(args[0]) {
+		case "LOAD":
+			i := 1
+			if len(args) > 1 && strings.ToUpper(args[1]) == "REPLACE" {
+				i = 2 // skip REPLACE
+			}
+			if i < len(args) {
+				args[i] = "?"
+				args = args[:i+1]
+			}
+		case "RESTORE":
 			obfuscateRedisArgN(args, 1)
 		}
 
@@ -436,10 +450,24 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 		}
 
-	case "EVAL", "EVAL_RO", "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO":
-		// Obfuscate all arguments after the keys.
+	case "EVAL", "EVAL_RO":
+		// Obfuscate the script, which can embed values, then the arguments
+		// after the keys, as for EVALSHA.
 		// • EVAL script numkeys [key [key ...]] [arg [arg ...]]
 		// • EVAL_RO script numkeys [key [key ...]] [arg [arg ...]]
+		args[0] = "?"
+		if len(args) > 1 {
+			if _, err := strconv.Atoi(args[1]); err != nil {
+				// numkeys isn't a number, likely because an unquoted script was
+				// split on its spaces: fail closed by obfuscating everything.
+				args = args[:1]
+				break
+			}
+		}
+		fallthrough
+
+	case "EVALSHA", "EVALSHA_RO", "FCALL", "FCALL_RO":
+		// Obfuscate all arguments after the keys.
 		// • EVALSHA sha1 numkeys [key [key ...]] [arg [arg ...]]
 		// • EVALSHA_RO sha1 numkeys [key [key ...]] [arg [arg ...]]
 		// • FCALL function numkeys [key [key ...]] [arg [arg ...]]
@@ -494,9 +522,10 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		}
 
 	case "SENTINEL":
-		// Obfuscate every value of the SET and CONFIG SET sub-commands.
+		// Obfuscate every value of the SET, CONFIG SET and DEBUG sub-commands.
 		// • SENTINEL SET master-name option value [option value ...]
 		// • SENTINEL CONFIG SET parameter value [parameter value ...]
+		// • SENTINEL DEBUG [parameter value [parameter value ...]]
 		switch strings.ToUpper(args[0]) {
 		case "SET":
 			obfuscateRedisArgsStep(args, 2, 2)
@@ -504,6 +533,18 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			if len(args) > 1 && strings.ToUpper(args[1]) == "SET" {
 				obfuscateRedisArgsStep(args, 2, 2)
 			}
+		case "DEBUG":
+			obfuscateRedisArgsStep(args, 1, 2)
+		}
+
+	case "SCRIPT":
+		// Obfuscate the script of the LOAD sub-command, which can embed values.
+		// Everything after LOAD is masked, in case an unquoted script was split
+		// on its spaces.
+		// • SCRIPT LOAD script
+		if strings.ToUpper(args[0]) == "LOAD" && len(args) > 1 {
+			args[1] = "?"
+			args = args[:2]
 		}
 
 	case "BITFIELD":

@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    APM: Fix Redis obfuscation of Lua scripts, function libraries and
+    ``SENTINEL DEBUG``. The script of ``EVAL``, ``EVAL_RO`` and ``SCRIPT LOAD``,
+    the library code of ``FUNCTION LOAD``, and the parameter values of
+    ``SENTINEL DEBUG`` were left in the span tag instead of being replaced with
+    ``?``. Scripts and libraries can embed values such as tokens or passwords.
+    ``EVALSHA`` hashes and ``FCALL`` function names are kept, so a script can
+    still be identified.
