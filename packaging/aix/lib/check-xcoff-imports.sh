@@ -196,8 +196,10 @@ done < "$_tmp/stored"
 # Bare names. "." and ".." are the loading module and the main program.
 # Keep search paths distinct: one object's private path cannot resolve
 # another object's import. Group identical paths to avoid repeated ar calls.
+# Extract separately so sort cannot hide an awk failure on shells without pipefail.
 awk -F'|' '$2 != "0" && $3 == "" && $4 != "." && $4 != ".." { print $4 "|" $5 "|" $6 }' "$_tmp/imports" \
-    | sort -u > "$_tmp/bare"
+    > "$_tmp/bare-unsorted"
+sort -u "$_tmp/bare-unsorted" > "$_tmp/bare"
 while IFS='|' read -r _base _member _search; do
     case " $ALLOWED_MISSING " in
         *" $_base "*) continue ;;

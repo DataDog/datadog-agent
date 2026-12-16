@@ -7,6 +7,7 @@
 """Portable regression tests for the AIX loader-import gate (no AIX tools needed)."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -154,10 +155,42 @@ if [ -f "$MOCK_DATA/$relative.ar-fail" ]; then exit 1; fi
         self.assertNotEqual(code, 0, output)
         self.assertIn("could not inspect archive members", output)
 
-    def test_missing_scan_directory_fails_even_with_valid_objects(self):
+    def test_scan_and_import_extraction_failures(self):
         self.obj("module.so", "")
         code, output = self.run_check(self.libs, self.pkg / "missing-rtloader")
         self.assertNotEqual(code, 0, output)
+
+        self.obj("module.so", "1 libnotshipped.so\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("imports libnotshipped.so", output)
+
+        real_awk = shutil.which("awk")
+        self.assertIsNotNone(real_awk)
+        self.env["REAL_AWK"] = real_awk
+        self.tool(
+            "awk",
+            '''#!/bin/sh
+for arg; do
+    case "$arg" in
+        *'$4 !='*)
+            printf '%s' "$MOCK_AWK_OUTPUT"
+            printf 'injected bare-import extraction failure\n' >&2
+            exit 42
+            ;;
+    esac
+done
+exec "$REAL_AWK" "$@"
+''',
+        )
+        # Empty and partial output must both fail, even when any emitted
+        # dependency is allowlisted and the missing dependency is omitted.
+        for partial in ("", "libmqm.a||/usr/lib\n"):
+            with self.subTest(awk_output=partial):
+                self.env["MOCK_AWK_OUTPUT"] = partial
+                code, output = self.run_check()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("injected bare-import extraction failure", output)
 
     def test_incomplete_inspection_cannot_be_hidden_by_other_objects(self):
         self.obj("good.so", "")
