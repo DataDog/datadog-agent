@@ -20,12 +20,16 @@ import (
 // swaps when dispatch runs out of order.
 //
 // Each worker keeps the upstream response reads it has not yet matched to a
-// downstream write, for responsePairWindowNs. A downstream write for an inbound
-// request settles a pair only when exactly one pending read matches it: the same
-// status code (Envoy relays the upstream status; a local reply or a retried 5xx
-// differs) and an outbound record that was a fallback pair with that inbound among
-// its candidates. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs
-// are left alone.
+// downstream write, for responsePairHoldNs. A read matches a downstream write for an
+// inbound request when it has the same status code and, where both are known, the
+// same Content-Length (Envoy relays both; a local reply or a retried 5xx differs),
+// and its outbound record was a fallback pair with that inbound among its
+// candidates. A write settles a pair only when exactly one read matches and that read
+// is within responsePairWindowNs; a unique match on an older read only marks that
+// read answered. When a write matches the same two separate in-window reads as the
+// write before it, the two are settled in read order, the order Envoy activates the
+// writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
+// left alone.
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
 	// downstream response write.
@@ -45,12 +49,30 @@ type pidTid struct {
 	tid uint32
 }
 
-// responseRead is the set of outbound requests whose responses one read on a worker
-// completed.
+// responseRead is the set of outbound responses one read on a worker completed.
 type responseRead struct {
-	tsNs   uint64
-	status int // status code of the first response the read completed
-	recs   []*L7Record
+	tsNs uint64
+	recs []readResponse
+}
+
+type readResponse struct {
+	rec    *L7Record
+	status int
+	length int64 // Content-Length, or -1 if unknown
+}
+
+// writeMatch is a pending read response a downstream write matched.
+type writeMatch struct {
+	rr   *responseRead
+	rec  *L7Record
+	e    *l7InEntry // the written request's entry among rec's candidates
+	late bool       // the read is older than responsePairWindowNs
+}
+
+// ambiguousWrite is a write that matched exactly two in-window reads.
+type ambiguousWrite struct {
+	tsNs    uint64
+	matches []writeMatch
 }
 
 // fallbackPair tracks an outbound record paired by the tuple fallback until a
@@ -121,14 +143,14 @@ func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
 
 // noteResponseReadLocked records that the read in hdr carried the response to the
 // outbound request rec.
-func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, status int) {
+func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, status int, length int64) {
 	if fp := d.fallbackPairs[rec]; fp != nil && fp.respReadNs == 0 {
 		fp.respReadNs = hdr.TsNs
 	}
 	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
 	reads := pruneReads(d.respReads[k], hdr.TsNs)
 	if n := len(reads); n > 0 && reads[n-1].tsNs == hdr.TsNs {
-		reads[n-1].recs = append(reads[n-1].recs, rec)
+		reads[n-1].recs = append(reads[n-1].recs, readResponse{rec: rec, status: status, length: length})
 		d.respReads[k] = reads
 		return
 	}
@@ -139,13 +161,13 @@ func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, st
 	if _, ok := d.respReads[k]; !ok && len(d.respReads) >= maxFallbackPairs {
 		d.respReads = make(map[pidTid][]*responseRead)
 	}
-	d.respReads[k] = append(reads, &responseRead{tsNs: hdr.TsNs, status: status, recs: []*L7Record{rec}})
+	d.respReads[k] = append(reads, &responseRead{tsNs: hdr.TsNs, recs: []readResponse{{rec: rec, status: status, length: length}}})
 }
 
-// pruneReads drops reads too old for a write at nowNs to match.
+// pruneReads drops reads too old to count for a write at nowNs.
 func pruneReads(reads []*responseRead, nowNs uint64) []*responseRead {
 	i := 0
-	for i < len(reads) && nowNs > reads[i].tsNs && nowNs-reads[i].tsNs > responsePairWindowNs {
+	for i < len(reads) && (len(reads[i].recs) == 0 || nowNs > reads[i].tsNs && nowNs-reads[i].tsNs > responsePairHoldNs) {
 		reads[i] = nil
 		i++
 	}
@@ -159,31 +181,33 @@ func (d *Decoder) dropResponseReadsLocked(hdr mesh.EventHeader) {
 }
 
 // confirmResponseWriteLocked handles Envoy writing the final response, with status
-// code status, to the inbound request in (a waypoint inner request or a sidecar Leg 1
-// request).
-func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record, status int) {
+// code status and Content-Length length (-1 if unknown), to the inbound request in
+// (a waypoint inner request or a sidecar Leg 1 request).
+func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record, status int, length int64) {
 	if in == nil {
 		return
 	}
 	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
 	reads := pruneReads(d.respReads[k], hdr.TsNs)
-	defer func() {
-		if len(reads) == 0 {
-			delete(d.respReads, k)
-		} else {
-			d.respReads[k] = reads
-		}
-	}()
+	if len(reads) == 0 {
+		delete(d.respReads, k)
+	} else {
+		d.respReads[k] = reads
+	}
+	prev := d.ambWrites[k]
+	delete(d.ambWrites, k)
+	if prev != nil && hdr.TsNs-prev.tsNs > responsePairWindowNs {
+		prev = nil
+	}
 
-	matches := 0
-	var mRead, mRec int
-	var mEntry *l7InEntry
-	for ri, rr := range reads {
-		if rr.status != status {
-			continue
-		}
-		for i, rec := range rr.recs {
-			fp := d.fallbackPairs[rec]
+	var matches []writeMatch
+	for _, rr := range reads {
+		late := hdr.TsNs > rr.tsNs && hdr.TsNs-rr.tsNs > responsePairWindowNs
+		for _, r := range rr.recs {
+			if r.status != status || (r.length >= 0 && length >= 0 && r.length != length) {
+				continue
+			}
+			fp := d.fallbackPairs[r.rec]
 			if fp == nil {
 				continue
 			}
@@ -194,21 +218,87 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 			if e.exact {
 				return // in was paired by an exact ID with another outbound
 			}
-			matches++
-			mRead, mRec, mEntry = ri, i, e
+			matches = append(matches, writeMatch{rr: rr, rec: r.rec, e: e, late: late})
 		}
 	}
-	if matches != 1 {
-		return // none, or ambiguous: keep the request-time picks
+
+	switch {
+	case len(matches) == 1:
+		m := matches[0]
+		removeReadResponse(m.rr, m.rec)
+		if m.late {
+			return // answered, but too late to tell it from another read
+		}
+		d.settleMatchLocked(m)
+		// A previous ambiguous write between this read and one other is now settled
+		// by elimination.
+		if prev != nil {
+			var rest []writeMatch
+			for _, pm := range prev.matches {
+				if pm.rec != m.rec {
+					rest = append(rest, pm)
+				}
+			}
+			if len(rest) == 1 {
+				removeReadResponse(rest[0].rr, rest[0].rec)
+				d.settleMatchLocked(rest[0])
+			}
+		}
+	case len(matches) == 2 && !matches[0].late && !matches[1].late && matches[0].rr != matches[1].rr:
+		if prev == nil || !sameReads(prev.matches, matches) {
+			d.ambWrites[k] = &ambiguousWrite{tsNs: hdr.TsNs, matches: matches}
+			return
+		}
+		// Two writes for the same two reads: settle them in read order.
+		first, second := matches[0].rec, matches[1].rec
+		for _, pm := range prev.matches {
+			if pm.rec == first {
+				removeReadResponse(pm.rr, pm.rec)
+				d.settleMatchLocked(pm)
+			}
+		}
+		for _, m := range matches {
+			if m.rec == second {
+				removeReadResponse(m.rr, m.rec)
+				d.settleMatchLocked(m)
+			}
+		}
 	}
-	rr := reads[mRead]
-	rec := rr.recs[mRec]
-	fp := d.fallbackPairs[rec]
-	rr.recs = append(rr.recs[:mRec:mRec], rr.recs[mRec+1:]...)
-	if len(rr.recs) == 0 {
-		reads = append(reads[:mRead:mRead], reads[mRead+1:]...)
+}
+
+func (d *Decoder) settleMatchLocked(m writeMatch) {
+	if fp := d.fallbackPairs[m.rec]; fp != nil {
+		d.applyResponsePairLocked(m.rec, fp, m.e)
 	}
-	d.applyResponsePairLocked(rec, fp, mEntry)
+}
+
+func removeReadResponse(rr *responseRead, rec *L7Record) {
+	for i, r := range rr.recs {
+		if r.rec == rec {
+			rr.recs = append(rr.recs[:i:i], rr.recs[i+1:]...)
+			return
+		}
+	}
+}
+
+// sameReads reports whether two writes matched the same read responses.
+func sameReads(a, b []writeMatch) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		found := false
+		for _, y := range b {
+			if x.rec == y.rec {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func candidateFor(cands []*l7InEntry, in *L7Record) *l7InEntry {
@@ -270,7 +360,10 @@ func (d *Decoder) reassignTakenLocked(rec *L7Record, e, taken *l7InEntry) {
 	if other != nil && !sameRequest(other, rec) {
 		if p := d.fallbackPairs[other]; p != nil && p.match.entry == e {
 			e.owner = rec
-			if onlyOtherCandidate(p.match.cands, e) == taken && taken.owner != nil && sameRequest(taken.owner, rec) {
+			// Elimination needs every other candidate still unanswered: once the pair's
+			// response was read, an answered candidate may be the inbound it served.
+			eliminate := !(p.respReadNs != 0 && hasRetiredCandidate(p.match.cands, e))
+			if eliminate && onlyOtherCandidate(p.match.cands, e) == taken && taken.owner != nil && sameRequest(taken.owner, rec) {
 				// The swap is settled by elimination.
 				taken.owner = other
 				d.forgetFallbackPairLocked(other, p)
@@ -305,6 +398,15 @@ func onlyOtherCandidate(cands []*l7InEntry, e *l7InEntry) *l7InEntry {
 		only = c
 	}
 	return only
+}
+
+func hasRetiredCandidate(cands []*l7InEntry, e *l7InEntry) bool {
+	for _, c := range cands {
+		if c != e && c.retired {
+			return true
+		}
+	}
+	return false
 }
 
 // sameRequest reports whether a and b are attempts of one outbound request.

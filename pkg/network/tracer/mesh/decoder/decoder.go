@@ -139,6 +139,7 @@ type Decoder struct {
 	// retry's confirmation also settles the earlier attempts.
 	fallbackByOutID map[l7IDKey][]*L7Record
 	respReads       map[pidTid][]*responseRead
+	ambWrites       map[pidTid]*ambiguousWrite
 	held            []heldRecord
 	nowNs           uint64 // timestamp of the event being handled
 
@@ -160,6 +161,7 @@ func New(cfg Config) *Decoder {
 		fallbackPairs:   make(map[*L7Record]*fallbackPair),
 		fallbackByOutID: make(map[l7IDKey][]*L7Record),
 		respReads:       make(map[pidTid][]*responseRead),
+		ambWrites:       make(map[pidTid]*ambiguousWrite),
 	}
 }
 
@@ -632,7 +634,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 		r := st.leg1Reqs[0]
 		st.leg1Reqs[0] = leg1Request{}
 		st.leg1Reqs = st.leg1Reqs[1:]
-		d.confirmResponseWriteLocked(hdr, r.rec, code)
+		d.confirmResponseWriteLocked(hdr, r.rec, code, http1ContentLength(payload))
 		if d.waypointL7.retire(r.rec) {
 			d.stats.Leg1RequestsRetired++
 		}
@@ -646,7 +648,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 				for _, hf := range fields {
 					if hf.Name == ":status" {
 						if !strings.HasPrefix(hf.Value, "1") {
-							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID], h2StatusCode(hf.Value))
+							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID], h2StatusCode(hf.Value), h2ContentLength(fields))
 							d.retireLeg1H2Locked(st, streamID, true)
 						}
 						return
@@ -824,7 +826,7 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
 			if !strings.HasPrefix(status, "1") {
-				d.noteResponseLocked(hdr, rec, h2StatusCode(status))
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status), h2ContentLength(fields))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1032,7 +1034,7 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 			// this request downstream; 1xx informational headers do not.
 			if !strings.HasPrefix(status, "1") {
 				d.waypointL7.retire(rec)
-				d.noteResponseLocked(hdr, rec, h2StatusCode(status))
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status), h2ContentLength(fields))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1087,16 +1089,16 @@ func (d *Decoder) completeH2L7Locked(k h2L7Key) {
 // Reading the response to an outbound request is noted for response-path pairing;
 // writing the response to a waypoint inbound request confirms that pairing.
 // status is the response status code.
-func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, status int) {
+func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, status int, length int64) {
 	if hdr.ProxyType != mesh.ProxyTypeEnvoy || rec.Dir == hdr.Dir {
 		return
 	}
 	if rec.Dir == mesh.DirectionTX {
-		d.noteResponseReadLocked(hdr, rec, status)
+		d.noteResponseReadLocked(hdr, rec, status, length)
 		return
 	}
 	if rec.OuterStreamID != 0 {
-		d.confirmResponseWriteLocked(hdr, rec, status)
+		d.confirmResponseWriteLocked(hdr, rec, status, length)
 	}
 }
 
@@ -1275,7 +1277,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			}
 			// For an inbound waypoint request this is Envoy answering it downstream.
 			d.waypointL7.retire(req)
-			d.noteResponseLocked(hdr, req, statusCode)
+			d.noteResponseLocked(hdr, req, statusCode, resp.contentLength)
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.emitL7Locked(req)
@@ -1492,4 +1494,27 @@ func h2StatusCode(v string) int {
 		return 0
 	}
 	return n
+}
+
+// h2ContentLength returns the content-length header in fields, or -1.
+func h2ContentLength(fields []hpack.HeaderField) int64 {
+	for _, hf := range fields {
+		if hf.Name == "content-length" {
+			if n, err := strconv.ParseInt(hf.Value, 10, 64); err == nil && n >= 0 {
+				return n
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+// http1ContentLength returns the Content-Length of the HTTP/1.x response head at the
+// start of b, or -1 if it is absent or the head is incomplete.
+func http1ContentLength(b []byte) int64 {
+	resp, _, needMore, invalid := parseHTTP1Response(b)
+	if needMore || invalid {
+		return -1
+	}
+	return resp.contentLength
 }
