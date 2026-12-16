@@ -83,9 +83,14 @@ type wpDump struct {
 type wpDumpHandler struct {
 	t     *testing.T
 	dumps []wpDump
+	// rejected holds the image tags whose dumps the handler refuses
+	rejected []string
 }
 
 func (h *wpDumpHandler) HandleActivityDump(imageName string, imageTag string, header []byte, data []byte) error {
+	if slices.Contains(h.rejected, imageTag) {
+		return errors.New("dump rejected")
+	}
 	dump := &adproto.SecDump{}
 	require.NoError(h.t, dump.UnmarshalVT(data))
 	var decodedHeader map[string]any
@@ -883,6 +888,31 @@ func TestWorkloadProfile_AnomalyCooldownReleasesSampleKeysPerTag(t *testing.T) {
 	assert.False(t, m.sampleCookieMap.Contains(cookie74), "the cooldown of 7.4 has expired: its sample key should be released")
 }
 
+// The waiting period of an image tag ends once its own dump reached the backend: the dump of another image tag
+// doesn't end it.
+func TestWorkloadProfile_WaitingPeriodEndsWithTheDumpOfTheTag(t *testing.T) {
+	//	security profile of the image
+	//	├─ header 7.2  →  dump 7.2 reaches the backend: 7.2 reports anomalies
+	//	└─ header 7.4  →  dump 7.4 rejected: 7.4 is still waiting, then reports anomalies after its dump
+	m, handler, anomalies := newWPDumpManager(t)
+	m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+	base := time.Now().Add(-time.Hour)
+	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+	wpInsert(t, m, wpEvent(model.ExecEventType, wpTag2, base))
+
+	handler.rejected = []string{wpTag2}
+	m.persistAllProfiles()
+	m.onEventTagsResolved(wpOpen(wpTag1, base.Add(time.Second), "/tmp/a"))
+	assert.Len(t, *anomalies, 1, "the dump of %s reached the backend", wpTag1)
+	m.onEventTagsResolved(wpOpen(wpTag2, base.Add(time.Second), "/tmp/b"))
+	assert.Len(t, *anomalies, 1, "the dump of %s didn't reach the backend: it is still waiting", wpTag2)
+
+	handler.rejected = nil
+	m.persistAllProfiles()
+	m.onEventTagsResolved(wpOpen(wpTag2, base.Add(2*time.Second), "/tmp/c"))
+	assert.Len(t, *anomalies, 2, "the dump of %s reached the backend", wpTag2)
+}
+
 // last anomaly sent is stored per image tag: an anomaly sent for a tag doesn't start the cooldown of the others.
 func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 	// Times are after base:
@@ -890,9 +920,10 @@ func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 	//	* /usr/bin/proc                 7.2 7.4
 	//	└─ / tmp
 	//	   └─ / a        7.2   anomaly at 1s, then again at 20m, after its cooldown
-	//	                 7.4   seen at 10m: no anomaly, the cooldown of 7.2 isn't its own
+	//	                 7.4   new for it at 10m: anomaly, whatever the cooldown of 7.2; seen again at 10m30s, within
+	//	                       its own cooldown: no anomaly
 	//
-	// The dump of 7.2 carries the last anomaly sent at 20m, the dump of 7.4 none.
+	// The dump of 7.2 carries the last anomaly sent at 20m, the dump of 7.4 the one at 10m.
 
 	m, handler, anomalies := newWPDumpManager(t)
 	base := time.Now().Add(-time.Hour)
@@ -903,14 +934,16 @@ func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 	m.onEventTagsResolved(wpOpen(wpTag1, base.Add(time.Second), "/tmp/a"))
 	require.Len(t, *anomalies, 1)
 
-	// the same activity, seen by 7.4 for the first time after the cooldown of 7.2: 7.4 never sent an anomaly for
-	// this node, the cooldown of 7.2 doesn't apply to it
+	// the same activity, seen by 7.4 for the first time: it is new for 7.4, which reports its own anomaly
 	m.onEventTagsResolved(wpOpen(wpTag2, base.Add(10*time.Minute), "/tmp/a"))
-	assert.Len(t, *anomalies, 1, "the cooldown of %s isn't the cooldown of %s", wpTag1, wpTag2)
+	assert.Len(t, *anomalies, 2, "the activity is new for %s", wpTag2)
+	// 7.4 sees it again within its own cooldown
+	m.onEventTagsResolved(wpOpen(wpTag2, base.Add(10*time.Minute+30*time.Second), "/tmp/a"))
+	assert.Len(t, *anomalies, 2, "%s is within its cooldown", wpTag2)
 
 	// 7.2 sees it again after its cooldown: the anomaly is sent again
 	m.onEventTagsResolved(wpOpen(wpTag1, base.Add(20*time.Minute), "/tmp/a"))
-	assert.Len(t, *anomalies, 2, "the cooldown of %s expired", wpTag1)
+	assert.Len(t, *anomalies, 3, "the cooldown of %s expired", wpTag1)
 
 	// the dumps carry the last anomaly sent of their own tag
 	m.persistAllProfiles()
@@ -932,8 +965,8 @@ func TestWorkloadProfile_AnomalyCooldownPerTag(t *testing.T) {
 	})
 	assert.Equal(t, uint64(base.Add(20*time.Minute).UnixNano()), sent1)
 	assert.Equal(t, uint64(base.Add(20*time.Minute).UnixNano()), tagSent1, "the seen entry of %s carries its last anomaly sent", wpTag1)
-	assert.Zero(t, sent2, "no anomaly was sent for %s", wpTag2)
-	assert.Zero(t, tagSent2, "no anomaly was sent for %s", wpTag2)
+	assert.Equal(t, uint64(base.Add(10*time.Minute).UnixNano()), sent2, "the dump of %s carries its own last anomaly sent", wpTag2)
+	assert.Equal(t, uint64(base.Add(10*time.Minute).UnixNano()), tagSent2, "the seen entry of %s carries its last anomaly sent", wpTag2)
 }
 
 // --- What we send to the backend ---
