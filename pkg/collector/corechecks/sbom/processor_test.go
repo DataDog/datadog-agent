@@ -8,6 +8,7 @@
 package sbom
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,7 @@ import (
 	sbomscanner "github.com/DataDog/datadog-agent/pkg/sbom/scanner"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
@@ -1421,6 +1423,34 @@ func TestHostSBOMForFlare(t *testing.T) {
 	require.NotNil(t, released)
 	got, _ = flare(t)
 	assert.Equal(t, asJSON(t, released), got)
+}
+
+// TestSendBatchNamesEntitiesThatFailToEncode checks that the error of a batch
+// that fails to encode names the SBOMs it drops.
+func TestSendBatchNamesEntitiesThatFailToEncode(t *testing.T) {
+	var logs bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndFullFormat(&logs, pkglog.ErrorLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, pkglog.ErrorStr)
+	t.Cleanup(func() {
+		pkglog.SetupLogger(pkglog.Default(), pkglog.DebugStr)
+		logger.Close()
+	})
+	sender := mocksender.NewMockSender(t, "")
+	sender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+
+	entities := []*model.SBOMEntity{
+		{Type: model.SBOMSourceType_HOST_FILE_SYSTEM, Id: "host", Status: model.SBOMStatus_SUCCESS, Sbom: &model.SBOMEntity_Cyclonedx{Cyclonedx: &cyclonedx_v1_4.Bom{Components: shellPackages()}}},
+		{Type: model.SBOMSourceType_CONTAINER_IMAGE_LAYERS, Id: "image@sha256:1", Status: model.SBOMStatus_FAILED, Sbom: &model.SBOMEntity_Error{Error: "image scan failed"}},
+	}
+	// Protobuf refuses the batch for the invalid UTF-8 of its environment.
+	env := "caf\xe9"
+	_, cause := proto.Marshal(&model.SBOMPayload{Version: 1, Host: "host", Source: &sourceAgent, Entities: entities, DdEnv: &env})
+	require.Error(t, cause)
+
+	sendBatch(sender, "host", env, entities)
+	sender.AssertNotCalled(t, "EventPlatformEvent", mock.Anything, mock.Anything)
+	assert.Contains(t, logs.String(), "Unable to encode an SBOM payload: "+cause.Error()+", dropping the SBOMs of host_file_system host, container_image_layers image@sha256:1")
 }
 
 // TestProcessProcfsScanGoesOutInFull checks that a container scan listing the
