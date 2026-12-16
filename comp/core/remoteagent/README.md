@@ -9,7 +9,7 @@ The Remote Agent currently supports these services:
 - **FlareProvider**: provides flare files inserted in the flare archive  
 - **TelemetryProvider**: provides telemetry data aggregated to the Core Agent telemetry component
 - **RemoteCommandProvider**: lists diagnostic commands and streams their output and exit status
-- **Health Provider** (`datadog.remoteagent.health.v1.Provider`): returns the process's active Agent Health issue reports; RaR pulls them, builds Core templates, and reports host-scoped issues to the health store
+- **Health Provider** (`datadog.remoteagent.health.v1.Provider`): returns the process's active Agent Health issue reports; RaR transports on-demand queries, while health platform's `remotehealth` component polls, builds Core templates, reports host-scoped issues, and owns their IDs
 
 More services will be added in the future. Feel free to reach out to us (Agent-runtimes team) if you need any specific service.
 

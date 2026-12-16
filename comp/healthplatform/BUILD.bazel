@@ -31,6 +31,8 @@ go_library(
         "//comp/healthplatform/issues/invalidsysprobeconfig",
         "//comp/healthplatform/issues/missedbytes",
         "//comp/healthplatform/issues/rofspermissions",
+        "//comp/healthplatform/remotehealth/def",
+        "//comp/healthplatform/remotehealth/fx",
         "//comp/healthplatform/runner/def",
         "//comp/healthplatform/runner/fx",
         "//comp/healthplatform/scheduler/def",
