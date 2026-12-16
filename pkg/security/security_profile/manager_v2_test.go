@@ -46,6 +46,7 @@ import (
 	mtdt "github.com/DataDog/datadog-agent/pkg/security/security_profile/activity_tree/metadata"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
+	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
 	"github.com/DataDog/datadog-agent/pkg/util/ktime"
 )
 
@@ -183,6 +184,7 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		m.sampleRefreshReceived = atomic.NewUint64(0)
 		m.sampleRefreshHits = atomic.NewUint64(0)
 		m.sampleRefreshMisses = atomic.NewUint64(0)
+		m.agentOpensSkipped = atomic.NewUint64(0)
 		m.tagResolutionEventsDropped = atomic.NewUint64(0)
 		m.tagResolutionCgroupsExpired = atomic.NewUint64(0)
 		m.tagResolutionCappedCgroup = atomic.NewUint64(0)
@@ -762,6 +764,7 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 		sampleRefreshReceived:     atomic.NewUint64(0),
 		sampleRefreshHits:         atomic.NewUint64(0),
 		sampleRefreshMisses:       atomic.NewUint64(0),
+		agentOpensSkipped:         atomic.NewUint64(0),
 		cleanupProfilesRemoved:    atomic.NewUint64(0),
 		imageExcluder:             imgExcluder,
 		sendAnomalyDetection: func(event *model.Event) {
@@ -1607,6 +1610,64 @@ func TestManagerV2_ProcessEvent_capsPendingEventsPerCgroup(t *testing.T) {
 	assert.EqualValues(t, maxPendingPerCgroup+1, m.queueSize.Load())
 	assert.EqualValues(t, 10, m.tagResolutionCappedCgroup.Load())
 	assert.Zero(t, m.tagResolutionCappedTotal.Load())
+}
+
+// TestManagerV2_ProcessEvent_skipsAgentOpens checks that the opens that the scanners of the Agent
+// make in its own pod or container, and that reach system-probe only for profiling, stay out of
+// the profiles, while the opens that rules approve, their other events, and the opens of a binary
+// at the path of the Agent in another container still reach them.
+func TestManagerV2_ProcessEvent_skipsAgentOpens(t *testing.T) {
+	agentPath := filepath.Join(defaultpaths.GetInstallPath(), "bin/agent/agent")
+	atAgentPath := func(event *model.Event) *model.Event {
+		event.ProcessContext.Process.FileEvent.PathnameStr = agentPath
+		return event
+	}
+	sampled := func(event *model.Event) *model.Event {
+		event.Open.SampleCookie = 1
+		event.Flags |= model.EventFlagsSavedByAD
+		return event
+	}
+
+	m := newTagResolutionTestManagerV2(t, 4, 100)
+	agentOpen := sampled(atAgentPath(newUntaggedTestEventV2(0)))
+	m.agentWorkload = newAgentWorkload("", agentOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentOpen)
+	m.ProcessEvent(sampled(newUntaggedTestEventV2(1)))
+	m.ProcessEvent(sampled(atAgentPath(newUntaggedTestEventV2(2))))
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1))
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(2))
+	assert.EqualValues(t, 1, m.agentOpensSkipped.Load())
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	m.agentWorkload = newAgentWorkload(agentPodUID, "")
+	for i, pod := range []string{agentPodUID, "0d1e2f3a-4b5c-6d7e-8f90-a1b2c3d4e5f6"} {
+		event := sampled(atAgentPath(newUntaggedTestEventV2(i)))
+		event.ProcessContext.Process.ContainerContext.PodUID = pod
+		m.ProcessEvent(event)
+	}
+
+	assert.NotContains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "a sampled open of the agent in its pod")
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(1), "a sampled open at the path of the agent in another pod")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	approvedOpen := atAgentPath(newUntaggedTestEventV2(0))
+	m.agentWorkload = newAgentWorkload("", approvedOpen.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(approvedOpen)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an open that a rule approved stays in the profile")
+
+	m = newTagResolutionTestManagerV2(t, 4, 100)
+	agentExec := newTestEventV2(model.ExecEventType, "v1", "new")
+	agentExec.ProcessContext.Process.ContainerContext.ContainerID = containerutils.FindContainerID(untaggedTestCGroupID(0))
+	agentExec.ProcessContext.Process.ContainerContext.Tags = nil
+	agentExec.ProcessContext.Process.CGroup.CGroupID = untaggedTestCGroupID(0)
+	agentExec = sampled(atAgentPath(agentExec))
+	m.agentWorkload = newAgentWorkload("", agentExec.ProcessContext.Process.ContainerContext.ContainerID)
+	m.ProcessEvent(agentExec)
+
+	assert.Contains(t, m.profilePendingEvents, untaggedTestCGroupID(0), "an exec of the agent stays in its profile")
 }
 
 func TestManagerV2_ProcessEvent_capsPendingEventsTotal(t *testing.T) {

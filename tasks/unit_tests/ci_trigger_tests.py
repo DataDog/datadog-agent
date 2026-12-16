@@ -1234,9 +1234,9 @@ CHANGED_PIPELINE = {
     ".gitlab-ci.yml": """
 variables:
   COMPARE_TO_BRANCH: main
-  DISABLE_PRE_MERGE_TESTS_AGENT: "true"
+  DDCI_DISABLE_PRE_MERGE_TESTS_AGENT: "true"
 .on_process:
-  - if: $DISABLE_PRE_MERGE_TESTS_AGENT == "true"
+  - if: $DDCI_DISABLE_PRE_MERGE_TESTS_AGENT == "true"
     when: manual
   - changes:
       paths: [pkg/process/**/*]
@@ -1285,7 +1285,7 @@ class TestChanged(unittest.TestCase):
 
     def test_pr_variables(self):
         variables = pr_pipeline_variables(branch="b", base_branch="other", commit_message="m")
-        self.assertEqual(variables["DISABLE_PRE_MERGE_TESTS_AGENT"], "false")
+        self.assertEqual(variables["DDCI_DISABLE_PRE_MERGE_TESTS_AGENT"], "false")
         self.assertEqual(variables["GIT_BASE_BRANCH"], "other")
         self.assertEqual(variables["CI_PIPELINE_SOURCE"], "push")
 

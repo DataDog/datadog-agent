@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	X_pad             [2]uint8
 	Tls_client_random uint32
 	Cert_id           uint64
 	Peer_cert_id      uint64
@@ -83,6 +82,7 @@ type Telemetry struct {
 	Tls_hello_extension_limit        uint64
 	Tls_hello_malformed              uint64
 	Tls_alert_before_server_hello    uint64
+	Tls_alert_after_server_hello     uint64
 	Tls_hello_continued              uint64
 	Tls_cert_info_update_failed      uint64
 	Tls_cert_handshake_update_failed uint64
@@ -111,10 +111,11 @@ type ProtocolStack struct {
 	Flags       uint8
 }
 type ProtocolStackWrapper struct {
-	Updated        uint64
-	Stack          ProtocolStack
-	Upgrade_budget uint8
-	Pad_cgo_0      [3]byte
+	Updated         uint64
+	Stack           ProtocolStack
+	Upgrade_budget  uint8
+	Encrypted_sides uint8
+	Pad_cgo_0       [2]byte
 }
 type TLSTags struct {
 	Chosen_version     uint16
@@ -122,12 +123,15 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated   uint64
-	Random    uint32
-	Info      TLSTags
-	Pad_cgo_0 [4]byte
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Encrypted_sides uint8
+	Pad_cgo_0       [1]byte
 }
 type QUICFlowBudget struct {
 	Updated        uint64
