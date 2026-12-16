@@ -608,7 +608,7 @@ def create_rc(ctx, release_branch, patch_version=False, upstream="origin"):
         channel = 'agent-release-sync'
         if major_version == 6:
             channel = 'agent-ci-on-call'
-            message += "\nCan you please merge this PR and trigger a build pipeline according to <https://datadoghq.atlassian.net/wiki/x/cgEaCgE|this document>?"
+            message += "\nThis PR should be auto-merged and trigger a build pipeline."
         post_message(ctx, channel, message)
 
 
