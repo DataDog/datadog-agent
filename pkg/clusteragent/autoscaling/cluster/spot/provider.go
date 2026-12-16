@@ -52,7 +52,7 @@ func StartSpotScheduling(ctx context.Context, clusterID string, wlm workloadmeta
 		return tags
 	}
 
-	eventBroadcaster := record.NewBroadcaster()
+	eventBroadcaster := record.NewBroadcaster(record.WithContext(ctx))
 	eventBroadcaster.StartRecordingToSink(&v1core.EventSinkImpl{Interface: apiCl.Cl.CoreV1().Events("")})
 	eventRecorder := newSpotEventRecorder(eventBroadcaster.NewRecorder(scheme.Scheme, corev1.EventSource{Component: cluster.EventSourceComponent}))
 

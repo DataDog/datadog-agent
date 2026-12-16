@@ -132,6 +132,7 @@ build_tags = {
         "cws-instrumentation": CWS_INSTRUMENTATION_TAGS.union(FIPS_TAGS),
         "sbomgen": SBOMGEN_TAGS.union(FIPS_TAGS),
         "installer": INSTALLER_TAGS.union(FIPS_TAGS),
+        "loader": LOADER_TAGS.union(FIPS_TAGS),
         "privateactionrunner": PRIVATEACTIONRUNNER_TAGS.union(FIPS_TAGS),
         "secret-generic-connector": SECRET_GENERIC_CONNECTOR_TAGS.union(FIPS_TAGS),
         # Test setups

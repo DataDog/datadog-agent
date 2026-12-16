@@ -1,5 +1,19 @@
+load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup", "pkg_mklink")
+
 filegroup(
     name = "dependency_wheels",
     srcs = [{wheel_srcs}],
+    visibility = ["//visibility:public"],
+)
+
+exports_files(
+    ["duplicate_libs.json"],
+    visibility = ["//visibility:public"],
+)
+
+{duplicate_lib_links}
+pkg_filegroup(
+    name = "duplicate_lib_links",
+    srcs = [{duplicate_lib_link_labels}],
     visibility = ["//visibility:public"],
 )

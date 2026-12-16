@@ -7,6 +7,7 @@ package workloadmetaimpl
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	wmdef "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -16,12 +17,15 @@ import (
 // completenessTracker determines whether entities are "complete", meaning all
 // expected collectors have reported data for them. It owns the mapping of
 // entity kinds to the sources that are expected to report data for them.
-//
-// TODO: For now, the expected sources map is static and not updated when a
-// collector permanently fails. A permanent failure means entities waiting on
-// that source will never be considered complete.
 type completenessTracker struct {
+	mu              sync.RWMutex
 	expectedSources map[wmdef.Kind][]wmdef.Source
+}
+
+// collectorSources maps collector IDs to the source only that collector
+// reports. When the collector will not run, its source stops being expected.
+var collectorSources = map[string]wmdef.Source{
+	"kube_metadata": wmdef.SourceClusterOrchestrator,
 }
 
 // newCompletenessTracker creates a completenessTracker with expected sources
@@ -40,6 +44,9 @@ func newCompletenessTracker(agentType wmdef.AgentType, cfg config.Component) *co
 // are defined for the entity kind, it returns true (considered complete by
 // default).
 func (c *completenessTracker) isComplete(kind wmdef.Kind, reportedSources []wmdef.Source) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
 	expectedSources, ok := c.expectedSources[kind]
 	if !ok || len(expectedSources) == 0 {
 		return true
@@ -52,6 +59,22 @@ func (c *completenessTracker) isComplete(kind wmdef.Kind, reportedSources []wmde
 	}
 
 	return true
+}
+
+// removeSource stops expecting the given source and returns the kinds that
+// were expecting it.
+func (c *completenessTracker) removeSource(source wmdef.Source) []wmdef.Kind {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	var kinds []wmdef.Kind
+	for kind, sources := range c.expectedSources {
+		if slices.Contains(sources, source) {
+			c.expectedSources[kind] = slices.DeleteFunc(slices.Clone(sources), func(s wmdef.Source) bool { return s == source })
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // initExpectedSources returns the expected sources map for the detected

@@ -23,6 +23,8 @@ extensions:
     endpoint: "localhost:55679"
   ddflare/user-defined:
   datadog/user-defined:
+    api:
+      site: "datadoghq.com"
   ddprofiling:
     profiler_options:
       env: user-provided

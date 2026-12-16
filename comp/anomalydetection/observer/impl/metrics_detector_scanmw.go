@@ -68,8 +68,7 @@ type ScanMWDetector struct {
 	workspace stableDetectorWorkspace
 
 	// Cache the discovered series list across Detect calls.
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 }
 
 // NewScanMWDetector normalizes and copies configuration once at construction.
@@ -126,8 +125,7 @@ func (d *ScanMWDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // Reset clears all per-series state for replay/reanalysis.
 func (d *ScanMWDetector) Reset() {
 	d.series = make(map[scanmwStateKey]*scanmwSeriesState)
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
 
@@ -141,8 +139,7 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 			delete(d.series, scanmwStateKey{ref: ref, agg: agg})
 		}
 	}
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements Detector. It discovers series, reads segment data,
@@ -152,22 +149,21 @@ func (d *ScanMWDetector) RemoveSeries(refs []observer.SeriesRef) {
 // Iteration pattern is the same as BOCPD (metrics_detector_bocpd.go Detect loop)
 // and ScanWelch — consider dedup if more scan-based detectors are added.
 func (d *ScanMWDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if d.cachedRefs == nil || gen != d.cachedGen {
-		d.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), d.cachedRefs)
-		d.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.cachedRefs, dataTime)
+	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range d.cachedRefs {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
 		for _, agg := range aggregations[:numAggregations] {
+			if !d.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -323,6 +319,24 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	deviation := math.Abs(postMedian-preMedian) / denom
 	if deviation < d.config.MinDeviationMAD {
 		return observer.Anomaly{}, 0, false
+	}
+
+	// Refine the changepoint boundary with capped CUSUM.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
 	}
 
 	changePtTime := points[bestK].Timestamp

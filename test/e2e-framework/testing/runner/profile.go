@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/DataDog/datadog-agent/test/e2e-framework/pulumi/home"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/runner/parameters"
 )
 
@@ -37,9 +38,8 @@ const (
 )
 
 var (
-	defaultWorkspaceRootFolder = path.Join(os.TempDir(), "pulumi-workspace")
-	runProfile                 Profile
-	initProfile                sync.Once
+	runProfile  Profile
+	initProfile sync.Once
 )
 
 // Profile interface defines functions required by a profile
@@ -82,7 +82,7 @@ func newProfile(projectName string, environments []string, store parameters.Stor
 		projectName:             projectName,
 		environments:            environments,
 		store:                   store,
-		workspaceRootFolder:     defaultWorkspaceRootFolder,
+		workspaceRootFolder:     path.Join(os.TempDir(), "pulumi-workspace"),
 		defaultOutputRootFolder: defaultOutputRoot,
 	}
 
@@ -201,6 +201,9 @@ func (p baseProfile) CreateOutputSubDir(subdirectory string) (string, error) {
 // GetProfile return a profile initialising it at first call
 func GetProfile() Profile {
 	initProfile.Do(func() {
+		if err := home.SetTestEnv(); err != nil {
+			panic(err)
+		}
 		var profileFunc = NewLocalProfile
 		isCI, _ := strconv.ParseBool(os.Getenv("CI"))
 		if isCI || strings.ToLower(os.Getenv(strings.ToUpper(EnvPrefix+string(parameters.Profile)))) == "ci" {

@@ -145,7 +145,6 @@ new-e2e-containers-benchmarkeks-init:
   extends: .new_e2e_template
   timeout: 1h 05m
   needs:
-    - go_e2e_deps
     - !reference [.needs_fakeintake_publish]
     # Not to create a cluster when there is no baseline (e.g. on a branch too old), and to start after it
     - new-e2e-containers-benchmarkeks-baseline
@@ -163,7 +162,6 @@ new-e2e-containers-benchmarkeks-init:
     GIT_DEPTH: 1 # Overrides .new_e2e_template: this job does not pass --impacted
     DYNAMIC_TESTS_FLAG: "" # Never skipped by the test selection
     SHOULD_RUN_IN_FLAKES_FINDER: "false"
-    PRE_BUILT_BINARIES_FLAG: ""
     # Same as new-e2e-containers-eks-init.
     KUBERNETES_MEMORY_REQUEST: 24Gi
     KUBERNETES_MEMORY_LIMIT: 24Gi

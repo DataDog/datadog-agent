@@ -27,6 +27,7 @@ import (
 
 	admicommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/common"
 	mutatecommon "github.com/DataDog/datadog-agent/pkg/clusteragent/admission/mutate/common"
+	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 )
 
 func TestAdmissionRequestTracing(t *testing.T) {
@@ -65,10 +66,15 @@ func TestAdmissionRequestTracing(t *testing.T) {
 			body := tt.body
 			if tt.version != "" {
 				object := `{"metadata":{"name":"sensitive-pod","annotations":{"secret":"sensitive-annotation"}},"spec":{"containers":[]}}`
+				probeFields := ""
 				if tt.probe {
+					mockConfig := configmock.New(t)
+					mockConfig.SetInTest("admission_controller.probe.enabled", true)
+					mockConfig.SetInTest("kube_resources_namespace", "sensitive-namespace")
 					object = `{"metadata":{"labels":{"` + admicommon.ProbeLabelKey + `":"true"}}}`
+					probeFields = `"kind":{"group":"","version":"v1","kind":"ConfigMap"},"operation":"CREATE","dryRun":true,`
 				}
-				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"sensitive-uid","namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, tt.version, object)
+				body = fmt.Sprintf(`{"apiVersion":"admission.k8s.io/%s","kind":"AdmissionReview","request":{"uid":"sensitive-uid",%s"namespace":"sensitive-namespace","userInfo":{"username":"sensitive-user"},"object":%s}}`, tt.version, probeFields, object)
 			}
 			method := tt.method
 			if method == "" {

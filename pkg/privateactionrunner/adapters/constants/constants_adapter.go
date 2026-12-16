@@ -16,6 +16,11 @@ const (
 	// NOT intended for customer use.
 	InternalEnableTelemetryEnvVar = "DD_INTERNAL_PAR_ENABLE_TELEMETRY"
 
+	// InternalDrainTimeoutSecondsEnvVar is an internal-only env var for tests.
+	// It lowers how long in-flight actions may run once PAR stops. Shared with par-control.
+	// NOT intended for customer use.
+	InternalDrainTimeoutSecondsEnvVar = "DD_INTERNAL_PAR_DRAIN_TIMEOUT_SECONDS"
+
 	JwtHeaderName           = "X-Datadog-OnPrem-JWT"
 	ModeHeaderName          = "X-Datadog-OnPrem-Modes"
 	VersionHeaderName       = "X-Datadog-OnPrem-Version"

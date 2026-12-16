@@ -15,7 +15,7 @@ import (
 const (
 	databricksAgentVersion          = "7.84.6-1"
 	databricksApmInjectVersion      = "0.71.2"
-	databricksApmLibraryJavaVersion = "1.68.1"
+	databricksApmLibraryJavaVersion = "1.70.0"
 )
 
 type installScriptDatabricksSuite struct {
@@ -33,6 +33,7 @@ func testDatabricksScript(os e2eos.Descriptor, arch e2eos.Architecture) installe
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
+	defer s.Purge()
 	s.RunInstallScript(s.url)
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion
@@ -43,6 +44,7 @@ func (s *installScriptDatabricksSuite) TestDatabricksWorkerInstallScript() {
 }
 
 func (s *installScriptDatabricksSuite) TestDatabricksDriverInstallScript() {
+	defer s.Purge()
 	s.RunInstallScript(s.url, "DB_IS_DRIVER=TRUE")
 	state := s.host.State()
 	agentPath := "/opt/datadog-packages/datadog-agent/" + databricksAgentVersion

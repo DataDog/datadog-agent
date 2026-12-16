@@ -17,8 +17,8 @@ condition_config_none:
   - path: /etc/datadog-agent/datadog.yaml
     keys:
       - fips.enabled
-# par-control drains for at most 170 seconds, including terminal publication.
-stop_timeout: 180
+# par-control drains for 60s, then gets 5s to publish interrupted results.
+stop_timeout: 70
 restart: on-failure
 restart_sec: 2
 start_limit_interval_sec: 10

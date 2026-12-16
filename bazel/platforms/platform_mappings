@@ -1,0 +1,12 @@
+# Maps default --cpu values (when --platforms is unset) to our named platforms so
+# --experimental_platform_in_output_dir uses e.g. linux_x86_64-fastbuild instead of
+# k8-fastbuild when --host_platform=@host_platform//:host resolves through an alias.
+# Without this, local Linux x86_64 builds and --config=rbe would still diverge on
+# target output paths (k8-fastbuild vs linux_x86_64-fastbuild) and miss remote cache.
+#
+# TODO(agent-build): Add entries for other platforms (e.g. --cpu=aarch64 -> //bazel/platforms:linux_arm64,
+# macOS, Windows) once we start working on RBE for them, matching //bazel/platforms:host_platform.bzl.
+
+flags:
+  --cpu=k8
+    //bazel/platforms:linux_x86_64

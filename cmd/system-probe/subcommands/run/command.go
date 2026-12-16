@@ -9,6 +9,7 @@ package run
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"net/http"
 	_ "net/http/pprof" // activate pprof profiling
@@ -387,8 +388,9 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 	setupInternalProfiling(settings, deps.SysprobeConfig, configPrefix, deps.Log)
 
 	if isValidPort(cfg.DebugPort) {
+		var telemetryHandler http.Handler
 		if cfg.TelemetryEnabled {
-			http.Handle("/telemetry", deps.Telemetry.Handler())
+			telemetryHandler = deps.Telemetry.Handler()
 			deps.Telemetry.RegisterCollector(ebpftelemetry.NewDebugFsStatCollector())
 			if pc := ebpftelemetry.NewPerfUsageCollector(); pc != nil {
 				deps.Telemetry.RegisterCollector(pc)
@@ -401,10 +403,7 @@ func startSystemProbe(rcclient rcclient.Component, settings settings.Component, 
 			}
 		}
 		go func() {
-			common.ExpvarServer = &http.Server{
-				Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.DebugPort),
-				Handler: http.DefaultServeMux,
-			}
+			common.ExpvarServer = newDebugPortServer(cfg.DebugPort, telemetryHandler)
 			if err := common.ExpvarServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				deps.Log.Errorf("error creating expvar server on %v: %v", common.ExpvarServer.Addr, err)
 			}
@@ -452,6 +451,20 @@ func setupInternalProfiling(settings settings.Component, cfg model.Reader, confi
 		if err != nil {
 			log.Errorf("Error starting profiler: %v", err)
 		}
+	}
+}
+
+// newDebugPortServer keeps profiling endpoints off the loopback debug port; they stay on the
+// permission-restricted system-probe socket.
+func newDebugPortServer(port int, telemetryHandler http.Handler) *http.Server {
+	mux := http.NewServeMux()
+	mux.Handle("GET /debug/vars", expvar.Handler())
+	if telemetryHandler != nil {
+		mux.Handle("/telemetry", telemetryHandler)
+	}
+	return &http.Server{
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
+		Handler: mux,
 	}
 }
 

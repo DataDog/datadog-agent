@@ -1,0 +1,33 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+XZ_VERSION = "5.8.4"
+
+XZ_URL = "https://github.com/tukaani-project/xz/releases/download/v{0}/xz-{0}.tar.gz".format(XZ_VERSION)
+
+# Read by xz.BUILD.bazel (package_metadata purl, packaged library version).
+constants_repo(
+    name = "xz_constants",
+    items = {
+        "URL": XZ_URL,
+        "VERSION": XZ_VERSION,
+    },
+)
+
+http_archive(
+    name = "xz",
+    build_file = "//deps/xz:xz.BUILD.bazel",
+    files = {
+        "config.lzma-linux-arm64.h": "//deps/xz:config.lzma-linux-arm64.h",
+        "config.lzma-linux-x86_64.h": "//deps/xz:config.lzma-linux-x86_64.h",
+        "config.lzma-osx-arm64.h": "//deps/xz:config.lzma-osx-arm64.h",
+        "config.lzma-osx-x86_64.h": "//deps/xz:config.lzma-osx-x86_64.h",
+        "config.lzma-windows.h": "//deps/xz:config.lzma-windows.h",
+    },
+    sha256 = "0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9",
+    strip_prefix = "xz-{}".format(XZ_VERSION),
+    urls = [
+        XZ_URL,
+    ],
+)
