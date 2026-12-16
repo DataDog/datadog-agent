@@ -424,7 +424,6 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 	if p.ActivityTree != nil {
 		p.ActivityTree.SyncLastSeen()
 	}
-	syscallsByImageTagID := p.syscallsByImageTagIDLocked()
 
 	var errs error
 	dumps := make([]ImageTagDump, 0, len(imageTags))
@@ -432,9 +431,9 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 		var data *bytes.Buffer
 		var err error
 		if format == config.Protobuf {
-			data, err = p.encodeSecDumpProtobufForImageTagLocked(imageTag, syscallsByImageTagID)
+			data, err = p.encodeSecDumpProtobufForImageTagLocked(imageTag)
 		} else {
-			data, err = encodeSecurityProfileProto(profileToSecurityProfileProtoForImageTag(p, imageTag, syscallsByImageTagID))
+			data, err = encodeSecurityProfileProto(profileToSecurityProfileProtoForImageTag(p, imageTag))
 		}
 		if err != nil {
 			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))

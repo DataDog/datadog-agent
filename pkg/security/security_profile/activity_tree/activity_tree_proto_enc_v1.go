@@ -43,12 +43,8 @@ func (at *ActivityTree) imageTagEncoder(imageTag string) func(id uint64) string 
 	}
 }
 
-// keepNode reports whether a node is part of an encoding: it holds one of the image tags of the encoding, or no
-// image tag at all, like the nodes of a profile persisted before they were tagged.
+// keepNode reports whether a node is part of an encoding: it holds one of the image tags of the encoding.
 func keepNode(nb *NodeBase, tagIDToImageTag func(id uint64) string) bool {
-	if nb.SeenIsEmpty() {
-		return true
-	}
 	for _, entry := range nb.seen {
 		if tagIDToImageTag(entry.id) != "" {
 			return true
