@@ -333,6 +333,7 @@ func TestInfoHandler(t *testing.T) {
 		"span_meta_structs":         nil,
 		"long_running_spans":        nil,
 		"span_events":               nil,
+		"v1_chunk_env_version":      nil,
 		"evp_proxy_allowed_headers": nil,
 		"peer_tags":                 nil,
 		"span_kinds_stats_computed": nil,
@@ -418,6 +419,8 @@ func TestInfoHandler(t *testing.T) {
 	var m map[string]any
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&m))
 	assert.NoError(t, ensureKeys(expectedKeys, m, ""))
+	// Tracers enable per-chunk env/version in v1 payloads based on this capability.
+	assert.Equal(t, true, m["v1_chunk_env_version"])
 	obfuscation := m["config"].(map[string]any)["obfuscation"].(map[string]any)
 	assert.Equal(t, []any{map[string]any{"name": "a", "pattern": "*", "repl": "b"}}, obfuscation["tag_replace_rules"])
 	assert.Equal(t, map[string]any{
