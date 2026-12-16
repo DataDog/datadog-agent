@@ -18,6 +18,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/dogstatsd/listeners"
 	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/metrics/event"
+	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
 )
 
 // Run through all of the major metric types and verify both the default and the timestamped flows
@@ -223,6 +224,28 @@ func TestHistToDist(t *testing.T) {
 	test2 := defaultMetric().withName("dist.daemon").withType(metrics.DistributionType)
 
 	runTestMetrics(t, deps, input, []*tMetricSample{test1, test2}, []*tMetricSample{})
+}
+
+func TestHistToDistFilterList(t *testing.T) {
+	cfg := make(map[string]interface{})
+	cfg["dogstatsd_port"] = listeners.RandomPortName
+	cfg["histogram_copy_to_distribution"] = true
+	cfg["histogram_copy_to_distribution_prefix"] = "dist."
+	deps := fulfillDepsWithConfigOverride(t, cfg)
+
+	s := deps.Server.(*dsdServer)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+
+	filter := metricname.NewMatcher([]string{"dist.daemon"}, false)
+	var b batcherMock
+	input := []byte("daemon:666|h|#sometag1:somevalue1,sometag2:somevalue2")
+	s.parsePackets(&b, parser, genTestPackets(input), metrics.MetricSampleBatch{}, &filter)
+
+	// The histogram itself passes through to the time sampler, while the copied
+	// distribution is blocked by the listener filter.
+	require.Len(t, b.samples, 1)
+	assert.Equal(t, "daemon", b.samples[0].Name)
+	assert.Equal(t, metrics.HistogramType, b.samples[0].Mtype)
 }
 
 func TestExtraTags(t *testing.T) {
