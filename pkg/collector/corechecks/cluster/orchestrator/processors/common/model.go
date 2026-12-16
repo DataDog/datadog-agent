@@ -9,20 +9,12 @@ package common
 
 import (
 	"fmt"
-	"strings"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	model "github.com/DataDog/agent-payload/v5/process"
-	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
-	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
-	taggerutils "github.com/DataDog/datadog-agent/comp/core/tagger/utils"
-	wmutil "github.com/DataDog/datadog-agent/comp/core/workloadmeta/collectors/util"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/redact"
-	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // ModelSpec describes how to build the structured metadata of a typed resource.
@@ -72,27 +64,9 @@ func (h *ModelHandlers[P, M]) ExtractResource(ctx processors.ProcessorContext, r
 
 // EnrichModel adds the resource's tagger tags and any derived tags to its model.
 func (h *ModelHandlers[P, M]) EnrichModel(ctx processors.ProcessorContext, resource, resourceModel interface{}) (skip bool) {
-	r := resource.(P)
-	entity := taggercommon.BuildTaggerEntityID(wmutil.KubernetesObjectEntityID(ctx.GetCollectorGroup(), ctx.GetKind(),
-		ctx.GetCollectorName(), r.GetNamespace(), r.GetName(), string(r.GetUID())))
-	taggerTags, err := h.tagger.Tag(entity, taggertypes.HighCardinality)
-	if err != nil {
-		log.Debugf("Could not retrieve tags for %s %s: %s", strings.ToLower(ctx.GetKind()), objectRef(r), err)
-		return
-	}
-
 	tags := h.spec.Tags(resourceModel.(M))
-	*tags = append(*tags, taggerTags...)
-	*tags = taggerutils.AppendUniqueTags(*tags, processors.GetAutoscalerTags(h.tagger, r)...)
+	*tags = processors.AppendObjectTags(h.tagger, ctx, resource.(P), *tags)
 	return
-}
-
-// objectRef returns namespace/name for a namespaced resource and name for a cluster-scoped one.
-func objectRef(r metav1.Object) string {
-	if namespace := r.GetNamespace(); namespace != "" {
-		return namespace + "/" + r.GetName()
-	}
-	return r.GetName()
 }
 
 // AfterMarshalling copies the YAML of the resource into its model.
