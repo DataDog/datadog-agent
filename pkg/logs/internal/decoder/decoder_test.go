@@ -1791,7 +1791,7 @@ func TestBuildSeverityProvider(t *testing.T) {
 	src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
 	lvl, ok = provider()
 	require.True(t, ok)
-	assert.Equal(t, severityeventsdef.SeverityHigh, lvl)
+	assert.Equal(t, severityeventsdef.SeverityMedium, lvl)
 }
 
 func TestBuildLineHandlerScopedSeverityIsolation(t *testing.T) {
@@ -1982,7 +1982,7 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 		assert.Empty(t, *released)
 	})
 
-	t.Run("buildSeverityProvider keeps initial scope after ReplaceSource", func(t *testing.T) {
+	t.Run("buildSeverityProvider follows ReplaceSource", func(t *testing.T) {
 		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
 		provider := buildSeverityProvider(src)
 		src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
@@ -1997,7 +1997,78 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 		level, ok := provider()
 		assert.True(t, ok)
 		assert.Equal(t, severityeventsdef.SeverityMedium, level)
-		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("checkout")}, lookedUp)
+		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("billing")}, lookedUp)
+	})
+
+	t.Run("ReplaceSource swaps scope lease across opted-in, non-opted-in, allow_services, and lifecycle edges", func(t *testing.T) {
+		acquired, released := setup(t, true)
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", []string{"allowed-svc"}, pkgconfigmodel.SourceAgentRuntime)
+		t.Cleanup(func() {
+			mockConfig.UnsetForSource("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", pkgconfigmodel.SourceAgentRuntime)
+		})
+
+		enabled := true
+		disabled := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		billingKey := severityeventsdef.ScopeKeyForService("billing")
+		allowedKey := severityeventsdef.ScopeKeyForService("allowed-svc")
+
+		makeOptInSource := func(svc string, opt *bool) *sources.LogSource {
+			var ssp *config.SourceSmartSeverityProfilesOptions
+			if opt != nil {
+				ssp = &config.SourceSmartSeverityProfilesOptions{Enabled: opt}
+			}
+			return sources.NewLogSource("app", &config.LogsConfig{
+				Service: svc,
+				ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+					SmartSeverityProfiles: ssp,
+				},
+			})
+		}
+
+		// Replace before Start uses the latest source when Start runs.
+		src := sources.NewReplaceableSource(makeOptInSource("checkout", &enabled))
+		d := NewDecoderWithFraming(src, kubernetes.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		src.Replace(makeOptInSource("billing", &enabled))
+		assert.Empty(t, *acquired)
+
+		d.Start()
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, *acquired)
+		assert.Empty(t, *released)
+
+		// Replace with the same service does not churn the lease.
+		src.Replace(makeOptInSource("billing", &enabled))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, *acquired)
+		assert.Empty(t, *released)
+
+		// Replace to another opted-in service releases the old lease and acquires the new one.
+		src.Replace(makeOptInSource("checkout", &enabled))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey}, *released)
+
+		// Replace to an allow_services service without explicit enabled acquires it.
+		src.Replace(makeOptInSource("allowed-svc", nil))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, *released)
+
+		// Replace to an explicitly disabled or non-opted-in service releases without acquiring.
+		src.Replace(makeOptInSource("unlisted", &disabled))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey}, *released)
+
+		// Replace back to opted-in service re-acquires, then Stop releases it.
+		src.Replace(makeOptInSource("checkout", &enabled))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey, checkoutKey}, *acquired)
+
+		d.Stop()
+		for range d.OutputChan() {
+		}
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey, checkoutKey}, *released)
+
+		// Replace after Stop does not acquire a new lease.
+		src.Replace(makeOptInSource("billing", &enabled))
+		assert.Equal(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey, allowedKey, checkoutKey}, *acquired)
 	})
 
 	t.Run("opt_in_only with enabled=true and empty service skips and does not acquire", func(t *testing.T) {
