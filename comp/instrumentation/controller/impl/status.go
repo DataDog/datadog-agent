@@ -40,7 +40,7 @@ func conditionFromHandlerStatus(status instrumentation.HandlerStatus, generation
 //
 // Every Cluster Agent replica reconciles the CR and calls this, so the write is first-writer-wins
 // per generation rather than leader-only:
-//   - If the cached cr already carries every condition for this generation, nothing is sent.
+//   - If the cached cr already has a status for this generation, nothing is sent.
 //   - Otherwise the CR is fetched from the API server and checked again, because the informer
 //     cache can lag behind another replica's write.
 //   - The write carries the fetched resourceVersion. If another replica wrote in between, it
@@ -51,7 +51,7 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 	}
 
 	generation := cr.Generation
-	if conditionsWritten(cr, statuses, generation) {
+	if statusWritten(cr, generation) {
 		return nil
 	}
 
@@ -73,7 +73,7 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 		if latest.Generation > generation {
 			return nil
 		}
-		if conditionsWritten(latest, statuses, generation) {
+		if statusWritten(latest, generation) {
 			return nil
 		}
 
@@ -102,17 +102,14 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 	})
 }
 
-// conditionsWritten reports whether cr already has a condition for every status type, observed at
-// generation or later.
-func conditionsWritten(cr *datadoghq.DatadogInstrumentation, statuses []instrumentation.HandlerStatus, generation int64) bool {
-	for _, status := range statuses {
-		if status.Type == "" {
-			continue
-		}
-		condition := meta.FindStatusCondition(cr.Status.Conditions, status.Type)
-		if condition == nil || condition.ObservedGeneration < generation {
-			return false
+// statusWritten reports whether cr's status was already written for generation. A replica writes
+// all its conditions in one update stamped with the same generation, so any one condition at that
+// generation (or later) means the status was written.
+func statusWritten(cr *datadoghq.DatadogInstrumentation, generation int64) bool {
+	for _, condition := range cr.Status.Conditions {
+		if condition.ObservedGeneration >= generation {
+			return true
 		}
 	}
-	return true
+	return false
 }

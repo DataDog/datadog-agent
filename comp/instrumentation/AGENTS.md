@@ -132,7 +132,7 @@ blocks: it returns the result the start command caches when it calls
 **Handlers run on every replica**, and every replica attempts the status write. The
 first replica to write a generation's conditions wins; the others skip:
 
-- If the informer's cached CR already has every condition at this generation, no
+- If the informer's cached CR already has a condition at this generation, no
   API call is made.
 - Otherwise the CR is fetched live and checked again (the cache can lag another
   replica's write), then written with that `resourceVersion`. A concurrent write
