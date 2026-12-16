@@ -2469,11 +2469,6 @@
           "version": "v0.1.4"
         },
         {
-          "importpath": "github.com/DataDog/opa",
-          "sha256": "5047c45b3735ac8b0393370e4bbec15871ff4305d8d4a55717c73fc67c86162b",
-          "version": "v0.0.0-20251126100856-d2e1e78e0816"
-        },
-        {
           "importpath": "github.com/opencontainers/go-digest",
           "sha256": "8de0250a4ba6811f7703fbb499ed889672597699f335b12f47d788d1df087b4a",
           "version": "v1.0.0"
@@ -5144,11 +5139,6 @@
           "version": "v1.5.4"
         },
         {
-          "importpath": "github.com/OpenPeeDeeP/depguard/v2",
-          "sha256": "05d28f7305780e449cabd4a8a485d9ea035c0eb4e54cad7bb524c21419b2db13",
-          "version": "v2.2.1"
-        },
-        {
           "importpath": "github.com/aclements/go-moremath",
           "sha256": "a148db942c03ab2f8b077c387f6c0052aa1697c213bda978667ff57c44c42841",
           "version": "v0.0.0-20210112150236-f10218a38794"
@@ -5377,11 +5367,6 @@
           "importpath": "github.com/fzipp/gocyclo",
           "sha256": "69e562298779c9c603eca9af0cd8de2ab4edf3ba94226254332b6f52d0377150",
           "version": "v0.6.0"
-        },
-        {
-          "importpath": "github.com/ghostiam/protogetter",
-          "sha256": "71b2f9edcb10a495bb47f544f2746d57d1740a532a1db5364cb26d8fd3d70267",
-          "version": "v1.0.1"
         },
         {
           "importpath": "github.com/go-critic/go-critic",
