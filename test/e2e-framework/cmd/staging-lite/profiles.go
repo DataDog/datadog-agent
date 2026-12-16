@@ -146,3 +146,13 @@ func flagSet(fs interface{ Visit(func(*flag.Flag)) }, name string) bool {
 	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
 	return set
 }
+
+// deepCopyValues copies a values or DatadogAgent tree of maps, lists and scalars.
+func deepCopyValues(v map[string]any) (map[string]any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	return out, json.Unmarshal(b, &out)
+}

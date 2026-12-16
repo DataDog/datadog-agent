@@ -8,6 +8,7 @@ go_library(
         "churn.go",
         "dddev.go",
         "dddevsetup.go",
+        "experiment.go",
         "help.go",
         "links.go",
         "main.go",
@@ -110,6 +111,7 @@ go_binary(
 dd_agent_go_test(
     name = "staging-lite_test",
     srcs = [
+        "experiment_test.go",
         "main_test.go",
         "nightly_test.go",
         "preflight_test.go",

@@ -169,7 +169,33 @@ staging-lite workload check --name oom dense-node-oom
 ```
 
 The workload keeps the node out of memory: run `workload down` before a `deploy`, whose pods couldn't start
-otherwise, then `workload up` again. `check` looks at the node Agent only: the Operator and the Cluster Agent, which can also be
+otherwise, then `workload up` again.
+
+#### Comparing two Agent configurations
+
+Protecting the node Agent from the OOM killer, with larger memory requests, a priority class or a lower
+`oom_score_adj`, moves the kills onto other pods. `oom-experiment` measures where they go, with no verdict: for a
+baseline and a candidate `DatadogAgent` overlay, it frees the node, deploys that configuration, runs the same mix
+of Guaranteed and Burstable pods for the same window, and counts the OOM kills from the kubelet's restart counts,
+by QoS class, by workload and of the node Agent's containers:
+
+```bash
+staging-lite oom-experiment --name oom --candidate protected.yaml --duration 10m   # baseline: the profile's
+staging-lite oom-experiment --name oom --baseline today.yaml --candidate protected.yaml --guaranteed 25 --burstable 5
+```
+
+The report gives each variant's kills and kills per minute, and the change from the baseline to the candidate.
+Read `mix_differs` before comparing: it tells that fewer pods ran than asked for, e.g. Pending next to an Agent
+that requests more memory, which lowers the pressure; `incomplete_window` tells that the rates cover only the part
+of the window observed.
+The kernel only picks a Guaranteed pod (`oom_score_adj` -997) when no other process of the pods is left above it,
+so their share depends on the mix: run it with the mix of each cluster the change goes to, as `--guaranteed` and
+`--burstable` (30 pods of 1 GiB in all on a t3.2xlarge).
+
+The workload's restarts with a SIGKILL (exit code 137) count as OOM kills, as the kubelet reports some kills of
+a node out of memory that way and the workload has no probe; the node Agent's are reported apart, as
+`other_restarts`, since a liveness probe ends the same way. The control plane shares the VM, so the API server
+can time out while the node is out of memory: the count, from cumulative restart counts, misses nothing. `check` looks at the node Agent only: the Operator and the Cluster Agent, which can also be
 OOM-killed on that node, keep their own resources whatever the node Agent's.
 
 ## Seeing the data in dddev
@@ -253,7 +279,7 @@ returns before its client times out. `--no-flush` keeps what it has (`staging-li
 | `zookeeper` | integrations | ZooKeeper with a client, and the zk check | 8 of 39 |
 | `etcd` | integrations | etcd with a client, and the etcd check on its OpenMetrics endpoint | 8 of 39 |
 | `postgres` | integrations | PostgreSQL with pgbench, and the postgres check with a `pg_monitor` user | 7 of 39, and the third source of staging's log volume |
-| `dense-node-oom` | nodes | 30 Burstable pods on the `dense-node-oom` profile's worker node (it needs that profile), which each hold 32 MiB more than the 1 GiB they request: less than the Agent's containers, which request a few dozen MiB and use a hundred or more. Together they exhaust the VM's memory, and the kernel's OOM killer picks the pods' process furthest above its request. `check` reads the kubelet's container statuses, as the Agent can't report the kill of its own processes: it fails as soon as a node Agent container was OOM-killed or restarted during the check, or a node Agent pod replaced, and passes once workload containers were OOM-killed, and none of the Agent's for two minutes with a ready node Agent on their node. The Agent the profile deploys fails it, as on those nodes; larger memory requests for the Agent's containers (a `--datadog-agent` overlay) make it pass | A full node of staging's dense shared compute clusters, where the OOM killer picks the Agent's containers, whose small memory requests leave them the furthest above theirs |
+| `dense-node-oom` | nodes | 30 pods of 1 GiB on the `dense-node-oom` profile's worker node (it needs that profile): 15 Guaranteed ones (request = limit) holding a little less, and 15 Burstable ones holding 32 MiB more than they request, less than the Agent's containers, which request a few dozen MiB and use a hundred or more. Together they exhaust the VM's memory, and the kernel's OOM killer picks the pods' process furthest above its request. `check` reads the kubelet's container statuses, as the Agent can't report the kill of its own processes: it fails as soon as a node Agent container was OOM-killed or restarted during the check, or a node Agent pod replaced, and passes once workload containers were OOM-killed, and none of the Agent's for two minutes with a ready node Agent on their node. The Agent the profile deploys fails it, as on those nodes; larger memory requests for the Agent's containers (a `--datadog-agent` overlay) make it pass | A full node of staging's dense shared compute clusters, where the OOM killer picks the Agent's containers, whose small memory requests leave them the furthest above theirs |
 
 The staging figures come from the Agents' own telemetry on staging (`datadog.trace_agent.receiver.spans_received`
 by `lang`, `datadog.dogstatsd.client.metrics` by `client` and `client_transport`, and the clusters running each
