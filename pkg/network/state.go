@@ -1258,7 +1258,7 @@ func (ac *aggregateConnection) merge(c *ConnectionStats) {
 
 	ac.ProtocolStack.MergeWith(c.ProtocolStack)
 	ac.TLSTags.MergeWith(c.TLSTags)
-	ac.HandshakeSeenBeforeEviction = ac.HandshakeSeenBeforeEviction || c.HandshakeSeenBeforeEviction
+	ac.HandshakeObserved = ac.HandshakeObserved || c.HandshakeObserved
 
 	if ac.DNSStats == nil {
 		ac.DNSStats = c.DNSStats

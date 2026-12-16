@@ -3,7 +3,7 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
-//go:build linux
+//go:build linux && bpf
 
 package sender
 
@@ -16,21 +16,29 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/DataDog/datadog-agent/pkg/network"
+	"github.com/DataDog/datadog-agent/pkg/network/protocols/http"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 )
 
-// TestNetworkConnectionTagsTLSPreexistingUSMTag checks that direct send tags a connection known as TLS only from a USM
-// library tag when its handshake was not observed, and not when it was.
+// TestNetworkConnectionTagsTLSPreexistingUSMTag checks that direct send tags a connection known as TLS only from the
+// TLS library tag a USM encoder returns when its handshake was not observed, and not when it was.
 func TestNetworkConnectionTagsTLSPreexistingUSMTag(t *testing.T) {
 	p := makeConnections(2)
+	usmData := make(map[http.Key]*http.RequestStats)
 	for i := range p {
 		p[i].Type = network.TCP
-		p[i].StaticTags = tls.ConnTagGo
+		require.Zero(t, p[i].StaticTags)
+		stats := http.NewRequestStats()
+		stats.AddRequest(200, 10, tls.ConnTagGo, nil)
+		usmData[http.NewKey(p[i].Source, p[i].Dest, p[i].SPort, p[i].DPort, []byte("/"), true, http.MethodGet)] = stats
 	}
 	p[1].Monotonic.TCPEstablished = 1
 
 	d := mockDirectSender(t, nil)
-	conns := &network.Connections{BufferedData: network.BufferedData{Conns: p}}
+	conns := &network.Connections{
+		BufferedData: network.BufferedData{Conns: p},
+		USMData:      network.USMProtocolsData{HTTP: usmData},
+	}
 	payloads := slices.Collect(d.batches(conns, 1))
 	require.Len(t, payloads, 1)
 	m, err := model.DecodeMessage(payloads[0])

@@ -708,6 +708,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 	var expired []network.ConnectionStats
 	err = t.ebpfTracer.GetConnections(activeBuffer, func(c *network.ConnectionStats) bool {
 		if t.connectionExpired(c, uint64(latestTime), cachedConntrack) {
+			// connection tracers load the TCP stats, and so TCPEstablished, before calling the filter
 			t.evictedHandshakes.evicted(c)
 			expired = append(expired, *c)
 			if c.Type == network.TCP {
@@ -739,6 +740,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 		t.addProcessInfo(&activeConnections[i])
 		t.evictedHandshakes.mark(&activeConnections[i])
 	}
+	markSharedSockets(activeConnections)
 
 	// get rid of stale process entries in the cache
 	t.processCache.Trim()

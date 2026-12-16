@@ -113,9 +113,13 @@ func (s *TracerSuite) TestTLSPreexisting() {
 	}
 }
 
-// TestTLSResumedAfterEviction checks that a TLS connection whose handshake was observed is not marked as pre-existing
-// when getConnections evicts its stats while it is idle and without a conntrack entry, and they are recreated
-// without TCPEstablished or handshake tags once traffic resumes, nor when it closes.
+// tlsAppDataRecord is a TLS 1.2 application data record, which classifies a connection as TLS without a handshake
+var tlsAppDataRecord = []byte{0x17, 0x03, 0x03, 0x00, 0x05, 'h', 'e', 'l', 'l', 'o'}
+
+// TestTLSResumedAfterEviction checks that a TLS connection whose TCP handshake the tracer observed is not marked as
+// pre-existing when getConnections evicts its stats while it is idle and without a conntrack entry, and they are
+// recreated without TCPEstablished or handshake tags once traffic resumes, nor when it closes. It covers a connection
+// with handshake tags, and one without, whose eviction is recorded from TCPEstablished alone.
 func (s *TracerSuite) TestTLSResumedAfterEviction() {
 	t := s.T()
 	cfg := testConfig()
@@ -125,26 +129,50 @@ func (s *TracerSuite) TestTLSResumedAfterEviction() {
 	// with no conntracker, getConnections finds no conntrack entry for an expired connection and evicts it
 	cfg.EnableConntrack = false
 
-	srv := usmtestutil.NewTLSServerWithSpecificVersion("127.0.0.1:0", func(c net.Conn) {
+	tlsSrv := usmtestutil.NewTLSServerWithSpecificVersion("127.0.0.1:0", func(c net.Conn) {
 		defer c.Close()
 		tracertestutil.SetTestDeadline(c)
 		_, _ = io.Copy(c, c)
 	}, tls.VersionTLS12)
 	done := make(chan struct{})
-	require.NoError(t, srv.Run(done))
+	require.NoError(t, tlsSrv.Run(done))
 	t.Cleanup(func() { close(done) })
+
+	tcpSrv := tracertestutil.NewTCPServer(func(c net.Conn) {
+		defer c.Close()
+		_, _ = io.Copy(c, c)
+	})
+	require.NoError(t, tcpSrv.Run())
+	t.Cleanup(tcpSrv.Shutdown)
 
 	tr := setupTracer(t, cfg)
 
-	c, err := tls.Dial("tcp4", srv.Address(), &tls.Config{
-		MinVersion:             tls.VersionTLS12,
-		MaxVersion:             tls.VersionTLS12,
-		InsecureSkipVerify:     true,
-		SessionTicketsDisabled: true,
+	t.Run("handshake tags", func(t *testing.T) {
+		c, err := tls.Dial("tcp4", tlsSrv.Address(), &tls.Config{
+			MinVersion:             tls.VersionTLS12,
+			MaxVersion:             tls.VersionTLS12,
+			InsecureSkipVerify:     true,
+			SessionTicketsDisabled: true,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		testResumedAfterEviction(t, tr, c, true, func() { echo(t, c, 3) })
 	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = c.Close() })
-	echo(t, c, 3)
+
+	t.Run("established only", func(t *testing.T) {
+		c, err := net.Dial("tcp4", tcpSrv.Address())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		testResumedAfterEviction(t, tr, c, false, func() {
+			for range 3 {
+				echoMessage(t, c, tlsAppDataRecord)
+			}
+		})
+	})
+}
+
+func testResumedAfterEviction(t *testing.T, tr *Tracer, c net.Conn, handshakeTags bool, send func()) {
+	send()
 
 	var key network.ConnectionTuple
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
@@ -153,7 +181,7 @@ func (s *TracerSuite) TestTLSResumedAfterEviction() {
 		stats, ok := findConnection(c.LocalAddr(), c.RemoteAddr(), conns)
 		require.True(ct, ok, "connection not found")
 		require.NotZero(ct, stats.Monotonic.TCPEstablished)
-		require.True(ct, stats.TLSTags.HasHandshakeTags(), "handshake not observed")
+		require.Equal(ct, handshakeTags, stats.TLSTags.HasHandshakeTags(), "handshake tags")
 		require.Equal(ct, protocols.TLS, stats.ProtocolStack.Encryption, "connection not classified as TLS")
 		key = handshakeKey(stats)
 	}, 3*time.Second, 100*time.Millisecond)
@@ -172,7 +200,7 @@ func (s *TracerSuite) TestTLSResumedAfterEviction() {
 	tagsKey := normalizedClassificationKey(c.LocalAddr(), c.RemoteAddr())
 	_ = tagsMap.Delete(unsafe.Pointer(&tagsKey))
 
-	echo(t, c, 3)
+	send()
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		conns, cleanup := getConnections(ct, tr)
 		defer cleanup()
@@ -181,7 +209,7 @@ func (s *TracerSuite) TestTLSResumedAfterEviction() {
 		require.Zero(ct, stats.Monotonic.TCPEstablished, "stats were not recreated")
 		require.False(ct, stats.TLSTags.HasHandshakeTags(), "recreated stats have handshake tags")
 		require.Equal(ct, protocols.TLS, stats.ProtocolStack.Encryption, "resumed connection not classified as TLS")
-		assert.True(ct, stats.HandshakeSeenBeforeEviction, "resumed connection not flagged")
+		assert.True(ct, stats.HandshakeObserved, "resumed connection not flagged")
 		assert.False(ct, stats.IsPreexistingTLS(stats.StaticTags), "resumed connection marked as pre-existing")
 	}, 3*time.Second, 100*time.Millisecond)
 
@@ -193,7 +221,7 @@ func (s *TracerSuite) TestTLSResumedAfterEviction() {
 		stats, ok := findConnection(laddr, raddr, conns)
 		require.True(ct, ok, "closed connection not found")
 		require.True(ct, stats.IsClosed, "connection not closed yet")
-		assert.True(ct, stats.HandshakeSeenBeforeEviction, "closed connection not flagged")
+		assert.True(ct, stats.HandshakeObserved, "closed connection not flagged")
 		assert.False(ct, stats.IsPreexistingTLS(stats.StaticTags), "closed connection marked as pre-existing")
 	}, 3*time.Second, 100*time.Millisecond)
 	assert.False(t, tr.evictedHandshakes.contains(key), "closed connection still remembered")

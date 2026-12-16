@@ -56,7 +56,7 @@ func resumes(e *evictedHandshakes, conn network.ConnectionStats) bool {
 	resumed.Monotonic = network.StatCounters{SentBytes: 10}
 	resumed.TLSTags = tls.Tags{}
 	e.mark(&resumed)
-	return resumed.HandshakeSeenBeforeEviction
+	return resumed.HandshakeObserved
 }
 
 func TestEvictedHandshakes(t *testing.T) {
@@ -74,20 +74,20 @@ func TestEvictedHandshakes(t *testing.T) {
 		resumed.Pid = 43
 		require.True(t, resumed.IsPreexistingTLS(0))
 		e.mark(&resumed)
-		assert.True(t, resumed.HandshakeSeenBeforeEviction)
+		assert.True(t, resumed.HandshakeObserved)
 		assert.False(t, resumed.IsPreexistingTLS(0))
 
 		// it stays flagged after another eviction
 		again := evictionTestConn(50000, 0, tls.Tags{})
 		e.evicted(&again)
 		e.mark(&again)
-		assert.True(t, again.HandshakeSeenBeforeEviction)
+		assert.True(t, again.HandshakeObserved)
 
 		// its final stats are flagged, then the tuple is forgotten
 		final := evictionTestConn(50000, 0, tls.Tags{})
 		final.IsClosed = true
 		e.closed(&final)
-		assert.True(t, final.HandshakeSeenBeforeEviction)
+		assert.True(t, final.HandshakeObserved)
 		assert.Zero(t, e.tuples.Len())
 		assert.False(t, resumes(e, observed))
 	})
@@ -181,4 +181,28 @@ func TestEvictedHandshakes(t *testing.T) {
 		assert.True(t, resumes(e, conns[1]))
 		assert.True(t, resumes(e, conns[2]))
 	})
+}
+
+func TestMarkSharedSockets(t *testing.T) {
+	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
+
+	// the stats of two processes using one socket: only the first recorded the handshake
+	first := evictionTestConn(50000, 1, tls12)
+	second := evictionTestConn(50000, 0, tls.Tags{})
+	second.Pid = 43
+	// a pre-existing connection on another port, and one whose sharer's handshake tags show it
+	pre := evictionTestConn(50001, 0, tls.Tags{})
+	tagged := evictionTestConn(50002, 0, tls12)
+	taggedSharer := evictionTestConn(50002, 0, tls.Tags{})
+	taggedSharer.Pid = 43
+
+	conns := []network.ConnectionStats{second, first, pre, taggedSharer, tagged}
+	require.True(t, conns[0].IsPreexistingTLS(0))
+	markSharedSockets(conns)
+
+	assert.True(t, conns[0].HandshakeObserved, "second process")
+	assert.False(t, conns[0].IsPreexistingTLS(0))
+	assert.False(t, conns[2].HandshakeObserved, "pre-existing")
+	assert.True(t, conns[2].IsPreexistingTLS(0))
+	assert.True(t, conns[3].HandshakeObserved, "sharer of a tagged connection")
 }

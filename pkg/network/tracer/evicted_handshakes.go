@@ -100,7 +100,7 @@ func (e *evictedHandshakes) evicted(c *network.ConnectionStats) {
 	if c.ProtocolStack.Encryption != protocols.TLS && !c.TLSTags.HasHandshakeTags() && !tls.IsTLSTag(c.StaticTags) {
 		return
 	}
-	if c.Monotonic.TCPEstablished != 0 || c.TLSTags.HasHandshakeTags() {
+	if handshakeObserved(c) {
 		e.touch(key)
 	}
 }
@@ -113,7 +113,7 @@ func (e *evictedHandshakes) mark(c *network.ConnectionStats) {
 	key := handshakeKey(c)
 	if e.contains(key) {
 		e.touch(key)
-		c.HandshakeSeenBeforeEviction = true
+		c.HandshakeObserved = true
 	}
 }
 
@@ -128,6 +128,41 @@ func (e *evictedHandshakes) closed(c *network.ConnectionStats) {
 	}
 	e.tuples.Remove(key)
 	if c.Monotonic.TCPEstablished == 0 {
-		c.HandshakeSeenBeforeEviction = true
+		c.HandshakeObserved = true
+	}
+}
+
+// handshakeObserved reports whether c shows that the tracer saw its connection's handshake
+func handshakeObserved(c *network.ConnectionStats) bool {
+	return c.Monotonic.TCPEstablished != 0 || c.HandshakeObserved || c.TLSTags.HasHandshakeTags()
+}
+
+// markSharedSockets flags the stats of a TCP connection without TCPEstablished when the stats of another process
+// using the same socket show its handshake. Each process has its own stats, and only one of them records the
+// state transition.
+func markSharedSockets(conns []network.ConnectionStats) {
+	var unobserved map[network.ConnectionTuple][]int
+	for i := range conns {
+		c := &conns[i]
+		if c.Type != network.TCP || handshakeObserved(c) {
+			continue
+		}
+		if unobserved == nil {
+			unobserved = make(map[network.ConnectionTuple][]int)
+		}
+		key := handshakeKey(c)
+		unobserved[key] = append(unobserved[key], i)
+	}
+	if len(unobserved) == 0 {
+		return
+	}
+	for i := range conns {
+		c := &conns[i]
+		if c.Type != network.TCP || !handshakeObserved(c) {
+			continue
+		}
+		for _, j := range unobserved[handshakeKey(c)] {
+			conns[j].HandshakeObserved = true
+		}
 	}
 }

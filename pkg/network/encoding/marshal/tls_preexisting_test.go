@@ -29,13 +29,13 @@ func tlsConn(established uint16, tags tls.Tags) network.ConnectionStats {
 	return c
 }
 
-func formatConnectionTags(t *testing.T, conn *network.ConnectionStats) []string {
+func formatConnectionTags(t *testing.T, conn *network.ConnectionStats, usmEncoders ...USMEncoder) []string {
 	conns := &network.Connections{}
 	ipc := make(ipCache)
 	tagsSet := indexedset.New[string](0)
 	streamer := NewProtoTestStreamer[*model.Connection]()
 	builder := model.NewConnectionBuilder(streamer)
-	FormatConnection(builder, conn, nil, nil, newDNSFormatter(conns, ipc), ipc, newResolvConfFormatter(conns), tagsSet, 0)
+	FormatConnection(builder, conn, nil, usmEncoders, newDNSFormatter(conns, ipc), ipc, newResolvConfFormatter(conns), tagsSet, 0)
 	got := streamer.Unwrap(t, &model.Connection{})
 	idx := make([]int32, 0, len(got.Tags))
 	for _, i := range got.Tags {

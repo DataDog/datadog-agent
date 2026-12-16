@@ -2605,7 +2605,7 @@ func TestConnectionRollupPreexistingTLS(t *testing.T) {
 
 	t.Run("resumed after eviction", func(t *testing.T) {
 		resumed := conn(50001, 2, 0, protocols.TLS, tls.Tags{})
-		resumed.HandshakeSeenBeforeEviction = true
+		resumed.HandshakeObserved = true
 		got := rollup(conn(50000, 1, 0, protocols.TLS, tls.Tags{}), resumed)
 		require.Len(t, got, 2, "connections: %v", got)
 

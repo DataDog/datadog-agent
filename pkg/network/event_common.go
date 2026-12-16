@@ -327,9 +327,10 @@ type ConnectionStats struct {
 	IsAssured        bool
 	IsClosed         bool
 	TCPECNNegotiated bool // true if ECN was negotiated on this connection (CO-RE/runtime only; false on prebuilt)
-	// HandshakeSeenBeforeEviction is set when the tracer saw this TCP connection's handshake in stats that were
-	// evicted while it was idle, so stats recreated without TCPEstablished do not make it look pre-existing
-	HandshakeSeenBeforeEviction bool
+	// HandshakeObserved is set when the tracer saw this TCP connection's handshake in other stats of the same
+	// socket: stats evicted while it was idle, or those of another process using it. Stats without TCPEstablished
+	// then do not make it look pre-existing.
+	HandshakeObserved bool
 }
 
 // Via has info about the routing decision for a flow

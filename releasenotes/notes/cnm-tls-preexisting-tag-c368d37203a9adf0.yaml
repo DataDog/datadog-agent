@@ -8,10 +8,15 @@
 ---
 enhancements:
   - |
-    Cloud Network Monitoring now tags TLS connections that were already
-    established when system-probe started with ``tls.preexisting:true``.
-    Their handshake was not observed, so they carry no tags that come from
-    it (cipher suite, offered versions, key exchange group, DHE prime size,
-    alert, or offered post-quantum groups). TLS 1.0 and 1.1 connections may
-    still carry ``tls.version`` read from the record header. The tag is not
-    emitted on Windows.
+    Cloud Network Monitoring now tags with ``tls.preexisting:true`` the TLS
+    connections whose handshake system-probe did not observe, mostly those
+    already established when it started. Their handshake was not observed,
+    so they carry no tags that come from it (cipher suite, offered versions,
+    key exchange group, DHE prime size, alert, or offered post-quantum
+    groups). TLS 1.0 and 1.1 connections may still carry ``tls.version``
+    read from the record header. A connection whose handshake was observed
+    can still get the tag in two cases: on hosts without conntrack entries
+    for its connections, when it resumes after staying idle for more than an
+    hour, or while more than ``max_tracked_connections`` such connections
+    are idle; and in the final report of a process that closes a socket
+    another process established. The tag is not emitted on Windows.

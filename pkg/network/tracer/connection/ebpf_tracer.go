@@ -761,13 +761,15 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 			}
 		}
 
+		// the filter sees the TCP state, e.g. whether the handshake was observed for an expiring connection
+		if t.getTCPStats(tcp, key) {
+			conn.FromTCPStats(tcp)
+		}
+
 		if filter != nil && !filter(conn) {
 			continue
 		}
 
-		if t.getTCPStats(tcp, key) {
-			conn.FromTCPStats(tcp)
-		}
 		if retrans, ok := t.getTCPRetransmits(key, seen); ok && conn.Type == network.TCP {
 			conn.Monotonic.Retransmits = retrans
 		}

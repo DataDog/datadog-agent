@@ -35,7 +35,7 @@ func TestIsPreexistingTLS(t *testing.T) {
 	plain := preexistingTestConn(0, protocols.Unknown, tls.Tags{})
 	plain.ProtocolStack.Application = protocols.HTTP
 	resumed := preexistingTestConn(0, protocols.TLS, tls.Tags{})
-	resumed.HandshakeSeenBeforeEviction = true
+	resumed.HandshakeObserved = true
 
 	tests := []struct {
 		desc string
