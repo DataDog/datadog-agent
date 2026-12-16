@@ -50,14 +50,32 @@ static __always_inline bool stream_predates_connection(const http2_stream_t *str
     return stream->request_started < conn_start;
 }
 
+// stale_stream_check_init sets the key's tuple to the normalized tup and returns the start of the tuple's current
+// connection (see get_connection_start).
+static __always_inline __u64 stale_stream_check_init(http2_stream_key_t *http2_stream_key, const conn_tuple_t *tup) {
+    http2_stream_key->tup = *tup;
+    normalize_tuple(&http2_stream_key->tup);
+    return get_connection_start(&http2_stream_key->tup);
+}
+
+// drop_stale_stream deletes the in-flight stream of the key's tuple and stream_id if an earlier connection on the
+// tuple left it, so that a HEADERS frame of the current connection starts a new stream instead of adopting it.
+static __always_inline void drop_stale_stream(http2_stream_key_t *http2_stream_key, __u32 stream_id, __u64 conn_start) {
+    if (conn_start == 0) {
+        return;
+    }
+    http2_stream_key->stream_id = stream_id;
+    http2_stream_t *http2_stream_ptr = bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
+    if (http2_stream_ptr != NULL && stream_predates_connection(http2_stream_ptr, conn_start)) {
+        bpf_map_delete_elem(&http2_in_flight, http2_stream_key);
+    }
+}
+
 // http2_fetch_stream returns the current http2 in flight stream.
-static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key_t *http2_stream_key, __u64 conn_start) {
+static __always_inline http2_stream_t *http2_fetch_stream(const http2_stream_key_t *http2_stream_key) {
     http2_stream_t *http2_stream_ptr = bpf_map_lookup_elem(&http2_in_flight, http2_stream_key);
     if (http2_stream_ptr != NULL) {
-        if (!stream_predates_connection(http2_stream_ptr, conn_start)) {
-            return http2_stream_ptr;
-        }
-        bpf_map_delete_elem(&http2_in_flight, http2_stream_key);
+        return http2_stream_ptr;
     }
 
     const __u32 zero = 0;

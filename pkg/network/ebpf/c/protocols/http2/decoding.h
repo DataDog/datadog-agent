@@ -596,7 +596,7 @@ static __always_inline bool pktbuf_get_first_frame(pktbuf_t pkt, incomplete_fram
 // - HEADERS frames
 // - RST_STREAM frames
 // - DATA frames with the END_STREAM flag set
-static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail_call_state_t *iteration_value, http2_telemetry_t *http2_tel) {
+static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail_call_state_t *iteration_value, http2_telemetry_t *http2_tel, http2_stream_key_t *stream_key, __u64 conn_start) {
     bool is_headers_or_rst_frame, is_data_end_of_stream;
     http2_frame_t current_frame = {};
 
@@ -643,6 +643,9 @@ static __always_inline bool pktbuf_find_relevant_frames(pktbuf_t pkt, http2_tail
                 iteration_value->frames_array[iteration_value->frames_count].frame = current_frame;
                 iteration_value->frames_array[iteration_value->frames_count].offset = pktbuf_data_offset(pkt);
                 iteration_value->frames_count++;
+                if (current_frame.type == kHeadersFrame) {
+                    drop_stale_stream(stream_key, current_frame.stream_id, conn_start);
+                }
             } else if (current_frame.type == kContinuationFrame) {
                 __sync_fetch_and_add(&http2_tel->continuation_frames, 1);
             }
@@ -736,6 +739,10 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
         iteration_value->frames_array[0].frame = current_frame;
         iteration_value->frames_array[0].offset = pktbuf_data_offset(pkt);
         iteration_value->frames_count = 1;
+        if (current_frame.type == kHeadersFrame) {
+            http2_stream_key_t stream_key = {};
+            drop_stale_stream(&stream_key, current_frame.stream_id, stale_stream_check_init(&stream_key, tup));
+        }
     }
 
     pktbuf_advance(pkt, current_frame.length);
@@ -830,7 +837,12 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
     // in a map, we cannot allow it to be modified. Thus, storing the original value of the offset.
     __u32 original_off = pktbuf_data_offset(pkt);
 
-    bool have_more_frames_to_process = pktbuf_find_relevant_frames(pkt, iteration_value, http2_tel);
+    // Stream keys carry no connection identity, so a HEADERS frame may name a stream an earlier connection on the
+    // tuple left. Such streams are dropped where frames are recorded, before the headers parser would adopt them.
+    http2_stream_key_t stream_key = {};
+    const __u64 conn_start = stale_stream_check_init(&stream_key, tup);
+
+    bool have_more_frames_to_process = pktbuf_find_relevant_frames(pkt, iteration_value, http2_tel, &stream_key, conn_start);
     // We have found there are more frames to filter, so we will call frame_filter again.
     // Max current amount of tail calls would be 2, which will allow us to currently parse
     // HTTP2_MAX_TAIL_CALLS_FOR_FRAMES_FILTER*HTTP2_MAX_FRAMES_ITERATIONS.
@@ -987,7 +999,6 @@ static __always_inline void headers_parser(pktbuf_t pkt, void *map_key, conn_tup
     if (global_dynamic_counter == NULL) {
         goto delete_iteration;
     }
-    const __u64 conn_start = get_connection_start(&http2_ctx->http2_stream_key.tup);
 
     #pragma unroll(HTTP2_MAX_FRAMES_FOR_HEADERS_PARSER_PER_TAIL_CALL)
     for (__u16 index = 0; index < HTTP2_MAX_FRAMES_FOR_HEADERS_PARSER_PER_TAIL_CALL; index++) {
@@ -1006,7 +1017,7 @@ static __always_inline void headers_parser(pktbuf_t pkt, void *map_key, conn_tup
         }
 
         http2_ctx->http2_stream_key.stream_id = current_frame.frame.stream_id;
-        current_stream = http2_fetch_stream(&http2_ctx->http2_stream_key, conn_start);
+        current_stream = http2_fetch_stream(&http2_ctx->http2_stream_key);
         if (current_stream == NULL) {
             continue;
         }
