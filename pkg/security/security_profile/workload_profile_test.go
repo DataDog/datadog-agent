@@ -338,6 +338,83 @@ func TestWorkloadProfile_HeaderCoversNodesOnFailedInsertion(t *testing.T) {
 	}
 }
 
+func TestWorkloadProfile_ProcessPathErrorKeepsDNS(t *testing.T) {
+	// Times are seconds after base, the path of the process of the DNS request at 10s fails to resolve once its
+	// process node exists. The request is still inserted, and the header follows it:
+	//
+	//	security profile of the image
+	//	├─ header 7.2     last seen 10s
+	//	└─ tree
+	//	   ├─ * /usr/bin/known                 7.2[0s-0s]
+	//	   └─ * /usr/bin/proc                  7.2[10s-10s]
+	//	      └─ @ example.com                 7.2[10s-10s]
+	//	         └─ A                          7.2[10s-10s]
+
+	m, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+
+	dns := wpDNS(wpTag1, base.Add(10*time.Second), "example.com", 1)
+	fake, ok := dns.FieldHandlers.(*model.FakeFieldHandlers)
+	require.True(t, ok)
+	dns.FieldHandlers = wpUnresolvedPathHandlers{fake}
+	m.insertEventIntoProfile(dns)
+	require.Error(t, dns.Error, "the path of the process should fail to resolve")
+
+	assert.True(t, profileHasDNSName(p, "example.com"), "a path error on the process doesn't concern the DNS request, which should be inserted")
+	header := wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.Add(10*time.Second).UnixNano()), header.LastSeenNano, "the header should follow the request")
+	id := p.ActivityTree.GetImageTagID(wpTag1)
+	for _, node := range profileNodeBases(p) {
+		if _, lastSeen, ok := node.GetSeenTimes(id); ok {
+			assert.GreaterOrEqual(t, int64(header.LastSeenNano), lastSeen, "the header should be at least as recent as its nodes")
+		}
+	}
+}
+
+func TestWorkloadProfile_UndecodedDNSLeavesTree(t *testing.T) {
+	// The DNS request at 10s couldn't be decoded: it's rejected before it touches the tree, even when the path of
+	// its process fails to resolve later and would hide the decoding error.
+	//
+	//	security profile of the image
+	//	├─ header 7.2     last seen 0s
+	//	└─ tree
+	//	   ├─ * /usr/bin/known     7.2[0s-0s]
+	//	   └─ (* /usr/bin/proc     not created by its undecoded DNS request at 10s)
+
+	m, _ := newWPManager(t)
+	base := time.Now().Add(-time.Hour)
+	p := wpInsert(t, m, wpEvent(model.ExecEventType, wpTag1, base))
+	before := len(profileNodeBases(p))
+
+	dns := wpDNS(wpTag1, base.Add(10*time.Second), "example.com", 1)
+	fake, ok := dns.FieldHandlers.(*model.FakeFieldHandlers)
+	require.True(t, ok)
+	dns.FieldHandlers = wpUnresolvedPathHandlers{fake}
+	dns.Error = errors.New("dns packet couldn't be decoded")
+	m.insertEventIntoProfile(dns)
+
+	assert.Len(t, profileNodeBases(p), before, "an undecoded DNS request shouldn't add any node")
+	header := wpHeader(t, p, wpTag1)
+	assert.Equal(t, uint64(base.UnixNano()), header.LastSeenNano, "an undecoded DNS request doesn't move the header")
+}
+
+// profileHasDNSName returns true when a process of the security profile has a DNS node for the name.
+func profileHasDNSName(p *profile.Profile, name string) bool {
+	var walk func(nodes []*activity_tree.ProcessNode) bool
+	walk = func(nodes []*activity_tree.ProcessNode) bool {
+		for _, pn := range nodes {
+			if _, ok := pn.DNSNames[name]; ok || walk(pn.Children) {
+				return true
+			}
+		}
+		return false
+	}
+	p.Lock()
+	defer p.Unlock()
+	return walk(p.ActivityTree.ProcessNodes)
+}
+
 // wpUnresolvedPathHandlers fails the resolution of every file path, as the path resolver does on a missing dentry.
 type wpUnresolvedPathHandlers struct {
 	*model.FakeFieldHandlers

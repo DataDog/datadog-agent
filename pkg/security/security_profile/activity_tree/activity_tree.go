@@ -637,10 +637,15 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 		return false, nil, nil, err
 	}
 
-	// an event that can't be inserted never modifies the tree: its fields are resolved and checked before its process
-	// node is created or refreshed, so that the header of the profile, only updated on a successful insertion, stays
-	// at least as recent as every node
-	event.ResolveFieldsForAD()
+	// an event that can't be inserted never modifies the tree, so that the header of the profile, only updated on a
+	// successful insertion, stays at least as recent as every node. The file stored by the tree is the only field
+	// that can fail an insertion: the binary of an exec is resolved before the event gets here, and the file of an
+	// open is resolved now, before the check (its path is cached, the full resolution below doesn't redo it). The
+	// other fields are only resolved once the process node exists, so that an event rejected by its lineage doesn't
+	// pay for them.
+	if event.GetEventType() == model.FileOpenEventType {
+		_ = event.FieldHandlers.ResolveFilePath(event, &event.Open.File)
+	}
 	if err := at.eventInsertionError(event); err != nil {
 		return false, nil, nil, err
 	}
@@ -657,6 +662,10 @@ func (at *ActivityTree) insertEvent(event *model.Event, dryRun bool, insertMissi
 	} else if node == nil && !unattributed {
 		return false, nil, nil, ErrProcessNodeNotCreated
 	}
+
+	// the event isn't checked again: an error raised here, on the path of its process for instance, doesn't concern
+	// the file stored by the tree, and the process node may already have been created
+	event.ResolveFieldsForAD()
 
 	if unattributed {
 		node = at.getOrCreateUnattributedActivity(generationType)
