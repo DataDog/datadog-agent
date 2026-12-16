@@ -4322,7 +4322,13 @@ mod tests {
 
             // The first check passes, and the stop lands on the gate read.
             let _stop = crate::stop::testing::stop_after(1);
+            let before = crate::stop::testing::reads_of(&gate);
             mgr.complete_restart("crasher", &exit_tx).await;
+            assert_eq!(
+                crate::stop::testing::reads_of(&gate) - before,
+                1,
+                "the stop must land on the gate read"
+            );
 
             let procs = mgr.processes().await;
             assert!(!procs[0].is_running());
