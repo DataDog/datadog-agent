@@ -174,6 +174,8 @@
 {"fn":"obfuscate","in":"SSCAN users 0 COUNT 100","out":"SSCAN users 0 COUNT 100"}
 {"fn":"obfuscate","in":"SSCAN users 0 MATCH","out":"SSCAN users 0 MATCH"}
 {"fn":"obfuscate","in":"SSCAN users 0","out":"SSCAN users 0"}
+{"fn":"obfuscate","in":"SSCAN k 0 COUNT MATCH alice*","out":"SSCAN k 0 COUNT MATCH ?"}
+{"fn":"obfuscate","in":"SSCAN k 0 MATCH a MATCH b","out":"SSCAN k 0 MATCH ? MATCH ?"}
 {"fn":"obfuscate","in":"ZRANGEBYLEX key [aaa (g LIMIT 0 10","out":"ZRANGEBYLEX key ? ? LIMIT 0 10"}
 {"fn":"obfuscate","in":"zrevrangebylex key (g [aaa","out":"zrevrangebylex key ? ?"}
 {"fn":"obfuscate","in":"ZLEXCOUNT key - +","out":"ZLEXCOUNT key ? ?"}
@@ -237,6 +239,12 @@
 {"fn":"obfuscate","in":"COMMAND GETKEYS GET key","out":"COMMAND GETKEYS GET key"}
 {"fn":"obfuscate","in":"COMMAND GETKEYS GET","out":"COMMAND GETKEYS GET"}
 {"fn":"obfuscate","in":"COMMAND GETKEYS COMMAND GETKEYS SET key value","out":"COMMAND GETKEYS COMMAND ?"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS SET k \"hello world\"","out":"COMMAND GETKEYS SET k ?"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS SET k v\nGET k","out":"COMMAND GETKEYS SET k ?\nGET k"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS GEOSEARCHSTORE dst src FROMMEMBER m BYRADIUS 1 km","out":"COMMAND GETKEYS GEOSEARCHSTORE dst src FROMMEMBER ? BYRADIUS 1 km"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS COMMAND","out":"COMMAND GETKEYS COMMAND"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS ECHO","out":"COMMAND GETKEYS ECHO"}
+{"fn":"obfuscate","in":"COMMAND LIST FILTERBY PATTERN us*","out":"COMMAND LIST FILTERBY PATTERN us*"}
 {"fn":"obfuscate","in":"COMMAND INFO GET SET","out":"COMMAND INFO GET SET"}
 {"fn":"obfuscate","in":"COMMAND","out":"COMMAND"}
 {"fn":"obfuscate","in":"\nCONFIG command\nSET k v\n\t\t\t","out":"CONFIG command\nSET k ?"}

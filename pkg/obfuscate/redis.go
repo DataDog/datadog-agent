@@ -499,7 +499,8 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 			}
 			if strings.ToUpper(args[1]) == "COMMAND" {
 				// COMMAND has no keys, so Redis rejects this. Obfuscate
-				// everything rather than recurse.
+				// everything rather than recurse, which also limits the
+				// recursion to a single level.
 				args[2] = "?"
 				args = args[:3]
 				break
@@ -550,13 +551,12 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Obfuscate the MATCH pattern, which is matched against member values.
 		// • SSCAN key cursor [MATCH pattern] [COUNT count]
 		// • ZSCAN key cursor [MATCH pattern] [COUNT count]
+		// COUNT isn't skipped, so that a malformed COUNT without a value can't
+		// hide a following MATCH pattern.
 		for i := 2; i < len(args); i++ {
-			switch strings.ToUpper(args[i]) {
-			case "MATCH":
+			if strings.ToUpper(args[i]) == "MATCH" {
 				obfuscateRedisArgN(args, i+1)
 				i++
-			case "COUNT":
-				i++ // skip the count
 			}
 		}
 
