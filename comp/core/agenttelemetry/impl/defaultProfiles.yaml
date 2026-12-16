@@ -1,3 +1,5 @@
+# A metric added here is stripped by the intake until its name is added to the
+# COAT Balto allowlist (see ../AGENTS.md, step 5).
 profiles:
 - name: par-phone-home
   metric:
