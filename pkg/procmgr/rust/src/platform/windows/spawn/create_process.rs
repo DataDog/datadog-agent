@@ -207,6 +207,50 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_stderr_open_detaches_only_a_stdout_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let stdout_file = dir.path().join("out.log");
+        let unopenable_stdout = dir.path().join("missing").join("out.log");
+        let err_path = dir.path().join("err.log");
+        let credential = SpawnCredential::resolve_agent().unwrap();
+        let job = JobObject::new().unwrap();
+        // (stdout setting, bounded checks before stderr open, expected detached count)
+        let cases = [
+            (stdout_file.display().to_string(), 1u32, 1usize),
+            (unopenable_stdout.display().to_string(), 1u32, 0usize),
+            ("null".to_string(), 0u32, 0usize),
+            ("inherit".to_string(), 0u32, 0usize),
+        ];
+        for (stdout, checks, expected) in cases {
+            let config = ProcessConfig {
+                command: "cmd.exe".to_string(),
+                args: vec!["/C".to_string(), "exit 0".to_string()],
+                stdout: stdout.clone(),
+                stderr: err_path.display().to_string(),
+                ..Default::default()
+            };
+            let request = SpawnRequest::from_config("two-stream", &config, true).unwrap();
+
+            // A file stdout takes one check to open (whether it opens or falls back), so the stop
+            // is seen by the stderr open, exercising PendingStdio::drop.
+            let _stop = crate::stop::testing::stop_after(checks);
+            let detached = crate::stop::testing::record_detached();
+            let err = spawn_inherit_supervisor("two-stream", &request, &credential, &job)
+                .err()
+                .expect("a stop during stderr open must refuse the spawn");
+            assert!(
+                crate::stop::io_kinds(&err).any(|k| k == ErrorKind::Interrupted),
+                "{stdout}: {err:#}"
+            );
+            assert_eq!(
+                handed_off_files(&detached),
+                vec![vec![stdout_file.clone()]; expected],
+                "stdout {stdout}"
+            );
+        }
+    }
+
+    #[test]
     fn a_started_child_leaves_its_log_files_to_close_off_thread() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("out.log");

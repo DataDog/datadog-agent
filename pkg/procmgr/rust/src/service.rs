@@ -320,22 +320,34 @@ mod tests {
         0
     }
 
+    static REGISTERED_HANDLER: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static REGISTERED_ADD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
     unsafe extern "system" fn accept_registration(
-        _handler: Option<unsafe extern "system" fn(u32) -> i32>,
-        _add: i32,
+        handler: Option<unsafe extern "system" fn(u32) -> i32>,
+        add: i32,
     ) -> i32 {
+        use std::sync::atomic::Ordering;
+        REGISTERED_HANDLER.store(handler.is_some(), Ordering::SeqCst);
+        REGISTERED_ADD.store(add, Ordering::SeqCst);
         1
     }
 
     #[test]
     fn a_failed_console_handler_registration_is_an_error() {
+        use std::sync::atomic::Ordering;
         let err = install_console_ctrl_handler(refuse_registration)
             .expect_err("console mode must not run without its Ctrl+C handler");
         assert!(
             format!("{err:#}").contains("failed to install the console control handler"),
             "{err:#}"
         );
+        REGISTERED_HANDLER.store(false, Ordering::SeqCst);
+        REGISTERED_ADD.store(0, Ordering::SeqCst);
         install_console_ctrl_handler(accept_registration).unwrap();
+        assert!(REGISTERED_HANDLER.load(Ordering::SeqCst));
+        assert_eq!(REGISTERED_ADD.load(Ordering::SeqCst), 1);
     }
 
     #[test]
