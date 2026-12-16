@@ -1671,8 +1671,8 @@ func TestInsertNewImageTagOnKnownDNSRequestCountsAsAddedNode(t *testing.T) {
 	assert.Equal(t, before, dnsAdded(), "the AAAA request already holds the image tag v2")
 }
 
-// The entries of the DNS requests and of the sockets count in the entries of the tree: evicting one of them is
-// counted.
+// The entries of the DNS requests and of the bind and connect nodes count in the entries of the tree: evicting one of
+// them is counted. The DNS and socket nodes only group them, and have no entries of their own.
 func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
 	now := time.Now()
@@ -1682,16 +1682,16 @@ func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 	require.NoError(t, err)
 	_, _, _, err = tree.Insert(newAddedCountDNSTestEvent([]model.Process{app}, "replica.redis.local", 28, old), true, "v1", Runtime, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 4, tree.NodeEntries(), "the process, the DNS node and its two requests")
+	assert.Equal(t, 3, tree.NodeEntries(), "the process and the two requests of the DNS node")
 
 	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
 	assert.Equal(t, 1, evicted, "the AAAA request is evicted")
 
-	sock := &SocketNode{Family: "AF_INET"}
-	sock.AppendImageTagID(tree.GetImageTagID("v1"), now)
+	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
+	bind.AppendImageTagID(tree.GetImageTagID("v1"), now)
 	require.Len(t, tree.ProcessNodes, 1)
-	tree.ProcessNodes[0].Sockets = append(tree.ProcessNodes[0].Sockets, sock)
-	assert.Equal(t, 4, tree.NodeEntries(), "the process, the DNS node, its A request and the socket")
+	tree.ProcessNodes[0].Sockets = append(tree.ProcessNodes[0].Sockets, &SocketNode{Family: "AF_INET", Bind: []*BindNode{bind}})
+	assert.Equal(t, 3, tree.NodeEntries(), "the process, the A request and the bind")
 }
 
 // The eviction tick only counts the entries it evicts, not the ones that its sync gives to the parents.
