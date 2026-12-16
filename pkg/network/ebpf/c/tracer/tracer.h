@@ -92,10 +92,13 @@ typedef struct {
     __u8 offered_versions;
     // The hello is a ServerHello
     __u8 server_hello;
-    __u8 _pad;
+    // ClientHello: supported_versions was parsed and published, and the walk goes on only for supported_groups
+    __u8 groups_only;
     // ServerHello: the key_share group read in a continued segment, published when the parse ends
     __u16 key_exchange_group;
-    __u8 _pad2[2];
+    // ClientHello: a supported_groups extension was found, whether or not its list could be read
+    __u8 groups_seen;
+    __u8 _pad2;
 } tls_hello_resume_t;
 
 // A hello whose parse continues in a later segment, keyed by the normalized tuple

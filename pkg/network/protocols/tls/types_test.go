@@ -353,6 +353,11 @@ func TestOfferedPQGroupBit(t *testing.T) {
 		uint16(tls.CurveP256): 0,
 		0x0100:                0,
 		0x0a0a:                0,
+		// The code points just outside the two ranges
+		0x11EA: 0,
+		0x11EE: 0,
+		0x01FF: 0,
+		0x0203: 0,
 	} {
 		if got := OfferedPQGroupBit(group); got != bit {
 			t.Errorf("OfferedPQGroupBit(0x%04X) = 0x%X; want 0x%X", group, got, bit)

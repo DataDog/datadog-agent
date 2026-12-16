@@ -344,8 +344,9 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
 // X25519MLKEM768 share is 1,120 bytes, and BoringSSL and rustls put key_share before supported_versions. When the
 // extensions continue in the next segment before supported_versions has been read, the parse resumes there: at the
 // next extension header, skipping the extension data in between, or in an extension header, supported_versions list,
-// selected_version or ServerHello key_share group that the boundary splits, carrying the few bytes read so far. The
-// state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the connection's next segments reach
+// selected_version or ServerHello key_share group that the boundary splits, carrying the few bytes read so far. A
+// ClientHello whose supported_versions was parsed also resumes, for supported_groups only, if it hasn't found it yet.
+// The state is keyed by the normalized tuple, and FLAG_TLS_HELLO_CONTINUATION lets the connection's next segments reach
 // protocol_classifier_entrypoint_tls_hello_continuation.
 #define TLS_HELLO_MAX_CONTINUATION_SEGMENTS 3
 
@@ -449,7 +450,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
 // segment from the same sender that follows it. Retransmits of earlier data are ignored. A missing segment, or more
 // than TLS_HELLO_MAX_CONTINUATION_SEGMENTS, ends the parse as truncated. Each hello type has its own program, so that
 // is_client_hello is a constant: one program walking both types would be close to the 4,096-instruction limit of
-// kernels before 5.2. The entry program tail calls the ClientHello one, which tail calls the ServerHello one.
+// kernels before 5.2. The entry program tail calls the ClientHello one, which tail calls the ServerHello one, or the
+// one that reads a ClientHello supported_groups found in the segment.
 __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *skb, bool is_client_hello) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
@@ -505,6 +507,8 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         .has_carry = resume.versions_has_carry,
         .carry = resume.versions_carry,
     };
+    // A ClientHello supported_groups found in this segment
+    tls_extension_t groups = {0};
 
     if (resume.mode == TLS_HELLO_RESUME_EXTENSION_HEADER) {
         // The rest of the header starts the segment
@@ -561,6 +565,10 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 return;
             }
         } else {
+            if (is_client_hello && extension_type == SUPPORTED_GROUPS_EXTENSION) {
+                groups.start = extension_start;
+                groups.end = extension_end;
+            }
             if (server_hello && extension_type == KEY_SHARE_EXTENSION) {
                 // A ServerHello key_share whose header the boundary splits: its group follows the header.
                 __u16 group = 0;
@@ -617,24 +625,36 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             tls_hello_resume_versions(&progress, data_end, &found, &next);
         }
     } else {
-        // supported_groups isn't read here: parsing it too would take this program past the instruction limit of
-        // older kernels.
-        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, false, &next);
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, !resume.groups_seen, &groups, &next);
     }
-    if (next.mode != TLS_HELLO_RESUME_NONE) {
-        pending.expected_seq += payload_length;
-        next.server_hello = server_hello;
-        next.key_exchange_group = found.key_exchange_group;
-        pending.resume = next;
-        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
-        return;
+    // Like those of a first segment, the groups are published once read, unless the hello is malformed. They are read
+    // in their own program, as reading them here too would take this one past the instruction limit of kernels
+    // before 5.2. Their offsets are passed in the classification context, written before the helper calls below.
+    bool read_groups = is_client_hello && groups.end != 0 && status != TLS_HELLO_MALFORMED;
+    if (read_groups) {
+        classification_ctx->tls_groups_start = groups.start;
+        classification_ctx->tls_groups_end = groups.end;
     }
+    if (is_client_hello && resume.groups_only) {
+        // supported_versions was parsed in an earlier segment, which published the versions. The walk goes on until it
+        // finds supported_groups.
+        if (groups.end != 0 || next.mode == TLS_HELLO_RESUME_NONE) {
+            next.mode = TLS_HELLO_RESUME_NONE;
+            if (status == TLS_HELLO_TRUNCATED) {
+                status = TLS_HELLO_PARSED;
+            }
+        }
+        next.groups_only = 1;
+    }
+    // The versions are published once supported_versions is parsed, or the walk ends without it. A ClientHello whose
+    // walk goes on for supported_groups only has its versions published now.
+    bool publish_versions = next.mode == TLS_HELLO_RESUME_NONE || (next.groups_only && !resume.groups_only);
 
     // As in parse_client_hello and parse_server_hello_version: the walk only reaches the extensions of a hello whose
     // legacy version is TLS 1.2.
     bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
     tls_info_t *tags = NULL;
-    if (status != TLS_HELLO_MALFORMED) {
+    if (publish_versions && status != TLS_HELLO_MALFORMED) {
         tags = __get_tls_enhanced_tags(&normalized_tup);
     }
     if (tags && server_hello) {
@@ -646,13 +666,50 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         if (status == TLS_HELLO_PARSED) {
             tags->chosen_version = supported_versions_found ? found.chosen_version : TLS_VERSION12;
         }
-    } else if (tags && (status == TLS_HELLO_PARSED || partial_versions)) {
+    } else if (tags && !resume.groups_only && (status == TLS_HELLO_PARSED || partial_versions)) {
         if (!supported_versions_found) {
             set_tls_offered_version(&found, TLS_VERSION12);
         }
         tags->offered_versions |= found.offered_versions;
     }
-    end_tls_hello_continuation(&normalized_tup, status);
+
+    if (next.mode != TLS_HELLO_RESUME_NONE) {
+        pending.expected_seq += payload_length;
+        next.server_hello = server_hello;
+        next.key_exchange_group = found.key_exchange_group;
+        pending.resume = next;
+        bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
+    } else {
+        end_tls_hello_continuation(&normalized_tup, status);
+    }
+
+    if (read_groups) {
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG);
+    }
+}
+
+// read_tls_client_hello_groups reads the supported_groups extension of a continued ClientHello that
+// resume_tls_hello found in the segment, and publishes its post-quantum groups.
+__maybe_unused static __always_inline void read_tls_client_hello_groups(struct __sk_buff *skb) {
+    classification_context_t *classification_ctx = classification_context(skb);
+    if (!classification_ctx) {
+        return;
+    }
+    __u32 start = classification_ctx->tls_groups_start;
+    __u32 end = classification_ctx->tls_groups_end;
+    __u32 data_end = classification_ctx->skb_info.data_end;
+    conn_tuple_t normalized_tup = classification_ctx->tuple;
+    normalize_tuple(&normalized_tup);
+
+    tls_info_t found = {0};
+    parse_supported_groups_extension(skb, start, end, data_end, &found);
+    if (found.offered_pq_groups == 0) {
+        return;
+    }
+    tls_info_t *tags = __get_tls_enhanced_tags(&normalized_tup);
+    if (tags) {
+        tags->offered_pq_groups |= found.offered_pq_groups;
+    }
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_hello_continuation(struct __sk_buff *skb) {
@@ -661,6 +718,10 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_he
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_server_hello_continuation(struct __sk_buff *skb) {
     resume_tls_hello(skb, false);
+}
+
+__maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_client_hello_groups(struct __sk_buff *skb) {
+    read_tls_client_hello_groups(skb);
 }
 
 __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_handshake_server(struct __sk_buff *skb) {

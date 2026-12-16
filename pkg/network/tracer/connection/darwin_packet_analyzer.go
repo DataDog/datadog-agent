@@ -763,23 +763,31 @@ func (r *darwinHelloReader) parseClientHello(offset, helloEnd int) tlstags.Tags 
 	return tags
 }
 
-// offeredPQGroups returns the post-quantum and hybrid groups of a ClientHello supported_groups extension, as
-// tlstags.OfferedPQGroup* bits, or 0 if the extension is absent, malformed or not read whole yet.
+// darwinMaxSupportedGroups is the number of supported_groups entries read, as eBPF's MAX_SUPPORTED_GROUPS.
+const darwinMaxSupportedGroups = 16
+
+// offeredPQGroups returns the post-quantum and hybrid groups among the first darwinMaxSupportedGroups entries of a
+// ClientHello supported_groups extension, as tlstags.OfferedPQGroup* bits, or 0 if the extension is absent, malformed
+// or those entries are not all read yet.
 func (r *darwinHelloReader) offeredPQGroups(supportedGroups darwinExtension) uint8 {
 	if !supportedGroups.found() {
 		return 0
 	}
-	data, status := r.read(supportedGroups.start, supportedGroups.end-supportedGroups.start, supportedGroups.end)
-	if status != darwinHelloParsed || len(data) < 2 {
+	header, status := r.read(supportedGroups.start, 2, supportedGroups.end)
+	if status != darwinHelloParsed {
 		return 0
 	}
-	length := int(binary.BigEndian.Uint16(data))
-	if length != len(data)-2 || length%2 != 0 {
+	length := int(binary.BigEndian.Uint16(header))
+	if supportedGroups.start+2+length != supportedGroups.end || length%2 != 0 {
+		return 0
+	}
+	list, status := r.read(supportedGroups.start+2, min(length, 2*darwinMaxSupportedGroups), supportedGroups.end)
+	if status != darwinHelloParsed {
 		return 0
 	}
 	var groups uint8
-	for pos := 2; pos < len(data); pos += 2 {
-		groups |= tlstags.OfferedPQGroupBit(binary.BigEndian.Uint16(data[pos:]))
+	for pos := 0; pos < len(list); pos += 2 {
+		groups |= tlstags.OfferedPQGroupBit(binary.BigEndian.Uint16(list[pos:]))
 	}
 	return groups
 }

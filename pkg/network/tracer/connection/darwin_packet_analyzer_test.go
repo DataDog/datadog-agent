@@ -910,6 +910,20 @@ func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
 			name:       "Odd-List-Length",
 			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x03, 0x11, 0xEC, 0x00}), supportedVersions},
 		},
+		{
+			// The code points just outside the two post-quantum ranges
+			name:       "Neighbors-Of-PQ-Ranges",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x11EA, 0x11EE, 0x01FF, 0x0203), supportedVersions},
+		},
+		{
+			// Only the first 16 groups are read, as in eBPF: SecP384r1MLKEM1024 is the 16th, and the PQ groups after
+			// it aren't reported.
+			name: "PQ-Group-Is-16th-Of-20",
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x0a0a, uint16(tls.X25519), uint16(tls.CurveP256), uint16(tls.CurveP384),
+				0x0019, 0x001e, 0x0100, 0x0101, 0x0102, 0x0103, 0x0104, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a,
+				0x11ED, 0x0202, uint16(tls.X25519), uint16(tls.CurveP256), 0x0200), supportedVersions},
+			offered: tlstags.OfferedPQGroupSecP384r1MLKEM1024,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stack, tags := classifyDarwinPrefix(testDarwinClientHelloWithExtensions(tt.extensions...))
