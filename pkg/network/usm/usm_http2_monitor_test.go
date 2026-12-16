@@ -1987,26 +1987,41 @@ func TestHTTP2StreamAfterTupleReuse(t *testing.T) {
 			assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
 		})
 
-		t.Run("preface bytes in data payload", func(t *testing.T) {
-			flow := newSyntheticHTTP2Flow(t, monitor, 18084, 1000)
-			flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
-			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
-				Headers: getRequestHeaders("/first"),
-			})).bytes())
-			// The DATA frame header ends one segment and its payload, which starts like a client preface, fills the
-			// next one.
-			const frameHeaderLen = 9
-			data := newFramer().writeData(t, 1, endStream, []byte(http2.ClientPreface+"payload")).bytes()
-			flow.sendClient(data[:frameHeaderLen])
-			flow.sendClient(data[frameHeaderLen:])
-			flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
-				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
-				EndStream: true,
-			})).bytes())
+		// A DATA frame continues over later segments, the last of which starts with payload bytes that look like a
+		// client preface.
+		for i, tc := range []struct {
+			name string
+			// filler is the payload carried before the preface-like bytes.
+			filler   int
+			segments func(headers, data []byte) [][]byte
+		}{
+			{"preface bytes in data payload", 0, func(h, d []byte) [][]byte { return [][]byte{h, d[:9], d[9:]} }},
+			{"preface bytes in data payload after headers", 0, func(h, d []byte) [][]byte {
+				return [][]byte{usmhttp2.ComposeMessage(h, d[:9]), d[9:]}
+			}},
+			{"preface bytes in data payload after three segments", 16, func(h, d []byte) [][]byte {
+				return [][]byte{usmhttp2.ComposeMessage(h, d[:9]), d[9:25], d[25:]}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				flow := newSyntheticHTTP2Flow(t, monitor, uint16(18090+i), 1000)
+				flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+				headers := newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers: getRequestHeaders("/first"),
+				})).bytes()
+				data := newFramer().writeData(t, 1, endStream, []byte(strings.Repeat("x", tc.filler)+http2.ClientPreface+"payload")).bytes()
+				for _, segment := range tc.segments(headers, data) {
+					flow.sendClient(segment)
+				}
+				flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+					Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+					EndStream: true,
+				})).bytes())
 
-			res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/first")
-			assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
-		})
+				res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/first")
+				assert.Equal(t, map[string]map[uint16]int{"/first": {http.StatusNoContent: 1}}, res)
+			})
+		}
 
 		t.Run("end of previous connection not seen", func(t *testing.T) {
 			previous := newSyntheticHTTP2Flow(t, monitor, 18083, 1000)
@@ -2021,6 +2036,36 @@ func TestHTTP2StreamAfterTupleReuse(t *testing.T) {
 
 			// Same 4-tuple, new sequence numbers, and no FIN or RST in between.
 			flow := newSyntheticHTTP2Flow(t, monitor, 18083, 5000000)
+			flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/second"),
+				EndStream: true,
+			})).bytes())
+			flow.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   []hpack.HeaderField{{Name: ":status", Value: "204"}},
+				EndStream: true,
+			})).bytes())
+
+			res := collectHTTP2StatusesUntil(t, monitor, flow.serverPort, "/second")
+			assert.Equal(t, map[string]map[uint16]int{"/second": {http.StatusNoContent: 1}}, res)
+		})
+
+		t.Run("end of previous connection not seen in the middle of a frame", func(t *testing.T) {
+			previous := newSyntheticHTTP2Flow(t, monitor, 18085, 1000)
+			previous.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
+			previous.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers:   getRequestHeaders("/first"),
+				EndStream: true,
+			})).bytes())
+			previous.sendServer(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
+				Headers: []hpack.HeaderField{{Name: ":status", Value: "200"}},
+			})).bytes())
+			// Only the header of a DATA frame, so the rest of the frame is expected in the next segment.
+			const frameHeaderLen = 9
+			previous.sendClient(newFramer().writeData(t, 3, endStream, make([]byte, 4096)).bytes()[:frameHeaderLen])
+
+			// Same 4-tuple, new sequence numbers, and no FIN or RST in between.
+			flow := newSyntheticHTTP2Flow(t, monitor, 18085, 5000000)
 			flow.sendClient(usmhttp2.ComposeMessage([]byte(http2.ClientPreface), newFramer().writeSettings(t).bytes()))
 			flow.sendClient(newFramer().writeHeaders(t, withStream(1), withFrameOptions(t, usmhttp2.HeadersFrameOptions{
 				Headers:   getRequestHeaders("/second"),

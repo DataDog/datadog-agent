@@ -684,12 +684,19 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
     iteration_value->iteration = 0;
     iteration_value->filter_iterations = 0;
     iteration_value->data_off = 0;
+    const __u32 tcp_seq = pktbuf_tcp_seq(pkt);
+    iteration_value->next_seq = tcp_seq == 0 ? 0 : tcp_seq + (pktbuf_data_end(pkt) - pktbuf_data_offset(pkt));
 
     incomplete_frame_t *incomplete_frame = bpf_map_lookup_elem(&http2_incomplete_frames, tup);
     // skip HTTP2 magic, if present. A packet continuing a frame from the previous packet starts with that frame's
-    // bytes, which may look like the magic.
-    if (incomplete_frame == NULL && pktbuf_skip_preface(pkt)) {
-        mark_connection_start(tup, pktbuf_tcp_seq(pkt));
+    // bytes, which may look like the magic. A frame expected at another sequence number was left by an earlier
+    // connection on the tuple whose end was not seen.
+    if ((incomplete_frame == NULL || incomplete_frame->next_seq != tcp_seq) && pktbuf_skip_preface(pkt)) {
+        if (incomplete_frame != NULL) {
+            bpf_map_delete_elem(&http2_incomplete_frames, tup);
+            incomplete_frame = NULL;
+        }
+        mark_connection_start(tup, tcp_seq);
     }
     if (pktbuf_data_offset(pkt) == pktbuf_data_end(pkt)) {
         // Abort early if we reached to the end of the frame (a.k.a having only the HTTP2 magic in the packet).
@@ -697,9 +704,13 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
     }
 
     bool has_valid_first_frame = pktbuf_get_first_frame(pkt, incomplete_frame, &current_frame);
-    // If we have a state and we consumed it, then delete it.
-    if (incomplete_frame != NULL && incomplete_frame->remainder == 0) {
-        bpf_map_delete_elem(&http2_incomplete_frames, tup);
+    // If we have a state and we consumed it, then delete it. A state still pending continues in the next packet.
+    if (incomplete_frame != NULL) {
+        if (incomplete_frame->remainder == 0) {
+            bpf_map_delete_elem(&http2_incomplete_frames, tup);
+        } else {
+            incomplete_frame->next_seq = iteration_value->next_seq;
+        }
     }
 
     if (!has_valid_first_frame) {
@@ -713,6 +724,7 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
                 pktbuf_load_bytes(pkt, pktbuf_data_offset(pkt) + iteration, new_incomplete_frame.buf + iteration, 1);
             }
             new_incomplete_frame.header_length = HTTP2_FRAME_HEADER_SIZE - new_incomplete_frame.remainder;
+            new_incomplete_frame.next_seq = iteration_value->next_seq;
             bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
         }
         return;
@@ -741,6 +753,7 @@ static __always_inline void handle_first_frame(pktbuf_t pkt, __u32 *external_dat
         }
 
         iteration_value->frames_count = 0;
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
         // Not calling the next tail call as we have nothing to process.
         return;
@@ -847,6 +860,7 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
     if (pktbuf_data_offset(pkt) > pktbuf_data_end(pkt)) {
         // We have a remainder
         new_incomplete_frame.remainder = pktbuf_data_offset(pkt) - pktbuf_data_end(pkt);
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
     } else if (pktbuf_data_offset(pkt) < pktbuf_data_end(pkt) && pktbuf_data_offset(pkt) + HTTP2_FRAME_HEADER_SIZE > pktbuf_data_end(pkt)) {
         // We have a frame header remainder
@@ -857,6 +871,7 @@ static __always_inline void filter_frame(pktbuf_t pkt, void *map_key, conn_tuple
             pktbuf_load_bytes(pkt, pktbuf_data_offset(pkt) + iteration, new_incomplete_frame.buf + iteration, 1);
         }
         new_incomplete_frame.header_length = HTTP2_FRAME_HEADER_SIZE - new_incomplete_frame.remainder;
+        new_incomplete_frame.next_seq = iteration_value->next_seq;
         bpf_map_update_elem(&http2_incomplete_frames, tup, &new_incomplete_frame, BPF_ANY);
     }
 
