@@ -1314,7 +1314,7 @@ func TestAttributeStreamsOnlyStoppedContainersAreRemoved(t *testing.T) {
 		ev.Entity.(*workloadmeta.Container).State = state
 		return ev
 	}
-	pastGrace := func(t *testing.T, r *netnsContainerResolver, id *intern.Value) containerClass {
+	pastGrace := func(r *netnsContainerResolver, id *intern.Value) containerClass {
 		now := time.Now().Add(removedContainerGrace + time.Minute)
 		r.now = func() time.Time { return now }
 		r.purgeRemoved()
@@ -1324,19 +1324,19 @@ func TestAttributeStreamsOnlyStoppedContainersAreRemoved(t *testing.T) {
 	t.Run("unseen container, not running", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
 		r.process([]workloadmeta.Event{withState("tunnel-new", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusUnknown})})
-		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-new")))
+		assert.Equal(t, containerUnknown, pastGrace(r, intern.GetByString("tunnel-new")))
 	})
 	t.Run("tracked container loses its PID", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
 		r.process([]workloadmeta.Event{withState("tunnel-app-b", 0, workloadmeta.ContainerState{Running: true, Status: workloadmeta.ContainerStatusRunning})})
-		assert.Equal(t, containerUnknown, pastGrace(t, r, tunnelTestAppB))
+		assert.Equal(t, containerUnknown, pastGrace(r, tunnelTestAppB))
 	})
 	t.Run("pending container's create event", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
 		r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-pending", "app-c", 99)})
 		require.Contains(t, r.pending, intern.GetByString("tunnel-pending"))
 		r.process([]workloadmeta.Event{withState("tunnel-pending", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusCreated})})
-		assert.Equal(t, containerUnknown, pastGrace(t, r, intern.GetByString("tunnel-pending")))
+		assert.Equal(t, containerUnknown, pastGrace(r, intern.GetByString("tunnel-pending")))
 	})
 }
 
