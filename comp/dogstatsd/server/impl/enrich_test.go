@@ -1065,7 +1065,7 @@ func TestMetricFilterListPrefixEntryExceptHistogramAggregates(t *testing.T) {
 	enrich := func(t *testing.T, message string) []metrics.MetricSample {
 		t.Helper()
 		parsed, err := parser.parseMetricSample([]byte(message))
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		return enrichMetricSample([]metrics.MetricSample{}, parsed, "", 0, "", conf, &filter)
 	}
 
