@@ -1609,7 +1609,7 @@ fn default_entrypoint_execs_procmgr_all_in_one() {
     assert_eq!(
         ENTRYPOINT_DEFAULT.lines().last().map(str::trim),
         Some("exec /opt/entrypoints/s6-all-in-one"),
-        "_default must fall back to s6 on bases without dd-procmgrd"
+        "_default must fall back to s6 when dd-procmgrd or the catalog marker is missing"
     );
 }
 
@@ -1621,7 +1621,8 @@ fn default_entrypoint_selects_by_binary_and_marker() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = tempfile::tempdir().expect("tempdir");
-    let base = root.path();
+    // A space in the path makes sure sh_quote is exercised.
+    let base = root.path().join("with space");
     let entries = base.join("entrypoints");
     let binary = base.join("embedded/bin/dd-procmgrd");
     let marker = base.join("processes.d/aio/.procmgr-default");
@@ -1634,16 +1635,29 @@ fn default_entrypoint_selects_by_binary_and_marker() {
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
 
+    let sh_quote =
+        |p: &std::path::Path| format!("'{}'", p.to_str().expect("utf8").replace('\'', "'\\''"));
     let script = ENTRYPOINT_DEFAULT
         .replace(
             "/opt/datadog-agent/embedded/bin/dd-procmgrd",
-            binary.to_str().expect("utf8"),
+            &sh_quote(&binary),
         )
         .replace(
             "/opt/datadog-agent/processes.d/aio/.procmgr-default",
-            marker.to_str().expect("utf8"),
+            &sh_quote(&marker),
         )
-        .replace("/opt/entrypoints/", &format!("{}/", entries.display()));
+        .replace(
+            "/opt/entrypoints/procmgr-all-in-one",
+            &sh_quote(&entries.join("procmgr-all-in-one")),
+        )
+        .replace(
+            "/opt/entrypoints/s6-all-in-one",
+            &sh_quote(&entries.join("s6-all-in-one")),
+        );
+    assert!(
+        !script.contains("/opt/entrypoints/"),
+        "every /opt/entrypoints path in _default must be replaced, or the test would run the host entrypoint"
+    );
     let script_path = base.join("_default.sh");
     std::fs::write(&script_path, script).expect("write script");
 

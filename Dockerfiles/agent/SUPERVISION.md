@@ -37,7 +37,10 @@ A closed gate shows as `Skipped` with the reason.
 Auxiliary processes restart after a non-zero exit or a signal. The first wait is 2 seconds.
 The delay doubles up to 60 seconds while the process exits within 1 second of starting, and
 returns to 2 seconds after a run of at least 1 second. A process that exits 0 stays stopped.
-`datadog-agent-otel` restarts 2 seconds after a failure, with no limit. `datadog-agent` and `datadog-agent-action-executor` never restart.
+The burst limit is 5 restarts in 10 seconds. Once a process reaches it, automatic restarts stop
+until `dd-procmgr start <name>`. `datadog-agent-otel` always restarts 2 seconds after a failure
+with no backoff and no burst limit, and still stays stopped on exit 0.
+`datadog-agent` and `datadog-agent-action-executor` never restart.
 
 Every process inherits the container `PATH`, except `datadog-agent-par-control` and `datadog-agent-action-executor`, which pin a narrower `PATH`. `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
@@ -99,8 +102,12 @@ cont-init. After a `SIGKILL`, it stays until the filesystem it is on is removed:
 `/var/run/datadog-procmgr-staging`, and the container for `/tmp`, unless `/tmp` or `TMPDIR` is a
 mount.
 
-- Start each script with a shebang, because it runs directly. A failing script stops the
-  container before `dd-procmgrd` starts, with the script's exit code.
+- Start each script with a shebang to select the intended interpreter (without one, `/bin/sh`
+  runs it on `ENOEXEC`). A failing script stops the container before `dd-procmgrd` starts, with
+  the script's exit code.
+- Use `90-` to `99-` prefixes for custom scripts that should run after the shipped ones.
+- Environment variables exported in cont-init scripts do not propagate to the Agent. Pass
+  environment variables through the container configuration instead.
 - Scripts run with `S6_KEEP_ENV=1`, so a `#!/usr/bin/with-contenv` shebang sees the container
   environment even with `S6_KEEP_ENV=0`.
 - Scripts run in their own session and process group with the default SIGINT and SIGQUIT
@@ -168,6 +175,9 @@ with code 0, so restart the container instead.
   `dd-procmgrd`. `dd-procmgr` replaces them.
 - Start, exit, and restart messages stay in the container output and are no longer appended
   to `/var/log/datadog/init.log`.
+- Auxiliary processes other than `datadog-agent-otel` back off up to 60 seconds when they keep
+  exiting within 1 second of starting, and have a burst limit of 5 restarts in 10 seconds. s6
+  restarted them every 2 seconds with no limit.
 
 ## Rolling back to s6
 
