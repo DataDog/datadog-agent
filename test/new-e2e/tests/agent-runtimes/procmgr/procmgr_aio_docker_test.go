@@ -1099,6 +1099,85 @@ func (s *procmgrAIODockerSuite) TestSharedVolumeLaunchesStageIndependently() {
 	s.Empty(left, "after both containers stop, no catalog directory is left on the volume")
 }
 
+// The image declares VOLUME for the staging directory, so a --read-only run with no mount there gets
+// an anonymous read-write volume. /tmp is read-only, so cont-init staging must fall back to that
+// volume, and the staging directory must be removed from it once the scripts have run.
+func (s *procmgrAIODockerSuite) TestReadOnlyWithoutStagingMountStagesOnImageVolume() {
+	dir := strings.TrimSpace(s.Env().RemoteHost.MustExecute(`bash -s <<'EOS'
+set -euo pipefail
+dir=$(mktemp -d)
+cat > "$dir/90-ok" <<'EOF'
+#!/bin/sh
+echo aio-readonly-cont-init-marker
+EOF
+chmod 0755 "$dir/90-ok"
+# The shipped 59-defaults.sh and 60-network-check.sh write under /etc/datadog-agent, which is not a
+# volume, so under --read-only they fail unless the config exists and /host/proc is a directory.
+touch "$dir/datadog.yaml"
+mkdir "$dir/host-proc"
+printf '%s\n' "$dir"
+EOS
+`))
+	s.Require().NotEmpty(dir)
+
+	image := s.agentImage(s.T())
+	name := "aio-readonly-fallback"
+
+	t := s.T()
+	t.Cleanup(func() {
+		s.Env().RemoteHost.MustExecuteOn(t, "rm -rf "+shSingleQuote(dir))
+	})
+	// docker rm -fv also removes the anonymous volume created by the image VOLUME.
+	s.removeContainerNowAndOnCleanup(t, name)
+
+	// Run a fresh container that never executes procmgr-all-in-one, so the sticky bit below comes
+	// only from the image directory. --rm also removes the anonymous volume it creates.
+	mode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --read-only --entrypoint /bin/sh %s -c 'stat -c \"%%U:%%G %%a\" /var/run/datadog-procmgr-staging'",
+		shSingleQuote(image))))
+	s.Equal("root:root 1777", mode, "the image VOLUME must be populated from the root-owned sticky directory")
+
+	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run -d --name %s --read-only -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
+		shSingleQuote(name),
+		shSingleQuote(aioThrowawayAPIKey),
+		shSingleQuote(aioBareHostname),
+		shSingleQuote(dir+"/datadog.yaml"),
+		shSingleQuote(dir+"/host-proc"),
+		shSingleQuote(dir+"/90-ok"),
+		shSingleQuote(image),
+	))
+
+	readOnly := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		"docker inspect -f '{{.HostConfig.ReadonlyRootfs}}' " + shSingleQuote(name)))
+	s.Equal("true", readOnly, "the container must run with a read-only root filesystem")
+
+	// Only the image's VOLUME declaration can provide this mount, since the run supplies none.
+	mount := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		`docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/datadog-procmgr-staging"}}{{.Type}} {{.RW}} {{.Name}}{{end}}{{end}}' %s`,
+		shSingleQuote(name))))
+	fields := strings.Fields(mount)
+	s.Require().Len(fields, 3, "the image VOLUME should be mounted at the staging path\n%s", mount)
+	s.Equal("volume", fields[0])
+	s.Equal("true", fields[1], "the anonymous volume must be writable under --read-only")
+	volume := fields[2]
+
+	require.EventuallyWithT(s.T(), func(c *assert.CollectT) {
+		logs := s.Env().RemoteHost.MustExecuteOn(c, "docker logs "+shSingleQuote(name)+" 2>&1")
+		assertLogLinesInOrder(c, logs,
+			"===== STAGING cont-init in /var/run/datadog-procmgr-staging/procmgr-cont-init.d.",
+			"===== RUNNING /etc/cont-init.d/90-ok =====",
+			"aio-readonly-cont-init-marker",
+			"===== STARTING dd-procmgrd =====",
+		)
+	}, 2*time.Minute, 2*time.Second)
+
+	left := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+		"docker run --rm --entrypoint /bin/sh -v %s:/var/run/datadog-procmgr-staging %s -c 'ls -A /var/run/datadog-procmgr-staging | grep ^procmgr- || true'",
+		shSingleQuote(volume), shSingleQuote(image))))
+	s.Empty(left, "cont-init staging must be removed from the image volume once the scripts have run")
+}
+
 // UID 100 is dd-agent. Group 0 is root, which owns the group-writable runtime directories.
 func (s *procmgrAIODockerSuite) TestNonRootUserRunsProcmgr() {
 	image := s.agentImage(s.T())
