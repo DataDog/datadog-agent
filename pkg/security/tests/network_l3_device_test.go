@@ -10,6 +10,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/config/env"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -35,7 +37,8 @@ type l3DeviceTestCase struct {
 	localIP string
 	destIP  string
 	link    netlink.Link
-	err     error
+	// set when the kernel doesn't support this kind of device
+	unsupported error
 }
 
 func (tc *l3DeviceTestCase) dnsDomain() string {
@@ -77,28 +80,35 @@ func TestNetworkL3Device(t *testing.T) {
 		cidr := tc.localIP + "/24"
 		switch tc.kind {
 		case "tun":
-			var tun *netlink.Tuntap
-			if tun, tc.err = testutils.CreateTunInterface(tc.ifName, cidr); tc.err == nil {
-				tc.link = tun
-				defer func() {
-					if err := testutils.RemoveTunInterface(tun); err != nil {
-						t.Error(err)
-					}
-				}()
+			tun, err := testutils.CreateTunInterface(tc.ifName, cidr)
+			if err != nil {
+				t.Fatalf("couldn't create tun interface: %v", err)
 			}
+			tc.link = tun
+			defer func() {
+				if err := testutils.RemoveTunInterface(tun); err != nil {
+					t.Error(err)
+				}
+			}()
 		case "wireguard":
 			if testEnvironment != DockerEnvironment && !env.IsContainerized() {
+				// the module is built in, or missing, on some kernels: the interface creation tells
 				_, _ = loadModule("wireguard")
 			}
-			var wg *netlink.Wireguard
-			if wg, tc.err = testutils.CreateWireguardInterface(tc.ifName, cidr); tc.err == nil {
-				tc.link = wg
-				defer func() {
-					if err := testutils.RemoveInterface(wg); err != nil {
-						t.Error(err)
-					}
-				}()
+			wg, err := testutils.CreateWireguardInterface(tc.ifName, cidr)
+			if errors.Is(err, unix.EOPNOTSUPP) {
+				// WireGuard was merged in Linux 5.6, older kernels only have it when it was backported
+				tc.unsupported = err
+				continue
+			} else if err != nil {
+				t.Fatalf("couldn't create wireguard interface: %v", err)
 			}
+			tc.link = wg
+			defer func() {
+				if err := testutils.RemoveInterface(wg); err != nil {
+					t.Error(err)
+				}
+			}()
 		}
 	}
 
@@ -124,8 +134,8 @@ func TestNetworkL3Device(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.kind+"-dns", func(t *testing.T) {
-			if tc.err != nil {
-				t.Skipf("couldn't create %s interface: %v", tc.kind, tc.err)
+			if tc.unsupported != nil {
+				t.Skipf("%s interfaces aren't supported by this kernel: %v", tc.kind, tc.unsupported)
 			}
 
 			test.WaitSignalFromRule(t, func() error {
@@ -153,8 +163,8 @@ func TestNetworkL3Device(t *testing.T) {
 		})
 
 		t.Run(tc.kind+"-raw-packet", func(t *testing.T) {
-			if tc.err != nil {
-				t.Skipf("couldn't create %s interface: %v", tc.kind, tc.err)
+			if tc.unsupported != nil {
+				t.Skipf("%s interfaces aren't supported by this kernel: %v", tc.kind, tc.unsupported)
 			}
 
 			test.WaitSignalFromRule(t, func() error {

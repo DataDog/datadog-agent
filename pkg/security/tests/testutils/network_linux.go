@@ -28,7 +28,7 @@ func CreateTunInterface(name string, cidr string) (*netlink.Tuntap, error) {
 	}
 
 	if err := netlink.LinkAdd(tun); err != nil {
-		return nil, fmt.Errorf("failed to create tun interface %s: %v", name, err)
+		return nil, fmt.Errorf("failed to create tun interface %s: %w", name, err)
 	}
 
 	if err := setupInterface(tun, cidr); err != nil {
@@ -51,7 +51,8 @@ func RemoveTunInterface(tun *netlink.Tuntap) error {
 	return closeErr
 }
 
-// CreateWireguardInterface creates a WireGuard interface and attaches it to the provided CIDR
+// CreateWireguardInterface creates a WireGuard interface and attaches it to the provided CIDR. The error wraps
+// unix.EOPNOTSUPP when the kernel doesn't support WireGuard.
 func CreateWireguardInterface(name string, cidr string) (*netlink.Wireguard, error) {
 	wg := &netlink.Wireguard{
 		LinkAttrs: netlink.LinkAttrs{
@@ -59,11 +60,9 @@ func CreateWireguardInterface(name string, cidr string) (*netlink.Wireguard, err
 		},
 	}
 
-	// delete existing interface
-	_ = netlink.LinkDel(wg)
-
+	// LinkAdd fails if an interface already uses this name: only the interface created here is ever deleted
 	if err := netlink.LinkAdd(wg); err != nil {
-		return nil, fmt.Errorf("failed to create wireguard interface %s: %v", name, err)
+		return nil, fmt.Errorf("failed to create wireguard interface %s: %w", name, err)
 	}
 
 	if err := setupInterface(wg, cidr); err != nil {
@@ -85,16 +84,16 @@ func RemoveInterface(link netlink.Link) error {
 func setupInterface(link netlink.Link, cidr string) error {
 	ip, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
-		return fmt.Errorf("failed to parse CIDR %s: %v", cidr, err)
+		return fmt.Errorf("failed to parse CIDR %s: %w", cidr, err)
 	}
 	ipNet.IP = ip
 
 	if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: ipNet}); err != nil {
-		return fmt.Errorf("failed to attach %s to %s: %v", cidr, link.Attrs().Name, err)
+		return fmt.Errorf("failed to attach %s to %s: %w", cidr, link.Attrs().Name, err)
 	}
 
 	if err := netlink.LinkSetUp(link); err != nil {
-		return fmt.Errorf("failed to set %s up: %v", link.Attrs().Name, err)
+		return fmt.Errorf("failed to set %s up: %w", link.Attrs().Name, err)
 	}
 
 	return nil
