@@ -488,15 +488,26 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		obfuscateRedisArgsStep(args, 0, 2)
 
 	case "COMMAND":
-		// Obfuscate the arguments of the command whose keys are extracted.
+		// Obfuscate the command whose keys are extracted as if it had been sent
+		// on its own, so that its keys are kept and its values are obfuscated.
 		// • COMMAND GETKEYS command [arg [arg ...]]
 		// • COMMAND GETKEYSANDFLAGS command [arg [arg ...]]
 		switch strings.ToUpper(args[0]) {
 		case "GETKEYS", "GETKEYSANDFLAGS":
-			if len(args) > 2 {
+			if len(args) < 3 {
+				break
+			}
+			if strings.ToUpper(args[1]) == "COMMAND" {
+				// COMMAND has no keys, so Redis rejects this. Obfuscate
+				// everything rather than recurse.
 				args[2] = "?"
 				args = args[:3]
+				break
 			}
+			out.WriteString(args[0])
+			out.WriteByte(' ')
+			obfuscateRedisCmd(out, args[1], args[2:]...)
+			return
 		}
 
 	case "CONFIG":

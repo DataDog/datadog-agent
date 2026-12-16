@@ -90,8 +90,11 @@
 {"fn":"obfuscate","in":"ZINCRBY key increment member","out":"ZINCRBY key increment ?"}
 {"fn":"obfuscate","in":"SMOVE source destination member","out":"SMOVE source destination ?"}
 {"fn":"obfuscate","in":"RESTORE key ttl serialized-value [REPLACE]","out":"RESTORE key ttl ? [REPLACE]"}
-{"fn":"obfuscate","in":"LINSERT key BEFORE pivot value","out":"LINSERT key BEFORE pivot ?"}
-{"fn":"obfuscate","in":"LINSERT key AFTER pivot value","out":"LINSERT key AFTER pivot ?"}
+{"fn":"obfuscate","in":"LINSERT key BEFORE pivot value","out":"LINSERT key BEFORE ? ?"}
+{"fn":"obfuscate","in":"LINSERT key AFTER pivot value","out":"LINSERT key AFTER ? ?"}
+{"fn":"obfuscate","in":"linsert queue:emails before alice@example.com bob@example.com","out":"linsert queue:emails before ? ?"}
+{"fn":"obfuscate","in":"LINSERT key BEFORE pivot","out":"LINSERT key BEFORE ?"}
+{"fn":"obfuscate","in":"LINSERT key BEFORE","out":"LINSERT key BEFORE"}
 {"fn":"obfuscate","in":"HMSET key field value field value","out":"HMSET key field ? field ?"}
 {"fn":"obfuscate","in":"HMSET key field value \n HMSET key field value\n\n ","out":"HMSET key field ?\nHMSET key field ?"}
 {"fn":"obfuscate","in":"HMSET key field","out":"HMSET key field"}
@@ -166,6 +169,11 @@
 {"fn":"obfuscate","in":"BITFIELD key SET i8 0 SET","out":"BITFIELD key SET i8 0 ?"}
 {"fn":"obfuscate","in":"BITFIELD key SET i8 0 set SET u4 4 7","out":"BITFIELD key SET i8 0 ? SET u4 4 ?"}
 {"fn":"obfuscate","in":"BITFIELD key SET i8 0 SET i8 0 100","out":"BITFIELD key SET i8 0 ? i8 0 ?"}
+{"fn":"obfuscate","in":"SSCAN users 0 MATCH alice@* COUNT 100","out":"SSCAN users 0 MATCH ? COUNT 100"}
+{"fn":"obfuscate","in":"zscan leaderboard 42 count 10 match *@example.com","out":"zscan leaderboard 42 count 10 match ?"}
+{"fn":"obfuscate","in":"SSCAN users 0 COUNT 100","out":"SSCAN users 0 COUNT 100"}
+{"fn":"obfuscate","in":"SSCAN users 0 MATCH","out":"SSCAN users 0 MATCH"}
+{"fn":"obfuscate","in":"SSCAN users 0","out":"SSCAN users 0"}
 {"fn":"obfuscate","in":"ZRANGEBYLEX key [aaa (g LIMIT 0 10","out":"ZRANGEBYLEX key ? ? LIMIT 0 10"}
 {"fn":"obfuscate","in":"zrevrangebylex key (g [aaa","out":"zrevrangebylex key ? ?"}
 {"fn":"obfuscate","in":"ZLEXCOUNT key - +","out":"ZLEXCOUNT key ? ?"}
@@ -221,6 +229,16 @@
 {"fn":"obfuscate","in":"echo \"hello alice@example.com\"","out":"echo ?"}
 {"fn":"obfuscate","in":"PING message","out":"PING ?"}
 {"fn":"obfuscate","in":"PING","out":"PING"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS MIGRATE 10.0.0.1 6379 \"\" 0 5000 AUTH secret KEYS key1 key2","out":"COMMAND GETKEYS MIGRATE ?"}
+{"fn":"obfuscate","in":"command getkeysandflags SET user:1 alice@example.com EX 60","out":"command getkeysandflags SET user:1 ? EX 60"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS HSET user:1 email alice@example.com name alice","out":"COMMAND GETKEYS HSET user:1 email ? name ?"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS CONFIG SET requirepass s3cret","out":"COMMAND GETKEYS CONFIG SET requirepass ?"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS AUTH default s3cret","out":"COMMAND GETKEYS AUTH ?"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS GET key","out":"COMMAND GETKEYS GET key"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS GET","out":"COMMAND GETKEYS GET"}
+{"fn":"obfuscate","in":"COMMAND GETKEYS COMMAND GETKEYS SET key value","out":"COMMAND GETKEYS COMMAND ?"}
+{"fn":"obfuscate","in":"COMMAND INFO GET SET","out":"COMMAND INFO GET SET"}
+{"fn":"obfuscate","in":"COMMAND","out":"COMMAND"}
 {"fn":"obfuscate","in":"\nCONFIG command\nSET k v\n\t\t\t","out":"CONFIG command\nSET k ?"}
 {"fn":"remove_all_args","in":"","out":""}
 {"fn":"remove_all_args","in":"SET key value","out":"SET ?"}
