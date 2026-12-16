@@ -1,0 +1,28 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+LIBXSLT_VERSION = "1.1.45"
+
+LIBXSLT_URL = "https://download.gnome.org/sources/libxslt/1.1/libxslt-{0}.tar.xz".format(LIBXSLT_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl and the generated headers.
+constants_repo(
+    name = "libxslt_constants",
+    items = {
+        "URL": LIBXSLT_URL,
+        "VERSION": LIBXSLT_VERSION,
+    },
+)
+
+http_archive(
+    name = "libxslt",
+    files = {
+        "config-linux-x86_64.h": "//deps/libxslt:config-linux-x86_64.h",
+        "config-linux-arm64.h": "//deps/libxslt:config-linux-arm64.h",
+        "BUILD.bazel": "//deps/libxslt:overlay.BUILD.bazel",
+    },
+    sha256 = "9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e",
+    strip_prefix = "libxslt-{}".format(LIBXSLT_VERSION),
+    urls = [LIBXSLT_URL],
+)

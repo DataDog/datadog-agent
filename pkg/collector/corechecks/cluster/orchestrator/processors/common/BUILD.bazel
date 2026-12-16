@@ -14,6 +14,7 @@ go_library(
         "//comp/core/tagger/common",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
+        "//comp/core/tagger/utils",
         "//comp/core/workloadmeta/collectors/util",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/util",

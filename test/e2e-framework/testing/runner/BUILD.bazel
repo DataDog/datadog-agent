@@ -15,6 +15,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//test/e2e-framework/common/config",
+        "//test/e2e-framework/pulumi/home",
         "//test/e2e-framework/resources/aws",
         "//test/e2e-framework/resources/azure",
         "//test/e2e-framework/resources/gcp",

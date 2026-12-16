@@ -272,7 +272,7 @@ func applyDatadogYAMLRegistryConfig(env *env.Env) error {
 
 // RootCommands returns the root commands
 func RootCommands() []*cobra.Command {
-	return []*cobra.Command{
+	commands := []*cobra.Command{
 		installCommand(),
 		setupCommand(),
 		setupInstallerCommand(),
@@ -297,6 +297,7 @@ func RootCommands() []*cobra.Command {
 		hooksCommand(),
 		packageCommand(),
 	}
+	return append(commands, platformRootCommands()...)
 }
 
 // UnprivilegedCommands returns the unprivileged commands

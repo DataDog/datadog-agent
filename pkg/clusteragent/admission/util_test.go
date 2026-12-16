@@ -8,11 +8,80 @@
 package admission
 
 import (
+	"context"
+	"errors"
+	"math"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/version"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
+
+func Test_discoverAPIServerFeatures(t *testing.T) {
+	tests := []struct {
+		name        string
+		failures    int
+		canceled    bool
+		wantErr     bool
+		wantAttempt int
+		wantElapsed time.Duration
+	}{
+		{name: "succeeds first try", failures: 0, wantAttempt: 1},
+		{name: "succeeds after transient failures", failures: 2, wantAttempt: 3},
+		// Attempts at 0, 1, 3, 7, 15 and 23s (plus jitter), then the 30s deadline.
+		{name: "fails when the deadline passes", failures: math.MaxInt, wantErr: true, wantAttempt: 6, wantElapsed: apiServerDiscoveryTimeout},
+		{name: "stops when canceled", failures: math.MaxInt, canceled: true, wantErr: true, wantAttempt: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := fake.NewSimpleClientset()
+				discoveryCl := client.Discovery().(*fakediscovery.FakeDiscovery)
+				discoveryCl.FakedServerVersion = &version.Info{Major: "1", Minor: "30", GitVersion: "v1.30.0"}
+				discoveryCl.Resources = []*metav1.APIResourceList{{GroupVersion: "admissionregistration.k8s.io/v1"}}
+
+				attempts := 0
+				client.PrependReactor("get", "group", func(k8stesting.Action) (bool, runtime.Object, error) {
+					attempts++
+					if attempts <= tt.failures {
+						return true, nil, errors.New("apiserver unavailable")
+					}
+					return false, nil, nil
+				})
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if tt.canceled {
+					cancel()
+				}
+
+				start := time.Now()
+				features, err := discoverAPIServerFeatures(ctx, discoveryCl)
+				assert.Equal(t, tt.wantAttempt, attempts)
+				if tt.wantElapsed > 0 {
+					assert.Equal(t, tt.wantElapsed, time.Since(start))
+				}
+				if tt.wantErr {
+					require.ErrorContains(t, err, "apiserver unavailable")
+					return
+				}
+				require.NoError(t, err)
+				assert.True(t, features.v1Enabled)
+				assert.True(t, features.matchConditionsSupported)
+				assert.False(t, features.nsSelectorEnabled)
+			})
+		})
+	}
+}
 
 func Test_shouldFallback(t *testing.T) {
 	tests := []struct {

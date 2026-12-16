@@ -4,7 +4,7 @@
 // Copyright 2025-present Datadog, Inc.
 
 // generate-scenario-imports regenerates test/new-e2e/run/scenarios_import_gen.go by
-// scanning for test/new-e2e/tests/*/scenario.go files and emitting a blank import for each
+// scanning for scenario.go files under test/new-e2e/tests/ and emitting a blank import for each
 // matching package so its init() fires in the run binary.
 //
 // Run via: go generate ./test/new-e2e/run/
@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -49,23 +50,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	pattern := filepath.Join(repoRoot, "test", "new-e2e", "tests", "*", "scenario.go")
-	matches, err := filepath.Glob(pattern)
+	imports, err := findScenarioImports(repoRoot)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "glob error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "scan error: %v\n", err)
 		os.Exit(1)
 	}
-
-	var imports []string
-	for _, match := range matches {
-		rel, err := filepath.Rel(repoRoot, filepath.Dir(match))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "rel error: %v\n", err)
-			os.Exit(1)
-		}
-		imports = append(imports, modulePrefix+"/"+filepath.ToSlash(rel))
-	}
-	sort.Strings(imports)
 
 	outPath := filepath.Join(repoRoot, "test", "new-e2e", "run", "scenarios_import_gen.go")
 
@@ -120,6 +109,36 @@ func main() {
 	for _, imp := range imports {
 		fmt.Printf("  _ %q\n", imp)
 	}
+}
+
+func findScenarioImports(repoRoot string) ([]string, error) {
+	testsRoot := filepath.Join(repoRoot, "test", "new-e2e", "tests")
+	var imports []string
+	err := filepath.WalkDir(testsRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != testsRoot && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "scenario.go" {
+			return nil
+		}
+		rel, err := filepath.Rel(repoRoot, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		imports = append(imports, modulePrefix+"/"+filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(imports)
+	return imports, nil
 }
 
 func findRepoRoot() (string, error) {

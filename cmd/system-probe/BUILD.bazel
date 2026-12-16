@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/check_elf:check_elf.bzl", "FORBID_RPATH_NON_FIPS", "LINUX_MAX_GLIBC", "check_elf_test")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
 load("//tasks:build_tags.bzl", "SYSTEM_PROBE_TAGS")
 
@@ -106,6 +107,7 @@ dd_agent_go_binary(
         "//conditions:default": False,
     }),
     embed = [":system-probe_lib"],
+    emit_pdb = True,
     # go-nvml forces --export-dynamic: only export nvml* symbols. Lazy binding
     # keeps NVML loadable on distributions that link with bind-now.
     gc_linkopts = select({
@@ -117,4 +119,12 @@ dd_agent_go_binary(
     }),
     gotags = SYSTEM_PROBE_TAGS,
     visibility = ["//visibility:public"],
+)
+
+check_elf_test(
+    name = "system_probe_elf_test",
+    binary = ":system-probe",
+    forbid_rpath = FORBID_RPATH_NON_FIPS,
+    max_glibc = LINUX_MAX_GLIBC,
+    target_compatible_with = ["@platforms//os:linux"],
 )

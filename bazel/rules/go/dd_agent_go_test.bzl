@@ -1,3 +1,4 @@
+load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
 load("@rules_go//go:def.bzl", "go_test")
 load("@with_cfg.bzl", "with_cfg")
@@ -96,6 +97,14 @@ def dd_agent_go_test(
         # A tag, unlike `exec_properties`, doesn't become a remote execution platform property that no worker advertises.
         user_tags = user_tags + ["resources:memory:6144"]
     user_tcw = [] if target_compatible_with == None else target_compatible_with
+    kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + selects.with_or({
+        (
+            Label("//bazel/rules/go:keep_test_symbols_enabled"),
+            Label("//bazel/rules/go:compilation_mode_dbg"),
+            Label("//bazel/rules/go:rules_go_debug"),
+        ): [],
+        "//conditions:default": ["-s", "-w"],
+    })
 
     #TODO(regis): make our Gazelle extension manage the following attributes (didn't want to bloat #56569)
     importpath = "github.com/DataDog/datadog-agent/" + native.package_name()
@@ -106,6 +115,11 @@ def dd_agent_go_test(
         kwargs["importpath"] = importpath  # for CI Visibility's module-identity parity
         if "manual" in user_tags:
             test_kind = _e2e_go_test
+
+            # Strip despite --strip=never: thousands of CI jobs download these binaries, and DWARF and the symbol table
+            # make up about a third of their size, while stack traces only need .gopclntab.
+            kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + ["-s", "-w"]
+            kwargs["data"] = (kwargs.get("data") or []) + ["@pulumi//:home"]
     visibility = [
         "//bazel/kmt:__subpackages__",
         "//test/new-e2e/tests:__subpackages__",

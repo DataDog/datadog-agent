@@ -236,13 +236,6 @@ func (s *packageBaseSuite) disableUnattendedUpgrades() {
 	}
 }
 
-func (s *packageBaseSuite) RunInstallScriptProdOci(params ...string) error {
-	env := map[string]string{}
-	installScriptPackageManagerEnv(env, s.arch)
-	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(env))
-	return err
-}
-
 func (s *packageBaseSuite) RunInstallScriptWithError(params ...string) error {
 	_, err := s.Env().RemoteHost.Execute(strings.Join(params, " ")+" bash -c \"$(curl -L https://dd-agent.s3.amazonaws.com/scripts/install_script_agent7.sh)\"", client.WithEnvVariables(InstallScriptEnv(s.arch)))
 	return err
