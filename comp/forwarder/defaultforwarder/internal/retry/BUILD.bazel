@@ -80,6 +80,7 @@ dd_agent_go_test(
     deps = [
         "//comp/core/log/def",
         "//comp/core/log/mock",
+        "//comp/forwarder/defaultforwarder/endpoints",
         "//comp/forwarder/defaultforwarder/resolver",
         "//comp/forwarder/defaultforwarder/transaction",
         "//pkg/config/utils",

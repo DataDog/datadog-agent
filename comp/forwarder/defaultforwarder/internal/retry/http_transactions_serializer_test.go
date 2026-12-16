@@ -18,6 +18,7 @@ import (
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/endpoints"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/resolver"
 	"github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/transaction"
 	"github.com/DataDog/datadog-agent/pkg/config/utils"
@@ -41,18 +42,42 @@ const vectorDomain = "vectorDomain"
 func TestHTTPSerializeDeserialize(t *testing.T) {
 	r, err := resolver.NewSingleDomainResolver(domain, []utils.APIKeys{utils.NewAPIKeys("path", apiKey1, apiKey2)})
 	require.NoError(t, err)
-	runTestHTTPSerializeDeserializeWithResolver(t, domain, r)
+	runTestHTTPSerializeDeserializeTransaction(t, createHTTPTransactionTests(domain), r)
 }
-func TestHTTPSerializeDeserializeWithResolverOverride(t *testing.T) {
-	r, err := resolver.NewMultiDomainResolver(domain, []utils.APIKeys{utils.NewAPIKeys("path", apiKey1, apiKey2)})
+func TestHTTPSerializeDeserializeWithVectorResolver(t *testing.T) {
+	infra, err := resolver.NewSingleDomainResolver(domain, []utils.APIKeys{utils.NewAPIKeys("path", apiKey1, apiKey2)})
 	require.NoError(t, err)
-	r.RegisterAlternateDestination(vectorDomain, "name", resolver.Vector)
-	runTestHTTPSerializeDeserializeWithResolver(t, vectorDomain, r)
+	tr := createHTTPTransactionTests(vectorDomain)
+	tr.Endpoint = endpoints.SeriesEndpoint
+	runTestHTTPSerializeDeserializeTransaction(t, tr, infra.DivertMetricsTo(vectorDomain))
 }
 
-func runTestHTTPSerializeDeserializeWithResolver(t *testing.T, d string, r resolver.DomainResolver) {
+// TestDeserializeDropsDivertedEndpoint covers retry files written before metrics were diverted:
+// their metrics transactions must not be sent to the Datadog domain.
+func TestDeserializeDropsDivertedEndpoint(t *testing.T) {
+	log := logmock.New(t)
+	r, err := resolver.NewSingleDomainResolver(domain, []utils.APIKeys{utils.NewAPIKeys("path", apiKey1)})
+	require.NoError(t, err)
+	serializer := NewHTTPTransactionsSerializer(log, r)
+
+	series := createHTTPTransactionTests(domain)
+	series.Endpoint = endpoints.SeriesEndpoint
+	require.NoError(t, serializer.Add(series))
+	other := createHTTPTransactionTests(domain)
+	require.NoError(t, serializer.Add(other))
+	bytes, err := serializer.GetBytesAndReset()
+	require.NoError(t, err)
+
+	r.DivertMetricsTo(vectorDomain)
+	transactions, errorCount, err := serializer.Deserialize(bytes)
+	require.NoError(t, err)
+	assert.Equal(t, 1, errorCount)
+	require.Len(t, transactions, 1)
+	assert.Equal(t, other.Endpoint, transactions[0].(*transaction.HTTPTransaction).Endpoint)
+}
+
+func runTestHTTPSerializeDeserializeTransaction(t *testing.T, tr *transaction.HTTPTransaction, r resolver.DomainResolver) {
 	a := assert.New(t)
-	tr := createHTTPTransactionTests(d)
 	log := logmock.New(t)
 	serializer := NewHTTPTransactionsSerializer(log, r)
 
