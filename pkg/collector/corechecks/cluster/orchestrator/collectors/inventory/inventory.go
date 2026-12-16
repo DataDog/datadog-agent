@@ -14,32 +14,29 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
 	k8sCollectors "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 )
 
 // CollectorInventory is used to store and retrieve available collectors.
 type CollectorInventory struct {
-	collectors []collectors.CollectorVersions
+	collectors []k8sCollectors.Collector
 }
 
 // NewCollectorInventory returns a new inventory containing all known
 // collectors.
 func NewCollectorInventory(cfg config.Component, store workloadmeta.Component, tagger tagger.Component) *CollectorInventory {
 	return &CollectorInventory{
-		collectors: k8sCollectors.NewResourceCollectorVersions(registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
+		collectors: k8sCollectors.NewResourceCollectors(registry.Dependencies{Config: cfg, Store: store, Tagger: tagger}),
 	}
 }
 
 // CollectorForDefaultVersion retrieves a collector given its name. It returns an error if the
 // name is not known.
-func (ci *CollectorInventory) CollectorForDefaultVersion(collectorName string) (collectors.K8sCollector, error) {
-	for _, cv := range ci.collectors {
-		for _, c := range cv.Collectors {
-			if c.Metadata().Name == collectorName && c.Metadata().IsDefaultVersion {
-				return c, nil
-			}
+func (ci *CollectorInventory) CollectorForDefaultVersion(collectorName string) (k8sCollectors.Collector, error) {
+	for _, c := range ci.collectors {
+		if c.Metadata().Name == collectorName && c.Metadata().IsDefaultVersion {
+			return c, nil
 		}
 	}
 	return nil, fmt.Errorf("no collector found for name %s", collectorName)
@@ -47,12 +44,10 @@ func (ci *CollectorInventory) CollectorForDefaultVersion(collectorName string) (
 
 // CollectorForVersion gets a collector given its name and version. It returns
 // an error if the collector name or version is not known.
-func (ci *CollectorInventory) CollectorForVersion(collectorName, collectorGroupVersion string) (collectors.K8sCollector, error) {
-	for _, cv := range ci.collectors {
-		for _, c := range cv.Collectors {
-			if c.Metadata().Name == collectorName && c.Metadata().GroupVersion() == collectorGroupVersion {
-				return c, nil
-			}
+func (ci *CollectorInventory) CollectorForVersion(collectorName, collectorGroupVersion string) (k8sCollectors.Collector, error) {
+	for _, c := range ci.collectors {
+		if c.Metadata().Name == collectorName && c.Metadata().GroupVersion() == collectorGroupVersion {
+			return c, nil
 		}
 	}
 	return nil, fmt.Errorf("no collector found for name %s and version %s", collectorName, collectorGroupVersion)
@@ -61,22 +56,18 @@ func (ci *CollectorInventory) CollectorForVersion(collectorName, collectorGroupV
 // Groups returns the API groups of the collectors in the inventory.
 func (ci *CollectorInventory) Groups() map[string]struct{} {
 	groups := make(map[string]struct{})
-	for _, cv := range ci.collectors {
-		for _, c := range cv.Collectors {
-			groups[c.Metadata().Group] = struct{}{}
-		}
+	for _, c := range ci.collectors {
+		groups[c.Metadata().Group] = struct{}{}
 	}
 	return groups
 }
 
 // StableCollectors get a list of all stable collectors in the inventory.
-func (ci *CollectorInventory) StableCollectors() []collectors.K8sCollector {
-	var stableCollectors []collectors.K8sCollector
-	for _, cv := range ci.collectors {
-		for _, c := range cv.Collectors {
-			if c.Metadata().IsStable && c.Metadata().IsDefaultVersion {
-				stableCollectors = append(stableCollectors, c)
-			}
+func (ci *CollectorInventory) StableCollectors() []k8sCollectors.Collector {
+	var stableCollectors []k8sCollectors.Collector
+	for _, c := range ci.collectors {
+		if c.Metadata().IsStable && c.Metadata().IsDefaultVersion {
+			stableCollectors = append(stableCollectors, c)
 		}
 	}
 	return stableCollectors

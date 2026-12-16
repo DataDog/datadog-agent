@@ -7,6 +7,7 @@ scan_data:
       dbname: labdb
       username: root
       password: mysql_root_pw
+      ssl: disable
     entity:
       platform: mysql
       database_cluster_name: e2e-cluster

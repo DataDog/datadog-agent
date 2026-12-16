@@ -81,7 +81,7 @@ dda inv collector.generate # regenerates OTel Agent code from the new manifests
 dda inv components.lint-components --fix
 dda inv tidy               # reconcile transitive dependencies
 dda inv modules.add-all-replace  # must run AFTER tidy (see note below)
-bazel run //:go_mod_tidy_all
+bazel run //:go_work_tidy
 dda inv generate-licenses  # update license inventory
 ```
 
@@ -238,7 +238,7 @@ Once the PR is open, run `/dd:ci:fix` to automatically fetch, analyze, and fix a
 - [ ] No remaining references to the old OTel version in tracked files — check the *actual* dep version, not just the manifest's
 - [ ] ddflareextension unit + E2E golden files updated and tests pass (with the `test` build tag)
 - [ ] Separate OTel Go modules linted individually with `--module=` (not just `--targets=./comp/otelcol/...`)
-- [ ] `test/fakeintake/version/VERSION` bumped if `tidy` touched `test/fakeintake/go.mod`
+- [ ] `test/fakeintake/version/VERSION` regenerated with `bazel run //test/fakeintake/version:write_version`
 - [ ] Release note added under `releasenotes/notes/` (or `changelog/no-changelog` applied)
 - [ ] OCB build script succeeds (or known issue tracked)
 - [ ] Static quality gate limits raised if breached (exemption approved)

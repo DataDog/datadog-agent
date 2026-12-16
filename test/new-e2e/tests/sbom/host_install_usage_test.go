@@ -664,27 +664,38 @@ func (s *hostInstallUsageSuite) TestUnreadableStaticPath() {
 }
 
 // The Agent reads HOST_ROOT only when DOCKER_DD_AGENT says it runs in a
-// container, so a drop-in of its unit sets both to scan closedHostRoot.
-const (
-	closedHostRoot = "/srv/sbom-closed"
-	hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
-)
+// container, so a drop-in of its unit sets both to scan another root.
+const hostRootDropIn = "/etc/systemd/system/datadog-agent.service.d/sbom-host-root.conf"
+
+// TestZZHostRootEmpty checks that a host scan of an empty root, as a /host
+// whose mount failed, fails, so that the inventory of the host stays as it was.
+func (s *hostInstallUsageSuite) TestZZHostRootEmpty() {
+	s.hostRootFails("/srv/sbom-empty", "0755", "holds no os-release file")
+}
 
 // TestZZHostRootUnreadable checks that a host scan of a root the Agent cannot
-// read fails, where it went out as an empty SBOM that removed every package of
-// the host. It runs last, as it restarts the Agent on another root.
+// read fails, so that the inventory of the host stays as it was.
 func (s *hostInstallUsageSuite) TestZZHostRootUnreadable() {
+	s.hostRootFails("/srv/sbom-closed", "0700", "permission denied")
+}
+
+// hostRootFails checks that host scans fail with want under HOST_ROOT=root,
+// a new directory of mode, then restores the Agent. TestZZ callers run last.
+func (s *hostInstallUsageSuite) hostRootFails(root, mode, want string) {
 	host := s.Env().RemoteHost
-	hostname := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
+	// The hostname comes last: the command first warns when the Agent, which
+	// the test before restarted, is still starting.
+	out := strings.TrimSpace(host.MustExecute("sudo datadog-agent hostname"))
+	hostname := out[strings.LastIndexByte(out, '\n')+1:]
 	s.T().Cleanup(func() {
-		host.MustExecute("sudo rm -f " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
+		host.MustExecute("sudo rm -rf " + root + " " + hostRootDropIn + " && sudo systemctl daemon-reload && sudo systemctl restart datadog-agent")
 	})
 	host.MustExecute(fmt.Sprintf(`set -e
-sudo install -d -m 0700 %[1]s
+sudo install -d -m %[4]s %[1]s
 sudo mkdir -p %[2]s
 printf '[Service]\nEnvironment=DOCKER_DD_AGENT=true\nEnvironment=HOST_ROOT=%[1]s\n' | sudo tee %[3]s >/dev/null
 sudo systemctl daemon-reload
-sudo systemctl stop datadog-agent`, closedHostRoot, path.Dir(hostRootDropIn), hostRootDropIn))
+sudo systemctl stop datadog-agent`, root, path.Dir(hostRootDropIn), hostRootDropIn, mode))
 	// The SBOMs carry the time of their scan, on the clock of the host.
 	stopped := time.Unix(s.hostInt("date +%s"), 0)
 	host.MustExecute("sudo systemctl start datadog-agent")
@@ -705,7 +716,7 @@ sudo systemctl stop datadog-agent`, closedHostRoot, path.Dir(hostRootDropIn), ho
 			}
 		}
 		require.NotEmptyf(c, failed, "no failed host SBOM since the restart yet")
-		assert.Contains(c, failed[0], closedHostRoot)
-		assert.Contains(c, failed[0], "permission denied")
-	}, 5*time.Minute, 15*time.Second, "the host scan of %s never failed", closedHostRoot)
+		assert.Contains(c, failed[0], root)
+		assert.Contains(c, failed[0], want)
+	}, 5*time.Minute, 15*time.Second, "the host scan of %s never failed", root)
 }

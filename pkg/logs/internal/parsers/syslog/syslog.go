@@ -1297,18 +1297,19 @@ func parseSDParam(b []byte, pos int) (string, string, int, error) {
 	return "", "", 0, errSDParamUnclosed
 }
 
-// unescapeSDValue removes RFC 5424 §6.3.3 escapes from a PARAM-VALUE.
-// Valid escapes: \" -> ", \\ -> \, \] -> ]. Invalid escapes are treated
-// as literal (the backslash is removed).
+// unescapeSDValue removes valid escapes from a PARAM-VALUE.
+// RFC 5424 §6.3.3 defines three escapes: \", \\, and \].
+// It requires the parser to preserve all other escape sequences unchanged.
 func unescapeSDValue(b []byte) string {
 	buf := make([]byte, 0, len(b))
 	for i := 0; i < len(b); i++ {
 		if b[i] == '\\' && i+1 < len(b) {
-			i++ // skip backslash, take next byte literally
-			buf = append(buf, b[i])
-		} else {
-			buf = append(buf, b[i])
+			switch b[i+1] {
+			case '"', '\\', ']':
+				i++
+			}
 		}
+		buf = append(buf, b[i])
 	}
 	return string(buf)
 }

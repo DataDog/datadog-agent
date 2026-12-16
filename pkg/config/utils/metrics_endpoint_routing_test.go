@@ -33,6 +33,7 @@ experimental:
 	require.Contains(t, routing.MetricAllowlist, "https://secondary.example/Path")
 	require.Empty(t, routing.MetricAllowlist["https://secondary.example/Path"])
 	require.Equal(t, []string{"billing."}, routing.MetricPrefixAllowlist["https://secondary.example/Path"])
+	require.False(t, routing.DogstatsdOnly)
 	endpoints, err := GetMultipleEndpoints(cfg)
 	require.NoError(t, err)
 	require.Equal(t, "https://app.us5.datadoghq.com.", routing.PrimaryEndpointURL)
@@ -85,4 +86,12 @@ func TestMetricsEndpointRoutingRequiresV2(t *testing.T) {
 			require.ErrorContains(t, err, "requires use_v2_api.series")
 		})
 	}
+}
+
+func TestMetricsEndpointRoutingDogstatsdOnly(t *testing.T) {
+	cfg := configmock.New(t)
+	cfg.SetInTest(MetricsEndpointRoutingKey+".dogstatsd_only", true)
+	routing, err := ReadMetricsEndpointRouting(cfg)
+	require.NoError(t, err)
+	require.True(t, routing.DogstatsdOnly)
 }
