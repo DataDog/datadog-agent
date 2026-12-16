@@ -42,3 +42,9 @@ checks:
     bounds:
       series: "rate(target.cpu.usage_core_nanoseconds{container:cluster-agent})"
       upper_bound: 100000000000
+  # usage_nanocores is a gauge of recent CPU use, so its mean over the run is the mean CPU use in nanocores.
+  - name: cluster_agent_cpu_mean
+    description: Mean CPU use of the Cluster Agent container over the run.
+    bounds:
+      series: "avg(target.cpu.usage_nanocores{container:cluster-agent})"
+      upper_bound: 100000000000

@@ -33,7 +33,7 @@ On a local KinD cluster with Cluster Agent 7.84.6 and an earlier version of the 
 
 ## Assertions
 
-The bounds are very high, so the checks pass. They report the peak working-set memory and the peak CPU use of the `cluster-agent` container. Set real bounds from runs with `smp-run-k8s-experiments-with-build`, as the README of the folder says.
+The bounds are very high, so the checks pass. They report the peak working-set memory, the peak CPU use and the mean CPU use of the `cluster-agent` container. Set real bounds from runs with `smp-run-k8s-experiments-with-build`, as the README of the folder says.
 
 ## Special Considerations
 
