@@ -619,7 +619,9 @@ typedef struct {
 
 // parse_tls_extensions walks the extensions of a ClientHello or ServerHello and parses supported_versions into found,
 // and for a ServerHello also key_share. For a ClientHello it leaves where supported_groups is in groups, if it found
-// it, for the caller to read.
+// it, and with read_groups also reads its list into found. The list is read before supported_versions is parsed:
+// reading it after the resume paths below makes the verifier walk its unrolled loop once per path, past its limit of
+// a million instructions on 5.x kernels.
 // References:
 // - RFC 5246 Section 7.4.1.4 (Hello Extensions): https://tools.ietf.org/html/rfc5246#section-7.4.1.4
 // - For TLS 1.3 supported_versions extension: RFC 8446 Section 4.2.1: https://tools.ietf.org/html/rfc8446#section-4.2.1
@@ -641,7 +643,7 @@ typedef struct {
 // resume tells where the parse goes on in the next segment, including in a key_share group that the end of the packet
 // splits. A ClientHello whose supported_versions was parsed also resumes, for supported_groups only, if groups_pending
 // says no earlier segment had supported_groups and this one doesn't either.
-static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello, bool groups_pending, tls_extension_t *groups, tls_hello_resume_t *resume) {
+static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff *skb, __u32 offset, __u32 extensions_end, __u32 data_end, tls_info_t *found, bool *supported_versions_found, bool is_client_hello, bool read_groups, bool groups_pending, tls_extension_t *groups, tls_hello_resume_t *resume) {
     // An extension ends after its header, so a zero end means the extension wasn't found.
     __u32 sv_start = 0;
     __u32 sv_end = 0;
@@ -694,6 +696,9 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
     }
     if (ks_end != 0 && parse_key_share_extension(skb, ks_start, ks_end, data_end, found) == TLS_HELLO_MALFORMED) {
         return TLS_HELLO_MALFORMED;
+    }
+    if (read_groups && groups->end != 0) {
+        parse_supported_groups_extension(skb, groups->start, groups->end, data_end, found);
     }
     *supported_versions_found = sv_end != 0;
     if (is_client_hello) {
@@ -828,10 +833,7 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
         }
 
         tls_extension_t groups = {0};
-        hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true, true, &groups, resume);
-        if (groups.end != 0) {
-            parse_supported_groups_extension(skb, groups.start, groups.end, data_end, &found);
-        }
+        hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, true, true, true, &groups, resume);
         // Like the key exchange group of a ServerHello, the groups are published once read, unless the hello is
         // malformed, so that a ClientHello whose next segment never arrives still reports them. The accepted
         // limitation is that a continued ClientHello found malformed in a later segment keeps them: clearing them then
@@ -884,7 +886,7 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
         }
 
         tls_extension_t groups = {0};
-        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, false, &groups, resume);
+        tls_hello_status_t hello_status = parse_tls_extensions(skb, offset, extensions_end, data_end, &found, &supported_versions_found, false, false, false, &groups, resume);
         // Like the cipher suite, the group is published once read, unless the hello is malformed, even if the version
         // is only read in the next segment. A HelloRetryRequest and the ServerHello that follows it carry the same
         // group.

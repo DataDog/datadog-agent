@@ -662,7 +662,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             next.remaining = extensions_end - next_start;
         }
     } else {
-        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, !resume.groups_seen, &groups, &next);
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, false, !resume.groups_seen, &groups, &next);
     }
     // Like those of a first segment, the groups are published once read, unless the hello is malformed. They are read
     // in their own program, as reading them here too would take this one past the instruction limit of kernels
