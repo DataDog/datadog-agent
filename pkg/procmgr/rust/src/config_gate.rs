@@ -734,7 +734,9 @@ fn read_config_file(path: &str) -> (Value, Option<String>) {
     let problem = match std::fs::read_to_string(path) {
         Ok(contents) => match agent_yaml::load(&contents) {
             Ok(value) => return (value, None),
-            Err(err) => format!("parse {path}: {err:#}"),
+            // Omit the parser error: datadog.yaml may hold secrets and dd-procmgr.log is
+            // collected into flares without scrubbing.
+            Err(_) => format!("parse {path}: failed to parse"),
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             log::debug!("condition_config_any: {path} not found; using env and defaults");
