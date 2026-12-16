@@ -7,8 +7,6 @@
 package pointer
 
 // Ptr returns a pointer from a value. It will allocate a new heap object for it.
-//
-//go:fix inline
 func Ptr[T any](v T) *T {
 	return new(v)
 }
