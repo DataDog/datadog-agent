@@ -1499,8 +1499,8 @@
         },
         {
           "importpath": "github.com/elastic/go-libaudit/v2",
-          "sha256": "e8d51bf62f54d0568b37a4aab4e850e0c0918c775725c1d7514a40d3e2b7e478",
-          "version": "v2.6.2"
+          "sha256": "bbc4d51b441f9e1a17913aca92fc205df0796c99ea6e5dc58e91c205cfda5b56",
+          "version": "v2.6.3"
         },
         {
           "importpath": "github.com/elastic/go-seccomp-bpf",
