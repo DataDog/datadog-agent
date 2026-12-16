@@ -27,6 +27,7 @@ type checkpoint struct {
 	Open        map[uint32]lifetime `json:"open"`
 	Closed      map[uint32]lifetime `json:"closed"`
 	Seen        []string            `json:"seen"`
+	DCV         *dcvState           `json:"dcv,omitempty"`
 }
 
 type lifetime struct {
@@ -47,7 +48,7 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
 			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxSessions ||
-			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen {
+			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen || (state.DCV != nil && !state.DCV.valid()) {
 			return nil, errors.New("invalid WorkSpaces lifecycle checkpoint")
 		}
 	} else {
@@ -87,6 +88,8 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		state:   state,
 		bootUID: uid("boot_", millisKey(state.BootTimes[0])),
 		now:     now,
+		// An LSM-only checkpoint cannot rule out an earlier gap or session ID reuse.
+		dcvStartUntrusted: sameBoot && state.DCV == nil,
 	}, nil
 }
 

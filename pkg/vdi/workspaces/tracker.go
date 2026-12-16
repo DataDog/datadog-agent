@@ -17,18 +17,29 @@ import (
 // Tracker owns one ordered LocalSessionManager stream and its checkpoint.
 // Its methods must not be called concurrently.
 type Tracker struct {
-	state   checkpoint
-	bootUID string
-	now     func() time.Time
+	state             checkpoint
+	bootUID           string
+	now               func() time.Time
+	dcvStartUntrusted bool
 }
 
 // MarkGap marks open lifetimes partial and clears accounts because a gap can hide session ID reuse.
+// It also stops DCV user attribution for this boot.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
 		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
 	}
+	t.markDCVUntrusted()
+}
+
+func (t *Tracker) markDCVUntrusted() {
+	if t.state.DCV == nil {
+		t.dcvStartUntrusted = true
+		return
+	}
+	t.state.DCV.Untrusted = true
 }
 
 // Process applies an observation and attempts to enqueue its event, if any.
@@ -79,6 +90,9 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	case Logon:
 		if open && *s.StartedAt == o.OccurredAt {
 			return lifecycleevents.Event{}, false
+		}
+		if open || ended {
+			t.markDCVUntrusted()
 		}
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}
