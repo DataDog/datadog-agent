@@ -333,7 +333,10 @@ def get_sysprobe_test_buildtags(is_windows, bundle_ebpf):
 
 
 _GO_DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
-_DARWIN_BUILD_TAG_RE = re.compile(r"(?<![!\w])darwin\b")
+_BUILD_EXPR_TOKEN_RE = re.compile(r"\s*(?:(&&|\|\||[()!])|([A-Za-z0-9_.-]+))")
+_DARWIN_TEST_FILE_RE = re.compile(
+    r"_darwin(?:_(?:386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm))?_test\.go$"
+)
 _GO_TEST_BINARY_FLAGS = frozenset(
     {
         "bench",
@@ -369,13 +372,53 @@ _GO_TEST_BINARY_FLAGS = frozenset(
 )
 
 
+def _has_positive_darwin_tag(expr: str) -> bool:
+    tokens = [m.group(1) or m.group(2) for m in _BUILD_EXPR_TOKEN_RE.finditer(expr)]
+    pos = 0
+
+    def parse_or(negated: bool) -> bool:
+        nonlocal pos
+        found = parse_and(negated)
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            found = parse_and(negated) or found
+        return found
+
+    def parse_and(negated: bool) -> bool:
+        nonlocal pos
+        found = parse_unary(negated)
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            found = parse_unary(negated) or found
+        return found
+
+    def parse_unary(negated: bool) -> bool:
+        nonlocal pos
+        if pos >= len(tokens):
+            return False
+        tok = tokens[pos]
+        if tok == "!":
+            pos += 1
+            return parse_unary(not negated)
+        if tok == "(":
+            pos += 1
+            found = parse_or(negated)
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+            return found
+        pos += 1
+        return tok == "darwin" and not negated
+
+    return parse_or(False)
+
+
 def _has_darwin_build_constraint(path: Path) -> bool:
     for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
         stripped = line.strip()
         if stripped.startswith("package "):
             return False
         if stripped.startswith("//go:build"):
-            return _DARWIN_BUILD_TAG_RE.search(stripped[len("//go:build") :]) is not None
+            return _has_positive_darwin_tag(stripped[len("//go:build") :])
     return False
 
 
@@ -393,7 +436,7 @@ def darwin_test_packages(root: Path) -> list[str]:
         if not base_dir.is_dir():
             continue
         for test_file in base_dir.rglob("*_test.go"):
-            if test_file.name.endswith("_darwin_test.go") or _has_darwin_build_constraint(test_file):
+            if _DARWIN_TEST_FILE_RE.search(test_file.name) or _has_darwin_build_constraint(test_file):
                 pkg_dir = test_file.parent.relative_to(root).as_posix()
                 packages.add(f"//{pkg_dir}:{test_file.parent.name}_test")
 
@@ -485,6 +528,7 @@ def _test_on_kmt(
     packages: str | None,
     bundle_ebpf: bool,
     output_path: str | None,
+    skip_object_files: bool,
     run: str | None,
     failfast: bool,
     timeout: str | None,
@@ -492,12 +536,22 @@ def _test_on_kmt(
     bazel_args: str,
     functional: bool,
 ) -> None:
-    if kmt_vms and alien_vms:
+    if kmt_vms is not None and alien_vms is not None:
         raise Exit(code=1, message="--kmt-vms and --alien-vms are mutually exclusive")
+    if kmt_vms is not None:
+        kmt_vms = kmt_vms.strip()
+        if not kmt_vms:
+            raise Exit(code=1, message="--kmt-vms cannot be empty")
+    if alien_vms is not None:
+        alien_vms = alien_vms.strip()
+        if not alien_vms:
+            raise Exit(code=1, message="--alien-vms cannot be empty")
     if output_path:
         raise Exit(code=1, message="--output-path cannot be used with --kmt-vms/--alien-vms")
     if bundle_ebpf:
         raise Exit(code=1, message="--bundle-ebpf cannot be used with --kmt-vms/--alien-vms")
+    if skip_object_files:
+        raise Exit(code=1, message="--skip-object-files cannot be used with --kmt-vms/--alien-vms")
     if functional:
         raise Exit(code=1, message="--functional cannot be used with --kmt-vms/--alien-vms")
     if bazel_args:
@@ -568,7 +622,7 @@ def test(
     If output_path is set, we run `go test` with the flags `-c -o output_path`, which *compiles* the test suite
     into a single binary. This artifact is meant to be used in conjunction with e2e tests.
     """
-    if kmt_vms or alien_vms:
+    if kmt_vms is not None or alien_vms is not None:
         _test_on_kmt(
             ctx=ctx,
             kmt_vms=kmt_vms,
@@ -576,6 +630,7 @@ def test(
             packages=packages,
             bundle_ebpf=bundle_ebpf,
             output_path=output_path,
+            skip_object_files=skip_object_files,
             run=run,
             failfast=failfast,
             timeout=timeout,

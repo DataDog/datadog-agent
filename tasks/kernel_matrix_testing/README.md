@@ -455,8 +455,8 @@ Refer to the task help for more parameters: `dda inv --help=kmt.test`.
 You can also invoke `kmt.test` through `system-probe.test` (useful on macOS when opting into Linux eBPF tests):
 
 ```bash
-dda inv -e system-probe.test --kmt-vms=ubuntu_22.04-local-distro --packages=./pkg/ebpf --run=TestLockRanges
-dda inv -e system-probe.test --alien-vms=./alien.profile --packages=./pkg/ebpf --run=TestLockRanges
+dda inv -e system-probe.test --kmt-vms=ubuntu_22.04-local-distro --packages=./pkg/ebpf/lockcontention --run=TestLockRanges
+dda inv -e system-probe.test --alien-vms=./alien.profile --packages=./pkg/ebpf/lockcontention --run=TestLockRanges
 ```
 
 Prerequisites are the same as `kmt.test` (Docker running, a one-time `dda inv -e kmt.init`, and a launched stack). Note that the VM test runner splits `--extra-arguments` on spaces, and matching zero tests warns rather than failing.

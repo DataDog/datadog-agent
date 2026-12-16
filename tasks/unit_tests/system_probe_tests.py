@@ -41,19 +41,31 @@ class TestMacosTestsDriftGuard(unittest.TestCase):
                 "package foo\n",
                 encoding="utf-8",
             )
-            # Positive control 2: //go:build darwin constraint
+            # Positive control 2: *_darwin_<goarch>_test.go suffix
+            (root / "pkg" / "network" / "archpkg").mkdir(parents=True)
+            (root / "pkg" / "network" / "archpkg" / "foo_darwin_arm64_test.go").write_text(
+                "package archpkg\n",
+                encoding="utf-8",
+            )
+            # Positive control 3: //go:build darwin constraint
             (root / "cmd" / "system-probe" / "bar").mkdir(parents=True)
             (root / "cmd" / "system-probe" / "bar" / "bar_test.go").write_text(
                 "//go:build (linux && bpf) || darwin\n\npackage bar\n",
                 encoding="utf-8",
             )
-            # Negative control 1: //go:build !darwin must be ignored
-            (root / "pkg" / "network" / "negated").mkdir(parents=True)
-            (root / "pkg" / "network" / "negated" / "other_test.go").write_text(
-                "//go:build !darwin\n\npackage negated\n",
-                encoding="utf-8",
-            )
-            # Negative control 2: missing macos_tests block fails closed
+            # Negative controls: negated //go:build forms must be ignored
+            for pkg_name, expr in (
+                ("negated_plain", "!darwin"),
+                ("negated_space", "! darwin"),
+                ("negated_group", "!(darwin || linux)"),
+            ):
+                neg_dir = root / "pkg" / "network" / pkg_name
+                neg_dir.mkdir(parents=True)
+                (neg_dir / "other_test.go").write_text(
+                    f"//go:build {expr}\n\npackage {pkg_name}\n",
+                    encoding="utf-8",
+                )
+            # Negative control: missing macos_tests block fails closed
             bad_build = root / "BUILD.bazel"
             bad_build.write_text('go_library(name = "empty")\n', encoding="utf-8")
 
@@ -61,6 +73,7 @@ class TestMacosTestsDriftGuard(unittest.TestCase):
                 system_probe.darwin_test_packages(root),
                 [
                     "//cmd/system-probe/bar:bar_test",
+                    "//pkg/network/archpkg:archpkg_test",
                     "//pkg/network/foo:foo_test",
                 ],
             )
@@ -296,13 +309,21 @@ class TestSystemProbeTestKmtDelegation(unittest.TestCase):
             test_extra_arguments=None,
         )
 
+    @patch("tasks.system_probe.bazel")
     @patch("tasks.kmt.test")
-    def test_kmt_rejects_incompatible_and_invalid_options(self, mock_kmt_test):
+    @patch.object(system_probe, "is_macos", True)
+    def test_kmt_rejects_incompatible_and_invalid_options(self, mock_kmt_test, mock_bazel):
         ctx = MagicMock(spec=Context)
         bad_calls = [
+            {"kmt_vms": ""},
+            {"kmt_vms": "   "},
+            {"alien_vms": ""},
+            {"alien_vms": "   "},
             {"kmt_vms": "vm1", "alien_vms": "./alien.profile"},
             {"kmt_vms": "vm1", "output_path": "/tmp/out"},
             {"kmt_vms": "vm1", "bundle_ebpf": True},
+            {"kmt_vms": "vm1", "skip_object_files": True},
+            {"alien_vms": "./alien.profile", "skip_object_files": True},
             {"kmt_vms": "vm1", "functional": True},
             {"kmt_vms": "vm1", "bazel_args": "--config=gorace"},
             {"kmt_vms": "vm1", "packages": "   "},
@@ -312,3 +333,4 @@ class TestSystemProbeTestKmtDelegation(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(Exit):
                 system_probe.test(ctx, **kwargs)
         mock_kmt_test.assert_not_called()
+        mock_bazel.assert_not_called()
