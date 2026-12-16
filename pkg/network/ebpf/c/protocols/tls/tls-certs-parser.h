@@ -223,14 +223,18 @@ static __always_inline bool parse_cert_serial(data_t *data, cert_t *cert) {
     }
 
     __u32 size = data_size(serial_int);
-    // a 20-octet serial with its high bit set takes a leading zero to stay positive
-    if (size == MAX_SERIAL_LEN + 1) {
-        __u8 lead = 0;
-        if (data_read(&lead, &serial_int, 1) || lead != 0) {
+    // a serial with its high bit set takes a leading zero to stay positive; drop it, as
+    // `openssl x509 -serial` does
+    if (size > 1) {
+        __u8 lead[2] = {0};
+        if (data_peek(&lead, &serial_int, 2)) {
             log_bail();
             return true;
         }
-        size = MAX_SERIAL_LEN;
+        if (lead[0] == 0 && (lead[1] & 0x80)) {
+            serial_int.buf++;
+            size--;
+        }
     }
     if (size > MAX_SERIAL_LEN) {
         log_bail();
@@ -526,6 +530,8 @@ static __always_inline bool parse_authority_key_id(data_t *data, cert_t *cert) {
     const __u8 KEY_ID_TYPE = 0x80;
     __u8 next_type = 0;
     if (peek_type(&aki_seq, &next_type) || next_type != KEY_ID_TYPE) {
+        // only the issuer and serial, or nothing: the key identifier is unknown
+        cert->aki_uncaptured = 1;
         return false;
     }
     data_t key_id = expect_der_elem(&aki_seq, KEY_ID_TYPE);
@@ -698,6 +704,11 @@ static __always_inline bool parse_cert_extensions(data_t *data, cert_t *cert) {
             log_bail();
             return true;
         }
+    }
+
+    // extensions past the last one read may hold the AKI
+    if (!exts->authority_key_id.buf && !is_data_consumed(extensions_seq)) {
+        cert->aki_uncaptured = 1;
     }
 
     // read each value into a local first: the parsers advance it. The AKI is best-effort: a

@@ -397,6 +397,12 @@ int main(int argc, char **argv) {
     // serial 0x800102...13: 20 octets with the high bit set, so DER adds a leading zero
     __u8 serial21[] = {0x80, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13};
     fails += !test_edge_case("serial21", serial21, sizeof(serial21), 0, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // serial 0x8A0102...0F: 16 octets with the high bit set, whose leading zero is dropped too
+    __u8 serial17[] = {0x8A, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F};
+    fails += !test_edge_case("serial17", serial17, sizeof(serial17), 0, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
+    // 2.5.29.35=DER:3009A104A4023000820101, an AKI with only an issuer and a serial: uncaptured
+    __u8 serial_akinokeyid[] = {0x10, 0x14};
+    fails += !test_edge_case("akinokeyid", serial_akinokeyid, sizeof(serial_akinokeyid), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));
     // 2.5.29.35 with a 32-byte keyIdentifier, longer than KEY_ID_LEN
     __u8 serial_longaki[] = {0x10, 0x0F};
     fails += !test_edge_case("longaki", serial_longaki, sizeof(serial_longaki), 1, ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0));

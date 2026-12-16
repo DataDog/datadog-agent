@@ -642,7 +642,8 @@ properties:
         default: 4096
         description: |-
           Maximum number of distinct TLS certificates, sent or received, that TLS
-          certificate collection tracks at once.
+          certificate collection tracks at once. When unset, it is the larger of
+          4096 and system_probe_config.max_tracked_connections / 32.
         tags:
         - golang_type:int64
       closed_buffer_wakeup_count:

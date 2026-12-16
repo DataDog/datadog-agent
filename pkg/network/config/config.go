@@ -469,6 +469,12 @@ func New() *Config {
 		log.Info("network process event monitoring disabled")
 	}
 
+	// the cert map used to be sized from max_tracked_connections, so keep that size when it's larger
+	// and the cert setting is left unset
+	if !cfg.IsConfigured(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")) {
+		c.CertCollectionMaxTrackedCerts = min(max(c.CertCollectionMaxTrackedCerts, c.MaxTrackedConnections/32), maxCertCollectionMaxTrackedCerts)
+	}
+
 	return c
 }
 

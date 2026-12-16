@@ -129,8 +129,10 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 		MaxEntries: cfg.MaxTrackedConnections / 32,
 		EditorFlag: manager.EditMaxEntries,
 	}
+	// a state lasts until the call that sent its flight returns, or up to handshakeStateTTL plus a
+	// cleaner interval after its report when that call blocks, so size it from the certs tracked
 	options.MapSpecEditors[probes.SSLHandshakeStateMap] = manager.MapSpecEditor{
-		MaxEntries: cfg.MaxTrackedConnections / 32,
+		MaxEntries: handshakeStateMapSize(cfg),
 		EditorFlag: manager.EditMaxEntries,
 	}
 	// one entry per distinct certificate flight on the host, local or peer, not per connection
@@ -148,6 +150,11 @@ func ConfigureOptions(options *manager.Options, cfg *config.Config) error {
 	options.ActivatedProbes = append(options.ActivatedProbes, &manager.ProbeSelector{ProbeIdentificationPair: schedExitIDPair})
 
 	return nil
+}
+
+// handshakeStateMapSize is the number of handshakes the state map holds at once
+func handshakeStateMapSize(cfg *config.Config) uint32 {
+	return max(cfg.MaxTrackedConnections/32, 2*cfg.CertCollectionMaxTrackedCerts)
 }
 
 // SSLCertsProgram handles attaching SSL uprobes

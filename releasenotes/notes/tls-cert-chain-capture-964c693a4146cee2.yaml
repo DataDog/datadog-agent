@@ -14,11 +14,27 @@ enhancements:
     version 1 certificates, and certificates with more than 24 extensions, and
     names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The certificate
     map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
-    setting (default 4096) instead of ``network_config.max_tracked_connections``
-    divided by 32. Each tracked connection takes 8 more bytes of kernel memory,
-    for a slot reserved for the certificate the process receives, which nothing
-    fills yet.
+    setting. When it is unset, the map keeps its previous size,
+    ``system_probe_config.max_tracked_connections`` divided by 32, if that is
+    larger than 4096. Each tracked connection takes 8 more bytes of kernel
+    memory, for a slot reserved for the certificate the process receives, which
+    nothing fills yet.
+upgrade:
+  - |
+    Some TLS certificate tag values in Cloud Network Monitoring change.
+    RSA-PSS signatures include their hash, for example ``sha256-rsa-pss``
+    instead of ``rsa-pss``. Algorithms reported as ``oid-<dotted>`` are now
+    named, for example ``sha1-rsa``, ``dsa``, and ``brainpoolp256r1``.
+    ``tls_ca_*`` tags come from the first certificate sent after the server's
+    certificate. ``tls_cert_serial`` drops the leading ``00`` byte of a serial
+    whose high bit is set, matching ``openssl x509 -serial``.
 fixes:
   - |
     TLS certificate collection in Cloud Network Monitoring no longer drops the
     certificate of a long-lived connection about 2 minutes after its handshake.
+  - |
+    Cloud Network Monitoring now sends TLS certificate tags when
+    ``network_config.direct_send`` is enabled, its default on Linux.
+  - |
+    Cloud Network Monitoring no longer merges connections with different TLS
+    certificates when it rolls up connections by port.

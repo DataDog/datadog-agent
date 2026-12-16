@@ -521,6 +521,23 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 		assert.Equal(t, uint32(4096), cfg.CertCollectionMaxTrackedCerts)
 	})
 
+	t.Run("unset, scaled from max_tracked_connections", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		cfg := New()
+
+		assert.Equal(t, uint32(16384), cfg.CertCollectionMaxTrackedCerts)
+	})
+
+	t.Run("set below max_tracked_connections/32", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)
+		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
+		cfg := New()
+
+		assert.Equal(t, uint32(1024), cfg.CertCollectionMaxTrackedCerts)
+	})
+
 	t.Run("via YAML", func(t *testing.T) {
 		mockSystemProbe := mock.NewSystemProbe(t)
 		mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", 1024)
