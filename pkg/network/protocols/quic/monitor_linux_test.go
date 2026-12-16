@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	manager "github.com/DataDog/ebpf-manager"
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/rlimit"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 )
 
@@ -152,6 +154,18 @@ func TestKtimeClock(t *testing.T) {
 	slack := time.Millisecond.Nanoseconds()
 	assert.GreaterOrEqual(t, got, before-slack)
 	assert.LessOrEqual(t, got, after+slack)
+}
+
+// TestMapSpecEditors checks that the maps whose types older kernels can't create get them only for a tracer that loads
+// the QUIC program, including when an earlier loader attempt that did shares the editors.
+func TestMapSpecEditors(t *testing.T) {
+	o := &manager.Options{MapSpecEditors: map[string]manager.MapSpecEditor{}}
+	AddConstants(o, &config.Config{EnableQUICTLSTags: true, MaxTrackedConnections: 65536})
+	assert.Equal(t, ebpf.LRUHash, o.MapSpecEditors[probes.QUICFlowBudgetMap].Type)
+	assert.Equal(t, ebpf.PerCPUArray, o.MapSpecEditors[probes.QUICSkippedMap].Type)
+	ShrinkMaps(o)
+	assert.Equal(t, ebpf.Hash, o.MapSpecEditors[probes.QUICFlowBudgetMap].Type)
+	assert.Equal(t, ebpf.Array, o.MapSpecEditors[probes.QUICSkippedMap].Type)
 }
 
 // TestBudgetEntries checks that the budget map is sized for each protocol on, since their flows share it.

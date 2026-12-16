@@ -152,7 +152,9 @@ BPF_ARRAY_MAP(quic_rate_limit, quic_rate_limit_t, 2)
 
 // Per protocol (QUIC_RATE_LIMIT_QUIC, QUIC_RATE_LIMIT_DTLS), the datagrams of flows still being copied that weren't,
 // because userspace reads only QUIC Initial and Retry packets and DTLS hellos. Read by userspace for telemetry.
-BPF_PERCPU_ARRAY_MAP(quic_skipped, __u64, 2)
+// Userspace makes it per CPU when the QUIC program loads: every map in the object is created, kernels before 4.6 can't
+// create a per-CPU array, and the headers that runtime compilation uses on them lack the type.
+BPF_ARRAY_MAP(quic_skipped, __u64, 2)
 
 // Map to store telemetry for TCP failures [code -> count]
 BPF_HASH_MAP(tcp_failure_telemetry, int, __u64, 1024)
