@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	X_pad             [2]uint8
 	Cert_id           uint32
 	Tls_client_random uint32
 	Pad_cgo_0         [4]byte
@@ -122,13 +121,15 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
 	Updated         uint64
 	Client_random   uint32
 	Info            TLSTags
 	Encrypted_sides uint8
-	Pad_cgo_0       [3]byte
+	Pad_cgo_0       [1]byte
 }
 type QUICFlowBudget struct {
 	Updated        uint64

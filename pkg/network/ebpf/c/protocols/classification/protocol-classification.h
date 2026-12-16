@@ -623,7 +623,9 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
             tls_hello_resume_versions(&progress, data_end, &found, &next);
         }
     } else {
-        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, &next);
+        // supported_groups isn't read here: parsing it too would take this program past the instruction limit of
+        // older kernels.
+        status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, false, &next);
     }
     if (next.mode != TLS_HELLO_RESUME_NONE) {
         pending.expected_seq += payload_length;
