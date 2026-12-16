@@ -29,8 +29,7 @@ dd_agent_expand_template(
 #
 # Both need to land at etc/init/datadog-dogstatsd.conf but are generated from
 # different templates. Give each a unique out name then use pkg_files(renames)
-# to map them to the shared destination path — the same pattern used for
-# README_deb / README_rpm in packages/installer/linux/BUILD.bazel.
+# to map them to the shared destination path.
 # ---------------------------------------------------------------------------
 
 dd_agent_expand_template(

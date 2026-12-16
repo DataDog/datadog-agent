@@ -8,6 +8,7 @@
 package trivy
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -110,6 +111,19 @@ func TestScanDockerImageWithoutGraphDriver(t *testing.T) {
 	_, method, err := NewCollectorForCLI().ScanDockerImage(t.Context(), imgMeta, cl, sbom.ScanOptions{OverlayFsScan: true, Analyzers: []string{OSAnalyzers}})
 	assert.Equal(t, "tarball", method)
 	assert.ErrorIs(t, err, errSave)
+}
+
+// TestConvertDockerImageTempFileError checks that the error of a temporary
+// file the scan fails to create holds its cause.
+func TestConvertDockerImageTempFileError(t *testing.T) {
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	imgMeta := &workloadmeta.ContainerImageMetadata{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainerImageMetadata, ID: "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+	}
+
+	_, cleanup, err := convertDockerImage(t.Context(), imageClient{}, imgMeta, sbom.ScanOptions{})
+	cleanup()
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 // TestDirectScanMismatchedHistory checks that the direct scan of an image
