@@ -24,9 +24,10 @@ const (
 	architecturesSpecFile = "architectures.yaml"
 	tagsSpecFile          = "tags.yaml"
 	aggregationsSpecFile  = "aggregations.yaml"
+	clusterMetricsFile    = "cluster_metrics.yaml"
 )
 
-//go:embed gpu_metrics.yaml architectures.yaml tags.yaml aggregations.yaml
+//go:embed gpu_metrics.yaml architectures.yaml tags.yaml aggregations.yaml cluster_metrics.yaml
 var embeddedSpecs embed.FS
 
 // DeviceMode identifies the GPU device operating mode in the spec.
@@ -373,10 +374,15 @@ type ArchitecturesSpec struct {
 
 // Specs bundles all GPU spec files used by validation and tests.
 type Specs struct {
-	Metrics       *MetricsSpec
-	Tags          *TagsSpec
-	Architectures *ArchitecturesSpec
-	Aggregations  *AggregationsSpec
+	Metrics *MetricsSpec
+	// ClusterMetrics are the metrics sent without a host by the Cluster
+	// Agent (cluster_metrics.yaml). They are not device metrics, so the
+	// per-device validation ignores them; the metadata and allowlist
+	// generators read them with Metrics (see AllMetrics).
+	ClusterMetrics *MetricsSpec
+	Tags           *TagsSpec
+	Architectures  *ArchitecturesSpec
+	Aggregations   *AggregationsSpec
 }
 
 // ArchitectureCapabilities defines capabilities and unsupported fields.
@@ -570,6 +576,42 @@ func LoadMetricsSpec() (*MetricsSpec, error) {
 	return &parsed, nil
 }
 
+// LoadClusterMetricsSpec loads the cluster-scope GPU metrics specification file.
+func LoadClusterMetricsSpec() (*MetricsSpec, error) {
+	data, err := embeddedSpecs.ReadFile(clusterMetricsFile)
+	if err != nil {
+		return nil, fmt.Errorf("read cluster metrics spec %q: %w", clusterMetricsFile, err)
+	}
+
+	var parsed MetricsSpec
+	if err := yaml.Unmarshal(data, &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal cluster metrics spec %q: %w", clusterMetricsFile, err)
+	}
+
+	return &parsed, nil
+}
+
+// AllMetrics returns the device metrics and the cluster metrics, keyed by
+// their name without the prefix.
+func (s *Specs) AllMetrics() map[string]MetricSpec {
+	all := make(map[string]MetricSpec, len(s.Metrics.Metrics))
+	maps.Copy(all, s.Metrics.Metrics)
+	if s.ClusterMetrics != nil {
+		maps.Copy(all, s.ClusterMetrics.Metrics)
+	}
+	return all
+}
+
+// IsClusterMetric returns true if the metric (without the prefix) is a
+// cluster metric.
+func (s *Specs) IsClusterMetric(metricName string) bool {
+	if s.ClusterMetrics == nil {
+		return false
+	}
+	_, found := s.ClusterMetrics.Metrics[metricName]
+	return found
+}
+
 // LoadTagsSpec loads the canonical GPU tags specification file.
 func LoadTagsSpec() (*TagsSpec, error) {
 	data, err := embeddedSpecs.ReadFile(tagsSpecFile)
@@ -663,6 +705,14 @@ func LoadSpecs() (*Specs, error) {
 		return nil, fmt.Errorf("load aggregations spec: %w", err)
 	}
 
+	clusterMetrics, err := LoadClusterMetricsSpec()
+	if err != nil {
+		return nil, fmt.Errorf("load cluster metrics spec: %w", err)
+	}
+	if err := validateClusterMetrics(metrics, clusterMetrics, tags, aggregations); err != nil {
+		return nil, err
+	}
+
 	for metricName, metricSpec := range metrics.Metrics {
 		if err := validateConfigRequirements(metricName, metricSpec.ConfigRequired); err != nil {
 			return nil, err
@@ -679,11 +729,37 @@ func LoadSpecs() (*Specs, error) {
 	}
 
 	return &Specs{
-		Metrics:       metrics,
-		Tags:          tags,
-		Architectures: architectures,
-		Aggregations:  aggregations,
+		Metrics:        metrics,
+		ClusterMetrics: clusterMetrics,
+		Tags:           tags,
+		Architectures:  architectures,
+		Aggregations:   aggregations,
 	}, nil
+}
+
+// validateClusterMetrics checks that the cluster metrics share the device
+// metrics' prefix (PrefixedMetricName uses it for both), don't reuse a device
+// metric name, and reference known tagsets, tags and aggregations.
+func validateClusterMetrics(metrics, clusterMetrics *MetricsSpec, tags *TagsSpec, aggregations *AggregationsSpec) error {
+	if clusterMetrics.MetricPrefix != metrics.MetricPrefix {
+		return fmt.Errorf("cluster metrics prefix %q differs from the metrics prefix %q", clusterMetrics.MetricPrefix, metrics.MetricPrefix)
+	}
+	var errs []error
+	for _, metricName := range slices.Sorted(maps.Keys(clusterMetrics.Metrics)) {
+		metricSpec := clusterMetrics.Metrics[metricName]
+		if _, found := metrics.Metrics[metricName]; found {
+			errs = append(errs, fmt.Errorf("cluster metric %q is also a device metric", metricName))
+		}
+		if metricSpec.Metadata == nil || metricSpec.Metadata.Description == "" {
+			errs = append(errs, fmt.Errorf("cluster metric %q has no metadata description", metricName))
+		} else if _, found := aggregations.Aggregations[metricSpec.Metadata.Aggregation]; !found {
+			errs = append(errs, fmt.Errorf("cluster metric %q references unknown aggregation %q", metricName, metricSpec.Metadata.Aggregation))
+		}
+		if _, _, err := ExpectedTagsForMetric(tags, metricSpec); err != nil {
+			errs = append(errs, fmt.Errorf("cluster metric %q: %w", metricName, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func validateCapabilitiesRequired(metricName string, required MetricCapabilitiesRequired) error {

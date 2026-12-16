@@ -11,6 +11,7 @@ go_library(
     embedsrcs = [
         "aggregations.yaml",
         "architectures.yaml",
+        "cluster_metrics.yaml",
         "gpu_metrics.yaml",
         "tags.yaml",
     ],

@@ -1103,7 +1103,12 @@ properties:
         description: |-
           Tolerations that the GPU topology assumes every workload has, in addition to the
           tolerations of the Kueue ResourceFlavor (with Kueue). Nodes with taints that are not tolerated
-          are not counted as available. Uses the Kubernetes toleration format, for example:
+          are not counted as available. With the KAI Scheduler there are no flavor tolerations:
+          list here the taints that the KAI jobs of a node pool tolerate (e.g. a
+          dedicated=gpu:NoSchedule pool taint), otherwise those nodes are reported as
+          node_state:tainted and their domains as unusable. Taints whose key is a GPU resource
+          name (e.g. nvidia.com/gpu) are always tolerated for that resource.
+          Uses the Kubernetes toleration format, for example:
             - key: nvidia.com/gpu
               operator: Exists
               effect: NoSchedule
@@ -1123,6 +1128,18 @@ properties:
               nodePoolLabelKey). The GPU topology is reported per KAI Topology and node pool.
               Nodes without this label belong to the default node pool.
             comment: Read by the Cluster Agent gpu_topology check.
+      max_domains_per_level:
+        node_type: setting
+        type: integer
+        default: 500
+        description: |-
+          Maximum number of topology domains (racks, blocks...) of one level for which the
+          Cluster Agent gpu_topology check sends the per-domain
+          gpu.scheduling.topology.domain.gpus series. A level with more domains gets no
+          per-domain series, and a warning is logged. 0 or less disables the per-domain
+          series. The other gpu.scheduling.topology.* metrics don't depend on the number of
+          domains.
+        comment: Read by the Cluster Agent gpu_topology check.
   azure_metadata_timeout:
     node_type: setting
     type: integer
