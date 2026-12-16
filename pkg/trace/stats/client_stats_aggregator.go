@@ -246,22 +246,19 @@ type containerTagsLookup struct {
 
 	done bool
 	tags []string
+	err  error
 }
 
-// get returns the container tags, looking them up and logging a failed lookup on the
-// first call. It returns no tags when the payload has no container ID.
-func (l *containerTagsLookup) get() []string {
+// get returns the container tags, looking them up on the first call. It returns no
+// tags and no error when the payload has no container ID.
+func (l *containerTagsLookup) get() ([]string, error) {
 	if !l.done {
 		l.done = true
 		if l.containerID != "" && l.lookup != nil {
-			tags, err := l.lookup(l.containerID)
-			if err != nil {
-				log.Errorf("Client stats aggregator is unable to resolve container ID (%s) to container tags: %v", l.containerID, err)
-			}
-			l.tags = tags
+			l.tags, l.err = l.lookup(l.containerID)
 		}
 	}
-	return l.tags
+	return l.tags, l.err
 }
 
 // setVersionDataFromContainerTags fills the image tag, git commit SHA and version of p
@@ -274,7 +271,12 @@ func (a *ClientStatsAggregator) setVersionDataFromContainerTags(p *pb.ClientStat
 	if p.ContainerID == "" {
 		return
 	}
-	gitCommitSha, imageTag, appVersion := version.GetVersionDataFromContainerTags(cTags.get())
+	tags, err := cTags.get()
+	if err != nil {
+		log.Errorf("Client stats aggregator is unable to resolve container ID (%s) to container tags: %v", p.ContainerID, err)
+		return
+	}
+	gitCommitSha, imageTag, appVersion := version.GetVersionDataFromContainerTags(tags)
 	// Only override if the payload's original values were empty strings.
 	if p.ImageTag == "" {
 		p.ImageTag = imageTag
@@ -319,7 +321,13 @@ func (a *ClientStatsAggregator) addPeerK8sScope(p *pb.ClientStatsPayload, cTags 
 // from its container tags, or else from the tags sent with p, for example when the
 // tagger does not know the container yet.
 func callerKubeNamespace(p *pb.ClientStatsPayload, cTags *containerTagsLookup) string {
-	if ns := KubeNamespaceFromTags(cTags.get()); ns != "" {
+	tags, err := cTags.get()
+	if err != nil {
+		// Only a debug log: the tagger may not know the container yet, and the tags sent
+		// with p are the fallback.
+		log.Debugf("Client stats aggregator is unable to resolve container ID (%s) to container tags for its Kubernetes namespace: %v", p.ContainerID, err)
+	}
+	if ns := KubeNamespaceFromTags(tags); ns != "" {
 		return ns
 	}
 	return KubeNamespaceFromTags(p.Tags)
