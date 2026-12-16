@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -169,6 +170,20 @@ func (f *tlsTestFlow) inspecting() bool {
 	return ok
 }
 
+// defaultPQGroups stands for the post-quantum groups crypto/tls offers by default, which depend on the Go version and
+// include X25519MLKEM768
+const defaultPQGroups = 0xFF
+
+// expectedPQGroups returns the offered post-quantum groups to expect: expected, or for defaultPQGroups the groups
+// reported, once it checks they include X25519MLKEM768
+func expectedPQGroups(t *testing.T, expected, reported uint8) uint8 {
+	if expected != defaultPQGroups {
+		return expected
+	}
+	require.NotZero(t, reported&tlstags.OfferedPQGroupX25519MLKEM768, "got offered groups %#x", reported)
+	return reported
+}
+
 func (f *tlsTestFlow) requireTags(expected tlstags.Tags) {
 	require.Equal(f.t, protocols.TLS, f.conn.ProtocolStack.Encryption)
 	require.Equal(f.t, expected, f.conn.TLSTags, "got %s", f.conn.TLSTags.String())
@@ -189,6 +204,7 @@ func TestTLSInspectorHandshakes(t *testing.T) {
 				ChosenVersion:   tls.VersionTLS12,
 				CipherSuite:     tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
 				OfferedVersions: tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13,
+				OfferedPQGroups: defaultPQGroups,
 			},
 		},
 		{
@@ -211,6 +227,7 @@ func TestTLSInspectorHandshakes(t *testing.T) {
 				CipherSuite:      tls.TLS_AES_128_GCM_SHA256,
 				OfferedVersions:  tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13,
 				KeyExchangeGroup: uint16(tls.X25519MLKEM768),
+				OfferedPQGroups:  tlstags.OfferedPQGroupX25519MLKEM768,
 			},
 		},
 	}
@@ -227,6 +244,7 @@ func TestTLSInspectorHandshakes(t *testing.T) {
 				require.NotZero(t, f.conn.TLSTags.CipherSuite)
 				tt.expected.CipherSuite = f.conn.TLSTags.CipherSuite
 			}
+			tt.expected.OfferedPQGroups = expectedPQGroups(t, tt.expected.OfferedPQGroups, f.conn.TLSTags.OfferedPQGroups)
 			f.requireTags(tt.expected)
 			require.False(t, f.inspecting(), "the inspection should stop once both hellos are parsed")
 		})
@@ -273,7 +291,7 @@ func TestTLSInspectorAlerts(t *testing.T) {
 		f.handshake()
 		f.send(true, client)
 		f.send(false, alert(fatal, protocolVersion))
-		f.requireTags(tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13, AlertDescription: protocolVersion})
+		f.requireTags(tlstags.Tags{OfferedVersions: tlstags.OfferedTLSVersion12 | tlstags.OfferedTLSVersion13, OfferedPQGroups: expectedPQGroups(t, defaultPQGroups, f.conn.TLSTags.OfferedPQGroups), AlertDescription: protocolVersion})
 		require.False(t, f.inspecting())
 	})
 
@@ -345,14 +363,24 @@ func TestTLSInspectorSkips(t *testing.T) {
 		f := newTLSTestFlow(t, config.New())
 		f.handshake()
 		for range tlsPlaintextSegments / 2 {
-			f.send(true, []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
-			f.send(false, []byte("HTTP/1.1 200 OK\r\n\r\n"))
+			f.send(true, []byte("PING\r\n"))
+			f.send(false, []byte("+PONG\r\n"))
 		}
 		require.True(t, f.inspecting(), "TLS can follow a few plaintext segments")
-		f.send(true, []byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
+		f.send(true, []byte("PING\r\n"))
 		requireNoTLS(t, f)
 		require.False(t, f.inspecting(), "the inspection should stop once the plaintext budget is spent")
 	})
+
+	for _, request := range []string{"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n", "POST /x HTTP/1.1\r\n\r\n", "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"} {
+		t.Run("plaintext-http-"+strings.Fields(request)[0], func(t *testing.T) {
+			f := newTLSTestFlow(t, config.New())
+			f.handshake()
+			f.send(true, []byte(request))
+			requireNoTLS(t, f)
+			require.False(t, f.inspecting(), "TLS never follows an HTTP request")
+		})
+	}
 
 	t.Run("classification-disabled", func(t *testing.T) {
 		cfg := config.New()
@@ -485,14 +513,33 @@ func TestTLSInspectorReusedTupleWithoutTLS(t *testing.T) {
 	require.Equal(t, protocols.Unknown, f.conn.ProtocolStack.Encryption)
 }
 
+// TestTLSInspectorRetransmittedSYNAfterHandshake resends the SYN after both hellos, once the inspection has ended:
+// the connection keeps its tags.
+func TestTLSInspectorRetransmittedSYNAfterHandshake(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(true, client)
+	f.send(false, server)
+	require.False(t, f.inspecting())
+	tags := f.conn.TLSTags
+	require.NotZero(t, tags.ChosenVersion)
+
+	f.packet(true, tlsClientISN, 0, SYN, nil, 0)
+	require.False(t, f.inspecting())
+	f.requireTags(tags)
+	f.send(true, []byte{tlstags.ContentTypeApplicationData, 3, 3, 0, 1, 0})
+	f.requireTags(tags)
+}
+
 // TestTLSInspectorReusedTupleLiveInspector starts a TLS connection on the tuple of a short plaintext one whose close
 // was missed while its inspection was still live: the new connection is inspected from its own SYN.
 func TestTLSInspectorReusedTupleLiveInspector(t *testing.T) {
 	client, server := handshakeBytes(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}}, &tls.Config{MinVersion: tls.VersionTLS13})
 	f := newTLSTestFlow(t, config.New())
 	f.handshake()
-	f.send(true, []byte("GET / HTTP/1.1\r\n\r\n"))
-	f.send(false, []byte("HTTP/1.1 200 OK\r\n\r\n"))
+	f.send(true, []byte("PING\r\n"))
+	f.send(false, []byte("+PONG\r\n"))
 	require.True(t, f.inspecting())
 
 	f.clientSeq, f.serverSeq = tlsClientISN+100000, tlsServerISN+100000
@@ -658,7 +705,7 @@ func TestTLSInspectorFastOpen(t *testing.T) {
 		f := newTLSTestFlow(t, config.New())
 		handshake(f)
 		f.send(false, []byte{tlstags.ContentTypeAlert, 0x03, 0x03, 0x00, 0x02, 2, protocolVersion})
-		f.requireTags(tlstags.Tags{OfferedVersions: offered, AlertDescription: protocolVersion})
+		f.requireTags(tlstags.Tags{OfferedVersions: offered, OfferedPQGroups: expectedPQGroups(t, defaultPQGroups, f.conn.TLSTags.OfferedPQGroups), AlertDescription: protocolVersion})
 		require.False(t, f.inspecting())
 	})
 }
@@ -707,6 +754,19 @@ func TestTLSInspectorLimits(t *testing.T) {
 		other.handshake()
 		require.False(t, f.inspecting())
 		require.True(t, other.inspecting())
+	})
+
+	t.Run("plaintext-expires-sooner", func(t *testing.T) {
+		f := newTLSTestFlow(t, config.New())
+		f.handshake()
+		f.send(true, []byte("PING\r\n"))
+		idle := f.otherFlow(defaultLocalPort + 1)
+		idle.handshake()
+		f.tcp.CleanupExpiredPendingConns(tlsPlaintextTimeoutNs - 1)
+		require.True(t, f.inspecting())
+		f.tcp.CleanupExpiredPendingConns(tlsPlaintextTimeoutNs)
+		require.False(t, f.inspecting(), "a plaintext connection should give its slot back early")
+		require.True(t, idle.inspecting(), "a connection that sent nothing yet keeps the full timeout")
 	})
 
 	t.Run("expired", func(t *testing.T) {

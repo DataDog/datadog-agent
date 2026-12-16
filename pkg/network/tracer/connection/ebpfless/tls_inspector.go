@@ -8,6 +8,7 @@
 package ebpfless
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/google/gopacket/layers"
@@ -33,6 +34,9 @@ const (
 	tlsMaxSegments = 64
 	// tlsInspectionTimeoutNs is how long a connection's handshake is inspected before giving up
 	tlsInspectionTimeoutNs = uint64(10 * time.Second)
+	// tlsPlaintextTimeoutNs is how long a connection that sent only plaintext is inspected. A plaintext preamble is
+	// answered within a few round trips, and the ClientHello follows it at once.
+	tlsPlaintextTimeoutNs = uint64(2 * time.Second)
 	// tlsCleanupIntervalNs is the least time between two sweeps of the expired inspections when there are too many
 	tlsCleanupIntervalNs = uint64(time.Second)
 )
@@ -54,6 +58,11 @@ var tlsTelemetry = struct {
 type tlsResult struct {
 	found bool
 	tags  tlstags.Tags
+	// synSeq and synPktType identify the SYN that started the inspection, so that its retransmission after the
+	// inspection ended keeps the tags
+	synSeq     uint32
+	synPktType uint8
+	synSeen    bool
 }
 
 // apply sets conn's TLS encryption and tags from the inspection, clearing any left by an earlier connection on the
@@ -96,6 +105,15 @@ type tlsInspector struct {
 	createdNs          uint64
 	segments           int
 	plaintext          int
+}
+
+// expired returns whether the inspection has taken too long at timestampNs
+func (i *tlsInspector) expired(timestampNs uint64) bool {
+	timeout := tlsInspectionTimeoutNs
+	if i.plaintext > 0 && !i.outgoing.anchored && !i.incoming.anchored {
+		timeout = tlsPlaintextTimeoutNs
+	}
+	return i.createdNs+timeout <= timestampNs
 }
 
 func (i *tlsInspector) stream(pktType uint8) *tlsStream {
@@ -194,6 +212,22 @@ func isRecordStart(payload []byte) bool {
 	return len(payload) == 1 || payload[1] == 3
 }
 
+// plaintextNoTLS lists the starts of plaintext segments that TLS never follows: HTTP/1 requests other than CONNECT,
+// and the HTTP/2 prior-knowledge preface
+var plaintextNoTLS = [][]byte{
+	[]byte("GET "), []byte("POST "), []byte("PUT "), []byte("DELETE "), []byte("HEAD "), []byte("OPTIONS "),
+	[]byte("PATCH "), []byte("TRACE "), []byte("PRI * HTTP/2.0"),
+}
+
+func isPlaintextNoTLS(payload []byte) bool {
+	for _, prefix := range plaintextNoTLS {
+		if bytes.HasPrefix(payload, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // inspectTLS follows the TLS handshake of a connection whose state is stored, and records its tags in res.
 // payloadLen is the length of the segment's payload on the wire, which can be longer than the captured tcp.Payload.
 func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8, tcp *layers.TCP, payloadLen uint16, timestampNs uint64) {
@@ -216,8 +250,12 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 			if tcp.ACK {
 				return
 			}
+			// a retransmission of the SYN of a connection whose inspection ended
+			if res.synSeen && res.synSeq == tcp.Seq && res.synPktType == pktType {
+				return
+			}
 			// a new connection on the tuple: forget what an earlier one found
-			*res = tlsResult{}
+			*res = tlsResult{synSeq: tcp.Seq, synPktType: pktType, synSeen: true}
 			inspector = &tlsInspector{createdNs: timestampNs}
 			if len(t.tlsInspectors) >= t.maxTLSInspections && timestampNs >= t.tlsCleanupNs+tlsCleanupIntervalNs {
 				t.cleanupTLSInspectors(timestampNs)
@@ -259,7 +297,7 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 	case !s.anchored && seq == s.start && !isRecordStart(payload):
 		// plaintext before TLS, or not TLS at all, which is most connections: skip copying it
 		inspector.plaintext++
-		if inspector.plaintext > tlsPlaintextSegments {
+		if inspector.plaintext > tlsPlaintextSegments || isPlaintextNoTLS(payload) {
 			s.finish()
 			break
 		}
@@ -289,7 +327,7 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 func (t *TCPProcessor) cleanupTLSInspectors(timestampNs uint64) {
 	t.tlsCleanupNs = timestampNs
 	for tuple, inspector := range t.tlsInspectors {
-		if inspector.createdNs+tlsInspectionTimeoutNs <= timestampNs {
+		if inspector.expired(timestampNs) {
 			delete(t.tlsInspectors, tuple)
 			tlsTelemetry.expiredInspections.Inc()
 		}

@@ -8,6 +8,8 @@ package tls
 import (
 	"crypto/tls"
 	"encoding/binary"
+	"io"
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -146,4 +148,88 @@ func TestRecordLength(t *testing.T) {
 	length, ok := RecordLength([]byte{ContentTypeHandshake, 3, 3, 0x01, 0x02})
 	require.True(t, ok)
 	require.Equal(t, 5+0x0102, length)
+}
+
+// clientHelloRecord returns the first record a crypto/tls client sends with cfg
+func clientHelloRecord(t *testing.T, cfg *tls.Config) []byte {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	go func() {
+		defer clientConn.Close()
+		cfg.InsecureSkipVerify = true
+		_ = tls.Client(clientConn, cfg).Handshake()
+	}()
+	header := make([]byte, RecordHeaderLength)
+	_, err := io.ReadFull(serverConn, header)
+	require.NoError(t, err)
+	length, _ := RecordLength(header)
+	record := append(header, make([]byte, length-RecordHeaderLength)...)
+	_, err = io.ReadFull(serverConn, record[RecordHeaderLength:])
+	require.NoError(t, err)
+	return record
+}
+
+func TestParseHelloOfferedPQGroupsCryptoTLS(t *testing.T) {
+	// the module's godebug settings turn the ML-KEM hybrids off, but the processes the tracer observes use them
+	t.Setenv("GODEBUG", "tlsmlkem=1")
+	tags, ok := ParseHello(clientHelloRecord(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}}))
+	require.True(t, ok)
+	require.Equal(t, OfferedPQGroupX25519MLKEM768, tags.OfferedPQGroups)
+
+	tags, ok = ParseHello(clientHelloRecord(t, &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}}))
+	require.True(t, ok)
+	require.Zero(t, tags.OfferedPQGroups)
+	require.NotZero(t, tags.OfferedVersions)
+}
+
+// clientHelloWithGroups is a TLS 1.3 ClientHello whose supported_groups extension holds data
+func clientHelloWithGroups(data []byte) []byte {
+	body := binary.BigEndian.AppendUint16(nil, tls.VersionTLS12)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0) // session ID
+	body = binary.BigEndian.AppendUint16(body, 2)
+	body = binary.BigEndian.AppendUint16(body, tls.TLS_AES_128_GCM_SHA256)
+	body = append(body, 1, 0) // one null compression method
+	extensions := helloExtension(extensionSupportedGroups, data)
+	extensions = append(extensions, helloExtension(extensionSupportedVersions, []byte{2, 0x03, 0x04})...)
+	body = binary.BigEndian.AppendUint16(body, uint16(len(extensions)))
+	body = append(body, extensions...)
+	return handshakeRecord(handshakeClientHello, body, 0)
+}
+
+func groupList(groups ...uint16) []byte {
+	list := binary.BigEndian.AppendUint16(nil, uint16(2*len(groups)))
+	for _, group := range groups {
+		list = binary.BigEndian.AppendUint16(list, group)
+	}
+	return list
+}
+
+func TestParseHelloOfferedPQGroups(t *testing.T) {
+	sixteen := make([]uint16, maxSupportedGroups)
+	for i := range sixteen {
+		sixteen[i] = 0x0a0a // GREASE
+	}
+	tests := []struct {
+		name string
+		data []byte
+		want uint8
+	}{
+		{name: "hybrids", data: groupList(0x0a0a, 0x11EC, 0x11EB, uint16(tls.X25519)), want: OfferedPQGroupX25519MLKEM768 | OfferedPQGroupSecP256r1MLKEM768},
+		{name: "classical", data: groupList(uint16(tls.X25519), uint16(tls.CurveP256))},
+		{name: "16th group read", data: groupList(append(sixteen[:maxSupportedGroups-1:maxSupportedGroups-1], 0x11EC)...), want: OfferedPQGroupX25519MLKEM768},
+		{name: "17th group not read", data: groupList(append(sixteen, 0x11EC)...)},
+		{name: "list shorter than extension", data: append(groupList(0x11EC), 0, 0)},
+		{name: "odd list length", data: []byte{0, 3, 0x11, 0xEC, 0}},
+		{name: "truncated length", data: []byte{0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tags, ok := ParseHello(clientHelloWithGroups(tt.data))
+			require.True(t, ok)
+			require.Equal(t, tt.want, tags.OfferedPQGroups)
+			// a malformed list leaves the rest of the hello valid
+			require.Equal(t, OfferedTLSVersion13, tags.OfferedVersions)
+		})
+	}
 }

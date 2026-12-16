@@ -43,6 +43,9 @@ func TestEbpflessTLSTags(t *testing.T) {
 		offered := func(v uint16) string { return ddtls.ClientVersionTags[v] }
 		group := func(g tls.CurveID) string { return fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(g)) }
 		alert := func(description uint8) string { return fmt.Sprintf("%s0x%02X", ddtls.TagTLSAlert, description) }
+		offeredGroup := func(g tls.CurveID) string {
+			return fmt.Sprintf("%s0x%04X", ddtls.TagTLSClientOfferedGroup, uint16(g))
+		}
 
 		tests := []struct {
 			name      string
@@ -73,7 +76,7 @@ func TestEbpflessTLSTags(t *testing.T) {
 				clientCfg:      &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519}},
 				group:          tls.X25519,
 				present:        []string{version(tls.VersionTLS13), offered(tls.VersionTLS12), offered(tls.VersionTLS13), group(tls.X25519)},
-				absentPrefixes: []string{ddtls.TagTLSAlert},
+				absentPrefixes: []string{ddtls.TagTLSAlert, ddtls.TagTLSClientOfferedGroup},
 				cipher:         true,
 			},
 			{
@@ -82,7 +85,21 @@ func TestEbpflessTLSTags(t *testing.T) {
 				clientCfg:      &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}},
 				group:          tls.X25519MLKEM768,
 				mlkem:          true,
-				present:        []string{version(tls.VersionTLS13), offered(tls.VersionTLS12), offered(tls.VersionTLS13), group(tls.X25519MLKEM768)},
+				present:        []string{version(tls.VersionTLS13), offered(tls.VersionTLS12), offered(tls.VersionTLS13), group(tls.X25519MLKEM768), offeredGroup(tls.X25519MLKEM768)},
+				absentPrefixes: []string{ddtls.TagTLSAlert},
+				cipher:         true,
+			},
+			{
+				// a client that offers a hybrid but lands on a classical group
+				name: "TLS-1.3-X25519MLKEM768-offered-X25519-chosen",
+				serverCfg: func(c *tls.Config) {
+					c.MinVersion, c.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
+					c.CurvePreferences = []tls.CurveID{tls.X25519}
+				},
+				clientCfg:      &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}},
+				group:          tls.X25519,
+				mlkem:          true,
+				present:        []string{version(tls.VersionTLS13), group(tls.X25519), offeredGroup(tls.X25519MLKEM768)},
 				absentPrefixes: []string{ddtls.TagTLSAlert},
 				cipher:         true,
 			},

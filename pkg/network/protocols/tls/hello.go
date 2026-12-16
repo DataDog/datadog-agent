@@ -24,11 +24,14 @@ const RecordHeaderLength = 5
 const (
 	handshakeClientHello       = 1
 	handshakeServerHello       = 2
+	extensionSupportedGroups   = 10
 	extensionSupportedVersions = 43
 	extensionKeyShare          = 51
 	alertLevelFatal            = 2
 	// alertLength is the length of a plaintext alert: level(1) and description(1). Encrypted alerts are longer.
 	alertLength = 2
+	// maxSupportedGroups is the number of supported_groups entries read, as in the eBPF socket filter
+	maxSupportedGroups = 16
 )
 
 // RecordLength returns the length of the record at the start of data, header included, and false if data is shorter
@@ -111,6 +114,7 @@ func parseClientHello(body []byte) (Tags, bool) {
 	if !ok {
 		return tags, true
 	}
+	tags.OfferedPQGroups = offeredPQGroups(extensions[extensionSupportedGroups])
 	if supported, found := extensions[extensionSupportedVersions]; found {
 		tags.OfferedVersions = 0
 		if len(supported) >= 1 {
@@ -154,6 +158,24 @@ func parseServerHello(body []byte) (Tags, bool) {
 		CipherSuite:      cipherSuite,
 		KeyExchangeGroup: keyExchangeGroup,
 	}, true
+}
+
+// offeredPQGroups returns the post-quantum and hybrid groups among the first maxSupportedGroups of a ClientHello
+// supported_groups extension (RFC 8446 Section 4.2.7), or 0 if the list is malformed.
+func offeredPQGroups(extension []byte) uint8 {
+	if len(extension) < 2 {
+		return 0
+	}
+	length := int(binary.BigEndian.Uint16(extension))
+	if length != len(extension)-2 || length%2 != 0 {
+		return 0
+	}
+	var groups uint8
+	list := extension[2:]
+	for pos := 0; pos < len(list) && pos < 2*maxSupportedGroups; pos += 2 {
+		groups |= OfferedPQGroupBit(binary.BigEndian.Uint16(list[pos:]))
+	}
+	return groups
 }
 
 func helloExtensions(body []byte, offset int) (map[uint16][]byte, bool) {
