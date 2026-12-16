@@ -65,7 +65,6 @@ mod env_bindings;
 mod system_probe;
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -590,7 +589,7 @@ fn configstream_consumer_enabled(base_path: &str, yaml: &mut YamlCache) -> bool 
     }
     let leaf = ["remote_agent", "configstream", "consumer", "enabled"]
         .iter()
-        .try_fold(yaml.root(base_path), |node, &segment| {
+        .try_fold(yaml.root_v3(base_path), |node, &segment| {
             node.as_mapping()?.get(Value::String(segment.to_owned()))
         });
     match leaf {
@@ -671,7 +670,13 @@ fn transform_time_bool(yaml: &mut YamlCache, base_path: &str, key: &str) -> Opti
 /// The first file that does not answer is recorded in `stall`. When `stop_on_stall` is true
 /// (gate evaluations), no further file is read after a stall.
 pub(super) struct YamlCache {
+    /// Raw file contents read once per path, shared between the YAML v2 (`files`) and
+    /// YAML v3 (`v3_files`) views so a single gate evaluation never sees two snapshots.
+    raw_files: HashMap<String, Option<String>>,
     files: HashMap<String, Value>,
+    /// Files parsed with YAML v3 merge-key (`<<`) precedence, used only by callers
+    /// mirroring `go.yaml.in/yaml/v3` decoders (such as the configstream bootstrap check).
+    v3_files: HashMap<String, Value>,
     /// What went wrong reading a file, for a caller that has no logger yet.
     problems: Vec<String>,
     stall: Option<Stall>,
@@ -681,7 +686,9 @@ pub(super) struct YamlCache {
 impl Default for YamlCache {
     fn default() -> Self {
         Self {
+            raw_files: HashMap::new(),
             files: HashMap::new(),
+            v3_files: HashMap::new(),
             problems: Vec::new(),
             stall: None,
             stop_on_stall: true,
@@ -697,23 +704,49 @@ impl YamlCache {
         }
     }
 
-    fn root(&mut self, path: &str) -> &Value {
-        match self.files.entry(path.to_owned()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => {
-                let value = if self.stop_on_stall && self.stall.is_some() {
-                    Value::Null
-                } else {
-                    let (value, problem, stall) = read_config_file(path);
-                    self.problems.extend(problem);
-                    if self.stall.is_none() {
-                        self.stall = stall;
-                    }
-                    value
-                };
-                entry.insert(value)
+    /// Reads `path` once under the bounded read. Returns `None` when the file is absent,
+    /// unusable, or skipped because an earlier file stalled during a gate evaluation.
+    fn read_raw(&mut self, path: &str) -> Option<&str> {
+        if !self.raw_files.contains_key(path) {
+            if self.stop_on_stall && self.stall.is_some() {
+                return None;
             }
+            let (contents, problem, stall) = read_raw_config_file(path);
+            self.problems.extend(problem);
+            if self.stall.is_none() {
+                self.stall = stall;
+            }
+            self.raw_files.insert(path.to_owned(), contents);
         }
+        self.raw_files.get(path).and_then(|c| c.as_deref())
+    }
+
+    fn root(&mut self, path: &str) -> &Value {
+        if !self.files.contains_key(path) {
+            let parsed = self
+                .read_raw(path)
+                .map(|contents| parse_config_file(path, contents));
+            let value = match parsed {
+                Some((value, problem)) => {
+                    self.problems.extend(problem);
+                    value
+                }
+                None => Value::Null,
+            };
+            self.files.insert(path.to_owned(), value);
+        }
+        self.files.get(path).expect("inserted above")
+    }
+
+    fn root_v3(&mut self, path: &str) -> &Value {
+        if !self.v3_files.contains_key(path) {
+            let value = self
+                .read_raw(path)
+                .and_then(|contents| agent_yaml::load_v3(contents).ok())
+                .unwrap_or(Value::Null);
+            self.v3_files.insert(path.to_owned(), value);
+        }
+        self.v3_files.get(path).expect("inserted above")
     }
 
     fn has_stalled(&self) -> bool {
@@ -971,10 +1004,11 @@ pub(crate) fn path_exists_outcome(path: &str) -> GateOutcome {
     }
 }
 
-/// Reads a config file under the bounded read. Returns a problem description when it exists
-/// but cannot be used (except when cut short by a requested stop), and a [`Stall`] when the
-/// file did not answer. A missing file is normal and is neither.
-fn read_config_file(path: &str) -> (Value, Option<String>, Option<Stall>) {
+/// Reads a config file under the bounded read. Returns the contents when the file was read,
+/// a problem description when it exists but cannot be used (except when cut short by a
+/// requested stop), and a [`Stall`] when the file did not answer. A missing file is normal
+/// and is neither.
+fn read_raw_config_file(path: &str) -> (Option<String>, Option<String>, Option<Stall>) {
     match read_or_hold(path, |p| std::fs::read_to_string(p)) {
         Err(err) => {
             log::debug!("config_gate: read {path} did not finish ({err})");
@@ -984,26 +1018,31 @@ fn read_config_file(path: &str) -> (Value, Option<String>, Option<Stall>) {
                 } else {
                     Some(format!("read {path}: {err}"))
                 };
-            (Value::Null, problem, Some(stall_of(path, &err)))
+            (None, problem, Some(stall_of(path, &err)))
         }
-        Ok(Ok(contents)) => match agent_yaml::load(&contents) {
-            Ok(value) => (value, None, None),
-            // Omit the parser error: datadog.yaml may hold secrets and dd-procmgr.log is
-            // collected into flares without scrubbing.
-            Err(_) => {
-                let problem = format!("parse {path}: failed to parse");
-                log::warn!("config_gate: {problem}; using env and defaults");
-                (Value::Null, Some(problem), None)
-            }
-        },
+        Ok(Ok(contents)) => (Some(contents), None, None),
         Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
             log::debug!("config_gate: {path} not found; using env and defaults");
-            (Value::Null, None, None)
+            (None, None, None)
         }
         Ok(Err(err)) => {
             let problem = format!("read {path}: {err:#}");
             log::warn!("config_gate: {problem}; using env and defaults");
-            (Value::Null, Some(problem), None)
+            (None, Some(problem), None)
+        }
+    }
+}
+
+/// Parses a config file read by [`read_raw_config_file`].
+fn parse_config_file(path: &str, contents: &str) -> (Value, Option<String>) {
+    match agent_yaml::load(contents) {
+        Ok(value) => (value, None),
+        // Omit the parser error: datadog.yaml may hold secrets and dd-procmgr.log is
+        // collected into flares without scrubbing.
+        Err(_) => {
+            let problem = format!("parse {path}: failed to parse");
+            log::warn!("config_gate: {problem}; using env and defaults");
+            (Value::Null, Some(problem))
         }
     }
 }
@@ -3010,6 +3049,48 @@ process_config:
             fx.fleet(
                 SECURITY_AGENT_POLICY,
                 "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - YAML v3 merge precedence: explicit `enabled: false` before `<<: {enabled: true}`
+        //   keeps streaming disabled, so fleet security-agent.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {enabled: false, <<: {enabled: true}}}}\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - When `enabled` is only provided via `<<: {enabled: true}`, streaming is enabled
+        //   and fleet security-agent.yaml is ignored.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {<<: {enabled: true}}}}\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // - Repeated `<<` keys are rejected by yaml/v3 (`uniqueKeys: true`), leaving
+        //   streaming disabled so fleet security-agent.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent: {configstream: {consumer: {<<: {enabled: true}, <<: {enabled: false}}}}\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: true\n",
             );
             fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
         }
