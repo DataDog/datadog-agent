@@ -367,8 +367,6 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 		pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, tagIDToImageTag))
 	}
 
-	// the node_base of a DNS node is no longer written: its requests hold the seen in their own node_base
-
 	return pdn
 }
 
