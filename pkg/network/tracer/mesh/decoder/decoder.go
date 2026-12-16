@@ -848,7 +848,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 		r := st.leg1Reqs[0]
 		st.leg1Reqs[0] = leg1Request{}
 		st.leg1Reqs = st.leg1Reqs[1:]
-		d.confirmResponseWriteLocked(hdr, r.rec)
+		d.confirmResponseWriteLocked(hdr, r.rec, code)
 		if d.waypointL7.retire(r.rec) {
 			d.stats.Leg1RequestsRetired++
 		}
@@ -862,7 +862,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 				for _, hf := range fields {
 					if hf.Name == ":status" {
 						if !strings.HasPrefix(hf.Value, "1") {
-							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID])
+							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID], h2StatusCode(hf.Value))
 							d.retireLeg1H2Locked(st, streamID, true)
 						}
 						return
@@ -1046,7 +1046,7 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
 			if !strings.HasPrefix(status, "1") {
-				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1254,7 +1254,7 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 			// this request downstream; 1xx informational headers do not.
 			if !strings.HasPrefix(status, "1") {
 				d.waypointL7.retire(rec)
-				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1308,17 +1308,17 @@ func (d *Decoder) completeH2L7Locked(k h2L7Key) {
 // noteResponseLocked handles Envoy reading or writing the final response to rec.
 // Reading the response to an outbound request is noted for response-path pairing;
 // writing the response to a waypoint inbound request confirms that pairing.
-// serverError marks a 5xx response, which Envoy may retry instead of relaying.
-func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, serverError bool) {
+// status is the response status code.
+func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, status int) {
 	if hdr.ProxyType != mesh.ProxyTypeEnvoy || rec.Dir == hdr.Dir {
 		return
 	}
 	if rec.Dir == mesh.DirectionTX {
-		d.noteResponseReadLocked(hdr, rec, serverError)
+		d.noteResponseReadLocked(hdr, rec, status)
 		return
 	}
 	if rec.OuterStreamID != 0 {
-		d.confirmResponseWriteLocked(hdr, rec)
+		d.confirmResponseWriteLocked(hdr, rec, status)
 	}
 }
 
@@ -1497,7 +1497,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			}
 			// For an inbound waypoint request this is Envoy answering it downstream.
 			d.waypointL7.retire(req)
-			d.noteResponseLocked(hdr, req, statusCode >= 500)
+			d.noteResponseLocked(hdr, req, statusCode)
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.emitL7Locked(req)
@@ -1710,4 +1710,13 @@ func (d *Decoder) Stats() Stats {
 	s.PendingBindHandles = len(d.pending)
 	s.WaypointAmbiguousPicks = d.waypointL4.ambiguousPicks + d.waypointL7.ambiguousPicks
 	return s
+}
+
+// h2StatusCode parses an HTTP/2 :status value, or returns 0.
+func h2StatusCode(v string) int {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0
+	}
+	return n
 }

@@ -557,7 +557,7 @@ func (c *waypointL7Correlator) rebindOut(pid uint32, xrid string, e *l7InEntry) 
 // release returns an entry the fallback pick for owner took by mistake to the tuple
 // list, so the outbound it actually belongs to can still pair with it.
 func (c *waypointL7Correlator) release(e *l7InEntry, owner *L7Record) {
-	if e == nil || !e.consumed || e.retired || e.exact || e.owner != owner {
+	if e == nil || !e.consumed || e.retired || e.exact || e.owner == nil || !sameRequest(e.owner, owner) {
 		return
 	}
 	e.consumed = false
