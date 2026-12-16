@@ -1248,7 +1248,7 @@ func testOTLPReceiveResourceSpans(enableReceiveResourceSpansV2 bool, t *testing.
 					0x90a0b0c0d0e0f12: 0,
 					0x90a0b0c0d0e0f13: 1,
 				}
-				for i := 0; i < 4; i++ {
+				for i := range 4 {
 					traceID := out.Chunks[i].Spans[0].TraceID
 					p, ok := traceIDPriority[traceID]
 					require.True(ok, fmt.Sprintf("%v trace ID not found", traceID))
@@ -1696,7 +1696,7 @@ func testOTLPReceiver(enableReceiveResourceSpansV2 bool, t *testing.T) {
 		}), otlpTestTracesRequest)
 		ps := make([]*Payload, 2)
 		timeout := time.After(time.Second / 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			select {
 			case p := <-out:
 				if !enableReceiveResourceSpansV2 {
@@ -4269,11 +4269,11 @@ func TestComputeTopLevelAndMeasured(t *testing.T) {
 
 func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLength int) ptraceotlp.ExportRequest {
 	traces := make([]testutil.OTLPResourceSpan, traceCount)
-	for k := 0; k < traceCount; k++ {
+	for k := range traceCount {
 		spans := make([]*testutil.OTLPSpan, spanCount)
-		for i := 0; i < spanCount; i++ {
+		for i := range spanCount {
 			attributes := make(map[string]interface{})
-			for j := 0; j < attrCount; j++ {
+			for j := range attrCount {
 				attributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 			}
 
@@ -4286,7 +4286,7 @@ func generateTraceRequest(traceCount int, spanCount int, attrCount int, attrLeng
 			}
 		}
 		rattributes := make(map[string]interface{})
-		for j := 0; j < attrCount; j++ {
+		for j := range attrCount {
 			rattributes["key_"+strconv.Itoa(j)] = strings.Repeat("x", attrLength)
 		}
 		rattributes["service.name"] = "test-service"

@@ -21,7 +21,7 @@ import (
 
 func buildPacketContent(numberOfMetrics int, nbValuePerMessage int) []byte {
 	var valuesBuilder strings.Builder
-	for i := 0; i < nbValuePerMessage; i++ {
+	for range nbValuePerMessage {
 		valuesBuilder.WriteString(":666")
 	}
 	rawPacket := "daemon" + valuesBuilder.String() + "|h|@0.5|#sometag1:somevalue1,sometag2:somevalue2"

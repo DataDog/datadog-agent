@@ -122,7 +122,7 @@ func TestUpdateLeaderIP(t *testing.T) {
 			leaderStatusCallback: le.get,
 		}
 		le.set("", errors.New("failing"))
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			err = h.updateLeaderIP()
 			assert.Error(t, err)
 			assert.Equal(t, "", h.leaderIP)

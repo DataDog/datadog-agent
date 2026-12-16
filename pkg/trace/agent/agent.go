@@ -291,11 +291,11 @@ func (a *Agent) Run() {
 
 	log.Infof("Processing Pipeline configured with %d workers", workers)
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.work()
 	}
 	a.processWg.Add(workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go a.workV1()
 	}
 

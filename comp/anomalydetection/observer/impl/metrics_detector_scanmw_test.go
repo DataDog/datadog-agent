@@ -108,7 +108,7 @@ func TestScanMW_NotEnoughPoints(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		storage.Add("ns", "metric", 100, int64(i+1), nil)
 	}
 
@@ -120,7 +120,7 @@ func TestScanMW_DetectsStepChange(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -148,7 +148,7 @@ func TestScanMW_DetectsStepChange(t *testing.T) {
 func TestScanMW_DetectsDownwardStepChange(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 200, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -169,7 +169,7 @@ func TestScanMW_IncrementalAdvance(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// First advance: stable data, not enough to fire.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	r1 := d.Detect(storage, 20, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
@@ -192,7 +192,7 @@ func TestScanMW_SegmentAdvancement(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// Phase 1: baseline at 50, shift to 200.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 50; i++ {
@@ -217,7 +217,7 @@ func TestScanMW_TwoSequentialChanges(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// Phase 1: 50 → 200
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 50; i++ {
@@ -240,7 +240,7 @@ func TestScanMW_DeterministicReplay(t *testing.T) {
 	makeDetector := func() *ScanMWDetector { return testScanMWDetector() }
 
 	storage := newTimeSeriesStorage()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {
@@ -264,7 +264,7 @@ func TestScanMW_Reset(t *testing.T) {
 	d := testScanMWDetector()
 	storage := newTimeSeriesStorage()
 
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	d.Detect(storage, 40, observer.DetectionFilter{Aggregations: []observer.Aggregate{observer.AggregateAverage}})
@@ -289,7 +289,7 @@ func TestScanMW_PreloadedReplayFiresAsDataTimeAdvances(t *testing.T) {
 	storage := newTimeSeriesStorage()
 
 	// Preload the entire series before any Detect call.
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		storage.Add("ns", "metric", 50, int64(i+1), nil)
 	}
 	for i := 20; i < 40; i++ {

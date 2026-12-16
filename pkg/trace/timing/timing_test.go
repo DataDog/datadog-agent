@@ -58,20 +58,16 @@ func TestTiming(t *testing.T) {
 		stats.Reset()
 		set := newSet(stats)
 		var wg sync.WaitGroup
-		for i := 0; i < 150; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 150 {
+			wg.Go(func() {
 				set.Since("counter1", time.Now().Add(-time.Second))
 				set.Since(strconv.Itoa(rand.Int()), time.Now().Add(-time.Second))
-			}()
+			})
 		}
-		for i := 0; i < 150; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 150 {
+			wg.Go(func() {
 				set.report()
-			}()
+			})
 		}
 		wg.Wait()
 	})

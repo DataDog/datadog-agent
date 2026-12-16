@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sync/atomic"
 )
 
@@ -124,9 +125,7 @@ func (r *EmbeddedRegistry) GetAttributePrecedence(concept Concept) []TagInfo {
 func (r *EmbeddedRegistry) GetAllEquivalences() map[Concept][]TagInfo {
 	// Return a copy to prevent external modification
 	result := make(map[Concept][]TagInfo, len(r.mappings))
-	for k, v := range r.mappings {
-		result[k] = v
-	}
+	maps.Copy(result, r.mappings)
 	return result
 }
 

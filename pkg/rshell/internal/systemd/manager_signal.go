@@ -6,6 +6,7 @@
 package systemd
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -48,10 +49,8 @@ func (h *boundedManagerSignalHandler) AddSignal(channel chan<- *dbus.Signal) {
 	if h.closed {
 		return
 	}
-	for _, registered := range h.channels {
-		if registered == channel {
-			return
-		}
+	if slices.Contains(h.channels, channel) {
+		return
 	}
 	h.channels = append(h.channels, channel)
 }

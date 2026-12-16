@@ -35,17 +35,17 @@ func TestAllowance(t *testing.T) {
 
 	t.Run("basic is always in", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < standardAllowancePerHour+3; i++ {
+		for range standardAllowancePerHour + 3 {
 			assert.True(t, a.inAllowance(payload.DynamicTestProfileBasic, now))
 		}
 	})
 
 	t.Run("basic does not consume standard slots", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			assert.True(t, a.inAllowance(payload.DynamicTestProfileBasic, now))
 		}
-		for i := 0; i < standardAllowancePerHour; i++ {
+		for i := range standardAllowancePerHour {
 			assert.True(t, a.inAllowance(payload.DynamicTestProfileStandard, now), "standard %d", i)
 		}
 		assert.False(t, a.inAllowance(payload.DynamicTestProfileStandard, now))
@@ -54,7 +54,7 @@ func TestAllowance(t *testing.T) {
 
 	t.Run("unset profile is never in and does not consume", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			assert.False(t, a.inAllowance("", now))
 		}
 		assert.True(t, a.inAllowance(payload.DynamicTestProfileStandard, now))
@@ -62,7 +62,7 @@ func TestAllowance(t *testing.T) {
 
 	t.Run("standard first N then exhausted", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < standardAllowancePerHour; i++ {
+		for i := range standardAllowancePerHour {
 			assert.True(t, a.inAllowance(payload.DynamicTestProfileStandard, now), "standard %d", i)
 		}
 		assert.False(t, a.inAllowance(payload.DynamicTestProfileStandard, now))
@@ -71,7 +71,7 @@ func TestAllowance(t *testing.T) {
 
 	t.Run("standard window resets at hour", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < standardAllowancePerHour; i++ {
+		for range standardAllowancePerHour {
 			require.True(t, a.inAllowance(payload.DynamicTestProfileStandard, now))
 		}
 		assert.False(t, a.inAllowance(payload.DynamicTestProfileStandard, now.Add(standardAllowanceWindow-time.Nanosecond)))
@@ -86,7 +86,7 @@ func TestAllowance(t *testing.T) {
 
 	t.Run("time going backward stays in the same window", func(t *testing.T) {
 		a := newAllowance()
-		for i := 0; i < standardAllowancePerHour; i++ {
+		for range standardAllowancePerHour {
 			require.True(t, a.inAllowance(payload.DynamicTestProfileStandard, now))
 		}
 		assert.False(t, a.inAllowance(payload.DynamicTestProfileStandard, now.Add(-time.Minute)))
@@ -96,12 +96,10 @@ func TestAllowance(t *testing.T) {
 		a := newAllowance()
 		results := make(chan bool, 20)
 		var wg sync.WaitGroup
-		for i := 0; i < 20; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 20 {
+			wg.Go(func() {
 				results <- a.inAllowance(payload.DynamicTestProfileStandard, now)
-			}()
+			})
 		}
 		wg.Wait()
 		close(results)
@@ -121,7 +119,7 @@ func TestRunTracerouteForPathAllowance(t *testing.T) {
 	collector, emitted := newAllowanceCollector(t, succeedingAllowanceTraceroute())
 	collector.TimeNowFn = func() time.Time { return now }
 
-	for i := 0; i < standardAllowancePerHour+2; i++ {
+	for range standardAllowancePerHour + 2 {
 		runAllowancePath(collector, payload.DynamicTestProfileStandard)
 	}
 	require.Len(t, *emitted, standardAllowancePerHour+2)
@@ -181,7 +179,7 @@ func TestRunTracerouteInvalidPathDoesNotTakeAllowance(t *testing.T) {
 
 func assertFullStandardAllowanceRemains(t *testing.T, a *allowance, now time.Time) {
 	t.Helper()
-	for i := 0; i < standardAllowancePerHour; i++ {
+	for i := range standardAllowancePerHour {
 		assert.True(t, a.take(now), "remaining slot %d", i)
 	}
 	assert.False(t, a.take(now), "allowance should be exhausted after %d takes", standardAllowancePerHour)

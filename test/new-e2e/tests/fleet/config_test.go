@@ -60,7 +60,7 @@ func (s *configSuite) TestMultipleConfigs() {
 	s.Agent.MustInstall(agent.WithRemoteUpdates())
 	defer s.Agent.MustUninstall()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		err := s.Daemon.StartConfigExperiment("datadog-agent", daemon.ConfigOperations{
 			DeploymentID: fmt.Sprintf("123-%d", i),
 			FileOperations: []daemon.FileOperation{

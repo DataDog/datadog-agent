@@ -80,9 +80,7 @@ type EventConsumer struct {
 
 // Start the consumer
 func (p *EventConsumer) Start(ctx context.Context, wg *sync.WaitGroup) {
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 
 		for {
 			select {
@@ -92,7 +90,7 @@ func (p *EventConsumer) Start(ctx context.Context, wg *sync.WaitGroup) {
 				p.consumer.HandleEvent(event)
 			}
 		}
-	}()
+	})
 }
 
 // DiscarderPushedCallback describe the callback used to retrieve pushed discarders information

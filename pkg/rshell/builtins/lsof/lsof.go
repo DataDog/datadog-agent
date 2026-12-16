@@ -316,21 +316,11 @@ func (s selectors) processFilter() procfd.ProcessFilter {
 }
 
 func containsInt(list []int, v int) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, v)
 }
 
 func containsStr(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, v)
 }
 
 // parsePIDs parses a comma- or whitespace-separated list of PIDs. Each PID
@@ -338,7 +328,7 @@ func containsStr(list []string, v string) bool {
 // parsePIDs rather than shared, matching the free/df noArgBool precedent
 // for small, self-contained helpers.
 func parsePIDs(s string) ([]int, error) {
-	for _, seg := range strings.Split(s, ",") {
+	for seg := range strings.SplitSeq(s, ",") {
 		if strings.TrimSpace(seg) == "" {
 			return nil, fmt.Errorf("invalid PID list: %s", s)
 		}
@@ -370,7 +360,7 @@ func parsePIDs(s string) ([]int, error) {
 // "+1000" and "01000" both compare equal to the "1000" a process's status
 // file reports.
 func parseUIDs(s string) ([]string, error) {
-	for _, seg := range strings.Split(s, ",") {
+	for seg := range strings.SplitSeq(s, ",") {
 		if strings.TrimSpace(seg) == "" {
 			return nil, fmt.Errorf("invalid UID list: %s", s)
 		}

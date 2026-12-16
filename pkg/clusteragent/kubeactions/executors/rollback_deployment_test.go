@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/DataDog/agent-payload/v5/kubeactions"
@@ -424,19 +425,14 @@ func TestExecute(t *testing.T) {
 }
 
 // Helper functions
-
 func boolPtr(b bool) *bool { return &b }
 
 func int64Ptr(i int64) *int64 { return &i }
 
 func mergeMaps(base, overlay map[string]string) map[string]string {
 	merged := make(map[string]string, len(base)+len(overlay))
-	for k, v := range base {
-		merged[k] = v
-	}
-	for k, v := range overlay {
-		merged[k] = v
-	}
+	maps.Copy(merged, base)
+	maps.Copy(merged, overlay)
 	return merged
 }
 

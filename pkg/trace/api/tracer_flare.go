@@ -45,7 +45,7 @@ func getServerlessFlareEndpoint(url *url.URL, agentVersion string) *url.URL {
 	if ddURLRegexp.MatchString(url.Host) {
 		// Following exisiting logic to prefixes the domain with the agent version
 		// https://github.com/DataDog/datadog-agent/blob/e9056abe94e8dbddd51bbc901036e7362442f02e/pkg/config/utils/endpoints.go#L129
-		subdomain := strings.Split(url.Host, ".")[0]
+		subdomain, _, _ := strings.Cut(url.Host, ".")
 		versionNums := strings.Join(versionNumsddURLRegexp.FindStringSubmatch(agentVersion)[1:], "-")
 		newSubdomain := versionNums + "-flare"
 

@@ -117,7 +117,7 @@ func (s *StringInterner) mapKeys() (keys []string) {
 func wantEmpty(t testing.TB, s *StringInterner) {
 	t.Helper()
 	const gcTries = 5000
-	for try := 0; try < gcTries; try++ {
+	for try := range gcTries {
 		runtime.GC()
 		n := s.mapLen()
 		if n == 0 {

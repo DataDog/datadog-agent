@@ -7,6 +7,7 @@ package transform
 
 import (
 	"encoding/base64"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -1721,9 +1722,7 @@ func TestFallbackInconsistency_Status2ErrorHTTPCodePrecedence(t *testing.T) {
 			status.SetCode(ptrace.StatusCodeError)
 			events := ptrace.NewSpanEventSlice()
 			metaCopy := make(map[string]string)
-			for k, v := range tt.meta {
-				metaCopy[k] = v
-			}
+			maps.Copy(metaCopy, tt.meta)
 			Status2Error(status, events, metaCopy)
 			assert.Equal(t, tt.expectedMsg, metaCopy["error.msg"], "Note: %s", tt.note)
 		})

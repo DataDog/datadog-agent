@@ -203,7 +203,7 @@ func TestDemuxNoAggOptionEnabled(t *testing.T) {
 	require.Equal(1, lookback.stops)
 	require.Len(lookback.series, 3)
 
-	for i := 0; i < len(batch); i++ {
+	for i := range batch {
 		require.Equal(batch[i].Name, mockSerializer.series[i].Name)
 		require.Len(mockSerializer.series[i].Points, 1)
 		require.Equal(batch[i].Timestamp, mockSerializer.series[i].Points[0].Ts)
@@ -285,7 +285,7 @@ func TestDemuxNoAggWorkersUseSharedQueue(t *testing.T) {
 
 	demux := initAgentDemultiplexer(deps.Log, NewForwarderTest(deps.Log), deps.OrchestratorFwd, opts, deps.EventPlatform, deps.HaAgent, deps.Compressor, deps.Tagger, deps.FilterList, "")
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		demux.SendSamplesWithoutAggregation(metrics.MetricSampleBatch{
 			{
 				Name:      fmt.Sprintf("metric.%d", i),
@@ -298,7 +298,7 @@ func TestDemuxNoAggWorkersUseSharedQueue(t *testing.T) {
 
 	require.Len(t, demux.statsd.noAggSamplesChan, 5)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		batch := <-demux.statsd.noAggSamplesChan
 		require.Len(t, batch, 1)
 		require.Equal(t, fmt.Sprintf("metric.%d", i), batch[0].Name)

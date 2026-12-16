@@ -275,7 +275,7 @@ func startReplacedDaemon(_ *aws.Environment, host *remote.Host) (pulumi.Resource
 // mapsExecutable reports whether maps, the content of /proc/<pid>/maps, maps
 // the file at path with execute permission.
 func mapsExecutable(maps, path string) bool {
-	for _, line := range strings.Split(maps, "\n") {
+	for line := range strings.SplitSeq(maps, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 6 && strings.Contains(fields[1], "x") && strings.HasSuffix(line, " "+path) {
 			return true

@@ -255,8 +255,8 @@ func parseList(s string) ([][2]int, error) {
 		if part == "" {
 			return nil, invalidRange(s)
 		}
-		dashIdx := strings.IndexByte(part, '-')
-		if dashIdx < 0 {
+		before, after, ok := strings.Cut(part, "-")
+		if !ok {
 			// Single number: N
 			n, err := strconv.Atoi(part)
 			if err != nil || n <= 0 {
@@ -264,8 +264,8 @@ func parseList(s string) ([][2]int, error) {
 			}
 			ranges = append(ranges, [2]int{n, n})
 		} else {
-			left := part[:dashIdx]
-			right := part[dashIdx+1:]
+			left := before
+			right := after
 			// A bare "-" (both sides empty) is invalid.
 			if left == "" && right == "" {
 				return nil, invalidRange(part)
@@ -522,13 +522,7 @@ func processBytesComplementWithOutDelim(ctx context.Context, callCtx *builtins.C
 // hold about a million fields, each of which may emit a long output
 // delimiter, so the loop checks ctx at every field.
 func processFields(ctx context.Context, callCtx *builtins.CallContext, raw []byte, cfg *cutConfig) error {
-	hasDelim := false
-	for _, b := range raw {
-		if b == cfg.delimByte {
-			hasDelim = true
-			break
-		}
-	}
+	hasDelim := slices.Contains(raw, cfg.delimByte)
 	if !hasDelim {
 		if cfg.onlyDelimited {
 			return nil

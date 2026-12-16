@@ -141,7 +141,7 @@ func collectProcesses(traceePIDs []int, cache map[int32]int64) ([]*ProcProcess, 
 }
 
 func zeroSplitter(data []byte, atEOF bool) (advance int, token []byte, err error) {
-	for i := 0; i < len(data); i++ {
+	for i := range data {
 		if data[i] == '\x00' {
 			return i + 1, data[:i], nil
 		}
@@ -365,13 +365,11 @@ func (ctx *CWSPtracerCtx) scanProcfs() {
 }
 
 func (ctx *CWSPtracerCtx) startScanProcfs() {
-	ctx.wg.Add(1)
-	go func() {
-		defer ctx.wg.Done()
+	ctx.wg.Go(func() {
 
 		// introduce a delay before starting to scan procfs to let the tracer event first
 		time.Sleep(2 * time.Second)
 
 		ctx.scanProcfs()
-	}()
+	})
 }

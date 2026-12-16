@@ -565,7 +565,7 @@ func BenchmarkStringsMatcherPrefixRulesExceptions(b *testing.B) {
 	for _, n := range []int{0, 1, 10, 100} {
 		b.Run(fmt.Sprintf("exception-rules-%d", n), func(b *testing.B) {
 			var rules []PrefixRule
-			for i := 0; i < n; i++ {
+			for i := range n {
 				rules = append(rules, PrefixRule{
 					Prefix:      fmt.Sprintf("unrelated%d.", i),
 					ExceptExact: []string{fmt.Sprintf("unrelated%d.keep", i)},

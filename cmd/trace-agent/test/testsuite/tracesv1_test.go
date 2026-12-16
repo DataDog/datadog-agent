@@ -91,7 +91,7 @@ func TestTracesV1(t *testing.T) {
 			MinSpans: 2,
 			Keep:     true,
 		}, nil)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			// user reject two traces
 			p.Chunks[i].Priority = -1
 			// unset any error so they aren't grabbed by error sampler

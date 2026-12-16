@@ -1616,7 +1616,7 @@ func TestAggregatorFlushing(t *testing.T) {
 		var actualFlushTime time.Time
 		flushInterval := 10 * time.Second // FlushTickFrequency
 
-		for i := 0; i < 4; i++ { // Tick 4 times (0s, 10s, 20s, 30s)
+		for i := range 4 { // Tick 4 times (0s, 10s, 20s, 30s)
 			currentTime := startTime.Add(time.Duration(i) * flushInterval)
 			setMockTimeNow(currentTime)
 

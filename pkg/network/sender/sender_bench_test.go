@@ -65,7 +65,7 @@ func newFixtureSender(tb testing.TB, maxConns int, tg tagger.Component) *directS
 
 func containerTagsFor(i int) []string {
 	tags := make([]string, 0, 40)
-	for k := 0; k < 40; k++ {
+	for k := range 40 {
 		tags = append(tags, fmt.Sprintf("ctag%02d:container-%d-value-%d", k, i, k%7))
 	}
 	return tags
@@ -73,7 +73,7 @@ func containerTagsFor(i int) []string {
 
 func processTagsFor(i int) []string {
 	tags := make([]string, 0, 10)
-	for k := 0; k < 10; k++ {
+	for k := range 10 {
 		tags = append(tags, fmt.Sprintf("ptag%02d:process-%d-value-%d", k, i, k%3))
 	}
 	return tags

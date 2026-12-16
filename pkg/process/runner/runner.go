@@ -277,11 +277,9 @@ func (l *CheckRunner) Run() error {
 			return fmt.Errorf("error starting check %s: %s", c.Name(), err)
 		}
 
-		l.wg.Add(1)
-		go func() {
-			defer l.wg.Done()
+		l.wg.Go(func() {
 			runner()
-		}()
+		})
 	}
 
 	return nil
@@ -313,9 +311,7 @@ func enabledCheckNames(enabledChecks []checks.Check, realTimeAllowed bool) []str
 }
 
 func (l *CheckRunner) listenForRTUpdates() {
-	l.wg.Add(1)
-	go func() {
-		defer l.wg.Done()
+	l.wg.Go(func() {
 
 		var lastApplied uint64
 		for {
@@ -334,7 +330,7 @@ func (l *CheckRunner) listenForRTUpdates() {
 				return
 			}
 		}
-	}()
+	})
 }
 
 func (l *CheckRunner) runnerForCheck(c checks.Check) (func(), error) {

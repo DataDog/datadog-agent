@@ -62,7 +62,7 @@ func TestDebugStatsSpike(t *testing.T) {
 		sample := metrics.MetricSample{Name: "some.metric1", Tags: make([]string, 0)}
 
 		send := func(count int) {
-			for i := 0; i < count; i++ {
+			for range count {
 				d.StoreMetricStats(sample)
 			}
 		}

@@ -10,6 +10,7 @@ package activitytree
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -94,9 +95,9 @@ func (r *PathsReducer) ReducePath(path string, fileEvent *model.FileEvent, node 
 			}
 		}
 
-		for matchSet := len(allMatches) - 1; matchSet >= 0; matchSet-- {
+		for _, allMatche := range slices.Backward(allMatches) {
 			if pattern.Callback != nil {
-				ctx.groups = allMatches[matchSet]
+				ctx.groups = allMatche
 				pattern.Callback(ctx)
 			}
 		}

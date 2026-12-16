@@ -10,6 +10,7 @@ package defaultforwarderimpl
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -545,12 +546,7 @@ func TestDomainForwarderStopFlushesRetryQueueAndLowPrioToDisk(t *testing.T) {
 	forwarder.Stop(false)
 
 	hasTx := func(target transaction.Transaction) bool {
-		for _, tx := range storage.allStored {
-			if tx == target {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(storage.allStored, target)
 	}
 	require.Len(t, storage.allStored, 2)
 	assert.True(t, hasTx(tr1), "transaction from retry queue should be flushed to disk")

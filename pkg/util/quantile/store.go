@@ -83,7 +83,7 @@ func trimLeft(a []bin, maxBucketCap int) []bin {
 	//                               NEW        CURRENT
 	// 1) (0:1) + (0:max*2)       = (0:1 0:2)  (0:1 0:max 0:max)
 	// 2) (0:1 0:max) + (0:max-1) = (0:0 0:2)  (0:max 0:max)
-	for i := 0; i < nRemove; i++ {
+	for i := range nRemove {
 		missing += int(a[i].n)
 
 		if missing > maxBinWidth {

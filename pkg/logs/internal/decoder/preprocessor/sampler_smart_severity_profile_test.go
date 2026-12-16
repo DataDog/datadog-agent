@@ -94,7 +94,7 @@ func TestAdaptiveSampler_SmartSeverityOutcomesRecordAppliedProfileDecisions(t *t
 	assert.Equal(t, lowKeptBefore, tlmAdaptiveSamplerOutcomes.WithValues("low", "kept").Get())
 
 	emit(severityeventsdef.SeverityLow)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		require.NotNilf(t, s.Process(testMsg(), patternA), "message %d should fit in the Low burst", i)
 	}
 	require.Nil(t, s.Process(testMsg(), patternA), "the next message should be dropped after the Low burst")
@@ -111,7 +111,7 @@ func TestAdaptiveSampler_EscalationGrantsFreshBurstImmediately(t *testing.T) {
 	t0 := time.Now()
 	s.now = func() time.Time { return t0 }
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		require.NotNilf(t, s.Process(testMsg(), patternA), "message %d should fit in the initial burst", i)
 	}
 	require.Nil(t, s.Process(testMsg(), patternA), "burst is exhausted")
@@ -132,7 +132,7 @@ func TestAdaptiveSampler_FirstAvailableHigherSeverityGrantsFreshBurst(t *testing
 
 	// Before a severity is available, the sampler uses the base Low profile and
 	// can exhaust an existing pattern's credits.
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		require.NotNilf(t, s.Process(testMsg(), patternA), "message %d should fit in the base burst", i)
 	}
 	require.Nil(t, s.Process(testMsg(), patternA), "base burst is exhausted")

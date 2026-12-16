@@ -132,13 +132,8 @@ func (c *TimeClusterCorrelator) ProcessAnomaly(anomaly observer.Anomaly) {
 // incoming anomaly, so slow-sampling series (e.g. 15s redis checks) can join
 // clusters formed by faster-sampling series.
 func (c *TimeClusterCorrelator) isNearCluster(ts int64, incomingInterval int64, cluster *timeCluster) bool {
-	proximity := c.config.ProximitySeconds
-	if cluster.maxSamplingInterval > proximity {
-		proximity = cluster.maxSamplingInterval
-	}
-	if incomingInterval > proximity {
-		proximity = incomingInterval
-	}
+	proximity := max(cluster.maxSamplingInterval, c.config.ProximitySeconds)
+	proximity = max(proximity, incomingInterval)
 	// Cap proximity at half the window to prevent pathological sampling intervals
 	// (e.g. 3600s) from clustering all anomalies together.
 	maxProximity := c.config.WindowSeconds / 2

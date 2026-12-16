@@ -403,7 +403,7 @@ func ChunkManifest(ctx ProcessorContext, buildManifestBody func(ctx ProcessorCon
 	chunkCount := len(chunks)
 	manifestMessages := make([]model.MessageBody, 0, chunkCount)
 
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		manifestMessages = append(manifestMessages, buildManifestBody(ctx, chunks[i], chunkCount))
 	}
 
@@ -418,7 +418,7 @@ func ChunkMetadata(ctx ProcessorContext, p *Processor, resourceMetadataModels, r
 
 	chunkCount := len(chunks)
 	metadataMessages := make([]model.MessageBody, 0, chunkCount)
-	for i := 0; i < chunkCount; i++ {
+	for i := range chunkCount {
 		metadataMessages = append(metadataMessages, p.h.BuildMessageBody(ctx, chunks[i], chunkCount))
 	}
 

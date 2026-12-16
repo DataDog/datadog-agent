@@ -8,6 +8,7 @@ package systemd
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/DataDog/datadog-agent/pkg/rshell/builtins"
 )
@@ -26,11 +27,11 @@ func (c *Client) ReadJournal(ctx context.Context, query builtins.JournalQuery, y
 	if err != nil {
 		return err
 	}
-	for index := len(entries) - 1; index >= 0; index-- {
+	for _, entrie := range slices.Backward(entries) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := yield(entries[index].selected); err != nil {
+		if err := yield(entrie.selected); err != nil {
 			return err
 		}
 	}

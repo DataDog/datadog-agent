@@ -544,10 +544,7 @@ func (b *BOCPDDetector) makeAnomaly(state *bocpdSeriesState, p observer.Point, s
 }
 
 func shortRunLengthMass(runProbs []float64, shortRunLength int) float64 {
-	maxIdx := shortRunLength
-	if maxIdx > len(runProbs)-1 {
-		maxIdx = len(runProbs) - 1
-	}
+	maxIdx := min(shortRunLength, len(runProbs)-1)
 	var mass float64
 	// Start from index 1: index 0 is cpProb (changepoint probability),
 	// which is tested separately via CPThreshold. Including it here

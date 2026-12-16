@@ -241,7 +241,7 @@ func (d *ScanMWDetector) scanMW(points []observer.Point, series *observer.Series
 	ranks, tieCorrection := d.workspace.assignRanks(values)
 
 	var R1 float64
-	for i := 0; i < minSeg; i++ {
+	for i := range minSeg {
 		R1 += ranks[i]
 	}
 

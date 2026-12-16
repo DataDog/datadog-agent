@@ -288,7 +288,7 @@ func getFdListmount(nsfd int, cb func(*model.Mount)) error {
 			return fmt.Errorf("failed to listmount: %v", err)
 		}
 
-		for i := 0; i < n; i++ {
+		for i := range n {
 			req2 := mntIDReq{
 				Size:  uint32(unsafe.Sizeof(mntIDReq{})),
 				Spare: 0,

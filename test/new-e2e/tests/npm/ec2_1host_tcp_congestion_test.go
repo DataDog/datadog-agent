@@ -134,7 +134,7 @@ func (v *ec2TCPCongestionSuite) BeforeTest(suiteName, testName string) {
 // the previous session (iperf3 -s only handles one client at a time).
 func (v *ec2TCPCongestionSuite) startIperf3Client(extraArgs string) {
 	host := v.Env().RemoteHost
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		host.MustExecute("docker exec -d tcp-congestion-client iperf3 -c 192.168.48.10 -p 5201 -t 60 " + extraArgs)
 		_, err := host.Execute("sleep 2 && docker exec tcp-congestion-client pgrep iperf3")
 		if err == nil {

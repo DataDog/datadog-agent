@@ -117,7 +117,6 @@ func TestTimeSamplerObserverHandle(t *testing.T) {
 	}
 
 	for _, s := range samples {
-		s := s
 		sampler.sample(&s, s.Timestamp, matcher)
 	}
 

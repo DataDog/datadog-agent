@@ -639,7 +639,7 @@ func TestDNSMonitoringPorts(t *testing.T) {
 	t.Run("via YAML - dedup applies before truncation cap", func(t *testing.T) {
 		// 33 raw entries but only 2 distinct (32×53 + 5353).
 		ports := make([]int, 0, 33)
-		for i := 0; i < 32; i++ {
+		for range 32 {
 			ports = append(ports, 53)
 		}
 		ports = append(ports, 5353)

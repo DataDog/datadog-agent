@@ -221,7 +221,7 @@ func TestCaptureDeduplicatesRecords(t *testing.T) {
 func TestCaptureRecordCap(t *testing.T) {
 	// Distinct targets, because distinct messages would collapse: the digits are scrubbed.
 	lines := make([]string, 0, maxRecords+50)
-	for i := 0; i < maxRecords+50; i++ {
+	for i := range maxRecords + 50 {
 		lines = append(lines, fmt.Sprintf(`{"level":"ERROR","message":"boom","target":"t%d"}`, i))
 	}
 
@@ -236,7 +236,7 @@ func TestCaptureRecordCap(t *testing.T) {
 // turn a real error into nothing but findingOutputDropped.
 func TestCaptureContextRecordsCannotCrowdOutErrors(t *testing.T) {
 	lines := make([]string, 0, maxContextRecords+51)
-	for i := 0; i < maxContextRecords+50; i++ {
+	for i := range maxContextRecords + 50 {
 		lines = append(lines, fmt.Sprintf(`{"level":"INFO","message":"chatter","target":"t%d"}`, i))
 	}
 	lines = append(lines, realErrorCertMissing)
@@ -266,7 +266,7 @@ func TestCaptureDeduplicatesBeyondTheBounds(t *testing.T) {
 // every retained field is bounded, so the worst case is arithmetic and not a running total.
 func TestCaptureRetentionIsBounded(t *testing.T) {
 	lines := make([]string, 0, maxRecords*2)
-	for i := 0; i < maxRecords*2; i++ {
+	for i := range maxRecords * 2 {
 		// Every field well past its bound. The index leads the target so the records stay
 		// distinct once it is truncated — see TestCaptureDeduplicatesBeyondTheBounds.
 		rec, err := json.Marshal(map[string]any{

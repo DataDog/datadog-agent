@@ -718,7 +718,6 @@ func NewComponent(deps Requires) (Provides, error) {
 	// Wire each injected reporter into its own reporterEventSink subscription.
 	// StorageConsumer reporters receive engine storage for windowed log-rate annotations.
 	for _, r := range deps.Reporters {
-		r := r
 		if sc, ok := r.(reporterdef.StorageConsumer); ok {
 			sc.SetStorage(eng.Storage())
 		}

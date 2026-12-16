@@ -160,9 +160,7 @@ func TestAPMTargetStoreConcurrentAccess(_ *testing.T) {
 
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			target := ssi.DDICRTarget{Kind: "Deployment", Namespace: "default", Name: "web"}
 			config := newDDIAPMConfig("ddi", "default")
 			for j := range iterations {
@@ -175,7 +173,7 @@ func TestAPMTargetStoreConcurrentAccess(_ *testing.T) {
 					s.DeleteByCR(config.CR)
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

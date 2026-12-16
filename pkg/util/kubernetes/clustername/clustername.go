@@ -215,7 +215,7 @@ func otelResourceClusterName() (clusterName, source string) {
 // values, and the last pair winning when a key repeats.
 func otelResourceAttribute(key string) string {
 	var value string
-	for _, pair := range strings.Split(os.Getenv(otelResourceAttributesEnv), ",") {
+	for pair := range strings.SplitSeq(os.Getenv(otelResourceAttributesEnv), ",") {
 		k, v, found := strings.Cut(pair, "=")
 		if !found || strings.TrimSpace(k) != key {
 			continue

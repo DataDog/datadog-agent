@@ -616,7 +616,7 @@ func Test_NpCollector_stopWithoutPanic(t *testing.T) {
 	// WHEN
 	var conns []npmodel.NetworkPathConnection
 	currentIP, _ := netip.ParseAddr("10.0.0.0")
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		currentIP = currentIP.Next()
 		conns = append(conns, npmodel.NetworkPathConnection{
 			Source:            netip.MustParseAddrPort("10.0.0.1:30000"),

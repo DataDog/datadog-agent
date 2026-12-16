@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	cloudauthconfig "github.com/DataDog/datadog-agent/comp/core/delegatedauth/api/cloudauth/config"
@@ -152,12 +153,7 @@ var mapShapeDelegatedAuthEndpointKeys = []string{
 // enrolled for delegated-auth write-back. Consumers that find a DELA[...] directive under a
 // non-enrolled key can use this to warn that the directive will not resolve.
 func IsDelegatedAuthMapEndpointKey(key string) bool {
-	for _, k := range mapShapeDelegatedAuthEndpointKeys {
-		if k == key {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(mapShapeDelegatedAuthEndpointKeys, key)
 }
 
 // listShapeDelegatedAuthEndpointKeys lists the list-shaped settings enabled for write-back.

@@ -429,8 +429,8 @@ func (s *preflightModeSuite) dumpDiagnostics(host *components.RemoteHost) {
 // tagValue returns the value of the first tag carrying prefix.
 func tagValue(tags []string, prefix string) (string, bool) {
 	for _, tag := range tags {
-		if strings.HasPrefix(tag, prefix) {
-			return strings.TrimPrefix(tag, prefix), true
+		if after, ok := strings.CutPrefix(tag, prefix); ok {
+			return after, true
 		}
 	}
 	return "", false

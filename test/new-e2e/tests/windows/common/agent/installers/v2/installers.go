@@ -110,8 +110,8 @@ func GetProductURL(url string, product string, version string, arch string) (str
 		// Some flavors omit the "-1" suffix (e.g. fips uses "7.75.0" while base uses "7.75.0-1").
 		// Try the opposite form before giving up.
 		var alt string
-		if strings.HasSuffix(version, "-1") {
-			alt = strings.TrimSuffix(version, "-1")
+		if before, ok0 := strings.CutSuffix(version, "-1"); ok0 {
+			alt = before
 		} else {
 			alt = version + "-1"
 		}

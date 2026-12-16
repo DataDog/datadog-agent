@@ -5,7 +5,7 @@
 // Datadog connector. It is a fork of
 // github.com/open-telemetry/opentelemetry-collector-contrib/pkg/datadog/config
 // maintained locally in the Agent repo.
-package config // import "github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/datadogconfig"
+package config
 
 import (
 	"errors"

@@ -1310,7 +1310,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	windowStart := sec - cfg.WindowSecs + 1
 	for sid, entry := range window {
 		alive := false
-		for level := 0; level < 5; level++ {
+		for level := range 5 {
 			if entry[level] > 0 && entry[level] < windowStart {
 				entry[level] = 0
 			}

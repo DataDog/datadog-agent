@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -37,8 +38,8 @@ func ExpediteRCU() (func(), error) {
 	var applied []func() error
 
 	restore := func() {
-		for i := len(applied) - 1; i >= 0; i-- {
-			if err := applied[i](); err != nil {
+		for _, a := range slices.Backward(applied) {
+			if err := a(); err != nil {
 				fmt.Fprintf(os.Stderr, "failed to restore RCU knob: %v\n", err)
 			}
 		}

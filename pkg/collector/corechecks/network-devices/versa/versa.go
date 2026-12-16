@@ -11,6 +11,7 @@ package versa
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -626,10 +627,8 @@ func (v *VersaCheck) collectsLookbackTimeseries() bool {
 		if q.enabled == nil || !*q.enabled {
 			continue
 		}
-		for _, endpoint := range q.endpoints {
-			if client.HasTimeseriesLayout(endpoint) {
-				return true
-			}
+		if slices.ContainsFunc(q.endpoints, client.HasTimeseriesLayout) {
+			return true
 		}
 	}
 	return false
@@ -924,11 +923,11 @@ func generateDeviceNameToIPMap(deviceMetadata []devicemetadata.DeviceMetadata) m
 	return deviceNameToIPMap
 }
 
+// Factory creates a new check factory
 func boolPointer(b bool) *bool {
 	return &b
 }
 
-// Factory creates a new check factory
 func Factory() option.Option[func() check.Check] {
 	return option.New(newCheck)
 }

@@ -106,7 +106,7 @@ func BenchmarkMutateTracingDisabled(b *testing.B) {
 		for _, inject := range []bool{false, true} {
 			b.Run(fmt.Sprintf("containers=%d/inject=%t", containers, inject), func(b *testing.B) {
 				var parts []string
-				for i := 0; i < containers; i++ {
+				for i := range containers {
 					parts = append(parts, fmt.Sprintf(`{"name":"app-%d","env":[{"name":"EXISTING","value":"value"}]}`, i))
 				}
 				raw := []byte(`{"spec":{"containers":[` + strings.Join(parts, ",") + `]}}`)

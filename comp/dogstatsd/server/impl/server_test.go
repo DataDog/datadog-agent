@@ -96,7 +96,7 @@ func TestNoRaceOriginTagMaps(t *testing.T) {
 
 	sync := make(chan struct{})
 	done := make(chan struct{}, N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		id := strconv.Itoa(i)
 		go func() {
 			defer func() { done <- struct{}{} }()
@@ -105,7 +105,7 @@ func TestNoRaceOriginTagMaps(t *testing.T) {
 		}()
 	}
 	close(sync)
-	for i := 0; i < N; i++ {
+	for range N {
 		<-done
 	}
 }

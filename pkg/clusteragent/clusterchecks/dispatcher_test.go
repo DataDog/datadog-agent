@@ -423,7 +423,7 @@ func TestAddDoesNotRecreateExpiredNode(t *testing.T) {
 	fakeTagger := taggerfxmock.SetupFakeTagger(t)
 	dispatcher := newDispatcher(fakeTagger)
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
 		dispatcher.store.Lock()
 		dispatcher.store.nodes["nodeA"].heartbeat = 0
@@ -452,7 +452,7 @@ func TestRemoveConfigDuringDanglingDispatch(t *testing.T) {
 	dispatcher := newDispatcher(fakeTagger)
 	dispatcher.processNodeStatus("nodeA", "10.0.0.1", types.NodeStatus{})
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		config := generateIntegration(fmt.Sprintf("check-%d", i))
 		dispatcher.addConfig(config, "")
 

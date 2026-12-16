@@ -81,9 +81,7 @@ func (h *asyncSharedState) writeList(queue list.List) {
 }
 
 func (h *asyncSharedState) start() {
-	h.wg.Add(1)
-	go func() {
-		defer h.wg.Done()
+	h.wg.Go(func() {
 
 		h.cond.L.Lock()
 		for {
@@ -120,7 +118,7 @@ func (h *asyncSharedState) start() {
 
 			h.cond.Wait()
 		}
-	}()
+	})
 }
 
 // Flush writes all messages in the queue to the inner handler.

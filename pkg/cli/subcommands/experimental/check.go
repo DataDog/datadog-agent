@@ -345,7 +345,7 @@ func formatLineNumbers(lines []int) string {
 		return strings.Join(parts, ", ")
 	}
 	parts := make([]string, maxShown)
-	for i := 0; i < maxShown; i++ {
+	for i := range maxShown {
 		parts[i] = strconv.Itoa(lines[i])
 	}
 	return strings.Join(parts, ", ") + " (+" + strconv.Itoa(len(lines)-maxShown) + " more)"

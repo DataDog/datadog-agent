@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
+	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/gpu/config"
 	"github.com/DataDog/datadog-agent/pkg/gpu/probe/cuda"
@@ -497,7 +497,7 @@ func (sh *StreamHandler) releasePoolResources() {
 	// Drain and release pending spans from channels.
 	// Limit iterations to channel capacities to avoid blocking if concurrent writes happen.
 	maxIterations := cap(sh.pendingKernelSpans) + cap(sh.pendingMemorySpans)
-	for i := 0; i < maxIterations; i++ {
+	for range maxIterations {
 		select {
 		case span := <-sh.pendingKernelSpans:
 			memPools.kernelSpanPool.Put(span)

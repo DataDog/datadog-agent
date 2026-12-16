@@ -392,7 +392,7 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 	countPoints := s.PointCountUpTo(series[1].ref, 240)
 	p.matcher = newScriptedPipelineMatcher(3, 3, 1, observer.STABLE)
 	p.advanceKinds(s, 240)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		kind, _ := s.SeriesKind(series[i].ref)
 		require.Equal(t, observer.STABLE, kind)
 	}
@@ -1348,7 +1348,7 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			if i%2 == 0 {
 				eng.SetDetectors([]detectorRegistration{{detector: pipeline}})
 			} else {
@@ -1358,7 +1358,7 @@ func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			_ = filter.isMetricTypeAllowed(metrics.HistogramType)
 			_ = eng.isMetricTypeAllowed(metrics.GaugeType)
 		}

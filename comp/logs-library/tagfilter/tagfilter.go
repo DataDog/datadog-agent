@@ -130,11 +130,11 @@ func parsePattern(p string) (key, value, reason string) {
 	if p == "*" || p == "*:*" {
 		return "", "", fmt.Sprintf("pattern %q would match every tag and is not allowed", p)
 	}
-	idx := strings.IndexByte(p, ':')
-	if idx < 0 {
+	before, after, ok := strings.Cut(p, ":")
+	if !ok {
 		return "", "", fmt.Sprintf("pattern %q must use key:value syntax", p)
 	}
-	key, value = p[:idx], p[idx+1:]
+	key, value = before, after
 	if key == "" {
 		return "", "", fmt.Sprintf("pattern %q has an empty key", p)
 	}
@@ -188,11 +188,11 @@ func equalFolded(folded, s string) bool {
 // splitTag splits a tag on its first colon. ok is false when tag carries no
 // colon, meaning it can never be matched by any pattern.
 func splitTag(tag string) (key, value string, ok bool) {
-	idx := strings.IndexByte(tag, ':')
-	if idx < 0 {
+	before, after, ok := strings.Cut(tag, ":")
+	if !ok {
 		return "", "", false
 	}
-	return tag[:idx], tag[idx+1:], true
+	return before, after, true
 }
 
 type decision int

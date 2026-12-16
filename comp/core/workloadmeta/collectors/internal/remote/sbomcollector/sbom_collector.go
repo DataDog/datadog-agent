@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 
@@ -358,11 +359,8 @@ func readyImage(store workloadmeta.Component, id string) (*workloadmeta.Containe
 		// Kubelet reports Image.ID as the manifest/repo digest (e.g. "docker.io/foo@sha256:9fb3...")
 		// but images are stored by config digest. Fall back to a linear search on RepoDigests.
 		for _, img := range store.ListImages() {
-			for _, digest := range img.RepoDigests {
-				if digest == imageID {
-					existingImage = img
-					break
-				}
+			if slices.Contains(img.RepoDigests, imageID) {
+				existingImage = img
 			}
 			if existingImage != nil {
 				break

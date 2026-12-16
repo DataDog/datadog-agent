@@ -935,9 +935,9 @@ func (suite *clusterAgentSuite) TestInitHTTPClientConcurrent() {
 	const iterations = 10
 
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		wg.Go(func() {
-			for j := 0; j < iterations; j++ {
+			for range iterations {
 				_ = c.initHTTPClient()
 			}
 		})

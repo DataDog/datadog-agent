@@ -209,15 +209,13 @@ func TestHttpDigestCache_Get_ConcurrentCacheHit(t *testing.T) {
 
 	var wg sync.WaitGroup
 	const concurrency = 100
-	for i := 0; i < concurrency; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range concurrency {
+		wg.Go(func() {
 			resolved, err := cc.get("registry", "repo", "v1")
 			require.NoError(t, err)
 			require.NotNil(t, resolved)
 			require.Equal(t, "sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890", resolved)
-		}()
+		})
 	}
 	wg.Wait()
 

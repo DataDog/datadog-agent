@@ -152,9 +152,9 @@ func TestAtomicBoolConcurrency(_ *testing.T) {
 	done := make(chan bool)
 
 	// Multiple readers
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		go func() {
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				_ = d.advancedDispatching.Load()
 			}
 			done <- true
@@ -163,7 +163,7 @@ func TestAtomicBoolConcurrency(_ *testing.T) {
 
 	// Single writer
 	go func() {
-		for j := 0; j < 100; j++ {
+		for range 100 {
 			d.advancedDispatching.CompareAndSwap(true, false)
 			d.advancedDispatching.CompareAndSwap(false, true)
 		}
@@ -171,7 +171,7 @@ func TestAtomicBoolConcurrency(_ *testing.T) {
 	}()
 
 	// Wait for all goroutines
-	for i := 0; i < 11; i++ {
+	for range 11 {
 		<-done
 	}
 }

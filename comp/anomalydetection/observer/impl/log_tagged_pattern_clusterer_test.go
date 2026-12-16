@@ -361,7 +361,7 @@ func TestTaggedPatternClusterer_RegistryRemainsBoundedByTagGroupCap(t *testing.T
 	tc := NewTaggedPatternClusterer(registry)
 	tc.MaxTagGroups = 2
 
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		group := extractTagGroupByKey([]string{fmt.Sprintf("service:%d", i)})
 		_, _, ok := tc.Process(group, "message", int64(1000+i))
 		require.True(t, ok)

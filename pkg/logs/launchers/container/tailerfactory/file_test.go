@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1101,12 +1102,6 @@ func TestLogsConfigFieldCoverage_detectsMissingField(t *testing.T) {
 	}
 
 	require.NotEmpty(t, missing, "Expected to detect missing fields")
-	found := false
-	for _, name := range missing {
-		if name == "Encoding" {
-			found = true
-			break
-		}
-	}
+	found := slices.Contains(missing, "Encoding")
 	require.True(t, found, fmt.Sprintf("Expected 'Encoding' in missing fields, got: %v", missing))
 }

@@ -130,7 +130,7 @@ func TestBuildChangeEventPayload_TruncatesAtRuneBoundary(t *testing.T) {
 	// Build a pattern of 200 three-byte runes; any byte-indexed truncation at
 	// changedResourceNameMaxLen would land inside a rune.
 	var b strings.Builder
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		b.WriteRune('☃') // U+2603, 3 bytes
 	}
 	c := observerdef.ActiveCorrelation{Pattern: b.String(), Title: "t"}

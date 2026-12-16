@@ -26,12 +26,12 @@ func benchTagger(pods, tagsPerEntity int) *testutil.TestTaggerClient {
 	tc := testutil.NewTestTaggerClient()
 	tags := func(prefix string) []string {
 		entityTags := make([]string, 0, tagsPerEntity)
-		for i := 0; i < tagsPerEntity; i++ {
+		for i := range tagsPerEntity {
 			entityTags = append(entityTags, prefix+"_tag_"+strconv.Itoa(i)+":value_"+strconv.Itoa(i))
 		}
 		return entityTags
 	}
-	for pod := 0; pod < pods; pod++ {
+	for pod := range pods {
 		suffix := strconv.Itoa(pod)
 		tc.TagMap[types.NewEntityID(types.ContainerID, "cid-"+suffix).String()] = tags("container")
 		tc.TagMap[types.NewEntityID(types.KubernetesPodUID, "pod-"+suffix).String()] = tags("pod")
@@ -47,7 +47,7 @@ func benchTagger(pods, tagsPerEntity int) *testutil.TestTaggerClient {
 // entities, three of them (deployment, namespace, node) shared by the whole batch.
 func benchMetrics(resources, pods int) pmetric.Metrics {
 	md := pmetric.NewMetrics()
-	for i := 0; i < resources; i++ {
+	for i := range resources {
 		suffix := strconv.Itoa(i % pods)
 		rm := md.ResourceMetrics().AppendEmpty()
 		attrs := rm.Resource().Attributes()

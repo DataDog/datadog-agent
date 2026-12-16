@@ -242,7 +242,7 @@ func TestFormatPacketV1Generic(t *testing.T) {
 	assert.NotNil(t, trapContent["specificTrap"])
 
 	variables := make([]map[string]interface{}, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		variables[i] = trapContent["variables"].([]interface{})[i].(map[string]interface{})
 	}
 
@@ -286,7 +286,7 @@ func TestFormatPacketV1Specific(t *testing.T) {
 	assert.NotNil(t, trapContent["specificTrap"])
 
 	variables := make([]map[string]interface{}, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		variables[i] = trapContent["variables"].([]interface{})[i].(map[string]interface{})
 	}
 
@@ -324,7 +324,7 @@ func TestFormatPacketToJSON(t *testing.T) {
 	assert.NotNil(t, trapContent["uptime"])
 
 	variables := make([]map[string]interface{}, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		variables[i] = trapContent["variables"].([]interface{})[i].(map[string]interface{})
 	}
 

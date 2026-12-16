@@ -216,11 +216,9 @@ func TestStopWaits(t *testing.T) {
 	agnt := NewTestAgent(ctx, cfg, telemetry.NewNoopCollector())
 
 	wg := &sync.WaitGroup{}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		agnt.Run()
-	}()
+	})
 
 	now := time.Now()
 	span := &pb.Span{
@@ -3214,7 +3212,7 @@ func TestPartialSamplingFree(t *testing.T) {
 		Metrics:  map[string]float64{"_sampling_priority_v1": 0.0},
 		Meta:     map[string]string{},
 	}
-	for i := 0; i < 5*1e3; i++ {
+	for i := range int(5 * 1e3) {
 		droppedSpan.Meta[strconv.Itoa(i)] = strings.Repeat("0123456789", 1e3)
 	}
 	bigChunk := testutil.TraceChunkWithSpan(droppedSpan)
@@ -3439,11 +3437,9 @@ func runTraceProcessingBenchmark(b *testing.B, c *config.AgentConfig) {
 	defer cancelFunc()
 
 	ta := NewTestAgent(ctx, c, telemetry.NewNoopCollector())
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		ta.Run()
-	}()
+	})
 
 	b.ResetTimer()
 	b.ReportAllocs()

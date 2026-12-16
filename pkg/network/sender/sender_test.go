@@ -638,7 +638,7 @@ func TestStopWaitsForInFlightCollection(t *testing.T) {
 	// that waits records the collection first whatever the scheduler does, so
 	// this cannot flake, while a Stop that returns early only sometimes loses
 	// the race. Repeat until losing it every single time is not credible.
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		source := &blockingConnectionSource{
 			entered: make(chan struct{}),
 			release: make(chan struct{}),
@@ -692,7 +692,7 @@ func TestCollectLoopIgnoresPendingTickAfterCancel(t *testing.T) {
 	// A pending tick and a cancelled context are both ready, and select picks
 	// a ready case at random, so repeat often enough that a loop missing the
 	// cancellation check would collect at least once.
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		tick := make(chan time.Time, 1)
 		tick <- time.Now()
 		d.collectWG.Add(1)

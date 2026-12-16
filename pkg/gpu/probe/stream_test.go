@@ -52,7 +52,7 @@ func TestKernelLaunchesHandled(t *testing.T) {
 	threadCount := 10 * 10 * 10 * 2 * 2
 
 	numLaunches := 3
-	for i := 0; i < numLaunches; i++ {
+	for range numLaunches {
 		stream.handleKernelLaunch(launch)
 	}
 
@@ -414,7 +414,7 @@ func TestKernelLaunchEnrichment(t *testing.T) {
 			threadCount := 10 * 10 * 10 * 2 * 2
 
 			numLaunches := 3
-			for i := 0; i < numLaunches; i++ {
+			for range numLaunches {
 				stream.handleKernelLaunch(launch)
 			}
 
@@ -563,7 +563,7 @@ func TestKernelLaunchWithManualSyncsAndLimitsReached(t *testing.T) {
 	}
 
 	for _, numLaunches := range sequence {
-		for j := 0; j < numLaunches; j++ {
+		for range numLaunches {
 			stream.handleKernelLaunch(&gpuebpf.CudaKernelLaunch{
 				Header: gpuebpf.CudaEventHeader{
 					Type:     uint32(gpuebpf.CudaEventTypeKernelLaunch),
@@ -659,7 +659,7 @@ func TestMemoryAllocationEvictionAndFrees(t *testing.T) {
 
 	totalEvents := 200 * limits.MaxMemAllocEvents
 
-	for i := 0; i < totalEvents; i++ {
+	for i := range totalEvents {
 		addr := uint64(i)
 		size := uint64(i * 1024)
 		ktime := uint64(i)
@@ -777,7 +777,7 @@ func TestStreamHandlerMaxPendingSpans(t *testing.T) {
 	prevRejectionCount := 0
 
 	t.Run("KernelLaunches", func(t *testing.T) {
-		for i := 0; i < spansToSend; i++ {
+		for range spansToSend {
 			stream.handleKernelLaunch(&gpuebpf.CudaKernelLaunch{
 				Header: gpuebpf.CudaEventHeader{
 					Ktime_ns: uint64(time.Now().UnixNano()),
@@ -799,7 +799,7 @@ func TestStreamHandlerMaxPendingSpans(t *testing.T) {
 	})
 
 	t.Run("MemoryAllocations", func(t *testing.T) {
-		for i := 0; i < spansToSend; i++ {
+		for i := range spansToSend {
 			stream.handleMemEvent(&gpuebpf.CudaMemEvent{
 				Header: gpuebpf.CudaEventHeader{
 					Ktime_ns: uint64(time.Now().UnixNano()),
@@ -856,7 +856,7 @@ func TestGetPastDataConcurrency(t *testing.T) {
 				return
 			default:
 				// Send 100 events of each type and then synchronize
-				for i := 0; i < eventsPerSync; i++ {
+				for i := range eventsPerSync {
 					stream.handleKernelLaunch(&gpuebpf.CudaKernelLaunch{
 						Header: gpuebpf.CudaEventHeader{
 							Ktime_ns: uint64(time.Now().UnixNano()),
@@ -1010,7 +1010,7 @@ func TestEnrichedKernelLaunchPool(t *testing.T) {
 
 	extraLaunches := 5
 	numLaunches := cfg.MaxKernelLaunches + extraLaunches
-	for i := 0; i < numLaunches; i++ {
+	for range numLaunches {
 		stream.handleKernelLaunch(&gpuebpf.CudaKernelLaunch{
 			Header: gpuebpf.CudaEventHeader{
 				Ktime_ns: uint64(time.Now().UnixNano()),
@@ -1058,7 +1058,7 @@ func testPool(t *testing.T, poolName string, genSpan func(stream *StreamHandler)
 
 	extraSpans := 5
 	numSpans := maxSpans + extraSpans
-	for i := 0; i < numSpans; i++ {
+	for range numSpans {
 		genSpan(stream)
 	}
 

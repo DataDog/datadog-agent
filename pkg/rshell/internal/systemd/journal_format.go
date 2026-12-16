@@ -161,10 +161,7 @@ func readJournalHeader(name string, reader io.ReaderAt, fileSize uint64) (journa
 		return journalHeader{}, journalCorrupt(name, 88, "header size %d exceeds the %d-byte file", headerSize, fileSize)
 	}
 
-	readSize := headerSize
-	if readSize > journalHeaderCurrentSize {
-		readSize = journalHeaderCurrentSize
-	}
+	readSize := min(headerSize, journalHeaderCurrentSize)
 	if readSize > journalHeaderMinSize {
 		if err := readJournalAt(name, reader, fileSize, journalHeaderMinSize, raw[journalHeaderMinSize:readSize]); err != nil {
 			return journalHeader{}, err

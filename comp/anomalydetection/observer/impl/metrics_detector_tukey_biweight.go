@@ -322,7 +322,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	// weighted mean. Break early on convergence.
 	for iter := 0; iter < d.config.IRLSIterations; iter++ {
 		num, den := 0.0, 0.0
-		for j := 0; j < n; j++ {
+		for j := range n {
 			u := (xs[j] - mu) / (c * sigma)
 			if math.Abs(u) >= 1.0 {
 				continue
@@ -346,7 +346,7 @@ func (d *TukeyBiweightDetector) scoreBiweight(points []observer.Point, series *o
 	// (d) Recompute sigma from the biweight-weighted residuals. Same trimming
 	// rule as the mu update so points beyond c·sigma still contribute zero.
 	s2num, s2den := 0.0, 0.0
-	for j := 0; j < n; j++ {
+	for j := range n {
 		u := (xs[j] - mu) / (c * sigma)
 		if math.Abs(u) >= 1.0 {
 			continue

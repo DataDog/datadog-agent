@@ -49,7 +49,7 @@ func (s *dockerStreamMatcher) matchHeader(exists []byte, bs []byte) bool {
 		return false
 	}
 
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		// possible start of header offset
 		idx := l - (headerPrefixLength + i)
 		if idx < 0 {

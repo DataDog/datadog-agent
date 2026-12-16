@@ -116,8 +116,7 @@ func main() {
 		log.Print(err)
 
 		code = 1
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			code = ee.ExitCode()
 			if code < 0 {
 				code = 1

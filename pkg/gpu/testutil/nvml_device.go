@@ -712,7 +712,7 @@ func fillMockPLRPRMResponse(buffer *nvml.PRMTLV_v1) {
 	binary.BigEndian.PutUint32(payload[0:4], mockPpcntGroupPLR)
 
 	offset := 2 * mockDwordSizeBytes
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		value := port*100 + uint64(i)
 		binary.BigEndian.PutUint32(payload[offset:offset+mockDwordSizeBytes], uint32(value>>32))
 		offset += mockDwordSizeBytes

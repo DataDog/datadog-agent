@@ -788,9 +788,9 @@ func FindRootProcess(entry *model.ProcessContext) *model.ProcessContext {
 		cur = &cur.Ancestor.ProcessContext
 	}
 
-	for i := len(branch) - 1; i >= 0; i-- {
-		if isValidRootNode(branch[i]) {
-			return branch[i]
+	for _, b := range slices.Backward(branch) {
+		if isValidRootNode(b) {
+			return b
 		}
 	}
 	return nil
@@ -874,8 +874,8 @@ func (at *ActivityTree) buildBranchAndLookupCookies(entry *model.ProcessCacheEnt
 	}
 
 	// make sure the branch has a valid root node
-	for i := len(branch) - 1; i >= 0; i-- {
-		if isValidRootNode(&branch[i].ProcessContext) {
+	for i, b := range slices.Backward(branch) {
+		if isValidRootNode(&b.ProcessContext) {
 			return branch[:i+1], nil, nil
 		}
 	}
@@ -1056,8 +1056,7 @@ func (at *ActivityTree) forgetEvictedProcessNodes() {
 // findBranch looks for the provided branch in the list of children. Returns the node that matches the
 // first node of the branch and true if a new entry was inserted.
 func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
-	for i := len(branch) - 1; i >= 0; i-- {
-		branchCursor := branch[i]
+	for i, branchCursor := range slices.Backward(branch) {
 
 		// look for branchCursor in the children
 		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor)

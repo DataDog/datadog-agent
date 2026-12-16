@@ -1621,7 +1621,7 @@ func TestRefreshOutput(t *testing.T) {
 	_, err := resolver.Resolve(testSimpleConf, "origin1", "", "", true)
 	require.NoError(t, err)
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		resolver.SubscribeToChanges(func(_, _ string, _ []string, _, _ any) {})
 	}
 

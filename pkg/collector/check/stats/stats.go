@@ -213,7 +213,7 @@ func (cs *Stats) Add(t time.Duration, err error, warnings []error, metricStats S
 	}
 	var totalExecutionTime int64
 	ringSize := min(cs.TotalRuns, uint64(len(cs.ExecutionTimes)))
-	for i := uint64(0); i < ringSize; i++ {
+	for i := range ringSize {
 		totalExecutionTime += cs.ExecutionTimes[i]
 	}
 	cs.AverageExecutionTime = totalExecutionTime / int64(ringSize)
