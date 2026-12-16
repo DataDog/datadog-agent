@@ -1368,7 +1368,7 @@ func deleteKernelSamples(sampleMap *ebpf.Map, cookies map[uint64]struct{}) error
 func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event)
 	now := event.ResolveEventTime()
-	insertedImageTag := eventImageTag(event)
+	insertedImageTag, _ := eventImageTag(event)
 	if profile == nil || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
 		return
 	}
@@ -1647,12 +1647,12 @@ func (m *ManagerV2) SendStats() error {
 }
 
 // eventImageTag returns the image tag an event is inserted with: the image tag of its workload, latest when the
-// workload has none.
-func eventImageTag(event *model.Event) string {
+// workload has none, and whether the workload has one.
+func eventImageTag(event *model.Event) (string, bool) {
 	if imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags); imageTag != "" {
-		return imageTag
+		return imageTag, true
 	}
-	return "latest"
+	return "latest", false
 }
 
 // insertEventIntoProfile is insertEvent without the novelty of the activity for its image tag.
@@ -1691,8 +1691,8 @@ func (m *ManagerV2) insertEvent(event *model.Event) (*profile.Profile, bool, boo
 	}
 
 	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
-	imageTag := eventImageTag(event)
-	if utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags) == "" {
+	imageTag, found := eventImageTag(event)
+	if !found {
 		seclog.Warnf("no image_tag for %s, falling back to 'latest'", secprof.GetSelectorStr())
 	}
 	// Evict surplus versions before the size check, since eviction can free enough space.
