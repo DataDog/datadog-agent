@@ -378,13 +378,15 @@ func (a *atel) aggregateMetricTags(mCfg *MetricConfig, mt dto.MetricType, ms []*
 		emitterTag := &dto.LabelPair{Name: &emitterName, Value: &emitter}
 		specTags := []*dto.LabelPair{emitterTag}
 
-		// If tags are defined, drop those not specified in the configuration.
+		// If tags are defined, drop those not specified in the configuration, and preserved
+		// tags with an empty value: Prometheus treats an empty label value as an unset label,
+		// so a tag only some timeseries define is not sent by the others.
 		origTags := m.GetLabel()
 		if len(origTags) > 0 && mCfg.preserveTagsExists {
 			// sort tags (to have a consistent key for the same tag set)
 			tags := cloneLabelsSorted(origTags)
 			for _, t := range tags {
-				if t.GetName() == emitterTagName {
+				if t.GetName() == emitterTagName || t.GetValue() == "" {
 					continue
 				}
 				if _, ok := mCfg.preserveTagsMap[t.GetName()]; ok {

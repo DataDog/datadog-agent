@@ -14,7 +14,7 @@ docker_build_fakeintake:
   retry: 2
 
 docker_sign_fakeintake:
-  extends: .docker_build_amd64
+  extends: [.docker_build_amd64, .bazel:defs:cache:progressive]
   stage: container_build
   rules: !reference [docker_build_fakeintake, rules]
   needs: [docker_build_fakeintake]
@@ -27,5 +27,5 @@ docker_sign_fakeintake:
   variables:
     TARGET: !reference [docker_build_fakeintake, variables, TARGET]
   script:
-    - DIGEST=$(crane digest ${TARGET})
+    - DIGEST=$(bazel run //:crane digest ${TARGET})
     - ddsign sign ${TARGET}@${DIGEST}
