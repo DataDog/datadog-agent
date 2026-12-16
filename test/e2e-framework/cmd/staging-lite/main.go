@@ -285,6 +285,9 @@ func cmdUp(args []string) error {
 	if err := checkSSHKey(); err != nil {
 		return err
 	}
+	if err := checkAWSCredentials(); err != nil {
+		return err
+	}
 	if *dddev {
 		// Before the environment is marked as forwarding to dddev: a failure leaves it as it was.
 		if _, err := readDDDevKey(); err != nil {
@@ -370,6 +373,9 @@ func cmdDown(args []string) error {
 	if err := checkSSHKey(); err != nil {
 		// A VM already gone needs none, and recovery handles it.
 		fmt.Fprintln(os.Stderr, "warning:", err, "(the destroy may hang on the VM's remote commands)")
+	}
+	if err := checkAWSCredentials(); err != nil {
+		return err
 	}
 	c.resolve()
 	// Tearing down must work without the key: the stack only needs one for its configuration.
@@ -689,7 +695,13 @@ func deployWithOperator(env *sandboxEnv, d deployFlags, timings map[string]float
 	}
 	dda := map[string]any{"spec": spec}
 	if d.profileDatadogAgent != nil {
-		helminstaller.MergeValues(dda, d.profileDatadogAgent)
+		// A copy: the merge inserts maps by reference, and --datadog-agent then merges into them, which would
+		// change the profile for a later deploy of the same process (oom-experiment's next variant).
+		profile, err := deepCopyValues(d.profileDatadogAgent)
+		if err != nil {
+			return nil, err
+		}
+		helminstaller.MergeValues(dda, profile)
 	}
 	// An env list of the overlay adds to these (the DogStatsD stream socket), as with Helm values.
 	if extra != nil {
