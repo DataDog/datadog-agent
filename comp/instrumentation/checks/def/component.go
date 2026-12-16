@@ -16,8 +16,4 @@ import "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation"
 // Its handler methods may be called concurrently by the controller and admission webhook.
 type Component interface {
 	instrumentation.Handler
-
-	// SetServiceTargetEnabled must be called during startup, before the controller
-	// and admission webhook start using the handler.
-	SetServiceTargetEnabled(enabled bool)
 }

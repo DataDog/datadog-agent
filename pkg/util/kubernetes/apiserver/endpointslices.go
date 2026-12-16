@@ -57,3 +57,17 @@ func UseEndpointSlices() bool {
 	cache.Cache.Set(endpointSlicesCacheKey, false, time.Hour)
 	return false
 }
+
+// UseEndpointSlicesCached is a non-blocking variant of UseEndpointSlices that never
+// contacts the API server. It returns false when endpoint slices are disabled in the
+// config, the result cached by a previous UseEndpointSlices call otherwise, and true
+// when nothing is cached yet.
+func UseEndpointSlicesCached() bool {
+	if !pkgconfigsetup.Datadog().GetBool("kubernetes_use_endpoint_slices") {
+		return false
+	}
+	if use, found := cache.Cache.Get(endpointSlicesCacheKey); found {
+		return use.(bool)
+	}
+	return true
+}

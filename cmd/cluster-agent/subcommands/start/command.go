@@ -82,7 +82,6 @@ import (
 
 	adproviders "github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers"
 	instrumentationbundle "github.com/DataDog/datadog-agent/comp/instrumentation"
-	instrumentationchecks "github.com/DataDog/datadog-agent/comp/instrumentation/checks/def"
 	instrumentationstore "github.com/DataDog/datadog-agent/comp/instrumentation/common"
 	integrations "github.com/DataDog/datadog-agent/comp/logs/integrations/def"
 	metadatarunner "github.com/DataDog/datadog-agent/comp/metadata/runner/def"
@@ -329,7 +328,6 @@ func start(log log.Component,
 	serviceTemplateStore *instrumentationstore.ServiceCheckTemplateStore,
 	checkStore *instrumentationstore.CheckStore,
 	apmTargetStore *instrumentationstore.APMTargetStore,
-	instrumentationChecks instrumentationchecks.Component,
 	instrHandlers instrumentationstore.Handlers,
 	refreshTaggerGlobalTags option.Option[func(context.Context)],
 	helmactions helmactions.Component,
@@ -447,8 +445,9 @@ func start(log log.Component,
 	eventRecorder := eventBroadcaster.NewRecorder(scheme.Scheme, v1.EventSource{Component: "datadog-cluster-agent"})
 
 	if config.GetBool("instrumentation_crd_controller.enabled") {
+		// Resolving this after the API client is ready also caches it for the checks
+		// handler, which only reads the cached value so admission never blocks.
 		useEndpointSlices := apiserver.UseEndpointSlices()
-		instrumentationChecks.SetServiceTargetEnabled(useEndpointSlices)
 		setupInstrumentationCRDHandler(ac, checkStore, serviceTemplateStore, useEndpointSlices)
 	} else {
 		pkglog.Debug("DatadogInstrumentation CRD controller is disabled")

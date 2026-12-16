@@ -29,9 +29,9 @@ func newHandler() (*checksHandler, *common.CheckStore, *common.ServiceCheckTempl
 	cs := common.NewCheckStore()
 	ts := common.NewServiceCheckTemplateStore()
 	h := &checksHandler{
-		checkStore:           cs,
-		templateStore:        ts,
-		serviceTargetEnabled: true,
+		checkStore:        cs,
+		templateStore:     ts,
+		useEndpointSlices: func() bool { return true },
 	}
 	return h, cs, ts
 }
@@ -138,7 +138,7 @@ func TestSupportsTarget(t *testing.T) {
 	}
 
 	t.Run("Service without EndpointSlices", func(t *testing.T) {
-		h.SetServiceTargetEnabled(false)
+		h.useEndpointSlices = func() bool { return false }
 		assert.False(t, h.SupportsTarget(autoscalingv2.CrossVersionObjectReference{Kind: "Service"}))
 		assert.True(t, h.SupportsTarget(autoscalingv2.CrossVersionObjectReference{Kind: "Deployment"}))
 	})
