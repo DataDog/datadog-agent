@@ -966,6 +966,7 @@ dependencies = [
 name = "dd-agent-log"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "regex",
  "tempfile",

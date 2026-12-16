@@ -232,7 +232,7 @@ fn tagged_scalar_to_value(text: &str, tag: &Tag) -> Result<Value> {
 fn resolved_as(text: &str, suffix: &str, accepts: fn(&Value) -> bool) -> Result<Value> {
     let resolved = plain_scalar_to_value(text);
     if !accepts(&resolved) {
-        bail!("cannot decode `{text}` as !!{suffix}");
+        bail!("cannot decode scalar as !!{suffix}");
     }
     Ok(resolved)
 }
@@ -245,17 +245,15 @@ fn resolved_as(text: &str, suffix: &str, accepts: fn(&Value) -> bool) -> Result<
 /// to `failf`: `!!float 18446744073709551615` aborts `Unmarshal`.
 fn tagged_float(text: &str) -> Result<Value> {
     let Value::Number(number) = plain_scalar_to_value(text) else {
-        bail!("cannot decode `{text}` as !!float");
+        bail!("cannot decode scalar as !!float");
     };
     if number.is_f64() {
         return Ok(Value::Number(number));
     }
     if number.as_i64().is_none() {
-        bail!("cannot decode `{text}` as !!float");
+        bail!("cannot decode scalar as !!float");
     }
-    let widened = number
-        .as_f64()
-        .with_context(|| format!("cannot decode `{text}` as !!float"))?;
+    let widened = number.as_f64().context("cannot decode scalar as !!float")?;
     Ok(Value::Number(widened.into()))
 }
 
@@ -266,7 +264,7 @@ fn tagged_float(text: &str) -> Result<Value> {
 /// rejects the whole file and no gate in it should be trusted either.
 fn tagged_timestamp(text: &str) -> Result<Value> {
     if !is_timestamp(text) {
-        bail!("cannot decode `{text}` as !!timestamp");
+        bail!("cannot decode scalar as !!timestamp");
     }
     Ok(Value::String(text.to_owned()))
 }
@@ -593,7 +591,7 @@ fn scalar_as_key(value: Value) -> Result<String> {
         Value::Bool(enabled) => Ok(enabled.to_string()),
         Value::Number(number) => Ok(number.to_string()),
         Value::Null => Ok("null".to_owned()),
-        other => bail!("invalid map key: {other:?}"),
+        _ => bail!("invalid non-scalar map key"),
     }
 }
 

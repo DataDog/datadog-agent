@@ -42,7 +42,12 @@ fn run() -> anyhow::Result<i32> {
     use log::info;
     use std::sync::Arc;
 
-    dd_procmgrd::logging::init(None)?;
+    let log_file = if cfg!(target_os = "macos") {
+        None
+    } else {
+        dd_procmgrd::logging::unix_log_file()
+    };
+    dd_procmgrd::logging::init(log_file)?;
     info!("dd-procmgrd starting");
 
     let runtime = tokio::runtime::Runtime::new()?;
