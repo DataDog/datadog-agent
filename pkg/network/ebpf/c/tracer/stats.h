@@ -92,7 +92,7 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that, b
         if (this->key_exchange_group == 0) {
             this->key_exchange_group = that->key_exchange_group;
         }
-        if (this->alert_description == 0 && (same_random || that_server_hello || !this_server_hello)) {
+        if (this->alert_description == 0 && (that_server_hello || !this_server_hello)) {
             this->alert_description = that->alert_description;
         }
     }

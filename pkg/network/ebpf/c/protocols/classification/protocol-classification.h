@@ -652,8 +652,6 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         // together, rather than add a version to its cipher suite.
         if (tags->cipher_suite != resume.cipher_suite) {
             tags->cipher_suite = resume.cipher_suite;
-            tags->chosen_version = 0;
-            tags->key_exchange_group = 0;
             tags->alert_description = 0;
         }
         if (found.key_exchange_group != 0) {
