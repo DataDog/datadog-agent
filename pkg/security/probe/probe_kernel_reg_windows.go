@@ -12,6 +12,7 @@ import (
 
 	etw "github.com/DataDog/datadog-agent/comp/etw/def"
 	etwimpl "github.com/DataDog/datadog-agent/comp/etw/impl"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
 const (
@@ -70,7 +71,6 @@ type deleteKeyArgs struct {
 	computedFullPath string
 }
 type flushKeyArgs deleteKeyArgs
-type closeKeyArgs deleteKeyArgs
 type querySecurityKeyArgs deleteKeyArgs
 type setSecurityKeyArgs deleteKeyArgs
 
@@ -161,6 +161,30 @@ func (wp *WindowsProbe) parseOpenRegistryKey(e *etw.DDEventRecord) (*openKeyArgs
 	return (*openKeyArgs)(cka), nil
 }
 
+// registryEventIDs returns the registry provider event IDs to enable for the
+// given enabled event types.
+func registryEventIDs(enabledEventTypes map[string]bool) []uint16 {
+	regIDs := []uint16{}
+	if enabledEventTypes[model.CreateRegistryKeyEventType.String()] {
+		regIDs = append(regIDs, idRegCreateKey)
+	}
+	if enabledEventTypes[model.OpenRegistryKeyEventType.String()] {
+		regIDs = append(regIDs, idRegOpenKey)
+	}
+	if enabledEventTypes[model.DeleteRegistryKeyEventType.String()] {
+		regIDs = append(regIDs, idRegDeleteKey)
+	}
+	if enabledEventTypes[model.SetRegistryKeyValueEventType.String()] {
+		regIDs = append(regIDs, idRegSetValueKey)
+	}
+	// close events evict closed key objects from regPathResolver. Without them,
+	// a reused key object address resolves to the path of an unrelated key.
+	if len(regIDs) > 0 {
+		regIDs = append(regIDs, idRegCloseKey)
+	}
+	return regIDs
+}
+
 // joinRegistryPath joins a base key path and a relative name without leaving a
 // trailing separator when either side is empty (e.g. opening a key relative to
 // itself with an empty relative name).
@@ -247,12 +271,10 @@ func (wp *WindowsProbe) parseFlushKey(e *etw.DDEventRecord) (*flushKeyArgs, erro
 	return (*flushKeyArgs)(dka), nil
 }
 
-func (wp *WindowsProbe) parseCloseKeyArgs(e *etw.DDEventRecord) (*closeKeyArgs, error) {
-	dka, err := wp.parseDeleteRegistryKey(e)
-	if err != nil {
-		return nil, err
-	}
-	return (*closeKeyArgs)(dka), nil
+// parseCloseKeyObject returns the KeyObject of a CloseKey event, the first
+// field of the DeleteKeyArgs template.
+func parseCloseKeyObject(e *etw.DDEventRecord) regObjectPointer {
+	return regObjectPointer(etwimpl.GetUserData(e).GetUint64(0))
 }
 func (wp *WindowsProbe) parseQuerySecurityKeyArgs(e *etw.DDEventRecord) (*querySecurityKeyArgs, error) {
 	dka, err := wp.parseDeleteRegistryKey(e)
@@ -284,9 +306,6 @@ func (dka *deleteKeyArgs) String() string {
 
 func (fka *flushKeyArgs) String() string {
 	return (*deleteKeyArgs)(fka).String()
-}
-func (cka *closeKeyArgs) String() string {
-	return (*deleteKeyArgs)(cka).String()
 }
 
 //nolint:unused

@@ -549,6 +549,7 @@ dd_agent_go_test(
             "//pkg/security/secl/model",
             "//pkg/security/secl/rules",
             "@com_github_datadog_go_acl//:go-acl",
+            "@com_github_hashicorp_golang_lru_v2//:golang-lru",
             "@com_github_stretchr_testify//assert",
             "@com_github_stretchr_testify//require",
             "@org_golang_x_sys//windows",
