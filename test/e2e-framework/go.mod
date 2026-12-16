@@ -356,8 +356,8 @@ require (
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/tomb.v1 v1.0.0-20141024135613-dd632973f1e7 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	k8s.io/apiextensions-apiserver v0.37.3 // indirect
-	k8s.io/apiserver v0.37.3 // indirect
+	k8s.io/apiextensions-apiserver v0.37.4 // indirect
+	k8s.io/apiserver v0.37.4 // indirect
 	k8s.io/component-base v0.37.4 // indirect
 	k8s.io/component-helpers v0.37.4 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect

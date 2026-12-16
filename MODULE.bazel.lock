@@ -1364,6 +1364,11 @@
           "version": "v2.0.2+incompatible"
         },
         {
+          "importpath": "github.com/bazelbuild/rules_go",
+          "sha256": "b0a0cde411d73a596cf1d835c1714d96e9b5d302214f751a5950ad75381fc52b",
+          "version": "v0.66.0"
+        },
+        {
           "importpath": "github.com/beevik/ntp",
           "sha256": "a1c1bd42e7433b12ac20363e4c36de5555445b5d8afadb178506c4feac9f84f1",
           "version": "v1.6.0"
@@ -2650,8 +2655,8 @@
         },
         {
           "importpath": "k8s.io/apiextensions-apiserver",
-          "sha256": "8a3b3d9cc4e217107f91d185cf29dd800a3e484b22b791c9df50445c7915f7ee",
-          "version": "v0.37.3"
+          "sha256": "7fefe0e75bea23c9885e3de6d54ee5b2ebb300d5dc5760e0f187e823b3b1d7c0",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/apimachinery",
@@ -2665,8 +2670,8 @@
         },
         {
           "importpath": "k8s.io/cli-runtime",
-          "sha256": "641d8cc259b0253b5720e1fc9692e43883ebae74adfa71225222b80f289fbe86",
-          "version": "v0.37.3"
+          "sha256": "4ea5f4104f8b1211db691925a2c794fa5ca789a4b8e55f1b8b8258125aceff29",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/client-go",
@@ -2685,8 +2690,8 @@
         },
         {
           "importpath": "k8s.io/cri-client",
-          "sha256": "7109043a1ea0f9dfe95b219c029e6c7a5d01df43cea7060e9fd09d200b1164d0",
-          "version": "v0.37.3"
+          "sha256": "aca3010e600873a0ac6db94b2d273148e3992de99470831c376f821caa6781bf",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/klog/v2",
@@ -2695,8 +2700,8 @@
         },
         {
           "importpath": "k8s.io/kube-aggregator",
-          "sha256": "fad0a0575a99fd56e5476fec80a878986b54e1ada2601d6ff6179f6842f2e43a",
-          "version": "v0.37.3"
+          "sha256": "fcde39654ed2542121125b3d3c740fa2bc9a857b0d9a12eb0b4f63fbc1f9cdc5",
+          "version": "v0.37.4"
         },
         {
           "importpath": "github.com/DataDog/kube-state-metrics/v2",
@@ -2705,18 +2710,18 @@
         },
         {
           "importpath": "k8s.io/kubectl",
-          "sha256": "c4736d60334cbd5bf022fe6f9b31a356b1a2bfb95199d7d6773717d4d0dae94b",
-          "version": "v0.37.3"
+          "sha256": "417fd8de484800b306b1ddfbc644999915ee0766042482f502e6ec58cc7cbfbf",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/kubelet",
-          "sha256": "7620231b5d276a8c24f75c5ae73fb5420e8a8c61ee3080b478f0c91c9955f81e",
-          "version": "v0.37.3"
+          "sha256": "7d3ca1b16f8ae75ca4ce80178dba139da3bb83b0bff8f56c3a16defdd1f8190c",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/metrics",
-          "sha256": "bd90ab8d72a75880fa9ea3013dadc24990ed7e98e4a3bb431586632e1208064e",
-          "version": "v0.37.3"
+          "sha256": "df6dd4b175c8ddd77438d3305ac30c9796de1c5b96f49267d99783398166317b",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/utils",
@@ -5470,8 +5475,8 @@
         },
         {
           "importpath": "k8s.io/apiserver",
-          "sha256": "4150de52935ef4372e565f3d0aa5ca91b573fdd44cb54337eecf5c66640a20e2",
-          "version": "v0.37.3"
+          "sha256": "0f40b6f7f1890b428e95b7b1b7ed5d268b9028739c04c1486a477608a098f4a5",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/cloud-provider",
@@ -5480,8 +5485,8 @@
         },
         {
           "importpath": "k8s.io/component-helpers",
-          "sha256": "f1d8e9abb743b17aa8cfc804b3b846ad2312588860b6b35bf87838239330fe6a",
-          "version": "v0.37.3"
+          "sha256": "567d6cc8699d480d6e4cd58af9a216e6045141db2ecd627cc06c064637082a64",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/csi-translation-lib",
@@ -5490,8 +5495,8 @@
         },
         {
           "importpath": "k8s.io/kms",
-          "sha256": "76ebc5cb17e183cf0654f3221484032ef264379bc2e08367d20c49f3b8dc3d9b",
-          "version": "v0.37.3"
+          "sha256": "b91713c1c774fd25cda5ab6104b31650dd71f447c4aff7c90ae886c1b21e4ae6",
+          "version": "v0.37.4"
         },
         {
           "importpath": "k8s.io/kube-openapi",
@@ -7304,6 +7309,21 @@
           "version": "v0.4.1"
         },
         {
+          "importpath": "golang.org/x/crypto",
+          "sha256": "56b5c7e9254d137bc34876aa0d910f78fb0620f7302baa3ca278465a074ca94e",
+          "version": "v0.59.0"
+        },
+        {
+          "importpath": "golang.org/x/net",
+          "sha256": "e1b8a8430820a5fec0f88a7c6894f12b13d97db28e0b7f29d03d6687bffc737a",
+          "version": "v0.63.0"
+        },
+        {
+          "importpath": "golang.org/x/tools",
+          "sha256": "bca1e9ee923d2c490298a98ec17a0b4aebaa8f65e57114da73247a6267a52aef",
+          "version": "v0.53.0"
+        },
+        {
           "importpath": "google.golang.org/genproto/googleapis/bytestream",
           "sha256": "742f7e381fd76af0be612e2389330adf981ad5c092e01d24e1fb156eeb699440",
           "version": "v0.0.0-20251124214823-79d6a2a48846"
@@ -7322,6 +7342,21 @@
           "importpath": "google.golang.org/protobuf",
           "sha256": "a75c105a852fbd8da8d8cfac09c2eab9a206cfd27ed37c973737e23f632ca96e",
           "version": "v1.36.10"
+        },
+        {
+          "importpath": "golang.org/x/mod",
+          "sha256": "5d7532210906b985f7a3eb81f3f1ee248aa7e7cf1e179fdd8c2b7715671e522c",
+          "version": "v0.43.0"
+        },
+        {
+          "importpath": "golang.org/x/sys",
+          "sha256": "9522f4c9806d1c26586ea80fa56292929bd295865e71981927f52996c6b1c831",
+          "version": "v0.50.0"
+        },
+        {
+          "importpath": "golang.org/x/text",
+          "sha256": "3ca6d2dce274503d9a474a63448b0afac858be1cac8e6ea5dfdb1d0c38bb64da",
+          "version": "v0.44.0"
         },
         {
           "importpath": "bitbucket.org/creachadair/stringset",
