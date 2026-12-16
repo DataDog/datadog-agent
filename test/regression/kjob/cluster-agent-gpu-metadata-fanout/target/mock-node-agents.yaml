@@ -15,7 +15,7 @@ kind: ServiceAccount
 metadata:
   name: mock-node-agents
 ---
-# configure.py finds the KWOK Node in the Node list.
+# configure.py waits for the KWOK Node in the Node list.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -45,12 +45,17 @@ metadata:
   name: mock-node-agents
 data:
   configure.py: |
-    """Writes the gRPC request of every mock Node Agent and the curl configuration files."""
+    """Writes the gRPC requests of mock Node Agents and their curl configuration files.
+
+    "configure.py fake" writes the streams of the fake Nodes. "configure.py kwok" waits for the KWOK Node, with no time
+    limit, because KJob can create it after the target Pods are ready, then writes the streams of the KWOK Node.
+    """
 
     import json
     import os
     import ssl
     import struct
+    import sys
     import time
     import urllib.request
 
@@ -66,8 +71,11 @@ data:
 
 
     def is_kwok_node(node):
-        """KWOK marks its fake Nodes with an annotation, and its examples also use a label and a taint."""
+        """KWOK reports a kubelet version that starts with kwok, marks its fake Nodes with an annotation, and its
+        examples also use a label and a taint."""
         meta = node["metadata"]
+        if node.get("status", dict()).get("nodeInfo", dict()).get("kubeletVersion", "").startswith("kwok"):
+            return True
         if meta.get("annotations", dict()).get("kwok.x-k8s.io/node") == "fake":
             return True
         if meta.get("labels", dict()).get("type") == "kwok":
@@ -78,7 +86,7 @@ data:
     def find_kwok_node():
         url = "https://%s:%s/api/v1/nodes" % (os.environ["KUBERNETES_SERVICE_HOST"], os.environ["KUBERNETES_SERVICE_PORT"])
         context = ssl.create_default_context(cafile=SA_DIR + "/ca.crt")
-        for _ in range(60):
+        while True:
             with open(SA_DIR + "/token") as f:
                 req = urllib.request.Request(url, headers={"Authorization": "Bearer " + f.read().strip()})
             try:
@@ -88,68 +96,71 @@ data:
                             return node["metadata"]["name"]
             except OSError as err:
                 print("listing the Nodes failed: %s" % err, flush=True)
-            time.sleep(2)
-        raise RuntimeError("found no KWOK Node")
+            time.sleep(5)
+
+
+    def write_streams(prefix, first, node_names):
+        """Writes one request per Node name, and curl configurations of STREAMS_PER_CURL streams each."""
+        shards = dict()
+        for offset, name in enumerate(node_names):
+            stream_id = "stream-%05d" % (first + offset)
+            # KubeMetadataStreamRequest { string node_name = 1; } is field 1, wire type 2, then the length and the bytes.
+            encoded = name.encode()
+            message = bytes([0x0A, len(encoded)]) + encoded
+            # A gRPC message has a 1-byte compression flag and a 4-byte big-endian length.
+            request = os.path.join(WORK_DIR, "requests", stream_id + ".bin")
+            with open(request, "wb") as f:
+                f.write(struct.pack(">BI", 0, len(message)) + message)
+            # The options of each transfer, because "next" resets them.
+            host = stream_id + ".mock"
+            shards.setdefault(offset // STREAMS_PER_CURL, []).append(
+                "\n".join(
+                    [
+                        'url = "https://%s:%s%s"' % (host, PORT, RPC_PATH),
+                        'connect-to = "%s:%s:%s"' % (host, PORT, TARGET),
+                        "http2",
+                        "insecure",
+                        "no-buffer",
+                        "silent",
+                        "show-error",
+                        # Reconnect this stream alone when it fails, as a real Node Agent does.
+                        "retry = 100000",
+                        "retry-delay = 2",
+                        "retry-all-errors",
+                        'header = "Content-Type: application/grpc"',
+                        'header = "TE: trailers"',
+                        'header = "Authorization: Bearer %s"' % TOKEN,
+                        'data-binary = "@%s"' % request,
+                        'output = "%s"' % os.path.join(WORK_DIR, "streams", stream_id),
+                        'write-out = "%%{stderr}%s (%s): stream ended: HTTP %%{http_code}, grpc-status %%header{grpc-status}, '
+                        '%%header{grpc-message}\\n"' % (stream_id, name),
+                    ]
+                )
+            )
+        for shard, transfers in shards.items():
+            with open(os.path.join(WORK_DIR, "curl", "%s-%03d.conf" % (prefix, shard)), "w") as f:
+                f.write("\nnext\n".join(transfers) + "\n")
+        return len(shards)
 
 
     for directory in ("requests", "streams", "curl"):
         os.makedirs(os.path.join(WORK_DIR, directory), exist_ok=True)
 
-    kwok_node = find_kwok_node()
-    # The metadata generator puts the Pods on the same Node.
-    node_names = ["smp-gpu-node-%05d" % i for i in range(NODES)] + [kwok_node] * KWOK_NODE_STREAMS
-
-    shards = dict()
-    for stream, name in enumerate(node_names):
-        stream_id = "stream-%05d" % stream
-        # KubeMetadataStreamRequest { string node_name = 1; } is field 1, wire type 2, then the length and the bytes.
-        encoded = name.encode()
-        message = bytes([0x0A, len(encoded)]) + encoded
-        # A gRPC message has a 1-byte compression flag and a 4-byte big-endian length.
-        request = os.path.join(WORK_DIR, "requests", stream_id + ".bin")
-        with open(request, "wb") as f:
-            f.write(struct.pack(">BI", 0, len(message)) + message)
-        # The options of each transfer, because "next" resets them.
-        host = stream_id + ".mock"
-        shards.setdefault(stream // STREAMS_PER_CURL, []).append(
-            "\n".join(
-                [
-                    'url = "https://%s:%s%s"' % (host, PORT, RPC_PATH),
-                    'connect-to = "%s:%s:%s"' % (host, PORT, TARGET),
-                    "http2",
-                    "insecure",
-                    "no-buffer",
-                    "silent",
-                    "show-error",
-                    # Reconnect this stream alone when it fails, as a real Node Agent does.
-                    "retry = 100000",
-                    "retry-delay = 2",
-                    "retry-all-errors",
-                    'header = "Content-Type: application/grpc"',
-                    'header = "TE: trailers"',
-                    'header = "Authorization: Bearer %s"' % TOKEN,
-                    'data-binary = "@%s"' % request,
-                    'output = "%s"' % os.path.join(WORK_DIR, "streams", stream_id),
-                    'write-out = "%%{stderr}%s (%s): stream ended: HTTP %%{http_code}, grpc-status %%header{grpc-status}, '
-                    '%%header{grpc-message}\\n"' % (stream_id, name),
-                ]
-            )
-        )
-
-    for shard, transfers in shards.items():
-        with open(os.path.join(WORK_DIR, "curl", "shard-%03d.conf" % shard), "w") as f:
-            f.write("\nnext\n".join(transfers) + "\n")
-    # The streams of the KWOK Node are the last ones.
-    with open(os.path.join(WORK_DIR, "kwok-streams"), "w") as f:
-        f.write(" ".join("stream-%05d" % s for s in range(NODES, len(node_names))))
-    print("KWOK Node %s: wrote %d requests in %d curl configurations" % (kwok_node, len(node_names), len(shards)), flush=True)
+    if sys.argv[1] == "fake":
+        shards = write_streams("fake", 0, ["smp-gpu-node-%05d" % i for i in range(NODES)])
+        print("wrote %d streams of fake Nodes in %d curl configurations" % (NODES, shards), flush=True)
+    else:
+        kwok_node = find_kwok_node()
+        # The metadata generator puts the Pods on the same Node.
+        shards = write_streams("kwok", NODES, [kwok_node] * KWOK_NODE_STREAMS)
+        with open(os.path.join(WORK_DIR, "kwok-streams"), "w") as f:
+            f.write(" ".join("stream-%05d" % s for s in range(NODES, NODES + KWOK_NODE_STREAMS)))
+        print("KWOK Node %s: wrote %d streams in %d curl configurations" % (kwok_node, KWOK_NODE_STREAMS, shards), flush=True)
   run.sh: |
     #!/bin/bash
     set -euo pipefail
     PYTHON=/opt/datadog-agent/embedded/bin/python3
     CURL=/opt/datadog-agent/embedded/bin/curl
-
-    "$PYTHON" /scripts/configure.py
 
     # Wait until the Cluster Agent accepts connections.
     until "$CURL" -sk -o /dev/null --max-time 2 "https://$CLUSTER_AGENT_HOST:$CLUSTER_AGENT_PORT/"; do
@@ -167,22 +178,31 @@ data:
       done
     }
 
-    for config in /tmp/mock/curl/shard-*.conf; do
-      run_shard "$config" &
-      sleep "$SECONDS_BETWEEN_CURL_STARTS"
-    done
+    start_shards() {
+      for config in /tmp/mock/curl/"$1"-*.conf; do
+        run_shard "$config" &
+        sleep "$SECONDS_BETWEEN_CURL_STARTS"
+      done
+    }
 
-    # The streams that got data, and the bytes of the streams of the fake Nodes and of the KWOK Node.
+    "$PYTHON" /scripts/configure.py fake
+    start_shards fake
+    # The streams of the KWOK Node start when the Node exists.
+    ( "$PYTHON" /scripts/configure.py kwok && start_shards kwok ) &
+
+    # The streams that got data, and the bytes of all streams and of the streams of the KWOK Node.
     while true; do
       sleep 30
       streaming=$(find /tmp/mock/streams -type f -size +0 | wc -l)
       total=$(du -sb /tmp/mock/streams | cut -f1)
       kwok=0
-      for stream in $(cat /tmp/mock/kwok-streams); do
-        if [[ -f "/tmp/mock/streams/$stream" ]]; then
-          kwok=$((kwok + $(stat -c %s "/tmp/mock/streams/$stream")))
-        fi
-      done
+      if [[ -f /tmp/mock/kwok-streams ]]; then
+        for stream in $(cat /tmp/mock/kwok-streams); do
+          if [[ -f "/tmp/mock/streams/$stream" ]]; then
+            kwok=$((kwok + $(stat -c %s "/tmp/mock/streams/$stream")))
+          fi
+        done
+      fi
       echo "$(date +%T) $streaming streams got data, $total bytes in total, $kwok bytes in the streams of the KWOK Node"
     done
 ---

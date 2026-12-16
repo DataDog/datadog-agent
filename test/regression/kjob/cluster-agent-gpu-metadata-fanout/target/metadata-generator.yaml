@@ -2,7 +2,8 @@
 # A Python script writes, in the namespace of the case: Kueue LocalQueues and Workloads, KAI PodGroups, inference
 # Deployments with HPAs, and the Pods of the running jobs. All Pods run on the KWOK fake Node, because the Cluster
 # Agent sends a Kueue Workload, a KAI PodGroup or an autoscaler only to the Nodes of its Pods. The Pod becomes ready
-# when the data exists, so the measurement starts with the full data set. Then the script changes the data: jobs
+# when the shared data exists (LocalQueues and pending Workloads). It writes the objects on the KWOK Node when the Node
+# exists, because KJob can create this Node after the target Pods are ready. Then the script changes the data: jobs
 # finish and start, Deployments roll out, and queues, Deployments and HPAs are replaced.
 # KJob does not accept Namespace manifests, and its admission policy stops Pods from writing resources outside the
 # case, so the script writes only in the namespace of the case. No Kueue or KAI controller runs: the script also
@@ -181,8 +182,11 @@ data:
 
 
     def is_kwok_node(node):
-        """KWOK marks its fake Nodes with an annotation, and its examples also use a label and a taint."""
+        """KWOK reports a kubelet version that starts with kwok, marks its fake Nodes with an annotation, and its
+        examples also use a label and a taint."""
         meta = node["metadata"]
+        if node.get("status", dict()).get("nodeInfo", dict()).get("kubeletVersion", "").startswith("kwok"):
+            return True
         if meta.get("annotations", dict()).get("kwok.x-k8s.io/node") == "fake":
             return True
         if meta.get("labels", dict()).get("type") == "kwok":
@@ -190,15 +194,22 @@ data:
         return any(t.get("key") == "kwok.x-k8s.io/node" for t in node.get("spec", dict()).get("taints", []))
 
 
-    def find_kwok_node():
-        """Returns the name of the KWOK fake Node."""
-        for _ in range(60):
-            for node in request("GET", "/api/v1/nodes")["items"]:
-                if is_kwok_node(node):
-                    return node["metadata"]["name"]
-            log("waiting for the KWOK Node")
-            time.sleep(2)
-        raise RuntimeError("found no KWOK Node")
+    def find_kwok_node(log_nodes):
+        """Returns the name of the KWOK fake Node, or None. With log_nodes, logs the Nodes when none matches."""
+        nodes = request("GET", "/api/v1/nodes")["items"]
+        for node in nodes:
+            if is_kwok_node(node):
+                return node["metadata"]["name"]
+        if log_nodes:
+            for node in nodes:
+                meta = node["metadata"]
+                info = node.get("status", dict()).get("nodeInfo", dict())
+                log(
+                    "no KWOK Node yet; Node %s: kubelet %s, labels %s, annotations %s, taints %s"
+                    % (meta["name"], info.get("kubeletVersion"), meta.get("labels"), meta.get("annotations"),
+                       node.get("spec", dict()).get("taints"))
+                )
+        return None
 
 
     def path(api, resource, name):
@@ -325,12 +336,20 @@ data:
                 delete(path("scheduling.run.ai/v2alpha2", "podgroups", name))
 
 
+    def seed_node(node, deployments, jobs):
+        """Writes the Deployments, HPAs and running jobs on the KWOK Node."""
+        for name in deployments:
+            apply_deployment(name, node)
+            apply_hpa(name)
+        for _ in range(NODE_KUEUE_JOBS):
+            jobs[0].start()
+        for _ in range(NODE_KAI_JOBS):
+            jobs[1].start()
+        log("KWOK Node %s: %d Kueue jobs, %d KAI jobs, %d Deployments with HPAs" % (node, NODE_KUEUE_JOBS, NODE_KAI_JOBS, len(deployments)))
+
+
     def main():
-        node = find_kwok_node()
-        log(
-            "KWOK Node %s: %d Kueue jobs, %d KAI jobs, %d Deployments with HPAs; %d LocalQueues, %d pending Workloads"
-            % (node, NODE_KUEUE_JOBS, NODE_KAI_JOBS, NODE_DEPLOYMENTS, LOCAL_QUEUES, PENDING_WORKLOADS)
-        )
+        log("%d LocalQueues, %d pending Workloads" % (LOCAL_QUEUES, PENDING_WORKLOADS))
         start = time.monotonic()
         queues = deque(range(LOCAL_QUEUES))
         for i in queues:
@@ -340,30 +359,27 @@ data:
             name = "pending-%06d" % i
             apply_workload(name, queue_name(i))
             pending.append(name)
-        deployments = deque("inference-%03d" % i for i in range(NODE_DEPLOYMENTS))
-        for name in deployments:
-            apply_deployment(name, node)
-            apply_hpa(name)
-        jobs = [Jobs("kueue", node), Jobs("kai", node)]
-        for _ in range(NODE_KUEUE_JOBS):
-            jobs[0].start()
-        for _ in range(NODE_KAI_JOBS):
-            jobs[1].start()
-        log("wrote the metadata in %.0f seconds" % (time.monotonic() - start))
+        log("wrote the shared metadata in %.0f seconds" % (time.monotonic() - start))
+        # The Pod is ready without the KWOK Node, because KJob can create this Node after the target Pods are ready.
         open(READY_FILE, "w").close()
 
+        node = None
+        deployments = deque("inference-%03d" % i for i in range(NODE_DEPLOYMENTS))
+        jobs = None
         next_pending = PENDING_WORKLOADS
         next_queue = LOCAL_QUEUES
         next_deployment = NODE_DEPLOYMENTS
         restarts = 0
         interval = 0
+        node_intervals = 0
         while True:
+            if node is None:
+                node = find_kwok_node(log_nodes=interval % 6 == 0)
+                if node is not None:
+                    jobs = [Jobs("kueue", node), Jobs("kai", node)]
+                    seed_node(node, deployments, jobs)
             time.sleep(CHURN_INTERVAL_SECONDS)
             interval += 1
-            # A Kueue job and a KAI job finish on the Node, and new ones start.
-            for job in jobs:
-                job.finish_oldest()
-                job.start()
             # Workloads wait in the queues and leave them, with no Pod on the Node.
             for _ in range(PENDING_TURNOVER_PER_INTERVAL):
                 delete(path("kueue.x-k8s.io/v1beta1", "workloads", pending.popleft()))
@@ -371,12 +387,25 @@ data:
                 apply_workload(name, queue_name(next_pending))
                 pending.append(name)
                 next_pending += 1
+            # A LocalQueue is replaced. The new queue goes to every stream.
+            if REPLACE_EVERY_INTERVALS > 0 and interval % REPLACE_EVERY_INTERVALS == 0:
+                delete(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(queues.popleft())))
+                apply_local_queue(next_queue)
+                queues.append(next_queue)
+                next_queue += 1
+            if node is None:
+                continue
+            node_intervals += 1
+            # A Kueue job and a KAI job finish on the Node, and new ones start.
+            for job in jobs:
+                job.finish_oldest()
+                job.start()
             # An inference Deployment rolls out: its Pods are replaced on the Node.
-            if ROLLOUT_EVERY_INTERVALS > 0 and interval % ROLLOUT_EVERY_INTERVALS == 0:
+            if ROLLOUT_EVERY_INTERVALS > 0 and node_intervals % ROLLOUT_EVERY_INTERVALS == 0:
                 restarts += 1
                 apply_deployment(deployments[restarts % len(deployments)], node, restarts)
-            # A Deployment and its HPA are replaced, and a LocalQueue is replaced. The new queue goes to every stream.
-            if REPLACE_EVERY_INTERVALS > 0 and interval % REPLACE_EVERY_INTERVALS == 0:
+            # A Deployment and its HPA are replaced.
+            if REPLACE_EVERY_INTERVALS > 0 and node_intervals % REPLACE_EVERY_INTERVALS == 0:
                 old = deployments.popleft()
                 delete(path("autoscaling/v2", "horizontalpodautoscalers", old))
                 delete(path("apps/v1", "deployments", old))
@@ -385,13 +414,8 @@ data:
                 apply_hpa(name)
                 deployments.append(name)
                 next_deployment += 1
-                delete(path("kueue.x-k8s.io/v1beta1", "localqueues", queue_name(queues.popleft())))
-                apply_local_queue(next_queue)
-                queues.append(next_queue)
-                next_queue += 1
-            if interval % 6 == 0:
+            if node_intervals % 6 == 0:
                 log("interval %d: %d Kueue jobs and %d KAI jobs started" % (interval, jobs[0].started, jobs[1].started))
-
 
     main()
 ---

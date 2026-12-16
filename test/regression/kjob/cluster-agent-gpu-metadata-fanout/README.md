@@ -39,8 +39,9 @@ Changes:
 | 60 seconds | A Deployment and its HPA are replaced, and a LocalQueue is replaced | The new autoscaler to the 50 streams of the KWOK Node. The LocalQueue to all 550 streams |
 
 - `target/crds.yaml` declares minimal CustomResourceDefinitions of Kueue and KAI. No Kueue or KAI controller runs: the generator writes the objects and the status of the Workloads.
-- `target/metadata-generator.yaml` finds the KWOK Node, writes the objects, and makes the changes. Its Pod becomes ready when the objects exist.
-- `target/mock-node-agents.yaml` starts the 550 streams. A mock Node Agent is a curl transfer: a gRPC request over HTTP/2 with the auth token of the Cluster Agent, and the stream written to a file. curl reconnects a stream that fails. Every 30 seconds the container logs how many streams got data.
+- `target/metadata-generator.yaml` writes the LocalQueues and the pending Workloads, and its Pod becomes ready. Then it waits for the KWOK Node, with no time limit, writes the jobs, Deployments and HPAs on it, and makes the changes. While no KWOK Node exists, it logs the Nodes every minute.
+- `activity/kwok-pod.yaml` runs one simulated Pod, in case KJob creates the KWOK Node only for activity Pods.
+- `target/mock-node-agents.yaml` starts the 500 streams of the fake Nodes, then the 50 streams of the KWOK Node when this Node exists. A mock Node Agent is a curl transfer: a gRPC request over HTTP/2 with the auth token of the Cluster Agent, and the stream written to a file. curl reconnects a stream that fails. Every 30 seconds the container logs how many streams got data.
 
 On a local KinD cluster with KWOK and Cluster Agent 7.86.1, all 550 streams got data and reconnected after a restart of the Cluster Agent. A stream with a fake Node name got the LocalQueues and all the Kueue Workloads, also the pending ones. A stream of the KWOK Node also got the KAI PodGroups of its Pods. The working set of the Cluster Agent was about 435 MB.
 
@@ -51,10 +52,11 @@ The bounds are very high, so the checks pass. They report the peak working-set m
 ## Special Considerations
 
 - The default Cluster Agent image, 7.86.1, streams Kueue and KAI metadata, and sends all Kueue Workloads to every Node Agent. With `smp-run-k8s-experiments-with-build`, the image of the commit also streams the autoscalers, and sends each Kueue Workload only to the Node Agents of its Pods. So the two labels measure two behaviors.
+- In KJob, the generator first never found the KWOK Node during the readiness wait: KJob can create this Node after the target Pods are ready, or mark it in another way. So the generator and the mock Node Agents do not wait for it to become ready, and they also recognize the Node by its kubelet version, which starts with `kwok`.
 - KJob gives a case one KWOK Node. So all Pods run on one Node, and 50 mock Node Agents use its name, to stand for 50 GPU Nodes with the same jobs. A real cluster has different jobs on each Node.
 - The mock Node Agents are in `target/`, not `activity/`, because with KWOK, KJob puts the activity Pods on the fake Node, where their containers do not run. KJob also measures their container, but no check uses it.
 - KJob does not accept Namespace manifests, and its admission policy stops Pods of the case from writing resources outside the case. So the generator writes only in the namespace of the case, and the case has no ClusterQueue or ResourceFlavor objects: they are cluster-scoped. The LocalQueues and Workloads name ClusterQueues that do not exist, which the Cluster Agent accepts.
-- It is not known yet whether KJob accepts CustomResourceDefinition manifests. KJob refused a whole submission for a Namespace manifest, so check this case with a dry run or with the SMP team before you add it.
+- KJob accepts the CustomResourceDefinition manifests of `target/crds.yaml`.
 - The generator and the mock Node Agents use the Node Agent image (`mock_agent_image`) for its Python and curl. CI does not replace this image. The Pods on the KWOK Node name the pause image, which KWOK does not pull.
 - KJob renders the manifests as templates, so the scripts in the ConfigMaps must not contain double braces.
 - The ClusterRoleBindings name the namespace of the case. If you rename the case, change this namespace too.
