@@ -9,7 +9,6 @@ package probe
 import (
 	"errors"
 	"fmt"
-	"math"
 	"path/filepath"
 	"syscall"
 
@@ -216,7 +215,7 @@ func (p *ProcessKillerLinux) killProcess(sig uint32, pc *killContext) error {
 	if err != nil {
 		return errors.New("process not found in procfs")
 	}
-	if math.Abs(float64(pc.createdAt-uint64(createdAt))) > killWithinMillis {
+	if createdAt <= 0 || !createTimeMatches(pc.createdAt, uint64(createdAt)) {
 		return errors.New("create at timestamps don't match")
 	}
 

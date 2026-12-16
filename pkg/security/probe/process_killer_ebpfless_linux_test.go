@@ -446,61 +446,58 @@ func TestProcessKillerEBPFLessDifferentPIDNamespaceRejected(t *testing.T) {
 	}
 }
 
-func TestProcessKillerEBPFLessLegacyTracerPIDInferredFromPPID(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
+func TestProcessKillerEBPFLessMissingTracerPIDDisablesContainerAndCGroupKill(t *testing.T) {
+	h := newEBPFLessKillTestHarness(t, 42, 40*time.Millisecond)
 
-		h.setProc(150, "/cws-instrumentation-volume/cws-instrumentation", 1500)
-		h.setProc(200, "/usr/bin/caddy", 2000)
+	h.setProc(150, "/cws-instrumentation-volume/cws-instrumentation", 1500)
+	h.setProc(200, "/usr/bin/caddy", 2000)
 
-		// Older cws-instrumentation sends PID: 0 in HelloMsg.
-		h.probe.handleClientMsg(h.client, &ebpfless.Message{
-			Type: ebpfless.MessageTypeHello,
-			Hello: &ebpfless.HelloMsg{
-				NSID:             42,
-				PID:              0,
-				Mode:             ebpfless.WrappedMode,
-				CGroupID:         "/ecs/task1/ctr-1",
-				ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
-			},
-		})
-
-		// First non-FromProcFS Exec carries PPID = tracer PID (150).
-		h.probe.handleClientMsg(h.client, &ebpfless.Message{
-			Type: ebpfless.MessageTypeSyscall,
-			Syscall: &ebpfless.SyscallMsg{
-				Type:        ebpfless.SyscallTypeExec,
-				PID:         200,
-				Timestamp:   2000,
-				ContainerID: "ctr-1",
-				CGroupID:    "/ecs/task1/ctr-1",
-				Exec: &ebpfless.ExecSyscallMsg{
-					PPID: 150,
-					File: ebpfless.FileSyscallMsg{Filename: "/usr/bin/caddy"},
-					Args: []string{"caddy"},
-				},
-			},
-		})
-
-		entry := h.probe.Resolvers.ProcessResolver.Resolve(process.CacheResolverKey{Pid: 200, NSID: 42})
-		require.NotNil(t, entry)
-
-		ev := model.NewFakeEvent()
-		ev.ProcessCacheEntry = entry
-		ev.ProcessContext = &entry.ProcessContext
-
-		rule, kd := makeEBPFLessKillRule("cgroup", "SIGKILL")
-		killed, _ := h.probe.processKiller.KillAndReport(kd, rule, ev)
-		require.True(t, killed)
-		assert.Equal(t, []recordedKill{{pid: 200, sig: uint32(unix.SIGKILL)}}, h.killedPIDs())
-
-		select {
-		case rec := <-h.tracerCh:
-			assert.Equal(t, recordedTracerKill{pid: 150, createTime: 1500}, rec)
-		case <-time.After(time.Second):
-			t.Fatal("expected inferred tracer fallback SIGKILL to fire")
-		}
+	// Older cws-instrumentation does not send HelloMsg.PID (PID: 0): container/cgroup kill must be disabled
+	// and tracerPID must NOT be inferred from Exec.PPID.
+	h.probe.handleClientMsg(h.client, &ebpfless.Message{
+		Type: ebpfless.MessageTypeHello,
+		Hello: &ebpfless.HelloMsg{
+			NSID:             42,
+			PID:              0,
+			Mode:             ebpfless.WrappedMode,
+			CGroupID:         "/ecs/task1/ctr-1",
+			ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
+		},
 	})
+
+	h.probe.handleClientMsg(h.client, &ebpfless.Message{
+		Type: ebpfless.MessageTypeSyscall,
+		Syscall: &ebpfless.SyscallMsg{
+			Type:        ebpfless.SyscallTypeExec,
+			PID:         200,
+			Timestamp:   2000 * uint64(time.Millisecond),
+			ContainerID: "ctr-1",
+			CGroupID:    "/ecs/task1/ctr-1",
+			Exec: &ebpfless.ExecSyscallMsg{
+				PPID: 150,
+				File: ebpfless.FileSyscallMsg{Filename: "/usr/bin/caddy"},
+				Args: []string{"caddy"},
+			},
+		},
+	})
+
+	entry := h.probe.Resolvers.ProcessResolver.Resolve(process.CacheResolverKey{Pid: 200, NSID: 42})
+	require.NotNil(t, entry)
+
+	ev := model.NewFakeEvent()
+	ev.ProcessCacheEntry = entry
+	ev.ProcessContext = &entry.ProcessContext
+
+	for _, scope := range []string{"container", "cgroup"} {
+		t.Run(scope, func(t *testing.T) {
+			rule, kd := makeEBPFLessKillRule(scope, "SIGKILL")
+			killed, report := h.probe.processKiller.KillAndReport(kd, rule, ev)
+			assert.False(t, killed)
+			assert.Nil(t, report)
+			assert.Empty(t, h.killedPIDs())
+			assert.Empty(t, h.tracerKilled())
+		})
+	}
 }
 
 func TestProcessKillerEBPFLessRacingForkAndExecKilled(t *testing.T) {
@@ -759,7 +756,7 @@ func TestProcessKillerEBPFLessZeroPIDNamespaceRejected(t *testing.T) {
 				nsID:        tc.targetNSID,
 				containerID: "ctr-1",
 				cgroupID:    "/ecs/task1/ctr-1",
-			}, 200, 2000)
+			}, 200, 2000, "/usr/bin/caddy")
 			assert.Empty(t, h.killedPIDs())
 
 			h.probe.Lock()
@@ -770,7 +767,7 @@ func TestProcessKillerEBPFLessZeroPIDNamespaceRejected(t *testing.T) {
 			h.client.killing = true
 			h.probe.Unlock()
 
-			h.probe.onTracerKillFallbackTimeout(h.client)
+			h.probe.onTracerKillFallbackTimeout(h.client, 40*time.Millisecond)
 			assert.Empty(t, h.tracerKilled())
 		})
 	}
@@ -838,13 +835,11 @@ func TestProcessKillerEBPFLessFailedKillDoesNotArmFallback(t *testing.T) {
 func TestProcessKillerEBPFLessFallbackFailureClearsKilling(t *testing.T) {
 	cases := []struct {
 		name            string
-		tracerPID       uint32
 		failKill        bool
 		missingCreateAt bool
 	}{
-		{name: "kill_tracer_error", tracerPID: 100, failKill: true},
-		{name: "zero_tracer_pid", tracerPID: 0},
-		{name: "zero_tracer_create_time", tracerPID: 100, missingCreateAt: true},
+		{name: "kill_tracer_error", failKill: true},
+		{name: "zero_tracer_create_time", missingCreateAt: true},
 	}
 
 	for _, tc := range cases {
@@ -867,7 +862,7 @@ func TestProcessKillerEBPFLessFallbackFailureClearsKilling(t *testing.T) {
 					Type: ebpfless.MessageTypeHello,
 					Hello: &ebpfless.HelloMsg{
 						NSID:             42,
-						PID:              tc.tracerPID,
+						PID:              100,
 						Mode:             ebpfless.WrappedMode,
 						CGroupID:         "/ecs/task1/ctr-1",
 						ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
@@ -1049,4 +1044,198 @@ func TestProcessKillerEBPFLessPrivateCGroupNSFallsBackToCreateTime(t *testing.T)
 		{pid: 200, sig: uint32(unix.SIGKILL)},
 		{pid: 202, sig: uint32(unix.SIGKILL)},
 	}, h.killedPIDs())
+}
+
+func TestProcessKillerEBPFLessFallsBackToCachedExeWhenProcExeUnavailable(t *testing.T) {
+	h := newEBPFLessKillTestHarness(t, 42, time.Second)
+
+	// Empty exe simulates EACCES reading /proc/<pid>/exe without CAP_SYS_PTRACE on the agent.
+	h.setProc(100, "", 1000)
+	h.setProc(200, "", 2000)
+	h.setProc(202, "", 3000)
+	h.setProc(203, "", 3500)
+
+	h.probe.handleClientMsg(h.client, &ebpfless.Message{
+		Type: ebpfless.MessageTypeHello,
+		Hello: &ebpfless.HelloMsg{
+			NSID:             42,
+			PID:              100,
+			Mode:             ebpfless.WrappedMode,
+			CGroupID:         "/ecs/task1/ctr-1",
+			ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
+		},
+	})
+	entry := h.probe.Resolvers.ProcessResolver.AddExecEntry(
+		process.CacheResolverKey{Pid: 200, NSID: 42}, 100,
+		"/usr/bin/caddy", []string{"caddy"}, false, nil, false,
+		"ctr-1", "/ecs/task1/ctr-1", 2000*uint64(time.Millisecond), "",
+	)
+
+	ev := model.NewFakeEvent()
+	ev.ProcessCacheEntry = entry
+	ev.ProcessContext = &entry.ProcessContext
+
+	rule, kd := makeEBPFLessKillRule("container", "SIGKILL")
+	killed, _ := h.probe.processKiller.KillAndReport(kd, rule, ev)
+	require.True(t, killed)
+
+	// Racing exec of an excluded binary must still be protected via cached/reported path.
+	h.probe.handleClientMsg(h.client, &ebpfless.Message{
+		Type: ebpfless.MessageTypeSyscall,
+		Syscall: &ebpfless.SyscallMsg{
+			Type:        ebpfless.SyscallTypeExec,
+			PID:         202,
+			Timestamp:   3000 * uint64(time.Millisecond),
+			ContainerID: "ctr-1",
+			CGroupID:    "/ecs/task1/ctr-1",
+			Exec: &ebpfless.ExecSyscallMsg{
+				PPID: 200,
+				File: ebpfless.FileSyscallMsg{Filename: "/opt/datadog-agent/bin/agent/agent"},
+			},
+		},
+	})
+
+	// Racing exec of a normal binary must still be killed when /proc/<pid>/exe is unavailable.
+	h.probe.handleClientMsg(h.client, &ebpfless.Message{
+		Type: ebpfless.MessageTypeSyscall,
+		Syscall: &ebpfless.SyscallMsg{
+			Type:        ebpfless.SyscallTypeExec,
+			PID:         203,
+			Timestamp:   3500 * uint64(time.Millisecond),
+			ContainerID: "ctr-1",
+			CGroupID:    "/ecs/task1/ctr-1",
+			Exec: &ebpfless.ExecSyscallMsg{
+				PPID: 200,
+				File: ebpfless.FileSyscallMsg{Filename: "/usr/bin/curl"},
+			},
+		},
+	})
+
+	assert.Equal(t, []recordedKill{
+		{pid: 200, sig: uint32(unix.SIGKILL)},
+		{pid: 203, sig: uint32(unix.SIGKILL)},
+	}, h.killedPIDs())
+}
+
+func TestProcessKillerEBPFLessProcessScopeCreateTime(t *testing.T) {
+	h := newEBPFLessKillTestHarness(t, 42, time.Second)
+	const baseMs uint64 = 1_700_000_000_000
+
+	forkTime := time.UnixMilli(int64(baseMs))
+	execTime := time.UnixMilli(int64(baseMs + 10_000)) // exec 10s after fork
+
+	entry := model.NewProcessCacheEntry()
+	entry.Pid = 200
+	entry.NSID = 42
+	entry.ForkTime = forkTime
+	entry.ExecTime = execTime
+	entry.FileEvent.PathnameStr = "/usr/bin/curl"
+
+	ev := model.NewFakeEvent()
+	ev.ProcessCacheEntry = entry
+	ev.ProcessContext = &entry.ProcessContext
+
+	pcs, err := h.killer.getProcesses("process", ev, entry)
+	require.NoError(t, err)
+	require.Len(t, pcs, 1)
+	assert.EqualValues(t, baseMs, pcs[0].createdAt)
+
+	// Zero ForkTime and ExecTime must return an error instead of wrapping to a huge uint64.
+	zeroEntry := model.NewProcessCacheEntry()
+	zeroEntry.Pid = 201
+	zeroEntry.NSID = 42
+	zeroEv := model.NewFakeEvent()
+	zeroEv.ProcessCacheEntry = zeroEntry
+	zeroEv.ProcessContext = &zeroEntry.ProcessContext
+
+	pcs, err = h.killer.getProcesses("process", zeroEv, zeroEntry)
+	assert.ErrorContains(t, err, "process create time unavailable")
+	assert.Empty(t, pcs)
+}
+
+func TestProcessKillerEBPFLessCGroupNamespaceComparison(t *testing.T) {
+	const baseMs uint64 = 1_700_000_000_000
+
+	t.Run("different_cgroup_ns_falls_back_to_create_time", func(t *testing.T) {
+		h := newEBPFLessKillTestHarness(t, 42, time.Second)
+		h.killer.selfCGroupNSID = 77
+
+		// Agent reads relative path "/../app-scope/worker" (no container ID extracted), while
+		// tracer in a different cgroupns (88) reported "/worker".
+		h.setProcWithContext(100, "/cws-instrumentation-volume/cws-instrumentation", baseMs, "", "/../app-scope")
+		h.setProcWithContext(200, "/usr/bin/caddy", baseMs+100, "", "/../app-scope/worker")
+		h.setProcWithContext(250, "/usr/bin/recycled", baseMs+10_000, "", "/../other-scope/worker")
+
+		h.probe.handleClientMsg(h.client, &ebpfless.Message{
+			Type: ebpfless.MessageTypeHello,
+			Hello: &ebpfless.HelloMsg{
+				NSID:             42,
+				CGroupNSID:       88,
+				PID:              100,
+				Mode:             ebpfless.WrappedMode,
+				CGroupID:         "/worker",
+				ContainerContext: &ebpfless.ContainerContext{ID: "ctr-1"},
+			},
+		})
+		entry := h.probe.Resolvers.ProcessResolver.AddExecEntry(
+			process.CacheResolverKey{Pid: 200, NSID: 42}, 100,
+			"/usr/bin/caddy", []string{"caddy"}, false, nil, false,
+			"ctr-1", "/worker", (baseMs+100)*uint64(time.Millisecond), "",
+		)
+		h.probe.Resolvers.ProcessResolver.AddExecEntry(
+			process.CacheResolverKey{Pid: 250, NSID: 42}, 200,
+			"/bin/sh", []string{"sh"}, false, nil, false,
+			"ctr-1", "/worker", (baseMs+150)*uint64(time.Millisecond), "",
+		)
+
+		ev := model.NewFakeEvent()
+		ev.ProcessCacheEntry = entry
+		ev.ProcessContext = &entry.ProcessContext
+
+		rule, kd := makeEBPFLessKillRule("cgroup", "SIGKILL")
+		killed, _ := h.probe.processKiller.KillAndReport(kd, rule, ev)
+		require.True(t, killed)
+		assert.Equal(t, []recordedKill{{pid: 200, sig: uint32(unix.SIGKILL)}}, h.killedPIDs())
+	})
+
+	t.Run("same_cgroup_ns_compares_cgroup_paths", func(t *testing.T) {
+		h := newEBPFLessKillTestHarness(t, 42, time.Second)
+		h.killer.selfCGroupNSID = 77
+
+		// Same cgroupns (77): live cgroup path is authoritative even if create time is close.
+		h.setProcWithContext(100, "/cws-instrumentation-volume/cws-instrumentation", baseMs, "", "/system.slice/app.service")
+		h.setProcWithContext(200, "/usr/bin/caddy", baseMs+100, "", "/system.slice/app.service")
+		h.setProcWithContext(250, "/usr/bin/other", baseMs+150, "", "/system.slice/other.service")
+
+		h.probe.handleClientMsg(h.client, &ebpfless.Message{
+			Type: ebpfless.MessageTypeHello,
+			Hello: &ebpfless.HelloMsg{
+				NSID:             42,
+				CGroupNSID:       77,
+				PID:              100,
+				Mode:             ebpfless.WrappedMode,
+				CGroupID:         "/system.slice/app.service",
+				ContainerContext: &ebpfless.ContainerContext{},
+			},
+		})
+		entry := h.probe.Resolvers.ProcessResolver.AddExecEntry(
+			process.CacheResolverKey{Pid: 200, NSID: 42}, 100,
+			"/usr/bin/caddy", []string{"caddy"}, false, nil, false,
+			"", "/system.slice/app.service", (baseMs+100)*uint64(time.Millisecond), "",
+		)
+		h.probe.Resolvers.ProcessResolver.AddExecEntry(
+			process.CacheResolverKey{Pid: 250, NSID: 42}, 200,
+			"/bin/sh", []string{"sh"}, false, nil, false,
+			"", "/system.slice/app.service", (baseMs+150)*uint64(time.Millisecond), "",
+		)
+
+		ev := model.NewFakeEvent()
+		ev.ProcessCacheEntry = entry
+		ev.ProcessContext = &entry.ProcessContext
+
+		rule, kd := makeEBPFLessKillRule("cgroup", "SIGKILL")
+		killed, _ := h.probe.processKiller.KillAndReport(kd, rule, ev)
+		require.True(t, killed)
+		assert.Equal(t, []recordedKill{{pid: 200, sig: uint32(unix.SIGKILL)}}, h.killedPIDs())
+	})
 }

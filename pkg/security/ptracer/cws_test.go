@@ -214,6 +214,7 @@ func TestInitCtxCommonSetsHelloPID(t *testing.T) {
 	require.NotNil(t, ctx.helloMsg)
 	require.NotNil(t, ctx.helloMsg.Hello)
 	assert.EqualValues(t, os.Getpid(), ctx.helloMsg.Hello.PID)
+	assert.EqualValues(t, getCGroupNSID(), ctx.helloMsg.Hello.CGroupNSID)
 	assert.Equal(t, ebpfless.WrappedMode, ctx.helloMsg.Hello.Mode)
 
 	data, err := msgpack.Marshal(ctx.helloMsg)
@@ -222,5 +223,6 @@ func TestInitCtxCommonSetsHelloPID(t *testing.T) {
 	require.NoError(t, msgpack.Unmarshal(data, &decoded))
 	require.NotNil(t, decoded.Hello)
 	assert.EqualValues(t, os.Getpid(), decoded.Hello.PID)
+	assert.EqualValues(t, getCGroupNSID(), decoded.Hello.CGroupNSID)
 	assert.Equal(t, ebpfless.WrappedMode, decoded.Hello.Mode)
 }

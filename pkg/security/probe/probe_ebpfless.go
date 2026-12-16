@@ -49,6 +49,7 @@ type client struct {
 	conn             net.Conn
 	probe            *EBPFLessProbe
 	nsID             uint64
+	cgroupNSID       uint64
 	containerID      containerutils.ContainerID
 	cgroupID         containerutils.CGroupID
 	mode             ebpfless.Mode
@@ -194,6 +195,7 @@ func (p *EBPFLessProbe) handleClientMsg(cl *client, msg *ebpfless.Message) {
 
 			p.Lock()
 			cl.nsID = msg.Hello.NSID
+			cl.cgroupNSID = msg.Hello.CGroupNSID
 			cl.mode = msg.Hello.Mode
 			cl.cgroupID = msg.Hello.CGroupID
 			cl.tracerPID = msg.Hello.PID
@@ -251,14 +253,14 @@ func (p *EBPFLessProbe) findClientLocked(nsID uint64, containerID containerutils
 	return nil
 }
 
-func (p *EBPFLessProbe) getClientTracerPID(nsID uint64, containerID containerutils.ContainerID, cgroupID containerutils.CGroupID) uint32 {
+func (p *EBPFLessProbe) getClientTracerInfo(nsID uint64, containerID containerutils.ContainerID, cgroupID containerutils.CGroupID) (uint32, uint64) {
 	p.Lock()
 	defer p.Unlock()
 
 	if cl := p.findClientLocked(nsID, containerID, cgroupID); cl != nil {
-		return cl.tracerPID
+		return cl.tracerPID, cl.cgroupNSID
 	}
-	return 0
+	return 0, 0
 }
 
 func (p *EBPFLessProbe) armContainerKillFallback(scope ebpflessKillScope) {
@@ -270,7 +272,7 @@ func (p *EBPFLessProbe) armContainerKillFallback(scope ebpflessKillScope) {
 	}
 
 	cl := p.findClientLocked(scope.nsID, scope.containerID, scope.cgroupID)
-	if cl == nil || cl.mode != ebpfless.WrappedMode {
+	if cl == nil || cl.mode != ebpfless.WrappedMode || cl.tracerPID == 0 {
 		return
 	}
 
@@ -284,11 +286,11 @@ func (p *EBPFLessProbe) armContainerKillFallback(scope ebpflessKillScope) {
 		delay = p.ebpfLessKiller.fallbackDelay
 	}
 	cl.killTimer = time.AfterFunc(delay, func() {
-		p.onTracerKillFallbackTimeout(cl)
+		p.onTracerKillFallbackTimeout(cl, delay)
 	})
 }
 
-func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client) {
+func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client, delay time.Duration) {
 	p.Lock()
 	if cl.disconnected || !cl.killing || (p.ctx != nil && p.ctx.Err() != nil) {
 		p.Unlock()
@@ -306,7 +308,7 @@ func (p *EBPFLessProbe) onTracerKillFallbackTimeout(cl *client) {
 	}
 	p.Unlock()
 
-	seclog.Warnf("tracer pid %d for container [%s] did not exit within %s after container kill, sending SIGKILL", tracerPID, containerID, p.ebpfLessKiller.fallbackDelay)
+	seclog.Warnf("tracer pid %d for container [%s] did not exit within %s after container kill, sending SIGKILL", tracerPID, containerID, delay)
 	if err := p.ebpfLessKiller.killTracer(tracerPID, tracerCreateTime); err != nil {
 		seclog.Warnf("failed to kill tracer pid %d for container [%s]: %s", tracerPID, containerID, err)
 		p.Lock()
@@ -328,6 +330,7 @@ func (p *EBPFLessProbe) maybeKillRacingProcess(cl *client, syscallMsg *ebpfless.
 	clContainerID := cl.containerID
 	clCGroupID := cl.cgroupID
 	nsID := cl.nsID
+	cgroupNSID := cl.cgroupNSID
 	p.Unlock()
 
 	if !killing || syscallMsg.PID <= 1 || (tracerPID != 0 && syscallMsg.PID == tracerPID) {
@@ -342,11 +345,17 @@ func (p *EBPFLessProbe) maybeKillRacingProcess(cl *client, syscallMsg *ebpfless.
 		return
 	}
 
+	fallbackPath := entry.FileEvent.PathnameStr
+	if fallbackPath == "" && syscallMsg.Exec != nil {
+		fallbackPath = syscallMsg.Exec.File.Filename
+	}
+
 	p.ebpfLessKiller.killRacingProcess(ebpflessKillScope{
 		nsID:        nsID,
+		cgroupNSID:  cgroupNSID,
 		containerID: clContainerID,
 		cgroupID:    clCGroupID,
-	}, syscallMsg.PID, entryCreateTimeMillis(entry))
+	}, syscallMsg.PID, entryCreateTimeMillis(entry), fallbackPath)
 }
 
 func copyFileAttributes(src *ebpfless.FileSyscallMsg, dst *model.FileEvent) {
@@ -440,27 +449,6 @@ func (p *EBPFLessProbe) handleSyscallMsg(cl *client, syscallMsg *ebpfless.Syscal
 		copyProcessCredentials(syscallMsg.Exec.Credentials, &entry.Credentials)
 		event.Exec.Process = &entry.Process
 		copyFileAttributes(&syscallMsg.Exec.File, &event.Exec.FileEvent)
-
-		// Backwards compatibility for older cws-instrumentation that did not send HelloMsg.PID:
-		// infer the tracer PID from the wrapped entrypoint's PPID.
-		if !syscallMsg.Exec.FromProcFS && syscallMsg.Exec.PPID > 1 {
-			p.Lock()
-			needsTracerPID := cl.mode == ebpfless.WrappedMode && cl.tracerPID == 0
-			nsID := cl.nsID
-			p.Unlock()
-			if needsTracerPID {
-				var createTime uint64
-				if p.ebpfLessKiller != nil && p.ebpfLessKiller.samePIDNamespace(nsID) {
-					createTime = p.ebpfLessKiller.getProcCreateTime(syscallMsg.Exec.PPID)
-				}
-				p.Lock()
-				if cl.tracerPID == 0 {
-					cl.tracerPID = syscallMsg.Exec.PPID
-					cl.tracerCreateTime = createTime
-				}
-				p.Unlock()
-			}
-		}
 
 	case ebpfless.SyscallTypeFork:
 		event.Type = uint32(model.ForkEventType)
