@@ -15,7 +15,7 @@ import (
 const (
 	databricksAgentVersion          = "7.84.6-1"
 	databricksApmInjectVersion      = "0.71.2"
-	databricksApmLibraryJavaVersion = "1.68.1"
+	databricksApmLibraryJavaVersion = "1.70.0"
 )
 
 type installScriptDatabricksSuite struct {
