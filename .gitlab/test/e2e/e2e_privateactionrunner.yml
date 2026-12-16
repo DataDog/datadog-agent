@@ -28,6 +28,7 @@
         - Dockerfiles/agent/processes.d/aio/datadog-agent.yaml
         - Dockerfiles/agent/processes.d/aio/datadog-agent-action-executor.yaml
         - Dockerfiles/agent/processes.d/aio/datadog-agent-par-control.yaml
+        - Dockerfiles/agent/processes.d/aio/.procmgr-default
         - Dockerfiles/agent/processes.d/aio/datadog-agent-par.yaml
         - Dockerfiles/agent/s6-services/privateactionrunner/**/*
         - pkg/privateactionrunner/**/*

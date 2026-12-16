@@ -112,6 +112,13 @@ class TestFiles(unittest.TestCase):
         marker = "/opt/datadog-agent/processes.d/aio/.procmgr-default"
         self.assertEqual(stat.S_IMODE(os.stat(marker).st_mode), 0o644, marker)
 
+    def test_procmgr_binary_is_executable_by_all(self):
+        # _default selects procmgr only when dd-procmgrd is executable. The test runs as root,
+        # so os.access would pass on any single execute bit. Check the mode bits instead.
+        binary = "/opt/datadog-agent/embedded/bin/dd-procmgrd"
+        self.assertTrue(os.path.isfile(binary), binary)
+        self.assertEqual(stat.S_IMODE(os.stat(binary).st_mode) & 0o111, 0o111, binary)
+
     def test_files_permissions(self):
         for root, dirs, files in os.walk("/"):
             dirs[:] = filter(
