@@ -66,11 +66,13 @@ static __always_inline tls_info_t* __get_or_create_tls_enhanced_tags(conn_tuple_
 // merge_tls_info fills the fields of `this` that are not set with those of `that`, and adds its offered versions.
 // The version, cipher suite and key exchange group come from a ServerHello, so they are filled only when `that` has
 // none from another ServerHello: a view of another handshake, such as that of a tuple that saw no ClientHello, must not
-// give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is filled under the same condition, and an alert
-// from a view without ServerHello tags only while `this` has none either: such a view's alert came before any
-// ServerHello, so it is from another handshake when `this` has one. A view with the connection's ServerHello tags
-// gives its alert even after them, as parse_tls_alert also records an alert sent after the ServerHello.
-static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
+// give a TLS 1.2 connection a TLS 1.3 key exchange group. An alert is filled under the same condition, and only from a
+// view of the same handshake: one with the connection's ClientHello random (same_random), as a tuple that sees only
+// the client's packets records the client's alert after the ServerHello another tuple saw, or one with the
+// connection's ServerHello tags, as parse_tls_alert also records an alert sent after the ServerHello. A view with
+// neither gives its alert only while `this` has no ServerHello tags either: when `this` has them, such a view's alert
+// can be another handshake's.
+static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that, bool same_random) {
     if (!this || !that) {
         return;
     }
@@ -90,7 +92,7 @@ static __always_inline void merge_tls_info(tls_info_t *this, tls_info_t *that) {
         if (this->key_exchange_group == 0) {
             this->key_exchange_group = that->key_exchange_group;
         }
-        if (this->alert_description == 0 && (that_server_hello || !this_server_hello)) {
+        if (this->alert_description == 0 && (same_random || that_server_hello || !this_server_hello)) {
             this->alert_description = that->alert_description;
         }
     }
@@ -117,7 +119,7 @@ static __always_inline void take_tls_tags(conn_stats_ts_t *stats, tls_info_wrapp
         return;
     }
     tls_info_t tags = stats->tls_tags;
-    merge_tls_info(&tags, &view_tags);
+    merge_tls_info(&tags, &view_tags, client_random != 0);
     stats->tls_tags = tags;
 }
 

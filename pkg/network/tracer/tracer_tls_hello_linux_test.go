@@ -281,6 +281,18 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	keyShareFirstHello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), selectedVersion)
 	keyShareFirstStart, _ := findHelloExtension(keyShareFirstHello, tlsHandshakeServerHello, tlsExtKeyShare)
 	pqGroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tls.X25519MLKEM768))
+	// A TLS 1.3 ServerHello without key_share, split inside the padding before supported_versions
+	noKeyShareServerHello := serverHelloWithExtensions(false, tlsExtension(tlsExtPadding, make([]byte, 600)), selectedVersion)
+	noKeyShareSplit, _ := findHelloExtension(noKeyShareServerHello, tlsHandshakeServerHello, tlsExtPadding)
+	noKeyShareSplit += 300
+	// The same with MAX_EXTENSIONS (32) empty extensions between the padding and supported_versions
+	extLimitExtensions := [][]byte{tlsExtension(tlsExtPadding, make([]byte, 600))}
+	for i := range 33 {
+		extLimitExtensions = append(extLimitExtensions, tlsExtension(uint16(0xfe00+i), nil))
+	}
+	extLimitServerHello := serverHelloWithExtensions(false, append(extLimitExtensions, selectedVersion)...)
+	extLimitSplit, _ := findHelloExtension(extLimitServerHello, tlsHandshakeServerHello, tlsExtPadding)
+	extLimitSplit += 300
 	hrrNeverCompleted := slices.Concat(randomClientHello, retryRequest, randomClientHello, keyShareFirstHello[:keyShareFirstStart+600])
 	hrrNeverCompletedSplits := []int{
 		len(randomClientHello),
@@ -576,6 +588,45 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 				return otherHandshakeViewWithoutClientHello(t, tr, tls.VersionTLS12, netebpf.TLSTags{Alert_description: leakedAlertDescription})
 			},
 			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag}, []string{leakedAlertTag}, cipherPresent),
+		},
+		{
+			// A TLS 1.3 ServerHello without key_share, split before supported_versions, and another handshake's TLS 1.3
+			// tags with a group reach the entry between its segments. The continuation completes with this
+			// ServerHello's version, and must drop the other handshake's group: this ServerHello has none to replace it.
+			name: "ServerHello-Without-Key-Share-Continuation-After-Another-Handshakes-Group",
+			run: func(t *testing.T) uint16 {
+				view, port := rawServerHelloContinuationAfterOtherHandshake(t, tr, noKeyShareServerHello, noKeyShareSplit, otherHandshakeTLS13Tags)
+				require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the continuation kept another handshake's cipher suite")
+				require.Equal(t, uint16(tls.VersionTLS13), view.Info.Chosen_version)
+				require.Zero(t, view.Info.Key_exchange_group, "the continuation kept another handshake's group")
+				return port
+			},
+			validate: expectTLS([]string{chosenTLS13}, []string{otherGroupTag, otherCipherTag}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The same with another handshake's TLS 1.2 tags, and a continuation that walks MAX_EXTENSIONS extensions
+			// before supported_versions, so it ends without a version: it must not keep the other handshake's.
+			name: "ServerHello-Continuation-Extension-Limit-After-Another-Handshakes-TLS12-ServerHello",
+			run: func(t *testing.T) uint16 {
+				view, port := rawServerHelloContinuationAfterOtherHandshake(t, tr, extLimitServerHello, extLimitSplit, netebpf.TLSTags{
+					Chosen_version: tls.VersionTLS12,
+					Cipher_suite:   tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+				})
+				require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the continuation kept another handshake's cipher suite")
+				require.Zero(t, view.Info.Chosen_version, "the continuation kept another handshake's version")
+				return port
+			},
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13, tls12CipherTag}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloExtLimitCounter},
+		},
+		{
+			// A view with the connection's own ClientHello random, but no ServerHello tags, has a fatal alert, as the
+			// tuple that sees only the client's packets records when the client rejects the certificate after another
+			// tuple saw the ServerHello. The connection must take that alert.
+			name:     "Same-ClientHello-View-With-Alert-After-ServerHello-Tags",
+			run:      func(t *testing.T) uint16 { return sameClientHelloViewWithAlert(t, tr) },
+			validate: expectTLS([]string{chosenTLS12, offeredTLS12, tls12CipherTag, leakedAlertTag}, nil, cipherPresent),
 		},
 		{
 			// The connection's TLS 1.3 ServerHello is split before supported_versions, so it has a cipher suite but no
@@ -2834,12 +2885,82 @@ func keyShareFirstContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, trun
 	return portOf(t, addr)
 }
 
+// rawServerHelloContinuationAfterOtherHandshake sends a raw ServerHello, built by serverHelloWithExtensions with the
+// cipher suite TLS_AES_128_GCM_SHA256, in two TCP segments split at split. Once the first segment is in the tuple's
+// TLS tags entry and the ServerHello continues, the test puts other's ServerHello tags there, as another handshake's
+// ServerHello would, then sends the second segment. It returns the entry once the continuation has ended, and the port.
+func rawServerHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, hello []byte, split int, other netebpf.TLSTags) (netebpf.TLSTagsWrapper, uint16) {
+	addr := startSinkServer(t)
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer tracertestutil.GracefulCloseTCP(conn)
+	tracertestutil.SetTestDeadline(conn)
+	key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
+	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
+	require.NoError(t, err)
+	continuationMap, err := tr.GetMap(probes.TLSHelloContinuationMap)
+	require.NoError(t, err)
+	pending := make([]byte, continuationMap.ValueSize())
+
+	_, err = conn.Write(hello[:split])
+	require.NoError(t, err)
+	var view netebpf.TLSTagsWrapper
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+		require.Equal(ct, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite)
+	}, 3*time.Second, 100*time.Millisecond, "the ServerHello's first segment is not in the TLS tags entry")
+	require.NoError(t, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])), "the ServerHello doesn't continue")
+	view.Info.Chosen_version = other.Chosen_version
+	view.Info.Cipher_suite = other.Cipher_suite
+	view.Info.Key_exchange_group = other.Key_exchange_group
+	view.Info.Alert_description = other.Alert_description
+	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+
+	_, err = conn.Write(hello[split:])
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.Error(ct, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])), "the continuation hasn't ended")
+	}, 3*time.Second, 100*time.Millisecond)
+	require.NoError(t, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+	return view, portOf(t, addr)
+}
+
 // otherHandshakeViewWithoutClientHello runs a handshake that negotiates ownVersion, waits for the connection to take
 // its tags, then replaces the tuple's TLS tags entry with a view that saw no ClientHello and has another handshake's
 // tags, other. A TLS 1.3 ServerHello is split before supported_versions, and its continuation gives up before reading
 // it, so the connection has a cipher suite but no version: only the cipher suite tells the handshakes apart. It returns
 // the server's port.
 func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, ownVersion uint16, other netebpf.TLSTags) uint16 {
+	return replaceViewAfterConnectionTags(t, tr, ownVersion, func(own netebpf.TLSTagsWrapper) netebpf.TLSTagsWrapper {
+		return netebpf.TLSTagsWrapper{Updated: own.Updated, Info: other}
+	})
+}
+
+// sameClientHelloViewWithAlert runs a TLS 1.2 handshake, waits for the connection to take its tags, then replaces the
+// tuple's TLS tags entry with a view of the same handshake that has its ClientHello random and offered versions, no
+// ServerHello tags, and a fatal alert. That is the view of a tuple that sees only the client's packets, such as the
+// client's tuple before DNAT, when the client rejects the certificate after another tuple saw the ServerHello. It
+// returns the server's port.
+func sameClientHelloViewWithAlert(t *testing.T, tr *Tracer) uint16 {
+	return replaceViewAfterConnectionTags(t, tr, tls.VersionTLS12, func(own netebpf.TLSTagsWrapper) netebpf.TLSTagsWrapper {
+		require.NotZero(t, own.Client_random, "the TLS tags entry has no ClientHello random")
+		return netebpf.TLSTagsWrapper{
+			Updated:       own.Updated,
+			Client_random: own.Client_random,
+			Info: netebpf.TLSTags{
+				Offered_versions:  own.Info.Offered_versions,
+				Alert_description: leakedAlertDescription,
+			},
+		}
+	})
+}
+
+// replaceViewAfterConnectionTags runs a handshake that negotiates ownVersion, waits for the connection to take its
+// tags, then replaces the tuple's TLS tags entry with the one view returns from the entry the connection took, and
+// sends more data so the connection reads it. A TLS 1.3 ServerHello is split before supported_versions, and its
+// continuation gives up before reading it, so the connection has a cipher suite but no version. It returns the
+// server's port.
+func replaceViewAfterConnectionTags(t *testing.T, tr *Tracer, ownVersion uint16, view func(own netebpf.TLSTagsWrapper) netebpf.TLSTagsWrapper) uint16 {
 	var wrap func(net.Conn) net.Conn
 	ownChosenVersion := ownVersion
 	if ownVersion == tls.VersionTLS13 {
@@ -2867,13 +2988,13 @@ func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, ownVersion u
 	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
 	require.NoError(t, err)
 	key := normalizedClassificationKey(conn.LocalAddr(), serverAddr)
-	var view netebpf.TLSTagsWrapper
+	var own netebpf.TLSTagsWrapper
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
-		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
-		require.NotZero(ct, view.Info.Cipher_suite)
-		require.Equal(ct, ownChosenVersion, view.Info.Chosen_version)
+		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&own)))
+		require.NotZero(ct, own.Info.Cipher_suite)
+		require.Equal(ct, ownChosenVersion, own.Info.Chosen_version)
 	}, 3*time.Second, 100*time.Millisecond, "no TLS tags for the connection")
-	ownCipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, view.Info.Cipher_suite)
+	ownCipherTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSCipherSuiteID, own.Info.Cipher_suite)
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
@@ -2882,8 +3003,8 @@ func otherHandshakeViewWithoutClientHello(t *testing.T, tr *Tracer, ownVersion u
 		require.Contains(ct, tags, ownCipherTag)
 	}, 3*time.Second, 100*time.Millisecond, "the connection didn't take its tags")
 
-	otherView := netebpf.TLSTagsWrapper{Updated: view.Updated, Info: other}
-	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&otherView)))
+	replacement := view(own)
+	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&replacement)))
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
