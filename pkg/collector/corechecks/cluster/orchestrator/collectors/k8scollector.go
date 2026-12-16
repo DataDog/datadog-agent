@@ -86,6 +86,7 @@ func NewK8sProcessorContext(rcfg *CollectorRunConfig, metadata *CollectorMetadat
 			Clock:               clock.New(),
 		},
 		APIClient: rcfg.APIClient,
+		Tagger:    rcfg.Tagger,
 		HostName:  rcfg.HostName,
 	}
 }

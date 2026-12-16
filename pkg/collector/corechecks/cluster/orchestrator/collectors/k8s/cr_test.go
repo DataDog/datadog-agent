@@ -21,7 +21,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	model "github.com/DataDog/agent-payload/v5/process"
+	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processorstest"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -144,5 +146,79 @@ func TestGenericCollectorManifestKind(t *testing.T) {
 	if assert.Len(t, message.Manifests, 1) {
 		assert.Equal(t, "EndpointSlice", message.Manifests[0].Kind)
 		assert.Equal(t, "discovery.k8s.io/v1", message.Manifests[0].ApiVersion)
+	}
+}
+
+// TestCRCollectorAutoscalerTags checks that Argo Rollouts get their autoscaler tags in the manifest and that other
+// custom resources don't.
+func TestCRCollectorAutoscalerTags(t *testing.T) {
+	const (
+		namespace     = "namespace"
+		objectName    = "test-cr"
+		autoscalerTag = "kube_autoscaler_kind:horizontalpodautoscaler"
+	)
+	tagger := processorstest.NewFakeTagger(map[taggertypes.EntityID][]string{
+		taggertypes.NewKubernetesAutoscaledWorkloadEntityID("argo_rollout", namespace, objectName): {autoscalerTag},
+	})
+
+	for _, test := range []struct {
+		name         string
+		resource     string
+		apiVersion   string
+		kind         string
+		wantContains bool
+	}{
+		// Argo Rollouts are the only custom resources currently supported for autoscaler tags.
+		{
+			name:         "argo rollout",
+			resource:     "rollouts",
+			apiVersion:   "argoproj.io/v1alpha1",
+			kind:         "Rollout",
+			wantContains: true,
+		},
+		{
+			name:         "other custom resource",
+			resource:     "widgets",
+			apiVersion:   "example.com/v1",
+			kind:         "Widget",
+			wantContains: false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			uid := t.Name()
+			t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+
+			collector, err := NewCRCollector(test.resource, test.apiVersion)
+			if !assert.NoError(t, err) {
+				return
+			}
+			runCfg := &collectors.CollectorRunConfig{
+				K8sCollectorRunConfig: collectors.K8sCollectorRunConfig{Tagger: tagger},
+				Config:                orchestratorconfig.NewDefaultOrchestratorConfig(nil),
+				ClusterID:             "test-cluster",
+				MsgGroupRef:           atomic.NewInt32(0),
+			}
+			resource := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": test.apiVersion,
+				"kind":       test.kind,
+				"metadata":   map[string]interface{}{"name": objectName, "namespace": namespace, "uid": uid, "resourceVersion": "1"},
+				"spec":       map[string]interface{}{"replicas": int64(3)},
+			}}
+
+			result, err := collector.Process(runCfg, []runtime.Object{resource})
+			if !assert.NoError(t, err) || !assert.Len(t, result.Result.ManifestMessages, 1) {
+				return
+			}
+			message := result.Result.ManifestMessages[0].(*model.CollectorManifestCR)
+			if !assert.Len(t, message.Manifest.Manifests, 1) {
+				return
+			}
+			tags := message.Manifest.Manifests[0].Tags
+			if test.wantContains {
+				assert.Contains(t, tags, autoscalerTag)
+			} else {
+				assert.NotContains(t, tags, autoscalerTag)
+			}
+		})
 	}
 }
