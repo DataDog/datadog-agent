@@ -130,14 +130,43 @@ if [[ "$SANDBOX" != "0" && "$SANDBOX" != "1" ]]; then
 fi
 
 if [[ "$SUBCMD" == "start" || "$SUBCMD" == "reset-worker" ]]; then
-  if [[ -n "$RUNNER_UID_BASE" ]] && ! [[ "$RUNNER_UID_BASE" =~ ^[1-9][0-9]*$ ]]; then
-    >&2 echo "Error: RUNNER_UID_BASE must be a positive integer >= 1 (got: '$RUNNER_UID_BASE'; UID 0 is rejected)."
-    exit 2
-  fi
-  if [[ -n "$RUNNER_GID" ]] && ! [[ "$RUNNER_GID" =~ ^[0-9]+$ ]]; then
-    >&2 echo "Error: RUNNER_GID must be a non-negative integer (got: '$RUNNER_GID')."
-    exit 2
-  fi
+  python3 - "$SLOTS" "$RUNNER_UID_BASE" "$RUNNER_GID" <<'PY' || exit 2
+import sys
+
+slots_s, uid_base_s, gid_s = sys.argv[1:4]
+MAX_ID = 2147483647
+
+if not (slots_s.isascii() and slots_s.isdigit()):
+    sys.stderr.write(f"Error: --slots must be an integer between 1 and 4 (got: '{slots_s}').\n")
+    sys.exit(2)
+slots = int(slots_s)
+if not (1 <= slots <= 4):
+    sys.stderr.write(f"Error: --slots must be an integer between 1 and 4 (got: '{slots_s}').\n")
+    sys.exit(2)
+
+if uid_base_s:
+    if not (uid_base_s.isascii() and uid_base_s.isdigit()):
+        sys.stderr.write(
+            f"Error: RUNNER_UID_BASE must be a positive integer >= 1 (got: '{uid_base_s}').\n"
+        )
+        sys.exit(2)
+    uid_base = int(uid_base_s)
+    if uid_base < 1 or uid_base + slots - 1 > MAX_ID:
+        sys.stderr.write(
+            f"Error: RUNNER_UID_BASE={uid_base_s} with slots={slots} out of valid range "
+            f"[1..{MAX_ID - slots + 1}] (UID 0 and 32-bit overflow are rejected).\n"
+        )
+        sys.exit(2)
+
+if gid_s:
+    if not (gid_s.isascii() and gid_s.isdigit()):
+        sys.stderr.write(f"Error: RUNNER_GID must be a non-negative integer (got: '{gid_s}').\n")
+        sys.exit(2)
+    gid = int(gid_s)
+    if gid < 0 or gid > MAX_ID:
+        sys.stderr.write(f"Error: RUNNER_GID={gid_s} out of valid range [0..{MAX_ID}].\n")
+        sys.exit(2)
+PY
   if [[ "$MODE" == native-* && "$SANDBOX" == "1" ]]; then
     >&2 echo "Error: --sandbox (SANDBOX=1) is not supported with '$MODE'."
     >&2 echo "Buildbarn's native build directory hardlinks shared CAS cache inodes under one UID, so Seatbelt cannot prevent actions from chmodding/mutating cached inputs."
@@ -370,16 +399,61 @@ work_dir_has_live_processes() {
   return 1
 }
 
+# Read and validate $OWNER_FILE using O_RDONLY | O_NOFOLLOW + fstat.
+# Exit codes:
+#   0 = regular file owned by current UID; prints single-line owner path to stdout
+#   3 = file does not exist (unowned)
+#   1 = error (symlink, non-regular file, foreign UID, unreadable, or empty/corrupt)
+read_verified_owner_file() {
+  python3 - "$1" <<'PY'
+import errno
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except FileNotFoundError:
+    sys.exit(3)
+except OSError as exc:
+    if exc.errno == errno.ELOOP:
+        sys.stderr.write(f"Error: refusing symlinked owner file: {path}\n")
+    else:
+        sys.stderr.write(f"Error: cannot open owner file {path}: {exc}\n")
+    sys.exit(1)
+
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        sys.stderr.write(f"Error: refusing non-regular owner file: {path}\n")
+        sys.exit(1)
+    if st.st_uid != os.getuid():
+        sys.stderr.write(
+            f"Error: owner file {path} is owned by UID {st.st_uid}, expected current UID {os.getuid()}\n"
+        )
+        sys.exit(1)
+    raw = os.read(fd, 8192).decode("utf-8", errors="strict")
+except UnicodeDecodeError as exc:
+    sys.stderr.write(f"Error: corrupt owner file {path}: {exc}\n")
+    sys.exit(1)
+finally:
+    os.close(fd)
+
+lines = [line.strip() for line in raw.splitlines() if line.strip()]
+if len(lines) != 1:
+    sys.stderr.write(f"Error: empty or malformed owner file {path}\n")
+    sys.exit(1)
+print(lines[0])
+PY
+}
+
 acquire_socket_owner() {
   validate_owned_dir "$SOCKET_DIR"
-  if [[ -L "$OWNER_FILE" ]]; then
-    >&2 echo "Error: refusing symlinked owner file: $OWNER_FILE"
-    return 1
-  fi
-  if [[ -f "$OWNER_FILE" ]]; then
-    local owner
-    owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
-    if [[ -n "$owner" && "$owner" != "$WORK_DIR" ]]; then
+  local owner="" rc=0
+  owner=$(read_verified_owner_file "$OWNER_FILE") || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    if [[ "$owner" != "$WORK_DIR" ]]; then
       if work_dir_has_live_processes "$owner"; then
         >&2 echo "Error: $SOCKET_DIR and local Buildbarn ports (8980-8984/9980-9986) are owned by active WORK_DIR: $owner"
         >&2 echo "Stop that stack first: $0 stop --work-dir '$owner'"
@@ -387,6 +461,8 @@ acquire_socket_owner() {
       fi
       echo "Reclaiming stale $SOCKET_DIR ownership from stopped WORK_DIR: $owner"
     fi
+  elif [[ "$rc" -ne 3 ]]; then
+    return 1
   fi
   local tmp_owner="$SOCKET_DIR/.owner.tmp.$$"
   (umask 077 && printf '%s\n' "$WORK_DIR" >"$tmp_owner")
@@ -394,7 +470,12 @@ acquire_socket_owner() {
   ensure_socket_dirs
 }
 
-is_socket_owner() {
+# Check ownership of $SOCKET_DIR / $OWNER_FILE.
+# Exit codes:
+#   0 = owned by $WORK_DIR or unowned (missing)
+#   2 = validly owned by another WORK_DIR (prints that owner path to stdout)
+#   1 = security/integrity error (symlink, foreign UID, non-regular or corrupt .owner)
+check_socket_ownership() {
   if [[ -L "$SOCKET_DIR" ]]; then
     >&2 echo "Error: refusing symlinked socket directory: $SOCKET_DIR"
     return 1
@@ -402,16 +483,18 @@ is_socket_owner() {
   if [[ -e "$SOCKET_DIR" ]]; then
     validate_owned_dir "$SOCKET_DIR" || return 1
   fi
-  if [[ -L "$OWNER_FILE" ]]; then
-    >&2 echo "Error: refusing symlinked owner file: $OWNER_FILE"
+  local owner="" rc=0
+  owner=$(read_verified_owner_file "$OWNER_FILE") || rc=$?
+  if [[ "$rc" -eq 3 ]]; then
+    return 0
+  elif [[ "$rc" -ne 0 ]]; then
     return 1
   fi
-  if [[ ! -f "$OWNER_FILE" ]]; then
+  if [[ "$owner" == "$WORK_DIR" ]]; then
     return 0
   fi
-  local owner
-  owner=$(cat "$OWNER_FILE" 2>/dev/null || true)
-  [[ -z "$owner" || "$owner" == "$WORK_DIR" ]]
+  printf '%s\n' "$owner"
+  return 2
 }
 
 safe_clean_socket_dir() {
@@ -759,6 +842,79 @@ except Exception:
 PY
 }
 
+# Safely create/verify a child directory under $WORK_DIR/worker using dir_fd + O_NOFOLLOW.
+# When uid and gid are provided, applies fchown + fchmod 0700 on the open directory FD (zero TOCTOU).
+prepare_slot_tmp_dir() {
+  python3 - "$1" "$2" "$3" "$4" <<'PY'
+import errno
+import os
+import stat
+import sys
+
+parent, name, uid_s, gid_s = sys.argv[1:5]
+if "/" in name or name in ("", ".", ".."):
+    sys.stderr.write(f"Error: invalid slot directory name: {name!r}\n")
+    sys.exit(1)
+
+os.makedirs(parent, exist_ok=True)
+try:
+    pfd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except OSError as exc:
+    sys.stderr.write(f"Error: refusing unsafe parent directory {parent}: {exc}\n")
+    sys.exit(1)
+
+fd = None
+try:
+    pst = os.fstat(pfd)
+    if not stat.S_ISDIR(pst.st_mode):
+        sys.stderr.write(f"Error: parent {parent} is not a directory\n")
+        sys.exit(1)
+    if pst.st_uid != os.getuid():
+        sys.stderr.write(
+            f"Error: parent directory {parent} is owned by UID {pst.st_uid}, expected {os.getuid()}\n"
+        )
+        sys.exit(1)
+
+    try:
+        os.mkdir(name, 0o700, dir_fd=pfd)
+    except FileExistsError:
+        pass
+
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            sys.stderr.write(f"Error: refusing symlinked slot directory: {os.path.join(parent, name)}\n")
+        else:
+            sys.stderr.write(f"Error: refusing unsafe slot directory {os.path.join(parent, name)}: {exc}\n")
+        sys.exit(1)
+
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode):
+        sys.stderr.write(f"Error: {os.path.join(parent, name)} is not a directory\n")
+        sys.exit(1)
+
+    if uid_s:
+        uid = int(uid_s)
+        gid = int(gid_s)
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, 0o700)
+    else:
+        if st.st_uid != os.getuid():
+            sys.stderr.write(
+                f"Error: slot directory {os.path.join(parent, name)} is owned by UID {st.st_uid}, "
+                f"expected {os.getuid()}\n"
+            )
+            sys.exit(1)
+        if name.startswith("tmp-"):
+            os.fchmod(fd, 0o700)
+finally:
+    if fd is not None:
+        os.close(fd)
+    os.close(pfd)
+PY
+}
+
 start_runners_and_worker() {
   local n i build_dir sock metrics_port uid_val gid_val sb_profile
   n=$(runner_count_for_mode)
@@ -768,9 +924,9 @@ start_runners_and_worker() {
     build_dir="$WORK_DIR/worker/build-$i"
     sock="$RUNNER_SOCKET_DIR/runner-$i.sock"
     metrics_port=$((9990 + i))
-    mkdir -p "$build_dir"
+    prepare_slot_tmp_dir "$WORK_DIR/worker" "build-$i" "" ""
     if [[ "$MODE" == native-* ]]; then
-      mkdir -p "$WORK_DIR/worker/cache-$i"
+      prepare_slot_tmp_dir "$WORK_DIR/worker" "cache-$i" "" ""
     fi
     rm -f "$sock" "$NFS_SOCKET_DIR/nfs-$i.sock"
 
@@ -782,11 +938,7 @@ start_runners_and_worker() {
     fi
 
     local runner_tmp="$WORK_DIR/worker/tmp-$i"
-    mkdir -p "$runner_tmp"
-    if [[ -n "$RUNNER_UID_BASE" ]]; then
-      chown "$uid_val:$gid_val" "$runner_tmp"
-      chmod 700 "$runner_tmp"
-    fi
+    prepare_slot_tmp_dir "$WORK_DIR/worker" "tmp-$i" "$uid_val" "$gid_val"
 
     sb_profile="$RUN_DIR/sandbox-slot-$i.sb"
     local -a runner_cmd=("$BIN_DIR/bb_runner" "$CONFIG_DIR/runner.jsonnet")
@@ -900,14 +1052,14 @@ stop_worker_and_scheduler() {
   stop_pidfile "$RUN_DIR/bb_scheduler.pid"
   rm -f "$RUN_DIR"/sandbox-slot-*.sb "$RUN_DIR"/sandbox-slot-*.sb.tmp.*
   unmount_stale_builds || rc=$?
-  if [[ -L "$SOCKET_DIR" || -L "$OWNER_FILE" ]]; then
-    >&2 echo "Error: refusing symlinked socket dir or owner file during cleanup."
-    return 1
-  fi
-  if is_socket_owner; then
+  local own_rc=0
+  check_socket_ownership >/dev/null || own_rc=$?
+  if [[ "$own_rc" -eq 0 ]]; then
     safe_clean_socket_dir "$RUNNER_SOCKET_DIR" "runner-*.sock" || rc=$?
     safe_clean_socket_dir "$NFS_SOCKET_DIR" "nfs-*.sock" || rc=$?
     safe_clean_socket_dir "$SOCKET_DIR" "runner-*.sock" "nfs-*.sock" || rc=$?
+  elif [[ "$own_rc" -eq 1 ]]; then
+    rc=1
   fi
   return "$rc"
 }
@@ -921,11 +1073,9 @@ _stop_stack_locked() {
   rm -f "$RUN_DIR/state.env"
   rm -f "$AUTH_DIR/authorization" "$AUTH_DIR"/authorization.tmp.*
   unmount_stale_builds || rc=$?
-  if [[ -L "$SOCKET_DIR" || -L "$OWNER_FILE" ]]; then
-    >&2 echo "Error: refusing symlinked socket dir or owner file during stop."
-    return 1
-  fi
-  if is_socket_owner; then
+  local other_owner="" own_rc=0
+  other_owner=$(check_socket_ownership) || own_rc=$?
+  if [[ "$own_rc" -eq 0 ]]; then
     local clean_rc=0
     safe_clean_socket_dir "$RUNNER_SOCKET_DIR" "runner-*.sock" || clean_rc=$?
     safe_clean_socket_dir "$NFS_SOCKET_DIR" "nfs-*.sock" || clean_rc=$?
@@ -936,8 +1086,10 @@ _stop_stack_locked() {
       rm -f "$OWNER_FILE"
       rmdir "$RUNNER_SOCKET_DIR" "$NFS_SOCKET_DIR" 2>/dev/null || true
     fi
+  elif [[ "$own_rc" -eq 2 ]]; then
+    echo "Note: leaving $SOCKET_DIR intact (owned by $other_owner)."
   else
-    echo "Note: leaving $SOCKET_DIR intact (owned by $(cat "$OWNER_FILE" 2>/dev/null || echo unknown))."
+    rc=1
   fi
   if [[ "$rc" -ne 0 ]]; then
     return "$rc"
@@ -1162,17 +1314,27 @@ import sys
     nfs_sock_dir,
     worker_pid_str,
 ) = sys.argv[1:10]
-st_slots = int(st_slots_str or "0")
+MAX_ID = 2147483647
+if not (st_slots_str.isascii() and st_slots_str.isdigit()) or not (1 <= int(st_slots_str) <= 4):
+    sys.stderr.write(f"Error: invalid SLOTS='{st_slots_str}' in state.env.\n")
+    sys.exit(1)
+st_slots = int(st_slots_str)
 worker_pid = int(worker_pid_str)
 failed = 0
 drop_uid = None
 drop_gid = None
 
 if st_uid_base:
-    if not st_uid_base.isdigit() or int(st_uid_base) < 1:
+    if not (st_uid_base.isascii() and st_uid_base.isdigit()):
         sys.stderr.write(f"Error: invalid RUNNER_UID_BASE='{st_uid_base}' in state.env.\n")
         sys.exit(1)
-    if not st_gid or not st_gid.isdigit():
+    uid_base_val = int(st_uid_base)
+    if uid_base_val < 1 or uid_base_val + st_slots - 1 > MAX_ID:
+        sys.stderr.write(
+            f"Error: RUNNER_UID_BASE='{st_uid_base}' with SLOTS={st_slots} out of valid range in state.env.\n"
+        )
+        sys.exit(1)
+    if not st_gid or not (st_gid.isascii() and st_gid.isdigit()) or int(st_gid) > MAX_ID:
         sys.stderr.write(f"Error: missing or invalid effective RUNNER_GID='{st_gid}' in state.env.\n")
         sys.exit(1)
     if os.geteuid() != 0:
@@ -1181,8 +1343,12 @@ if st_uid_base:
             "run verify-isolation as root so action-facing probes can drop to slot-0 credentials.\n"
         )
         sys.exit(1)
-    drop_uid = int(st_uid_base)
+    drop_uid = uid_base_val
     drop_gid = int(st_gid)
+
+# Read the 0600 Seatbelt profile as the launcher so dropped-UID children do not need file read access.
+with open(sb_profile, "r", encoding="utf-8") as _sb_fh:
+    profile_text = _sb_fh.read()
 
 
 def ok(msg: str) -> None:
@@ -1202,7 +1368,7 @@ def run_in_sandbox(code: str, *args: str) -> subprocess.CompletedProcess:
         kwargs["group"] = drop_gid
         kwargs["extra_groups"] = []
     return subprocess.run(
-        ["/usr/bin/sandbox-exec", "-f", sb_profile, sys.executable, "-c", code, *args],
+        ["/usr/bin/sandbox-exec", "-p", profile_text, sys.executable, "-c", code, *args],
         **kwargs,
     )
 
