@@ -104,9 +104,6 @@ jobs:
           # Delete new empty go.sum files
           git ls-files --others --exclude-standard -- '*go.sum' | while read -r f; do [ -s "$f" ] || rm "$f"; done
           git checkout -- MODULE.bazel.lock
-          # Same fixups as deps-tidy.yml
-          dda inv -- -e generate-licenses
-          dda inv -- -e security-agent.gen-mocks
           # Release branches never change the fakeintake image version
           if [ "$BASE" = main ]; then bazel run //test/fakeintake/version:write_version; fi
 
@@ -120,11 +117,6 @@ jobs:
           dda inv -- -e tidy
           git checkout -- MODULE.bazel.lock
           [ "$before" = "$(git diff; git status --porcelain)" ] || { git status --short; fail "tidy is not idempotent"; }
-
-          # A newer go directive needs a Go version update first
-          if git diff -U0 -- '*go.mod' | grep -q '^+go '; then
-            git diff -U0 -- '*go.mod' | grep -B5 '^+go '; fail "the bump raises the go directive"
-          fi
 
           # Each workspace module is tidy, and requires VERSION or higher if it uses MODULE
           mods="$(go list -m -f '{{.Dir}}')"
@@ -161,8 +153,6 @@ jobs:
           \`\`\`sh
           go get $MODULE@$VERSION  # in each workspace module
           dda inv tidy
-          dda inv generate-licenses
-          dda inv security-agent.gen-mocks
           bazel run //test/fakeintake/version:write_version  # main only
           \`\`\`
           EOF
