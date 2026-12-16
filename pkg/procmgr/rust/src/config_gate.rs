@@ -169,6 +169,7 @@ const PRIVATE_ACTION_RUNNER_ENABLED_KEY: &str = "private_action_runner.enabled";
 const PRIVATE_ACTION_RUNNER_SPLIT_ENABLED_KEY: &str = "private_action_runner.split_enabled";
 const PRIVATE_ACTION_RUNNER_SPLIT_ENABLED_ENV: &str = "DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED";
 const FIPS_ENABLED_KEY: &str = "fips.enabled";
+const CONFIGSTREAM_CONSUMER_ENABLED_ENV: &str = "DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED";
 
 /// Single source of truth for gated keys.
 const GATED_KEY_SPECS: &[GatedKeySpec] = &[
@@ -488,7 +489,7 @@ impl GatedKeySpec {
             // the runtime value is module-derived, not the literal YAML/env knob alone.
             return system_probe::derived_enabled(base_path, yaml, os);
         }
-        let fleet_policies = self.fleet_policy_files(base_path, os);
+        let fleet_policies = self.fleet_policy_files(base_path, yaml, os);
         if let Some(enabled) = yaml.resolve_bool_with_policies(base_path, self.key, fleet_policies)
         {
             return enabled;
@@ -509,16 +510,30 @@ impl GatedKeySpec {
     ///
     /// Security Agent merges fleet `datadog.yaml` and then `security-agent.yaml` on top
     /// (`comp/core/config/setup.go`), so `compliance_config.enabled` and `datadog.yaml`
-    /// `runtime_security_config.enabled` gates consult both. Any other
-    /// `runtime_security_config.enabled` gate (such as `system-probe.yaml` or a custom
-    /// system-probe config file) keeps consulting only `system-probe.yaml`.
-    fn fleet_policy_files(&self, base_path: &str, os: HostOs) -> &[&'static str] {
-        match self.kind {
-            GatedKey::ComplianceConfig => SECURITY_AGENT_POLICIES,
-            GatedKey::RuntimeSecurity if config_file_name_matches(base_path, AGENT_POLICY, os) => {
+    /// `runtime_security_config.enabled` gates consult both. When configuration streaming is
+    /// enabled (`comp/core/config/config.go:newConfig`), `setupConfig` is skipped and Security
+    /// Agent inherits the core Agent snapshot (fleet `datadog.yaml` only), so `security-agent.yaml`
+    /// is omitted. Any other `runtime_security_config.enabled` gate (such as `system-probe.yaml`
+    /// or a custom system-probe config file) keeps consulting only `system-probe.yaml`.
+    fn fleet_policy_files(
+        &self,
+        base_path: &str,
+        yaml: &mut YamlCache,
+        os: HostOs,
+    ) -> &[&'static str] {
+        let uses_security_agent_policies = match self.kind {
+            GatedKey::ComplianceConfig => true,
+            GatedKey::RuntimeSecurity => config_file_name_matches(base_path, AGENT_POLICY, os),
+            _ => false,
+        };
+        if uses_security_agent_policies {
+            if configstream_consumer_enabled(base_path, yaml) {
+                std::slice::from_ref(&AGENT_POLICY)
+            } else {
                 SECURITY_AGENT_POLICIES
             }
-            _ => std::slice::from_ref(&self.fleet_policy_file),
+        } else {
+            std::slice::from_ref(&self.fleet_policy_file)
         }
     }
 
@@ -560,6 +575,33 @@ fn config_file_name_matches(base_path: &str, expected: &str, os: HostOs) -> bool
             .next()
             .is_some_and(|name| name.eq_ignore_ascii_case(expected)),
         _ => Path::new(base_path).file_name().and_then(|n| n.to_str()) == Some(expected),
+    }
+}
+
+/// Mirrors `comp/core/configstreamconsumer/impl/bootstrap.go:isEnabled`: checks
+/// `DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED` via `strconv.ParseBool`, falling back
+/// to the nested lowercase `remote_agent.configstream.consumer.enabled` field in
+/// `base_path` as decoded by `go.yaml.in/yaml/v3` into `*bool` (default `false`).
+fn configstream_consumer_enabled(base_path: &str, yaml: &mut YamlCache) -> bool {
+    if let Some(raw) = env_bindings::env_var_value(CONFIGSTREAM_CONSUMER_ENABLED_ENV)
+        && let Some(enabled) = agent_yaml::parse_bool_string(&raw)
+    {
+        return enabled;
+    }
+    let leaf = ["remote_agent", "configstream", "consumer", "enabled"]
+        .iter()
+        .try_fold(yaml.root(base_path), |node, &segment| {
+            node.as_mapping()?.get(Value::String(segment.to_owned()))
+        });
+    match leaf {
+        Some(Value::Bool(enabled)) => *enabled,
+        // `go.yaml.in/yaml/v3` (`decode.go`, `case reflect.Bool`) also accepts YAML 1.1
+        // affirmative strings (even when quoted) for a typed `*bool`, but rejects quoted `"true"`.
+        Some(Value::String(text)) => matches!(
+            text.as_str(),
+            "y" | "Y" | "yes" | "Yes" | "YES" | "on" | "On" | "ON"
+        ),
+        _ => false,
     }
 }
 
@@ -2796,31 +2838,181 @@ process_config:
 
     #[test]
     fn runtime_security_fleet_policy_routing_uses_positive_agent_basename_and_os_rules() {
+        // Pure basename/OS matching on arbitrary paths without touching the host filesystem.
+        assert!(config_file_name_matches(
+            "/etc/datadog-agent/datadog.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(!config_file_name_matches(
+            "/etc/datadog-agent/system-probe.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(!config_file_name_matches(
+            "/etc/datadog-agent/custom-probe.yaml",
+            AGENT_POLICY,
+            HostOs::Linux
+        ));
+        assert!(config_file_name_matches(
+            r"C:\ProgramData\Datadog\Datadog.YAML",
+            AGENT_POLICY,
+            HostOs::Windows
+        ));
+        assert!(!config_file_name_matches(
+            r"C:\ProgramData\Datadog\System-Probe.yaml",
+            AGENT_POLICY,
+            HostOs::Windows
+        ));
+
+        // Hermetic tempdir paths for `fleet_policy_files` (which reads `base_path`).
+        let fx = Gate::new();
         let spec = GATED_KEY_SPECS
             .iter()
             .find(|spec| spec.key == RUNTIME_SECURITY_KEY)
             .expect("runtime security spec");
+        let mut yaml = YamlCache::default();
+
+        let agent = fx.missing(AGENT_POLICY);
+        let sysprobe = fx.missing(SYSPROBE_POLICY);
+        let custom = fx.missing("custom-probe.yaml");
+        let win_agent = fx.missing("Datadog.YAML");
+        let win_sysprobe = fx.missing("System-Probe.yaml");
 
         assert_eq!(
-            spec.fleet_policy_files("/etc/datadog-agent/datadog.yaml", HostOs::Linux),
+            spec.fleet_policy_files(&agent, &mut yaml, HostOs::Linux),
             SECURITY_AGENT_POLICIES
         );
         assert_eq!(
-            spec.fleet_policy_files("/etc/datadog-agent/system-probe.yaml", HostOs::Linux),
+            spec.fleet_policy_files(&sysprobe, &mut yaml, HostOs::Linux),
             &[SYSPROBE_POLICY]
         );
         assert_eq!(
-            spec.fleet_policy_files("/etc/datadog-agent/custom-probe.yaml", HostOs::Linux),
+            spec.fleet_policy_files(&custom, &mut yaml, HostOs::Linux),
             &[SYSPROBE_POLICY]
         );
         assert_eq!(
-            spec.fleet_policy_files(r"C:\ProgramData\Datadog\Datadog.YAML", HostOs::Windows),
+            spec.fleet_policy_files(&win_agent, &mut yaml, HostOs::Windows),
             SECURITY_AGENT_POLICIES
         );
         assert_eq!(
-            spec.fleet_policy_files(r"C:\ProgramData\Datadog\System-Probe.yaml", HostOs::Windows),
+            spec.fleet_policy_files(&win_sysprobe, &mut yaml, HostOs::Windows),
             &[SYSPROBE_POLICY]
         );
+    }
+
+    #[test]
+    fn configstream_active_ignores_security_agent_fleet_policy() {
+        // Streaming enabled in datadog.yaml: compliance stays enabled despite fleet
+        // security-agent.yaml setting it false, while fleet datadog.yaml still applies.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: false\n",
+            );
+            fx.fleet(AGENT_POLICY, "compliance_config:\n  enabled: true\n");
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Runtime security follows the same rule when streaming is enabled.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\nruntime_security_config:\n  enabled: false\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "runtime_security_config:\n  enabled: true\n",
+            );
+            fx.assert_key(&agent, RUNTIME_SECURITY_KEY, false);
+        }
+
+        // Env DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED=true overrides YAML false.
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "true");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: false\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Env DD_REMOTE_AGENT_CONFIGSTREAM_CONSUMER_ENABLED=false overrides YAML true.
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "false");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+
+        // Unparseable env value falls through to YAML (matching strconv.ParseBool).
+        {
+            let fx = Gate::new();
+            fx.env(CONFIGSTREAM_CONSUMER_ENABLED_ENV, "notabool");
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
+
+        // Typed `go.yaml.in/yaml/v3` struct decoding parity:
+        // - Flattened dotted keys and non-lowercase keys are ignored by Go's struct tags.
+        for yaml_body in [
+            "remote_agent.configstream.consumer.enabled: true\ncompliance_config:\n  enabled: true\n",
+            "Remote_Agent:\n  configstream:\n    consumer:\n      enabled: true\ncompliance_config:\n  enabled: true\n",
+            "remote_agent:\n  configstream:\n    consumer:\n      enabled: \"true\"\ncompliance_config:\n  enabled: true\n",
+        ] {
+            let fx = Gate::new();
+            let agent = fx.agent(yaml_body);
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, false);
+        }
+
+        // - Quoted YAML 1.1 affirmative ("yes") is accepted by `go.yaml.in/yaml/v3` for `*bool`.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "remote_agent:\n  configstream:\n    consumer:\n      enabled: \"yes\"\ncompliance_config:\n  enabled: true\n",
+            );
+            fx.fleet(
+                SECURITY_AGENT_POLICY,
+                "compliance_config:\n  enabled: false\n",
+            );
+            fx.assert_key(&agent, COMPLIANCE_CONFIG_KEY, true);
+        }
     }
 
     #[test]
