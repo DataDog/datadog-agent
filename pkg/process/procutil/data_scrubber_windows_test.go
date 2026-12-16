@@ -190,3 +190,10 @@ func TestExtensionParser(t *testing.T) {
 		})
 	}
 }
+
+// /rp hides its value before the kubelet word reads a token such as
+// ManifestUrlRefresh before /rp.
+func TestScrubKubeletWordBeforeWindowsArgument(t *testing.T) {
+	cmdline, _ := NewDefaultDataScrubber().ScrubCommand([]string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "/rp", "1234"})
+	assert.Equal(t, []string{"schtasks", "/change", "/tn", "ManifestUrlRefresh", "********", "********"}, cmdline)
+}

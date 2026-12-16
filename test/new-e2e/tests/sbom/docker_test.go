@@ -7,6 +7,7 @@ package sbom
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,47 @@ func (s *dockerHostSuite) Test00UpAndRunning() {
 	}, 10*time.Minute, 15*time.Second, "SBOM target containers not running")
 }
 
+// TestOpaqueDirectory loads an image whose top layer replaces a package
+// directory of its base layer with an opaque whiteout, and checks that the
+// SBOM of the image lists the packages of the top layer alone.
+func (s *dockerHostSuite) TestOpaqueDirectory() {
+	host := s.Env().RemoteHost
+	// Without native diff, overlay2 writes an opaque whiteout as one whiteout
+	// per entry, which the scan reads in place without the layer's tar-split
+	// metadata, and the test would pass without it.
+	status := host.MustExecute("docker info --format '{{json .DriverStatus}}'")
+	s.Require().Containsf(status, `["Native Overlay Diff","true"]`, "overlay2 driver status: %s", status)
+
+	arch := "amd64"
+	if strings.TrimSpace(host.MustExecute("uname -m")) == "aarch64" {
+		arch = "arm64"
+	}
+	archive := filepath.Join(s.T().TempDir(), "opaque.tar")
+	s.Require().NoError(writeOpaqueImage(archive, opaqueImageName+":1", arch))
+	host.CopyFile(archive, "/tmp/opaque-e2e.tar")
+	// The SBOM check skips an image without a repo digest, which a loaded
+	// image lacks, so the test pushes the image to a registry of its own and
+	// pulls it back.
+	ref := "localhost:5000/" + opaqueImageName + ":1"
+	host.MustExecute("docker rm -f opaque-e2e-registry; docker run -d --name opaque-e2e-registry -p 127.0.0.1:5000:5000 registry:2")
+	defer func() {
+		_, _ = host.Execute("docker rm -f opaque-e2e-registry; docker rmi " + ref)
+	}()
+	host.MustExecute(fmt.Sprintf(`set -e
+		docker load -i /tmp/opaque-e2e.tar
+		docker tag %[1]s:1 %[2]s
+		for i in $(seq 30); do docker push %[2]s && break; sleep 2; done
+		docker rmi %[1]s:1 %[2]s
+		docker pull %[2]s`, opaqueImageName, ref))
+
+	s.EventuallyWithTf(func(c *assert.CollectT) {
+		for _, comps := range imageSBOMs(c, s.Fakeintake, opaqueImageName) {
+			assert.NotNilf(c, findComponent(comps, opaqueKept), "the SBOM of %s lacks %s", opaqueImageName, opaqueKept)
+			assert.Nilf(c, findComponent(comps, opaqueHidden), "the SBOM of %s lists %s, which its top layer hides", opaqueImageName, opaqueHidden)
+		}
+	}, 10*time.Minute, 15*time.Second, "no SBOM of %s that leaves out %s", opaqueImageName, opaqueHidden)
+}
+
 // fallbackPackageDir holds the npm package TestZZZHostSBOMOSFallback plants on
 // the host. A host scan with the languages analyzer lists it, and a scan of the
 // OS packages alone leaves it out.
@@ -165,11 +207,11 @@ func (s *dockerHostSuite) TestZZZHostSBOMOSFallback() {
 
 // TestZZDumpAgentDiagnostics runs after the SBOM tests on the suite's
 // environment (the ZZ prefix sorts it after them, and before
-// TestZZZHostSBOMOSFallback, which changes it) and dumps Docker + Agent SBOM
-// state that otherwise lives only in the flare artifact, not the test trace:
-// the storage driver (the overlay scan requires overlay2) and the Agent's
-// SBOM/trivy logs. It is a debugging aid for the container SBOM assertions
-// and always passes.
+// TestZZUntaggedImageExportSBOM and TestZZZHostSBOMOSFallback, which change
+// it) and dumps Docker + Agent SBOM state that otherwise lives only in the
+// flare artifact, not the test trace: the storage driver (the overlay scan
+// requires overlay2) and the Agent's SBOM/trivy logs. It is a debugging aid
+// for the container SBOM assertions and always passes.
 func (s *dockerHostSuite) TestZZDumpAgentDiagnostics() {
 	host := s.Env().RemoteHost
 	for _, cmd := range []string{

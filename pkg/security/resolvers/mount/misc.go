@@ -74,3 +74,13 @@ func TrimMountRoot(p string, root string) string {
 	}
 	return p
 }
+
+// IsPathConsistentWithMountRoot checks whether a path resolved from the superblock root
+// is within a mount's root (or equal to it).
+func IsPathConsistentWithMountRoot(pathStr, rootStr string) bool {
+	if rootStr == "" || rootStr == "/" || pathStr == "" || pathStr == "/" {
+		return true
+	}
+	absPath := "/" + strings.TrimPrefix(pathStr, "/")
+	return absPath == rootStr || strings.HasPrefix(absPath, rootStr+"/")
+}

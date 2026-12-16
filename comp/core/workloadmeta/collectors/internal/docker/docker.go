@@ -545,7 +545,7 @@ func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEve
 	defer c.handleImagesMut.Unlock()
 
 	switch event.Action {
-	case events.ActionPull, events.ActionTag, events.ActionUnTag, imageEventActionSbom:
+	case events.ActionPull, events.ActionTag, events.ActionUnTag, events.ActionLoad, imageEventActionSbom:
 		imgMetadata, err := c.getImageMetadata(ctx, event.ImageID, bom)
 		if err != nil {
 			return fmt.Errorf("could not get image metadata for image %q: %w", event.ImageID, err)

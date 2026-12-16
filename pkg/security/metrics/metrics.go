@@ -316,6 +316,9 @@ var (
 	// MetricMountResolverPidNsCacheSize is the name of the metric used to report the size of the pid namespace cache
 	// Tags: -
 	MetricMountResolverPidNsCacheSize = newRuntimeMetric(".mount_resolver.pid_ns_cache_size")
+	// MetricMountResolverStaleEvictions is the counter of stale cached mounts evicted during path resolution
+	// Tags: reason
+	MetricMountResolverStaleEvictions = newRuntimeMetric(".mount_resolver.stale_evictions")
 
 	// Activity dump metrics
 
@@ -395,6 +398,27 @@ var (
 	// MetricSBOMResolverEnrichedSBOMForwardDropped is the name of the metric used to report the number of enriched SBOMs dropped instead of being forwarded to the core agent
 	// Tags: -
 	MetricSBOMResolverEnrichedSBOMForwardDropped = newRuntimeMetric(".sbom_resolver.enriched_sbom_forward_dropped")
+
+	// SBOM usage recorder metrics
+
+	// MetricSBOMUsageWorkloads is the name of the metric used to report the count of workloads whose usage is recorded
+	// Tags: -
+	MetricSBOMUsageWorkloads = newRuntimeMetric(".sbom_usage.workloads")
+	// MetricSBOMUsageKeys is the name of the metric used to report the count of the keys of the files that ran, across workloads
+	// Tags: -
+	MetricSBOMUsageKeys = newRuntimeMetric(".sbom_usage.keys")
+	// MetricSBOMUsageTruncatedWorkloads is the name of the metric used to report the count of workloads that reached their bound of keys
+	// Tags: -
+	MetricSBOMUsageTruncatedWorkloads = newRuntimeMetric(".sbom_usage.truncated_workloads")
+	// MetricSBOMUsagePendingRecords is the name of the metric used to report the count of records waiting for the workload and the root mount of their container
+	// Tags: -
+	MetricSBOMUsagePendingRecords = newRuntimeMetric(".sbom_usage.pending_records")
+	// MetricSBOMUsageDroppedOpens is the name of the metric used to report the number of opens of host files dropped at the bound of those waiting to settle
+	// Tags: -
+	MetricSBOMUsageDroppedOpens = newRuntimeMetric(".sbom_usage.dropped_opens")
+	// MetricSBOMUsageDriftedContainers is the name of the metric used to report the count of containers whose package databases changed since the recorder first read them
+	// Tags: -
+	MetricSBOMUsageDriftedContainers = newRuntimeMetric(".sbom_usage.drifted_containers")
 
 	// CGroup resolver metrics
 
@@ -693,9 +717,13 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshHits = newRuntimeMetric(".security_profile_v2.sample_refresh.hits")
 
-	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted)
+	// MetricSecurityProfileV2SampleRefreshMisses counts refresh events where the cookie was not found (LRU evicted,
+	// or an open of the Agent's scanners that profiles skip)
 	// Tags: -
 	MetricSecurityProfileV2SampleRefreshMisses = newRuntimeMetric(".security_profile_v2.sample_refresh.misses")
+	// MetricSecurityProfileV2AgentOpensSkipped counts the open events of the Agent's scanners that profiles skip
+	// Tags: -
+	MetricSecurityProfileV2AgentOpensSkipped = newRuntimeMetric(".security_profile_v2.agent_opens_skipped")
 
 	// Path pattern metrics
 

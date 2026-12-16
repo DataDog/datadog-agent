@@ -373,17 +373,22 @@ constraints shape how a macOS suite must be wired into CI:
 
 - **Dedicated hosts.** `scenarios/aws/ec2/vm.go` allocates a `mac1.metal`
   (amd64) or `mac2.metal` (arm64) dedicated host, which AWS bills with a 24-hour
-  minimum. Keep macOS jobs manual.
+  minimum. Keep macOS jobs manual, except on the nightly deploy pipeline
+  (`.on_deploy`) and, at most, on branches that change the suite itself.
 - **The agent comes from a DMG in the macOS testing bucket.** `host_macos.go`
   installs via the install script with `DD_REPO_URL` pointing at
   `pipeline-<id>-<arch>`, which only exists once `deploy_dmg_testing-a7_<arch>`
-  has run. That job has its own rules, so a macOS e2e job must gate on
-  `.on_deploy` and mark the `needs` optional. Note the arch segment there is
-  `x64`, not the descriptor's `x86_64` — `macosPipelineArch` does the mapping.
+  has run. That job has its own rules, so a macOS e2e job must either gate on
+  `.on_deploy` and mark the `needs` optional, or add its own trigger to the
+  rules of `agent_dmg-<arch>-a7` and `deploy_dmg_testing-a7_<arch>`, as
+  `new-e2e-fleet-config-macos` does with `.on_fleet_config_macos_test_changes`.
+  Note the arch segment there is `x64`, not the descriptor's `x86_64` —
+  `macosPipelineArch` does the mapping.
 
 Existing macOS suites: `tests/agent-platform/tests/macos_install_test.go`
-(installs by hand, `ec2.WithoutAgent()`) and
-`tests/agent-data-plane/preflight-mode` (stock provisioner with agentparams).
+(installs by hand, `ec2.WithoutAgent()`), `tests/fleet/config_macos_test.go`
+(installs by hand) and `tests/agent-data-plane/preflight-mode` (stock
+provisioner with agentparams).
 
 ## Default image registry
 
@@ -426,14 +431,13 @@ set — read through the runner parameter store like any other `E2E_*` value, no
 CI wiring (`.gitlab-ci.yml`): the `.on_e2e_main_release_or_rc` rule — inherited
 by every e2e job through its team rule (`.on_<team>_or_e2e_changes`) — sets
 `E2E_FAKEINTAKE_IMAGE_OVERRIDE` to the PR-built `v<sha>` image on a fakeintake
-*server* change (`.fakeintake_server_paths`). So such a PR runs the **whole**
+*image* change (`.fakeintake_image_paths`). So such a PR runs the **whole**
 e2e suite against the PR's image (including mixed PRs), and no e2e job can miss
 the override. `.needs_new_e2e_template` gains optional needs on `publish_fakeintake`
-(PR `v<sha>`) and `publish_fakeintake_pinned` (main pinned tag) so e2e waits for
+(PR `v<sha>`) and `publish_fakeintake_pinned` (pinned tag) so e2e waits for
 the image to exist. Plain `.on_fakeintake_changes` is for non-consuming
-build/publish/version-check jobs only. See `test/fakeintake/AGENTS.md`
-§ "Image version pinning" for the full workflow (bumping VERSION, the
-strictly-increasing CI check, publish jobs).
+build/publish jobs only. See `test/fakeintake/AGENTS.md`
+§ "Image version pinning" for the full workflow (generating VERSION, publish jobs).
 
 ## Key files
 
