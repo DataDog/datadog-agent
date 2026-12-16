@@ -43,5 +43,7 @@ agent6_build_rc:
     # build-rc clones its worktree from this checkout's origin and pushes the RC tag there, so origin must be GitHub.
     - WORKDIR=$(mktemp -d) && git clone --depth 1 --branch main https://github.com/DataDog/datadog-agent.git "$WORKDIR/datadog-agent" && cd "$WORKDIR/datadog-agent"
     - dda self dep sync -f legacy-tasks
-    # Answers build-rc's "create tags for <version> on the current commit" confirmation.
-    - echo y | dda inv -- -e release.build-rc -r 6.53.x --patch-version
+    # INVOKE_RUN_IN_STREAM='' answers build-rc's "create tags for <version> on the current commit" prompt:
+    # invoke copies stdin into every command it runs, so the piped y would be eaten by the git commands
+    # build-rc runs before prompting; an empty value disables that mirroring.
+    - echo y | INVOKE_RUN_IN_STREAM='' dda inv -- -e release.build-rc -r 6.53.x --patch-version
