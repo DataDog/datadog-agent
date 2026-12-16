@@ -640,7 +640,7 @@ func TestMatcherTestHistogramBase(t *testing.T) {
 	assert.False(t, matcher.TestHistogramBase("custom.partial"))
 
 	// Unnormalized input normalizes before checking.
-	assert.False(t, matcher.TestHistogramBase("custom.histogram"))
+	assert.False(t, matcher.TestHistogramBase("custom.histogram-"))
 	assert.True(t, matcher.TestHistogramBase("custom.blocked-metric"))
 
 	// Shorter than prefix defers to TimeSampler.
