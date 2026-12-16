@@ -2479,8 +2479,8 @@
         },
         {
           "importpath": "go.temporal.io/sdk",
-          "sha256": "d92ce0cacf2820411d3a527ea5ae4b93a24dcd11ef7213d727ee2f1432e26143",
-          "version": "v1.52.0"
+          "sha256": "dea40d360a51e0118c3b1155d66fa4488b88c413752cff98a6c5983ad70769d8",
+          "version": "v1.53.0"
         },
         {
           "importpath": "go.uber.org/atomic",
