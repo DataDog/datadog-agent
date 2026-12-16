@@ -8,9 +8,7 @@
 package runners
 
 import (
-	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
-
-	"context"
+	"net/http"
 	"testing"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
@@ -18,30 +16,57 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/util/sets"
 
+	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	parconfigmock "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config/mock"
 	privatebundles "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles"
+	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
-func TestWorkflowTaskExecutorRejectsAuthoredScriptOnClusterAgent(t *testing.T) {
+func TestWorkflowTaskExecutorRoutesAuthoredScriptOnClusterAgent(t *testing.T) {
 	const (
 		publicBundle = "com.datadoghq.helm"
 		actionName   = "addRepo"
 		executionFQN = "com.datadoghq.authoredscripts.helm.addRepo"
 	)
-	registry, err := privatebundles.NewRegistry(config.New(parconfigmock.New(nil)), privatebundles.RegistryDeps{})
+	rcClient := rcmock.New()
+	registry, err := privatebundles.NewRegistry(config.New(parconfigmock.New(nil)), privatebundles.RegistryDeps{HTTPClient: http.DefaultClient, RCClient: rcClient})
 	require.NoError(t, err)
-	require.NotNil(t, registry.GetBundle(publicBundle))
-	require.Nil(t, registry.GetBundle("com.datadoghq.authoredscripts.helm"))
+	require.Positive(t, rcClient.Subscribers(state.ProductUpdaterCatalogDD))
 
-	executor := &WorkflowTaskExecutor{
-		registry:      registry,
-		config:        newTaskConfig(t, map[string]sets.Set[string]{publicBundle: sets.New(actionName)}, 0),
-		metricsClient: &statsd.NoOpClient{},
-	}
-	task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
-	task.Data.Attributes.ExecutionFQN = executionFQN
+	helmBundle := registry.GetBundle(publicBundle)
+	require.NotNil(t, helmBundle)
+	require.NotNil(t, helmBundle.GetAction("rollbackRelease"))
 
-	output, err := executor.RunTask(context.Background(), &PreparedWorkflowTask{Task: task})
-	require.ErrorContains(t, err, "could not find bundle for com.datadoghq.authoredscripts.helm")
-	assert.Nil(t, output)
+	authoredScriptsBundle := registry.GetBundle("com.datadoghq.authoredscripts")
+	require.NotNil(t, authoredScriptsBundle)
+	assert.Same(t, authoredScriptsBundle, registry.GetBundle("com.datadoghq.authoredscripts.helm"))
+
+	t.Run("routes cross-bundle authored script when public action is allowlisted", func(t *testing.T) {
+		executor := &WorkflowTaskExecutor{
+			registry:      registry,
+			config:        newTaskConfig(t, map[string]sets.Set[string]{publicBundle: sets.New(actionName)}, 0),
+			metricsClient: &statsd.NoOpClient{},
+		}
+		task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
+		task.Data.Attributes.ExecutionFQN = executionFQN
+
+		action, err := executor.getAllowedAction(task)
+		require.NoError(t, err)
+		assert.Same(t, authoredScriptsBundle.GetAction(actionName), action)
+	})
+
+	t.Run("enforces allowlist on public FQN", func(t *testing.T) {
+		executor := &WorkflowTaskExecutor{
+			registry:      registry,
+			config:        newTaskConfig(t, map[string]sets.Set[string]{"com.datadoghq.authoredscripts.helm": sets.New(actionName)}, 0),
+			metricsClient: &statsd.NoOpClient{},
+		}
+		task := newWorkflowTask("task-id", publicBundle, actionName, "job-id")
+		task.Data.Attributes.ExecutionFQN = executionFQN
+
+		action, err := executor.getAllowedAction(task)
+		require.ErrorContains(t, err, "not allowlisted")
+		assert.Nil(t, action)
+	})
 }

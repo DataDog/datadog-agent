@@ -65,7 +65,7 @@ type CollectorTestConfig struct {
 }
 
 // RunCollectorTest is a generic test function that can be used by all collector tests
-func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collectors.Collector) {
+func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector Collector) {
 	typedResources, metadataResources := []runtime.Object{}, append([]runtime.Object{}, config.MetadataResources...)
 	var dynamicResources, crdResources, vpaResources []runtime.Object
 	for _, resource := range config.Resources {
@@ -154,11 +154,9 @@ func RunCollectorTest(t *testing.T, config CollectorTestConfig, collector collec
 	vpaInformerFactory.Start(stopCh)
 
 	// Wait for the informer to sync
-	if k8sCollector, ok := collector.(collectors.K8sCollector); ok {
-		informer := k8sCollector.Informer()
-		require.NotNil(t, informer, "the collector has no informer")
-		cache.WaitForCacheSync(stopCh, informer.HasSynced)
-	}
+	informer, stored := collector.Source().(cache.SharedInformer)
+	require.True(t, stored, "the collector has no informer")
+	cache.WaitForCacheSync(stopCh, informer.HasSynced)
 
 	// Run the collector
 	result, err := collector.Run(runCfg)
