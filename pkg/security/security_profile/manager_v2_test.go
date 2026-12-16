@@ -1407,15 +1407,17 @@ func TestManagerV2_eventCooldownFollowsMerges(t *testing.T) {
 	lastSent, ok := survivor.GetLastAnomalySent()
 	require.True(t, ok, "the cooldown should be recorded on the surviving node")
 	assert.True(t, lastSent.Equal(start))
-	assert.Contains(t, m.cooldownExpiries, cooldownKey{node: survivor, imageTag: "v1"}, "the cooldown expiry should be scheduled on the surviving node")
-	assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: folded, imageTag: "v1"})
+	assert.Contains(t, m.cooldownExpiries[survivor], "v1", "the cooldown expiry should be scheduled on the surviving node")
+	_, tracked := m.cooldownExpiries[folded]
+	assert.False(t, tracked)
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(30*time.Minute)))
 	assert.Len(t, *anomalies, 1, "the merged activity re-seen within the event cooldown shouldn't trigger an anomaly")
 
 	m.expireCooldowns(start.Add(cooldown + time.Minute))
 	assert.False(t, m.sampleCookieMap.Contains(racing.Open.SampleCookie), "the expiry should release the retargeted cookie of the racing event")
-	assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: survivor, imageTag: "v1"})
+	_, tracked = m.cooldownExpiries[survivor]
+	assert.False(t, tracked, "a node without any running cooldown leaves the expiries")
 
 	m.onEventTagsResolved(open("sess-ccc", start.Add(2*time.Hour)))
 	m.onEventTagsResolved(open("sess-aaa", start.Add(2*time.Hour+time.Minute)))
@@ -2758,7 +2760,7 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		m.sampleMaps = map[model.EventType]*ebpf.Map{
 			model.FileOpenEventType: nil,
 		}
-		m.cooldownExpiries = make(map[cooldownKey]*cooldownExpiry)
+		m.cooldownExpiries = make(map[*activity_tree.NodeBase]map[string]*cooldownExpiry)
 		return m, cookieMap
 	}
 
@@ -2821,9 +2823,41 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{from, other}, t0)
 		m.retargetSampleCookies(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{from: &to})
 
-		assert.NotContains(t, m.cooldownExpiries, cooldownKey{node: from})
-		assert.Contains(t, m.cooldownExpiries, cooldownKey{node: &to})
+		_, tracked := m.cooldownExpiries[from]
+		assert.False(t, tracked)
+		assert.Contains(t, m.cooldownExpiries[&to], "")
 		require.Len(t, m.cooldownExpiryHeap, 2)
 		assert.Same(t, other, m.cooldownExpiryHeap[0].node)
+	})
+
+	t.Run("retargets every image tag of a folded node", func(t *testing.T) {
+		m, cookieMap := newManager(t)
+		prof := profile.New()
+		require.Equal(t, uint64(1), prof.ActivityTree.GetOrInsertImageTag("v1"))
+		require.Equal(t, uint64(2), prof.ActivityTree.GetOrInsertImageTag("v2"))
+		from := activity_tree.NewNodeBase()
+		from.AppendImageTagID(1, t0)
+		from.AppendImageTagID(2, t0)
+		from.RecordAnomalySentForImageTag(1, t0)
+		from.RecordAnomalySentForImageTag(2, t0.Add(10*time.Second))
+		to := activity_tree.NewNodeBase()
+		to.AppendImageTagID(1, t0)
+		to.AppendImageTagID(2, t0)
+		to.RecordAnomalySentForImageTag(1, t0)
+		to.RecordAnomalySentForImageTag(2, t0.Add(10*time.Second))
+		other := newNode(t0, 3, cookieMap)
+
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v1", 1, []*activity_tree.NodeBase{&from}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "v2", 2, []*activity_tree.NodeBase{&from}, t0)
+		m.scheduleCooldownExpiry(model.FileOpenEventType, "", 0, []*activity_tree.NodeBase{other}, t0)
+		require.Len(t, m.cooldownExpiries[&from], 2)
+
+		m.retargetCooldownExpiries(prof, map[*activity_tree.NodeBase]*activity_tree.NodeBase{&from: &to})
+
+		_, tracked := m.cooldownExpiries[&from]
+		assert.False(t, tracked, "the folded node leaves the expiries")
+		assert.Len(t, m.cooldownExpiries[&to], 2, "both image tags move to the absorbing node")
+		assert.Contains(t, m.cooldownExpiries[other], "", "the expiry of another node is untouched")
+		assert.Len(t, m.cooldownExpiryHeap, 3)
 	})
 }
