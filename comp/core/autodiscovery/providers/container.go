@@ -259,12 +259,7 @@ func (k *ContainerConfigProvider) generateConfig(e workloadmeta.Entity) ([]integ
 		containerIdentifiers := map[string]struct{}{}
 		containerNames := map[string]struct{}{}
 		for _, podContainer := range entity.GetAllContainers() {
-			// Register container name and identifier for annotation validation even if the container
-			// entity hasn't propagated to workloadmeta to avoid false positives when validating annotations.
-			//
-			// There may be a delay between a pod and container set event. However, we'd like
-			// to ensure that this delay does not affect annotation validation since it'll
-			// likely resolve almost immediately after when the container set WLM event comes through.
+			// A container declared in the pod is a valid annotation target before it has a runtime ID.
 			adIdentifier := podContainer.Name
 			if customADID, found := utils.ExtractCheckIDFromPodAnnotations(entity.Annotations, podContainer.Name); found {
 				adIdentifier = customADID
@@ -272,6 +267,9 @@ func (k *ContainerConfigProvider) generateConfig(e workloadmeta.Entity) ([]integ
 			containerNames[podContainer.Name] = struct{}{}
 			containerIdentifiers[adIdentifier] = struct{}{}
 
+			if podContainer.ID == "" {
+				continue
+			}
 			container, err := k.workloadmetaStore.GetContainer(podContainer.ID)
 			if err != nil {
 				log.Debugf("Pod %q has reference to non-existing container %q", entity.Name, podContainer.ID)

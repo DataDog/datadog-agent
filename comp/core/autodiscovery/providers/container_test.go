@@ -36,8 +36,13 @@ import (
 
 type containerHealthTestStore struct {
 	workloadmeta.Component
-	events chan workloadmeta.EventBundle
-	once   sync.Once
+	events       chan workloadmeta.EventBundle
+	once         sync.Once
+	getContainer func(string) (*workloadmeta.Container, error)
+}
+
+func (s *containerHealthTestStore) GetContainer(id string) (*workloadmeta.Container, error) {
+	return s.getContainer(id)
 }
 
 func (s *containerHealthTestStore) Subscribe(string, workloadmeta.SubscriberPriority, *workloadmeta.Filter) chan workloadmeta.EventBundle {
@@ -193,6 +198,67 @@ func TestContainerHealthResolvesRestoredIssue(t *testing.T) {
 	processContainerHealthTestEvent(t, store, changes, workloadmeta.EventTypeSet, container)
 	assert.Equal(t, "resolve:"+issueID, receiveContainerHealthCall(t, hp.completed))
 	assert.Nil(t, hp.GetIssue(issueID), "a valid entity must clear issues restored before this provider started")
+}
+
+func TestContainerHealthPendingAppContainer(t *testing.T) {
+	cp, store, hp, changes := newContainerHealthTestStream(t, nil, nil)
+	workloads := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+		fx.Provide(func() config.Component { return config.NewMock(t) }),
+		fx.Provide(func() log.Component { return logmock.New(t) }),
+		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+	))
+	workloads.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: "setup-id"},
+		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+	})
+	var lookedUp []string
+	store.getContainer = func(id string) (*workloadmeta.Container, error) {
+		lookedUp = append(lookedUp, id)
+		return workloads.GetContainer(id)
+	}
+
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod-id"},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:      "pod",
+			Namespace: "default",
+			Annotations: map[string]string{
+				"ad.datadoghq.com/app.check.id": "web",
+				"ad.datadoghq.com/web.logs":     `[{"source":"nginx"}]`,
+			},
+		},
+		InitContainers: []workloadmeta.OrchestratorContainer{{Name: "setup", ID: "setup-id"}},
+		Containers:     []workloadmeta.OrchestratorContainer{{Name: "app"}},
+	}
+	issueID := adAnnotationIssueID(buildEntityName(pod))
+
+	got := processContainerHealthTestEvent(t, store, changes, workloadmeta.EventTypeSet, pod)
+	assert.Empty(t, got.Schedule)
+	assert.Equal(t, []string{"setup-id"}, lookedUp)
+	assert.Equal(t, "resolve:"+issueID, receiveContainerHealthCall(t, hp.completed))
+	assert.Empty(t, cp.GetConfigErrors())
+	assert.Nil(t, hp.GetIssue(issueID))
+
+	pod.Annotations["ad.datadoghq.com/wbe.logs"] = `[{"source":"nginx"}]`
+	processContainerHealthTestEvent(t, store, changes, workloadmeta.EventTypeSet, pod)
+	assert.Equal(t, "report:"+issueID, receiveContainerHealthCall(t, hp.completed))
+	issue := hp.GetIssue(issueID)
+	require.NotNil(t, issue)
+	assert.Equal(t, string(types.PodAnnotationSource), issue.Extra.Fields["error_source"].GetStringValue())
+	assert.Contains(t, issue.Extra.Fields["error_message"].GetStringValue(), "wbe doesn't match a container identifier")
+
+	delete(pod.Annotations, "ad.datadoghq.com/wbe.logs")
+	pod.Containers[0].ID = "app-id"
+	workloads.Set(&workloadmeta.Container{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindContainer, ID: pod.Containers[0].ID},
+		Runtime:  workloadmeta.ContainerRuntimeContainerd,
+	})
+	got = processContainerHealthTestEvent(t, store, changes, workloadmeta.EventTypeSet, pod)
+	require.Len(t, got.Schedule, 1)
+	assert.Equal(t, []string{"containerd://app-id"}, got.Schedule[0].ADIdentifiers)
+	assert.Equal(t, "resolve:"+issueID, receiveContainerHealthCall(t, hp.completed))
+	assert.Empty(t, cp.GetConfigErrors())
+	assert.Nil(t, hp.GetIssue(issueID))
 }
 
 func TestProcessEvents(t *testing.T) {
