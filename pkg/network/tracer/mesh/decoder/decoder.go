@@ -58,6 +58,9 @@ type bufferedEvent struct {
 type http1ParserState struct {
 	buf           []byte
 	bodyRemaining int64 // > 0 when skipping remaining fixed Content-Length body across chunks
+	// headNoted: the response being parsed was noted for response-path pairing when
+	// its head arrived, before its chunked body completed.
+	headNoted bool
 }
 
 type streamState struct {
@@ -1247,6 +1250,11 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			wireBody, decodedBody, bodyNeedMore, bodyInvalid := parseChunkedBody(ps.buf[hdrConsumed:])
 			if bodyNeedMore {
 				if len(ps.buf) < maxPendingBodyWaitBytes {
+					// Envoy relays the head before the body completes, so note it now.
+					if q := d.http1InFlight[http1QueueKey{conn: ck, outerStreamID: outerStreamID}]; len(q) > 0 && !ps.headNoted {
+						d.noteResponseLocked(hdr, q[0], statusCode, -1)
+						ps.headNoted = true
+					}
 					return
 				}
 			} else if !bodyInvalid {
@@ -1266,6 +1274,8 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 
 		ps.buf = append(ps.buf[:0], ps.buf[totalConsumed:]...)
 		respBytes := resp.innerHeaderBytes + bodyBytes
+		headNoted := ps.headNoted
+		ps.headNoted = false
 
 		qk := http1QueueKey{conn: ck, outerStreamID: outerStreamID}
 		if q := d.http1InFlight[qk]; len(q) > 0 {
@@ -1277,7 +1287,9 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			}
 			// For an inbound waypoint request this is Envoy answering it downstream.
 			d.waypointL7.retire(req)
-			d.noteResponseLocked(hdr, req, statusCode, resp.contentLength)
+			if !headNoted {
+				d.noteResponseLocked(hdr, req, statusCode, resp.contentLength)
+			}
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.emitL7Locked(req)
@@ -1419,6 +1431,7 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 	}
 	// Fallback pairs still tracked belong to records just flushed or already gone.
 	d.resetFallbackPairsLocked()
+	d.pruneResponsePairingLocked(nowNs)
 
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)

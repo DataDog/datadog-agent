@@ -893,3 +893,157 @@ func TestSidecarLeg1HTTP1PairsWithHTTP2Leg2(t *testing.T) {
 
 	assert.Equal(t, []string{leg1SrcX}, l7Sources(dec.Drain(base+50*ms)))
 }
+
+var (
+	rpResp503Chunked = []byte("HTTP/1.1 503 Service Unavailable\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+	rpWrite503Head   = []byte("HTTP/1.1 503 Service Unavailable\r\ntransfer-encoding: chunked\r\n\r\n")
+	rpLocalReply503  = []byte("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 19\r\n\r\nno healthy upstream")
+	rpResp503NHU     = []byte("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 19\r\n\r\nno healthy upstream")
+)
+
+// X, Y, Z on one worker; A is X's and takes X, B is Y's and takes Y (both picks
+// correct). Z gets a local 503 (overflow), never reaching Leg 2. The upstream 503s are
+// chunked, so their length is unknown and matches anything. Z's local reply is written
+// first: it matches A and B (Z is a candidate of both) and is stored as ambiguous. Z
+// is neither pair's pick, so X's write does not settle with it; X's and Y's writes,
+// the two picks, settle A and B in read order (both confirmed).
+func TestResponsePairingLocalReplyNotInReadOrder(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq)) // X's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // Y's, takes Y
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp503Chunked))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp503Chunked))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+150*us, rpLocalReply503, false)) // local reply
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpWrite503Head, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+250*us, rpWrite503Head, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA], "A (X's) settled on Z")
+	assert.Equal(t, leg1SrcY, src[rpDestB], "B (Y's) settled on X")
+	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
+}
+
+// The same with known lengths: the server sidecar's own local reply ("no healthy
+// upstream", 19 bytes) is relayed for A and B, and the client sidecar answers Z with
+// the identical local reply. Status and length agree; the picks check still keeps
+// Z's write out of the read-order rule.
+func TestResponsePairingIdenticalLocalRepliesNotInReadOrder(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq)) // X's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // Y's, takes Y
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp503NHU))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp503NHU))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+150*us, rpLocalReply503, false))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp503NHU, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+250*us, rpResp503NHU, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA], "A (X's) settled on Z")
+	assert.Equal(t, leg1SrcY, src[rpDestB], "B (Y's) settled on X")
+}
+
+// Residual: both picks correct (A is X's, B is Y's). B's response is read first, then
+// A's, but Y's downstream write is delayed behind X's (Y's socket not writable, or Y
+// shares an H2 downstream connection whose socket is full). The events match a swap
+// with writes in read order (reads A, B; writes Y, X with A on X), the common case
+// the read-order rule exists for, so both picks flip.
+func TestResponsePairingWriteOrderInversionResidual(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq)) // X's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, rpReq)) // Y's, takes Y
+
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA], "residual: A (X's) settled on Y")
+	assert.Equal(t, leg1SrcX, src[rpDestB], "residual: B (Y's) settled on X")
+}
+
+// A chunked response whose body spans two reads is noted when its head is parsed,
+// since Envoy writes the downstream head before the body completes.
+func TestResponsePairingChunkedHeadNoted(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec) // A (Y's) takes X, B (X's) takes Y
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, []byte("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+100*us, []byte("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"), false))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+500*us, []byte("0\r\n\r\n")))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA], "A (Y's) left on X")
+}
+
+// Drain drops an ambiguous write past its window, even if the worker never writes
+// again.
+func TestResponsePairingAmbiguousWritePruned(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+	dec.Drain(base + 10*1000*ms)
+	assert.Empty(t, dec.ambWrites, "ambiguous write retained after its window and the hold")
+}
+
+// Envoy keeps the downstream protocol (the Istio default for an undeclared port). X
+// is an HTTP/1.1 client, Y an h2c client, same (method, host, path). Y's outbound
+// (H2) is dispatched before X's (HTTP/1.1). The same-protocol FIFO goes first, so
+// each pairs with its own client.
+func TestWaypointL7SameProtocolFirst(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	fields := [][2]string{{":method", "GET"}, {":authority", "sb1-server:8080"}, {":path", "/svc"}}
+	leg2H2 := makeTuple("100.64.6.6", 48996, "100.64.1.70", 8080, 200)
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))                                                // HTTP/1.1
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, innerH2HeadersSID(t, true, 1, false, fields...))) // h2c
+	dec.HandleEvent(wpEvent(leg2H2, mesh.DirectionTX, 10, base+2*ms, leg2H2Request(t, 1, fields...))) // Y's
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq))                         // X's
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src["100.64.1.70:8080"], "Y's H2 outbound attributed to X")
+	assert.Equal(t, leg1SrcX, src[rpDestA], "X's HTTP/1 outbound attributed to Y")
+}
+
+// Swapped picks (A is Y's and took X, B is X's and took Y); Z's outbound C gets a 500.
+// Reads A, B (identical 200s), C. Writes X, Z, Y in read order of their own reads.
+// Z's unique write leaves the pending ambiguous write, so Y's write settles the swap
+// with it in read order.
+func TestResponsePairingInterleavedWriteKeepsBatch(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+3*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // X's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionTX, 10, base+5*ms, rpReq)) // Z's, takes Z
+
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2C, mesh.DirectionRX, 10, base+10*ms+50*us, rpResp500))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+250*us, rpResp500, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+}

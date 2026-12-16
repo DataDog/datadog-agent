@@ -26,9 +26,9 @@ import (
 // and its outbound record was a fallback pair with that inbound among its
 // candidates. A write settles a pair only when exactly one read matches and that read
 // is within responsePairWindowNs; a unique match on an older read only marks that
-// read answered. When a write matches the same two separate in-window reads as the
-// write before it, the two are settled in read order, the order Envoy activates the
-// writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
+// read answered. When two writes for the two inbounds the two reads' pairs picked
+// (in either order) both match those two separate in-window reads, they are settled
+// in read order, the order Envoy activates the writes in. Otherwise the request-time pick stays, unconfirmed. Exact-ID pairs are
 // left alone.
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
@@ -72,6 +72,7 @@ type writeMatch struct {
 // ambiguousWrite is a write that matched exactly two in-window reads.
 type ambiguousWrite struct {
 	tsNs    uint64
+	in      *L7Record
 	matches []writeMatch
 }
 
@@ -195,8 +196,8 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 		d.respReads[k] = reads
 	}
 	prev := d.ambWrites[k]
-	delete(d.ambWrites, k)
 	if prev != nil && hdr.TsNs-prev.tsNs > responsePairWindowNs {
+		delete(d.ambWrites, k)
 		prev = nil
 	}
 
@@ -223,33 +224,37 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 	}
 
 	switch {
+	case len(matches) == 0:
+		// A write that answers none of the reads (a local reply) means the writes
+		// are not just the reads' responses: drop the earlier ambiguous write.
+		delete(d.ambWrites, k)
 	case len(matches) == 1:
 		m := matches[0]
 		removeReadResponse(m.rr, m.rec)
 		if m.late {
 			return // answered, but too late to tell it from another read
 		}
+		rest := otherMatch(prev, m.rec)
+		picks := [2]*L7Record{d.pickedRequest(rest), d.pickedRequest(&m)}
 		d.settleMatchLocked(m)
-		// A previous ambiguous write between this read and one other is now settled
-		// by elimination.
-		if prev != nil {
-			var rest []writeMatch
-			for _, pm := range prev.matches {
-				if pm.rec != m.rec {
-					rest = append(rest, pm)
-				}
-			}
-			if len(rest) == 1 {
-				removeReadResponse(rest[0].rr, rest[0].rec)
-				d.settleMatchLocked(rest[0])
-			}
+		// An earlier ambiguous write between this read and one other, for a request
+		// one of the two pairs picked, is now settled by elimination.
+		if rest != nil && prev.in != in && (prev.in == picks[0] || prev.in == picks[1]) {
+			delete(d.ambWrites, k)
+			removeReadResponse(rest.rr, rest.rec)
+			d.settleMatchLocked(*rest)
 		}
 	case len(matches) == 2 && !matches[0].late && !matches[1].late && matches[0].rr != matches[1].rr:
-		if prev == nil || !sameReads(prev.matches, matches) {
-			d.ambWrites[k] = &ambiguousWrite{tsNs: hdr.TsNs, matches: matches}
+		if prev == nil || prev.in == in || !sameReads(prev.matches, matches) || !d.writesArePicks(prev.in, in, matches) {
+			if len(d.ambWrites) >= maxFallbackPairs {
+				d.ambWrites = make(map[pidTid]*ambiguousWrite)
+			}
+			d.ambWrites[k] = &ambiguousWrite{tsNs: hdr.TsNs, in: in, matches: matches}
 			return
 		}
-		// Two writes for the same two reads: settle them in read order.
+		// Two writes for the two picked requests and the same two reads: settle them
+		// in read order.
+		delete(d.ambWrites, k)
 		first, second := matches[0].rec, matches[1].rec
 		for _, pm := range prev.matches {
 			if pm.rec == first {
@@ -264,6 +269,42 @@ func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record,
 			}
 		}
 	}
+}
+
+// otherMatch returns prev's match other than rec, if prev matched exactly rec and
+// one other read response.
+func otherMatch(prev *ambiguousWrite, rec *L7Record) *writeMatch {
+	if prev == nil || len(prev.matches) != 2 {
+		return nil
+	}
+	switch rec {
+	case prev.matches[0].rec:
+		return &prev.matches[1]
+	case prev.matches[1].rec:
+		return &prev.matches[0]
+	}
+	return nil
+}
+
+// pickedRequest returns the inbound request m's outbound pair currently holds.
+func (d *Decoder) pickedRequest(m *writeMatch) *L7Record {
+	if m == nil {
+		return nil
+	}
+	if fp := d.fallbackPairs[m.rec]; fp != nil {
+		return fp.match.entry.req
+	}
+	return nil
+}
+
+// writesArePicks reports whether a and b are, in some order, the inbound requests the
+// two matched pairs currently hold.
+func (d *Decoder) writesArePicks(a, b *L7Record, matches []writeMatch) bool {
+	p0, p1 := d.pickedRequest(&matches[0]), d.pickedRequest(&matches[1])
+	if p0 == nil || p1 == nil {
+		return false
+	}
+	return (a == p0 && b == p1) || (a == p1 && b == p0)
 }
 
 func (d *Decoder) settleMatchLocked(m writeMatch) {
@@ -460,4 +501,22 @@ func (d *Decoder) releaseHeldLocked(rec *L7Record) {
 	d.forgetFallbackPairLocked(rec, fp)
 	d.stats.FallbackPairsUnconfirmed++
 	d.appendL7RecordLocked(*rec)
+}
+
+// pruneResponsePairingLocked drops pending reads and ambiguous writes too old to
+// matter, so workers that stopped writing do not keep them.
+func (d *Decoder) pruneResponsePairingLocked(nowNs uint64) {
+	nowNs = max(nowNs, d.nowNs)
+	for k, reads := range d.respReads {
+		if reads = pruneReads(reads, nowNs); len(reads) == 0 {
+			delete(d.respReads, k)
+		} else {
+			d.respReads[k] = reads
+		}
+	}
+	for k, w := range d.ambWrites {
+		if nowNs > w.tsNs && nowNs-w.tsNs > responsePairWindowNs {
+			delete(d.ambWrites, k)
+		}
+	}
 }
