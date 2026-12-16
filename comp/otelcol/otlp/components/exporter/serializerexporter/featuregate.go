@@ -57,7 +57,8 @@ var nativeOTelHistogramsGate = featuregate.GlobalRegistry().MustRegister(
 )
 
 // metricMetadataGate, when enabled, submits the descriptions and units of OTLP
-// metrics to the Datadog metric metadata API. It needs api::app_key.
+// metrics to the Datadog metric metadata API. It needs an api::app_key with the
+// metrics_read and metrics_metadata_write permissions.
 //
 // Disabled by default (Alpha). Enable via
 //
@@ -65,5 +66,5 @@ var nativeOTelHistogramsGate = featuregate.GlobalRegistry().MustRegister(
 var metricMetadataGate = featuregate.GlobalRegistry().MustRegister(
 	"datadog.serializerexporter.SubmitMetricMetadata",
 	featuregate.StageAlpha,
-	featuregate.WithRegisterDescription("Submit OTLP metric descriptions and units to the Datadog metric metadata API. Needs api::app_key."),
+	featuregate.WithRegisterDescription("Submit OTLP metric descriptions and units to the Datadog metric metadata API. Needs an api::app_key with the metrics_read and metrics_metadata_write permissions."),
 )

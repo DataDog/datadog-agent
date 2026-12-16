@@ -9,6 +9,6 @@
 enhancements:
   - |
     Add feature gate ``datadog.serializerexporter.SubmitMetricMetadata`` to
-    enable reporting units and descriptions of OTLP metrics. Using this feature
-    gate requires setting an application key on ``api::app_key``, which must
-    have the ``metrics_metadata_write`` permission.
+    enable reporting units and descriptions of OTLP metrics. To use this feature
+    gate, you must set ``api::app_key`` to an application key with the
+    ``metrics_read`` and ``metrics_metadata_write`` permissions.
