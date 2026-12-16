@@ -15,15 +15,16 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/DataDog/datadog-agent/comp/healthplatform/issues/internal/logsissue"
+	logsmetrics "github.com/DataDog/datadog-agent/comp/logs-library/metrics"
 )
 
 const (
-	issueName = IssueName
-	issueType = IssueType
-
 	// logs_config.open_files_limit as the scan saw it.
 	contextKeyLimit = "open_files_limit"
 
+	// tailed_files always equals open_files_limit when the issue is raised: a file
+	// goes untailed only once the limit is full. It stays so Extra and the catalog
+	// template state the tailed count outright.
 	contextKeyTailed   = "tailed_files"
 	contextKeyUntailed = "untailed_files"
 
@@ -35,9 +36,6 @@ const (
 
 	// Context is map[string]string, so the breakdown travels as encoded sourceFiles.
 	contextKeySources = "sources"
-
-	// A path pattern is user config and legitimately longer than a name.
-	maxPathLen = 256
 )
 
 // sourceFiles is one source's share of the untailed files. Its JSON tags are the
@@ -75,6 +73,13 @@ func (UntailedFilesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Iss
 		logsissue.HumanizeCount(untailed), logsissue.Pluralize(untailed, "file"),
 		sourceCount, logsissue.Pluralize(sourceCount, "source"),
 	)}
+	if limit <= 0 {
+		sentences = []string{fmt.Sprintf(
+			"logs_config.open_files_limit is %d, so the Agent tails no log files: %s %s from %d %s match your log configurations and none of their logs are collected. A limit of 0 does not mean unlimited.",
+			limit, logsissue.HumanizeCount(matched), logsissue.Pluralize(matched, "file"),
+			sourceCount, logsissue.Pluralize(sourceCount, "source"),
+		)}
+	}
 	if breakdown := describeSources(sources, omitted); breakdown != "" {
 		sentences = append(sentences, breakdown)
 	}
@@ -82,7 +87,7 @@ func (UntailedFilesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Iss
 	// Flat on purpose: Fleet renders scalars as rows and string lists as tags, and
 	// drops lists of objects.
 	extra, err := structpb.NewStruct(map[string]any{
-		"impact":                 impact(untailed, matched, sources),
+		"impact":                 impact(limit, untailed, matched, sources),
 		contextKeyLimit:          limit,
 		contextKeyTailed:         tailed,
 		contextKeyUntailed:       untailed,
@@ -96,10 +101,9 @@ func (UntailedFilesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Iss
 	}
 
 	return &healthplatform.Issue{
-		IssueName: issueName,
-		IssueType: issueType,
-		Title: fmt.Sprintf("Not tailing %s of %s matching log files: logs_config.open_files_limit (%s) reached",
-			logsissue.HumanizeCount(untailed), logsissue.HumanizeCount(matched), logsissue.HumanizeCount(limit)),
+		IssueName: IssueName,
+		IssueType: IssueType,
+		Title:     title(limit, untailed, matched),
 		// One block, no newlines or markdown: `agent diagnose` prints this verbatim
 		// behind a fixed prefix (comp/core/diagnose/format/format.go).
 		Description: strings.Join(sentences, " "),
@@ -115,6 +119,17 @@ func (UntailedFilesIssue) BuildIssue(ctx map[string]string) (*healthplatform.Iss
 	}, nil
 }
 
+// title counts the files left out. A limit of 0 or less tails nothing, which reads
+// as a setting to fix rather than a limit that was reached.
+func title(limit, untailed, matched int64) string {
+	if limit <= 0 {
+		return fmt.Sprintf("Not tailing any of %s matching log files: logs_config.open_files_limit is %d",
+			logsissue.HumanizeCount(matched), limit)
+	}
+	return fmt.Sprintf("Not tailing %s of %s matching log files: logs_config.open_files_limit (%s) reached",
+		logsissue.HumanizeCount(untailed), logsissue.HumanizeCount(matched), logsissue.HumanizeCount(limit))
+}
+
 // decodeSources tolerates a malformed value: totals stay usable, so a failure only
 // degrades the wording. Every consumer reads names through here, so it sanitizes.
 func decodeSources(encoded string) []sourceFiles {
@@ -128,7 +143,7 @@ func decodeSources(encoded string) []sourceFiles {
 	for i := range sources {
 		sources[i].Source = logsissue.SanitizeName(sources[i].Source)
 		sources[i].Service = logsissue.SanitizeName(sources[i].Service)
-		sources[i].Path = logsissue.SanitizeTo(sources[i].Path, maxPathLen)
+		sources[i].Path = logsissue.SanitizeTo(sources[i].Path, logsmetrics.UntailedFilesMaxPathLen)
 	}
 	return sources
 }
@@ -141,7 +156,7 @@ func describeSources(sources []sourceFiles, omitted int64) string {
 	}
 	parts := make([]string, 0, len(sources)+1)
 	for _, s := range sources {
-		parts = append(parts, fmt.Sprintf("%s/%s (%s) %d of %d %s",
+		parts = append(parts, fmt.Sprintf("%s/%s (%s) %d of %d %s not tailed",
 			s.Source, s.Service, s.Path, s.Untailed, s.Matched, logsissue.Pluralize(int64(s.Matched), "file")))
 	}
 	if omitted > 0 {
@@ -151,7 +166,11 @@ func describeSources(sources []sourceFiles, omitted int64) string {
 }
 
 // impact is the one line the View Fix modal shows above the steps.
-func impact(untailed, matched int64, sources []sourceFiles) string {
+func impact(limit, untailed, matched int64, sources []sourceFiles) string {
+	if limit <= 0 {
+		return fmt.Sprintf("logs_config.open_files_limit is %d, so no log files are tailed: not collecting logs from any of %s matching %s.",
+			limit, logsissue.HumanizeCount(matched), logsissue.Pluralize(matched, "file"))
+	}
 	line := fmt.Sprintf("Not collecting logs from %s of %s matching %s",
 		logsissue.HumanizeCount(untailed), logsissue.HumanizeCount(matched), logsissue.Pluralize(matched, "file"))
 	if len(sources) > 0 {

@@ -81,7 +81,7 @@ func TestCheck_CapsBreakdown(t *testing.T) {
 	c := newTestChecker(t, "host-a")
 	logsmetrics.MarkLogsAgentRunning()
 	var sources []logsmetrics.UntailedFilesSource
-	for i := 0; i < maxBreakdownSources+4; i++ {
+	for i := 0; i < 14; i++ {
 		sources = append(sources, logsmetrics.UntailedFilesSource{Source: fmt.Sprintf("source-%02d", i), Matched: 3, Untailed: 1})
 	}
 	logsmetrics.RecordUntailedFiles(10, 10, sources)
@@ -90,7 +90,7 @@ func TestCheck_CapsBreakdown(t *testing.T) {
 	require.NoError(t, err)
 	var got []sourceFiles
 	require.NoError(t, json.Unmarshal([]byte(reports[0].Context[contextKeySources]), &got))
-	assert.Len(t, got, maxBreakdownSources)
+	assert.Len(t, got, 10, "the tracker keeps the 10 sources the issue lists")
 	assert.Equal(t, "4", reports[0].Context[contextKeySourcesOmitted])
 	assert.Equal(t, "14", reports[0].Context[contextKeySourceCount])
 }

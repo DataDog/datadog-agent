@@ -45,7 +45,7 @@ func assertCommon(t *testing.T, issue *healthplatform.Issue) {
 	assert.NotContains(t, issue.Description, "\n")
 	require.NotNil(t, issue.Remediation)
 	assert.Equal(t, remediationSummary, issue.Remediation.Summary)
-	require.Len(t, issue.Remediation.Steps, 5)
+	require.NotEmpty(t, issue.Remediation.Steps)
 	for i, s := range issue.Remediation.Steps {
 		assert.Equal(t, int32(i+1), s.Order)
 	}
@@ -65,11 +65,13 @@ func TestBuildIssue_FullContext(t *testing.T) {
 	assertCommon(t, issue)
 
 	assert.Equal(t, "Not tailing 340 of 840 matching log files: logs_config.open_files_limit (500) reached", issue.Title)
+	require.Len(t, issue.Remediation.Steps, 5)
 	assert.Contains(t, issue.Description, "at most 500 log files at once")
 	assert.Contains(t, issue.Description, "340 files from 2 sources got no tailer")
-	assert.Contains(t, issue.Description, "Most affected: nginx/web (/var/log/nginx/*.log) 300 of 320 files, redis/cache")
+	assert.Contains(t, issue.Description, "Most affected: nginx/web (/var/log/nginx/*.log) 300 of 320 files not tailed, redis/cache")
 	assert.Contains(t, issue.Remediation.Steps[1].Text, "from 500 to at least 840", "840 is within overMatchFactor of the limit")
 	assert.Equal(t, narrowStep, issue.Remediation.Steps[2].Text)
+	assert.Equal(t, "Run the Agent `status` command again. In the Logs Agent section, confirm each wildcard source shows `N files tailed out of N files matching` with both numbers equal, and that the warning `The limit on the maximum number of files in use (N) has been reached` is gone. This issue clears within an hour after the limit was last reached.", issue.Remediation.Steps[4].Text)
 
 	sources := issue.Extra.GetFields()[contextKeySources].GetListValue().GetValues()
 	require.Len(t, sources, 2)
@@ -120,7 +122,10 @@ func TestBuildIssue_SanitizesNames(t *testing.T) {
 	assert.Contains(t, issue.Description, "...")
 }
 
-func TestBuildIssue_EmptyAndMalformedContext(t *testing.T) {
+// Unreachable today: the check reports nothing without a recorded hit, and the
+// context is never stored or replayed. A future empty or malformed context still
+// renders rather than failing.
+func TestBuildIssue_UnreachableEmptyOrMalformedContextStillRenders(t *testing.T) {
 	for name, ctx := range map[string]map[string]string{
 		"nil":       nil,
 		"empty":     {},
@@ -130,10 +135,37 @@ func TestBuildIssue_EmptyAndMalformedContext(t *testing.T) {
 			issue, err := UntailedFilesIssue{}.BuildIssue(ctx)
 			require.NoError(t, err)
 			assertCommon(t, issue)
-			assert.Equal(t, "Not tailing 0 of 0 matching log files: logs_config.open_files_limit (0) reached", issue.Title)
+			assert.Equal(t, "Not tailing any of 0 matching log files: logs_config.open_files_limit is 0", issue.Title)
 			assert.NotContains(t, issue.Description, "Most affected")
 			assert.Contains(t, issue.Remediation.Steps[1].Text, "the number of files you need to tail")
 			assert.Equal(t, "unknown", issue.Extra.GetFields()[contextKeyLastSeenAt].GetStringValue())
 		})
+	}
+}
+
+// open_files_limit: 0 tails nothing (it does not mean unlimited). The issue says
+// so, asks for a real limit, and drops the steps that cannot help when nothing
+// is tailed. It stays a Warning.
+func TestBuildIssue_ZeroLimitTailsNothing(t *testing.T) {
+	ctx := fullContext(t)
+	ctx[contextKeyLimit] = "0"
+	ctx[contextKeyTailed] = "0"
+	ctx[contextKeyUntailed] = "40"
+
+	issue, err := UntailedFilesIssue{}.BuildIssue(ctx)
+	require.NoError(t, err)
+	assertCommon(t, issue)
+	assert.Equal(t, "Not tailing any of 40 matching log files: logs_config.open_files_limit is 0", issue.Title)
+	assert.True(t, strings.HasPrefix(issue.Description, "logs_config.open_files_limit is 0, so the Agent tails no log files: 40 files from 2 sources match"), issue.Description)
+	assert.Contains(t, issue.Description, "A limit of 0 does not mean unlimited.")
+	assert.NotContains(t, issue.Description, "slot frees up")
+	assert.Equal(t, "logs_config.open_files_limit is 0, so no log files are tailed: not collecting logs from any of 40 matching files.",
+		issue.Extra.GetFields()["impact"].GetStringValue())
+	assert.Equal(t, float64(0), issue.Extra.GetFields()[contextKeyLimit].GetNumberValue(), "the catalog branches on open_files_limit <= 0")
+	require.Len(t, issue.Remediation.Steps, 3)
+	assert.Equal(t, "Run the Agent `status` command again. In the Logs Agent section, confirm each wildcard source shows `N files tailed out of N files matching` with both numbers equal, and that the warning `The limit on the maximum number of files in use (N) has been reached` is gone. This issue clears within an hour after the Agent last found files it could not tail.", issue.Remediation.Steps[2].Text)
+	assert.True(t, strings.HasPrefix(issue.Remediation.Steps[1].Text, "Set `logs_config.open_files_limit` (DD_LOGS_CONFIG_OPEN_FILES_LIMIT) to at least 40, or remove it to use the default (500, or 200 on macOS)."))
+	for _, s := range issue.Remediation.Steps {
+		assert.NotContains(t, s.Text, "by_modification_time")
 	}
 }

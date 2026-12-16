@@ -21,9 +21,6 @@ import (
 
 var errLogsAgentNotRunning = errors.New("untailedfiles: logs agent not running")
 
-// maxBreakdownSources caps the sources listed individually; totals cover them all.
-const maxBreakdownSources = 10
-
 type checker struct {
 	hostname hostnameinterface.Component
 }
@@ -32,7 +29,7 @@ func newChecker(hostname hostnameinterface.Component) *checker {
 	return &checker{hostname: hostname}
 }
 
-// Run reports the last scan that hit the open files limit within the last hour,
+// Run reports the last scan that hit the open files limit within the last 30 minutes,
 // as one issue per host.
 func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 	// Error means "state unknown" and leaves the scheduler's active ids alone; nil
@@ -46,9 +43,10 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 		return nil, nil
 	}
 
-	// Already sorted largest first by the tracker.
-	top := make([]sourceFiles, 0, min(len(state.Sources), maxBreakdownSources))
-	for _, s := range state.Sources[:min(len(state.Sources), maxBreakdownSources)] {
+	// Already sorted largest first, and capped at the sources the issue lists, by
+	// the tracker.
+	top := make([]sourceFiles, 0, len(state.Sources))
+	for _, s := range state.Sources {
 		top = append(top, sourceFiles{
 			Source:   s.Source,
 			Service:  s.Service,
@@ -57,7 +55,6 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 			Untailed: s.Untailed,
 		})
 	}
-	omitted := len(state.Sources) - len(top) + state.SourcesOmitted
 	encoded, err := json.Marshal(top)
 	if err != nil {
 		return nil, fmt.Errorf("untailedfiles: encode breakdown: %w", err)
@@ -73,7 +70,7 @@ func (c *checker) Run() ([]runnerdef.IssueReport, error) {
 			contextKeyTailed:         strconv.Itoa(state.Tailed),
 			contextKeyUntailed:       strconv.Itoa(state.Untailed),
 			contextKeySourceCount:    strconv.Itoa(len(state.Sources) + state.SourcesOmitted),
-			contextKeySourcesOmitted: strconv.Itoa(omitted),
+			contextKeySourcesOmitted: strconv.Itoa(state.SourcesOmitted),
 			contextKeyLastSeenAt:     state.LastSeenAt.UTC().Format(time.RFC3339),
 			contextKeySources:        string(encoded),
 		},

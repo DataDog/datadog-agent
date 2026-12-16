@@ -50,7 +50,7 @@ func TestUntailedFilesCleanScanRecordsNothing(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// A clean scan does not clear the state: the hour of hold-down is what stops the
+// A clean scan does not clear the state: the hold-down window is what stops the
 // issue flapping when wildcards hover around the limit.
 func TestUntailedFilesHoldsForTheWindow(t *testing.T) {
 	tr, clk := newTestUntailedFilesTracker()
@@ -63,7 +63,7 @@ func TestUntailedFilesHoldsForTheWindow(t *testing.T) {
 
 	clk.Add(2 * time.Minute)
 	_, ok = tr.current()
-	assert.False(t, ok, "an hour after the last hit, the state ages out")
+	assert.False(t, ok, "30 minutes after the last hit, the state ages out")
 	assert.Nil(t, tr.state)
 }
 
@@ -98,7 +98,8 @@ func TestUntailedFilesBounded(t *testing.T) {
 	assert.Equal(t, 7, got.SourcesOmitted)
 	assert.Equal(t, untailedFilesMaxSources+7, got.Untailed, "totals cover every source, listed or not")
 	assert.Len(t, []rune(got.Sources[0].Source), missedBytesMaxNameLen)
-	assert.Len(t, got.Sources[0].Path, untailedFilesMaxPathLen)
+	assert.Len(t, got.Sources[0].Path, UntailedFilesMaxPathLen)
+	assert.True(t, strings.HasSuffix(got.Sources[0].Path, "..."), "a cut path says so")
 }
 
 // The state handed out is a copy: a later record must not change it.

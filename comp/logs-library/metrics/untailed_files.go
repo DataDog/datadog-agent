@@ -17,12 +17,13 @@ import (
 const (
 	// How long a scan that hit logs_config.open_files_limit keeps the issue open.
 	// Wildcards that hover around the limit hit it on some scans and not others;
-	// holding the last hit for an hour keeps the issue from flapping on every
-	// 15-minute check.
-	untailedFilesWindow = time.Hour
+	// holding the last hit for 30 minutes keeps the issue from flapping on every
+	// 15-minute check. It matches the dropped-logs quiet period.
+	untailedFilesWindow = 30 * time.Minute
 
-	// A path pattern is user config and legitimately longer than a name.
-	untailedFilesMaxPathLen = 256
+	// UntailedFilesMaxPathLen bounds a path pattern, which is user config and
+	// legitimately longer than a name. The issue template bounds to it too.
+	UntailedFilesMaxPathLen = 256
 
 	// Caps the sources held, at the number the issue lists; source and service are
 	// unbounded user text. Totals and the omitted count cover every source.
@@ -142,12 +143,14 @@ func (t *untailedFilesTracker) reset() {
 	t.state = nil
 }
 
-// boundPath caps a path pattern's length, cutting on a rune boundary.
+// boundPath caps a path pattern's length, cutting on a rune boundary and ending a
+// cut path with "...", so the issue shows it was cut.
 func boundPath(path string) string {
-	if utf8.RuneCountInString(path) <= untailedFilesMaxPathLen {
+	const cutMark = "..."
+	if utf8.RuneCountInString(path) <= UntailedFilesMaxPathLen {
 		return path
 	}
-	return string([]rune(path)[:untailedFilesMaxPathLen])
+	return string([]rune(path)[:UntailedFilesMaxPathLen-len(cutMark)]) + cutMark
 }
 
 // Process-wide because runner.HealthCheckFunc takes no arguments.
@@ -161,7 +164,7 @@ func RecordUntailedFiles(limit, tailed int, sources []UntailedFilesSource) {
 }
 
 // CurrentUntailedFiles returns the last scan that left files untailed, and false
-// when no scan did within the last hour.
+// when no scan did within untailedFilesWindow.
 func CurrentUntailedFiles() (UntailedFilesState, bool) {
 	return untailedFiles.current()
 }

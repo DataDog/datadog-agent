@@ -72,8 +72,10 @@ func (m *untailedFilesModule) BuildIssue(context map[string]string) (*healthplat
 }
 
 // BuiltInPeriodicHealthCheck omits Interval to take the scheduler's 15-minute
-// default; the tracker holds a hit for an hour. The logs gate is inside Fn, not
-// here, so a logs-disabled agent still resolves an issue a prior run left.
+// default; the tracker holds a hit for 30 minutes, so an issue resolves up to 15
+// minutes after that, plus up to 15 minutes until the egress tick sends the
+// resolution. The logs gate is inside Fn, not here, so a logs-disabled agent still
+// resolves an issue a prior run left.
 func (m *untailedFilesModule) BuiltInPeriodicHealthCheck() *runnerdef.BuiltInPeriodicHealthCheck {
 	return &runnerdef.BuiltInPeriodicHealthCheck{
 		BuiltInHealthCheck: runnerdef.BuiltInHealthCheck{

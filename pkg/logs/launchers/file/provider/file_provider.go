@@ -88,15 +88,13 @@ type FileProvider struct {
 	shouldLogErrors     bool
 	reachedNumFileLimit bool
 
-	// When a scan last recorded files the limit left out, and the clock it reads,
-	// swapped in tests.
+	// When a scan last built the breakdown of files the limit left out.
 	untailedRecordedAt time.Time
-	now                func() time.Time
 }
 
 // untailedRecordInterval is how often a scan over the open files limit builds the
 // Agent Health breakdown of the files it left out. Scans run every second, while
-// the issue is read every 15 minutes and held for an hour, so once a minute loses
+// the issue is read every 15 minutes and held for 30 minutes, so once a minute loses
 // nothing.
 const untailedRecordInterval = time.Minute
 
@@ -115,7 +113,6 @@ func NewFileProvider(filesLimit int, wildcardSelection WildcardSelectionStrategy
 		selectionMode:       selectionMode,
 		shouldLogErrors:     true,
 		reachedNumFileLimit: false,
-		now:                 time.Now,
 	}
 }
 
@@ -152,8 +149,10 @@ func (w *wildcardFileCounter) setTotal(src *sources.LogSource, total int) {
 // scans under the limit cost one nil check per file. A nil counter counts nothing:
 // scans between two recordings skip the work.
 type untailedFileCounter struct {
-	untailed map[*sources.LogSource]int
-	order    []*sources.LogSource
+	// pastLimit is set once the scan reaches a file past the limit, counted or not.
+	pastLimit bool
+	untailed  map[*sources.LogSource]int
+	order     []*sources.LogSource
 	// keys counts each file once: a file several sources match is listed once per
 	// source, but it is one file left without a tailer, kept under the first source.
 	keys map[string]struct{}
@@ -177,12 +176,23 @@ func (u *untailedFileCounter) add(src *sources.LogSource, scanKey string) {
 	u.untailed[src]++
 }
 
+// recordUntailed records the breakdown u built, and starts the next minute without
+// one whenever the scan reached a file past the limit, even if every such file was
+// ignored: otherwise the ignore filter would run on every scan.
+func (p *FileProvider) recordUntailed(u *untailedFileCounter, tailed int, filesToTail []*tailer.File) {
+	if u == nil || !u.pastLimit {
+		return
+	}
+	u.record(p.filesLimit, tailed, filesToTail)
+	p.untailedRecordedAt = time.Now()
+}
+
 // record hands the scan to the Agent Health tracker, only when the limit left files
-// out, and says whether it did. tailed counts distinct files; a source's matched
-// count is its untailed files plus its tailed ones.
-func (u *untailedFileCounter) record(limit, tailed int, filesToTail []*tailer.File) bool {
+// out. tailed counts distinct files; a source's matched count is its untailed
+// files plus its tailed ones.
+func (u *untailedFileCounter) record(limit, tailed int, filesToTail []*tailer.File) {
 	if u == nil || len(u.untailed) == 0 {
-		return false
+		return
 	}
 	tailedBySource := make(map[*sources.LogSource]int, len(u.untailed))
 	for _, file := range filesToTail {
@@ -203,7 +213,6 @@ func (u *untailedFileCounter) record(limit, tailed int, filesToTail []*tailer.Fi
 		})
 	}
 	metrics.RecordUntailedFiles(limit, tailed, untailed)
-	return true
 }
 
 // addFilesToTailList adds inputFiles to filesToTail until the limit is reached. The limit applies to
@@ -228,10 +237,15 @@ func (p *FileProvider) addFilesToTailList(validatePodContainerID bool, symlinkRe
 			if config.ContainsWildcard(src.Config.Path) {
 				w.incrementTracked(src)
 			}
-		} else if !ShouldIgnore(validatePodContainerID, file, symlinkResolver) {
+		} else if u != nil {
+			// u is nil on the scans that skip the breakdown, which then skip the
+			// filter too.
+			u.pastLimit = true
 			// Same filter as a tailed file, so another container's log file never
 			// counts as left out.
-			u.add(file.Source.UnderlyingSource(), file.GetScanKey())
+			if !ShouldIgnore(validatePodContainerID, file, symlinkResolver) {
+				u.add(file.Source.UnderlyingSource(), file.GetScanKey())
+			}
 		}
 	}
 
@@ -260,7 +274,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 	scanKeys := make(map[string]struct{})
 	wildcardFileCounter := newWildcardFileCounter()
 	var untailedCounter *untailedFileCounter
-	if p.now().Sub(p.untailedRecordedAt) >= untailedRecordInterval {
+	if time.Since(p.untailedRecordedAt) >= untailedRecordInterval {
 		untailedCounter = &untailedFileCounter{}
 	}
 	// Build the /var/log/containers symlink map at most once for the whole scan
@@ -354,9 +368,7 @@ func (p *FileProvider) FilesToTail(ctx context.Context, validatePodContainerID b
 		source.Messages.AddMessage(source.Config.Path, fmt.Sprintf("%d files tailed out of %d files matching", matchCnt.tracked, matchCnt.total))
 	}
 
-	if untailedCounter.record(p.filesLimit, len(scanKeys), filesToTail) {
-		p.untailedRecordedAt = p.now()
-	}
+	p.recordUntailed(untailedCounter, len(scanKeys), filesToTail)
 
 	if !p.reachedNumFileLimit && len(scanKeys) == p.filesLimit {
 		log.Warn("Reached the limit on the maximum number of files in use: ", p.filesLimit)

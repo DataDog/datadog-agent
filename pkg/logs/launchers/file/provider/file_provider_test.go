@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -314,20 +315,21 @@ func (suite *ProviderTestSuite) TestLimitRecordsUntailedFilesOnceAMinute() {
 
 	logSources := suite.newLogSources(suite.testDir + "/*/*.log")
 	provider := NewFileProvider(suite.filesLimit, WildcardUseFileName)
-	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
-	provider.now = func() time.Time { return now }
-	scan := func() bool {
-		metrics.ResetUntailedFilesForTest()
-		provider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
-		_, ok := metrics.CurrentUntailedFiles()
-		return ok
-	}
+	// The provider reads time.Now; the bubble's clock moves only on time.Sleep.
+	synctest.Test(suite.T(), func(t *testing.T) {
+		scan := func() bool {
+			metrics.ResetUntailedFilesForTest()
+			provider.FilesToTail(context.Background(), true, logSources, auditor.NewMockAuditor())
+			_, ok := metrics.CurrentUntailedFiles()
+			return ok
+		}
 
-	suite.True(scan(), "the first scan over the limit records")
-	now = now.Add(untailedRecordInterval - time.Second)
-	suite.False(scan(), "a scan within the minute skips the breakdown")
-	now = now.Add(time.Second)
-	suite.True(scan(), "a minute later it records again")
+		assert.True(t, scan(), "the first scan over the limit records")
+		time.Sleep(untailedRecordInterval - time.Second)
+		assert.False(t, scan(), "a scan within the minute skips the breakdown")
+		time.Sleep(time.Second)
+		assert.True(t, scan(), "a minute later it records again")
+	})
 }
 
 // Global selection ranks every wildcard match together; the count must still land on
@@ -1145,6 +1147,26 @@ func TestUntailedCountSkipsIgnoredFiles(t *testing.T) {
 
 	assert.NotContains(t, untailed.untailed, podSource, "another container's file is ignored, not left out")
 	assert.Equal(t, 1, untailed.untailed[fileSource])
+	assert.True(t, untailed.pastLimit)
+}
+
+// A scan whose only files past the limit are ignored records nothing, but still
+// starts the next minute without a breakdown, so the ignore filter does not run on
+// every scan.
+func TestRecordUntailedThrottlesWhenEveryFileIsIgnored(t *testing.T) {
+	metrics.ResetUntailedFilesForTest()
+	t.Cleanup(metrics.ResetUntailedFilesForTest)
+	p := NewFileProvider(1, WildcardUseFileName)
+
+	p.recordUntailed(&untailedFileCounter{pastLimit: true}, 1, nil)
+
+	_, ok := metrics.CurrentUntailedFiles()
+	assert.False(t, ok, "nothing was left out")
+	assert.False(t, p.untailedRecordedAt.IsZero(), "the next minute skips the breakdown")
+
+	p = NewFileProvider(1, WildcardUseFileName)
+	p.recordUntailed(&untailedFileCounter{}, 0, nil)
+	assert.True(t, p.untailedRecordedAt.IsZero(), "a scan under the limit does not start the minute")
 }
 
 // A file several sources match is one file left without a tailer: it counts once,
