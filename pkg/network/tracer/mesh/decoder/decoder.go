@@ -161,9 +161,12 @@ type Decoder struct {
 
 	// Response-path pairing state; see response_pairing.go.
 	fallbackPairs map[*L7Record]*fallbackPair
-	respReads     map[pidTid]*responseRead
-	held          []heldRecord
-	nowNs         uint64 // timestamp of the event being handled
+	// fallbackByOutID indexes fallback-paired records by outbound x-request-id, so a
+	// retry's confirmation also settles the earlier attempts.
+	fallbackByOutID map[l7IDKey][]*L7Record
+	respReads       map[pidTid][]*responseRead
+	held            []heldRecord
+	nowNs           uint64 // timestamp of the event being handled
 
 	stats Stats
 }
@@ -172,17 +175,18 @@ type Decoder struct {
 func New(cfg Config) *Decoder {
 	cfg.setDefaults()
 	return &Decoder{
-		cfg:           cfg,
-		pending:       make(map[handleKey]*pendingHandle),
-		streams:       make(map[streamKey]*streamState),
-		evictedH2:     make(map[streamKey]struct{}),
-		tunnels:       make(map[tunnelKey]*tunnelState),
-		http1InFlight: make(map[http1QueueKey][]*L7Record),
-		h2L7InFlight:  make(map[h2L7Key]*L7Record),
-		waypointL4:    newWaypointL4Correlator(),
-		waypointL7:    newWaypointL7Correlator(),
-		fallbackPairs: make(map[*L7Record]*fallbackPair),
-		respReads:     make(map[pidTid]*responseRead),
+		cfg:             cfg,
+		pending:         make(map[handleKey]*pendingHandle),
+		streams:         make(map[streamKey]*streamState),
+		evictedH2:       make(map[streamKey]struct{}),
+		tunnels:         make(map[tunnelKey]*tunnelState),
+		http1InFlight:   make(map[http1QueueKey][]*L7Record),
+		h2L7InFlight:    make(map[h2L7Key]*L7Record),
+		waypointL4:      newWaypointL4Correlator(),
+		waypointL7:      newWaypointL7Correlator(),
+		fallbackPairs:   make(map[*L7Record]*fallbackPair),
+		fallbackByOutID: make(map[l7IDKey][]*L7Record),
+		respReads:       make(map[pidTid][]*responseRead),
 	}
 }
 
@@ -555,7 +559,6 @@ func connDstHostPort(ck mesh.ConnKey) string {
 }
 
 func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
-	d.clearResponseReadLocked(hdr)
 	if hdr.ProxyType == mesh.ProxyTypeEnvoy && (hdr.Flags&mesh.FlagPlaintextResponse) != 0 {
 		d.processEnvoyPlaintextLeg1ResponseLocked(ck, hdr, payload)
 		return
@@ -817,7 +820,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 		r := st.leg1Reqs[0]
 		st.leg1Reqs[0] = leg1Request{}
 		st.leg1Reqs = st.leg1Reqs[1:]
-		d.confirmResponseWriteLocked(hdr, connDstHostPort(ck), 0)
+		d.confirmResponseWriteLocked(hdr, r.rec)
 		if d.waypointL7.retire(r.rec) {
 			d.stats.Leg1RequestsRetired++
 		}
@@ -831,9 +834,7 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 				for _, hf := range fields {
 					if hf.Name == ":status" {
 						if !strings.HasPrefix(hf.Value, "1") {
-							if _, ok := st.leg1H2Reqs[streamID]; ok {
-								d.confirmResponseWriteLocked(hdr, connDstHostPort(ck), 0)
-							}
+							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID])
 							d.retireLeg1H2Locked(st, streamID, true)
 						}
 						return
@@ -846,7 +847,11 @@ func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr m
 		})
 		if hdr.Flags&mesh.FlagTruncated != 0 {
 			// The rest of the write was not captured; drop the partial frame so the next
-			// write parses from its first frame.
+			// write parses from its first frame. A response HEADERS block in it went
+			// unseen, so the read it answered must not match a later write.
+			if len(st.leg1RespH2.buf) > 0 {
+				d.dropResponseReadsLocked(hdr)
+			}
 			st.leg1RespH2.buf = st.leg1RespH2.buf[:0]
 		}
 	}
@@ -997,12 +1002,12 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 			RequestBytes:  reqBytes,
 		}
 		if hdr.Dir == mesh.DirectionTX {
-			if origSrc, _, fallback, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-				rec.OriginalSource = origSrc
+			if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = m.entry.originalSource
 				rec.TunnelDestination = connDstHostPort(ck)
 				d.stats.WaypointL7Pairs++
-				if fallback {
-					d.markFallbackPairLocked(rec)
+				if m.fallback {
+					d.markFallbackPairLocked(rec, hdr.Pid, m)
 				}
 			}
 		}
@@ -1013,7 +1018,7 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
 			if !strings.HasPrefix(status, "1") {
-				d.noteResponseLocked(hdr, rec)
+				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1221,7 +1226,7 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 			// this request downstream; 1xx informational headers do not.
 			if !strings.HasPrefix(status, "1") {
 				d.waypointL7.retire(rec)
-				d.noteResponseLocked(hdr, rec)
+				d.noteResponseLocked(hdr, rec, strings.HasPrefix(status, "5"))
 			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
@@ -1238,12 +1243,12 @@ func (d *Decoder) correlateWaypointL7Locked(ts *tunnelState, hdr mesh.EventHeade
 	if ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionRX && ts.rec.OriginalSource != "" {
 		d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, ts.rec.OriginalSource, waypointCorrFallbackMaxAgeNs)
 	} else if ts.rec.Dir == mesh.DirectionTX && hdr.Dir == mesh.DirectionTX && rec.OriginalSource == "" {
-		if origSrc, peerOuterSID, fallback, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-			rec.OriginalSource = origSrc
-			rec.PeerOuterStreamID = peerOuterSID
+		if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+			rec.OriginalSource = m.entry.originalSource
+			rec.PeerOuterStreamID = m.entry.peerOuterStreamID
 			d.stats.WaypointL7Pairs++
-			if fallback {
-				d.markFallbackPairLocked(rec)
+			if m.fallback {
+				d.markFallbackPairLocked(rec, hdr.Pid, m)
 			}
 		}
 	}
@@ -1275,16 +1280,17 @@ func (d *Decoder) completeH2L7Locked(k h2L7Key) {
 // noteResponseLocked handles Envoy reading or writing the final response to rec.
 // Reading the response to an outbound request is noted for response-path pairing;
 // writing the response to a waypoint inbound request confirms that pairing.
-func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record) {
+// serverError marks a 5xx response, which Envoy may retry instead of relaying.
+func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, serverError bool) {
 	if hdr.ProxyType != mesh.ProxyTypeEnvoy || rec.Dir == hdr.Dir {
 		return
 	}
 	if rec.Dir == mesh.DirectionTX {
-		d.noteResponseReadLocked(hdr, rec)
+		d.noteResponseReadLocked(hdr, rec, serverError)
 		return
 	}
 	if rec.OuterStreamID != 0 {
-		d.confirmResponseWriteLocked(hdr, rec.OriginalSource, rec.OuterStreamID)
+		d.confirmResponseWriteLocked(hdr, rec)
 	}
 }
 
@@ -1373,12 +1379,12 @@ func (d *Decoder) feedHTTP1RequestsLocked(ps *http1ParserState, ck mesh.ConnKey,
 			rec.TunnelDestination = ts.rec.TunnelDestination
 			d.correlateWaypointL7Locked(ts, hdr, rec)
 		} else if hdr.ProxyType == mesh.ProxyTypeEnvoy && hdr.Dir == mesh.DirectionTX {
-			if origSrc, _, fallback, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-				rec.OriginalSource = origSrc
+			if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = m.entry.originalSource
 				rec.TunnelDestination = connDstHostPort(ck)
 				d.stats.WaypointL7Pairs++
-				if fallback {
-					d.markFallbackPairLocked(rec)
+				if m.fallback {
+					d.markFallbackPairLocked(rec, hdr.Pid, m)
 				}
 			}
 		}
@@ -1426,6 +1432,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			continue
 		}
 
+		statusCode, _ := http1StatusCode(ps.buf)
 		var bodyBytes uint64
 		totalConsumed := hdrConsumed
 		if resp.chunked {
@@ -1462,7 +1469,7 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			}
 			// For an inbound waypoint request this is Envoy answering it downstream.
 			d.waypointL7.retire(req)
-			d.noteResponseLocked(hdr, req)
+			d.noteResponseLocked(hdr, req, statusCode >= 500)
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
 			d.emitL7Locked(req)
@@ -1603,8 +1610,7 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 		delete(d.h2L7InFlight, k)
 	}
 	// Fallback pairs still tracked belong to records just flushed or already gone.
-	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
-	d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+	d.resetFallbackPairsLocked()
 
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)

@@ -13,13 +13,19 @@ import (
 
 // Response-path pairing confirms or corrects request-time fallback pairs.
 //
-// Envoy relays a response on the worker that read it: it reads the upstream
-// response, then writes the downstream response before it reads anything else.
-// When an outbound request's response is the only thing a worker read, and that
-// worker writes an inbound request's response right after, the two are the same
-// request. Request-side delays (fault injection, ext_authz, cold upstream pools)
+// Envoy relays a response on the worker that read it: after reading an upstream
+// response it writes the downstream response, at the latest on the next event loop
+// iteration. Request-side delays (fault injection, ext_authz, cold upstream pools)
 // reorder dispatch but not this read-then-write step, so it fixes the pairs FIFO
-// swaps when dispatch runs out of order. Exact-ID pairs are left alone.
+// swaps when dispatch runs out of order.
+//
+// Each worker keeps the upstream response reads it has not yet matched to a
+// downstream write, for responsePairWindowNs. A downstream write for an inbound
+// request matches the oldest pending read whose outbound record was a fallback pair
+// with that inbound among its candidates; Envoy activates downstream writes in the
+// order it read the upstream responses. A read that completed several outbound
+// responses absorbs a matching write without correcting anything. Exact-ID pairs are
+// left alone.
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
 	// downstream response write.
@@ -27,8 +33,11 @@ const (
 	// responsePairHoldNs is how long after its response read a fallback-paired record
 	// is held for the downstream write before it is emitted unconfirmed.
 	responsePairHoldNs = uint64(10 * time.Millisecond)
-	// maxFallbackPairs bounds the fallback-paired records tracked at once.
+	// maxFallbackPairs bounds the fallback-paired records tracked at once, and the
+	// workers with pending reads.
 	maxFallbackPairs = 16384
+	// maxPendingReadsPerWorker bounds the unmatched response reads kept per worker.
+	maxPendingReadsPerWorker = 64
 )
 
 type pidTid struct {
@@ -41,13 +50,20 @@ type pidTid struct {
 type responseRead struct {
 	tsNs uint64
 	recs []*L7Record
+	// multi: the read completed more than one response, so none of them is matched.
+	multi bool
+	// serverError: a 5xx response. Envoy may retry it rather than write it
+	// downstream, so it can confirm a pair but never correct one.
+	serverError bool
 }
 
-// fallbackPair tracks an outbound record paired by the tuple fallback until its
+// fallbackPair tracks an outbound record paired by the tuple fallback until a
 // downstream response write confirms or corrects it.
 type fallbackPair struct {
-	respReadNs uint64 // when its response was read; 0 until then
-	held       bool   // emitted by its stream and waiting in d.held
+	pid        uint32
+	match      l7Match // the request-time pick and its candidates
+	respReadNs uint64  // when its response was read; 0 until then
+	held       bool    // emitted by its stream and waiting in d.held
 }
 
 type heldRecord struct {
@@ -55,69 +71,182 @@ type heldRecord struct {
 	deadlineNs uint64
 }
 
-// markFallbackPairLocked records that rec was paired by the tuple fallback.
-func (d *Decoder) markFallbackPairLocked(rec *L7Record) {
-	if len(d.fallbackPairs) >= maxFallbackPairs {
-		d.flushHeldLocked()
-		d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+// forgetFallbackPairLocked stops tracking rec's fallback pair.
+func (d *Decoder) forgetFallbackPairLocked(rec *L7Record, fp *fallbackPair) {
+	delete(d.fallbackPairs, rec)
+	for _, e := range fp.match.cands {
+		e.candRefs--
 	}
-	d.fallbackPairs[rec] = &fallbackPair{}
+	if rec.XRequestID == "" {
+		return
+	}
+	k := l7IDKey{pid: fp.pid, id: rec.XRequestID}
+	l := d.fallbackByOutID[k]
+	for i, r := range l {
+		if r == rec {
+			l = append(l[:i:i], l[i+1:]...)
+			break
+		}
+	}
+	if len(l) == 0 {
+		delete(d.fallbackByOutID, k)
+	} else {
+		d.fallbackByOutID[k] = l
+	}
 }
 
-// clearResponseReadLocked forgets the last response read on a worker: any Envoy read
-// breaks the read-then-write step.
-func (d *Decoder) clearResponseReadLocked(hdr mesh.EventHeader) {
-	if hdr.ProxyType == mesh.ProxyTypeEnvoy && hdr.Dir == mesh.DirectionRX {
-		delete(d.respReads, pidTid{pid: hdr.Pid, tid: hdr.Tid})
+// resetFallbackPairsLocked stops tracking every fallback pair, counting them unconfirmed.
+func (d *Decoder) resetFallbackPairsLocked() {
+	d.stats.FallbackPairsUnconfirmed += uint64(len(d.fallbackPairs))
+	for _, fp := range d.fallbackPairs {
+		for _, e := range fp.match.cands {
+			e.candRefs--
+		}
+	}
+	d.fallbackPairs = make(map[*L7Record]*fallbackPair)
+	d.fallbackByOutID = make(map[l7IDKey][]*L7Record)
+}
+
+// markFallbackPairLocked records that rec was paired by the tuple fallback.
+func (d *Decoder) markFallbackPairLocked(rec *L7Record, pid uint32, m l7Match) {
+	if len(d.fallbackPairs) >= maxFallbackPairs {
+		d.flushHeldLocked()
+		d.resetFallbackPairsLocked()
+	}
+	d.fallbackPairs[rec] = &fallbackPair{pid: pid, match: m}
+	for _, e := range m.cands {
+		e.candRefs++
+	}
+	if rec.XRequestID != "" {
+		k := l7IDKey{pid: pid, id: rec.XRequestID}
+		d.fallbackByOutID[k] = append(d.fallbackByOutID[k], rec)
 	}
 }
 
 // noteResponseReadLocked records that the read in hdr carried the response to the
 // outbound request rec.
-func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record) {
-	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
-	rr := d.respReads[k]
-	if rr == nil || rr.tsNs != hdr.TsNs {
-		if len(d.respReads) >= maxFallbackPairs {
-			d.respReads = make(map[pidTid]*responseRead)
-		}
-		rr = &responseRead{tsNs: hdr.TsNs}
-		d.respReads[k] = rr
-	}
-	rr.recs = append(rr.recs, rec)
+func (d *Decoder) noteResponseReadLocked(hdr mesh.EventHeader, rec *L7Record, serverError bool) {
 	if fp := d.fallbackPairs[rec]; fp != nil && fp.respReadNs == 0 {
 		fp.respReadNs = hdr.TsNs
 	}
+	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
+	reads := pruneReads(d.respReads[k], hdr.TsNs)
+	if n := len(reads); n > 0 && reads[n-1].tsNs == hdr.TsNs {
+		reads[n-1].recs = append(reads[n-1].recs, rec)
+		reads[n-1].multi = true
+		d.respReads[k] = reads
+		return
+	}
+	if len(reads) >= maxPendingReadsPerWorker {
+		reads[0] = nil
+		reads = reads[1:]
+	}
+	if _, ok := d.respReads[k]; !ok && len(d.respReads) >= maxFallbackPairs {
+		d.respReads = make(map[pidTid][]*responseRead)
+	}
+	d.respReads[k] = append(reads, &responseRead{tsNs: hdr.TsNs, recs: []*L7Record{rec}, serverError: serverError})
 }
 
-// confirmResponseWriteLocked handles Envoy writing the final response to an inbound
-// request from source (inner stream peerOuterSID for a waypoint, 0 for sidecar Leg 1).
-// If the worker's last read carried exactly one outbound response, within the window,
-// that outbound request is this one.
-func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, source string, peerOuterSID uint32) {
+// pruneReads drops reads too old for a write at nowNs to match.
+func pruneReads(reads []*responseRead, nowNs uint64) []*responseRead {
+	i := 0
+	for i < len(reads) && nowNs > reads[i].tsNs && nowNs-reads[i].tsNs > responsePairWindowNs {
+		reads[i] = nil
+		i++
+	}
+	return reads[i:]
+}
+
+// dropResponseReadsLocked forgets the pending reads of a worker whose downstream
+// write could not be parsed: a later write must not match a read this one answered.
+func (d *Decoder) dropResponseReadsLocked(hdr mesh.EventHeader) {
+	delete(d.respReads, pidTid{pid: hdr.Pid, tid: hdr.Tid})
+}
+
+// confirmResponseWriteLocked handles Envoy writing the final response to the inbound
+// request in (a waypoint inner request or a sidecar Leg 1 request).
+func (d *Decoder) confirmResponseWriteLocked(hdr mesh.EventHeader, in *L7Record) {
+	if in == nil {
+		return
+	}
 	k := pidTid{pid: hdr.Pid, tid: hdr.Tid}
-	rr := d.respReads[k]
-	if rr == nil {
-		return
+	reads := pruneReads(d.respReads[k], hdr.TsNs)
+	defer func() {
+		if len(reads) == 0 {
+			delete(d.respReads, k)
+		} else {
+			d.respReads[k] = reads
+		}
+	}()
+	for ri, rr := range reads {
+		for i, rec := range rr.recs {
+			fp := d.fallbackPairs[rec]
+			if fp == nil {
+				continue
+			}
+			e := candidateFor(fp.match.cands, in)
+			if e == nil {
+				continue
+			}
+			if e.exact {
+				return // in was paired by an exact ID with another outbound
+			}
+			if rr.multi {
+				// Several responses in one read: which one this write answers is a guess.
+				rr.recs = append(rr.recs[:i:i], rr.recs[i+1:]...)
+				return
+			}
+			if rr.serverError && e != fp.match.entry {
+				continue // likely retried, not written: look for the read this write answers
+			}
+			reads = append(reads[:ri:ri], reads[ri+1:]...)
+			d.applyResponsePairLocked(rec, fp, e)
+			return
+		}
 	}
-	delete(d.respReads, k)
-	if len(rr.recs) != 1 || source == "" || hdr.TsNs < rr.tsNs || hdr.TsNs-rr.tsNs > responsePairWindowNs {
-		return
+}
+
+func candidateFor(cands []*l7InEntry, in *L7Record) *l7InEntry {
+	for _, e := range cands {
+		if e.req == in {
+			return e
+		}
 	}
-	rec := rr.recs[0]
-	fp, ok := d.fallbackPairs[rec]
-	if !ok {
-		return // exact-ID or unpaired
+	return nil
+}
+
+// applyResponsePairLocked settles rec's fallback pair on inbound entry e, together
+// with the still-tracked records of earlier attempts of the same outbound request
+// (same x-request-id), which a retry's response write settles too.
+func (d *Decoder) applyResponsePairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
+	if rec.XRequestID != "" {
+		attempts := append([]*L7Record(nil), d.fallbackByOutID[l7IDKey{pid: fp.pid, id: rec.XRequestID}]...)
+		for _, r := range attempts {
+			if afp := d.fallbackPairs[r]; r != rec && afp != nil {
+				d.settleFallbackPairLocked(r, afp, e)
+			}
+		}
 	}
-	delete(d.fallbackPairs, rec)
-	if rec.OriginalSource == source {
+	d.settleFallbackPairLocked(rec, fp, e)
+	d.waypointL7.rebindOut(fp.pid, rec.XRequestID, e)
+}
+
+func (d *Decoder) settleFallbackPairLocked(rec *L7Record, fp *fallbackPair, e *l7InEntry) {
+	d.forgetFallbackPairLocked(rec, fp)
+	if e == fp.match.entry {
 		d.stats.FallbackPairsConfirmed++
 	} else {
-		rec.OriginalSource = source
-		if peerOuterSID != 0 {
-			rec.PeerOuterStreamID = peerOuterSID
+		rec.OriginalSource = e.originalSource
+		if e.peerOuterStreamID != 0 {
+			rec.PeerOuterStreamID = e.peerOuterStreamID
 		}
 		d.stats.FallbackPairsCorrected++
+		// The entry the fallback took belongs to another outbound. Unless a pending
+		// fallback pair could still turn out to be that outbound, it has not been
+		// dispatched yet, so give the entry back.
+		if fp.match.entry.candRefs == 0 {
+			d.waypointL7.release(fp.match.entry, rec)
+		}
 	}
 	if fp.held {
 		d.appendL7RecordLocked(*rec)
@@ -134,7 +263,7 @@ func (d *Decoder) emitL7Locked(rec *L7Record) {
 	}
 	if fp.respReadNs == 0 || fp.respReadNs+responsePairHoldNs < d.nowNs {
 		// No response read, or its write is overdue: nothing can confirm it any more.
-		delete(d.fallbackPairs, rec)
+		d.forgetFallbackPairLocked(rec, fp)
 		d.stats.FallbackPairsUnconfirmed++
 		d.appendL7RecordLocked(*rec)
 		return
@@ -167,7 +296,7 @@ func (d *Decoder) releaseHeldLocked(rec *L7Record) {
 	if !ok || !fp.held {
 		return // already confirmed and emitted
 	}
-	delete(d.fallbackPairs, rec)
+	d.forgetFallbackPairLocked(rec, fp)
 	d.stats.FallbackPairsUnconfirmed++
 	d.appendL7RecordLocked(*rec)
 }

@@ -119,20 +119,248 @@ func TestResponsePairingRequiresSameTID(t *testing.T) {
 	assert.Zero(t, st.FallbackPairsConfirmed)
 }
 
-// Another read on the worker between the response read and the Leg 1 write breaks
-// the read-then-write step.
-func TestResponsePairingInterveningReadSkips(t *testing.T) {
+// The response body arriving in a second read does not cancel the confirmation.
+func TestResponsePairingBodyInSecondRead(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n")))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+50*us, []byte("OK")))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+
+	assert.Equal(t, leg1SrcY, sourcesByDest(dec.Drain(base + 50*ms))[rpDestA])
+	assert.Equal(t, uint64(1), dec.Stats().FallbackPairsCorrected)
+}
+
+// Envoy can read two upstream responses before it writes either downstream
+// response. Each write matches the oldest read it can answer.
+func TestResponsePairingDeferredWrites(t *testing.T) {
 	dec := New(DefaultConfig())
 	base := rpBaseTsNs
 	leg1OutOfOrder(dec)
 
 	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
-	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+10*ms+100*us, rpReq))
-	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+100*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+400*us, rpResp, false))
 
 	src := sourcesByDest(dec.Drain(base + 50*ms))
-	assert.Equal(t, leg1SrcX, src[rpDestA])
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.FallbackPairsCorrected)
+	assert.Zero(t, st.FallbackPairsUnconfirmed)
+}
+
+// A downstream write for a request that could not have been the outbound's (here a
+// timer-fired local reply on another path) does not touch the pair, and the right
+// write still confirms it.
+func TestResponsePairingWriteMustBeCandidate(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	other := []byte("GET /other HTTP/1.1\r\nHost: sb1-server:8080\r\n\r\n")
+	dec.HandleEvent(leg1Event(leg1Y, 10, base, other))
+	dec.HandleEvent(leg1Event(leg1X, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+100*us, []byte("HTTP/1.1 504 Gateway Timeout\r\n\r\n"), false))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+200*us, rpResp, false))
+
+	assert.Equal(t, leg1SrcX, sourcesByDest(dec.Drain(base + 50*ms))[rpDestA])
+	st := dec.Stats()
+	assert.Zero(t, st.FallbackPairsCorrected)
+	assert.Equal(t, uint64(1), st.FallbackPairsConfirmed)
+}
+
+// A waypoint write that carries responses for two inbound streams settles both
+// outbound pairs.
+func TestResponsePairingWaypointBatchedWrite(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+	resp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base+1*ms,
+		hboneFrames(t, false, 5, "172.20.24.198:8080", fwdAllow, req)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8080", "", req)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+5*ms,
+		hboneFrames(t, false, 9, "100.64.131.20:8080", "", req)))
+
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionRX, 10, base+10*ms, hboneFrames(t, false, 7, "", "", resp)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionRX, 10, base+10*ms+100*us, hboneFrames(t, false, 9, "", "", resp)))
+	batch := append(hboneFrames(t, false, 5, "", "", resp), hboneFrames(t, false, 3, "", "", resp)...)
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, base+10*ms+300*us, batch))
+
+	res := dec.Drain(base + 50*ms)
+	assert.Equal(t, "100.64.69.20:40000", pairedOutboundSource(t, res, 7))
+	assert.Equal(t, "100.64.69.10:40000", pairedOutboundSource(t, res, 9))
+	assert.Equal(t, uint64(2), dec.Stats().FallbackPairsCorrected)
+}
+
+func leg2WithID(id string) []byte {
+	return []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\nX-Request-Id: " + id + "\r\n\r\n")
+}
+
+// A correction carries over to a later retry of the same outbound request.
+func TestResponsePairingCorrectionCarriesToRetry(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r1")))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+5*ms, leg2WithID("r2")))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+
+	// A retry of r1 (say after a reset upstream) on a fresh connection.
+	retry := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+	dec.HandleEvent(wpEvent(retry, mesh.DirectionTX, 10, base+30*ms, leg2WithID("r1")))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcY, src["100.64.1.70:8080"], "retry follows the corrected pair")
+}
+
+// A retry of a fallback pair is itself a fallback pair, so its response can still
+// correct it.
+func TestResponsePairingRetryOfFallbackIsChecked(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r1")))
+	// r1 gets a 503 and Envoy retries without writing downstream.
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, []byte("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")))
+	retry := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+	dec.HandleEvent(wpEvent(retry, mesh.DirectionTX, 10, base+35*ms, leg2WithID("r1")))
+	dec.HandleEvent(wpEvent(retry, mesh.DirectionRX, 10, base+40*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+40*ms+200*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcY, src["100.64.1.70:8080"])
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.FallbackPairsCorrected)
+	assert.Equal(t, uint64(1), st.FallbackPairsUnconfirmed, "the first attempt was emitted before its retry was answered")
+}
+
+// When a correction shows the fallback took another client's inbound, that inbound
+// is released, so its own (still undispatched) outbound pairs with it.
+func TestResponsePairingCorrectionReleasesEntry(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+80*ms, rpReq)) // X's, cold pool
+
+	src := sourcesByDest(dec.Drain(base + 100*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+}
+
+// A Leg 1 HTTP/2 response write whose HEADERS block was cut off answers a read the
+// decoder cannot see; that read must not match a later write.
+func TestResponsePairingTruncatedLeg1H2DropsReads(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	fields := [][2]string{{":method", "GET"}, {":authority", "sb1-server:8079"}, {":path", "/a"}}
+	leg2 := makeTuple("100.64.6.6", 48990, "100.64.1.68", 8079, 200)
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, innerH2HeadersSID(t, true, 1, false, fields...)))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, innerH2HeadersSID(t, true, 1, false, fields...)))
+	dec.HandleEvent(wpEvent(leg2, mesh.DirectionTX, 10, base+2*ms, leg2H2Request(t, 1, fields...))) // X's
+	dec.HandleEvent(wpEvent(leg2, mesh.DirectionRX, 10, base+10*ms, innerH2HeadersSID(t, false, 1, false, [2]string{":status", "200"})))
+	full := innerH2HeadersSID(t, false, 1, false, [2]string{":status", "200"},
+		[2]string{"content-type", "application/grpc"}, [2]string{"x-envoy-upstream-service-time", "7"})
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+100*us, full[:len(full)-4], true))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, innerH2HeadersSID(t, false, 1, true, [2]string{":status", "503"}), false))
+
+	assert.Equal(t, []string{leg1SrcX}, l7Sources(dec.Drain(base+50*ms)))
 	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
+}
+
+// Out-of-order dispatch on Leg 1 HTTP/2 is corrected by the final response HEADERS.
+func TestResponsePairingLeg1H2Corrects(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	fields := [][2]string{{":method", "GET"}, {":authority", "sb1-server:8079"}, {":path", "/a"}}
+	leg2A := makeTuple("100.64.6.6", 48990, "100.64.1.68", 8079, 200)
+	leg2B := makeTuple("100.64.6.6", 48992, "100.64.1.69", 8079, 200)
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, innerH2HeadersSID(t, true, 1, false, fields...)))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, innerH2HeadersSID(t, true, 1, false, fields...)))
+	dec.HandleEvent(wpEvent(leg2A, mesh.DirectionTX, 10, base+2*ms, leg2H2Request(t, 1, fields...))) // Y's
+	dec.HandleEvent(wpEvent(leg2B, mesh.DirectionTX, 10, base+5*ms, leg2H2Request(t, 1, fields...))) // X's
+	status := func() []byte { return innerH2HeadersSID(t, false, 1, true, [2]string{":status", "200"}) }
+	dec.HandleEvent(wpEvent(leg2A, mesh.DirectionRX, 10, base+10*ms, status()))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, status(), false))
+	dec.HandleEvent(wpEvent(leg2B, mesh.DirectionRX, 10, base+20*ms, status()))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+20*ms+200*us, status(), false))
+
+	src := sourcesByDest(dec.Drain(base + 50*ms))
+	assert.Equal(t, leg1SrcY, src["100.64.1.68:8079"])
+	assert.Equal(t, leg1SrcX, src["100.64.1.69:8079"])
+	assert.Equal(t, uint64(2), dec.Stats().FallbackPairsCorrected)
+}
+
+// A read that completes several outbound responses cannot tell which downstream
+// write answers which, so it corrects nothing.
+func TestResponsePairingMultiResponseReadSkips(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+5*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, append(append([]byte(nil), rpResp...), rpResp...)))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+300*us, rpResp, false))
+
+	assert.Equal(t, []string{leg1SrcX, leg1SrcY}, l7Sources(dec.Drain(base+50*ms)))
+	st := dec.Stats()
+	assert.Zero(t, st.FallbackPairsCorrected)
+	assert.Zero(t, st.FallbackPairsConfirmed)
+	assert.Equal(t, uint64(2), st.FallbackPairsUnconfirmed)
+}
+
+// A held record shows in Snapshot once and is drained once, unconfirmed.
+func TestResponsePairingHeldInSnapshotAndDrain(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+5*ms, rpResp))
+
+	snap := dec.Snapshot()
+	require.Len(t, snap.L7Records, 1)
+	assert.Equal(t, rpDestA, snap.L7Records[0].TunnelDestination)
+
+	res := dec.Drain(base + 6*ms)
+	require.Len(t, res.L7Records, 1)
+	assert.Equal(t, leg1SrcX, res.L7Records[0].OriginalSource)
+	assert.Equal(t, uint64(1), dec.Stats().FallbackPairsUnconfirmed)
+
+	// A late write after the drain changes nothing and emits nothing twice.
+	dec.HandleEvent(leg1Response(leg1X, 10, base+5*ms+200*us, rpResp, false))
+	assert.Empty(t, dec.Drain(base+20*ms).L7Records)
+	assert.Empty(t, dec.Snapshot().L7Records)
+	assert.Zero(t, dec.Stats().FallbackPairsConfirmed)
+}
+
+// Dropping tracked pairs at the cap counts them as unconfirmed.
+func TestResponsePairingCapCountsUnconfirmed(t *testing.T) {
+	dec := New(DefaultConfig())
+	for i := 0; i <= maxFallbackPairs; i++ {
+		dec.markFallbackPairLocked(&L7Record{}, 1, l7Match{fallback: true})
+	}
+	assert.Equal(t, uint64(maxFallbackPairs), dec.Stats().FallbackPairsUnconfirmed)
+	assert.Len(t, dec.fallbackPairs, 1)
 }
 
 // A Leg 1 write later than the window does not count.
@@ -199,4 +427,180 @@ func TestResponsePairingLeavesExactIDPairs(t *testing.T) {
 	st := dec.Stats()
 	assert.Zero(t, st.FallbackPairsCorrected)
 	assert.Zero(t, st.FallbackPairsConfirmed)
+}
+
+// Two correct in-order fallback pairs (A->X, B->Y). Envoy reads both Leg 2 responses
+// in one loop iteration (two reads), then flushes the deferred Leg 1 writes in order.
+// The first Leg 1 write must not re-attribute B to X.
+func TestResponsePairingDeferredWritesKeepCorrectPairs(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, rpReq))
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+50*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+100*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+150*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 50*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA])
+	assert.Equal(t, leg1SrcY, src[rpDestB], "correct request-time pair was overwritten")
+	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
+}
+
+// A timer-driven local reply (fault delay then abort) to Y is flushed in the same
+// iteration as A's response read; A's correct pair must not move to Y.
+func TestResponsePairingTimerLocalReplyDoesNotSteal(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+1*ms, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+2*ms, rpReq)) // delayed by fault filter, never dispatched
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+152*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+152*ms+50*us, []byte("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 18\r\n\r\nfault filter abort"), false))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+152*ms+80*us, rpResp, false))
+
+	assert.Equal(t, leg1SrcX, sourcesByDest(dec.Drain(base + 300*ms))[rpDestA])
+}
+
+// Waypoint: two separate inner-response reads on the outbound HBONE connection, then
+// one write into the inbound tunnel carrying both inner responses (H2 output batching).
+func TestResponsePairingWaypointBatchedWriteKeepsCorrectPairs(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	req := []byte("GET /echo HTTP/1.1\r\nHost: sb2-server:8080\r\n\r\n")
+	resp := []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base,
+		hboneFrames(t, true, 3, "172.20.24.198:8080", fwdDenied, req)))
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionRX, 10, base+1*ms,
+		hboneFrames(t, false, 5, "172.20.24.198:8080", fwdAllow, req)))
+	// FIFO: 7 -> 3, 9 -> 5. Treat these as the truth.
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+2*ms,
+		hboneFrames(t, true, 7, "100.64.131.20:8080", "", req)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionTX, 10, base+3*ms,
+		hboneFrames(t, false, 9, "100.64.131.20:8080", "", req)))
+
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionRX, 10, base+10*ms, hboneFrames(t, false, 7, "", "", resp)))
+	dec.HandleEvent(wpEvent(wpOutTuple, mesh.DirectionRX, 10, base+10*ms+50*us, hboneFrames(t, false, 9, "", "", resp)))
+	batched := append(hboneFrames(t, false, 3, "", "", resp), hboneFrames(t, false, 5, "", "", resp)...)
+	dec.HandleEvent(wpEvent(wpInTuple, mesh.DirectionTX, 10, base+10*ms+100*us, batched))
+
+	res := dec.Drain(base + 50*ms)
+	byOuter := map[uint32]string{}
+	for _, r := range res.L7Records {
+		if r.Dir == mesh.DirectionTX {
+			byOuter[r.OuterStreamID] = r.OriginalSource
+		}
+	}
+	assert.Equal(t, "100.64.69.10:40000", byOuter[7])
+	assert.Equal(t, "100.64.69.20:40000", byOuter[9], "correct request-time pair was overwritten")
+}
+
+// A retry carries the first attempt's x-request-id and inherits its fallback pair.
+// The retry's response write corrects both the retry and the first attempt, which is
+// still held.
+func TestResponsePairingRetryCorrectsHeldFirstAttempt(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg2Req := []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\nx-request-id: r-1\r\n\r\n")
+	leg2ReqOther := []byte("GET /svc HTTP/1.1\r\nHost: sb1-server:8080\r\nx-request-id: r-2\r\n\r\n")
+	leg2C := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+	resp503 := []byte("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	// Y's request (r-1) is dispatched first, so FIFO pairs it with X (wrong).
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2Req))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+5*ms, leg2ReqOther))
+	// Upstream answers 503; Envoy retries r-1 on a new connection.
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, resp503))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionTX, 10, base+10*ms+100*us, leg2Req))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionRX, 10, base+15*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+15*ms+100*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 50*ms))
+	assert.Equal(t, leg1SrcY, src["100.64.1.70:8080"], "retry attribution not corrected")
+	assert.Equal(t, leg1SrcY, src[rpDestA], "first attempt not corrected")
+}
+
+// Two correct fallback pairs on one worker: r-1 (X) on A, r-2 (Y) on B. A answers
+// 503, which Envoy reads and retries without writing downstream. B's response is
+// read and written to Y within the window. A 5xx read can confirm a pair but not
+// correct one, so Y's write passes A's read and confirms B; the retry of r-1 keeps X.
+func TestResponsePairingRetriedReadDoesNotTakeWrite(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg2C := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+	resp503 := []byte("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r-1"))) // X's
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, leg2WithID("r-2"))) // Y's
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, resp503))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms+200*us, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+300*us, rpResp, false))
+
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionTX, 10, base+20*ms, leg2WithID("r-1")))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionRX, 10, base+25*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+25*ms+100*us, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA], "first attempt of r-1 moved to Y")
+	assert.Equal(t, leg1SrcY, src[rpDestB], "r-2 moved off its correct source")
+	assert.Equal(t, leg1SrcX, src["100.64.1.70:8080"], "retry of r-1 inherited the wrong source")
+	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
+}
+
+// Swapped picks: Y's outbound (A) took X, X's outbound (B) took Y. Y's write
+// corrects A, but X's entry stays taken because B, still pending, lists it as a
+// candidate (B may be X's outbound, as it is here). Z's outbound pairs with Z.
+func TestResponsePairingNoReleaseWhileCandidate(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg2C := makeTuple("100.64.6.6", 48980, "100.64.1.70", 8080, 200)
+
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq)) // Y's, takes X
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, rpReq)) // X's, takes Y
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+200*us, rpResp, false))
+
+	dec.HandleEvent(leg1Event(rpLeg1Z, 10, base+12*ms, rpReq))
+	dec.HandleEvent(wpEvent(leg2C, mesh.DirectionTX, 10, base+13*ms, rpReq)) // Z's
+
+	src := sourcesByDest(dec.Drain(base + 60*ms))
+	assert.Equal(t, "100.64.6.8:51800", src["100.64.1.70:8080"], "Z's outbound took X's released entry")
+}
+
+// Settled and expired pairs leave no index or candidate references behind.
+func TestResponsePairingStateCleanedUp(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	dec.HandleEvent(leg1Event(leg1X, 10, base, rpReq))
+	dec.HandleEvent(leg1Event(leg1Y, 10, base+1*ms, rpReq))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, leg2WithID("r-1")))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, leg2WithID("r-2")))
+	require.Len(t, dec.fallbackByOutID, 2)
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+10*ms+100*us, rpResp, false))  // settles r-1
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+20*ms, rpResp)) // r-2 held, never written
+	dec.HandleEvent(leg1Event(rpLeg1Z, 20, base+40*ms, rpReq))                  // time passes the hold
+
+	assert.Empty(t, dec.fallbackPairs)
+	assert.Empty(t, dec.fallbackByOutID)
+	for _, e := range dec.waypointL7.order {
+		assert.Zero(t, e.candRefs)
+	}
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.FallbackPairsConfirmed)
+	assert.Equal(t, uint64(1), st.FallbackPairsUnconfirmed)
 }

@@ -327,6 +327,35 @@ type l7InEntry struct {
 	tunnel            tunnelKey
 	req               *L7Record
 	consumed          bool
+	// retired: the inbound side answered or closed, so no outbound can belong to it.
+	retired bool
+	// exact: consumed by a traceparent or x-request-id match.
+	exact bool
+	// owner is the outbound record whose fallback pick took the entry.
+	owner *L7Record
+	// candRefs counts the pending fallback pairs (tracked by the decoder) that list
+	// this entry among their candidates.
+	candRefs int
+}
+
+// maxFallbackCandidates bounds the candidate set kept for one fallback pair. A pick
+// among more candidates is not checked on the response path.
+const maxFallbackCandidates = 32
+
+// l7Match is the inbound entry an outbound request paired with.
+type l7Match struct {
+	entry *l7InEntry
+	// fallback: paired by the tuple fallback (or a retry of such a pair), not an exact ID.
+	fallback bool
+	// cands are the inbound entries the fallback could have picked: live qualifying
+	// entries plus entries other fallback picks took and that are not yet answered.
+	// nil when there were more than maxFallbackCandidates.
+	cands []*l7InEntry
+}
+
+// outPair is what byOutReqID remembers about a paired outbound request.
+type outPair struct {
+	l7Match
 }
 
 // waypointL7Correlator pairs inbound and outbound L7 requests inside Envoy, for
@@ -342,9 +371,13 @@ type waypointL7Correlator struct {
 	byReqID       map[l7IDKey]*l7InEntry
 	// byOutReqID maps the x-request-id Envoy put on a paired outbound to its inbound
 	// entry, so a retry of that outbound pairs with the same inbound.
-	byOutReqID map[l7IDKey]*l7InEntry
+	byOutReqID map[l7IDKey]*outPair
 	byTuple    map[l7TupleKey][]*l7InEntry
-	byReq      map[*L7Record]*l7InEntry
+	// taken holds, per tuple, entries consumed by a fallback pick and not yet
+	// retired. They stay candidates for later fallback picks, so the response path
+	// can tell when two picks swapped.
+	taken map[l7TupleKey][]*l7InEntry
+	byReq map[*L7Record]*l7InEntry
 	// byTunnel indexes entries by the inbound tunnel (connection, outer stream) that
 	// carried them, so closing that tunnel retires them.
 	byTunnel map[tunnelKey][]*l7InEntry
@@ -357,8 +390,9 @@ func newWaypointL7Correlator() *waypointL7Correlator {
 	return &waypointL7Correlator{
 		byTraceparent: make(map[l7IDKey]*l7InEntry),
 		byReqID:       make(map[l7IDKey]*l7InEntry),
-		byOutReqID:    make(map[l7IDKey]*l7InEntry),
+		byOutReqID:    make(map[l7IDKey]*outPair),
 		byTuple:       make(map[l7TupleKey][]*l7InEntry),
+		taken:         make(map[l7TupleKey][]*l7InEntry),
 		byReq:         make(map[*L7Record]*l7InEntry),
 		byTunnel:      make(map[tunnelKey][]*l7InEntry),
 	}
@@ -410,13 +444,15 @@ func (c *waypointL7Correlator) index(pid uint32, e *l7InEntry) {
 	c.byTunnel[e.tunnel] = append(c.byTunnel[e.tunnel], e)
 }
 
-// compact drops consumed and expired entries. If more than half the capacity is
+// compact drops consumed (but not fallback-taken and unanswered) and expired entries. If more than half the capacity is
 // still live, it also evicts the oldest live entries down to half, so memory stays
 // bounded and the next compaction is at least half the capacity away.
 func (c *waypointL7Correlator) compact(nowNs uint64) {
 	kept := make([]*l7InEntry, 0, len(c.order))
 	for _, e := range c.order {
-		if !e.consumed && !expired(nowNs, e.tsNs) {
+		// Entries a fallback pick took stay until answered, so retire still reaches them.
+		live := !e.consumed || (e.owner != nil && !e.retired)
+		if live && !expired(nowNs, e.tsNs) {
 			kept = append(kept, e)
 		}
 	}
@@ -433,14 +469,25 @@ func (c *waypointL7Correlator) compact(nowNs uint64) {
 		c.index(e.tuple.pid, e)
 	}
 	if len(c.byOutReqID) >= waypointCorrMaxEntries {
-		c.byOutReqID = make(map[l7IDKey]*l7InEntry)
+		c.byOutReqID = make(map[l7IDKey]*outPair)
 	} else {
-		for k, e := range c.byOutReqID {
-			if expired(nowNs, e.tsNs) {
+		for k, op := range c.byOutReqID {
+			if expired(nowNs, op.entry.tsNs) {
 				delete(c.byOutReqID, k)
 			}
 		}
 	}
+	taken := make(map[l7TupleKey][]*l7InEntry)
+	n := 0
+	for tk, l := range c.taken {
+		for _, e := range l {
+			if !e.retired && !expired(nowNs, e.tsNs) && n < waypointCorrMaxEntries/2 {
+				taken[tk] = append(taken[tk], e)
+				n++
+			}
+		}
+	}
+	c.taken = taken
 	c.order = kept
 }
 
@@ -453,6 +500,7 @@ func (c *waypointL7Correlator) retire(req *L7Record) bool {
 		return false
 	}
 	e.consumed = true
+	e.retired = true
 	delete(c.byReq, req)
 	return true
 }
@@ -462,6 +510,7 @@ func (c *waypointL7Correlator) retire(req *L7Record) bool {
 func (c *waypointL7Correlator) retireTunnel(tk tunnelKey) {
 	for _, e := range c.byTunnel[tk] {
 		e.consumed = true
+		e.retired = true
 		delete(c.byReq, e.req)
 	}
 	delete(c.byTunnel, tk)
@@ -480,25 +529,58 @@ func (c *waypointL7Correlator) retireConn(conn mesh.ConnKey) {
 	}
 }
 
-// matchOutbound pairs an outbound request with an inbound entry. fallback reports
-// whether the pair came from the tuple fallback rather than an exact ID.
-func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (originalSource string, peerOuterSID uint32, fallback, ok bool) {
-	matched, fallback := c.matchEntry(pid, tid, rec)
-	if matched == nil {
-		return "", 0, false, false
+// matchOutbound pairs an outbound request with an inbound entry.
+func (c *waypointL7Correlator) matchOutbound(pid, tid uint32, rec *L7Record) (l7Match, bool) {
+	m, retry := c.matchEntry(pid, tid, rec)
+	if m.entry == nil {
+		return l7Match{}, false
 	}
-	if rec.XRequestID != "" {
-		c.byOutReqID[l7IDKey{pid: pid, id: rec.XRequestID}] = matched
+	if rec.XRequestID != "" && !retry {
+		c.byOutReqID[l7IDKey{pid: pid, id: rec.XRequestID}] = &outPair{l7Match: m}
 	}
-	return matched.originalSource, matched.peerOuterStreamID, fallback, true
+	return m, true
 }
 
-func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (*l7InEntry, bool) {
+// rebindOut records that the outbound request with x-request-id xrid belongs to
+// inbound entry e, as settled on the response path, so its retries pair with e.
+func (c *waypointL7Correlator) rebindOut(pid uint32, xrid string, e *l7InEntry) {
+	if xrid == "" {
+		return
+	}
+	if op := c.byOutReqID[l7IDKey{pid: pid, id: xrid}]; op != nil {
+		// Keep it a fallback pair with its candidates, so a retry's own response can
+		// still correct it.
+		op.entry = e
+	}
+}
+
+// release returns an entry the fallback pick for owner took by mistake to the tuple
+// list, so the outbound it actually belongs to can still pair with it.
+func (c *waypointL7Correlator) release(e *l7InEntry, owner *L7Record) {
+	if e == nil || !e.consumed || e.retired || e.exact || e.owner != owner {
+		return
+	}
+	e.consumed = false
+	e.owner = nil
+	l := c.taken[e.tuple]
+	for i, t := range l {
+		if t == e {
+			c.taken[e.tuple] = append(l[:i:i], l[i+1:]...)
+			break
+		}
+	}
+	c.byTuple[e.tuple] = append(c.byTuple[e.tuple], e)
+}
+
+// matchEntry finds the inbound entry for an outbound request. retry reports a hit
+// through byOutReqID.
+func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (m l7Match, retry bool) {
 	take := func(e *l7InEntry) bool {
 		if e == nil || e.consumed {
 			return false
 		}
 		e.consumed = true
+		e.exact = true
 		return !expired(rec.TsNs, e.tsNs)
 	}
 
@@ -506,25 +588,26 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (*l7In
 		k := l7IDKey{pid: pid, id: rec.Traceparent}
 		if e := c.byTraceparent[k]; take(e) {
 			delete(c.byTraceparent, k)
-			return e, false
+			return l7Match{entry: e}, false
 		}
 	}
 	if rec.XRequestID != "" {
 		k := l7IDKey{pid: pid, id: rec.XRequestID}
 		if e := c.byReqID[k]; take(e) {
 			delete(c.byReqID, k)
-			return e, false
+			return l7Match{entry: e}, false
 		}
-		// A retry carries the x-request-id of the attempt that already paired.
-		if e := c.byOutReqID[k]; e != nil && !expired(rec.TsNs, e.tsNs) {
-			return e, false
+		// A retry carries the x-request-id of the attempt that already paired, and
+		// inherits that pair, including whether it is still a fallback guess.
+		if op := c.byOutReqID[k]; op != nil && !expired(rec.TsNs, op.entry.tsNs) {
+			return op.l7Match, true
 		}
 	}
 
 	tk := l7TupleOf(pid, rec)
 	list := c.byTuple[tk]
 	if len(list) == 0 {
-		return nil, false
+		return l7Match{}, false
 	}
 
 	// Drop consumed and expired entries, then pick the candidate. See pickFIFO for the policy.
@@ -539,19 +622,62 @@ func (c *waypointL7Correlator) matchEntry(pid, tid uint32, rec *L7Record) (*l7In
 		return fifoCandidate{tid: kept[i].tid, tsNs: kept[i].tsNs, maxAgeNs: kept[i].maxAgeNs, source: kept[i].originalSource}
 	})
 
-	var matched *l7InEntry
-	if bestIdx >= 0 {
-		if ambiguous {
-			c.ambiguousPicks++
-		}
-		matched = kept[bestIdx]
-		matched.consumed = true
-		kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
+	if bestIdx < 0 {
+		c.setTuple(tk, kept)
+		return l7Match{}, false
 	}
+	if ambiguous {
+		c.ambiguousPicks++
+	}
+	matched := kept[bestIdx]
+	cands := c.fallbackCandidates(tk, tid, rec.TsNs, kept)
+	matched.consumed = true
+	matched.owner = rec
+	kept = append(kept[:bestIdx], kept[bestIdx+1:]...)
+	c.setTuple(tk, kept)
+	c.taken[tk] = append(c.taken[tk], matched)
+	return l7Match{entry: matched, fallback: true, cands: cands}, false
+}
+
+func (c *waypointL7Correlator) setTuple(tk l7TupleKey, kept []*l7InEntry) {
 	if len(kept) == 0 {
 		delete(c.byTuple, tk)
 	} else {
 		c.byTuple[tk] = kept
 	}
-	return matched, matched != nil
+}
+
+// fallbackCandidates returns the entries that qualify, by pickFIFO's rules, for an
+// outbound on worker tid at tsNs: the live ones and the ones earlier fallback picks
+// took that are not yet answered. It prunes answered and expired entries from taken.
+func (c *waypointL7Correlator) fallbackCandidates(tk l7TupleKey, tid uint32, tsNs uint64, live []*l7InEntry) []*l7InEntry {
+	qualifies := func(e *l7InEntry) bool {
+		return e.tid == tid && e.tsNs <= tsNs && tsNs-e.tsNs <= e.maxAgeNs
+	}
+	var cands []*l7InEntry
+	for _, e := range live {
+		if qualifies(e) {
+			cands = append(cands, e)
+		}
+	}
+	tl := c.taken[tk][:0]
+	for _, e := range c.taken[tk] {
+		if e.retired || expired(tsNs, e.tsNs) {
+			continue
+		}
+		tl = append(tl, e)
+		if qualifies(e) {
+			cands = append(cands, e)
+		}
+	}
+	clear(c.taken[tk][len(tl):])
+	if len(tl) == 0 {
+		delete(c.taken, tk)
+	} else {
+		c.taken[tk] = tl
+	}
+	if len(cands) > maxFallbackCandidates {
+		return nil
+	}
+	return cands
 }
