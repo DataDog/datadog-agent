@@ -2480,3 +2480,42 @@ func wpDNSRequestLine(tree *ActivityTree, dns *DNSNode, i int) string {
 	request := dns.Requests[i]
 	return wpDNSTypeNames[request.Question.Type] + " " + wpSeenLabel(tree, &request.NodeBase)
 }
+
+func TestWorkloadProfile_LineageRejectionResolvesNoField(t *testing.T) {
+	// The tree is empty and the missing processes aren't inserted: the connect of /usr/bin/proc is rejected by its
+	// lineage, before any field of the event is resolved.
+	//
+	//	(empty tree)
+	//	└─ (* /usr/bin/proc     not in the tree, its connect is rejected)
+	//	   └─ (& AF_INET > 10.0.0.1:443)
+
+	tree := newWPTree()
+	event := wpConnect(wpAt(0), "10.0.0.1", 443, 0, wpProc("/usr/bin/proc"))
+	fake, ok := event.FieldHandlers.(*model.FakeFieldHandlers)
+	require.True(t, ok)
+	handlers := &wpCountingHandlers{FakeFieldHandlers: fake}
+	event.FieldHandlers = handlers
+
+	_, node, _, err := tree.Insert(event, false /* insertMissingProcesses */, "7.2", Runtime, nil)
+	require.NoError(t, err)
+	assert.Nil(t, node, "the connect shouldn't be inserted")
+	assert.Empty(t, tree.ProcessNodes, "the tree should stay empty")
+	assert.Zero(t, handlers.paths, "an event rejected by its lineage shouldn't resolve its fields")
+
+	// once its process is in the tree, the event is inserted with its fields resolved
+	_, node, _, err = tree.Insert(event, true /* insertMissingProcesses */, "7.2", Runtime, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, node, "the connect should be inserted")
+	assert.NotZero(t, handlers.paths, "an inserted event should resolve its fields")
+}
+
+// wpCountingHandlers counts the file paths resolved for an event.
+type wpCountingHandlers struct {
+	*model.FakeFieldHandlers
+	paths int
+}
+
+func (h *wpCountingHandlers) ResolveFilePath(ev *model.Event, e *model.FileEvent) string {
+	h.paths++
+	return h.FakeFieldHandlers.ResolveFilePath(ev, e)
+}

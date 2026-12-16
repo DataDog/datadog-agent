@@ -1133,8 +1133,6 @@ func TestActivityTree_UnattributedActivity(t *testing.T) {
 			},
 		}
 		evt.Syscalls.Syscalls = []model.Syscall{1, 2}
-		// as the probe does, an exec carries its process: its fields are resolved before the tree is touched
-		evt.Exec.Process = &entry.Process
 		return evt
 	}
 
