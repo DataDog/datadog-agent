@@ -12,6 +12,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/comp/anomalydetection/internal/logging"
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
+	"github.com/DataDog/datadog-agent/pkg/metrics"
 )
 
 // LogFailureDetectorName identifies the experimental history-free error rule.
@@ -115,6 +116,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		}
 	}
 	aggs, n := detectorAggregations(filter.Aggregations)
+	aggs, n = detectorTypeAggregations(metrics.CountType, filter, aggs, n)
 	allowed := false
 	for _, agg := range aggs[:n] {
 		if agg == observer.AggregateAverage {

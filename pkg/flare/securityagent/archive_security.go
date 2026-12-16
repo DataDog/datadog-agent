@@ -16,12 +16,14 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/status"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/flare/common"
+	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
 // CreateSecurityAgentArchive packages up the files
 func CreateSecurityAgentArchive(local bool, logFilePath string, statusComponent status.Component, client ipc.HTTPClient) (string, error) {
-	fb, err := flarehelpers.NewFlareBuilder(local, flaretypes.FlareArgs{})
+	flareHostname, _ := hostname.Get(context.Background())
+	fb, err := flarehelpers.NewFlareBuilder(flareHostname, local, flaretypes.FlareArgs{})
 	if err != nil {
 		return "", err
 	}

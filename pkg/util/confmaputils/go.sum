@@ -18,8 +18,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.opentelemetry.io/collector/confmap v1.72.0 h1:71rprTIzMklezSGMKl9VY3tuwEXVBCTbDcfiYcPG3jA=
 go.opentelemetry.io/collector/confmap v1.72.0/go.mod h1:YlxLXlOlezglhVUoAkXMZuXMvtVCmE/f8XFFf2KK+WA=
-go.opentelemetry.io/collector/confmap/xconfmap v0.165.0 h1:ssuhZFJBw9pBUcQRUtgaddkMGJ3zdKzGeNpGO22LfGI=
-go.opentelemetry.io/collector/confmap/xconfmap v0.165.0/go.mod h1:Lu9vF3uMQ75Sk8QPNWYLiYWbNbwSi/o5guhCf0sJ544=
+go.opentelemetry.io/collector/confmap/xconfmap v0.166.0 h1:Y2VdZctiZ4NhmS83zHf9DVEek+F/wpeeO0mC7ANc0Es=
+go.opentelemetry.io/collector/confmap/xconfmap v0.166.0/go.mod h1:krWcdlCZrv43YWL/qYKW2VLKLuBmMlZLkBIK1S097K4=
 go.opentelemetry.io/collector/featuregate v1.72.0 h1:4DzXzx56ygZWwRsThlFFB7DaGoHBAWtPQE+4cHd/uLs=
 go.opentelemetry.io/collector/featuregate v1.72.0/go.mod h1:dRYifiJa2vQ6LWpPwHny4mL82mnGWsWEVeVWw+DhYJw=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=

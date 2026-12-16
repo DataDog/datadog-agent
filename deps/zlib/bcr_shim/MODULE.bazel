@@ -1,0 +1,12 @@
+"""Stand-in for the BCR zlib module.
+
+Some modules (e.g.  protobuf) depend on the `zlib` module. This shim
+makes them use our zlib (//deps/zlib:zlib.MODULE.bazel) instead of the
+BCR copy, so there is only one version zlib in the build.
+"""
+
+module(
+    name = "zlib",
+    version = "1.3.2",
+    compatibility_level = 1,
+)

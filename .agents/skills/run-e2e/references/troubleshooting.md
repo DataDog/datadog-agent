@@ -30,6 +30,22 @@ container each hold their own, so authorizing one does nothing for the other.
 | The config or keypair looks wrong in a way not listed above — key missing in the region, ssh-agent not running, bad key format | Various | `dda inv -- e2e.setup.debug` diagnoses these and prints what it finds; `e2e.setup.debug-keys` covers the keypair alone | **Host** |
 | Cloud resources outlive the env they were created from | The env was removed while a stack was live, taking `~/.pulumi` with it | Find them in whichever account the target provisions into, by the stack-name suffix the bootstrap injected or by team tag — not by the `username` tag, which reads `dd` for every dev-env run. Prevent it by never removing an env with live stacks | **Host**, cloud console or CLI |
 
+## Workspace environment not loaded
+
+A workspace keeps its settings (`REAL_USER`, `WORKSPACE_NAME`, `AWS_VAULT_BACKEND=pass`, …) in
+`/etc/environment`, which only an SSH login loads. An agent or IDE process started otherwise has an
+empty `$WORKSPACE_NAME`, and then:
+
+- stacks, keypairs and SSH keys are named after `bits`, the OS user every workspace shares, so they
+  collide with other people's;
+- `aws-vault` falls back to a keyring that doesn't exist there: `Specified keyring backend not
+  available`;
+- `devenv_e2e.py up` doesn't see a workspace, since its exit 7 checks `WORKSPACE_NAME`, and starts a
+  dev env inside it.
+
+Load the file at the start of each command, keeping your own `PATH`, which the file replaces with a
+minimal one that hides `go`: `P=$PATH; set -a; . /etc/environment; set +a; PATH=$P; <command>`.
+
 ## Running without a CI pipeline
 
 A local run normally takes its images and packages from a *pipeline* build of your branch. Running

@@ -6,6 +6,7 @@
 package clusteragent
 
 import (
+	"context"
 	"os"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/util/defaultpaths"
+	"github.com/DataDog/datadog-agent/pkg/util/hostname"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -46,16 +48,21 @@ func (c *Creator) CreateWithArgs(flareArgs flaretypes.FlareArgs, _ time.Duration
 
 // Send sends the flare to Datadog support and removes the local archive once it's uploaded.
 func (c *Creator) Send(flarePath string, caseID string, email string, source flarehelpers.FlareSource) (string, error) {
-	response, err := sendFlareFunc(c.cfg, flarePath, caseID, email, c.cfg.GetString("api_key"), configUtils.GetInfraEndpoint(c.cfg), source)
+	flareHostname, _ := hostname.Get(context.Background())
+	response, err := sendFlareFunc(c.cfg, flarePath, caseID, email, c.cfg.GetString("api_key"), configUtils.GetInfraEndpoint(c.cfg), flareHostname, source)
 	if err != nil {
 		return response, err
 	}
-	if removeErr := os.Remove(flarePath); removeErr != nil {
-		log.Warnf("Could not remove local flare archive %s: %v", flarePath, removeErr)
+	removeFlareArchive(flarePath)
+	return response, nil
+}
+
+func removeFlareArchive(flarePath string) {
+	if err := os.Remove(flarePath); err != nil {
+		log.Warnf("Could not remove local flare archive %s: %v", flarePath, err)
 	} else {
 		log.Infof("Removed local flare archive %s", flarePath)
 	}
-	return response, nil
 }
 
 func createIdentifiedDCAArchive(cfg pkgconfigmodel.Reader, flareArgs flaretypes.FlareArgs, statusComp status.Component, diagnoseComp diagnose.Component, ipcComp ipc.Component) (string, error) {

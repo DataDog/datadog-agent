@@ -6,6 +6,7 @@
 package installer
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +16,13 @@ import (
 	"strings"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
-
-	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/optional"
-	installer "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
 	windowsCommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
 )
 
@@ -30,24 +30,16 @@ import (
 type DatadogInstallerRunner interface {
 	// type  helpers
 	SetBinaryPath(path string)
+	BinaryPath() string
 
 	// subcommands
 	Version() (string, error)
-	SetCatalog(newCatalog Catalog) (string, error)
-	StartExperiment(packageName string, packageVersion string) (string, error)
-	PromoteExperiment(packageName string) (string, error)
-	StopExperiment(packageName string) (string, error)
-	InstallPackage(packageName string, opts ...installer.PackageOption) (string, error)
-	InstallExperiment(packageName string, opts ...installer.PackageOption) (string, error)
+	InstallPackage(pkg packages.Package) (string, error)
+	InstallExperiment(pkg packages.Package) (string, error)
 	RemovePackage(packageName string) (string, error)
-	RemoveExperiment(packageName string) (string, error)
 	Status() (string, error)
 	Purge() (string, error)
 	GarbageCollect() (string, error)
-	SetConfigExperiment(config ConfigExperiment) (string, error)
-	StartConfigExperiment(packageName string, config ConfigExperiment) (string, error)
-	PromoteConfigExperiment(packageName string) (string, error)
-	StopConfigExperiment(packageName string) (string, error)
 
 	// MSI commands
 	// TODO: we should separate installation from the command line interface
@@ -83,15 +75,13 @@ func (d *DatadogInstaller) SetBinaryPath(path string) {
 	d.binaryPath = path
 }
 
-func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
-	// Ensure the API key and site are set for telemetry
-	envVars := map[string]string{
-		"DD_API_KEY": installer.GetAPIKey(),
-		"DD_SITE":    "datadoghq.com",
-	}
+// BinaryPath returns the path to the Datadog Installer binary.
+func (d *DatadogInstaller) BinaryPath() string {
+	return d.binaryPath
+}
 
-	// Append the environment variables to any existing options
-	options = append(options, client.WithEnvVariables(envVars))
+func (d *DatadogInstaller) execute(cmd string, options ...client.ExecuteOption) (string, error) {
+	options = append(options, client.WithEnvVariables(packages.Env()))
 
 	output, err := d.env.RemoteHost.Execute(fmt.Sprintf("& \"%s\" %s", d.binaryPath, cmd), options...)
 	if err != nil {
@@ -131,99 +121,21 @@ func (d *DatadogInstaller) Version() (string, error) {
 	return d.execute("version")
 }
 
-func (d *DatadogInstaller) runCommand(command, packageName string, opts ...installer.PackageOption) (string, error) {
-	var packageConfigFound = false
-	var packageConfig installer.TestPackageConfig
-	for _, packageConfig = range installer.PackagesConfig {
-		if packageConfig.Name == packageName {
-			packageConfigFound = true
-			break
-		}
-	}
-
-	if !packageConfigFound {
-		return "", fmt.Errorf("unknown package %s", packageName)
-	}
-
-	err := optional.ApplyOptions(&packageConfig, opts)
-	if err != nil {
-		return "", nil
-	}
-
-	registryTag := packageName
-	if packageConfig.Alias != "" {
-		registryTag = packageConfig.Alias
-	}
-
-	envVars := installer.InstallScriptEnvWithPackages(e2eos.AMD64Arch, []installer.TestPackageConfig{packageConfig})
-
-	packageURL := fmt.Sprintf("oci://%s/%s:%s", packageConfig.Registry, registryTag, packageConfig.Version)
-
-	return d.execute(fmt.Sprintf("%s %s", command, packageURL), client.WithEnvVariables(envVars))
-}
-
-// SetCatalog configures the catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetCatalog(newCatalog Catalog) (string, error) {
-	serializedCatalog, err := json.Marshal(newCatalog)
-	if err != nil {
-		return "", err
-	}
-	// s.T().Logf("Running: daemon set-catalog '%s'", string(serializedCatalog))
-	// escaping the quotes really shouldn't be necessary because powershell will not parse them
-	// when inside the single quotes but it seems like Golang is doing something weird with the
-	// quotes, but only on Windows since this works fine on Linux without escaping.
-	catalog := strings.ReplaceAll(string(serializedCatalog), `"`, `\"`)
-	return d.execute(fmt.Sprintf("daemon set-catalog '%s'", catalog))
-}
-
-// ignoreEOF ignores EOF errors
-//
-// Prior to 7.68, the daemon kills the connection for daemon commands that restart the daemon.
-// Starting with 7.68, the daemon responds properly so the tests assert for it
-func ignoreEOF(err error) error {
-	if err != nil && strings.Contains(err.Error(), "EOF") {
-		return nil
-	}
-	return err
-}
-
-// StartExperiment will use the Datadog Installer service to start an experiment.
-func (d *DatadogInstaller) StartExperiment(packageName string, packageVersion string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon start-experiment '%s' '%s'", packageName, packageVersion))
-}
-
-// PromoteExperiment will use the Datadog Installer service to promote an experiment.
-func (d *DatadogInstaller) PromoteExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon promote-experiment '%s'", packageName))
-}
-
-// StopExperiment will use the Datadog Installer service to stop an experiment.
-func (d *DatadogInstaller) StopExperiment(packageName string) (string, error) {
-	return d.execute(fmt.Sprintf("daemon stop-experiment '%s'", packageName))
-}
-
 // InstallPackage will attempt to use the Datadog Installer to install the package given in parameter.
 //
-// By default, it will use the package artifact from the current pipeline.
-//
 // Note: This command is a direct call to the installer and does not use the daemon.
-func (d *DatadogInstaller) InstallPackage(packageName string, opts ...installer.PackageOption) (string, error) {
-	return d.runCommand("install", packageName, opts...)
+func (d *DatadogInstaller) InstallPackage(pkg packages.Package) (string, error) {
+	return d.execute("install " + pkg.URL())
 }
 
 // InstallExperiment will attempt to use the Datadog Installer to start an experiment for the package given in parameter.
-func (d *DatadogInstaller) InstallExperiment(packageName string, opts ...installer.PackageOption) (string, error) {
-	return d.runCommand("install-experiment", packageName, opts...)
+func (d *DatadogInstaller) InstallExperiment(pkg packages.Package) (string, error) {
+	return d.execute("install-experiment " + pkg.URL())
 }
 
 // RemovePackage requests that the Datadog Installer removes a package on the remote host.
 func (d *DatadogInstaller) RemovePackage(packageName string) (string, error) {
 	return d.execute("remove " + packageName)
-}
-
-// RemoveExperiment requests that the Datadog Installer removes a package on the remote host.
-func (d *DatadogInstaller) RemoveExperiment(packageName string) (string, error) {
-	return d.execute("remove-experiment " + packageName)
 }
 
 // Status returns the status provided by the running daemon
@@ -340,7 +252,7 @@ func createFileRegistryFromLocalOCI(host *components.RemoteHost, localPackagePat
 
 // CreatePackageSourceIfLocal will create a package on the remote host if the URL is a local file.
 // This is useful for development to test local packages.
-func CreatePackageSourceIfLocal(host *components.RemoteHost, pkg TestPackageConfig) (TestPackageConfig, error) {
+func CreatePackageSourceIfLocal(host *components.RemoteHost, pkg packages.Package) (packages.Package, error) {
 	url := pkg.URL()
 	// If the URL is a file, upload it to the remote host
 	if after, ok := strings.CutPrefix(url, "file://"); ok {
@@ -351,303 +263,9 @@ func CreatePackageSourceIfLocal(host *components.RemoteHost, pkg TestPackageConf
 		}
 		// Must replace slashes so that daemon can parse it correctly
 		outPath = strings.ReplaceAll(outPath, "\\", "/")
-		pkg.urloverride = "file://" + outPath
+		pkg.LocalURL = "file://" + outPath
 	}
 	return pkg, nil
-}
-
-// NewPackageConfig creates a TestPackageConfig with the provided options.
-//
-// After all options are applied, Resolve() is called to fill in derived fields
-// (e.g. Registry from Version). Options that set the registry or URL directly
-// make Resolve() a no-op for that field.
-func NewPackageConfig(opts ...PackageOption) (TestPackageConfig, error) {
-	c := TestPackageConfig{}
-	for _, opt := range opts {
-		err := opt(&c)
-		if err != nil {
-			return c, err
-		}
-	}
-	if c.Alias == "" {
-		switch c.Name {
-		case consts.AgentPackage:
-			c.Alias = "agent-package"
-		}
-	}
-	for _, opt := range opts {
-		err := opt(&c)
-		if err != nil {
-			return c, err
-		}
-	}
-	if err := c.Resolve(); err != nil {
-		return c, err
-	}
-	return c, nil
-}
-
-// Resolve fills in derived fields after all options have been applied.
-//
-// Resolution priority:
-//  1. urloverride set -- no-op
-//  2. Registry already set -- no-op
-//  3. Version set -- infers Registry (stable vs beta) from version string
-func (c *TestPackageConfig) Resolve() error {
-	if c.urloverride != "" || c.Registry != "" {
-		return nil
-	}
-	if c.Version != "" {
-		c.Registry = consts.StableS3OCIRegistry
-		if strings.Contains(strings.ToLower(c.Version), `-rc.`) {
-			c.Registry = consts.BetaS3OCIRegistry
-		}
-	}
-	return nil
-}
-
-// TestPackageConfig is a struct that regroups the fields necessary to install a package from an OCI Registry
-type TestPackageConfig struct {
-	// Name the name of the package
-	Name string
-	// Alias Sometimes the package is named differently in some registries
-	Alias string
-	// Version the version to install
-	Version string
-	// Registry the URL of the registry
-	Registry string
-	// Auth the authentication method, "" for no authentication
-	Auth string
-	// urloverride to use for package
-	//
-	// The URL is normally constructed from the above parts, this field will take precedence.
-	// Useful for development to test local packages.
-	urloverride string
-}
-
-// URL returns the OCI URL of the package
-//
-// It may begin with `file://` if the package is local.
-func (c TestPackageConfig) URL() string {
-	if c.urloverride != "" {
-		// if the URL had been overridden, use it
-		return c.urloverride
-	}
-	// else construct it from parts
-	name := c.Name
-	if c.Alias != "" {
-		name = c.Alias
-	}
-	return fmt.Sprintf("oci://%s/%s:%s", c.Registry, name, c.Version)
-}
-
-// PackageOption is an optional function parameter type for the Datadog Installer
-type PackageOption func(*TestPackageConfig) error
-
-// WithName uses a specific name for the package.
-func WithName(name string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Name = name
-		return nil
-	}
-}
-
-// WithAuthentication uses a specific authentication for a Registry to install the package.
-func WithAuthentication(auth string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Auth = auth
-		return nil
-	}
-}
-
-// WithRegistry uses a specific Registry from where to install the package.
-func WithRegistry(registryURL string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Registry = registryURL
-		return nil
-	}
-}
-
-// WithVersion uses a specific version of the package.
-func WithVersion(version string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Version = version
-		return nil
-	}
-}
-
-// WithAlias specifies the package's alias.
-func WithAlias(alias string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Alias = alias
-		return nil
-	}
-}
-
-// WithURLOverride specifies the package's URL.
-func WithURLOverride(url string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.urloverride = url
-		return nil
-	}
-}
-
-// WithPipeline configures the package to be installed from a pipeline.
-func WithPipeline(pipeline string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		params.Version = "pipeline-" + pipeline
-		if err := WithRegistry(consts.PipelineOCIRegistry)(params); err != nil {
-			return err
-		}
-		return nil
-	}
-}
-
-// WithPackage copies fields from the package
-func WithPackage(pkg TestPackageConfig) PackageOption {
-	return func(params *TestPackageConfig) error {
-		*params = pkg
-		return nil
-	}
-}
-
-// applyOCIEnvOverrides reads environment variables with the given prefix and applies
-// them to the TestPackageConfig struct. This is the shared implementation used by both
-// [WithArtifactOverrides] and [WithDevEnvOverrides].
-func applyOCIEnvOverrides(prefix string, params *TestPackageConfig) error {
-	// Resolution: _SOURCE_VERSION and _PIPELINE are mutually exclusive
-	_, hasSourceVersion := os.LookupEnv(prefix + "_SOURCE_VERSION")
-	_, hasPipeline := os.LookupEnv(prefix + "_PIPELINE")
-	if hasSourceVersion && hasPipeline {
-		return fmt.Errorf("%s_SOURCE_VERSION and %s_PIPELINE are mutually exclusive", prefix, prefix)
-	}
-	if hasSourceVersion {
-		params.Version = os.Getenv(prefix + "_SOURCE_VERSION")
-		params.Registry = ""
-	}
-	if hasPipeline {
-		params.Version = "pipeline-" + os.Getenv(prefix+"_PIPELINE")
-		params.Registry = consts.PipelineOCIRegistry
-	}
-
-	// OCI-specific overrides (highest priority)
-	if url, ok := os.LookupEnv(prefix + "_OCI_URL"); ok {
-		params.urloverride = url
-	}
-	if pipelineID, ok := os.LookupEnv(prefix + "_OCI_PIPELINE"); ok {
-		params.Version = "pipeline-" + pipelineID
-		params.Registry = consts.PipelineOCIRegistry
-	}
-	if version, ok := os.LookupEnv(prefix + "_OCI_VERSION"); ok {
-		params.Version = version
-	}
-	if registry, ok := os.LookupEnv(prefix + "_OCI_REGISTRY"); ok {
-		params.Registry = registry
-	}
-	if auth, ok := os.LookupEnv(prefix + "_OCI_AUTH"); ok {
-		params.Auth = auth
-	}
-
-	return nil
-}
-
-// WithArtifactOverrides applies environment variable overrides to the TestPackageConfig.
-// Overrides are always applied, regardless of whether the code is running in CI.
-//
-// Use this for default/CI flows where the pipeline controls the version, e.g.
-// createCurrentAgent and the default createStableAgent in base_suite.go.
-//
-// This is a pure field-setter: it reads environment variables and sets struct fields,
-// but does not perform any I/O. Registry inference is deferred to [TestPackageConfig.Resolve],
-// which is called automatically at the end of [NewPackageConfig].
-//
-// # Resolution variables (mutually exclusive)
-//
-//	{PREFIX}_SOURCE_VERSION - Package version (e.g. "7.75.0-1"), used as OCI tag, clears registry for fresh inference
-//	{PREFIX}_PIPELINE       - Pipeline ID, sets version to "pipeline-{id}" and registry to pipeline registry
-//
-// # OCI-specific overrides (take priority over resolution vars)
-//
-//	{PREFIX}_OCI_URL      - Direct OCI URL (skips Resolve)
-//	{PREFIX}_OCI_PIPELINE - Pipeline ID (overrides _PIPELINE)
-//	{PREFIX}_OCI_VERSION  - OCI version tag
-//	{PREFIX}_OCI_REGISTRY - OCI registry URL (skips Resolve registry inference)
-//	{PREFIX}_OCI_AUTH     - Authentication method
-//
-// Examples:
-//
-//	export STABLE_AGENT_SOURCE_VERSION="7.75.0-1"
-//	export STABLE_AGENT_PIPELINE="123456"
-//	export CURRENT_AGENT_OCI_URL="file:///path/to/oci/package.tar"
-func WithArtifactOverrides(prefix string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		return applyOCIEnvOverrides(prefix, params)
-	}
-}
-
-// WithDevEnvOverrides applies environment variable overrides to the TestPackageConfig,
-// but only when not running in CI (i.e. when the CI environment variable is unset).
-//
-// Use this for tests that pin a specific version and only want local-dev overrides.
-// In CI, the test's hardcoded version is always used; locally, the developer can
-// override anything via environment variables.
-//
-// The supported environment variables are the same as [WithArtifactOverrides].
-func WithDevEnvOverrides(prefix string) PackageOption {
-	return func(params *TestPackageConfig) error {
-		if os.Getenv("CI") != "" {
-			return nil
-		}
-		return applyOCIEnvOverrides(prefix, params)
-	}
-}
-
-// SetConfigExperiment sets the config catalog for the Datadog Installer daemon.
-func (d *DatadogInstaller) SetConfigExperiment(config ConfigExperiment) (string, error) {
-	// Convert ConfigExperiment to installerConfig format
-	installerConfig := map[string]interface{}{
-		config.ID: map[string]interface{}{
-			"deployment_id":   config.ID,
-			"file_operations": convertFilesToOperations(config.Files),
-		},
-	}
-	serializedConfig, err := json.Marshal(installerConfig)
-	if err != nil {
-		return "", err
-	}
-	// Escape quotes in the JSON string to handle PowerShell quoting properly
-	configStr := strings.ReplaceAll(string(serializedConfig), `"`, `\"`)
-	return d.execute(fmt.Sprintf("daemon set-config-catalog '%s'", configStr))
-}
-
-// StartConfigExperiment starts a config experiment using the provided InstallerConfig through the daemon.
-// It first sets the config catalog and then starts the experiment.
-func (d *DatadogInstaller) StartConfigExperiment(packageName string, config ConfigExperiment) (string, error) {
-	// Convert ConfigExperiment to installerConfig format
-	operations := map[string]interface{}{
-		"deployment_id":   config.ID,
-		"file_operations": convertFilesToOperations(config.Files),
-	}
-
-	serializedOps, err := json.Marshal(operations)
-	if err != nil {
-		return "", err
-	}
-	// Escape quotes in the JSON string to handle PowerShell quoting properly
-	opsStr := strings.ReplaceAll(string(serializedOps), `"`, `\"`)
-
-	// Then start the config experiment
-	return d.execute(fmt.Sprintf("daemon start-config-experiment %s '%s'", packageName, opsStr))
-}
-
-// PromoteConfigExperiment promotes a config experiment through the daemon.
-func (d *DatadogInstaller) PromoteConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon promote-config-experiment " + packageName)
-}
-
-// StopConfigExperiment stops a config experiment through the daemon.
-func (d *DatadogInstaller) StopConfigExperiment(packageName string) (string, error) {
-	return d.execute("daemon stop-config-experiment " + packageName)
 }
 
 // ConfigExperiment represents a configuration experiment for the Datadog Installer.
@@ -663,69 +281,16 @@ type ConfigExperimentFile struct {
 	FileOperation string          `json:"file_op,omitempty"`
 }
 
-// DatadogInstallerGA represents an interface to the Datadog Installer on the remote host for GA versions (7.65.x).
-// It handles special cases for the 7.65.x versions of the installer.
-//
-// We still check the version because the version may change during the test run, e.g. during MustStartExperiment,
-// so this type mainly serves to keep the special case logic out of the normal DatadogInstaller type so we don't
-// unintentially apply it to other tests.
-type DatadogInstallerGA struct {
-	*DatadogInstaller
-}
-
-// StartExperiment will use the Datadog Installer service to start an experiment.
-// For 7.65.x versions, it uses the start-installer-experiment subcommand.
-func (d *DatadogInstallerGA) StartExperiment(packageName string, packageVersion string) (string, error) {
-	if packageName == consts.AgentPackage {
-		ver, err := d.Version()
-		if err != nil {
-			return "", err
+// operations returns the daemon payload that applies the config experiment, merge-patching the
+// files that set no operation.
+func (c ConfigExperiment) operations() daemon.ConfigOperations {
+	operations := daemon.ConfigOperations{DeploymentID: c.ID, FileOperations: make([]daemon.FileOperation, len(c.Files))}
+	for i, file := range c.Files {
+		operations.FileOperations[i] = daemon.FileOperation{
+			FileOperationType: daemon.FileOperationType(cmp.Or(file.FileOperation, string(daemon.FileOperationMergePatch))),
+			FilePath:          file.Path,
+			Patch:             file.Contents,
 		}
-		if strings.HasPrefix(ver, "7.65.") {
-			return d.StartInstallerExperiment(consts.AgentPackage, packageVersion)
-		}
-		out, err := d.DatadogInstaller.StartExperiment(packageName, packageVersion)
-		return out, ignoreEOF(err)
-	}
-	return d.DatadogInstaller.StartExperiment(packageName, packageVersion)
-}
-
-// StartInstallerExperiment will use the Datadog Installer service to start an experiment for the Agent package.
-//
-// Only needed for 7.65, future versions use the start-experiment subcommand instead.
-func (d *DatadogInstallerGA) StartInstallerExperiment(packageName string, packageVersion string) (string, error) {
-	out, err := d.execute(fmt.Sprintf("daemon start-installer-experiment '%s' '%s'", packageName, packageVersion))
-	return out, ignoreEOF(err)
-}
-
-// StopExperiment will use the Datadog Installer service to stop an experiment for the Agent package.
-//
-// Workarounds:
-// - ignore EOF errors
-func (d *DatadogInstallerGA) StopExperiment(packageName string) (string, error) {
-	out, err := d.DatadogInstaller.StopExperiment(packageName)
-	if packageName == consts.AgentPackage {
-		return out, ignoreEOF(err)
-	}
-	return out, err
-}
-
-// convertFilesToOperations converts ConfigExperimentFiles to file operations
-func convertFilesToOperations(files []ConfigExperimentFile) []map[string]interface{} {
-	operations := make([]map[string]interface{}, len(files))
-	for i, file := range files {
-		fileOp := file.FileOperation
-		if fileOp == "" {
-			fileOp = "merge-patch"
-		}
-		operation := map[string]interface{}{
-			"file_op":   fileOp,
-			"file_path": file.Path,
-		}
-		if file.Contents != nil {
-			operation["patch"] = file.Contents
-		}
-		operations[i] = operation
 	}
 	return operations
 }

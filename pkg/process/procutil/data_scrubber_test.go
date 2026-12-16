@@ -106,12 +106,17 @@ func setupSensitiveCmdlines() []testCase {
 		{[]string{"java -1_password 1234"}, []string{"java", "-1_password", "********"}},
 		{[]string{"agent", "1_password:1234"}, []string{"agent", "1_password:********"}},
 		{[]string{"agent 1_password:1234"}, []string{"agent", "1_password:********"}},
+		{[]string{"kubelet", "--manifest-url=https://example.com/pods?sig=1234", "--manifest-url-header=X-Auth-Token:1234"}, []string{"kubelet", "--manifest-url=********", "--manifest-url-header=********"}},
+		{[]string{"kubelet", "--manifest-url", "https://user:1234@example.com/pods"}, []string{"kubelet", "--manifest-url", "********"}},
 	}
 }
 
 func setupInsensitiveCmdlines() []testCase {
 	return []testCase{
 		{[]string{"agent", "-password/123"}, []string{"agent", "-password/123"}},
+		{[]string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}, []string{"kubelet", "--pod-manifest-path=/etc/kubernetes/manifests"}},
+		{[]string{"app", "--web-manifest-url=https://example.com/manifest.json"}, []string{"app", "--web-manifest-url=https://example.com/manifest.json"}},
+		{[]string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}, []string{"cargo", "build", "--manifest-path=/src/Cargo.toml"}},
 		{[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"},
 			[]string{"/usr/local/bin/bash -c cat /etc/vaultd/secrets/haproxy-crt.pem > /etc/vaultd/secrets/haproxy.pem; echo >> /etc/vaultd/secrets/haproxy.pem; cat /etc/vaultd/secrets/haproxy-key.pem >> /etc/vaultd/secrets/haproxy.pem"}},
 		{[]string{":usr:local:bin:bash -c cat :etc:vaultd:secrets:haproxy-crt.pem > :etc:vaultd:secrets:haproxy.pem; echo >> :etc:vaultd:secrets:haproxy.pem; cat :etc:vaultd:secrets:haproxy-key.pem >> :etc:vaultd:secrets:haproxy.pem"},

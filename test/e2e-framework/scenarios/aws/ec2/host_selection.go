@@ -75,7 +75,7 @@ func selectArch(osArch, localPackage string) (os.Architecture, string, error) {
 // the stack config applied. It also returns one human-readable line per decision, to be logged.
 //
 // Resolution order, first match wins:
-//  1. macOS and Windows hosts are never changed;
+//  1. macOS and Windows hosts set by the suite are never changed;
 //  2. a suite that sets its own AMI (WithAMI) is not changed;
 //  3. a suite that sets its own OS or architecture (WithOS, WithOSArch) keeps it, except that an explicit
 //     ddinfra:osArch still sets the architecture of its Linux host: running a suite locally against a
@@ -86,8 +86,9 @@ func selectArch(osArch, localPackage string) (os.Architecture, string, error) {
 //
 // When the architecture changes, an explicit instance type is mapped to the same size in it.
 //
-// macOS and Windows suites always set their OS, so rule 3 covers rule 1 for them; rule 1 also keeps the
-// architecture of a Windows or macOS host picked with ddinfra:osDescriptor.
+// macOS and Windows suites always set their OS, so rule 3 covers rule 1 for them. A suite that sets no OS
+// can still get a Windows or macOS host from ddinfra:osDescriptor (dda inv aws.create-vm relies on it); its
+// architecture is then left alone.
 func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string, error) {
 	if o.isEmpty() {
 		return code, nil, nil
@@ -115,6 +116,15 @@ func applyHostSelection(code []VMOption, o hostSelection) ([]VMOption, []string,
 		}
 	}
 
+	if o.descriptor == "" && o.imageID == "" && o.arch == selected.Architecture {
+		// The selection is the default host (e.g. the amd64 packages of an x64 CI job), which NewVM picks
+		// anyway: only an explicit instance type of the other architecture needs replacing.
+		instanceOpts, instanceLogs, err := instanceTypeOptions(args, selected)
+		if err != nil || len(instanceOpts) == 0 {
+			return code, nil, err
+		}
+		return append(code[:len(code):len(code)], instanceOpts...), instanceLogs, nil
+	}
 	if o.arch != "" && o.arch != selected.Architecture {
 		switch {
 		case selected.Family() != os.LinuxFamily:
@@ -196,15 +206,15 @@ func instanceTypeOptions(args *vmArgs, selected os.Descriptor) ([]VMOption, []st
 // localPackageToInstall returns the local package Run will install the Agent from: the path the suite's
 // Agent options resolve to, which may differ from ddagent:localPackage (agentparams.WithLocalPackage).
 // It returns "" when the Agent isn't installed from a local package.
-func localPackageToInstall(e aws.Environment, params *Params) string {
+func localPackageToInstall(e aws.Environment, params *Params) (string, error) {
 	if params.agentOptions == nil || params.installUpdater {
-		return ""
+		return "", nil
 	}
 	agentParams, err := agentparams.NewParams(&e, params.agentOptions...)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("resolving the Agent options: %w", err)
 	}
-	return agentParams.Version.LocalPath
+	return agentParams.Version.LocalPath, nil
 }
 
 // describeSelection says where the selected OS and architecture come from, for the log line.

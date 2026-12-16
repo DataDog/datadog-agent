@@ -30,11 +30,6 @@ do-not-merge:
 # notify stage
 # Contains jobs which send notifications depending on pipeline status.
 
-.notify_setup:
-  - SLACK_DATADOG_AGENT_BOT_TOKEN=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SLACK_AGENT token) || exit $?; export SLACK_DATADOG_AGENT_BOT_TOKEN
-  - DD_API_KEY=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $AGENT_API_KEY_ORG2 token) || exit $?; export DD_API_KEY
-  - dda self dep sync -f legacy-tasks -f legacy-notifications
-
 # Notify jobs are allowed to fail but are monitored by https://app.datadoghq.com/monitors/132367692
 .notify-job:
   stage: .post
@@ -53,19 +48,6 @@ notify-on-tagged-success:
     dda self dep sync -f legacy-tasks -f legacy-notifications
     SLACK_DATADOG_AGENT_BOT_TOKEN=$($CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SLACK_AGENT token) || exit $?; export SLACK_DATADOG_AGENT_BOT_TOKEN
     dda inv notify.post-message -c "#agent-release-sync-ops" -m "$MESSAGE_TEXT"
-
-notify:
-  extends: .notify-job
-  stage: .post
-  image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX
-  rules: !reference [.on_main_or_release_branch_or_deploy_always]
-  dependencies: []
-  tags: ["arch:arm64", "specific:true"]
-  resource_group: notification
-  timeout: 15 minutes # Added to prevent a stuck job blocking the resource_group defined above
-  script:
-    - !reference [.notify_setup]
-    - dda inv -- -e notify.check-consistent-failures -p $CI_PIPELINE_ID
 
 notify_gitlab_ci_changes:
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/linux$CI_IMAGE_LINUX_SUFFIX:$CI_IMAGE_LINUX

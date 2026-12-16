@@ -111,3 +111,24 @@ func TestPdhGetFormattedCounterArrayNegativeValues(t *testing.T) {
 		})
 	}
 }
+
+func TestCreatePdhQueryMissingPdhReturnsErrorInsteadOfPanic(t *testing.T) {
+	// Use the real PdhOpenQuery through the CreatePdhQuery hook, in case another test swapped it.
+	origHook := pfnPdhOpenQuery
+	pfnPdhOpenQuery = PdhOpenQuery
+	origProc := procPdhOpenQuery
+	procPdhOpenQuery = modPdhDll.NewProc("NonExistentPdhProcForNanoTest")
+	t.Cleanup(func() {
+		pfnPdhOpenQuery = origHook
+		procPdhOpenQuery = origProc
+	})
+
+	var q PDH_HQUERY
+	require.NotPanics(t, func() {
+		assert.Equal(t, uint32(PDH_FUNCTION_NOT_FOUND), PdhOpenQuery(0, 0, &q))
+	})
+
+	query, err := CreatePdhQuery()
+	assert.Nil(t, query)
+	require.ErrorIs(t, err, ErrPdhNotAvailable)
+}

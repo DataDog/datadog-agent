@@ -1,5 +1,6 @@
 ---
 .docker_build_job_definition:
+  extends: .bazel:defs:cache:progressive
   stage: container_build
   script:
     - TAG_SUFFIX=${TAG_SUFFIX:-}
@@ -115,11 +116,11 @@
     # Squash image if FLATTEN_IMAGE is true
     - |
       if [[ "$FLATTEN_IMAGE" == "true" ]]; then
-        crane flatten -t ${TARGET_TAG} ${TARGET_TAG}
+        bazel run //:crane -- flatten -t ${TARGET_TAG} ${TARGET_TAG}
       fi
     # Sign the final digest: crane flatten above writes a new one. The digest
     # lookup is its own command, so its failure fails the job.
-    - DIGEST=$(crane digest ${TARGET_TAG})
+    - DIGEST=$(bazel run //:crane digest ${TARGET_TAG})
     - ddsign sign ${TARGET_TAG}@${DIGEST}
     - !reference [.static_quality_gate_docker]
   id_tokens:
@@ -165,7 +166,7 @@
 
 # build agent7 image
 .docker_build_agent7:
-  extends: [.docker_build_job_definition, .docker_build_artifact, .bazel:defs:cache:progressive]
+  extends: [.docker_build_job_definition, .docker_build_artifact]
   rules:
     - !reference [.except_light_pipeline]
     - when: on_success

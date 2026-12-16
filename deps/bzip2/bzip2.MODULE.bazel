@@ -1,0 +1,29 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+BZIP2_VERSION = "1.0.8"
+
+# The canonical source. We download from the Bazel team mirror of it, which is more reliable.
+BZIP2_URL = "https://sourceware.org/pub/bzip2/bzip2-{}.tar.gz".format(BZIP2_VERSION)
+
+# Read by the overlay BUILD file for the package_metadata purl.
+constants_repo(
+    name = "bzip2_constants",
+    items = {
+        "URL": BZIP2_URL,
+        "VERSION": BZIP2_VERSION,
+    },
+)
+
+http_archive(
+    name = "bzip2",
+    files = {
+        "BUILD.bazel": "//deps/bzip2:overlay.BUILD.bazel",
+    },
+    sha256 = "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+    strip_prefix = "bzip2-{}".format(BZIP2_VERSION),
+    urls = [
+        BZIP2_URL.replace("https://", "https://mirror.bazel.build/", 1),
+    ],
+)
