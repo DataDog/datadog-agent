@@ -65,6 +65,7 @@ func testTypedHandlers[P TypedObject[P]](t *testing.T, resource P, apiVersion, k
 
 	type typedResults struct {
 		List                 []interface{}
+		DeletedList          []interface{}
 		UID                  types.UID
 		Version, RawVersion  string
 		CloneEqual, CloneNew bool
@@ -77,13 +78,15 @@ func testTypedHandlers[P TypedObject[P]](t *testing.T, resource P, apiVersion, k
 	clone, ok := h.CloneResource(resource).(P)
 	require.True(t, ok)
 	got := typedResults{
-		List:       h.ResourceList(ctx, []P{resource}),
-		UID:        h.ResourceUID(ctx, resource),
-		Version:    h.ResourceVersion(ctx, resource, nil),
-		RawVersion: h.ResourceVersionFromRaw(ctx, resource),
-		CloneEqual: assert.ObjectsAreEqual(resource, clone),
-		CloneNew:   any(clone) != any(resource),
-		Skip:       h.BeforeMarshalling(ctx, clone, nil),
+		List: h.ResourceList(ctx, []P{resource}),
+		// The terminated resource bundle sends the deleted resources as a list of interfaces.
+		DeletedList: h.ResourceList(ctx, []interface{}{resource}),
+		UID:         h.ResourceUID(ctx, resource),
+		Version:     h.ResourceVersion(ctx, resource, nil),
+		RawVersion:  h.ResourceVersionFromRaw(ctx, resource),
+		CloneEqual:  assert.ObjectsAreEqual(resource, clone),
+		CloneNew:    any(clone) != any(resource),
+		Skip:        h.BeforeMarshalling(ctx, clone, nil),
 	}
 	h.ScrubBeforeExtraction(ctx, clone)
 	gvk := clone.GetObjectKind().GroupVersionKind()
@@ -93,6 +96,7 @@ func testTypedHandlers[P TypedObject[P]](t *testing.T, resource P, apiVersion, k
 
 	assert.Equal(t, typedResults{
 		List:        []interface{}{resource},
+		DeletedList: []interface{}{resource},
 		UID:         types.UID("uid"),
 		Version:     "42",
 		RawVersion:  "42",

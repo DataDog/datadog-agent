@@ -20,6 +20,8 @@ import (
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/common"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 	suiteasserts "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions"
 	windowscommon "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common"
@@ -63,6 +65,8 @@ type BaseSuite struct {
 	CreateCurrentAgent func() (*AgentVersionManager, error)
 	CreateStableAgent  func() (*AgentVersionManager, error)
 	dumpFolder         string
+	// startsFromGAInstaller makes agent experiments use the 7.65 GA installer's commands.
+	startsFromGAInstaller bool
 }
 
 // Installer The Datadog Installer for testing.
@@ -82,10 +86,18 @@ func (s *BaseSuite) SetInstallScriptImpl(impl InstallScriptRunner) {
 	s.installScriptImpl = impl
 }
 
-// SetInstaller sets a custom installer implementation.
-// Use this in your test suite's SetupSuite to override the default implementation.
-func (s *BaseSuite) SetInstaller(impl DatadogInstallerRunner) {
-	s.installer = impl
+// Daemon returns a client for the installer daemon, run through the suite's installer binary.
+func (s *BaseSuite) Daemon() *daemon.Client {
+	return daemon.NewClient(s.T, s.Env().RemoteHost, daemon.WithInstallerBinary(s.Installer().BinaryPath()), daemon.WithEnv(packages.Env()))
+}
+
+// agentExperimentOptions are the options of the agent experiment start and stop commands: the 7.65
+// GA installer may close the connection instead of answering them.
+func (s *BaseSuite) agentExperimentOptions() []daemon.Option {
+	if s.startsFromGAInstaller {
+		return []daemon.Option{daemon.WithIgnoreEOF()}
+	}
+	return nil
 }
 
 // Require instantiates a suiteAssertions for the current suite.
@@ -158,12 +170,8 @@ func (s *BaseSuite) createCurrentAgent() {
 	// else, use the defaults (current pipeline)
 
 	// Get current version OCI package
-	currentOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithPipeline(s.Env().Environment.PipelineID()),
-		WithArtifactOverrides("CURRENT_AGENT"),
-	)
-	s.Require().NoError(err, "failed to lookup OCI package for current agent version")
+	currentOCI := packages.PipelinePackage(packages.AgentImage, s.Env().Environment.PipelineID())
+	s.Require().NoError(currentOCI.ApplyEnvOverrides("CURRENT_AGENT"), "failed to lookup OCI package for current agent version")
 
 	// Get current version MSI package
 	currentMSI, err := windowsagent.NewPackage(
@@ -198,24 +206,11 @@ func (s *BaseSuite) createStableAgent() {
 		s.stableAgent = agent
 		return
 	}
-	// else, use the defaults (last stable release)
-	agentVersion := "7.79.2"
-	agentVersionPackage := "7.79.2-1"
-	// Allow override of assertion values via environment variables
-	if val := os.Getenv("STABLE_AGENT_ASSERT_VERSION"); val != "" {
-		agentVersion = val
-	}
-	if val := os.Getenv("STABLE_AGENT_ASSERT_PACKAGE_VERSION"); val != "" {
-		agentVersionPackage = val
-	}
+	// else, use the last stable release, which the CI sets in STABLE_AGENT_*
+	agentVersion, agentVersionPackage := s.getAgentVersionVars("STABLE_AGENT")
 
-	// Get previous version OCI package
-	previousOCI, err := NewPackageConfig(
-		WithName(consts.AgentPackage),
-		WithVersion(agentVersionPackage),
-		WithArtifactOverrides("STABLE_AGENT"),
-	)
-	s.Require().NoError(err, "Failed to lookup OCI package for previous agent version")
+	previousOCI := packages.ReleasedPackage(packages.AgentImage, agentVersionPackage)
+	s.Require().NoError(previousOCI.ApplyEnvOverrides("STABLE_AGENT"), "Failed to lookup OCI package for previous agent version")
 
 	// Get previous version MSI package
 	previousMSI, err := windowsagent.NewPackage(
@@ -441,36 +436,47 @@ func (s *BaseSuite) collectInstallerLogs() {
 }
 
 // SetCatalogWithCustomPackage sets the catalog with a custom package
-// and returns the package config created from the opts.
-func (s *BaseSuite) SetCatalogWithCustomPackage(opts ...PackageOption) (TestPackageConfig, error) {
-	packageConfig, err := NewPackageConfig(opts...)
-	s.Require().NoError(err)
-	packageConfig, err = CreatePackageSourceIfLocal(s.Env().RemoteHost, packageConfig)
+// and returns it, with its URL pointing at the host when the package is local.
+func (s *BaseSuite) SetCatalogWithCustomPackage(pkg packages.Package) (packages.Package, error) {
+	pkg, err := CreatePackageSourceIfLocal(s.Env().RemoteHost, pkg)
 	s.Require().NoError(err)
 
 	// Set catalog so daemon can find the package
-	_, err = s.Installer().SetCatalog(Catalog{
-		Packages: []PackageEntry{
+	err = s.Daemon().SetCatalog(daemon.Catalog{
+		Packages: []daemon.PackageEntry{
 			{
-				Package: packageConfig.Name,
-				Version: packageConfig.Version,
-				URL:     packageConfig.URL(),
+				Package: consts.AgentPackage,
+				Version: pkg.Version,
+				URL:     pkg.URL(),
 			},
 		},
 	})
-	return packageConfig, err
+	return pkg, err
 }
 
-func (s *BaseSuite) startExperimentWithCustomPackage(opts ...PackageOption) (string, error) {
-	packageConfig, err := s.SetCatalogWithCustomPackage(opts...)
+func (s *BaseSuite) startExperimentWithCustomPackage(pkg packages.Package) error {
+	pkg, err := s.SetCatalogWithCustomPackage(pkg)
 	s.Require().NoError(err)
-	return s.Installer().StartExperiment(consts.AgentPackage, packageConfig.Version)
+	return s.startAgentExperiment(pkg.Version)
 }
 
-func (s *BaseSuite) startExperimentPreviousVersion() (string, error) {
-	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
-		WithPackage(s.StableAgentVersion().OCIPackage()),
-	)
+// startAgentExperiment starts an agent experiment, with the start-installer-experiment command
+// the 7.65 GA installer needs instead of start-experiment.
+func (s *BaseSuite) startAgentExperiment(version string) error {
+	if s.startsFromGAInstaller {
+		installerVersion, err := s.Installer().Version()
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(installerVersion, "7.65.") {
+			return s.Daemon().Run("start-installer-experiment", []string{consts.AgentPackage, version}, s.agentExperimentOptions()...)
+		}
+	}
+	return s.Daemon().StartExperiment(consts.AgentPackage, version, s.agentExperimentOptions()...)
+}
+
+func (s *BaseSuite) startExperimentPreviousVersion() error {
+	return s.startExperimentWithCustomPackage(s.StableAgentVersion().OCIPackage())
 }
 
 // MustStartExperimentPreviousVersion starts an experiment with the previous version of the Agent
@@ -487,9 +493,8 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 
 	// Act
 	s.WaitForDaemonToStop(func() {
-		_, err := s.startExperimentPreviousVersion()
-		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+		s.Require().NoError(s.startExperimentPreviousVersion(), "daemon should stop cleanly")
+	}, 10, 30*time.Second)
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -503,10 +508,8 @@ func (s *BaseSuite) MustStartExperimentPreviousVersion() {
 }
 
 // StartExperimentCurrentVersion starts an experiment of current agent version
-func (s *BaseSuite) StartExperimentCurrentVersion() (string, error) {
-	return s.startExperimentWithCustomPackage(WithName(consts.AgentPackage),
-		WithPackage(s.CurrentAgentVersion().OCIPackage()),
-	)
+func (s *BaseSuite) StartExperimentCurrentVersion() error {
+	return s.startExperimentWithCustomPackage(s.CurrentAgentVersion().OCIPackage())
 }
 
 const (
@@ -637,34 +640,6 @@ func (s *BaseSuite) collectProcdumps(ps *windowscommon.ProcdumpSession) {
 	}
 }
 
-// InstallWithXperf installs the MSI with xperf tracing to diagnose service startup issues.
-// This wraps the MSI installation with performance tracing and service status checking.
-//
-// Usage:
-//
-//	s.InstallWithXperf(
-//	    installerwindows.WithMSILogFile("install.log"),
-//	)
-//
-// The xperf trace will be collected automatically if the test fails.
-func (s *BaseSuite) InstallWithXperf(opts ...MsiOption) {
-	s.T().Helper()
-
-	s.T().Log("Starting xperf tracing")
-	s.startxperf()
-	defer s.collectxperf()
-
-	s.T().Log("Installing MSI")
-	err := s.Installer().Install(opts...)
-	s.Require().NoError(err, "MSI installation failed")
-
-	s.T().Log("Checking agent service status after MSI installation")
-	err = s.WaitForAgentService("Running")
-	s.Require().NoError(err, "Agent service status check failed")
-
-	s.T().Log("MSI installation and service startup completed successfully")
-}
-
 // InstallWithDiagnostics installs the MSI with comprehensive diagnostics collection:
 // - xperf tracing for system-wide performance analysis
 // - procdump collection to capture agent memory dump if it crashes during startup
@@ -712,9 +687,8 @@ func (s *BaseSuite) mustStartExperimentCurrentVersion() {
 
 	// Act
 	s.WaitForDaemonToStop(func() {
-		_, err := s.StartExperimentCurrentVersion()
-		s.Require().NoError(err, "daemon should stop cleanly")
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second)), backoff.WithMaxTries(10))
+		s.Require().NoError(s.StartExperimentCurrentVersion(), "daemon should stop cleanly")
+	}, 10, 30*time.Second)
 
 	// Assert
 	// have to wait for experiment to finish installing
@@ -834,8 +808,10 @@ func (s *BaseSuite) AssertSuccessfulConfigStopExperiment() {
 	}, 15*time.Minute, 30*time.Second, "config experiment should be rolled back and services running")
 }
 
-// WaitForDaemonToStop waits for the daemon service PID or start time to change after the function is called.
-func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
+// WaitForDaemonToStop runs f, then waits up to tries polls, interval apart, until the daemon service
+// is seen stopped or another process runs it. It does not wait for the service to run again:
+// callers that need it running wait for that separately, since an MSI install or rollback can take longer.
+func (s *BaseSuite) WaitForDaemonToStop(f func(), tries int, interval time.Duration) {
 	s.T().Helper()
 
 	// service must be running before we can get the PID
@@ -843,34 +819,5 @@ func (s *BaseSuite) WaitForDaemonToStop(f func(), opts ...backoff.RetryOption) {
 	// in others and it keeps causing flakes.
 	s.Require().NoError(s.WaitForInstallerService("Running"))
 
-	originalPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-	s.Require().NoError(err)
-	s.Require().Greater(originalPID, 0)
-
-	originalStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, originalPID)
-	s.Require().NoError(err)
-
-	f()
-
-	_, err = backoff.Retry(context.Background(), func() (any, error) {
-		newPID, err := windowscommon.GetServicePID(s.Env().RemoteHost, consts.ServiceName)
-		if err != nil {
-			return nil, err
-		}
-		if newPID != originalPID {
-			// PID changed, the daemon has restarted
-			return nil, nil
-		}
-		// PID is the same, check if start time changed (in case of PID reuse)
-		newStartTime, err := windowscommon.GetProcessStartTimeAsFileTimeUtc(s.Env().RemoteHost, newPID)
-		if err != nil {
-			return nil, err
-		}
-		if newStartTime != originalStartTime {
-			// Start time changed, the daemon has restarted with the same PID
-			return nil, nil
-		}
-		return nil, fmt.Errorf("daemon PID %d with start time %d is still running", newPID, newStartTime)
-	}, opts...)
-	s.Require().NoError(err)
+	s.Require().NoError(s.Daemon().WaitForStop(f, tries, interval))
 }

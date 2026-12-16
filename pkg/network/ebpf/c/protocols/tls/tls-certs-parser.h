@@ -262,6 +262,160 @@ static __always_inline bool parse_cert_validity(data_t *data, cert_t *cert) {
     return false;
 }
 
+// Reads an OBJECT IDENTIFIER into dst. OIDs longer than MAX_OID_LEN are skipped, leaving dst empty.
+static __always_inline bool parse_oid(data_t *data, cert_oid_t *dst) {
+    data_t oid = expect_der_elem(data, OBJECT_ID_TYPE);
+    if (!oid.buf) {
+        log_bail();
+        return true;
+    }
+
+    __u32 size = data_size(oid);
+    if (size == 0 || size > MAX_OID_LEN) {
+        return false;
+    }
+
+    if (data_read(&dst->data, &oid, size)) {
+        log_bail();
+        return true;
+    }
+    dst->len = size;
+
+    return false;
+}
+
+// Parses an AlgorithmIdentifier, capturing the algorithm OID and, if params is not NULL
+// and the parameters are an OID, the parameters OID.
+static __always_inline bool parse_alg_identifier(data_t *data, cert_oid_t *alg, cert_oid_t *params) {
+    data_t alg_seq = expect_der_elem(data, SEQ_TYPE);
+    if (!alg_seq.buf) {
+        log_bail();
+        return true;
+    }
+
+    if (parse_oid(&alg_seq, alg)) {
+        log_bail();
+        return true;
+    }
+
+    if (!params || is_data_consumed(alg_seq)) {
+        return false;
+    }
+
+    __u8 next_type = 0;
+    if (data_peek(&next_type, &alg_seq, 1)) {
+        log_bail();
+        return true;
+    }
+    if (next_type == OBJECT_ID_TYPE && parse_oid(&alg_seq, params)) {
+        log_bail();
+        return true;
+    }
+
+    return false;
+}
+
+// a 16384-bit modulus plus its leading zero byte
+#define MAX_RSA_MODULUS_BYTES 2049
+
+// Computes the RSA modulus size in bits from the subjectPublicKey BIT STRING,
+// which holds RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }.
+static __always_inline bool parse_rsa_key_bits(data_t key_bitstr, __u16 *bits) {
+    __u8 unused_bits = 0;
+    if (data_read(&unused_bits, &key_bitstr, 1) || unused_bits != 0) {
+        log_bail();
+        return true;
+    }
+
+    data_t rsa_seq = expect_der_elem(&key_bitstr, SEQ_TYPE);
+    if (!rsa_seq.buf) {
+        log_bail();
+        return true;
+    }
+    data_t modulus = expect_der_elem(&rsa_seq, INT_TYPE);
+    if (!modulus.buf) {
+        log_bail();
+        return true;
+    }
+
+    __u32 size = data_size(modulus);
+    if (size < 2 || size > MAX_RSA_MODULUS_BYTES) {
+        log_bail();
+        return true;
+    }
+
+    __u8 head[2] = {0};
+    if (data_peek(&head, &modulus, 2)) {
+        log_bail();
+        return true;
+    }
+
+    // a leading zero byte keeps the INTEGER positive and isn't part of the modulus
+    __u8 top = head[0];
+    if (top == 0) {
+        top = head[1];
+        size--;
+    }
+    if (top == 0) {
+        log_bail();
+        return true;
+    }
+
+    __u32 top_bits = 0;
+    for (int i = 0; i < 8; i++) {
+        if (top) {
+            top_bits++;
+            top >>= 1;
+        }
+    }
+
+    *bits = (size - 1) * 8 + top_bits;
+    return false;
+}
+
+// 1.2.840.113549.1.1, the PKCS #1 arc
+#define PKCS1_ARC "\x2A\x86\x48\x86\xF7\x0D\x01\x01"
+#define PKCS1_ARC_LEN 8
+#define PKCS1_RSA_ENCRYPTION 1
+#define PKCS1_RSASSA_PSS 10
+
+static __always_inline bool is_rsa_key_oid(cert_oid_t *oid) {
+    if (oid->len != PKCS1_ARC_LEN + 1) {
+        return false;
+    }
+    if (bpf_memcmp(PKCS1_ARC, oid->data, PKCS1_ARC_LEN)) {
+        return false;
+    }
+    __u8 last = oid->data[PKCS1_ARC_LEN];
+    return last == PKCS1_RSA_ENCRYPTION || last == PKCS1_RSASSA_PSS;
+}
+
+static __always_inline bool parse_subject_public_key_info(data_t *data, cert_algs_t *algs) {
+    data_t spki_seq = expect_der_elem(data, SEQ_TYPE);
+    if (!spki_seq.buf) {
+        log_bail();
+        return true;
+    }
+
+    if (parse_alg_identifier(&spki_seq, &algs->key_algorithm, &algs->key_params)) {
+        log_bail();
+        return true;
+    }
+
+    data_t key_bitstr = expect_der_elem(&spki_seq, BIT_STR_TYPE);
+    if (!key_bitstr.buf) {
+        log_bail();
+        return true;
+    }
+
+    // an unparseable RSA key only loses the key size, not the rest of the cert
+    if (is_rsa_key_oid(&algs->key_algorithm) && parse_rsa_key_bits(key_bitstr, &algs->key_bits)) {
+        algs->key_bits = 0;
+    }
+
+    return false;
+}
+
 static __always_inline bool parse_key_usage(data_t *data, cert_t *cert) {
     data_t usage_bitstr = expect_der_elem(data, BIT_STR_TYPE);
     if (!usage_bitstr.buf) {
@@ -480,8 +634,7 @@ static __always_inline bool parse_tbs_cert(data_t *data, cert_t *cert) {
         return true;
     }
 
-    // we don't care about the signature's algorithm, skip it
-    if (!expect_der_elem(&tbs_cert_seq, SEQ_TYPE).buf) {
+    if (parse_alg_identifier(&tbs_cert_seq, &cert->algs.signature_algorithm, NULL)) {
         log_bail();
         return true;
     }
@@ -502,8 +655,7 @@ static __always_inline bool parse_tbs_cert(data_t *data, cert_t *cert) {
         return true;
     }
 
-    // subject public key -- also irrelevant
-    if (!expect_der_elem(&tbs_cert_seq, SEQ_TYPE).buf) {
+    if (parse_subject_public_key_info(&tbs_cert_seq, &cert->algs)) {
         log_bail();
         return true;
     }

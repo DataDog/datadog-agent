@@ -53,6 +53,12 @@ type Collector interface {
 	Shutdown()
 }
 
+// A ResultRecorder is a Collector that keeps the results of the scans that the
+// scanner's queue runs for it, such as the last host SBOM for flares.
+type ResultRecorder interface {
+	RecordResult(sbom.ScanResult)
+}
+
 // Collectors values
 var Collectors map[string]Collector
 
@@ -88,4 +94,11 @@ func GetHostScanner() Collector {
 // GetProcfsScanner returns the fargate scanner
 func GetProcfsScanner() Collector {
 	return Collectors[ProcfsCollector]
+}
+
+// An OSOnlyScanner is a Collector whose later scans can read the OS packages
+// of its target alone, as the scanner asks after an application scan of the
+// target ran out of time.
+type OSOnlyScanner interface {
+	ScanOSOnly()
 }

@@ -137,6 +137,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:android": [
             "//pkg/privateactionrunner",
             "//pkg/privateactionrunner/adapters/config",
+            "//pkg/privateactionrunner/adapters/config/mock",
             "//pkg/privateactionrunner/types",
             "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "//pkg/rshell/interp",
@@ -150,6 +151,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:darwin": [
             "//pkg/privateactionrunner",
             "//pkg/privateactionrunner/adapters/config",
+            "//pkg/privateactionrunner/adapters/config/mock",
             "//pkg/privateactionrunner/types",
             "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "//pkg/rshell/interp",
@@ -163,6 +165,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:ios": [
             "//pkg/privateactionrunner",
             "//pkg/privateactionrunner/adapters/config",
+            "//pkg/privateactionrunner/adapters/config/mock",
             "//pkg/privateactionrunner/types",
             "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "//pkg/rshell/interp",
@@ -176,6 +179,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:linux": [
             "//pkg/privateactionrunner",
             "//pkg/privateactionrunner/adapters/config",
+            "//pkg/privateactionrunner/adapters/config/mock",
             "//pkg/privateactionrunner/types",
             "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "//pkg/rshell/interp",
@@ -189,6 +193,7 @@ dd_agent_go_test(
         "@rules_go//go/platform:windows": [
             "//pkg/privateactionrunner",
             "//pkg/privateactionrunner/adapters/config",
+            "//pkg/privateactionrunner/adapters/config/mock",
             "//pkg/privateactionrunner/types",
             "//pkg/proto/pbgo/privateactionrunner/privateactions",
             "//pkg/rshell/interp",

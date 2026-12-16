@@ -465,7 +465,7 @@ func TestDBMAuroraListener(t *testing.T) {
 				if tc.initialServices != nil {
 					l.(*DBMAuroraListener).services = tc.initialServices
 				}
-				l.Listen(newSvc, delSvc)
+				l.Listen(newSvc, delSvc, make(chan ServiceUpdate, 10))
 				// execute loop
 				for i := 0; i < tc.numDiscoveryIntervals; i++ {
 					ticks <- time.Now()
@@ -514,7 +514,7 @@ func TestDBMAuroraStopWithBlockedServiceSend(t *testing.T) {
 		client.EXPECT().GetAuroraClusterEndpoints(gomock.Any(), clusters, gomock.Any()).Return(
 			[]aws.Instance{{ClusterID: "cluster", Engine: "aurora-postgresql"}}, nil)
 		listener := newDBMAuroraListener(aws.Config{QueryTimeout: 1}, client, make(chan time.Time))
-		listener.Listen(make(chan Service), make(chan Service))
+		listener.Listen(make(chan Service), make(chan Service), make(chan ServiceUpdate))
 		synctest.Wait()
 		// With no receiver, Stop must unblock the service send.
 		listener.Stop()
