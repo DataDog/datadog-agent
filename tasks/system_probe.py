@@ -478,6 +478,58 @@ def _test_macos(
     bazel("test", *bazel_flags, *targets)
 
 
+def _test_on_kmt(
+    ctx: Context,
+    kmt_vms: str | None,
+    alien_vms: str | None,
+    packages: str | None,
+    bundle_ebpf: bool,
+    output_path: str | None,
+    run: str | None,
+    failfast: bool,
+    timeout: str | None,
+    extra_arguments: str,
+    bazel_args: str,
+    functional: bool,
+) -> None:
+    if kmt_vms and alien_vms:
+        raise Exit(code=1, message="--kmt-vms and --alien-vms are mutually exclusive")
+    if output_path:
+        raise Exit(code=1, message="--output-path cannot be used with --kmt-vms/--alien-vms")
+    if bundle_ebpf:
+        raise Exit(code=1, message="--bundle-ebpf cannot be used with --kmt-vms/--alien-vms")
+    if functional:
+        raise Exit(code=1, message="--functional cannot be used with --kmt-vms/--alien-vms")
+    if bazel_args:
+        raise Exit(code=1, message="--bazel-args cannot be used with --kmt-vms/--alien-vms")
+
+    kmt_packages: str | None = None
+    if packages is not None:
+        pkg_list = packages.split()
+        if not pkg_list:
+            raise Exit(code=1, message="--packages cannot be empty")
+        kmt_packages = ",".join(pkg_list)
+
+    extra = _test_binary_flags(extra_arguments)
+    if failfast:
+        extra.append("-test.failfast")
+    if timeout:
+        _go_duration_seconds(timeout)
+        extra.append(f"-test.timeout={timeout}")
+
+    from tasks import kmt  # tasks/kmt.py imports tasks.system_probe at module level
+
+    kmt.test(
+        ctx,
+        component="system-probe",
+        vms=kmt_vms,
+        alien_vms=alien_vms,
+        packages=kmt_packages,
+        run=run,
+        test_extra_arguments=" ".join(extra) or None,
+    )
+
+
 @task(
     help={
         "packages": "Space-separated Go packages to test (defaults to macOS native suite on macOS, TEST_PACKAGES elsewhere).",
@@ -487,9 +539,11 @@ def _test_macos(
         "run": "Regular expression selecting tests to run.",
         "failfast": "Stop after the first test failure.",
         "timeout": "Go duration timeout for tests (for example '5m' or '1h30m').",
-        "extra_arguments": "Additional Go test flags (for example '-short -count=1').",
+        "extra_arguments": "Additional Go test flags (for example '-short -count=1'). Note: the KMT test runner splits extra arguments on spaces.",
         "bazel_args": "Additional flags passed directly to `bazel test` (macOS only).",
         "functional": "Enable live nstat functional tests via RUN_NSTAT_FUNCTIONAL_TEST=1 (macOS only).",
+        "kmt_vms": "Delegate Linux eBPF tests to `kmt.test` on these KMT VMs (mutually exclusive with --alien-vms). Requires Docker, a one-time `dda inv -e kmt.init`, and a running KMT stack.",
+        "alien_vms": "Delegate Linux eBPF tests to `kmt.test` using this alien VM profile JSON (mutually exclusive with --kmt-vms).",
     }
 )
 def test(
@@ -504,13 +558,33 @@ def test(
     extra_arguments="",
     bazel_args="",
     functional=False,
+    kmt_vms=None,
+    alien_vms=None,
 ):
     """
     Run tests on system-probe packages (native Bazel suite on macOS; eBPF/Windows go test elsewhere).
+    Pass --kmt-vms or --alien-vms to delegate Linux eBPF tests to `kmt.test`.
     If skip_object_files is set to True, this won't rebuild object files.
     If output_path is set, we run `go test` with the flags `-c -o output_path`, which *compiles* the test suite
     into a single binary. This artifact is meant to be used in conjunction with e2e tests.
     """
+    if kmt_vms or alien_vms:
+        _test_on_kmt(
+            ctx=ctx,
+            kmt_vms=kmt_vms,
+            alien_vms=alien_vms,
+            packages=packages,
+            bundle_ebpf=bundle_ebpf,
+            output_path=output_path,
+            run=run,
+            failfast=failfast,
+            timeout=timeout,
+            extra_arguments=extra_arguments,
+            bazel_args=bazel_args,
+            functional=functional,
+        )
+        return
+
     if is_macos:
         _test_macos(
             packages=packages,

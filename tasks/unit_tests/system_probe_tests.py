@@ -253,3 +253,62 @@ class TestSystemProbeTestLinuxAndWindowsRegression(unittest.TestCase):
         cmd = ctx.run.call_args[0][0]
         self.assertTrue(cmd.startswith("go test "))
         self.assertNotIn("sudo", cmd)
+
+
+class TestSystemProbeTestKmtDelegation(unittest.TestCase):
+    @patch("tasks.kmt.test")
+    @patch.object(system_probe, "is_macos", True)
+    def test_kmt_vms_delegates_kwargs_and_flags(self, mock_kmt_test):
+        ctx = MagicMock(spec=Context)
+        system_probe.test(
+            ctx,
+            kmt_vms="ubuntu_22.04-local-distro",
+            packages="./pkg/ebpf ./pkg/network/dns",
+            run="TestLockRanges",
+            failfast=True,
+            timeout="5m",
+            extra_arguments="-short --count=1",
+        )
+
+        mock_kmt_test.assert_called_once_with(
+            ctx,
+            component="system-probe",
+            vms="ubuntu_22.04-local-distro",
+            alien_vms=None,
+            packages="./pkg/ebpf,./pkg/network/dns",
+            run="TestLockRanges",
+            test_extra_arguments="-test.short -test.count=1 -test.failfast -test.timeout=5m",
+        )
+
+    @patch("tasks.kmt.test")
+    @patch.object(system_probe, "is_macos", False)
+    def test_alien_vms_delegates_with_defaults(self, mock_kmt_test):
+        ctx = MagicMock(spec=Context)
+        system_probe.test(ctx, alien_vms="./alien.profile")
+
+        mock_kmt_test.assert_called_once_with(
+            ctx,
+            component="system-probe",
+            vms=None,
+            alien_vms="./alien.profile",
+            packages=None,
+            run=None,
+            test_extra_arguments=None,
+        )
+
+    @patch("tasks.kmt.test")
+    def test_kmt_rejects_incompatible_and_invalid_options(self, mock_kmt_test):
+        ctx = MagicMock(spec=Context)
+        bad_calls = [
+            {"kmt_vms": "vm1", "alien_vms": "./alien.profile"},
+            {"kmt_vms": "vm1", "output_path": "/tmp/out"},
+            {"kmt_vms": "vm1", "bundle_ebpf": True},
+            {"kmt_vms": "vm1", "functional": True},
+            {"kmt_vms": "vm1", "bazel_args": "--config=gorace"},
+            {"kmt_vms": "vm1", "packages": "   "},
+            {"kmt_vms": "vm1", "timeout": "not-a-duration"},
+        ]
+        for kwargs in bad_calls:
+            with self.subTest(kwargs=kwargs), self.assertRaises(Exit):
+                system_probe.test(ctx, **kwargs)
+        mock_kmt_test.assert_not_called()
