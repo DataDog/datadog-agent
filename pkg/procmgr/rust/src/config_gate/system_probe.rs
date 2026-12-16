@@ -27,8 +27,14 @@
 //! env, and YAML. A few modules read the core `datadog.yaml` instead of
 //! `system-probe.yaml`; those go through [`Cfg::agent_bool`], which also applies the
 //! end-user-device defaults from `applyInfrastructureModeOverrides`.
+//!
+//! Each knob is a [`Tri`]. An unresolved `ENC[...]` handle in system-probe config arrives
+//! as `False`, matching system-probe's noop secret resolver, so a negated knob such as
+//! `!network_config.enable_sk_tracer` stays true. A handle in `datadog.yaml` stays
+//! `Unknown`. The expressions combine values with Kleene logic, and the gate opens
+//! unless every module is definitely off.
 
-use super::{AGENT_POLICY, HostOs, SYSPROBE_POLICY, YamlCache};
+use super::{AGENT_POLICY, HostOs, SYSPROBE_POLICY, Tri, YamlCache};
 
 /// Core Agent keys that `applyInfrastructureModeOverrides` turns on for `end_user_device`.
 const EUD_INFRA_MODE_AGENT_KEYS: &[&str] = &[
@@ -53,6 +59,9 @@ const SINGLE_KNOB_MODULES: &[&str] = &[
 ];
 
 /// Whether any system-probe module would be enabled at runtime (post-`Adjust`).
+///
+/// Each module is a disjunct. The gate opens when at least one disjunct is not
+/// definitely false, so an unresolved secret never closes it.
 pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: HostOs) -> bool {
     let agent =
         super::path_to_string(std::path::Path::new(sysprobe_path).with_file_name(AGENT_POLICY));
@@ -71,15 +80,16 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
     let di = cfg.sysprobe_bool("dynamic_instrumentation.enabled");
 
     // NetworkTracerModule
-    if npm
-        || usm
-        || cfg.sysprobe_bool("ccm_network_config.enabled")
-        // config.go reads infrastructure_mode at runtime, so a fleet policy that changes
-        // the mode does suppress this term, unlike the defaults it wrote at load time.
-        || cfg.yaml.end_user_device_effective(&agent)
-        || cfg.discovery_service_map_enabled()
-        || (csm && cfg.sysprobe_bool("runtime_security_config.network_monitoring.enabled"))
-    {
+    // config.go reads infrastructure_mode at runtime, so a fleet policy that changes
+    // the mode does suppress this term, unlike the defaults it wrote at load time.
+    let eud = Tri::from_bool(cfg.yaml.end_user_device_effective(&agent));
+    let network_tracer = npm
+        | usm
+        | cfg.sysprobe_bool("ccm_network_config.enabled")
+        | eud
+        | cfg.discovery_service_map_enabled()
+        | (csm & cfg.sysprobe_bool("runtime_security_config.network_monitoring.enabled"));
+    if network_tracer.possibly() {
         return true;
     }
 
@@ -89,44 +99,50 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
     } else {
         cfg.sysprobe_bool("oom_kill.enabled")
     };
-    if cfg.sysprobe_bool("system_probe_config.enable_tcp_queue_length") || oom_kill_enabled {
+    let queue_and_oom =
+        cfg.sysprobe_bool("system_probe_config.enable_tcp_queue_length") | oom_kill_enabled;
+    if queue_and_oom.possibly() {
         return true;
     }
 
     // EventMonitorModule, plus GPUMonitoringModule and DynamicInstrumentationModule,
     // which share the same knobs. `event_monitoring_config.network_process.enabled` also
     // needs the network tracer, which already returned above.
-    if csm
-        || cfg.sysprobe_bool("runtime_security_config.fim_enabled")
-        || cfg.agent_bool("sbom.enrichment.usage.enabled")
-        || (usm && cfg.sysprobe_bool("service_monitoring_config.enable_event_stream"))
-        || gpu
-        || di
-    {
+    let event_monitor = csm
+        | cfg.sysprobe_bool("runtime_security_config.fim_enabled")
+        | cfg.agent_bool("sbom.enrichment.usage.enabled")
+        | (usm & cfg.sysprobe_bool("service_monitoring_config.enable_event_stream"))
+        | gpu
+        | di;
+    if event_monitor.possibly() {
         return true;
     }
 
     // ComplianceModule
-    if (cfg.agent_bool("compliance_config.enabled")
-        && cfg.agent_bool("compliance_config.run_in_system_probe"))
-        || cfg.sysprobe_bool("compliance_config.database_benchmarks.enabled")
-        || (csm && cfg.sysprobe_bool("runtime_security_config.compliance_module.enabled"))
-    {
+    let compliance = (cfg.agent_bool("compliance_config.enabled")
+        & cfg.agent_bool("compliance_config.run_in_system_probe"))
+        | cfg.sysprobe_bool("compliance_config.database_benchmarks.enabled")
+        | (csm & cfg.sysprobe_bool("runtime_security_config.compliance_module.enabled"));
+    if compliance.possibly() {
         return true;
     }
 
     // DiscoveryModule
-    if cfg.discovery_enabled() {
+    if cfg.discovery_enabled().possibly() {
         return true;
     }
 
-    if SINGLE_KNOB_MODULES.iter().any(|key| cfg.sysprobe_bool(key)) {
+    let single_knob = SINGLE_KNOB_MODULES
+        .iter()
+        .fold(Tri::False, |acc, key| acc | cfg.sysprobe_bool(key));
+    if single_knob.possibly() {
         return true;
     }
 
     // LogonDurationModule and NotableEventsModule read the core datadog.yaml.
     if os == HostOs::MacOs
-        && (cfg.agent_bool("logon_duration.enabled") || cfg.agent_bool("notable_events.enabled"))
+        && (cfg.agent_bool("logon_duration.enabled") | cfg.agent_bool("notable_events.enabled"))
+            .possibly()
     {
         return true;
     }
@@ -142,7 +158,8 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
     // likewise requires the network tracer or event monitor, handled above.
     if matches!(os, HostOs::Windows | HostOs::MacOs)
         && (cfg.agent_bool("software_inventory.enabled")
-            || cfg.sysprobe_bool("injector.enable_telemetry"))
+            | cfg.sysprobe_bool("injector.enable_telemetry"))
+        .possibly()
     {
         return true;
     }
@@ -158,22 +175,25 @@ struct Cfg<'a> {
 }
 
 impl Cfg<'_> {
-    fn sysprobe_bool(&mut self, key: &str) -> bool {
+    fn sysprobe_bool(&mut self, key: &str) -> Tri {
         self.sysprobe_bool_or(key, false)
     }
 
-    fn sysprobe_bool_or(&mut self, key: &str, default: bool) -> bool {
+    fn sysprobe_bool_or(&mut self, key: &str, default: bool) -> Tri {
         self.yaml
-            .resolve_bool_or(self.sysprobe, key, SYSPROBE_POLICY, default)
+            .resolve_tri_or(self.sysprobe, key, SYSPROBE_POLICY, default)
     }
 
     /// A core `datadog.yaml` key, including the end-user-device defaults that
     /// `applyInfrastructureModeOverrides` applies when no source sets the key.
-    fn agent_bool(&mut self, key: &str) -> bool {
-        if let Some(enabled) = self.yaml.resolve_bool(self.agent, key, AGENT_POLICY) {
-            return enabled;
+    fn agent_bool(&mut self, key: &str) -> Tri {
+        if let Some(state) = self.yaml.resolve_tri(self.agent, key, AGENT_POLICY) {
+            return state;
         }
-        EUD_INFRA_MODE_AGENT_KEYS.contains(&key) && self.yaml.end_user_device_at_load(self.agent)
+        Tri::from_bool(
+            EUD_INFRA_MODE_AGENT_KEYS.contains(&key)
+                && self.yaml.end_user_device_at_load(self.agent),
+        )
     }
 
     fn sysprobe_is_configured(&mut self, key: &str) -> bool {
@@ -181,36 +201,34 @@ impl Cfg<'_> {
     }
 
     /// adjust.go: `system_probe_config.enabled: true` with no NPM or USM setting enables NPM.
-    fn npm_enabled(&mut self) -> bool {
-        if self.sysprobe_bool("network_config.enabled") {
-            return true;
-        }
+    fn npm_enabled(&mut self) -> Tri {
         // Network uses IsConfigured, USM uses GetBool. Back-compat runs before
         // adjustNetwork, so USM is read raw.
-        self.sysprobe_bool("system_probe_config.enabled")
-            && !self.sysprobe_is_configured("network_config.enabled")
-            && !self.sysprobe_bool("service_monitoring_config.enabled")
+        let back_compat = self.sysprobe_bool("system_probe_config.enabled")
+            & !Tri::from_bool(self.sysprobe_is_configured("network_config.enabled"))
+            & !self.sysprobe_bool("service_monitoring_config.enabled");
+        self.sysprobe_bool("network_config.enabled") | back_compat
     }
 
     /// adjust_npm.go: the sk tracer disables USM when it is active.
-    fn usm_enabled(&mut self) -> bool {
+    fn usm_enabled(&mut self) -> Tri {
         let sk_tracer = self.sysprobe_bool("network_config.enable_sk_tracer")
-            && self.sysprobe_bool_or("system_probe_config.enable_co_re", true)
-            && self.sysprobe_bool_or("network_config.enable_ringbuffers", true);
-        !sk_tracer && self.sysprobe_bool("service_monitoring_config.enabled")
+            & self.sysprobe_bool_or("system_probe_config.enable_co_re", true)
+            & self.sysprobe_bool_or("network_config.enable_ringbuffers", true);
+        !sk_tracer & self.sysprobe_bool("service_monitoring_config.enabled")
     }
 
-    fn discovery_enabled(&mut self) -> bool {
+    fn discovery_enabled(&mut self) -> Tri {
         self.sysprobe_bool_or("discovery.enabled", self.discovery_platform_default())
     }
 
     /// adjust_discovery.go: full USM makes the service map redundant, and neither the sk
     /// tracer nor ebpfless supports it. All three are read before adjustNetwork.
-    fn discovery_service_map_enabled(&mut self) -> bool {
+    fn discovery_service_map_enabled(&mut self) -> Tri {
         self.sysprobe_bool("discovery.service_map.enabled")
-            && !self.sysprobe_bool("service_monitoring_config.enabled")
-            && !self.sysprobe_bool("network_config.enable_sk_tracer")
-            && !self.sysprobe_bool("network_config.enable_ebpfless")
+            & !self.sysprobe_bool("service_monitoring_config.enabled")
+            & !self.sysprobe_bool("network_config.enable_sk_tracer")
+            & !self.sysprobe_bool("network_config.enable_ebpfless")
     }
 
     /// Schema `platform_default` for `discovery.enabled`.

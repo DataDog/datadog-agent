@@ -33,6 +33,12 @@
 //!    software inventory at `SourceInfraMode`.
 //! 6. The Agent's schema default.
 //!
+//! An unresolved `ENC[...]` handle in `datadog.yaml`, its env binding, or its fleet
+//! policy stays unknown. `condition_config_any` opens so the process can resolve the
+//! secret, and `condition_config_none` fails closed. The same handle in system-probe
+//! config is false: system-probe loads with a noop secret resolver, so `GetBool`
+//! never turns that handle into true.
+//!
 //! Three keys do not follow that ladder directly. `system_probe_config.enabled` is
 //! module-derived at runtime, so it resolves through [`system_probe::derived_enabled`]
 //! instead. `process_config.enabled` is normalized by the transform to the resulting
@@ -72,7 +78,7 @@ use serde_yaml::Value;
 
 use crate::agent_yaml;
 use crate::env::expand_env_vars;
-use env_bindings::{env_bool_for_key, env_configured_for_key, env_string_for_key};
+use env_bindings::{env_bool_for_key, env_configured_for_key, env_string_for_key, env_tri_for_key};
 
 #[cfg(any(test, feature = "test-helpers"))]
 pub use env_bindings::{gate_env_var_names, set_test_agent_service_env};
@@ -610,6 +616,9 @@ enum ProcessEnabledMode {
     Disabled,
     ProcessesOnly,
     ContainersOnly,
+    /// Unresolved `ENC[...]` secret handle: could resolve to either process or container
+    /// collection, so let both pass the gate and leave resolution to `process-agent`.
+    SecretHandle,
 }
 
 impl ProcessEnabledMode {
@@ -618,12 +627,24 @@ impl ProcessEnabledMode {
             (self, key),
             (Self::ProcessesOnly, GatedKey::ProcessCollection)
                 | (Self::ContainersOnly, GatedKey::ContainerCollection)
+                | (
+                    Self::SecretHandle,
+                    GatedKey::ProcessCollection | GatedKey::ContainerCollection
+                )
         )
     }
 
     /// Mirrors `loadProcessTransforms`: `ToLower` without trimming, exact `disabled`
     /// match, `ParseBool` for the true branch, everything else containers-only.
+    /// Unresolved `ENC[...]` handles cannot be resolved by `dd-procmgrd` and are treated
+    /// as [`Self::SecretHandle`] so `process-agent` can resolve the secret itself.
     fn parse(text: &str) -> Self {
+        if agent_yaml::is_secret_handle(text) {
+            log::warn!(
+                "config gate: {LEGACY_PROCESS_ENABLED_KEY} is an unresolved secret handle; treating as enabled"
+            );
+            return Self::SecretHandle;
+        }
         let lower = text.to_ascii_lowercase();
         if lower == "disabled" {
             Self::Disabled
@@ -663,6 +684,81 @@ fn transform_time_bool(yaml: &mut YamlCache, base_path: &str, key: &str) -> Opti
         return env_bool_for_key(key);
     }
     yaml.bool_at(base_path, key)
+}
+
+/// A boolean read that may depend on a secret the process gate cannot resolve.
+///
+/// `Unknown` is an unresolved `ENC[...]` handle. The `&`, `|` and `!` operators are
+/// Kleene logic: `Unknown` stays `Unknown` through a negation, and only a conjunction
+/// with a definite `False` (or a disjunction with a definite `True`) settles the result.
+/// A gate that needs the value to be possibly true uses [`Tri::possibly`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tri {
+    True,
+    False,
+    Unknown,
+}
+
+impl Tri {
+    pub(super) fn from_bool(value: bool) -> Self {
+        if value { Self::True } else { Self::False }
+    }
+
+    /// Whether the value could be true under some resolution of the secrets. Unknown
+    /// counts as true, so a gate opens to let the target binary resolve the secret.
+    pub(super) fn possibly(self) -> bool {
+        self != Self::False
+    }
+}
+
+impl std::ops::Not for Tri {
+    type Output = Tri;
+
+    fn not(self) -> Tri {
+        match self {
+            Tri::True => Tri::False,
+            Tri::False => Tri::True,
+            Tri::Unknown => Tri::Unknown,
+        }
+    }
+}
+
+impl std::ops::BitAnd for Tri {
+    type Output = Tri;
+
+    fn bitand(self, rhs: Tri) -> Tri {
+        match (self, rhs) {
+            (Tri::False, _) | (_, Tri::False) => Tri::False,
+            (Tri::True, Tri::True) => Tri::True,
+            _ => Tri::Unknown,
+        }
+    }
+}
+
+impl std::ops::BitOr for Tri {
+    type Output = Tri;
+
+    fn bitor(self, rhs: Tri) -> Tri {
+        match (self, rhs) {
+            (Tri::True, _) | (_, Tri::True) => Tri::True,
+            (Tri::False, Tri::False) => Tri::False,
+            _ => Tri::Unknown,
+        }
+    }
+}
+
+/// system-probe does not resolve secrets (`secretsnoopfx`), so an unresolved handle in
+/// its config is the same as `GetBool` reading false. `datadog.yaml` handles stay
+/// [`Tri::Unknown`].
+fn interpret_system_probe_secret(fleet_policy_files: &[&str], key: &str, state: Tri) -> Tri {
+    if state == Tri::Unknown && fleet_policy_files.contains(&SYSPROBE_POLICY) {
+        log::warn!(
+            "config gate: {key} is an unresolved secret handle in system-probe config; treating as false"
+        );
+        Tri::False
+    } else {
+        state
+    }
 }
 
 /// Lazily loaded YAML files, keyed by path. A missing, unreadable or malformed file sets
@@ -762,11 +858,27 @@ impl YamlCache {
         agent_yaml::lookup_dotted_key(self.root(path), key)
     }
 
-    /// `GetBool` for a key present in `path`; `None` when the key is not set there.
-    pub(super) fn bool_at(&mut self, path: &str, key: &str) -> Option<bool> {
+    /// `GetBool` for a key present in `path` as a [`Tri`]; `None` when the key is not set there.
+    ///
+    /// An unresolved `ENC[...]` secret handle is [`Tri::Unknown`].
+    pub(super) fn tri_at(&mut self, path: &str, key: &str) -> Option<Tri> {
+        let value = self.value(path, key)?;
+        if matches!(value, Value::String(text) if agent_yaml::is_secret_handle(text)) {
+            log::warn!("config gate: {key} in {path} is an unresolved secret handle");
+            return Some(Tri::Unknown);
+        }
         // Malformed values (a mapping or sequence) coerce to false, like `cast.ToBoolE`.
-        self.value(path, key)
-            .map(|value| agent_yaml::value_as_bool(value).unwrap_or(false))
+        Some(Tri::from_bool(
+            agent_yaml::value_as_bool(value).unwrap_or(false),
+        ))
+    }
+
+    /// `GetBool` for a key present in `path`; `None` when the key is not set there.
+    ///
+    /// Unresolved `ENC[...]` secret handles resolve to `Some(true)`. Gate evaluation goes
+    /// through [`Self::resolve_bool`], which first reads a system-probe handle as false.
+    pub(super) fn bool_at(&mut self, path: &str, key: &str) -> Option<bool> {
+        self.tri_at(path, key).map(Tri::possibly)
     }
 
     fn string_at(&mut self, path: &str, key: &str) -> Option<String> {
@@ -785,6 +897,44 @@ impl YamlCache {
         }
     }
 
+    /// Fleet policy, then env, then the gated file itself, as a [`Tri`]. `None` when no
+    /// source sets `key`.
+    ///
+    /// An unresolved handle in system-probe config is [`Tri::False`]. system-probe does
+    /// not resolve secrets, so that matches `GetBool` there. Handles in `datadog.yaml`
+    /// stay [`Tri::Unknown`].
+    pub(super) fn resolve_tri(
+        &mut self,
+        base_path: &str,
+        key: &str,
+        fleet_policy_file: &str,
+    ) -> Option<Tri> {
+        self.resolve_tri_with_policies(base_path, key, &[fleet_policy_file])
+    }
+
+    /// Fleet policies (highest priority first), then env, then the gated file itself, as a
+    /// [`Tri`]. `None` when no source sets `key`.
+    fn resolve_tri_with_policies(
+        &mut self,
+        base_path: &str,
+        key: &str,
+        fleet_policy_files: &[&str],
+    ) -> Option<Tri> {
+        let mut fleet = None;
+        for policy_file in fleet_policy_files {
+            if let Some(path) = self.fleet_policy_path(policy_file, base_path)
+                && let Some(state) = self.tri_at(&path, key)
+            {
+                fleet = Some(state);
+                break;
+            }
+        }
+        let state = fleet
+            .or_else(|| env_tri_for_key(key))
+            .or_else(|| self.tri_at(base_path, key));
+        state.map(|state| interpret_system_probe_secret(fleet_policy_files, key, state))
+    }
+
     /// Fleet policy, then env, then the gated file itself. `None` when no source sets `key`.
     pub(super) fn resolve_bool(
         &mut self,
@@ -792,7 +942,8 @@ impl YamlCache {
         key: &str,
         fleet_policy_file: &str,
     ) -> Option<bool> {
-        self.resolve_bool_with_policies(base_path, key, &[fleet_policy_file])
+        self.resolve_tri(base_path, key, fleet_policy_file)
+            .map(Tri::possibly)
     }
 
     /// Fleet policies (highest priority first), then env, then the gated file itself.
@@ -803,28 +954,20 @@ impl YamlCache {
         key: &str,
         fleet_policy_files: &[&str],
     ) -> Option<bool> {
-        for policy_file in fleet_policy_files {
-            if let Some(path) = self.fleet_policy_path(policy_file, base_path)
-                && let Some(enabled) = self.bool_at(&path, key)
-            {
-                return Some(enabled);
-            }
-        }
-        if let Some(enabled) = env_bool_for_key(key) {
-            return Some(enabled);
-        }
-        self.bool_at(base_path, key)
+        self.resolve_tri_with_policies(base_path, key, fleet_policy_files)
+            .map(Tri::possibly)
     }
 
-    pub(super) fn resolve_bool_or(
+    /// [`Self::resolve_tri`] with `default` when no source sets `key`.
+    pub(super) fn resolve_tri_or(
         &mut self,
         base_path: &str,
         key: &str,
         fleet_policy_file: &str,
         default: bool,
-    ) -> bool {
-        self.resolve_bool(base_path, key, fleet_policy_file)
-            .unwrap_or(default)
+    ) -> Tri {
+        self.resolve_tri(base_path, key, fleet_policy_file)
+            .unwrap_or(Tri::from_bool(default))
     }
 
     /// Like [`Self::resolve_string`], but a mapping or sequence that wins is reported as
@@ -3306,5 +3449,162 @@ process_config:
         fx.env("DD_PRIVATE_ACTION_RUNNER_ENABLED", "true");
         assert!(!par_control_would_start(&fx, &agent));
         assert!(par_monolith_would_start(&fx, &agent));
+    }
+
+    #[test]
+    fn enc_secret_handle_opens_any_gate_from_yaml_env_and_fleet() {
+        // YAML value (plain and whitespace-padded)
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: ENC[apm-enabled]\n");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: '  ENC[apm-enabled]\t'\n");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        // Env var
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: false\n");
+            fx.env("DD_APM_ENABLED", "ENC[apm-enabled]");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        // Fleet policy
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: false\n");
+            fx.fleet(AGENT_POLICY, "apm_config:\n  enabled: ENC[apm-enabled]\n");
+            assert!(fx.key(&agent, "apm_config.enabled"));
+        }
+        // Higher-priority explicit false still overrides lower-priority ENC[...]
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: ENC[apm-enabled]\n");
+            fx.env("DD_APM_ENABLED", "false");
+            assert!(!fx.key(&agent, "apm_config.enabled"));
+        }
+        // Non-handle malformed strings still coerce to false
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("apm_config:\n  enabled: 'ENC[unclosed'\n");
+            assert!(!fx.key(&agent, "apm_config.enabled"));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_in_system_probe_yaml_does_not_open_derived_gate() {
+        // discovery is off so the derived gate depends on the ENC handle alone. system-probe
+        // does not resolve secrets, so the handle is false and the gate stays closed.
+        let fx = Gate::on(HostOs::Linux);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nnetwork_config:\n  enabled: ENC[npm-enabled]\n",
+        );
+        assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
+    }
+
+    #[test]
+    fn enc_secret_handle_in_datadog_yaml_still_opens_derived_gate() {
+        // A core-agent key is resolved by the Agent, so an unresolved handle stays unknown
+        // and can still open the derived gate.
+        let fx = Gate::on(HostOs::Linux);
+        let sysprobe = fx.sysprobe("discovery:\n  enabled: false\n");
+        fx.agent("compliance_config:\n  enabled: ENC[compliance]\n  run_in_system_probe: true\n");
+        assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+    }
+
+    #[test]
+    fn enc_secret_handle_under_negation_keeps_system_probe_derived_gate_open() {
+        // `usm_enabled` is `!enable_sk_tracer && service_monitoring_config.enabled`.
+        // system-probe reads the handle as false, so the negation stays true and USM keeps
+        // the gate open. Treating the handle as true would close it.
+        let fx = Gate::on(HostOs::Linux);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nservice_monitoring_config:\n  enabled: true\nnetwork_config:\n  enable_sk_tracer: ENC[sk]\n",
+        );
+        assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+
+        // Same for the service map, which is `!enable_ebpfless` among its negations.
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\n  service_map:\n    enabled: true\nnetwork_config:\n  enable_ebpfless: ENC[ebpfless]\n",
+        );
+        assert!(fx.key(&sysprobe, "system_probe_config.enabled"));
+    }
+
+    #[test]
+    fn enc_secret_handle_closes_derived_gate_when_the_other_term_is_off() {
+        // With USM off, `!sk && usm` is false whichever way the handle is read. Nothing
+        // else enables a module, so the gate stays closed.
+        let fx = Gate::on(HostOs::Linux);
+        let sysprobe = fx.sysprobe(
+            "discovery:\n  enabled: false\nservice_monitoring_config:\n  enabled: false\nnetwork_config:\n  enable_sk_tracer: ENC[sk]\n",
+        );
+        assert!(!fx.key(&sysprobe, "system_probe_config.enabled"));
+    }
+
+    #[test]
+    fn enc_secret_handle_on_legacy_process_enabled_opens_collection_gates() {
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("process_config:\n  enabled: ENC[proc-mode]\n");
+            assert!(fx.key(&agent, "process_config.process_collection.enabled"));
+            assert!(fx.key(&agent, "process_config.container_collection.enabled"));
+            assert!(fx.key(&agent, "process_config.enabled"));
+        }
+        // Explicit per-collection override still wins over the legacy transform.
+        {
+            let fx = Gate::new();
+            let agent = fx.agent(
+                "process_config:\n  enabled: ENC[proc-mode]\n  process_collection:\n    enabled: false\n",
+            );
+            assert!(!fx.key(&agent, "process_config.process_collection.enabled"));
+            assert!(fx.key(&agent, "process_config.container_collection.enabled"));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_fails_closed_on_veto_gates() {
+        // fips.enabled: ENC[...] vetoes par-control
+        {
+            let fx = Gate::new();
+            let agent = fx.agent("fips:\n  enabled: ENC[fips-mode]\n");
+            fx.env("DD_PRIVATE_ACTION_RUNNER_SPLIT_ENABLED", "true");
+            assert!(!par_control_would_start(&fx, &agent));
+        }
+    }
+
+    #[test]
+    fn enc_secret_handle_on_system_probe_external_does_not_veto() {
+        // system-probe reads ENC[...] as false, so the handle must not block a probe that
+        // a real module setting would start. A literal true still vetoes.
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe(
+                "network_config:\n  enabled: true\nsystem_probe_config:\n  external: ENC[sp-ext]\n",
+            );
+            assert!(fx.key(&sysprobe, "network_config.enabled"));
+            assert!(fx.veto_clear_for(&sysprobe, "system_probe_config.external"));
+        }
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("network_config:\n  enabled: true\n");
+            fx.env("DD_SYSTEM_PROBE_EXTERNAL", "ENC[sp-ext]");
+            assert!(fx.veto_clear_for(&sysprobe, "system_probe_config.external"));
+        }
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("network_config:\n  enabled: true\n");
+            fx.fleet(
+                SYSPROBE_POLICY,
+                "system_probe_config:\n  external: ENC[sp-ext]\n",
+            );
+            assert!(fx.veto_clear_for(&sysprobe, "system_probe_config.external"));
+        }
+        {
+            let fx = Gate::on(HostOs::Linux);
+            let sysprobe = fx.sysprobe("system_probe_config:\n  external: true\n");
+            assert!(!fx.veto_clear_for(&sysprobe, "system_probe_config.external"));
+        }
     }
 }

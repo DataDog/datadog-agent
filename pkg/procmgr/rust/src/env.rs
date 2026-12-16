@@ -133,13 +133,12 @@ pub(crate) fn resolve_ipc_cert_file_path(
 
 /// Matches `IsEnc` in `comp/core/secrets/utils`.
 fn reject_secret_handle(setting: &str, value: Option<String>) -> Result<Option<String>> {
-    if let Some(value) = &value {
-        let trimmed = value.trim_matches([' ', '\t']);
-        if trimmed.starts_with("ENC[") && trimmed.ends_with(']') {
-            anyhow::bail!(
-                "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
-            );
-        }
+    if let Some(value) = &value
+        && crate::agent_yaml::is_secret_handle(value)
+    {
+        anyhow::bail!(
+            "{setting} is a secret handle that dd-procmgrd cannot resolve, set DD_IPC_CERT_FILE_PATH to the certificate path"
+        );
     }
     Ok(value)
 }
