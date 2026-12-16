@@ -14,11 +14,15 @@ bazel_parity_check:
     - agent_rpm-x64-a7
     - agent_deb-arm64-a7
     - agent_rpm-arm64-a7
+    - agent_suse-x64-a7
+    - agent_suse-arm64-a7
     - agent_deb-x64-a7-fips
     - agent_rpm-x64-a7-fips
     - agent_heroku_deb-x64-a7
     - bazel:package:linux-amd64
     - bazel:package:linux-arm64
+    - bazel:package:suse-amd64
+    - bazel:package:suse-arm64
     - bazel:package:fips:linux-amd64
     - iot_agent_deb-x64
     - iot_agent_rpm-x64
@@ -47,4 +51,4 @@ bazel_parity_check:
     # Inspect ELF files with the same readelf Bazel uses (llvm-readelf is a multi-call binary).
     - bazel build //bazel/tools:readelf
     - READELF="$(bazel info execution_root)/$(bazel cquery --output=files //bazel/tools:readelf)"
-    - dda inv -- bazel-parity.check --omnibus-dir "$OMNIBUS_PACKAGE_DIR" --bazel-dir bazel-packages --readelf "$READELF"
+    - dda inv -- bazel-parity.check --omnibus-dir "$OMNIBUS_PACKAGE_DIR" --bazel-dir bazel-packages --omnibus-suse-dir "$OMNIBUS_PACKAGE_DIR_SUSE" --bazel-suse-dir bazel-packages/suse --readelf "$READELF"

@@ -68,7 +68,7 @@ class TestBazelParity(unittest.TestCase):
             patch.dict(parity.FORMATS, {'deb': lambda _: next(metadata)}),
             patch.dict(parity.PRODUCTS, {'deb-only': product('deb-only', formats=('deb',))}, clear=True),
         ):
-            report = parity.build_report(None, 'omnibus', 'bazel', 'readelf')
+            report = parity.build_report(None, 'omnibus', 'bazel', 'omnibus-suse', 'bazel-suse', 'readelf')
         self.assertEqual([p['format'] for p in report['packages']], ['deb'])
         self.assertEqual(report['summary'], {'done': 5, 'remaining': 2})
         items = {item['item']: item for item in report['tasks']}
@@ -93,6 +93,52 @@ class TestBazelParity(unittest.TestCase):
             self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'deb', 'arm64').name, names[1])
             self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'arm64').name, names[4])
             self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'amd64').name, names[3])
+
+    def test_find_packages_ignores_nested_suse_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            name = 'datadog-agent-7.80.0-1.x86_64.rpm'
+            Path(tmp, 'suse').mkdir()
+            Path(tmp, name).touch()
+            Path(tmp, 'suse', name).touch()
+            self.assertEqual(parity.find_packages(tmp, 'datadog-agent', 'rpm', 'amd64'), Path(tmp, name))
+
+    def test_suse_packages_are_compared_from_suse_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            omnibus, omnibus_suse, bazel = Path(tmp, 'omnibus'), Path(tmp, 'omnibus-suse'), Path(tmp, 'bazel')
+            bazel_suse = bazel / 'suse'
+            for directory in (omnibus, omnibus_suse, bazel, bazel_suse):
+                directory.mkdir(parents=True)
+                for name in ('datadog-agent-7.80.0-1.x86_64.rpm', 'datadog-agent-7.80.0-1.aarch64.rpm'):
+                    (directory / name).touch()
+            for directory in (omnibus, bazel):
+                for name in ('datadog-agent_7.80.0-1_amd64.deb', 'datadog-agent_7.80.0-1_arm64.deb'):
+                    (directory / name).touch()
+            products = {name: parity.PRODUCTS[name] for name in ('agent', 'agent-suse')}
+            with (
+                patch.object(parity, 'measure_inventory', return_value=([FileInfo('opt/agent', 1)], {})),
+                patch.dict(parity.FORMATS, {'deb': lambda _: {}, 'rpm': lambda _: {}}),
+                patch.dict(parity.PRODUCTS, products, clear=True),
+            ):
+                report = parity.build_report(None, str(omnibus), str(bazel), str(omnibus_suse), str(bazel_suse), 'r')
+        packages = {(p['product'], p['format'], p['arch']): p for p in report['packages']}
+        self.assertFalse([p['error'] for p in packages.values() if 'error' in p])
+        for arch, native in (('amd64', 'x86_64'), ('arm64', 'aarch64')):
+            name = f'datadog-agent-7.80.0-1.{native}.rpm'
+            suse = packages['datadog-agent-suse', 'rpm', arch]
+            self.assertEqual((suse['omnibus'], suse['bazel']), (str(omnibus_suse / name), str(bazel_suse / name)))
+            standard = packages['datadog-agent', 'rpm', arch]
+            self.assertEqual((standard['omnibus'], standard['bazel']), (str(omnibus / name), str(bazel / name)))
+        last_run = sorted(
+            tuple(tag for tag in m['tags'] if tag.startswith(('product:', 'format:')))
+            for m in report['metrics']
+            if m['name'] == 'datadog_agent.bazel_parity.last_run'
+        )
+        self.assertEqual(
+            last_run,
+            [('product:datadog-agent', 'format:deb')] * 2
+            + [('product:datadog-agent', 'format:rpm')] * 2
+            + [('product:datadog-agent-suse', 'format:rpm')] * 2,
+        )
 
     def test_bazel_targets(self):
         self.assertEqual(product('both').bazel_targets('amd64'), ['//both:debian', '//both:rpm'])

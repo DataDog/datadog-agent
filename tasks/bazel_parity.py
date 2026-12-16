@@ -35,6 +35,11 @@ class Product:
     package: str
     bazel_package: str
     builds: dict[str, Build]
+    distribution: str = ''
+
+    @property
+    def label(self) -> str:
+        return f'{self.package}-{self.distribution}' if self.distribution else self.package
 
     def bazel_targets(self, arch: str) -> list[str]:
         return [f'{self.bazel_package}:{BAZEL_TARGETS[package_format]}' for package_format in self.builds[arch].formats]
@@ -48,6 +53,15 @@ PRODUCTS = {
             'amd64': Build('bazel:package:linux-amd64', ('agent_deb-x64-a7', 'agent_rpm-x64-a7')),
             'arm64': Build('bazel:package:linux-arm64', ('agent_deb-arm64-a7', 'agent_rpm-arm64-a7')),
         },
+    ),
+    'agent-suse': Product(
+        'datadog-agent',
+        '//packages/agent/linux',
+        builds={
+            'amd64': Build('bazel:package:suse-amd64', ('agent_suse-x64-a7',), formats=('rpm',)),
+            'arm64': Build('bazel:package:suse-arm64', ('agent_suse-arm64-a7',), formats=('rpm',)),
+        },
+        distribution='suse',
     ),
     'fips': Product(
         'datadog-fips-agent',
@@ -105,7 +119,8 @@ def find_packages(directory: str, product: str, package_format: str, arch: str) 
         if package_format == 'deb'
         else rf'{re.escape(product)}-\d[^/]*\.{native_arch}\.rpm'
     )
-    matches = sorted(p for p in Path(directory).rglob(f'*.{package_format}') if re.fullmatch(pattern, p.name))
+    # Not recursive: the Bazel SUSE packages are downloaded to a subdirectory of the standard ones, with the same names.
+    matches = sorted(p for p in Path(directory).glob(f'*.{package_format}') if re.fullmatch(pattern, p.name))
     if len(matches) > 1:
         raise ValueError(f'Ambiguous {product}/{package_format}/{arch} packages in {directory}: {matches}')
     return matches[0] if matches else None
@@ -285,18 +300,23 @@ def metadata_differs(field: str, old_value: str, new_value: str) -> bool:
     return old_value != new_value
 
 
-def build_report(ctx, omnibus_dir: str, bazel_dir: str, readelf: str) -> dict:
+def build_report(
+    ctx, omnibus_dir: str, bazel_dir: str, omnibus_suse_dir: str, bazel_suse_dir: str, readelf: str
+) -> dict:
     report: dict[str, Any] = {'packages': [], 'tasks': []}
     for product in PRODUCTS.values():
+        omnibus_product_dir, bazel_product_dir = (
+            (omnibus_suse_dir, bazel_suse_dir) if product.distribution == 'suse' else (omnibus_dir, bazel_dir)
+        )
         for arch, build in product.builds.items():
             for package_format in build.formats:
                 reader = FORMATS[package_format]
-                scope = {'product': product.package, 'format': package_format, 'arch': arch}
+                scope = {'product': product.label, 'format': package_format, 'arch': arch}
                 package = {**scope}
                 report['packages'].append(package)
                 try:
-                    old = find_packages(omnibus_dir, product.package, package_format, arch)
-                    new = find_packages(bazel_dir, product.package, package_format, arch)
+                    old = find_packages(omnibus_product_dir, product.package, package_format, arch)
+                    new = find_packages(bazel_product_dir, product.package, package_format, arch)
                     package.update(omnibus=str(old) if old else None, bazel=str(new) if new else None)
                     if old is None or new is None:
                         raise ValueError(f'Missing {"omnibus" if old is None else "Bazel"} package')
@@ -388,12 +408,14 @@ def print_report(report: dict) -> None:
     help={
         'omnibus_dir': 'Directory containing omnibus DEB/RPM artifacts',
         'bazel_dir': 'Directory containing Bazel DEB/RPM artifacts',
+        'omnibus_suse_dir': 'Directory containing omnibus SUSE RPM artifacts',
+        'bazel_suse_dir': 'Directory containing Bazel SUSE RPM artifacts',
         'readelf': 'Path to the readelf binary built from //bazel/tools:readelf',
     }
 )
-def check(ctx, omnibus_dir, bazel_dir, readelf):
+def check(ctx, omnibus_dir, bazel_dir, omnibus_suse_dir, bazel_suse_dir, readelf):
     """Report package parity; differences never fail the job, only failing to compare packages does."""
-    report = build_report(ctx, omnibus_dir, bazel_dir, readelf)
+    report = build_report(ctx, omnibus_dir, bazel_dir, omnibus_suse_dir, bazel_suse_dir, readelf)
     print_report(report)
     submit_metrics(report)
     failed = [package for package in report['packages'] if 'error' in package]
