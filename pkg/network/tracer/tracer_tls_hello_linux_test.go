@@ -530,6 +530,23 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
+			// A ServerHello with key_share before supported_versions, as BoringSSL and rustls write it, is split inside
+			// key_share, and another handshake's TLS 1.2 tags without a group reach the entry between its segments.
+			// The group read in the first segment must survive the continuation's replace of the other tags.
+			name:     "Key-Share-First-ServerHello-Continuation-After-Another-Handshakes-TLS12-ServerHello",
+			run:      func(t *testing.T) uint16 { return keyShareFirstContinuationAfterOtherHandshake(t, tr, false) },
+			validate: expectTLS([]string{chosenTLS13, pqGroupTag}, nil, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The same, with a continuation that ends truncated: the group it carries must not go to the other
+			// handshake's tags.
+			name:     "Key-Share-First-ServerHello-Truncated-Continuation-After-Another-Handshakes-TLS12-ServerHello",
+			run:      func(t *testing.T) uint16 { return keyShareFirstContinuationAfterOtherHandshake(t, tr, true) },
+			validate: expectTLS(nil, nil, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloTruncatedCounter},
+		},
+		{
 			// After the connection took its TLS 1.2 tags, a view without a ClientHello has another handshake's TLS 1.3
 			// tags: the connection must not take its group.
 			name: "View-Of-Another-Handshake-Without-ClientHello",
@@ -2739,6 +2756,81 @@ func serverHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer) uint16
 	_, err = tlsConn.Write([]byte("ping"))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
+	return portOf(t, addr)
+}
+
+// tlsHelloMaxContinuationSegments is TLS_HELLO_MAX_CONTINUATION_SEGMENTS: a hello continuation that would need more
+// segments ends truncated.
+const tlsHelloMaxContinuationSegments = 3
+
+// keyShareFirstContinuationAfterOtherHandshake sends a raw TLS 1.3 ServerHello with an X25519MLKEM768 key_share
+// before supported_versions, as BoringSSL and rustls write it, split inside key_share. Its first segment holds the
+// cipher suite and group, and the continuation carries the group. Once that segment is in the tuple's TLS tags entry,
+// the test puts another handshake's TLS 1.2 ServerHello tags, without a group, there. With truncate, the rest of
+// key_share then comes in more segments than TLS_HELLO_MAX_CONTINUATION_SEGMENTS, so the continuation ends truncated
+// and must not give its group to the other handshake's tags. Otherwise the rest of the ServerHello comes in one
+// segment, and the entry must end with this ServerHello's cipher suite, version and group. It returns the port.
+func keyShareFirstContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, truncate bool) uint16 {
+	supportedVersions := tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13))
+	hello := serverHelloWithExtensions(false, serverKeyShare(tls.X25519MLKEM768, 1120), supportedVersions)
+	keyShareStart, _ := findHelloExtension(hello, tlsHandshakeServerHello, tlsExtKeyShare)
+	versionsStart, _ := findHelloExtension(hello, tlsHandshakeServerHello, tlsExtSupportedVersions)
+	split := keyShareStart + 600
+	const pieceLength = 100
+	require.Less(t, split+(tlsHelloMaxContinuationSegments+1)*pieceLength, versionsStart, "key_share too short to truncate")
+
+	addr := startSinkServer(t)
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer tracertestutil.GracefulCloseTCP(conn)
+	tracertestutil.SetTestDeadline(conn)
+	key := normalizedClassificationKey(conn.LocalAddr(), conn.RemoteAddr())
+	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
+	require.NoError(t, err)
+	continuationMap, err := tr.GetMap(probes.TLSHelloContinuationMap)
+	require.NoError(t, err)
+
+	_, err = conn.Write(hello[:split])
+	require.NoError(t, err)
+	var view netebpf.TLSTagsWrapper
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+		require.Equal(ct, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite)
+		require.Equal(ct, uint16(tls.X25519MLKEM768), view.Info.Key_exchange_group)
+	}, 3*time.Second, 100*time.Millisecond, "the ServerHello's first segment is not in the TLS tags entry")
+	require.Zero(t, view.Info.Chosen_version, "the ServerHello's version was read before its second segment")
+	pending := make([]byte, continuationMap.ValueSize())
+	require.NoError(t, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])), "the ServerHello doesn't continue")
+
+	view.Info.Chosen_version = tls.VersionTLS12
+	view.Info.Cipher_suite = tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+	view.Info.Key_exchange_group = 0
+	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+
+	if !truncate {
+		_, err = conn.Write(hello[split:])
+		require.NoError(t, err)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			require.NoError(ct, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+			require.Equal(ct, uint16(tls.VersionTLS13), view.Info.Chosen_version)
+		}, 3*time.Second, 100*time.Millisecond, "the ServerHello's continuation didn't publish its version")
+		require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the continuation kept another handshake's cipher suite")
+		require.Equal(t, uint16(tls.X25519MLKEM768), view.Info.Key_exchange_group, "the continuation lost the group of its first segment")
+		return portOf(t, addr)
+	}
+
+	// Each write leaves as its own segment (no Nagle), and all of them end before supported_versions.
+	for i := 0; i <= tlsHelloMaxContinuationSegments; i++ {
+		_, err = conn.Write(hello[split+i*pieceLength : split+(i+1)*pieceLength])
+		require.NoError(t, err)
+	}
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.Error(ct, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])), "the continuation hasn't ended")
+	}, 3*time.Second, 100*time.Millisecond)
+	require.NoError(t, tagsMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+	require.Equal(t, uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256), view.Info.Cipher_suite, "the truncated continuation replaced another handshake's cipher suite")
+	require.Equal(t, uint16(tls.VersionTLS12), view.Info.Chosen_version, "the truncated continuation replaced another handshake's version")
+	require.Zero(t, view.Info.Key_exchange_group, "the truncated continuation gave its group to another handshake's tags")
 	return portOf(t, addr)
 }
 
