@@ -35,11 +35,11 @@ replace (
 require (
 	cel.dev/cel-go v0.32.0
 	code.cloudfoundry.org/bbs v1.30.0
-	code.cloudfoundry.org/bbs/models v1.34.0
+	code.cloudfoundry.org/bbs/models v1.37.0
 	code.cloudfoundry.org/garden v0.14.0
-	code.cloudfoundry.org/lager/v3 v3.97.0
+	code.cloudfoundry.org/lager/v3 v3.98.0
 	dario.cat/mergo v1.0.2
-	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
+	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets v1.5.1
 	github.com/CycloneDX/cyclonedx-go v0.12.0
@@ -209,13 +209,13 @@ require (
 	github.com/DataDog/datadog-agent/pkg/version v0.85.0
 	github.com/DataDog/datadog-agent/pkg/zstd v0.86.0
 	github.com/DataDog/datadog-agent/test/fakeintake v0.0.0-00010101000000-000000000000
-	github.com/DataDog/datadog-api-client-go/v2 v2.67.0
+	github.com/DataDog/datadog-api-client-go/v2 v2.68.1-0.20261210211406-b98623aac068
 	github.com/DataDog/datadog-go/v5 v5.9.2-0.20261118144720-1114bfec5a3d
 	github.com/DataDog/datadog-operator/api v0.0.0-20261009182314-b5af0bdd655b
 	github.com/DataDog/datadog-traceroute v1.0.23
 	github.com/DataDog/dd-policy-engine/go v0.0.0-20260730181922-c5e419a4ec7d
 	github.com/DataDog/dd-trace-go/v2 v2.12.0
-	github.com/DataDog/ddtrivy v0.0.0-20261210135904-afae5cfffcbf
+	github.com/DataDog/ddtrivy v0.0.0-20261211154134-442327f05e2a
 	github.com/DataDog/ebpf-manager v0.9.0
 	github.com/DataDog/go-acl v1.0.1
 	github.com/DataDog/go-sqllexer v0.2.7
@@ -235,17 +235,17 @@ require (
 	github.com/aptly-dev/aptly v1.6.3
 	github.com/aquasecurity/trivy v0.77.0
 	github.com/aquasecurity/trivy-db v0.0.0-20261012084708-cbebf2ecd6df
-	github.com/aws/aws-sdk-go-v2 v1.49.0
-	github.com/aws/aws-sdk-go-v2/config v1.33.26
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.0
+	github.com/aws/aws-sdk-go-v2 v1.49.1
+	github.com/aws/aws-sdk-go-v2/config v1.33.28
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.9
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.1
 	github.com/aws/aws-sdk-go-v2/service/rds v1.132.2
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.3
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.3
-	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.4
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.4
+	github.com/aws/aws-sdk-go-v2/service/sts v1.55.1
 	github.com/aws/karpenter-provider-aws v1.14.0
 	github.com/aymerick/raymond v2.0.2+incompatible
-	github.com/bazelbuild/rules_go v0.65.0
+	github.com/bazelbuild/rules_go v0.66.0
 	github.com/beevik/ntp v1.6.0
 	github.com/benbjohnson/clock v1.3.5
 	github.com/bhmj/jsonslice v1.1.3
@@ -272,14 +272,14 @@ require (
 	github.com/distribution/reference v0.6.0
 	github.com/dustin/go-humanize v1.1.0
 	github.com/elastic/go-freelru v0.16.0
-	github.com/elastic/go-libaudit/v2 v2.6.2
+	github.com/elastic/go-libaudit/v2 v2.6.3
 	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/envoyproxy/gateway v1.8.3
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/fatih/color v1.19.0
 	github.com/fatih/structtag v1.2.0
 	github.com/freddierice/go-losetup v0.0.0-20220711213114-2a14873012db
-	github.com/glaslos/ssdeep v1.0.0
+	github.com/glaslos/ssdeep v1.2.0
 	github.com/go-delve/delve v1.27.2
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-json-experiment/json v1.27.2
@@ -381,7 +381,7 @@ require (
 	github.com/safchain/ethtool v0.7.0
 	github.com/samber/lo v1.53.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/sassoftware/go-rpmutils v0.4.0
+	github.com/sassoftware/go-rpmutils v0.5.0
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/sijms/go-ora/v2 v2.9.0
 	github.com/sirupsen/logrus v1.10.2
@@ -413,8 +413,8 @@ require (
 	github.com/xi2/xz v0.0.0-20171230120015-48954b6210f8
 	github.com/xor-gate/ar v0.0.0-20170530204233-5c72ae81e2b7
 	github.com/yusufpapurcu/wmi v1.2.4
-	gitlab.com/gitlab-org/api/client-go/v3 v3.60.0
-	go.etcd.io/bbolt v1.5.0
+	gitlab.com/gitlab-org/api/client-go/v3 v3.63.0
+	go.etcd.io/bbolt v1.5.1
 	go.etcd.io/etcd/client/v2 v2.305.36
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	go.opentelemetry.io/collector/component v1.72.0
@@ -468,7 +468,7 @@ require (
 	go.opentelemetry.io/proto/slim/otlp v1.11.1
 	go.opentelemetry.io/proto/slim/otlp/processcontext/v1development v0.4.1
 	go.temporal.io/api v1.64.4
-	go.temporal.io/sdk v1.52.0
+	go.temporal.io/sdk v1.53.0
 	go.uber.org/atomic v1.12.0
 	go.uber.org/automaxprocs v1.6.0
 	go.uber.org/dig v1.19.0
@@ -502,14 +502,14 @@ require (
 	gopkg.in/zorkian/go-datadog-api.v2 v2.30.0
 	istio.io/api v1.32.1
 	istio.io/client-go v1.32.1
-	k8s.io/api v0.37.3
+	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.3
-	k8s.io/apimachinery v0.37.3
+	k8s.io/apimachinery v0.37.4
 	k8s.io/autoscaler/vertical-pod-autoscaler v1.8.1
 	k8s.io/cli-runtime v0.37.3
-	k8s.io/client-go v0.37.3
-	k8s.io/component-base v0.37.3
-	k8s.io/cri-api v0.37.3
+	k8s.io/client-go v0.37.4
+	k8s.io/component-base v0.37.4
+	k8s.io/cri-api v0.37.4
 	k8s.io/cri-client v0.37.3
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kube-aggregator v0.37.3
@@ -531,14 +531,14 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute v1.76.0 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
-	code.cloudfoundry.org/bbs/encryption v1.31.0 // indirect
-	code.cloudfoundry.org/bbs/format v1.22.0 // indirect
+	code.cloudfoundry.org/bbs/encryption v1.35.0 // indirect
+	code.cloudfoundry.org/bbs/format v1.24.0 // indirect
 	code.cloudfoundry.org/cfhttp/v2 v2.99.0 // indirect
 	code.cloudfoundry.org/tlsconfig v0.69.0 // indirect
 	cyphar.com/go-pathrs v0.2.5 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/AlekSi/pointer v1.2.0 // indirect
-	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.0 // indirect
+	github.com/Azure/azure-sdk-for-go/sdk/internal v1.13.1 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/compute/armcompute/v8 v8.4.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v8 v8.0.0 // indirect
 	github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/internal v1.2.0 // indirect
@@ -584,23 +584,23 @@ require (
 	github.com/awalterschulze/gographviz v2.0.3+incompatible // indirect
 	github.com/aws/aws-msk-iam-sasl-signer-go v1.0.4 // indirect
 	github.com/aws/aws-sdk-go v1.55.8 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.12 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.15 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.15 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.1 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/eks v1.106.0 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.4 // indirect
+	github.com/aws/aws-sdk-go-v2/service/eks v1.106.1 // indirect
 	github.com/aws/aws-sdk-go-v2/service/elasticache v1.63.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.15 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/kafka v1.65.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/lightsail v1.66.5 // indirect
 	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.50.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.14.3 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.39.8 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.8 // indirect
-	github.com/aws/smithy-go v1.28.11 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.14.4 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.39.9 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.9 // indirect
+	github.com/aws/smithy-go v1.29.0 // indirect
 	github.com/awslabs/operatorpkg v0.0.0-20260708223819-4da4c353c5fa // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/bboreham/go-loser v0.0.0-20230920113527-fcc2c21820a3 // indirect
@@ -668,7 +668,7 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-logr/zapr v1.3.0 // indirect
 	github.com/go-martini/martini v0.0.0-20170121215854-22fa46961aab // indirect
-	github.com/go-openapi/analysis v1.0.0 // indirect
+	github.com/go-openapi/analysis v1.0.1 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
 	github.com/go-openapi/jsonpointer v1.0.2 // indirect
 	github.com/go-openapi/jsonreference v1.0.3 // indirect
@@ -687,7 +687,7 @@ require (
 	github.com/go-openapi/swag/stringutils v0.29.2 // indirect
 	github.com/go-openapi/swag/typeutils v0.29.2 // indirect
 	github.com/go-openapi/swag/yamlutils v0.29.2 // indirect
-	github.com/go-openapi/validate v1.0.0 // indirect
+	github.com/go-openapi/validate v1.0.1 // indirect
 	github.com/go-resty/resty/v2 v2.17.2 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
 	github.com/gobuffalo/flect v1.0.3 // indirect
@@ -704,7 +704,7 @@ require (
 	github.com/google/gnostic-models v0.7.1 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/go-tpm v0.9.9-0.20260124013517-8f8f42cba0de // indirect
-	github.com/google/pprof v0.0.0-20261118010117-084b33a85f63 // indirect
+	github.com/google/pprof v0.0.0-20261207092506-5fc685c84086 // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/google/wire v0.7.0 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.25 // indirect
@@ -712,7 +712,7 @@ require (
 	github.com/gophercloud/gophercloud/v2 v2.15.0 // indirect
 	github.com/grafana/regexp v0.0.0-20250905093917-f7b3be9d1853 // indirect
 	github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus v1.1.0 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.32.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0 // indirect
 	github.com/h2non/filetype v1.1.3 // indirect
 	github.com/hashicorp/consul/api v1.34.5 // indirect
 	github.com/hashicorp/cronexpr v1.1.3 // indirect
@@ -974,9 +974,9 @@ require (
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	github.com/zeebo/xxh3 v1.1.0 // indirect
 	github.com/zorkian/go-datadog-api v2.30.0+incompatible // indirect
-	go.etcd.io/etcd/api/v3 v3.7.0 // indirect
-	go.etcd.io/etcd/client/pkg/v3 v3.7.0 // indirect
-	go.etcd.io/etcd/client/v3 v3.7.0 // indirect
+	go.etcd.io/etcd/api/v3 v3.7.1 // indirect
+	go.etcd.io/etcd/client/pkg/v3 v3.7.1 // indirect
+	go.etcd.io/etcd/client/v3 v3.7.1 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/collector/client v1.72.0 // indirect
 	go.opentelemetry.io/collector/config/configauth v1.72.0 // indirect
@@ -1091,7 +1091,7 @@ require (
 	k8s.io/kms v0.37.3 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
 	k8s.io/sample-controller v0.37.1 // indirect
-	k8s.io/streaming v0.37.3 // indirect
+	k8s.io/streaming v0.37.4 // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
 	mellium.im/sasl v0.3.2 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect
@@ -1115,10 +1115,12 @@ replace github.com/hashicorp/vault/api/auth/aws => github.com/DataDog/vault/api/
 // the main module is written against.
 replace github.com/hashicorp/vault/sdk => github.com/hashicorp/vault/sdk v0.19.1-0.20260305014005-ffe7023c481d
 
+// renovate.json skips the aquasecurity/trivy require, which the replace below
+// overrides: remove that rule along with the replace.
 // Use custom Trivy fork to reduce binary size
 // Pull in replacements needed by upstream Trivy
-// Maps to Trivy fork https://github.com/DataDog/trivy/tree/djc/jar-offline-digest-layer-cache
-replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261210095933-9b4283f19a89
+// Maps to Trivy fork https://github.com/DataDog/trivy/tree/djc/remove-go-redis
+replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.20261215091602-54a39cc348ae
 
 // Stub the progress UI in trivy-db; cheggaaa/pb/v3 transitively activates
 // reflect.MethodByName via text/template, defeating Go's linker DCE.

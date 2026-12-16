@@ -10,7 +10,7 @@
 // constant blinding, when net.core.bpf_jit_harden is set) against net.core.optmem_max, which is 20 KiB on kernels
 // before 6.8 and on some newer ones (e.g. GKE COS, which also blinds constants). Protocol classifiers therefore
 // run in tail-called programs, which aren't charged, to keep the entry program small.
-BPF_PROG_ARRAY(classification_progs, CLASSIFICATION_PROG_MAX)
+BPF_PROG_ARRAY(classification_progs, CLASSIFICATION_PROGS_SIZE)
 
 // This function essentially encodes all routing aspects of tail-calls.
 //

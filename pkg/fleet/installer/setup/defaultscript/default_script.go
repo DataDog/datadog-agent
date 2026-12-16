@@ -35,6 +35,7 @@ var (
 		common.DatadogAPMLibraryPHPPackage:    "1",
 		common.DatadogAPMLibraryNginxPackage:  "1",
 		common.DatadogAPMLibraryHttpdPackage:  "1",
+		common.DatadogAPMLibraryIISRumPackage: "1",
 	}
 
 	fullSemverRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)

@@ -9,7 +9,6 @@ package serverimpl
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"testing"
 
@@ -172,7 +171,8 @@ func TestNewServerExtraTags(t *testing.T) {
 	)
 }
 
-func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
+func TestContainerIDParsing(t *testing.T) {
+	cfg := make(map[string]interface{})
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 	deps := fulfillDepsWithConfigOverride(t, cfg)
 	s := deps.Server.(*dsdServer)
@@ -199,18 +199,6 @@ func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
 	assert.NoError(err)
 	assert.NotNil(serviceCheck)
 	assert.Equal("service-check-container", serviceCheck.OriginInfo.LocalData.ContainerID)
-}
-
-func TestContainerIDParsing(t *testing.T) {
-	cfg := make(map[string]interface{})
-
-	for _, enabled := range []bool{true, false} {
-
-		cfg["dogstatsd_origin_optout_enabled"] = enabled
-		t.Run(fmt.Sprintf("optout_enabled=%v", enabled), func(t *testing.T) {
-			testContainerIDParsing(t, cfg)
-		})
-	}
 }
 
 func TestOrigin(t *testing.T) {
