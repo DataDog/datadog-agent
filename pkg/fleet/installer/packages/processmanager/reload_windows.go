@@ -24,7 +24,7 @@ import (
 
 const (
 	ddProcmgrServiceName = "dd-procmgr-service"
-	// ddProcmgrReloadOrRestartTimeout bounds `dd-procmgr reload` and SCM restart after processes.d changes.
+	// ddProcmgrReloadOrRestartTimeout bounds `dd-procmgr reload`, `dd-procmgr stop`, and SCM restart after processes.d changes.
 	ddProcmgrReloadOrRestartTimeout = 120 * time.Second
 	// ddProcmgrReloadRefusedExitCode is the exit code of `dd-procmgr reload` when the daemon refused
 	// the reload. It must match RELOAD_REFUSED_EXIT_CODE in pkg/procmgr/rust/src/bins/dd-procmgr.rs.
@@ -40,19 +40,35 @@ func isReloadRefused(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == ddProcmgrReloadRefusedExitCode
 }
 
-// stopDDOTProcess runs `dd-procmgr stop`, which returns once DDOT has stopped. A fresh timeout is
-// used so a slow reload cannot starve the stop.
-func stopDDOTProcess(cli string) {
+// runDDProcmgrCLI runs dd-procmgr.exe with a fresh timeout per invocation so a slow reload cannot
+// starve a follow-up stop.
+func runDDProcmgrCLI(cli string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ddProcmgrReloadOrRestartTimeout)
 	defer cancel()
 	// argv0 is constrained to <DatadogProgramFilesDir>\bin\agent\dd-procmgr.exe (validatedDDProcmgrCLI).
 	// no-dd-sa:go-security/command-injection
-	out, err := exec.CommandContext(ctx, cli, "stop", ddotProcmgrProcessName).CombinedOutput()
-	if err != nil {
-		log.Warnf("DDOT: dd-procmgr stop %s failed (%v); output: %s", ddotProcmgrProcessName, err, strings.TrimSpace(string(out)))
+	return exec.CommandContext(ctx, cli, args...).CombinedOutput()
+}
+
+func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]byte, error), restartService func() error) {
+	out, err := runCLI(cli, "reload")
+	if err == nil {
 		return
 	}
-	log.Infof("DDOT: stopped %s through dd-procmgr", ddotProcmgrProcessName)
+	if isReloadRefused(err) {
+		log.Warnf("DDOT: dd-procmgr refused the reload and kept its current processes (output: %s); stopping %s only", strings.TrimSpace(string(out)), ddotProcmgrProcessName)
+		stopOut, stopErr := runCLI(cli, "stop", ddotProcmgrProcessName)
+		if stopErr != nil {
+			log.Warnf("DDOT: dd-procmgr stop %s failed (%v); output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
+			return
+		}
+		log.Infof("DDOT: stopped %s through dd-procmgr", ddotProcmgrProcessName)
+		return
+	}
+	log.Warnf("DDOT: dd-procmgr reload failed (%v); output: %s; falling back to %s restart", err, strings.TrimSpace(string(out)), ddProcmgrServiceName)
+	if err2 := restartService(); err2 != nil {
+		log.Warnf("DDOT: failed to restart %s after removing DDOT process manager config: %v", ddProcmgrServiceName, err2)
+	}
 }
 
 // validatedDDProcmgrCLI returns the absolute path to dd-procmgr.exe under DatadogProgramFilesDir
@@ -84,8 +100,9 @@ func validatedDDProcmgrCLI() (string, error) {
 // restarting dd-procmgr-service when the CLI is absent or reload fails. No-op when the service
 // is already stopped (e.g. MSI prerm runs after StopDDServices).
 //
-// A refused reload means the daemon kept its current processes. The service is not restarted then,
-// because it would reread the same unreadable directory. Only DDOT is stopped.
+// A refused reload means the daemon kept its current processes. This function does not restart the
+// service then, because startup loads leniently and could drop other managed processes; only DDOT
+// is stopped. (Callers such as RemoveExtensions may still restart services afterward.)
 func ReloadOrRestartProcmgr() {
 	if paths.DatadogProgramFilesDir == "" {
 		log.Warnf("DDOT: DatadogProgramFilesDir is empty; cannot reload or restart %s", ddProcmgrServiceName)
@@ -114,24 +131,9 @@ func ReloadOrRestartProcmgr() {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), ddProcmgrReloadOrRestartTimeout)
-	defer cancel()
-	// argv0 is constrained to <DatadogProgramFilesDir>\bin\agent\dd-procmgr.exe (validatedDDProcmgrCLI).
-	// no-dd-sa:go-security/command-injection
-	cmd := exec.CommandContext(ctx, cli, "reload")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		return
-	}
-	if isReloadRefused(err) {
-		log.Warnf("DDOT: dd-procmgr refused the reload and kept its current processes (output: %s); stopping %s only", strings.TrimSpace(string(out)), ddotProcmgrProcessName)
-		stopDDOTProcess(cli)
-		return
-	}
-	log.Warnf("DDOT: dd-procmgr reload failed (%v); output: %s; falling back to %s restart", err, strings.TrimSpace(string(out)), ddProcmgrServiceName)
-	if err2 := winutil.RestartServiceWithTimeout(ddProcmgrServiceName, ddProcmgrReloadOrRestartTimeout); err2 != nil {
-		log.Warnf("DDOT: failed to restart %s after removing DDOT process manager config: %v", ddProcmgrServiceName, err2)
-	}
+	reloadOrRestartWith(cli, runDDProcmgrCLI, func() error {
+		return winutil.RestartServiceWithTimeout(ddProcmgrServiceName, ddProcmgrReloadOrRestartTimeout)
+	})
 }
 
 // removeEmptyProcessesDir drops installPF\processes.d after fleet prerm removed the last YAML.
