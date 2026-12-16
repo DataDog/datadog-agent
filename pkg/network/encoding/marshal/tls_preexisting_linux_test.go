@@ -40,4 +40,3 @@ func TestFormatConnectionTLSPreexistingUSMTag(t *testing.T) {
 	conn.Monotonic.TCPEstablished = 1
 	require.NotContains(t, formatConnectionTags(t, &conn, newHTTPEncoder(usmData)), tls.TagTLSPreexisting)
 }
-
