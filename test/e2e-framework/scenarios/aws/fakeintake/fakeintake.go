@@ -262,7 +262,8 @@ func fargateLinuxContainerDefinition(apiKeySSMParamName pulumi.StringInput, para
 			},
 		},
 		HealthCheck: &awsxEcs.TaskDefinitionHealthCheckArgs{
-			Command: pulumi.ToStringArray([]string{"CMD-SHELL", "curl --fail http://localhost/fakeintake/health"}),
+			// wget, not curl: the fakeintake image is busybox-based and no longer ships curl (DataDog/datadog-agent#62740).
+			Command: pulumi.ToStringArray([]string{"CMD-SHELL", "wget --quiet --spider http://localhost/fakeintake/health"}),
 			// Explicitly set the following 3 parameters to their default values.
 			// Because otherwise, `pulumi up` wants to recreate the task definition even when it is not needed.
 			Interval: pulumi.IntPtr(30),
