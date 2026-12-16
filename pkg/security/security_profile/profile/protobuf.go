@@ -458,14 +458,8 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	output.SecurityContexts = protoToSecurityContexts(input.SecurityContexts)
 
 	for key, ctx := range input.ProfileContexts {
-		firstSeen := ctx.FirstSeen
-		if output.observedRollups && firstSeen < wallClockFloorNano {
-			// a security profile written before its versions used the wall clock holds a monotonic first seen: drop
-			// it, the next event of the version records it
-			firstSeen = 0
-		}
 		outCtx := &VersionContext{
-			FirstSeenNano:  firstSeen,
+			FirstSeenNano:  ctx.FirstSeen,
 			LastSeenNano:   ctx.LastSeen,
 			EventTypeState: make(map[model.EventType]*EventTypeState),
 			Syscalls:       make([]uint32, len(ctx.Syscalls)),
@@ -486,6 +480,30 @@ func protoToSecurityProfile(output *Profile, input *adprotov1.SecurityProfile) {
 	activity_tree.ProtoDecodeActivityTree(output.ActivityTree, input.Tree)
 	activity_tree.ProtoDecodeMounts(output.ActivityTree, input.Mounts)
 	activity_tree.ProtoDecodeUnattributedActivity(output.ActivityTree, input.UnattributedActivity)
+
+	if output.observedRollups {
+		output.rebuildMonotonicVersionSeen()
+	}
+}
+
+// rebuildMonotonicVersionSeen fixes the versions of a security profile written before they used the wall clock: their
+// first and last seen were taken from the monotonic clock, while their nodes already hold wall clock times. Both are
+// rebuilt from the earliest first seen and the latest last seen of the version across the decoded nodes, so that the
+// header covers its nodes from the load on. A version without any node is reset to 0, and goes first on an eviction.
+func (p *Profile) rebuildMonotonicVersionSeen() {
+	var ranges map[uint64]activity_tree.SeenRange
+	for imageTag, ctx := range p.versionContexts {
+		if ctx.FirstSeenNano >= wallClockFloorNano && ctx.LastSeenNano >= wallClockFloorNano {
+			continue
+		}
+		if ranges == nil {
+			ranges = p.ActivityTree.SeenRangeByImageTagID()
+		}
+		ctx.FirstSeenNano, ctx.LastSeenNano = 0, 0
+		if r, ok := ranges[p.ActivityTree.GetImageTagID(imageTag)]; ok && r.FirstSeen > 0 && r.LastSeen > 0 {
+			ctx.FirstSeenNano, ctx.LastSeenNano = uint64(r.FirstSeen), uint64(r.LastSeen)
+		}
+	}
 }
 
 // ShortImageFromProto returns the first short_image found in the version contexts of a protobuf profile

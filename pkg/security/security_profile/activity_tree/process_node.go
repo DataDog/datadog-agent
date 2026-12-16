@@ -731,6 +731,44 @@ func (pn *ProcessNode) syncLastSeen(stats *Stats) {
 	}
 }
 
+// eachNodeBase calls fn on the base node of the process and of every node of its subtree, its activity included.
+func (pn *ProcessNode) eachNodeBase(fn func(*NodeBase)) {
+	fn(&pn.NodeBase)
+	for _, child := range pn.Children {
+		child.eachNodeBase(fn)
+	}
+	for _, file := range pn.Files {
+		file.eachNodeBase(fn)
+	}
+	for _, dns := range pn.DNSNames {
+		for _, req := range dns.Requests {
+			fn(&req.NodeBase)
+		}
+	}
+	for _, imds := range pn.IMDSEvents {
+		fn(&imds.NodeBase)
+	}
+	for _, sock := range pn.Sockets {
+		for _, bind := range sock.Bind {
+			fn(&bind.NodeBase)
+		}
+		for _, connect := range sock.Connect {
+			fn(&connect.NodeBase)
+		}
+	}
+	for _, scall := range pn.Syscalls {
+		fn(&scall.NodeBase)
+	}
+	for _, capabilityNode := range pn.Capabilities {
+		fn(&capabilityNode.NodeBase)
+	}
+	for _, device := range pn.NetworkDevices {
+		for _, flow := range device.FlowNodes {
+			fn(&flow.NodeBase)
+		}
+	}
+}
+
 // syncSeenToLineage gives the image tags of the process to all its ancestors, with a last seen at least as recent as
 // its own, and charges stats with the size of the seen entries it adds.
 func (pn *ProcessNode) syncSeenToLineage(stats *Stats) {
