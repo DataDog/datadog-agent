@@ -1143,12 +1143,17 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 // "branchToInsert" and appended to "treeToRebaseOnto". New nodes will be tagged with the input "generationType".
 // This function returns the top level node, owner of the newly inserted branch that lead to the rebased node
 func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase int, newParent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) *ProcessNode {
+	childToRebase := (*parent.GetChildren())[childIndexToRebase]
+	if ProcessNodeParent(childToRebase) == newParent {
+		// rebasing a node below itself would make a cycle: keep the tree as it is
+		return childToRebase
+	}
+
 	if len(branchToInsert) > 1 {
 		// We know that the entries in "branch" are all "isExecChild = true" nodes, except the top level entry that might be
 		// a "isExecChild = false" node. Similarly, all the nodes below parent.GetChildren()[childIndexToRebase] must be non
 		// matching "isExecChild = true" nodes, except parent.GetChildren()[childIndexToRebase] that might be a "isExecChild
 		// = false" node. To be safe, check if the 2 top level nodes match if one of them is an "isExecChild = true" node.
-		childToRebase := (*parent.GetChildren())[childIndexToRebase]
 		if topLevelNode := branchToInsert[len(branchToInsert)-1]; !topLevelNode.IsExecExec || !childToRebase.Process.IsExecExec {
 			if childToRebase.Matches(&topLevelNode.Process, at.differentiateArgs, true) {
 				// ChildNodeToRebase and topLevelNode match and need to be merged, rebase the one in the profile, and insert
@@ -1163,12 +1168,6 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 				return output
 			}
 		}
-	}
-
-	childToRebase := (*parent.GetChildren())[childIndexToRebase]
-	if ProcessNodeParent(childToRebase) == newParent {
-		// rebasing a node below itself would make a cycle: keep the tree as it is
-		return childToRebase
 	}
 
 	// create the new branch
@@ -1232,6 +1231,9 @@ func (at *ActivityTree) findProcessCacheEntryInTree(tree []*ProcessNode, entry *
 	}
 
 	for i, child := range tree {
+		if excluded != nil && ProcessNodeParent(child) == excluded {
+			continue
+		}
 		// has the parent execed into one of its own children ?
 		if execChild := at.findProcessCacheEntryInChildExecedNodes(child, entry); execChild != nil {
 			return execChild, i
