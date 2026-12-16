@@ -6168,10 +6168,25 @@ func testTLSCertHandshakeInRead(t *testing.T, tr *Tracer, serverAddr string, tc 
 	assert.Contains(t, tgids, uint32(cmd.Process.Pid), "handshake state keys carry the TGID")
 
 	if tc.expected.ChainDepth > 0 {
-		// the cleaner publishes the chain within its TTL plus its interval
+		// The cleaner publishes the chain within its TTL plus its interval. This reads the cert map
+		// rather than the connection: an idle connection isn't reported again once a client has
+		// fetched it, and sending the request would end the blocked call, which publishes on return.
+		certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+		require.NoError(t, err)
 		var cert network.CertInfo
 		require.EventuallyWithT(t, func(collect *assert.CollectT) {
-			cert = serverCert(collect)
+			cert = network.CertInfo{}
+			var id uint64
+			var item netebpf.CertItem
+			it := certInfoMap.Iterate()
+			for it.Next(&id, &item) {
+				var ci network.CertInfo
+				ci.FromCertItem(&item)
+				if ci.SerialNumber == tc.expected.SerialNumber {
+					cert = ci
+				}
+			}
+			require.NoError(collect, it.Err())
 			assert.Equal(collect, tc.expected, cert)
 		}, 25*time.Second, 500*time.Millisecond)
 		tags := cert.GetDynamicTags()
