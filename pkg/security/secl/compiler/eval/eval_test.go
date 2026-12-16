@@ -2241,6 +2241,10 @@ func commonFuzzEval(expr string) {
 func TestDiscoveredByFuzz(t *testing.T) {
 	exprs := []string{
 		`"!"!=A`,
+		`[0]<0h`,
+		`[0]<=0h`,
+		`[0]>0h`,
+		`[0]>=0h`,
 	}
 
 	for _, expr := range exprs {
