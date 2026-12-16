@@ -289,7 +289,6 @@ func (ctx *CWSPtracerCtx) sendMessagesLoop() error {
 
 func (ctx *CWSPtracerCtx) handleClientConnection() {
 	ctx.wg.Go(func() {
-
 		for {
 			// wait for the client to be ready or stopped
 			if err := ctx.waitClientToBeReady(); err != nil {

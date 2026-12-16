@@ -82,7 +82,6 @@ func (h *asyncSharedState) writeList(queue list.List) {
 
 func (h *asyncSharedState) start() {
 	h.wg.Go(func() {
-
 		h.cond.L.Lock()
 		for {
 			// if there is something to flush, do it

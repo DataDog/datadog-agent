@@ -201,7 +201,6 @@ func (p *UnixTransparentProxyServer) handleConnection(unixSocketConn net.Conn) {
 
 	if p.useControl {
 		streamWait.Go(func() {
-
 			unixReader := bufio.NewReader(unixSocketConn)
 			remoteReader := bufio.NewReader(remoteConn)
 

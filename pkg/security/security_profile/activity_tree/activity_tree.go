@@ -1057,7 +1057,6 @@ func (at *ActivityTree) forgetEvictedProcessNodes() {
 // first node of the branch and true if a new entry was inserted.
 func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
 	for i, branchCursor := range slices.Backward(branch) {
-
 		// look for branchCursor in the children
 		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor)
 

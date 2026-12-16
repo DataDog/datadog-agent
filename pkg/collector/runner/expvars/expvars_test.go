@@ -231,7 +231,6 @@ func TestExpvarsCheckStats(t *testing.T) {
 				runIdx := rIdx
 
 				wg.Go(func() {
-
 					duration := time.Duration(runIdx+1) * time.Second
 					err := fmt.Errorf("error %d", runIdx)
 					warnings := []error{
@@ -424,7 +423,6 @@ func TestGetCheckStatsRace(t *testing.T) {
 
 	for range 10 {
 		wg.Go(func() {
-
 			for checkNameIdx := range numCheckNames {
 				for checkIDIdx := range numCheckInstances {
 					checkName := fmt.Sprintf("testcheck%d", checkNameIdx)

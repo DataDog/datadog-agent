@@ -923,11 +923,11 @@ func generateDeviceNameToIPMap(deviceMetadata []devicemetadata.DeviceMetadata) m
 	return deviceNameToIPMap
 }
 
-// Factory creates a new check factory
 func boolPointer(b bool) *bool {
 	return &b
 }
 
+// Factory creates a new check factory
 func Factory() option.Option[func() check.Check] {
 	return option.New(newCheck)
 }

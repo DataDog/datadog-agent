@@ -95,9 +95,9 @@ func (r *PathsReducer) ReducePath(path string, fileEvent *model.FileEvent, node 
 			}
 		}
 
-		for _, allMatche := range slices.Backward(allMatches) {
+		for _, match := range slices.Backward(allMatches) {
 			if pattern.Callback != nil {
-				ctx.groups = allMatche
+				ctx.groups = match
 				pattern.Callback(ctx)
 			}
 		}

@@ -366,7 +366,6 @@ func (ctx *CWSPtracerCtx) scanProcfs() {
 
 func (ctx *CWSPtracerCtx) startScanProcfs() {
 	ctx.wg.Go(func() {
-
 		// introduce a delay before starting to scan procfs to let the tracer event first
 		time.Sleep(2 * time.Second)
 

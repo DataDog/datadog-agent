@@ -122,14 +122,12 @@ func NewFramer(
 	case UTF8Newline:
 		matcher = &oneByteNewLineMatcher{contentLenLimit: contentLenLimit}
 	case UTF16BENewline:
-		contentLenLimit = max(
-			// align to 2-byte character boundary for UTF-16
-			contentLenLimit & ^0x1, 2)
+		// Align to a 2-byte character boundary for UTF-16.
+		contentLenLimit = max(contentLenLimit&^0x1, 2)
 		matcher = &twoByteNewLineMatcher{contentLenLimit: contentLenLimit, newline: Utf16beEOL}
 	case UTF16LENewline:
-		contentLenLimit = max(
-			// align to 2-byte character boundary for UTF-16
-			contentLenLimit & ^0x1, 2)
+		// Align to a 2-byte character boundary for UTF-16.
+		contentLenLimit = max(contentLenLimit&^0x1, 2)
 		matcher = &twoByteNewLineMatcher{contentLenLimit: contentLenLimit, newline: Utf16leEOL}
 	case SHIFTJISNewline:
 		// No special handling required for the newline matcher since Shift JIS does not use

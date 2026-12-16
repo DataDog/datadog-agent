@@ -312,7 +312,6 @@ func enabledCheckNames(enabledChecks []checks.Check, realTimeAllowed bool) []str
 
 func (l *CheckRunner) listenForRTUpdates() {
 	l.wg.Go(func() {
-
 		var lastApplied uint64
 		for {
 			select {

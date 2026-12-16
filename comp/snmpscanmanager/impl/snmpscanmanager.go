@@ -214,10 +214,9 @@ func (m *snmpScanManagerImpl) processScanRequest(req snmpscanmanager.ScanRequest
 		return err
 	}
 
-	bulkBatchSize := max(m.agentConfig.GetInt("network_devices.default_scan.bulk_batch_size"),
-		// A negative value would wrap around when cast to uint32; fall back to
-		// letting the scanner apply its own default instead.
-		0)
+	// A negative value would wrap around when cast to uint32; fall back to
+	// letting the scanner apply its own default instead.
+	bulkBatchSize := max(m.agentConfig.GetInt("network_devices.default_scan.bulk_batch_size"), 0)
 
 	err = m.scanner.ScanDeviceAndSendData(m.ctx, snmpConfig, namespace,
 		snmpscan.ScanParams{

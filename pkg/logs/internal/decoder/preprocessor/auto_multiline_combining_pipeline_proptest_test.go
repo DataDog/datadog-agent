@@ -210,8 +210,7 @@ func TestPathCPipeline_EndToEndByteConservation_Property(t *testing.T) {
 			}
 			s := string(e.GetContent())
 			s = strings.ReplaceAll(s, marker, "")
-			parts := strings.SplitSeq(s, separator)
-			for p := range parts {
+			for p := range strings.SplitSeq(s, separator) {
 				if p == "" {
 					continue
 				}

@@ -242,7 +242,6 @@ func (s *CheckSubmitter) Start() error {
 	}
 
 	s.wg.Go(func() {
-
 		queueSizeTicker := time.NewTicker(10 * time.Second)
 		defer queueSizeTicker.Stop()
 

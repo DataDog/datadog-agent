@@ -287,7 +287,6 @@ type BaseEvent struct {
 
 func initMember(member reflect.Value, deja map[string]bool) {
 	for _, field := range member.Fields() {
-
 		switch field.Kind() {
 		case reflect.Pointer:
 			if field.CanSet() {

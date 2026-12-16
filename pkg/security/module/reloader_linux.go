@@ -39,7 +39,6 @@ func (r *Reloader) Start() error {
 	signal.Notify(r.sighupChan, syscall.SIGHUP)
 
 	r.wg.Go(func() {
-
 		for {
 			select {
 			case <-r.sighupChan:

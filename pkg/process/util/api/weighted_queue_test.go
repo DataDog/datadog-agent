@@ -20,7 +20,6 @@ func TestWeightedQueue(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
-
 		for i := range 10 {
 			item, ok := q.Poll()
 

@@ -305,7 +305,6 @@ func computeStatus(p *corev1.Pod) string {
 		hasRunning := false
 		errorReason := ""
 		for _, container := range slices.Backward(p.Status.ContainerStatuses) {
-
 			restarts += int(container.RestartCount)
 			if container.LastTerminationState.Terminated != nil {
 				terminatedDate := container.LastTerminationState.Terminated.FinishedAt

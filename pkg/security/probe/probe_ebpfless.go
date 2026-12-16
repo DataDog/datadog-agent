@@ -654,7 +654,6 @@ func (p *EBPFLessProbe) handleNewClient(conn net.Conn, ch chan clientMsg) {
 	seclog.Debugf("new connection from: %v", conn.RemoteAddr())
 
 	p.wg.Go(func() {
-
 		msg := clientMsg{
 			client: client,
 		}
@@ -707,7 +706,6 @@ func (p *EBPFLessProbe) Start() error {
 	ch := make(chan clientMsg, 100)
 
 	p.wg.Go(func() {
-
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -724,7 +722,6 @@ func (p *EBPFLessProbe) Start() error {
 	})
 
 	p.wg.Go(func() {
-
 		for {
 			select {
 			case <-p.ctx.Done():

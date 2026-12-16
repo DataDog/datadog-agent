@@ -79,7 +79,6 @@ func TestStepByStepScript(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptorsList {
-
 		cwsSupported := false
 		for _, cwsSupportedOs := range cwsSupportedOsDescriptorsList {
 			if cwsSupportedOs == osDesc {

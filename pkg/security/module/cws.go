@@ -349,7 +349,6 @@ func (c *CWSConsumer) Start() error {
 func (c *CWSConsumer) PostProbeStart() error {
 	if c.selfTester != nil {
 		c.wg.Go(func() {
-
 			select {
 			case <-c.ctx.Done():
 

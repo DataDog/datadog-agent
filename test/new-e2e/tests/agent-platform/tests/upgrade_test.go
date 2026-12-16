@@ -60,7 +60,6 @@ func TestUpgradeScript(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptorsList {
-
 		t.Run("test upgrade on "+platforms.PrettifyOsDescriptor(osDesc), func(tt *testing.T) {
 			tt.Parallel()
 			tt.Logf("Testing %s", platforms.PrettifyOsDescriptor(osDesc))

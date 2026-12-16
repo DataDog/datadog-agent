@@ -81,7 +81,6 @@ type EventConsumer struct {
 // Start the consumer
 func (p *EventConsumer) Start(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Go(func() {
-
 		for {
 			select {
 			case <-ctx.Done():

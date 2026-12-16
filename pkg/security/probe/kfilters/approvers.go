@@ -79,9 +79,8 @@ func (ba *basenameApprover) MarshalBinary() ([]byte, error) {
 	b := make([]byte, 1+BasenameFilterSize)
 	b[0] = ba.kind
 
-	n := min(
-		// leave room for trailing \0
-		len(ba.value), BasenameFilterSize-1)
+	// Leave room for the trailing NUL byte.
+	n := min(len(ba.value), BasenameFilterSize-1)
 	copy(b[1:], ba.value[:n])
 
 	return b, nil

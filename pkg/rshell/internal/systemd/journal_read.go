@@ -27,11 +27,11 @@ func (c *Client) ReadJournal(ctx context.Context, query builtins.JournalQuery, y
 	if err != nil {
 		return err
 	}
-	for _, entrie := range slices.Backward(entries) {
+	for _, entry := range slices.Backward(entries) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := yield(entrie.selected); err != nil {
+		if err := yield(entry.selected); err != nil {
 			return err
 		}
 	}

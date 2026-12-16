@@ -226,7 +226,6 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 	})
 
 	e.wg.Go(func() {
-
 		ruleSetCleanupTicker := time.NewTicker(5 * time.Minute)
 		defer ruleSetCleanupTicker.Stop()
 
@@ -263,7 +262,6 @@ func (e *RuleEngine) Start(ctx context.Context, reloadChan <-chan struct{}) erro
 func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 	// Sending an heartbeat event every minute
 	e.wg.Go(func() {
-
 		// 5 heartbeats with a period of 1 min, after that we move the period to 10 min
 		// if the policies change we go back to 5 beats every 1 min
 
@@ -301,7 +299,6 @@ func (e *RuleEngine) startSendHeartbeatEvents(ctx context.Context) {
 // StartRunningMetrics starts sending the running metrics
 func (e *RuleEngine) StartRunningMetrics(ctx context.Context) {
 	e.wg.Go(func() {
-
 		heartbeatTicker := time.NewTicker(15 * time.Second)
 		defer heartbeatTicker.Stop()
 

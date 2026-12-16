@@ -56,7 +56,6 @@ func TestDDOTInstallScript(t *testing.T) {
 	}
 
 	for _, osDesc := range osDescriptors {
-
 		vmOpts := []ec2.VMOption{}
 		if instanceType, ok := os.LookupEnv("E2E_OVERRIDE_INSTANCE_TYPE"); ok {
 			vmOpts = append(vmOpts, ec2.WithInstanceType(instanceType))

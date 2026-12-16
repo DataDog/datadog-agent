@@ -492,7 +492,6 @@ func (m *mockEndpoint) start() *url.URL {
 	addrC := make(chan net.Addr, 1)
 
 	m.stopper.Go(func() {
-
 		listener, err := net.Listen("tcp", "127.0.0.1:")
 		require.NoError(m.t, err)
 
