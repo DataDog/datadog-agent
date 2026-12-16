@@ -381,6 +381,7 @@ func tunnelsByConn(res DrainResult, ck mesh.ConnKey) []TunnelRecord {
 
 // A seal on a reused handle can race the socket close of its old connection: it is
 // emitted unbound, then the old connection's SOCK_CLOSE arrives before the new BIND.
+// The kernel stamps the close before unbinding, so the racing seal is stamped later.
 func TestZtunnelSockCloseKeepsNextConnPending(t *testing.T) {
 	dec := New(DefaultConfig())
 	const h = 0x4444
@@ -392,7 +393,7 @@ func TestZtunnelSockCloseKeepsNextConnPending(t *testing.T) {
 	dec.HandleEvent(dataEvent(tupleA, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1000,
 		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), true))
 
-	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 2000,
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 2150,
 		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
 	dec.HandleEvent(sockCloseEvent(tupleA, h, mesh.DirectionTX, 2100))
 	dec.HandleEvent(bindEvent(tupleB, h, 2200))
@@ -418,6 +419,67 @@ func TestZtunnelSockCloseKeepsNextConnPending(t *testing.T) {
 		assert.Equal(t, "100.64.131.21:9000", r.TunnelDestination)
 		assert.Equal(t, "sb2-client", r.SourceWorkload)
 	}
+}
+
+// Conn A's first record is pending because its BIND was lost, then A's socket closes.
+// The record predates the close, so it must not replay under conn B's tuple when the
+// reused handle binds to B.
+func TestReviewSockCloseKeepsPreClosePending(t *testing.T) {
+	dec := New(DefaultConfig())
+	const h = 0x5555
+	tupleA := makeTuple("100.64.69.246", 47610, "100.64.132.19", 15008, 4026532744)
+	tupleB := makeTuple("100.64.69.246", 47611, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1000,
+		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), false))
+	// A's tuple reached the kernel binding (RX or a later seal), so its close is bound.
+	dec.HandleEvent(sockCloseEvent(tupleA, h, mesh.DirectionTX, 2000))
+	assert.Equal(t, 0, dec.Stats().PendingBindHandles)
+	assert.Equal(t, uint64(1), dec.Stats().PreBindStaleDropped)
+
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 3000,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
+	dec.HandleEvent(bindEvent(tupleB, h, 3100))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindReplayed)
+	assert.Equal(t, uint64(0), st.H2HPACKResets)
+
+	res := dec.Drain(5000)
+	tunB := tunnelsByConn(res, tupleB.ToConnKey())
+	require.Len(t, tunB, 1)
+	assert.Equal(t, "100.64.131.21:9000", tunB[0].TunnelDestination)
+	for _, r := range res.Tunnels {
+		assert.NotEqual(t, "100.64.131.21:8080", r.TunnelDestination, "conn A's record replayed under %v", r.Conn)
+	}
+}
+
+// Pending records on both sides of a socket close: only the later one survives.
+func TestZtunnelSockCloseSplitsPending(t *testing.T) {
+	dec := New(DefaultConfig())
+	const h = 0x6666
+	tupleA := makeTuple("100.64.69.246", 47612, "100.64.132.19", 15008, 4026532744)
+	tupleB := makeTuple("100.64.69.246", 47613, "100.64.132.19", 15008, 4026532744)
+
+	var bufA, bufB bytes.Buffer
+	encA, encB := hpack.NewEncoder(&bufA), hpack.NewEncoder(&bufB)
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 1000,
+		connectRecord(t, encA, &bufA, 1, "100.64.131.21:8080", true), false))
+	dec.HandleEvent(dataEvent(mesh.RawConnTuple{}, mesh.ProxyTypeZtunnel, mesh.DirectionTX, h, 2100,
+		connectRecord(t, encB, &bufB, 1, "100.64.131.21:9000", true), false))
+	dec.HandleEvent(sockCloseEvent(tupleA, h, mesh.DirectionTX, 2000))
+	assert.Equal(t, 1, dec.Stats().PendingBindHandles)
+	dec.HandleEvent(bindEvent(tupleB, h, 2200))
+
+	st := dec.Stats()
+	assert.Equal(t, uint64(1), st.PreBindStaleDropped)
+	assert.Equal(t, uint64(1), st.PreBindReplayed)
+	res := dec.Drain(5000)
+	require.Len(t, res.Tunnels, 1)
+	assert.Equal(t, tupleB.ToConnKey(), res.Tunnels[0].Conn)
+	assert.Equal(t, "100.64.131.21:9000", res.Tunnels[0].TunnelDestination)
 }
 
 // tcp_close emits one SOCK_CLOSE per bound slot (TX and RX) for the same socket.

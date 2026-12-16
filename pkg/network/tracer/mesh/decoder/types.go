@@ -159,6 +159,7 @@ type Stats struct {
 	PreBindBuffered       uint64 `json:"pre_bind_buffered"`
 	PreBindReplayed       uint64 `json:"pre_bind_replayed"`
 	PreBindEvicted        uint64 `json:"pre_bind_evicted"`
+	PreBindStaleDropped   uint64 `json:"pre_bind_stale_dropped"` // pending records older than a socket close on their handle
 	UnboundDropped        uint64 `json:"unbound_dropped"`
 	CloseEvents           uint64 `json:"close_events"`
 	H2Frames              uint64 `json:"h2_frames"`

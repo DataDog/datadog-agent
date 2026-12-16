@@ -433,6 +433,7 @@ static __always_inline bool mesh_unbind_sock_slot(mesh_sock_handle_key_t *sk_key
         return true; // Already closed or rebound to another socket.
     }
 
+    // Stamped before the unbind: userspace drops pending seals older than this close.
     mesh_event_hdr_t hdr = {};
     hdr.ts_ns = bpf_ktime_get_ns();
     hdr.tuple = *cur;

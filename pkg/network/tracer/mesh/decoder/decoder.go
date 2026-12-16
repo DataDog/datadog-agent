@@ -174,10 +174,11 @@ func (d *Decoder) handleBindLocked(hdr mesh.EventHeader) {
 }
 
 func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
-	// A socket close only ends the handle's old binding: anything pending on the handle
-	// was sealed after the kernel unbound it, so it belongs to the next connection.
+	hk := handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr}
 	if (hdr.Flags & mesh.FlagSockClose) == 0 {
-		delete(d.pending, handleKey{pid: hdr.Pid, handlePtr: hdr.HandlePtr})
+		delete(d.pending, hk)
+	} else {
+		d.dropPendingBeforeLocked(hk, hdr.TsNs)
 	}
 
 	if (hdr.Flags & mesh.FlagTupleBound) == 0 {
@@ -202,6 +203,29 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionTX})
 		delete(d.streams, streamKey{conn: ck, proxyType: hdr.ProxyType, dir: mesh.DirectionRX})
 	}
+}
+
+// dropPendingBeforeLocked drops records pending on hk that were sealed before a socket
+// close at tsNs. The kernel stamps the close before it unbinds the handle, so a seal that
+// found the handle unbound by this close is stamped later and belongs to the next connection.
+func (d *Decoder) dropPendingBeforeLocked(hk handleKey, tsNs uint64) {
+	bufs, ok := d.pending[hk]
+	if !ok {
+		return
+	}
+	kept := bufs[:0]
+	for _, bev := range bufs {
+		if bev.hdr.TsNs < tsNs {
+			d.stats.PreBindStaleDropped++
+			continue
+		}
+		kept = append(kept, bev)
+	}
+	if len(kept) == 0 {
+		delete(d.pending, hk)
+		return
+	}
+	d.pending[hk] = kept
 }
 
 func (d *Decoder) flushConnInFlightL7Locked(ck mesh.ConnKey) {
