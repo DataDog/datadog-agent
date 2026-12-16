@@ -1201,7 +1201,16 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				otherTag := newTestEventV2(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
-				assert.Len(t, *anomalies, 1, "v2 is a new version of the image, which learns its own profile: no anomaly for it")
+				assert.Len(t, *anomalies, 1, "the activity is already in the tree shared by the tags of the image, and no anomaly was sent for it under v2: no anomaly for v2")
+
+				otherTagLater := newTestEventV2(eventType, "v2", "known")
+				otherTagLater.Timestamp = start.Add(2 * time.Hour)
+				m.onEventTagsResolved(otherTagLater)
+				assert.Len(t, *anomalies, 1, "the event cooldown of v1 has elapsed, but it is not the cooldown of v2: still no anomaly for v2")
+				v2ID := p.ActivityTree.GetImageTagID("v2")
+				require.NotZero(t, v2ID)
+				_, ok = node.GetLastAnomalySentForImageTag(v2ID)
+				assert.False(t, ok, "no anomaly was sent for v2")
 
 				later := newTestEventV2(eventType, "v1", "known")
 				later.Timestamp = start.Add(2 * time.Hour)
