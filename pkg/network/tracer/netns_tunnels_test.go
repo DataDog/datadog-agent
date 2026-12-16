@@ -656,9 +656,28 @@ func TestAttributeStreamsDecisionLifecycle(t *testing.T) {
 		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
 	})
 
-	t.Run("an empty decision is kept too", func(t *testing.T) {
+	t.Run("no candidate is retried for a few cycles, then kept", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
-		assert.Equal(t, "", attribute(r, stream, sock))
+		before := readStreamCounters()
+		for range streamUndecidedCycles - 1 {
+			assert.Equal(t, "", attribute(r, stream, sock))
+		}
+		assert.Equal(t, streamCounters{}, readStreamCounters().since(before), "not counted until final")
+		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock), "the last retry finds it")
+
+		r = newTunnelTestResolver(t)
+		before = readStreamCounters()
+		for range streamUndecidedCycles {
+			assert.Equal(t, "", attribute(r, stream, sock))
+		}
+		assert.Equal(t, "", attribute(r, stream, conn, sock), "kept empty after the retries")
+		assert.Equal(t, streamCounters{noCandidate: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("an ambiguous decision is kept at once", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		sibling := openSince(appConn(tunnelTestAppB, 51000, "172.20.10.77", 9090), 1000*sec, 1001*sec)
+		assert.Equal(t, "", attribute(r, stream, conn, sibling, sock))
 		assert.Equal(t, "", attribute(r, stream, conn, sock))
 	})
 
@@ -678,20 +697,106 @@ func TestAttributeStreamsDecisionLifecycle(t *testing.T) {
 		assert.Equal(t, "", attribute(r, stream, sock), "a record after the close is decided again")
 	})
 
-	t.Run("expires when no longer drained", func(t *testing.T) {
+	t.Run("dropped when no longer drained", func(t *testing.T) {
 		r := newTunnelTestResolver(t)
-		now := time.Unix(1_000_000, 0)
-		r.now = func() time.Time { return now }
+		before := readStreamCounters()
 		assert.Equal(t, "tunnel-app-a", attribute(r, stream, conn, sock))
-		now = now.Add(streamDecisionTTL / 2)
-		assert.Equal(t, "tunnel-app-a", attribute(r, stream, sock), "draining it refreshes the decision")
-		now = now.Add(streamDecisionTTL/2 + time.Second)
-		r.attributeStreams(nil, nil)
-		assert.Len(t, r.streamDecisions, 1, "drained within the TTL")
-		now = now.Add(streamDecisionTTL)
+		pending := streamAt(outboundStream(sock, 3, "10.2.0.9:8080", "10.1.0.7:59999"), 1000*sec)
+		assert.Equal(t, "", attribute(r, pending, sock))
+		assert.Len(t, r.streamDecisions, 1, "only this cycle's stream is kept")
 		r.attributeStreams(nil, nil)
 		assert.Empty(t, r.streamDecisions)
+		assert.Equal(t, streamCounters{matched: 1, noCandidate: 1}, readStreamCounters().since(before),
+			"a stream that vanished while pending counts as no candidate")
 	})
+}
+
+// GetActiveConnections reads the eBPF connection map (latestTime = ktime of the read) before it drains the
+// mesh decoder. An app connection established after the read, whose CONNECT ztunnel sends and the decoder decodes
+// before the drain, puts the stream in cycle N while its connection is only in cycle N+1's delta. The stream is
+// decided empty in cycle N and that empty decision is cached for the stream's whole life, though cycle N+1 has the
+// connection (newly established, so certainly in the delta) and no other candidate.
+func TestAttributeStreamsStreamOpenedAfterConnRead(t *testing.T) {
+	const port = 40300
+	state := network.NewState(nil, 2*time.Minute, 50000, 75000, 75000, 7500, 7500, 7500, 7500, false, false, []int{53})
+	state.RegisterClient("c")
+
+	sock := openSince(hboneSocket(40002, "10.3.0.4"), 900*sec, 1029*sec)
+	sock.Cookie = 3
+	sock.Monotonic.SentBytes = 10
+
+	// cycle N: the map is read at ktime 1030s; app-a's connection is established at 1030.05s, after the read
+	readN := 1030 * sec
+	connsN := state.GetDelta("c", readN, []network.ConnectionStats{sock}, nil, nil).Conns
+	// ztunnel sends the CONNECT at 1030.08s and the decoder has it before the drain that follows the read
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.10:80", "10.1.0.7:40300"), readN+80*uint64(time.Millisecond))
+
+	r := newTunnelTestResolver(t)
+	tN := []network.ProxyTunnel{stream}
+	r.attributeStreams(connsN, tN)
+	require.Equal(t, []string{""}, streamContainers(tN), "the connection isn't in this cycle's read")
+
+	// cycle N+1: the connection is new, so it's in the delta; it's the only candidate
+	own := openSince(appConn(tunnelTestAppA, port, "10.96.0.10", 80), readN+50*uint64(time.Millisecond), 1059*sec)
+	own.Cookie = 1
+	own.Monotonic.SentBytes = 500
+	sock.Monotonic.SentBytes = 20
+	sock.LastUpdateEpoch = 1059 * sec
+	connsN1 := state.GetDelta("c", 1060*sec, []network.ConnectionStats{own, sock}, nil, nil).Conns
+	require.Len(t, connsN1, 2)
+
+	tN1 := []network.ProxyTunnel{stream}
+	r.attributeStreams(connsN1, tN1)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(tN1),
+		"opened after cycle N's read, so cycle N couldn't decide it; cycle N+1 has its only candidate")
+}
+
+// a container's own connection is attributed by the process cache (cgroup) immediately, but it only counts
+// as a namespace member once workloadmeta's event reaches system-probe and its namespace is read (a failed read is
+// retried every 30s). An app that opens a pooled connection at startup, inside that window, gets an empty decision
+// in the stream's first cycle; the next cycle must decide it again.
+func TestAttributeStreamsStreamFromNotYetKnownContainer(t *testing.T) {
+	r := newTestNetNSResolver(map[int]uint32{10: tunnelTestZtunnelNS, 20: tunnelTestPodNS, 21: tunnelTestPodNS})
+	r.tunnelPorts = map[uint16]struct{}{15008: {}}
+	// app-a just started: workloadmeta hasn't delivered it yet
+	r.process([]workloadmeta.Event{
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-ztunnel", "ztunnel", 10),
+		testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-b", "app-b", 21),
+	})
+
+	sock := openSince(hboneSocket(40003, "10.3.0.4"), 900*sec, 1029*sec)
+	own := openSince(appConn(tunnelTestAppA, 40400, "10.96.0.20", 5432), 1000*sec, 1029*sec)
+	stream := streamAt(outboundStream(sock, 1, "10.96.0.20:5432", "10.1.0.7:40400"), 1000*sec+sec/2)
+
+	t1 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t1)
+	require.Equal(t, []string{""}, streamContainers(t1), "app-a isn't a member yet")
+
+	// workloadmeta catches up a second later; the pooled connection keeps sending
+	r.process([]workloadmeta.Event{testContainerEvent(workloadmeta.EventTypeSet, "tunnel-app-a", "app-a", 20)})
+	own.LastUpdateEpoch = 1059 * sec
+	t2 := []network.ProxyTunnel{stream}
+	r.attributeStreams([]network.ConnectionStats{own, sock}, t2)
+	assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(t2),
+		"the stream's only candidate is now a member; the cached empty decision hides it")
+}
+
+// Drain returns every open tunnel every cycle, so a stream missing from a cycle's tunnels is closed or was
+// evicted by the decoder (MaxTrackedTunnels, no closed record; the decoder's tunnel map has no idle expiry, so
+// missed closes fill it and steady-state eviction follows). Its decision must go, so the map holds at most what the
+// decoder tracks.
+func TestAttributeStreamsDecisionsDontOutliveTheDrain(t *testing.T) {
+	r := newTunnelTestResolver(t)
+	sock := openSince(hboneSocket(40004, "10.3.0.4"), 900*sec, 1029*sec)
+	for cycle := 0; cycle < 20; cycle++ {
+		tunnels := make([]network.ProxyTunnel, 0, 100)
+		for i := 0; i < 100; i++ {
+			// each cycle's streams replace the last cycle's, which the decoder evicted without a close
+			tunnels = append(tunnels, streamAt(outboundStream(sock, uint32(cycle*100+i)*2+1, "10.96.0.10:80", "10.1.0.7:40500"), uint64(1000+cycle)*sec))
+		}
+		r.attributeStreams([]network.ConnectionStats{sock}, tunnels)
+	}
+	assert.LessOrEqual(t, len(r.streamDecisions), 100, "only the streams the last drain returned can still be open")
 }
 
 func TestAttributeStreamsSingleContainerPod(t *testing.T) {
