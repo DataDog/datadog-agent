@@ -382,10 +382,11 @@ __maybe_unused static __always_inline void set_tls_version_from_record(conn_tupl
     }
 }
 
-// end_tls_hello_continuation_truncated ends a continued hello as truncated. A ServerHello group read in an earlier
-// continuation segment is published, as it is when the parse of a hello in one segment ends before supported_versions.
-__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, bool server_hello) {
-    if (server_hello && key_exchange_group != 0) {
+// end_tls_hello_continuation_truncated ends a continued hello as truncated. With publish_group, set for the first
+// ServerHello of a handshake, a group read in an earlier continuation segment is published, as the first segment
+// publishes one it read.
+__maybe_unused static __always_inline void end_tls_hello_continuation_truncated(conn_tuple_t *normalized_tup, __u16 key_exchange_group, bool publish_group) {
+    if (publish_group && key_exchange_group != 0) {
         tls_info_t *tags = __get_tls_enhanced_tags(normalized_tup);
         if (tags) {
             tags->key_exchange_group = key_exchange_group;
@@ -491,7 +492,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
     pending.segments++;
     if (seq_delta > 0 || pending.segments > TLS_HELLO_MAX_CONTINUATION_SEGMENTS) {
-        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, server_hello);
+        end_tls_hello_continuation_truncated(&normalized_tup, pending.resume.key_exchange_group, server_hello && pending.resume.publish);
         return;
     }
 
@@ -529,7 +530,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
                 break;
             }
             if (bpf_skb_load_bytes(skb, data_off + i - header_length, &header[i], 1) < 0) {
-                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, server_hello);
+                end_tls_hello_continuation_truncated(&normalized_tup, resume.key_exchange_group, server_hello && resume.publish);
                 return;
             }
             header_read = i + 1;
@@ -630,6 +631,7 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     if (next.mode != TLS_HELLO_RESUME_NONE) {
         pending.expected_seq += payload_length;
         next.server_hello = server_hello;
+        next.publish = resume.publish;
         next.key_exchange_group = found.key_exchange_group;
         pending.resume = next;
         bpf_map_update_elem(&tls_hello_continuation, &normalized_tup, &pending, BPF_EXIST);
@@ -643,12 +645,13 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
     bool partial_versions = status == TLS_HELLO_EXTENSION_LIMIT && supported_versions_found;
     tls_info_t *tags = NULL;
-    if (status != TLS_HELLO_MALFORMED) {
+    if (status != TLS_HELLO_MALFORMED && (!server_hello || resume.publish)) {
         tags = __get_tls_enhanced_tags(&normalized_tup);
     }
     if (tags && server_hello) {
         // The first segment published the cipher suite, and the group if key_share was in it. A group read in a
-        // later segment was carried until now.
+        // later segment was carried until now. A later ServerHello of the handshake publishes nothing here (see
+        // tls_hello_resume_t.publish).
         if (found.key_exchange_group != 0) {
             tags->key_exchange_group = found.key_exchange_group;
         }

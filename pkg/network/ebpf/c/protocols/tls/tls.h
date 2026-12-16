@@ -1006,6 +1006,8 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
     }
 
     tls_hello_status_t status;
+    // Only the first ServerHello of a handshake publishes tags before its version is read.
+    bool publish_server_hello = !wrapper->server_hello_seen;
     if (is_client_hello) {
         // is_valid_tls_hello checked that the random is in the packet. Its first bytes can be a timestamp in TLS 1.2
         // and earlier (RFC 5246 Section 7.4.1.2), so its last ones tell handshakes apart.
@@ -1026,7 +1028,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
     } else {
-        status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info, resume, !wrapper->server_hello_seen);
+        status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info, resume, publish_server_hello);
         // A hello that stops early is still a ServerHello; one with lengths that don't add up isn't.
         if (status != TLS_HELLO_MALFORMED) {
             wrapper->server_hello_seen = 1;
@@ -1039,6 +1041,7 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
     }
     if (resume->mode != TLS_HELLO_RESUME_NONE) {
         resume->server_hello = !is_client_hello;
+        resume->publish = publish_server_hello;
         increment_telemetry_count(tls_hello_continued);
         return;
     }

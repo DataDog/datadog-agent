@@ -13,6 +13,9 @@ fixes:
     TLS records and hellos with version 0x0200, which no SSL or TLS version
     uses, are no longer accepted. A ServerHello that selects something other
     than TLS 1.3, carries TLS 1.3 as its legacy version, or has extensions that
-    don't parse publishes no tags. On Linux, a ServerHello that follows another
-    one in the same handshake reports its cipher suite and key exchange group
-    only with its version.
+    don't parse reports no TLS version, and no tags at all when the packet
+    that shows this holds the whole ServerHello. On Linux, the cipher suite and key
+    exchange group of the first ServerHello of a handshake are still reported
+    when its parse continues in a later packet, even if that packet then finds
+    it invalid, and a ServerHello that follows another one in the same
+    handshake reports nothing until its version is read.

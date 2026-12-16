@@ -103,7 +103,9 @@ typedef struct {
     __u8 offered_versions;
     // The hello is a ServerHello
     __u8 server_hello;
-    __u8 _pad;
+    // ServerHello: its first segment published its cipher suite, so the continuation publishes its group and version.
+    // Clear for a later ServerHello of the handshake, which can't replace the tags of an accepted one.
+    __u8 publish;
     // ServerHello: the key_share group read in a continued segment, published when the parse ends
     __u16 key_exchange_group;
     __u8 _pad2[2];
