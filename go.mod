@@ -272,7 +272,7 @@ require (
 	github.com/distribution/reference v0.6.0
 	github.com/dustin/go-humanize v1.1.0
 	github.com/elastic/go-freelru v0.16.0
-	github.com/elastic/go-libaudit/v2 v2.6.2
+	github.com/elastic/go-libaudit/v2 v2.6.3
 	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/envoyproxy/gateway v1.8.3
 	github.com/evanphx/json-patch/v5 v5.9.11
