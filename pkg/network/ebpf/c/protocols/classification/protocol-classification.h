@@ -570,7 +570,8 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint_tls_ha
 // segment from the same sender that follows it. Retransmits of earlier data are ignored. A missing segment, or more
 // than TLS_HELLO_MAX_CONTINUATION_SEGMENTS, ends the parse as truncated. Each hello type has its own program, so that
 // is_client_hello is a constant: one program walking both types would be close to the 4,096-instruction limit of
-// kernels before 5.2. The entry program tail calls the ClientHello one, which tail calls the ServerHello one.
+// kernels before 5.2. The entry program tail calls the one that the connection's tls_continuation names (see
+// set_tls_continuation); the ClientHello one still hands on an entry that was replaced since.
 __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *skb, bool is_client_hello) {
     classification_context_t *classification_ctx = classification_context(skb);
     if (!classification_ctx) {
