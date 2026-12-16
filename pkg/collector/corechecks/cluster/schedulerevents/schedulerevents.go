@@ -131,11 +131,13 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 // receive queues the events of each bundle. It ends when the check unsubscribes.
 func (c *Check) receive(updates chan workloadmeta.EventBundle) {
 	for bundle := range updates {
-		bundle.Acknowledge()
-
 		c.mu.Lock()
 		c.queue = append(c.queue, bundle.Events...)
 		c.mu.Unlock()
+
+		// Acknowledged only once queued, so an acknowledged bundle is always
+		// seen by the next run. Queuing is cheap, so the store is not held up.
+		bundle.Acknowledge()
 	}
 }
 
