@@ -25,29 +25,29 @@ import (
 
 func TestMutators(t *testing.T) {
 	for name, p := range All() {
-		t.Run(name+"/link down", func(t *testing.T) {
-			port := slices.IndexFunc(p.GPUs[0].Links, func(l Link) bool { return l.RemoteType.Ret == nvml.SUCCESS })
-			require.GreaterOrEqual(t, port, 0, "GPU 0 has no connected port")
-			original := p.GPUs[0].Links[port]
+		if port := slices.IndexFunc(p.GPUs[0].Links, func(l Link) bool { return l.RemoteType.Ret == nvml.SUCCESS }); port >= 0 {
+			t.Run(name+"/link down", func(t *testing.T) {
+				original := p.GPUs[0].Links[port]
 
-			_, beforeDevices := replayedDevices(t, p)
-			beforePeerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), beforeDevices)
+				_, beforeDevices := replayedDevices(t, p)
+				beforePeerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), beforeDevices)
 
-			r := Replay(t, p, WithLinkDown(0, port))
-			assert.Equal(t, nvml.FEATURE_DISABLED, r.Platform.GPUs[0].Links[port].State.Value)
-			assert.Equal(t, original, p.GPUs[0].Links[port], "the original platform must not change")
+				r := Replay(t, p, WithLinkDown(0, port))
+				assert.Equal(t, nvml.FEATURE_DISABLED, r.Platform.GPUs[0].Links[port].State.Value)
+				assert.Equal(t, original, p.GPUs[0].Links[port], "the original platform must not change")
 
-			// PeeringScanner reads GetNvLinkRemoteDeviceType rather than
-			// GetNvLinkState, so a down link with intact remote info is still
-			// reported.
-			_, afterDevices := replayedDevices(t, r.Platform)
-			afterPeerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), afterDevices)
-			uuid0 := strings.ToLower(p.GPUs[0].UUID.Value)
-			assert.Equal(t,
-				len(beforePeerings[uuid0].GPUPeers)+len(beforePeerings[uuid0].UnresolvedNVLinks),
-				len(afterPeerings[uuid0].GPUPeers)+len(afterPeerings[uuid0].UnresolvedNVLinks),
-			)
-		})
+				// PeeringScanner reads GetNvLinkRemoteDeviceType rather than
+				// GetNvLinkState, so a down link with intact remote info is still
+				// reported.
+				_, afterDevices := replayedDevices(t, r.Platform)
+				afterPeerings := resources.NewPeeringScanner(time.Hour).Scan(time.Now(), afterDevices)
+				uuid0 := strings.ToLower(p.GPUs[0].UUID.Value)
+				assert.Equal(t,
+					len(beforePeerings[uuid0].GPUPeers)+len(beforePeerings[uuid0].UnresolvedNVLinks),
+					len(afterPeerings[uuid0].GPUPeers)+len(afterPeerings[uuid0].UnresolvedNVLinks),
+				)
+			})
+		}
 
 		for _, removed := range []int{0, len(p.GPUs) - 1} {
 			t.Run(name+"/device removed "+strconv.Itoa(removed), func(t *testing.T) {

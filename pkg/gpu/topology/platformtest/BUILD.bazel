@@ -4,7 +4,12 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "platformtest",
     srcs = [
+        "azure_a10_vgpu.go",
         "builder.go",
+        "gb200_nvl72.go",
+        "gcp_l4.go",
+        "hgx_a100.go",
+        "hgx_b200.go",
         "hgx_h100.go",
         "mokka.go",
         "mokka_compat.go",
@@ -52,6 +57,7 @@ dd_agent_go_test(
         "mutators_test.go",
         "platformtest_test.go",
         "snapshot_test.go",
+        "synthetics_test.go",
     ],
     # Every testdata file, so the capture guard sees what would be committed.
     data = glob(
