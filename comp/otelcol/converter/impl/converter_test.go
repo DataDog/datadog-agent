@@ -134,10 +134,10 @@ func TestConvert(t *testing.T) {
 			agentConfig:    "extensions/no-extensions/datadog-gateway/acfg.yaml",
 		},
 		{
-			name:           "extensions/no-extensions/datadog-gateway-topology",
-			provided:       "extensions/no-extensions/datadog-gateway-topology/config.yaml",
-			expectedResult: "extensions/no-extensions/datadog-gateway-topology/config-result.yaml",
-			agentConfig:    "extensions/no-extensions/datadog-gateway-topology/acfg.yaml",
+			name:           "extensions/no-extensions/dd-gw-topology",
+			provided:       "extensions/no-extensions/dd-gw-topology/config.yaml",
+			expectedResult: "extensions/no-extensions/dd-gw-topology/config-result.yaml",
+			agentConfig:    "extensions/no-extensions/dd-gw-topology/acfg.yaml",
 		},
 		{
 			name:           "extensions/other-extensions/datadog",
