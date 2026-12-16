@@ -125,9 +125,10 @@ func (s containerSet) add(id *intern.Value) containerSet {
 // Linux reuses an ephemeral port for connections to different destinations, so a source ip:port can name
 // connections of several containers in one cycle; their lifetimes tell them apart.
 //
-// nf_nat can remap a redirected connection's source port, so a connection whose conntrack reply destination differs
-// from its socket's source is matched by that NAT'd source only, with the same checks. Incoming connections never
-// match. Candidates found either way count together: a direct and a translated one open at once leave it empty.
+// nf_nat can remap a redirected connection's source port, so a connection that conntrack shows redirected to the proxy
+// in its namespace, with another source port, is matched by that NAT'd port only, with the same checks. Every other
+// outgoing or redirected connection is matched by its socket's source; other incoming connections never match.
+// Candidates found either way count together: a direct and a translated one open at once leave it empty.
 //
 // It never guesses: a stream with no forwarded address, or whose address matches no container or several, is left
 // empty, and nothing is inferred from the stream's destination. Tunnel sockets themselves aren't touched: in a pod
@@ -156,20 +157,23 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 	byTranslatedSource := make(map[endpointKey][]appConnRef)
 	for i := range conns {
 		c := &conns[i]
-		// only outgoing connections carry a for= source; an incoming one's Source is the pod's listening address
-		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP || c.Direction != network.OUTGOING {
+		if _, ok := streamNS[c.NetNS]; !ok || c.ContainerID.Source == nil || c.Type != network.TCP {
 			continue
 		}
 		ref := appConnRef{container: c.ContainerID.Source, lifetime: lifetimeOf(c)}
 		k := endpointKey{c.NetNS, c.Source.Addr.Unmap(), c.SPort}
-		if tr := c.IPTranslation; tr != nil && tr.ReplDstPort != 0 && tr.ReplDstIP.IsValid() {
-			if tk := (endpointKey{c.NetNS, tr.ReplDstIP.Addr.Unmap(), tr.ReplDstPort}); tk != k {
-				// ztunnel saw this connection from its NAT'd source, never from the socket's
-				byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
-				continue
-			}
+		redirected, natPort := proxyRedirect(c)
+		switch {
+		case redirected && natPort != c.SPort:
+			// ztunnel saw this connection from its NAT'd source, never from the socket's
+			tk := endpointKey{c.NetNS, k.addr, natPort}
+			byTranslatedSource[tk] = append(byTranslatedSource[tk], ref)
+		case redirected || c.Direction == network.OUTGOING:
+			// a redirected connection counts whatever its Direction: GetDelta flips an intra-host outgoing
+			// connection from a non-ephemeral port to an ephemeral one to incoming, and a redirect is intra-host
+			bySource[k] = append(bySource[k], ref)
 		}
-		bySource[k] = append(bySource[k], ref)
+		// any other incoming connection's Source is the pod's listening address, which no for= carries
 	}
 
 	members := make(map[uint32]map[*intern.Value]struct{}, len(streamNS))
@@ -215,6 +219,18 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 			netnsAttributionTelemetry.streamAmbiguous.Inc()
 		}
 	}
+}
+
+// proxyRedirect reports whether conntrack shows c redirected to a proxy's capture port in its own namespace (istio-cni's
+// in-pod REDIRECT to 127.0.0.1:15001): the reply comes from loopback to the socket's own address. natPort is the source
+// port the proxy saw, which nf_nat may have remapped. Any other translation (a root-namespace SNAT or DNAT entry)
+// says nothing about the source the proxy saw, so the connection keeps its socket's source.
+func proxyRedirect(c *network.ConnectionStats) (redirected bool, natPort uint16) {
+	tr := c.IPTranslation
+	if tr == nil || tr.ReplDstPort == 0 || !tr.ReplSrcIP.IsLoopback() || tr.ReplDstIP.Addr.Unmap() != c.Source.Addr.Unmap() {
+		return false, 0
+	}
+	return true, tr.ReplDstPort
 }
 
 // isAttributableStream reports whether a decoded stream is one attributeStreams can name a container for: an
