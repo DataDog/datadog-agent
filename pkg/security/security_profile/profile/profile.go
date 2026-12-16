@@ -50,6 +50,10 @@ type VersionContext struct {
 
 	// Tags defines the tags used to compute this profile, for each present profile versions
 	Tags []string
+
+	// sent is set once a send of the profile carried this version: in the default waiting period mode, the version
+	// reports anomalies from then on. It isn't persisted, a reloaded version waits for the next send.
+	sent bool
 }
 
 // AddTags adds to the version context the tags it doesn't hold yet. Two values of the
@@ -186,6 +190,48 @@ func (p *Profile) HasAlreadyBeenSent() bool {
 // SetHasAlreadyBeenSent sets the hasAlreadyBeenSent flag to true
 func (p *Profile) SetHasAlreadyBeenSent() {
 	p.hasAlreadyBeenSent.Store(true)
+}
+
+// SeenVersionsLocked returns the image tags of the versions that saw an event, which a send of the profile carries.
+// The caller must hold p.Lock().
+func (p *Profile) SeenVersionsLocked() []string {
+	var tags []string
+	for tag, ctx := range p.versionContexts {
+		if ctx.FirstSeenNano != 0 {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
+
+// MarkVersionsSent records that a send of the profile carried the versions of these image tags.
+func (p *Profile) MarkVersionsSent(imageTags []string) {
+	p.Lock()
+	defer p.Unlock()
+	for _, tag := range imageTags {
+		if ctx, ok := p.versionContexts[tag]; ok {
+			ctx.sent = true
+		}
+	}
+}
+
+// HasVersionBeenSent reports whether a send of the profile carried the version of the image tag.
+func (p *Profile) HasVersionBeenSent(imageTag string) bool {
+	p.Lock()
+	defer p.Unlock()
+	ctx, ok := p.versionContexts[imageTag]
+	return ok && ctx.sent
+}
+
+// VersionFirstSeen returns the timestamp of the first event of the version of the image tag, in nanoseconds since
+// the epoch, or 0 when the version saw no event yet.
+func (p *Profile) VersionFirstSeen(imageTag string) uint64 {
+	p.Lock()
+	defer p.Unlock()
+	if ctx, ok := p.versionContexts[imageTag]; ok {
+		return ctx.FirstSeenNano
+	}
+	return 0
 }
 
 // Opts defines the options to create a new profile

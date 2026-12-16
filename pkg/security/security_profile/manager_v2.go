@@ -782,6 +782,8 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 		p.ActivityTree.FinalizePatterns()
 		m.retargetSampleCookies(p, p.ActivityTree.Stats.TakeMovedNodes())
 	}
+	// the versions this send carries: they end their waiting period once it reached a storage
+	sentVersions := p.SeenVersionsLocked()
 	p.Unlock()
 
 	var errs error
@@ -819,6 +821,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 
 	if markSent && enabled && persistedAny {
 		p.SetHasAlreadyBeenSent()
+		p.MarkVersionsSent(sentVersions)
 	}
 	return errs
 }
@@ -1136,12 +1139,17 @@ func (m *ManagerV2) queueEventForTagResolution(event *model.Event, em *perEventT
 	return created
 }
 
-func (m *ManagerV2) shouldSendAnomalyDetection(p *profile.Profile, now time.Time) bool {
+// shouldSendAnomalyDetection reports whether the waiting period of the image tag is over: each image tag of the image
+// has its own, during which the activity it adds is learned without being sent as an anomaly. It ends with the first
+// send of the profile that carries the version of the image tag, or, in the time based mode, once the version is
+// older than the reporting delay.
+func (m *ManagerV2) shouldSendAnomalyDetection(p *profile.Profile, imageTag string, now time.Time) bool {
 	if !m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased {
-		return p.HasAlreadyBeenSent()
+		return p.HasVersionBeenSent(imageTag)
 	}
 
-	return now.Sub(p.Metadata.Start) >= m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration
+	firstSeen := p.VersionFirstSeen(imageTag)
+	return firstSeen != 0 && now.Sub(time.Unix(0, int64(firstSeen))) >= m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayDuration
 }
 
 // HasCooldownExpired reports whether an anomaly was already sent for one of these activity nodes and this image tag,
@@ -1188,7 +1196,7 @@ func liveNodes(nodes []*activity_tree.NodeBase) []*activity_tree.NodeBase {
 // anomaly. It re-evaluates the eligibility of a known activity under the profile lock, on the nodes that
 // hold it now: a merge may have folded the inserted nodes, and a concurrent emission may have claimed them.
 // Returns whether the anomaly should be sent.
-func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, eventType model.EventType, inserted bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
+func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, eventType model.EventType, newActivity bool, nodes []*activity_tree.NodeBase, now time.Time) bool {
 	if len(nodes) == 0 {
 		return true
 	}
@@ -1197,7 +1205,7 @@ func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, ev
 	defer p.Unlock()
 	live := liveNodes(nodes)
 	imageTagID := p.ActivityTree.GetImageTagID(imageTag)
-	if !inserted && !m.hasCooldownExpired(live, imageTagID, now) {
+	if !newActivity && !m.hasCooldownExpired(live, imageTagID, now) {
 		return false
 	}
 	for _, node := range live {
@@ -1345,15 +1353,20 @@ func deleteKernelSamples(sampleMap *ebpf.Map, cookies map[uint64]struct{}) error
 
 // onEventTagsResolved is called when an event has its tags resolved and is ready to be inserted into a profile
 func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
-	profile, inserted, activityNodes := m.insertEventIntoProfile(event)
+	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event)
 	now := event.ResolveEventTime()
-	if profile == nil || !m.shouldSendAnomalyDetection(profile, now) {
+	insertedImageTag := eventImageTag(event)
+	if profile == nil || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
 		return
 	}
 	// A new activity is always eligible, a known one once the cooldown of its node has expired for the image tag
-	// the event was inserted with.
-	insertedImageTag := eventImageTag(event)
-	if !inserted && !m.HasCooldownExpired(profile, insertedImageTag, activityNodes, now) {
+	// the event was inserted with. By default, an activity is new when its image tag didn't have it yet, so that
+	// each image tag reports its own anomalies.
+	newActivity := inserted
+	if m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag {
+		newActivity = newForImageTag
+	}
+	if !newActivity && !m.HasCooldownExpired(profile, insertedImageTag, activityNodes, now) {
 		return
 	}
 
@@ -1380,13 +1393,13 @@ func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
 		event.SecurityProfileContext.Tags = profileContext.Tags
 	}
 
-	event.SecurityProfileContext.ProfileAlreadySent = profile.HasAlreadyBeenSent()
+	event.SecurityProfileContext.ProfileAlreadySent = profile.HasVersionBeenSent(insertedImageTag)
 
 	if m.config.RuntimeSecurity.AnomalyDetectionEnabled {
 		if m.beforeAnomalyClaim != nil {
 			m.beforeAnomalyClaim()
 		}
-		if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), inserted, activityNodes, now) {
+		if !m.claimAnomalyEmission(profile, insertedImageTag, event.GetEventType(), newActivity, activityNodes, now) {
 			return
 		}
 		// Flag as an anomaly so the serializer emits the sampled syscall (mirrors the V1 path).
@@ -1624,18 +1637,24 @@ func eventImageTag(event *model.Event) string {
 	return "latest"
 }
 
-// insertEventIntoProfile gets or creates a profile for the workload and inserts the event into its ActivityTree.
-// Returns the profile, whether the event added new data to the process tree, and the activity nodes the anomaly event
-// cooldown is tracked on.
+// insertEventIntoProfile is insertEvent without the novelty of the activity for its image tag.
 func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile, bool, []*activity_tree.NodeBase) {
+	p, inserted, _, activityNodes := m.insertEvent(event)
+	return p, inserted, activityNodes
+}
+
+// insertEvent gets or creates a profile for the workload and inserts the event into its ActivityTree. Returns the
+// profile, whether the event added new data to the tree, whether it added its activity to its image tag (see
+// ActivityTree.NewForImageTag), and the activity nodes the anomaly event cooldown is tracked on.
+func (m *ManagerV2) insertEvent(event *model.Event) (*profile.Profile, bool, bool, []*activity_tree.NodeBase) {
 	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 
 	// Build selector from event tags
 	selector, err := m.buildWorkloadSelector(event)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 
 	workload := m.getOrCreateWorkload(event, selector, getWorkloadIDFromEvent(event))
@@ -1643,14 +1662,14 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 	// Get or create the profile for this workload
 	secprof, err := m.getOrCreateProfile(selector, event, workload)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	if m.afterProfileLookup != nil {
 		m.afterProfileLookup()
 	}
 	if !secprof.IsEnabled() {
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 
 	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
@@ -1672,13 +1691,14 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		secprof.Disable()
 		seclog.Infof("Activity dump of %s was stopped because it reached the maximum allowed size of %d.", secprof.GetSelectorStr(), int64(m.config.RuntimeSecurity.SecurityProfileV2MaxDumpSize()))
 		m.incrementEventFilteringStat(event.GetEventType(), model.ProfileAtMaxSize, NA)
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 
 	// Same lock as FinalizePatterns, so an activity node can't be folded before its cookie exists.
 	secprof.Lock()
 	inserted, processNode, activityNodes, err := secprof.InsertLocked(event, true, imageTag, activity_tree.Runtime, m.resolvers)
 	unattributed := processNode != nil && processNode == secprof.ActivityTree.UnattributedActivity
+	newForImageTag := err == nil && secprof.ActivityTree.NewForImageTag()
 	if err == nil {
 		m.retargetSampleCookies(secprof, secprof.ActivityTree.Stats.TakeMovedNodes())
 		m.registerSampleCookie(event, secprof, processNode, activityNodes, imageTag)
@@ -1700,7 +1720,7 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 		case event.Error != nil:
 			m.incrementEventWithError(event, insertionErrorDropped)
 		}
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	switch {
 	case unattributed && event.Error == nil:
@@ -1714,7 +1734,7 @@ func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile
 
 	// the unattributed activity isn't compared with the activity of the processes, what is new there may not be new
 	// for the workload
-	return secprof, inserted && !unattributed, activityNodes
+	return secprof, inserted && !unattributed, newForImageTag && !unattributed, activityNodes
 }
 
 // registerSampleCookie maps the event's sample cookie to its nodes. Callers must hold prof's lock.

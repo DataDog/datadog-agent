@@ -304,11 +304,19 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 	})
 }
 
+// TestManagerV2_shouldSendAnomalyDetection checks that each image tag of an image has its own waiting period.
+//
+//	security profile    image
+//	├─ header v1    first seen start
+//	└─ header v2    first seen start + 1h
 func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 	start := time.Now()
-	withStart := func() *profile.Profile {
-		p := profile.New()
-		p.Metadata = mtdt.Metadata{Start: start}
+	twoVersions := func() *profile.Profile {
+		p := profile.New(profile.WithObservedRollups())
+		p.EnsureVersion("v1", nil, 10)
+		p.EnsureVersion("v2", nil, 10)
+		p.RecordVersionSeen("v1", start)
+		p.RecordVersionSeen("v2", start.Add(time.Hour))
 		return p
 	}
 	timeBased := func(period time.Duration) *ManagerV2 {
@@ -318,43 +326,51 @@ func TestManagerV2_shouldSendAnomalyDetection(t *testing.T) {
 		}}}
 	}
 
-	t.Run("default withholds until the profile has been persisted", func(t *testing.T) {
-		p := withStart()
+	t.Run("default withholds each version until a send carried it", func(t *testing.T) {
+		p := twoVersions()
 		m := &ManagerV2{config: &config.Config{RuntimeSecurity: &config.RuntimeSecurityConfig{}}}
-		assert.False(t, m.shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start))
+		p.MarkVersionsSent([]string{"v1"})
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "a send that didn't carry v2 doesn't end its waiting period")
 		p.SetHasAlreadyBeenSent()
-		assert.True(t, m.shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start), "the waiting period of v2 doesn't follow the profile")
 	})
 
-	t.Run("time-based with a zero period sends as soon as the profile starts", func(t *testing.T) {
-		p := withStart()
-		assert.True(t, timeBased(0).shouldSendAnomalyDetection(p, start))
-		assert.False(t, p.HasAlreadyBeenSent(), "time-based stabilization does not depend on persistence")
+	t.Run("the send of a profile carries the versions that saw an event", func(t *testing.T) {
+		p := twoVersions()
+		p.EnsureVersion("v3", nil, 10)
+		p.Lock()
+		seen := p.SeenVersionsLocked()
+		p.Unlock()
+		assert.ElementsMatch(t, []string{"v1", "v2"}, seen)
 	})
 
-	t.Run("time-based waits for the configured period after the profile starts", func(t *testing.T) {
-		p := withStart()
+	t.Run("time-based with a zero period sends as soon as the version saw an event", func(t *testing.T) {
+		p := twoVersions()
+		assert.True(t, timeBased(0).shouldSendAnomalyDetection(p, "v1", start))
+		assert.False(t, p.HasVersionBeenSent("v1"), "time-based stabilization does not depend on persistence")
+	})
+
+	t.Run("time-based waits for the configured period after the first event of each version", func(t *testing.T) {
+		p := twoVersions()
 		m := timeBased(time.Hour)
-		assert.False(t, m.shouldSendAnomalyDetection(p, start))
-		assert.False(t, m.shouldSendAnomalyDetection(p, start.Add(time.Hour-time.Nanosecond)))
-		assert.True(t, m.shouldSendAnomalyDetection(p, start.Add(time.Hour)))
-	})
-
-	t.Run("time-based anchors on the persisted start, not the in-memory creation time", func(t *testing.T) {
-		p := withStart()
-		p.Metadata.Start = start.Add(-time.Hour)
-		assert.True(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, start))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v1", start.Add(time.Hour-time.Nanosecond)))
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v1", start.Add(time.Hour)))
+		assert.False(t, m.shouldSendAnomalyDetection(p, "v2", start.Add(time.Hour)), "v2 starts its own waiting period with its first event")
+		assert.True(t, m.shouldSendAnomalyDetection(p, "v2", start.Add(2*time.Hour)))
 	})
 
 	t.Run("time-based keeps withholding when the clock jumps backward", func(t *testing.T) {
-		p := withStart()
-		assert.False(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, start.Add(-time.Hour)))
+		p := twoVersions()
+		assert.False(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, "v1", start.Add(-time.Hour)))
 	})
 
-	t.Run("time-based with an unset start sends immediately", func(t *testing.T) {
-		p := profile.New()
-		require.True(t, p.Metadata.Start.IsZero())
-		assert.True(t, timeBased(time.Hour).shouldSendAnomalyDetection(p, time.Now()))
+	t.Run("a version that saw no event is still waiting", func(t *testing.T) {
+		p := twoVersions()
+		p.EnsureVersion("v3", nil, 10)
+		assert.False(t, timeBased(0).shouldSendAnomalyDetection(p, "v3", start))
+		assert.False(t, timeBased(0).shouldSendAnomalyDetection(p, "unknown", start))
 	})
 }
 
@@ -782,6 +798,7 @@ func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
 				SecurityProfileV2EventTypes:                             []model.EventType{model.ExecEventType, model.FileOpenEventType, model.DNSEventType, model.BindEventType, model.ConnectEventType},
 				SecurityProfileV2MaxDumpSize:                            func() int { return maxSize },
 				SecurityProfileV2ProfileReportingDelayTimeBased:         true,
+				SecurityProfileV2AnomalyDetectionPerImageTag:            true,
 				SecurityProfileDNSMatchMaxDepth:                         3,
 				SecurityProfileCleanupDelay:                             time.Minute,
 				SecurityProfileV2TagResolutionMaxPendingEvents:          100,
@@ -1154,7 +1171,7 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.NotNil(t, p)
 				assert.NotNil(t, findTestEventNode(p, eventType, "known"), "the activity should still be learned")
 
-				p.SetHasAlreadyBeenSent()
+				p.MarkVersionsSent([]string{"v1"})
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
 				assert.Empty(t, *anomalies, "an activity learned before the first persistence shouldn't trigger an anomaly")
 				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "new"))
@@ -1198,27 +1215,75 @@ func TestManagerV2_onEventTagsResolved(t *testing.T) {
 				require.True(t, ok)
 				assert.True(t, lastSent.Equal(start), "a suppressed occurrence shouldn't move lastAnomalySent")
 
+				v1ID := p.ActivityTree.GetImageTagID("v1")
 				otherTag := newTestEventV2(eventType, "v2", "known")
 				otherTag.Timestamp = start.Add(30 * time.Minute)
 				m.onEventTagsResolved(otherTag)
-				assert.Len(t, *anomalies, 1, "the activity is already in the tree shared by the tags of the image, and no anomaly was sent for it under v2: no anomaly for v2")
-
-				otherTagLater := newTestEventV2(eventType, "v2", "known")
-				otherTagLater.Timestamp = start.Add(2 * time.Hour)
-				m.onEventTagsResolved(otherTagLater)
-				assert.Len(t, *anomalies, 1, "the event cooldown of v1 has elapsed, but it is not the cooldown of v2: still no anomaly for v2")
+				assert.Len(t, *anomalies, 2, "v2 didn't have the activity yet: it reports its own anomaly, whatever the cooldown of v1")
 				v2ID := p.ActivityTree.GetImageTagID("v2")
 				require.NotZero(t, v2ID)
-				_, ok = node.GetLastAnomalySentForImageTag(v2ID)
-				assert.False(t, ok, "no anomaly was sent for v2")
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v2ID)
+				require.True(t, ok)
+				assert.True(t, lastSent.Equal(otherTag.Timestamp))
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v1ID)
+				require.True(t, ok)
+				assert.True(t, lastSent.Equal(start), "the anomaly of v2 doesn't move the cooldown of v1")
+
+				otherTagAgain := newTestEventV2(eventType, "v2", "known")
+				otherTagAgain.Timestamp = start.Add(75 * time.Minute)
+				m.onEventTagsResolved(otherTagAgain)
+				assert.Len(t, *anomalies, 2, "the cooldown of v1 has elapsed, but v2 is within its own cooldown: no anomaly for v2")
 
 				later := newTestEventV2(eventType, "v1", "known")
 				later.Timestamp = start.Add(2 * time.Hour)
 				m.onEventTagsResolved(later)
-				assert.Len(t, *anomalies, 2, "an activity re-seen after the event cooldown should trigger an anomaly")
-				lastSent, ok = node.GetLastAnomalySent()
+				assert.Len(t, *anomalies, 3, "an activity re-seen after the event cooldown should trigger an anomaly")
+				lastSent, ok = node.GetLastAnomalySentForImageTag(v1ID)
 				require.True(t, ok)
 				assert.True(t, lastSent.Equal(later.Timestamp))
+			})
+
+			t.Run("per image name, an activity another image tag has is not new", func(t *testing.T) {
+				m, anomalies := newInsertionTestManagerV2(t)
+				m.config.RuntimeSecurity.SecurityProfileV2AnomalyDetectionPerImageTag = false
+				m.config.RuntimeSecurity.AnomalyDetectionEventCooldown = time.Hour
+
+				start := time.Now()
+				first := newTestEventV2(eventType, "v1", "known")
+				first.Timestamp = start
+				m.onEventTagsResolved(first)
+				require.Len(t, *anomalies, 1)
+
+				otherTag := newTestEventV2(eventType, "v2", "known")
+				otherTag.Timestamp = start.Add(30 * time.Minute)
+				m.onEventTagsResolved(otherTag)
+				assert.Len(t, *anomalies, 1, "the image already has the activity: it isn't new for v2")
+
+				otherNew := newTestEventV2(eventType, "v2", "new")
+				otherNew.Timestamp = start.Add(30 * time.Minute)
+				m.onEventTagsResolved(otherNew)
+				assert.Len(t, *anomalies, 2, "an activity no image tag had is new")
+			})
+
+			t.Run("each image tag has its own waiting period", func(t *testing.T) {
+				m, anomalies := newInsertionTestManagerV2(t)
+				m.config.RuntimeSecurity.SecurityProfileV2ProfileReportingDelayTimeBased = false
+
+				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "known"))
+				p := m.profiles[testSelector]
+				require.NotNil(t, p)
+				p.MarkVersionsSent([]string{"v1"})
+
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				assert.Empty(t, *anomalies, "v2 is in its waiting period, although the one of v1 is over")
+				m.onEventTagsResolved(newTestEventV2(eventType, "v1", "other"))
+				assert.Len(t, *anomalies, 1, "v1 is out of its waiting period")
+
+				p.MarkVersionsSent([]string{"v2"})
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "known"))
+				assert.Len(t, *anomalies, 2, "out of its waiting period, v2 reports the activity it didn't have yet")
+				m.onEventTagsResolved(newTestEventV2(eventType, "v2", "new"))
+				assert.Len(t, *anomalies, 2, "v2 learned the activity during its waiting period")
 			})
 		})
 	}
