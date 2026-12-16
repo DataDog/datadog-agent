@@ -32,16 +32,6 @@ const (
 
 	// BaseConfigPath is the base path for the Installer configuration
 	BaseConfigPath = "C:/ProgramData/Datadog/Installer"
-
-	// PipelineOCIRegistry is the OCI registry that pipelines submit packages to
-	PipelineOCIRegistry = "installtesting.datad0g.com"
-
-	// BetaS3OCIRegistry is the OCI registry that rc/beta packages are submitted to
-	BetaS3OCIRegistry = "install.datad0g.com"
-
-	// StableS3OCIRegistry is the OCI registry that stable packages are submitted to
-	// Use s3 domain instead of cloudfront to avoid NAT gateway costs
-	StableS3OCIRegistry = "dd-agent.s3.amazonaws.com"
 )
 
 var (
