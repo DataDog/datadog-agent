@@ -1032,9 +1032,8 @@ func (s *anomalyScorer) advanceStates(dataTime int64) ([]secState, severityDisco
 	var hasFinalized bool
 	if s.gauges.ewmaFinalized != nil && len(states) > 0 && s.config.ReorderingWindowSecs > 0 && s.replay != nil {
 		finalizedSec := states[len(states)-1].sec - s.config.ReorderingWindowSecs
-		checkpoint := s.replay.checkpoints[replaySlot(finalizedSec, len(s.replay.checkpoints))]
-		if checkpoint.present && checkpoint.second == finalizedSec && checkpoint.state.initialized {
-			finalizedEWMA = checkpoint.state.ewma
+		if state, ok := s.replay.stateAt(finalizedSec, s.config.AnomalyScorerConfig, s.algorithm); ok && state.initialized {
+			finalizedEWMA = state.ewma
 			hasFinalized = true
 		}
 	}
@@ -1258,7 +1257,6 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 	if cfg.ReorderingWindowSecs > 0 && s.replay == nil {
 		s.replay = newScorerReplayHistory(cfg.ReorderingWindowSecs, cfg.WindowSecs)
 		s.replay.firstSecond = sec
-		s.replay.saveCheckpoint(sec-1, s.score, true)
 	}
 	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.windowMap, s.failureFloors, s.score)
 	var discovery severityDiscovery
@@ -1389,6 +1387,7 @@ const (
 
 const (
 	maxAnomalyReorderingWindowSecs = 60 * 60
+	replayCheckpointStrideSecs     = int64(15)
 	lateAnomalyIgnore              = "ignore"
 	lateAnomalyClamp               = "clamp"
 
@@ -1460,24 +1459,35 @@ type scoringCheckpoint struct {
 	second  int64
 	state   scoringState
 	present bool
-	// Keep the strongest recognized coverage even if a later replay lowers the
-	// raw level.
-	recognized severityeventsdef.SeverityLevel
 }
 
 // scorerReplayHistory retains scoring state independently of debug buckets.
 // At T, the oldest replayable second is T-window+1. Its seed is the
-// checkpoint at T-window, and it needs evidence back to T-window-evidence+2.
+// checkpoint at or before T-window, and it needs evidence back to
+// floor(T-window, stride)-evidence+2.
 type scorerReplayHistory struct {
-	checkpoints    []scoringCheckpoint
-	journal        map[int64][]scoringInput
-	evidenceWindow int64
-	firstSecond    int64
+	checkpoints       []scoringCheckpoint
+	recognized        []uint8
+	recognizedLastSec int64
+	hasRecognized     bool
+	journal           map[int64][]scoringInput
+	window            int64
+	stride            int64
+	evidenceWindow    int64
+	firstSecond       int64
+	scratchWindow     map[string]windowEntry
+	scratchFloors     map[string]failureFloor
 }
 
 func newScorerReplayHistory(window, evidence int64) *scorerReplayHistory {
+	stride := replayCheckpointStrideSecs
+	checkpointCount := int((window-1)/stride) + 2
+	recognizedBytes := int((window + 1 + 3) / 4)
 	return &scorerReplayHistory{
-		checkpoints:    make([]scoringCheckpoint, window+1),
+		checkpoints:    make([]scoringCheckpoint, checkpointCount),
+		recognized:     make([]uint8, recognizedBytes),
+		window:         window,
+		stride:         stride,
 		evidenceWindow: evidence,
 	}
 }
@@ -1490,20 +1500,57 @@ func replaySlot(second int64, size int) int {
 	return slot
 }
 
+func floorDiv(num, den int64) int64 {
+	quot := num / den
+	if num < 0 && num%den != 0 {
+		quot--
+	}
+	return quot
+}
+
+func (h *scorerReplayHistory) recordRecognized(second int64, level severityeventsdef.SeverityLevel, recognize bool) {
+	ringSize := int(h.window + 1)
+	if !h.hasRecognized {
+		h.hasRecognized = true
+		h.recognizedLastSec = second
+	} else if second > h.recognizedLastSec {
+		delta := second - h.recognizedLastSec
+		if delta >= h.window+1 {
+			clear(h.recognized)
+		} else {
+			for sec := h.recognizedLastSec + 1; sec <= second; sec++ {
+				slot := replaySlot(sec, ringSize)
+				h.recognized[slot>>2] &^= 0x3 << (uint(slot&3) * 2)
+			}
+		}
+		h.recognizedLastSec = second
+	}
+	if !recognize || level <= severityeventsdef.SeverityLow {
+		return
+	}
+	slot := replaySlot(second, ringSize)
+	byteIdx := slot >> 2
+	shift := uint(slot&3) * 2
+	existing := severityeventsdef.SeverityLevel((h.recognized[byteIdx] >> shift) & 0x3)
+	if level > existing {
+		h.recognized[byteIdx] = (h.recognized[byteIdx] &^ (0x3 << shift)) | (uint8(level) << shift)
+	}
+}
+
 func (h *scorerReplayHistory) saveCheckpoint(
 	second int64,
 	state scoringState,
 	recognize bool,
 ) {
-	slot := &h.checkpoints[replaySlot(second, len(h.checkpoints))]
-	if !slot.present || slot.second != second {
-		*slot = scoringCheckpoint{second: second, present: true}
+	h.recordRecognized(second, state.level, recognize)
+	if second%h.stride != 0 {
+		return
 	}
-	slot.state = state
-	if recognize && state.level > severityeventsdef.SeverityLow {
-		if state.level > slot.recognized {
-			slot.recognized = state.level
-		}
+	boundary := floorDiv(second, h.stride)
+	h.checkpoints[replaySlot(boundary, len(h.checkpoints))] = scoringCheckpoint{
+		second:  second,
+		state:   state,
+		present: true,
 	}
 }
 
@@ -1511,12 +1558,60 @@ func (h *scorerReplayHistory) recognizedAt(
 	second int64,
 	level severityeventsdef.SeverityLevel,
 ) bool {
-	slot := h.checkpoints[replaySlot(second, len(h.checkpoints))]
-	return slot.present && slot.second == second && slot.recognized >= level
+	if !h.hasRecognized || second < h.firstSecond || second > h.recognizedLastSec || second <= h.recognizedLastSec-(h.window+1) {
+		return false
+	}
+	slot := replaySlot(second, int(h.window+1))
+	existing := severityeventsdef.SeverityLevel((h.recognized[slot>>2] >> (uint(slot&3) * 2)) & 0x3)
+	return existing >= level
 }
 
 func (h *scorerReplayHistory) windowSecs() int64 {
-	return int64(len(h.checkpoints) - 1)
+	return h.window
+}
+
+func (h *scorerReplayHistory) seedForSecond(target int64) (int64, scoringState) {
+	if target < h.firstSecond {
+		return h.firstSecond - 1, scoringState{}
+	}
+	boundary := floorDiv(target, h.stride)
+	anchor := boundary * h.stride
+	if anchor < h.firstSecond {
+		return h.firstSecond - 1, scoringState{}
+	}
+	checkpoint := h.checkpoints[replaySlot(boundary, len(h.checkpoints))]
+	if checkpoint.present && checkpoint.second == anchor {
+		return anchor, checkpoint.state
+	}
+	return h.firstSecond - 1, scoringState{}
+}
+
+func (h *scorerReplayHistory) stateAt(
+	target int64,
+	cfg observerdef.AnomalyScorerConfig,
+	algorithm scoringAlgorithm,
+) (scoringState, bool) {
+	if target < h.firstSecond {
+		return scoringState{}, false
+	}
+	anchor, state := h.seedForSecond(target)
+	if anchor == target {
+		return state, true
+	}
+	if h.scratchWindow == nil {
+		h.scratchWindow = make(map[string]windowEntry)
+		h.scratchFloors = make(map[string]failureFloor)
+	} else {
+		clear(h.scratchWindow)
+		clear(h.scratchFloors)
+	}
+	for sec := max(h.firstSecond, (anchor+1)-cfg.WindowSecs+1); sec <= anchor; sec++ {
+		mergeScoringInputs(sec, h.journal[sec], h.scratchWindow, h.scratchFloors)
+	}
+	for sec := anchor + 1; sec <= target; sec++ {
+		_, state = scoreSecond(sec, h.journal[sec], cfg, algorithm, h.scratchWindow, h.scratchFloors, state)
+	}
+	return state, true
 }
 
 func (h *scorerReplayHistory) ensureJournal() {
@@ -1541,7 +1636,7 @@ func (h *scorerReplayHistory) recordSecond(
 	}
 
 	// Forward scoring visits every second, including across catch-up advances.
-	cutoff := second - h.windowSecs()
+	cutoff := second - h.window - (h.stride - 1)
 	if cutoff >= h.evidenceWindow {
 		delete(h.journal, cutoff-h.evidenceWindow+1)
 	}
@@ -1600,15 +1695,15 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	if start <= h.firstSecond {
 		// A late input can precede the first advance. There is no earlier score.
 		h.firstSecond = start
-		h.saveCheckpoint(start-1, previous, true)
-	} else {
-		// Admission guarantees that start-1 is still in the checkpoint ring.
-		previous = h.checkpoints[replaySlot(start-1, len(h.checkpoints))].state
 	}
+	anchor, previous := h.seedForSecond(start - 1)
 	clear(s.windowMap)
 	clear(s.failureFloors)
-	for sec := max(h.firstSecond, start-cfg.WindowSecs+1); sec < start; sec++ {
+	for sec := max(h.firstSecond, (anchor+1)-cfg.WindowSecs+1); sec <= anchor; sec++ {
 		mergeScoringInputs(sec, h.journal[sec], s.windowMap, s.failureFloors)
+	}
+	for sec := anchor + 1; sec < start; sec++ {
+		_, previous = scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
 	}
 
 	retainBuckets := s.bucketCap() > 0 && len(s.buckets) > 0
