@@ -42,8 +42,12 @@ import (
 type VersionContext struct {
 	// FirstSeenNano is the first time a node of the version was seen
 	FirstSeenNano uint64
+	// LastSeenNano is the last time a node of the version was seen: an event of the version created or refreshed it.
+	// An eviction or a path-pattern merge doesn't move it. The versions are evicted from the least recently seen.
+	LastSeenNano uint64
 	// LastEditNano is the last time the nodes of the version changed: an event of the version created or refreshed
-	// them, or a path-pattern merge or an eviction changed them. It is at least as recent as every node of the version
+	// them, or a path-pattern merge or an eviction changed them. It is at least as recent as LastSeenNano and as every
+	// node of the version, and decides whether the dump of the version is sent again.
 	LastEditNano uint64
 
 	EventTypeState map[model.EventType]*EventTypeState
@@ -997,6 +1001,7 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 	if created {
 		ctx.FirstSeenNano = nowTimestamp
 	}
+	ctx.LastSeenNano = nowTimestamp
 	ctx.LastEditNano = nowTimestamp
 	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
 }
@@ -1054,7 +1059,7 @@ func (p *Profile) RecordVersionSeenLocked(imageTag string, seenAt time.Time) boo
 	return p.recordVersionSeenLocked(imageTag, seenAt)
 }
 
-// recordVersionSeenLocked moves the first seen of the version back and its last seen forward to cover seenAt. The
+// recordVersionSeenLocked moves the first seen of the version back, and its last seen and last edit forward, to cover seenAt. The
 // first seen is the earliest time seen: the mounts of a workload are seeded when it is first seen, before its
 // first event is inserted with the time of the event, and events can be delivered out of order. A time before the
 // epoch, such as an unset one, is ignored.
@@ -1071,6 +1076,7 @@ func (p *Profile) recordVersionSeenLocked(imageTag string, seenAt time.Time) boo
 	if ctx.FirstSeenNano == 0 || ns < ctx.FirstSeenNano {
 		ctx.FirstSeenNano = ns
 	}
+	ctx.LastSeenNano = max(ctx.LastSeenNano, ns)
 	ctx.LastEditNano = max(ctx.LastEditNano, ns)
 	return true
 }
@@ -1162,8 +1168,8 @@ func (p *Profile) evictProfileVersion(retainedImageTag string) string {
 		if imageTag == retainedImageTag {
 			continue
 		}
-		if oldestImageTag == "" || profileCtx.LastEditNano < oldest {
-			oldest = profileCtx.LastEditNano
+		if oldestImageTag == "" || profileCtx.LastSeenNano < oldest {
+			oldest = profileCtx.LastSeenNano
 			oldestImageTag = imageTag
 		}
 	}
@@ -1307,7 +1313,8 @@ func (p *Profile) ListAllVersionStates() {
 			fmt.Printf("Version %d:\n", i)
 			fmt.Printf("  - Tags: %+v\n", version.Tags)
 			fmt.Printf("  - First seen: %v\n", time.Unix(0, int64(version.FirstSeenNano)))
-			fmt.Printf("  - Last seen: %v\n", time.Unix(0, int64(version.LastEditNano)))
+			fmt.Printf("  - Last seen: %v\n", time.Unix(0, int64(version.LastSeenNano)))
+			fmt.Printf("  - Last edit: %v\n", time.Unix(0, int64(version.LastEditNano)))
 			fmt.Printf("  - Event types:\n")
 			for et, ets := range version.EventTypeState {
 				fmt.Printf("    . %s: %+v\n", et, ets.State.String())
