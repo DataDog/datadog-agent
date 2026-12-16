@@ -9,7 +9,7 @@ runtime_config:
 parameters:
   cluster_agent_image:
     type: image
-    default: "registry.datadoghq.com/cluster-agent:7.84.6"
+    default: "registry.datadoghq.com/cluster-agent:7.86.1"
   mock_agent_image:
     type: image
     default: "registry.datadoghq.com/agent:7.84.6"
