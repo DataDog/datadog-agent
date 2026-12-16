@@ -58,10 +58,6 @@ func (n *NoopHealthPlatform) ResolveIssue(_ string) error {
 	return nil
 }
 
-// ResolveAllIssues does nothing when the health platform is disabled.
-func (n *NoopHealthPlatform) ResolveAllIssues() {
-}
-
 // GetActiveIssueIDsByIssueName returns nil when the health platform is disabled.
 func (n *NoopHealthPlatform) GetActiveIssueIDsByIssueName(_ string) []string {
 	return nil

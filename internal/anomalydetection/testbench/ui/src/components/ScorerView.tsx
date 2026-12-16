@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { AnomalyScoreTimeline } from './AnomalyScoreTimeline';
 import type { ScorerTimeMode } from './AnomalyScoreTimeline';
-import type { LateBehavior } from '../api/client';
+import type { LateBehavior, ScoringAlgorithm } from '../api/client';
 import { BaselineTimelineWidget } from './BaselineView';
 import type { PhaseMarker } from './ChartWithAnomalyDetails';
 import { ScenarioSelector } from './ScenarioSelector';
@@ -278,6 +278,7 @@ interface ScorerViewProps {
 export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRange, onTimeRangeChange }: ScorerViewProps) {
   const [scoreState, setScoreState] = useState<ScoreState | null>(null);
   const [timeMode, setTimeMode] = useState<ScorerTimeMode>('reordered');
+  const [scoringAlgorithm, setScoringAlgorithm] = useState<ScoringAlgorithm | null>(null);
   const [reorderWindow, setReorderWindow] = useState<number | null>(null);
   const [lateBehavior, setLateBehavior] = useState<LateBehavior | null>(null);
   const [anomalyFilter, setAnomalyFilter] = useState<AnomalyFilter>('all');
@@ -357,6 +358,10 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-slate-500">Algorithm</span>
+                <span>{scoreState.config.scoring_algorithm ?? scoringAlgorithm ?? 'max_weight_saturation'}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-500">EWMA peak</span>
                 <span className="text-cyan-300">{ewmaPeak.toFixed(4)}</span>
               </div>
@@ -424,6 +429,8 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
               scenarioDataVersion={state.scenarioDataVersion}
               timeMode={timeMode}
               onTimeModeChange={setTimeMode}
+              scoringAlgorithm={scoringAlgorithm}
+              onScoringAlgorithmChange={setScoringAlgorithm}
               reorderWindow={reorderWindow}
               onReorderWindowChange={setReorderWindow}
               lateBehavior={lateBehavior}

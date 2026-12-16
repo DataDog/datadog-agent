@@ -83,12 +83,12 @@ archive_override(
 )
 
 bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
-bazel_dep(name = "bazel_features", version = "1.57.0")
+bazel_dep(name = "bazel_features", version = "1.58.0")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "buildozer", version = "10.3.0")
 bazel_dep(name = "gawk", version = "5.4.0.bcr.5")
-bazel_dep(name = "gazelle", version = "0.54.0")
+bazel_dep(name = "gazelle", version = "0.55.0")
 bazel_dep(name = "gcc_toolchain", version = "0.12.1")
 bazel_dep(name = "libarchive", version = "3.8.1.bcr.3")
 bazel_dep(name = "llvm", version = "0.8.27")
@@ -99,7 +99,8 @@ bazel_dep(name = "rules_bison", version = "0.4.bcr.2")
 bazel_dep(name = "rules_cc", version = "0.2.27")
 bazel_dep(name = "rules_flex", version = "0.4.1")
 bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
-bazel_dep(name = "rules_go", version = "0.65.0")
+bazel_dep(name = "rules_go", version = "0.66.0")
+bazel_dep(name = "rules_img", version = "0.3.28")
 bazel_dep(name = "rules_jvm_external", version = "7.2")
 bazel_dep(name = "rules_m4", version = "0.3.bcr.1")
 bazel_dep(name = "rules_multirun", version = "0.14.0")
@@ -166,10 +167,9 @@ single_version_override(
         "//bazel/patches:rules_go-windows-symlink-workaround.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4727
         "//bazel/patches:rules_go-link-resource-set.patch",
-        # https://github.com/bazel-contrib/rules_go/pull/4795
-        "//bazel/patches:rules_go-test2json-output.patch",
         # https://github.com/bazel-contrib/rules_go/pull/4695
         "//bazel/patches:rules_go-stamped-vcs-buildinfo.patch",
+        "//bazel/patches:rules_go-aix-crt0.patch",
         # Local only: loads //bazel/go_tags:transition.bzl from the main repository.
         "//bazel/patches:rules_go-project-library-tags.patch",
         # Microsoft Go stdlib FIPS tags (requirefips, ms_skipfipscheck) are not in upstream Go.
@@ -539,6 +539,26 @@ msvc_toolchain.toolchain_set(
 )
 use_repo(msvc_toolchain, "msvc_toolchains")
 
+aix_toolchain = use_repo_rule("//bazel/toolchains/aix:toolchain.bzl", "aix_toolchain")
+
+aix_toolchain(
+    name = "aix_toolchain_aarch64",
+    build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
+    compiler_sha256 = "ed9a929aeece94c2b268ba48d31031e115462ddad1b464ab2ea872ba19a7531a",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/aarch64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "bf331c8b359dc130655ffd78eb0df5aa85270f6b93adcd57593cbd425ad34871",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/aarch64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+)
+
+aix_toolchain(
+    name = "aix_toolchain_x86_64",
+    build_file = "//bazel/toolchains/aix:toolchain.BUILD.bazel",
+    compiler_sha256 = "8e1597935b2a63983a7687002f212aa1ecc0207f6c6675f4e1b55a99fc969ba8",
+    compiler_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/x86_64/powerpc-ibm-aix7.3.0.0-gcc.tar.xz",
+    sysroot_sha256 = "9b0d30c9f56614c0b1961b5d7245c4a4a889238971b1de6008cfc2d3eabb81a1",
+    sysroot_url = "https://mass-read.us1.ddbuild.io/internal/artifact/datadog-agent-buildimages/aix/toolchain/main/23eea7c34a183be4c927d5d4dd187f1d6214e657de74ebc7b8f4aeea4c05f0ea/x86_64/powerpc-ibm-aix7.3.0.0-sysroot.tar.xz",
+)
+
 # TODO{agent-build}: Find a way to register platform-specific toolchains dynamically
 register_toolchains(
     "@gcc_toolchain_x86_64//:cc_toolchain",
@@ -546,6 +566,7 @@ register_toolchains(
     "@gcc_toolchain_armv7//:cc_toolchain",
     "@winlibs_mingw64//:mingw_cc_toolchain",
     "@msvc_toolchains//:all",
+    "//bazel/toolchains/aix:all",
     "@llvm_toolchains//:all",  # last to avoid taking precedence over GCC toolchains
 )
 
@@ -680,6 +701,9 @@ include("//deps/gpg-error:gpg-error.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/gstatus:gstatus.MODULE.bazel")
+
+# buildifier: leave-alone
+include("//deps/images:images.MODULE.bazel")
 
 # buildifier: leave-alone
 include("//deps/jemalloc:jemalloc.MODULE.bazel")

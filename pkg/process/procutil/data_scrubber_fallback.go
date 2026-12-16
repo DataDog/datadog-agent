@@ -17,6 +17,8 @@ var (
 		"*access_token*", "*auth_token*",
 		"*api_key*", "*apikey*",
 		"*secret*", "*credentials*", "stripetoken",
+		// kubelet --manifest-url and --manifest-url-header
+		"manifest*url*",
 	}
 
 	forbiddenSymbolsRegex = "[^a-zA-Z0-9_*]"

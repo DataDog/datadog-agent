@@ -1,8 +1,8 @@
 diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
-index 1df51d6ef1..e229ce769e 100644
+index 95b7786..f981b17 100644
 --- a/go/private/actions/link.bzl
 +++ b/go/private/actions/link.bzl
-@@ -48,6 +48,12 @@ def _format_imports(d, main_archive_file):
+@@ -49,6 +49,12 @@ def _format_imports(d, main_archive_file):
          return None
      return "{}={}".format(d.importmap, d._imports.path)
  
