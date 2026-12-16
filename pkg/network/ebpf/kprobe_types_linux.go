@@ -45,7 +45,6 @@ type ConnStats struct {
 	Flags             uint8
 	Direction         uint8
 	Tls_tags          TLSTags
-	X_pad             [2]uint8
 	Cert_id           uint32
 	Tls_client_random uint32
 	Pad_cgo_0         [4]byte
@@ -120,20 +119,39 @@ type TLSTags struct {
 	Offered_versions   uint8
 	Alert_description  uint8
 	Key_exchange_group uint16
+	Dhe_prime_size     uint8
+	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
 	Updated           uint64
 	Client_random     uint32
 	Info              TLSTags
 	Server_hello_seen uint8
-	Pad_cgo_0         [3]byte
+	Pad_cgo_0         [1]byte
+}
+type QUICFlowBudget struct {
+	Updated        uint64
+	Client_count   uint32
+	Server_count   uint32
+	Client_flipped uint8
+	X_pad          [7]uint8
+}
+type QUICInitialEvent struct {
+	Tup     ConnTuple
+	Off     uint32
+	Len     uint32
+	Flipped uint8
+	Client  uint8
+	X_pad   [6]uint8
 }
 type CertItem struct {
 	Timestamp uint64
 	Serial    CertSerial
 	Domain    CertDomain
 	Validity  CertValidity
-	Pad_cgo_0 [2]byte
+	Algs      CertAlgs
+	Ca_algs   CertAlgs
+	Pad_cgo_0 [6]byte
 }
 type CertSerial struct {
 	Len  uint8
@@ -146,6 +164,16 @@ type CertDomain struct {
 type CertValidity struct {
 	Before [12]uint8
 	After  [12]uint8
+}
+type CertOID struct {
+	Len  uint8
+	Data [15]uint8
+}
+type CertAlgs struct {
+	Key_algorithm       CertOID
+	Key_params          CertOID
+	Signature_algorithm CertOID
+	Key_bits            uint16
 }
 type SSLHandshakeState struct {
 	Item      CertItem
@@ -174,14 +202,18 @@ const (
 
 const SizeofConn = 0xa8
 
+const SizeofQUICInitialEvent = 0x40
+
 type ClassificationProgram = uint32
 type ClassificationTLSProgram = uint32
 
 const (
-	ClassificationTLSClient            ClassificationTLSProgram = 0x0
-	ClassificationTLSServer            ClassificationTLSProgram = 0x1
-	ClassificationTLSHelloContinuation ClassificationTLSProgram = 0x4
-	ClassificationQueues               ClassificationProgram    = 0x2
-	ClassificationDBs                  ClassificationProgram    = 0x3
-	ClassificationGRPC                 ClassificationProgram    = 0x5
+	ClassificationTLSClient                  ClassificationTLSProgram = 0x0
+	ClassificationTLSServer                  ClassificationTLSProgram = 0x1
+	ClassificationTLSHelloContinuation       ClassificationTLSProgram = 0x4
+	ClassificationTLSServerHelloContinuation ClassificationTLSProgram = 0x7
+	ClassificationQUIC                       ClassificationTLSProgram = 0x6
+	ClassificationQueues                     ClassificationProgram    = 0x2
+	ClassificationDBs                        ClassificationProgram    = 0x3
+	ClassificationGRPC                       ClassificationProgram    = 0x5
 )

@@ -454,50 +454,6 @@ func TestCollectLogFilesSkipsWhatIsNotAFile(t *testing.T) {
 	assert.NotContains(t, output.String(), "could not read")
 }
 
-func TestFilterEnvironment(t *testing.T) {
-	cfg := configmock.New(t)
-
-	env := map[string]string{
-		// Bound to a setting of the configuration
-		"DD_SITE":     "datadoghq.eu",
-		"DD_HOSTNAME": "my-host",
-		// Not bound to a setting, but kept
-		"HTTPS_PROXY": "http://proxy:3128",
-		"https_proxy": "http://proxy:3128",
-		"GOMEMLIMIT":  "400MiB",
-		// Kept by name: the proxy, the path of the auth token, which the _AUTH_TOKEN rule would drop, and the pod
-		"DD_PROXY_HTTP":           "http://proxy:3128",
-		"DD_PROXY_HTTPS":          "http://proxy:3128",
-		"DD_PROXY_NO_PROXY":       "localhost",
-		"DD_AUTH_TOKEN_FILE_PATH": "/etc/datadog-agent/auth_token",
-		"HOSTNAME":                "my-pod",
-		// Only those names: a longer one with _AUTH_TOKEN is dropped
-		"MY_AUTH_TOKEN_FILE_PATH": "/etc/token",
-		// Bound to a sensitive setting of the schema, without _KEY nor _AUTH_TOKEN in the name
-		"DD_APM_ADDITIONAL_ENDPOINTS": `{"https://example.com": ["` + testAPIKey + `"]}`,
-		// Credentials by their name
-		"DD_API_KEY":                  testAPIKey,
-		"DD_CLUSTER_AGENT_AUTH_TOKEN": "token",
-		// Unknown: it could hold anything
-		"SESSION_COOKIE": testSessionCookie,
-		"MY_DB_PASSWORD": "hunter2",
-		"PATH":           "/usr/bin",
-	}
-
-	assert.Equal(t, map[string]string{
-		"DD_SITE":                 "datadoghq.eu",
-		"DD_HOSTNAME":             "my-host",
-		"HTTPS_PROXY":             "http://proxy:3128",
-		"https_proxy":             "http://proxy:3128",
-		"GOMEMLIMIT":              "400MiB",
-		"DD_PROXY_HTTP":           "http://proxy:3128",
-		"DD_PROXY_HTTPS":          "http://proxy:3128",
-		"DD_PROXY_NO_PROXY":       "localhost",
-		"DD_AUTH_TOKEN_FILE_PATH": "/etc/datadog-agent/auth_token",
-		"HOSTNAME":                "my-pod",
-	}, filterEnvironment(env, cfg))
-}
-
 // TestCreateOTelFlareEnvironmentProxy checks that the proxy of the environment is in the flare, without the
 // password of its URL.
 func TestCreateOTelFlareEnvironmentProxy(t *testing.T) {

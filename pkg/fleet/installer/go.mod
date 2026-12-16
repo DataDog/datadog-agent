@@ -19,7 +19,7 @@ require (
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	go.etcd.io/bbolt v1.5.0
+	go.etcd.io/bbolt v1.5.1
 	go.uber.org/atomic v1.12.0
 	go.uber.org/multierr v1.11.0
 	go.yaml.in/yaml/v2 v2.4.5

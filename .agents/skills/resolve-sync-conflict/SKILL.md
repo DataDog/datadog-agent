@@ -54,12 +54,28 @@ Do not replace whole files with either side unless you have checked all changes.
 Retain internal CI identities and the public Go module/import paths. If upstream
 removed or moved edited code, follow the new structure and explain the resolution.
 
-The script regenerates CODEOWNERS from upstream with the internal team/handle
-mapping only when the old internal file exactly matches that rewrite at the
-merge base. It also rewrites clean upstream additions. If internal CODEOWNERS
-has custom rules, resolve it manually and preserve them. If a new personal handle
-has no mapping, ask for its internal account and update `CODEOWNERS_RULE` before
-regenerating; do not silently publish public personal handles.
+The script keeps a **rewrite table**: files whose internal content is expected to
+be a deterministic rewrite of the upstream file (identity mappings such as the
+ddoghq organization and repository names). `.github/CODEOWNERS` is one entry;
+so are the `tasks/` files whose only internal change is repo identity. For each
+entry, the script regenerates the file from upstream and resolves its conflicts
+only when the old internal file exactly matches that rewrite at the merge base;
+otherwise the file stays conflicted for manual resolution.
+
+- If a file in the table stays conflicted, the internal file has changes beyond
+  the rewrite (or upstream moved it): resolve it manually and preserve those
+  internal changes.
+- If a new personal handle or identity has no mapping, ask for its internal
+  account and add it to the script's rewrite rules before regenerating; do not
+  silently publish public personal handles.
+- When the same file conflicts again later with only identity lines, add it to
+  the rewrite table in `tools/ci/sync-public-main.sh` (with rules that reproduce
+  the internal file from upstream) instead of hand-resolving the same class
+  repeatedly. Prefer shrinking the table upstream: when the internal-only change
+  can be expressed with the public `GITHUB_ORG` / `GITHUB_REPO_NAME` /
+  `PUBLIC_GITHUB_REPO_NAME` constants, upstream that refactor to
+  DataDog/datadog-agent instead, so the internal file becomes identical to
+  upstream and never conflicts.
 
 Scan newly imported CI configuration for new public repository identity references
 that Git merged cleanly. Retain public Go imports, documentation links, dependency

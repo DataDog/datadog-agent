@@ -22,6 +22,7 @@ import (
 	sbompb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
 	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/probe"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	sbomtypes "github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom/types"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/usersessions"
@@ -207,6 +208,23 @@ func (r replayedSBOMs) Replay(push func(*sbompkg.ScanResult), flush func() error
 	return nil
 }
 
+func (r replayedSBOMs) Ready() <-chan struct{} {
+	ready := make(chan struct{})
+	close(ready)
+	return ready
+}
+
+// snapshotSBOMs replays its reports once ready closes, as the SBOM resolver
+// does once the probe has played its snapshot.
+type snapshotSBOMs struct {
+	replayedSBOMs
+	ready chan struct{}
+}
+
+func (s snapshotSBOMs) Ready() <-chan struct{} {
+	return s.ready
+}
+
 // streamOnce runs GetSBOMStream on stream until it waits, stops it, and returns
 // the report it sent, if any. It must run in a synctest bubble.
 func streamOnce(server *SBOMAPIServer, stream *sbomStream) (*sbompb.SBOMMessage, error) {
@@ -247,6 +265,50 @@ func TestGetSBOMStreamReplays(t *testing.T) {
 		}
 		if msg.ID != "0123456789ab" {
 			t.Errorf("ID = %q, want 0123456789ab", msg.ID)
+		}
+	})
+}
+
+// TestGetSBOMStreamWaitsForSnapshot checks that a stream that opens before the
+// probe plays its snapshot gets the report of the host only after it.
+func TestGetSBOMStreamWaitsForSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan struct{})
+		server := &SBOMAPIServer{
+			sboms: newSBOMStreams(1),
+			replayer: snapshotSBOMs{
+				replayedSBOMs: replayedSBOMs{{Report: sbom.NewPackagesReport(nil, "")}},
+				ready:         ready,
+			},
+			stopChan: make(chan struct{}),
+		}
+		stream := &sbomStream{sent: make(chan *sbompb.SBOMMessage, 1)}
+		done := make(chan error, 1)
+		go func() {
+			done <- server.GetSBOMStream(&sbompb.SBOMStreamParams{}, stream)
+		}()
+
+		synctest.Wait()
+		select {
+		case <-stream.sent:
+			t.Fatalf("GetSBOMStream sent the report of the host before the snapshot")
+		default:
+		}
+
+		close(ready)
+		synctest.Wait()
+		select {
+		case msg := <-stream.sent:
+			if msg.Kind != sbompkg.HostKind {
+				t.Errorf("kind = %q, want %q", msg.Kind, sbompkg.HostKind)
+			}
+		default:
+			t.Errorf("GetSBOMStream sent no report after the snapshot")
+		}
+
+		close(server.stopChan)
+		if err := <-done; err != nil {
+			t.Fatalf("GetSBOMStream: %v", err)
 		}
 	})
 }
@@ -295,4 +357,37 @@ func TestGetSBOMStreamBroadcast(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRegisterSBOMCollector checks that system-probe serves the SBOM collector
+// where its probe resolves SBOMs, whose usage the core agent waits for.
+func TestRegisterSBOMCollector(t *testing.T) {
+	tests := []struct {
+		name   string
+		probe  *probe.Probe
+		served bool
+	}{
+		{
+			name:   "eBPF probe with an SBOM resolver",
+			probe:  &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{SBOMResolver: &sbom.Resolver{}}}},
+			served: true,
+		},
+		{
+			name:  "eBPF probe without an SBOM resolver",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFProbe{Resolvers: &resolvers.EBPFResolvers{}}},
+		},
+		{
+			name:  "eBPF-less probe",
+			probe: &probe.Probe{PlatformProbe: &probe.EBPFLessProbe{}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := grpc.NewServer()
+			registerSBOMCollector(server, &SBOMAPIServer{probe: tt.probe})
+			_, served := server.GetServiceInfo()[sbompb.SBOMCollector_ServiceDesc.ServiceName]
+			assert.Equal(t, tt.served, served)
+		})
+	}
 }

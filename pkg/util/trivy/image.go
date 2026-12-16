@@ -61,7 +61,7 @@ func imageOpener(ctx context.Context, collector, ref string, f *os.File, imageSa
 		}
 		defer f.Close()
 
-		telemetry.SBOMExportSize.Observe(float64(written), collector, ref)
+		telemetry.SBOMExportSize.Observe(float64(written), collector)
 
 		img, err := tarball.ImageFromPath(f.Name(), nil)
 		if err != nil {

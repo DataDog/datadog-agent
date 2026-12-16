@@ -44,6 +44,7 @@ type Check struct {
 	rcClient                   rcclient.Component
 	config                     *checkconfig.CheckConfig
 	singleDeviceCk             *devicecheck.DeviceCheck
+	discoveryMu                sync.Mutex
 	discovery                  *discovery.Discovery
 	sessionFactory             session.Factory
 	workerRunDeviceCheckErrors *atomic.Uint64
@@ -60,7 +61,11 @@ func (c *Check) Run() error {
 	}
 
 	if c.config.IsDiscovery() {
-		discoveredDevices := c.discovery.GetDiscoveredDeviceConfigs()
+		disc := c.getDiscovery()
+		if disc == nil {
+			return nil
+		}
+		discoveredDevices := disc.GetDiscoveredDeviceConfigs()
 
 		jobs := make(chan *devicecheck.DeviceCheck, len(discoveredDevices))
 
@@ -159,8 +164,11 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 	}
 
 	if c.config.IsDiscovery() {
-		c.discovery = discovery.NewDiscovery(c.config, c.sessionFactory, c.agentConfig, c.scanManager)
-		c.discovery.Start()
+		disc := discovery.NewDiscovery(c.config, c.sessionFactory, c.agentConfig, c.scanManager)
+		disc.Start()
+		c.discoveryMu.Lock()
+		c.discovery = disc
+		c.discoveryMu.Unlock()
 	} else {
 		connMgr := devicecheck.NewConnectionManager(c.config, c.sessionFactory)
 		c.singleDeviceCk, err = devicecheck.NewDeviceCheck(c.config, connMgr, c.agentConfig)
@@ -181,10 +189,19 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 
 // Cancel is called when check is unscheduled
 func (c *Check) Cancel() {
-	if c.discovery != nil {
-		c.discovery.Stop()
-		c.discovery = nil
+	c.discoveryMu.Lock()
+	disc := c.discovery
+	c.discovery = nil
+	c.discoveryMu.Unlock()
+	if disc != nil {
+		disc.Stop()
 	}
+}
+
+func (c *Check) getDiscovery() *discovery.Discovery {
+	c.discoveryMu.Lock()
+	defer c.discoveryMu.Unlock()
+	return c.discovery
 }
 
 // Interval returns the scheduling time for the check
@@ -195,7 +212,11 @@ func (c *Check) Interval() time.Duration {
 // GetDiagnoses collects diagnoses for diagnose CLI
 func (c *Check) GetDiagnoses() ([]diagnose.Diagnosis, error) {
 	if c.config.IsDiscovery() {
-		devices := c.discovery.GetDiscoveredDeviceConfigs()
+		disc := c.getDiscovery()
+		if disc == nil {
+			return nil, nil
+		}
+		devices := disc.GetDiscoveredDeviceConfigs()
 		var diagnosis []diagnose.Diagnosis
 
 		for _, deviceCheck := range devices {

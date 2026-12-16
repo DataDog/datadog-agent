@@ -41,6 +41,10 @@ typedef struct {
     __u8  alert_description;
     // TLS 1.3 key exchange group from the ServerHello key_share extension
     __u16 key_exchange_group;
+    // Reserved for the DHE prime size of a TLS 1.2 ServerKeyExchange, in 64-bit units (2048 bits is 32)
+    __u8  dhe_prime_size;
+    // Post-quantum groups offered in the ClientHello supported_groups extension, as TLS_PQ_GROUP_* bits
+    __u8  offered_pq_groups;
 } tls_info_t;
 
 typedef struct {
@@ -55,27 +59,32 @@ typedef struct {
     __u8 server_hello_seen;
 } tls_info_wrapper_t;
 
-// What a ClientHello parse resumes in the next segment
+// What a hello parse resumes in the next segment
 typedef enum {
     TLS_HELLO_RESUME_NONE,
     // The extension walk, at the next extension header
     TLS_HELLO_RESUME_EXTENSIONS,
     // An extension header that the segment boundary splits
     TLS_HELLO_RESUME_EXTENSION_HEADER,
-    // The supported_versions list
+    // The supported_versions list of a ClientHello, or the selected_version of a ServerHello
     TLS_HELLO_RESUME_SUPPORTED_VERSIONS,
+    // The group of a ServerHello key_share that the segment boundary splits, then the extension walk
+    TLS_HELLO_RESUME_KEY_SHARE_GROUP,
 } tls_hello_resume_mode_t;
 
-// Where a ClientHello parse resumes in the next segment. Offsets count bytes from the start of that segment.
+// Where a ClientHello or ServerHello parse resumes in the next segment. Offsets count bytes from the start of that
+// segment.
 typedef struct {
-    // EXTENSIONS: bytes before the next extension header
+    // EXTENSIONS and KEY_SHARE_GROUP: bytes before the next extension header
     __u32 skip;
     // Bytes before the end of the extensions
     __u32 remaining;
-    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread
+    // SUPPORTED_VERSIONS: bytes before the end of the list, or of the extension if the list length is unread. For a
+    // ServerHello, bytes before the end of the selected_version.
     __u32 versions_end;
     __u8 mode;
-    // EXTENSION_HEADER: the bytes of the header before the boundary
+    // EXTENSION_HEADER: the bytes of the header before the boundary. KEY_SHARE_GROUP: the bytes of the group before the
+    // boundary (0 or 1).
     __u8 header_length;
     __u8 header[3];
     // SUPPORTED_VERSIONS: the parse state of the list, and the versions read before the boundary
@@ -85,18 +94,52 @@ typedef struct {
     // The first byte of a version that the boundary splits
     __u8 versions_carry;
     __u8 offered_versions;
-    __u8 _pad[2];
+    // The hello is a ServerHello
+    __u8 server_hello;
+    __u8 _pad;
+    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    __u16 key_exchange_group;
+    __u8 _pad2[2];
 } tls_hello_resume_t;
 
-// A ClientHello whose parse continues in a later segment, keyed by the normalized tuple
+// A hello whose parse continues in a later segment, keyed by the normalized tuple
 typedef struct {
-    // Sequence number of the next segment from the client
+    // Sequence number of the next segment from the hello's sender
     __u32 expected_seq;
-    // Source port of the client's segments, to ignore the server's
+    // Source port of the sender's segments, to ignore the peer's
     __u16 sport;
     __u16 segments;
     tls_hello_resume_t resume;
 } tls_hello_continuation_t;
+
+// How many QUIC long-header datagrams each side of a UDP flow has had copied to userspace. Counting the sides apart
+// keeps client retransmits from using up the datagrams the ServerHello needs. Userspace sets both counts to
+// QUIC_FLOW_DONE once it has parsed the handshake, and expires entries by updated.
+typedef struct {
+    __u64 updated;
+    __u32 client_count;
+    __u32 server_count;
+    __u8 client_flipped; // the flipped value of the client's packets
+    __u8 _pad[7];
+} quic_flow_budget_t;
+
+// A QUIC long-header datagram sent to userspace. The packet bytes from offset 0 up to len follow it in the same
+// perf sample.
+typedef struct {
+    conn_tuple_t tup; // normalized, with pid and netns zeroed: the tls_enhanced_tags key
+    __u32 off; // where the UDP payload starts
+    __u32 len;
+    __u8 flipped; // the packet's source is the tuple's destination
+    __u8 client; // the packet's source is the side whose Initial started the flow
+    __u8 _pad[6];
+} quic_initial_event_t;
+
+// Host-wide limit on how many new QUIC flows per second are copied
+typedef struct {
+    __u64 window_start;
+    __u32 new_flows;
+    __u32 _pad;
+} quic_rate_limit_t;
 
 typedef struct {
     __u64 sent_bytes;
@@ -124,7 +167,6 @@ typedef struct {
     __u8 flags;
     __u8 direction;
     tls_info_t tls_tags;
-    __u8 _pad[2]; // explicit padding so Go map decoding matches the C size
     __u32 cert_id;
     // The client_random of the handshake that tls_tags come from
     __u32 tls_client_random;
