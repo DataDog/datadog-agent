@@ -219,7 +219,8 @@ func (a *AWSAuth) getConnectionParameters() (string, string, string) {
 }
 
 // regionalStsHost returns the STS host for a region. AWS China regions (cn-*) are in the
-// aws-cn partition, whose endpoints use the amazonaws.com.cn domain.
+// aws-cn partition, whose endpoints use the amazonaws.com.cn domain. GovCloud regions
+// (us-gov-*) use amazonaws.com like commercial regions, so they take the default path.
 func regionalStsHost(region string) string {
 	if strings.HasPrefix(region, "cn-") {
 		return "sts." + region + ".amazonaws.com.cn"
