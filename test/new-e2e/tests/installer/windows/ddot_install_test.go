@@ -194,3 +194,53 @@ func (s *testDDOTExtensionInstallScript) TestInstallAndPurgeDDOTExtension() {
 	s.Require().Host(s.Env().RemoteHost).NoDirExists(ddotExtDir, "ddot extension should be removed after purge")
 	s.Require().Host(s.Env().RemoteHost).HasNoService("datadog-otel-agent")
 }
+
+type testDDOTExtensionRemoveWhileRunning struct {
+	BaseSuite
+}
+
+// TestDDOTExtensionRemoveWhileRunning verifies that removing the DDOT extension while DDOT is
+// supervised by dd-procmgrd stops only DDOT: the procmgr daemon and the Agent service keep running,
+// and the DDOT processes.d config is removed.
+func TestDDOTExtensionRemoveWhileRunning(t *testing.T) {
+	e2e.Run(t, &testDDOTExtensionRemoveWhileRunning{},
+		e2e.WithProvisioner(
+			winawshost.ProvisionerNoAgentNoFakeIntake(),
+		))
+}
+
+func (s *testDDOTExtensionRemoveWhileRunning) AfterTest(suiteName, testName string) {
+	s.BaseSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
+}
+
+func (s *testDDOTExtensionRemoveWhileRunning) TestRemoveStopsDDOTAndKeepsProcmgrRunning() {
+	output, err := s.InstallScript().Run()
+	s.Require().NoErrorf(err, "failed to install the Datadog Agent: %s", output)
+	s.Require().NoError(s.WaitForInstallerService("Running"))
+	s.Require().Host(s.Env().RemoteHost).
+		HasARunningDatadogInstallerService().
+		HasARunningDatadogAgentService()
+
+	installPath, err := windowsagent.GetInstallPathFromRegistry(s.Env().RemoteHost)
+	s.Require().NoError(err)
+	agentExe := installPath + `\bin\agent.exe`
+	agentPackageURL := packages.PipelinePackage(packages.AgentImage, s.Env().Environment.PipelineID()).URL()
+	cmd := fmt.Sprintf(`& "%s" otel install --url %s`, agentExe, agentPackageURL)
+	output, err = s.Env().RemoteHost.Execute(cmd)
+	s.Require().NoErrorf(err, "failed to install ddot extension via subcommand: %s", output)
+
+	// Precondition: DDOT is supervised by dd-procmgrd and dd-procmgr-service is up.
+	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"dd-procmgr-service"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.assertManagedByProcmgr(ddotProcmgrProcess)
+
+	// Act: remove the extension while DDOT is running.
+	cmd = fmt.Sprintf(`& "%s" otel remove`, agentExe)
+	output, err = s.Env().RemoteHost.Execute(cmd)
+	s.Require().NoErrorf(err, "failed to remove ddot extension while running: %s", output)
+
+	// Assert: DDOT is no longer declared to dd-procmgrd, and the daemon and Agent service keep running.
+	s.assertNoProcmgrConfig(ddotProcmgrProcess)
+	s.Require().NoError(s.WaitForServicesWithBackoff("Running", []string{"dd-procmgr-service", "datadogagent"}, backoff.WithBackOff(backoff.NewConstantBackOff(30*time.Second))))
+	s.Require().Host(s.Env().RemoteHost).HasNoService("datadog-otel-agent")
+}
