@@ -45,7 +45,7 @@ fi
 
 # Step 1c pulls securesystemslib[pynacl]; pynacl must come from Stage 06 —
 # pip can't build it here (its isolated cffi fails to link with .__lwsync).
-if ! "$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import nacl' 2>/dev/null; then
+if ! "$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import nacl.bindings' 2>/dev/null; then
     log "ERROR: pynacl is not installed in the embedded Python"
     log "       Re-run Stage 06 to build it: rm $BUILD_DIR/.done/06-python-extensions"
     exit 1
@@ -127,7 +127,7 @@ log "datadog-checks-base [deps] installed successfully"
 log "Installing datadog-checks-downloader from $INTEGRATIONS_CORE/datadog_checks_downloader"
 $PIP install "$INTEGRATIONS_CORE/datadog_checks_downloader[deps]"
 # pip only warns if the [deps] extra is missing; fail instead.
-"$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import tuf, in_toto, securesystemslib, nacl' || {
+"$EMBEDDED_DESTDIR/bin/python${PYTHON_MAJ_MIN}" -c 'import tuf, in_toto, securesystemslib, nacl.bindings' || {
     log "ERROR: datadog-checks-downloader installed without its TUF/in-toto stack"
     exit 1
 }
