@@ -578,6 +578,7 @@
 /comp/languagedetection/client @DataDog/container-platform
 /comp/logonduration @DataDog/windows-products
 /comp/metriclookback @DataDog/q-branch
+/comp/ndm/rcconfig @DataDog/network-device-monitoring-core
 /comp/ndmconnectivitycheck @DataDog/network-device-monitoring-core
 /comp/ndmdiscovery @DataDog/network-device-monitoring-core
 /comp/networkconfigmanagement @DataDog/network-device-monitoring-integrations
@@ -748,6 +749,7 @@
 /pkg/clusteragent/orchestrator/                                       @DataDog/kubernetes-experiences
 /pkg/clusteragent/telemetry/                                          @DataDog/apm-trace-storage
 /pkg/collector/corechecks/cluster/                                    @DataDog/container-integrations
+/pkg/collector/corechecks/cluster/gputopology/                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/cluster/orchestrator                        @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/cluster/orchestrator/collectors/ecs/        @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/orchestrator/processors/ecs/        @DataDog/ecs-experiences

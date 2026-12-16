@@ -24,6 +24,7 @@ upload_dependencies_sysprobe_arm64:
 
 # --- Docker test images
 .pull_test_dockers:
+  extends: .bazel:defs:cache:progressive
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/docker_x64$CI_IMAGE_DOCKER_X64_SUFFIX:$CI_IMAGE_DOCKER_X64
   needs: []
   tags: ["arch:amd64", "specific:true"]
