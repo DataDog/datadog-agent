@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# With DD_COMMON_ROOT, seed the conf dir when no init container or cont-init step did.
-# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
-. /common-root.sh
-dd_seed_conf_dir
-
 exec /opt/datadog-agent/bin/agent/agent run

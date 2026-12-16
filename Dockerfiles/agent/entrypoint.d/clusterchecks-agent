@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
-. /common-root.sh
-dd_seed_conf_dir
-
-rm -rf "$DD_CONF_DIR/conf.d"
-touch "$DD_CONF_DIR/datadog.yaml"
+rm -rf /etc/datadog-agent/conf.d
+touch /etc/datadog-agent/datadog.yaml
 exec /opt/datadog-agent/bin/agent/agent run
