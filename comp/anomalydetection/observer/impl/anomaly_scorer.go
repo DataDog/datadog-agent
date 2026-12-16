@@ -1455,10 +1455,27 @@ func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig,
 	return input
 }
 
-type scoringCheckpoint struct {
-	second  int64
-	state   scoringState
-	present bool
+const (
+	checkpointFlagInitialized uint8 = 1 << 0
+	checkpointFlagLevelShift        = 1
+	checkpointFlagLevelMask   uint8 = 0x3 << checkpointFlagLevelShift
+)
+
+func packScoringStateFlags(state scoringState) uint8 {
+	var flags uint8
+	if state.initialized {
+		flags |= checkpointFlagInitialized
+	}
+	flags |= (uint8(state.level) << checkpointFlagLevelShift) & checkpointFlagLevelMask
+	return flags
+}
+
+func unpackScoringState(ewma float64, flags uint8) scoringState {
+	return scoringState{
+		ewma:        ewma,
+		level:       severityeventsdef.SeverityLevel((flags & checkpointFlagLevelMask) >> checkpointFlagLevelShift),
+		initialized: flags&checkpointFlagInitialized != 0,
+	}
 }
 
 // scorerReplayHistory retains scoring state independently of debug buckets.
@@ -1466,17 +1483,20 @@ type scoringCheckpoint struct {
 // checkpoint at or before T-window, and it needs evidence back to
 // floor(T-window, stride)-evidence+2.
 type scorerReplayHistory struct {
-	checkpoints       []scoringCheckpoint
-	recognized        []uint8
-	recognizedLastSec int64
-	hasRecognized     bool
-	journal           map[int64][]scoringInput
-	window            int64
-	stride            int64
-	evidenceWindow    int64
-	firstSecond       int64
-	scratchWindow     map[string]windowEntry
-	scratchFloors     map[string]failureFloor
+	checkpointEWMA         []float64
+	checkpointFlags        []uint8
+	lastCheckpointBoundary int64
+	hasCheckpoint          bool
+	recognized             []uint8
+	recognizedLastSec      int64
+	hasRecognized          bool
+	journal                map[int64][]scoringInput
+	window                 int64
+	stride                 int64
+	evidenceWindow         int64
+	firstSecond            int64
+	scratchWindow          map[string]windowEntry
+	scratchFloors          map[string]failureFloor
 }
 
 func newScorerReplayHistory(window, evidence int64) *scorerReplayHistory {
@@ -1484,11 +1504,12 @@ func newScorerReplayHistory(window, evidence int64) *scorerReplayHistory {
 	checkpointCount := int((window-1)/stride) + 2
 	recognizedBytes := int((window + 1 + 3) / 4)
 	return &scorerReplayHistory{
-		checkpoints:    make([]scoringCheckpoint, checkpointCount),
-		recognized:     make([]uint8, recognizedBytes),
-		window:         window,
-		stride:         stride,
-		evidenceWindow: evidence,
+		checkpointEWMA:  make([]float64, checkpointCount),
+		checkpointFlags: make([]uint8, checkpointCount),
+		recognized:      make([]uint8, recognizedBytes),
+		window:          window,
+		stride:          stride,
+		evidenceWindow:  evidence,
 	}
 }
 
@@ -1547,11 +1568,27 @@ func (h *scorerReplayHistory) saveCheckpoint(
 		return
 	}
 	boundary := floorDiv(second, h.stride)
-	h.checkpoints[replaySlot(boundary, len(h.checkpoints))] = scoringCheckpoint{
-		second:  second,
-		state:   state,
-		present: true,
+	ringLen := len(h.checkpointEWMA)
+	if !h.hasCheckpoint {
+		h.hasCheckpoint = true
+		h.lastCheckpointBoundary = boundary
+	} else if boundary > h.lastCheckpointBoundary {
+		delta := boundary - h.lastCheckpointBoundary
+		if delta >= int64(ringLen) {
+			clear(h.checkpointEWMA)
+			clear(h.checkpointFlags)
+		} else {
+			for skipped := h.lastCheckpointBoundary + 1; skipped < boundary; skipped++ {
+				slot := replaySlot(skipped, ringLen)
+				h.checkpointEWMA[slot] = 0
+				h.checkpointFlags[slot] = 0
+			}
+		}
+		h.lastCheckpointBoundary = boundary
 	}
+	slot := replaySlot(boundary, ringLen)
+	h.checkpointEWMA[slot] = state.ewma
+	h.checkpointFlags[slot] = packScoringStateFlags(state)
 }
 
 func (h *scorerReplayHistory) recognizedAt(
@@ -1570,6 +1607,14 @@ func (h *scorerReplayHistory) windowSecs() int64 {
 	return h.window
 }
 
+func (h *scorerReplayHistory) checkpointAt(boundary int64) (scoringState, bool) {
+	if !h.hasCheckpoint || boundary > h.lastCheckpointBoundary || boundary <= h.lastCheckpointBoundary-int64(len(h.checkpointEWMA)) {
+		return scoringState{}, false
+	}
+	slot := replaySlot(boundary, len(h.checkpointEWMA))
+	return unpackScoringState(h.checkpointEWMA[slot], h.checkpointFlags[slot]), true
+}
+
 func (h *scorerReplayHistory) seedForSecond(target int64) (int64, scoringState) {
 	if target < h.firstSecond {
 		return h.firstSecond - 1, scoringState{}
@@ -1579,9 +1624,8 @@ func (h *scorerReplayHistory) seedForSecond(target int64) (int64, scoringState) 
 	if anchor < h.firstSecond {
 		return h.firstSecond - 1, scoringState{}
 	}
-	checkpoint := h.checkpoints[replaySlot(boundary, len(h.checkpoints))]
-	if checkpoint.present && checkpoint.second == anchor {
-		return anchor, checkpoint.state
+	if state, ok := h.checkpointAt(boundary); ok {
+		return anchor, state
 	}
 	return h.firstSecond - 1, scoringState{}
 }

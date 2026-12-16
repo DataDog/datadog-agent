@@ -87,7 +87,8 @@ func TestScorerUsesConfiguredReorderingWindow(t *testing.T) {
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1001, nil))
 	s.ProcessAnomaly(makeAnomaly("bocpd", 1002, nil))
 	s.Advance(1004)
-	require.Len(t, s.replay.checkpoints, 2)
+	require.Len(t, s.replay.checkpointEWMA, 2)
+	require.Len(t, s.replay.checkpointFlags, 2)
 	require.NotContains(t, s.replay.journal, int64(1001))
 	require.Contains(t, s.replay.journal, int64(1002))
 
@@ -1497,10 +1498,11 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	scorer.ProcessAnomaly(a)
 	scorer.Advance(first)
 	h := scorer.replay
-	require.Len(t, h.checkpoints, int((cfg.ReorderingWindowSecs-1)/replayCheckpointStrideSecs)+2)
+	require.Len(t, h.checkpointEWMA, int((cfg.ReorderingWindowSecs-1)/replayCheckpointStrideSecs)+2)
 	require.Len(t, h.journal, 1)
-	require.Equal(t, scoringCheckpoint{second: first, state: scorer.score, present: true},
-		h.checkpoints[replaySlot(floorDiv(first, h.stride), len(h.checkpoints))])
+	cpState, cpOK := h.checkpointAt(floorDiv(first, h.stride))
+	require.True(t, cpOK)
+	require.Equal(t, scorer.score, cpState)
 
 	a.Timestamp++
 	scorer.ProcessAnomaly(a)
@@ -1525,8 +1527,9 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 	require.Nil(t, scorer.replay)
 	nextBoundary := floorDiv(latest+15, h.stride) * h.stride
 	scorer.Advance(nextBoundary)
-	require.Equal(t, scoringCheckpoint{second: nextBoundary, state: scorer.score, present: true},
-		scorer.replay.checkpoints[replaySlot(floorDiv(nextBoundary, h.stride), len(scorer.replay.checkpoints))])
+	cpState, cpOK = scorer.replay.checkpointAt(floorDiv(nextBoundary, h.stride))
+	require.True(t, cpOK)
+	require.Equal(t, scorer.score, cpState)
 }
 
 func TestScorerHistoryCapturesOriginalRun(t *testing.T) {
@@ -2972,4 +2975,34 @@ func BenchmarkScopedAnomalyScorerReplayMemory(b *testing.B) {
 		}
 		router.Advance(1000)
 	}
+}
+
+func TestScorerPackedCheckpointRoundTrip(t *testing.T) {
+	for _, level := range []severityeventsdef.SeverityLevel{
+		severityeventsdef.SeverityLow,
+		severityeventsdef.SeverityMedium,
+		severityeventsdef.SeverityHigh,
+	} {
+		for _, initialized := range []bool{false, true} {
+			want := scoringState{ewma: 0.375, level: level, initialized: initialized}
+			got := unpackScoringState(want.ewma, packScoringStateFlags(want))
+			require.Equal(t, want, got)
+		}
+	}
+
+	h := newScorerReplayHistory(600, 15)
+	h.firstSecond = 990
+	require.Len(t, h.checkpointEWMA, 41)
+	require.Len(t, h.checkpointFlags, 41)
+	require.Len(t, h.recognized, 151)
+
+	for sec := int64(990); sec <= 1650; sec += 15 {
+		st := scoringState{ewma: float64(sec) / 1000.0, level: severityeventsdef.SeverityLevel((sec / 15) % 3), initialized: true}
+		h.saveCheckpoint(sec, st, true)
+	}
+	_, ok := h.checkpointAt(floorDiv(990, 15))
+	require.False(t, ok, "wrapped-out boundary must not be readable")
+	got, ok := h.checkpointAt(floorDiv(1650, 15))
+	require.True(t, ok)
+	require.Equal(t, 1.65, got.ewma)
 }
