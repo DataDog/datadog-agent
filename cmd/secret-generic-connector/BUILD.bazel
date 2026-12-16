@@ -4,7 +4,9 @@ load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_go//go:def.bzl", "go_library")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files")
+load("//bazel/rules/check_for_symbols:check_for_symbols.bzl", "check_for_symbols")
 load("//bazel/rules/dd_strip:dd_strip.bzl", "dd_strip_symbols")
+load("//bazel/rules/go:boringcrypto.bzl", "boringcrypto_pkg_install")
 load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 load("//bazel/rules/go:go_binary.bzl", "dd_agent_go_binary")
 
@@ -75,9 +77,21 @@ dd_agent_go_test(
     ],
 )
 
+check_for_symbols(
+    name = "secret-generic-connector_checked",
+    binary = ":secret-generic-connector",
+    must_include = select({
+        ":boringcrypto": [
+            "_Cfunc__goboringcrypto_",
+            "crypto/tls/fipsonly",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
 dd_strip_symbols(
     name = "secret-generic-connector_stripped",
-    src = ":secret-generic-connector",
+    src = ":secret-generic-connector_checked",
 )
 
 pkg_files(
@@ -89,4 +103,10 @@ pkg_files(
 pkg_install(
     name = "install",
     srcs = [":secret-generic-connector_files"],
+)
+
+boringcrypto_pkg_install(
+    name = "install_fips",
+    srcs = [":secret-generic-connector_files"],
+    target_compatible_with = ["@platforms//os:linux"],
 )
