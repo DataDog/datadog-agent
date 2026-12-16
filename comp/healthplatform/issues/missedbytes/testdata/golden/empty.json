@@ -4,7 +4,7 @@
   "description": "Logs from 0 sources never reached Datadog: 0 log rotations closed a file before the Agent finished reading it.",
   "category": "logs_pipeline",
   "location": "logs-agent",
-  "severity": "ISSUE_SEVERITY_HIGH",
+  "severity": "ISSUE_SEVERITY_MEDIUM",
   "source": "logs",
   "extra": {
     "bytes_missed": 0,
@@ -20,7 +20,7 @@
     "steps": [
       {
         "order": 1,
-        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section."
+        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`."
       },
       {
         "order": 2,

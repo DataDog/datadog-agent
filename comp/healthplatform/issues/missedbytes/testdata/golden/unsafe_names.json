@@ -27,7 +27,7 @@
     "steps": [
       {
         "order": 1,
-        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section."
+        "text": "Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`."
       },
       {
         "order": 2,

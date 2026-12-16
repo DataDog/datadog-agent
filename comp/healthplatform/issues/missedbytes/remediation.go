@@ -13,7 +13,7 @@ const remediationSummary = "Give the Agent more time to finish reading rotated f
 // Ordered cheapest to most invasive, per the component's remediation rules;
 // steps 3-5 branch on the saturated component step 1 identifies.
 var remediationSteps = []string{
-	"Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section.",
+	"Run `sudo datadog-agent status` and note any saturated component in the Logs Agent Backpressure section. On Kubernetes, run it inside the Agent pod: `kubectl exec <agent-pod> -- agent status`.",
 	"Raise `logs_config.close_timeout` (DD_LOGS_CONFIG_CLOSE_TIMEOUT) above its 60 second default to give the tailer longer to finish a rotated file.",
 	"If a `destination_reliable_N` or `worker` row is saturated, check the Agent log for failed or retried submissions and resolve any proxy, DNS, authentication, or connectivity errors.",
 	"If the `strategy` row is saturated, set `logs_config.use_compression` to false or raise `logs_config.pipelines`.",

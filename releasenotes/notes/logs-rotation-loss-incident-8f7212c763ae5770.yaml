@@ -6,4 +6,6 @@ enhancements:
     soon after the cause is fixed without restarting the Agent. It reports the
     loss since the incident started, and its details rename
     ``bytes_missed_24h`` and ``rotation_count_24h`` to ``bytes_missed`` and
-    ``rotation_count`` and add ``started_at``.
+    ``rotation_count`` and add ``started_at``. The issue is now a warning at the
+    first loss, and is reported as broken only once the same incident has kept
+    losing data for an hour.
