@@ -681,6 +681,7 @@ static __always_inline tls_hello_status_t parse_tls_extensions(struct __sk_buff 
         status = parse_supported_versions_extension(skb, sv_start, sv_end, data_end, found, is_client_hello, &progress);
         if (status == TLS_HELLO_TRUNCATED) {
             tls_hello_resume_versions(&progress, data_end, found, resume);
+            resume->remaining = extensions_end - data_end;
             return status;
         }
         // Clients shuffle their extensions, so supported_groups can still be in the next segment.

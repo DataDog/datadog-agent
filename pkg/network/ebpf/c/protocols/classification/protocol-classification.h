@@ -619,10 +619,27 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     bool supported_versions_found = in_versions;
     tls_hello_resume_t next = {0};
     tls_hello_status_t status;
+    // The walk for supported_groups goes on in this segment, in another run of this program
+    bool walk_again = false;
     if (in_versions) {
         status = parse_offered_versions(skb, versions_offset, data_end, &found, &progress, tls_max_versions(is_client_hello));
         if (status == TLS_HELLO_TRUNCATED) {
             tls_hello_resume_versions(&progress, data_end, &found, &next);
+            next.remaining = extensions_end - data_end;
+        } else if (is_client_hello && status == TLS_HELLO_PARSED && !resume.groups_seen && progress.end < extensions_end) {
+            // supported_groups can come after supported_versions. The walk resumes after the list, which fills the
+            // extension, for supported_groups only. Walking here too would take this program past the instruction
+            // limit of kernels before 5.2, so a list that ends in this segment is walked in another run of it, which
+            // counts as a continuation segment.
+            __u32 next_start = data_end;
+            if (progress.end < data_end) {
+                next_start = data_off;
+                walk_again = true;
+            }
+            next.mode = TLS_HELLO_RESUME_EXTENSIONS;
+            next.groups_only = 1;
+            next.skip = progress.end - next_start;
+            next.remaining = extensions_end - next_start;
         }
     } else {
         status = parse_tls_extensions(skb, walk_offset, extensions_end, data_end, &found, &supported_versions_found, is_client_hello, !resume.groups_seen, &groups, &next);
@@ -674,7 +691,9 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
     }
 
     if (next.mode != TLS_HELLO_RESUME_NONE) {
-        pending.expected_seq += payload_length;
+        if (!walk_again) {
+            pending.expected_seq += payload_length;
+        }
         next.server_hello = server_hello;
         next.key_exchange_group = found.key_exchange_group;
         pending.resume = next;
@@ -683,6 +702,9 @@ __maybe_unused static __always_inline void resume_tls_hello(struct __sk_buff *sk
         end_tls_hello_continuation(&normalized_tup, status);
     }
 
+    if (walk_again) {
+        bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_HELLO_CONTINUATION_PROG);
+    }
     if (read_groups) {
         bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_CLIENT_HELLO_GROUPS_PROG);
     }
