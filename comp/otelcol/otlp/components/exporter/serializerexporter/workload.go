@@ -7,8 +7,11 @@ package serializerexporter
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"go.uber.org/zap"
 )
@@ -122,17 +125,20 @@ type workloadIdentity struct {
 // detectWorkloadIdentity checks whether otel-agent is running on ECS Fargate,
 // Azure Container Apps, Azure App Service (web or function app) or Cloud Run
 // (service or function). It makes a network call on ECS Fargate (the ECS Task
-// Metadata Endpoint v4) and on Cloud Run (the GCP metadata server), so the
-// caller detects it once and caches the result.
-func detectWorkloadIdentity(ctx context.Context, logger *zap.Logger) workloadIdentity {
+// Metadata Endpoint v4) and on Cloud Run (the GCP metadata server), so callers
+// go through workloadIdentityCache rather than calling it on every flush.
+//
+// It returns an error only when the platform was recognized but its metadata
+// lookup failed, a possibly transient condition worth retrying. Off any of these
+// platforms it returns an empty identity and no error.
+func detectWorkloadIdentity(ctx context.Context) (workloadIdentity, error) {
 	switch {
 	case isECSFargate():
 		taskARN, err := fetchECSTaskARN(ctx)
 		if err != nil {
-			logger.Warn("failed to fetch ECS task ARN; falling back to host-based running metric", zap.Error(err))
-			return workloadIdentity{}
+			return workloadIdentity{}, fmt.Errorf("failed to fetch ECS task ARN: %w", err)
 		}
-		return workloadIdentity{fargateTaskARN: taskARN}
+		return workloadIdentity{fargateTaskARN: taskARN}, nil
 	case isAzureContainerApps():
 		return workloadIdentity{
 			aca: &acaIdentity{
@@ -141,14 +147,13 @@ func detectWorkloadIdentity(ctx context.Context, logger *zap.Logger) workloadIde
 				subscriptionID: os.Getenv(azureSubscriptionIDEnvVar),
 				resourceGroup:  os.Getenv(azureResourceGroupEnvVar),
 			},
-		}
+		}, nil
 	case isAzureAppService():
-		return workloadIdentity{azureAppService: detectAzureAppServiceIdentity()}
+		return workloadIdentity{azureAppService: detectAzureAppServiceIdentity()}, nil
 	case isCloudRun():
 		md, err := fetchGCPServerlessMetadata(ctx)
 		if err != nil {
-			logger.Warn("failed to fetch GCP metadata; falling back to host-based running metric", zap.Error(err))
-			return workloadIdentity{}
+			return workloadIdentity{}, fmt.Errorf("failed to fetch GCP metadata: %w", err)
 		}
 		_, isFunction := os.LookupEnv(cloudRunFunctionTargetEnvVar)
 		return workloadIdentity{
@@ -159,10 +164,73 @@ func detectWorkloadIdentity(ctx context.Context, logger *zap.Logger) workloadIde
 				projectID:   md.projectID,
 				location:    md.region,
 			},
-		}
+		}, nil
 	default:
+		return workloadIdentity{}, nil
+	}
+}
+
+// workloadIdentityRetryInterval is how long workloadIdentityCache waits after a
+// failed metadata lookup before trying again.
+const workloadIdentityRetryInterval = time.Minute
+
+// workloadIdentityCache holds the result of detectWorkloadIdentity. A workload's
+// identity can't change over the life of the process, so a successful detection
+// is kept forever. A failed metadata lookup is not: caching it would leave the
+// process without a workload identity until restart, and on Cloud Run, whose
+// telemetry usually carries no host, without any running metric at all. Failed
+// lookups are retried at most once per workloadIdentityRetryInterval, so a
+// platform whose metadata never answers (e.g. Knative off GCP) doesn't block
+// every flush.
+type workloadIdentityCache struct {
+	// detect and now are swapped out in tests.
+	detect func(context.Context) (workloadIdentity, error)
+	now    func() time.Time
+
+	mu        sync.Mutex
+	resolved  bool
+	wi        workloadIdentity
+	nextRetry time.Time
+	failures  int
+}
+
+func newWorkloadIdentityCache() *workloadIdentityCache {
+	return &workloadIdentityCache{detect: detectWorkloadIdentity, now: time.Now}
+}
+
+// get returns the cached identity, detecting it first if it hasn't been
+// resolved yet and no retry is pending. While unresolved it returns an empty
+// identity, so the host-attributed running metric is used.
+func (c *workloadIdentityCache) get(ctx context.Context, logger *zap.Logger) workloadIdentity {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.resolved {
+		return c.wi
+	}
+	now := c.now()
+	if now.Before(c.nextRetry) {
 		return workloadIdentity{}
 	}
+
+	wi, err := c.detect(ctx)
+	if err != nil {
+		c.failures++
+		c.nextRetry = now.Add(workloadIdentityRetryInterval)
+		// Warn on the first failure only: off GCP with K_SERVICE set, every
+		// retry fails, and a warning per minute would be noise.
+		log := logger.Debug
+		if c.failures == 1 {
+			log = logger.Warn
+		}
+		log("workload metadata lookup failed; using the host-based running metric and retrying later",
+			zap.Error(err), zap.Duration("retry_in", workloadIdentityRetryInterval))
+		return workloadIdentity{}
+	}
+
+	c.resolved = true
+	c.wi = wi
+	return wi
 }
 
 // detectAzureAppServiceIdentity reads the App Service identity from the platform

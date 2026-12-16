@@ -7,14 +7,17 @@ package serializerexporter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func clearWorkloadIdentityEnv(t *testing.T) {
@@ -46,7 +49,8 @@ func clearWorkloadIdentityEnv(t *testing.T) {
 func TestDetectWorkloadIdentity_None(t *testing.T) {
 	clearWorkloadIdentityEnv(t)
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Empty(t, wi.fargateTaskARN)
 	assert.Nil(t, wi.aca)
@@ -63,7 +67,8 @@ func TestDetectWorkloadIdentity_Fargate(t *testing.T) {
 	t.Setenv(ecsFargateEnvVar, "true")
 	t.Setenv(ecsMetadataURIv4EnvVar, server.URL)
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Equal(t, "arn:aws:ecs:us-east-1:123:task/cluster/abc", wi.fargateTaskARN)
 	assert.Nil(t, wi.aca)
@@ -80,18 +85,20 @@ func TestDetectWorkloadIdentity_FargateViaAWSExecutionEnv(t *testing.T) {
 	t.Setenv(awsExecutionEnvEnvVar, "AWS_ECS_FARGATE")
 	t.Setenv(ecsMetadataURIv4EnvVar, server.URL)
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Equal(t, "arn:aws:ecs:eu-west-1:456:task/cluster/def", wi.fargateTaskARN)
 }
 
-func TestDetectWorkloadIdentity_FargateFetchFailsFallsBackToEmpty(t *testing.T) {
+func TestDetectWorkloadIdentity_FargateFetchFailsReturnsError(t *testing.T) {
 	clearWorkloadIdentityEnv(t)
 
 	t.Setenv(ecsFargateEnvVar, "true")
 	// ecsMetadataURIv4EnvVar deliberately left unset, so the fetch fails.
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.ErrorContains(t, err, "failed to fetch ECS task ARN")
 
 	assert.Empty(t, wi.fargateTaskARN)
 	assert.Nil(t, wi.aca)
@@ -105,7 +112,8 @@ func TestDetectWorkloadIdentity_AzureContainerApps(t *testing.T) {
 	t.Setenv(azureSubscriptionIDEnvVar, "sub-123")
 	t.Setenv(azureResourceGroupEnvVar, "my-rg")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Empty(t, wi.fargateTaskARN)
 	require.NotNil(t, wi.aca)
@@ -118,7 +126,8 @@ func TestDetectWorkloadIdentity_AzureAppService(t *testing.T) {
 	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
 	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Nil(t, wi.aca)
 	assert.Nil(t, wi.gcpServerless)
@@ -138,7 +147,8 @@ func TestDetectWorkloadIdentity_AzureFunctions(t *testing.T) {
 	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
 	t.Setenv(functionsWorkerRuntimeEnvVar, "node")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	require.NotNil(t, wi.azureAppService)
 	assert.True(t, wi.azureAppService.isFunction)
@@ -155,7 +165,8 @@ func TestDetectWorkloadIdentity_AzureAppServiceDDEnvFallback(t *testing.T) {
 	t.Setenv(azureSubscriptionIDEnvVar, "dd-sub")
 	t.Setenv(azureResourceGroupEnvVar, "dd-rg")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	require.NotNil(t, wi.azureAppService)
 	assert.Equal(t, "dd-sub", wi.azureAppService.subscriptionID)
@@ -169,7 +180,8 @@ func TestDetectWorkloadIdentity_AzureAppServiceIncomplete(t *testing.T) {
 
 	t.Setenv(websiteSiteNameEnvVar, "my-site")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	require.NotNil(t, wi.azureAppService)
 	assert.Empty(t, wi.azureAppService.subscriptionID)
@@ -182,7 +194,8 @@ func TestDetectWorkloadIdentity_CloudRunService(t *testing.T) {
 
 	t.Setenv(cloudRunServiceEnvVar, "my-service")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	assert.Nil(t, wi.azureAppService)
 	require.NotNil(t, wi.gcpServerless)
@@ -201,16 +214,18 @@ func TestDetectWorkloadIdentity_CloudRunFunction(t *testing.T) {
 	t.Setenv(cloudRunServiceEnvVar, "my-function")
 	t.Setenv(cloudRunFunctionTargetEnvVar, "HelloWorld")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.NoError(t, err)
 
 	require.NotNil(t, wi.gcpServerless)
 	assert.True(t, wi.gcpServerless.isFunction)
 	assert.Equal(t, "my-function", wi.gcpServerless.serviceName)
 }
 
-// K_SERVICE is also set by plain Knative, off GCP. Without a metadata server the
-// identity is left empty so the host-attributed metric is used.
-func TestDetectWorkloadIdentity_CloudRunMetadataFailsFallsBackToEmpty(t *testing.T) {
+// K_SERVICE is also set by plain Knative, off GCP. Without a metadata server
+// detection reports an error, so workloadIdentityCache uses the host-attributed
+// metric and retries later.
+func TestDetectWorkloadIdentity_CloudRunMetadataFailsReturnsError(t *testing.T) {
 	clearWorkloadIdentityEnv(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -220,7 +235,77 @@ func TestDetectWorkloadIdentity_CloudRunMetadataFailsFallsBackToEmpty(t *testing
 
 	t.Setenv(cloudRunServiceEnvVar, "my-service")
 
-	wi := detectWorkloadIdentity(context.Background(), zap.NewNop())
+	wi, err := detectWorkloadIdentity(context.Background())
+	require.ErrorContains(t, err, "failed to fetch GCP metadata")
 
 	assert.Nil(t, wi.gcpServerless)
+}
+
+// fakeWorkloadDetector returns the queued results in order and counts calls.
+type fakeWorkloadDetector struct {
+	results []error
+	calls   int
+}
+
+func (f *fakeWorkloadDetector) detect(context.Context) (workloadIdentity, error) {
+	err := f.results[f.calls]
+	f.calls++
+	if err != nil {
+		return workloadIdentity{}, err
+	}
+	return workloadIdentity{fargateTaskARN: "arn"}, nil
+}
+
+func newTestWorkloadIdentityCache(f *fakeWorkloadDetector, now *time.Time) *workloadIdentityCache {
+	return &workloadIdentityCache{detect: f.detect, now: func() time.Time { return *now }}
+}
+
+func TestWorkloadIdentityCache_SuccessIsCachedForever(t *testing.T) {
+	f := &fakeWorkloadDetector{results: []error{nil}}
+	now := time.Unix(0, 0)
+	c := newTestWorkloadIdentityCache(f, &now)
+
+	assert.Equal(t, "arn", c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	now = now.Add(time.Hour)
+	assert.Equal(t, "arn", c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	assert.Equal(t, 1, f.calls)
+}
+
+// A failed lookup must not be cached: it's retried once the retry interval has
+// passed, and not before.
+func TestWorkloadIdentityCache_FailureIsRetriedAfterInterval(t *testing.T) {
+	f := &fakeWorkloadDetector{results: []error{errors.New("metadata timeout"), nil}}
+	now := time.Unix(0, 0)
+	c := newTestWorkloadIdentityCache(f, &now)
+
+	assert.Empty(t, c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	assert.Equal(t, 1, f.calls)
+
+	now = now.Add(workloadIdentityRetryInterval - time.Second)
+	assert.Empty(t, c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	assert.Equal(t, 1, f.calls, "retried before the interval elapsed")
+
+	now = now.Add(time.Second)
+	assert.Equal(t, "arn", c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	assert.Equal(t, 2, f.calls)
+}
+
+// Only the first failure is logged at warn level, so a platform whose metadata
+// never answers doesn't log a warning every minute.
+func TestWorkloadIdentityCache_WarnsOnlyOnFirstFailure(t *testing.T) {
+	f := &fakeWorkloadDetector{results: []error{errors.New("a"), errors.New("b"), errors.New("c")}}
+	now := time.Unix(0, 0)
+	c := newTestWorkloadIdentityCache(f, &now)
+	core, logs := observer.New(zap.DebugLevel)
+	logger := zap.New(core)
+
+	for range 3 {
+		c.get(context.Background(), logger)
+		now = now.Add(workloadIdentityRetryInterval)
+	}
+
+	require.Equal(t, 3, logs.Len())
+	assert.Equal(t, zap.WarnLevel, logs.All()[0].Level)
+	assert.Equal(t, zap.DebugLevel, logs.All()[1].Level)
+	assert.Equal(t, zap.DebugLevel, logs.All()[2].Level)
 }

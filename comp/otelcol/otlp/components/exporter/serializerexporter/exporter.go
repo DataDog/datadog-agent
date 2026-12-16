@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
@@ -181,13 +180,12 @@ type Exporter struct {
 	ipath             ingestionPath
 	standalone        bool
 
-	// workloadIdentityOnce/cachedWorkloadIdentity cache the result of
-	// detectWorkloadIdentity: it performs a network call for ECS Fargate (the
-	// ECS Task Metadata Endpoint v4), and the workload's identity cannot change
-	// over the lifetime of the process, so it must be detected at most once
-	// rather than blocking every ConsumeMetrics call.
-	workloadIdentityOnce   sync.Once
-	cachedWorkloadIdentity workloadIdentity
+	// workloadIdentity caches the result of detectWorkloadIdentity, which makes
+	// network calls on ECS Fargate (the ECS Task Metadata Endpoint v4) and on
+	// Cloud Run (the GCP metadata server), so that ConsumeMetrics doesn't block
+	// on them every flush. Successful detections are kept for the life of the
+	// process; failed lookups are retried at most once per minute.
+	workloadIdentity *workloadIdentityCache
 }
 
 // TODO: expose the same function in OSS exporter and remove this
@@ -318,6 +316,7 @@ func NewExporter(
 		coatGWUsageMetric: coatGWUsageMetric,
 		ipath:             ipath,
 		standalone:        standalone,
+		workloadIdentity:  newWorkloadIdentityCache(),
 	}, nil
 }
 
@@ -363,15 +362,7 @@ func (e *Exporter) ConsumeMetrics(ctx context.Context, ld pmetric.Metrics) error
 
 	var wi workloadIdentity
 	if e.ipath == ddot && e.standalone {
-		// Workload identity is static for the life of the process (a Fargate
-		// task's ARN, or the identity of an Azure replica or a Cloud Run
-		// instance, never changes), so detect it at most once rather than on
-		// every flush: the Fargate and Cloud Run paths make blocking calls to
-		// the ECS Task Metadata Endpoint v4 and the GCP metadata server.
-		e.workloadIdentityOnce.Do(func() {
-			e.cachedWorkloadIdentity = detectWorkloadIdentity(ctx, e.params.Logger)
-		})
-		wi = e.cachedWorkloadIdentity
+		wi = e.workloadIdentity.get(ctx, e.params.Logger)
 	}
 
 	consumer.addTelemetryMetric(hostname, e.params, e.coatUsageMetric, wi)
