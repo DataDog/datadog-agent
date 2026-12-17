@@ -33,6 +33,9 @@ func validateWorkloadProfileProto(input *adprotov1.SecurityProfile) error {
 		}
 	}
 	if ua := input.GetUnattributedActivity(); ua != nil {
+		if err := validateNodeBaseProto("unattributed activity", ua.GetNodeBase(), headers); err != nil {
+			return err
+		}
 		return validateActivityProto(ua.GetFiles(), ua.GetDnsNames(), ua.GetSockets(), ua.GetImdsEvents(), ua.GetSyscallNodes(), ua.GetCapabilityNodes(), headers)
 	}
 	return nil
