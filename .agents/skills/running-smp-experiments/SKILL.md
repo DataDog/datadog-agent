@@ -14,6 +14,12 @@ Select the smallest experiment set that answers the user's question.
 Use [the regression guide](../../../test/regression/README.md) to identify the test lane and current instructions.
 For a new workload, first use [writing-smp-experiments](../writing-smp-experiments/SKILL.md).
 
+Prefer remote runs for performance comparisons. The remote platform provides a more stable environment and receives new features first.
+Use local runs to debug Lading configuration or experiment setup. Local feature support can lag, and machine activity can affect measurements.
+
+For Kubernetes workloads, follow [the KJob guide](../../../test/regression/kjob/README.md) and its existing PR label workflow.
+Keep KJob configuration and submission separate from the container commands below.
+
 ## Prepare the tools
 
 Use existing artifacts without installing tools when they answer the question.
@@ -43,28 +49,80 @@ Read the experiment and shared configuration before choosing settings.
 For container experiments, use [the selection guide](../../../test/regression/experiment-selection-guide.md) to resolve the intended set.
 Do not submit the full suite merely because the configuration directory contains it.
 Preserve recursive discovery and grouped directories. Do not move experiments into a new `cases/` layout.
-Use the current CLI documentation for the selected workflow instead of guessing commands from CI service credentials.
+
+For container-based Agent jobs, select the SMP client with `--team-name agent`.
+This client name is separate from a CODEOWNERS team passed with `--involved-team`.
+Other test lanes can use a different client. Read their current workflow before choosing one.
 
 ## Confirm execution scope
 
-Before a new job, show the images, experiments, resources, total planned replicate count, and question it will answer.
-Count every selected experiment, variant, and profiling replicate. The `--replicas` value alone is not the total execution count.
-Verify the selected command's counting semantics and configured profiling counts before calculating the total.
-Explain that retries can increase actual executions beyond the planned count.
+Start with 10 measurement replicates per variant per experiment unless the user requests another count within the limits below.
+A request to run authorizes one submission for the stated scope. An investigation or planning request does not authorize execution.
 
-A request to run an experiment authorizes one matching submission with at most 50 total planned replicates.
-State the scope before submission. Follow any other approval requirements in the user's environment.
-An investigation or planning request does not authorize execution.
+Use `--total-samples 600` for a 10-minute measurement window per replicate. Warmup time is separate.
+SMP currently focuses on 10-minute runs. Longer runs can encounter unexpected issues, so discuss them with SMP before extending the duration.
 
-For more than 50 total planned replicates, explain the larger workload and get explicit approval for that scope.
-Reuse explicit approval of the same scope. Do not split work across jobs to avoid the limit.
-Do not silently reduce measurement or profiling counts to fit it.
+Use 50 measurement replicates per variant per experiment as the soft limit.
+Consider more only when the initial run gives unclear results.
+More replicates can expose uncommon behavior, but they increase run time and compute cost.
+For 51 to 100, explain that tradeoff and get explicit confirmation for the larger run.
 
-For an approved job with more than 100 total planned replicates, set `optimization_goal: none` in every selected experiment's submission copy.
-Explain that this disables comparative analysis. Preserve bounds checks and measurement settings, then verify the final configuration before submission.
-Use a separate copy to preserve tracked experiments and CI policy.
-If the user needs a statistical regression verdict, agree on a smaller run or another plan before submission.
-If the selected workflow cannot apply this setting, explain the limitation and stop.
+The hard limit is 100 measurement replicates per variant per experiment.
+Do not submit above this limit. Direct the developer to `#single-machine-performance` to discuss a larger run.
+Do not split work across jobs to avoid the limit.
+
+Before submission, show the images, experiments, resources, counts, and question the job will answer.
+Report profiling replicates separately, then show the total planned executions across all variants and experiments.
+For example, 10 measurements plus two profiling replicates per variant gives 24 planned executions for a two-variant experiment.
+The measurement limits exclude profiling. Retries can increase actual executions beyond the planned count.
+
+Preserve the configured analysis and bounds policy. Do not reduce measurement or profiling counts silently.
+
+## Submit the selected job type
+
+Replace the shell variables below with values from the verified run plan. Use a new submission metadata path for each job.
+
+### Compare two builds
+
+Use `job submit-regression` with both images and their commit SHAs.
+Resolve the selection manifest first. Add the same `--involved-team` and `--label` inputs to submission when needed.
+Without these inputs, the manifest selects only the `always` bucket.
+
+```bash
+smp --team-name agent job submit-regression \
+  --target-config-dir "$SMP_CONFIG_DIR" \
+  --manifest "$SMP_CONFIG_DIR/selection.yaml" \
+  --baseline-image "$SMP_BASELINE_IMAGE" \
+  --comparison-image "$SMP_COMPARISON_IMAGE" \
+  --baseline-sha "$SMP_BASELINE_SHA" \
+  --comparison-sha "$SMP_COMPARISON_SHA" \
+  --replicas 10 \
+  --total-samples 600 \
+  --submission-metadata "$SMP_SUBMISSION_METADATA"
+```
+
+For an explicit experiment set, the CLI also supports `--experiment-name-allow-filter` instead of `--manifest`.
+This filter matches name prefixes. Verify every match before submission to avoid selecting extra experiments.
+
+### Compare two configurations of one build
+
+Use `job submit-experimental-config-only` with one image and SHA for both variants.
+Express the configuration differences through environment maps in `config_only.baseline` and `config_only.comparison`.
+See the existing [config-only example](../../../test/regression/ebpf/config-only/cases/tcp_rr/config-only-experiment.yaml) for the file format.
+
+Prepare a separate suite with `config.yaml` and `cases/<name>/config-only-experiment.yaml` for each selected case.
+This command does not accept the standard selection manifest. Do not rename or move tracked container experiments to fit it.
+Read [the config-only guide](https://github.com/ddoghq/single-machine-performance/blob/main/docs/experimental-config-only.md) before preparing this suite.
+
+```bash
+smp --team-name agent job submit-experimental-config-only \
+  --target-config-dir "$SMP_CONFIG_ONLY_DIR" \
+  --target-image "$SMP_TARGET_IMAGE" \
+  --target-sha "$SMP_TARGET_SHA" \
+  --replicas 10 \
+  --total-samples 600 \
+  --submission-metadata "$SMP_SUBMISSION_METADATA"
+```
 
 If submission times out, check whether a job exists before retrying to avoid duplicate work.
 Stop after a failed submission and report the error instead of repeating submissions automatically.
