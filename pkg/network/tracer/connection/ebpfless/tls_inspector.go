@@ -164,6 +164,8 @@ func (i *tlsInspector) walk(res *tlsResult, s *tlsStream) {
 			s.finish()
 			return
 		}
+		// the stream starts with TLS records, even if a segment stored early held its first one
+		s.anchored = true
 		length, _ := tlstags.RecordLength(record)
 		if length > len(record) {
 			break

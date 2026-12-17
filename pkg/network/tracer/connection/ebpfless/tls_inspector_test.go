@@ -571,6 +571,30 @@ func TestTLSInspectorHelloBeforePreamble(t *testing.T) {
 	require.False(t, f.inspecting())
 }
 
+// TestTLSInspectorStoredHelloAfterPreambleKeepsTimeout follows a MySQL connection whose ClientHello arrives before the
+// client's SSLRequest, and whose ServerHello comes after the plaintext timeout: the parsed hello ends the plaintext
+// timeout, so the ServerHello's tags land.
+func TestTLSInspectorStoredHelloAfterPreambleKeepsTimeout(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	helloLength, ok := tlstags.RecordLength(client)
+	require.True(t, ok)
+	greeting := append([]byte{0x4a, 0, 0, 0, 0x0a}, "8.0.36\x00"...)
+	sslRequest := []byte{0x20, 0, 0, 1, 0x05, 0xae, 0xff, 0x01}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.send(false, greeting)
+	f.sendAt(true, uint32(len(sslRequest)), client[:helloLength])
+	f.send(true, sslRequest)
+	f.clientSeq += uint32(helloLength)
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+	f.tcp.CleanupExpiredPendingConns(f.nowNs + tlsPlaintextTimeoutNs)
+	require.True(t, f.inspecting(), "a stream whose ClientHello was parsed isn't plaintext-only")
+	f.nowNs += tlsPlaintextTimeoutNs + 1
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.NotZero(t, f.conn.TLSTags.CipherSuite)
+}
+
 // TestTLSInspectorRetransmissionStraddlingStart sends a segment that repeats the end of a plaintext preamble and
 // carries the ClientHello after it: the repeated bytes are trimmed.
 func TestTLSInspectorRetransmissionStraddlingStart(t *testing.T) {
