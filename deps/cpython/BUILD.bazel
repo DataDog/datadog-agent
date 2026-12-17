@@ -9,6 +9,7 @@ exports_files([
     "cxx_extension_test.py",
     "python_test.py",
     "python_test.sh",
+    "pyconfig-aix-ppc64.h",
     "pyconfig-linux-arm64.h",
     "pyconfig-linux-x86_64.h",
     "pyconfig-macos-arm64.h",
