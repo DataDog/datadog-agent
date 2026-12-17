@@ -22,27 +22,15 @@ import (
 )
 
 type fakeWTS struct {
-	sessions     []windows.WTS_SESSION_INFO
+	sessions     []model.WindowsSession
 	enumerateErr error
-	strings      map[uint32]map[uint32]string
 	info         map[uint32]wtsInfo
 	protocols    map[uint32]uint16
 	queryErrors  map[uint32]error
 }
 
-func (f fakeWTS) enumerateSessions() ([]windows.WTS_SESSION_INFO, error) {
+func (f fakeWTS) enumerateSessions() ([]model.WindowsSession, error) {
 	return f.sessions, f.enumerateErr
-}
-
-func (f fakeWTS) queryString(sessionID uint32, infoClass uint32) (string, error) {
-	if err := f.queryErrors[infoClass]; err != nil {
-		return "", err
-	}
-	value, ok := f.strings[sessionID][infoClass]
-	if !ok {
-		return "", errors.New("information unavailable")
-	}
-	return value, nil
 }
 
 func (f fakeWTS) queryInfo(sessionID uint32) (wtsInfo, error) {
@@ -59,9 +47,9 @@ func (f fakeWTS) queryInfo(sessionID uint32) (wtsInfo, error) {
 func TestEnumerateSessions(t *testing.T) {
 	windowsEpoch := int64(116444736000000000)
 	sessions, err := enumerateSessions(fakeWTS{
-		sessions: []windows.WTS_SESSION_INFO{{SessionID: 4, State: windows.WTSActive}, {SessionID: 5, State: windows.WTSDisconnected}},
-		strings: map[uint32]map[uint32]string{
-			4: {wtsUserName: "alice", wtsDomainName: "EXAMPLE", wtsWinStationName: "rdp-tcp#4"},
+		sessions: []model.WindowsSession{
+			{WindowsSessionID: 4, State: "active", User: "alice", Domain: "EXAMPLE", Name: "rdp-tcp#4"},
+			{WindowsSessionID: 5, State: "disconnected"},
 		},
 		protocols: map[uint32]uint16{4: 2, 5: 0},
 		info: map[uint32]wtsInfo{
@@ -95,12 +83,11 @@ func TestEnumerateSessionsReturnsEnumerationError(t *testing.T) {
 }
 
 func TestSessionsThatLogOffDuringEnrichmentAreSkipped(t *testing.T) {
-	for _, state := range []uint32{windows.WTSActive, windows.WTSDisconnected} {
-		for _, infoClass := range []uint32{wtsUserName, wtsDomainName, wtsWinStationName, wtsSessionInfoClass, wtsClientProtocolType} {
-			t.Run(fmt.Sprintf("state=%d/class=%d", state, infoClass), func(t *testing.T) {
+	for _, state := range []string{"active", "disconnected"} {
+		for _, infoClass := range []uint32{wtsSessionInfoClass, wtsClientProtocolType} {
+			t.Run(fmt.Sprintf("state=%s/class=%d", state, infoClass), func(t *testing.T) {
 				sessions, err := enumerateSessions(fakeWTS{
-					sessions:    []windows.WTS_SESSION_INFO{{SessionID: 3, State: state}},
-					strings:     map[uint32]map[uint32]string{3: {wtsUserName: "alice", wtsDomainName: "EXAMPLE", wtsWinStationName: "rdp-tcp#3"}},
+					sessions:    []model.WindowsSession{{WindowsSessionID: 3, State: state, User: "alice", Domain: "EXAMPLE", Name: "rdp-tcp#3"}},
 					info:        map[uint32]wtsInfo{3: {}},
 					protocols:   map[uint32]uint16{3: 2},
 					queryErrors: map[uint32]error{infoClass: fmt.Errorf("session query: %w", windows.ERROR_CTX_WINSTATION_NOT_FOUND)},
@@ -114,7 +101,7 @@ func TestSessionsThatLogOffDuringEnrichmentAreSkipped(t *testing.T) {
 
 func TestDisconnectedSessionQueryFailuresMakeInventoryPartial(t *testing.T) {
 	sessions, err := enumerateSessions(fakeWTS{
-		sessions: []windows.WTS_SESSION_INFO{{SessionID: 3, State: windows.WTSDisconnected}},
+		sessions: []model.WindowsSession{{WindowsSessionID: 3, State: "disconnected"}},
 	})
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
@@ -145,6 +132,39 @@ func TestWTSInfoLayout(t *testing.T) {
 	var info wtsInfo
 	require.Equal(t, uintptr(216), unsafe.Sizeof(info))
 	require.Equal(t, uintptr(176), unsafe.Offsetof(info.ConnectTime))
+}
+
+func TestWTSSessionInfo1Layout(t *testing.T) {
+	var info wtsSessionInfo1
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		require.Equal(t, uintptr(56), unsafe.Sizeof(info))
+		require.Equal(t, uintptr(16), unsafe.Offsetof(info.SessionName))
+	} else {
+		require.Equal(t, uintptr(32), unsafe.Sizeof(info))
+		require.Equal(t, uintptr(12), unsafe.Offsetof(info.SessionName))
+	}
+	require.Equal(t, uintptr(8), unsafe.Offsetof(info.SessionID))
+}
+
+func TestCopySessionInfoOwnsEnumerationStrings(t *testing.T) {
+	name, err := windows.UTF16FromString("RDP-Tcp#4")
+	require.NoError(t, err)
+	user, err := windows.UTF16FromString("André")
+	require.NoError(t, err)
+	domain, err := windows.UTF16FromString("EXAMPLE")
+	require.NoError(t, err)
+	sessions := copySessionInfo([]wtsSessionInfo1{
+		{SessionID: 4, State: windows.WTSActive, SessionName: &name[0], UserName: &user[0], DomainName: &domain[0]},
+		{SessionID: 5, State: windows.WTSDisconnected},
+	})
+	// WTS owns these buffers and releases them as soon as enumeration returns.
+	for _, buffer := range [][]uint16{name, user, domain} {
+		clear(buffer)
+	}
+	require.Equal(t, []model.WindowsSession{
+		{WindowsSessionID: 4, State: "active", Name: "RDP-Tcp#4", User: "André", Domain: "EXAMPLE"},
+		{WindowsSessionID: 5, State: "disconnected"},
+	}, sessions)
 }
 
 func (f fakeWTS) queryProtocol(sessionID uint32) (uint16, error) {

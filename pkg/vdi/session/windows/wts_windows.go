@@ -21,17 +21,29 @@ import (
 )
 
 const (
-	wtsUserName           = 5
-	wtsWinStationName     = 6
-	wtsDomainName         = 7
-	wtsSessionInfoClass   = 24
-	wtsClientProtocolType = 16
+	wtsSessionInfoClass      = 24
+	wtsClientProtocolType    = 16
+	wtsTypeSessionInfoLevel1 = 2
 )
 
 var (
 	wtsapi32                       = windows.NewLazySystemDLL("wtsapi32.dll")
 	procWTSQuerySessionInformation = wtsapi32.NewProc("WTSQuerySessionInformationW")
+	procWTSEnumerateSessionsEx     = wtsapi32.NewProc("WTSEnumerateSessionsExW")
+	procWTSFreeMemoryEx            = wtsapi32.NewProc("WTSFreeMemoryExW")
 )
+
+// wtsSessionInfo1 matches WTS_SESSION_INFO_1W. Its strings belong to the WTS allocation.
+type wtsSessionInfo1 struct {
+	ExecEnvID   uint32
+	State       uint32
+	SessionID   uint32
+	SessionName *uint16
+	HostName    *uint16
+	UserName    *uint16
+	DomainName  *uint16
+	FarmName    *uint16
+}
 
 type wtsInfo struct {
 	State              uint32
@@ -53,8 +65,7 @@ type wtsInfo struct {
 }
 
 type wtsAPI interface {
-	enumerateSessions() ([]windows.WTS_SESSION_INFO, error)
-	queryString(sessionID uint32, infoClass uint32) (string, error)
+	enumerateSessions() ([]vdimodel.WindowsSession, error)
 	queryProtocol(sessionID uint32) (uint16, error)
 	queryInfo(sessionID uint32) (wtsInfo, error)
 }
@@ -73,25 +84,13 @@ func enumerateSessions(api wtsAPI) ([]vdimodel.WindowsSession, error) {
 	}
 
 	sessions := make([]vdimodel.WindowsSession, 0, len(raw))
-	for _, item := range raw {
-		// Listener and system sessions do not always expose user details. Keep
-		// the session in the inventory when an optional query fails.
-		user, userErr := api.queryString(item.SessionID, wtsUserName)
-		domain, domainErr := api.queryString(item.SessionID, wtsDomainName)
-		name, nameErr := api.queryString(item.SessionID, wtsWinStationName)
-		info, infoErr := api.queryInfo(item.SessionID)
-		protocol, protocolErr := api.queryProtocol(item.SessionID)
+	for _, session := range raw {
+		info, infoErr := api.queryInfo(session.WindowsSessionID)
+		protocol, protocolErr := api.queryProtocol(session.WindowsSessionID)
 		// A logoff between enumeration and enrichment is normal. Other query
 		// failures must retain the session so eligibility can remain partial.
-		if errors.Is(errors.Join(userErr, domainErr, nameErr, infoErr, protocolErr), windows.ERROR_CTX_WINSTATION_NOT_FOUND) {
+		if errors.Is(errors.Join(infoErr, protocolErr), windows.ERROR_CTX_WINSTATION_NOT_FOUND) {
 			continue
-		}
-		session := vdimodel.WindowsSession{
-			Name:             name,
-			WindowsSessionID: item.SessionID,
-			User:             user,
-			Domain:           domain,
-			State:            stateName(item.State),
 		}
 		if infoErr == nil {
 			session.LogonAt = windowsTimestamp(info.LogonTime)
@@ -112,51 +111,51 @@ func enumerateSessions(api wtsAPI) ([]vdimodel.WindowsSession, error) {
 	return sessions, nil
 }
 
-func (nativeWTS) enumerateSessions() ([]windows.WTS_SESSION_INFO, error) {
-	var buffer *windows.WTS_SESSION_INFO
+func (nativeWTS) enumerateSessions() (sessions []vdimodel.WindowsSession, err error) {
+	var buffer *wtsSessionInfo1
 	var count uint32
-	if err := windows.WTSEnumerateSessions(0, 0, 1, &buffer, &count); err != nil {
-		return nil, fmt.Errorf("WTSEnumerateSessionsW failed: %w", err)
+	level := uint32(1)
+	success, _, callErr := procWTSEnumerateSessionsEx.Call(
+		0,
+		uintptr(unsafe.Pointer(&level)),
+		0,
+		uintptr(unsafe.Pointer(&buffer)),
+		uintptr(unsafe.Pointer(&count)),
+	)
+	if success == 0 {
+		return nil, fmt.Errorf("WTSEnumerateSessionsExW failed: %w", normalizeCallError(callErr))
 	}
 	if buffer != nil {
-		defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buffer)))
+		defer func() {
+			success, _, callErr := procWTSFreeMemoryEx.Call(wtsTypeSessionInfoLevel1, uintptr(unsafe.Pointer(buffer)), uintptr(count))
+			if success == 0 {
+				sessions = nil
+				err = fmt.Errorf("WTSFreeMemoryExW failed: %w", normalizeCallError(callErr))
+			}
+		}()
 	}
 	if count == 0 {
 		return nil, nil
 	}
 	if buffer == nil {
-		return nil, errors.New("WTSEnumerateSessionsW returned an empty response")
+		return nil, errors.New("WTSEnumerateSessionsExW returned an empty response")
 	}
-	sessions := make([]windows.WTS_SESSION_INFO, count)
-	for i, session := range unsafe.Slice(buffer, count) {
-		// The station-name pointer belongs to the WTS allocation. Only retain
-		// ID and state; the name is queried separately while enriching sessions.
-		sessions[i] = windows.WTS_SESSION_INFO{SessionID: session.SessionID, State: session.State}
-	}
-	return sessions, nil
+	return copySessionInfo(unsafe.Slice(buffer, count)), nil
 }
 
-func (nativeWTS) queryString(sessionID uint32, infoClass uint32) (string, error) {
-	var buffer *uint16
-	var bytesReturned uint32
-	success, _, callErr := procWTSQuerySessionInformation.Call(
-		0,
-		uintptr(sessionID),
-		uintptr(infoClass),
-		uintptr(unsafe.Pointer(&buffer)),
-		uintptr(unsafe.Pointer(&bytesReturned)),
-	)
-	if success == 0 {
-		return "", normalizeCallError(callErr)
+func copySessionInfo(raw []wtsSessionInfo1) []vdimodel.WindowsSession {
+	sessions := make([]vdimodel.WindowsSession, len(raw))
+	for i, session := range raw {
+		// Copy all strings before WTSFreeMemoryExW releases the enumeration.
+		sessions[i] = vdimodel.WindowsSession{
+			WindowsSessionID: session.SessionID,
+			State:            stateName(session.State),
+			Name:             windows.UTF16PtrToString(session.SessionName),
+			User:             windows.UTF16PtrToString(session.UserName),
+			Domain:           windows.UTF16PtrToString(session.DomainName),
+		}
 	}
-	if buffer == nil {
-		return "", nil
-	}
-	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(buffer)))
-	if bytesReturned < 2 {
-		return "", nil
-	}
-	return windows.UTF16PtrToString(buffer), nil
+	return sessions
 }
 
 func (nativeWTS) queryInfo(sessionID uint32) (wtsInfo, error) {
