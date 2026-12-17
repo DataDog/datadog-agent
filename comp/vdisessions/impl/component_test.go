@@ -243,6 +243,7 @@ func (l recoveryLog) EvtQuery(session evtapi.EventSessionHandle, channel, query 
 	return l.API.EvtQuery(session, channel, query, flags)
 }
 
+//revive:disable-next-line:var-naming Name is intended to match the Windows API name
 func (l recoveryLog) EvtRenderEventXml(handle evtapi.EventRecordHandle) ([]uint16, error) {
 	raw, err := l.API.EvtRenderEventXml(handle)
 	if err != nil || l.stamp == "" {

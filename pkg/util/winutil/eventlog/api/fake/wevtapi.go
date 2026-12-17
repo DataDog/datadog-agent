@@ -259,9 +259,9 @@ func (api *API) EvtClose(h windows.Handle) {
 		return
 	}
 	// is handle an event?
-	event, err := api.getEventRecordByHandle(evtapi.EventRecordHandle(h))
+	_, err = api.getEventRecordByHandle(evtapi.EventRecordHandle(h))
 	if err == nil {
-		api.deleteEventRecord(event.handle)
+		api.deleteEventRecord(evtapi.EventRecordHandle(h))
 		return
 	}
 	// TODO
