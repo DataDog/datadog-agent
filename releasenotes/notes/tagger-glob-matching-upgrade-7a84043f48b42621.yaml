@@ -1,0 +1,35 @@
+---
+upgrade:
+  - |
+    **Wildcard mappings can add or remove tags after upgrading the Agent.**
+    Review keys containing ``*`` in your Kubernetes label and annotation
+    mappings and in your container label, environment variable, and image
+    annotation mappings. These patterns are matched against metadata keys.
+    Exact keys continue to match as before.
+
+    For example, with ``"example.com/app*app": application`` under
+    ``kubernetes_pod_labels_as_tags``, a Pod labeled
+    ``example.com/app: frontend`` previously got the tag
+    ``application:frontend``. After upgrading, the wildcard rule no longer
+    matches that label. The literal text on either side of ``*`` must now
+    match separate characters in the label key. The ``*`` can still match
+    zero characters.
+
+    To keep ``application:frontend``, add the exact label key to
+    ``datadog.yaml`` before upgrading. Keep the wildcard entry if you also
+    want tags from keys such as ``example.com/app-frontend-app``.
+
+    .. code-block:: yaml
+
+       kubernetes_pod_labels_as_tags:
+         "example.com/app": application
+         "example.com/app*app": application
+
+    Rules with brace alternatives can also start matching additional keys.
+    For example, ``{*.example.com,example.com}/*prod*`` now matches
+    ``global.example.com/is-production``. Compare the output of
+    ``agent tagger-list`` for a representative workload before and after
+    upgrading. If a wildcard adds unwanted tags, replace it with explicit
+    entries for the keys you want to tag. If the Agent logs
+    ``Failed to compile glob``, correct the reported pattern. For example,
+    remove an unintended trailing backslash.
