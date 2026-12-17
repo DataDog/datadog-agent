@@ -384,11 +384,11 @@ func NewConfigComponent(ctx context.Context, ddCfg string, uris []string) (confi
 		pkgconfig.Set("proxy.https", ddc.ClientConfig.ProxyURL, pkgconfigmodel.SourceLocalConfigProcess)
 	}
 
-	// Always load proxy env vars (DD_PROXY_HTTP, DD_PROXY_HTTPS, DD_PROXY_NO_PROXY,
-	// HTTP_PROXY, HTTPS_PROXY, NO_PROXY) regardless of whether --core-config was provided.
-	// Without this, LoadDatadog is never called when no core config is given, and proxy
-	// env vars are silently ignored.
-	pkgconfigsetup.LoadProxyFromEnv(pkgconfig)
+	// LoadDatadog already loaded the proxy env vars, and a second pass would append the cloud metadata hosts to
+	// proxy.no_proxy again.
+	if len(ddCfg) == 0 {
+		pkgconfigsetup.LoadProxyFromEnv(pkgconfig)
+	}
 
 	return pkgconfig, nil
 }
