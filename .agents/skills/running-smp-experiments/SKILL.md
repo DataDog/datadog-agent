@@ -97,6 +97,11 @@ Preserve the configured analysis and bounds policy. Do not reduce measurement or
 
 Replace the shell variables below with values from the verified run plan. Use a new submission metadata path for each job.
 
+For manual submissions, set `SMP_AUTHOR` to the human submitter's lowercase Datadog username.
+Read `.name` from `ddtool auth whoami --format json`.
+If the command is unavailable, fails, or identifies a shared or service account, ask for the human's Datadog username.
+Set `purpose=agent_manual`, and show both tag values in the run plan.
+
 ### Compare two builds
 
 Use `job submit-regression` with both images and their commit SHAs.
@@ -113,6 +118,7 @@ smp --team-name agent job submit-regression \
   --comparison-sha "$SMP_COMPARISON_SHA" \
   --replicas 10 \
   --total-samples 600 \
+  --tags "author=${SMP_AUTHOR},purpose=agent_manual" \
   --submission-metadata "$SMP_SUBMISSION_METADATA"
 ```
 
@@ -136,6 +142,7 @@ smp --team-name agent job submit-experimental-config-only \
   --target-sha "$SMP_TARGET_SHA" \
   --replicas 10 \
   --total-samples 600 \
+  --tags "author=${SMP_AUTHOR},purpose=agent_manual" \
   --submission-metadata "$SMP_SUBMISSION_METADATA"
 ```
 
