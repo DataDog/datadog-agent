@@ -84,6 +84,7 @@ func MokkaAnswers(p *Platform) *Platform {
 		}
 		gpu.NVLinkCount = OK(active)
 	}
+	pciNotSupported := mokkaPCIP2PNotSupported(p)
 	for from := range out.GPUs {
 		for to := range out.GPUs {
 			if from == to {
@@ -95,6 +96,10 @@ func MokkaAnswers(p *Platform) *Platform {
 			}
 			pair := Pair{P2P: map[nvml.GpuP2PCapsIndex]Answer[nvml.GpuP2PStatus]{}}
 			for _, capability := range P2PCapabilities {
+				if capability == nvml.P2P_CAPS_INDEX_PCI && pciNotSupported {
+					pair.P2P[capability] = OK(nvml.P2P_STATUS_NOT_SUPPORTED)
+					continue
+				}
 				pair.P2P[capability] = OK(status)
 			}
 			out.Pairs[PairKey{From: from, To: to}] = pair
