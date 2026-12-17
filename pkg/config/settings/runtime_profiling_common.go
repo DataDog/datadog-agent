@@ -48,11 +48,10 @@ func applyMutexProfileFraction(cfg model.Reader, key string) {
 	}
 }
 
-// applyBlockProfileRate sets the block profile rate to key's config value.
+// applyBlockProfileRate sets the block profile rate to key's config value. It's applied unconditionally: the runtime's
+// rate can't be read back, and the profiler sets it without updating the cached one.
 func applyBlockProfileRate(cfg model.Reader, key string) {
-	if rate := cfg.GetInt(key); rate != profiling.GetBlockProfileRate() {
-		profiling.SetBlockProfileRate(rate)
-	}
+	profiling.SetBlockProfileRate(cfg.GetInt(key))
 }
 
 func checkProfilingNeedsRestart(old, new int) error {
