@@ -643,7 +643,7 @@ func (r *Runner) Run(ctx context.Context, node syntax.Node) (retErr error) {
 	span, ctx := startTelemetrySpan(ctx, "run")
 	span.SetTag("rshell.version", version.Version)
 	span.SetTag("rshell.run.invoked_via_cli", r.invokedViaCLI)
-	if !r.disableDetailedTelemetry {
+	if !r.disableDetailedTelemetry && span != droppedTelemetrySpan { // dropped spans record no tags
 		span.SetTag("rshell.run.command", truncateTelemetryTag(scrubCommandText(r.commandText), maxRunCommandTagBytes))
 		r.setRunOptionTags(span)
 	}

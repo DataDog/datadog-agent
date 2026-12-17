@@ -67,6 +67,7 @@ var interpAllowedSymbols = []string{
 	"regexp.MustCompile",          // 🟢 compiles a regular expression, panicking on invalid syntax; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking). Used by the telemetry command-text scrubber (command_scrub.go) to redact secret-shaped substrings before they reach a telemetry tag.
 	"regexp.Regexp",               // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
 	"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
+	"slices.ContainsFunc",         // 🟢 reports whether a slice element satisfies a predicate; pure function, no I/O.
 	"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 	"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
 	"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
@@ -82,6 +83,7 @@ var interpAllowedSymbols = []string{
 	"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 	"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 	"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
+	"strings.ToLower",             // 🟢 converts string to lowercase; pure function, no I/O.
 	"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
 	"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
 	"sync.Once",                   // 🟢 ensures a function runs exactly once; concurrency primitive, no I/O.
@@ -94,6 +96,7 @@ var interpAllowedSymbols = []string{
 	"time.Time",                   // 🟢 time value type; pure data, no side effects.
 	"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 	"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
+	"unicode/utf8.RuneSelf",       // 🟢 bytes below it are ASCII; constant, no I/O.
 	"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
 
 	// --- github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry --- (lightweight span tracer used by the Agent Installer)
@@ -232,6 +235,7 @@ var interpPerModeSymbols = map[string][]string{
 		"regexp.MustCompile",          // 🟢 compiles a regular expression, panicking on invalid syntax; pure function, no I/O. Uses RE2 engine (linear-time, no backtracking). Used by the telemetry command-text scrubber (command_scrub.go) to redact secret-shaped substrings before they reach a telemetry tag.
 		"regexp.Regexp",               // 🟢 compiled regular expression type; no I/O side effects. All matching methods are linear-time (RE2).
 		"runtime.GOOS",                // 🟢 current OS name constant; pure constant, no I/O.
+		"slices.ContainsFunc",         // 🟢 reports whether a slice element satisfies a predicate; pure function, no I/O.
 		"sort.Strings",                // 🟢 sorts exact systemd grant selectors deterministically in memory; no I/O.
 		"strconv.Itoa",                // 🟢 int-to-string conversion; pure function, no I/O.
 		"strconv.ParseInt",            // 🟢 parses brace sequence endpoints to bound their length; pure function, no I/O.
@@ -247,6 +251,7 @@ var interpPerModeSymbols = map[string][]string{
 		"strings.Join",                // 🟢 joins string slices; pure function, no I/O.
 		"strings.Split",               // 🟢 splits a string by separator; pure function, no I/O.
 		"strings.ToUpper",             // 🟢 converts string to uppercase; pure function, no I/O.
+		"strings.ToLower",             // 🟢 converts string to lowercase; pure function, no I/O.
 		"strings.TrimLeft",            // 🟢 trims leading characters; pure function, no I/O.
 		"sync.Mutex",                  // 🟢 mutual exclusion lock; concurrency primitive, no I/O.
 		"sync.Once",                   // 🟢 ensures a function runs exactly once; concurrency primitive, no I/O.
@@ -259,6 +264,7 @@ var interpPerModeSymbols = map[string][]string{
 		"time.Time",                   // 🟢 time value type; pure data, no side effects.
 		"unicode.IsControl",           // 🟢 reports whether a rune is a Unicode control character; pure function, no I/O.
 		"unicode.IsSpace",             // 🟢 reports whether a rune is a Unicode whitespace character; pure function, no I/O.
+		"unicode/utf8.RuneSelf",       // 🟢 bytes below it are ASCII; constant, no I/O.
 		"unicode/utf8.ValidString",    // 🟢 validates configured exact systemd selectors; pure string inspection.
 
 		// --- github.com/DataDog/datadog-agent/pkg/fleet/installer/telemetry ---

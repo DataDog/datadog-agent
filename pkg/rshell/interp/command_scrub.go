@@ -5,7 +5,12 @@
 
 package interp
 
-import "regexp"
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
 
 // scrubReplacement is the fixed placeholder substituted for a redacted value.
 // It matches the convention already used by the Datadog Agent's process
@@ -17,6 +22,9 @@ const scrubReplacement = "********"
 // sensitive. Matching is substring-based (not whole-word) so that compound
 // identifiers such as AWS_SECRET_ACCESS_KEY or DB_PASSWORD are still caught.
 const sensitiveKeyWords = `(?:pass(?:word)?|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|credential|private[_-]?key|privatekey|client[_-]?secret|session[_-]?id|sessionid)`
+
+// sensitiveKeyLiterals are lowercase literals of which every sensitiveKeyWords match contains one.
+var sensitiveKeyLiterals = []string{"pass", "pwd", "secret", "token", "api", "access", "credential", "private", "session"}
 
 // valueAlt matches the value half of a key/value pair: a double-quoted
 // string, a single-quoted string, or a bare token. The bare alternative
@@ -96,13 +104,44 @@ func redactQuotedValue(re *regexp.Regexp, text string) string {
 // glued `-pSECRET`, or secrets embedded in file contents the command
 // references). Operators whose commands are too sensitive for any residual
 // risk should use [DisableDetailedTelemetry] instead.
+//
+// A pass is skipped when text lacks a literal its regex requires, as regexes scan far slower than
+// substring searches. The output is unchanged: passes only replace values with scrubReplacement, so
+// they never add such a literal for the following passes.
 func scrubCommandText(text string) string {
-	text = reURLCreds.ReplaceAllString(text, "${1}:"+scrubReplacement+"@")
-	text = reBasicAuthFlag.ReplaceAllString(text, "${1}"+scrubReplacement)
-	text = reAuthHeader.ReplaceAllString(text, "${1}"+scrubReplacement)
-	text = redactQuotedValue(reKeyEquals, text)
-	text = redactQuotedValue(reFlagSpace, text)
-	text = reAWSAccessKey.ReplaceAllString(text, scrubReplacement)
-	text = reJWT.ReplaceAllString(text, scrubReplacement)
+	lower, isASCII := lowerASCII(text)
+	mayMatchFold := func(literals ...string) bool {
+		// Case-insensitive regexes also fold some non-ASCII runes onto ASCII letters, e.g. U+017F onto s.
+		return !isASCII || slices.ContainsFunc(literals, func(literal string) bool { return strings.Contains(lower, literal) })
+	}
+	if strings.Contains(text, "://") {
+		text = reURLCreds.ReplaceAllString(text, "${1}:"+scrubReplacement+"@")
+	}
+	if strings.Contains(text, "-u") {
+		text = reBasicAuthFlag.ReplaceAllString(text, "${1}"+scrubReplacement)
+	}
+	if mayMatchFold("authorization") {
+		text = reAuthHeader.ReplaceAllString(text, "${1}"+scrubReplacement)
+	}
+	if mayMatchFold(sensitiveKeyLiterals...) {
+		text = redactQuotedValue(reKeyEquals, text)
+		text = redactQuotedValue(reFlagSpace, text)
+	}
+	if strings.Contains(text, "AKIA") {
+		text = reAWSAccessKey.ReplaceAllString(text, scrubReplacement)
+	}
+	if strings.Contains(text, ".") {
+		text = reJWT.ReplaceAllString(text, scrubReplacement)
+	}
 	return text
+}
+
+// lowerASCII returns text in lowercase and true if it is ASCII, or false otherwise.
+func lowerASCII(text string) (string, bool) {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			return "", false
+		}
+	}
+	return strings.ToLower(text), true
 }
