@@ -70,6 +70,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/netns"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/rules/bundled"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/eval"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/containerutils"
@@ -183,7 +184,6 @@ type EBPFProbe struct {
 	useRingBuffers        bool
 	useMmapableMaps       bool
 	useSyscallTaskStorage bool
-	tcxUnsupported        bool
 	cgroup2MountPath      string
 
 	// On demand1
@@ -461,9 +461,7 @@ func (p *EBPFProbe) sanityChecks() error {
 		p.config.Probe.NetworkFlowMonitorEnabled = false
 	}
 
-	p.tcxUnsupported = selectTCAttachMode(p.config.Probe, p.kernelVersion.HasTCX)
-	if p.tcxUnsupported {
-		// VerifyEnvironment warns when TCX is requested explicitly
+	if tcxUnsupported := selectTCAttachMode(p.config.Probe, p.kernelVersion.HasTCX); tcxUnsupported {
 		seclog.Infof("TCX isn't supported on this kernel, the network classifiers of CWS are attached as legacy tc filters")
 	}
 
@@ -586,11 +584,6 @@ func (p *EBPFProbe) VerifyEnvironment() *multierror.Error {
 				}
 			}
 		}
-	}
-
-	// once TCX is the default, kernels without it shouldn't all warn
-	if p.tcxUnsupported && p.config.Probe.NetworkTCXConfigured {
-		err = multierror.Append(err, errors.New("event_monitoring_config.network.tcx.enabled is set but this kernel doesn't support TCX, the network classifiers are attached as legacy tc filters"))
 	}
 
 	return err
@@ -1096,10 +1089,19 @@ func (p *EBPFProbe) resetRawPacketDropStats() error {
 	return nil
 }
 
+// playSnapshot runs replay, which records the processes of the snapshot, then
+// lets sbomResolver, if any, send its reports, which carry their usage.
+func playSnapshot(replay func(), sbomResolver *sbom.Resolver) {
+	replay()
+	if sbomResolver != nil {
+		sbomResolver.SnapshotPlayed()
+	}
+}
+
 // Start the probe
 func (p *EBPFProbe) Start() error {
 	// Apply rules to the already stored data before starting the event stream to avoid concurrency issues
-	p.replayEvents(true)
+	playSnapshot(func() { p.replayEvents(true) }, p.Resolvers.SBOMResolver)
 
 	if p.config.RuntimeSecurity.IsSysctlSnapshotEnabled() {
 		// start sysctl snapshot loop
@@ -2402,6 +2404,8 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 			return false
 		}
 
+		p.Resolvers.DentryResolver.DelCacheEntriesForMountID(event.MountReleased.MountID)
+
 		// Delete new mount point from cache
 		if err = p.Resolvers.MountResolver.Delete(event.MountReleased.MountID, event.MountReleased.MountIDUnique); err != nil {
 			seclog.Tracef("failed to delete mount point %d from cache: %s", event.MountReleased.MountID, err)
@@ -3080,12 +3084,14 @@ func (p *EBPFProbe) handleNewMount(ev *model.Event, m *model.Mount) error {
 		// Moved mounts resolve their mount point in InsertMoved
 		if ev.GetEventType() != model.FileMoveMountEventType && ev.GetEventType() != model.PivotRootEventType {
 			if err := p.Resolvers.PathResolver.SetMountPoint(ev, m); err != nil {
+				_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 				return fmt.Errorf("failed to set mount point: %w", err)
 			}
 		}
 
 		// Resolve root
 		if err := p.Resolvers.PathResolver.SetMountRoot(ev, m); err != nil {
+			_ = p.Resolvers.MountResolver.Delete(m.MountID, 0)
 			return fmt.Errorf("failed to set mount root: %w", err)
 		}
 	}
@@ -3952,9 +3958,12 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	if err != nil {
 		return nil, err
 	}
+	if p.Resolvers.SBOMResolver != nil {
+		p.Resolvers.SBOMResolver.AwaitSnapshot()
+	}
 
 	// Create the process killer with the CGroupResolver for container scope support
-	pkos := NewProcessKillerOS(func(sig, pid uint32) error {
+	pkos := NewProcessKillerOS(func(pid, sig uint32) error {
 		if p.supportsBPFSendSignal {
 			err := p.killListMap.Put(uint32(pid), uint32(sig))
 			if err != nil {

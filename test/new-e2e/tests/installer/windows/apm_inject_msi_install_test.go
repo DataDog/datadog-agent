@@ -37,8 +37,8 @@ func TestAgentMSIInstallsAPMInject(t *testing.T) {
 }
 
 func (s *testAgentMSIInstallsAPMInject) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallFromMSI tests the Agent MSI can install the APM inject package with host instrumentation

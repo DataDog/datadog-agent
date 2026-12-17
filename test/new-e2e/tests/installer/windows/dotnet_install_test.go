@@ -12,7 +12,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	unixinstaller "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/unix"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
 
 	"testing"
@@ -42,8 +42,8 @@ func (s *testDotnetLibraryInstallSuite) BeforeTest(suiteName, testName string) {
 }
 
 func (s *testDotnetLibraryInstallSuite) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseIISSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestInstallUninstallDotnetLibraryPackage tests installing and uninstalling the Datadog APM Library for .NET using the Datadog installer.
@@ -179,19 +179,13 @@ func (s *testDotnetLibraryInstallSuite) TestRemoveCorruptedPackageFails() {
 
 func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibrary() {
 	// TODO remove override once image is published in prod
-	output, err := s.Installer().InstallPackage("datadog-apm-library-dotnet",
-		unixinstaller.WithVersion("3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1"),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: "3.19.0-pipeline.67351320.beta.sha-c05ddfb1-1", Registry: packages.BetaRegistry})
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }
 
 func (s *testDotnetLibraryInstallSuite) installDotnetAPMLibraryWithVersion(version string) {
 	// TODO remove override once image is published in prod
-	output, err := s.Installer().InstallPackage("datadog-apm-library-dotnet",
-		unixinstaller.WithVersion(version),
-		unixinstaller.WithRegistry("install.datad0g.com"),
-	)
+	output, err := s.Installer().InstallPackage(packages.Package{Image: "apm-library-dotnet-package", Version: version, Registry: packages.BetaRegistry})
 	s.Require().NoErrorf(err, "failed to install the dotnet library package: %s", output)
 }
 

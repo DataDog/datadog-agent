@@ -1,12 +1,10 @@
 import getpass
 import importlib
-import re
 import shutil
 from pathlib import Path
 
 from invoke.context import Context
 
-from tasks.libs.build.bazel import bazel
 from tasks.libs.common.status import Status
 from tasks.libs.common.utils import get_repo_root, is_installed
 from tasks.libs.types.arch import Arch
@@ -20,7 +18,6 @@ from .utils import check_directories
 
 def get_requirements() -> list[Requirement]:
     return [
-        Pulumi(),
         TestInfraDefinitionsRepo(),
         DDA(),
         PythonDependencies(),
@@ -30,35 +27,6 @@ def get_requirements() -> list[Requirement]:
         Docker(),
         AWSConfig(),
     ]
-
-
-class Pulumi(Requirement):
-    def _check_user_logged_in(self, ctx: Context) -> RequirementState:
-        try:
-            pulumi_about = bazel("run", "@pulumi", "about", capture_output=True)
-        except SystemExit:
-            return RequirementState(Status.FAIL, "pulumi is not installed correctly.")
-
-        match = re.search(r"^User +(.*)", pulumi_about, re.MULTILINE)
-        if match is not None and match.group(1) != "Unknown":
-            return RequirementState(Status.OK, "pulumi is installed and logged in.")
-
-        return RequirementState(Status.FAIL, "pulumi is not logged in.")
-
-    def check(self, ctx: Context, fix: bool) -> RequirementState:
-        login_state = self._check_user_logged_in(ctx)
-        if login_state.state != Status.OK:
-            if not fix:
-                return login_state
-
-            try:
-                bazel("run", "@pulumi", "--", "login", "--local")
-            except SystemExit as e:
-                return RequirementState(Status.FAIL, f"pulumi login command failed: {e}")
-
-            login_state = self._check_user_logged_in(ctx)
-
-        return login_state
 
 
 class TestInfraDefinitionsRepo(Requirement):

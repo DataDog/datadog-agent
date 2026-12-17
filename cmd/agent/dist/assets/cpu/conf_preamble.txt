@@ -1,0 +1,5 @@
+## This file is overwritten upon Agent upgrade.
+## To make modifications to the check configuration, copy this file
+## to `cpu.yaml` and make your changes on that file.
+##
+## The Cpu check only supports one configured instance.

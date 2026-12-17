@@ -1,0 +1,5 @@
+filegroup(
+    name = "staging_leader",
+    srcs = glob(["*"]),
+    visibility = ["//pkg/procmgr/rust/tests/fixtures:__pkg__"],
+)

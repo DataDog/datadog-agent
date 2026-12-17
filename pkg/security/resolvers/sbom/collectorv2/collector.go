@@ -89,6 +89,12 @@ func isDoc(path string) bool {
 // databases lists the files the scanners read packages from.
 var databases = append(append([]string{statusPath, statusDPath, apkInstalledPath}, rpmdbPaths...), rpmdbWALs...)
 
+// Databases returns the paths, under a root, of the files the scanners read
+// packages from. Callers must not modify the result.
+func Databases() []string {
+	return databases
+}
+
 // Fingerprint digests the size and modification time of the package databases in
 // root, which every package change updates. It returns "" for a root it cannot open.
 func (s *OSScanner) Fingerprint(root string) string {

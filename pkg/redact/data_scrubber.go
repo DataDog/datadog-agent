@@ -33,6 +33,7 @@ var (
 		"access_token", "auth_token",
 		"api_key", "apikey", "pwd",
 		"secret", "credentials", "stripetoken",
+		"access_key", "private_key",
 		// SNMP credentials\
 		"community_string", "authkey", "auth_key", "privkey", "priv_key", "authentication_key", "privacy_key"}
 
@@ -88,6 +89,14 @@ func (ds *DataScrubber) ContainsSensitiveWord(s string) bool {
 		}
 	}
 	return false
+}
+
+// IsSensitiveEnvVarName returns true if the value of the environment variable
+// with the given name should be redacted. On top of the sensitive words, it
+// matches names such as TOKEN or GITHUB_TOKEN but not MAX_TOKENS.
+func (ds *DataScrubber) IsSensitiveEnvVarName(name string) bool {
+	lowerName := strings.ToLower(name)
+	return ds.ContainsSensitiveWord(name) || lowerName == "token" || strings.HasSuffix(lowerName, "_token")
 }
 
 // ScrubAnnotationValue obfuscate sensitive information from an annotation

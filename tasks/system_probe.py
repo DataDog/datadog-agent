@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import glob
-import itertools
 import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import string
 import sys
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 from subprocess import check_output
 
@@ -21,6 +22,7 @@ from invoke.tasks import task
 from tasks.bazel import bazel_build_with_bindir
 from tasks.build_tags import UNIT_TEST_TAGS, get_default_build_tags
 from tasks.flavor import FipsBackend
+from tasks.gotest import _minimize_bazel_patterns, _target_to_bazel_pattern
 from tasks.libs.build.bazel import bazel, build_binary_with_bazel
 from tasks.libs.build.ninja import NinjaWriter
 from tasks.libs.common.color import color_message
@@ -31,6 +33,7 @@ from tasks.libs.common.utils import (
     get_build_flags,
     get_common_test_args,
     get_embedded_path,
+    get_repo_root,
     join_command,
     parse_kernel_version,
 )
@@ -41,6 +44,7 @@ BIN_DIR = os.path.join(".", "bin", "system-probe")
 BIN_PATH = os.path.join(BIN_DIR, bin_name("system-probe"))
 
 BAZEL_TARGET = "//cmd/system-probe:system-probe"
+MACOS_TESTS_TARGET = "//cmd/system-probe:macos_tests"
 
 BPF_TAG = "bpf"
 BUNDLE_TAG = "ebpf_bindata"
@@ -185,7 +189,7 @@ def build(
     """
     Build the system-probe
     """
-    if not is_macos:
+    if not is_macos and not (is_windows and enable_bazel):
         build_object_files(ctx, fips_backend=fips_backend)
 
     build_sysprobe_binary(
@@ -244,13 +248,15 @@ def build_sysprobe_binary(
             raise NotImplementedError("--enable-bazel does not support --no-glibc.")
         if arch_obj.is_cross_compiling():
             raise NotImplementedError("--enable-bazel does not support cross-compilation.")
-        if is_windows:
-            raise NotImplementedError("--enable-bazel does not support Windows yet (no PDB output).")
 
         bazel_args = [f"--//:install_dir={install_path}"] if install_path else []
         # abspath so a bare filename (e.g. --binary=system-probe) has a directory to create.
         build_binary_with_bazel(
-            BAZEL_TARGET, args=bazel_args, bin_path=os.path.abspath(binary), fips_backend=fips_backend
+            BAZEL_TARGET,
+            args=bazel_args,
+            bin_path=os.path.abspath(binary),
+            fips_backend=fips_backend,
+            require_pdb=is_windows,
         )
         return
 
@@ -327,10 +333,141 @@ def get_sysprobe_test_buildtags(is_windows, bundle_ebpf):
     return build_tags
 
 
-@task
+_GO_DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+_GO_TEST_BINARY_FLAGS = frozenset(
+    {
+        "bench",
+        "benchmem",
+        "benchtime",
+        "blockprofile",
+        "blockprofilerate",
+        "count",
+        "coverprofile",
+        "cpu",
+        "cpuprofile",
+        "failfast",
+        "fullpath",
+        "fuzz",
+        "fuzzminimizetime",
+        "fuzztime",
+        "list",
+        "memprofile",
+        "memprofilerate",
+        "mutexprofile",
+        "mutexprofilefraction",
+        "outputdir",
+        "paniconexit0",
+        "parallel",
+        "run",
+        "short",
+        "shuffle",
+        "skip",
+        "timeout",
+        "trace",
+        "v",
+    }
+)
+
+
+def _go_duration_seconds(value: str) -> int:
+    match = _GO_DURATION_RE.match(value.strip())
+    if not match or not any(match.groups()):
+        raise Exit(code=1, message=f"Invalid --timeout value {value!r}: expected Go duration like '5m' or '1h30m'")
+    hours, minutes, seconds = (int(group) if group else 0 for group in match.groups())
+    total = hours * 3600 + minutes * 60 + seconds
+    if total <= 0:
+        raise Exit(code=1, message=f"Invalid --timeout value {value!r}: duration must be greater than zero")
+    return total
+
+
+def _test_binary_flags(extra_arguments: str) -> list[str]:
+    """Rewrite `go test` testing flags into compiled test-binary `-test.<flag>` form."""
+    if not extra_arguments:
+        return []
+    flags: list[str] = []
+    for token in shlex.split(extra_arguments):
+        if token.startswith("--test."):
+            flags.append(token[1:])
+            continue
+        if token.startswith("-test."):
+            flags.append(token)
+            continue
+        if token.startswith("-"):
+            name, sep, value = token.lstrip("-").partition("=")
+            if name in _GO_TEST_BINARY_FLAGS:
+                flags.append(f"-test.{name}{sep}{value}")
+                continue
+        flags.append(token)
+    return flags
+
+
+def _test_macos(
+    packages: str | None,
+    bundle_ebpf: bool,
+    output_path: str | None,
+    run: str | None,
+    failfast: bool,
+    timeout: str | None,
+    extra_arguments: str,
+    bazel_args: str,
+    functional: bool,
+) -> None:
+    if output_path:
+        raise Exit(
+            code=1,
+            message="--output-path is not supported on macOS; use `bazel build` to build test binaries",
+        )
+    if bundle_ebpf:
+        raise Exit(code=1, message="--bundle-ebpf is Linux-only and not supported on macOS")
+
+    bazel_flags = ["--test_output=errors"]
+    if packages is None:
+        targets = [MACOS_TESTS_TARGET, BAZEL_TARGET]
+    else:
+        pkg_list = packages.split()
+        if not pkg_list:
+            raise Exit(code=1, message="--packages cannot be empty")
+        bazel_flags.append("--build_tests_only")
+        targets = _minimize_bazel_patterns([_target_to_bazel_pattern(p, recursive=False) for p in pkg_list])
+
+    if run:
+        bazel_flags.append(f"--test_arg=-test.run={run}")
+    if failfast:
+        bazel_flags.extend(["--test_arg=-test.failfast", "--notest_keep_going"])
+    if timeout is not None:
+        normalized_timeout = timeout.strip()
+        seconds = _go_duration_seconds(normalized_timeout)
+        bazel_flags.extend([f"--test_arg=-test.timeout={normalized_timeout}", f"--test_timeout={seconds}"])
+    binary_flags = _test_binary_flags(extra_arguments)
+    for flag in binary_flags:
+        bazel_flags.append(f"--test_arg={flag}")
+    if functional:
+        bazel_flags.append("--test_env=RUN_NSTAT_FUNCTIONAL_TEST=1")
+    if functional or any(f == "-test.count" or f.startswith("-test.count=") for f in binary_flags):
+        bazel_flags.append("--nocache_test_results")
+    if bazel_args:
+        bazel_flags.extend(shlex.split(bazel_args))
+
+    bazel("test", *bazel_flags, *targets)
+
+
+@task(
+    help={
+        "packages": "Space-separated Go packages to test (defaults to macOS native suite on macOS, TEST_PACKAGES elsewhere).",
+        "bundle_ebpf": "Embed eBPF bytecode into the test binary (Linux only).",
+        "output_path": "Compile tests into a binary at this path instead of running them (Linux/Windows only).",
+        "skip_object_files": "Skip rebuilding eBPF object files (no-op on macOS).",
+        "run": "Regular expression selecting tests to run.",
+        "failfast": "Stop after the first test failure.",
+        "timeout": "Go duration timeout for tests (for example '5m' or '1h30m').",
+        "extra_arguments": "Additional Go test flags (for example '-short -count=1').",
+        "bazel_args": "Additional flags passed directly to `bazel test` (macOS only).",
+        "functional": "Enable live nstat functional tests via RUN_NSTAT_FUNCTIONAL_TEST=1 (macOS only).",
+    }
+)
 def test(
     ctx,
-    packages=TEST_PACKAGES,
+    packages=None,
     bundle_ebpf=False,
     output_path=None,
     skip_object_files=False,
@@ -338,13 +475,37 @@ def test(
     failfast=False,
     timeout=None,
     extra_arguments="",
+    bazel_args="",
+    functional=False,
 ):
     """
-    Run tests on eBPF parts
-    If skip_object_files is set to True, this won't rebuild object files
+    Run tests on system-probe packages (native Bazel suite on macOS; eBPF/Windows go test elsewhere).
+    If skip_object_files is set to True, this won't rebuild object files.
     If output_path is set, we run `go test` with the flags `-c -o output_path`, which *compiles* the test suite
     into a single binary. This artifact is meant to be used in conjunction with e2e tests.
     """
+
+    if is_macos:
+        _test_macos(
+            packages=packages,
+            bundle_ebpf=bundle_ebpf,
+            output_path=output_path,
+            run=run,
+            failfast=failfast,
+            timeout=timeout,
+            extra_arguments=extra_arguments,
+            bazel_args=bazel_args,
+            functional=functional,
+        )
+        return
+
+    if functional:
+        raise Exit(code=1, message="--functional is only supported on macOS")
+    if bazel_args:
+        raise Exit(code=1, message="--bazel-args is only supported on macOS")
+
+    packages = packages or TEST_PACKAGES
+
     if os.getenv("GOPATH") is None:
         raise Exit(
             code=1,
@@ -877,7 +1038,8 @@ def bazel_build_windows_resources(
     if verify:
         targets.append("//pkg/ebpf:verify_generated_files")
     subcommand = "test" if verify else "build"
-    bazel_bin = bazel_build_with_bindir(subcommand, *extra_flags, *targets, fips_backend=fips_backend)
+    download_flags = ("--remote_download_toplevel",) if verify else ()
+    bazel_bin = bazel_build_with_bindir(subcommand, *download_flags, *extra_flags, *targets, fips_backend=fips_backend)
 
     copies = [(os.path.join(bazel_bin, bazel_rel), dst) for bazel_rel, dst in _BAZEL_WINDOWS_RESOURCE_COPIES]
     for src, dst in copies:
@@ -1214,7 +1376,7 @@ def save_test_dockers(ctx, output_dir, arch, use_crane=False):
         output_path = image.translate(str.maketrans('', '', string.punctuation))
         output_file = f"{os.path.join(output_dir, output_path)}.tar"
         if use_crane:
-            ctx.run(f"crane pull --platform linux/{crane_arch} {image} {output_file}")
+            bazel("run", "//:crane", "--", "pull", "--platform", f"linux/{crane_arch}", image, output_file)
         else:
             ctx.run(f"docker pull --platform linux/{crane_arch} {image}")
             ctx.run(f"docker save {image} > {output_file}")
@@ -1432,144 +1594,65 @@ def build_dyninst_test_programs(
     toolchains: str = "",
     programs: str = "",
 ):
-    """Build fixtures, optionally filtering comma-separated toolchains and programs."""
-    nf_path = os.path.join(output_root, "system-probe-dyninst-test-programs.ninja")
-    with open(nf_path, "w") as nf:
-        nw = NinjaWriter(nf)
-        go_parallelism = compute_go_parallelism(debug, ci=ci)
-        nw.pool(name="gobuild", depth=go_parallelism)
-        nw.rule(
-            name="gobin",
-            command="$chdir && $env $go build -o $out $extra_arguments $tags $ldflags $in $tool",
-        )
-        ninja_add_dyninst_test_programs(ctx, nw, output_root, "go", toolchains=toolchains, programs=programs)
+    """Build and stage Bazel fixtures; optionally filter toolchains and programs.
 
-    # TODO: remove once Bazel is used to build the Agent
-    schema_codegen(ctx)
-
-    ctx.run(f"ninja -d explain -v -f {nf_path}")
+    debug and ci are retained for command-line compatibility; Bazel manages the
+    build's logging, parallelism, and cache.
+    """
+    build_dyninst_test_programs_with_bazel(output_root, toolchains=toolchains, programs=programs)
 
 
-def ninja_add_dyninst_test_programs(
-    ctx: Context,
-    nw: NinjaWriter,
-    output_root: Path,
-    go_path: str,
+def build_dyninst_test_programs_with_bazel(
+    output_root: Path | str,
     *,
     toolchains: str = "",
     programs: str = "",
 ):
-    """
-    This function is used to add the dyninst test programs to the ninja file.
-
-    It is used to build the test programs for the dyninst test suite across
-    the relevant architectures and go versions.
-    """
-
-    dd_module = "github.com/DataDog/datadog-agent"
-    testprogs_path = "pkg/dyninst/testprogs"
-    progs_path = f"{testprogs_path}/progs"
-    progs_prefix = f"{dd_module}/{progs_path}/"
-    output_base = f"{output_root}/{testprogs_path}/binaries"
-    build_tags = ["test", "bpf"]
-
-    # Find the dependencies of the test programs.
-    tags_flag = f"-tags \"{','.join(build_tags)}\""
-    list_format = "{{ .ImportPath }} {{ .Name }}: {{ join .Deps \" \" }}"
-    # Run from within the progs directory so that the go list command can find
-    # the go.mod file.
-    with ctx.cd(progs_path):
-        # Disable buildvcs to avoid attempting to invoke git, which can be
-        # slow in VMs and we don't need it for our tests.
-        list_cmd = f"go list -buildvcs=false -mod=readonly -test -f '{list_format}' {tags_flag} ./..."
-        # Disable GOWORK because our testprogs go.mod isn't listed there.
-        env = {"GOWORK": "off"}
-        res = ctx.run(list_cmd, hide=True, env=env)
-    if res.return_code != 0:
-        raise Exit(message=f"Failed to list dependencies: {res.stderr}")
-    pkg_deps = {}
-    for line in res.stdout.splitlines():
-        pkg_main, deps = line.split(": ", 1)
-        pkg, name = pkg_main.split(" ", 1)
-        pkg = pkg.removeprefix(progs_prefix)
-        if name == "main":
-            deps = (d for d in deps.split(" ") if d.startswith(progs_prefix))
-            pkg_deps[pkg] = {d.removeprefix(progs_prefix) for d in deps}
-
-    go_versions = (
-        toolchains.split(",") if toolchains else ["go1.23.11", "go1.24.3", "go1.25.0", "go1.26rc1", "go1.27.3"]
-    )
+    """Build the shared fixture targets and stage them for local tests or KMT."""
+    output_base = Path(output_root).resolve() / "pkg/dyninst/testprogs/binaries"
+    target_prefix = "//pkg/dyninst/testprogs/progs:testprogs_binaries"
     if programs:
-        selected = programs.split(",")
-        unknown = set(selected) - pkg_deps.keys()
-        if unknown:
-            raise Exit(message=f"Unknown dyninst test programs: {sorted(unknown)}")
-        pkg_deps = {pkg: pkg_deps[pkg] for pkg in selected}
-    archs = ["amd64", "arm64"]
+        selected = list(dict.fromkeys(programs.split(",")))
+        if any(not re.fullmatch(r"[a-zA-Z0-9_]+", program) for program in selected):
+            raise Exit("Invalid dyninst test program names")
+        targets = [f"{target_prefix}_{program}" for program in selected]
+    else:
+        targets = [f"{target_prefix}_files"]
+    # Forward explicitly (including the empty default) so inherited environment
+    # cannot silently change KMT's matrix. Only Bazel reads the manifest.
+    flags = [f"--repo_env=DYNINST_GO_TOOLCHAINS={toolchains}"]
+    with chdir(get_repo_root()):
+        # Staging needs local top-level outputs even under --config=rbe, which
+        # otherwise leaves remote build outputs undownloaded.
+        bazel("build", "--remote_download_outputs=toplevel", *targets, *flags)
+        files = bazel("cquery", f"set({' '.join(targets)})", "--output=files", *flags, capture_output=True)
+        execroot = Path(bazel("info", "execution_root", *flags, capture_output=True).strip())
 
-    # Avoiding cgo aids in reproducing the build environment. It's less good in
-    # some ways because it's not likely that other folks build without CGO.
-    # Eventually we're going to want a better story for how to test against a
-    # variety of go binaries.
     outputs = set()
-    for pkg, go_version, arch in itertools.product(
-        pkg_deps.keys(),
-        go_versions,
-        archs,
-    ):
-        direct = glob.glob(f"{progs_path}/{pkg}/*.go")
-        go_files = set(direct)
-        go_files.add(f"{progs_path}/go.mod")
-        for dep in pkg_deps[pkg]:
-            dep_files = glob.glob(f"{progs_path}/{dep}/*.go")
-            dep_files = [p for p in dep_files if not p.endswith("test.go")]
-            go_files.update(os.path.abspath(p) for p in dep_files)
-        config_str = f"arch={arch},toolchain={go_version}"
-        output_path = f"{output_base}/{config_str}/{pkg}"
-        output_path = os.path.abspath(output_path)
-        outputs.add(output_path)
-        pkg_path = os.path.abspath(f"./{progs_path}/{pkg}")
-        nw.build(
-            inputs=[pkg_path],
-            outputs=[output_path],
-            implicit=list(go_files),
-            rule="gobin",
-            pool="gobuild",
-            variables={
-                "go": go_path,
-                "extra_arguments": " ".join(
-                    [
-                        # Trimpath is used so that the binaries have predictable
-                        # source paths.
-                        "-trimpath",
-                        # Disable buildvcs to avoid attempting to invoke git, which can
-                        # be slow in VMs and we don't need it for our tests.
-                        "-buildvcs=false",
-                    ]
-                ),
-                # Run from within the package directory so that the go build
-                # command finds the go.mod file.
-                "chdir": f"cd {pkg_path}",
-                "tags": tags_flag,
-                "ldflags": "-ldflags=\"-extldflags '-static'\"",
-                "env": " ".join(
-                    [
-                        "CGO_ENABLED=0",
-                        f"GOARCH={arch}",
-                        "GOOS=linux",
-                        f"GOTOOLCHAIN={go_version}",
-                        "GOWORK=off",
-                    ]
-                ),
-            },
-        )
+    for path in files.splitlines():
+        # Use execution paths, not bazel-bin: CI disables convenience symlinks.
+        marker = "pkg/dyninst/testprogs/progs/binaries/"
+        if marker not in path:
+            raise Exit(f"Unexpected dyninst fixture output: {path}")
+        destination = output_base / path.split(marker, 1)[1]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Bazel outputs are read-only. Replace atomically so repeated builds
+        # work and a failed copy cannot destroy an existing fixture.
+        with tempfile.NamedTemporaryFile(prefix=".dyninst-", dir=destination.parent, delete=False) as staged:
+            staged_path = Path(staged.name)
+        try:
+            shutil.copy2(execroot / path, staged_path)
+            staged_path.chmod(0o755)
+            staged_path.replace(destination)
+        finally:
+            staged_path.unlink(missing_ok=True)
+        outputs.add(destination)
+    if not outputs:
+        raise Exit("Bazel returned no dyninst test programs")
 
-    # Filtered builds must not remove fixtures from other configurations.
-    if toolchains or programs:
-        return
-
-    # Remove any previously built binaries that are no longer needed.
-    for path in glob.glob(f"{output_base}/*/*"):
-        path = os.path.abspath(path)
-        if os.path.isfile(path) and path not in outputs:
-            os.remove(path)
+    # Filtered builds preserve other configurations; full builds prune fixtures
+    # removed from the default matrix, just as the previous Ninja builder did.
+    if not toolchains and not programs:
+        for path in output_base.glob("*/*"):
+            if path.is_file() and path not in outputs:
+                path.unlink()

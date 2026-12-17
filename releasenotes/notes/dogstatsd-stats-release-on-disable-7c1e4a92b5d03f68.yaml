@@ -1,0 +1,10 @@
+---
+fixes:
+  - |
+    Disabling DogStatsD metric stats (``dogstatsd_metrics_stats_enable``) in
+    the Agent, the standalone DogStatsD and serverless-init now releases the
+    collected stats.
+enhancements:
+  - |
+    DogStatsD metric stats (``dogstatsd_metrics_stats_enable``) add less
+    overhead per sample while enabled.

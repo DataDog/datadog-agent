@@ -44,7 +44,7 @@ Resolve the owning team and its `<area>` directory from `.github/CODEOWNERS`, th
 
 ## Step 1 — Gate the scope
 
-Invoke `e2e-audit` with the behavior. When it returns **Uncertain** for an assertion, ask for the missing assertion or boundary it names and audit again. Then continue to Step 2 only with the assertions it classifies as **E2E justified**, binary-test candidates included (keeping each candidate's binaries). List every assertion routed elsewhere under `Scope` as dropped, one entry per assertion with its `e2e-audit` classification and destination: the target package for lower-level tests, or the named check for questions owned by another check. When no assertion is E2E justified, emit the early-stop `Scope` block (see Output) and stop without writing files. Gating before Step 2 is deliberate — reading implementations for the literals a test would assert on is wasted if the behavior belongs in a unit test.
+Invoke `e2e-audit` with the behavior. When it returns **Uncertain** for an assertion, ask for the missing assertion or boundary it names and audit again. Then continue to Step 2 with the assertions it classifies as **E2E justified**, plus any **Should be a binary test** assertions whose required binaries, platform, build flavor, or runtime capabilities (such as Python) are not yet supported by the `rules_itest` harness in the repository (temporary E2E coverage during rollout per `doc/guidelines/testing/test-categories.md#rollout` — note their binary-test verdict and the binaries involved under `Scope` so they can be migrated once the harness supports them and removed after verifying coverage equivalence with a failure probe and stability in the dedicated `main` CI job). List every assertion routed elsewhere under `Scope` as dropped, one entry per assertion with its `e2e-audit` classification and destination: the target package for unit or integration tests, a `rules_itest` Bazel `service_test` target and the binaries involved for binary tests whose required binaries, platform, build flavor, and runtime capabilities the harness already supports, or the named check for questions owned by another check. When no assertion remains for E2E, emit the early-stop `Scope` block (see Output) and stop without writing files. Gating before Step 2 is deliberate — reading implementations for the literals a test would assert on is wasted if the behavior belongs in a unit test.
 
 Some areas own their own template and lifecycle rules through a directory-scoped skill: `ls test/new-e2e/tests/<area>/.claude/skills/*/SKILL.md`. If one exists, invoke it by its `name` and stop; directory-scoped skills are only offered when the working directory matches, so read the file directly when it is not in the skill list. Sibling skills named elsewhere in this file live under `.agents/skills/<name>/SKILL.md`.
 
@@ -224,9 +224,10 @@ Show these commands and get agreement before running any of them. Compilation al
 ## Output
 
 ```
-Scope        behaviors covered (keep any binary-test candidate mark and its
-             binaries), behaviors dropped (one entry per assertion with its
-             e2e-audit classification and destination), e2e-audit verdict
+Scope        behaviors covered (noting any temporary E2E coverage for binary
+             tests during rollout and the binaries involved), behaviors
+             dropped (one entry per assertion with its e2e-audit
+             classification and destination), e2e-audit verdict
 Files        created and modified
 Environment  env struct, cloud, OS, and one line on why that combination
 Assertions   observable -> how it is checked -> timeout, one row each
@@ -243,7 +244,7 @@ Filled in, for a mixed-scope diff covering a `disk.free` metric, its `agent stat
 Scope        Covered:
                - disk.free reaching fakeintake from the installed Agent (E2E justified)
                - agent status collector --json reporting the disk check running
-                 (E2E justified, binary-test candidate: agent)
+                 (Should be a binary test: agent — temporary E2E coverage during rollout)
              Dropped:
                - config-parsing defaults -> Should be a unit test ->
                  pkg/collector/corechecks/system/disk/diskv2
