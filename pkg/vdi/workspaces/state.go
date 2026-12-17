@@ -20,6 +20,8 @@ const (
 	maxSeen     = 4096
 )
 
+var errInvalidCheckpoint = errors.New("invalid WorkSpaces lifecycle checkpoint")
+
 type checkpoint struct {
 	Incarnation string              `json:"incarnation"`
 	BootTimes   []int64             `json:"boot_times"`
@@ -48,7 +50,12 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		if err := json.Unmarshal([]byte(raw), &state); err != nil || len(state.Incarnation) != 32 ||
 			len(state.BootTimes) == 0 || len(state.BootTimes) > 2 || len(state.Open) > maxSessions ||
 			len(state.Closed) > maxSessions || len(state.Seen) > maxSeen {
-			return nil, errors.New("invalid WorkSpaces lifecycle checkpoint")
+			return nil, errInvalidCheckpoint
+		}
+		for _, s := range state.Open {
+			if s.StartedAt == nil {
+				return nil, errInvalidCheckpoint
+			}
 		}
 	} else {
 		state.Incarnation = newIncarnation()

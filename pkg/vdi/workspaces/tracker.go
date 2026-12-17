@@ -22,12 +22,26 @@ type Tracker struct {
 	now     func() time.Time
 }
 
-// MarkGap marks open lifetimes partial and clears accounts because a gap can hide session ID reuse.
+// MarkGap clears cached connection state and accounts because a gap can hide transitions or session ID reuse.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
+		s.State = "unknown"
 		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
+	}
+}
+
+// LastRecord returns the watermark for the current Event Log stream.
+func (t *Tracker) LastRecord() uint64 { return t.state.LastRecord }
+
+// ResetStream rotates identity after a confirmed Event Log reset without inferring any logoff.
+func (t *Tracker) ResetStream() {
+	t.state = checkpoint{
+		Incarnation: newIncarnation(),
+		BootTimes:   t.state.BootTimes,
+		Open:        make(map[uint32]lifetime),
+		Closed:      make(map[uint32]lifetime),
 	}
 }
 
@@ -58,14 +72,18 @@ func (t *Tracker) remember(eventUID string) {
 }
 
 func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
-	if o.OccurredAt < t.state.BootTimes[0] || o.RecordID <= t.state.LastRecord {
+	if o.RecordID <= t.state.LastRecord {
+		return lifecycleevents.Event{}, false
+	}
+	id := o.WindowsSessionID
+	s, open := t.state.Open[id]
+	// Only an already-open lifetime can accept a transition dated before boot.
+	if o.OccurredAt < t.state.BootTimes[0] && (!open || o.Kind == Logon) {
 		return lifecycleevents.Event{}, false
 	}
 	t.state.LastRecord = o.RecordID
-	id := o.WindowsSessionID
-	s, open := t.state.Open[id]
 	closed, ended := t.state.Closed[id]
-	if (open && o.OccurredAt < s.LastTime) || (ended && o.OccurredAt <= closed.LastTime) {
+	if (o.Kind == Logon && open && o.OccurredAt < s.LastTime) || (!open && ended && o.OccurredAt <= closed.LastTime) {
 		return lifecycleevents.Event{}, false
 	}
 
@@ -93,7 +111,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 			fields.ConnectionState, action = "connected", lifecycleevents.ActionReconnected
 		}
 		if s.State == fields.ConnectionState {
-			s.LastTime, s.Record = o.OccurredAt, o.RecordID
+			s.LastTime, s.Record = max(s.LastTime, o.OccurredAt), o.RecordID
 			t.state.Open[id] = s
 			return lifecycleevents.Event{}, false
 		}
@@ -120,7 +138,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if s.UserName != "" {
 		user = &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
 	}
-	s.LastTime = o.OccurredAt
+	s.LastTime = max(s.LastTime, o.OccurredAt)
 	s.Record = o.RecordID
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)

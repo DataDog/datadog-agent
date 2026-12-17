@@ -9,6 +9,7 @@ package vdisessionsimpl
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"time"
@@ -40,12 +41,13 @@ func (cacheBookmark) Load() (string, error) {
 type resumeBookmark struct {
 	evtapi.API
 	cacheBookmark
-	onFailure func()
+	lastRecord func() uint64
+	onFailure  func()
 }
 
 func (b resumeBookmark) Load() (string, error) {
 	data, err := b.cacheBookmark.Load()
-	if err != nil || (data == "" && persistentcache.Exists(bookmarkKey)) {
+	if err != nil || (data == "" && (b.lastRecord() != 0 || persistentcache.Exists(bookmarkKey))) {
 		b.onFailure()
 	}
 	return data, err
@@ -66,7 +68,7 @@ func localSessionEventLog() observationSource {
 }
 
 func eventLogSource(api evtapi.API, channel, query string) observationSource {
-	return func(ctx context.Context, visit func([]byte) error, gap func()) {
+	return func(ctx context.Context, visit func([]byte) error, gap func(), progress streamProgress) {
 		saver := cacheBookmark{}
 		bookmark := evtbookmark.NewManager(evtbookmark.Config{API: api, Saver: saver, BookmarkFrequency: 1})
 		defer bookmark.Close()
@@ -74,7 +76,7 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 		delay.InitialInterval = time.Second
 		delay.MaxInterval = time.Minute
 		resumeAtOldest := false
-		resume := resumeBookmark{API: api, cacheBookmark: saver, onFailure: func() {
+		resume := resumeBookmark{API: api, cacheBookmark: saver, lastRecord: progress.lastRecord, onFailure: func() {
 			gap()
 			resumeAtOldest = true
 		}}
@@ -91,7 +93,20 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 				options = append(options, evtsubscribe.WithBookmarkSaver(resume))
 			}
 			sub := evtsubscribe.NewPullSubscription(channel, query, options...)
-			err := readEvents(ctx, api, sub, bookmark, visit, func() {
+			err := readEvents(ctx, api, sub, bookmark, visit, func() error {
+				lastRecord := progress.lastRecord()
+				if !resumeAtOldest || lastRecord == 0 {
+					return nil
+				}
+				reset, err := logIDsRewound(api, channel, lastRecord)
+				if err != nil {
+					return err
+				}
+				if reset {
+					return progress.reset()
+				}
+				return nil
+			}, func() {
 				resumeAtOldest = false
 				delay.Reset()
 			})
@@ -108,11 +123,43 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 	}
 }
 
-func readEvents(ctx context.Context, api evtapi.API, sub evtsubscribe.PullSubscription, bookmark evtbookmark.Manager, visit func([]byte) error, onSuccess func()) error {
+// A low replayed ID is not a reset. Check the newest record in the unfiltered channel.
+func logIDsRewound(api evtapi.API, channel string, lastRecord uint64) (bool, error) {
+	result, err := api.EvtQuery(0, channel, "*", evtapi.EvtQueryChannelPath|evtapi.EvtQueryReverseDirection)
+	if err != nil {
+		return false, err
+	}
+	defer api.EvtClose(windows.Handle(result))
+	var handles [1]evtapi.EventRecordHandle
+	records, err := api.EvtNext(result, handles[:], 1, 1000)
+	if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer evtapi.EvtCloseRecord(api, records[0])
+	raw, err := api.EvtRenderEventXml(records[0])
+	if err != nil {
+		return false, err
+	}
+	var latest struct {
+		ID uint64 `xml:"System>EventRecordID"`
+	}
+	if err := xml.Unmarshal([]byte(windows.UTF16ToString(raw)), &latest); err != nil || latest.ID == 0 {
+		return false, errors.New("could not read newest Event Log record ID")
+	}
+	return latest.ID < lastRecord, nil
+}
+
+func readEvents(ctx context.Context, api evtapi.API, sub evtsubscribe.PullSubscription, bookmark evtbookmark.Manager, visit func([]byte) error, onStart func() error, onSuccess func()) error {
 	if err := sub.Start(); err != nil {
 		return err
 	}
 	defer sub.Stop()
+	if err := onStart(); err != nil {
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():

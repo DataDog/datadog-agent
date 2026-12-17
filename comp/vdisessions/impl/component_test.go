@@ -120,12 +120,12 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	const serviceAccount = `.\ddagentuser`
 	// Record the account even though the initial event cannot be enqueued.
-	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func()) {
+	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
 	}, fwd)
 
 	processed := make(chan error, 1)
-	source := func(ctx context.Context, visit func([]byte) error, _ func()) {
+	source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		processed <- visit(record(23, 2))
 		<-ctx.Done()
 	}
@@ -184,7 +184,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 </System><UserData><EventXML><User>%s</User><SessionID>7</SessionID></EventXML></UserData></Event>`, kind, seq, seq, name))
 	}
 
-	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func()) {
+	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1, `EXAMPLE\alice`)))
 		require.Len(t, fwd.Purge()[eventplatform.EventTypeEventManagement], 1)
 		before, err := persistentcache.Read(stateKey)
@@ -197,7 +197,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "fixture-bookmark", savedBookmark)
 		// Restore before the original source returns and its shutdown save can run.
-		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func()) {
+		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			require.NoError(t, visit(record(24, 4, "")))
 		}, fwd)
 	}, fwd)
@@ -207,6 +207,53 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 	body := string(msgs[0].GetContent())
 	require.Contains(t, body, `"title":"WorkSpaces Personal: Windows session disconnected"`)
 	require.NotContains(t, body, `"user"`)
+}
+
+func TestMissingBookmarkRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		lastRecord uint64
+		gaps       int
+		resets     int
+	}{
+		{name: "first run"},
+		{name: "ordinary replay", lastRecord: 2, gaps: 1},
+		{name: "confirmed reset", lastRecord: 3, gaps: 1, resets: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configmock.New(t).SetInTest("run_path", t.TempDir())
+			ti := eventlogtest.GetAPITesterByName(eventlogtest.FakeAPIName, t)
+			const channel, provider = "fixture-lsm", "fixture-provider"
+			require.NoError(t, ti.InstallChannel(channel))
+			require.NoError(t, ti.InstallSource(channel, provider))
+			api := ti.API()
+			handle, err := api.RegisterEventSource(provider)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, api.DeregisterEventSource(handle)) })
+			for range 2 {
+				require.NoError(t, api.ReportEvent(handle, windows.EVENTLOG_INFORMATION_TYPE, 0, 1000, nil, nil, nil))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var gaps, resets int
+			var visited bool
+			progress := streamProgress{
+				lastRecord: func() uint64 { return tc.lastRecord },
+				reset: func() error {
+					resets++
+					return nil
+				},
+			}
+			eventLogSource(api, channel, "*")(ctx, func(raw []byte) error {
+				visited = len(raw) != 0
+				require.Equal(t, tc.gaps, gaps, "gap must precede replay")
+				require.Equal(t, tc.resets, resets, "reset must precede replay")
+				cancel()
+				return nil
+			}, func() { gaps++ }, progress)
+			require.True(t, visited)
+		})
+	}
 }
 
 func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
@@ -234,12 +281,13 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	var readErr error
 	var firstRunGaps int
 	query := fmt.Sprintf("*[System[Provider[@Name='%s'] and EventID=1000]]", provider)
+	emptyProgress := streamProgress{lastRecord: func() uint64 { return 0 }}
 	eventLogSource(api, channel, query)(ctx, func(raw []byte) error {
 		rendered = len(raw) != 0
 		before, readErr = persistentcache.Read(bookmarkKey)
 		cancel()
 		return nil
-	}, func() { firstRunGaps++ })
+	}, func() { firstRunGaps++ }, emptyProgress)
 	require.True(t, rendered, "oldest matching test event must be rendered")
 	require.Zero(t, firstRunGaps, "the first run has no saved bookmark to lose")
 	require.NoError(t, readErr)
@@ -259,7 +307,7 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 		gapsBeforeVisit = gaps
 		cancelRecovery()
 		return nil
-	}, func() { gaps++ })
+	}, func() { gaps++ }, emptyProgress)
 	require.True(t, recovered, "the subscription must resume without the expired bookmark")
 	require.Equal(t, 1, gapsBeforeVisit, "the gap must be marked before the recovered event")
 	resumed, err := persistentcache.Read(bookmarkKey)
@@ -284,7 +332,7 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 				gapsAtVisit = gapCount
 				cancel()
 				return nil
-			}, func() { gapCount++ })
+			}, func() { gapCount++ }, emptyProgress)
 			require.True(t, visited, "the subscription must replay after an invalid bookmark")
 			require.Equal(t, 1, gapsAtVisit, "the gap must be marked before replay")
 			saved, err := persistentcache.Read(bookmarkKey)

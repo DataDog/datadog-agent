@@ -355,6 +355,101 @@ func TestGapPayloadsOmitCoverageStatus(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsOpenLifetimeWithoutStart(t *testing.T) {
+	start := fixtures(t)[0]
+	tracker := newTracker(t, "", fixtureBoot)
+	require.Len(t, applyAll(t, tracker, start), 1)
+	s := tracker.state.Open[start.WindowsSessionID]
+	s.StartedAt = nil
+	tracker.state.Open[start.WindowsSessionID] = s
+	missing := snapshot(t, tracker)
+	for _, tc := range []struct{ name, data string }{
+		{"missing", missing},
+		{"null", strings.Replace(missing, `"uid":`, `"started_at":null,"uid":`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restored, err := Restore(tc.data, fixtureBoot, fixtureAgentAccount, time.Now)
+			if restored != nil {
+				next := start
+				next.RecordID++
+				require.NotPanics(t, func() { applyAll(t, restored, next) })
+			}
+			require.EqualError(t, err, "invalid WorkSpaces lifecycle checkpoint")
+			require.Nil(t, restored)
+		})
+	}
+}
+
+func TestGapClearsCachedConnectionState(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		index int
+	}{
+		{"disconnected", 1},
+		{"connected", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := fixtures(t)
+			tracker := newTracker(t, "", fixtureBoot)
+			first := applyAll(t, tracker, records[:tc.index+1]...)
+			require.Len(t, first, tc.index+1)
+			tracker.MarkGap()
+			tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+			next := records[tc.index]
+			next.RecordID++
+			next.OccurredAt++
+			got := applyAll(t, tracker, next)
+			require.Len(t, got, 1)
+			require.Equal(t, "session.active", got[0].EventType)
+			require.Equal(t, tc.name, got[0].ConnectionState)
+			require.Equal(t, first[0].SessionUID, got[0].SessionUID)
+			require.Nil(t, got[0].User)
+		})
+	}
+}
+
+func TestIncreasingRecordIDsWinOverBackwardClock(t *testing.T) {
+	records := fixtures(t)
+	tracker := newTracker(t, "", fixtureBoot)
+	require.Len(t, applyAll(t, tracker, records[0]), 1)
+	for i := 1; i < len(records); i++ {
+		records[i].OccurredAt = records[0].OccurredAt - int64(i)*time.Second.Milliseconds()
+	}
+	got := applyAll(t, tracker, records[1:]...)
+	require.Len(t, got, 3)
+	require.Equal(t, "disconnected", got[0].ConnectionState)
+	require.Equal(t, "connected", got[1].ConnectionState)
+	require.Equal(t, "session.ended", got[2].EventType)
+	require.Equal(t, &records[3].OccurredAt, got[2].EndedAt)
+	require.Equal(t, got[0].SessionUID, got[2].SessionUID)
+	require.Empty(t, tracker.state.Open)
+	require.Empty(t, applyAll(t, tracker, records...))
+}
+
+func TestEventLogResetChangesStreamIdentity(t *testing.T) {
+	records := fixtures(t)[:2]
+	tracker := newTracker(t, "", fixtureBoot)
+	first := applyAll(t, tracker, records...)
+	require.Len(t, first, 2)
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	tracker.MarkGap()
+	require.Empty(t, applyAll(t, tracker, records...), "ordinary replay must deduplicate")
+
+	tracker.ResetStream()
+	cached := snapshot(t, tracker)
+	require.Zero(t, tracker.LastRecord())
+	require.Empty(t, tracker.state.Open)
+	second := applyAll(t, tracker, records...)
+	require.Len(t, second, 2)
+	require.NotEqual(t, first[0].SessionUID, second[0].SessionUID)
+	require.Equal(t, second[0].SessionUID, second[1].SessionUID)
+	for i := range first {
+		require.NotEqual(t, first[i].EventUID, second[i].EventUID)
+	}
+	require.Equal(t, second, applyAll(t, newTracker(t, cached, fixtureBoot), records...))
+	require.Empty(t, applyAll(t, newTracker(t, snapshot(t, tracker), fixtureBoot), records...))
+}
+
 type boundedForwarder struct {
 	eventplatform.Forwarder
 	queue chan *message.Message
