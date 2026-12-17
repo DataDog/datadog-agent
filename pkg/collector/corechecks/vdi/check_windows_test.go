@@ -64,7 +64,7 @@ func TestDCVEnrichmentUsesExactSessionAndConnection(t *testing.T) {
 	}
 
 	tags := func(object, instance string) []string {
-		return check.enrichedDCVTags(object, instance, check.tagsForInstance(object, instance), enrichment)
+		return check.dcvMetricTags(registeredCounter{object: objectDefinition{object: object}}, instance, enrichment)
 	}
 	connection := tags("DCV Server Connections", "console:1:7")
 	require.Contains(t, connection, "vdi_user:dcv-user")
@@ -87,4 +87,16 @@ func TestDCVEnrichmentUsesExactSessionAndConnection(t *testing.T) {
 	check.config.CollectUserTags = &disabled
 	require.NotContains(t, tags("DCV Server Connections", "console:1:7"), "vdi_user:dcv-user")
 	require.NotContains(t, tags("DCV Server Sessions", "console:1"), "vdi_session_user:desktop-user")
+}
+
+func TestDCVCounterTagsStayStableAcrossInventoryFailure(t *testing.T) {
+	check := testCheck()
+	counter := registeredCounter{object: objectDefinition{object: "DCV Server Connections"}, def: counterDefinition{kind: monotonicCountMetric}}
+	enrichment := &dcvEnrichment{
+		session:     &model.Session{ID: "console:1"},
+		connections: map[string]model.DesktopConnection{"7": {AuthenticatedUser: "dcv-user", Transport: "quic"}},
+		observed:    make(map[string]bool),
+	}
+	require.Equal(t, check.dcvMetricTags(counter, "console:1:7", nil), check.dcvMetricTags(counter, "console:1:7", enrichment))
+	require.Equal(t, map[string]bool{"console:1:7": true}, enrichment.observed)
 }

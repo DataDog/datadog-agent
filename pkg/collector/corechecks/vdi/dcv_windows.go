@@ -61,15 +61,35 @@ func (c *checkImpl) readDCVInventory(s sender.Sender) *dcvEnrichment {
 	return enrichment
 }
 
-func (c *checkImpl) enrichedDCVTags(object, instance string, tags []string, inventory *dcvEnrichment) []string {
-	if strings.EqualFold(instance, "_Total") {
+func (c *checkImpl) dcvMetricTags(counter registeredCounter, instance string, inventory *dcvEnrichment) []string {
+	object := counter.object.object
+	tags := c.tagsForInstance(object, instance)
+	if inventory == nil {
 		return tags
 	}
+	if object == "DCV Server Connections" {
+		inventory.observeConnection(instance)
+	}
+	// The Agent computes counter deltas per tag set. Keep these tags
+	// stable even when inventory or connection metadata changes.
+	if counter.def.kind == monotonicCountMetric {
+		return tags
+	}
+	return c.enrichedDCVTags(object, instance, tags, inventory)
+}
+
+func (e *dcvEnrichment) observeConnection(instance string) {
+	match := connectionPattern.FindStringSubmatch(instance)
+	if match == nil {
+		return
+	}
+	connection := e.connections[match[2]]
+	e.observed[instance] = e.session != nil && match[1] == e.session.ID && connection.AuthenticatedUser != ""
+}
+
+func (c *checkImpl) enrichedDCVTags(object, instance string, tags []string, inventory *dcvEnrichment) []string {
 	session := inventory.session
-	if session == nil {
-		if object == "DCV Server Connections" && connectionPattern.MatchString(instance) {
-			inventory.observed[instance] = false
-		}
+	if session == nil || strings.EqualFold(instance, "_Total") {
 		return tags
 	}
 	switch object {
@@ -106,11 +126,7 @@ func (c *checkImpl) enrichedDCVTags(object, instance string, tags []string, inve
 			}
 		}
 		connection, found := inventory.connections[connectionID]
-		matched := matchingSession && found
-		if object == "DCV Server Connections" && connectionPattern.MatchString(instance) {
-			inventory.observed[instance] = matched && connection.AuthenticatedUser != ""
-		}
-		if matched {
+		if matchingSession && found {
 			tags = c.appendDCVConnectionTags(tags, connection)
 		}
 	}

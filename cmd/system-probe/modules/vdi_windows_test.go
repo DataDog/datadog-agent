@@ -71,10 +71,12 @@ func TestVDIDCVEndpointRequiresOptIn(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, response.Code)
 }
 
-func TestVDIDCVEndpointIsSeparateAndRateLimited(t *testing.T) {
+func TestVDIDCVEndpointIsSeparateAndSharesRecentInventory(t *testing.T) {
 	m := newVDIModule(func() ([]model.WindowsSession, error) { return nil, nil })
 	runner := &countingDCVRunner{}
 	m.dcv = runner
+	now := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
 	mux := http.NewServeMux()
 	require.NoError(t, m.Register(module.NewRouter("vdi", mux)))
 
@@ -90,8 +92,17 @@ func TestVDIDCVEndpointIsSeparateAndRateLimited(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Equal(t, 1, runner.calls)
 
+	first := response.Body.String()
+	now = now.Add(time.Second)
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
-	require.Equal(t, http.StatusTooManyRequests, response.Code)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.JSONEq(t, first, response.Body.String())
 	require.Equal(t, 1, runner.calls)
+
+	now = now.Add(10 * time.Second)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, 2, runner.calls)
 }

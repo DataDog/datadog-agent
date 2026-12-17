@@ -8,6 +8,7 @@
 package vdi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -94,11 +95,13 @@ type inventoryClient interface {
 type systemProbeInventoryClient struct {
 	client   *sysprobeclient.CheckClient
 	endpoint string
+	timeout  time.Duration
 }
 
-func newSystemProbeInventoryClient(endpoint string) *systemProbeInventoryClient {
+func newSystemProbeInventoryClient(endpoint string, timeout time.Duration) *systemProbeInventoryClient {
 	return &systemProbeInventoryClient{
 		endpoint: endpoint,
+		timeout:  timeout,
 		client: sysprobeclient.GetCheckClient(
 			sysprobeclient.WithSocketPath(pkgconfigsetup.SystemProbe().GetString("system_probe_config.sysprobe_socket")),
 		),
@@ -106,7 +109,13 @@ func newSystemProbeInventoryClient(endpoint string) *systemProbeInventoryClient 
 }
 
 func (c *systemProbeInventoryClient) Get() (model.InventoryResponse, error) {
-	return sysprobeclient.GetEndpoint[model.InventoryResponse](c.client, c.endpoint, sysconfig.VDIModule)
+	ctx := context.Background()
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	return sysprobeclient.GetEndpointWithContext[model.InventoryResponse](ctx, c.client, c.endpoint, sysconfig.VDIModule)
 }
 
 func (c *checkImpl) collectUserTags() bool {

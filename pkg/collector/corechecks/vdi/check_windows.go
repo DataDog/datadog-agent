@@ -92,7 +92,7 @@ func (c *checkImpl) Configure(senderManager sender.SenderManager, digest uint64,
 		if c.config.InventoryStaleTTL != nil && *c.config.InventoryStaleTTL < 0 {
 			return errors.New("inventory_stale_ttl must not be negative")
 		}
-		c.inventoryClient = newSystemProbeInventoryClient("/check")
+		c.inventoryClient = newSystemProbeInventoryClient("/check", 0)
 		c.startedAt = c.now()
 		return nil
 	}
@@ -115,7 +115,7 @@ func (c *checkImpl) Configure(senderManager sender.SenderManager, digest uint64,
 		if c.config.InventoryStaleTTL != nil && *c.config.InventoryStaleTTL < 0 {
 			return errors.New("inventory_stale_ttl must not be negative")
 		}
-		c.inventoryClient = newSystemProbeInventoryClient(vdimodel.DCVInventoryEndpoint)
+		c.inventoryClient = newSystemProbeInventoryClient(vdimodel.DCVInventoryEndpoint, 6*time.Second)
 		c.startedAt = c.now()
 	}
 
@@ -176,10 +176,7 @@ func (c *checkImpl) Run() error {
 					continue
 				}
 				for instance, value := range values {
-					tags := c.tagsForInstance(counter.object.object, instance)
-					if enrichment != nil {
-						tags = c.enrichedDCVTags(counter.object.object, instance, tags, enrichment)
-					}
+					tags := c.dcvMetricTags(counter, instance, enrichment)
 					submitMetric(s, counter.def.kind, metricName, value, tags)
 					usableSamples++
 				}

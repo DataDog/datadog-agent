@@ -10,6 +10,7 @@ package modules
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
@@ -36,9 +37,12 @@ var VDI = &module.Factory{
 }
 
 type vdiModule struct {
-	windowsFn func() ([]vdimodel.WindowsSession, error)
-	now       func() time.Time
-	dcv       dcv.Runner
+	windowsFn  func() ([]vdimodel.WindowsSession, error)
+	now        func() time.Time
+	dcv        dcv.Runner
+	dcvMu      sync.Mutex
+	dcvPending chan struct{}
+	dcvCached  vdimodel.InventoryResponse
 }
 
 func newVDIModule(windowsFn func() ([]vdimodel.WindowsSession, error)) *vdiModule {
@@ -51,22 +55,52 @@ func (m *vdiModule) Register(router *module.Router) error {
 		utils.WriteAsJSON(req, w, response, utils.CompactOutput)
 	}))
 	if m.dcv != nil {
-		var nextCollection time.Time // Access is serialized by the request limiter.
-		router.HandleFunc("GET "+vdimodel.DCVInventoryEndpoint, utils.WithConcurrencyLimit(1, func(w http.ResponseWriter, req *http.Request) {
+		router.HandleFunc("GET "+vdimodel.DCVInventoryEndpoint, func(w http.ResponseWriter, req *http.Request) {
 			if req.Method != http.MethodGet {
 				w.WriteHeader(http.StatusMethodNotAllowed)
 				return
 			}
-			now := m.now()
-			if now.Before(nextCollection) {
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
+			response, err := m.getDCVInventory(req.Context())
+			if err == nil {
+				utils.WriteAsJSON(req, w, response, utils.CompactOutput)
 			}
-			nextCollection = now.Add(10 * time.Second)
-			utils.WriteAsJSON(req, w, m.dcvInventory(req.Context()), utils.CompactOutput)
-		}))
+		})
 	}
 	return nil
+}
+
+// getDCVInventory shares one in-flight collection and keeps its original
+// collection timestamp when serving other check instances.
+func (m *vdiModule) getDCVInventory(ctx context.Context) (vdimodel.InventoryResponse, error) {
+	m.dcvMu.Lock()
+	if pending := m.dcvPending; pending != nil {
+		m.dcvMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return vdimodel.InventoryResponse{}, ctx.Err()
+		case <-pending:
+		}
+		m.dcvMu.Lock()
+		defer m.dcvMu.Unlock()
+		return m.dcvCached, nil
+	}
+	if m.now().Before(m.dcvCached.CollectedAt.Add(10 * time.Second)) {
+		defer m.dcvMu.Unlock()
+		return m.dcvCached, nil
+	}
+	m.dcvPending = make(chan struct{})
+	m.dcvMu.Unlock()
+
+	// Collection enforces its own command deadline. A client disconnect must
+	// not cancel a collection also serving another instance.
+	response := m.dcvInventory(context.WithoutCancel(ctx))
+
+	m.dcvMu.Lock()
+	defer m.dcvMu.Unlock()
+	m.dcvCached = response
+	close(m.dcvPending)
+	m.dcvPending = nil
+	return response, nil
 }
 
 func (m *vdiModule) dcvInventory(ctx context.Context) vdimodel.InventoryResponse {

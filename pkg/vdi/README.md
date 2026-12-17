@@ -144,18 +144,22 @@ permissions along the install path and throughout the CLI directory, rejects
 reparse points and nonlocal drives, and uses a Windows system directory as
 the working directory with a fixed environment. Permission checks allow
 installer writes and renames, and the inspection handles close before
-launch. The two allowed commands
-are `list-sessions` and `list-connections <session-id> --json`. Collection is
-serialized and rate limited, with a five-second command budget and one MiB
-of stdout per invocation. CLI stderr is discarded.
+launch. The launch relies on the Windows permissions of the administrator-managed
+installation, including during vendor updates. The two allowed commands are
+`list-sessions` and `list-connections <session-id> --json`. Check instances share
+the original snapshot, and system-probe refreshes it at most every ten seconds.
+The commands have a five-second budget and a one MiB stdout limit per invocation.
+CLI stderr is discarded. The Agent gives inventory retrieval six seconds before
+continuing with the regular counters.
 
 For a single DCV console session, the shared WTS collector must confirm
 the same Windows session ID, user and logon time before and after DCV
 collection. Session and imaging metrics can then carry the Windows user.
-Connection and channel metrics use the authenticated user for the exact
-DCV connection. Aggregate counters retain host scope. Failed, stale, or
-partial snapshots suppress enrichment and coverage gauges while PDH metrics
-continue. `collect_user_tags: false` suppresses both user tags.
+Connection and channel gauges use the authenticated user for the exact
+DCV connection. Cumulative counters keep stable tags so the Agent can
+compute their deltas across inventory failures. Aggregate counters retain host
+scope. Failed, stale, or partial snapshots suppress enrichment and coverage gauges
+while PDH metrics continue. `collect_user_tags: false` suppresses both user tags.
 
 On the reference WorkSpace, verify the installed CLI path, Amazon publisher,
 and permissions. Run under the installed system-probe service and record

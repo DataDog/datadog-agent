@@ -17,7 +17,10 @@ go_library(
 
 dd_agent_go_test(
     name = "dcv_test",
-    srcs = ["dcv_test.go", "runner_windows_test.go"],
+    srcs = [
+        "dcv_test.go",
+        "runner_windows_test.go",
+    ],
     embed = [":dcv"],
     deps = [
         "//pkg/vdi/model",
