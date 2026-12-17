@@ -84,6 +84,7 @@ type Check struct {
 	deviceCache         ddnvml.DeviceCache               // deviceCache is a cache of GPU devices
 	spCache             *nvidia.SystemProbeCache         // spCache holds system-probe GPU process metrics
 	prmCache            *nvidia.PRMCache                 // prmCache holds system-probe privileged NVLink metrics
+	nvsdmCache          *nvidia.NVSDMCache               // nvsdmCache holds system-probe NVSwitch topology from NVSDM
 	migGrEngineActive   func(string) (float64, error)    // migGrEngineActive reads MIG GPM GRAPHICS_UTIL from system-probe
 	gpuConfig           *gpuconfig.Config                // gpuConfig is shared with the system-probe GPU module
 	deviceEvtGatherer   *nvidia.DeviceEventsGatherer     // deviceEvtGatherer asynchronously listens for device events and gathers them
@@ -277,12 +278,13 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 
 	c.spCache = nil
 	c.prmCache = nil
+	c.nvsdmCache = nil
 	c.migGrEngineActive = nil
 	c.driverEventsEnabled = false
 	c.sysprobeData = newSysprobeDataTracker()
 	var driverEventsSource nvidia.DriverEventsSource
 	if c.gpuConfig.Enabled {
-		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.DriverEventsEnabled || c.gpuConfig.MigGrEndpointEnabled {
+		if c.gpuConfig.EnableEBPFProbes || c.gpuConfig.PRMEndpointEnabled || c.gpuConfig.NVSDMTopologyEnabled || c.gpuConfig.DriverEventsEnabled || c.gpuConfig.MigGrEndpointEnabled {
 			client := nvidia.NewSystemProbeClient()
 			if c.gpuConfig.MigGrEndpointEnabled {
 				c.migGrEngineActive = newMigGrEngineActiveReader(client)
@@ -293,6 +295,9 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 			}
 			if c.gpuConfig.PRMEndpointEnabled {
 				c.prmCache = nvidia.NewPRMCache(client)
+			}
+			if c.gpuConfig.NVSDMTopologyEnabled {
+				c.nvsdmCache = nvidia.NewNVSDMCache(client)
 			}
 			if c.gpuConfig.DriverEventsEnabled {
 				driverEventsSource = nvidia.NewDriverEventsCache(client)
@@ -539,6 +544,14 @@ func (c *Check) Run() error {
 		c.sysprobeData.record(gpuenvironment.SystemProbeSourcePRM, err, currentExecutionTime)
 		if err != nil && logLimitCheck.ShouldLog() {
 			log.Warnf("error refreshing PRM cache: %v", err)
+		}
+	}
+
+	if c.nvsdmCache != nil {
+		err := c.nvsdmCache.Refresh()
+		c.sysprobeData.record(gpuenvironment.SystemProbeSourceNVSDM, err, currentExecutionTime)
+		if err != nil && logLimitCheck.ShouldLog() {
+			log.Warnf("error refreshing NVSDM topology cache: %v", err)
 		}
 	}
 

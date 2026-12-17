@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "model.go",
         "nvml_release.go",
+        "nvsdm.go",
         "prm.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model",

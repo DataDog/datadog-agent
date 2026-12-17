@@ -1,0 +1,6 @@
+IBUMAD_1.0 {
+	global:
+		umad_*;
+	local:
+		*;
+};

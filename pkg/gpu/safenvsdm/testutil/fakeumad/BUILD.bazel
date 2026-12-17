@@ -1,0 +1,19 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+exports_files(
+    ["testdata/hgx_b200.fabric"],
+    visibility = ["//pkg/gpu:__subpackages__"],
+)
+
+cc_binary(
+    name = "libibumad.so.3",
+    srcs = ["fakeumad.c"],
+    additional_linker_inputs = ["libibumad.map"],
+    linkopts = [
+        "-ldl",
+        "-Wl,--version-script,$(execpath libibumad.map)",
+    ],
+    linkshared = True,
+    target_compatible_with = ["@platforms//os:linux"],
+    visibility = ["//pkg/gpu:__subpackages__"],
+)

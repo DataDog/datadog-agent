@@ -47,6 +47,8 @@ type Config struct {
 	DriverEventsEnabled bool
 	// PRMEndpointEnabled indicates whether the privileged PRM endpoint should be exposed.
 	PRMEndpointEnabled bool
+	// NVSDMTopologyEnabled indicates whether NVSwitch topology discovery via NVSDM is enabled.
+	NVSDMTopologyEnabled bool
 	// MigGrEndpointEnabled indicates whether system-probe serves, and the core agent uses, the GPM GRAPHICS_UTIL of
 	// MIG devices read with system-probe's privileges.
 	MigGrEndpointEnabled bool
@@ -202,6 +204,7 @@ func New() *Config {
 		EnableEBPFProbes:               spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "enable_ebpf_probes")),
 		DriverEventsEnabled:            spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "driver_events_enabled")),
 		PRMEndpointEnabled:             spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "prm_endpoint_enabled")),
+		NVSDMTopologyEnabled:           spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "nvsdm_topology_enabled")),
 		MigGrEndpointEnabled:           spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "mig_gr_endpoint_enabled")),
 		ConfigureCgroupPerms:           spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "configure_cgroup_perms")),
 		EnableFatbinParsing:            spCfg.GetBool(sysconfig.FullKeyPath(consts.GPUNS, "enable_fatbin_parsing")),
