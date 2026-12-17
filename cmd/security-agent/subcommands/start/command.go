@@ -422,9 +422,25 @@ func buildProfilingSettings(config config.Component) profiling.Settings {
 	}
 }
 
+// setupInternalProfiling starts profiling if enabled, and follows the setting whoever changes it: the CLI, remote
+// config or config streaming.
 func setupInternalProfiling(config config.Component) error {
-	if config.GetBool(secAgentKey("internal_profiling.enabled")) {
-		return profiling.Start(buildProfilingSettings(config))
+	enabledKey := secAgentKey("internal_profiling.enabled")
+	config.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
+		if setting != enabledKey {
+			return
+		}
+		profilingMu.Lock()
+		defer profilingMu.Unlock()
+		if err := applyProfiling(config, config.GetBool(setting)); err != nil {
+			pkglog.Warnf("Unable to start internal profiling: %v", err)
+		}
+	})
+
+	if config.GetBool(enabledKey) {
+		profilingMu.Lock()
+		defer profilingMu.Unlock()
+		return applyProfiling(config, true)
 	}
 
 	return nil
@@ -465,7 +481,7 @@ func (s profilingRuntimeSetting) Set(config config.Component, v interface{}, sou
 	}
 
 	profilingMu.Lock()
-	err = s.apply(config, enable)
+	err = applyProfiling(config, enable)
 	profilingMu.Unlock()
 	if err != nil {
 		return err
@@ -475,20 +491,8 @@ func (s profilingRuntimeSetting) Set(config config.Component, v interface{}, sou
 	return nil
 }
 
-// OnConfigUpdate starts or stops profiling when its enabled setting changes.
-func (s profilingRuntimeSetting) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
-	if setting != secAgentKey("internal_profiling.enabled") {
-		return
-	}
-	profilingMu.Lock()
-	defer profilingMu.Unlock()
-	if err := s.apply(config, config.GetBool(setting)); err != nil {
-		pkglog.Warnf("Unable to start internal profiling: %v", err)
-	}
-}
-
-// apply starts or stops profiling, unless it is already in that state.
-func (profilingRuntimeSetting) apply(config config.Component, enable bool) error {
+// applyProfiling starts or stops profiling, unless it is already in that state.
+func applyProfiling(config config.Component, enable bool) error {
 	if enable == profiling.IsRunning() {
 		return nil
 	}

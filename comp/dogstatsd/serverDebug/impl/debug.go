@@ -47,7 +47,28 @@ type Provides struct {
 
 // NewComponent creates a new instance of the serverDebug component.
 func NewComponent(deps Requires) Provides {
-	return Provides{Comp: newServerDebugCompat(deps.Log, deps.Config)}
+	sd := newServerDebugCompat(deps.Log, deps.Config).(*serverDebugImpl)
+	// Follow the setting whoever changes it: the dogstatsd_stats runtime setting, remote config or config streaming.
+	deps.Config.OnUpdate(func(setting string, _ model.Source, _, _ any, _ uint64, _ model.Source) {
+		if setting == metricStatsEnabledKey {
+			sd.applyMetricStatsConfig(deps.Config)
+		}
+	})
+	return Provides{Comp: sd}
+}
+
+// metricStatsEnabledKey enables or disables the metric stats.
+const metricStatsEnabledKey = "dogstatsd_metrics_stats_enable"
+
+// applyMetricStatsConfig enables or disables the metric stats to match their setting.
+func (d *serverDebugImpl) applyMetricStatsConfig(cfg model.Reader) {
+	d.Lock()
+	defer d.Unlock()
+	if cfg.GetBool(metricStatsEnabledKey) {
+		d.enableMetricsStats()
+	} else {
+		d.disableMetricsStats()
+	}
 }
 
 // metricStat holds how many times a metric has been

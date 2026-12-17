@@ -113,7 +113,6 @@ func TestDogstatsdMetricsStats(t *testing.T) {
 
 	deps.Debug.SetMetricStatsEnabled(false)
 	deps.Config.Set("dogstatsd_metrics_stats_enable", true, model.SourceLocalConfigProcess)
-	s.OnConfigUpdate(deps.Config, "dogstatsd_metrics_stats_enable", true)
 	assert.True(deps.Debug.IsDebugEnabled())
 }
 

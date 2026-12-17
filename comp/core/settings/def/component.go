@@ -77,13 +77,6 @@ type RuntimeSetting interface {
 	Hidden() bool
 }
 
-// ConfigListener is a RuntimeSetting that also applies its config value when the config changes, so a change takes
-// effect whoever writes it: the CLI, remote config or config streaming.
-type ConfigListener interface {
-	// OnConfigUpdate is called for every config update; it must be idempotent.
-	OnConfigUpdate(config config.Component, setting string, newValue interface{})
-}
-
 // RuntimeSettingProvider stores the Provider instance
 type RuntimeSettingProvider struct {
 	fx.Out

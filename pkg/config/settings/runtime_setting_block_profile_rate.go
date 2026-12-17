@@ -54,21 +54,11 @@ func (r *RuntimeBlockProfileRate) Set(config config.Component, value interface{}
 	err = checkProfilingNeedsRestart(profiling.GetBlockProfileRate(), rate)
 
 	config.Set(r.configKey(), rate, source)
-	r.OnConfigUpdate(config, r.configKey(), rate)
+	profilingMu.Lock()
+	applyBlockProfileRate(config, r.configKey())
+	profilingMu.Unlock()
 
 	return err
-}
-
-// OnConfigUpdate applies the block profile rate when its setting changes.
-func (r *RuntimeBlockProfileRate) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
-	if setting != r.configKey() {
-		return
-	}
-	profilingMu.Lock()
-	defer profilingMu.Unlock()
-	if rate := config.GetInt(setting); rate != profiling.GetBlockProfileRate() {
-		profiling.SetBlockProfileRate(rate)
-	}
 }
 
 func (r *RuntimeBlockProfileRate) configKey() string {

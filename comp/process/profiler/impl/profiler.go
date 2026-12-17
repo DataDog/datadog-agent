@@ -13,6 +13,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	profilercomp "github.com/DataDog/datadog-agent/comp/process/profiler/def"
+	commonsettings "github.com/DataDog/datadog-agent/pkg/config/settings"
 	"github.com/DataDog/datadog-agent/pkg/config/setup/constants"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/profiling"
@@ -38,6 +39,8 @@ type profiler struct{}
 // NewComponent creates a new profiler component.
 func NewComponent(reqs Requires) Provides {
 	p := &profiler{}
+	// The internal_profiling runtime settings of the process-agent change the core keys, so follow those.
+	commonsettings.FollowProfilingConfig(reqs.Config, "", "process-agent")
 
 	settings := getProfilingSettings(reqs.Config)
 	reqs.Lc.Append(compdef.Hook{

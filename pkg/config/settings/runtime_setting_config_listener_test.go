@@ -16,21 +16,19 @@ import (
 )
 
 // A rate written to the config by another source, such as config streaming, is applied.
-func TestProfileRatesFollowTheConfig(t *testing.T) {
+func TestFollowProfilingConfigAppliesProfileRates(t *testing.T) {
 	previousMutex, previousBlock := profiling.GetMutexProfileFraction(), profiling.GetBlockProfileRate()
 	t.Cleanup(func() {
 		profiling.SetMutexProfileFraction(previousMutex)
 		profiling.SetBlockProfileRate(previousBlock)
 	})
 	cfg := configcomp.NewMock(t)
-	mutex, block := NewRuntimeMutexProfileFraction(), NewRuntimeBlockProfileRate()
+	FollowProfilingConfig(cfg, "", "test")
 
 	cfg.Set("internal_profiling.mutex_profile_fraction", 7, model.SourceLocalConfigProcess)
 	cfg.Set("internal_profiling.block_profile_rate", 11, model.SourceLocalConfigProcess)
-	for _, key := range []string{"internal_profiling.mutex_profile_fraction", "internal_profiling.block_profile_rate", "log_level"} {
-		mutex.OnConfigUpdate(cfg, key, nil)
-		block.OnConfigUpdate(cfg, key, nil)
-	}
+	// Another process's prefixed settings are not this one's.
+	cfg.Set("system_probe_config.internal_profiling.mutex_profile_fraction", 3, model.SourceLocalConfigProcess)
 
 	assert.Equal(t, 7, profiling.GetMutexProfileFraction())
 	assert.Equal(t, 11, profiling.GetBlockProfileRate())

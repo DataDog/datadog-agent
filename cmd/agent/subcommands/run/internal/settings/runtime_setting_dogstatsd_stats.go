@@ -7,7 +7,6 @@ package settings
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	dogstatsddebug "github.com/DataDog/datadog-agent/comp/dogstatsd/serverDebug/def"
@@ -15,14 +14,9 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/config/settings"
 )
 
-const dogstatsdMetricsStatsKey = "dogstatsd_metrics_stats_enable"
-
 // DsdStatsRuntimeSetting wraps operations to change the collection of dogstatsd stats at runtime.
 type DsdStatsRuntimeSetting struct {
 	ServerDebug dogstatsddebug.Component
-
-	// mu serializes applying the config value, so the last one written is the one applied.
-	mu sync.Mutex
 }
 
 // NewDsdStatsRuntimeSetting creates a new instance of DsdStatsRuntimeSetting
@@ -61,19 +55,7 @@ func (s *DsdStatsRuntimeSetting) Set(config config.Component, v interface{}, sou
 		return fmt.Errorf("DsdStatsRuntimeSetting: %v", err)
 	}
 
-	config.Set(dogstatsdMetricsStatsKey, newValue, source)
-	s.OnConfigUpdate(config, dogstatsdMetricsStatsKey, newValue)
+	// The dogstatsd debug component follows the setting.
+	config.Set("dogstatsd_metrics_stats_enable", newValue, source)
 	return nil
-}
-
-// OnConfigUpdate enables or disables the dogstatsd debug stats when their setting changes.
-func (s *DsdStatsRuntimeSetting) OnConfigUpdate(config config.Component, setting string, _ interface{}) {
-	if setting != dogstatsdMetricsStatsKey {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if enabled := config.GetBool(setting); enabled != s.ServerDebug.IsDebugEnabled() {
-		s.ServerDebug.SetMetricStatsEnabled(enabled)
-	}
 }

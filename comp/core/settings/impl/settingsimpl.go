@@ -254,7 +254,6 @@ func NewComponent(deps Requires) Provides {
 		log:      deps.Log,
 		config:   deps.Params.Config,
 	}
-	s.listenToConfig()
 	return Provides{
 		Comp:                        s,
 		FullEndpoint:                api.NewAgentEndpointProvider(s.GetFullConfig(deps.Params.Namespaces...), "/config", "GET"),
@@ -263,22 +262,4 @@ func NewComponent(deps Requires) Provides {
 		GetEndpoint:                 api.NewAgentEndpointProvider(s.GetValue, "/config/{setting}", "GET"),
 		SetEndpoint:                 api.NewAgentEndpointProvider(s.SetValue, "/config/{setting}", "POST"),
 	}
-}
-
-// listenToConfig forwards config updates to the runtime settings that apply their config value.
-func (s *settingsRegistry) listenToConfig() {
-	var listeners []settingsdef.ConfigListener
-	for _, setting := range s.settings {
-		if listener, ok := setting.(settingsdef.ConfigListener); ok {
-			listeners = append(listeners, listener)
-		}
-	}
-	if s.config == nil || len(listeners) == 0 {
-		return
-	}
-	s.config.OnUpdate(func(setting string, _ model.Source, _, newValue any, _ uint64, _ model.Source) {
-		for _, listener := range listeners {
-			listener.OnConfigUpdate(s.config, setting, newValue)
-		}
-	})
 }

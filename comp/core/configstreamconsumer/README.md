@@ -55,7 +55,7 @@ When the consumer is disabled, `remote_agent.configstream.consumer.shadow.enable
 
 ## Runtime changes
 
-Streaming writes each update to the config, so a setting takes effect in a remote agent only if the code that uses it follows the config. Runtime settings do: each one that changes something beyond the config value (profiling, the dogstatsd debug stats) implements `settings.ConfigListener`, so a change applies whoever writes it, whether the CLI, remote config or the stream. A setting a process only reads at startup keeps its startup value until that process restarts. Restarting the core agent restarts the remote agents too: their systemd units are bound to `datadog-agent.service`, and on Kubernetes a config change rolls the whole pod.
+Streaming writes each update to the config, so a setting takes effect in a remote agent only if the code that uses it follows the config. Runtime settings do, the way `log_level` does: the setting writes the config, and the component that owns the behavior listens to it (the logger, the dogstatsd debug component, each process's profiler through `settings.FollowProfilingConfig`), so a change applies whoever writes it, whether the CLI, remote config or the stream. A setting a process only reads at startup keeps its startup value until that process restarts. Restarting the core agent restarts the remote agents too: their systemd units are bound to `datadog-agent.service`, and on Kubernetes a config change rolls the whole pod.
 
 ## Requirements
 
