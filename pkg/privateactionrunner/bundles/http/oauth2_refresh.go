@@ -68,7 +68,7 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 		return "", errOAuth2RefreshFailed
 	}
 	tokenURL, err := url.Parse(refresh.TokenURL)
-	if err != nil || tokenURL.Host == "" || (tokenURL.Scheme != "https" && !(h.allowHTTPOAuth2TokenURL && tokenURL.Scheme == "http")) {
+	if err != nil || tokenURL.Host == "" || tokenURL.User != nil || (tokenURL.Scheme != "https" && tokenURL.Scheme != "http") {
 		return "", errOAuth2RefreshFailed
 	}
 
