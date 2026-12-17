@@ -207,8 +207,12 @@ func (p *Provider) processPodStats(sender sender.Sender,
 	rxBytes = podNetwork.InterfaceStats.RxBytes
 	txBytes = podNetwork.InterfaceStats.TxBytes
 
-	submit := func(name string, value float64, _ string, tags []string) {
-		common.PodNetworkRate(sender, pod, p.lastScrape, name, value, tags)
+	// The static pod fallback resolves by name and can refer to a different lifetime.
+	submit := sender.Rate
+	if podStats.PodRef.UID == pod.ID {
+		submit = func(name string, value float64, _ string, tags []string) {
+			common.PodNetworkRate(sender, pod, p.lastScrape, name, value, tags)
+		}
 	}
 	for _, r := range rateFilterList {
 		if txBytes != nil && r.MatchString(txBytesMetricName) {

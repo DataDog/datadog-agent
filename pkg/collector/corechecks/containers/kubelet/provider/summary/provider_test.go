@@ -13,6 +13,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
@@ -740,6 +741,15 @@ func TestSummaryFilteringSuite(t *testing.T) {
 	suite.Run(t, new(FilteringTestSuite))
 }
 
+type summaryRateSender struct {
+	*mocksender.MockSender
+	seeded bool
+}
+
+func (s *summaryRateSender) SeedRate(_ string, _ string, _ []string, _ float64) {
+	s.seeded = true
+}
+
 // TestStaticPodUIDMismatchFallback tests that static pods are correctly handled
 // when kubelet_use_api_server is enabled. In this case, workloadmeta stores pods
 // with canonical UUIDs (from API server) but /stats/summary returns mirror hash UIDs
@@ -765,7 +775,9 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 	))
 
+	start := time.Unix(105, 0)
 	staticPod := &workloadmeta.KubernetesPod{
+		StartTime: &start,
 		EntityID: workloadmeta.EntityID{
 			Kind: workloadmeta.KindKubernetesPod,
 			ID:   canonicalUID,
@@ -804,6 +816,7 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	// Create provider
 	mockFilterStore := workloadfilterfxmock.SetupMockFilter(t)
 	config := &common.KubeletConfig{
+		UseStatsSummaryAsSource: &[]bool{true}[0],
 		OpenmetricsInstance: types.OpenmetricsInstance{
 			Tags: []string{"instance_tag:test"},
 		},
@@ -811,8 +824,14 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 	provider := NewProvider(mockFilterStore, config, store, fakeTagger)
 
 	// Run provider
-	err = provider.Provide(kubeletMock, mockSender)
+	provider.lastScrape = time.Unix(100, 0)
+	rates := &summaryRateSender{MockSender: mockSender}
+	err = provider.Provide(kubeletMock, rates)
 	assert.NoError(t, err)
+
+	// A name match is sufficient for normal rates but cannot prove a zero baseline.
+	mockSender.AssertMetricTaggedWith(t, "Rate", common.KubeletMetricsPrefix+"network.tx_bytes", []string{"app:kube-apiserver"})
+	assert.False(t, rates.seeded)
 
 	// Verify metrics were collected for the static pod (fallback worked)
 	// The tags should come from tagger using canonical UUID
