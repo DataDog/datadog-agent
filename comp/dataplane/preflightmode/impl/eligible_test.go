@@ -85,6 +85,29 @@ func TestIsEligible(t *testing.T) {
 			want: false,
 		},
 		{
+			// Some Heroku dynos run the default Agent flavor, so the flavor check in
+			// NewComponent does not catch them. The setting does.
+			name: "heroku_dyno true",
+			setup: func(cfg pkgconfigmodel.Config) {
+				cfg.Set(herokuDyno, true, pkgconfigmodel.SourceFile)
+			},
+			want:       false,
+			wantReason: herokuDyno,
+		},
+		{
+			name:       "heroku_dyno true by env",
+			env:        map[string]string{"DD_HEROKU_DYNO": "true"},
+			want:       false,
+			wantReason: herokuDyno,
+		},
+		{
+			name: "heroku_dyno explicitly false is eligible",
+			setup: func(cfg pkgconfigmodel.Config) {
+				cfg.Set(herokuDyno, false, pkgconfigmodel.SourceFile)
+			},
+			want: true,
+		},
+		{
 			// The remaining cases pin the secrets gate: the pre-flight writes the resolved
 			// configuration to disk, so it must not run when a secret could be in it.
 			name: "secret_backend_command set",

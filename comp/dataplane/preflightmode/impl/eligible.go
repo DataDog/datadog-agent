@@ -26,6 +26,9 @@ import (
 // Overall, this ensures that we don't run ADP at all when the operator explicitly indicates that ADP should be disabled
 // (`data_plane.enabled: false`) or when it's enabled, since we'd be running a second ADP process unnecessarily.
 //
+// We also skip the pre-flight on Heroku dynos, as `heroku_dyno` reports. NewComponent already skips the Heroku flavor,
+// but some dynos run the default Agent flavor with `heroku_dyno: true`, and ADP does not support Heroku.
+//
 // Finally, we skip the pre-flight whenever secrets are in the picture at all -- see secretsInUse.
 //
 // Note that the platform gate in pkg/config/setup locks `data_plane.enabled` to `false` via SourceAgentRuntime where
@@ -43,12 +46,20 @@ func isEligible(config pkgconfigmodel.Reader) (bool, string) {
 		return false, fmt.Sprintf("%s is %t and was set by %q", DataPlaneEnabled, dataPlaneEnabled, dataPlaneEnabledSource)
 	}
 
+	if config.GetBool(herokuDyno) {
+		return false, herokuDyno + " is true"
+	}
+
 	if inUse, reason := secretsInUse(config); inUse {
 		return false, reason
 	}
 
 	return true, ""
 }
+
+// herokuDyno is the setting that marks the Agent as running on a Heroku dyno. The aggregator reads the same setting
+// to report the Agent as the Heroku flavor.
+const herokuDyno = "heroku_dyno"
 
 // Settings that turn the secret resolver on. These mirror the gate in pkg/config/setup that decides whether to run the
 // resolver over the Agent's configuration at all.

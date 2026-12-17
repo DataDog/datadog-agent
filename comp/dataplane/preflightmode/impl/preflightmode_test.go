@@ -829,6 +829,21 @@ func TestPreflightModeInertOnIotHost(t *testing.T) {
 	assert.Empty(t, h.lc.hooks)
 }
 
+// TestPreflightModeInertOnHerokuDyno covers a Heroku dyno that runs the default Agent flavor,
+// which the flavor gate does not catch. It must be silent, like any other ineligible host, so
+// that Heroku hosts do not count as pre-flight failures.
+func TestPreflightModeInertOnHerokuDyno(t *testing.T) {
+	h := newHarness(t, modeNormal, func(cfg pkgconfigmodel.Config) {
+		cfg.Set(herokuDyno, true, pkgconfigmodel.SourceFile)
+	})
+
+	require.Equal(t, flavor.DefaultAgent, flavor.GetFlavor(), "heroku_dyno must not change the flavor")
+	assert.Nil(t, h.comp.done, "preflight mode must not run on a Heroku dyno")
+	assert.Empty(t, h.lc.hooks)
+	_, err := h.tlm.GetCountMetric(telemetrySubsystem, metricResult)
+	assert.Error(t, err, "a Heroku dyno must not be reported")
+}
+
 func TestPreflightModeInertWhenPreflightModeDisabled(t *testing.T) {
 	h := newHarness(t, modeNormal, func(cfg pkgconfigmodel.Config) {
 		cfg.Set(DataPlanePreflightMode, false, pkgconfigmodel.SourceFile)
