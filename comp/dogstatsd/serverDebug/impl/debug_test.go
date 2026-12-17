@@ -9,6 +9,7 @@ package serverdebugimpl
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -181,6 +182,57 @@ func TestDebugStats(t *testing.T) {
 	require.Equal(t, metric5.Tags, "c b")
 	require.Equal(t, hash4, hash5)
 
+}
+
+func TestDebugStatsDisableClears(t *testing.T) {
+	d := fulfillDeps(t, map[string]interface{}{"dogstatsd_logging_enabled": false}).(*serverDebugImpl)
+	d.clock = clock.NewMock()
+	d.SetMetricStatsEnabled(true)
+	t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
+
+	for i := 0; i < 1000; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i), Tags: []string{"a"}})
+	}
+	require.Len(t, d.Stats, 1000)
+
+	d.SetMetricStatsEnabled(false)
+	data, err := d.GetJSONDebugStats()
+	require.NoError(t, err)
+	assert.JSONEq(t, "{}", string(data))
+	assert.Nil(t, d.tagsAccumulator)
+
+	d.SetMetricStatsEnabled(true)
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	require.Len(t, d.Stats, 1)
+	for _, ms := range d.Stats {
+		assert.Equal(t, "metric.extra", ms.Name)
+		assert.Equal(t, uint64(1), ms.Count)
+	}
+}
+
+func TestDebugStatsCountsAddedOnTick(t *testing.T) {
+	d := fulfillDeps(t, map[string]interface{}{"dogstatsd_logging_enabled": false}).(*serverDebugImpl)
+	clk := clock.NewMock()
+	d.clock = clk
+	d.SetMetricStatsEnabled(true)
+
+	sample := metrics.MetricSample{Name: "some.metric"}
+	for i := 0; i < 10; i++ {
+		d.StoreMetricStats(sample)
+	}
+	// the first tick adds the 10 samples to the current bucket and starts a new second
+	require.Eventually(t, func() bool {
+		clk.Add(100 * time.Millisecond)
+		return d.metricsCounts.pending.Load() == 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	for i := 0; i < 20; i++ {
+		d.StoreMetricStats(sample)
+	}
+	d.SetMetricStatsEnabled(false)
+
+	assert.Equal(t, uint64(20), d.metricsCounts.counts[d.metricsCounts.bucketIdx])
+	assert.Zero(t, d.metricsCounts.pending.Load())
 }
 
 func TestFormatDebugStats(t *testing.T) {

@@ -175,8 +175,8 @@ impl YamlConfigLoader {
         Self { dir: config_dir() }
     }
 
-    /// `transient_is_fatal` makes a timed-out, refused or lease-held read fail the scan instead of
-    /// becoming an invalid entry, so a reload keeps the current catalog.
+    /// `transient_is_fatal` makes a transient read error (see [`is_transient_read_error`]) fail
+    /// the scan instead of becoming an invalid entry, so a reload keeps the current catalog.
     fn scan(&self, transient_is_fatal: bool) -> Result<LoadedCatalog> {
         let entries = match read_config_dir(&self.dir) {
             Ok(entries) => entries,
@@ -417,23 +417,26 @@ fn read_config_dir(dir: &Path) -> Result<Vec<std::io::Result<PathBuf>>> {
 }
 
 #[derive(Debug)]
-struct BoundedCallError(io::Error);
+struct BoundedCallError {
+    path: PathBuf,
+    source: io::Error,
+}
 
 impl std::fmt::Display for BoundedCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
+        write!(f, "reading {}", self.path.display())
     }
 }
 
 impl std::error::Error for BoundedCallError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
+        Some(&self.source)
     }
 }
 
 /// A read failure that may clear on its own: a [`crate::stop::bounded`] failure, a timed-out,
-/// interrupted, or `WouldBlock` I/O error, or a Windows sharing/lock violation. Bad files stay
-/// invalid entries.
+/// interrupted, `WouldBlock`, or stale network file handle I/O error, or a Windows sharing/lock
+/// violation. Bad files stay invalid entries.
 fn is_transient_read_error(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {
         cause.downcast_ref::<BoundedCallError>().is_some()
@@ -446,7 +449,10 @@ fn is_transient_read_error(err: &anyhow::Error) -> bool {
 fn is_transient_io_error(err: &io::Error) -> bool {
     matches!(
         err.kind(),
-        ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock
+        ErrorKind::TimedOut
+            | ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::StaleNetworkFileHandle
     ) || is_sharing_violation(err)
 }
 
@@ -517,7 +523,11 @@ where
             Err(e) if transient_is_fatal && is_transient_read_error(&e) => return Err(e),
             Err(e) => {
                 let error = truncate_config_error(&format!("{e:#}"), STORED_CONFIG_ERROR_MAX_CHARS);
-                warn!("[{name}] skipping config: {error}");
+                // The parse error can quote a value from the file, so the log names the file only.
+                warn!(
+                    "[{name}] skipping config {}: failed to parse",
+                    path.display()
+                );
                 invalid.push(InvalidConfigEntry { name, path, error });
             }
         }
@@ -565,9 +575,13 @@ fn parse_config(path: &Path) -> Result<ProcessConfig> {
 
 fn read_config_file(path: &Path) -> Result<String> {
     let owned = path.to_path_buf();
-    let result = crate::stop::bounded(path, move || read_regular_file(&owned))
-        .map_err(BoundedCallError)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let result =
+        crate::stop::bounded(path, move || read_regular_file(&owned)).map_err(|source| {
+            BoundedCallError {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
     result.with_context(|| format!("reading {}", path.display()))
 }
 
@@ -762,13 +776,19 @@ mod tests {
 
     #[test]
     fn only_transient_read_errors_are_transient() {
-        let bounded: anyhow::Error = BoundedCallError(io::Error::other("refused")).into();
+        let bounded: anyhow::Error = BoundedCallError {
+            path: PathBuf::from("svc.yaml"),
+            source: io::Error::other("refused"),
+        }
+        .into();
         assert!(is_transient_read_error(&bounded));
+        assert_eq!(format!("{bounded:#}"), "reading svc.yaml: refused");
 
         for kind in [
             ErrorKind::TimedOut,
             ErrorKind::Interrupted,
             ErrorKind::WouldBlock,
+            ErrorKind::StaleNetworkFileHandle,
         ] {
             let err: anyhow::Error = io::Error::new(kind, "transient").into();
             assert!(
@@ -817,7 +837,7 @@ mod tests {
         .err()
         .expect("a timed-out read must fail the reload, not mark the config invalid");
         let msg = format!("{err:#}");
-        assert!(msg.contains("no result within"), "{msg}");
+        assert_eq!(msg.matches("no result within").count(), 1, "{msg}");
         assert!(msg.contains("a_blocked.yaml"), "{msg}");
         assert!(
             !msg.contains("b_blocked.yaml"),

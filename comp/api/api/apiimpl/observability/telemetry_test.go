@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/cmd/agent/subcommands/launchgui/guisource"
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
@@ -100,10 +101,46 @@ func TestTelemetryMiddleware(t *testing.T) {
 				"method":      tc.method,
 				"path":        tc.path,
 				"auth":        "none",
+				"source":      "",
 			}
 			assert.Equal(t, expected, labels)
 		})
 	}
+}
+
+func TestTelemetryMiddlewareBoundsMethodLabels(t *testing.T) {
+	telemetry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
+	var seen []string
+	handler := NewTelemetryMiddlewareFactory(telemetry, NoopAuthTagGetter).Middleware("GUI")(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen = append(seen, r.Method)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	methods := []string{http.MethodGet, "CUSTOM-1", "CUSTOM-2"}
+	for _, method := range methods {
+		req, err := http.NewRequest(method, server.URL+"/agent/ping", nil)
+		require.NoError(t, err)
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+	assert.Equal(t, methods, seen, "telemetry must not change the method seen by handlers")
+
+	metrics, err := telemetry.GetHistogramMetric(MetricSubsystem, MetricName)
+	require.NoError(t, err)
+	require.Len(t, metrics, 2, "different custom methods must share one series")
+	labels := map[string]map[string]string{}
+	for _, metric := range metrics {
+		labels[metric.Tags()["method"]] = metric.Tags()
+	}
+	assert.Equal(t, map[string]string{
+		"servername": "GUI", "status_code": "401", "method": "other", "path": "unknown", "auth": "none", "source": "",
+	}, labels["other"])
+	assert.Contains(t, labels, http.MethodGet)
 }
 
 func TestTelemetryMiddlewareUnmatchedRouteUsesUnknown(t *testing.T) {
@@ -214,4 +251,39 @@ func TestTelemetryMiddlewareWithRouteTemplate(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, observabilityMetric, 1)
 	assert.Equal(t, "/config", observabilityMetric[0].Tags()["path"])
+}
+
+// TestTelemetryMiddlewareSourceTag checks that the source tag is set from the source query
+// parameter only for known sources, so a client cannot create arbitrary tag values.
+func TestTelemetryMiddlewareSourceTag(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "known source", query: "?source=" + guisource.TrayIcon, want: guisource.TrayIcon},
+		{name: "missing source", query: "", want: ""},
+		{name: "unknown source", query: "?source=something-else", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			telemetry := fxutil.Test[telemetry.Mock](t, mocktelemetry.Module())
+			tm := newTelemetryMiddlewareFactory(telemetry, clock.NewMock(), NoopAuthTagGetter)
+
+			mux := http.NewServeMux()
+			WrapWithRouteTemplate(mux, http.MethodGet, "/gui/intent", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+			}))
+			server := httptest.NewServer(tm.Middleware("test")(mux))
+			defer server.Close()
+
+			resp, err := server.Client().Get(server.URL + "/gui/intent" + tc.query)
+			require.NoError(t, err)
+			resp.Body.Close()
+
+			observabilityMetric, err := telemetry.GetHistogramMetric(MetricSubsystem, MetricName)
+			require.NoError(t, err)
+			require.Len(t, observabilityMetric, 1)
+			assert.Equal(t, tc.want, observabilityMetric[0].Tags()["source"])
+		})
+	}
 }

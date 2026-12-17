@@ -483,35 +483,10 @@ func (m *mockDiskStorage) ExtractLast() ([]transaction.Transaction, error) { ret
 
 func (m *mockDiskStorage) GetDiskSpaceUsed() int64 { return 0 }
 
-// TestDomainForwarderStopPreservesLowPrioTransactions verifies that transactions
-// present in the lowPrio channel at shutdown time are transferred to the retry
-// queue rather than silently dropped.
-func TestDomainForwarderStopPreservesLowPrioTransactions(t *testing.T) {
-	oldFlushInterval := flushInterval
-	defer func() { flushInterval = oldFlushInterval }()
-	flushInterval = time.Hour
-
-	mockConfig := mock.New(t)
-	log := logmock.New(t)
-	forwarder := newDomainForwarderForTest(t, mockConfig, log, 0, false)
-	forwarder.Start()
-
-	// Stop the single worker so it cannot consume from lowPrio before Stop drains it.
-	forwarder.workers[0].Stop(false)
-	forwarder.workers = nil // Prevent Stop from re-stopping the already-stopped worker.
-
-	tr := newTestTransactionDomainForwarder()
-	forwarder.lowPrio <- tr
-
-	forwarder.Stop(false)
-
-	requireLenForwarderRetryQueue(t, forwarder, 1)
-}
-
-// TestDomainForwarderStopFlushesRetryQueueAndLowPrioToDisk verifies that at
-// shutdown, transactions held in both the in-memory retry queue and the lowPrio
-// channel are all written to disk via FlushToDisk.
-func TestDomainForwarderStopFlushesRetryQueueAndLowPrioToDisk(t *testing.T) {
+// TestDomainForwarderStopFlushesRetryQueueAndChannelsToDisk verifies that at
+// shutdown, transactions held in the in-memory retry queue and in the highPrio
+// and lowPrio channels are all written to disk via FlushToDisk.
+func TestDomainForwarderStopFlushesRetryQueueAndChannelsToDisk(t *testing.T) {
 	oldFlushInterval := flushInterval
 	defer func() { flushInterval = oldFlushInterval }()
 	flushInterval = time.Hour
@@ -542,6 +517,10 @@ func TestDomainForwarderStopFlushesRetryQueueAndLowPrioToDisk(t *testing.T) {
 	tr2.On("GetCreatedAt").Return(time.Now()).Maybe()
 	forwarder.lowPrio <- tr2
 
+	tr3 := newTestTransactionDomainForwarder()
+	tr3.On("GetCreatedAt").Return(time.Now()).Maybe()
+	forwarder.highPrio <- tr3
+
 	forwarder.Stop(false)
 
 	hasTx := func(target transaction.Transaction) bool {
@@ -552,9 +531,10 @@ func TestDomainForwarderStopFlushesRetryQueueAndLowPrioToDisk(t *testing.T) {
 		}
 		return false
 	}
-	require.Len(t, storage.allStored, 2)
+	require.Len(t, storage.allStored, 3)
 	assert.True(t, hasTx(tr1), "transaction from retry queue should be flushed to disk")
 	assert.True(t, hasTx(tr2), "transaction from lowPrio should be flushed to disk")
+	assert.True(t, hasTx(tr3), "transaction from highPrio should be flushed to disk")
 }
 
 func TestDomainForwarderStopFlushesCanceledInflightTransactionToDisk(t *testing.T) {
