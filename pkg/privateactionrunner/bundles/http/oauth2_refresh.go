@@ -1,0 +1,216 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package com_datadoghq_http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/httpclient"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
+	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
+)
+
+const (
+	oauth2RefreshTimeout = 15 * time.Second
+	// maxOAuth2TokenResponseBytes caps the token endpoint body the runner reads.
+	maxOAuth2TokenResponseBytes = 64 * 1024
+	// maxSealedOAuth2TokensBytes is the largest sealed response Datadog accepts.
+	maxSealedOAuth2TokensBytes = 16 * 1024
+
+	oauth2RefreshRejectedMessage = "The identity provider rejected the refresh token. Sign in to the connection again."
+)
+
+// Refresh errors are fixed strings: the token endpoint body and the request carry secrets.
+var (
+	errOAuth2RefreshFailed   = errors.New("OAuth2 token refresh failed")
+	errOAuth2RefreshRejected = errors.New("the identity provider rejected the refresh token")
+	// errOAuth2RefreshUnavailable means the token endpoint could not answer; the
+	// connection's current access token, when there is one, is used instead.
+	errOAuth2RefreshUnavailable = errors.New("OAuth2 token endpoint is unavailable")
+	// errOAuth2RefreshSkipped means the task may not refresh: its lease expired,
+	// or the runner could not return the new tokens.
+	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
+)
+
+// oauth2Refreshes keeps a task from spending its refresh token twice.
+var oauth2Refreshes singleflight.Group
+
+// refreshOAuth2AccessToken runs the refresh_token grant and returns the new
+// access token. The token endpoint response is sealed for Datadog as soon as it
+// is read, whatever its status, so a rotated refresh token reaches Datadog.
+func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
+	if !task.CanReturnOAuth2Tokens() || !time.Now().Before(refresh.NotAfter) {
+		return "", errOAuth2RefreshSkipped
+	}
+	token, err, _ := oauth2Refreshes.Do(task.Data.ID, func() (interface{}, error) {
+		return h.doOAuth2Refresh(ctx, task, refresh)
+	})
+	if err != nil {
+		return "", err
+	}
+	return token.(string), nil
+}
+
+func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
+	resultKey, err := encryptioncontext.ParseResponseKey(refresh.ResultKey)
+	if err != nil {
+		return "", errOAuth2RefreshFailed
+	}
+	tokenURL, err := url.Parse(refresh.TokenURL)
+	if err != nil || tokenURL.Host == "" || (tokenURL.Scheme != "https" && !(h.allowHTTPOAuth2TokenURL && tokenURL.Scheme == "http")) {
+		return "", errOAuth2RefreshFailed
+	}
+
+	form := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {refresh.RefreshToken},
+		"client_id":     {refresh.ClientID},
+	}
+	if refresh.Scope != "" {
+		form.Set("scope", refresh.Scope)
+	}
+	if refresh.ClientSecret != "" {
+		form.Set("client_secret", refresh.ClientSecret)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, oauth2RefreshTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL.String(), strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", errOAuth2RefreshFailed
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Datadog")
+	req.Header.Set(DdSecurityHeader, task.Data.Attributes.SecDatadogHeaderValue)
+
+	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{
+		AllowIMDSEndpoints: h.allowIMDSEndpoints,
+		HTTPTimeout:        oauth2RefreshTimeout,
+		DisableRedirects:   true,
+		Transport:          &httpclient.RunnerHttpTransportConfig{DisableCompression: true},
+	})
+	if err != nil {
+		return "", errOAuth2RefreshFailed
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", errOAuth2RefreshUnavailable
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOAuth2TokenResponseBytes+1))
+	if err != nil {
+		return "", errOAuth2RefreshUnavailable
+	}
+	if len(body) > maxOAuth2TokenResponseBytes {
+		return "", errOAuth2RefreshFailed
+	}
+
+	plaintext, err := json.Marshal(encryptioncontext.OAuth2TokenResponse{
+		Version: encryptioncontext.OAuth2TokenResponseVersion,
+		TaskID:  task.Data.ID,
+		Status:  resp.StatusCode,
+		Body:    string(body),
+	})
+	if err != nil {
+		return "", errOAuth2RefreshFailed
+	}
+	sealed, err := encryptioncontext.SealOAuth2TokenResponse(resultKey, plaintext)
+	if err != nil || len(sealed) > maxSealedOAuth2TokensBytes {
+		return "", errOAuth2RefreshFailed
+	}
+	task.SetSealedOAuth2Tokens(sealed)
+
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return parseOAuth2AccessToken(body, refresh.AccessTokenField)
+	case resp.StatusCode >= 500:
+		return "", errOAuth2RefreshUnavailable
+	case resp.StatusCode >= 400 && isOAuth2CredentialRejection(body):
+		return "", errOAuth2RefreshRejected
+	default:
+		return "", errOAuth2RefreshFailed
+	}
+}
+
+func parseOAuth2AccessToken(body []byte, field string) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return "", errOAuth2RefreshFailed
+	}
+	var token string
+	if err := json.Unmarshal(fields[field], &token); err != nil || token == "" {
+		return "", errOAuth2RefreshFailed
+	}
+	for _, c := range token {
+		if c < 0x21 || c > 0x7e {
+			return "", errOAuth2RefreshFailed
+		}
+	}
+	return token, nil
+}
+
+// isOAuth2CredentialRejection reports an RFC 6749 section 5.2 error that a retry can't fix.
+func isOAuth2CredentialRejection(body []byte) bool {
+	var response struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		return false
+	}
+	return response.Error == "invalid_grant" || response.Error == "invalid_client"
+}
+
+// applyOAuth2Refresh returns the credential to build the request with and the
+// access token to send, if the refresh produced one.
+func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, credential *privateconnection.PrivateCredentials) (*privateconnection.PrivateCredentials, string, error) {
+	if credential == nil || credential.OAuth2Refresh == nil {
+		return credential, "", nil
+	}
+	token, err := h.refreshOAuth2AccessToken(ctx, task, credential.OAuth2Refresh)
+	switch {
+	case err == nil:
+		return withoutAuthorizationHeader(credential), token, nil
+	case errors.Is(err, errOAuth2RefreshRejected):
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
+	case (errors.Is(err, errOAuth2RefreshUnavailable) || errors.Is(err, errOAuth2RefreshSkipped)) && hasAuthorizationHeader(credential):
+		return credential, "", nil
+	default:
+		return nil, "", util.NewPARError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed)
+	}
+}
+
+func hasAuthorizationHeader(credential *privateconnection.PrivateCredentials) bool {
+	for _, header := range credential.HttpDetails.Headers {
+		if strings.EqualFold(header.Name, "Authorization") {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutAuthorizationHeader(credential *privateconnection.PrivateCredentials) *privateconnection.PrivateCredentials {
+	stripped := *credential
+	stripped.HttpDetails.Headers = nil
+	for _, header := range credential.HttpDetails.Headers {
+		if !strings.EqualFold(header.Name, "Authorization") {
+			stripped.HttpDetails.Headers = append(stripped.HttpDetails.Headers, header)
+		}
+	}
+	return &stripped
+}
