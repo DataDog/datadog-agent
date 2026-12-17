@@ -60,7 +60,7 @@ func main() {
 		}
 	}
 
-	log.Println("⌛️ Starting fake intake")
+	log.Println("⌛️ Starting fake intake (fresh-digest test)")
 	fi := fakeintake.NewServer(fiOptions...)
 	fi.Start()
 	timeout := time.NewTimer(5 * time.Second)

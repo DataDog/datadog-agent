@@ -1071,7 +1071,6 @@ workflow:
         - test/fakeintake/go.sum
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
-  - !reference [.on_fakeintake_source_changes]
   # The e2e framework is shared by all the tests: any change runs them.
   - changes:
       paths:
