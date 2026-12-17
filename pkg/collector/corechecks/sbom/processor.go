@@ -188,11 +188,7 @@ func sendBatch(s sender.Sender, hname, env string, entities []*model.SBOMEntity)
 			strconv.FormatBool(sbom.IsEnriched(entity.GetCyclonedx())),
 		)
 		if entity.GetType() == model.SBOMSourceType_HOST_FILE_SYSTEM {
-			var scanErr error
-			if entity.GetStatus() == model.SBOMStatus_FAILED {
-				scanErr = errors.New(entity.GetError())
-			}
-			host.RecordSent(entity.GetCyclonedx(), scanErr)
+			host.RecordSent(entity)
 		}
 	}
 }
