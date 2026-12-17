@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -2212,4 +2213,298 @@ func TestSmartSeverityProfilesServiceListsInDecoder(t *testing.T) {
 		assert.True(t, gotOptOut.SmartSeverityProfilesEnabled)
 		assert.NotNil(t, gotOptOut.SeverityProvider)
 	})
+}
+
+func TestDecoderSmartSeverityReplaceSourceTransitions(t *testing.T) {
+	setupEnv := func(t *testing.T, optInOnly bool, allowServices, blockServices []string) (*[]severityeventsdef.ScopeKey, *[]severityeventsdef.ScopeKey, func(severityeventsdef.ScopeKey, severityeventsdef.SeverityLevel), *sync.Mutex) {
+		t.Helper()
+		mockConfig := configmock.New(t)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.auto_multi_line_detection", false, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.burst_size", 2.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.protect_important_logs", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled", true, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only", optInOnly, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services", allowServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services", blockServices, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size", 4.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit", 0.0001, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size", 6.0, pkgconfigmodel.SourceAgentRuntime)
+		mockConfig.Set("logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through", false, pkgconfigmodel.SourceAgentRuntime)
+
+		var mu sync.Mutex
+		var acquired, released []severityeventsdef.ScopeKey
+		severities := make(map[severityeventsdef.ScopeKey]severityeventsdef.SeverityLevel)
+
+		severityprovider.SetScopeAcquirer(func(key severityeventsdef.ScopeKey) func() {
+			mu.Lock()
+			acquired = append(acquired, key)
+			mu.Unlock()
+			return func() {
+				mu.Lock()
+				released = append(released, key)
+				mu.Unlock()
+			}
+		})
+		severityprovider.SetScopedSeverityProvider(func(getScope func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
+			key := severityeventsdef.ScopeKey(0)
+			if getScope != nil {
+				key = getScope()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			hostLevel := severities[0]
+			svcLevel := severities[key]
+			return max(hostLevel, svcLevel), true
+		})
+
+		t.Cleanup(func() {
+			for _, k := range []string{
+				"logs_config.experimental_adaptive_sampling.enabled",
+				"logs_config.auto_multi_line_detection",
+				"logs_config.experimental_adaptive_sampling.rate_limit",
+				"logs_config.experimental_adaptive_sampling.burst_size",
+				"logs_config.experimental_adaptive_sampling.protect_important_logs",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.opt_in_only",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.allow_services",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.block_services",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.rate_limit",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.medium.burst_size",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.rate_limit",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.burst_size",
+				"logs_config.experimental_adaptive_sampling.smart_severity_profiles.high.pass_through",
+			} {
+				mockConfig.UnsetForSource(k, pkgconfigmodel.SourceAgentRuntime)
+			}
+			severityprovider.SetScopeAcquirer(nil)
+			severityprovider.SetScopedSeverityProvider(nil)
+		})
+
+		setSeverity := func(key severityeventsdef.ScopeKey, level severityeventsdef.SeverityLevel) {
+			mu.Lock()
+			severities[key] = level
+			mu.Unlock()
+		}
+		return &acquired, &released, setSeverity, &mu
+	}
+
+	makeSource := func(svc string, ssp *config.SourceSmartSeverityProfilesOptions) *sources.LogSource {
+		return sources.NewLogSource("app", &config.LogsConfig{
+			Service: svc,
+			ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+				SmartSeverityProfiles: ssp,
+			},
+		})
+	}
+
+	// sendBatch sends count lines sharing patternPrefix followed by a protected ERROR sync line,
+	// returning how many patternPrefix lines were emitted before the sync line.
+	sendBatch := func(t *testing.T, d Decoder, patternPrefix string, count int, syncID string) int {
+		t.Helper()
+		syncLine := "ERROR sync-" + syncID
+		doneSending := make(chan struct{})
+		go func() {
+			defer close(doneSending)
+			for i := range count {
+				d.InputChan() <- NewInput([]byte(fmt.Sprintf("%s item=%d\n", patternPrefix, i)))
+			}
+			d.InputChan() <- NewInput([]byte(syncLine + "\n"))
+		}()
+		kept := 0
+		for msg := range d.OutputChan() {
+			content := string(msg.GetContent())
+			if content == syncLine {
+				<-doneSending
+				return kept
+			}
+			if strings.HasPrefix(content, patternPrefix) {
+				kept++
+			}
+		}
+		<-doneSending
+		t.Fatalf("output channel closed before sync marker %q", syncID)
+		return kept
+	}
+
+	stopAndDrain := func(d Decoder) {
+		d.Stop()
+		for range d.OutputChan() {
+		}
+	}
+
+	t.Run("opt_in_only disabled to enabled to disabled and empty service", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, []string{"allowed-svc"}, nil)
+		enabled := true
+		disabled := false
+		passThroughTrue := true
+		passThroughFalse := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		allowedKey := severityeventsdef.ScopeKeyForService("allowed-svc")
+		billingKey := severityeventsdef.ScopeKeyForService("billing")
+
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(allowedKey, severityeventsdef.SeverityHigh)
+		setSeverity(billingKey, severityeventsdef.SeverityHigh)
+
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		// Starts disabled: High severity for billing is ignored and Low burst=2 applies.
+		assert.Equal(t, 2, sendBatch(t, d, "patA", 5, "1"))
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+
+		// Replace disabled -> enabled (annotation): acquires checkout scope and escalates to High burst=6.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		assert.Equal(t, 6, sendBatch(t, d, "patA", 8, "2"))
+
+		// Replace enabled -> enabled (allow_services with High pass_through=true): swaps scope and passes all.
+		src.Replace(makeSource("allowed-svc", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughTrue},
+		}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 10, sendBatch(t, d, "patA", 10, "3"))
+
+		// Replace enabled -> enabled with changed High profile (pass_through=false, burst=4) on same service: no scope churn.
+		burstFour := 4.0
+		src.Replace(makeSource("allowed-svc", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughFalse, BurstSize: &burstFour},
+		}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *acquired)
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 4, sendBatch(t, d, "patA", 7, "4"))
+
+		// Replace enabled -> disabled (explicit false): releases scope and restores Low burst=2 despite High severity.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 2, sendBatch(t, d, "disabled phase / distinct-struct: alpha beta", 5, "5"))
+
+		// Replace disabled -> enabled (allow_services), then -> empty service with host severity=High:
+		// scope releases and sampler disables rather than falling back to host severity.
+		src.Replace(makeSource("allowed-svc", nil))
+		assert.Equal(t, 6, sendBatch(t, d, "allowed phase [gamma] delta epsilon zeta", 8, "6"))
+
+		setSeverity(0, severityeventsdef.SeverityHigh)
+		src.Replace(makeSource("", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey, allowedKey, allowedKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 2, sendBatch(t, d, "empty service (theta) iota kappa lambda mu nu", 5, "7"))
+	})
+
+	t.Run("opt_in_only ReplaceSource before Start and after Stop plus host anomaly gating", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, nil, nil)
+		enabled := true
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		// Host-only anomaly elevates key=0.
+		setSeverity(0, severityeventsdef.SeverityHigh)
+
+		// Replace disabled -> enabled between NewDecoder and Start.
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+
+		d.Start()
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		// Opted-in source escalates from host anomaly (High burst=6).
+		assert.Equal(t, 6, sendBatch(t, d, "patOptIn", 8, "1"))
+
+		// Stop releases scope and unsubscribes OnReplace.
+		stopAndDrain(d)
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		src.Replace(makeSource("other", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+
+		// Disabled source ignores host anomaly.
+		srcDisabled := sources.NewReplaceableSource(makeSource("billing", nil))
+		dDisabled := NewDecoderWithFraming(srcDisabled, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		dDisabled.Start()
+		defer stopAndDrain(dDisabled)
+		assert.Equal(t, 2, sendBatch(t, dDisabled, "patDisabled", 5, "2"))
+	})
+
+	t.Run("opt_in_only=false enabled/disabled transitions and profile overrides", func(t *testing.T) {
+		acquired, _, setSeverity, mu := setupEnv(t, false, nil, []string{"blocked-svc"})
+		enabled := true
+		disabled := false
+		passThroughTrue := true
+		passThroughFalse := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		blockedKey := severityeventsdef.ScopeKeyForService("blocked-svc")
+
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(blockedKey, severityeventsdef.SeverityHigh)
+
+		// Start disabled via block_services, then swap to enabled -> escalates immediately.
+		src := sources.NewReplaceableSource(makeSource("blocked-svc", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		assert.Equal(t, 2, sendBatch(t, d, "pat1", 5, "1"))
+
+		src.Replace(makeSource("checkout", nil))
+		assert.Equal(t, 6, sendBatch(t, d, "pat1", 8, "2"))
+
+		// Override High pass_through=true -> passes all, then enabled=false -> reseeds to Low burst=2.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{
+			High: &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughTrue},
+		}))
+		assert.Equal(t, 9, sendBatch(t, d, "pat1", 9, "3"))
+
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}))
+		assert.Equal(t, 2, sendBatch(t, d, "pat1", 5, "4"))
+
+		// Re-enable on blocked-svc via explicit enabled=true with custom High burst=4, then disable via block_services.
+		burstFour := 4.0
+		src.Replace(makeSource("blocked-svc", &config.SourceSmartSeverityProfilesOptions{
+			Enabled: &enabled,
+			High:    &config.SourceSmartSeverityProfileOptions{PassThrough: &passThroughFalse, BurstSize: &burstFour},
+		}))
+		assert.Equal(t, 4, sendBatch(t, d, "reenabled phase / blocked override: one two", 6, "5"))
+
+		src.Replace(makeSource("blocked-svc", nil))
+		assert.Equal(t, 2, sendBatch(t, d, "blocked again [three] four five six seven eight", 5, "6"))
+
+		mu.Lock()
+		assert.Empty(t, *acquired)
+		mu.Unlock()
+	})
+}
+
+func BenchmarkBuildSmartSeverityResolverUnchanged(b *testing.B) {
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	resolver := buildSmartSeverityResolver(src, initial)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_, _ = resolver()
+	}
 }
