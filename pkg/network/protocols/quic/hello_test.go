@@ -32,19 +32,24 @@ func groupList(groups ...uint16) []byte {
 	return out
 }
 
-// clientHelloBody builds a ClientHello body offering TLS 1.3 in supported_versions, followed by extra extensions.
-func clientHelloBody(extra ...[]byte) []byte {
+// rawClientHello builds a ClientHello body whose extensions block holds exts, with blockLength as its length field.
+func rawClientHello(blockLength int, exts []byte) []byte {
 	body := []byte{0x03, 0x03}
 	body = append(body, make([]byte, 32)...)    // random
 	body = append(body, 0)                      // session id
 	body = append(body, 0x00, 0x02, 0x13, 0x01) // cipher suites
 	body = append(body, 0x01, 0x00)             // compression methods
+	body = binary.BigEndian.AppendUint16(body, uint16(blockLength))
+	return append(body, exts...)
+}
+
+// clientHelloBody builds a ClientHello body offering TLS 1.3 in supported_versions, followed by extra extensions.
+func clientHelloBody(extra ...[]byte) []byte {
 	exts := helloExtension(extSupportedVersions, []byte{0x02, 0x03, 0x04})
 	for _, e := range extra {
 		exts = append(exts, e...)
 	}
-	body = binary.BigEndian.AppendUint16(body, uint16(len(exts)))
-	return append(body, exts...)
+	return rawClientHello(len(exts), exts)
 }
 
 func TestParseClientHelloOfferedPQGroups(t *testing.T) {
@@ -96,4 +101,55 @@ func TestParseClientHelloOfferedPQGroupTags(t *testing.T) {
 		tls.TagTLSClientOfferedGroup + "0x11ED",
 		tls.TagTLSClientOfferedGroup + "0x6399",
 	}, got)
+}
+
+func TestParseClientHelloNoExtensions(t *testing.T) {
+	body := rawClientHello(0, nil)
+	ch, err := parseClientHello(body[:len(body)-2])
+	require.NoError(t, err)
+	require.Equal(t, []uint16{0x0303}, ch.offeredVersions)
+	require.Zero(t, ch.offeredPQGroups)
+}
+
+// A malformed ClientHello reports nothing, as in the eBPF parser, rather than the legacy version.
+func TestParseClientHelloMalformedExtensions(t *testing.T) {
+	sv := helloExtension(extSupportedVersions, []byte{0x02, 0x03, 0x04})
+	groups := helloExtension(extSupportedGroups, groupList(0x11EC))
+	valid := append(append([]byte{}, sv...), groups...)
+	// supported_groups declares 8 bytes of data but holds 4
+	overrun := append(append([]byte{}, sv...), 0x00, 0x0A, 0x00, 0x08, 0x00, 0x02, 0x11, 0xEC)
+	tests := []struct {
+		name string
+		body []byte
+	}{
+		{"extension runs past the block", rawClientHello(len(overrun), overrun)},
+		{"trailing bytes after the last extension", rawClientHello(len(valid)+3, append(append([]byte{}, valid...), 0, 0, 0))},
+		{"block runs past the hello", rawClientHello(len(valid)+4, valid)},
+		{"one byte of block length", rawClientHello(0, nil)[:42]},
+		{"supported_versions list longer than the extension", rawClientHello(len(groups)+7, append(helloExtension(extSupportedVersions, []byte{0x04, 0x03, 0x04}), groups...))},
+		{"empty supported_versions", clientHelloBody(helloExtension(extSupportedVersions, nil))},
+		{"supported_versions without a version", clientHelloBody(helloExtension(extSupportedVersions, []byte{0x00}))},
+		{"odd supported_versions list", clientHelloBody(helloExtension(extSupportedVersions, []byte{0x03, 0x03, 0x04, 0x03}))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseClientHello(tt.body)
+			require.Error(t, err)
+		})
+	}
+}
+
+// A ServerHello keeps the extensions read before trailing bytes, as before.
+func TestParseServerHelloTrailingBytes(t *testing.T) {
+	exts := append(helloExtension(extSupportedVersions, []byte{0x03, 0x04}), helloExtension(extKeyShare, []byte{0x00, 0x1D, 0x00, 0x00})...)
+	exts = append(exts, 0, 0)
+	body := []byte{0x03, 0x03}
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0, 0x13, 0x01, 0x00)
+	body = binary.BigEndian.AppendUint16(body, uint16(len(exts)))
+	body = append(body, exts...)
+	sh, err := parseServerHello(body)
+	require.NoError(t, err)
+	require.Equal(t, uint16(0x0304), sh.version)
+	require.Equal(t, uint16(0x001D), sh.group)
 }

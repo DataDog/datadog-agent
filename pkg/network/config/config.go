@@ -279,8 +279,8 @@ type Config struct {
 	// CertCollectionMapCleanerInterval is the interval between eBPF map cleaning for TLS cert collection
 	CertCollectionMapCleanerInterval time.Duration
 
-	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, and key exchange group by decrypting
-	// their Initial packets
+	// EnableQUICTLSTags tags QUIC flows with the TLS version, cipher suite, key exchange group, and the post-quantum
+	// groups the client offers, by decrypting their Initial packets
 	EnableQUICTLSTags bool
 
 	// DirectSend controls whether we send payloads directly from system-probe or they are queried from process-agent.
