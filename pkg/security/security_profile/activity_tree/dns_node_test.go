@@ -377,7 +377,7 @@ func TestDNSResponseProtoSkipsMalformedIPs(t *testing.T) {
 	assert.Equal(t, "8.8.8.8", decoded.Response.IPs[0].IP.String())
 }
 
-func noImageTag(uint64) string { return "" }
+var noImageTag = tagEncoding{tagName: func(uint64) string { return "" }}
 
 // TestDNSRequestNodeBaseRoundTrip checks that the encoding carries the base node of a DNS request: each request keeps
 // its own seen elements, per image tag, and its own last anomaly sent.
@@ -395,7 +395,7 @@ func TestDNSRequestNodeBaseRoundTrip(t *testing.T) {
 
 	tags := map[uint64]string{1: "7.2", 2: "7.4"}
 	ids := map[string]uint64{"7.2": 1, "7.4": 2}
-	encoded := dnsNodeToProto(node, func(id uint64) string { return tags[id] })
+	encoded := dnsNodeToProto(node, tagEncoding{tagName: func(id uint64) string { return tags[id] }})
 	decoded := protoDecodeDNSNode(encoded, func(tag string) uint64 { return ids[tag] })
 
 	require.Len(t, decoded.Requests, 2)

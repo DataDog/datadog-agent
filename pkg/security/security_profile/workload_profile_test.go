@@ -46,7 +46,7 @@ const (
 )
 
 // newWPManager returns a manager tracking every event type of a workload profile, and the anomalies it sends.
-func newWPManager(t *testing.T) (*ManagerV2, *[]*model.Event) {
+func newWPManager(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 	m, anomalies := newInsertionTestManagerV2(t)
 	m.config.RuntimeSecurity.SecurityProfileV2EventTypes = []model.EventType{
@@ -167,7 +167,7 @@ func wpMount(imageTag string, at time.Time, mountPoint string) *model.Event {
 	return event
 }
 
-func wpInsert(t *testing.T, m *ManagerV2, event *model.Event) *profile.Profile {
+func wpInsert(t testing.TB, m *ManagerV2, event *model.Event) *profile.Profile {
 	t.Helper()
 	p, _, _ := m.insertEventIntoProfile(event)
 	require.NotNil(t, p, "the event should be inserted")
