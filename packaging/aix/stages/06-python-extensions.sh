@@ -86,19 +86,20 @@ trap cleanup EXIT
 extract_version() {
     _pkg=$1
     # Match "pkgname @ https://...pkgname-VERSION-..." and extract VERSION
-    grep -i "^${_pkg} @ " "$LOCKFILE" | head -1 \
-        | sed "s/.*${_pkg}-\([0-9][0-9.]*\)-.*/\1/"
+    grep -i "^${_pkg} @ " "$LOCKFILE" | head -1 | tr '[:upper:]' '[:lower:]' \
+        | sed -n "s|.*/${_pkg}-\([0-9][0-9.]*\)-.*|\1|p"
 }
 
 CFFI_VERSION=$(extract_version cffi)
 PSUTIL_VERSION=$(extract_version psutil)
 LXML_VERSION=$(extract_version lxml)
 CRYPTOGRAPHY_VERSION=$(extract_version cryptography)
+PYNACL_VERSION=$(extract_version pynacl)
 
-if [ -z "$CFFI_VERSION" ] || [ -z "$PSUTIL_VERSION" ] || [ -z "$LXML_VERSION" ] || [ -z "$CRYPTOGRAPHY_VERSION" ]; then
+if [ -z "$CFFI_VERSION" ] || [ -z "$PSUTIL_VERSION" ] || [ -z "$LXML_VERSION" ] || [ -z "$CRYPTOGRAPHY_VERSION" ] || [ -z "$PYNACL_VERSION" ]; then
     log "ERROR: could not read one or more package versions from $LOCKFILE"
-    log "  cffi=$CFFI_VERSION psutil=$PSUTIL_VERSION lxml=$LXML_VERSION cryptography=$CRYPTOGRAPHY_VERSION"
-    log "  Check that $LOCKFILE contains cffi, psutil, lxml, cryptography entries."
+    log "  cffi=$CFFI_VERSION psutil=$PSUTIL_VERSION lxml=$LXML_VERSION cryptography=$CRYPTOGRAPHY_VERSION pynacl=$PYNACL_VERSION"
+    log "  Check that $LOCKFILE contains cffi, psutil, lxml, cryptography, pynacl entries."
     exit 1
 fi
 
@@ -107,6 +108,7 @@ log "  cffi==$CFFI_VERSION"
 log "  psutil==$PSUTIL_VERSION"
 log "  lxml==$LXML_VERSION"
 log "  cryptography==$CRYPTOGRAPHY_VERSION"
+log "  pynacl==$PYNACL_VERSION"
 
 # ─── Step 1: cffi (C extension, bundled libffi) ────────────────────────────────
 #
@@ -272,6 +274,17 @@ else
 fi
 
 log "cryptography==$CRYPTOGRAPHY_VERSION installed successfully"
+
+# ─── Step 4b: pynacl (C extension, bundled libsodium) ─────────────────────────
+# Required by securesystemslib[pynacl] for datadog-checks-downloader (Stage 08);
+# no AIX wheel exists on PyPI. --no-build-isolation reuses the AIX-patched cffi
+# from Step 1 (a fresh one fails to link with .__lwsync); -D__STDC_NO_THREADS__
+# makes libsodium take its no-TLS fallback (ELF TLS doesn't exist on AIX XCOFF).
+
+log "Installing pynacl==$PYNACL_VERSION (C extension, bundled libsodium)"
+CFLAGS="-maix64 -D__STDC_NO_THREADS__" \
+    $PIP install --no-build-isolation --no-binary pynacl "pynacl==$PYNACL_VERSION"
+log "pynacl==$PYNACL_VERSION installed successfully"
 
 # ─── Step 5: pymqi (conditional — IBM MQ Client required) ─────────────────────
 #
