@@ -40,6 +40,18 @@ func isReloadRefused(err error) bool {
 	return errors.As(err, &exitErr) && exitErr.ExitCode() == ddProcmgrReloadRefusedExitCode
 }
 
+// isStopAlreadySatisfied reports whether `dd-procmgr stop` output indicates DDOT is already
+// stopped, absent, or has invalid config (Status::failed_precondition / Status::not_found in
+// pkg/procmgr/rust/src/manager.rs). Those outcomes are deterministic and mean DDOT is not running,
+// so retrying would only emit duplicate warnings.
+func isStopAlreadySatisfied(out []byte) bool {
+	msg := strings.ToLower(string(out))
+	prefix := fmt.Sprintf("process '%s' ", strings.ToLower(ddotProcmgrProcessName))
+	return strings.Contains(msg, prefix+"is not running") ||
+		strings.Contains(msg, prefix+"has invalid config, cannot stop") ||
+		strings.Contains(msg, prefix+"not found")
+}
+
 // runDDProcmgrCLI runs dd-procmgr.exe with a fresh timeout per invocation so a slow reload cannot
 // starve a follow-up stop.
 func runDDProcmgrCLI(cli string, args ...string) ([]byte, error) {
@@ -47,7 +59,11 @@ func runDDProcmgrCLI(cli string, args ...string) ([]byte, error) {
 	defer cancel()
 	// argv0 is constrained to <DatadogProgramFilesDir>\bin\agent\dd-procmgr.exe (validatedDDProcmgrCLI).
 	// no-dd-sa:go-security/command-injection
-	return exec.CommandContext(ctx, cli, args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, cli, args...).CombinedOutput()
+	if err != nil && ctx.Err() != nil {
+		return out, fmt.Errorf("%w: %w", ctx.Err(), err)
+	}
+	return out, err
 }
 
 func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]byte, error), restartService func() error) {
@@ -58,9 +74,17 @@ func reloadOrRestartWith(cli string, runCLI func(cli string, args ...string) ([]
 	if isReloadRefused(err) {
 		log.Warnf("DDOT: dd-procmgr refused the reload and kept its current processes (output: %s); stopping %s only", strings.TrimSpace(string(out)), ddotProcmgrProcessName)
 		stopOut, stopErr := runCLI(cli, "stop", ddotProcmgrProcessName)
-		if stopErr != nil {
-			log.Warnf("DDOT: targeted stop failed (%v); retrying once; output: %s", stopErr, strings.TrimSpace(string(stopOut)))
+		if stopErr != nil && isStopAlreadySatisfied(stopOut) {
+			log.Infof("DDOT: %s is already stopped or absent in dd-procmgr (output: %s)", ddotProcmgrProcessName, strings.TrimSpace(string(stopOut)))
+			return
+		}
+		if stopErr != nil && !errors.Is(stopErr, context.DeadlineExceeded) {
+			log.Warnf("DDOT: targeted stop of %s failed (%v); retrying once; output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
 			stopOut, stopErr = runCLI(cli, "stop", ddotProcmgrProcessName)
+			if stopErr != nil && isStopAlreadySatisfied(stopOut) {
+				log.Infof("DDOT: %s is already stopped or absent in dd-procmgr after retry (output: %s)", ddotProcmgrProcessName, strings.TrimSpace(string(stopOut)))
+				return
+			}
 		}
 		if stopErr != nil {
 			log.Warnf("DDOT: dd-procmgr stop %s failed (%v); output: %s", ddotProcmgrProcessName, stopErr, strings.TrimSpace(string(stopOut)))
