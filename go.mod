@@ -232,7 +232,7 @@ require (
 	github.com/acobaugh/osrelease v0.1.0
 	github.com/alecthomas/units v0.0.0-20240927000941-0f3dac36c52b
 	github.com/apache/arrow-go/v18 v18.9.0
-	github.com/aptly-dev/aptly v1.6.3
+	github.com/aptly-dev/aptly v1.6.3-0.20260504093056-0d31298f3709
 	github.com/aquasecurity/trivy v0.77.0
 	github.com/aquasecurity/trivy-db v0.0.0-20261012084708-cbebf2ecd6df
 	github.com/aws/aws-sdk-go-v2 v1.49.1
@@ -1126,6 +1126,8 @@ replace github.com/aquasecurity/trivy => github.com/DataDog/trivy v0.76.3-0.2026
 // reflect.MethodByName via text/template, defeating Go's linker DCE.
 replace github.com/aquasecurity/trivy-db => github.com/0intro/trivy-db v0.0.0-20261104154053-a7b31d4c0932
 
+// The aptly-dev/aptly require names the upstream commit that the fork commit
+// below builds on. renovate.json skips it: remove that rule with the replace.
 // use synced version of aptly fork without module rename
 replace github.com/aptly-dev/aptly => github.com/DataDog/aptly v1.4.1-0.20260507130549-83af7604fdc9
 
