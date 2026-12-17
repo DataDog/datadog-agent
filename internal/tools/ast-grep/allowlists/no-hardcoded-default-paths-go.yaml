@@ -74,5 +74,5 @@ categories:
     pkg/config/setup/generatedsettings/all_settings.go: 2 # compliance_config.dir, anomaly_detection.recording.output_dir
     pkg/config/setup/generatedsettings/system_probe_settings.go: 1 # runtime_security_config.policies.dir
     pkg/privateactionrunner/phonehome/controller.go: 1 # dd-procmgrd socket
-    pkg/procmgr/coat/snapshot.go: 1 # dd-procmgrd socket
+    pkg/procmgr/coat/snapshot.go: 2 # dd-procmgrd socket, plus the all-in-one fallback socket (#63129)
     pkg/util/installinfo/install_info_nix.go: 1 # install_info / install.json
