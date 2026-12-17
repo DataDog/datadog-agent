@@ -114,6 +114,11 @@ func (t *TCPProcessor) DisableTLSInspection() {
 	t.maxTLSInspections = 0
 }
 
+// TLSInspectionEnabled returns whether the processor inspects TLS handshakes
+func (t *TCPProcessor) TLSInspectionEnabled() bool {
+	return t.maxTLSInspections > 0
+}
+
 // updateConnStatsForOpen sets the duration to a "timestamp" representing the open time
 func updateConnStatsForOpen(conn *network.ConnectionStats) {
 	conn.IsClosed = false

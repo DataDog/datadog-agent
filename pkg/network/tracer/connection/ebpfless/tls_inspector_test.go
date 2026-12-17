@@ -588,6 +588,24 @@ func TestTLSInspectorRetransmissionStraddlingStart(t *testing.T) {
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
 }
 
+// TestTLSInspectorReorderedPreamble delivers the two segments of a plaintext preamble out of order: the second one,
+// stored early, is skipped as plaintext once the first one arrives.
+func TestTLSInspectorReorderedPreamble(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	preamble := [][]byte{[]byte("CONNECT example.com:443 HTTP/1.1\r\n"), []byte("Host: example.com:443\r\n\r\n")}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.sendAt(true, uint32(len(preamble[0])), preamble[1])
+	f.send(true, preamble[0])
+	f.clientSeq += uint32(len(preamble[1]))
+	require.True(t, f.inspecting())
+	f.send(false, []byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+}
+
 // TestTLSInspectorRetransmittedPreamble retransmits the first segment of a two-segment preamble, which lies wholly
 // before the stream's start: it is ignored.
 func TestTLSInspectorRetransmittedPreamble(t *testing.T) {

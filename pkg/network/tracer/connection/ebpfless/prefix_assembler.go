@@ -97,6 +97,16 @@ func (a *PrefixAssembler) Add(seq uint32, payload []byte) bool {
 }
 
 // Bytes returns the contiguous bytes that start at the earliest segment
+// SegmentAt returns the segment stored at seq, if any
+func (a *PrefixAssembler) SegmentAt(seq uint32) ([]byte, bool) {
+	for _, segment := range a.segments {
+		if segment.seq == seq {
+			return segment.data, true
+		}
+	}
+	return nil, false
+}
+
 func (a *PrefixAssembler) Bytes() []byte {
 	_, data := a.contiguous()
 	return data

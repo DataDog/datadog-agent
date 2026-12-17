@@ -216,6 +216,18 @@ func isRecordStart(payload []byte) bool {
 	return len(payload) == 1 || payload[1] == 3
 }
 
+// skipPlaintext moves the start of s past the plaintext segment at it, and returns false if that ends the stream
+func (i *tlsInspector) skipPlaintext(s *tlsStream, payload []byte, timestampNs uint64) bool {
+	i.plaintext++
+	i.lastPlaintextNs = timestampNs
+	if i.plaintext > tlsPlaintextSegments || isPlaintextNoTLS(payload) {
+		s.finish()
+		return false
+	}
+	s.start += uint32(len(payload))
+	return true
+}
+
 // plaintextNoTLS lists the starts of plaintext segments that TLS never follows: HTTP/1 requests other than CONNECT,
 // and the HTTP/2 prior-knowledge preface
 var plaintextNoTLS = [][]byte{
@@ -300,15 +312,19 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 		s.finish()
 	case !s.anchored && seq == s.start && !isRecordStart(payload):
 		// plaintext before TLS, or not TLS at all, which is most connections: skip copying it
-		inspector.plaintext++
-		inspector.lastPlaintextNs = timestampNs
-		if inspector.plaintext > tlsPlaintextSegments || isPlaintextNoTLS(payload) {
-			s.finish()
+		if !inspector.skipPlaintext(s, payload, timestampNs) {
 			break
 		}
-		s.start = seq + uint32(len(payload))
-		// a later segment may already be stored
-		inspector.walk(res, s)
+		// segments stored early can continue the plaintext, or start the TLS records
+		for {
+			stored, ok := s.prefix.SegmentAt(s.start)
+			if !ok || isRecordStart(stored) || !inspector.skipPlaintext(s, stored, timestampNs) {
+				break
+			}
+		}
+		if !s.done {
+			inspector.walk(res, s)
+		}
 	default:
 		if seq == s.start {
 			s.anchored = true

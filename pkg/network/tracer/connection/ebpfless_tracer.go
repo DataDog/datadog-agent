@@ -113,16 +113,21 @@ func newEbpfLessTracer(cfg *config.Config) (*ebpfLessTracer, error) {
 	return newEbpfLessTracerWithPacketSource(cfg, packetSrc), nil
 }
 
+// newTCPProcessor creates the tracer's TCP processor, which inspects TLS handshakes only if captured segments can hold
+// a hello
+func newTCPProcessor(cfg *config.Config, captureHoldsHello bool) *ebpfless.TCPProcessor {
+	tcp := ebpfless.NewTCPProcessor(cfg)
+	if !captureHoldsHello {
+		tcp.DisableTLSInspection()
+	}
+	return tcp
+}
+
 // newEbpfLessTracerWithPacketSource creates a new ebpfLessTracer instance that reads from packetSrc
 func newEbpfLessTracerWithPacketSource(cfg *config.Config, packetSrc filter.PacketSource) *ebpfLessTracer {
 	dnsServerPorts := make(map[uint16]struct{}, len(cfg.DNSMonitoringPortList))
 	for _, port := range cfg.DNSMonitoringPortList {
 		dnsServerPorts[uint16(port)] = struct{}{}
-	}
-
-	tcp := ebpfless.NewTCPProcessor(cfg)
-	if !captureHoldsTLSHello {
-		tcp.DisableTLSInspection()
 	}
 
 	return &ebpfLessTracer{
@@ -131,7 +136,7 @@ func newEbpfLessTracerWithPacketSource(cfg *config.Config, packetSrc filter.Pack
 		packetSrcBusy:  sync.WaitGroup{},
 		exit:           make(chan struct{}),
 		udp:            &udpProcessor{},
-		tcp:            tcp,
+		tcp:            newTCPProcessor(cfg, captureHoldsTLSHello),
 		conns:          make(map[ebpfless.PCAPTuple]*network.ConnectionStats, cfg.MaxTrackedConnections),
 		boundPorts:     ebpfless.NewBoundPorts(cfg),
 		cookieHasher:   newCookieHasher(),
