@@ -276,18 +276,91 @@ func TestAgentInterpolationBoundedKeys(t *testing.T) {
 	}
 }
 
-// TestAgentInsertSampleRateExpandsBins covers the dogstatsd side: a @rate becomes
-// a count of 1/sampleRate, which appendSafe expands into bins. Rates below
-// ~1.1e-19 would prove nothing, as the float-to-uint conversion saturates.
-func TestAgentInsertSampleRateExpandsBins(t *testing.T) {
-	// A variable, not a constant: Insert truncates 1/sampleRate in float64, giving
-	// 999999999 here, which exact constant arithmetic would hide.
-	sampleRate := 1e-9
+// requireCountCapped checks that a sketch counts exactly want values, in its
+// summary and in its bins, and keeps at most maxBins bins.
+func requireCountCapped(t *testing.T, a *Agent, want int64, maxBins int) {
+	t.Helper()
+	a.flush()
+	require.Equal(t, want, a.Sketch.Basic.Cnt)
+	require.Equal(t, int(want), a.Sketch.count)
+	require.Equal(t, int(want), a.Sketch.bins.nSum())
+	require.LessOrEqual(t, len(a.Sketch.bins), maxBins)
+}
 
-	a := &Agent{}
-	a.Insert(1, sampleRate)
+// TestAgentInsertSampleRateCapped covers the dogstatsd side: a @rate becomes a
+// count of 1/sampleRate, which the sketch caps at what its bins can hold.
+func TestAgentInsertSampleRateCapped(t *testing.T) {
+	maxCount := int64(Default().MaxCount())
+	binLimit := Default().binLimit
+	// A variable, not a constant: Insert computes 1/sampleRate in float64.
+	sampleRate := 1e-11
 
-	require.Equal(t, int64(1/sampleRate), a.Sketch.Basic.Cnt)
-	require.Greater(t, len(a.Sketch.bins), Default().binLimit,
-		"a single sample expanded past the binLimit budget")
+	t.Run("single sample", func(t *testing.T) {
+		a := &Agent{}
+		a.Insert(1, sampleRate)
+		requireCountCapped(t, a, maxCount, binLimit)
+	})
+
+	t.Run("repeated samples count once past the cap", func(t *testing.T) {
+		rate := 1e-9
+		a := &Agent{}
+		for range 20 {
+			a.Insert(1, rate)
+		}
+		requireCountCapped(t, a, maxCount+19, binLimit+1)
+	})
+
+	t.Run("buffered values are part of the cap", func(t *testing.T) {
+		a := &Agent{}
+		a.Insert(2, 1)
+		a.Insert(3, 1)
+		require.Len(t, a.Buf, 2)
+		a.Insert(1, sampleRate)
+		// trimLeft folds the two lowest bins into full overflow bins.
+		requireCountCapped(t, a, maxCount, binLimit+2)
+	})
+
+	t.Run("smallest positive rate", func(t *testing.T) {
+		a := &Agent{}
+		a.Insert(1, math.SmallestNonzeroFloat64)
+		requireCountCapped(t, a, maxCount, binLimit)
+	})
+
+	t.Run("rate under the cap keeps its weight", func(t *testing.T) {
+		rate := 1e-3
+		a := &Agent{}
+		for range 3 {
+			a.Insert(2, rate)
+		}
+		requireCountCapped(t, a, 3*int64(1/rate), binLimit)
+		require.InDelta(t, 3*2/rate, a.Sketch.Basic.Sum, 1e-6)
+	})
+}
+
+// TestAgentInterpolationCountCapped checks that InsertInterpolate caps its count
+// at what the sketch bins can hold.
+func TestAgentInterpolationCountCapped(t *testing.T) {
+	maxCount := int64(Default().MaxCount())
+	binLimit := Default().binLimit
+
+	for name, count := range map[string]uint{"large count": 1 << 36, "max count": math.MaxUint} {
+		t.Run(name, func(t *testing.T) {
+			a := &Agent{}
+			require.NoError(t, a.InsertInterpolate(10, 10, count))
+			requireCountCapped(t, a, maxCount, binLimit)
+		})
+	}
+
+	t.Run("distinct keys above the filled one", func(t *testing.T) {
+		a := &Agent{}
+		for k := range binLimit - 1 {
+			a.Insert(agentConfig.f64(Key(2000+k)), 1)
+		}
+		a.flush()
+		require.Len(t, a.Sketch.bins, binLimit-1)
+
+		low := agentConfig.f64(1000)
+		require.NoError(t, a.InsertInterpolate(low, low, uint(4*maxCount)))
+		requireCountCapped(t, a, maxCount, 2*binLimit)
+	})
 }
