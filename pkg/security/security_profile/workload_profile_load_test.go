@@ -10,6 +10,8 @@ package securityprofile
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
+	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
 )
 
 // wpPersistedProfile returns the persisted form of a workload profile holding every kind of node:
@@ -129,4 +132,44 @@ func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
 			assert.True(t, errors.Is(err, profile.ErrIncompatibleProfile), "the profile is dropped: %v", err)
 		})
 	}
+}
+
+// A profile file of an older format is removed from the local storage when the manager loads it: the profile is
+// learned again, its new file is the only one left, and it is the one loaded after a restart.
+func TestWorkloadProfile_LoadRemovesAnOlderFormatFromTheDisk(t *testing.T) {
+	dir := t.TempDir()
+	old := wpPersistedProfile(t)
+	old.GetTree()[0].NodeBase = nil
+	raw, err := old.MarshalVT()
+	require.NoError(t, err)
+	oldFile := filepath.Join(dir, old.GetMetadata().GetName()+"."+config.Profile.String())
+	require.NoError(t, os.WriteFile(oldFile, raw, 0400))
+
+	// the agent starts with the old file on the disk
+	m, _ := newWPManager(t)
+	m.localStorage, err = storage.NewDirectory(dir, 100)
+	require.NoError(t, err)
+	m.configuredStorageRequests = perFormatStorageRequests([]config.StorageRequest{
+		config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir),
+	})
+
+	p := wpInsert(t, m, wpEvent(model.FileOpenEventType, wpTag1, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)))
+	assert.NoFileExists(t, oldFile, "the file of the older format is removed")
+	assert.NotEqual(t, old.GetMetadata().GetName(), p.Metadata.Name, "the profile is learned again")
+
+	require.NoError(t, m.persistProfile(p))
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1, "the new file is the only one left")
+
+	// after a restart, the new file is loaded
+	restarted, err := storage.NewDirectory(dir, 100)
+	require.NoError(t, err)
+	selector := p.GetWorkloadSelector()
+	require.NotNil(t, selector)
+	reloaded := profile.New(profile.WithObservedRollups(), profile.WithUnattributedActivity())
+	ok, err := restarted.Load(selector, reloaded)
+	require.NoError(t, err)
+	require.True(t, ok, "the new file is loaded")
+	assert.Equal(t, p.Metadata.Name, reloaded.Metadata.Name)
 }
