@@ -36,8 +36,8 @@ func TestConfigQuotaStates(t *testing.T) {
 			"", []string{"enforcing"}, "env:prod"},
 		{"bad quotas rejected alone", `{"quotas":[{"id":"a","tag_scope_query":"team:a","expires_at":EXP},` +
 			`{"id":"b","tag_scope_query":"team:b OR","expires_at":EXP},{"id":"c","tag_scope_query":"team:c"},` +
-			`{"tag_scope_query":"team:c","expires_at":EXP},{"id":"d","tag_scope_query":"team:e","expires_at":EXP}]}`,
-			"", []string{"enforcing", codeUnsupportedOperator, "missing expires_at", "missing id", "enforcing"}, "team:e"},
+			`{"tag_scope_query":"team:c","expires_at":EXP},{"id":"d","tag_scope_query":"team:d OR team:e","expires_at":EXP}]}`,
+			"", []string{"enforcing", codeSyntax, "missing expires_at", "missing id", "enforcing"}, "team:e"},
 		{"missing or null scope", `{"quotas":[{"id":"a","tags":["env:prod"],"expires_at":EXP},{"id":"b","tag_scope_query":null,"expires_at":EXP}]}`,
 			"", []string{"missing tag_scope_query", "missing tag_scope_query"}, ""},
 		{"wrong field types", `{"quotas":[{"id":"a","tag_scope_query":"team:a","expires_at":EXP},` +
