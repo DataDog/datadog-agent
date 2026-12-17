@@ -45,6 +45,9 @@ type evictedHandshakes struct {
 	now    func() time.Time
 	// classified is set when protocol classification marks TLS connections
 	classified bool
+	// tcpStats reads a connection's TCP stats, which connection tracers load only for the connections they
+	// return; nil without a tcp_stats map
+	tcpStats func(*network.ConnectionStats) (netebpf.TCPStats, bool)
 }
 
 // newEvictedHandshakesForConfig returns nil, which the methods accept, when no source can mark a connection as
@@ -127,9 +130,19 @@ func (e *evictedHandshakes) evicted(c *network.ConnectionStats) {
 		e.touch(key)
 		return
 	}
-	if e.candidate(c) && handshakeObserved(c) {
+	if e.candidate(c) && (handshakeObserved(c) || e.established(c)) {
 		e.touch(key)
 	}
+}
+
+// established reads whether an expiring candidate recorded the TCP state transition, for the connections whose
+// stats do not already show the handshake
+func (e *evictedHandshakes) established(c *network.ConnectionStats) bool {
+	if e.tcpStats == nil {
+		return false
+	}
+	stats, ok := e.tcpStats(c)
+	return ok && stats.State_transitions>>netebpf.Established&1 != 0
 }
 
 // mark flags the stats of an active connection that resumed after an eviction
@@ -258,17 +271,5 @@ func newTCPStatsLookup(ct connection.Tracer) func(*network.ConnectionStats) (net
 		util.ConnTupleToEBPFTuple(&c.ConnectionTuple, &key)
 		var stats netebpf.TCPStats
 		return stats, tcpStats.Lookup(&key, &stats) == nil
-	}
-}
-
-// loadTCPEstablished fills TCPEstablished on an expiring TCP connection for evictedHandshakes: connection tracers
-// load the TCP stats only for the connections they return. Nothing reads it without that set, so the lookup is
-// skipped then.
-func (t *Tracer) loadTCPEstablished(c *network.ConnectionStats) {
-	if t.evictedHandshakes == nil || t.tcpStatsLookup == nil || c.Type != network.TCP || c.Monotonic.TCPEstablished != 0 {
-		return
-	}
-	if stats, ok := t.tcpStatsLookup(c); ok {
-		c.Monotonic.TCPEstablished = stats.State_transitions >> netebpf.Established & 1
 	}
 }

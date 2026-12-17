@@ -256,16 +256,26 @@ func TestMarkSharedSockets(t *testing.T) {
 		assert.LessOrEqual(t, allocs, 4.0)
 	})
 
-	// the converse with classification, where the map holds the candidates: many observed connections and one
-	// TLS candidate
-	t.Run("classified with many observed connections", func(t *testing.T) {
+	// with classification the observed stats usually outnumber the candidates, so the map holds the candidates
+	t.Run("classified with more observed than candidates", func(t *testing.T) {
 		e, _ := newTestEvictedHandshakes(t, 16)
-		got := []network.ConnectionStats{sharer(first), first}
-		for port := uint16(51000); port < 52000; port++ {
+		otherNS := sharer(first)
+		otherNS.NetNS = 8
+		got := []network.ConnectionStats{sharer(first), first, pre, otherNS, sharer(plain), plain}
+		for port := uint16(51000); port < 51010; port++ {
 			got = append(got, evictionTestConn(port, 1, tls.Tags{}))
 		}
 		e.markSharedSockets(got)
 		assert.True(t, got[0].HandshakeObserved, "second process")
+		for i := 1; i < len(got); i++ {
+			assert.False(t, got[i].HandshakeObserved, "connection %d", i)
+		}
+
+		for i := range got {
+			got[i].HandshakeObserved = false
+		}
+		allocs := testing.AllocsPerRun(10, func() { e.markSharedSockets(got) })
+		assert.LessOrEqual(t, allocs, 4.0)
 	})
 }
 
@@ -319,40 +329,65 @@ func TestNewEvictedHandshakesForConfig(t *testing.T) {
 	})
 }
 
-func TestLoadTCPEstablished(t *testing.T) {
-	lookups := 0
-	lookup := func(*network.ConnectionStats) (netebpf.TCPStats, bool) {
-		lookups++
-		return netebpf.TCPStats{State_transitions: 1 << netebpf.Established}, true
+func TestEvictedHandshakesTCPStatsLookup(t *testing.T) {
+	tls12 := tls.Tags{ChosenVersion: 0x0303, CipherSuite: 0xC02F, OfferedVersions: tls.OfferedTLSVersion12}
+	var lookups int
+	var transitions uint16
+	newSet := func(t *testing.T) *evictedHandshakes {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		lookups, transitions = 0, 1<<netebpf.Established
+		e.tcpStats = func(*network.ConnectionStats) (netebpf.TCPStats, bool) {
+			lookups++
+			return netebpf.TCPStats{State_transitions: transitions}, true
+		}
+		return e
 	}
-	e, _ := newTestEvictedHandshakes(t, 16)
 
-	t.Run("no tracker", func(t *testing.T) {
-		lookups = 0
-		tr := &Tracer{tcpStatsLookup: lookup}
+	t.Run("candidate without the handshake in its stats", func(t *testing.T) {
+		e := newSet(t)
 		c := evictionTestConn(50000, 0, tls.Tags{})
-		tr.loadTCPEstablished(&c)
-		assert.Zero(t, lookups, "looked up without a tracker")
-		assert.Zero(t, c.Monotonic.TCPEstablished)
-	})
-
-	t.Run("expiring TCP connection", func(t *testing.T) {
-		lookups = 0
-		tr := &Tracer{evictedHandshakes: e, tcpStatsLookup: lookup}
-		c := evictionTestConn(50000, 0, tls.Tags{})
-		tr.loadTCPEstablished(&c)
+		e.evicted(&c)
 		assert.Equal(t, 1, lookups)
-		assert.Equal(t, uint16(1), c.Monotonic.TCPEstablished)
+		assert.True(t, e.contains(handshakeKey(&c)))
 	})
 
-	t.Run("already loaded or UDP", func(t *testing.T) {
-		lookups = 0
-		tr := &Tracer{evictedHandshakes: e, tcpStatsLookup: lookup}
-		established := evictionTestConn(50000, 1, tls.Tags{})
-		tr.loadTCPEstablished(&established)
-		udp := evictionTestConn(50000, 0, tls.Tags{})
+	t.Run("candidate that never established", func(t *testing.T) {
+		e := newSet(t)
+		transitions = 0
+		c := evictionTestConn(50000, 0, tls.Tags{})
+		e.evicted(&c)
+		assert.Equal(t, 1, lookups)
+		assert.Zero(t, e.tuples.Len())
+	})
+
+	t.Run("no lookup", func(t *testing.T) {
+		e := newSet(t)
+		plain := evictionTestConn(50000, 0, tls.Tags{})
+		plain.ProtocolStack = protocols.Stack{Application: protocols.HTTP}
+		established := evictionTestConn(50001, 1, tls.Tags{})
+		tagged := evictionTestConn(50002, 0, tls12)
+		flagged := evictionTestConn(50003, 0, tls.Tags{})
+		flagged.HandshakeObserved = true
+		udp := evictionTestConn(50004, 0, tls.Tags{})
 		udp.Type = network.UDP
-		tr.loadTCPEstablished(&udp)
+		closed := evictionTestConn(50005, 0, tls.Tags{})
+		closed.IsClosed = true
+		for _, c := range []network.ConnectionStats{plain, established, tagged, flagged, udp, closed} {
+			e.evicted(&c)
+		}
+		assert.Zero(t, lookups, "plain TCP, stats showing the handshake, UDP or closed")
+		assert.Equal(t, 3, e.tuples.Len())
+
+		// a remembered connection is refreshed without a lookup
+		again := evictionTestConn(50001, 0, tls.Tags{})
+		e.evicted(&again)
 		assert.Zero(t, lookups)
+	})
+
+	t.Run("no tcp_stats map", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		c := evictionTestConn(50000, 0, tls.Tags{})
+		e.evicted(&c)
+		assert.Zero(t, e.tuples.Len())
 	})
 }
