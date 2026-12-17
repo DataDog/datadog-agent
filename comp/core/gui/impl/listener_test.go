@@ -188,18 +188,43 @@ func Test_guiStartStop_localhostRealSockets(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rrStopped.Code)
 }
 
-func Test_guiStart_localhostFailsClosedWhenIPv6PortOccupied(t *testing.T) {
-	v6Occupant, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		if isAddrFamilyUnavailable(err) {
-			t.Skip("IPv6 loopback unavailable in this environment")
+func reserveDualStackPortOccupiedOnIPv6(t *testing.T) (net.Listener, string) {
+	t.Helper()
+	var lastErr error
+	for range 10 {
+		v4Probe, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			if isAddrFamilyUnavailable(err) {
+				t.Skip("IPv4 loopback unavailable in this environment")
+			}
+			require.NoError(t, err)
 		}
-		require.NoError(t, err)
-	}
-	defer v6Occupant.Close()
 
-	_, port, err := net.SplitHostPort(v6Occupant.Addr().String())
-	require.NoError(t, err)
+		_, port, err := net.SplitHostPort(v4Probe.Addr().String())
+		require.NoError(t, err)
+
+		v6Occupant, err := net.Listen("tcp6", net.JoinHostPort("::1", port))
+		if err != nil {
+			v4Probe.Close()
+			if isAddrFamilyUnavailable(err) {
+				t.Skip("IPv6 loopback unavailable in this environment")
+			}
+			lastErr = err
+			continue
+		}
+
+		// Release the IPv4 probe so g.start binds 127.0.0.1:<port>, hits the
+		// conflict on [::1]:<port>, and rolls back the IPv4 listener.
+		require.NoError(t, v4Probe.Close())
+		return v6Occupant, port
+	}
+	require.NoError(t, lastErr, "failed to reserve a dual-stack port")
+	return nil, ""
+}
+
+func Test_guiStart_localhostFailsClosedWhenIPv6PortOccupied(t *testing.T) {
+	v6Occupant, port := reserveDualStackPortOccupiedOnIPv6(t)
+	defer v6Occupant.Close()
 
 	g := &gui{
 		logger:       logmock.New(t),
