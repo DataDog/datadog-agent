@@ -112,6 +112,9 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 			ClusterID:        "test-cluster-id",
 			MsgGroupID:       1,
 			ManifestProducer: true,
+			// The registry entry gives the collector the kind and API version of the cluster.
+			Kind:       "Cluster",
+			APIVersion: "virtual.datadoghq.com/v1",
 		},
 		APIClient: apiClient,
 		HostName:  "test-host",

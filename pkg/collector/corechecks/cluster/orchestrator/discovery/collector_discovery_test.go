@@ -98,7 +98,7 @@ func TestWalkAPIResourcesAddsTheClusterWithTheNodes(t *testing.T) {
 	for _, collector := range provider.result {
 		names = append(names, collector.Metadata().FullName())
 	}
-	assert.Equal(t, []string{"clusters", "v1/nodes"}, names)
+	assert.Equal(t, []string{"virtual.datadoghq.com/v1/clusters", "v1/nodes"}, names)
 }
 
 func TestIdentifyResources(t *testing.T) {
@@ -206,7 +206,7 @@ func TestVerifyForInventoryWatchedResource(t *testing.T) {
 		watched   CollectorVersion
 		fullName  string
 	}{
-		{collector: "clusters", watched: CollectorVersion{GroupVersion: "v1", Kind: "nodes"}, fullName: "clusters"},
+		{collector: "clusters", watched: CollectorVersion{GroupVersion: "v1", Kind: "nodes"}, fullName: "virtual.datadoghq.com/v1/clusters"},
 		{collector: "terminated-pods", watched: CollectorVersion{GroupVersion: "v1", Kind: "pods"}, fullName: "v1/terminated-pods"},
 		{collector: "helm-releases-configmaps", watched: CollectorVersion{GroupVersion: "v1", Kind: "configmaps"}, fullName: "v1/helm-releases-configmaps"},
 	} {

@@ -13,6 +13,11 @@ package util
 const (
 	// ClusterName is the resource name for Kubernetes clusters
 	ClusterName = "clusters"
+	// ClusterGroup is the API group for the cluster, which is virtual: no Kubernetes API serves the cluster, and
+	// the backend uses this group for it
+	ClusterGroup = "virtual.datadoghq.com"
+	// ClusterVersion is the API version for the cluster
+	ClusterVersion = "v1"
 
 	// ConfigMapName is the resource name for Kubernetes ConfigMaps
 	ConfigMapName = "configmaps"

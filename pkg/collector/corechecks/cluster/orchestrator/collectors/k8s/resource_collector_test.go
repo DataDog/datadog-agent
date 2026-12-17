@@ -104,7 +104,7 @@ func TestResourceCollectorMetadata(t *testing.T) {
 	manifestOnlyUnstable := func(m *collectors.CollectorMetadata) { m.IsMetadataProducer, m.IsStable = false, false }
 
 	expected := []collectors.CollectorMetadata{
-		builtin(orchestrator.K8sCluster, "Cluster", "", "", utilTypes.ClusterName, func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sCluster, "Cluster", utilTypes.ClusterGroup, utilTypes.ClusterVersion, utilTypes.ClusterName, func(m *collectors.CollectorMetadata) {
 			m.SupportsTerminatedResourceCollection = false
 		}),
 		builtin(orchestrator.K8sCRD, kubernetes.CustomResourceDefinitionKind, utilTypes.CrdGroup, utilTypes.CrdVersion, utilTypes.CrdName, func(m *collectors.CollectorMetadata) {
@@ -859,7 +859,7 @@ func TestClusterCollector(t *testing.T) {
 		},
 	}
 
-	collector := MustBuiltinCollector(utilTypes.ClusterName, "", registry.Dependencies{})
+	collector := MustBuiltinCollector(utilTypes.ClusterName, utilTypes.ClusterVersion, registry.Dependencies{})
 
 	config := CollectorTestConfig{
 		Resources:                  []runtime.Object{node1, node2, kubeSystemNS},
@@ -878,7 +878,8 @@ func TestClusterCollector(t *testing.T) {
 			}
 		},
 		AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
-			// The cluster aggregates the nodes that the collector watches.
+			// The cluster aggregates the nodes that the collector watches, and its manifest has the kind and API version
+			// of the registry entry.
 			type aggregate struct {
 				NodeCount         int32
 				Nodes             []string
@@ -887,8 +888,11 @@ func TestClusterCollector(t *testing.T) {
 				MemoryCapacity    uint64
 				CPUCapacity       uint64
 				CreationTimestamp int64
+				Kind              string
+				APIVersion        string
 			}
 			cluster := result.Result.MetadataMessages[0].(*model.CollectorCluster).Cluster
+			manifest := result.Result.ManifestMessages[0].(*model.CollectorManifest).Manifests[0]
 			actual := aggregate{
 				NodeCount:         cluster.NodeCount,
 				KubeletVersions:   cluster.KubeletVersions,
@@ -896,6 +900,8 @@ func TestClusterCollector(t *testing.T) {
 				MemoryCapacity:    cluster.MemoryCapacity,
 				CPUCapacity:       cluster.CpuCapacity,
 				CreationTimestamp: cluster.CreationTimestamp,
+				Kind:              manifest.Kind,
+				APIVersion:        manifest.ApiVersion,
 			}
 			for _, node := range cluster.NodesInfo {
 				actual.Nodes = append(actual.Nodes, node.Name)
@@ -908,6 +914,8 @@ func TestClusterCollector(t *testing.T) {
 				MemoryCapacity:    uint64(2 * resourceMemory.Value()),
 				CPUCapacity:       uint64(2 * resourceCPU.MilliValue()),
 				CreationTimestamp: creationTime.Unix(),
+				Kind:              "Cluster",
+				APIVersion:        "virtual.datadoghq.com/v1",
 			}
 			if diff := cmp.Diff(expected, actual, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
 				t.Errorf("cluster mismatch (-want +got):\n%s", diff)
