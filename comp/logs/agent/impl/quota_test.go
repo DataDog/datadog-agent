@@ -250,13 +250,14 @@ func TestQuotaStatusText(t *testing.T) {
 		})
 		quota.Default().SetHostTags([]string{"env:prod", "team:payments"}, "web-1")
 		exp := time.Now().Add(time.Hour).Unix()
-		quota.Default().Update(map[string][]byte{"q": fmt.Appendf(nil, `{"quotas":[`+
+		quota.Default().Update(map[string][]byte{"datadog/2/AGENT_QUOTAS_LOGS/logs_quotas/0123abcd": fmt.Appendf(nil, `{"quotas":[`+
 			`{"id":"q0","tag_scope_query":"env:prod AND service:checkout","expires_at":%d},`+
 			`{"id":"q1","tag_scope_query":"team:a AND team:b","expires_at":%d},`+
 			`{"id":"q2","tag_scope_query":"team:c OR","expires_at":%d}]}`, exp, exp, exp)})
 
 		var b bytes.Buffer
 		require.NoError(t, StatusProvider{}.Text(false, &b))
+		assert.NotContains(t, b.String(), "logs_quotas")
 		assert.NotContains(t, b.String(), "Host tags")
 		assert.NotContains(t, b.String(), "From host tags")
 		assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        State: enforcing")
