@@ -246,6 +246,11 @@ func (s *checkSender) GaugeNoIndex(metric string, value float64, hostname string
 	s.sendMetricSample(metric, value, hostname, tags, metrics.GaugeType, false, true, 0)
 }
 
+// SeedRate gives the next Rate sample a zero baseline at the given Unix time in seconds.
+func (s *checkSender) SeedRate(metric, hostname string, tags []string, timestamp float64) {
+	s.sendMetricSample(metric, 0, hostname, tags, metrics.RateType, false, false, timestamp)
+}
+
 // Rate should be used to track the rate of a metric over each check run
 func (s *checkSender) Rate(metric string, value float64, hostname string, tags []string) {
 	s.sendMetricSample(metric, value, hostname, tags, metrics.RateType, false, false, 0)

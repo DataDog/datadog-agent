@@ -13,6 +13,7 @@ package cadvisor
 import (
 	"math"
 	"strings"
+	"time"
 
 	taggercommon "github.com/DataDog/datadog-agent/comp/core/tagger/common"
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
@@ -80,6 +81,7 @@ type Provider struct {
 	memUsageBytes           map[string]*processCache
 	swapUsageBytes          map[string]*processCache
 	useStatsSummaryAsSource bool
+	lastScrape              time.Time
 	prometheus.Provider
 }
 
@@ -171,6 +173,15 @@ func NewProvider(filterStore workloadfilter.Component, config *common.KubeletCon
 	return provider, nil
 }
 
+// Provide records successful collections so the next run can identify new pods.
+func (p *Provider) Provide(kc kubelet.KubeUtilInterface, s sender.Sender) error {
+	if err := p.Provider.Provide(kc, s); err != nil {
+		return err
+	}
+	p.lastScrape = time.Now()
+	return nil
+}
+
 func (p *Provider) processContainerMetric(metricType, metricName string, metricFam *prom.MetricFamily, labels []string, sender sender.Sender) {
 	if _, ok := metricTypes[metricFam.Type]; !ok {
 		log.Errorf("Metric type %s unsupported for metric %s", metricFam.Type, metricFam.Name)
@@ -259,6 +270,10 @@ func (p *Provider) processPodRate(metricName string, metricFam *prom.MetricFamil
 			}
 		}
 
+		if metricName == common.KubeletMetricsPrefix+"network.rx_bytes" || metricName == common.KubeletMetricsPrefix+"network.tx_bytes" {
+			common.PodNetworkRate(sender, pod, p.lastScrape, metricName, sample.Value, tags)
+			continue
+		}
 		sender.Rate(metricName, sample.Value, "", tags)
 	}
 }

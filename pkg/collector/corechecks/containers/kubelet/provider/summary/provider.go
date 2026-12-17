@@ -36,6 +36,7 @@ const (
 
 // Provider provides the data collected from the `/stats/summary` Kubelet endpoint
 type Provider struct {
+	lastScrape            time.Time
 	config                *common.KubeletConfig
 	podFilter             workloadfilter.FilterBundle
 	containerFilter       workloadfilter.FilterBundle
@@ -137,10 +138,11 @@ func (p *Provider) Provide(kc kubelet.KubeUtilInterface, sender sender.Sender) e
 		}
 
 		if podData.Phase == "Running" || podData.Phase == "Pending" {
-			p.processPodStats(sender, podStats, podUID, useStatsAsSource, rateFilterList)
+			p.processPodStats(sender, podStats, podUID, podData, useStatsAsSource, rateFilterList)
 		}
 		p.processContainerStats(sender, podStats, podData, useStatsAsSource)
 	}
+	p.lastScrape = time.Now()
 	return nil
 }
 
@@ -171,6 +173,7 @@ func (p *Provider) processSystemStats(sender sender.Sender,
 func (p *Provider) processPodStats(sender sender.Sender,
 	podStats *kubeletv1alpha1.PodStats,
 	podUID string,
+	pod *workloadmeta.KubernetesPod,
 	useStatsAsSource bool,
 	rateFilterList []*regexp.Regexp) {
 	if podStats == nil {
@@ -204,12 +207,15 @@ func (p *Provider) processPodStats(sender sender.Sender,
 	rxBytes = podNetwork.InterfaceStats.RxBytes
 	txBytes = podNetwork.InterfaceStats.TxBytes
 
+	submit := func(name string, value float64, _ string, tags []string) {
+		common.PodNetworkRate(sender, pod, p.lastScrape, name, value, tags)
+	}
 	for _, r := range rateFilterList {
 		if txBytes != nil && r.MatchString(txBytesMetricName) {
-			reportMetric(sender.Rate, txBytesMetricName, txBytes, podTags)
+			reportMetric(submit, txBytesMetricName, txBytes, podTags)
 		}
 		if rxBytes != nil && r.MatchString(rxBytesMetricName) {
-			reportMetric(sender.Rate, rxBytesMetricName, rxBytes, podTags)
+			reportMetric(submit, rxBytesMetricName, rxBytes, podTags)
 		}
 	}
 }

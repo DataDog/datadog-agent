@@ -61,3 +61,13 @@ type SenderManager interface {
 	DestroySender(id checkid.ID)
 	GetDefaultSender() (Sender, error)
 }
+
+// SeedRate submits a known zero baseline before the first Rate sample.
+// Senders without timestamp support keep the usual two-sample behavior.
+func SeedRate(s Sender, metric, hostname string, tags []string, timestamp float64) {
+	if seeder, ok := s.(interface {
+		SeedRate(string, string, []string, float64)
+	}); ok {
+		seeder.SeedRate(metric, hostname, tags, timestamp)
+	}
+}
