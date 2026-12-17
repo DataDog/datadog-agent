@@ -23,6 +23,7 @@
       -e CI_COMMIT_REF_NAME
       -e OMNIBUS_TARGET
       -e WINDOWS_BUILDER=true
+      -e BAZEL_CAPTURE_RTLOADER_DIAGNOSTICS=true
       -e INTEGRATIONS_CORE_VERSION
       -e INTEGRATIONS_WHEELS_STORAGE
       -e WINDOWS_DDNPM_DRIVER
@@ -63,6 +64,7 @@
     expire_in: 2 weeks
     paths:
       - omnibus/pkg/pipeline-$CI_PIPELINE_ID
+      - bazel-diagnostics/
 
 .windows_main_agent_base:
   extends: .windows_msi_base

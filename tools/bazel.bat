@@ -101,7 +101,13 @@ if !_sl_rc! neq 0 (
 set "args=%*"
 if defined args if defined extra_args call :insert_extra_args
 "%BAZEL_REAL%" !startup_options! !args!
-exit /b !errorlevel!
+:: Capture immediately: each later Bazel invocation overwrites the diagnostics.
+set "_bazel_exit_code=!errorlevel!"
+if /i "!BAZEL_CAPTURE_RTLOADER_DIAGNOSTICS!"=="true" (
+  set "_rtloader_target=!args:*//rtloader:install --destdir=!"
+  if not "!_rtloader_target!"=="!args!" call :collect_rtloader_diagnostics
+)
+exit /b !_bazel_exit_code!
 
 :error_buildbarn_id_token_must_be_set
 >&2 echo 🔴 BUILDBARN_ID_TOKEN must be populated in CI
@@ -114,6 +120,17 @@ exit /b 2
 :error_xdg_cache_home_must_be_absolute
 >&2 echo 🔴 XDG_CACHE_HOME ^(!XDG_CACHE_HOME!^) must denote an absolute path
 exit /b 2
+
+:collect_rtloader_diagnostics
+if not defined CI_PIPELINE_ID exit /b 0
+if not defined CI_JOB_ID exit /b 0
+if not exist "C:\mnt" (
+  >&2 echo 🟡 Skipping Bazel diagnostics collection: C:\mnt is not mounted
+  exit /b 0
+)
+powershell -NoProfile -NonInteractive -File "%~dp0ci\collect-bazel-diagnostics.ps1" -WorkspaceRoot "%~dp0.." -WorkingDirectory "%CD%" -Destination "C:\mnt\bazel-diagnostics\pipeline-%CI_PIPELINE_ID%\job-%CI_JOB_ID%"
+if errorlevel 1 >&2 echo 🟡 Failed to collect Bazel diagnostics; preserving Bazel exit code
+exit /b 0
 
 :: "--startup cmd ..." -> "--startup cmd --config=ci ..."
 :insert_extra_args
