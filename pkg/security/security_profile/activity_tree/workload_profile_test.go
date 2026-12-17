@@ -2743,3 +2743,21 @@ func TestWorkloadProfile_WholeTreeEncodingKeepsNodesWithoutSeen(t *testing.T) {
 	require.Len(t, whole[0].GetFiles(), 1, "its files are kept")
 	assert.Empty(t, ToProtoForImageTag(tree, "v1"), "the encoding of v1 drops the nodes that don't hold v1")
 }
+
+// A path-pattern merge changes the node that absorbs another one, its flags, rules and seen elements included: the
+// image tags of both nodes are edited, so that both are sent again.
+//
+//	/ log-<num>    v1      absorbs
+//	/ log-2        v2      absorbed
+func TestWorkloadProfile_MergeEditsTheAbsorbingNode(t *testing.T) {
+	now := time.Now()
+	broad := &FileNode{NodeBase: NewNodeBase(), Name: "log-<num>", IsPattern: true, Open: &OpenNode{Flags: 1}}
+	broad.AppendImageTagID(1, now)
+	narrow := &FileNode{NodeBase: NewNodeBase(), Name: "log-2", Open: &OpenNode{Flags: 2}}
+	narrow.AppendImageTagID(2, now)
+	stats := NewActivityTreeNodeStats()
+
+	broad.mergeInto(narrow, stats)
+
+	assert.Equal(t, map[uint64]struct{}{1: {}, 2: {}}, stats.TakeEditedImageTagIDs(), "v1 holds a changed node, v2 a moved one")
+}

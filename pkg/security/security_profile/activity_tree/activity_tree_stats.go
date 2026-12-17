@@ -86,6 +86,17 @@ func (stats *Stats) recordEditedSubtree(fn *FileNode) {
 	})
 }
 
+// recordEditedNode records the image tags of a node as edited: a path-pattern merge changes the node that absorbs
+// another one.
+func (stats *Stats) recordEditedNode(b *NodeBase) {
+	if stats == nil || b == nil {
+		return
+	}
+	b.EachSeen(func(imageTagID uint64, _, _ int64) {
+		stats.recordEditedImageTag(imageTagID)
+	})
+}
+
 // TakeEditedImageTagIDs returns the image tags whose nodes a merge or an eviction changed since the last call, and
 // clears the record.
 func (stats *Stats) TakeEditedImageTagIDs() map[uint64]struct{} {
