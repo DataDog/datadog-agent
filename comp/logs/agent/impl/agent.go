@@ -192,7 +192,7 @@ func NewComponent(deps Requires) Provides {
 
 		var rcListener rctypes.ListenerProvider
 		if deps.Config.GetBool(quotaEnabledKey) {
-			qm := newQuotaManager(deps.Log, deps.Config, deps.Hostname)
+			qm := newQuotaManager(deps.Log, deps.Hostname)
 			deps.Lc.Append(compdef.Hook{OnStop: qm.stop})
 			rcListener = qm.rcListener()
 		}
