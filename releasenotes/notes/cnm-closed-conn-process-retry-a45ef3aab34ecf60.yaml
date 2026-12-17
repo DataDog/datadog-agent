@@ -1,0 +1,14 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+fixes:
+  - |
+    CNM: Connections from short-lived processes, such as DNS lookups made right
+    after the process starts, now report their container ID and process tags.
+    Previously, a connection that closed before system-probe learned about its
+    process was sent without them.
