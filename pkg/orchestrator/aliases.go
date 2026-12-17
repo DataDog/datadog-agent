@@ -97,6 +97,8 @@ const (
 	K8sValidatingWebhookConfiguration = pkgorchestratormodel.K8sValidatingWebhookConfiguration
 	// K8sMutatingWebhookConfiguration alias for pkgorchestratormodel.K8sMutatingWebhookConfiguration
 	K8sMutatingWebhookConfiguration = pkgorchestratormodel.K8sMutatingWebhookConfiguration
+	// K8sResourceQuota alias for pkgorchestratormodel.K8sResourceQuota
+	K8sResourceQuota = pkgorchestratormodel.K8sResourceQuota
 	// ECSTask alias for pkgorchestratormodel.ECSTask
 	ECSTask = pkgorchestratormodel.ECSTask
 )

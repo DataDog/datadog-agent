@@ -224,4 +224,11 @@ const (
 	MutatingWebhookConfigurationGroup = "admissionregistration.k8s.io"
 	// MutatingWebhookConfigurationVersion is the API version for MutatingWebhookConfiguration resources
 	MutatingWebhookConfigurationVersion = "v1"
+
+	// ResourceQuotaName is the resource name for Kubernetes ResourceQuotas
+	ResourceQuotaName = "resourcequotas"
+	// ResourceQuotaGroup is the API group for ResourceQuota resources (core API)
+	ResourceQuotaGroup = ""
+	// ResourceQuotaVersion is the API version for ResourceQuota resources
+	ResourceQuotaVersion = "v1"
 )

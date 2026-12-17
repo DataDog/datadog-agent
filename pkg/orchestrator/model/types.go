@@ -100,6 +100,8 @@ const (
 	K8sValidatingWebhookConfiguration = 37
 	// K8sMutatingWebhookConfiguration represents a Kubernetes MutatingWebhookConfiguration.
 	K8sMutatingWebhookConfiguration = 38
+	// K8sResourceQuota represents a Kubernetes ResourceQuota
+	K8sResourceQuota = 39
 	// ECSTask represents an ECS Task
 	ECSTask = 150
 )
@@ -132,6 +134,7 @@ func NodeTypes() []NodeType {
 		K8sPod,
 		K8sPodDisruptionBudget,
 		K8sReplicaSet,
+		K8sResourceQuota,
 		K8sRole,
 		K8sRoleBinding,
 		K8sSecret,
@@ -216,6 +219,8 @@ func (n NodeType) String() string {
 		return "ValidatingWebhookConfiguration"
 	case K8sMutatingWebhookConfiguration:
 		return "MutatingWebhookConfiguration"
+	case K8sResourceQuota:
+		return "ResourceQuota"
 	default:
 		_ = log.Errorf("Trying to convert unknown NodeType iota: %d", n)
 		return "Unknown"
@@ -249,6 +254,7 @@ func (n NodeType) Orchestrator() string {
 		K8sPod,
 		K8sPodDisruptionBudget,
 		K8sReplicaSet,
+		K8sResourceQuota,
 		K8sRole,
 		K8sRoleBinding,
 		K8sSecret,

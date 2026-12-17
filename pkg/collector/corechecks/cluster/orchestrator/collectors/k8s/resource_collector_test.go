@@ -160,6 +160,10 @@ func TestResourceCollectorMetadata(t *testing.T) {
 			manifestOnlyUnstable(m)
 			m.IsGenericCollector = true
 		}),
+		builtin(orchestrator.K8sResourceQuota, "ResourceQuota", utilTypes.ResourceQuotaGroup, utilTypes.ResourceQuotaVersion, utilTypes.ResourceQuotaName, func(m *collectors.CollectorMetadata) {
+			manifestOnlyUnstable(m)
+			m.IsGenericCollector = true
+		}),
 	}
 
 	var actual []collectors.CollectorMetadata
@@ -451,6 +455,19 @@ func TestResourceCollectors(t *testing.T) {
 			},
 		},
 	}}
+	resourceQuota := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1",
+		"kind":       "ResourceQuota",
+		"metadata":   map[string]interface{}{"name": "compute", "namespace": "namespace", "uid": "compute-uid", "resourceVersion": "1"},
+		"spec": map[string]interface{}{
+			"hard":   map[string]interface{}{"pods": "10", "requests.cpu": "4"},
+			"scopes": []interface{}{"NotTerminating"},
+		},
+		"status": map[string]interface{}{
+			"hard": map[string]interface{}{"pods": "10", "requests.cpu": "4"},
+			"used": map[string]interface{}{"pods": "3", "requests.cpu": "1500m"},
+		},
+	}}
 
 	type testCase struct {
 		object runtime.Object
@@ -610,6 +627,22 @@ func TestResourceCollectors(t *testing.T) {
 							"url": "https://mutator.example.com/mutate",
 						},
 					},
+				},
+			},
+		},
+		utilTypes.ResourceQuotaName + "/" + utilTypes.ResourceQuotaVersion: {
+			object: resourceQuota,
+			manifest: map[string]interface{}{
+				"apiVersion": "v1",
+				"kind":       "ResourceQuota",
+				"metadata":   map[string]interface{}{"name": "compute", "namespace": "namespace", "uid": "compute-uid", "resourceVersion": "1"},
+				"spec": map[string]interface{}{
+					"hard":   map[string]interface{}{"pods": "10", "requests.cpu": "4"},
+					"scopes": []interface{}{"NotTerminating"},
+				},
+				"status": map[string]interface{}{
+					"hard": map[string]interface{}{"pods": "10", "requests.cpu": "4"},
+					"used": map[string]interface{}{"pods": "3", "requests.cpu": "1500m"},
 				},
 			},
 		},
