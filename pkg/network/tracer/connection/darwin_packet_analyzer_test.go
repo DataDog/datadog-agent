@@ -911,9 +911,9 @@ func TestClassifyDarwinTLSClientOfferedPQGroups(t *testing.T) {
 			extensions: [][]byte{testDarwinExtension(tlsSupportedGroups, []byte{0x00, 0x03, 0x11, 0xEC, 0x00}), supportedVersions},
 		},
 		{
-			// The code points just outside the two post-quantum ranges
+			// Unassigned code points next to the two post-quantum ranges
 			name:       "Neighbors-Of-PQ-Ranges",
-			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x11EA, 0x11EE, 0x01FF, 0x0203), supportedVersions},
+			extensions: [][]byte{testDarwinSupportedGroupsExtension(0x11EA, 0x11F0, 0x01FF, 0x0203), supportedVersions},
 		},
 		{
 			// Only the first 16 groups are read, as in eBPF: SecP384r1MLKEM1024 is the 16th, and the PQ groups after

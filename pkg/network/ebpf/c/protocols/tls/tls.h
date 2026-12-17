@@ -420,8 +420,9 @@ static __always_inline tls_hello_status_t parse_offered_versions(struct __sk_buf
         }
         offset += SINGLE_BYTE_LENGTH;
         __u32 list_end = offset + list_length;
-        // The list holds at least one version (RFC 8446 Section 4.2.1)
-        if (list_length < PROTOCOL_VERSION_LENGTH || list_end > progress->end) {
+        // The list holds at least one version (RFC 8446 Section 4.2.1), and fills the extension: a continued parse
+        // resumes the walk at the end of the list.
+        if (list_length < PROTOCOL_VERSION_LENGTH || list_end != progress->end) {
             return TLS_HELLO_MALFORMED;
         }
         progress->end = list_end;
