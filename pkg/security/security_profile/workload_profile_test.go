@@ -30,6 +30,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
+	metricsPkg "github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/path"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
@@ -794,7 +795,9 @@ func TestWorkloadProfile_SentMarksTheVersionItCarried(t *testing.T) {
 
 	evictAndRecreate := func(t *testing.T, m *ManagerV2, p *profile.Profile, at time.Time) {
 		t.Helper()
-		require.Equal(t, []string{wpTag1}, p.EnsureVersion(wpTag2, nil, 1), "7.4 evicts 7.2")
+		_, evicted := p.EnsureVersion(wpTag2, nil, 1)
+		require.Contains(t, evicted, wpTag1, "7.4 evicts 7.2")
+		require.Len(t, evicted, 1)
 		wpInsert(t, m, wpOpen(wpTag1, at, "/tmp/b"))
 	}
 
@@ -1219,6 +1222,16 @@ func TestWorkloadProfile_DumpPersistenceMetrics(t *testing.T) {
 	require.Len(t, handler.dumps, 2)
 	assert.Equal(t, uint64(2), metrics.persistedProfiles.Load(), "each dump is a persisted profile")
 	assert.NotZero(t, metrics.sizeInBytes.Load())
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.statsdClient = recorder
+	wpInsert(t, m, wpOpen(wpTag1, now.Add(time.Second), "/tmp/c"))
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 3, "only 7.2 was edited")
+	assert.Equal(t, [][]string{{
+		"profile_image_name:" + testImageName,
+		"profile_image_tag:" + wpTag1,
+		"format:protobuf",
+	}}, recorder.tags[metricsPkg.MetricWorkloadProfileDumpsSent], "one dump sent for the workload profile of 7.2")
 }
 
 type wpFailingDumpHandler struct{}
