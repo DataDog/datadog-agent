@@ -792,14 +792,14 @@ __maybe_unused static __always_inline void start_tls_server_flight_after_hello(s
         end_stale_tls_server_flight(normalized_tup);
         return;
     }
-    if (tls_info->server_flight_walked) {
+    if (tls_info->flags & TLS_TAGS_SERVER_FLIGHT_WALKED) {
         // A copy of this ServerHello, which may hold flight bytes not walked yet, such as a retransmit merged with
         // what follows. The walk, if still going, goes on from its next byte.
         classification_ctx->tls_flight_reentries = 0;
         bpf_tail_call_compat(skb, &classification_progs, CLASSIFICATION_TLS_SERVER_FLIGHT_PROG);
         return;
     }
-    tls_info->server_flight_walked = 1;
+    tls_info->flags |= TLS_TAGS_SERVER_FLIGHT_WALKED;
     start_tls_server_flight(skb, classification_ctx, normalized_tup, bounds, key_exchange);
 }
 

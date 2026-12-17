@@ -69,6 +69,9 @@ const (
 
 const SizeofConn = C.sizeof_conn_t
 
+// TLSTagsServerFlightWalked is a bit of TLSTagsWrapper.Flags
+const TLSTagsServerFlightWalked = C.TLS_TAGS_SERVER_FLIGHT_WALKED
+
 const SizeofQUICInitialEvent = C.sizeof_quic_initial_event_t
 
 type ClassificationProgram = uint32

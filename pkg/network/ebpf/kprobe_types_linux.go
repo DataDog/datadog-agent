@@ -132,11 +132,11 @@ type TLSTags struct {
 	Offered_pq_groups  uint8
 }
 type TLSTagsWrapper struct {
-	Updated              uint64
-	Client_random        uint32
-	Info                 TLSTags
-	Server_flight_walked uint8
-	Encrypted_sides      uint8
+	Updated         uint64
+	Client_random   uint32
+	Info            TLSTags
+	Flags           uint8
+	Encrypted_sides uint8
 }
 type TLSHelloResume struct {
 	Skip                 uint32
@@ -249,6 +249,8 @@ const (
 )
 
 const SizeofConn = 0xa8
+
+const TLSTagsServerFlightWalked = 0x1
 
 const SizeofQUICInitialEvent = 0x40
 

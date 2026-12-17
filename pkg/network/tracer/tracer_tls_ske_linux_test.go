@@ -121,7 +121,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalk() {
 			require.True(t, found, "no TLS tags for the connection")
 			tags := wrapper.Info
 			if tt.notWalked {
-				assert.Zero(t, wrapper.Server_flight_walked, "server flight walk started")
+				assert.Zero(t, wrapper.Flags&netebpf.TLSTagsServerFlightWalked, "server flight walk started")
 			}
 			assert.Equal(t, tt.group, tags.Key_exchange_group, "key_exchange_group")
 			assert.Equal(t, tt.primeSize, tags.Dhe_prime_size, "dhe_prime_size")
@@ -184,7 +184,7 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalkDisabled() {
 	wrapper, found := skeWalkTags(t, tr, serverPort, clientPort)
 	require.True(t, found, "no TLS tags for the connection")
 	assert.Equal(t, uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256), wrapper.Info.Cipher_suite, "the ServerHello is still parsed")
-	assert.Zero(t, wrapper.Server_flight_walked, "server flight walk started")
+	assert.Zero(t, wrapper.Flags&netebpf.TLSTagsServerFlightWalked, "server flight walk started")
 	assert.Zero(t, wrapper.Info.Key_exchange_group, "key_exchange_group")
 	_, pending := skeWalkPending(t, tr, serverPort, clientPort)
 	assert.False(t, pending, "walk pending")

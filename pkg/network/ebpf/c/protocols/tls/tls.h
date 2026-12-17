@@ -1047,7 +1047,7 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
             wrapper->info.key_exchange_group = 0;
             wrapper->info.dhe_prime_size = 0;
             wrapper->info.alert_description = 0;
-            wrapper->server_flight_walked = 0;
+            wrapper->flags = 0;
             wrapper->encrypted_sides = 0;
             wrapper->info.offered_pq_groups = 0;
             wrapper->client_random = client_random;
@@ -1058,7 +1058,7 @@ static __always_inline tls_hello_status_t parse_tls_hello(struct __sk_buff *skb,
         status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
         // Another handshake's ServerHello (see parse_server_hello) gets its own server flight walk.
         if (wrapper->info.cipher_suite != cipher_suite) {
-            wrapper->server_flight_walked = 0;
+            wrapper->flags &= ~TLS_TAGS_SERVER_FLIGHT_WALKED;
         }
     }
     // The next segment must continue the same record: a hello split across records has a record header in the middle
