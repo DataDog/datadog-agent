@@ -3248,3 +3248,36 @@ func TestSQLLiteralLeaksUnterminated(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralEscapesCommentLeak(t *testing.T) {
+	for _, c := range []struct {
+		initial bool
+		query   string
+		want    string
+	}{
+		{
+			false,
+			`SELECT * FROM t WHERE path = 'C:\' AND note = 'password hunter2 -- do not share'`,
+			`SELECT * FROM t WHERE path = ? AND note = ?`,
+		},
+		{
+			true,
+			`UPDATE users SET name = 'O\'Brien', address = '12 Main St Apt #5' WHERE id = 1`,
+			`UPDATE users SET name = ? address = ? WHERE id = ?`,
+		},
+		{
+			// a real comment after a backslash must still be removed
+			false,
+			`SELECT * FROM t WHERE name = 'O\'Brien' -- lookup`,
+			`SELECT * FROM t WHERE name = ?`,
+		},
+	} {
+		t.Run("", func(t *testing.T) {
+			o := NewObfuscator(Config{})
+			o.setSQLLiteralEscapes(c.initial)
+			oq, err := o.ObfuscateSQLString(c.query)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, oq.Query)
+		})
+	}
+}

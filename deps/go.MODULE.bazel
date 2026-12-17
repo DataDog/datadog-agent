@@ -4,6 +4,11 @@ go_sdk.from_file(
     go_work = "//:go.work",
 )
 go_sdk.from_file(
+    name = "boringcrypto",
+    experiments = ["boringcrypto"],
+    go_work = "//:go.work",
+)
+go_sdk.from_file(
     name = "go_civisibility_sdk",
     go_work = "//:go.work",
     patches = ["//bazel/patches:go_sdk-civisibility.patch"],
@@ -334,6 +339,7 @@ use_repo(
     "com_github_richardartoul_molecule",
     "com_github_rickar_props",
     "com_github_robfig_cron_v3",
+    "com_github_rogpeppe_go_internal",
     "com_github_safchain_baloum",
     "com_github_safchain_ethtool",
     "com_github_samber_lo",

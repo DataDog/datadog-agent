@@ -1,10 +1,9 @@
 Port of https://github.com/bazel-contrib/rules_go/pull/4695 ("link: add stamped VCS build info").
 
 Variation from upstream:
-- Rebased onto rules_go v0.65.0 after rules_go-link-resource-set.patch
+- Rebased onto rules_go v0.66.0 after rules_go-link-resource-set.patch
   (_should_emit_buildinfo() is placed before _link_resource_set() in
   go/private/actions/link.bzl).
-
 diff --git a/docs/go/core/defines_and_stamping.md b/docs/go/core/defines_and_stamping.md
 index 9d616c5..9818210 100644
 --- a/docs/go/core/defines_and_stamping.md
@@ -71,7 +70,7 @@ index 9d616c5..9818210 100644
 +fi
 +```
 diff --git a/go/private/actions/link.bzl b/go/private/actions/link.bzl
-index c33a9d4..b72f09a 100644
+index f981b17..453a5f7 100644
 --- a/go/private/actions/link.bzl
 +++ b/go/private/actions/link.bzl
 @@ -24,6 +24,7 @@ load(
@@ -79,10 +78,10 @@ index c33a9d4..b72f09a 100644
  load(
      "//go/private:mode.bzl",
 +    "LINKMODES_EXECUTABLE",
+     "LINKMODE_C_SHARED",
      "LINKMODE_NORMAL",
      "LINKMODE_PLUGIN",
-     "extld_from_cc_toolchain",
-@@ -48,6 +49,9 @@ def _format_imports(d, main_archive_file):
+@@ -49,6 +50,9 @@ def _format_imports(d, main_archive_file):
          return None
      return "{}={}".format(d.importmap, d._imports.path)
  
@@ -92,7 +91,7 @@ index c33a9d4..b72f09a 100644
  def _link_resource_set(*_):
      """Overrides Bazel's 250MB default, conservatively still below the observed
      peak RSS: https://github.com/bazel-contrib/rules_go/issues/4726
-@@ -75,6 +79,7 @@ def emit_link(
+@@ -76,6 +80,7 @@ def emit_link(
          buildinfo_main_package_path = archive.data.importpath
      if buildinfo_module_metadata == None:
          buildinfo_module_metadata = getattr(archive.data, "_package_metadata", None)
@@ -100,7 +99,7 @@ index c33a9d4..b72f09a 100644
  
      # Exclude -lstdc++ from link options. We don't want to link against it
      # unless we actually have some C++ code. _cgo_codegen will include it
-@@ -188,9 +193,24 @@ def emit_link(
+@@ -203,9 +208,24 @@ def emit_link(
              if count_group_matches(v, "{", "}") != stable_vars_count:
                  stamp_x_defs_volatile = True
  
@@ -126,7 +125,7 @@ index c33a9d4..b72f09a 100644
          stamp_inputs.append(info_file)
      if stamp_x_defs_volatile:
          stamp_inputs.append(version_file)
-@@ -218,6 +238,8 @@ def emit_link(
+@@ -233,6 +253,8 @@ def emit_link(
      inputs_direct = stamp_inputs + [go.sdk.package_list]
      if buildinfo_module_metadata:
          inputs_direct.append(buildinfo_module_metadata)
@@ -136,7 +135,7 @@ index c33a9d4..b72f09a 100644
          inputs_direct.append(go.coverdata.data.file)
      inputs_transitive = [
 diff --git a/go/private/context.bzl b/go/private/context.bzl
-index 3fb201b..504dcf9 100644
+index 9b709b5..cfa8657 100644
 --- a/go/private/context.bzl
 +++ b/go/private/context.bzl
 @@ -54,6 +54,7 @@ load(
@@ -147,7 +146,7 @@ index 3fb201b..504dcf9 100644
      "as_iterable",
  )
  load(
-@@ -270,16 +271,6 @@ def _tool_args(go):
+@@ -299,16 +300,6 @@ def _tool_args(go):
      args.use_param_file("-param=%s")
      return args
  
@@ -164,7 +163,7 @@ index 3fb201b..504dcf9 100644
  def _merge_embed(source, embed):
      s = get_source(embed)
      source["srcs"] = s.srcs + source["srcs"]
-@@ -397,11 +388,19 @@ def new_go_info(
+@@ -430,11 +421,19 @@ def new_go_info(
      if deps == None:
          deps = [get_archive(dep) for dep in getattr(attr, "deps", [])]
  
@@ -188,7 +187,7 @@ index 3fb201b..504dcf9 100644
      go_info = {
          "name": go.label.name if not name else name,
          "label": go.label,
-@@ -802,6 +801,8 @@ def go_context(
+@@ -836,6 +835,8 @@ def go_context(
          declare_directory = _declare_directory,
  
          # Private
@@ -197,7 +196,7 @@ index 3fb201b..504dcf9 100644
          # TODO: All uses of this should be removed
          _ctx = ctx,
  
-@@ -815,9 +816,27 @@ def _go_context_data_impl(ctx):
+@@ -849,9 +850,27 @@ def _go_context_data_impl(ctx):
      if "msan" in ctx.features:
          print("WARNING: --features=msan is no longer supported. Use --@io_bazel_rules_go//go/config:msan instead.")
  
@@ -226,10 +225,10 @@ index 3fb201b..504dcf9 100644
          ctx.attr.stdlib[GoStdLib],
          ctx.attr.go_config[GoConfigInfo],
 diff --git a/go/toolchains.rst b/go/toolchains.rst
-index 1d795e0..0d1c7bf 100644
+index ed24d6b..86a3857 100644
 --- a/go/toolchains.rst
 +++ b/go/toolchains.rst
-@@ -820,7 +820,7 @@ a ``runfiles`` object.
+@@ -844,7 +844,7 @@ a ``runfiles`` object.
  | |module metadata|              | :type:`File`                | :value:`None`                     |
  +--------------------------------+-----------------------------+-----------------------------------+
  | Package metadata JSON file used to populate ``BuildInfo.Main``. Defaults to the metadata         |
@@ -238,7 +237,7 @@ index 1d795e0..0d1c7bf 100644
  +--------------------------------+-----------------------------+-----------------------------------+
  
  
-@@ -872,7 +872,7 @@ It does not return anything.
+@@ -896,7 +896,7 @@ It does not return anything.
  | |module metadata|              | :type:`File`                | :value:`None`                     |
  +--------------------------------+-----------------------------+-----------------------------------+
  | Package metadata JSON file used to populate ``BuildInfo.Main``. Defaults to metadata propagated  |
@@ -248,10 +247,10 @@ index 1d795e0..0d1c7bf 100644
  
  
 diff --git a/go/tools/builders/BUILD.bazel b/go/tools/builders/BUILD.bazel
-index 232179d..a0ebba7 100644
+index 1b8ded4..467500f 100644
 --- a/go/tools/builders/BUILD.bazel
 +++ b/go/tools/builders/BUILD.bazel
-@@ -107,6 +107,8 @@ go_test(
+@@ -129,6 +129,8 @@ go_test(
      srcs = [
          "buildinfo.go",
          "buildinfo_test.go",
@@ -407,9 +406,9 @@ index 29bb423..299d0fd 100644
  		settings = append(settings, debug.BuildSetting{Key: key, Value: value})
  	}
 +	settings = append(settings, buildInfoVCSSettings(mainModulePath, stampMap)...)
-+	return settings
-+}
-+
+ 	return settings
+ }
+ 
 +func buildInfoVCSSettings(mainModulePath string, stampMap map[string]string) []debug.BuildSetting {
 +	if mainModulePath == "" {
 +		return nil
@@ -430,9 +429,9 @@ index 29bb423..299d0fd 100644
 +			settings = append(settings, debug.BuildSetting{Key: "vcs.modified", Value: entry.value})
 +		}
 +	}
- 	return settings
- }
- 
++	return settings
++}
++
 +func buildInfoVCSEntries(stampMap map[string]string) []stampEntry {
 +	vcs := strings.TrimSpace(stampMap[stableVCSKey])
 +	if vcs == "" {
@@ -593,7 +592,7 @@ index a2152ea..dacba25 100644
  		{Key: "-buildmode", Value: "exe"},
  		{Key: "-compiler", Value: "gc"},
 diff --git a/go/tools/builders/link.go b/go/tools/builders/link.go
-index 45378a0..3b79859 100644
+index 4273936..4107007 100644
 --- a/go/tools/builders/link.go
 +++ b/go/tools/builders/link.go
 @@ -17,8 +17,6 @@
