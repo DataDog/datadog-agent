@@ -856,6 +856,86 @@ func TestResolveThenRefresh(t *testing.T) {
 	assert.Equal(t, []string{"password1", "password2", "password3", "update-first", "update-second", "update-third"}, newValues)
 }
 
+func TestRefreshPrivateActionRunnerCredentials(t *testing.T) {
+	resolver := newEnabledSecretResolver(nooptelemetry.GetCompatComponent())
+	resolver.backendCommand = "some_command"
+	value := "original"
+	var requestedHandles []string
+	resolver.fetchHookFunc = func(handles []string) (map[string]string, error) {
+		requestedHandles = handles
+		result := make(map[string]string, len(handles))
+		for _, handle := range handles {
+			result[handle] = value
+		}
+		return result, nil
+	}
+	_, err := resolver.Resolve([]byte(`private_action_runner:
+  private_key: ENC[identity]
+  credentials:
+    values:
+      token:
+        value: ENC[credential]
+        allowed_actions: ["ENC[policy]"]
+        allowed_http_domains: ["ENC[credential]"]
+      token.with/dots:
+        value: ENC[credential]
+other:
+  credentials:
+    values:
+      token:
+        value: ENC[credential]
+`), "datadog.yaml", "", "", true)
+	require.NoError(t, err)
+	var changes []string
+	resolver.SubscribeToChanges(func(_, _ string, path []string, oldValue, newValue any) {
+		assert.Equal(t, "original", oldValue)
+		assert.Equal(t, "rotated", newValue)
+		changes = append(changes, strings.Join(path, "."))
+	})
+	value = "rotated"
+	_, err = resolver.RefreshNow()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"credential", "policy"}, requestedHandles)
+	assert.ElementsMatch(t, []string{
+		"private_action_runner.credentials.values.token.value",
+		"private_action_runner.credentials.values.token.allowed_actions.0",
+		"private_action_runner.credentials.values.token.allowed_http_domains.0",
+		"private_action_runner.credentials.values.token.with/dots.value",
+	}, changes)
+
+	changes = nil
+	_, err = resolver.RefreshNow()
+	require.NoError(t, err)
+	assert.Empty(t, changes, "unchanged secrets must not notify subscribers again")
+}
+
+func TestSecretMatchesAllowlistPrivateActionRunner(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path []string
+		want bool
+	}{
+		{"credential value", []string{"private_action_runner", "credentials", "values", "token", "value"}, true},
+		{"credential name with punctuation", []string{"private_action_runner", "credentials", "values", "token.with/dots", "value"}, true},
+		{"credentials subtree", []string{"private_action_runner", "credentials"}, true},
+		{"entire credential", []string{"private_action_runner", "credentials", "values", "token"}, true},
+		{"nested value", []string{"private_action_runner", "credentials", "values", "token", "nested", "value"}, true},
+		{"action policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_actions", "0"}, true},
+		{"domain policy", []string{"private_action_runner", "credentials", "values", "token", "allowed_http_domains", "0"}, true},
+		{"parent section", []string{"private_action_runner"}, false},
+		{"similar config section", []string{"private_action_runner", "credentials_other", "value"}, false},
+		{"dotted config section", []string{"private_action_runner.credentials", "value"}, false},
+		{"other config section", []string{"other", "credentials", "values", "token", "value"}, false},
+		{"prefixed config section", []string{"other", "private_action_runner", "credentials", "values", "token", "value"}, false},
+		{"identity key", []string{"private_action_runner", "private_key"}, false},
+		{"existing API key", []string{"private_action_runner", "api_key"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, secretMatchesAllowlist(secretContext{origin: "datadog.yaml", path: tc.path}))
+		})
+	}
+}
+
 func TestRefreshRequestedHandles(t *testing.T) {
 	tel := nooptelemetry.GetCompatComponent()
 	resolver := newEnabledSecretResolver(tel)

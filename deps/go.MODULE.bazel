@@ -339,6 +339,7 @@ use_repo(
     "com_github_richardartoul_molecule",
     "com_github_rickar_props",
     "com_github_robfig_cron_v3",
+    "com_github_rogpeppe_go_internal",
     "com_github_safchain_baloum",
     "com_github_safchain_ethtool",
     "com_github_samber_lo",

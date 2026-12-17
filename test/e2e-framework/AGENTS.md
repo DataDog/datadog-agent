@@ -344,8 +344,8 @@ SSH in and inspect the agent directly.
 ### Supporting Dev Mode with `bazel test`
 
 `bazel test` recreates `TEST_TMPDIR`, its default `HOME`, before each attempt,
-and `home.SetTestEnv` puts the Pulumi backend in `HOME` and the stack
-workspaces in `TEST_TMPDIR`.
+and `home.Prepare` puts the Pulumi backend in `HOME` and the stack workspaces
+in `TEST_TMPDIR`.
 
 Moving to `bazel test` would therefore need:
 1. forwarding the caller's `HOME`, for the Pulumi backend in `~/.pulumi`,

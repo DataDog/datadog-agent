@@ -82,7 +82,7 @@ archive_override(
     url = "https://github.com/bazel-contrib/supply-chain/releases/download/supply-chain-go-0.0.11/supply-chain-go-0.0.11.tar.gz",
 )
 
-bazel_dep(name = "apple_support", version = "2.13.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
+bazel_dep(name = "apple_support", version = "2.14.0")  # provides --platforms=@apple_support//platforms:macos_x86_64
 bazel_dep(name = "bazel_features", version = "1.58.0")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
@@ -309,6 +309,7 @@ register_toolchains(
 
 register_toolchains(
     "//bazel/toolchains/rpath_rewriter:install_name_tool_toolchain",
+    "//bazel/toolchains/rpath_rewriter:noop_aix_toolchain",
     "//bazel/toolchains/rpath_rewriter:noop_windows_toolchain",
     "//bazel/toolchains/rpath_rewriter:patchelf_toolchain",
     "//bazel/toolchains/selinux_tools:selinux_tools_toolchain",

@@ -97,6 +97,8 @@ type K8sCollectorRunConfig struct {
 	Tagger                      tagger.Component
 	APIClient                   *apiserver.APIClient
 	OrchestratorInformerFactory *OrchestratorInformerFactory
+	// Namespace limits the collection of namespaced resources to one namespace. Empty means all namespaces.
+	Namespace string
 }
 
 // ECSCollectorRunConfig is the configuration used to initialize or run the ECS collector.

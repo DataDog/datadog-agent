@@ -108,7 +108,7 @@
 /.bazel*                                             @DataDog/agent-build
 /.buildifier.json                                    @DataDog/agent-build
 /bazel/                                              @DataDog/agent-build
-/bazel/configs/rust.bazelrc                          @DataDog/agent-discovery @DataDog/agent-runtimes @DataDog/agent-build
+/bazel/configs/rust.bazelrc                          @DataDog/ebpf-platform @DataDog/agent-runtimes @DataDog/agent-build
 /deps/                                               @DataDog/agent-build
 /deps/agent_data_plane/agent_data_plane.MODULE.bazel @DataDog/agent-data-plane
 
@@ -411,6 +411,7 @@
 /cmd/system-probe/modules/noisy_neighbor*           @DataDog/container-experiences
 /cmd/system-probe/modules/gpu*                      @DataDog/accelerator-telemetry
 /cmd/system-probe/modules/privileged_logs*          @DataDog/agent-log-pipelines
+/cmd/system-probe/modules/software_inventory*       @DataDog/windows-products
 /cmd/system-probe/windows/                          @DataDog/windows-products
 /cmd/system-probe/windows_resources/                @DataDog/windows-products
 /cmd/system-probe/main_windows*.go                  @DataDog/windows-products
@@ -578,6 +579,7 @@
 /comp/languagedetection/client @DataDog/container-platform
 /comp/logonduration @DataDog/windows-products
 /comp/metriclookback @DataDog/q-branch
+/comp/ndm/rcconfig @DataDog/network-device-monitoring-core
 /comp/ndmconnectivitycheck @DataDog/network-device-monitoring-core
 /comp/ndmdiscovery @DataDog/network-device-monitoring-core
 /comp/networkconfigmanagement @DataDog/network-device-monitoring-integrations
@@ -748,6 +750,7 @@
 /pkg/clusteragent/orchestrator/                                       @DataDog/kubernetes-experiences
 /pkg/clusteragent/telemetry/                                          @DataDog/apm-trace-storage
 /pkg/collector/corechecks/cluster/                                    @DataDog/container-integrations
+/pkg/collector/corechecks/cluster/gputopology/                        @DataDog/accelerator-telemetry
 /pkg/collector/corechecks/cluster/orchestrator                        @DataDog/kubernetes-experiences
 /pkg/collector/corechecks/cluster/orchestrator/collectors/ecs/        @DataDog/ecs-experiences
 /pkg/collector/corechecks/cluster/orchestrator/processors/ecs/        @DataDog/ecs-experiences
@@ -859,6 +862,11 @@
 /pkg/privateactionrunner/                                             @DataDog/action-platform
 /pkg/privateactionrunner/bundles/remoteaction/rshell                  @DataDog/action-platform @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /pkg/rshell/                                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation
+/pkg/rshell/builtins/internal/ntfsmft/                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/ntfsdu/                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/internal/winnet/                                @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/builtins/internal/winpoll/                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
+/pkg/rshell/**/*_windows*.go                                         @DataDog/dd-agent-mcp @DataDog/fleet-remediation @DataDog/windows-products
 /.github/workflows/rshell-analysis.yml                               @DataDog/dd-agent-mcp @DataDog/fleet-remediation
 /.gitlab/test/rshell.yml                                             @DataDog/fleet-remediation
 /pkg/privateactionrunner/bundles/remoteaction/networkconfigmanagement @DataDog/action-platform @DataDog/network-device-monitoring-integrations
