@@ -68,6 +68,7 @@ const (
 	tlsHandshakeClientKeyExchange  = 16
 	tlsExtSupportedVersions        = 0x002b
 	tlsExtKeyShare                 = 0x0033
+	tlsExtCookie                   = 0x002c
 	tlsExtSupportedGroups          = 0x000a
 	tlsExtPadding                  = 0x0015
 	tlsExtRenegotiationInfo        = 0xff01
@@ -79,6 +80,10 @@ const (
 	// TLS_RSA_WITH_3DES_EDE_CBC_SHA, an SSL 3.0 cipher suite
 	ssl30CipherSuite = 0x000a
 )
+
+// serverHelloSeenFinal is TLS_SERVER_HELLO_SEEN_ANY | TLS_SERVER_HELLO_SEEN_FINAL in tls_info_wrapper_t: a ServerHello
+// that isn't a HelloRetryRequest has been seen.
+const serverHelloSeenFinal = 3
 
 // helloRetryRequestRandom is the random of a HelloRetryRequest (RFC 8446 Section 4.1.3)
 var helloRetryRequestRandom = []byte{
@@ -818,6 +823,20 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloMalformedCounter},
 		},
 		{
+			// A ServerHello whose parse stops before its version, and can't continue, publishes no cipher suite.
+			name:     "ServerHello-Extension-Limit-Before-Supported-Versions",
+			run:      rawClientHello(withServerHelloCipherSuite(serverHelloWithExtensions(false, slices.Concat(serverHelloFillers(32), tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)))), bogusVersion)),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13}, cipherAbsent),
+			counters: []tlsTelemetryCounter{helloExtLimitCounter},
+		},
+		{
+			// The packet ends before extensions_length, where the parse can't resume.
+			name:     "ServerHello-Cut-Before-Extensions-Length",
+			run:      rawClientHello(truncatedServerHello[:serverHelloExtensionsLengthOffset]),
+			validate: expectTLS(nil, []string{chosenTLS12, chosenTLS13}, cipherAbsent),
+			counters: []tlsTelemetryCounter{helloTruncatedCounter},
+		},
+		{
 			// The first ServerHello of a handshake that continues past the packet publishes its cipher suite right away,
 			// as its next segment may never arrive, but no version.
 			name:     "ServerHello-Longer-Than-Packet",
@@ -826,10 +845,12 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter},
 		},
 		{
-			// A later one publishes nothing until its version is read, so it can't replace the handshake's cipher suite.
+			// A later one of the same handshake, told by its cipher suite, publishes nothing until its version is read,
+			// so it can't clear the handshake's version. One with another cipher suite is another handshake's, whose
+			// ClientHello the tuple may not have seen, and replaces the tags.
 			name:     "ServerHello-Longer-Than-Packet-After-Handshake",
-			run:      afterHandshake(truncatedServerHello),
-			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, []string{bogusCipherTag}, cipherPresent),
+			run:      afterHandshake(serverHelloPastPacket(tls.TLS_AES_128_GCM_SHA256)),
+			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter},
 		},
 		{
@@ -1020,6 +1041,8 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 	tls13Hello := clientHelloWithExtensions(0, []uint16{tls.VersionTLS13})
 	firstHandshake := slices.Concat(withClientRandom(tls13Hello, 0xa1), serverHelloWithExtensions(false, supportedVersions), withClientRandom(tls13Hello, 0xb2))
 	pqHelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtKeyShare, binary.BigEndian.AppendUint16(nil, uint16(tls.X25519MLKEM768))))
+	// A HelloRetryRequest that only asks for a cookie (RFC 8446 Section 4.2.2)
+	cookieHelloRetryRequest := serverHelloWithExtensions(true, supportedVersions, tlsExtension(tlsExtCookie, []byte{0x00, 0x04, 0xc0, 0x0c, 0x1e, 0x5a}))
 	// A ClientHello with a key share of the X25519MLKEM768 size before supported_versions
 	pqClientHello := clientHelloWithKeyShareFirst(1216, []uint16{tls.VersionTLS13, tls.VersionTLS12})
 	pqClientKeyShareStart, _ := findHelloExtension(pqClientHello, tlsHandshakeClientHello, tlsExtKeyShare)
@@ -1285,6 +1308,24 @@ func (s *TracerSuite) TestTLSKeyExchangeGroup() {
 			name: "HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
 			run: rawSegments(slices.Concat(pqHelloRetryRequest, pqServerHello),
 				len(pqHelloRetryRequest), len(pqHelloRetryRequest)+pqKeyShareStart+600),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// A HelloRetryRequest with a cookie and no key_share gives no group, and the ServerHello that follows it,
+			// with the same cipher suite, is still the first of the handshake: it publishes the group from its first
+			// segment.
+			name: "Cookie-HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Inside-Key-Share",
+			run: rawSegments(slices.Concat(cookieHelloRetryRequest, pqServerHello),
+				len(cookieHelloRetryRequest), len(cookieHelloRetryRequest)+pqKeyShareStart+600),
+			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
+			outcome:  &helloContinuedCounter,
+		},
+		{
+			// As above, with the group read by the continuation.
+			name: "Cookie-HelloRetryRequest-Then-X25519MLKEM768-Key-Share-First-Split-Before-Key-Share",
+			run: rawSegments(slices.Concat(cookieHelloRetryRequest, pqServerHello),
+				len(cookieHelloRetryRequest), len(cookieHelloRetryRequest)+pqKeyShareStart),
 			validate: expectGroupAndCipher(tls.X25519MLKEM768, true),
 			outcome:  &helloContinuedCounter,
 		},
@@ -2694,6 +2735,27 @@ func serverHelloWithVersions(legacy, selected, cipherSuite uint16) []byte {
 
 // serverHelloPastPacket builds the start of a TLS 1.2 ServerHello with cipherSuite whose record, hello, and
 // extensions claim more bytes than it holds: the extension walk stops at the end of the payload.
+// serverHelloExtensionsLengthOffset is where extensions_length starts in serverHelloPastPacket's record.
+const serverHelloExtensionsLengthOffset = tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 + 32 + 1 + 2 + 1
+
+// serverHelloFillers returns n empty extensions of unassigned types, for a ServerHello.
+func serverHelloFillers(n int) []byte {
+	var fillers []byte
+	for i := 0; i < n; i++ {
+		fillers = append(fillers, tlsExtension(uint16(0xfe00+i), nil)...)
+	}
+	return fillers
+}
+
+// withServerHelloCipherSuite returns a copy of a ServerHello record from serverHelloWithExtensions with cipherSuite.
+func withServerHelloCipherSuite(record []byte, cipherSuite uint16) []byte {
+	record = slices.Clone(record)
+	sessionIDLengthOffset := tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 + 32
+	cipherSuiteOffset := sessionIDLengthOffset + 1 + int(record[sessionIDLengthOffset])
+	binary.BigEndian.PutUint16(record[cipherSuiteOffset:], cipherSuite)
+	return record
+}
+
 func serverHelloPastPacket(cipherSuite uint16) []byte {
 	const extensionsLength = 0x100
 	var hello []byte
@@ -2940,6 +3002,8 @@ func serverHelloAfterOtherHandshake(t *testing.T, tr *Tracer, serverVersion uint
 	view.Info.Cipher_suite = other.Cipher_suite
 	view.Info.Key_exchange_group = other.Key_exchange_group
 	view.Info.Alert_description = other.Alert_description
+	// As for a tuple that saw the other handshake's ServerHello but not this handshake's ClientHello
+	view.Server_hello_seen = serverHelloSeenFinal
 	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
 
 	releaseServer()
