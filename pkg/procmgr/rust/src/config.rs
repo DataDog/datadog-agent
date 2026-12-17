@@ -201,7 +201,11 @@ impl YamlConfigLoader {
             if transient_is_fatal && kind != DirKind::Missing {
                 anyhow::bail!("{problem}");
             }
-            info!("{problem}, no processes to manage");
+            if kind == DirKind::Missing {
+                info!("{problem}, no processes to manage");
+            } else {
+                warn!("{problem}, no processes to manage");
+            }
             return Ok(LoadedCatalog::default());
         }
 
@@ -250,7 +254,7 @@ impl ConfigLoader for YamlConfigLoader {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DirKind {
     Dir,
     NotDir,
@@ -1967,5 +1971,11 @@ stderr: inherit
                 .expect("startup scan must keep a vanished entry as invalid");
         assert_eq!(lenient.invalid.len(), 1);
         assert_eq!(lenient.invalid[0].name, "removed");
+    }
+
+    #[test]
+    fn classify_dir_reports_missing_for_nonexistent_relative_path() {
+        let missing = Path::new("nonexistent-procmgr-config-dir/nested");
+        assert_eq!(classify_dir(missing).unwrap(), DirKind::Missing);
     }
 }

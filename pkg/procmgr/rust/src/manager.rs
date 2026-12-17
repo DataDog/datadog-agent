@@ -3959,10 +3959,9 @@ mod tests {
         async fn test_on_failure_restart_skips_when_config_gate_closes() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let mgr = ProcessManager::new(
-                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
-                uuid_gen(),
-            );
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
 
             let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
@@ -4253,10 +4252,9 @@ mod tests {
         async fn test_reload_restarts_process_stranded_during_backoff() -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let mgr = ProcessManager::new(
-                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
-                uuid_gen(),
-            );
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
             let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
@@ -4305,6 +4303,7 @@ mod tests {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
             let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
             def.config.start_limit_burst = Some(1);
             def.config.start_limit_interval_sec = Some(3600);
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
@@ -4524,10 +4523,9 @@ mod tests {
         -> anyhow::Result<()> {
             let (_env, dir) = gate_env();
             let yaml = write_agent_yaml(dir.path(), true);
-            let mgr = ProcessManager::new(
-                loader(vec![gated_on_failure_sleep_def("gated-svc", &yaml)]),
-                uuid_gen(),
-            );
+            let mut def = gated_on_failure_sleep_def("gated-svc", &yaml);
+            def.config.restart_sec = Some(0.0);
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
             let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
@@ -4727,6 +4725,7 @@ mod tests {
             let gate = dir.path().join("gate");
             std::fs::write(&gate, b"").unwrap();
             let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            def.config.restart_sec = Some(0.0);
             // Open path condition, so an unguarded restart reaches the path read.
             def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
