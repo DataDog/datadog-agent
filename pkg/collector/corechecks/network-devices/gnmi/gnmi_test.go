@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -234,17 +235,28 @@ func testComponent(t *testing.T) gnmidef.Component {
 // countingComponent counts Register and Unregister calls.
 type countingComponent struct {
 	gnmidef.Component
+	mu                       sync.Mutex
 	registered, unregistered int
 }
 
 func (c *countingComponent) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnmidef.Device, error) {
+	c.mu.Lock()
 	c.registered++
+	c.mu.Unlock()
 	return c.Component.Register(ctx, cfg)
 }
 
 func (c *countingComponent) Unregister(dev gnmidef.Device) {
+	c.mu.Lock()
 	c.unregistered++
+	c.mu.Unlock()
 	c.Component.Unregister(dev)
+}
+
+func (c *countingComponent) counts() (registered, unregistered int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.registered, c.unregistered
 }
 
 // A configured check that never runs (HA standby, dropped duplicate) must not
@@ -277,14 +289,66 @@ use_tls: false
 	mockSender.On("Commit").Return()
 	require.NoError(t, checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
 	mocksender.SetSender(mockSender, checkInstance.ID())
-	assert.Equal(t, 0, comp.registered, "Configure must not register")
+	registered, _ := comp.counts()
+	assert.Equal(t, 0, registered, "Configure must not register")
 
 	require.NoError(t, checkInstance.Run())
 	require.NoError(t, checkInstance.Run())
-	assert.Equal(t, 1, comp.registered, "only the first Run registers")
+	registered, _ = comp.counts()
+	assert.Equal(t, 1, registered, "only the first Run registers")
 
 	checkInstance.Cancel()
-	assert.Equal(t, 1, comp.unregistered)
+	_, unregistered := comp.counts()
+	assert.Equal(t, 1, unregistered)
+}
+
+// The collector stops calling Run, without Cancel, when an HA Agent becomes
+// standby. The check must then release its device session.
+func TestReleaseDeviceWhenRunStops(t *testing.T) {
+	profilesRoot := t.TempDir()
+	configmock.New(t).SetInTest("confd_path", profilesRoot)
+	profileDir := filepath.Join(profilesRoot, "gnmi.d", "profiles")
+	require.NoError(t, os.MkdirAll(profileDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(profileDir, "interface-stats.yaml"), []byte(interfaceStatsProfile), 0o644))
+	comp := &countingComponent{Component: testComponent(t)}
+	factoryOpt := gnmi.Factory(comp)
+	checkFactory, ok := factoryOpt.Get()
+	require.True(t, ok)
+	checkInstance := checkFactory()
+
+	rawInstance := []byte(`
+address: 127.0.0.1
+port: 1
+username: user
+password: pw
+profile: interface-stats
+use_tls: false
+min_collection_interval: 1
+`)
+	mockSender := mocksender.NewMockSender(t, "")
+	mockSender.On("Gauge", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("MonotonicCount", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("Rate", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return()
+	mockSender.On("EventPlatformEvent", mock.Anything, mock.Anything).Return()
+	mockSender.On("Commit").Return()
+	require.NoError(t, checkInstance.Configure(mockSender.GetSenderManager(), integration.FakeConfigHash, rawInstance, []byte(""), "test", "file"))
+	mocksender.SetSender(mockSender, checkInstance.ID())
+	t.Cleanup(checkInstance.Cancel)
+
+	require.NoError(t, checkInstance.Run())
+	_, found := comp.Device("127.0.0.1", 1)
+	require.True(t, found)
+
+	require.Eventually(t, func() bool {
+		_, unregistered := comp.counts()
+		return unregistered == 1
+	}, 10*time.Second, 50*time.Millisecond, "the device is released after idle check intervals")
+	_, found = comp.Device("127.0.0.1", 1)
+	assert.False(t, found)
+
+	require.NoError(t, checkInstance.Run())
+	registered, _ := comp.counts()
+	assert.Equal(t, 2, registered, "the next Run registers the device again")
 }
 
 func TestConfigureResolvesNamespace(t *testing.T) {

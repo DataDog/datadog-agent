@@ -19,7 +19,9 @@ import (
 	"github.com/DataDog/datadog-agent/cmd/agent/command"
 	"github.com/DataDog/datadog-agent/comp/core"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	secretsmock "github.com/DataDog/datadog-agent/comp/core/secrets/mock"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
+	gnmicfg "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 )
 
@@ -125,14 +127,14 @@ func TestResolveSubscribeTargetPassword(t *testing.T) {
 
 	t.Run("from environment variable", func(t *testing.T) {
 		t.Setenv(passwordEnvVar, "from-env")
-		instance, _, err := resolveSubscribeTarget(config.NewMock(t), newParams())
+		instance, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), newParams())
 		require.NoError(t, err)
 		assert.Equal(t, "from-env", instance.Password)
 	})
 
 	t.Run("missing password names the supported sources", func(t *testing.T) {
 		t.Setenv(passwordEnvVar, "")
-		_, _, err := resolveSubscribeTarget(config.NewMock(t), newParams())
+		_, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), newParams())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), passwordEnvVar)
 		assert.Contains(t, err.Error(), "--instance")
@@ -149,12 +151,85 @@ func TestResolveSubscribeTargetNamespace(t *testing.T) {
 	t.Setenv(passwordEnvVar, "pw")
 	params := &cliParams{address: "10.0.0.1", username: "admin", profile: profilePath, useTLS: true, instanceIndex: -1}
 
-	instance, _, err := resolveSubscribeTarget(config.NewMock(t), params)
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), params)
 	require.NoError(t, err)
 	assert.Equal(t, "default", instance.Namespace)
 
 	cfg := config.NewMockWithOverrides(t, map[string]interface{}{"network_devices.namespace": "gnmi-lab"})
-	instance, _, err = resolveSubscribeTarget(cfg, params)
+	instance, _, err = resolveSubscribeTarget(cfg, secretsmock.New(t), params)
 	require.NoError(t, err)
 	assert.Equal(t, "gnmi-lab", instance.Namespace)
+}
+
+func writeInstanceFixture(t *testing.T, instance string) (confFile string, profilePath string) {
+	dir := t.TempDir()
+	profilePath = filepath.Join(dir, "profile.yaml")
+	require.NoError(t, os.WriteFile(profilePath, []byte(`metrics:
+  - path: /system/state/uptime
+    metric: snmp.sysUpTime
+    type: gauge
+`), 0o600))
+	confFile = filepath.Join(dir, "conf.d", "gnmi.d", "conf.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(confFile), 0o755))
+	require.NoError(t, os.WriteFile(confFile, []byte("instances:\n"+instance+"    profile: "+profilePath+"\n"), 0o600))
+	return confFile, profilePath
+}
+
+func TestResolveSubscribeTargetExplicitFalseOverridesInstance(t *testing.T) {
+	confFile, _ := writeInstanceFixture(t, `  - address: 10.0.0.1
+    username: admin
+    password: pw
+    insecure_skip_verify: true
+    collect_topology: true
+`)
+	params := &cliParams{confFile: confFile, instanceIndex: 0, useTLS: true}
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), params)
+	require.NoError(t, err)
+	assert.True(t, instance.InsecureSkipVerify)
+	assert.True(t, instance.CollectTopology)
+
+	params.insecureSkipSet, params.collectTopologySet = true, true
+	instance, _, err = resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), params)
+	require.NoError(t, err)
+	assert.False(t, instance.InsecureSkipVerify, "--insecure-skip-verify=false must re-enable verification")
+	assert.False(t, instance.CollectTopology, "--collect-topology=false must disable topology")
+}
+
+func TestResolveSubscribeTargetValidatesAfterOverrides(t *testing.T) {
+	confFile, _ := writeInstanceFixture(t, `  - address: 10.0.0.1
+    username: admin
+`)
+	params := &cliParams{confFile: confFile, instanceIndex: 0, useTLS: true}
+
+	t.Setenv(passwordEnvVar, "")
+	_, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), params)
+	require.ErrorContains(t, err, passwordEnvVar)
+
+	t.Setenv(passwordEnvVar, "from-env")
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t), params)
+	require.NoError(t, err, "the environment supplies the password the instance omits")
+	assert.Equal(t, "from-env", instance.Password)
+}
+
+func TestResolveSubscribeTargetResolvesSecrets(t *testing.T) {
+	confFile, _ := writeInstanceFixture(t, `  - address: 10.0.0.1
+    username: admin
+    password: ENC[router_password]
+`)
+	t.Setenv(passwordEnvVar, "")
+	resolver := secretsmock.New(t)
+	resolver.SetSecrets(map[string]string{"router_password": "s3cret"})
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), resolver, &cliParams{confFile: confFile, instanceIndex: 0, useTLS: true})
+	require.NoError(t, err)
+	assert.Equal(t, "s3cret", instance.Password)
+}
+
+func TestResolveSubscribeTargetAdHocUsesCheckDefaults(t *testing.T) {
+	_, profilePath := writeInstanceFixture(t, "")
+	t.Setenv(passwordEnvVar, "pw")
+	instance, _, err := resolveSubscribeTarget(config.NewMock(t), secretsmock.New(t),
+		&cliParams{address: "10.0.0.1", username: "admin", profile: profilePath, useTLS: true, instanceIndex: -1})
+	require.NoError(t, err)
+	assert.Equal(t, gnmicfg.DefaultMinCollectionInterval, instance.MinCollectionInterval)
+	assert.Equal(t, gnmicfg.DefaultPort, instance.Port)
 }

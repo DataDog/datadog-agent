@@ -39,13 +39,20 @@ type CapturedMetadataEvent struct {
 
 // CaptureSender records metric and metadata submissions.
 type CaptureSender struct {
-	metrics  []CapturedMetric
-	metadata []CapturedMetadataEvent
+	metrics    []CapturedMetric
+	metadata   []CapturedMetadataEvent
+	customTags []string
 }
 
 // NewCaptureSender creates a sender that records submitted metrics.
 func NewCaptureSender() *CaptureSender {
 	return &CaptureSender{}
+}
+
+// SetCustomTags appends tags to every captured metric, like the check sender
+// does with the instance's configured tags.
+func (c *CaptureSender) SetCustomTags(tags []string) {
+	c.customTags = append([]string(nil), tags...)
 }
 
 // Metrics returns captured metrics in submission order.
@@ -79,7 +86,7 @@ func (c *CaptureSender) record(metricType string, name string, value float64, ho
 		Name:     name,
 		Value:    value,
 		Hostname: hostname,
-		Tags:     append([]string(nil), tags...),
+		Tags:     append(append([]string(nil), tags...), c.customTags...),
 	})
 }
 

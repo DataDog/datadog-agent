@@ -28,6 +28,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	gnmicfg "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
@@ -47,9 +48,11 @@ type cliParams struct {
 	username           string
 	profile            string
 	collectTopology    bool
+	collectTopologySet bool
 	useTLS             bool
 	useTLSSet          bool
 	insecureSkipVerify bool
+	insecureSkipSet    bool
 	encoding           string
 	instanceIndex      int
 	confFile           string
@@ -91,7 +94,7 @@ The password is never accepted as a flag, so that it does not show up in the
 process list or shell history. It is read from the instance configuration
 (--instance) or, if set, from the ` + "`" + passwordEnvVar + "`" + ` environment variable.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			params.useTLSSet = cmd.Flags().Changed("use-tls")
+			params.recordChangedFlags(cmd)
 			return runOneShot(globalParams, runSubscribe, params)
 		},
 	}
@@ -102,6 +105,14 @@ process list or shell history. It is read from the instance configuration
 	gnmiCmd.AddCommand(subscribeCmd)
 	gnmiCmd.AddCommand(previewMetricsCommand(globalParams, params))
 	return []*cobra.Command{gnmiCmd}
+}
+
+// recordChangedFlags records which boolean flags were set explicitly, so that
+// an explicit false still overrides a value from the instance configuration.
+func (p *cliParams) recordChangedFlags(cmd *cobra.Command) {
+	p.useTLSSet = cmd.Flags().Changed("use-tls")
+	p.collectTopologySet = cmd.Flags().Changed("collect-topology")
+	p.insecureSkipSet = cmd.Flags().Changed("insecure-skip-verify")
 }
 
 func runOneShot(globalParams *command.GlobalParams, oneShotFunc any, params any) error {
@@ -116,16 +127,17 @@ func runOneShot(globalParams *command.GlobalParams, oneShotFunc any, params any)
 			),
 			LogParams: log.ForOneShot(command.LoggerName, "off", true),
 		}),
-		core.Bundle(),
+		// Resolve ENC[] secret handles in instance configurations like the check does.
+		core.Bundle(core.WithSecrets()),
 	)
 }
 
-func runSubscribe(params *cliParams, config config.Component) error {
+func runSubscribe(params *cliParams, config config.Component, secretResolver secrets.Component) error {
 	if err := validateSubscribeParams(params); err != nil {
 		return err
 	}
 
-	instance, profile, err := resolveSubscribeTarget(config, params)
+	instance, profile, err := resolveSubscribeTarget(config, secretResolver, params)
 	if err != nil {
 		return err
 	}
@@ -150,9 +162,8 @@ func runSubscribe(params *cliParams, config config.Component) error {
 		CollectTopology:    instance.CollectTopology,
 		UseTLS:             instance.UseTLS,
 		InsecureSkipVerify: instance.InsecureSkipVerify,
-		// Match the check's request; 0 (ad-hoc target) selects the client default.
-		SampleInterval: time.Duration(instance.MinCollectionInterval) * time.Second,
-		Encoding:       encoding,
+		SampleInterval:     time.Duration(instance.MinCollectionInterval) * time.Second,
+		Encoding:           encoding,
 	}
 
 	paths := client.SubscriptionPaths(clientCfg)
@@ -214,21 +225,23 @@ func validateSubscribeParams(params *cliParams) error {
 	return nil
 }
 
-func resolveSubscribeTarget(config config.Component, params *cliParams) (*gnmicfg.InstanceConfig, *gnmicfg.ProfileDefinition, error) {
+// resolveSubscribeTarget builds the instance from the check defaults, the
+// optional --instance configuration, then the environment and flags, and
+// validates the result the same way the check does.
+func resolveSubscribeTarget(config config.Component, secretResolver secrets.Component, params *cliParams) (*gnmicfg.InstanceConfig, *gnmicfg.ProfileDefinition, error) {
 	if params.confFile != "" {
 		confdPath := filepath.Dir(filepath.Dir(params.confFile))
 		config.Set("confd_path", confdPath, pkgconfigmodel.SourceCLI)
 	}
 
 	instance := gnmicfg.InstanceConfig{
-		Port:               params.port,
-		CollectTopology:    params.collectTopology,
-		UseTLS:             params.useTLS,
-		InsecureSkipVerify: params.insecureSkipVerify,
+		Port:                  gnmicfg.DefaultPort,
+		MinCollectionInterval: gnmicfg.DefaultMinCollectionInterval,
+		UseTLS:                true,
 	}
-
-	if params.instanceIndex >= 0 {
-		loaded, err := loadInstanceFromConfig(config, params.confFile, params.instanceIndex)
+	fromInstance := params.instanceIndex >= 0
+	if fromInstance {
+		loaded, err := loadInstanceFromConfig(config, secretResolver, params.confFile, params.instanceIndex)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -249,53 +262,59 @@ func resolveSubscribeTarget(config config.Component, params *cliParams) (*gnmicf
 	}
 	if params.port > 0 {
 		instance.Port = params.port
-	} else if instance.Port == 0 {
-		instance.Port = gnmicfg.DefaultPort
 	}
-	if params.instanceIndex < 0 || params.useTLSSet {
+	if !fromInstance || params.useTLSSet {
 		instance.UseTLS = params.useTLS
 	}
-	if params.collectTopology {
+	if !fromInstance || params.collectTopologySet {
 		instance.CollectTopology = params.collectTopology
 	}
-	if params.insecureSkipVerify {
+	if !fromInstance || params.insecureSkipSet {
 		instance.InsecureSkipVerify = params.insecureSkipVerify
 	}
 	if params.encoding != "" {
 		instance.Encoding = params.encoding
 	}
 
+	// Name the CLI sources for the fields most often missing on the command line.
 	if instance.Address == "" {
 		return nil, nil, errors.New("address is required (use --address or --instance)")
-	}
-	if instance.Username == "" {
-		return nil, nil, errors.New("username is required")
 	}
 	if instance.Password == "" {
 		return nil, nil, fmt.Errorf("password is required: set it in the instance configuration (--instance) or in the %s environment variable", passwordEnvVar)
 	}
-	if instance.Profile == "" {
-		return nil, nil, errors.New("profile is required")
-	}
-	if instance.InsecureSkipVerify && !instance.UseTLS {
-		return nil, nil, errors.New("insecure-skip-verify requires TLS")
-	}
-
-	namespace, err := gnmicfg.ResolveNamespace(instance.Namespace, config.GetString("network_devices.namespace"))
-	if err != nil {
-		return nil, nil, err
-	}
-	instance.Namespace = namespace
-
-	profile, err := gnmicfg.LoadProfile(instance.Profile)
+	validated, err := validateInstance(instance)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	return &instance, profile, nil
+	namespace, err := gnmicfg.ResolveNamespace(validated.Namespace, config.GetString("network_devices.namespace"))
+	if err != nil {
+		return nil, nil, err
+	}
+	validated.Namespace = namespace
+
+	profile, err := gnmicfg.LoadProfile(validated.Profile)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return validated, profile, nil
 }
 
-func loadInstanceFromConfig(config config.Component, confFile string, index int) (*gnmicfg.InstanceConfig, error) {
+// validateInstance runs the check's instance validation on the merged instance.
+func validateInstance(instance gnmicfg.InstanceConfig) (*gnmicfg.InstanceConfig, error) {
+	raw, err := yaml.Marshal(instance)
+	if err != nil {
+		return nil, fmt.Errorf("encode instance: %w", err)
+	}
+	return gnmicfg.ParseInstanceConfig(integration.Data(raw))
+}
+
+// loadInstanceFromConfig decodes one instance over the check defaults and
+// resolves its secrets. It does not validate: the caller applies the
+// environment and flag overrides first.
+func loadInstanceFromConfig(config config.Component, secretResolver secrets.Component, confFile string, index int) (*gnmicfg.InstanceConfig, error) {
 	confPath := confFile
 	if confPath == "" {
 		confPath = filepath.Join(config.GetString("confd_path"), "gnmi.d", "conf.yaml")
@@ -317,11 +336,19 @@ func loadInstanceFromConfig(config config.Component, confFile string, index int)
 	if err != nil {
 		return nil, fmt.Errorf("encode instance %d from %s: %w", index, confPath, err)
 	}
-	instance, err := gnmicfg.ParseInstanceConfig(integration.Data(rawInstance))
+	rawInstance, err = secretResolver.Resolve(rawInstance, confPath, "", "", false)
 	if err != nil {
+		return nil, fmt.Errorf("resolve secrets in instance %d from %s: %w", index, confPath, err)
+	}
+	instance := gnmicfg.InstanceConfig{
+		Port:                  gnmicfg.DefaultPort,
+		MinCollectionInterval: gnmicfg.DefaultMinCollectionInterval,
+		UseTLS:                true,
+	}
+	if err := yaml.Unmarshal(rawInstance, &instance); err != nil {
 		return nil, fmt.Errorf("parse instance %d from %s: %w", index, confPath, err)
 	}
-	return instance, nil
+	return &instance, nil
 }
 
 func printSnapshot(gnmiClient *client.Client) {
