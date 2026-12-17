@@ -58,10 +58,6 @@ func TestEncodeLocationDeref(t *testing.T) {
 				want: []Op{ExprLocationInitOp{Kind: LocationBaseRegister, Register: 31, Offset: ^uint64(7)}, ExprLocationDerefOp{PointerSize: ptrSize}, ExprLocationReadOp{Len: 24}},
 			},
 			{
-				name: "absolute address deref", expr: append(append([]byte{0x03, 0x10}, make([]byte, ptrSize-1)...), 0x06), size: 24,
-				want: []Op{ExprLocationInitOp{Kind: LocationBaseAbsolute, Offset: 16}, ExprLocationDerefOp{PointerSize: ptrSize}, ExprLocationReadOp{Len: 24}},
-			},
-			{
 				name: "mixed pieces with unrelated unavailable field", expr: []byte{0x53, 0x93, 8, 0x73, 0x78, 0x06, 0x93, 8, 0x93, 8}, size: 16,
 				want: []Op{ExprReadRegisterOp{Register: 3, Size: 8}, ExprLocationInitOp{Kind: LocationBaseRegister, Register: 3, Offset: ^uint64(7)}, ExprLocationDerefOp{PointerSize: ptrSize}, ExprLocationReadOp{Len: 8, OutputOffset: 8}},
 			},
@@ -80,6 +76,33 @@ func TestEncodeLocationDeref(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, []Op{ReturnOp{}}, ops, "PC ranges are half open")
 			})
+		}
+	}
+}
+
+// DW_OP_addr is a link-time address. Until location lowering can relocate it
+// with the process's load bias, neither captures nor address-taking may use it.
+func TestAbsoluteLocationRejected(t *testing.T) {
+	for _, ptrSize := range []uint8{4, 8} {
+		for _, derefs := range []int{0, 1, 2} {
+			for _, exprStatusIdx := range []uint32{0, exprStatusIdxNone} {
+				t.Run(fmt.Sprintf("ptr%d/derefs%d/status%d", ptrSize, derefs, exprStatusIdx), func(t *testing.T) {
+					expr := append([]byte{0x03, 0x10}, make([]byte, ptrSize-1)...)
+					for range derefs {
+						expr = append(expr, 0x06)
+					}
+					v := locationVariable(t, expr, ptrSize)
+					g := generator{}
+					ops, err := g.EncodeLocationOp(150, &ir.LocationOp{Variable: v, ByteSize: 24}, exprStatusIdx, nil)
+					require.ErrorIs(t, err, errUnsupportedAddrLocationOp)
+					require.Empty(t, ops, "must not emit reads from an unrelocated address")
+
+					prefix := []Op{ExprReadRegisterOp{Register: 1, Size: 8}}
+					require.Equal(t, append(prefix, ReturnOp{}), appendExprLoadAddress(
+						prefix, 150, &ir.ExprLoadAddressOp{Variable: v, Offset: 8, PointerBias: 3}, exprStatusIdx,
+					), "address-taking must leave the expression absent without emitting address operations")
+				})
+			}
 		}
 	}
 }

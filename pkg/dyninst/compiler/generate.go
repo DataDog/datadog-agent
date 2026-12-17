@@ -1664,7 +1664,10 @@ func appendMemoryLocationAddress(ops []Op, p ir.Memory, exprStatusIdx uint32) ([
 	case ir.Register:
 		init.Kind, init.Register, init.Offset = LocationBaseRegister, base.RegNo, uint64(base.Shift)
 	case ir.Addr:
-		init.Kind, init.Offset = LocationBaseAbsolute, base.Addr
+		// DW_OP_addr contains a link-time address, which requires the
+		// process's load bias for PIE executables. As with direct Addr
+		// locations, reject it until that relocation is available here.
+		return nil, errUnsupportedAddrLocationOp
 	default:
 		return nil, fmt.Errorf("unsupported memory location base: %T", p.Base)
 	}
