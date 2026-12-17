@@ -1568,18 +1568,6 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			validate: expectAlert(0),
 		},
 		{
-			// A ClientHello read whole is marked as parsed, and a new random clears the mark until it is read.
-			name: "ClientHello-Parsed-Flag",
-			run: exchangeCheckingState(fromClient(helloA), fromServer(tls12ServerHello), fromClient(helloA),
-				fromClient(helloB))(func(ct *assert.CollectT, client, server *net.TCPAddr) {
-				view, ok := tlsTagsView(tr, client, server)
-				require.True(ct, ok, "no TLS tags entry")
-				require.Equal(ct, uint32(0xb2b2b2b2), view.Client_random)
-				require.Equal(ct, uint8(netebpf.TLSTagsClientHelloParsed), view.Flags&netebpf.TLSTagsClientHelloParsed)
-			}),
-			validate: expectAlert(0),
-		},
-		{
 			// A TLS 1.2 client sending application data before the server's Finished (False Start) doesn't encrypt
 			// what the server sends.
 			name:     "Server-Alert-After-Client-Application-Data",
@@ -1716,6 +1704,64 @@ func tlsTagsView(tr *Tracer, client, server *net.TCPAddr) (view netebpf.TLSTagsW
 	}
 	key := normalizedClassificationKey(client, server)
 	return view, m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)) == nil
+}
+
+// TestTLSClientHelloParsedOnce checks that the socket filter doesn't parse again a copy of a ClientHello it already
+// read whole, and that a ClientHello with a new random is parsed.
+func (s *TracerSuite) TestTLSClientHelloParsedOnce() {
+	t := s.T()
+	cfg := testConfig()
+
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+
+	tr := setupTracer(t, cfg)
+	helloA := withClientRandom(clientHelloWithExtensions(0, []uint16{tls.VersionTLS12}), 0xa1)
+	helloB := withClientRandom(clientHelloWithExtensions(0, []uint16{tls.VersionTLS12}), 0xb2)
+
+	addr := startSinkServer(t)
+	conn, err := tracertestutil.DialTCP("tcp", addr)
+	require.NoError(t, err)
+	defer tracertestutil.GracefulCloseTCP(conn)
+	tracertestutil.SetTestDeadline(conn)
+	client, server := conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr)
+
+	// waitParsed writes hello and waits until the tags entry holds random with the parsed flag.
+	waitParsed := func(hello []byte, random uint32) netebpf.TLSTagsWrapper {
+		_, err := conn.Write(hello)
+		require.NoError(t, err)
+		var view netebpf.TLSTagsWrapper
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			var ok bool
+			view, ok = tlsTagsView(tr, client, server)
+			require.True(ct, ok, "no TLS tags entry")
+			require.Equal(ct, random, view.Client_random)
+			require.NotZero(ct, view.Flags&netebpf.TLSTagsClientHelloParsed, "ClientHello not marked as parsed")
+			require.NotZero(ct, view.Info.Offered_versions, "no offered versions")
+		}, 3*time.Second, 100*time.Millisecond)
+		return view
+	}
+
+	view := waitParsed(helloA, 0xa1a1a1a1)
+	// Clear the offered versions: a copy of helloA that were parsed again would set them again.
+	view.Info.Offered_versions = 0
+	tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
+	require.NoError(t, err)
+	key := normalizedClassificationKey(client, server)
+	require.NoError(t, tagsMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&view)))
+
+	before := readTracerTelemetry(t, tr)
+	_, err = conn.Write(helloA)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		require.Greater(ct, helloParsedCounter.get(readTracerTelemetry(t, tr)), helloParsedCounter.get(before), "the copy didn't reach the ClientHello program")
+	}, 3*time.Second, 100*time.Millisecond)
+	got, ok := tlsTagsView(tr, client, server)
+	require.True(t, ok, "no TLS tags entry")
+	assert.Zero(t, got.Info.Offered_versions, "the copy of the ClientHello was parsed again")
+
+	waitParsed(helloB, 0xb2b2b2b2)
 }
 
 // TestTLSClientOfferedGroups checks that the socket filter reports the post-quantum groups a client offers in its

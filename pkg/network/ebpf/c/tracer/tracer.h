@@ -61,7 +61,7 @@ typedef struct {
 } tls_info_wrapper_t;
 
 // The ClientHello of client_random was parsed whole, so that a copy of it isn't parsed again
-#define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 0)
+#define TLS_TAGS_CLIENT_HELLO_PARSED (1 << 1)
 
 // Sides of a connection, relative to its normalized tuple: the normalized source, and the normalized destination
 #define TLS_SIDE_SOURCE      (1 << 0)
