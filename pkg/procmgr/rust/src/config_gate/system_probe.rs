@@ -131,6 +131,14 @@ pub(super) fn derived_enabled(sysprobe_path: &str, yaml: &mut YamlCache, os: Hos
         return true;
     }
 
+    // VDISessionsModule requires both core datadog.yaml keys on Windows.
+    if os == HostOs::Windows
+        && cfg.agent_bool("vdi_sessions.enabled")
+        && cfg.agent_bool("vdi_sessions.dcv.enabled")
+    {
+        return true;
+    }
+
     // SoftwareInventoryModule and InjectorModule. The injector's
     // default-on-when-other-modules-are-enabled rule is skipped: it can never be the
     // first module to turn system-probe on. Auto-enabled Windows crash detection
