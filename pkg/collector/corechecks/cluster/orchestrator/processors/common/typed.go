@@ -9,6 +9,7 @@ package common
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -91,9 +92,12 @@ func (TypedHandlers[P]) ScrubBeforeExtraction(_ processors.ProcessorContext, res
 func RedactMetadata(r metav1.Object) {
 	annotations, labels := r.GetAnnotations(), r.GetLabels()
 	redact.RemoveSensitiveAnnotationsAndLabels(annotations, labels)
-	// Some objects, such as unstructured ones, return copies of their maps.
-	r.SetAnnotations(annotations)
-	r.SetLabels(labels)
+	// Typed objects return their own maps, but unstructured ones return copies. Calling the setters through the
+	// interface would make the linker keep them for every API type of the binary.
+	if u, ok := r.(*unstructured.Unstructured); ok {
+		u.SetAnnotations(annotations)
+		u.SetLabels(labels)
+	}
 }
 
 // RuntimeObjectList converts a list of runtime objects, such as the one of a dynamic informer, to a list of interfaces.
