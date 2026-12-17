@@ -31,7 +31,13 @@ type Task struct {
 type oauth2TokenSink struct {
 	mu     sync.Mutex
 	sealed string
+
+	refreshOnce  sync.Once
+	refreshToken string
+	refreshErr   error
 }
+
+var errNoOAuth2TokenSink = errors.New("the runner does not return OAuth2 tokens for this task")
 
 // EnableOAuth2TokenSink is called by runners that return SealedOAuth2Tokens
 // with the task result. Actions must not consume a refresh token otherwise,
@@ -56,6 +62,17 @@ func (task *Task) SetSealedOAuth2Tokens(sealed string) {
 	if task.oauth2Tokens.sealed == "" {
 		task.oauth2Tokens.sealed = sealed
 	}
+}
+
+// RefreshOAuth2Once runs refresh at most once per task and gives every caller its result,
+// so a task never spends a refresh token twice.
+func (task *Task) RefreshOAuth2Once(refresh func() (string, error)) (string, error) {
+	sink := task.oauth2Tokens
+	if sink == nil {
+		return "", errNoOAuth2TokenSink
+	}
+	sink.refreshOnce.Do(func() { sink.refreshToken, sink.refreshErr = refresh() })
+	return sink.refreshToken, sink.refreshErr
 }
 
 // SealedOAuth2Tokens returns the sealed token response, or "" if there is none.

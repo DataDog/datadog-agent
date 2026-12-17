@@ -24,7 +24,6 @@ go_library(
         "//pkg/privateactionrunner/types",
         "//pkg/privateactionrunner/util",
         "//pkg/proto/pbgo/privateactionrunner/errorcode",
-        "@org_golang_x_sync//singleflight",
     ],
 )
 

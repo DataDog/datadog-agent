@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/httpclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
@@ -48,24 +46,20 @@ var (
 	errOAuth2RefreshSkipped = errors.New("OAuth2 token refresh was skipped")
 )
 
-// oauth2Refreshes keeps a task from spending its refresh token twice.
-var oauth2Refreshes singleflight.Group
-
 // refreshOAuth2AccessToken runs the refresh_token grant and returns the new
 // access token. The token endpoint response is sealed for Datadog as soon as it
 // is read, whatever its status, so a rotated refresh token reaches Datadog.
 func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
-	// A refresh still running after not_after could spend a refresh token another task now holds.
-	if !task.CanReturnOAuth2Tokens() || !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
+	if !task.CanReturnOAuth2Tokens() {
 		return "", errOAuth2RefreshSkipped
 	}
-	token, err, _ := oauth2Refreshes.Do(task.Data.ID, func() (interface{}, error) {
+	return task.RefreshOAuth2Once(func() (string, error) {
+		// A refresh still running after not_after could spend a refresh token another task now holds.
+		if !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
+			return "", errOAuth2RefreshSkipped
+		}
 		return h.doOAuth2Refresh(ctx, task, refresh)
 	})
-	if err != nil {
-		return "", err
-	}
-	return token.(string), nil
 }
 
 func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
@@ -120,7 +114,7 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 		return "", errOAuth2RefreshUnavailable
 	}
 	if len(body) > maxOAuth2TokenResponseBytes {
-		return "", errOAuth2RefreshFailed
+		return "", unsealableResponseError(resp.StatusCode)
 	}
 
 	plaintext, err := json.Marshal(encryptioncontext.OAuth2TokenResponse{
@@ -133,8 +127,11 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 		return "", errOAuth2RefreshFailed
 	}
 	sealed, err := encryptioncontext.SealOAuth2TokenResponse(resultKey, plaintext)
-	if err != nil || len(sealed) > maxSealedOAuth2TokensBytes {
+	if err != nil {
 		return "", errOAuth2RefreshFailed
+	}
+	if len(sealed) > maxSealedOAuth2TokensBytes {
+		return "", unsealableResponseError(resp.StatusCode)
 	}
 	task.SetSealedOAuth2Tokens(sealed)
 
@@ -149,6 +146,15 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 	default:
 		return "", errOAuth2RefreshFailed
 	}
+}
+
+// unsealableResponseError keeps a 5xx too large to seal retryable: Datadog never stores a 5xx,
+// so the connection's current access token still holds.
+func unsealableResponseError(status int) error {
+	if status >= http.StatusInternalServerError {
+		return errOAuth2RefreshUnavailable
+	}
+	return errOAuth2RefreshFailed
 }
 
 func parseOAuth2AccessToken(body []byte, field string) (string, error) {
