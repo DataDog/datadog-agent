@@ -210,8 +210,8 @@
     "https://bcr.bazel.build/modules/rules_jvm_external/6.3/MODULE.bazel": "c998e060b85f71e00de5ec552019347c8bca255062c990ac02d051bb80a38df0",
     "https://bcr.bazel.build/modules/rules_jvm_external/6.7/MODULE.bazel": "e717beabc4d091ecb2c803c2d341b88590e9116b8bf7947915eeb33aab4f96dd",
     "https://bcr.bazel.build/modules/rules_jvm_external/6.9/MODULE.bazel": "07c5db05527db7744a54fcffd653e1550d40e0540207a7f7e6d0a4de5bef8274",
-    "https://bcr.bazel.build/modules/rules_jvm_external/7.2/MODULE.bazel": "e4f60a972780ca22128d5377d6131b4f9c000854e8bc89e212202676e41e78ce",
-    "https://bcr.bazel.build/modules/rules_jvm_external/7.2/source.json": "b0e87d55b9c5dd01852ad75641e62f16e5bcbaedd40cb43fc2a2738840e678ff",
+    "https://bcr.bazel.build/modules/rules_jvm_external/7.3/MODULE.bazel": "217e19a36912e3421c12b487efc27e0dfe5a83dbfd18f8fdb1b4773a441c34dd",
+    "https://bcr.bazel.build/modules/rules_jvm_external/7.3/source.json": "a409ccde104ad523cb6298cacbc078a59778201b788a28326c60a699677a55f3",
     "https://bcr.bazel.build/modules/rules_kotlin/1.9.5/MODULE.bazel": "043a16a572f610558ec2030db3ff0c9938574e7dd9f58bded1bb07c0192ef025",
     "https://bcr.bazel.build/modules/rules_kotlin/1.9.6/MODULE.bazel": "d269a01a18ee74d0335450b10f62c9ed81f2321d7958a2934e44272fe82dcef3",
     "https://bcr.bazel.build/modules/rules_kotlin/2.3.20/MODULE.bazel": "3443d53d275e14fecfebd0b491f01d06ea3883c04a1b3336e7ae9d5ec9066bef",
@@ -1332,6 +1332,11 @@
           "version": "v2.12.0"
         },
         {
+          "importpath": "github.com/DataDog/ddtrivy",
+          "sha256": "65ccbd7a4475ab1432b8d6f0f9501ad5bf663b237a981de659666a087c1e5744",
+          "version": "v0.0.0-20261211174643-a5c2962187c2"
+        },
+        {
           "importpath": "github.com/DataDog/ebpf-manager",
           "sha256": "04c31c381c4d141cbca23cb420d980557f6167a46f9dd11633d97d0e71bdce3b",
           "version": "v0.9.0"
@@ -1415,6 +1420,11 @@
           "importpath": "github.com/DataDog/aptly",
           "sha256": "853af88c5a5dcb7e2387ec3e0b396b818816e1e1776bf07dfa1999bfd0550d79",
           "version": "v1.4.1-0.20260507130549-83af7604fdc9"
+        },
+        {
+          "importpath": "github.com/DataDog/trivy",
+          "sha256": "48259d6905ea4c387f8089eda857750a6a008829895290beae01129f1f0d1473",
+          "version": "v0.76.3-0.20261215094809-7ff9b4d47da4"
         },
         {
           "importpath": "github.com/0intro/trivy-db",
