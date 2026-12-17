@@ -52,19 +52,21 @@ type HelmReleaseConfigMapCollector struct {
 
 // NewHelmReleaseConfigMapCollector creates a new collector for Helm releases.
 func NewHelmReleaseConfigMapCollector() *HelmReleaseConfigMapCollector {
+	maxMessageBytes := pkgconfigsetup.Datadog().GetInt("orchestrator_explorer.helm_releases.configmaps.max_message_bytes")
 	return &HelmReleaseConfigMapCollector{
 		metadata: &collectors.CollectorMetadata{
 			IsDefaultVersion:                     true,
 			IsManifestProducer:                   true,
 			IsMetadataProducer:                   false,
 			IsStable:                             pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.helm_releases.configmaps.enabled"),
-			SupportsManifestBuffering:            true,
+			SupportsManifestBuffering:            false,
 			SupportsTerminatedResourceCollection: true,
 			Group:                                utilTypes.ConfigMapGroup,
 			Version:                              utilTypes.ConfigMapVersion,
 			Kind:                                 kubernetes.ConfigMapKind,
 			Name:                                 utilTypes.HelmReleaseConfigMapName,
 			NodeType:                             orchestrator.K8sConfigMap,
+			MaxMessageBytes:                      &maxMessageBytes,
 		},
 		processor: processors.NewProcessor(k8sProcessors.NewHelmReleaseConfigMapHandlers()),
 	}
