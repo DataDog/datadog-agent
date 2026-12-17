@@ -430,6 +430,31 @@ func TestExporterMetricTagsCopiesExtraTags(t *testing.T) {
 	assert.Equal(t, []string{"extra:tag"}, e.extraTags)
 }
 
+func TestParseMetricsTags(t *testing.T) {
+	tests := []struct {
+		name string
+		tags string
+		want []string
+	}{
+		{name: "empty", tags: "", want: nil},
+		{name: "single tag", tags: "a:b", want: []string{"a:b"}},
+		{name: "space after comma", tags: "a:b, c:d", want: []string{"a:b", "c:d"}},
+		{
+			name: "space after comma and empty entry",
+			tags: "correctness:configured, spaced:after-comma,,after:empty-token",
+			want: []string{"correctness:configured", "spaced:after-comma", "after:empty-token"},
+		},
+		{name: "whitespace at both ends", tags: " a:b ,\tc:d\n", want: []string{"a:b", "c:d"}},
+		{name: "only separators", tags: ", ,", want: nil},
+		{name: "inner whitespace kept", tags: "a:b c:d", want: []string{"a:b c:d"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseMetricsTags(tt.tags))
+		})
+	}
+}
+
 // capturingIntake keeps the decompressed body of every request, keyed by path.
 type capturingIntake struct {
 	*httptest.Server
