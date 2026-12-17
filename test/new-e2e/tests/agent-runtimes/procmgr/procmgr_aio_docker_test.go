@@ -1158,9 +1158,8 @@ EOS
 	s.Equal("true", readOnly, "the container must run with a read-only root filesystem")
 
 	// Only the image's VOLUME declaration can provide this mount, since the run supplies none.
-	mount := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
-		`docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/datadog-procmgr-staging"}}{{.Type}} {{.RW}} {{.Name}}{{end}}{{end}}' %s`,
-		shSingleQuote(name))))
+	mount := strings.TrimSpace(s.Env().RemoteHost.MustExecute(
+		`docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/run/datadog-procmgr-staging"}}{{.Type}} {{.RW}} {{.Name}}{{end}}{{end}}' ` + shSingleQuote(name)))
 	fields := strings.Fields(mount)
 	s.Require().Len(fields, 3, "the image VOLUME should be mounted at the staging path\n%s", mount)
 	s.Equal("volume", fields[0])
