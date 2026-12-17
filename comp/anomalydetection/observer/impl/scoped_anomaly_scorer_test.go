@@ -1095,3 +1095,115 @@ func TestScopedAnomalyScorer_FilterWatchedScopesAllowsHostAndWorkload(t *testing
 	require.True(t, sawWorkload)
 	require.False(t, sawService)
 }
+
+type blockingInitialListener struct {
+	onInitial func()
+}
+
+func (b *blockingInitialListener) OnScopedSeverityTransition(evt severityeventsdef.ScopedSeverityEvent) {
+	if evt.Event.FromLevel == severityeventsdef.SeverityLow && evt.Event.ToLevel > severityeventsdef.SeverityLow && b.onInitial != nil {
+		b.onInitial()
+	}
+}
+
+func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
+	t.Run("subscribe during paused Advance does not deadlock with UnwatchScope", func(t *testing.T) {
+		cfg := fastScopedScorerConfig()
+		cfg.FilterWatchedScopes = true
+		router := newScopedAnomalyScorer(cfg)
+
+		billingKey := severityeventsdef.ScopeKeyForService("billing")
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		router.WatchScope(billingKey)
+		router.WatchScope(checkoutKey)
+		router.Advance(100)
+		// Elevate billing to High while checkout remains at Low.
+		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+		router.Advance(101)
+
+		// Trigger a checkout state update and pause Advance before dispatcher delivery.
+		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 102, "service:checkout"))
+		advPaused := make(chan struct{})
+		advResume := make(chan struct{})
+		var advOnce sync.Once
+		router.beforeAdvanceDeliver = func() {
+			advOnce.Do(func() {
+				close(advPaused)
+				<-advResume
+			})
+		}
+
+		advDone := make(chan struct{})
+		go func() {
+			defer close(advDone)
+			router.Advance(102)
+		}()
+		<-advPaused
+
+		// Start SubscribeScopedSeverityEvents and hold sub.mu inside DeliverInitial for billing.
+		subEntered := make(chan struct{})
+		subRelease := make(chan struct{})
+		var subOnce sync.Once
+		subDone := make(chan severityeventsdef.ScopedSeverityEventsSubscription, 1)
+		go func() {
+			sub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &blockingInitialListener{
+				onInitial: func() {
+					subOnce.Do(func() {
+						close(subEntered)
+						<-subRelease
+					})
+				},
+			})
+			require.NoError(t, err)
+			subDone <- sub
+		}()
+		<-subEntered
+
+		// Resume Advance (which locks child.sub.mu before child.mu), then unwatch checkout while Subscribe holds sub.mu.
+		close(advResume)
+		unwatchDone := make(chan struct{})
+		go func() {
+			defer close(unwatchDone)
+			router.UnwatchScope(checkoutKey)
+		}()
+
+		<-unwatchDone
+		close(subRelease)
+		sub := <-subDone
+		sub.Unsubscribe()
+		<-advDone
+	})
+
+	t.Run("concurrent Subscribe, Advance, and Watch/Unwatch", func(t *testing.T) {
+		cfg := fastScopedScorerConfig()
+		cfg.FilterWatchedScopes = true
+		router := newScopedAnomalyScorer(cfg)
+		key := severityeventsdef.ScopeKeyForService("checkout")
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			for sec := int64(100); sec < 200; sec++ {
+				router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", sec, "service:checkout"))
+				router.Advance(sec)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				router.WatchScope(key)
+				router.UnwatchScope(key)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				sub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &collectingScopedListener{})
+				require.NoError(t, err)
+				sub.Unsubscribe()
+			}
+		}()
+		wg.Wait()
+	})
+}

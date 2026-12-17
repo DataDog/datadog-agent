@@ -502,4 +502,54 @@ func TestAdaptiveSampler_DynamicSmartSeverityResolverTransitions(t *testing.T) {
 		assert.Equal(t, highKeptBefore, tlmAdaptiveSamplerOutcomes.WithValues("high", "kept").Get())
 		assert.Equal(t, lowKeptBefore, tlmAdaptiveSamplerOutcomes.WithValues("low", "kept").Get())
 	})
+
+	t.Run("replace while SeverityProvider returns ok=false applies new low rates and escalates once active", func(t *testing.T) {
+		var active bool
+		var level severityeventsdef.SeverityLevel
+		provider := func() (severityeventsdef.SeverityLevel, bool) {
+			return level, active
+		}
+		var pending *SmartSeverityState
+		s := NewAdaptiveSampler(AdaptiveSamplerConfig{
+			MaxPatterns:                  10,
+			RateLimit:                    1,
+			BurstSize:                    2,
+			MatchThreshold:               0.9,
+			SmartSeverityProfilesEnabled: false,
+			SeverityProvider:             provider,
+			SmartSeverityResolver: func() (SmartSeverityState, bool) {
+				if pending == nil {
+					return SmartSeverityState{}, false
+				}
+				next := *pending
+				pending = nil
+				return next, true
+			},
+		}, staticSourceTag("test"), 0)
+		t0 := time.Now()
+		s.now = func() time.Time { return t0 }
+
+		require.NotNil(t, s.Process(testMsg(), patternA))
+		require.NotNil(t, s.Process(testMsg(), patternA))
+		require.Nil(t, s.Process(testMsg(), patternA))
+
+		updatedProfiles := testProfiles()
+		updatedProfiles[severityeventsdef.SeverityLow] = SamplerProfile{RateLimit: 3, BurstSize: 7}
+		pending = &SmartSeverityState{Enabled: true, Profiles: updatedProfiles}
+		// Provider still inactive (ok=false): new Low rate/burst applies, appliedLevelInitialized stays false.
+		require.Nil(t, s.Process(testMsg(), patternA))
+		assert.True(t, s.config.SmartSeverityProfilesEnabled)
+		assert.False(t, s.appliedLevelInitialized)
+		assert.Equal(t, 3.0, s.config.RateLimit)
+		assert.Equal(t, 7.0, s.config.BurstSize)
+
+		// Once provider becomes active at High, sampler escalates immediately.
+		active = true
+		level = severityeventsdef.SeverityHigh
+		require.NotNil(t, s.Process(testMsg(), patternA))
+		assert.True(t, s.appliedLevelInitialized)
+		assert.Equal(t, severityeventsdef.SeverityHigh, s.appliedLevel)
+		assert.Equal(t, 10.0, s.config.RateLimit)
+		assert.Equal(t, 100.0, s.config.BurstSize)
+	})
 }

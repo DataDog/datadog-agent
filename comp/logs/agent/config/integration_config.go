@@ -229,7 +229,7 @@ type SourceAdaptiveSamplingOptions struct {
 // SourceSmartSeverityProfilesOptions defines per-source overrides for smart severity profiles; requires logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled to be true globally.
 // Applied when the tailer starts and reloaded if an active file tailer switches sources via ReplaceSource.
 type SourceSmartSeverityProfilesOptions struct {
-	// Enabled opts out when false; setting true is ignored when logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled is false globally.
+	// Enabled overrides whether smart severity profiles apply to this source when logs_config.experimental_adaptive_sampling.smart_severity_profiles.enabled is true globally (opting in under opt_in_only or overriding allow_services/block_services).
 	Enabled *bool `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
 
 	// Medium overrides the Medium severity sampling profile for this source when set.

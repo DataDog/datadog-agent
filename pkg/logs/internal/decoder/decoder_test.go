@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -1773,23 +1774,27 @@ func TestBuildSeverityProvider(t *testing.T) {
 		}
 	})
 
-	nilProvider := buildSeverityProvider(nil)
+	nilProvider, _ := buildSmartSeverityCallbacks(nil, nil)
 	lvl, ok := nilProvider()
 	require.True(t, ok)
 	assert.Equal(t, severityeventsdef.SeverityLow, lvl)
 
-	emptySource := sources.NewReplaceableSource(sources.NewLogSource("empty", &config.LogsConfig{}))
-	lvl, ok = buildSeverityProvider(emptySource)()
+	emptyLogSource := sources.NewLogSource("empty", &config.LogsConfig{})
+	emptyProvider, _ := buildSmartSeverityCallbacks(sources.NewReplaceableSource(emptyLogSource), emptyLogSource)
+	lvl, ok = emptyProvider()
 	require.True(t, ok)
 	assert.Equal(t, severityeventsdef.SeverityLow, lvl)
 
-	src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
-	provider := buildSeverityProvider(src)
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, resolver := buildSmartSeverityCallbacks(src, initial)
 	lvl, ok = provider()
 	require.True(t, ok)
 	assert.Equal(t, severityeventsdef.SeverityHigh, lvl)
 
 	src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
+	_, changed := resolver()
+	assert.True(t, changed)
 	lvl, ok = provider()
 	require.True(t, ok)
 	assert.Equal(t, severityeventsdef.SeverityMedium, lvl)
@@ -1873,8 +1878,9 @@ func BenchmarkBuildSeverityProvider(b *testing.B) {
 	severityprovider.SetScopedSeverityProvider(func(_ func() severityeventsdef.ScopeKey) (severityeventsdef.SeverityLevel, bool) {
 		return severityeventsdef.SeverityLow, true
 	})
-	src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
-	provider := buildSeverityProvider(src)
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, _ := buildSmartSeverityCallbacks(src, initial)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -1895,8 +1901,9 @@ func BenchmarkBuildSeverityProviderActive(b *testing.B) {
 		}
 		return severityeventsdef.SeverityLow, true
 	})
-	src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
-	provider := buildSeverityProvider(src)
+	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+	src := sources.NewReplaceableSource(initial)
+	provider, _ := buildSmartSeverityCallbacks(src, initial)
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -1983,9 +1990,10 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 		assert.Empty(t, *released)
 	})
 
-	t.Run("buildSeverityProvider follows ReplaceSource", func(t *testing.T) {
-		src := sources.NewReplaceableSource(sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"}))
-		provider := buildSeverityProvider(src)
+	t.Run("buildSmartSeverityCallbacks shares snapshot and follows ReplaceSource", func(t *testing.T) {
+		initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
+		src := sources.NewReplaceableSource(initial)
+		provider, resolver := buildSmartSeverityCallbacks(src, initial)
 		src.Replace(sources.NewLogSource("app", &config.LogsConfig{Service: "billing"}))
 
 		var lookedUp []severityeventsdef.ScopeKey
@@ -1995,10 +2003,22 @@ func TestOptInOnlySmartSeverityProfilesInDecoder(t *testing.T) {
 		})
 		t.Cleanup(func() { severityprovider.SetScopedSeverityProvider(nil) })
 
+		// Before resolver syncs, provider stays pinned to the initial source snapshot (no TOCTOU).
 		level, ok := provider()
 		assert.True(t, ok)
 		assert.Equal(t, severityeventsdef.SeverityMedium, level)
-		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("billing")}, lookedUp)
+		assert.Equal(t, []severityeventsdef.ScopeKey{severityeventsdef.ScopeKeyForService("checkout")}, lookedUp)
+
+		// Once resolver syncs, provider switches to the replacement source.
+		_, changed := resolver()
+		assert.True(t, changed)
+		level, ok = provider()
+		assert.True(t, ok)
+		assert.Equal(t, severityeventsdef.SeverityMedium, level)
+		assert.Equal(t, []severityeventsdef.ScopeKey{
+			severityeventsdef.ScopeKeyForService("checkout"),
+			severityeventsdef.ScopeKeyForService("billing"),
+		}, lookedUp)
 	})
 
 	t.Run("opt_in_only with enabled=true and empty service skips and does not acquire", func(t *testing.T) {
@@ -2495,12 +2515,136 @@ func TestDecoderSmartSeverityReplaceSourceTransitions(t *testing.T) {
 		assert.Empty(t, *acquired)
 		mu.Unlock()
 	})
+
+	t.Run("noisy log detection mode reloads smart severity on ReplaceSource", func(t *testing.T) {
+		acquired, released, setSeverity, mu := setupEnv(t, true, nil, nil)
+		enabled := true
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+
+		makeNoisySource := func(svc string, ssp *config.SourceSmartSeverityProfilesOptions) *sources.LogSource {
+			noisy := true
+			disabledSampling := false
+			return sources.NewLogSource("app", &config.LogsConfig{
+				Service:                       svc,
+				ExperimentalNoisyLogDetection: &noisy,
+				ExperimentalAdaptiveSampling: &config.SourceAdaptiveSamplingOptions{
+					Enabled:               &disabledSampling,
+					SmartSeverityProfiles: ssp,
+				},
+			})
+		}
+
+		src := sources.NewReplaceableSource(makeNoisySource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+		defer stopAndDrain(d)
+
+		countNoisyTags := func(patternPrefix string, count int, syncID string) int {
+			syncLine := "ERROR sync-" + syncID
+			doneSending := make(chan struct{})
+			go func() {
+				defer close(doneSending)
+				for i := range count {
+					d.InputChan() <- NewInput([]byte(fmt.Sprintf("%s item=%d\n", patternPrefix, i)))
+				}
+				d.InputChan() <- NewInput([]byte(syncLine + "\n"))
+			}()
+			noisyCount := 0
+			for msg := range d.OutputChan() {
+				content := string(msg.GetContent())
+				if content == syncLine {
+					<-doneSending
+					return noisyCount
+				}
+				for _, tag := range msg.ParsingExtra.Tags {
+					if tag == "noisy_log:true" {
+						noisyCount++
+					}
+				}
+			}
+			<-doneSending
+			return noisyCount
+		}
+
+		// Initially disabled: Low burst=2, so 5 lines produce 3 noisy_log tags.
+		assert.Equal(t, 3, countNoisyTags("noisyA", 5, "1"))
+
+		// Swap to opted-in checkout: High burst=6, so 5 lines produce 0 noisy_log tags.
+		src.Replace(makeNoisySource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *acquired)
+		mu.Unlock()
+		assert.Equal(t, 0, countNoisyTags("noisyA", 5, "2"))
+
+		// Swap back to disabled: scope releases and Low burst=2 resumes.
+		src.Replace(makeNoisySource("billing", nil))
+		mu.Lock()
+		assert.Equal(t, []severityeventsdef.ScopeKey{checkoutKey}, *released)
+		mu.Unlock()
+		assert.Equal(t, 3, countNoisyTags("noisyB / distinct noisy struct: alpha beta", 5, "3"))
+	})
+
+	t.Run("concurrent ReplaceSource, message processing, and Stop", func(t *testing.T) {
+		_, _, setSeverity, _ := setupEnv(t, true, []string{"allowed-svc"}, nil)
+		enabled := true
+		disabled := false
+		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+		allowedKey := severityeventsdef.ScopeKeyForService("allowed-svc")
+		setSeverity(checkoutKey, severityeventsdef.SeverityHigh)
+		setSeverity(allowedKey, severityeventsdef.SeverityMedium)
+
+		src := sources.NewReplaceableSource(makeSource("billing", nil))
+		d := NewDecoderWithFraming(src, noop.New(), framer.UTF8Newline, nil, status.NewInfoRegistry())
+		d.Start()
+
+		var draining sync.WaitGroup
+		draining.Add(1)
+		go func() {
+			defer draining.Done()
+			for range d.OutputChan() {
+			}
+		}()
+
+		var stopInput atomic.Bool
+		var producers sync.WaitGroup
+		producers.Add(2)
+		go func() {
+			defer producers.Done()
+			candidates := []*sources.LogSource{
+				makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}),
+				makeSource("billing", &config.SourceSmartSeverityProfilesOptions{Enabled: &disabled}),
+				makeSource("allowed-svc", nil),
+				makeSource("", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}),
+			}
+			for i := range 200 {
+				src.Replace(candidates[i%len(candidates)])
+			}
+		}()
+		go func() {
+			defer producers.Done()
+			for i := range 200 {
+				if stopInput.Load() {
+					return
+				}
+				d.InputChan() <- NewInput([]byte(fmt.Sprintf("concurrent line %d\n", i)))
+			}
+		}()
+
+		producers.Wait()
+		stopInput.Store(true)
+		d.Stop()
+		draining.Wait()
+
+		// Replace after Stop must remain safe and idempotent.
+		src.Replace(makeSource("checkout", &config.SourceSmartSeverityProfilesOptions{Enabled: &enabled}))
+	})
 }
 
 func BenchmarkBuildSmartSeverityResolverUnchanged(b *testing.B) {
 	initial := sources.NewLogSource("app", &config.LogsConfig{Service: "checkout"})
 	src := sources.NewReplaceableSource(initial)
-	resolver := buildSmartSeverityResolver(src, initial)
+	_, resolver := buildSmartSeverityCallbacks(src, initial)
 
 	b.ReportAllocs()
 	b.ResetTimer()

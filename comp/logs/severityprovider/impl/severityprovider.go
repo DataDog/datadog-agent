@@ -188,12 +188,22 @@ func NewComponent(reqs Requires) (Provides, error) {
 			comp.watchMu.Lock()
 			comp.mu.Lock()
 			comp.active = false
+			obs := comp.observer
 			comp.observer = nil
 			comp.staging = nil
 			comp.stagingHost = severityeventsdef.SeverityLow
 			comp.stagingWorkload = severityeventsdef.SeverityLow
 			comp.scoped.Store(nil)
+			toUnwatch := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+			for key := range comp.watched {
+				toUnwatch = append(toUnwatch, key)
+			}
 			comp.mu.Unlock()
+			if obs != nil {
+				for _, key := range toUnwatch {
+					obs.UnwatchScope(key)
+				}
+			}
 			comp.watchMu.Unlock()
 			comp.reader.Store(nil)
 			return nil

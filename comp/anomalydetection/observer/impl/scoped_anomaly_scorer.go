@@ -49,7 +49,7 @@ type ScopedAnomalyScorerConfig struct {
 	OnScopeEvicted func(reason string)
 	// Gauges configures optional per-service EWMA/severity gauges on child scorers.
 	Gauges scorerGauges
-	// FilterWatchedScopes drops anomalies for keys not registered via WatchScope.
+	// FilterWatchedScopes drops service anomalies whose ScopeKey is not registered via WatchScope (host and workload anomalies are unaffected).
 	FilterWatchedScopes bool
 }
 
@@ -618,17 +618,17 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 			continue
 		}
 		for _, child := range item.dispatchers {
-			child.mu.Lock()
-			if !child.evicted {
-				child.sub.mu.Lock()
-				if !child.sub.unsubscribed.Load() {
+			child.sub.mu.Lock()
+			if !child.sub.unsubscribed.Load() {
+				child.mu.Lock()
+				if !child.evicted {
 					for _, st := range item.states {
 						feedDispatcherState(child.dispatcher, dataTime, st, item.missedDiscovery)
 					}
 				}
-				child.sub.mu.Unlock()
+				child.mu.Unlock()
 			}
-			child.mu.Unlock()
+			child.sub.mu.Unlock()
 		}
 	}
 

@@ -490,23 +490,6 @@ func buildSourceTag(source *sources.ReplaceableSource) func() string {
 	}
 }
 
-// buildSeverityProvider returns a zero-alloc closure reading scoped severity for source.Config().Service.
-func buildSeverityProvider(source *sources.ReplaceableSource) func() (severityeventsdef.SeverityLevel, bool) {
-	getScope := func() severityeventsdef.ScopeKey {
-		if source == nil {
-			return 0
-		}
-		cfg := source.Config()
-		if cfg == nil {
-			return 0
-		}
-		return severityeventsdef.ScopeKeyForService(cfg.Service)
-	}
-	return func() (severityeventsdef.SeverityLevel, bool) {
-		return severityprovider.CurrentForScope(getScope)
-	}
-}
-
 type samplerMode int
 
 const (
@@ -604,8 +587,8 @@ func resolveNoisyLogDetectionConfig(sourceAdaptiveSampling *config.SourceAdaptiv
 	return resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling, tok, "")
 }
 
-func resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string) preprocessor.AdaptiveSamplerConfig {
-	c := resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, service)
+func resolveNoisyLogDetectionConfigForService(sourceAdaptiveSampling *config.SourceAdaptiveSamplingOptions, tok *preprocessor.Tokenizer, service string, sourceDetails ...string) preprocessor.AdaptiveSamplerConfig {
+	c := resolveAdaptiveSamplerConfigForService(sourceAdaptiveSampling, tok, service, sourceDetails...)
 	c.DetectionOnly = true
 	return c
 }
@@ -721,7 +704,7 @@ func resolveSmartSeverityForConfig(sourceCfg *config.LogsConfig, sourceDetails s
 		}
 		if !smartSeverityEnabled {
 			if emitWarnings && sourceOverrides != nil && sourceOverrides.Enabled == nil && (sourceOverrides.Medium != nil || sourceOverrides.High != nil) {
-				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): profile overrides ignored because smart_severity_profiles.enabled is not true while %s is true", sourceDetails, anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey)
+				log.Warnf("config adaptive sampler smart severity profiles for source-specific experimental_adaptive_sampling (%s): profile overrides ignored because smart_severity_profiles.enabled is not true and service is not in allow_services while %s is true", sourceDetails, anomalydetectionconfig.SmartSeverityProfilesOptInOnlyConfigKey)
 			}
 			return baseState, 0
 		}
@@ -760,9 +743,19 @@ func resolveSmartSeverityForConfig(sourceCfg *config.LogsConfig, sourceDetails s
 	}, key
 }
 
-func buildSmartSeverityResolver(source *sources.ReplaceableSource, initialSource *sources.LogSource) func() (preprocessor.SmartSeverityState, bool) {
+// buildSmartSeverityCallbacks returns zero-alloc SeverityProvider and SmartSeverityResolver closures sharing the decoder-goroutine lastSource snapshot.
+func buildSmartSeverityCallbacks(source *sources.ReplaceableSource, initialSource *sources.LogSource) (func() (severityeventsdef.SeverityLevel, bool), func() (preprocessor.SmartSeverityState, bool)) {
 	lastSource := initialSource
-	return func() (preprocessor.SmartSeverityState, bool) {
+	getScope := func() severityeventsdef.ScopeKey {
+		if lastSource == nil || lastSource.Config == nil {
+			return 0
+		}
+		return severityeventsdef.ScopeKeyForService(lastSource.Config.Service)
+	}
+	provider := func() (severityeventsdef.SeverityLevel, bool) {
+		return severityprovider.CurrentForScope(getScope)
+	}
+	resolver := func() (preprocessor.SmartSeverityState, bool) {
 		if source == nil {
 			return preprocessor.SmartSeverityState{}, false
 		}
@@ -774,6 +767,7 @@ func buildSmartSeverityResolver(source *sources.ReplaceableSource, initialSource
 		state, _ := resolveSmartSeverityForSource(current, true)
 		return state, true
 	}
+	return provider, resolver
 }
 
 type optInScopeLease struct {
@@ -844,8 +838,7 @@ func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, s
 	if !pkgconfigsetup.Datadog().GetBool(smartSeverityProfilesEnabledConfigKey) {
 		return nil
 	}
-	cfg.SeverityProvider = buildSeverityProvider(source)
-	cfg.SmartSeverityResolver = buildSmartSeverityResolver(source, initialSource)
+	cfg.SeverityProvider, cfg.SmartSeverityResolver = buildSmartSeverityCallbacks(source, initialSource)
 	if anomalydetectionconfig.SmartSeverityProfilesOptInOnly(pkgconfigsetup.Datadog()) {
 		return (&optInScopeLease{source: source}).start
 	}
@@ -881,7 +874,7 @@ func buildLineHandler(source *sources.ReplaceableSource, multiLinePattern *regex
 		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source, initialSource)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
 	case samplerNoisyLogDetection:
-		cfg := resolveNoisyLogDetectionConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service)
+		cfg := resolveNoisyLogDetectionConfigForService(sourceConfig.ExperimentalAdaptiveSampling, tok, sourceConfig.Service, adaptiveSamplingSourceDetails(initialSource))
 		cfg.IsSourceDisabled = buildIsSourceDisabled(source)
 		acquireScope = configureAdaptiveSamplerSeverity(&cfg, source, initialSource)
 		sampler = preprocessor.NewAdaptiveSampler(cfg, buildSourceTag(source), baseBytesEstimate)
