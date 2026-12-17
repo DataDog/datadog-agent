@@ -144,19 +144,12 @@ func untoleratedTaintKeys(nodes []engine.Node, label string, tols []engine.Toler
 }
 
 // hasGPUNodeWithLabel tells whether a node with the label key has a GPU, as
-// the engine sees it: it reports a node only when the node has GPU evidence
-// (a GPU resource in capacity, MIG, or a GPU presence label).
+// the engine sees it (engine.HasGPU).
 func hasGPUNodeWithLabel(nodes []engine.Node, label string) bool {
-	var labelled []engine.Node
-	for _, n := range nodes {
-		if _, found := n.Labels[label]; found {
-			labelled = append(labelled, n)
-		}
-	}
-	if len(labelled) == 0 {
-		return false
-	}
-	return len(engine.Compute(engine.Topology{Levels: []string{label}}, labelled, nil).Nodes) > 0
+	return slices.ContainsFunc(nodes, func(n engine.Node) bool {
+		_, found := n.Labels[label]
+		return found && engine.HasGPU(n)
+	})
 }
 
 // toleratesTaint follows Kubernetes' ToleratesTaint: an empty key with

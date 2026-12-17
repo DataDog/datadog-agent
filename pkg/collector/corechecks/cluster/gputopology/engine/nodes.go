@@ -124,7 +124,19 @@ type classified struct {
 	path             []string // label values for every level, nil if missing_labels
 }
 
-// classify returns the node's states, or false for a node with no GPU at all.
+// HasGPU tells whether Compute reports the node at all: it has a modelled GPU
+// resource in capacity (at any value), a GPU presence label, or NVIDIA MIG or
+// GPU sharing (reported as unsupported). It is the cheap test for a node with
+// no GPU, which Compute ignores.
+func HasGPU(n Node) bool {
+	if r, _, _ := unsupported(n); r != "" {
+		return true
+	}
+	return len(attributedResources(n)) > 0
+}
+
+// classify returns the node's states, or false for a node with no GPU at all
+// (see HasGPU).
 func classify(n Node, levels []string, implicit bool, tols []Toleration) (classified, bool) {
 	c := classified{node: n, states: map[string]NodeState{}, gpuTypes: map[string]string{}}
 	resources := attributedResources(n)
