@@ -253,3 +253,30 @@ func TestGetTagsTPU(t *testing.T) {
 	cfg.SetInTest("gpu.tpu.enabled", false)
 	assert.Nil(t, getTags())
 }
+
+func TestGetTagsTrainium(t *testing.T) {
+	originalProcFSRoot := kernel.ProcFSRoot
+	procDir := t.TempDir()
+	kernel.ProcFSRoot = func() string { return procDir }
+	defer func() { kernel.ProcFSRoot = originalProcFSRoot }()
+
+	originalDeviceSysFSRoot := sysfsroot.DeviceSysFSRoot
+	defer func() { sysfsroot.DeviceSysFSRoot = originalDeviceSysFSRoot }()
+	sysDir := t.TempDir()
+	sysfsroot.DeviceSysFSRoot = func() string { return sysDir }
+	dir := filepath.Join(sysDir, "bus", "pci", "devices", "0000:cc:00.0")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "vendor"), []byte("0x1d0f\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "device"), []byte("0x7364\n"), 0o644))
+
+	cfg := configmock.New(t)
+	cfg.SetInTest("gpu.enabled", true)
+	cfg.SetInTest("gpu.trainium.enabled", true)
+	assert.Equal(t, []string{"gpu_host:true"}, getTags())
+	cfg.SetInTest("gpu.trainium.enabled", false)
+	assert.Nil(t, getTags())
+	// The Trainium check only runs with GPU monitoring enabled.
+	cfg.SetInTest("gpu.enabled", false)
+	cfg.SetInTest("gpu.trainium.enabled", true)
+	assert.Nil(t, getTags())
+}

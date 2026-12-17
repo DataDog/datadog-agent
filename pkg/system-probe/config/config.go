@@ -195,6 +195,11 @@ func load() (*types.Config, error) {
 	}
 	if gpuEnabled {
 		c.EnabledModules[types.GPUMonitoringModule] = struct{}{}
+		// Per-process metrics of AWS Neuron devices. The module loads on any host and
+		// answers that there are no Neuron devices on hosts without them.
+		if runtime.GOOS == "linux" {
+			c.EnabledModules[types.NeuronModule] = struct{}{}
+		}
 	}
 	if cfg.GetBool(privilegedLogsNS("enabled")) {
 		c.EnabledModules[types.PrivilegedLogsModule] = struct{}{}

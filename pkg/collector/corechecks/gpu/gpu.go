@@ -41,6 +41,7 @@ import (
 	gpuresources "github.com/DataDog/datadog-agent/pkg/gpu/resources"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	tpudevice "github.com/DataDog/datadog-agent/pkg/gpu/tpu"
+	trainiumdevice "github.com/DataDog/datadog-agent/pkg/gpu/trainium"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
@@ -102,7 +103,7 @@ type Check struct {
 	sysprobeData        *sysprobeDataTracker             // sysprobeData tracks failures of the system-probe data sources; only touched from the Run goroutine
 	draCDIMissingSince  time.Time                        // draCDIMissingSince is when running DRA claims without readable CDI specs were first seen; only touched from the Run goroutine
 	hostname            string                           // hostname scopes health issue IDs to this host, resolved lazily; only touched from the Run goroutine
-	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, or Cloud TPUs: there is nothing for NVML to collect, so Run returns before loading it
+	skipNVML            bool                             // skipNVML is set in Configure when the host has AMD GPUs but no NVIDIA GPU, Cloud TPUs or AWS Neuron devices: there is nothing for NVML to collect, so Run returns before loading it
 	sysRoot             string                           // sysRoot is the sysfs root used to read the PCI inventory
 	nodeUnschedulable   *nodeunschedulable.Cache         // nodeUnschedulable is the unschedulable state of the node, nil when gpu.unschedulable_nodes.enabled is false; refreshed before the collectors run
 }
@@ -250,6 +251,14 @@ func (c *Check) Configure(senderManager sender.SenderManager, _ uint64, config, 
 			log.Warn("This host has Cloud TPUs and gpu.tpu.enabled is false: set it to true (DD_GPU_TPU_ENABLED) to monitor them with the TPU check")
 		} else {
 			log.Info("This host has Cloud TPUs: the TPU check collects them, the NVIDIA GPU check stays idle")
+		}
+	} else if trainiumdevice.HasDevices(c.sysRoot) {
+		// AWS Neuron (Trainium, Inferentia2) hosts have no NVIDIA GPU.
+		c.skipNVML = true
+		if !pkgconfigsetup.Datadog().GetBool("gpu.trainium.enabled") {
+			log.Warn("This host has AWS Neuron devices and gpu.trainium.enabled is false: set it to true (DD_GPU_TRAINIUM_ENABLED) to monitor them with the Trainium check")
+		} else {
+			log.Info("This host has AWS Neuron devices: the Trainium check collects them, the NVIDIA GPU check stays idle")
 		}
 	}
 	c.strictIntervals = nvidia.NewStrictIntervalProcessor(c.gpuConfig.StaticMetricsReportingInterval)

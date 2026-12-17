@@ -177,6 +177,21 @@ properties:
           (localhost:8353) and the libtpu runtime metrics of the workload (localhost:8431),
           which needs host networking for a containerized Agent. No device access or
           RuntimeClass is required.
+  trainium:
+    node_type: section
+    type: object
+    properties:
+      enabled:
+        node_type: setting
+        type: boolean
+        default: false
+        comment: |-
+          Enables AWS Neuron device monitoring (Trainium, and Inferentia2, which uses the
+          same driver). Only applies when gpu.enabled is true. Device metrics are read from
+          the Neuron driver's sysfs files (/sys/class/neuron_device), which needs driver 2.31
+          or later (aws-neuronx-dkms). No device access, RuntimeClass or neuron-monitor
+          is required. Per-process metrics (gpu.process.memory.usage, gpu.process.sm_active)
+          are read by system-probe when gpu_monitoring.enabled is true in system-probe.yaml.
   disabled_collectors:
     node_type: setting
     type: array
