@@ -1252,16 +1252,17 @@ type noFingerprint struct{}
 func (noFingerprint) Fingerprint(string) string { return "" }
 
 // rootRecorder is a package scanner that records the root it was given and
-// finds the packages of report there.
+// finds the packages of report there, or fails with err.
 type rootRecorder struct {
 	noFingerprint
 	root   string
 	report []sbomtypes.PackageWithInstalledFiles
+	err    error
 }
 
 func (s *rootRecorder) ScanInstalledPackages(_ context.Context, root string) ([]sbomtypes.PackageWithInstalledFiles, error) {
 	s.root = root
-	return s.report, nil
+	return s.report, s.err
 }
 
 // TestStartIndexesHostThroughInitRoot checks that the host packages are read
@@ -1272,7 +1273,31 @@ func TestStartIndexesHostThroughInitRoot(t *testing.T) {
 	t.Setenv("HOST_ROOT", t.TempDir())
 
 	scanner := &rootRecorder{}
-	r := &Resolver{
+	r := newStartResolver(t, scanner)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r.Start(ctx)
+	t.Cleanup(r.hostSBOM.stop)
+
+	if want := utils.ProcRootPath(1); scanner.root != want {
+		t.Errorf("host scanned at %q, want %q", scanner.root, want)
+	}
+	if !r.hostSBOM.IsComputed() {
+		t.Errorf("host SBOM left uncomputed")
+	}
+}
+
+// errHostRootDenied is the error of a scan of the host packages that fails to
+// open the root of init.
+var errHostRootDenied = &os.PathError{Op: "open", Path: "/proc/1/root", Err: syscall.EACCES}
+
+// newStartResolver returns a resolver that indexes the host packages with
+// scanner, for the tests of Start.
+func newStartResolver(t *testing.T, scanner sbomCollector) *Resolver {
+	t.Helper()
+	return &Resolver{
+		Notifier: utils.NewNotifier[Event, *sbompkg.ScanResult](),
 		cfg: &config.RuntimeSecurityConfig{
 			SBOMResolverHostEnabled:     true,
 			SBOMResolverForwardInterval: time.Hour,
@@ -1282,19 +1307,141 @@ func TestStartIndexesHostThroughInitRoot(t *testing.T) {
 		sbomGenerations:       atomic.NewUint64(0),
 		failedSBOMGenerations: atomic.NewUint64(0),
 	}
+}
+
+// gatedRoot is a package scanner that fails to open the root of init, as
+// the real scanner does, until open is set: the fingerprint of the root is
+// then "" and the scan fails with errHostRootDenied.
+type gatedRoot struct {
+	open   *atomic.Bool
+	report []sbomtypes.PackageWithInstalledFiles
+}
+
+func (s *gatedRoot) ScanInstalledPackages(context.Context, string) ([]sbomtypes.PackageWithInstalledFiles, error) {
+	if !s.open.Load() {
+		return nil, errHostRootDenied
+	}
+	return s.report, nil
+}
+
+func (s *gatedRoot) Fingerprint(string) string {
+	if !s.open.Load() {
+		return ""
+	}
+	return "package databases"
+}
+
+// TestStartAfterFailedHostScan checks that a failed scan of the host packages
+// in Start leaves the host index to the checks of rescanHost.
+func TestStartAfterFailedHostScan(t *testing.T) {
+	r := newStartResolver(t, &rootRecorder{err: errHostRootDenied})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := r.Start(ctx); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	r.Start(ctx)
 	t.Cleanup(r.hostSBOM.stop)
 
-	if want := utils.ProcRootPath(1); scanner.root != want {
-		t.Errorf("host scanned at %q, want %q", scanner.root, want)
+	if r.hostSBOM.IsComputed() {
+		t.Errorf("host SBOM computed from a failed scan")
 	}
-	if !r.hostSBOM.IsComputed() {
-		t.Errorf("host SBOM left uncomputed")
+	if r.hostChanged(time.Now()) {
+		t.Errorf("the next check scans again, with the root still closed")
+	}
+}
+
+// TestStartRescansWhenHostRootOpens checks that, after a failed first scan of
+// the host packages, the check that follows the opening of the root of init
+// indexes them.
+func TestStartRescansWhenHostRootOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scanner := &gatedRoot{
+			open: atomic.NewBool(false),
+			report: []sbomtypes.PackageWithInstalledFiles{{
+				Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+				InstalledFiles: []string{"/usr/bin/su"},
+			}},
+		}
+		r := newStartResolver(t, scanner)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		r.Start(ctx)
+		defer r.hostSBOM.stop()
+
+		scanner.open.Store(true)
+		time.Sleep(hostCheckInterval)
+		synctest.Wait()
+
+		if v := r.HostPackageVersion("/usr/bin/su"); v != "2.40.4" {
+			t.Errorf("host version of /usr/bin/su = %q %v after the root opened, want 2.40.4", v, hostCheckInterval)
+		}
+	})
+}
+
+// TestStartRescansFailedHostScanHourly checks that, after a failed first scan
+// of the host packages, a scan that keeps failing on unchanged package
+// databases, or on a root of init that stays closed, runs again
+// hostRescanInterval later.
+func TestStartRescansFailedHostScanHourly(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		scanner sbomCollector
+	}{
+		{"closed root", &gatedRoot{open: atomic.NewBool(false)}},
+		{"failing scanner", &fingerprinted{rootRecorder: rootRecorder{err: errors.New("database is locked")}, fingerprint: "package databases"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newStartResolver(t, tc.scanner)
+
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				r.Start(ctx)
+				defer r.hostSBOM.stop()
+
+				time.Sleep(hostRescanInterval - hostCheckInterval)
+				synctest.Wait()
+				if n := r.sbomGenerations.Load(); n != 1 {
+					t.Errorf("%d host scans %v after start, want 1", n, hostRescanInterval-hostCheckInterval)
+				}
+				time.Sleep(hostCheckInterval)
+				synctest.Wait()
+				if n := r.sbomGenerations.Load(); n != 2 {
+					t.Errorf("%d host scans %v after start, want 2", n, hostRescanInterval)
+				}
+			})
+		})
+	}
+}
+
+// TestLateFirstHostScanRecordsRunningProcesses checks that a first scan of the
+// host packages that comes late, as after a failed scan at start, records the
+// processes running on the host, which the replay of the snapshot found no
+// index for.
+func TestLateFirstHostScanRecordsRunningProcesses(t *testing.T) {
+	r := newHostSBOMResolver(t)
+	r.sbomGenerations = atomic.NewUint64(0)
+	r.failedSBOMGenerations = atomic.NewUint64(0)
+	r.hostSBOM = NewSBOM("", nil, "")
+	t.Cleanup(r.hostSBOM.stop)
+	r.sbomCollector = &rootRecorder{report: []sbomtypes.PackageWithInstalledFiles{{
+		Package:        sbomtypes.Package{Name: "gzip", Version: "1.13"},
+		InstalledFiles: []string{"/usr/bin/gzip"},
+	}}}
+
+	daemon := &model.ProcessCacheEntry{}
+	daemon.Pid = uint32(os.Getpid())
+	daemon.FileEvent.SetPathnameStr("/usr/bin/gzip")
+	daemon.FileEvent.Mode = 0755
+	r.SetProcessWalker(func(walk func(*model.ProcessCacheEntry)) {
+		walk(daemon)
+	})
+
+	if err := r.scanHost(); err != nil {
+		t.Fatalf("scanHost: %v", err)
+	}
+	if pkg := r.hostSBOM.data.packages[0]; pkg.LastAccess.IsZero() {
+		t.Errorf("package = %+v, want gzip in use by its running daemon", pkg)
 	}
 }
 
@@ -2551,6 +2698,10 @@ func TestScanHostForwardsChangesAlone(t *testing.T) {
 		Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
 		InstalledFiles: []string{"/usr/bin/su", "/usr/share/doc/util-linux"},
 	}}}
+
+	r.SetProcessWalker(func(func(*model.ProcessCacheEntry)) {
+		t.Errorf("the rescan of unchanged packages walked the processes")
+	})
 
 	if err := r.scanHost(); err != nil {
 		t.Fatalf("scanHost: %v", err)

@@ -20,6 +20,7 @@ import (
 	"github.com/DataDog/datadog-go/v5/statsd"
 	manager "github.com/DataDog/ebpf-manager"
 
+	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/erpc"
 	"github.com/DataDog/datadog-agent/pkg/security/probe/managerhelper"
@@ -93,13 +94,9 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	var sbomResolver *sbom.Resolver
-
-	if config.RuntimeSecurity.SBOMResolverEnabled {
-		sbomResolver, err = sbom.NewSBOMResolver(config.RuntimeSecurity, statsdClient, opts.WorkloadMeta)
-		if err != nil {
-			return nil, err
-		}
+	sbomResolver, err := newSBOMResolver(config.RuntimeSecurity, statsdClient, opts.WorkloadMeta)
+	if err != nil {
+		return nil, err
 	}
 
 	cgroupsResolver, err := cgroup.NewResolver(statsdClient, nil, dentryResolver)
@@ -120,7 +117,7 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 		return nil, err
 	}
 
-	if config.RuntimeSecurity.SBOMResolverEnabled {
+	if sbomResolver != nil {
 		if err := cgroupsResolver.RegisterListener(cgroup.CGroupDeleted, sbomResolver.OnCGroupDeletedEvent); err != nil {
 			return nil, err
 		}
@@ -228,6 +225,30 @@ func NewEBPFResolvers(config *config.Config, manager *manager.Manager, statsdCli
 	return resolvers, nil
 }
 
+// newSBOMResolver returns the SBOM resolver that cfg turns on. Where CWS or FIM
+// runs, one that fails to build is left out, and its settings are turned off,
+// so that the work that feeds it stops: events then go without their package
+// fields, and SBOMs without their runtime usage, until system-probe restarts.
+// Elsewhere the event monitor runs for the resolver alone, and the error stops
+// it.
+func newSBOMResolver(cfg *config.RuntimeSecurityConfig, statsdClient statsd.ClientInterface, wmeta workloadmeta.Component) (*sbom.Resolver, error) {
+	if !cfg.SBOMResolverEnabled {
+		return nil, nil
+	}
+	r, err := sbom.NewSBOMResolver(cfg, statsdClient, wmeta)
+	if err == nil {
+		return r, nil
+	}
+	if !cfg.IsRuntimeEnabled() {
+		return nil, err
+	}
+	seclog.Warnf("Failed to create the SBOM resolver, turning it off: %v", err)
+	cfg.SBOMResolverEnabled = false
+	cfg.SBOMResolverUsageEnabled = false
+	cfg.SBOMResolverHostEnabled = false
+	return nil, nil
+}
+
 // Start the resolvers
 func (r *EBPFResolvers) Start(ctx context.Context) error {
 	if err := r.ProcessResolver.Start(ctx); err != nil {
@@ -256,9 +277,7 @@ func (r *EBPFResolvers) Start(ctx context.Context) error {
 
 	r.CGroupResolver.Start(ctx)
 	if r.SBOMResolver != nil {
-		if err := r.SBOMResolver.Start(ctx); err != nil {
-			return err
-		}
+		r.SBOMResolver.Start(ctx)
 	}
 
 	if err := r.UserSessionsResolver.Start(r.manager); err != nil {
