@@ -57,6 +57,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/mysql"
 	pgutils "github.com/DataDog/datadog-agent/pkg/network/protocols/postgres"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
+	redistestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil"
 	protocolsUtils "github.com/DataDog/datadog-agent/pkg/network/protocols/testutil"
 	gotlstestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/tls/gotls/testutil"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer"
@@ -1794,7 +1795,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 	// Setting one instance of redis server for all tests.
 	serverAddress := net.JoinHostPort(serverHost, redisPort)
 	targetAddress := net.JoinHostPort(targetHost, redisPort)
-	require.NoError(t, redis.RunServer(t, serverHost, redisPort, withTLS))
+	require.NoError(t, redistestutil.RunServer(t, serverHost, redisPort, withTLS))
 
 	tests := []protocolClassificationAttributes{
 		{
@@ -1806,7 +1807,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				extras:        make(map[string]interface{}),
 			},
 			preTracerSetup: func(_ *testing.T, ctx testContext) {
-				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
+				client, err := redistestutil.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
 				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 				defer cancel()
@@ -1831,7 +1832,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				extras:        make(map[string]interface{}),
 			},
 			preTracerSetup: func(_ *testing.T, ctx testContext) {
-				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
+				client, err := redistestutil.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
 				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 				defer cancel()
@@ -1859,7 +1860,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				extras:        make(map[string]interface{}),
 			},
 			preTracerSetup: func(_ *testing.T, ctx testContext) {
-				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
+				client, err := redistestutil.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
 				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 				defer cancel()
@@ -1903,7 +1904,7 @@ func testRedisProtocolClassificationInner(t *testing.T, tr *tracer.Tracer, clien
 				extras:        make(map[string]interface{}),
 			},
 			preTracerSetup: func(_ *testing.T, ctx testContext) {
-				client, err := redis.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
+				client, err := redistestutil.NewClient(ctx.targetAddress, defaultDialer, withTLS, redisProtocolVersion)
 				require.NoError(t, err)
 				timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 				defer cancel()
@@ -2744,9 +2745,9 @@ func testPostgresSketches(t *testing.T, tr *tracer.Tracer) {
 func testRedisSketches(t *testing.T, tr *tracer.Tracer) {
 	skipIfKernelIsNotSupported(t, redis.MinimumKernelVersion)
 	serverAddress := net.JoinHostPort(localhost, redisPort)
-	require.NoError(t, redis.RunServer(t, localhost, redisPort, false))
+	require.NoError(t, redistestutil.RunServer(t, localhost, redisPort, false))
 
-	client, err := redis.NewClient(serverAddress, &net.Dialer{}, false, redisProtocolVersion)
+	client, err := redistestutil.NewClient(serverAddress, &net.Dialer{}, false, redisProtocolVersion)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		timedContext, cancel := context.WithTimeout(context.Background(), defaultTimeout)

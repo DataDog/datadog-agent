@@ -19,6 +19,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/redis"
+	redistestutil "github.com/DataDog/datadog-agent/pkg/network/protocols/redis/testutil"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
 )
 
@@ -47,7 +48,7 @@ func TestRedisStats(t *testing.T) {
 func (s *RedisSuite) TestFormatRedisStats() {
 	t := s.T()
 
-	dummyKey := redis.NewKey(
+	dummyKey := redistestutil.NewKey(
 		localhost,
 		localhost,
 		redisClientPort,
@@ -132,7 +133,7 @@ func (s *RedisSuite) TestRedisIDCollisionRegression() {
 		}},
 	}
 
-	redisKey := redis.NewKey(
+	redisKey := redistestutil.NewKey(
 		localhost,
 		localhost,
 		redisClientPort,
@@ -191,7 +192,7 @@ func (s *RedisSuite) TestRedisLocalhostScenario() {
 		}},
 	}
 
-	redisKey := redis.NewKey(
+	redisKey := redistestutil.NewKey(
 		localhost,
 		localhost,
 		redisClientPort,
@@ -269,7 +270,7 @@ func generateBenchMarkPayloadRedis(sourcePortsMax, destPortsMax uint16) network.
 				}
 			}
 
-			payload.USMData.Redis[redis.NewKey(
+			payload.USMData.Redis[redistestutil.NewKey(
 				localhost,
 				localhost,
 				sport+1,
