@@ -53,7 +53,9 @@ ENV_PASSHTROUGH = {
     'rvm_bin_path': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
     'rvm_prefix': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
     'rvm_version': 'rvm / Ruby stuff to make sure Omnibus itself runs correctly',
+    'BAZEL_CAPTURE_RTLOADER_DIAGNOSTICS': 'Opt-in for tools/bazel.bat to preserve Bazel diagnostics after //rtloader:install',
     'CI_JOB_ID': 'CI Job ID',
+    'CI_PIPELINE_ID': 'CI Pipeline ID, used to name preserved Bazel diagnostics',
     'CI_PROJECT_NAME': 'CI Project Name',
     'CI_JOB_NAME_SLUG': 'CI Job Name Slug',
 }
