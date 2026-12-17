@@ -583,6 +583,16 @@ func skeWalkTests() []skeWalkTest {
 			continued:     true,
 		},
 		{
+			// Another handshake's ServerHello, with another cipher suite and no ClientHello seen in between, as on a
+			// tuple that sees only the server's packets: its tags replace the DHE prime size, and its flight is walked.
+			name:     "Another-Handshakes-ServerHello-Without-ClientHello",
+			flight:   slices.Concat(dheFlight, perMessage),
+			segments: [][2]int{{0, dheFlightLen}, {dheFlightLen, dheFlightLen + len(perMessage)}},
+			group:    uint16(tls.CurveP256),
+			outcome:  parsed,
+			walks:    2,
+		},
+		{
 			// A server alert that starts a segment while the walk waits for it ends the walk, and is tagged.
 			name:     "Server-Alert-Ends-Flight",
 			flight:   slices.Concat(recordPerMessage(hello, cert), serverAlert),

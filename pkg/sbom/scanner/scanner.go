@@ -64,9 +64,6 @@ type Scanner struct {
 	disk      filesystem.Disk
 	// scanQueue is the workqueue used to process scan requests
 	scanQueue workqueue.TypedRateLimitingInterface[sbom.ScanRequest]
-	// scanSlot holds a token while a scan runs: a flare's PerformScan waits
-	// for the queue's scan, which caps the scanner at the memory of one scan.
-	scanSlot chan struct{}
 
 	wmeta      option.Option[workloadmeta.Component]
 	collectors map[string]collectors.Collector
@@ -86,7 +83,6 @@ func NewScanner(cfg config.Component, collectors map[string]collectors.Collector
 				MetricsProvider: telemetry.QueueMetricsProvider,
 			},
 		),
-		scanSlot:   make(chan struct{}, 1),
 		disk:       filesystem.NewDisk(),
 		wmeta:      wmeta,
 		collectors: collectors,
@@ -218,13 +214,8 @@ func (s *Scanner) startScanRequestHandler(ctx context.Context) {
 	}()
 }
 
-// GetCollector returns the collector with the specified name
-func (s *Scanner) GetCollector(collector string) collectors.Collector {
-	return s.collectors[collector]
-}
-
 func (s *Scanner) handleScanRequest(ctx context.Context, request sbom.ScanRequest) {
-	collector := s.GetCollector(request.Collector())
+	collector := s.collectors[request.Collector()]
 	if collector == nil {
 		log.Errorf("invalid collector '%s'", request.Collector())
 		s.scanQueue.Forget(request)
@@ -303,7 +294,7 @@ func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, img
 	if result == nil {
 		scanContext, cancel := context.WithTimeout(ctx, timeout(collector))
 		defer cancel()
-		result = s.PerformScan(scanContext, request, collector)
+		result = s.performScan(scanContext, request, collector)
 		// The image collectors file a result under ImgMeta, which a scan that
 		// fails before it reads the image leaves nil.
 		if result.ImgMeta == nil {
@@ -314,9 +305,6 @@ func (s *Scanner) processScan(ctx context.Context, request sbom.ScanRequest, img
 	osFallback := result.Error == nil && sbom.IsOSFallback(result.Report)
 	if s.keepPublishedSBOM(request, collector, result, osFallback, errorType) {
 		return
-	}
-	if r, ok := collector.(collectors.ResultRecorder); ok {
-		r.RecordResult(*result)
 	}
 	sendResult(ctx, request.ID(), result, collector)
 	s.handleScanResult(result, collector, request, errorType, osFallback)
@@ -375,16 +363,9 @@ func (s *Scanner) checkDiskSpace(imgMeta *workloadmeta.ContainerImageMetadata, c
 	return result
 }
 
-// PerformScan runs request with collector once the scan in progress ends, or
-// returns the error of ctx if ctx ends first.
-func (s *Scanner) PerformScan(ctx context.Context, request sbom.ScanRequest, collector collectors.Collector) *sbom.ScanResult {
-	select {
-	case s.scanSlot <- struct{}{}:
-	case <-ctx.Done():
-		return &sbom.ScanResult{RequestID: request.ID(), Error: ctx.Err()}
-	}
-	defer func() { <-s.scanSlot }()
-
+// performScan runs request with collector, and stamps the result with the
+// start and the duration of the scan.
+func (s *Scanner) performScan(ctx context.Context, request sbom.ScanRequest, collector collectors.Collector) *sbom.ScanResult {
 	createdAt := time.Now()
 	scanResult := collector.Scan(ctx, request)
 	scanResult.CreatedAt = createdAt

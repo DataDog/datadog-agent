@@ -153,7 +153,7 @@ type TLSHelloResume struct {
 	Server_hello         uint8
 	X_pad                uint8
 	Key_exchange_group   uint16
-	X_pad2               [2]uint8
+	Cipher_suite         uint16
 }
 type TLSFlightProgress struct {
 	Rec_acc          uint64

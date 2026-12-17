@@ -104,9 +104,10 @@ typedef struct {
     // The hello is a ServerHello
     __u8 server_hello;
     __u8 _pad;
-    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    // ServerHello: the key_share group, read in the first or a continued segment, published when the parse ends
     __u16 key_exchange_group;
-    __u8 _pad2[2];
+    // ServerHello: the cipher suite, which tells when the parse ends whether the tags entry still holds this handshake's
+    __u16 cipher_suite;
 } tls_hello_resume_t;
 
 // Where the walk of a TLS 1.0 to 1.2 server flight from the end of the ServerHello to the ServerKeyExchange stands

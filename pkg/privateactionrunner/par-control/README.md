@@ -21,7 +21,9 @@ Startup budget: 120s total, 5s per RPC, 1s retry interval. Transport errors retr
 authorization/protocol errors and executor exit fail immediately, pointing at
 executor logs rather than restarting enrollment. Shutdown interrupts the wait.
 
-Restart both processes to apply config/identity changes — there's no live config
+Secret-backed action credentials refresh when `secret_refresh_interval` is enabled.
+
+Restart both processes for other config/identity changes — there's no live config
 subscription. Core Agent-only settings never override PAR-local ones, and there's
 no stdout bootstrap subprocess or Rust config loader.
 

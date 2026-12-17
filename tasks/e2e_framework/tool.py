@@ -217,7 +217,7 @@ def _local_pulumi_passphrase(config_path: str | None) -> str | None:
 
         return e2e_config.get_pulumi_passphrase(e2e_config.get_local_config(config_path))
     except Exception:
-        # A broken config file shouldn't stop `pulumi version` or `pulumi login` from
+        # A broken config file shouldn't stop `pulumi version` or `pulumi whoami` from
         # running. Commands that do need the passphrase still prompt, as they did before.
         return None
 
