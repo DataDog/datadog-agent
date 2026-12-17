@@ -114,3 +114,11 @@ config_setting(
     name = "distribution_suse",
     flag_values = {"//packages/agent:host_distribution": "suse"},
 )
+
+alias(
+    name = "license_files_install",
+    actual = select({
+        "@platforms//os:linux": "//packages/agent/linux:license_files_install",
+        "//conditions:default": "//packages/agent/dependencies:license_files_install",
+    }),
+)

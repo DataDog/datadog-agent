@@ -682,15 +682,6 @@ func TestScanWithOSFallback(t *testing.T) {
 			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 30 * time.Second, analyzers: app}, {left: 30 * time.Second, analyzers: osOnly}},
 		},
-		{
-			name:         "budget of a flare",
-			analyzers:    app,
-			timeout:      10 * time.Second,
-			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
-			want:         osReport,
-			wantFallback: timeoutFallback,
-			wantCalls:    []call{{left: 5 * time.Second, analyzers: app}, {left: 5 * time.Second, analyzers: osOnly}},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

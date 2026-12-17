@@ -57,7 +57,7 @@ properties:
   extended_set:
     node_type: setting
     type: boolean
-    default: false
+    default: true
   input_chan_size:
     node_type: setting
     type: integer

@@ -8,6 +8,7 @@ load(":transition.bzl", "go_library_tags_transition")
 
 _TAGS = str(Label("@rules_go//go/config:tags"))
 _ORIGINAL_TAGS = str(Label("@rules_go//go/private/rules:original_tags"))
+_SDK_NAME = str(Label("@rules_go//go/toolchain:sdk_name"))
 
 _TagsProbeInfo = provider("Observed Go build tags on a probe target and its non-Go dependency.", fields = ["tags", "non_go_tags"])
 
@@ -40,7 +41,7 @@ _go_lib_probe = rule(
     },
 )
 
-def _make_transition_test(name, in_tags, in_original, expected_tags, expected_non_go_tags):
+def _make_transition_test(name, in_tags, in_original, expected_tags, expected_non_go_tags, sdk_name = ""):
     non_go_name = name + "_non_go"
     subject_name = name + "_subject"
     util.helper_target(_non_go_probe, name = non_go_name)
@@ -64,6 +65,7 @@ def _make_transition_test(name, in_tags, in_original, expected_tags, expected_no
         config_settings = {
             _TAGS: in_tags,
             _ORIGINAL_TAGS: in_original,
+            _SDK_NAME: sdk_name,
         },
     )
 
@@ -112,6 +114,36 @@ def _test_cli_netcgo_preserved_on_non_go_edge(name):
         expected_non_go_tags = ["netcgo"],
     )
 
+def _test_dyninst_sdk_preserves_fixture_tags(name):
+    _make_transition_test(
+        name = name,
+        in_tags = ["test", "bpf"],
+        in_original = "",
+        expected_tags = ["test", "bpf"],
+        expected_non_go_tags = ["test", "bpf"],
+        sdk_name = "dyninst_go1_23_11",
+    )
+
+def _test_dyninst_sdk_preserves_original_non_go_tags(name):
+    _make_transition_test(
+        name = name,
+        in_tags = ["test", "bpf"],
+        in_original = '["custom"]',
+        expected_tags = ["test", "bpf"],
+        expected_non_go_tags = ["custom"],
+        sdk_name = "dyninst_go1_27_3",
+    )
+
+def _test_agent_sdk_still_drops_fixture_tags(name):
+    _make_transition_test(
+        name = name,
+        in_tags = ["test", "bpf"],
+        in_original = "",
+        expected_tags = [],
+        expected_non_go_tags = ["test", "bpf"],
+        sdk_name = "go_work_sdk",
+    )
+
 def go_library_tags_transition_test_suite(name):
     test_suite(
         name = name,
@@ -121,5 +153,8 @@ def go_library_tags_transition_test_suite(name):
             _test_cli_docker_netcgo_saves_original_for_non_go_edge,
             _test_docker_netcgo_restores_nonempty_original,
             _test_cli_netcgo_preserved_on_non_go_edge,
+            _test_dyninst_sdk_preserves_fixture_tags,
+            _test_dyninst_sdk_preserves_original_non_go_tags,
+            _test_agent_sdk_still_drops_fixture_tags,
         ],
     )
