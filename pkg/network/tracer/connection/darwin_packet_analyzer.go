@@ -837,6 +837,13 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	if walkStatus == darwinHelloMalformed {
 		return tlstags.Tags{}
 	}
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version or group in the extensions.
+	if legacyVersion != tls.VersionTLS12 {
+		if walkStatus == darwinHelloParsed {
+			tags.ChosenVersion = legacyVersion
+		}
+		return tags
+	}
 	// A ServerHello key_share starts with the group, and a HelloRetryRequest's is the selected group alone.
 	if keyShare.found() {
 		group, status := r.read(keyShare.start, 2, keyShare.end)
@@ -847,8 +854,7 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 			tags.KeyExchangeGroup = binary.BigEndian.Uint16(group)
 		}
 	}
-	// Like the socket filter, only a TLS 1.2 legacy version can have its version in supported_versions.
-	if supportedVersions.found() && legacyVersion == tls.VersionTLS12 {
+	if supportedVersions.found() {
 		if supportedVersions.end != supportedVersions.start+2 {
 			return tlstags.Tags{}
 		}

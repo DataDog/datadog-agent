@@ -1107,7 +1107,7 @@ func TestClassifyDarwinTLSServerHelloInvalidVersions(t *testing.T) {
 }
 
 // TestClassifyDarwinTLSServerHelloLegacyVersion checks that a ServerHello with a legacy version other than TLS 1.2
-// reports that version and ignores supported_versions, like the socket filter, but is still rejected when its
+// reports that version and ignores supported_versions and key_share, like the socket filter, but is still rejected when its
 // extensions don't parse.
 func TestClassifyDarwinTLSServerHelloLegacyVersion(t *testing.T) {
 	withLegacyVersion := func(record []byte, version uint16) []byte {
@@ -1118,10 +1118,12 @@ func TestClassifyDarwinTLSServerHelloLegacyVersion(t *testing.T) {
 
 	for _, version := range []uint16{tlstags.VersionSSL30, tls.VersionTLS10, tls.VersionTLS11} {
 		t.Run(fmt.Sprintf("Well-Formed-0x%04x", version), func(t *testing.T) {
-			stack, tags := classifyDarwinPrefix(withLegacyVersion(testDarwinServerHelloWithExtensions(garbageSelected), version))
+			record := testDarwinServerHelloWithExtensions(testDarwinKeyShareExtension(tls.X25519, 32), garbageSelected)
+			stack, tags := classifyDarwinPrefix(withLegacyVersion(record, version))
 			require.Equal(t, protocols.TLS, stack.Encryption)
 			require.Equal(t, version, tags.ChosenVersion)
 			require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), tags.CipherSuite)
+			require.Zero(t, tags.KeyExchangeGroup)
 		})
 		for _, tt := range []struct {
 			name   string
