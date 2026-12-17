@@ -1065,11 +1065,19 @@ properties:
   gpu_topology:
     node_type: section
     type: object
+    visibility: public
+    description: |-
+      Cluster Agent settings for the gpu_topology check, which reports how GPUs are used
+      across the Kueue or KAI Scheduler topology levels.
+    tags:
+    - template_section:Common
+    - full-agent-only:true
     properties:
       enabled:
         node_type: setting
         type: boolean
         default: false
+        visibility: public
         description: |-
           Collect in the Cluster Agent the data needed to report how GPUs are used across the
           Kueue or KAI Scheduler topology levels (block, rack, host...): Kueue Topologies and
@@ -1100,6 +1108,7 @@ properties:
               type: string
             tolerationSeconds:
               type: integer
+        visibility: public
         description: |-
           Tolerations that the GPU topology assumes every workload has, in addition to the
           tolerations of the Kueue ResourceFlavor (with Kueue). Nodes with taints that are not tolerated
@@ -1117,12 +1126,14 @@ properties:
       kai:
         node_type: section
         type: object
+        visibility: public
         description: GPU topology settings for the KAI Scheduler.
         properties:
           node_pool_label:
             node_type: setting
             type: string
             default: kai.scheduler/node-pool
+            visibility: public
             description: |-
               Node label key that assigns nodes to KAI Scheduler node pools (KAI's
               nodePoolLabelKey). The GPU topology is reported per KAI Topology and node pool.
@@ -1132,6 +1143,7 @@ properties:
         node_type: setting
         type: integer
         default: 500
+        visibility: public
         description: |-
           Maximum number of topology domains (racks, blocks...) of one level for which the
           Cluster Agent gpu_topology check sends the per-domain
