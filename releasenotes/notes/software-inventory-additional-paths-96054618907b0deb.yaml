@@ -1,0 +1,19 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+features:
+  - |
+    Software inventory can now scan additional directories on macOS and Windows,
+    listed in ``software_inventory.additional_paths``. Each entry takes an
+    absolute ``path``, where glob patterns are allowed, and an optional
+    ``max_depth`` from 1 to 16 (default 4). On macOS, application bundles and
+    executables are reported; on Windows, ``.exe`` files are reported.
+    Software that is already reported by another source is skipped, and at most
+    2000 entries are reported across all configured paths. Executables are
+    reported with the existing ``app`` software type on macOS and ``desktop``
+    on Windows.

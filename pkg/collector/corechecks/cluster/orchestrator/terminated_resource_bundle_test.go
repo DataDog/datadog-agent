@@ -111,6 +111,7 @@ func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
 func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
 	return schema.GroupVersionResource{}
 }
+func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
 func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
