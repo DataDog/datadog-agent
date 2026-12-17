@@ -17,10 +17,11 @@ import (
 )
 
 // TestGetHostnameOfflineInBubble guards the offline metadata endpoint: the
-// hostname request must fail before dialing. The URL is set here because
-// gce_test.go leaks fixture URLs into metadataURL.
+// hostname request must fail before dialing. The URL and fetcher cache are
+// set/reset here because gce_test.go leaks fixture values.
 func TestGetHostnameOfflineInBubble(t *testing.T) {
 	metadataURL = offlineMetadataURL
+	hostnameFetcher.Reset()
 
 	synctest.Test(t, func(t *testing.T) {
 		_, err := GetHostname(context.Background())
