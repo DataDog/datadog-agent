@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    The Private Action Runner's restricted shell actions,
+    ``com.datadoghq.remoteaction.rshell.runCommand`` and
+    ``com.datadoghq.remoteaction.rshell.runRemediationCommand``, now skip the
+    telemetry scrubbing patterns a command cannot match, so large scripts
+    without URLs, dots, or secret-like keywords such as ``password`` start
+    sooner.
