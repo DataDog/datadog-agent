@@ -1598,7 +1598,7 @@ fn procmgr_all_in_one_entrypoint_is_installed_executable() {
     assert!(
         AGENT_DOCKERFILE
             .lines()
-            .any(|line| line.trim() == "&& chown root:root /var/run/datadog-procmgr-staging && chmod 1777 /var/run/datadog-procmgr-staging \\"),
+            .any(|line| line.trim() == "&& chown root:root /var/run/datadog-procmgr-staging && chmod 01777 /var/run/datadog-procmgr-staging \\"),
         "the staging volume must stay root-owned and sticky so dd-agent cannot rename root's staged entries in it, while non-root containers can still stage there"
     );
     assert!(

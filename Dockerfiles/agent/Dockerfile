@@ -193,7 +193,7 @@ RUN adduser --system --no-create-home --disabled-password --ingroup root dd-agen
   && addgroup --system secret-manager \
   && usermod -a -G secret-manager dd-agent \
   && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /var/run/datadog-procmgr-staging /opt/datadog-agent/run \
-  && chown root:root /var/run/datadog-procmgr-staging && chmod 1777 /var/run/datadog-procmgr-staging \
+  && chown root:root /var/run/datadog-procmgr-staging && chmod 01777 /var/run/datadog-procmgr-staging \
   && if [ -f /etc/datadog-agent/private-action-runner/script-config.yaml.example ]; then \
        cp -n /etc/datadog-agent/private-action-runner/script-config.yaml.example /etc/datadog-agent/private-action-runner/script-config.yaml; \
      fi \
