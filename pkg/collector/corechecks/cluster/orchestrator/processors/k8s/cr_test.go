@@ -392,6 +392,79 @@ func TestCRProcessor_KongPluginCredentials(t *testing.T) {
 	}
 }
 
+func TestCRProcessor_DatadogGenericResourceManifest(t *testing.T) {
+	const kind = "DatadogGenericResource"
+	const apiVersion = "datadoghq.com/v1alpha1"
+	const rawJSON = `{"config":{"variables":[{"name":"arbitrary","value":"sentinel-ddgr"}]}}`
+
+	for _, tt := range []struct {
+		name             string
+		apiVersion       string
+		kind             string
+		scrubbingEnabled bool
+		explicit         bool
+		limitManifest    bool
+	}{
+		{name: "scrubbing enabled", apiVersion: apiVersion, kind: kind, scrubbingEnabled: true, limitManifest: true},
+		{name: "scrubbing disabled", apiVersion: apiVersion, kind: kind, limitManifest: true},
+		{name: "another API version", apiVersion: "datadoghq.com/v1", kind: kind, limitManifest: true},
+		{name: "explicit with scrubbing enabled", apiVersion: apiVersion, kind: kind, explicit: true, scrubbingEnabled: true},
+		{name: "explicit with scrubbing disabled", apiVersion: apiVersion, kind: kind, explicit: true},
+		{name: "another API group", apiVersion: "example.com/v1alpha1", kind: kind},
+		{name: "DatadogInstrumentation", apiVersion: apiVersion, kind: "DatadogInstrumentation", scrubbingEnabled: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			uid := t.Name()
+			orchestrator.KubernetesResourceCache.Delete(uid)
+			t.Cleanup(func() { orchestrator.KubernetesResourceCache.Delete(uid) })
+			expected := &unstructured.Unstructured{Object: map[string]interface{}{
+				"apiVersion": tt.apiVersion,
+				"kind":       tt.kind,
+				"metadata": map[string]interface{}{
+					"name": "example", "namespace": "default", "uid": uid, "resourceVersion": "1",
+					"creationTimestamp": "2026-01-01T00:00:00Z",
+					"deletionTimestamp": "2026-01-02T00:00:00Z",
+					"labels":            map[string]interface{}{"app": "synthetics"},
+				},
+				"spec":   map[string]interface{}{"type": "synthetics_api_test"},
+				"status": map[string]interface{}{"syncStatus": "OK"},
+			}}
+			resource := expected.DeepCopy()
+			resource.SetAnnotations(map[string]string{"example.com/config": rawJSON})
+			resource.SetFinalizers([]string{"example.com/finalizer"})
+			resource.Object["spec"] = map[string]interface{}{
+				"type": "synthetics_api_test", "jsonSpec": rawJSON, "id": "existing-resource",
+			}
+			resource.Object["status"] = map[string]interface{}{
+				"syncStatus": "OK", "id": "existing-resource", "state": "OK",
+			}
+			resource.Object["extra"] = rawJSON
+			original := resource.DeepCopy()
+			if !tt.limitManifest {
+				expected = original
+			}
+			cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+			cfg.IsScrubbingEnabled = tt.scrubbingEnabled
+			cfg.IsManifestCollectionEnabled = true
+			ctx := &processors.K8sProcessorContext{BaseProcessorContext: processors.BaseProcessorContext{
+				Cfg: cfg, Clock: clock.New(), ClusterID: "test-cluster-id", MsgGroupID: 1,
+				ManifestProducer: true, NodeType: orchestrator.K8sCR, Kind: tt.kind, APIVersion: tt.apiVersion,
+			}, APIClient: &apiserver.APIClient{}}
+			result, listed, processed := processors.NewProcessor(&CRHandlers{IsExplicitlyConfigured: tt.explicit}).Process(ctx, []runtime.Object{resource})
+			require.Equal(t, 1, listed)
+			require.Equal(t, 1, processed)
+			require.Len(t, result.ManifestMessages, 1)
+			message, ok := result.ManifestMessages[0].(*model.CollectorManifestCR)
+			require.True(t, ok)
+			require.Len(t, message.Manifest.Manifests, 1)
+			var manifest map[string]interface{}
+			require.NoError(t, yaml.Unmarshal(message.Manifest.Manifests[0].Content, &manifest))
+			assert.Equal(t, expected.Object, manifest)
+			assert.Equal(t, original, resource, "The informer resource must not change")
+		})
+	}
+}
+
 func createTestCustomResource(name, namespace string) *unstructured.Unstructured {
 	creationTime := metav1.NewTime(time.Date(2021, time.April, 16, 14, 30, 0, 0, time.UTC))
 

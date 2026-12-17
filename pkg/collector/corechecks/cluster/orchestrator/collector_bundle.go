@@ -245,7 +245,7 @@ func (cb *CollectorBundle) addCollectorFromConfig(collectorName string, isCRD bo
 
 			return
 		}
-		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion, cb.inventory)
+		collector, err = cb.collectorDiscovery.VerifyForCRDInventory(resource, groupVersion, cb.inventory, true)
 	} else {
 		collector, err = cb.collectorDiscovery.VerifyForInventory(resource, groupVersion, cb.inventory)
 	}
@@ -732,7 +732,7 @@ func (cb *CollectorBundle) collectorsForBuiltinCRD(builtinCustomResource builtin
 	crCollectors := make([]k8s.Collector, 0, 10)
 	crs := cb.collectorDiscovery.List(builtinCustomResource.group, version, builtinCustomResource.kind)
 	for _, c := range crs {
-		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion, cb.inventory)
+		collector, err := cb.collectorDiscovery.VerifyForCRDInventory(c.Kind, c.GroupVersion, cb.inventory, false)
 		if err != nil {
 			log.Infof("Unsupported built-in CR collector: %s/%s: %s", c.GroupVersion, c.Kind, err)
 			continue

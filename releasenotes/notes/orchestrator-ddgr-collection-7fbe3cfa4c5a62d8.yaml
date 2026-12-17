@@ -1,0 +1,11 @@
+---
+enhancements:
+  - |
+    The Kubernetes Explorer now automatically collects
+    ``datadoghq.com/v1alpha1`` ``DatadogGenericResource`` resources when the
+    CRD is present and out-of-the-box custom resource collection is enabled.
+    Automatically collected DDGR manifests contain Kubernetes identity,
+    timestamps and labels, plus ``spec.type`` and ``status.syncStatus``,
+    regardless of the manifest scrubbing setting. Explicit DDGR collection
+    through the orchestrator check's ``crd_collectors`` option retains its
+    existing manifest behavior and takes precedence over automatic collection.

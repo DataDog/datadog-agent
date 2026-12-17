@@ -44,6 +44,8 @@ type Resource struct {
 	ClusterScoped bool
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
 	NodeType pkgorchestratormodel.NodeType
+	// ExplicitlyConfigured marks a custom resource selected through crd_collectors.
+	ExplicitlyConfigured bool
 
 	// Watch is how the collector receives the resources.
 	Watch Watch
@@ -117,7 +119,9 @@ func (r Resource) LegacyProcessing(d Dependencies, version string) Processing {
 	if r.NewProcessor != nil {
 		return Processing{Processor: r.NewProcessor(d, version), IsMetadataProducer: !r.ManifestOnly}
 	}
-	return Processing{Processor: processors.NewHandlerListProcessor(k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource()))}
+	handlers := k8sProcessors.NewCRHandlers(d.Tagger, !r.IsCustomResource())
+	handlers.IsExplicitlyConfigured = r.ExplicitlyConfigured
+	return Processing{Processor: processors.NewHandlerListProcessor(handlers)}
 }
 
 // NewInformer returns the informer that watches a version of the resource.

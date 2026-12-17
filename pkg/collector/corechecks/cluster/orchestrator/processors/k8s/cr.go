@@ -22,7 +22,9 @@ type CRHandlers struct {
 	common.TypedHandlers[*unstructured.Unstructured]
 	// IsGenericResource is a flag to indicate if the resource is a generic resource.
 	IsGenericResource bool
-	tagger            tagger.Component
+	// IsExplicitlyConfigured preserves the manifest of a resource selected through crd_collectors.
+	IsExplicitlyConfigured bool
+	tagger                 tagger.Component
 }
 
 // NewCRHandlers creates the handlers of a custom resource, or of a generic resource without a payload envelope.
@@ -88,8 +90,35 @@ func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceM
 //
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) ScrubBeforeExtraction(ctx processors.ProcessorContext, resource interface{}) {
-	cr.TypedHandlers.ScrubBeforeExtraction(ctx, resource)
-	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
-		common.RedactSpec(resource, pctx.Cfg.Scrubber)
+	r := resource.(*unstructured.Unstructured)
+	if !cr.IsExplicitlyConfigured && r.GroupVersionKind().GroupKind().String() == "DatadogGenericResource.datadoghq.com" {
+		limitDatadogGenericResourceManifest(r)
 	}
+	cr.TypedHandlers.ScrubBeforeExtraction(ctx, r)
+	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
+		common.RedactSpec(r, pctx.Cfg.Scrubber)
+	}
+}
+
+// limitDatadogGenericResourceManifest keeps the fields used by Kubernetes Explorer
+// on the processor's copy. Automatic DDGR collection uses this list in every scrubbing mode.
+func limitDatadogGenericResourceManifest(r *unstructured.Unstructured) {
+	manifest := &unstructured.Unstructured{}
+	manifest.SetAPIVersion(r.GetAPIVersion())
+	manifest.SetKind(r.GetKind())
+	manifest.SetName(r.GetName())
+	manifest.SetNamespace(r.GetNamespace())
+	manifest.SetUID(r.GetUID())
+	manifest.SetResourceVersion(r.GetResourceVersion())
+	manifest.SetCreationTimestamp(r.GetCreationTimestamp())
+	manifest.SetDeletionTimestamp(r.GetDeletionTimestamp())
+	manifest.SetLabels(r.GetLabels())
+
+	if resourceType, found, _ := unstructured.NestedString(r.Object, "spec", "type"); found {
+		manifest.Object["spec"] = map[string]interface{}{"type": resourceType}
+	}
+	if syncStatus, found, _ := unstructured.NestedString(r.Object, "status", "syncStatus"); found {
+		manifest.Object["status"] = map[string]interface{}{"syncStatus": syncStatus}
+	}
+	r.Object = manifest.Object
 }

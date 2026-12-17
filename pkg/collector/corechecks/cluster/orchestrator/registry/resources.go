@@ -64,6 +64,7 @@ func resourceRegistry() []Resource {
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogpodautoscalerclusterprofiles", "v1alpha2", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadogagents", "v2alpha1", enabledBy(ootbEnabled)),
 		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoginstrumentations", "v1alpha1", enabledBy(ootbEnabled)),
+		resource(orchestrator.K8sCR, DatadogAPIGroup, "datadoggenericresources", "v1alpha1", enabledBy(ootbEnabled)),
 
 		// Argo resources
 		resource(orchestrator.K8sCR, ArgoAPIGroup, "rollouts", "v1alpha1", enabledBy(ootbEnabled)),
