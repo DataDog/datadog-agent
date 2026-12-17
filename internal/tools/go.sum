@@ -661,6 +661,7 @@ golang.org/x/net v0.65.0 h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=
 golang.org/x/net v0.65.0/go.mod h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=
 golang.org/x/perf v0.0.0-20250909190841-7e13e04d9366 h1:+rfw7kUB0H0jgi6JTMyLojBaX68yJMYNtLbpWUjM7Io=
 golang.org/x/perf v0.0.0-20250909190841-7e13e04d9366/go.mod h1:3MpH8xqRvNLmoV1gJHtbRAXaxfoy5PIOcjvlrOGwo5E=
+golang.org/x/perf v0.0.0-20261209194708-331cfee220ce/go.mod h1:k8NgyMHJc2hREchRCBnAvA5KjQ2eWA3Id+OWc8XgTbk=
 golang.org/x/sync v0.0.0-20190423024810-112230192c58/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
 golang.org/x/sync v0.0.0-20190911185100-cd5d95a43a6e/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
 golang.org/x/sync v0.0.0-20200625203802-6e8e738ad208/go.mod h1:RxMgew5VJxzue5/jJTE5uejpjVlOe/izrB70Jof72aM=
