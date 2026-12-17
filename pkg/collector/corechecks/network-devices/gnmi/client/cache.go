@@ -30,11 +30,34 @@ func newCache() *cache {
 	}
 }
 
-func (c *cache) set(path normalizedPath, entry CacheEntry) {
-	key := path.cacheKey()
-	id := path.id()
+// cacheWrite is one path/entry pair applied by applyBatch.
+type cacheWrite struct {
+	path  normalizedPath
+	entry CacheEntry
+}
+
+func (c *cache) deletePrefix(prefix normalizedPath) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.deletePrefixLocked(prefix)
+}
+
+// applyBatch applies deletes before writes under one lock, so readers never
+// observe a partially applied notification.
+func (c *cache) applyBatch(deletes []normalizedPath, writes []cacheWrite) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, prefix := range deletes {
+		c.deletePrefixLocked(prefix)
+	}
+	for _, write := range writes {
+		c.setLocked(write.path, write.entry)
+	}
+}
+
+func (c *cache) setLocked(path normalizedPath, entry CacheEntry) {
+	key := path.cacheKey()
+	id := path.id()
 	if previous, exists := c.entries[id]; exists {
 		delete(c.byLookup, previous.key.Identity())
 	}
@@ -42,9 +65,7 @@ func (c *cache) set(path normalizedPath, entry CacheEntry) {
 	c.byLookup[key.Identity()] = id
 }
 
-func (c *cache) deletePrefix(prefix normalizedPath) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *cache) deletePrefixLocked(prefix normalizedPath) {
 	// A linear scan keeps the initial implementation simple. If cache sizes make
 	// similar-path lookups expensive, add a secondary path index or trie while
 	// retaining normalizedPath as the canonical representation.
