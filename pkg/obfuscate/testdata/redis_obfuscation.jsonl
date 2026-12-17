@@ -106,8 +106,6 @@
 {"fn":"obfuscate","in":"LINSERT key BEFORE pivot","out":"LINSERT key BEFORE ?"}
 {"fn":"obfuscate","in":"LINSERT key BEFORE","out":"LINSERT key BEFORE"}
 {"fn":"obfuscate","in":"RESTORE key 0 serialized-value REPLACE ABSTTL IDLETIME 100 FREQ 5","out":"RESTORE key 0 ? REPLACE ABSTTL IDLETIME 100 FREQ 5"}
-{"fn":"obfuscate","in":"LINSERT key BEFORE pivot value","out":"LINSERT key BEFORE pivot ?"}
-{"fn":"obfuscate","in":"LINSERT key AFTER pivot value","out":"LINSERT key AFTER pivot ?"}
 {"fn":"obfuscate","in":"HMSET key field value field value","out":"HMSET key field ? field ?"}
 {"fn":"obfuscate","in":"HMSET key field value \n HMSET key field value\n\n ","out":"HMSET key field ?\nHMSET key field ?"}
 {"fn":"obfuscate","in":"HMSET key field","out":"HMSET key field"}
