@@ -213,6 +213,10 @@ This repo uses **Bzlmod** (MODULE.bazel). WORKSPACE is fully removed in Bazel 9 
   repository checks and does not report discrepancies exhaustively. Only `registryFileHashes` sections are safe
   to resolve manually in merge conflicts.
 
+After resolving `go.sum` merge conflicts, run `bazel run //:go_work_tidy -- -diff` to check the
+result against CI. The write mode can leave checksum entries out of order when only their
+ordering changed. Apply the ordering shown by `-diff` and run the check again.
+
 ## Module extensions
 
 Module extensions are the Bzlmod equivalent of WORKSPACE macros — they generate repos by reading tags from across the
