@@ -1,4 +1,7 @@
 #!/usr/bin/execlineb -P
 
 foreground { /initlog.sh "starting otel-agent" }
-otel-agent --config /etc/datadog-agent/otel-config.yaml
+# The config directory follows DD_COMMON_ROOT, see /common-root.sh
+backtick -n dd_conf_dir { /common-root.sh conf }
+importas -u dd_conf_dir dd_conf_dir
+otel-agent --config ${dd_conf_dir}/otel-config.yaml

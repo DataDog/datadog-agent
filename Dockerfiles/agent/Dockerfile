@@ -115,7 +115,7 @@ RUN if [ -n "$WITH_JMX_FIPS" ]; then java org.bouncycastle.util.DumpInfo; fi
 # S6 entrypoint, service definitions, healthcheck probe
 COPY s6-services /etc/services.d/
 COPY cont-init.d /etc/cont-init.d/
-COPY probe.sh par-probe.sh initlog.sh secrets-helper/readsecret.py secrets-helper/readsecret.sh secrets-helper/readsecret_multiple_providers.sh /
+COPY probe.sh par-probe.sh initlog.sh common-root.sh secrets-helper/readsecret.py secrets-helper/readsecret.sh secrets-helper/readsecret_multiple_providers.sh /
 
 # dd-procmgrd process definitions
 COPY --chmod=644 processes.d /opt/datadog-agent/processes.d/
@@ -188,17 +188,19 @@ RUN find /opt/datadog-agent/processes.d -type d -exec chmod 0755 {} +
 # - Create a dd-agent:root user and give it permissions on relevant folders
 # - Remove the /var/run -> /run symlink and create a legit /var/run folder
 # as some docker versions re-create /run from zero at container start
+# - Create /opt/datadog-agent/etc and /opt/datadog-agent/logs, where the Agent keeps its
+# configuration and logs when DD_COMMON_ROOT is set (see common-root.sh)
 RUN adduser --system --no-create-home --disabled-password --ingroup root dd-agent \
   && install -o dd-agent -g root -m 0440 /dev/null /opt/datadog-agent/.dd-agent-identity \
   && addgroup --system secret-manager \
   && usermod -a -G secret-manager dd-agent \
-  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /opt/datadog-agent/run \
+  && rm /var/run && mkdir -p /var/run/s6 /var/run/datadog /var/run/datadog-procmgrd /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
   && if [ -f /etc/datadog-agent/private-action-runner/script-config.yaml.example ]; then \
        cp -n /etc/datadog-agent/private-action-runner/script-config.yaml.example /etc/datadog-agent/private-action-runner/script-config.yaml; \
      fi \
-  && chown -R dd-agent:root /etc/datadog-agent/ /etc/s6/ /var/run/s6/ /var/log/datadog/ /var/run/datadog/ /var/run/datadog-procmgrd/ /opt/datadog-agent/run \
-  && chmod g+r,g+w,g+X -R /etc/datadog-agent/ /etc/s6/ /var/run/s6/ /var/log/datadog/ /var/run/datadog/ /var/run/datadog-procmgrd/ /opt/datadog-agent/run \
-  && chmod 755 /probe.sh /par-probe.sh /initlog.sh \
+  && chown -R dd-agent:root /etc/datadog-agent/ /etc/s6/ /var/run/s6/ /var/log/datadog/ /var/run/datadog/ /var/run/datadog-procmgrd/ /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
+  && chmod g+r,g+w,g+X -R /etc/datadog-agent/ /etc/s6/ /var/run/s6/ /var/log/datadog/ /var/run/datadog/ /var/run/datadog-procmgrd/ /opt/datadog-agent/run /opt/datadog-agent/etc /opt/datadog-agent/logs \
+  && chmod 755 /probe.sh /par-probe.sh /initlog.sh /common-root.sh \
   && chown root:secret-manager /readsecret.py /readsecret.sh /readsecret_multiple_providers.sh /opt/datadog-agent/embedded/bin/secret-generic-connector \
   && chmod 550 /readsecret.py /readsecret.sh /readsecret_multiple_providers.sh /opt/datadog-agent/embedded/bin/secret-generic-connector \
   # Keep the PAR config read-only, but group-readable so init containers can
@@ -261,6 +263,8 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=2 \
   CMD ["/probe.sh"]
 
 # Leave following directories RW to allow use of kubernetes readonlyrootfs flag
+# With DD_COMMON_ROOT set, /opt/datadog-agent/etc and /opt/datadog-agent/logs must be writable
+# too. They are not volumes, so that containers without DD_COMMON_ROOT get no extra volume.
 VOLUME ["/var/run/s6", "/opt/datadog-agent/run", "/var/log/datadog"]
 
 # Ensure the glibc doesn't try to call syscalls that may not be supported

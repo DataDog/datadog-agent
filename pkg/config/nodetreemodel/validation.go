@@ -94,6 +94,10 @@ var (
 		"DD_PM_INHERIT_ENV_PREFIXES": {},
 		"DD_PM_IPC_CERT_FILE_PATH":   {},
 		"DD_PM_SOCKET_PATH":          {},
+		// the dd-procmgrd service definitions and container entrypoints set it for the process definitions
+		"DD_CONF_DIR": {},
+		// this variable is read by pkg/util/defaultpaths, but not via the Config struct
+		"DD_COMMON_ROOT": {},
 		// this variable is read by the private action runner, but not via the Config struct
 		"DD_PRIVATE_ACTION_RUNNER_EXTRA_CONFIG_PATH": {},
 		// these variables are read by the secret-generic-connector secret backend, which the Agent runs as a

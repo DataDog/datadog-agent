@@ -1,4 +1,7 @@
 #!/usr/bin/execlineb -P
 
 foreground { /initlog.sh "starting process-agent" }
-process-agent --cfgpath=/etc/datadog-agent/datadog.yaml
+# The config directory follows DD_COMMON_ROOT, see /common-root.sh
+backtick -n dd_conf_dir { /common-root.sh conf }
+importas -u dd_conf_dir dd_conf_dir
+process-agent --cfgpath=${dd_conf_dir}/datadog.yaml

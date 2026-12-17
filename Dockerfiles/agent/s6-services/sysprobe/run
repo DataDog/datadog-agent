@@ -8,4 +8,7 @@ ifelse -n
         foreground { /bin/s6-svc -d /var/run/s6/services/sysprobe/ }
     }
     foreground { /initlog.sh "starting system-probe" }
-    /opt/datadog-agent/embedded/bin/system-probe run --config=/etc/datadog-agent/system-probe.yaml
+    # The config directory follows DD_COMMON_ROOT, see /common-root.sh
+    backtick -n dd_conf_dir { /common-root.sh conf }
+    importas -u dd_conf_dir dd_conf_dir
+    /opt/datadog-agent/embedded/bin/system-probe run --config=${dd_conf_dir}/system-probe.yaml

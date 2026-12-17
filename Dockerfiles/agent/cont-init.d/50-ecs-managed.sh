@@ -10,13 +10,16 @@ if [[ "${DD_ECS_DEPLOYMENT_MODE:-}" != "sidecar" ]]; then
   exit 0
 fi
 
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
+
 # Set a default config for ECS Managed Instances if found
-# Don't override /etc/datadog-agent/datadog.yaml if it exists
-if [[ ! -e /etc/datadog-agent/datadog.yaml ]]; then
-    ln -s datadog-ecs.yaml /etc/datadog-agent/datadog.yaml
+# Don't override $DD_CONF_DIR/datadog.yaml if it exists
+if [[ ! -e "$DD_CONF_DIR/datadog.yaml" ]]; then
+    ln -s datadog-ecs.yaml "$DD_CONF_DIR/datadog.yaml"
 fi
 
 # Remove all default checks
-find /etc/datadog-agent/conf.d -iname '*.yaml.default' -print0 | \
+find "$DD_CONF_DIR/conf.d" -iname '*.yaml.default' -print0 | \
     xargs -0 -r grep -LZ ad_identifiers | \
     xargs -0 -r rm -f

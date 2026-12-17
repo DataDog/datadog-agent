@@ -9,11 +9,13 @@ if [[ -z "${DOCKER_HOST}" && ! -S /var/run/docker.sock ]]; then
     exit 0
 fi
 
+# shellcheck source=/dev/null # /common-root.sh, installed by the Dockerfile
+. /common-root.sh
 
 # Set a config for vanilla Docker if no orchestrator was detected
 # by the 50-* scripts
-# Don't override /etc/datadog-agent/datadog.yaml if it exists
-if [[ ! -e /etc/datadog-agent/datadog.yaml ]]; then
-    ln -s  /etc/datadog-agent/datadog-docker.yaml \
-           /etc/datadog-agent/datadog.yaml
+# Don't override $DD_CONF_DIR/datadog.yaml if it exists
+if [[ ! -e "$DD_CONF_DIR/datadog.yaml" ]]; then
+    ln -s  "$DD_CONF_DIR/datadog-docker.yaml" \
+           "$DD_CONF_DIR/datadog.yaml"
 fi

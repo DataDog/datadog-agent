@@ -3,4 +3,7 @@
 foreground { /initlog.sh "starting trace-agent" }
 backtick -n TRACE_AGENT_PATH { which trace-agent }
 importas trace_agent_path TRACE_AGENT_PATH
-trace-loader /etc/datadog-agent/datadog.yaml "$trace_agent_path" --config=/etc/datadog-agent/datadog.yaml
+# The config directory follows DD_COMMON_ROOT, see /common-root.sh
+backtick -n dd_conf_dir { /common-root.sh conf }
+importas -u dd_conf_dir dd_conf_dir
+trace-loader ${dd_conf_dir}/datadog.yaml "$trace_agent_path" --config=${dd_conf_dir}/datadog.yaml

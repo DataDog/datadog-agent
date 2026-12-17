@@ -31,6 +31,11 @@ You can use custom scripts to:
 **Note:** environment variables exported in these scripts will not propagate to the agent.
 The supported way to pass envvars to the agent is to set container envvars.
 
+When `DD_COMMON_ROOT` is set, the configuration lives in `$DD_COMMON_ROOT/etc` and the logs in
+`$DD_COMMON_ROOT/logs` (`/opt/datadog-agent/etc` and `/opt/datadog-agent/logs` when it is empty),
+and `05-common-root.sh` copies the shipped `/etc/datadog-agent` there. Custom scripts can run
+`. /common-root.sh` and use `$DD_CONF_DIR` and `$DD_LOG_DIR` to work in either layout.
+
 ## Services
 
 The image starts the following services:
