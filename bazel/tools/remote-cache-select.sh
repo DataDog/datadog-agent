@@ -12,7 +12,7 @@
 #
 # CI selects its own endpoint in tools/bazel and never sources this logic.
 
-_buildbarn_host=buildbarn-frontend-datadog-agent.us1.ddbuild.io
+_buildbarn_host=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io
 # Repo root: this file lives at <root>/bazel/tools/remote-cache-select.sh.
 _repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || _repo_root=""
 
@@ -53,7 +53,7 @@ _probe_file() {
   uid=$(id -u 2>/dev/null || echo 0)
   d="${TMPDIR:-/tmp}/datadog-agent-$uid"
   mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null || :
-  echo "$d/remote-cache-probe"
+  echo "$d/remote-cache-probe-${_buildbarn_host}"
 }
 
 # Reachability probe with asymmetric caching. Any HTTPS response (incl. gRPC's
@@ -85,14 +85,16 @@ _remote_cache_eligible() {
     # No interactive Vault login inside containers: require a pre-provided token.
     if [ "$have_token" != true ]; then
       >&2 echo "💡 Bazel remote cache skipped: no Buildbarn token in this container. Log in on the host, mint a token, and inject it, e.g.:"
-      # shellcheck disable=SC2016
-      >&2 echo '    export VAULT_ADDR=https://vault.us1.ddbuild.io'
-      >&2 echo '    export BUILDBARN_ID_TOKEN="$('
-      >&2 echo '      vault read -address="$VAULT_ADDR" -field=token identity/oidc/token/buildbarn \'
-      >&2 echo '      || { vault login -address="$VAULT_ADDR" -method=oidc \'
-      >&2 echo '           && vault read -address="$VAULT_ADDR" -field=token identity/oidc/token/buildbarn; }'
-      >&2 echo '    )"'
-      >&2 echo "    docker exec -e BUILDBARN_ID_TOKEN -it <container> ..."
+      # shellcheck disable=SC2016,SC1003
+      {
+        >&2 echo '    export VAULT_ADDR=https://vault.us1.ddbuild.io'
+        >&2 echo '    export BUILDBARN_ID_TOKEN="$('
+        >&2 echo '      vault read -address="$VAULT_ADDR" -field=token identity/oidc/token/buildbarn \'
+        >&2 echo '      || { vault login -address="$VAULT_ADDR" -method=oidc \'
+        >&2 echo '           && vault read -address="$VAULT_ADDR" -field=token identity/oidc/token/buildbarn; }'
+        >&2 echo '    )"'
+        >&2 echo "    docker exec -e BUILDBARN_ID_TOKEN -it <container> ..."
+      }
       return 1
     fi
   elif [ "$have_token" != true ] && ! command -v vault >/dev/null 2>&1; then

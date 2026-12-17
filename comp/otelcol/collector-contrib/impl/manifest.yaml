@@ -37,7 +37,7 @@ extensions:
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/opampextension
     v0.163.0
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/datadogextension
-    v0.163.0
+    v0.163.1-0.20261014163159-9982b8e8a42e
 - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage
     v0.163.0
 processors:

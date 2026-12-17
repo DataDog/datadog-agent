@@ -20,7 +20,7 @@ common --@rules_python//python/config_settings:current_config=fail # must match 
 common --@rules_python//python/config_settings:experimental_python_import_all_repositories=false # avoid interferences
 common --@rules_python//python/config_settings:validate_test_main=enabled # must have runnable tests
 common --check_direct_dependencies=error # Escalate any bypassed `bazel_dep` to a resolution failure
-common --credential_helper=buildbarn-frontend-datadog-agent.us1.ddbuild.io=%workspace%/bazel/tools/credential-helper
+common --credential_helper=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io=%workspace%/bazel/tools/credential-helper
 common --credential_helper_cache_duration=355m # Refresh a little earlier than the Vault OIDC token TTL (6h)
 common --credential_helper_timeout=2m # Interactive Vault login might involve a browser and exceed the 10s default
 common --enable_platform_specific_config # Supported OS identifiers are linux, macos, windows, freebsd, and openbsd
@@ -84,7 +84,7 @@ common:macos --strategy=sandboxed
 
 # Windows config -------------------------------------------------------------------------------------------------------
 # Override the common credential helper with the Windows launcher.
-common:windows --credential_helper=buildbarn-frontend-datadog-agent.us1.ddbuild.io=%workspace%/bazel/tools/credential-helper.bat
+common:windows --credential_helper=buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io=%workspace%/bazel/tools/credential-helper.bat
 common:windows --strategy=standalone # Valid values are: [dynamic_worker, standalone, dynamic, remote, worker, local]
 # rules_python 1.9.0 transitions enable_runfiles to `true` for every py_ target on Windows. Pre-setting it here makes
 # that transition a no-op, so Bazel deduplicates python_win and avoids 2 concurrent MSBuild racing on shared resources.
@@ -102,7 +102,8 @@ common:windows --shell_executable=C:/tools/msys64/usr/bin/bash.exe
 
 # Remote cache config --------------------------------------------------------------------------------------------------
 # All platforms use the same TLS frontend endpoint.
-common:cache:frontend --remote_cache=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
+common:cache:frontend --remote_cache=grpcs://buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io:443
+common:cache:frontend --experimental_remote_cache_chunking
 
 # Compatibility alias for existing callers; this now bypasses edge-cache.
 common:cache:edge --config=cache:frontend
@@ -110,6 +111,8 @@ common:cache:edge --config=cache:frontend
 # Developer cache config, kept as `--config=cache` for backward compatibility
 common:cache --config=cache:frontend
 common:cache --noremote_upload_local_results
+# zstd over ByteStream, ~2.5-4.7x fewer bytes downloaded; CI excluded (frontend CPU)
+common:cache --remote_cache_compression
 
 # Remote execution config: run Linux x86_64 actions on the Buildbarn agent pool, from any host (e.g. macOS).
 # Target selection is not affected: actions that do not support the Linux x86_64 execution platform fail instead of
@@ -123,7 +126,7 @@ build:rbe --platforms=//bazel/platforms:linux_x86_64
 build:rbe --remote_default_exec_properties=ISA=x86-64
 build:rbe --remote_default_exec_properties=OSFamily=Linux
 build:rbe --remote_download_minimal
-build:rbe --remote_executor=grpcs://buildbarn-frontend-datadog-agent.us1.ddbuild.io:443
+build:rbe --remote_executor=grpcs://buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io:443
 build:rbe --remote_timeout=900
 
 # Explicit local-only config: disable the remote cache while keeping the

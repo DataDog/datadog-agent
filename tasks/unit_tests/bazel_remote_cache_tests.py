@@ -9,6 +9,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent.parent
 SELECT_SH = REPO_ROOT / "bazel" / "tools" / "remote-cache-select.sh"
+BUILDBARN_HOST = "buildbarn-frontend-datadog-agent-cdc.us1.ddbuild.io"
 BASH = shutil.which("bash") or "/bin/bash"
 _COREUTILS = ("id", "mkdir", "chmod", "stat", "date", "cat", "grep")
 
@@ -40,7 +41,7 @@ class TestRemoteCacheSelect(unittest.TestCase):
     """
 
     def _probe_path(self, tmpdir: Path) -> Path:
-        return tmpdir / f"datadog-agent-{os.getuid()}" / "remote-cache-probe"
+        return tmpdir / f"datadog-agent-{os.getuid()}" / f"remote-cache-probe-{BUILDBARN_HOST}"
 
     def _run(
         self,
