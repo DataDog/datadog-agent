@@ -45,6 +45,8 @@ Profiles support `extends` for shared metadata and topology fragments (for examp
 
 Implementation: `cmd/agent/subcommands/gnmi/`.
 
+User-facing guide: `doc/how-to/test/gnmi-troubleshooting.md`.
+
 | Command | Purpose |
 |---------|---------|
 | `agent gnmi subscribe` | Live stream; print cached path values |
