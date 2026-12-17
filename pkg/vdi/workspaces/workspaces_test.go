@@ -426,21 +426,71 @@ func TestIncreasingRecordIDsWinOverBackwardClock(t *testing.T) {
 	require.Empty(t, applyAll(t, tracker, records...))
 }
 
+func TestLogonAfterBackwardClockOnReusedSessionID(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start time.Duration
+	}{
+		{"after logoff time", 20 * time.Second},
+		{"before logoff time", 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := fixtures(t)
+			oldStart, oldEnd := records[0], records[3]
+			oldStart.OccurredAt = fixtureBoot.Add(30 * time.Second).UnixMilli()
+			oldEnd.RecordID = 2
+			oldEnd.OccurredAt = fixtureBoot.Add(10 * time.Second).UnixMilli()
+			tracker := newTracker(t, "", fixtureBoot)
+			old := applyAll(t, tracker, oldStart, oldEnd)
+			require.Len(t, old, 2)
+			require.Equal(t, "session.ended", old[1].EventType)
+			tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+			for i := range records {
+				records[i].RecordID += 2
+				records[i].OccurredAt = fixtureBoot.Add(tc.start + time.Duration(i)*time.Second).UnixMilli()
+			}
+			started := applyAll(t, tracker, records[0])
+			require.Len(t, started, 1, "a new logon must survive the clock change")
+			require.Equal(t, "session.started", started[0].EventType)
+			require.NotEqual(t, old[0].SessionUID, started[0].SessionUID)
+			transitions := applyAll(t, tracker, records[1:]...)
+			require.Len(t, transitions, 3)
+			require.Equal(t, lifecycleevents.ActionDisconnected, transitions[0].Action)
+			require.Equal(t, lifecycleevents.ActionReconnected, transitions[1].Action)
+			require.Equal(t, "session.ended", transitions[2].EventType)
+			for _, event := range transitions {
+				require.Equal(t, started[0].SessionUID, event.SessionUID)
+			}
+			tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+			require.Empty(t, applyAll(t, tracker, oldStart, oldEnd))
+			require.Empty(t, applyAll(t, tracker, records...))
+		})
+	}
+}
+
 func TestEventLogResetChangesStreamIdentity(t *testing.T) {
 	records := fixtures(t)[:2]
 	tracker := newTracker(t, "", fixtureBoot)
 	first := applyAll(t, tracker, records...)
 	require.Len(t, first, 2)
 	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	id, occurredAt := tracker.LastRecord()
+	require.Equal(t, records[1].RecordID, id)
+	require.Equal(t, records[1].OccurredAt, occurredAt)
 	tracker.MarkGap()
 	require.Empty(t, applyAll(t, tracker, records...), "ordinary replay must deduplicate")
 
 	tracker.ResetStream()
 	cached := snapshot(t, tracker)
-	require.Zero(t, tracker.LastRecord())
+	id, occurredAt = tracker.LastRecord()
+	require.Zero(t, id)
+	require.Zero(t, occurredAt)
 	require.Empty(t, tracker.state.Open)
 	second := applyAll(t, tracker, records...)
 	require.Len(t, second, 2)
+	id, occurredAt = tracker.LastRecord()
+	require.Equal(t, records[1].RecordID, id)
+	require.Equal(t, records[1].OccurredAt, occurredAt)
 	require.NotEqual(t, first[0].SessionUID, second[0].SessionUID)
 	require.Equal(t, second[0].SessionUID, second[1].SessionUID)
 	for i := range first {

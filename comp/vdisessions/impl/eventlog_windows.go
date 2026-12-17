@@ -12,6 +12,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -41,13 +42,14 @@ func (cacheBookmark) Load() (string, error) {
 type resumeBookmark struct {
 	evtapi.API
 	cacheBookmark
-	lastRecord func() uint64
+	lastRecord func() (uint64, int64)
 	onFailure  func()
 }
 
 func (b resumeBookmark) Load() (string, error) {
 	data, err := b.cacheBookmark.Load()
-	if err != nil || (data == "" && (b.lastRecord() != 0 || persistentcache.Exists(bookmarkKey))) {
+	lastRecord, _ := b.lastRecord()
+	if err != nil || (data == "" && (lastRecord != 0 || persistentcache.Exists(bookmarkKey))) {
 		b.onFailure()
 	}
 	return data, err
@@ -94,11 +96,11 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 			}
 			sub := evtsubscribe.NewPullSubscription(channel, query, options...)
 			err := readEvents(ctx, api, sub, bookmark, visit, func() error {
-				lastRecord := progress.lastRecord()
+				lastRecord, occurredAt := progress.lastRecord()
 				if !resumeAtOldest || lastRecord == 0 {
 					return nil
 				}
-				reset, err := logIDsRewound(api, channel, lastRecord)
+				reset, err := logStreamReset(api, channel, lastRecord, occurredAt)
 				if err != nil {
 					return err
 				}
@@ -123,33 +125,75 @@ func eventLogSource(api evtapi.API, channel, query string) observationSource {
 	}
 }
 
-// A low replayed ID is not a reset. Check the newest record in the unfiltered channel.
-func logIDsRewound(api evtapi.API, channel string, lastRecord uint64) (bool, error) {
-	result, err := api.EvtQuery(0, channel, "*", evtapi.EvtQueryChannelPath|evtapi.EvtQueryReverseDirection)
+// Confirm a reset only from a retained record; an empty channel may keep its numbering.
+func logStreamReset(api evtapi.API, channel string, lastRecord uint64, lastTime int64) (bool, error) {
+	record, err := queryLogRecord(api, channel, "*", evtapi.EvtQueryReverseDirection)
+	if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+		return false, err
+	}
 	if err != nil {
 		return false, err
 	}
-	defer api.EvtClose(windows.Handle(result))
-	var handles [1]evtapi.EventRecordHandle
-	records, err := api.EvtNext(result, handles[:], 1, 1000)
-	if errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
+	if record.ID < lastRecord {
 		return true, nil
 	}
+	if lastTime == 0 {
+		return false, nil
+	}
+	if record.ID > lastRecord {
+		query := fmt.Sprintf("*[System[EventRecordID >= %d]]", lastRecord)
+		record, err = queryLogRecord(api, channel, query, evtapi.EvtQueryForwardDirection)
+		if err != nil {
+			return false, err
+		}
+		if record.ID > lastRecord {
+			return false, nil // The watermark may have aged out without a reset.
+		}
+		if record.ID < lastRecord {
+			return false, errors.New("Event Log query returned a record below the watermark")
+		}
+	}
+	occurred, err := time.Parse(time.RFC3339Nano, record.Time.Value)
+	if err != nil || occurred.UnixMilli() <= 0 {
+		return false, errors.New("could not read Event Log watermark record time")
+	}
+	return occurred.UnixMilli() != lastTime, nil
+}
+
+type logRecordPosition struct {
+	ID   uint64 `xml:"System>EventRecordID"`
+	Time struct {
+		Value string `xml:"SystemTime,attr"`
+	} `xml:"System>TimeCreated"`
+}
+
+func queryLogRecord(api evtapi.API, channel, query string, direction uint) (logRecordPosition, error) {
+	// EvtQuery handles must be used and closed on the creating OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result, err := api.EvtQuery(0, channel, query, evtapi.EvtQueryChannelPath|direction)
 	if err != nil {
-		return false, err
+		return logRecordPosition{}, err
+	}
+	defer evtapi.EvtCloseResultSet(api, result)
+	var handles [1]evtapi.EventRecordHandle
+	records, err := api.EvtNext(result, handles[:], 1, 1000)
+	if err != nil {
+		return logRecordPosition{}, err
+	}
+	if len(records) == 0 {
+		return logRecordPosition{}, windows.ERROR_NO_MORE_ITEMS
 	}
 	defer evtapi.EvtCloseRecord(api, records[0])
 	raw, err := api.EvtRenderEventXml(records[0])
 	if err != nil {
-		return false, err
+		return logRecordPosition{}, err
 	}
-	var latest struct {
-		ID uint64 `xml:"System>EventRecordID"`
+	var record logRecordPosition
+	if err := xml.Unmarshal([]byte(windows.UTF16ToString(raw)), &record); err != nil || record.ID == 0 {
+		return logRecordPosition{}, errors.New("could not read Event Log record ID")
 	}
-	if err := xml.Unmarshal([]byte(windows.UTF16ToString(raw)), &latest); err != nil || latest.ID == 0 {
-		return false, errors.New("could not read newest Event Log record ID")
-	}
-	return latest.ID < lastRecord, nil
+	return record, nil
 }
 
 func readEvents(ctx context.Context, api evtapi.API, sub evtsubscribe.PullSubscription, bookmark evtbookmark.Manager, visit func([]byte) error, onStart func() error, onSuccess func()) error {

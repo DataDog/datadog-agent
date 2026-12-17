@@ -32,8 +32,10 @@ func (t *Tracker) MarkGap() {
 	}
 }
 
-// LastRecord returns the watermark for the current Event Log stream.
-func (t *Tracker) LastRecord() uint64 { return t.state.LastRecord }
+// LastRecord returns the watermark ID and occurrence time for the current Event Log stream.
+func (t *Tracker) LastRecord() (uint64, int64) {
+	return t.state.LastRecord, t.state.LastRecordTime
+}
 
 // ResetStream rotates identity after a confirmed Event Log reset without inferring any logoff.
 func (t *Tracker) ResetStream() {
@@ -81,10 +83,19 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if o.OccurredAt < t.state.BootTimes[0] && (!open || o.Kind == Logon) {
 		return lifecycleevents.Event{}, false
 	}
-	t.state.LastRecord = o.RecordID
-	closed, ended := t.state.Closed[id]
-	if (o.Kind == Logon && open && o.OccurredAt < s.LastTime) || (!open && ended && o.OccurredAt <= closed.LastTime) {
+	t.state.LastRecord, t.state.LastRecordTime = o.RecordID, o.OccurredAt
+	if o.Kind == Logon && open && o.OccurredAt < s.LastTime {
 		return lifecycleevents.Event{}, false
+	}
+	if closed, ended := t.state.Closed[id]; !open && ended {
+		if o.Kind == Logon && closed.EndClockRewound {
+			// A new logon can still have an earlier timestamp after a clock change.
+			if closed.StartedAt != nil && o.OccurredAt == *closed.StartedAt {
+				return lifecycleevents.Event{}, false
+			}
+		} else if o.OccurredAt <= closed.LastTime {
+			return lifecycleevents.Event{}, false
+		}
 	}
 
 	var eventType, action, key string
@@ -127,6 +138,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 				UserDomain: o.Account.Domain,
 			}
 		}
+		s.EndClockRewound = o.OccurredAt < s.LastTime
 		fields.EndedAt = &o.OccurredAt
 		fields.EndSource = "eventlog"
 		eventType, action = "session.ended", lifecycleevents.ActionSignedOut

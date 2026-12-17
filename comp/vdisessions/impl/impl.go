@@ -48,7 +48,7 @@ type Provides struct {
 }
 
 type streamProgress struct {
-	lastRecord func() uint64
+	lastRecord func() (uint64, int64)
 	reset      func() error
 }
 

@@ -23,23 +23,25 @@ const (
 var errInvalidCheckpoint = errors.New("invalid WorkSpaces lifecycle checkpoint")
 
 type checkpoint struct {
-	Incarnation string              `json:"incarnation"`
-	BootTimes   []int64             `json:"boot_times"`
-	LastRecord  uint64              `json:"last_record"`
-	Open        map[uint32]lifetime `json:"open"`
-	Closed      map[uint32]lifetime `json:"closed"`
-	Seen        []string            `json:"seen"`
+	Incarnation    string              `json:"incarnation"`
+	BootTimes      []int64             `json:"boot_times"`
+	LastRecord     uint64              `json:"last_record"`
+	LastRecordTime int64               `json:"last_record_time,omitempty"`
+	Open           map[uint32]lifetime `json:"open"`
+	Closed         map[uint32]lifetime `json:"closed"`
+	Seen           []string            `json:"seen"`
 }
 
 type lifetime struct {
-	UID        string `json:"uid"`
-	StartedAt  *int64 `json:"started_at,omitempty"`
-	LastTime   int64  `json:"last_time"`
-	Record     uint64 `json:"record"`
-	State      string `json:"state,omitempty"`
-	Partial    bool   `json:"partial,omitempty"`
-	UserName   string `json:"user_name,omitempty"`
-	UserDomain string `json:"user_domain,omitempty"`
+	UID             string `json:"uid"`
+	StartedAt       *int64 `json:"started_at,omitempty"`
+	LastTime        int64  `json:"last_time"`
+	EndClockRewound bool   `json:"end_clock_rewound,omitempty"`
+	Record          uint64 `json:"record"`
+	State           string `json:"state,omitempty"`
+	Partial         bool   `json:"partial,omitempty"`
+	UserName        string `json:"user_name,omitempty"`
+	UserDomain      string `json:"user_domain,omitempty"`
 }
 
 // Restore restores a checkpoint, or creates an identity for an empty cache.
