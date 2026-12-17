@@ -17,8 +17,8 @@ import (
 )
 
 // TestGetHostnameOfflineInBubble guards the offline metadata endpoint: the
-// hostname request must fail before dialing. reset() in gce_test.go restores
-// the init's URL; the fetcher reset guards against tests that ran before.
+// hostname request must fail before dialing. Fixture tests restore the URL
+// via t.Cleanup; the fetcher reset guards against tests that ran before.
 func TestGetHostnameOfflineInBubble(t *testing.T) {
 	hostnameFetcher.Reset()
 

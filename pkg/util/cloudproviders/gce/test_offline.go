@@ -16,5 +16,4 @@ const offlineMetadataURL = "offlinetest://169.254.169.254/computeMetadata/v1"
 // resolution. gce's own tests override metadataURL with local fixtures.
 func init() {
 	metadataURL = offlineMetadataURL
-	metadataURLDefault = offlineMetadataURL
 }
