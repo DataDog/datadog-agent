@@ -176,6 +176,10 @@ func (c *Check) SampleSession() error {
 AND status = 'ACTIVE'`)
 	}
 
+	if !activeSessionHistory && c.hostingType == selfManaged && !c.config.QuerySamples.ForceDirectQuery {
+		activityQuery = activityQueryWithProcedureContext(activityQuery, c.multitenant)
+	}
+
 	var err error
 	if activeSessionHistory {
 		err = selectWrapper(c, &sessionSamples, activityQuery, maxSQLTextLength, c.lastSampleID)
@@ -194,6 +198,7 @@ AND status = 'ACTIVE'`)
 		return fmt.Errorf("failed to collect session sampling activity: %w \n%s", err, activityQuery)
 	}
 
+	procedureMetadata := c.collectProcedureMetadata(sessionSamples)
 	o := c.LazyInitObfuscator()
 	var payloadSent bool
 	var blockerFallbackErrLogged bool
@@ -207,6 +212,19 @@ AND status = 'ACTIVE'`)
 		sessionRow.Now = sample.Now
 		sessionRow.UtcMs = sample.UtcMs
 
+		sessionRow.ConID = sample.ConID
+		sessionRow.SQLExecID = sample.SQLExecID
+		sessionRow.PLSQLEntryObjectID = sample.PLSQLEntryObjectID
+		sessionRow.PLSQLEntrySubprogramID = sample.PLSQLEntrySubprogramID
+		sessionRow.PLSQLObjectID = sample.PLSQLObjectID
+		sessionRow.PLSQLSubprogramID = sample.PLSQLSubprogramID
+		sessionRow.FixedTableSequence = sample.FixedTableSequence
+		sessionRow.SQLProgramID = sample.SQLProgramID
+		sessionRow.SQLProgramLine = sample.SQLProgramLine
+		if metadata, ok := procedureMetadata[procedureKeyForSample(sample)]; ok {
+			sessionRow.ProcedureName = metadata.Name
+			sessionRow.ProcedureSignature = metadata.Signature
+		}
 		sessionRow.SessionID = sample.SessionID
 		sessionRow.SessionSerial = sample.SessionSerial
 		if sample.User.Valid {
@@ -252,10 +270,11 @@ AND status = 'ACTIVE'`)
 			log.Errorf("%s error getting SQL row %s", c.logPrompt, err)
 		}
 
+		plsqlOnly := sqlCurrentSQL.SQLID == "" && sample.PLSQLEntryObjectID != nil && *sample.PLSQLEntryObjectID != 0
 		var sqlPrevSQL OracleSQLRow
 		if sqlCurrentSQL.SQLID != "" {
 			sessionRow.OracleSQLRow = sqlCurrentSQL
-		} else {
+		} else if !plsqlOnly {
 			sqlPrevSQL, err = c.getSQLRow(sample.PrevSQLID, sample.PrevForceMatchingSignature, sample.PrevSQLPlanHashValue, sample.PrevSQLExecStart)
 			if err != nil {
 				log.Errorf("%s error getting SQL row %s", c.logPrompt, err)
@@ -266,6 +285,11 @@ AND status = 'ACTIVE'`)
 			}
 		}
 		sessionRow.PreviousSQL = previousSQL
+		if previousSQL {
+			sessionRow.SQLExecID = sample.PrevSQLExecID
+			sessionRow.SQLProgramID = nil
+			sessionRow.SQLProgramLine = nil
+		}
 
 		if sample.Module.Valid {
 			sessionRow.Module = sample.Module.String
@@ -326,7 +350,14 @@ AND status = 'ACTIVE'`)
 		statement := ""
 		obfuscate := true
 		var hasRealSQLText bool
-		if sample.Statement.Valid && sample.Statement.String != "" && !previousSQL {
+		if plsqlOnly {
+			// A completed previous statement must not absorb time spent executing PL/SQL.
+			statement = "PL/SQL execution"
+			obfuscate = false
+			sessionRow.SQLExecID = nil
+			sessionRow.SQLProgramID = nil
+			sessionRow.SQLProgramLine = nil
+		} else if sample.Statement.Valid && sample.Statement.String != "" && !previousSQL {
 			// If we captured the statement, we are assigning the value
 			statement = sample.Statement.String
 			hasRealSQLText = true
@@ -387,6 +418,10 @@ AND status = 'ACTIVE'`)
 		} else {
 			sessionRow.Statement = statement
 			sessionRow.QuerySignature = common.GetQuerySignature(statement)
+		}
+
+		if plsqlOnly && sessionRow.ProcedureSignature != "" {
+			sessionRow.QuerySignature = sessionRow.ProcedureSignature
 		}
 
 		if sample.PdbName.Valid {
