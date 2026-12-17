@@ -15,6 +15,8 @@
     "gitIgnoredAuthors": ["200755185+dd-octo-sts[bot]@users.noreply.github.com"],
     "platformCommit": "enabled",
     "postUpdateOptions": ["gomodUpdateImportPaths"],
+    "baseBranchPatterns": ["$default", "7.86.x", "7.87.x"],
+    "osvVulnerabilityAlerts": true,
     "packageRules": [
       {
         "matchDepNames": ["*"],
@@ -268,6 +270,11 @@
       {
         "matchDepNames": ["WixToolset.Dtf.WindowsInstaller"],
         "allowedVersions": "(,6.0.0)"
+      },
+      {
+        "description": "Release branches: normal updates wait for approval; security fixes do not.",
+        "matchBaseBranches": ["/^7\\.\\d+\\.x$/i"],
+        "dependencyDashboardApproval": true
       }
     ],
     "customManagers" : [
