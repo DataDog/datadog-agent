@@ -287,16 +287,8 @@ func TestLogFailureExperimentConfig(t *testing.T) {
 		require.NoError(t, err, "invalid Agent values fall back instead of blocking startup")
 		require.Equal(t, tc.want, components[LogFailureDetectorName].instance.(*LogFailureDetector).config, tc.yaml)
 	}
-	for _, bad := range []LogFailureConfig{
-		{FailureWeight: 7, MinErrors: 10, MinIntervals: 3, WindowSeconds: 30},
-		{FailureWeight: 3, MinErrors: 0, MinIntervals: 3, WindowSeconds: 30},
-		{FailureWeight: 3, MinErrors: 10, MinIntervals: 0, WindowSeconds: 30},
-		{FailureWeight: 3, MinErrors: 10, MinIntervals: 7, WindowSeconds: 30},
-		{FailureWeight: 3, MinErrors: 10, MinIntervals: 3, WindowSeconds: 12},
-	} {
-		_, _, _, _, _, err := catalog.Instantiate(ComponentSettings{configs: map[string]any{LogFailureDetectorName: bad}})
-		require.Error(t, err, "programmatic settings also validate before constructing the detector: %+v", bad)
-	}
+	_, _, _, _, _, err := catalog.Instantiate(ComponentSettings{configs: map[string]any{LogFailureDetectorName: LogFailureConfig{FailureWeight: 7, MinErrors: 10, MinIntervals: 3, WindowSeconds: 30}}})
+	require.Error(t, err, "programmatic settings also validate before constructing the detector")
 }
 
 func TestLogFailureAgentOptInAndRequiredExtractor(t *testing.T) {

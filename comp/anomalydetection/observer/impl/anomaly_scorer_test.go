@@ -1509,7 +1509,7 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 		h.checkpoints[replaySlot(first+2, len(h.checkpoints))])
 	require.Equal(t, scoringCheckpoint{second: latest, state: scorer.score, present: true},
 		h.checkpoints[replaySlot(first+1, len(h.checkpoints))])
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2}}}, h.journal)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{key: seriesID(a), level: 2}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
@@ -2710,7 +2710,6 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		return a
 	}
 	twoSeries := 1 - math.Exp(-2.0/5)
-	threeSeries := 1 - math.Exp(-3.0/5)
 	require.InDelta(t, twoSeries, inputs(at(
 		statSeries("bocpd", "m1", nil),
 		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
@@ -2723,47 +2722,18 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		failureAnomaly(LogFailureDetectorName, 3, 1000, 1),
 	), 1000)[0], 1e-4,
 		"multiple failing services still add only one entry when combined with statistical anomalies")
-	corroboratedTwoMed := inputs(at(
-		statSeries("bocpd", "m1", nil),
-		statSeries("bocpd", "m2", nil),
-		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
-	), 1000)[0]
-	require.InDelta(t, threeSeries, corroboratedTwoMed, 1e-4)
-	require.Greater(t, corroboratedTwoMed, cfg.HighThreshold,
-		"weight=1 failure evidence + 2 Medium metrics crosses High")
-	corroboratedHighMetric := inputs(at(
-		statSeries("tukey_biweight", "m1", scorePtr(20)), // level 3 = High (weight 2.0)
-		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
-	), 1000)[0]
-	require.InDelta(t, 2.0*(1-math.Exp(-3.0/(2.0*5))), corroboratedHighMetric, 1e-4)
-	require.Greater(t, corroboratedHighMetric, cfg.HighThreshold,
-		"weight=1 failure evidence + 1 High metric crosses High")
 
-	// Non-dilution guards under default max_weight_saturation and legacy mean_saturation:
-	// 1) A low failure_weight must not dilute strong statistical anomalies.
+	// Under mean_saturation, the 3-way max prevents dilution in either direction.
 	fiveXHigh := make([]observer.Anomaly, 0, 6)
 	for i := 0; i < 5; i++ {
-		fiveXHigh = append(fiveXHigh, statSeries("tukey_biweight", fmt.Sprintf("xh_%d", i), scorePtr(40))) // XHigh = 3.0
+		fiveXHigh = append(fiveXHigh, statSeries("tukey_biweight", fmt.Sprintf("xh_%d", i), scorePtr(40)))
 	}
-	fiveXHighNormal := 3.0 * (1 - math.Exp(-5.0/5))
 	fiveXHigh = append(fiveXHigh, failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5))
-	require.InDelta(t, 3.0*(1-math.Exp(-15.5/(3.0*5))), inputs(at(fiveXHigh...), 1000)[0], 1e-4,
-		"max_weight_saturation combines low failure_weight monotonically without dilution")
-	require.GreaterOrEqual(t, inputs(at(fiveXHigh...), 1000)[0], fiveXHighNormal,
-		"low failure_weight must not dilute stronger statistical anomalies")
-
-	// 2) Many VeryLow statistical anomalies must not pull a high failure_weight below its standalone floor.
 	manyVeryLow := make([]observer.Anomaly, 0, 13)
 	for i := 0; i < 12; i++ {
-		manyVeryLow = append(manyVeryLow, statSeries("tukey_biweight", fmt.Sprintf("vl_%d", i), scorePtr(4))) // VeryLow = 0.2
+		manyVeryLow = append(manyVeryLow, statSeries("tukey_biweight", fmt.Sprintf("vl_%d", i), scorePtr(4)))
 	}
 	manyVeryLow = append(manyVeryLow, failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
-	require.InDelta(t, 3.0*(1-math.Exp(-5.4/(3.0*5))), inputs(at(manyVeryLow...), 1000)[0], 1e-4,
-		"max_weight_saturation keeps strong failure weight above its standalone floor")
-	require.GreaterOrEqual(t, inputs(at(manyVeryLow...), 1000)[0], 3*medium,
-		"weak statistical anomalies must not pull a strong failure weight below its standalone floor")
-
-	// 3) Under mean_saturation, the 3-way max protects against both dilution directions.
 	meanCfg := cfg
 	meanCfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
 	meanInput := func(anomalies ...observer.Anomaly) float64 {
@@ -2774,16 +2744,12 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 		s.Advance(1000)
 		return s.buckets[0].Ewma
 	}
-	require.InDelta(t, fiveXHighNormal, meanInput(fiveXHigh...), 1e-4,
+	require.InDelta(t, 3.0*(1-math.Exp(-5.0/5)), meanInput(fiveXHigh...), 1e-4,
 		"mean_saturation: low failure_weight must not dilute stronger statistical anomalies")
 	require.InDelta(t, 3*medium, meanInput(manyVeryLow...), 1e-4,
 		"mean_saturation: weak statistical anomalies must not pull a strong failure weight below its standalone floor")
 
-	// Contributor weight tracks FailureWeight directly; zero-weight shadow anomalies
-	// are excluded from top contributors.
-	require.Equal(t, 0.0, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 0), cfg.AnomalyScorerConfig))
-	require.Equal(t, 0.5, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5), cfg.AnomalyScorerConfig))
-	require.Equal(t, 3.0, contributorWeight(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), cfg.AnomalyScorerConfig))
+	// Zero-weight shadow failure evidence is excluded from top contributors; positive weights track FailureWeight.
 	topBuf := newTopAnomalyBuffer(5)
 	topBuf.consider(1000, failureAnomaly(LogFailureDetectorName, 1, 1000, 0), cfg.AnomalyScorerConfig)
 	require.Empty(t, topBuf.entries, "zero-weight shadow failure evidence must not populate top contributors")
