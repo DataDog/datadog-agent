@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -54,6 +55,43 @@ var (
 	cardinalityPrefix = []byte("card:")
 )
 
+const (
+	inputLogBurst    = 100
+	inputLogInterval = 10 * time.Second
+)
+
+// inputLogLimiter bounds the logs triggered by message contents: a client can produce
+// many invalid messages or fields per packet, faster than the logger can write them.
+type inputLogLimiter struct {
+	limit  *log.Limit
+	notice sync.Once
+	quiet  bool
+}
+
+// newInputLogLimiter returns a limiter; quiet sends its own notice to the Debug level.
+func newInputLogLimiter(quiet bool) *inputLogLimiter {
+	return &inputLogLimiter{
+		limit: log.NewLogLimit(inputLogBurst, inputLogInterval),
+		quiet: quiet,
+	}
+}
+
+// shouldLog reports whether a message-triggered log may be emitted.
+func (l *inputLogLimiter) shouldLog() bool {
+	if l.limit.ShouldLog() {
+		return true
+	}
+	l.notice.Do(func() {
+		const msg = "Dogstatsd: too many invalid messages, further parsing errors are logged at most once every %s"
+		if l.quiet {
+			log.Debugf(msg, inputLogInterval)
+		} else {
+			log.Warnf(msg, inputLogInterval)
+		}
+	})
+	return false
+}
+
 // parser parses dogstatsd messages
 // not safe for concurent use
 type parser struct {
@@ -70,9 +108,12 @@ type parser struct {
 
 	// Generic Metric Provider
 	provider provider.Provider
+
+	// logLimit is shared with the server and the other workers' parsers.
+	logLimit *inputLogLimiter
 }
 
-func newParser(cfg model.Reader, float64List *float64ListPool, workerNum int, wmeta option.Option[workloadmeta.Component], stringInternerTelemetry *stringInternerTelemetry) *parser {
+func newParser(cfg model.Reader, float64List *float64ListPool, workerNum int, wmeta option.Option[workloadmeta.Component], stringInternerTelemetry *stringInternerTelemetry, logLimit *inputLogLimiter) *parser {
 	stringInternerCacheSize := cfg.GetInt("dogstatsd_string_interner_size")
 	readTimestamps := cfg.GetBool("dogstatsd_no_aggregation_pipeline")
 
@@ -82,6 +123,7 @@ func newParser(cfg model.Reader, float64List *float64ListPool, workerNum int, wm
 		float64List:      float64List,
 		dsdOriginEnabled: cfg.GetBool("dogstatsd_origin_detection_client"),
 		provider:         provider.GetProvider(wmeta),
+		logLimit:         logLimit,
 	}
 }
 
@@ -247,7 +289,7 @@ func (p *parser) parseLocalData(rawLocalData []byte) origindetection.LocalData {
 	localDataString := string(rawLocalData)
 
 	localData, err := origindetection.ParseLocalData(localDataString)
-	if err != nil {
+	if err != nil && p.logLimit.shouldLog() {
 		log.Errorf("failed to parse c: field containing Local Data %q: %v", localDataString, err)
 	}
 
@@ -260,7 +302,7 @@ func (p *parser) parseExternalData(rawExternalData []byte) origindetection.Exter
 	externalDataString := string(rawExternalData)
 
 	externalData, err := origindetection.ParseExternalData(externalDataString)
-	if err != nil {
+	if err != nil && p.logLimit.shouldLog() {
 		log.Errorf("failed to parse e: field containing External Data %q: %v", externalDataString, err)
 	}
 

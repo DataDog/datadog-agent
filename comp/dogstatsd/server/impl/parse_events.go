@@ -226,7 +226,7 @@ func (p *parser) parseEvent(message []byte) (dogstatsdEvent, error) {
 	for optionalFields != nil {
 		optionalField, optionalFields = nextField(optionalFields)
 		event, err = p.applyEventOptionalField(event, optionalField)
-		if err != nil {
+		if err != nil && p.logLimit.shouldLog() {
 			log.Warnf("invalid event optional field: %v", err)
 		}
 	}

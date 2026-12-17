@@ -144,7 +144,7 @@ func (p *parser) parseServiceCheck(message []byte) (dogstatsdServiceCheck, error
 	for message != nil {
 		optionalField, message = nextField(message)
 		serviceCheck, err = p.applyServiceCheckOptionalField(serviceCheck, optionalField)
-		if err != nil {
+		if err != nil && p.logLimit.shouldLog() {
 			log.Warnf("invalid service check optional field: %v", err)
 		}
 	}
