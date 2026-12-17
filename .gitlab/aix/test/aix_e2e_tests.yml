@@ -43,6 +43,7 @@ new-e2e-agent-platform-aix-ppc64:
     - job: package_aix-ppc64
       artifacts: true
   variables:
+    FETCH_SECRET_USE_CI_IDENTITIES: "true"
     E2E_PROFILE: "ci"
     TARGETS: "./tests/agent-platform/tests"
     E2E_OUTPUT_DIR: "$CI_PROJECT_DIR/e2e-output"

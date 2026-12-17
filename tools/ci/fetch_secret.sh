@@ -10,10 +10,9 @@ format="${3:-table}"
 
 set +x
 
-# macOS and docker-in-docker runners have no Kubernetes runner identity to
-# authenticate against Vault with: go through CI identities instead.
+# macOS and jobs explicitly opting in use CI identities.
 use_ci_identity=false
-if [[ "$(uname -s)" == "Darwin" || "$CI_RUNNER_TAGS" == *"docker-in-docker"* ]]; then
+if [[ "$(uname -s)" == "Darwin" || "${FETCH_SECRET_USE_CI_IDENTITIES:-false}" == "true" ]]; then
     use_ci_identity=true
 fi
 
