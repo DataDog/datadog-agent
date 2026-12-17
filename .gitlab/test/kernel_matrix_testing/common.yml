@@ -290,8 +290,27 @@
     # ssh into each micro-vm and run initialization script. This script will also run the tests.
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh scp "$DD_AGENT_TESTING_DIR/job_env.txt" "metal_instance:/home/ubuntu/job_env-${ARCH}-${TAG}-${TEST_SET}.txt"
     - ${CI_PROJECT_DIR}/tools/ci/retry.sh ssh metal_instance "scp /home/ubuntu/job_env-${ARCH}-${TAG}-${TEST_SET}.txt ${MICRO_VM_IP}:/job_env.txt"
-    - NESTED_VM_CMD="/home/ubuntu/connector -host ${MICRO_VM_IP} -user root -ssh-file /home/kernel-version-testing/ddvm_rsa -vm-cmd 'mount -o remount,size=7G /opt/kmt-ramfs && CI=true /root/fetch_dependencies.sh ${ARCH} && COLLECT_COMPLEXITY=${COLLECT_COMPLEXITY} /opt/micro-vm-init.sh -test-tools /opt/testing-tools -retry ${RETRY} -test-root /opt/${TEST_COMPONENT}-tests -packages-run-config /opt/${TEST_SET}.json'"
-    - $CI_PROJECT_DIR/connector-$ARCH -host $INSTANCE_IP -user ubuntu -ssh-file $AWS_EC2_SSH_KEY_FILE -vm-cmd "${NESTED_VM_CMD}" -send-env-vars CI_COMMIT_SHA,DD_API_KEY # Allow DD_API_KEY to be passed to the metal instance, so we can use it to send metrics from the connector.
+    # DEBUG (do not merge): make the guest kernel report hung tasks and lockups on its serial console, and allow SysRq.
+    - NESTED_VM_CMD="/home/ubuntu/connector -host ${MICRO_VM_IP} -user root -ssh-file /home/kernel-version-testing/ddvm_rsa -vm-cmd '(sysctl -e -q -w kernel.sysrq=1 kernel.hung_task_timeout_secs=60 kernel.hung_task_warnings=-1 kernel.softlockup_all_cpu_backtrace=1 kernel.hardlockup_all_cpu_backtrace=1; dmesg -n 8) || true; mount -o remount,size=7G /opt/kmt-ramfs && CI=true /root/fetch_dependencies.sh ${ARCH} && COLLECT_COMPLEXITY=${COLLECT_COMPLEXITY} /opt/micro-vm-init.sh -test-tools /opt/testing-tools -retry ${RETRY} -test-root /opt/${TEST_COMPONENT}-tests -packages-run-config /opt/${TEST_SET}.json'"
+    # DEBUG (do not merge): stop the tests before the job timeout, so there is time left to capture the
+    # microVM's serial console (/tmp/ddvm-<domain>.log on the metal host) after a hang or failure.
+    - |
+      DEADLINE=$(( $(date -d "$CI_JOB_STARTED_AT" +%s) + 84*60 ))
+      REMAIN=$(( DEADLINE - $(date +%s) ))
+      echo "Test budget before console capture: ${REMAIN}s"
+      RC=0
+      timeout "${REMAIN}" $CI_PROJECT_DIR/connector-$ARCH -host $INSTANCE_IP -user ubuntu -ssh-file $AWS_EC2_SSH_KEY_FILE -vm-cmd "${NESTED_VM_CMD}" -send-env-vars CI_COMMIT_SHA,DD_API_KEY || RC=$?
+      if [ "$RC" -ne 0 ]; then
+        echo "Tests exited with $RC (124 = hit the console-capture deadline); capturing the microVM console"
+        mkdir -p $CI_PROJECT_DIR/logs
+        CONSOLE_LOG=$CI_PROJECT_DIR/logs/console-${ARCH}-${TAG}-${TEST_SET}.log
+        timeout 120 ssh metal_instance "D=\$(sudo virsh list --name | grep -- '-${MICRO_VM_NAME}\$'); echo \"domain=\$D\"; sudo virsh domstate \$D; for k in KEY_W KEY_L KEY_T; do sudo virsh send-key \$D KEY_LEFTALT KEY_SYSRQ \$k; sleep 5; done; sudo tail -c 4000000 /tmp/ddvm-\$D.log" > "$CONSOLE_LOG" 2>&1 || true
+        echo "---- kernel problem reports in the console ----"
+        grep -n -E "INFO: task .* blocked|soft lockup|hard LOCKUP|rcu.*(stall|detected)|BUG:|Oops|Kernel panic|WARNING: CPU" "$CONSOLE_LOG" | head -200 || true
+        echo "---- last 300 console lines ----"
+        tail -n 300 "$CONSOLE_LOG" || true
+        exit $RC
+      fi
     - NO_RETRY_EXIT_CODE=42 ${CI_PROJECT_DIR}/tools/ci/retry.sh ssh metal_instance "ssh ${MICRO_VM_IP} '/opt/testing-tools/test-json-review -flakes /opt/testing-tools/flakes.yaml -codeowners /opt/testing-tools/CODEOWNERS -test-root /opt/${TEST_COMPONENT}-tests'"
     - "[ ! -f $CI_PROJECT_DIR/daemon-${ARCH}.log ] && ${CI_PROJECT_DIR}/tools/ci/retry.sh scp metal_instance:/home/ubuntu/daemon.log $CI_PROJECT_DIR/vm-metrics-daemon-${ARCH}.log"
   artifacts:
