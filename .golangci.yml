@@ -454,6 +454,9 @@ linters:
     - path: _test\.go
       linters:
         - errcheck
+    # Preserve the upstream v0.2.3 matcher source for tagger compatibility.
+    - path: ^comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/
+      linters: [errcheck, govet, perfsprint, revive, staticcheck]
     # Disable revive for the privateactionrunner package since its mostly source code copied over from the existing PAR
     - path: "pkg/privateactionrunner/"
       linters:
