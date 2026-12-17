@@ -1036,12 +1036,81 @@ func (p *EBPFResolver) insertForkEntry(entry *model.ProcessCacheEntry, inode uin
 	p.insertEntry(entry, cgroupContext, source)
 }
 
+// isMismatchedProcfsFallback reports whether entry comes from a /proc fallback
+// whose executable image does not match expectedInode (either because /proc
+// already disagreed with the event inode when entry was created, or because
+// entry's inode disagrees with the pre-exec inode of an incoming exec event).
+func isMismatchedProcfsFallback(entry *model.ProcessCacheEntry, expectedInode uint64) bool {
+	if entry.Source != model.ProcessCacheEntryFromProcFS {
+		return false
+	}
+	return entry.IsParentMissing || (expectedInode != 0 && entry.FileEvent.Inode != expectedInode)
+}
+
 func (p *EBPFResolver) insertExecEntry(entry *model.ProcessCacheEntry, inode uint64, cgroupContext model.CGroupContext, source uint64) {
 	if entry.Pid == 0 {
 		return
 	}
 
 	prev := p.entryCache[entry.Pid]
+	if prev != nil && isMismatchedProcfsFallback(prev, inode) {
+		// prev comes from a /proc fallback whose binary does not match the
+		// pre-exec image (for example, /proc was read after the process had
+		// already exec'd to a newer binary). Do not attach entry under prev,
+		// as that would invert the same-PID exec lineage. Skip any mismatched
+		// procfs fallback entries for this PID and link entry to the first
+		// trustworthy ancestor instead.
+		ancestor := prev
+		for iterations := 0; ancestor != nil && ancestor.Pid == entry.Pid && isMismatchedProcfsFallback(ancestor, inode); iterations++ {
+			ancestor.StopExecution(entry.ExecTime)
+			ancestor = ancestor.Ancestor
+			if iterations >= tryReparentMaxIterations {
+				ancestor = nil
+				break
+			}
+		}
+
+		if ancestor != nil && ancestor.Pid == entry.Pid {
+			if inode != 0 && ancestor.FileEvent.Inode != inode {
+				entry.IsParentMissing = true
+				p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+			}
+
+			// check exec bomb, keep the ancestor entry and update it
+			if ancestor.Equals(entry) {
+				ancestor.ApplyExecTimeOf(entry)
+				p.entryCache[entry.Pid] = ancestor
+				return
+			}
+			ancestor.Exec(entry)
+		} else {
+			entry.IsParentMissing = true
+			p.inodeErrStats[inodeErrTagExecParentMissing].Inc()
+
+			if ancestor == nil && entry.PPid != 0 && entry.Pid != 1 {
+				if parent := p.entryCache[entry.PPid]; parent != nil && parent.Pid != entry.Pid {
+					ancestor = parent
+				}
+			}
+
+			if ancestor != nil {
+				// ancestor belongs to a different PID (the parent process);
+				// link without calling ancestor.Exec(entry) so we do not mark
+				// the parent process as having stopped executing.
+				entry.SetExecParent(ancestor)
+				entry.IsExecExec = false
+				if entry.PPid == 0 {
+					entry.PPid = ancestor.Pid
+				}
+			} else {
+				entry.SetAsExec()
+			}
+		}
+
+		p.insertEntry(entry, cgroupContext, source)
+		return
+	}
+
 	if prev != nil {
 		if inode != 0 && prev.FileEvent.Inode != inode {
 			entry.IsParentMissing = true

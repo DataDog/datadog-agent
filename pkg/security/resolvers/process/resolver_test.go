@@ -2115,3 +2115,238 @@ func TestApplyPendingOTelUpdates(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("env-%d", iterations-1), entry.Tracer.Metadata.ServiceEnv)
 	})
 }
+
+func TestExecSkipsMismatchedProcfsFallback(t *testing.T) {
+	t.Run("mismatched-procfs-fallback-parent-different-pid", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		// init(pid:1) -> containerParent(pid:3, is_exec:true)
+		initEv := newFakeForkEvent(0, 1, 100, resolver)
+		initEv.ProcessCacheEntry.SetAsExec()
+		require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+		parentFork := newFakeForkEvent(1, 3, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+		parentExec := newFakeExecEvent(1, 3, 200, resolver)
+		require.NoError(t, resolver.AddExecEntry(parentExec, model.CGroupContext{}))
+		parentExec.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/bin/containerd-shim"
+		parentExec.ProcessCacheEntry.FileEvent.BasenameStr = "containerd-shim"
+
+		// Simulate an out-of-order /proc fallback for pid 4 that read /usr/local/bin/node
+		// after pid 4 had already transitioned, hitting an inode mismatch (IsParentMissing=true)
+		// and overwriting FileEvent.Inode with the earlier event inode (300).
+		procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+		procfsNode.PPid = 3
+		procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+		procfsNode.FileEvent.BasenameStr = "node"
+		procfsNode.FileEvent.Inode = 300
+		procfsNode.IsParentMissing = true
+		procfsNode.SetExecParent(parentExec.ProcessCacheEntry)
+		resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+		// Now the earlier exec event for npx-cli.js arrives out of order.
+		npxExec := newFakeExecEvent(3, 4, 400, resolver)
+		npxExec.PIDContext.ExecInode = 300
+		npxExec.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/local/lib/node_modules/npm/bin/npx-cli.js"
+		npxExec.ProcessCacheEntry.FileEvent.BasenameStr = "npx-cli.js"
+		require.NoError(t, resolver.AddExecEntry(npxExec, model.CGroupContext{}))
+
+		// npx-cli.js must NOT be attached under the mismatched procfs node entry.
+		assert.Same(t, parentExec.ProcessCacheEntry, npxExec.ProcessCacheEntry.Ancestor)
+		require.NotNil(t, npxExec.ProcessCacheEntry.Parent)
+		assert.Equal(t, uint32(3), npxExec.ProcessCacheEntry.Parent.Pid)
+		assert.Equal(t, "containerd-shim", npxExec.ProcessCacheEntry.Parent.FileEvent.BasenameStr)
+		assert.True(t, npxExec.ProcessCacheEntry.IsExec)
+		assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
+		assert.True(t, npxExec.ProcessCacheEntry.IsParentMissing)
+		assert.True(t, parentExec.ProcessCacheEntry.StopExecutionTime.IsZero())
+		assert.False(t, procfsNode.StopExecutionTime.IsZero())
+		assert.Equal(t, int64(1), resolver.inodeErrStats[inodeErrTagExecParentMissing].Load())
+
+		valid, lineageErr := npxExec.ProcessCacheEntry.HasValidLineage()
+		assert.True(t, valid)
+		assert.NoError(t, lineageErr)
+
+		// A subsequent real exec of /usr/local/bin/node on pid 4 attaches cleanly under npx-cli.js.
+		nodeExec := newFakeExecEvent(3, 4, 500, resolver)
+		nodeExec.PIDContext.ExecInode = 400
+		nodeExec.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/local/bin/node"
+		nodeExec.ProcessCacheEntry.FileEvent.BasenameStr = "node"
+		require.NoError(t, resolver.AddExecEntry(nodeExec, model.CGroupContext{}))
+
+		assert.Same(t, npxExec.ProcessCacheEntry, nodeExec.ProcessCacheEntry.Ancestor)
+		assert.True(t, nodeExec.ProcessCacheEntry.IsExec)
+		assert.True(t, nodeExec.ProcessCacheEntry.IsExecExec)
+		assert.False(t, nodeExec.ProcessCacheEntry.IsParentMissing)
+		assertChildrenConsistency(t, resolver)
+	})
+
+	t.Run("procfs-fallback-inode-mismatch-on-exec", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		initEv := newFakeForkEvent(0, 1, 100, resolver)
+		initEv.ProcessCacheEntry.SetAsExec()
+		require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+		parentFork := newFakeForkEvent(1, 3, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+		// Simulate a /proc fallback created with inode=0 (so IsParentMissing=false),
+		// whose inode (500, node) disagrees with the incoming exec's pre-exec inode (300).
+		procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+		procfsNode.PPid = 3
+		procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+		procfsNode.FileEvent.BasenameStr = "node"
+		procfsNode.FileEvent.Inode = 500
+		procfsNode.SetExecParent(parentFork.ProcessCacheEntry)
+		resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+		npxExec := newFakeExecEvent(3, 4, 400, resolver)
+		npxExec.PIDContext.ExecInode = 300
+		npxExec.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/local/lib/node_modules/npm/bin/npx-cli.js"
+		npxExec.ProcessCacheEntry.FileEvent.BasenameStr = "npx-cli.js"
+		require.NoError(t, resolver.AddExecEntry(npxExec, model.CGroupContext{}))
+
+		assert.Same(t, parentFork.ProcessCacheEntry, npxExec.ProcessCacheEntry.Ancestor)
+		assert.True(t, npxExec.ProcessCacheEntry.IsExec)
+		assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
+		assert.True(t, npxExec.ProcessCacheEntry.IsParentMissing)
+		assert.True(t, parentFork.ProcessCacheEntry.StopExecutionTime.IsZero())
+		assert.False(t, procfsNode.StopExecutionTime.IsZero())
+		assertChildrenConsistency(t, resolver)
+	})
+
+	t.Run("skips-mismatched-procfs-to-earlier-same-pid-entry", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		initEv := newFakeForkEvent(0, 1, 100, resolver)
+		initEv.ProcessCacheEntry.SetAsExec()
+		require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+		parentFork := newFakeForkEvent(1, 3, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+		// Real fork entry for pid 4 with inode 100.
+		childFork := newFakeForkEvent(3, 4, 100, resolver)
+		childFork.PIDContext.ExecInode = 100
+		require.NoError(t, resolver.AddForkEntry(childFork, model.CGroupContext{}, nil))
+
+		// Mismatched procfs_fallback entry stacked on top of childFork for pid 4.
+		procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+		procfsNode.PPid = 3
+		procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+		procfsNode.FileEvent.BasenameStr = "node"
+		procfsNode.FileEvent.Inode = 100
+		procfsNode.IsParentMissing = true
+		procfsNode.SetExecParent(childFork.ProcessCacheEntry)
+		resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+		// Exec event whose pre-exec inode matches childFork (100).
+		npxExec := newFakeExecEvent(3, 4, 400, resolver)
+		npxExec.PIDContext.ExecInode = 100
+		npxExec.ProcessCacheEntry.FileEvent.PathnameStr = "/usr/local/lib/node_modules/npm/bin/npx-cli.js"
+		npxExec.ProcessCacheEntry.FileEvent.BasenameStr = "npx-cli.js"
+		require.NoError(t, resolver.AddExecEntry(npxExec, model.CGroupContext{}))
+
+		// Should skip procfsNode and re-attach directly to childFork.
+		assert.Same(t, childFork.ProcessCacheEntry, npxExec.ProcessCacheEntry.Ancestor)
+		assert.True(t, npxExec.ProcessCacheEntry.IsExec)
+		assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
+		assert.False(t, npxExec.ProcessCacheEntry.IsParentMissing)
+		assert.False(t, childFork.ProcessCacheEntry.StopExecutionTime.IsZero())
+		assert.False(t, procfsNode.StopExecutionTime.IsZero())
+		assertChildrenConsistency(t, resolver)
+	})
+
+	t.Run("clean-procfs-fallback-keeps-same-pid-parent", func(t *testing.T) {
+		resolver, err := newResolver()
+		require.NoError(t, err)
+
+		initEv := newFakeForkEvent(0, 1, 100, resolver)
+		initEv.ProcessCacheEntry.SetAsExec()
+		require.NoError(t, resolver.AddForkEntry(initEv, model.CGroupContext{}, nil))
+
+		parentFork := newFakeForkEvent(1, 3, 100, resolver)
+		require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+		// Clean procfs_fallback entry for a running node process (no mismatch).
+		procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+		procfsNode.PPid = 3
+		procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+		procfsNode.FileEvent.BasenameStr = "node"
+		procfsNode.FileEvent.Inode = 500
+		procfsNode.SetExecParent(parentFork.ProcessCacheEntry)
+		resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+		// Genuine in-place exec by node (ExecInode == 500) must still link under node.
+		shellExec := newFakeExecEvent(3, 4, 600, resolver)
+		shellExec.PIDContext.ExecInode = 500
+		shellExec.ProcessCacheEntry.FileEvent.PathnameStr = "/bin/sh"
+		shellExec.ProcessCacheEntry.FileEvent.BasenameStr = "sh"
+		require.NoError(t, resolver.AddExecEntry(shellExec, model.CGroupContext{}))
+
+		assert.Same(t, procfsNode, shellExec.ProcessCacheEntry.Ancestor)
+		require.NotNil(t, shellExec.ProcessCacheEntry.Parent)
+		assert.Equal(t, uint32(4), shellExec.ProcessCacheEntry.Parent.Pid)
+		assert.Equal(t, "node", shellExec.ProcessCacheEntry.Parent.FileEvent.BasenameStr)
+		assert.True(t, shellExec.ProcessCacheEntry.IsExec)
+		assert.True(t, shellExec.ProcessCacheEntry.IsExecExec)
+		assert.False(t, shellExec.ProcessCacheEntry.IsParentMissing)
+		assertChildrenConsistency(t, resolver)
+	})
+
+	t.Run("mismatched-procfs-fallback-without-ancestor", func(t *testing.T) {
+		t.Run("falls-back-to-cached-ppid", func(t *testing.T) {
+			resolver, err := newResolver()
+			require.NoError(t, err)
+
+			parentFork := newFakeForkEvent(1, 3, 100, resolver)
+			require.NoError(t, resolver.AddForkEntry(parentFork, model.CGroupContext{}, nil))
+
+			procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+			procfsNode.PPid = 3
+			procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+			procfsNode.FileEvent.Inode = 300
+			procfsNode.IsParentMissing = true
+			procfsNode.SetAsExec()
+			resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+			npxExec := newFakeExecEvent(3, 4, 400, resolver)
+			npxExec.PIDContext.ExecInode = 300
+			require.NoError(t, resolver.AddExecEntry(npxExec, model.CGroupContext{}))
+
+			assert.Same(t, parentFork.ProcessCacheEntry, npxExec.ProcessCacheEntry.Ancestor)
+			assert.True(t, npxExec.ProcessCacheEntry.IsExec)
+			assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
+			assert.True(t, npxExec.ProcessCacheEntry.IsParentMissing)
+			assertChildrenConsistency(t, resolver)
+		})
+
+		t.Run("orphan-when-ppid-not-in-cache", func(t *testing.T) {
+			resolver, err := newResolver()
+			require.NoError(t, err)
+
+			procfsNode := resolver.NewProcessCacheEntry(model.PIDContext{Pid: 4, Tid: 4})
+			procfsNode.PPid = 3
+			procfsNode.FileEvent.PathnameStr = "/usr/local/bin/node"
+			procfsNode.FileEvent.Inode = 300
+			procfsNode.IsParentMissing = true
+			procfsNode.SetAsExec()
+			resolver.insertEntry(procfsNode, model.CGroupContext{}, model.ProcessCacheEntryFromProcFS)
+
+			npxExec := newFakeExecEvent(3, 4, 400, resolver)
+			npxExec.PIDContext.ExecInode = 300
+			require.NoError(t, resolver.AddExecEntry(npxExec, model.CGroupContext{}))
+
+			assert.Nil(t, npxExec.ProcessCacheEntry.Ancestor)
+			assert.Nil(t, npxExec.ProcessCacheEntry.Parent)
+			assert.True(t, npxExec.ProcessCacheEntry.IsExec)
+			assert.False(t, npxExec.ProcessCacheEntry.IsExecExec)
+			assert.True(t, npxExec.ProcessCacheEntry.IsParentMissing)
+			assertChildrenConsistency(t, resolver)
+		})
+	})
+}
