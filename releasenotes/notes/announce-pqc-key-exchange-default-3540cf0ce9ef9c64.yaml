@@ -2,9 +2,9 @@
 upgrade:
   - |
     Agent version 7.88.0 will re-enable hybrid post-quantum TLS key exchange
-    (ML-KEM) by default in its non-FIPS flavors. The larger TLS ClientHello
-    can span several TCP segments, and some firewalls and intrusion
-    prevention systems block it when a ``drop`` or ``reject`` rule applies to
-    the first segment before the complete ClientHello is received. To check
-    whether your network is affected and how to fix it, see
+    (ML-KEM) by default. The larger TLS ClientHello can span several TCP
+    segments, and some firewalls and intrusion prevention systems block it
+    when a ``drop`` or ``reject`` rule applies to the first segment before
+    the complete ClientHello is received. On affected networks, the upgraded
+    Agent cannot connect to Datadog. Before you upgrade, see
     `Post-quantum TLS key exchange <https://docs.datadoghq.com/agent/configuration/network/#post-quantum-tls-key-exchange>`__.
