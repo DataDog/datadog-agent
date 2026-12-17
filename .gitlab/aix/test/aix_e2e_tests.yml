@@ -24,7 +24,9 @@
 # staging bucket's dev channel; the suites install it through the official
 # install script, pointed at that bucket.
 new-e2e-agent-platform-aix-ppc64:
-  extends: .aix_remote
+  extends:
+    - .bazel:defs:cache:progressive
+    - .aix_remote
   # the fakeintake container runs on this runner: docker-in-docker label,
   # like the docker integration tests
   tags: ["docker-in-docker:amd64"]
