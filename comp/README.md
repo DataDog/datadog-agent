@@ -732,6 +732,11 @@ configurations.
 
 Package rcprotocoltest manages RC protocol connectivity duration tests.
 
+### [comp/remote-config/rcsecrets](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets)
+
+Package rcsecrets defines the component that manages the encryption keys
+Remote Config secrets are delivered with.
+
 ### [comp/remote-config/rcservice](https://pkg.go.dev/github.com/DataDog/datadog-agent/comp/remote-config/rcservice)
 
 Package rcservice is a remote config service that can run within the agent to receive remote config updates from the DD backend.

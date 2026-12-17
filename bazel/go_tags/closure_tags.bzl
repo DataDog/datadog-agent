@@ -874,6 +874,8 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types": ["functionaltests", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcprotocoltest/fx": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcprotocoltest/impl": ["clusterchecks", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "requirefips", "serverless", "test"],
+    "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/fx": ["functionaltests", "test"],
+    "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/mock": ["test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/fx": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],
     "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/impl": ["cel", "clusterchecks", "docker", "ec2", "fargateprocess", "functionaltests", "goexperiment.systemcrypto", "grpcnotrace", "kubeapiserver", "kubelet", "requirefips", "serverless", "test"],

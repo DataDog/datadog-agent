@@ -15,6 +15,7 @@ go_library(
         "//packages/agent:windows_x86_64_fips": [],
         "@platforms//os:macos": [
             "//comp/core/log/def",
+            "//comp/remote-config/rcsecrets/fx",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
             "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
@@ -22,6 +23,7 @@ go_library(
         ],
         "@platforms//os:linux": [
             "//comp/core/log/def",
+            "//comp/remote-config/rcsecrets/fx",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
             "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
@@ -29,6 +31,7 @@ go_library(
         ],
         "@platforms//os:windows": [
             "//comp/core/log/def",
+            "//comp/remote-config/rcsecrets/fx",
             "//comp/remote-config/rcx509client/def",
             "//comp/remote-config/rcx509client/impl",
             "@com_github_datadog_libdd_rc_ffi_hosts_go//rcx509",
