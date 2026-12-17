@@ -1371,9 +1371,9 @@ func deleteKernelSamples(sampleMap *ebpf.Map, cookies map[uint64]struct{}) error
 
 // onEventTagsResolved is called when an event has its tags resolved and is ready to be inserted into a profile
 func (m *ManagerV2) onEventTagsResolved(event *model.Event) {
-	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event)
+	insertedImageTag, hasImageTag := eventImageTag(event)
+	profile, inserted, newForImageTag, activityNodes := m.insertEvent(event, insertedImageTag, hasImageTag)
 	now := event.ResolveEventTime()
-	insertedImageTag, _ := eventImageTag(event)
 	if profile == nil || !m.shouldSendAnomalyDetection(profile, insertedImageTag, now) {
 		return
 	}
@@ -1662,14 +1662,16 @@ func eventImageTag(event *model.Event) (string, bool) {
 
 // insertEventIntoProfile is insertEvent without the novelty of the activity for its image tag.
 func (m *ManagerV2) insertEventIntoProfile(event *model.Event) (*profile.Profile, bool, []*activity_tree.NodeBase) {
-	p, inserted, _, activityNodes := m.insertEvent(event)
+	imageTag, hasImageTag := eventImageTag(event)
+	p, inserted, _, activityNodes := m.insertEvent(event, imageTag, hasImageTag)
 	return p, inserted, activityNodes
 }
 
 // insertEvent gets or creates a profile for the workload and inserts the event into its ActivityTree. Returns the
 // profile, whether the event added new data to the tree, whether it added its activity to its image tag (see
-// ActivityTree.NewForImageTag), and the activity nodes the anomaly event cooldown is tracked on.
-func (m *ManagerV2) insertEvent(event *model.Event) (*profile.Profile, bool, bool, []*activity_tree.NodeBase) {
+// ActivityTree.NewForImageTag), and the activity nodes the anomaly event cooldown is tracked on. imageTag is the
+// image tag of the event (eventImageTag), looked up once by the caller; hasImageTag is false for the latest fallback.
+func (m *ManagerV2) insertEvent(event *model.Event, imageTag string, hasImageTag bool) (*profile.Profile, bool, bool, []*activity_tree.NodeBase) {
 	if !m.config.RuntimeSecurity.SecurityProfileV2Enabled {
 		return nil, false, false, nil
 	}
@@ -1696,15 +1698,14 @@ func (m *ManagerV2) insertEvent(event *model.Event) (*profile.Profile, bool, boo
 	}
 
 	// Use the current event's tag, not the profile's: a profile is shared across an image's tags.
-	imageTag, found := eventImageTag(event)
-	if !found {
+	if !hasImageTag {
 		seclog.Warnf("no image_tag for %s, falling back to 'latest'", secprof.GetSelectorStr())
 	}
 	// Evict surplus versions before the size check, since eviction can free enough space.
 	m.ensureVersionContext(secprof, imageTag, event.ProcessContext.Process.ContainerContext.Tags)
 
 	if workload != nil {
-		m.seedMountsForWorkload(secprof, workload, event)
+		m.seedMountsForWorkload(secprof, workload, event, imageTag)
 	}
 
 	// Check if profile has reached max size. V2 uses its own knob evaluated against the
@@ -1939,14 +1940,9 @@ func liveMountIDFromEvent(event *model.Event) uint32 {
 // pre-existing mounts from its base mount namespace and any non-base mount
 // namespace entered by the event's process. Later changes come from live mount
 // events.
-func (m *ManagerV2) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event) {
+func (m *ManagerV2) seedMountsForWorkload(secprof *profile.Profile, workload *tags.Workload, event *model.Event, imageTag string) {
 	if workload == nil || !m.config.RuntimeSecurity.SecurityProfileV2EnabledFor(model.FileMountEventType) {
 		return
-	}
-
-	imageTag := utils.GetTagValue("image_tag", event.ProcessContext.Process.ContainerContext.Tags)
-	if imageTag == "" {
-		imageTag = "latest"
 	}
 
 	cgroupInode := workload.GCroupCacheEntry.GetCGroupInode()
