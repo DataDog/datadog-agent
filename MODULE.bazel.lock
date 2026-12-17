@@ -1720,6 +1720,11 @@
           "importpath": "github.com/go-pdf/fpdf",
           "sum": "h1:MlgtGIfsdMEEQJr2le6b/HNr1ZlQwxyWr77r2aj2U/8=",
           "version": "v0.6.0"
+        },
+        {
+          "importpath": "google.golang.org/genproto/googleapis/bytestream",
+          "sum": "h1:1rCb7UcLgaXHxOmqxuvVtMlfaN0JVCJjBNLBgcd5054=",
+          "version": "v0.0.0-20261118221215-c8830f628b3f"
         }
       ],
       "required_mod_files_v1": [
