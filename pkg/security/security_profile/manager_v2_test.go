@@ -2393,7 +2393,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 
 	// fullBaseSize is the profile size once every base namespace mount is seeded
 	refManager, ref, refWorkload, refEv := newSeedingTest(t, 1<<30, false)
-	refManager.seedMountsForWorkload(ref, refWorkload, refEv)
+	refManager.seedMountsForWorkload(ref, refWorkload, refEv, wpEventImageTag(refEv))
 	require.Len(t, ref.ActivityTree.Mounts, mountCount)
 	fullBaseSize := ref.ComputeHeapSize()
 
@@ -2401,7 +2401,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 		maxSize := int(fullBaseSize / 2)
 		m, p, workload, ev := newSeedingTest(t, maxSize, false)
 
-		m.seedMountsForWorkload(p, workload, ev)
+		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
 		assert.Greater(t, len(p.ActivityTree.Mounts), 1)
 		assert.Less(t, len(p.ActivityTree.Mounts), mountCount, "seeding should stop once the profile reaches the max size")
 		assert.GreaterOrEqual(t, p.ComputeHeapSize(), int64(maxSize))
@@ -2419,7 +2419,7 @@ func TestManagerV2_seedMountsForWorkload_maxSize(t *testing.T) {
 	t.Run("foreign namespace is not seeded once the base namespace reached the max size", func(t *testing.T) {
 		m, p, workload, ev := newSeedingTest(t, int(fullBaseSize), true)
 
-		m.seedMountsForWorkload(p, workload, ev)
+		m.seedMountsForWorkload(p, workload, ev, wpEventImageTag(ev))
 		assert.Len(t, p.ActivityTree.Mounts, mountCount)
 		for _, mn := range p.ActivityTree.Mounts {
 			assert.True(t, mn.InBaseNamespace, "no foreign namespace mount should be seeded past the max size: %s", mn.MountPoint)
@@ -2921,4 +2921,10 @@ func TestManagerV2_cooldownExpiryHeap(t *testing.T) {
 		assert.Contains(t, m.cooldownExpiries[other], "", "the expiry of another node is untouched")
 		assert.Len(t, m.cooldownExpiryHeap, 3)
 	})
+}
+
+// wpEventImageTag returns the image tag of an event, with the latest fallback.
+func wpEventImageTag(event *model.Event) string {
+	imageTag, _ := eventImageTag(event)
+	return imageTag
 }
