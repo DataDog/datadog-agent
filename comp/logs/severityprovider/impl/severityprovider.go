@@ -125,6 +125,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 
 				subscription, err := observer.SubscribeScopedSeverityEvents(smartSeverityProfilesSubscriptionConfig(reqs.Config), comp)
 				if err != nil {
+					comp.watchMu.Lock()
 					comp.mu.Lock()
 					comp.active = false
 					comp.observer = nil
@@ -132,7 +133,15 @@ func NewComponent(reqs Requires) (Provides, error) {
 					comp.stagingHost = severityeventsdef.SeverityLow
 					comp.stagingWorkload = severityeventsdef.SeverityLow
 					comp.scoped.Store(nil)
+					toUnwatch := make([]severityeventsdef.ScopeKey, 0, len(comp.watched))
+					for key := range comp.watched {
+						toUnwatch = append(toUnwatch, key)
+					}
 					comp.mu.Unlock()
+					for _, key := range toUnwatch {
+						observer.UnwatchScope(key)
+					}
+					comp.watchMu.Unlock()
 					return err
 				}
 

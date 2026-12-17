@@ -403,6 +403,50 @@ func TestScopedConcurrentReadsAndWrites(t *testing.T) {
 	wg.Wait()
 }
 
+func TestScopedSeverityProvider_OnStartErrorUnwatchesAndClearsObserver(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+      opt_in_only: true
+`)
+	obs := &fakeObserverComponent{err: assert.AnError}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+
+	billingKey := severityeventsdef.ScopeKeyForService("billing")
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	releaseBilling := comp.AcquireScope(billingKey)
+	releaseCheckout := comp.AcquireScope(checkoutKey)
+	assert.Empty(t, obs.watchCalls)
+	assert.Empty(t, obs.unwatchCalls)
+
+	err = lc.Start(t.Context())
+	require.ErrorIs(t, err, assert.AnError)
+	assert.ElementsMatch(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.watchCalls)
+	assert.ElementsMatch(t, []severityeventsdef.ScopeKey{billingKey, checkoutKey}, obs.unwatchCalls)
+
+	comp.watchMu.Lock()
+	comp.mu.Lock()
+	assert.False(t, comp.active)
+	assert.Nil(t, comp.observer)
+	comp.mu.Unlock()
+	comp.watchMu.Unlock()
+
+	// Releasing pre-acquired scopes after a failed start must not double-unwatch.
+	releaseBilling()
+	releaseCheckout()
+	assert.Len(t, obs.unwatchCalls, 2)
+}
+
 func BenchmarkCurrentForScopeSteadyState(b *testing.B) {
 	comp := &component{}
 	comp.scoped.Store(&scopedState{})

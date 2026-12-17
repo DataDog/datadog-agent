@@ -304,7 +304,7 @@ func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
 	var deescalations []pendingScopedDeescalation
 
 	router.mu.Lock()
-	if router.cfg.FilterWatchedScopes {
+	if router.cfg.FilterWatchedScopes && kind == severityeventsdef.ScopeKindService {
 		if _, watched := router.watchedScopes[key]; !watched {
 			router.mu.Unlock()
 			return

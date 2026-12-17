@@ -1050,3 +1050,48 @@ func TestScopedAnomalyScorer_IndependentHostAndWorkloadGating(t *testing.T) {
 	require.Zero(t, ignored)
 	require.EqualValues(t, 1, unscoped)
 }
+
+func TestScopedAnomalyScorer_FilterWatchedScopesAllowsHostAndWorkload(t *testing.T) {
+	cfg := fastScopedScorerConfig()
+	cfg.FilterWatchedScopes = true
+	cfg.HostScoringEnabled = true
+	cfg.WorkloadScoringEnabled = true
+
+	router := newScopedAnomalyScorer(cfg)
+	collector := &collectingScopedListener{}
+	_, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, collector)
+	require.NoError(t, err)
+
+	router.Advance(100)
+	router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:ignored"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("system.cpu.user", 101, "host:web-1"))
+	router.ProcessAnomaly(makeServiceMetricAnomaly("container.memory.working_set", 101, "container_id:abc"))
+	router.Advance(101)
+
+	scoped, host, workload, ignored, unscoped := router.drainDetailedAnomalyCounts()
+	require.Zero(t, scoped)
+	require.EqualValues(t, 1, host)
+	require.EqualValues(t, 1, workload)
+	require.Zero(t, ignored)
+	require.Zero(t, unscoped)
+	require.Zero(t, router.ActiveScopeCount())
+
+	var sawHost, sawWorkload, sawService bool
+	for _, evt := range collector.snapshot() {
+		switch evt.ScopeKind {
+		case severityeventsdef.ScopeKindHost:
+			if evt.Event.ToLevel > severityeventsdef.SeverityLow {
+				sawHost = true
+			}
+		case severityeventsdef.ScopeKindWorkload:
+			if evt.Event.ToLevel > severityeventsdef.SeverityLow {
+				sawWorkload = true
+			}
+		case severityeventsdef.ScopeKindService:
+			sawService = true
+		}
+	}
+	require.True(t, sawHost)
+	require.True(t, sawWorkload)
+	require.False(t, sawService)
+}
