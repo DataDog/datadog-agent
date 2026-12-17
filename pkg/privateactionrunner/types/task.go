@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
@@ -22,6 +23,49 @@ type Task struct {
 		Attributes *Attributes `json:"attributes,omitempty"`
 	} `json:"data,omitempty"`
 	Raw []byte `json:"-"`
+
+	oauth2Tokens *oauth2TokenSink
+}
+
+// oauth2TokenSink holds the sealed OAuth2 token response a task produced.
+type oauth2TokenSink struct {
+	mu     sync.Mutex
+	sealed string
+}
+
+// EnableOAuth2TokenSink is called by runners that return SealedOAuth2Tokens
+// with the task result. Actions must not consume a refresh token otherwise,
+// since a rotated refresh token would be lost.
+func (task *Task) EnableOAuth2TokenSink() {
+	task.oauth2Tokens = &oauth2TokenSink{}
+}
+
+// CanReturnOAuth2Tokens reports whether the runner returns SealedOAuth2Tokens.
+func (task *Task) CanReturnOAuth2Tokens() bool {
+	return task.oauth2Tokens != nil
+}
+
+// SetSealedOAuth2Tokens records the sealed token response. The first one wins:
+// a later refresh in the same task reuses the refresh token the first consumed.
+func (task *Task) SetSealedOAuth2Tokens(sealed string) {
+	if task.oauth2Tokens == nil {
+		return
+	}
+	task.oauth2Tokens.mu.Lock()
+	defer task.oauth2Tokens.mu.Unlock()
+	if task.oauth2Tokens.sealed == "" {
+		task.oauth2Tokens.sealed = sealed
+	}
+}
+
+// SealedOAuth2Tokens returns the sealed token response, or "" if there is none.
+func (task *Task) SealedOAuth2Tokens() string {
+	if task == nil || task.oauth2Tokens == nil {
+		return ""
+	}
+	task.oauth2Tokens.mu.Lock()
+	defer task.oauth2Tokens.mu.Unlock()
+	return task.oauth2Tokens.sealed
 }
 
 type Attributes struct {

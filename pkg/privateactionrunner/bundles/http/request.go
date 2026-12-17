@@ -27,6 +27,8 @@ type Handler struct {
 	allowIMDSEndpoints bool
 	httpTimeout        time.Duration
 	httpClientProvider httpclient.Provider
+	// allowHTTPOAuth2TokenURL lets tests refresh against a plain-http token endpoint.
+	allowHTTPOAuth2TokenURL bool
 }
 
 func (h *Handler) WithHttpClientProvider(httpClientProvider httpclient.Provider) *Handler {
@@ -124,6 +126,20 @@ func (h *Handler) Run(
 	if err := validateHeaders(inputs.RequestHeaders); err != nil {
 		return &RequestOutputs{}, util.DefaultActionErrorWithDisplayError(err, "header is in valid.")
 	}
+	// Validate inputs
+	if credential != nil && credential.HttpDetails.BaseURL != "" {
+		baseURL := credential.HttpDetails.BaseURL
+		if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
+			e := errors.New("specified URL does not match base URL configured in the Connection")
+			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
+		}
+	}
+
+	credential, accessToken, err := h.applyOAuth2Refresh(ctx, task, credential)
+	if err != nil {
+		return nil, err
+	}
+
 	// HEADERS
 	headers, err := buildHeaders(
 		inputs.RequestHeaders,
@@ -132,15 +148,6 @@ func (h *Handler) Run(
 	)
 	if err != nil {
 		return nil, util.DefaultActionErrorWithDisplayError(err, "fail to build header")
-	}
-
-	// Validate inputs
-	if credential != nil && credential.HttpDetails.BaseURL != "" {
-		baseURL := credential.HttpDetails.BaseURL
-		if baseURL != "" && !hasSameDomain(inputs.URL, baseURL) {
-			e := errors.New("specified URL does not match base URL configured in the Connection")
-			return nil, util.DefaultActionErrorWithDisplayError(e, e.Error())
-		}
 	}
 
 	// BUILD URL
@@ -190,6 +197,10 @@ func (h *Handler) Run(
 			return nil, util.DefaultActionErrorWithDisplayError(err, "error creating request")
 		}
 		initHTTPRequestHeader(headers, req)
+	}
+	// Set after template rendering, so the access token is never a template input.
+	if accessToken != "" {
+		req.Header.Set("Authorization", "Bearer "+accessToken)
 	}
 	// MAKE REQUEST
 	client, err := h.httpClientProvider.NewClient(&httpclient.RunnerHttpClientConfig{

@@ -237,6 +237,8 @@ func (n *WorkflowRunner) handleTask(ctx context.Context, preparedTask *PreparedW
 	defer heartbeatCancel()
 	go n.startHeartbeat(heartbeatCtx, task, logger)
 
+	task.EnableOAuth2TokenSink()
+
 	output, err := n.taskExecutor.RunPrepared(taskCtx, preparedTask)
 
 	if err == nil {
@@ -296,6 +298,7 @@ func (n *WorkflowRunner) publishFailure(ctx context.Context, task *types.Task, e
 		inputError.ErrorCode,
 		inputError.Message,
 		inputError.ExternalMessage,
+		task.SealedOAuth2Tokens(),
 	)
 	if err != nil {
 		logger.Error("publish failure error: unable to publish workflow task failure", log.ErrorField(err))
@@ -316,6 +319,7 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 		task.GetFQN(),
 		output,
 		"",
+		task.SealedOAuth2Tokens(),
 	)
 	if err != nil {
 		logger.Error("publish success error: unable to publish workflow task success", log.ErrorField(err))

@@ -17,6 +17,10 @@ import (
 // match the value used by the opening side (partransport) byte-for-byte.
 var responseHPKEInfo = []byte("dd-par-http-request-raw-response")
 
+// oauth2TokenResponseHPKEInfo separates sealed OAuth2 token responses from other
+// sealed responses. It must match the opening side (wf-actions-server) byte-for-byte.
+var oauth2TokenResponseHPKEInfo = []byte("dd-par-oauth2-token-response")
+
 // ResponseKey is a caller-held public key a response is sealed to.
 type ResponseKey struct {
 	KeyType   string `json:"keyType"`
@@ -41,9 +45,31 @@ func ParseResponseKey(key ResponseKey) (hpke.PublicKey, error) {
 
 // SealResponse seals plaintext to publicKey and returns it base64-encoded.
 func SealResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
-	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), responseHPKEInfo, plaintext)
+	return seal(publicKey, responseHPKEInfo, plaintext)
+}
+
+// SealOAuth2TokenResponse seals an OAuth2 token endpoint response to publicKey
+// and returns it base64-encoded.
+func SealOAuth2TokenResponse(publicKey hpke.PublicKey, plaintext []byte) (string, error) {
+	return seal(publicKey, oauth2TokenResponseHPKEInfo, plaintext)
+}
+
+func seal(publicKey hpke.PublicKey, info []byte, plaintext []byte) (string, error) {
+	sealed, err := hpke.Seal(publicKey, hpke.HKDFSHA256(), hpke.AES256GCM(), info, plaintext)
 	if err != nil {
 		return "", fmt.Errorf("failed to seal response: %w", err)
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// OAuth2TokenResponseVersion is the version of OAuth2TokenResponse.
+const OAuth2TokenResponseVersion = 1
+
+// OAuth2TokenResponse is the plaintext of a sealed OAuth2 token endpoint response.
+// TaskID binds it to the task that refreshed the token.
+type OAuth2TokenResponse struct {
+	Version int    `json:"v"`
+	TaskID  string `json:"task_id"`
+	Status  int    `json:"status"`
+	Body    string `json:"body"`
 }

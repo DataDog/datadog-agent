@@ -146,7 +146,11 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		}, nil
 	case privateactionspb.CredentialsType_BASIC_AUTH:
 		if len(connInfo.GetTokensV2()) > 0 {
-			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+			refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+			if len(refreshTokens) > 0 {
+				return nil, errInvalidOAuth2Refresh
+			}
+			resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
 			if err != nil {
 				return nil, err
 			}
@@ -167,7 +171,12 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 			HttpDetails: details,
 		}, nil
 	case privateactionspb.CredentialsType_CONNECTION_TOKENS_V2:
-		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, connInfo.GetTokensV2(), task)
+		refreshTokens, tokensV2 := splitOAuth2RefreshTokens(connInfo.GetTokensV2())
+		resolvedTokens, err := p.resolveConnectionTokensV2(ctx, tokensV2, task)
+		if err != nil {
+			return nil, err
+		}
+		refresh, err := p.resolveOAuth2Refresh(ctx, refreshTokens)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +185,7 @@ func (p *privateCredentialResolver) ResolveCredentials(ctx context.Context, task
 		if err != nil {
 			return nil, err
 		}
-		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details}, nil
+		return &privateconnection.PrivateCredentials{Tokens: credentialTokens, Type: privateconnection.TokenAuthType, HttpDetails: details, OAuth2Refresh: refresh}, nil
 	}
 	return nil, fmt.Errorf("unsupported credential type: %s", connInfo.CredentialsType)
 }

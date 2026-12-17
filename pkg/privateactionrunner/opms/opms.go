@@ -79,6 +79,9 @@ type PublishTaskUpdateJSONRequestPayload struct {
 	ErrorCode    aperrorpb.ActionPlatformErrorCode `json:"error_code,omitempty"`
 	ErrorDetails string                            `json:"error_details,omitempty"`
 	APIError     string                            `json:"api_error,omitempty"`
+	// SealedOAuth2Tokens is an OAuth2 token response sealed to Datadog. It is
+	// sent on success and on failure, so a rotated refresh token is never lost.
+	SealedOAuth2Tokens string `json:"sealed_oauth2_tokens,omitempty"`
 }
 
 type PublishTaskUpdateJSONRequestAttributes struct {
@@ -138,6 +141,7 @@ type Client interface {
 		actionFQN string,
 		output interface{},
 		branch string,
+		sealedOAuth2Tokens string,
 	) error
 	PublishFailure(
 		ctx context.Context,
@@ -148,6 +152,7 @@ type Client interface {
 		errorCode aperrorpb.ActionPlatformErrorCode,
 		errorDetails string,
 		apiError string,
+		sealedOAuth2Tokens string,
 	) error
 	HealthCheck(ctx context.Context) (*HealthCheckData, error)
 	Heartbeat(ctx context.Context, client actionsclientpb.Client, taskID, actionFQN, jobID string) error
@@ -237,6 +242,7 @@ func (c *client) PublishSuccess(
 	actionFQN string,
 	output interface{},
 	branch string,
+	sealedOAuth2Tokens string,
 ) error {
 	outputJson, err := json.Marshal(output)
 	if err != nil {
@@ -260,8 +266,9 @@ func (c *client) PublishSuccess(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				Branch:  branch,
-				Outputs: asMap,
+				Branch:             branch,
+				Outputs:            asMap,
+				SealedOAuth2Tokens: sealedOAuth2Tokens,
 			},
 			JobId: jobID,
 		},
@@ -287,6 +294,7 @@ func (c *client) PublishFailure(
 	errorCode aperrorpb.ActionPlatformErrorCode,
 	errorDetails string,
 	apiError string,
+	sealedOAuth2Tokens string,
 ) error {
 	request := &PublishTaskUpdateJSONData{
 		Type: "taskUpdate",
@@ -296,8 +304,10 @@ func (c *client) PublishFailure(
 			Client:    client,
 			ActionFQN: actionFQN,
 			Payload: &PublishTaskUpdateJSONRequestPayload{
-				ErrorCode:    errorCode,
-				ErrorDetails: errorDetails,
+				ErrorCode:          errorCode,
+				ErrorDetails:       errorDetails,
+				APIError:           apiError,
+				SealedOAuth2Tokens: sealedOAuth2Tokens,
 			},
 			JobId: jobID,
 		},
