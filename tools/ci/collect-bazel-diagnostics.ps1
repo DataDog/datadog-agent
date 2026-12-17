@@ -15,18 +15,19 @@ try {
     $workingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory).Path
 
     $files = @()
-    $profile = Join-Path $workspace 'bazel-invocation.profile.gz'
-    if (Test-Path -LiteralPath $profile -PathType Leaf) {
-        $files += [pscustomobject]@{ Name = 'bazel-invocation.profile.gz'; Path = $profile }
+    $profilePath = Join-Path $workspace 'bazel-invocation.profile.gz'
+    if (Test-Path -LiteralPath $profilePath -PathType Leaf) {
+        $files += [pscustomobject]@{ Name = 'bazel-invocation.profile.gz'; Path = $profilePath }
     }
 
-    foreach ($name in @('bazel-invocation.exec.zst', 'bazel-invocation.grpc.log')) {
-        $path = Join-Path $workingDirectory $name
+    # PowerShell variables are case-insensitive: this loop must not reuse $Name (the capture name parameter).
+    foreach ($fileName in @('bazel-invocation.exec.zst', 'bazel-invocation.grpc.log')) {
+        $path = Join-Path $workingDirectory $fileName
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-            $path = Join-Path $workspace $name
+            $path = Join-Path $workspace $fileName
         }
         if (Test-Path -LiteralPath $path -PathType Leaf) {
-            $files += [pscustomobject]@{ Name = $name; Path = $path }
+            $files += [pscustomobject]@{ Name = $fileName; Path = $path }
         }
     }
 
