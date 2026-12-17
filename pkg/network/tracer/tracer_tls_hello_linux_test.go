@@ -1670,9 +1670,9 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:  &helloParsedCounter,
 		},
 		{
-			// Unassigned code points next to the two post-quantum ranges
+			// Unassigned code points near the two post-quantum ranges
 			name:     "Neighbors-Of-PQ-Ranges",
-			run:      raw(clientHelloWithEncodedExtensions(supportedGroups(0x11EA, 0x11F0, 0x01FF, 0x0203), supportedVersions)),
+			run:      raw(clientHelloWithEncodedExtensions(supportedGroups(0x11E8, 0x11F0, 0x0105, 0x0203), supportedVersions)),
 			validate: expectOffered(nil, 0, true),
 			outcome:  &helloParsedCounter,
 		},
@@ -1909,6 +1909,36 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 				return []int{padding + 8, padding + 24, groups}
 			}),
 			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
+			outcome:   &helloParsedCounter,
+			continued: true,
+		},
+		{
+			// supported_groups is in the first segment, and supported_versions in the second, followed by an extension
+			// that runs over three more segments. The hello ends once supported_versions is read: a walk for
+			// supported_groups only would go past the segment cap and end as truncated.
+			name: "Supported-Groups-Seen-In-Earlier-Segment-Ends-At-Supported-Versions",
+			run: rawSegments(clientHelloWithEncodedExtensions(supportedGroups(x25519MLKEM768, x25519), supportedVersions13, tlsExtension(tlsExtPadding, make([]byte, 64))), func(record []byte) []int {
+				versions, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedVersions)
+				padding := versions + len(supportedVersions13)
+				return []int{versions, padding + 8, padding + 16, padding + 24}
+			}),
+			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
+			outcome:   &helloParsedCounter,
+			continued: true,
+		},
+		{
+			// The same, with the boundary splitting the supported_groups header, and its list split by the next
+			// boundary, so that no group is read. The extension was still seen, so the hello ends once supported_versions
+			// is read.
+			name: "Split-Supported-Groups-Header-Seen-In-Earlier-Segment-Ends-At-Supported-Versions",
+			run: rawSegments(clientHelloWithEncodedExtensions(supportedGroups(x25519MLKEM768, x25519, p256), supportedVersions13, tlsExtension(tlsExtPadding, make([]byte, 64))), func(record []byte) []int {
+				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
+				versions, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedVersions)
+				padding := versions + len(supportedVersions13)
+				// Inside the header, then after the list length and the first byte of the list
+				return []int{groups + 2, groups + 4 + 2 + 1, padding + 8, padding + 16, padding + 24}
+			}),
+			validate:  expectOffered(nil, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},

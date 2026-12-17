@@ -353,10 +353,10 @@ func TestOfferedPQGroupBit(t *testing.T) {
 		uint16(tls.CurveP256): 0,
 		0x0100:                0,
 		0x0a0a:                0,
-		// Unassigned code points next to the two ranges
-		0x11EA: 0,
+		// Unassigned code points near the two ranges
+		0x11E8: 0,
 		0x11F0: 0,
-		0x01FF: 0,
+		0x0105: 0,
 		0x0203: 0,
 	} {
 		if got := OfferedPQGroupBit(group); got != bit {

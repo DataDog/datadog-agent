@@ -18,3 +18,5 @@ other:
     runs past the end of the extensions, like other malformed hellos, when the malformed
     extension is in the same packet as supported_versions. A malformed extension in a later
     packet, or on Linux past the extensions the parser walks, still leaves the versions reported.
+    On Linux, a ClientHello whose supported_versions list is shorter than its extension is now
+    treated as malformed and reports no offered versions, as on macOS.
