@@ -4775,18 +4775,20 @@ mod tests {
             let gate = dir.path().join("gate");
             std::fs::write(&gate, b"").unwrap();
             let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            def.config.restart_sec = Some(0.0);
             def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
             let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
             let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
-            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+            let (restart_tx, mut restart_rx) = mpsc::channel::<(String, u64)>(8);
 
             mgr.start(&exit_tx).await;
             crash(&mgr, "crasher", &restart_tx).await;
+            let (_, generation) = next_restart(&mut restart_rx).await;
 
             // The first check passes, and the stop lands on the gate read.
             let _stop = crate::stop::testing::stop_after(1);
             let before = crate::stop::testing::reads_of(&gate);
-            mgr.complete_restart("crasher", &exit_tx).await;
+            mgr.complete_restart("crasher", generation, &exit_tx).await;
             assert_eq!(
                 crate::stop::testing::reads_of(&gate) - before,
                 1,
