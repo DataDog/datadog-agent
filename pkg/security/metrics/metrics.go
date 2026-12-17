@@ -366,8 +366,8 @@ var (
 	// MetricActivityDumpLocalStorageCount is the name of the metric used to count the number of dumps stored locally
 	// Tags: -
 	MetricActivityDumpLocalStorageCount = newAgentMetric(".activity_dump.local_storage.count")
-	// MetricActivityDumpLocalStorageDeleted is the name of the metric used to track the deletion of workload entries in
-	// the local storage.
+	// MetricActivityDumpLocalStorageDeleted is the name of the metric used by the v1 manager to track the deletion of
+	// workload entries in the local storage.
 	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
 	MetricActivityDumpLocalStorageDeleted = newAgentMetric(".activity_dump.local_storage.deleted")
 
@@ -706,6 +706,12 @@ var (
 	// MetricSecurityProfileV2CleanupProfilesRemoved is the name of the metric used to report profiles removed after cleanup delay
 	// Tags: -
 	MetricSecurityProfileV2CleanupProfilesRemoved = newRuntimeMetric(".security_profile_v2.cleanup.profiles_removed")
+
+	// MetricSecurityProfileV2LocalStorageProfilesDeleted is the name of the metric used to count the profiles deleted
+	// from the local storage
+	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
+	// (omitted when unknown)
+	MetricSecurityProfileV2LocalStorageProfilesDeleted = newRuntimeMetric(".security_profile_v2.local_storage.profiles_deleted")
 
 	// Sample refresh metrics (cookie-based dedup refresh)
 

@@ -1578,7 +1578,7 @@ func (m *ManagerV2) SendStats() error {
 	}
 
 	// the profiles deleted from the disk; the profiles stored are the series of the disk profile size
-	m.localStorage.SendDeletedTelemetry(m.statsdClient)
+	m.localStorage.SendDeletedTelemetry(m.statsdClient, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
 
 	for selector, size := range m.localStorage.SizesBySelector() {
 		// Skip entries with an unresolved selector: the on-disk file is tracked for cleanup

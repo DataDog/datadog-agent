@@ -230,9 +230,9 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 
 		require.NoError(t, m.SendStats())
 
-		require.Len(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted], 1, "the second profile evicts the first one")
+		require.Len(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted], 1, "the second profile evicts the first one")
 		assert.ElementsMatch(t, []string{"reason:max_profiles", "profile_image_name:gcr.io/org/app", "profile_image_tag:*"},
-			recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0])
+			recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted][0])
 	})
 
 	t.Run("adds the short image stored on the profile", func(t *testing.T) {
