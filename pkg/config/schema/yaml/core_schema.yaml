@@ -1070,7 +1070,7 @@ properties:
       Cluster Agent settings for the gpu_topology check, which reports how GPUs are used
       across the Kueue or KAI Scheduler topology levels.
     tags:
-    - template_section:Common
+    - template_section:ClusterAgent
     - full-agent-only:true
     properties:
       enabled:
