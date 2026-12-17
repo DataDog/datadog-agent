@@ -19,7 +19,9 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	securejoin "github.com/cyphar/filepath-securejoin"
@@ -50,9 +52,12 @@ const intentTokenTTL = 30 * time.Second
 type gui struct {
 	logger log.Component
 
-	address  string
-	listener net.Listener
-	router   *http.ServeMux
+	host      string
+	port      string
+	address   string
+	listeners []net.Listener
+	running   atomic.Bool
+	router    *http.ServeMux
 
 	auth         authenticator
 	intentTokens map[string]time.Time // token -> expiration time
@@ -116,6 +121,8 @@ func NewComponent(deps Requires) Provides {
 	}
 
 	g := gui{
+		host:           guiHost,
+		port:           guiPort,
 		address:        net.JoinHostPort(guiHost, guiPort),
 		logger:         deps.Log,
 		intentTokens:   make(map[string]time.Time),
@@ -166,31 +173,40 @@ func NewComponent(deps Requires) Provides {
 }
 
 // start function is provided to fx as OnStart lifecycle hook, it run the GUI server
-func (g *gui) start(_ context.Context) error {
-	var e error
-
+func (g *gui) start(ctx context.Context) error {
 	// Set start time...
 	g.startTimestamp = time.Now().Unix()
 
-	g.listener, e = net.Listen("tcp", g.address)
+	listeners, e := listenGUI(ctx, g.host, g.port)
 	if e != nil {
 		g.logger.Error("GUI server didn't achieved to start: ", e)
 		return nil
 	}
-	go http.Serve(g.listener, g.router) //nolint:errcheck
-	g.logger.Info("GUI server is listening at " + g.address)
+	g.listeners = listeners
+	g.running.Store(true)
+
+	addrs := make([]string, 0, len(listeners))
+	for _, ln := range listeners {
+		addrs = append(addrs, ln.Addr().String())
+		go http.Serve(ln, g.router) //nolint:errcheck
+	}
+	g.logger.Infof("GUI server is listening at %s (%s)", g.address, strings.Join(addrs, ", "))
 	return nil
 }
 
 func (g *gui) stop(_ context.Context) error {
-	if g.listener != nil {
-		g.listener.Close()
-	}
+	g.running.Store(false)
+	closeListeners(g.listeners)
+	g.listeners = nil
 	return nil
 }
 
 // Generate a single use IntentToken (32 random chars base64 encoded)
 func (g *gui) getIntentToken(w http.ResponseWriter, _ *http.Request) {
+	if !g.running.Load() {
+		http.Error(w, "GUI server is not running", http.StatusServiceUnavailable)
+		return
+	}
 	key := make([]byte, 32)
 	_, e := rand.Read(key)
 	if e != nil {

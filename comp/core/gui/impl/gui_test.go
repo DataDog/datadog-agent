@@ -27,6 +27,7 @@ func Test_guiHTTPFlow(t *testing.T) {
 		intentTokens: map[string]time.Time{},
 		address:      "localhost:5002",
 	}
+	g.running.Store(true)
 
 	publicRouter := http.NewServeMux()
 	publicRouter.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
@@ -163,6 +164,7 @@ func Test_getIntentToken_setsExpiryAndPurgesStale(t *testing.T) {
 	g := &gui{
 		intentTokens: make(map[string]time.Time),
 	}
+	g.running.Store(true)
 	g.intentTokens["stale"] = time.Now().Add(-time.Minute)
 
 	rr := httptest.NewRecorder()
@@ -181,6 +183,18 @@ func Test_getIntentToken_setsExpiryAndPurgesStale(t *testing.T) {
 	expiresAt, ok := g.intentTokens[token]
 	require.True(t, ok)
 	assert.WithinDuration(t, time.Now().Add(intentTokenTTL), expiresAt, 2*time.Second)
+}
+
+func Test_getIntentToken_serverNotRunning(t *testing.T) {
+	g := &gui{
+		intentTokens: make(map[string]time.Time),
+	}
+
+	rr := httptest.NewRecorder()
+	g.getIntentToken(rr, httptest.NewRequest(http.MethodGet, "/gui/intent", nil))
+
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	assert.Empty(t, g.intentTokens)
 }
 
 func Test_serveAssets(t *testing.T) {
