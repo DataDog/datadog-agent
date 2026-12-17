@@ -1,0 +1,12 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "mock",
+    srcs = ["mock.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/mock",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/remote-config/rcsecrets/def",
+        "@com_github_datadog_libdd_rc_ffi_hosts_go//rcproto/magic_tunnel/remote_config/rc_secrets",
+    ],
+)

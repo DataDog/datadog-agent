@@ -20,6 +20,8 @@ import (
 	delegatedauthmock "github.com/DataDog/datadog-agent/comp/core/delegatedauth/mock"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
+	rcsecrets "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/def"
+	rcsecretsmock "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/mock"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	rcsecretsv1 "github.com/DataDog/libdd-rc/ffi-hosts/go/rcproto/magic_tunnel/remote_config/rc_secrets"
 )
@@ -29,15 +31,17 @@ const (
 	testProduct = "ndm"
 )
 
-type fakeKeys struct {
-	publicKey []byte
-	err       error
-	calls     int
-}
+const testKeyType = rcsecretsv1.KeyType_KEY_TYPE_MLKEM768_AES256_GCM
 
-func (f *fakeKeys) NewKey(_, _ string) ([]byte, time.Duration, error) {
-	f.calls++
-	return f.publicKey, 30 * time.Second, f.err
+// keysReturning returns a key store that hands out publicKey, or err, and
+// counts its calls in calls when it is not nil.
+func keysReturning(publicKey []byte, err error, calls *int) rcsecrets.Component {
+	return &rcsecretsmock.Mock{NewEncryptionKeyFunc: func(_, _ string) (rcsecrets.EncryptionKey, error) {
+		if calls != nil {
+			*calls++
+		}
+		return rcsecrets.EncryptionKey{PublicKey: publicKey, Type: testKeyType, Validity: 30 * time.Second}, err
+	}}
 }
 
 func prepareRequest(t *testing.T, product, contextID string) []byte {
@@ -51,7 +55,7 @@ func prepareRequest(t *testing.T, product, contextID string) []byte {
 	return payload
 }
 
-func newTestPreparer(t *testing.T, token workloadTokenSource, keys encryptionKeySource) *secretPreparer {
+func newTestPreparer(t *testing.T, token workloadTokenSource, keys rcsecrets.Component) *secretPreparer {
 	t.Helper()
 	return newSecretPreparer([]string{testProduct, ""}, token, keys, logmock.New(t))
 }
@@ -67,7 +71,7 @@ func decodePrepareResponse(t *testing.T, raw []byte) *rcsecretsv1.PrepareSecretD
 
 func TestPrepareSecretDeliverySuccess(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
-	preparer := newTestPreparer(t, okToken, &fakeKeys{publicKey: key})
+	preparer := newTestPreparer(t, okToken, keysReturning(key, nil, nil))
 
 	raw, err := preparer.prepare(context.Background(), 7, prepareRequest(t, testProduct, "ctx-1"))
 	require.NoError(t, err)
@@ -76,7 +80,7 @@ func TestPrepareSecretDeliverySuccess(t *testing.T) {
 	require.Equal(t, rcsecretsv1.PrepareSecretDeliveryStatus_PREPARE_SECRET_DELIVERY_STATUS_OK, response.GetStatus())
 	require.Equal(t, testToken, response.GetToken())
 	require.Equal(t, key, response.GetPublicKey())
-	require.Equal(t, rcsecretsv1.KeyType_KEY_TYPE_NACL_SEALED_BOX_X25519, response.GetKeyType())
+	require.Equal(t, testKeyType, response.GetKeyType())
 	require.Equal(t, 30*time.Second, response.GetKeyValidity().AsDuration())
 }
 
@@ -104,7 +108,8 @@ func TestPrepareSecretDeliveryStatuses(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			keys := &fakeKeys{publicKey: []byte("key")}
+			var calls int
+			keys := keysReturning([]byte("key"), nil, &calls)
 			raw, err := newTestPreparer(t, tt.token, keys).prepare(context.Background(), 1, prepareRequest(t, tt.product, "ctx-1"))
 			require.NoError(t, err)
 
@@ -112,7 +117,7 @@ func TestPrepareSecretDeliveryStatuses(t *testing.T) {
 			require.Equal(t, tt.status, response.GetStatus())
 			require.Empty(t, response.GetToken())
 			require.Empty(t, response.GetPublicKey())
-			require.Zero(t, keys.calls, "no key may be offered without a successful preparation")
+			require.Zero(t, calls, "no key may be offered without a successful preparation")
 		})
 	}
 }
@@ -120,7 +125,7 @@ func TestPrepareSecretDeliveryStatuses(t *testing.T) {
 func TestPrepareSecretDeliveryUnknownProductSkipsTokenExchange(t *testing.T) {
 	called := false
 	token := func(context.Context) (string, error) { called = true; return testToken, nil }
-	_, err := newTestPreparer(t, token, &fakeKeys{}).prepare(context.Background(), 1, prepareRequest(t, "other", "ctx-1"))
+	_, err := newTestPreparer(t, token, rcsecretsmock.New(t).Comp).prepare(context.Background(), 1, prepareRequest(t, "other", "ctx-1"))
 	require.NoError(t, err)
 	require.False(t, called)
 }
@@ -129,7 +134,7 @@ func TestPrepareSecretDeliveryCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	token := func(context.Context) (string, error) { cancel(); return testToken, nil }
 
-	raw, err := newTestPreparer(t, token, &fakeKeys{publicKey: []byte("key")}).prepare(ctx, 1, prepareRequest(t, testProduct, "ctx-1"))
+	raw, err := newTestPreparer(t, token, rcsecretsmock.New(t).Comp).prepare(ctx, 1, prepareRequest(t, testProduct, "ctx-1"))
 	require.NoError(t, err)
 	response := decodePrepareResponse(t, raw)
 	require.Equal(t, rcsecretsv1.PrepareSecretDeliveryStatus_PREPARE_SECRET_DELIVERY_STATUS_IDENTITY_UNAVAILABLE, response.GetStatus())
@@ -137,7 +142,7 @@ func TestPrepareSecretDeliveryCanceledContext(t *testing.T) {
 }
 
 func TestPrepareSecretDeliveryKeyFailure(t *testing.T) {
-	_, err := newTestPreparer(t, okToken, &fakeKeys{err: errors.New("no entropy")}).prepare(context.Background(), 1, prepareRequest(t, testProduct, "ctx-1"))
+	_, err := newTestPreparer(t, okToken, keysReturning(nil, errors.New("no entropy"), nil)).prepare(context.Background(), 1, prepareRequest(t, testProduct, "ctx-1"))
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "entropy")
 }
@@ -158,7 +163,7 @@ func TestPrepareSecretDeliveryRejectsMalformedRequests(t *testing.T) {
 
 	for name, payload := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := newTestPreparer(t, okToken, &fakeKeys{}).prepare(context.Background(), 1, payload)
+			_, err := newTestPreparer(t, okToken, rcsecretsmock.New(t).Comp).prepare(context.Background(), 1, payload)
 			require.Error(t, err)
 		})
 	}
@@ -168,7 +173,7 @@ func TestPrepareSecretDeliveryDoesNotLogSecrets(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	var logged []string
 	logger := &capturingLogger{Component: logmock.New(t), lines: &logged}
-	preparer := newSecretPreparer([]string{testProduct}, okToken, &fakeKeys{publicKey: key}, logger)
+	preparer := newSecretPreparer([]string{testProduct}, okToken, keysReturning(key, nil, nil), logger)
 
 	_, err := preparer.prepare(context.Background(), 1, prepareRequest(t, testProduct, "ctx-secret-id"))
 	require.NoError(t, err)
@@ -187,19 +192,6 @@ type capturingLogger struct {
 
 func (l *capturingLogger) Infof(format string, args ...interface{}) {
 	*l.lines = append(*l.lines, fmt.Sprintf(format, args...))
-}
-
-func TestPlaceholderKeysAreUnusable(t *testing.T) {
-	first, validity, err := placeholderKeys{}.NewKey(testProduct, "ctx-1")
-	require.NoError(t, err)
-	require.Len(t, first, 32)
-	require.Positive(t, validity)
-
-	// Callers must not be able to alter the shared placeholder.
-	first[0] ^= 0xff
-	second, _, err := placeholderKeys{}.NewKey(testProduct, "ctx-2")
-	require.NoError(t, err)
-	require.NotEqual(t, first, second)
 }
 
 // builtClientConfig returns the client config New builds, which the factory

@@ -21,15 +21,19 @@ import (
 	uberfx "go.uber.org/fx"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	rcsecretsfx "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/fx"
 	rcx509client "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/def"
 	rcx509clientimpl "github.com/DataDog/datadog-agent/comp/remote-config/rcx509client/impl"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/libdd-rc/ffi-hosts/go/rcx509"
 )
 
-// Module defines the Fx options for this component.
+// Module defines the Fx options for this component. It also provides the
+// rcsecrets key store, which only the x509 client uses, so the store ships
+// in exactly the binaries that run the client.
 func Module() fxutil.Module {
 	return fxutil.Component(
+		rcsecretsfx.Module(),
 		uberfx.Provide(newClientFactory),
 		fxutil.ProvideComponentConstructor(rcx509clientimpl.New),
 		uberfx.Invoke(func(_ rcx509client.Component) {}),
