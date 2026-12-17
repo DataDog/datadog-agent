@@ -33,7 +33,19 @@ func HGXH100() *Platform {
 		upstream := b.Bridge(rootPort, fmt.Sprintf("0000:%02x:00.0", bus+1))
 		gpuPort := b.Bridge(upstream, fmt.Sprintf("0000:%02x:00.0", bus+2))
 		nicPort := b.Bridge(upstream, fmt.Sprintf("0000:%02x:01.0", bus+2))
-		b.Device(nicPort, fmt.Sprintf("0000:%02x:00.0", bus+4), 0x1d0f, 0x020000)
+		efa := b.Device(nicPort, fmt.Sprintf("0000:%02x:00.0", bus+4), 0x1d0f, 0x020000)
+		b.IBDevice(efa, fmt.Sprintf("rdmap%ds0", bus+4), IBDeviceConfig{
+			NodeGUID:     fmt.Sprintf("0000:0000:0000:%04x", bus+4),
+			SysImageGUID: "0000:0000:0000:0000",
+			NodeType:     "7: unspecified",
+			LinkLayer:    "Unknown",
+			State:        "4: ACTIVE",
+			PhysState:    "5: LinkUp",
+			Rate:         "100 Gb/sec (4X EDR)",
+			LID:          "0x0",
+			SMLID:        "0x0",
+			GID0:         fmt.Sprintf("fe80:0000:0000:0000:04ff:00ff:fe00:%04x", bus+4),
+		})
 		gpus = append(gpus, b.GPU(gpuPort, fmt.Sprintf("0000:%02x:00.0", bus+3),
 			WithUUID(fmt.Sprintf("GPU-00000000-0000-0000-0000-00000000000%d", g)),
 			WithName("NVIDIA H100 80GB HBM3"),
@@ -50,6 +62,9 @@ func HGXH100() *Platform {
 	for s := range 4 {
 		busID := fmt.Sprintf("0000:%02x:00.0", 0xc1+s)
 		b.Device(switchRC, busID, 0x10de, 0x068000)
+		b.NVSwitchProc(busID, "96.10.6d.00.01",
+			fmt.Sprintf("SWX-00000000-0000-0000-0000-00000000000%d", s),
+			fmt.Sprintf("%04x", s))
 		switches = append(switches, MustParseBusID(busID))
 	}
 	linksPerSwitch := []int{5, 4, 4, 5}

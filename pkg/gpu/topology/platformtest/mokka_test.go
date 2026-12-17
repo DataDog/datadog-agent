@@ -53,8 +53,10 @@ func observeDevices(devices []safenvml.Device) mokkaObserved {
 // mokkaVariants are the mutations of p TestMokka replays, by name.
 func mokkaVariants(p *Platform) map[string][]Mutator {
 	variants := map[string][]Mutator{
-		"as built":       nil,
-		"device removed": {WithDeviceRemoved(len(p.GPUs) - 1)},
+		"as built": nil,
+	}
+	if len(p.GPUs) > 1 {
+		variants["device removed"] = []Mutator{WithDeviceRemoved(len(p.GPUs) - 1)}
 	}
 	if port := slices.IndexFunc(p.GPUs[0].Links, func(l Link) bool { return l.RemoteType.Ret == nvml.SUCCESS }); port >= 0 {
 		variants["link down"] = []Mutator{WithLinkDown(0, port)}

@@ -34,6 +34,18 @@ type Builder struct {
 	unlinkedP2P map[nvml.GpuP2PCapsIndex]nvml.GpuP2PStatus
 }
 
+// WithNUMANodes adds NUMA node IDs to /sys/devices/system/node/online, e.g.
+// for CPU-less generic-initiator nodes (2-33 on GB200 NVL72).
+func WithNUMANodes(nodes ...int) BuilderOption {
+	return func(b *Builder) {
+		for _, n := range nodes {
+			if n >= 0 {
+				b.numaNodes[n] = true
+			}
+		}
+	}
+}
+
 // BuilderOption configures a Builder.
 type BuilderOption func(*Builder)
 
@@ -69,14 +81,16 @@ type PCINode struct {
 }
 
 type gpuConfig struct {
-	uuid              string
-	name              string
-	architecture      nvml.DeviceArchitecture
-	computeCapability [2]int
-	deviceID          uint32
-	subsystemID       uint32
-	ports             int
-	nvlinkVersion     uint32
+	uuid               string
+	name               string
+	architecture       nvml.DeviceArchitecture
+	computeCapability  [2]int
+	deviceID           uint32
+	subsystemID        uint32
+	virtualizationMode *nvml.GpuVirtualizationMode
+	ports              int
+	nvlinkCount        *Answer[int]
+	nvlinkVersion      uint32
 }
 
 // GPUOption configures a GPU added with Builder.GPU.
@@ -112,10 +126,22 @@ func WithSubsystemID(subsystemID uint32) GPUOption {
 	return func(c *gpuConfig) { c.subsystemID = subsystemID }
 }
 
+// WithVirtualizationMode sets the GPU's NVML virtualization mode.
+func WithVirtualizationMode(mode nvml.GpuVirtualizationMode) GPUOption {
+	return func(c *gpuConfig) { c.virtualizationMode = &mode }
+}
+
 // WithPorts sets the GPU's NVLink port count. Ports with no link answer
 // DISABLED and NOT_SUPPORTED to the remote-end getters.
 func WithPorts(ports int) GPUOption {
 	return func(c *gpuConfig) { c.ports = ports }
+}
+
+// WithNVLinkCount overrides FI_DEV_NVLINK_LINK_COUNT when it differs from the
+// enumerated port count (e.g. A100 enumerating 18 ports with 12 present, or a
+// GPU without NVLink returning ERROR_NOT_SUPPORTED).
+func WithNVLinkCount(count Answer[int]) GPUOption {
+	return func(c *gpuConfig) { c.nvlinkCount = &count }
 }
 
 // WithNVLinkVersion sets what GetNvLinkVersion answers on every port.
@@ -199,14 +225,22 @@ func (b *Builder) GPU(parent PCINode, busID string, opts ...GPUOption) int {
 	}
 	busID = BusID(pci)
 	b.Device(parent, busID, nvidiaVendor, 0x030200)
+	virtMode := nvml.GPU_VIRTUALIZATION_MODE_NONE
+	if cfg.virtualizationMode != nil {
+		virtMode = *cfg.virtualizationMode
+	}
+	nvlinkCount := OK(cfg.ports)
+	if cfg.nvlinkCount != nil {
+		nvlinkCount = *cfg.nvlinkCount
+	}
 	gpu := GPU{
 		UUID:               OK(cfg.uuid),
 		Name:               OK(cfg.name),
 		Architecture:       OK(cfg.architecture),
 		PCI:                OK(pci),
 		ComputeCapability:  OK(cfg.computeCapability),
-		VirtualizationMode: OK(nvml.GPU_VIRTUALIZATION_MODE_NONE),
-		NVLinkCount:        OK(cfg.ports),
+		VirtualizationMode: OK(virtMode),
+		NVLinkCount:        nvlinkCount,
 		Links:              make([]Link, cfg.ports),
 	}
 	for port := range gpu.Links {
@@ -221,6 +255,96 @@ func (b *Builder) GPU(parent PCINode, busID string, opts ...GPUOption) int {
 	b.p.Proc.File(path.Join("driver/nvidia/gpus", busID, "information"),
 		fmt.Sprintf("Model: \t\t %s\nGPU UUID: \t %s\nBus Location: \t %s\n", cfg.name, cfg.uuid, busID))
 	return len(b.p.GPUs) - 1
+}
+
+// SetNUMANode overrides the sysfs numa_node file of a PCI device (e.g. -1 when
+// the kernel does not know the node for a management function).
+func (b *Builder) SetNUMANode(node PCINode, numa int) {
+	b.p.Sys.File(path.Join(node.dir, "numa_node"), strconv.Itoa(numa)+"\n")
+}
+
+// IBDeviceConfig configures an InfiniBand / RDMA device added with IBDevice.
+type IBDeviceConfig struct {
+	NodeGUID     string
+	SysImageGUID string
+	NodeType     string
+	FWVer        string
+	HCAType      string
+	BoardID      string
+	LinkLayer    string
+	State        string
+	PhysState    string
+	Rate         string
+	LID          string
+	SMLID        string
+	GID0         string
+}
+
+// IBDevice adds a /sys/class/infiniband/<name> entry backed by PCI device node.
+// SR-IOV physfn/sriov_numvfs are not created unless added separately, matching
+// guest VFs (Azure ConnectX-5, Nebius B200 rail VFs) that report vf=no.
+func (b *Builder) IBDevice(node PCINode, name string, cfg IBDeviceConfig) {
+	base := path.Join("class/infiniband", name)
+	b.p.Sys.Symlink(path.Join(base, "device"), "../../../"+node.dir)
+	if cfg.NodeGUID != "" {
+		b.p.Sys.File(path.Join(base, "node_guid"), cfg.NodeGUID+"\n")
+	}
+	if cfg.SysImageGUID != "" {
+		b.p.Sys.File(path.Join(base, "sys_image_guid"), cfg.SysImageGUID+"\n")
+	}
+	if cfg.NodeType != "" {
+		b.p.Sys.File(path.Join(base, "node_type"), cfg.NodeType+"\n")
+	}
+	if cfg.FWVer != "" {
+		b.p.Sys.File(path.Join(base, "fw_ver"), cfg.FWVer+"\n")
+	}
+	if cfg.HCAType != "" {
+		b.p.Sys.File(path.Join(base, "hca_type"), cfg.HCAType+"\n")
+	}
+	if cfg.BoardID != "" {
+		b.p.Sys.File(path.Join(base, "board_id"), cfg.BoardID+"\n")
+	}
+	port := path.Join(base, "ports/1")
+	if cfg.LinkLayer != "" {
+		b.p.Sys.File(path.Join(port, "link_layer"), cfg.LinkLayer+"\n")
+	}
+	if cfg.State != "" {
+		b.p.Sys.File(path.Join(port, "state"), cfg.State+"\n")
+	}
+	if cfg.PhysState != "" {
+		b.p.Sys.File(path.Join(port, "phys_state"), cfg.PhysState+"\n")
+	}
+	if cfg.Rate != "" {
+		b.p.Sys.File(path.Join(port, "rate"), cfg.Rate+"\n")
+	}
+	if cfg.LID != "" {
+		b.p.Sys.File(path.Join(port, "lid"), cfg.LID+"\n")
+	}
+	if cfg.SMLID != "" {
+		b.p.Sys.File(path.Join(port, "sm_lid"), cfg.SMLID+"\n")
+	}
+	if cfg.GID0 != "" {
+		b.p.Sys.File(path.Join(port, "gids/0"), cfg.GID0+"\n")
+	}
+}
+
+// NVSwitchProc writes /proc/driver/nvidia-nvswitch/devices/<busID>/information
+// for a PCI-visible NVSwitch (HGX H100 and A100).
+func (b *Builder) NVSwitchProc(busID, biosVersion, uuid, locationID string) {
+	busID = strings.ToLower(busID)
+	b.p.Proc.File(path.Join("driver/nvidia-nvswitch/devices", busID, "information"),
+		fmt.Sprintf("BIOS Version: %s\nUUID: %s\nPhysical location ID: %s\n", biosVersion, uuid, locationID))
+}
+
+// LinkUnsupported marks a port as returning ERROR_NOT_SUPPORTED to all getters
+// (e.g. links 18-35 of the 0-35 NVLink index space on GB200 NVL72).
+func (b *Builder) LinkUnsupported(gpu, port int) {
+	b.p.GPUs[gpu].Links[port] = Link{
+		State:      Fail[nvml.EnableState](nvml.ERROR_NOT_SUPPORTED),
+		RemoteType: Fail[nvml.IntNvLinkDeviceType](nvml.ERROR_NOT_SUPPORTED),
+		RemotePCI:  Fail[nvml.PciInfo](nvml.ERROR_NOT_SUPPORTED),
+		Version:    Fail[uint32](nvml.ERROR_NOT_SUPPORTED),
+	}
 }
 
 // NVLink joins port portA of GPU a to port portB of GPU b.

@@ -11,7 +11,13 @@ import "fmt"
 
 func platformBuilders() map[string]func() *Platform {
 	return map[string]func() *Platform{
-		"hgx-h100": HGXH100,
+		"gb200-nvl72":          GB200NVL72,
+		"gb200-nvl72-degraded": GB200NVL72Degraded,
+		"hgx-b200":             HGXB200,
+		"hgx-h100":             HGXH100,
+		"hgx-a100":             HGXA100,
+		"azure-a10-vgpu":       AzureA10VGPU,
+		"gcp-l4":               GCPL4,
 	}
 }
 
