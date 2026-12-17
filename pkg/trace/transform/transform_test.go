@@ -660,6 +660,11 @@ func TestOtelSpanToDDSpanSampleRateInjection(t *testing.T) {
 			{"th encoding 50%", "ot=th:8", 0.5},
 			{"p encoding 50%", "ot=p:1;r:1", 0.5},
 			{"p encoding 6.25%", "ot=p:4;r:4", 0.0625},
+			{"th 5%", "ot=th:f334", 0.04998779296875},
+			{"th 1%", "ot=th:fd70a3d70a3d71", 0.01},
+			{"th 0.1%", "ot=th:ffbe76c8b43958", 0.001},
+			{"th 0.01%", "ot=th:fff972474538ef", 0.0001},
+			{"p at floor", "ot=p:20", 0x1p-20},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -673,12 +678,12 @@ func TestOtelSpanToDDSpanSampleRateInjection(t *testing.T) {
 				minSpan := OtelSpanToDDSpanMinimalWithTagKeys(newSpan(), pcommon.NewResource(), lib, false, false, newCfg(), OTelSpanTagKeys{})
 				rate, ok := minSpan.Metrics["_sample_rate"]
 				require.True(t, ok, "minimal conversion must set _sample_rate")
-				assert.InDelta(t, tt.wantRate, rate, 1e-9)
+				assert.InDelta(t, tt.wantRate, rate, tt.wantRate*1e-6)
 
 				fullSpan := OtelSpanToDDSpan(newSpan(), pcommon.NewResource(), lib, newCfg())
 				rate, ok = fullSpan.Metrics["_sample_rate"]
 				require.True(t, ok, "full conversion must set _sample_rate")
-				assert.InDelta(t, tt.wantRate, rate, 1e-9)
+				assert.InDelta(t, tt.wantRate, rate, tt.wantRate*1e-6)
 			})
 		}
 	})
@@ -698,6 +703,45 @@ func TestOtelSpanToDDSpanSampleRateInjection(t *testing.T) {
 		fullSpan := OtelSpanToDDSpan(span, pcommon.NewResource(), lib, newCfg())
 		_, ok := fullSpan.Metrics["_sample_rate"]
 		assert.False(t, ok)
+	})
+
+	t.Run("below-floor tracestate leaves _sample_rate unset", func(t *testing.T) {
+		for _, ts := range []string{"ot=th:ffffffffffffff", "ot=p:56;r:56", "ot=p:57"} {
+			t.Run(ts, func(t *testing.T) {
+				newSpan := func() ptrace.Span {
+					span := ptrace.NewSpan()
+					span.SetName("test-span")
+					span.TraceState().FromRaw(ts)
+					return span
+				}
+
+				minSpan := OtelSpanToDDSpanMinimalWithTagKeys(newSpan(), pcommon.NewResource(), lib, false, false, newCfg(), OTelSpanTagKeys{})
+				_, ok := minSpan.Metrics["_sample_rate"]
+				assert.False(t, ok, "minimal conversion must not set _sample_rate below the floor")
+				assert.Equal(t, ts, minSpan.Meta["w3c.tracestate"], "raw tracestate must still be preserved")
+
+				fullSpan := OtelSpanToDDSpan(newSpan(), pcommon.NewResource(), lib, newCfg())
+				_, ok = fullSpan.Metrics["_sample_rate"]
+				assert.False(t, ok, "full conversion must not set _sample_rate below the floor")
+				assert.Equal(t, ts, fullSpan.Meta["w3c.tracestate"], "raw tracestate must still be preserved")
+			})
+		}
+	})
+
+	t.Run("explicit _sample_rate attribute is honored even with below-floor tracestate", func(t *testing.T) {
+		newSpan := func() ptrace.Span {
+			span := ptrace.NewSpan()
+			span.SetName("test-span")
+			span.Attributes().PutDouble("_sample_rate", 0.001)
+			span.TraceState().FromRaw("ot=th:ffffffffffffff")
+			return span
+		}
+
+		minSpan := OtelSpanToDDSpanMinimalWithTagKeys(newSpan(), pcommon.NewResource(), lib, false, false, newCfg(), OTelSpanTagKeys{})
+		assert.Equal(t, 0.001, minSpan.Metrics["_sample_rate"])
+
+		fullSpan := OtelSpanToDDSpan(newSpan(), pcommon.NewResource(), lib, newCfg())
+		assert.Equal(t, 0.001, fullSpan.Metrics["_sample_rate"])
 	})
 }
 

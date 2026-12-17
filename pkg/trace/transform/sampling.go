@@ -26,6 +26,19 @@ const keySamplingRateGlobal = "_sample_rate"
 // in the consistent-probability sampling encoding.
 const pValueNotSampled = 63
 
+// minTracestateSamplingProbability is the lowest head-sampling probability
+// decoded from the W3C tracestate (ot=th / ot=p) that is accepted as
+// _sample_rate. The OTel spec allows probabilities down to 2^-56 (th) and
+// 2^-62 (p). Any caller can set the tracestate header, so one span could
+// otherwise inflate APM stats by 2^56 or more hits and overflow the duration
+// sums (the behavior added in #52815). 2^-20 (about 9.54e-7) caps one span at about 1.05M hits.
+// It still keeps every sampling configuration of 0.0001% (1e-6) or more,
+// including chained proportional samplers. It is well below 1/100, since rates
+// under 1% are common (#58582). It is exact in both encodings: p:20 and
+// th:fffff. Probabilities below the floor are ignored, not clamped, so the span
+// keeps weight 1. Engineering may tune this value.
+const minTracestateSamplingProbability = 0x1p-20
+
 // samplingProbFromTracestate extracts the head-based sampling probability from a
 // raw W3C tracestate string. Returns (probability, true) on success,
 // (0, false) otherwise.
@@ -80,9 +93,10 @@ func samplingProbFromTracestate(raw string) (float64, bool) {
 
 // SetSampleRateFromTracestate decodes the head-based sampling probability from
 // the raw W3C tracestate and sets it as _sample_rate on the span's Metrics —
-// but only when a valid probability is decoded and _sample_rate is not already
-// present (an explicit upstream value is preserved). This lets the APM stats
-// Concentrator scale stats back up by the head-sampling weight (1/_sample_rate).
+// but only when a valid probability at or above minTracestateSamplingProbability
+// is decoded and _sample_rate is not already present (an explicit upstream
+// value is preserved). This lets the APM stats Concentrator scale stats back up
+// by the head-sampling weight (1/_sample_rate).
 //
 // The Concentrator reads weight only from the chunk root, so setting the value
 // on non-root spans is harmless. Returns true if _sample_rate was set.
@@ -99,6 +113,10 @@ func setSampleRateFromTracestate(span spanSink, rawTracestate string) bool {
 	}
 	prob, ok := samplingProbFromTracestate(rawTracestate)
 	if !ok {
+		return false
+	}
+	if prob < minTracestateSamplingProbability {
+		log.Debugf("Ignoring W3C tracestate sampling probability %g below minimum %g (tracestate %q); %s not set, span weight stays 1", prob, minTracestateSamplingProbability, rawTracestate, keySamplingRateGlobal)
 		return false
 	}
 	span.setMetric(keySamplingRateGlobal, prob)
