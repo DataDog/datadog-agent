@@ -32,6 +32,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms"
 	testopms "github.com/DataDog/datadog-agent/pkg/privateactionrunner/opms/testing"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
+	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/util"
 	actionsclientpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient"
 	aperrorpb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode"
 	privateactionspb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/privateactions"
@@ -761,24 +762,36 @@ func (a *oauth2SinkAction) Run(_ context.Context, task *types.Task, _ *privateco
 func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
 	const bundleID, actionName = "com.datadoghq.http", "request"
 	for _, test := range []struct {
-		name      string
-		actionErr error
+		name          string
+		actionErr     error
+		failedPublish int
 	}{
 		{name: "success"},
 		{name: "failure", actionErr: errors.New("request failed")},
+		{name: "success after a failed publish", failedPublish: 2},
+		{name: "failure after a failed publish", actionErr: errors.New("request failed"), failedPublish: 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var successTokens, failureTokens string
+			publishes := 0
+			publishErr := func() error {
+				publishes++
+				if publishes <= test.failedPublish {
+					return errors.New("connection reset")
+				}
+				return nil
+			}
 			runner := &WorkflowRunner{
 				heartbeatInterval: time.Hour,
+				publishRetry:      util.RetryHTTPOptions{InitialInterval: time.Millisecond, MaxInterval: time.Millisecond, MaxElapsedTime: time.Second},
 				opmsClient: &testopms.FakeOpmsClient{
 					PublishSuccessFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ interface{}, _, sealed string) error {
 						successTokens = sealed
-						return nil
+						return publishErr()
 					},
 					PublishFailureFn: func(_ context.Context, _ actionsclientpb.Client, _, _, _ string, _ aperrorpb.ActionPlatformErrorCode, _, _, sealed string) error {
 						failureTokens = sealed
-						return nil
+						return publishErr()
 					},
 				},
 				taskExecutor: &WorkflowTaskExecutor{
@@ -792,6 +805,7 @@ func TestWorkflowRunnerPublishesSealedOAuth2Tokens(t *testing.T) {
 
 			runner.handleTask(context.Background(), &PreparedWorkflowTask{Task: newWorkflowTask("task-id", bundleID, actionName, "job-id")})
 
+			assert.Equal(t, test.failedPublish+1, publishes, "a task update with refreshed tokens is retried until it is published")
 			if test.actionErr == nil {
 				assert.Equal(t, "sealed-tokens", successTokens)
 				assert.Empty(t, failureTokens)

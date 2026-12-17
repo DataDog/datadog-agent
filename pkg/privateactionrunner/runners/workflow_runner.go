@@ -41,10 +41,19 @@ const (
 	defaultHeartbeatInterval = 20 * time.Second
 )
 
+// sealedTokensPublishRetry retries a task update that returns refreshed OAuth2 tokens: the runner already spent the
+// previous refresh token, so losing this update forces the user to sign in again.
+var sealedTokensPublishRetry = util.RetryHTTPOptions{
+	InitialInterval: time.Second,
+	MaxInterval:     10 * time.Second,
+	MaxElapsedTime:  time.Minute,
+}
+
 type WorkflowRunner struct {
 	metricsClient     statsd.ClientInterface
 	pollInterval      time.Duration
 	heartbeatInterval time.Duration
+	publishRetry      util.RetryHTTPOptions
 	opmsClient        opms.Client
 	keysManager       taskverifier.KeysManager
 	taskExecutor      *WorkflowTaskExecutor
@@ -100,6 +109,7 @@ func NewWorkflowRunner(configuration config.Config, deps WorkflowRunnerDeps) (*W
 		metricsClient:     deps.MetricsClient,
 		pollInterval:      defaultPollInterval,
 		heartbeatInterval: defaultHeartbeatInterval,
+		publishRetry:      sealedTokensPublishRetry,
 		opmsClient:        deps.OPMSClient,
 		keysManager:       deps.KeysManager,
 		taskExecutor:      taskExecutor,
@@ -287,17 +297,19 @@ func (n *WorkflowRunner) publishFailure(ctx context.Context, task *types.Task, e
 		return
 	}
 	inputError := util.DefaultPARError(e)
-	err := n.opmsClient.PublishFailure(
-		ctx,
-		task.Data.Attributes.Client,
-		task.Data.ID,
-		task.Data.Attributes.JobId,
-		task.GetFQN(),
-		inputError.ErrorCode,
-		inputError.Message,
-		inputError.ExternalMessage,
-		task.SealedOAuth2Tokens(),
-	)
+	err := n.publish(ctx, task, func() error {
+		return n.opmsClient.PublishFailure(
+			ctx,
+			task.Data.Attributes.Client,
+			task.Data.ID,
+			task.Data.Attributes.JobId,
+			task.GetFQN(),
+			inputError.ErrorCode,
+			inputError.Message,
+			inputError.ExternalMessage,
+			task.SealedOAuth2Tokens(),
+		)
+	})
 	if err != nil {
 		logger.Error("publish failure error: unable to publish workflow task failure", log.ErrorField(err))
 	}
@@ -309,17 +321,38 @@ func (n *WorkflowRunner) publishSuccess(ctx context.Context, task *types.Task, o
 		logger.Error("publish success error: no job id was provided")
 		return
 	}
-	err := n.opmsClient.PublishSuccess(
-		ctx,
-		task.Data.Attributes.Client,
-		task.Data.ID,
-		task.Data.Attributes.JobId,
-		task.GetFQN(),
-		output,
-		"",
-		task.SealedOAuth2Tokens(),
-	)
+	err := n.publish(ctx, task, func() error {
+		return n.opmsClient.PublishSuccess(
+			ctx,
+			task.Data.Attributes.Client,
+			task.Data.ID,
+			task.Data.Attributes.JobId,
+			task.GetFQN(),
+			output,
+			"",
+			task.SealedOAuth2Tokens(),
+		)
+	})
 	if err != nil {
 		logger.Error("publish success error: unable to publish workflow task success", log.ErrorField(err))
 	}
+}
+
+// publish sends a task update once, or with retries when it returns refreshed OAuth2 tokens.
+func (n *WorkflowRunner) publish(ctx context.Context, task *types.Task, update func() error) error {
+	if task.SealedOAuth2Tokens() == "" {
+		return update()
+	}
+	_, err := util.RetryHTTPRequest(ctx, func() (struct{}, int, error) {
+		err := update()
+		var httpErr *opms.HTTPError
+		if errors.As(err, &httpErr) {
+			return struct{}{}, httpErr.StatusCode, err
+		}
+		return struct{}{}, 0, err
+	}, n.publishRetry)
+	if err != nil {
+		log.FromContext(ctx).Error("Dropped the refreshed OAuth2 tokens of the task: the connection must be signed in again", log.ErrorField(err))
+	}
+	return err
 }
