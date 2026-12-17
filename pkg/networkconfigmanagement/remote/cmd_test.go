@@ -199,6 +199,51 @@ func TestSCPCommand_Timeout(t *testing.T) {
 	assert.ErrorContains(t, err, "context deadline exceeded")
 }
 
+// TestSCPCommand_StallTimesOutWithoutCallerDeadline checks that
+// nonInteractiveCommandTimeout bounds an SCP transfer that stalls after it has
+// started, when the caller's ctx has no deadline of its own.
+func TestSCPCommand_StallTimesOutWithoutCallerDeadline(t *testing.T) {
+	old := nonInteractiveCommandTimeout
+	nonInteractiveCommandTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { nonInteractiveCommandTimeout = old })
+
+	// The handler acknowledges the control line, then never acknowledges the
+	// data. The deferred close runs before the server's cleanup.
+	done := make(chan struct{})
+	defer close(done)
+	transferStarted := make(chan struct{})
+	srv := StartFakeSSHServerWithFunc(t, func(_ string, sc *ShellContext) uint32 {
+		if _, err := sc.stdin.ReadString('\n'); err != nil {
+			return 1
+		}
+		io.WriteString(sc.stdout, "\x00")
+		close(transferStarted)
+		<-done
+		return 0
+	})
+	client := MustConnect(t, srv)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := ExecuteSCP(t.Context(), plainClient{client}, &profile.SCPCommand{
+			RemoteCommand: "scp",
+			Filepath:      "/ignored.txt",
+		}, "this is the data")
+		errCh <- err
+	}()
+	select {
+	case err := <-errCh:
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ExecuteSCP did not return after nonInteractiveCommandTimeout")
+	}
+	select {
+	case <-transferStarted:
+	default:
+		t.Fatal("the timeout fired before the transfer started")
+	}
+}
+
 func TestPagerCommand(t *testing.T) {
 	config := "ASA Version 9.24(1)\nhostname FW01\n"
 	srv := StartFakeSSHServer(t, map[string]FakeResponse{

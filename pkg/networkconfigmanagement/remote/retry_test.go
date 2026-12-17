@@ -122,3 +122,41 @@ func TestRetryingSSHClient_NewSession_ReconnectFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "reconnection failed")
 	assert.Equal(t, 2, dials)
 }
+
+// TestRetryingSSHClient_NewSessionContext_PassesCtxToReconnect checks that the
+// reconnection triggered by a transient session error uses the caller's ctx,
+// so that the caller's deadline and cancellation reach the dial.
+func TestRetryingSSHClient_NewSessionContext_PassesCtxToReconnect(t *testing.T) {
+	srv := StartFakeSSHServer(t, map[string]FakeResponse{})
+	hostfile := MakeKnownHostsFile(t, srv)
+
+	type ctxKey struct{}
+	var dials int
+	var reconnectCtx context.Context
+	reconnect := func(ctx context.Context) (*ssh.Client, error) {
+		dials++
+		if dials == 1 {
+			return srv.Dial(hostfile)
+		}
+		reconnectCtx = ctx
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, errors.New("reconnect got a live ctx")
+	}
+
+	r, err := NewRetryingSSHClient(t.Context(), reconnect)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+
+	// stop the server so that NewSessionContext will get an EOF and reconnect
+	srv.Stop()
+	_ = r.Client.Wait()
+
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxKey{}, "caller"))
+	cancel()
+	_, err = r.NewSessionContext(ctx)
+	require.Equal(t, 2, dials, "NewSessionContext should reconnect after a transient error")
+	assert.Equal(t, "caller", reconnectCtx.Value(ctxKey{}), "reconnect should receive the caller's ctx")
+	assert.ErrorIs(t, err, context.Canceled)
+}
