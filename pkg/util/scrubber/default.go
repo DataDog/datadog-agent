@@ -382,7 +382,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		Hints:           []string{"secret", "session", "security"},
 		hintsIgnoreCase: true,
 		Repl:            []byte(`${1}` + defaultReplacement),
-		LastUpdated:     parseVersion("7.86.2"),
+		LastUpdated:     parseVersion("7.86.3"),
 	}
 	// A key name can also be followed by its value after whitespace only, as in a legacy Dockerfile
 	// `ENV AWS_SESSION_TOKEN <token>` or a `--aws-session-token <token>` flag, after which the value is masked no
@@ -393,7 +393,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		Hints:           awsSecretKeyNameReplacer.Hints,
 		hintsIgnoreCase: true,
 		ReplFunc:        scrubAWSSecretKeyNameSpace,
-		LastUpdated:     parseVersion("7.86.2"),
+		LastUpdated:     parseVersion("7.86.3"),
 	}
 	// Access key IDs are not actually secret, but they make the secret next to them easy to find and use. The
 	// prefix is retained to identify the key type, and the last 4 characters are kept to identify the key.
@@ -401,7 +401,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		Regex:       regexp.MustCompile(`\b(` + awsAccessKeyIDPrefixes + `)[A-Z2-7]{12}([A-Z2-7]{4})\b`),
 		Hints:       awsAccessKeyIDPrefixHints,
 		Repl:        []byte(`${1}************${2}`),
-		LastUpdated: parseVersion("7.86.2"),
+		LastUpdated: parseVersion("7.86.3"),
 	}
 	// A secret access key is 40 base64 characters. As such strings are common, only those shortly after an AWS
 	// keyword or an access key ID are masked, like Kingfisher's kingfisher.aws.2 rule does. The regex matches from
@@ -414,7 +414,7 @@ func AddDefaultReplacers(scrubber *Scrubber) {
 		hintsIgnoreCase: true,
 		// a match runs to the end of the line, so an ENC[] pattern in it must not keep the secrets before it
 		replFuncKeepingENC: scrubAWSSecretAccessKeys,
-		LastUpdated:        parseVersion("7.86.2"),
+		LastUpdated:        parseVersion("7.86.3"),
 	}
 
 	for _, replacer := range []Replacer{
