@@ -15,6 +15,8 @@ import (
 	"time"
 
 	cfgcomp "github.com/DataDog/datadog-agent/comp/core/config"
+	"github.com/DataDog/datadog-agent/comp/core/delegatedauth/common"
+	delegatedauth "github.com/DataDog/datadog-agent/comp/core/delegatedauth/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	rcservice "github.com/DataDog/datadog-agent/comp/remote-config/rcservice/def"
@@ -30,6 +32,8 @@ import (
 const (
 	enabledSetting          = "remote_configuration.x509.enabled"
 	debugPingEnabledSetting = "remote_configuration.x509.debug_ping_enabled"
+	secretsEnabledSetting   = "remote_configuration.x509.secrets.enabled"
+	secretProductsSetting   = "remote_configuration.x509.secrets.products"
 	websocketPath           = "api/v2/ws"
 
 	// orgStatusCheckInterval is how often the client checks the org status
@@ -47,11 +51,12 @@ const (
 type Dependencies struct {
 	compdef.In
 
-	Lifecycle compdef.Lifecycle
-	Config    cfgcomp.Component
-	Logger    log.Component
-	RCService option.Option[rcservice.Component]
-	Factory   rcx509client.ClientFactory `optional:"true"`
+	Lifecycle     compdef.Lifecycle
+	Config        cfgcomp.Component
+	Logger        log.Component
+	RCService     option.Option[rcservice.Component]
+	Factory       rcx509client.ClientFactory `optional:"true"`
+	DelegatedAuth delegatedauth.Component
 }
 
 // Provides defines the output of the x509 client component.
@@ -109,6 +114,15 @@ func New(deps Dependencies) Provides {
 		return Provides{Comp: comp}
 	}
 
+	if deps.Config.GetBool(secretsEnabledSetting) {
+		clientConfig.PrepareSecretDelivery = newSecretPreparer(
+			deps.Config.GetStringSlice(secretProductsSetting),
+			workloadTokenFromDelegatedAuth(deps),
+			placeholderKeys{},
+			deps.Logger,
+		).prepare
+	}
+
 	comp.factory = deps.Factory
 	comp.config = clientConfig
 	comp.orgStatus = rcService.GetOrgStatus
@@ -118,6 +132,18 @@ func New(deps Dependencies) Provides {
 		OnStop:  comp.stop,
 	})
 	return Provides{Comp: comp}
+}
+
+// workloadTokenFromDelegatedAuth requests an rc_secrets workload token from the
+// same delegated auth instance that authenticates Remote Config.
+func workloadTokenFromDelegatedAuth(deps Dependencies) workloadTokenSource {
+	instance := "api_key"
+	if deps.Config.IsConfigured("remote_configuration.api_key") {
+		instance = "remote_configuration.api_key"
+	}
+	return func(ctx context.Context) (string, error) {
+		return deps.DelegatedAuth.GetWorkloadToken(ctx, instance, common.WorkloadTokenRequest{Grants: []string{"rc_secrets"}})
+	}
 }
 
 func buildClientConfig(cfg cfgcomp.Component) (rcx509client.ClientConfig, error) {
