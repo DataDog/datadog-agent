@@ -1445,12 +1445,60 @@ func TestClassifyDarwinTLS12ServerKeyExchangeStopsAtServerHelloDone(t *testing.T
 	require.Zero(t, tags.KeyExchangeGroup)
 }
 
-func TestClassifyDarwinTLS11IgnoresServerKeyExchange(t *testing.T) {
-	messages := testDarwinTLS12Flight(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, 100, testDarwinECDHEParams(tls.CurveP256, 65))
-	binary.BigEndian.PutUint16(messages[0][4:6], tls.VersionTLS11)
-	_, tags := classifyDarwinPrefix(testDarwinRecords(messages...))
-	require.Equal(t, uint16(tls.VersionTLS11), tags.ChosenVersion)
-	require.Zero(t, tags.KeyExchangeGroup)
+func TestClassifyDarwinServerKeyExchangeVersions(t *testing.T) {
+	const (
+		ecdhe = tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+		dhe   = 0x0033 // TLS_DHE_RSA_WITH_AES_128_CBC_SHA
+	)
+	for _, version := range []struct {
+		name    string
+		version uint16
+		read    bool
+	}{
+		{"SSL-3.0", tlstags.VersionSSL30, false},
+		{"TLS-1.0", tls.VersionTLS10, true},
+		{"TLS-1.1", tls.VersionTLS11, true},
+		{"TLS-1.2", tls.VersionTLS12, true},
+		// The ServerHello carries 1.2 as its legacy version and 1.3 in supported_versions
+		{"TLS-1.3", tls.VersionTLS13, false},
+	} {
+		for _, kx := range []struct {
+			name      string
+			suite     uint16
+			ske       []byte
+			group     tls.CurveID
+			primeBits uint16
+		}{
+			{"ECDHE-P256", ecdhe, testDarwinECDHEParams(tls.CurveP256, 65), tls.CurveP256, 0},
+			{"ECDHE-X25519", ecdhe, testDarwinECDHEParams(tls.X25519, 32), tls.X25519, 0},
+			{"DHE-2048", dhe, testDarwinDHEParams(testDarwinPrime(256)), 0, 2048},
+		} {
+			t.Run(version.name+"/"+kx.name, func(t *testing.T) {
+				messages := testDarwinServerFlight(version.version, kx.suite, 3000, kx.ske)
+				for _, layout := range []struct {
+					name string
+					data []byte
+				}{
+					{"Record-Per-Message", testDarwinVersionRecords(version.version, messages...)},
+					{"Fragmented", testDarwinVersionRecords(version.version, testDarwinFragment(bytes.Join(messages, nil), 1000)...)},
+				} {
+					t.Run(layout.name, func(t *testing.T) {
+						stack, tags := classifyDarwinPrefix(layout.data)
+						require.Equal(t, protocols.TLS, stack.Encryption)
+						require.Equal(t, version.version, tags.ChosenVersion)
+						require.Equal(t, kx.suite, tags.CipherSuite)
+						if !version.read {
+							require.Zero(t, tags.KeyExchangeGroup)
+							require.Zero(t, tags.DHEPrimeBits)
+							return
+						}
+						require.Equal(t, uint16(kx.group), tags.KeyExchangeGroup)
+						require.Equal(t, kx.primeBits, tags.DHEPrimeBits)
+					})
+				}
+			})
+		}
+	}
 }
 
 func TestClassifyDarwinTLS13IgnoresFollowingMessages(t *testing.T) {
@@ -1557,20 +1605,36 @@ func testDarwinProcessServerFlight(cookie uint64, data []byte, size int, reverse
 // testDarwinTLS12Flight returns the ServerHello, Certificate, ServerKeyExchange and ServerHelloDone messages of a
 // TLS 1.2 server flight. skeParams is the start of the ServerKeyExchange, before the signature.
 func testDarwinTLS12Flight(suite uint16, certificateLength int, skeParams []byte) [][]byte {
-	hello := binary.BigEndian.AppendUint16(nil, tls.VersionTLS12)
+	return testDarwinServerFlight(tls.VersionTLS12, suite, certificateLength, skeParams)
+}
+
+// testDarwinServerFlight is testDarwinTLS12Flight for another version. The ServerKeyExchange signature has a
+// SignatureAndHashAlgorithm only in TLS 1.2. For TLS 1.3, the ServerHello has legacy version 1.2 and a
+// supported_versions extension, and the messages that follow it are those of TLS 1.2, which a TLS 1.3 server never
+// sends in plaintext.
+func testDarwinServerFlight(version, suite uint16, certificateLength int, skeParams []byte) [][]byte {
+	extensions := []byte{0xFF, 1, 0, 1, 0} // renegotiation_info
+	legacyVersion := version
+	if version == tls.VersionTLS13 {
+		legacyVersion = tls.VersionTLS12
+		extensions = append(extensions, testDarwinSupportedVersionsExtension()...)
+	}
+	hello := binary.BigEndian.AppendUint16(nil, legacyVersion)
 	hello = append(hello, make([]byte, 32)...)
 	hello = append(hello, 32) // session ID
 	hello = append(hello, make([]byte, 32)...)
 	hello = binary.BigEndian.AppendUint16(hello, suite)
-	hello = append(hello, 0)                                                   // null compression method
-	hello = append(hello, testDarwinUint16Vector([]byte{0xFF, 1, 0, 1, 0})...) // renegotiation_info
+	hello = append(hello, 0) // null compression method
+	hello = append(hello, testDarwinUint16Vector(extensions)...)
 
 	certificate := []byte{byte(certificateLength >> 16), byte(certificateLength >> 8), byte(certificateLength)}
 	certificate = append([]byte{byte((certificateLength + 3) >> 16), byte((certificateLength + 3) >> 8), byte(certificateLength + 3)}, certificate...)
 	certificate = append(certificate, make([]byte, certificateLength)...)
 
 	ske := append([]byte(nil), skeParams...)
-	ske = binary.BigEndian.AppendUint16(ske, uint16(tls.PSSWithSHA256))
+	if version == tls.VersionTLS12 {
+		ske = binary.BigEndian.AppendUint16(ske, uint16(tls.PSSWithSHA256))
+	}
 	ske = append(ske, testDarwinUint16Vector(make([]byte, 256))...)
 
 	return [][]byte{
@@ -1611,9 +1675,15 @@ func testDarwinHandshake(typ byte, body []byte) []byte {
 
 // testDarwinRecords wraps each payload in a handshake record.
 func testDarwinRecords(payloads ...[]byte) []byte {
+	return testDarwinVersionRecords(tls.VersionTLS12, payloads...)
+}
+
+// testDarwinVersionRecords is testDarwinRecords with records of version. TLS 1.3 records carry 1.2.
+func testDarwinVersionRecords(version uint16, payloads ...[]byte) []byte {
+	version = min(version, tls.VersionTLS12)
 	var records []byte
 	for _, payload := range payloads {
-		records = append(records, tlsHandshakeRecord, 0x03, 0x03)
+		records = append(records, tlsHandshakeRecord, byte(version>>8), byte(version))
 		records = binary.BigEndian.AppendUint16(records, uint16(len(payload)))
 		records = append(records, payload...)
 	}
