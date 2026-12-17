@@ -120,6 +120,14 @@ func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
 		"syscall without seen":    func(sp *adprotov1.SecurityProfile) { process(sp).GetSyscallNodes()[0].NodeBase = nil },
 		"capability without seen": func(sp *adprotov1.SecurityProfile) { process(sp).GetCapabilityNodes()[0].NodeBase = nil },
 		"mount without seen":      func(sp *adprotov1.SecurityProfile) { sp.GetMounts()[0].NodeBase = nil },
+		"unattributed activity without seen": func(sp *adprotov1.SecurityProfile) {
+			sp.UnattributedActivity = &adprotov1.UnattributedActivity{}
+		},
+		"unattributed activity seen with an image tag without header": func(sp *adprotov1.SecurityProfile) {
+			sp.UnattributedActivity = &adprotov1.UnattributedActivity{NodeBase: &adprotov1.NodeBase{
+				Seen: map[string]*adprotov1.ImageTagTimes{"unknown": {}},
+			}}
+		},
 		"node seen with an image tag without header": func(sp *adprotov1.SecurityProfile) {
 			delete(sp.ProfileContexts, wpTag2)
 		},
