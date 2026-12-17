@@ -309,6 +309,7 @@ register_toolchains(
 
 register_toolchains(
     "//bazel/toolchains/rpath_rewriter:install_name_tool_toolchain",
+    "//bazel/toolchains/rpath_rewriter:noop_aix_toolchain",
     "//bazel/toolchains/rpath_rewriter:noop_windows_toolchain",
     "//bazel/toolchains/rpath_rewriter:patchelf_toolchain",
     "//bazel/toolchains/selinux_tools:selinux_tools_toolchain",
