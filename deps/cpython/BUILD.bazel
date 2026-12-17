@@ -1,12 +1,12 @@
 """Package delimiter."""
 
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
 
 exports_files([
     "cxx_extension.cpp",
     "cxx_extension_test.py",
-    "gen_sysconfigdata.py",
     "python_test.py",
     "python_test.sh",
     "pyconfig-linux-arm64.h",
@@ -14,6 +14,12 @@ exports_files([
     "pyconfig-macos-arm64.h",
     "pyconfig-macos-x86_64.h",
 ])
+
+py_binary(
+    name = "gen_sysconfigdata",
+    srcs = ["gen_sysconfigdata.py"],
+    visibility = ["@cpython//:__pkg__"],
+)
 
 # The python_win outputs in one real directory, so python.exe finds its Lib
 # through the runfiles junction.

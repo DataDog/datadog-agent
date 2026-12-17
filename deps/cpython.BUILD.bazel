@@ -50,9 +50,6 @@ license(
 
 DEFAULT_PYTHON = "@python_{}//:python3".format(DEFAULT_PYTHON_VERSION.replace(".", "_"))
 
-# The interpreter alone is not enough to run it remotely: it needs its stdlib next to it.
-DEFAULT_PYTHON_FILES = "@python_{}//:files".format(DEFAULT_PYTHON_VERSION.replace(".", "_"))
-
 LINUX_SO = "libpython{}.so.1.0".format(PYTHON_MAJOR_MINOR)
 
 UNIX_ONLY = select({
@@ -771,12 +768,9 @@ run_binary(
     srcs = [
         ":pyconfig_h",
         ":sysconfig_vars",
-        "@@//deps/cpython:gen_sysconfigdata.py",
-        DEFAULT_PYTHON_FILES,
     ],
     outs = ["sysconfigdata.py"],
     args = [
-        "$(execpath @@//deps/cpython:gen_sysconfigdata.py)",
         "--pyconfig",
         "$(execpath :pyconfig_h)",
         "--vars",
@@ -786,7 +780,7 @@ run_binary(
         "--out",
         "$@",
     ],
-    tool = DEFAULT_PYTHON,
+    tool = "@@//deps/cpython:gen_sysconfigdata",
     toolchains = ["@@//:install_dir"],
 )
 
