@@ -142,7 +142,9 @@ arguments. The runner uses the documented `NICE\DCV\Server\bin\dcv.exe` path
 under the Windows Program Files known folder. It checks ownership and write
 permissions along the install path and throughout the CLI directory, rejects
 reparse points and nonlocal drives, and uses a Windows system directory as
-the working directory with a fixed environment. The two allowed commands
+the working directory with a fixed environment. Permission checks allow
+installer writes and renames, and the inspection handles close before
+launch. The two allowed commands
 are `list-sessions` and `list-connections <session-id> --json`. Collection is
 serialized and rate limited, with a five-second command budget and one MiB
 of stdout per invocation. CLI stderr is discarded.

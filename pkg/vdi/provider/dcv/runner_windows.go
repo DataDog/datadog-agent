@@ -50,14 +50,7 @@ func (CommandRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("verify DCV installation: %w", err)
 	}
 	executable := filepath.Join(bin, "dcv.exe")
-	// Request file data access so Windows enforces the sharing restrictions
-	// while this handle is open. Windows treats metadata-only handles differently.
-	handle, err := openInstallPath(executable, windows.FILE_READ_DATA)
-	if err != nil {
-		return nil, fmt.Errorf("open DCV executable: %w", err)
-	}
-	defer windows.CloseHandle(handle) //nolint:errcheck
-	if err := verifyPathHandle(handle, false, pathMutationRights); err != nil {
+	if err := verifyProtectedPath(executable, false, pathMutationRights); err != nil {
 		return nil, fmt.Errorf("verify DCV executable: %w", err)
 	}
 
@@ -154,7 +147,7 @@ func verifyInstallDirectory(ctx context.Context, bin string) error {
 }
 
 func verifyProtectedPath(path string, directory bool, rights uint32) error {
-	handle, err := openInstallPath(path, 0)
+	handle, err := openInstallPath(path)
 	if err != nil {
 		return err
 	}
@@ -162,12 +155,14 @@ func verifyProtectedPath(path string, directory bool, rights uint32) error {
 	return verifyPathHandle(handle, directory, rights)
 }
 
-func openInstallPath(path string, access uint32) (windows.Handle, error) {
+func openInstallPath(path string) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, err
 	}
-	return windows.CreateFile(name, access|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ,
+	// Keep the permission check compatible with the vendor installer.
+	return windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 }
 
