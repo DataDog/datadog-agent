@@ -33,25 +33,25 @@ go build -o bin/config-stream-client ./cmd/config-stream-client
 ### Prerequisites
 
 1. **Running core-agent** with config stream enabled (enabled by default) and with mTLS-enabled IPC (default on recent agents).
-2. **Auth token** and **IPC certificate** from the agent's runtime directory. The agent creates these on first run (e.g. `bin/agent/dist/auth_token` and `bin/agent/dist/ipc_cert.pem` when using `-c bin/agent/dist/datadog.yaml`).
+2. **IPC certificate** from the agent's runtime directory. The agent creates it on first run (e.g. `bin/agent/dist/ipc_cert.pem` when using `-c bin/agent/dist/datadog.yaml`).
 
-**Setup:** Move the IPC files to `/etc/datadog-agent` and set permissions so the client can read them:
+**Setup:** Give the user that runs the client their own copy of the IPC certificate, readable by them alone — the file holds the private key the core Agent trusts for gRPC. Do not overwrite the Agent's own copy in its configuration directory: with a packaged Agent, `/etc/datadog-agent/ipc_cert.pem` is the live credential the Agent reads on restart.
 
 ```bash
-sudo cp bin/agent/dist/auth_token /etc/datadog-agent/auth_token
-sudo cp bin/agent/dist/ipc_cert.pem /etc/datadog-agent/ipc_cert.pem
-sudo chmod 777 /etc/datadog-agent/auth_token /etc/datadog-agent/ipc_cert.pem
+mkdir -p ~/.config/config-stream-client
+sudo install -o "$USER" -m 400 /etc/datadog-agent/ipc_cert.pem ~/.config/config-stream-client/ipc_cert.pem
 ```
+
+(With a dev agent built from this repo, the same user owns `bin/agent/dist/ipc_cert.pem` already — you can point `--agent-cert-file` at it directly.)
 
 ### Running the Client
 
 The client **requires** `-agent-cert-file` when connecting to an agent with mTLS-enabled IPC (the agent presents the same cert; the client must use it to authenticate).
 
 ```bash
-# Using /etc/datadog-agent (after running the setup steps above)
+# Using the client copy from the setup steps above
 ./bin/config-stream-client \
-  --agent-cert-file /etc/datadog-agent/ipc_cert.pem \
-  --agent-auth-token-file /etc/datadog-agent/auth_token \
+  --agent-cert-file ~/.config/config-stream-client/ipc_cert.pem \
   --ipc-address localhost:5001 \
   --name my-test-client \
   --duration 60s
@@ -62,9 +62,7 @@ The client **requires** `-agent-cert-file` when connecting to an agent with mTLS
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--ipc-address` | `localhost:5001` | IPC server address |
-| `--agent-cert-file` | (required) | Path to agent IPC certificate file (e.g. `/etc/datadog-agent/ipc_cert.pem`). Required for mTLS. |
-| `--agent-auth-token-file` | (none) | Path to agent auth token file (e.g. `/etc/datadog-agent/auth_token`). Overrides `--auth-token` and default `./auth_token`. |
-| `--auth-token` | (from file) | Auth token for authentication (or use `--agent-auth-token-file` or `./auth_token`) |
+| `--agent-cert-file` | (required) | Path to agent IPC certificate file (e.g. `~/.config/config-stream-client/ipc_cert.pem`). Required for mTLS. |
 | `--name` | `test-client` | Client name for subscription |
 | `--duration` | `30s` | How long to listen for events |
 | `--max-samples` | `5` | Max sample settings to show from snapshot |
@@ -172,10 +170,8 @@ Failed to subscribe: rpc error: code = Unauthenticated
 ```
 
 **Solution:**
-1. Verify auth token is correct: `cat /etc/datadog-agent/auth_token` (or your agent's auth_token path)
-2. Use `--agent-auth-token-file` or `--auth-token` or ensure `./auth_token` exists
-3. Check token hasn't expired (restart agent if needed)
-4. Ensure files in `/etc/datadog-agent` have readable permissions (e.g. `chmod 777` as in the setup steps)
+1. The subscription RPC requires a `session_id`; the client registers with the remote agent registry first — check the registration output above the failure
+2. Ensure the client copy of the IPC certificate is readable by the user running the client (see **Setup** under Prerequisites)
 
 ### Client Certificate (mTLS) Failed
 
@@ -189,9 +185,9 @@ Error: -agent-cert-file is required when connecting to an agent with mTLS-enable
 ```
 
 **Solution:**
-1. Copy the agent's IPC files to `/etc/datadog-agent` and set permissions (see **Setup** under Prerequisites): `auth_token`, `ipc_cert.pem`, and `chmod 777` on both.
-2. Pass the **same** IPC certificate the agent uses: `--agent-cert-file /etc/datadog-agent/ipc_cert.pem` (or the path where you copied `ipc_cert.pem`).
-3. Ensure the agent has been started at least once so that `ipc_cert.pem` and `auth_token` exist in its config directory before copying.
+1. Give the user running the client their own copy of the agent's IPC certificate (see **Setup** under Prerequisites)
+2. Pass the **same** IPC certificate the agent uses: `--agent-cert-file ~/.config/config-stream-client/ipc_cert.pem` (or the path of your copy).
+3. Ensure the agent has been started at least once so that `ipc_cert.pem` exists in its config directory before copying.
 
 ### No Snapshot Received
 

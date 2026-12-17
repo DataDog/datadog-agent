@@ -32,7 +32,6 @@ import (
 	dimage "github.com/moby/moby/api/types/image"
 	dclient "github.com/moby/moby/client"
 	"github.com/opencontainers/go-digest"
-	"github.com/opencontainers/image-spec/identity"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/samber/lo"
 
@@ -204,10 +203,6 @@ func inspect(ctx context.Context, imgMeta *workloadmeta.ContainerImageMetadata, 
 	}, history, ref, nil
 }
 
-const (
-	cleanupTimeout = 30 * time.Second
-)
-
 type fakeContainerdContainer struct {
 	*fakeContainer
 	*image
@@ -291,7 +286,7 @@ func (c *Collector) ScanContainerdImageFromSnapshotter(ctx context.Context, imgM
 	report, err := c.scanOverlayFS(ctx, lo.Map(layers, func(l ftypes.LayerPath, _ int) string { return l.Path }), &fakeContainerdContainer{
 		image:         fanalImage,
 		fakeContainer: newFakeContainer(layers, imgMeta),
-	}, imgMeta, scanOptions)
+	}, imgMeta, scanOptions, containerdOpaqueDirs)
 
 	return report, err
 }
@@ -349,45 +344,6 @@ func (c *Collector) ScanContainerdImage(ctx context.Context, imgMeta *workloadme
 	return c.scanImage(ctx, fanalImage, scanOptions)
 }
 
-// ScanContainerdImageFromFilesystem scans containerd image from file-system
-func (c *Collector) ScanContainerdImageFromFilesystem(ctx context.Context, imgMeta *workloadmeta.ContainerImageMetadata, img containerd.Image, client cutil.ContainerdItf, scanOptions sbom.ScanOptions) (sbom.Report, error) {
-	imagePath, err := os.MkdirTemp("", "containerd-image-*")
-	if err != nil {
-		return nil, fmt.Errorf("unable to create temp dir, err: %w", err)
-	}
-	defer func() {
-		err := os.RemoveAll(imagePath)
-		if err != nil {
-			log.Errorf("Unable to remove temp dir: %s, err: %v", imagePath, err)
-		}
-	}()
-
-	// Computing duration of containerd lease
-	deadline, _ := ctx.Deadline()
-	expiration := deadline.Sub(time.Now().Add(cleanupTimeout))
-
-	cleanUp, err := client.MountImage(ctx, expiration, imgMeta.Namespace, img, imagePath)
-	if err != nil {
-		return nil, fmt.Errorf("unable to mount containerd image, err: %w", err)
-	}
-
-	defer func() {
-		cleanUpContext, cleanUpContextCancel := context.WithTimeout(context.Background(), cleanupTimeout)
-		err := cleanUp(cleanUpContext)
-		cleanUpContextCancel()
-		if err != nil {
-			log.Errorf("Unable to clean up mounted image, err: %v", err)
-		}
-	}()
-
-	report, err := c.scanFilesystem(ctx, imagePath, scanOptions, false, imgMeta.Created)
-	if err != nil {
-		return nil, fmt.Errorf("unable to scan image %s, err: %w", imgMeta.ID, err)
-	}
-
-	return report, err
-}
-
 func extractLayersFromOverlayFSMounts(mounts []mount.Mount) []string {
 	var layers []string
 	for _, mnt := range mounts {
@@ -408,18 +364,6 @@ func extractLayersFromOverlayFSMounts(mounts []mount.Mount) []string {
 		}
 	}
 	return layers
-}
-
-// computeChainIDs returns the chainID at each level of diffIDs, in
-// image-config (bottom-up) order. It copies first because
-// identity.ChainIDs mutates its argument in place.
-func computeChainIDs(diffIDs []digest.Digest) []digest.Digest {
-	if len(diffIDs) == 0 {
-		return nil
-	}
-	out := slices.Clone(diffIDs)
-	identity.ChainIDs(out)
-	return out
 }
 
 // snapshotterStat is the slice of snapshots.Snapshotter we use, kept

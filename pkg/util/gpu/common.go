@@ -8,6 +8,7 @@ package gpu
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +19,11 @@ type ResourceGPU string
 const (
 	// GpuNvidiaGeneric is the resource name for a generic NVIDIA GPU
 	GpuNvidiaGeneric ResourceGPU = "nvidia.com/gpu"
+	// GpuNvidiaGenericShared is the resource name a shared NVIDIA GPU is
+	// advertised under when renameByDefault is set: "<resource>.shared".
+	// The plugin rejects any other rename, so this is the only other name
+	// a shared GPU is exposed under.
+	GpuNvidiaGenericShared ResourceGPU = "nvidia.com/gpu.shared"
 	// GpuNvidiaDRA is the driver name for NVIDIA GPUs allocated through Kubernetes Dynamic Resource Allocation
 	GpuNvidiaDRA ResourceGPU = "gpu.nvidia.com"
 	// GpuAMD is the resource name for an AMD GPU
@@ -78,11 +84,36 @@ func ExtractSimpleGPUName(gpuName ResourceGPU) (string, bool) {
 	return "", false
 }
 
+// CountedGPUKubernetesResources are the device plugin resources whose count
+// is a number of GPUs: whole GPUs, or GPU replicas for nvidia.com/gpu.shared
+// (time-sliced or MPS GPUs renamed by the NVIDIA device plugin). MIG slices and
+// DRA drivers are not counted resources. Node GPU capacity and pod GPU
+// requests are both computed from this list, per resource, so they always use
+// the same resources. nvidia.com/gpu.shared counts replicas, not GPUs:
+// consumers must keep it apart (the gpu_topology check reports such nodes as
+// unsupported) and never add it to the GPU capacity.
+var CountedGPUKubernetesResources = []ResourceGPU{
+	GpuNvidiaGeneric,
+	GpuNvidiaGenericShared,
+	GpuAMD,
+	GpuInteli915,
+	GpuIntelXe,
+}
+
+// IsCountedGPUKubernetesResource returns true if the resource name is one of
+// CountedGPUKubernetesResources.
+func IsCountedGPUKubernetesResource(resourceName string) bool {
+	return slices.Contains(CountedGPUKubernetesResources, ResourceGPU(resourceName))
+}
+
 // IsNvidiaKubernetesResource returns true if the resource name is a Kubernetes resource
-// for an NVIDIA GPU, either a generic GPU or a MIG GPU.
+// for an NVIDIA GPU: a generic GPU, a shared GPU as the device plugin renames
+// it by default, a MIG GPU, or the DRA driver. The MIG prefix also covers the
+// ".shared" rename of a time-sliced MIG resource.
 func IsNvidiaKubernetesResource(resourceName string) bool {
 	return strings.HasPrefix(resourceName, string(GpuNvidiaMigPrefix)) ||
 		resourceName == string(GpuNvidiaGeneric) ||
+		resourceName == string(GpuNvidiaGenericShared) ||
 		resourceName == string(GpuNvidiaDRA)
 }
 

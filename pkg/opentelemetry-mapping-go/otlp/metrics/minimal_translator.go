@@ -91,7 +91,7 @@ func (t *minimalTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 
 		var host string
 		if src.Kind == source.HostnameKind {
-			host = src.Identifier //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
+			host = src.SourceIdentifier.Primary
 			// Don't consume the host yet, first check if we have any nonAPM metrics.
 		}
 
@@ -156,6 +156,7 @@ func (t *minimalTranslator) MapMetrics(ctx context.Context, md pmetric.Metrics, 
 				if c, ok := consumer.(HostConsumer); ok {
 					c.ConsumeHost(host)
 				}
+				consumeContainerSource(consumer, rattrs, host)
 			case source.AWSECSFargateKind:
 				if c, ok := consumer.(TagSetConsumer); ok {
 					c.ConsumeTagSet("fargate", []string{src.Tag()})
@@ -212,7 +213,7 @@ func (t *minimalTranslator) mapToDDFormat(ctx context.Context, md pmetric.Metric
 		originSubProduct:    OriginSubProductOTLP,
 		originProductDetail: originProductDetailFromScopeName(scopeName),
 	}
-	if t.cfg.withUnits {
+	if _, skip := metricsWithoutUnits[md.Name()]; t.cfg.withUnits && !skip {
 		if unit, ok := t.unitMapper.Map(md.Unit()); ok {
 			baseDims.unit = unit
 		}

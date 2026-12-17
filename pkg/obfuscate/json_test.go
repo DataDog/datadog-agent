@@ -122,6 +122,28 @@ func TestObfuscateJSON(t *testing.T) {
 	}
 }
 
+// The XML suite normalizes its inputs, which drops JSON escapes, so these
+// cases live here.
+func TestObfuscateSQLValuesJSONEscapes(t *testing.T) {
+	inputs := map[string]string{
+		"escaped slash":  `{"Filter": "((url)::text = 'https:\/\/secret.example'::text)"}`,
+		"surrogate pair": `{"Filter": "((name)::text = 'secret \ud83d\ude00'::text)"}`,
+		"escaped quote":  `{"Filter": "(\"User\".name = 'secret'::text)"}`,
+	}
+	for _, mode := range []ObfuscationMode{"", ObfuscateOnly} {
+		o := NewObfuscator(Config{SQL: SQLConfig{ObfuscationMode: mode}})
+		p := newJSONObfuscator(&JSONConfig{ObfuscateSQLValues: []string{"Filter"}}, o)
+		for name, in := range inputs {
+			t.Run(fmt.Sprintf("%q/%s", mode, name), func(t *testing.T) {
+				out, err := p.obfuscate([]byte(in))
+				assert.NoError(t, err)
+				assert.NotContains(t, out, "secret")
+				assert.True(t, json.Valid([]byte(out)), "invalid JSON: %s", out)
+			})
+		}
+	}
+}
+
 func BenchmarkObfuscateJSON(b *testing.B) {
 	cfg := &JSONConfig{KeepValues: []string{"highlight"}}
 	if len(jsonSuite) == 0 {

@@ -502,16 +502,22 @@ func (t *Tailer) forwardMessages() {
 	}()
 	for output := range t.decoder.OutputChan() {
 		offset := t.decodedOffset.Load() + int64(output.RawDataLenForCheckpoint())
-		// Track post-framer log line sizes
-		metrics.TlmLogLineSizes.Observe(float64(output.RawDataLen))
-		identifier := t.Identifier()
-		if t.didFileRotate.Load() {
+		// Track post-framer log line sizes, not internal checkpoint markers.
+		if !output.IsCheckpointOnly() {
+			metrics.TlmLogLineSizes.Observe(float64(output.RawDataLen))
+		}
+		rotated := t.didFileRotate.Load()
+		if rotated {
 			offset = 0
-			identifier = ""
 		}
 		t.decodedOffset.Store(offset)
+		if !output.HasContent() {
+			continue
+		}
 		origin := message.NewOrigin(t.file.Source.UnderlyingSource())
-		origin.Identifier = identifier
+		if !rotated {
+			origin.Identifier = t.Identifier()
+		}
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.FilePath = t.file.Path
 		origin.Fingerprint = t.fingerprint
@@ -523,9 +529,6 @@ func (t *Tailer) forwardMessages() {
 		tags = append(tags, providerTags...)
 		tags = append(tags, output.ParsingExtra.Tags...)
 		origin.SetTags(tags)
-		if !output.HasContent() {
-			continue
-		}
 
 		// Enrich the decoder output with the file-tailer origin.
 		// This mutates in-place to preserve the message's content state

@@ -321,7 +321,9 @@ func TestDetectorFilterMetadataAndCleanup(t *testing.T) {
 
 func TestDetectorFilterOutputsMatchUnfiltered(t *testing.T) {
 	for _, entry := range defaultCatalog().Entries() {
-		if entry.kind != componentDetector {
+		// This fixture exercises arbitrary numeric series and all aggregations.
+		// log_failure has dedicated typed-signal replay tests.
+		if entry.kind != componentDetector || entry.name == LogFailureDetectorName {
 			continue
 		}
 		t.Run(entry.name, func(t *testing.T) {
@@ -379,7 +381,9 @@ func TestDetectorFilterRemovalClearsAllAggregates(t *testing.T) {
 
 func TestDetectorAggregationReplayParity(t *testing.T) {
 	for _, entry := range defaultCatalog().Entries() {
-		if entry.kind != componentDetector {
+		// This fixture exercises arbitrary numeric series and all aggregations.
+		// log_failure has dedicated typed-signal replay tests.
+		if entry.kind != componentDetector || entry.name == LogFailureDetectorName {
 			continue
 		}
 		for _, agg := range []observer.Aggregate{observer.AggregateAverage, observer.AggregateSum, observer.AggregateCount} {
@@ -411,5 +415,42 @@ func TestDetectorAggregationReplayParity(t *testing.T) {
 				require.Positive(t, found, "fixture must exercise anomaly output")
 			})
 		}
+	}
+}
+
+func TestDetectorMetricAggregations(t *testing.T) {
+	for name, factory := range filterTestDetectors() {
+		t.Run(name, func(t *testing.T) {
+			for _, requested := range []observer.Aggregate{observer.AggregateNone, observer.AggregateSum} {
+				s, refs := newFilterTestStorage()
+				stable := observer.STABLE
+				filter := observer.DetectionFilter{MetricKind: &stable, MetricAggregations: map[metrics.MetricType]observer.Aggregate{
+					metrics.GaugeType: observer.AggregateAverage, metrics.CountType: observer.AggregateSum,
+				}}
+				if requested != observer.AggregateNone {
+					filter.Aggregations = []observer.Aggregate{requested}
+				}
+				d := factory()
+				d.Detect(s, 20, filter)
+				states := filterTestState(d)
+				want := []observer.QueryHandle{{Ref: refs[2], Aggregate: observer.AggregateSum}}
+				if requested == observer.AggregateNone {
+					want = append(want, observer.QueryHandle{Ref: refs[0], Aggregate: observer.AggregateAverage})
+				}
+				var keys []observer.QueryHandle
+				for key := range states {
+					keys = append(keys, key)
+				}
+				require.ElementsMatch(t, want, keys)
+				calls := s.listCalls
+				d.Detect(s, 20, filter)
+				require.Equal(t, calls, s.listCalls, "mixed-type selection must remain cached")
+				require.Equal(t, states, filterTestState(d), "unchanged inputs must not advance any series")
+				s.averageOnly = true
+				s.AddWithKeyAndHostComposite("work", "metric_3", "", 100, 21, tagset.CompositeTags{}, 3, metrics.CountType)
+				d.Detect(s, 21, filter)
+				require.Equal(t, states, filterTestState(d), "representation restrictions must be checked even when the catalog is cached")
+			}
+		})
 	}
 }

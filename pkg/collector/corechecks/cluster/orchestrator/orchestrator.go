@@ -37,7 +37,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
-	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -73,6 +73,7 @@ type OrchestratorInstance struct {
 	//   - stable.example.com/v1/crontabs
 	CRDCollectors           []string `yaml:"crd_collectors"`
 	ExtraSyncTimeoutSeconds int      `yaml:"extra_sync_timeout_seconds"`
+	Namespace               string   `yaml:"namespace"`
 }
 
 func (c *OrchestratorInstance) parse(data []byte) error {
@@ -210,7 +211,7 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 		return err
 	}
 
-	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient)
+	o.orchestratorInformerFactory = getOrchestratorInformerFactory(o.apiClient, o.instance.Namespace)
 
 	// Create a new bundle for the check.
 	o.collectorBundle = NewCollectorBundle(o)
@@ -286,28 +287,36 @@ func (o *OrchestratorCheck) Cancel() {
 	}
 }
 
-func getOrchestratorInformerFactory(apiClient *apiserver.APIClient) *collectors.OrchestratorInformerFactory {
+func getOrchestratorInformerFactory(apiClient *apiserver.APIClient, namespace string) *collectors.OrchestratorInformerFactory {
 	unassignedPodsTweakListOptions := func(options *metav1.ListOptions) {
 		options.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", "").String()
 	}
+	helmReleasesTweakListOptions := func(options *metav1.ListOptions) {
+		options.LabelSelector = registry.HelmReleaseLabelSelector
+	}
 
 	of := &collectors.OrchestratorInformerFactory{
-		InformerFactory:              informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval),
+		InformerFactory:              informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace)),
 		CRDInformerFactory:           externalversions.NewSharedInformerFactory(apiClient.CRDInformerClient, defaultResyncInterval),
-		DynamicInformerFactory:       dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval),
-		VPAInformerFactory:           vpai.NewSharedInformerFactory(apiClient.VPAInformerClient, defaultResyncInterval),
-		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
+		DynamicInformerFactory:       dynamicinformer.NewFilteredDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval, namespace, nil),
+		VPAInformerFactory:           vpai.NewSharedInformerFactoryWithOptions(apiClient.VPAInformerClient, defaultResyncInterval, vpai.WithNamespace(namespace)),
+		UnassignedPodInformerFactory: informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace), informers.WithTweakListOptions(unassignedPodsTweakListOptions)),
 	}
-	of.SecretMetadataInformerFactory = metadatainformer.NewSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval)
+	of.ClusterDynamicInformerFactory = of.DynamicInformerFactory
+	if namespace != "" {
+		of.ClusterDynamicInformerFactory = dynamicinformer.NewDynamicSharedInformerFactory(apiClient.DynamicInformerCl, defaultResyncInterval)
+	}
+	of.HelmReleaseConfigMapInformerFactory = informers.NewSharedInformerFactoryWithOptions(apiClient.InformerCl, defaultResyncInterval, informers.WithNamespace(namespace), informers.WithTweakListOptions(helmReleasesTweakListOptions))
+	of.SecretMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, namespace, nil)
 
 	// When enabled, Helm release ConfigMaps are reported by the Helm release collector, with their data.
 	var configMapTweakListOptions metadatainformer.TweakListOptionsFunc
 	if pkgconfigsetup.Datadog().GetBool("orchestrator_explorer.helm_releases.configmaps.enabled") {
 		configMapTweakListOptions = func(options *metav1.ListOptions) {
-			options.LabelSelector = k8s.NonHelmReleaseLabelSelector
+			options.LabelSelector = registry.NonHelmReleaseLabelSelector
 		}
 	}
-	of.ConfigMapMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, metav1.NamespaceAll, configMapTweakListOptions)
+	of.ConfigMapMetadataInformerFactory = metadatainformer.NewFilteredSharedInformerFactory(apiClient.MetadataInformerCl, defaultResyncInterval, namespace, configMapTweakListOptions)
 
 	return of
 }

@@ -59,8 +59,8 @@ func relativizeSnapshotMountPoints(mnts []*model.Mount) {
 	}
 }
 
-// trimMountRoot makes a path relative to the file system root, relative to a mount root instead
-func trimMountRoot(p string, root string) string {
+// TrimMountRoot makes a path relative to the file system root, relative to a mount root instead
+func TrimMountRoot(p string, root string) string {
 	if root == "" || root == "/" {
 		return p
 	}
@@ -73,4 +73,14 @@ func trimMountRoot(p string, root string) string {
 		return rel
 	}
 	return p
+}
+
+// IsPathConsistentWithMountRoot checks whether a path resolved from the superblock root
+// is within a mount's root (or equal to it).
+func IsPathConsistentWithMountRoot(pathStr, rootStr string) bool {
+	if rootStr == "" || rootStr == "/" || pathStr == "" || pathStr == "/" {
+		return true
+	}
+	absPath := "/" + strings.TrimPrefix(pathStr, "/")
+	return absPath == rootStr || strings.HasPrefix(absPath, rootStr+"/")
 }

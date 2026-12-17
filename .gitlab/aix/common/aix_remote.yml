@@ -32,7 +32,7 @@
   variables:
     # Where the agent source is cloned on the AIX host.
     AIX_AGENT_SRC: "/opt/dd-build/datadog-agent"
-    AIX_GIT_REMOTE: "https://github.com/DataDog/datadog-agent.git"
+    AIX_GIT_REMOTE: "https://github.com/${CI_PROJECT_PATH}.git"
     GIT_DEPTH: 1
   before_script:
     - !reference [.setup_github_token_read]
@@ -50,7 +50,25 @@
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - $CI_PROJECT_DIR/tools/ci/fetch_secret.sh $SITEOX_AIX_CI_RUNNER key > ~/.ssh/aix_ci_key || exit $?
     - chmod 600 ~/.ssh/aix_ci_key
-    - ssh-keyscan -p $AIX_PORT $AIX_HOST >> ~/.ssh/known_hosts
+    - |
+      keyscan_output=$(mktemp)
+      keyscan_error=$(mktemp)
+      for attempt in 1 2 3; do
+        if ssh-keyscan -T 10 -p "$AIX_PORT" "$AIX_HOST" >"$keyscan_output" 2>"$keyscan_error"; then
+          cat "$keyscan_output" >> ~/.ssh/known_hosts
+          rm -f "$keyscan_output" "$keyscan_error"
+          break
+        fi
+        echo "=== AIX: host-key scan failed (attempt $attempt/3), retrying ===" >&2
+        if [ "$attempt" -lt 3 ]; then
+          sleep $((attempt * 15))
+        else
+          echo "ERROR: cannot reach AIX host $AIX_HOST:$AIX_PORT after 3 attempts" >&2
+          cat "$keyscan_error" >&2
+          rm -f "$keyscan_output" "$keyscan_error"
+          exit 1
+        fi
+      done
     # Add the key to the ssh-agent so script steps don't need -i.
     - eval $(ssh-agent -s)
     - ssh-add ~/.ssh/aix_ci_key
@@ -59,7 +77,9 @@
     - chmod 644 ~/.ssh/config
 
     # Helpers for connecting to the AIX host.
+    - command -v rsync >/dev/null || (apt-get update -qq && apt-get install -yqq rsync)
     - source $CI_PROJECT_DIR/.gitlab/aix/common/aix_helpers.sh
+    - aix_run_cmd '[ -x /opt/freeware/bin/rsync ] || /opt/freeware/bin/dnf-3 -y install rsync'
 
     # Ensure the agent source is cloned on the AIX host at the commit under test.
     - source $CI_PROJECT_DIR/.gitlab/aix/common/aix_git_setup.sh

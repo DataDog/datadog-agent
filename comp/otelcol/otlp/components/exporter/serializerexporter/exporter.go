@@ -155,7 +155,6 @@ func (f SourceProviderFunc) Source(ctx context.Context) (source.Source, error) {
 
 	return source.Source{
 		Kind:             source.HostnameKind,
-		Identifier:       hostnameIdentifier, //nolint:staticcheck // SA1019: intentional during Step 1 of the Source.Identifier migration (datadog-agent#51116); this call site migrates to SourceIdentifier.Primary in Step 2
 		SourceIdentifier: source.SourceIdentifier{Primary: hostnameIdentifier},
 	}, nil
 }
@@ -296,10 +295,7 @@ func NewExporter(
 	ipath ingestionPath,
 	standalone bool,
 ) (*Exporter, error) {
-	var extraTags []string
-	if cfg.Metrics.Tags != "" {
-		extraTags = strings.Split(cfg.Metrics.Tags, ",")
-	}
+	extraTags := parseMetricsTags(cfg.Metrics.Tags)
 	params.Logger.Info("serializer exporter configuration", zap.Bool("host_metadata_enabled", cfg.HostMetadata.Enabled),
 		zap.Strings("extra_tags", extraTags),
 		zap.String("apm_receiver_url", cfg.Metrics.APMStatsReceiverAddr),
@@ -320,6 +316,19 @@ func NewExporter(
 		ipath:             ipath,
 		standalone:        standalone,
 	}, nil
+}
+
+// parseMetricsTags splits the comma-separated metrics.tags setting into tags. It trims the
+// whitespace around each tag, so "a:b, c:d" gives c:d rather than " c:d", and drops empty
+// entries. It returns nil when no tag remains.
+func parseMetricsTags(tags string) []string {
+	var parsed []string
+	for tag := range strings.SplitSeq(tags, ",") {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			parsed = append(parsed, tag)
+		}
+	}
+	return parsed
 }
 
 // metricTags returns the tags added to every translated metric.

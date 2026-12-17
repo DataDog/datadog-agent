@@ -107,6 +107,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/autoscaling/workload/provider"
 	pkgclusterchecks "github.com/DataDog/datadog-agent/pkg/clusteragent/clusterchecks"
+	"github.com/DataDog/datadog-agent/pkg/clusteragent/gputopologygate"
 	instrumentationhandlers "github.com/DataDog/datadog-agent/pkg/clusteragent/instrumentation/handlers"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeactions"
 	"github.com/DataDog/datadog-agent/pkg/clusteragent/kubeinfo"
@@ -118,6 +119,7 @@ import (
 	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/diagnose/connectivity"
 	clusterAgentFlare "github.com/DataDog/datadog-agent/pkg/flare/clusteragent"
+	parDeployment "github.com/DataDog/datadog-agent/pkg/privateactionrunner/deployment"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/enrollment"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 	"github.com/DataDog/datadog-agent/pkg/serializer"
@@ -161,6 +163,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/ksm"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/kubernetesapiserver"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/schedulerevents"
 	"github.com/DataDog/datadog-agent/pkg/collector/python"
 	proccontainers "github.com/DataDog/datadog-agent/pkg/process/util/containers"
 
@@ -198,6 +201,7 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 					AgentType:  workloadmeta.ClusterAgent,
 				}), // TODO(components): check what this must be for cluster-agent-cloudfoundry
 				fx.Supply(autoscalinggate.New()),
+				fx.Supply(gputopologygate.New()),
 				fx.Supply(context.Background()),
 				localTaggerfx.Module(),
 				workloadfilterfx.Module(),
@@ -331,7 +335,6 @@ func start(log log.Component,
 	autoscalingEndpointStatus *autoscalingrc.EndpointStatus,
 ) error {
 	stopCh := make(chan struct{})
-	validatingStopCh := make(chan struct{})
 
 	// The leader engine can be created while registering other subcommands, so use the
 	// process-wide context shared by those commands.
@@ -586,7 +589,7 @@ func start(log log.Component,
 
 	if config.GetBool("cluster_checks.enabled") {
 		// Start the cluster check Autodiscovery
-		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp)
+		clusterCheckHandler, err := setupClusterCheck(mainCtx, ac, taggerComp, healthPlatform)
 		if err == nil {
 			api.ModifyAPIRouter(func(r *http.ServeMux) {
 				dcav1.InstallChecksEndpoints(r, clusteragent.ServerContext{ClusterCheckHandler: clusterCheckHandler})
@@ -734,6 +737,7 @@ func start(log log.Component,
 		}
 	}
 
+	var startErr error
 	if config.GetBool("admission_controller.enabled") {
 		if config.GetBool("admission_controller.auto_instrumentation.patcher.enabled") {
 			patchCtx := admissionpatch.ControllerContext{
@@ -757,7 +761,9 @@ func start(log log.Component,
 			csiDriverWatcher = libraryinjection.NewCSIDriverWatcher(mainCtx, wmeta)
 		}
 
+		startupCtx, stopStartupCtx := signal.NotifyContext(mainCtx, os.Interrupt, syscall.SIGTERM)
 		admissionCtx := admissionpkg.ControllerContext{
+			StartupCtx:                   startupCtx,
 			LeadershipStateSubscribeFunc: le.Subscribe,
 			SecretInformers:              apiCl.CertificateSecretInformerFactory,
 			ValidatingInformers:          apiCl.WebhookConfigInformerFactory,
@@ -765,7 +771,6 @@ func start(log log.Component,
 			DynamicInformer:              apiCl.DynamicInformerFactory,
 			Client:                       apiCl.Cl,
 			StopCh:                       stopCh,
-			ValidatingStopCh:             validatingStopCh,
 			Demultiplexer:                demultiplexer,
 			FilterStore:                  filterStore,
 			InstrumentationHandlers:      instrHandlers,
@@ -774,18 +779,21 @@ func start(log log.Component,
 			RcClient:                     rcClient,
 		}
 
+		// Registered before starting the controllers so that the replica isn't
+		// ready until the webhook server listens.
+		webhookReadiness := health.RegisterReadiness("admission-controller-webhook")
 		webhooks, err := admissionpkg.StartControllers(admissionCtx, datadogConfig, wmeta, pp, sh, healthPlatform)
-		// Ignore the error if it's related to the validatingwebhookconfigurations.
-		var syncInformerError *apiserver.SyncInformersError
-		if err != nil && !(errors.As(err, &syncInformerError) && syncInformerError.Name == apiserver.ValidatingWebhooksInformer) {
-			pkglog.Errorf("Could not start admission controller: %v", err)
-		} else {
-			if err != nil {
-				pkglog.Warnf("Admission controller started with errors: %v", err)
-				pkglog.Debugf("Closing ValidatingWebhooksInformer channel")
-				close(validatingStopCh)
+		interrupted := startupCtx.Err() != nil
+		stopStartupCtx()
+		if err != nil {
+			if interrupted {
+				pkglog.Infof("Admission controller startup interrupted: %v", err)
+			} else {
+				// No admission controller was started, and this replica could
+				// otherwise become leader with nothing to rotate the certificate.
+				startErr = fmt.Errorf("could not start admission controller: %w", err)
 			}
-			// Webhook and secret controllers are started successfully
+		} else {
 			// Set up the k8s admission webhook server
 			secretsLister := apiCl.CertificateSecretInformerFactory.Core().V1().Secrets().Lister()
 			server := admissioncmd.NewServer(secretsLister)
@@ -799,7 +807,7 @@ func start(log log.Component,
 			go func() {
 				defer wg.Done()
 
-				errServ := server.Run(mainCtx)
+				errServ := server.Run(mainCtx, webhookReadiness)
 				if errServ != nil {
 					pkglog.Errorf("Error in the Admission Controller Webhook Server: %v", errServ)
 				}
@@ -809,12 +817,16 @@ func start(log log.Component,
 		pkglog.Info("Admission controller is disabled")
 	}
 
-	pkglog.Infof("All components started. Cluster Agent now running.")
+	if startErr == nil {
+		pkglog.Infof("All components started. Cluster Agent now running.")
 
-	// Block here until we receive the interrupt signal or a stop request
-	select {
-	case <-signalCh:
-	case <-signals.Stopper:
+		// Block here until we receive the interrupt signal or a stop request
+		select {
+		case <-signalCh:
+		case <-signals.Stopper:
+		}
+	} else {
+		pkglog.Errorf("%v, stopping the Cluster Agent", startErr)
 	}
 
 	// retrieve the agent health before stopping the components
@@ -840,9 +852,6 @@ func start(log log.Component,
 	wg.Wait()
 
 	close(stopCh)
-	if validatingStopCh != nil {
-		close(validatingStopCh)
-	}
 
 	if err := metricsServer.Shutdown(context.Background()); err != nil {
 		pkglog.Errorf("Error shutdowning metrics server on port %d: %v", metricsPort, err)
@@ -851,7 +860,7 @@ func start(log log.Component,
 	pkglog.Info("See ya!")
 	pkglog.Flush()
 
-	return nil
+	return startErr
 }
 
 // loopbackOnly serves h only for requests originating from a loopback address;
@@ -897,8 +906,8 @@ func setupInstrumentationCRDHandler(le *leaderelection.LeaderEngine, ac autodisc
 	return instrHandlers
 }
 
-func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component) (*pkgclusterchecks.Handler, error) {
-	handler, err := pkgclusterchecks.NewHandler(ac, tagger)
+func setupClusterCheck(ctx context.Context, ac autodiscovery.Component, tagger tagger.Component, healthPlatform healthplatformdef.Component) (*pkgclusterchecks.Handler, error) {
+	handler, err := pkgclusterchecks.NewHandler(ac, tagger, healthPlatform)
 	if err != nil {
 		return nil, err
 	}
@@ -924,6 +933,9 @@ func startPrivateActionRunner(
 	ha helmactions.Component,
 	ka kubeactionscomp.Component,
 ) (func(), error) {
+	if err := parDeployment.EnsureSupported(config); err != nil {
+		return nil, err
+	}
 	if rcClient == nil {
 		return nil, errors.New("Remote config is disabled or failed to initialize, remote config is a required dependency for private action runner")
 	}
@@ -990,5 +1002,6 @@ func registerChecks(wlm workloadmeta.Component, tagger tagger.Component, cfg con
 	corecheckLoader.RegisterCheck(ksm.CheckName, ksm.Factory(tagger, nil)) // wmeta is not used in KSM when running from cluster-agent, so we can pass nil here
 	corecheckLoader.RegisterCheck(helm.CheckName, helm.Factory())
 	corecheckLoader.RegisterCheck(orchestrator.CheckName, orchestrator.Factory(wlm, cfg, tagger))
+	corecheckLoader.RegisterCheck(schedulerevents.CheckName, schedulerevents.Factory(wlm, tagger, cfg))
 	corecheckLoader.RegisterCheck(agentprofiling.CheckName, agentprofiling.Factory(clusterAgentFlare.NewCreator(cfg, statusComponent, diagnoseComp, ipc), cfg))
 }

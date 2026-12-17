@@ -66,6 +66,7 @@ properties:
       flush_interval:
         node_type: setting
         type: string
+        format: duration
         default: 0s
   autodiscovery:
     node_type: section
@@ -130,6 +131,7 @@ properties:
           from discovered SNMP devices.
           For more information, see:
           https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+          The value is in seconds.
       use_device_id_as_hostname:
         node_type: setting
         type: boolean
@@ -140,7 +142,6 @@ properties:
           for metrics and service checks (meaning that metrics and services checks will have
           `host:device:<DEVICE_ID>` as tag).
           This option is needed for custom tags.
-        example: 'true'
       collect_topology:
         node_type: setting
         type: boolean
@@ -153,7 +154,6 @@ properties:
         default: false
         visibility: public
         description: Enable collection of VPN tunnels and route table data
-        example: 'true'
       device_tags_source:
         node_type: setting
         type: string
@@ -230,7 +230,6 @@ properties:
                   socket).
                   If `use_raw_socket` is set to true, you MUST also enable system-probe which has elevated privileges. To
                   enable it, see system-probe.yaml.example.
-                example: 'true'
       use_deduplication:
         node_type: setting
         type: boolean
@@ -534,18 +533,6 @@ properties:
         type: integer
         default: 3600
         comment: Sweep interval used when a range does not set one.
-      max_range_addresses:
-        node_type: setting
-        type: integer
-        default: 65536
-        comment: |-
-          Largest range the Agent accepts. A range with more addresses than
-          this is rejected instead of sweeping for weeks.
-      default_namespace:
-        node_type: setting
-        type: string
-        default: default
-        comment: Namespace used when a range does not set one.
   snmp_traps:
     node_type: section
     type: object
@@ -675,6 +662,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -687,6 +675,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -815,6 +804,15 @@ properties:
         visibility: public
         description: Set to true to enable reverse DNS enrichment of private source
           and destination IP addresses in NetFlow records.
+      template_cache_max_size:
+        node_type: setting
+        type: integer
+        default: 10000
+        visibility: public
+        description: The maximum number of NetFlow v9 and IPFIX templates retained
+          per listener. When the limit is reached, the least recently used template
+          is evicted. The limit applies to each listener as a whole, not to each
+          exporter. Values less than or equal to 0 use the default.
       aggregator_buffer_size:
         node_type: setting
         type: integer
@@ -826,10 +824,12 @@ properties:
         comment: |-
           The default behavior for this value is to copy the "aggregator_flush_interval" when absent/zero. This is to avoid
           expiring flows too early when the flush interval is increased, while still allowing to set a custom TTL when needed.
+          The value is in seconds.
       aggregator_flush_interval:
         node_type: setting
         type: integer
         default: 300
+        comment: The value is in seconds.
       aggregator_port_rollup_threshold:
         node_type: setting
         type: integer
@@ -838,6 +838,47 @@ properties:
         node_type: setting
         type: integer
         default: 300
+        comment: The value is in seconds.
+      entropy:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            comment: |-
+              Computes per-interface traffic entropy and sends it as `datadog.netflow.entropy.*` metrics.
+          interval:
+            node_type: setting
+            type: integer
+            default: 300
+            comment: |-
+              Length in seconds of each entropy window. Separate from aggregator_flush_interval.
+          min_records:
+            node_type: setting
+            type: integer
+            default: 10
+          min_bytes:
+            node_type: setting
+            type: integer
+            default: 0
+          max_exporters:
+            node_type: setting
+            type: integer
+            default: 1000
+          max_interfaces_per_exporter:
+            node_type: setting
+            type: integer
+            default: 2000
+          max_peers_per_interface:
+            node_type: setting
+            type: integer
+            default: 50000
+          max_total_entries:
+            node_type: setting
+            type: integer
+            default: 2000000
       forwarder:
         node_type: section
         type: object
@@ -865,6 +906,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -877,6 +919,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -962,6 +1005,7 @@ properties:
             node_type: setting
             type: number
             default: 5
+            comment: The value is in seconds, and can be fractional.
           compression_kind:
             node_type: setting
             type: string
@@ -974,6 +1018,7 @@ properties:
             node_type: setting
             type: integer
             default: 0
+            comment: The value is in seconds.
           dd_url:
             node_type: setting
             type: string
@@ -1081,6 +1126,7 @@ properties:
         node_type: setting
         type: number
         default: 5
+        comment: The value is in seconds, and can be fractional.
       compression_kind:
         node_type: setting
         type: string
@@ -1093,6 +1139,7 @@ properties:
         node_type: setting
         type: integer
         default: 0
+        comment: The value is in seconds.
       dd_url:
         node_type: setting
         type: string

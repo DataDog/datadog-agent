@@ -19,6 +19,36 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
+func TestConfiguredContainerExclusions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured bool
+		names      []string
+		env        string
+		want       map[string]bool
+	}{
+		{name: "default", want: map[string]bool{"istio-proxy": false, "envoy": true, "datadog-lib-c-init": true}},
+		{name: "custom", configured: true, names: []string{"envoy", "envoy"}, want: map[string]bool{"istio-proxy": false, "envoy": false, "envoy-helper": true}},
+		{name: "empty", configured: true, names: []string{}, want: map[string]bool{"istio-proxy": false, "envoy": true}},
+		{name: "environment", env: "envoy,log-router", want: map[string]bool{"istio-proxy": false, "envoy": false, "log-router": false, "envoy-helper": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("DD_ADMISSION_CONTROLLER_AUTO_INSTRUMENTATION_EXCLUDED_CONTAINERS", tc.env)
+			}
+			cfg := configmock.New(t)
+			if tc.configured {
+				cfg.SetInTest("admission_controller.auto_instrumentation.excluded_containers", tc.names)
+			}
+			config, err := NewConfig(cfg)
+			require.NoError(t, err)
+			for name, eligible := range tc.want {
+				require.Equal(t, eligible, config.containerFilter(&corev1.Container{Name: name}), name)
+			}
+		})
+	}
+}
+
 // valueFromTracerConfigs is the expected result of decoding testdata/value_from.yaml and
 // valueFromTargetsJSON. The unquoted boolean value is decoded as "1".
 var valueFromTracerConfigs = []TracerConfig{
@@ -101,7 +131,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 				InjectorImageTag: "foo",
 				Targets:          []Target{},
 				InjectionMode:    "auto",
-				APMBasic:         APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:         APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{
@@ -125,7 +155,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 				InjectorImageTag: "foo",
 				Targets:          []Target{},
 				InjectionMode:    "auto",
-				APMBasic:         APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:         APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{
@@ -175,7 +205,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 					},
 				},
 				InjectionMode: "auto",
-				APMBasic:      APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:      APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{
@@ -234,7 +264,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 					},
 				},
 				InjectionMode: "auto",
-				APMBasic:      APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:      APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{
@@ -263,7 +293,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 					},
 				},
 				InjectionMode: "auto",
-				APMBasic:      APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:      APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{
@@ -283,7 +313,7 @@ func TestNewInstrumentationConfig(t *testing.T) {
 					},
 				},
 				InjectionMode: "auto",
-				APMBasic:      APMBasicConfig{TracerVersions: map[string]string{"c": "0"}},
+				APMBasic:      APMBasicConfig{Enabled: true, TracerVersions: map[string]string{"c": "0"}},
 			},
 		},
 		{

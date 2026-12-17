@@ -18,13 +18,15 @@
 //	bitwise and     a & b
 //	additive        a + b, a - b
 //	unary           !a, not a, -a, ^a
-//	primary         literals, identifiers, arrays, (a)
+//	primary         literals, names, arrays, (a)
 //
 // Binary operators are left associative, `a - b - c` is `(a - b) - c`, but for
 // comparisons that can't be chained: `a == b == c` is an error.
 //
-// The parser looks one token ahead, and never backtracks. Syntax errors are
-// returned as an ErrorList holding every error found.
+// The parser looks one token ahead, and never backtracks. A string is one
+// token, the parser moving the scanner back into it for the parts of a string
+// with interpolations. Syntax errors are returned as an ErrorList holding every
+// error found.
 package parser
 
 import (
@@ -32,6 +34,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DataDog/datadog-agent/pkg/security/secl/compiler/ast"
@@ -83,6 +86,12 @@ func parse(source, expr string) (start ast.Position, root ast.Node, err error) {
 	start = p.tok.Pos
 	root = p.parseRoot()
 
+	// a chain of operators, `a || b || c`, is parsed iteratively but deepens the
+	// tree as much as nesting does
+	if node, ok := ast.TooDeep(root, ast.MaxDepth); ok {
+		p.errorTooDeep(node)
+	}
+
 	return
 }
 
@@ -95,6 +104,9 @@ type parser struct {
 
 	tok   Token // lookahead
 	depth int   // open parentheses
+	// nesting is the number of nested operands being parsed, the recursion of
+	// the parser
+	nesting int
 }
 
 func (p *parser) next() {
@@ -390,27 +402,33 @@ func (p *parser) parseUnaryOperand(opTok Token, op ast.UnaryOp) ast.Node {
 	if !p.expectOperand(opTok) {
 		return nil
 	}
+	p.enter()
+	defer p.leave()
 	operand := p.parseUnary()
 	return &ast.UnaryExpr{Meta: ast.At(opTok.Pos), Op: op, Operand: operand}
 }
 
 // parsePrimary parses a single operand.
 //
-//	Primary → Ident | Int | String | Pattern | Regexp | ... | Array | "(" Or ")"
+//	Primary → Name | Int | String | Pattern | Regexp | ... | Array | "(" Or ")"
 func (p *parser) parsePrimary() ast.Node {
+	p.enter()
+	defer p.leave()
+
 	tok := p.tok
 	meta := ast.At(tok.Pos)
 
 	switch tok.Kind {
 	case Ident:
-		p.next()
-		return &ast.Ident{Meta: meta, Name: tok.Text}
+		return p.parseName(p.parseIdent())
 	case Int:
 		return p.parseInt(nil)
 	case String:
+		if strings.Contains(tok.Text, "${") || strings.Contains(tok.Text, "%{") {
+			return p.parseInterpolation()
+		}
 		p.next()
-		// escape sequences are kept as written
-		return &ast.Literal{Meta: meta, Value: ast.MakeString(tok.Text[1 : len(tok.Text)-1])}
+		return stringLiteral(tok)
 	case Pattern:
 		p.next()
 		return &ast.Literal{Meta: meta, Value: ast.MakePattern(tok.Text[2 : len(tok.Text)-1])}
@@ -431,9 +449,8 @@ func (p *parser) parsePrimary() ast.Node {
 	case Variable:
 		p.next()
 		return &ast.VariableRef{Meta: meta, Name: tok.Text[2 : len(tok.Text)-1]}
-	case FieldRef:
-		p.next()
-		return &ast.FieldRef{Meta: meta, Name: tok.Text[2 : len(tok.Text)-1]}
+	case FieldOpen:
+		return p.parseFieldRef()
 	case LBracket:
 		return p.parseArray()
 	case LParen:
@@ -442,6 +459,138 @@ func (p *parser) parsePrimary() ast.Node {
 
 	p.errorExpected("operand", "")
 	return nil
+}
+
+// parseIdent parses an identifier, the current token being one.
+func (p *parser) parseIdent() *ast.Ident {
+	ident := &ast.Ident{Meta: ast.At(p.tok.Pos), Name: p.tok.Text}
+	p.next()
+	return ident
+}
+
+// parseName parses a name: an identifier, already parsed, and the chain of the
+// selectors and the subscripts over it.
+//
+//	Name → Ident { "." Ident | "[" Operation(0) "]" }
+//
+// A subscript isn't a comparison or a logical operation: the recovery of the
+// logical levels only stops at a `)`, it would skip the `]`.
+func (p *parser) parseName(ident *ast.Ident) ast.Node {
+	meta := ident.Meta
+	var node ast.Node = ident
+	for {
+		switch p.tok.Kind {
+		case Dot:
+			p.next()
+			if p.tok.Kind != Ident {
+				p.errorExpected("name after `.`", "")
+				return nil
+			}
+			node = &ast.Selector{Meta: meta, Base: node, Member: p.tok.Text}
+			p.next()
+		case LBracket:
+			open := p.tok
+			p.next()
+			index := p.parseOperation(0)
+			if index == nil {
+				// already reported
+				return nil
+			}
+			if p.tok.Kind != RBracket {
+				p.errorExpected("`]`", "to close the `[` at "+open.Pos.String())
+				return nil
+			}
+			p.next()
+			node = &ast.Index{Meta: meta, Base: node, Subscript: index}
+		default:
+			return node
+		}
+	}
+}
+
+// parseFieldRef parses a field reference, `%{process.pid}`, the current token
+// being its `%{`: the name inside the braces, the same as written bare,
+// `process.pid`.
+//
+//	FieldRef → "%{" Name "}"
+func (p *parser) parseFieldRef() ast.Node {
+	open := p.tok
+	p.next()
+
+	if p.tok.Kind != Ident {
+		p.errorExpected("field name after `%{`", "")
+		return nil
+	}
+	name := p.parseName(p.parseIdent())
+	if name == nil {
+		// already reported
+		return nil
+	}
+
+	if p.tok.Kind != RBrace {
+		p.errorExpected("`}`", "to close the `%{` at "+open.Pos.String())
+		return nil
+	}
+	p.next()
+	return name
+}
+
+// parseInterpolation parses a string with values interpolated in it, the
+// current token: `"pid:%{process.pid}"`, `"${my_var}/x"`. The scanner goes
+// back into the string, and returns its parts. A string that turns out to have
+// no interpolation, `"\${a}"`, is a literal.
+//
+//	Interpolation → { StringText | Variable | FieldRef } StringEnd
+func (p *parser) parseInterpolation() ast.Node {
+	tok := p.tok
+	p.scanner.enterString(tok)
+	p.next()
+
+	var (
+		parts        []ast.Node
+		interpolated bool
+		failed       bool
+	)
+	for p.tok.Kind != StringEnd && p.tok.Kind != EOF {
+		part := p.tok
+		switch part.Kind {
+		case StringText:
+			p.next()
+			parts = append(parts, &ast.Literal{Meta: ast.At(part.Pos), Value: ast.MakeString(part.Text)})
+		case Variable:
+			p.next()
+			interpolated = true
+			parts = append(parts, &ast.VariableRef{Meta: ast.At(part.Pos), Name: part.Text[2 : len(part.Text)-1]})
+		case FieldOpen:
+			interpolated = true
+			if name := p.parseFieldRef(); name != nil {
+				parts = append(parts, name)
+			} else {
+				// already reported, the rest of the string is skipped
+				failed = true
+			}
+		default:
+			// an illegal token, already reported, or the rest of a string
+			// skipped after an error
+			p.next()
+			failed = true
+		}
+	}
+	p.next() // the closing quote
+
+	switch {
+	case failed:
+		return nil
+	case !interpolated:
+		return stringLiteral(tok)
+	}
+	return &ast.Interpolation{Meta: ast.At(tok.Pos), Parts: parts}
+}
+
+// stringLiteral returns the literal of a string token, its escape sequences
+// kept as written.
+func stringLiteral(tok Token) *ast.Literal {
+	return &ast.Literal{Meta: ast.At(tok.Pos), Value: ast.MakeString(tok.Text[1 : len(tok.Text)-1])}
 }
 
 // parseInt parses an integer literal, sign being the token of its sign, if
@@ -546,7 +695,7 @@ func (p *parser) parseArray() ast.Node {
 
 	var (
 		members []*ast.Literal
-		idents  []string
+		idents  []*ast.Ident
 	)
 
 	for {
@@ -556,12 +705,17 @@ func (p *parser) parseArray() ast.Node {
 			return nil
 		}
 
-		switch member := p.parseMember().(type) {
-		case *ast.Literal:
+		if kind == identArray {
+			// a member is the name of a constant, a lone identifier
+			idents = append(idents, p.parseIdent())
+			if p.tok.Kind == Dot || p.tok.Kind == LBracket {
+				p.errorExpected("`,` or `]`", "the members of an array of identifiers are constants")
+				p.skipArray()
+				return nil
+			}
+		} else if member, ok := p.parseMember().(*ast.Literal); ok {
 			members = append(members, member)
-		case *ast.Ident:
-			idents = append(idents, member.Name)
-		default:
+		} else {
 			// already reported
 			p.skipArray()
 			return nil
@@ -580,7 +734,7 @@ func (p *parser) parseArray() ast.Node {
 	}
 
 	if kind == identArray {
-		return &ast.IdentArray{Meta: meta, Names: idents}
+		return &ast.IdentArray{Meta: meta, Members: idents}
 	}
 	return &ast.Array{Meta: meta, Members: members}
 }
@@ -598,8 +752,13 @@ func (p *parser) skipArray() {
 }
 
 // parseMember parses a member of an array literal: a literal, or an
-// identifier.
+// identifier. A string member is a literal, never interpolated: `["${IFS}"]`
+// is the text `${IFS}`.
 func (p *parser) parseMember() ast.Node {
+	if tok := p.tok; tok.Kind == String {
+		p.next()
+		return stringLiteral(tok)
+	}
 	if p.tok.Kind != Minus && p.tok.Kind != Plus {
 		return p.parsePrimary()
 	}
@@ -613,9 +772,34 @@ func (p *parser) parseMember() ast.Node {
 	return p.parseInt(&sign)
 }
 
+// maxNesting is the number of nested operands past which parsing is abandoned.
+// A level of parentheses takes a dozen frames of the parser, more than a level
+// of the tree takes in the passes, hence a limit lower than ast.MaxDepth.
+const maxNesting = 1000
+
+// enter counts an operand nested in the one being parsed, abandoning parsing
+// past maxNesting nested operands. Every recursion of the parser goes through
+// parsePrimary or parseUnaryOperand, which call it.
+func (p *parser) enter() {
+	if p.nesting++; p.nesting > maxNesting {
+		p.errorAt(p.tok, fmt.Sprintf("expression too deep, more than %d nested operands", maxNesting), "")
+		panic(bailout{})
+	}
+}
+
+func (p *parser) leave() {
+	p.nesting--
+}
+
+// errorTooDeep reports a node deeper than ast.MaxDepth.
+func (p *parser) errorTooDeep(node ast.Node) {
+	pos := node.Position()
+	p.errs.add(&Error{Pos: pos, End: pos.Offset, Msg: fmt.Sprintf("expression too deep, its tree has more than %d levels", ast.MaxDepth)})
+}
+
 func (p *parser) startsOperand() bool {
 	switch p.tok.Kind {
-	case Ident, Int, Duration, String, Pattern, Regexp, IP, CIDR, Variable, FieldRef,
+	case Ident, Int, Duration, String, Pattern, Regexp, IP, CIDR, Variable, FieldOpen,
 		LParen, LBracket, Bang, Not, Minus, Plus, BXor:
 		return true
 	}

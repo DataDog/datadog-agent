@@ -30,3 +30,17 @@ func (a authoredScriptAudit) Fields() []log.Field {
 	}
 	return fields
 }
+
+// reportAudit logs one audit record per authored-script execution. The shared
+// executor separately reports the generic completion log and metrics.
+func reportAudit(logger log.Logger, executionFQN string, audit authoredScriptAudit, err error) {
+	fields := append(audit.Fields(),
+		log.String("execution_fqn", executionFQN),
+		log.String("execution_kind", "authored_script"),
+	)
+	if err != nil {
+		logger.Warn("Authored script execution failed", append(fields, log.String("failure_stage", audit.Stage))...)
+		return
+	}
+	logger.Info("Authored script execution succeeded", fields...)
+}

@@ -1,0 +1,30 @@
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+constants_repo = use_repo_rule("//bazel/repo:constants_repo.bzl", "constants_repo")
+
+XMLSEC_VERSION = "1.3.13"
+
+XMLSEC_URL = "https://github.com/lsh123/xmlsec/releases/download/{0}/xmlsec1-{0}.tar.gz".format(XMLSEC_VERSION)
+
+# Read by xmlsec.BUILD.bazel for the package_metadata purl.
+constants_repo(
+    name = "xmlsec_constants",
+    items = {
+        "URL": XMLSEC_URL,
+        "VERSION": XMLSEC_VERSION,
+    },
+)
+
+http_archive(
+    name = "xmlsec",
+    files = {
+        "BUILD.bazel": "//deps/xmlsec:xmlsec.BUILD.bazel",
+        "config-linux-x86_64.h": "//deps/xmlsec:config-linux-x86_64.h",
+        "config-linux-arm64.h": "//deps/xmlsec:config-linux-arm64.h",
+    },
+    sha256 = "7e500061eed734c55d74c786998e7562e55b1aaa72a2dff8ce3130b4c5b832d5",
+    strip_prefix = "xmlsec1-{}".format(XMLSEC_VERSION),
+    urls = [
+        XMLSEC_URL,
+    ],
+)

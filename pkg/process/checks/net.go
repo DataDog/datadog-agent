@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -35,6 +36,7 @@ import (
 	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	sysconfigtypes "github.com/DataDog/datadog-agent/pkg/system-probe/config/types"
 	"github.com/DataDog/datadog-agent/pkg/util/cloudproviders/network"
+	"github.com/DataDog/datadog-agent/pkg/util/fargate"
 	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	hostinfoutils "github.com/DataDog/datadog-agent/pkg/util/hostinfo"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -88,6 +90,18 @@ type ConnectionsCheck struct {
 	hostTagProvider *hosttags.HostTagProvider
 	tagger          tagger.Component
 	clock           clock.Clock
+}
+
+// hostTags returns the host tags for the payloads of a check run: the expected host tags and, on
+// ECS Fargate, the task's tags. The fargate_task: hostname already identifies the task; the tags
+// are sent so both CNM senders send the same ones. They're sorted and deduplicated, so encoding
+// them for each batch doesn't modify them.
+func (c *ConnectionsCheck) hostTags() []string {
+	hostTags := slices.Clone(c.hostTagProvider.GetHostTags())
+	taskTags, _ := fargate.ECSTaskTags(c.tagger)
+	hostTags = append(hostTags, taskTags...)
+	slices.Sort(hostTags)
+	return slices.Compact(hostTags)
 }
 
 // Init initializes a ConnectionsCheck instance.
@@ -202,7 +216,7 @@ func (c *ConnectionsCheck) Run(nextGroupID func() int32, _ *RunOptions) (RunResu
 	addConnectionListeners(listeners, conns.Conns, netnsReattributed)
 
 	groupID := nextGroupID()
-	messages := batchConnections(c.hostInfo, c.hostTagProvider, getContainersCB, getProcessTagsCB, c.maxConnsPerMessage, groupID, conns.Conns, conns.Dns, c.networkID, conns.ConnTelemetryMap, conns.CompilationTelemetryByAsset, conns.KernelHeaderFetchResult, conns.CORETelemetryByAsset, conns.PrebuiltEBPFAssets, conns.Domains, conns.Routes, conns.Tags, conns.AgentConfiguration, c.serviceExtractor, c.processNameExtractor, conns.ResolvConfs, iisTags, procCacheTags, listeners, netnsReattributed)
+	messages := batchConnections(c.hostInfo, c.hostTags(), getContainersCB, getProcessTagsCB, c.maxConnsPerMessage, groupID, conns.Conns, conns.Dns, c.networkID, conns.ConnTelemetryMap, conns.CompilationTelemetryByAsset, conns.KernelHeaderFetchResult, conns.CORETelemetryByAsset, conns.PrebuiltEBPFAssets, conns.Domains, conns.Routes, conns.Tags, conns.AgentConfiguration, c.serviceExtractor, c.processNameExtractor, conns.ResolvConfs, iisTags, procCacheTags, listeners, netnsReattributed)
 	return StandardRunResult(messages), nil
 }
 
@@ -212,45 +226,51 @@ func (c *ConnectionsCheck) Cleanup() {
 }
 
 func (c *ConnectionsCheck) scheduleNetworkPath(conns *model.Connections) {
-	c.npCollector.ScheduleNetworkPathTests(func(yield func(npmodel.NetworkPathConnection) bool) {
-		for _, conn := range conns.Conns {
-			srcIP, err := netip.ParseAddr(conn.Laddr.GetIp())
-			if err != nil {
-				continue
-			}
-			src := netip.AddrPortFrom(srcIP, uint16(conn.Laddr.Port))
-			dstIP, err := netip.ParseAddr(conn.Raddr.GetIp())
-			if err != nil {
-				continue
-			}
-			dest := netip.AddrPortFrom(dstIP, uint16(conn.Raddr.Port))
-			transDest := dest
-			if conn.IpTranslation != nil && conn.IpTranslation.ReplDstIP != "" {
-				transDestIP, err := netip.ParseAddr(conn.IpTranslation.ReplDstIP)
-				if err == nil {
-					transDest = netip.AddrPortFrom(transDestIP, uint16(conn.Raddr.Port))
-				}
-			}
+	sourceHostname := ""
+	if c.hostInfo != nil {
+		sourceHostname = c.hostInfo.HostName
+	}
 
-			npc := npmodel.NetworkPathConnection{
-				Source:            src,
-				Dest:              dest,
-				TranslatedDest:    transDest,
-				SourceContainerID: conn.Laddr.GetContainerId(),
-				Domain:            getDNSNameForIP(conns, conn.Raddr.GetIp()),
-				Type:              conn.Type,
-				Direction:         conn.Direction,
-				Family:            conn.Family,
-				IntraHost:         conn.IntraHost,
-				SystemProbeConn:   conn.SystemProbeConn,
-				SentBytes:         conn.LastBytesSent,
-				RecvBytes:         conn.LastBytesReceived,
-			}
-			if !yield(npc) {
-				return
+	for _, conn := range conns.Conns {
+		srcIP, err := netip.ParseAddr(conn.Laddr.GetIp())
+		if err != nil {
+			continue
+		}
+		src := netip.AddrPortFrom(srcIP, uint16(conn.Laddr.Port))
+		dstIP, err := netip.ParseAddr(conn.Raddr.GetIp())
+		if err != nil {
+			continue
+		}
+		dest := netip.AddrPortFrom(dstIP, uint16(conn.Raddr.Port))
+		transDest := dest
+		if conn.IpTranslation != nil && conn.IpTranslation.ReplDstIP != "" {
+			transDestIP, err := netip.ParseAddr(conn.IpTranslation.ReplDstIP)
+			if err == nil {
+				transDest = netip.AddrPortFrom(transDestIP, uint16(conn.Raddr.Port))
 			}
 		}
-	})
+
+		npc := npmodel.NetworkPathConnection{
+			Source:            src,
+			Dest:              dest,
+			TranslatedDest:    transDest,
+			SourceContainerID: conn.Laddr.GetContainerId(),
+			Domain:            getDNSNameForIP(conns, conn.Raddr.GetIp()),
+			Type:              conn.Type,
+			Direction:         conn.Direction,
+			Family:            conn.Family,
+			IntraHost:         conn.IntraHost,
+			SystemProbeConn:   conn.SystemProbeConn,
+			SentBytes:         conn.LastBytesSent,
+			RecvBytes:         conn.LastBytesReceived,
+		}
+
+		networkPath, evaluated := c.npCollector.NetworkPathFor(sourceHostname, npc)
+		if !evaluated {
+			continue
+		}
+		conn.NetworkPath = &networkPath
+	}
 }
 
 func getDNSNameForIP(conns *model.Connections, ip string) string {
@@ -450,7 +470,7 @@ func remapDNSStatsByOffset(c *model.Connection, indexToOffset []int32) {
 // Connections are split up into a chunks of a configured size conns per message to limit the message size on intake.
 func batchConnections(
 	hostInfo *HostInfo,
-	hostTagProvider *hosttags.HostTagProvider,
+	hostTags []string,
 	containerTagProvider func(string) ([]string, error),
 	processTagProvider func(int32) ([]string, error),
 	maxConnsPerMessage int,
@@ -659,7 +679,7 @@ func batchConnections(
 
 		hostTagsIndex := -1
 		// Add host tags if needed
-		if hostTags := hostTagProvider.GetHostTags(); len(hostTags) > 0 {
+		if len(hostTags) > 0 {
 			hostTagsIndex = tagsEncoder.Encode(hostTags)
 		}
 

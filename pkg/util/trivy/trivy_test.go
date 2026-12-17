@@ -9,17 +9,23 @@
 package trivy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	cdx "github.com/CycloneDX/cyclonedx-go"
+	"github.com/aquasecurity/trivy/pkg/fanal/analyzer"
 	"github.com/aquasecurity/trivy/pkg/fanal/artifact"
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
 	"github.com/aquasecurity/trivy/pkg/sbom/cyclonedx"
@@ -30,6 +36,7 @@ import (
 
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/sbom"
+	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/ddtrivy"
 )
 
@@ -92,13 +99,9 @@ func TestExtractLayersFromOverlayFSMounts(t *testing.T) {
 	}
 }
 
-// TestScanFilesystemImageCreated covers the use_mount path, where the caller
-// supplies the build time of the image it mounted.
-func TestScanFilesystemImageCreated(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "etc"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "etc", "os-release"), []byte("ID=alpine\nVERSION_ID=3.20.0\n"), 0o644))
-
+// TestAppendSBOMImageCreated checks that the build time of an image goes to
+// the root component in UTC, and only when the image config records it.
+func TestAppendSBOMImageCreated(t *testing.T) {
 	tests := []struct {
 		name    string
 		created time.Time
@@ -113,16 +116,17 @@ func TestScanFilesystemImageCreated(t *testing.T) {
 			name: "config omits created",
 		},
 	}
-	c := NewCollectorForCLI()
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, err := c.scanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, false, tt.created)
-			require.NoError(t, err)
+			bom := &cdx.BOM{Metadata: &cdx.Metadata{Component: &cdx.Component{}}}
+			appendSBOMImageCreated(bom, tt.created)
 
 			var got []string
-			for _, p := range report.ToCycloneDX().GetMetadata().GetComponent().GetProperties() {
-				if p.GetName() == imageCreatedPropertyKey {
-					got = append(got, p.GetValue())
+			if props := bom.Metadata.Component.Properties; props != nil {
+				for _, p := range *props {
+					if p.Name == imageCreatedPropertyKey {
+						got = append(got, p.Value)
+					}
 				}
 			}
 			assert.Equal(t, tt.want, got)
@@ -140,7 +144,7 @@ func TestScanFilesystemLicenseFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(distInfo, "LICENSE"), []byte("MIT License\n"), 0o644))
 
 	c := NewCollectorForCLI()
-	report, err := c.scanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{LanguagesAnalyzers}}, false, time.Time{})
+	report, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{LanguagesAnalyzers}}, false)
 	require.NoError(t, err)
 
 	found := false
@@ -158,10 +162,286 @@ func TestScanFilesystemLicenseFile(t *testing.T) {
 	assert.True(t, found, "the SBOM lacks the example package")
 }
 
+// A syncBuffer collects the output of a logger.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// TestCheckRoot checks the roots checkRoot accepts and refuses, and which of its
+// refusals stop the retries.
+func TestCheckRoot(t *testing.T) {
+	empty := t.TempDir()
+	full := writeAlpineRoot(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	assert.NoError(t, checkRoot(empty))
+	assert.NoError(t, checkRoot(full))
+
+	err := checkRoot(missing)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, sbom.ErrScanNotSupported)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
+	assert.ErrorContains(t, err, missing)
+
+	// Any other failure, here a root that is a file, stays retryable.
+	file := filepath.Join(full, "etc", "os-release")
+	err = checkRoot(file)
+	assert.ErrorContains(t, err, file)
+	assert.NotErrorIs(t, err, sbom.ErrScanNotSupported)
+
+	closeRoot(t, full)
+	err = checkRoot(full)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// TestScanFilesystemRootUnreadable checks that the scan of a root the Agent
+// cannot read fails, where the OS scan of an unreadable root gave an empty
+// report.
+func TestScanFilesystemRootUnreadable(t *testing.T) {
+	root := writeAlpineRoot(t)
+	closeRoot(t, root)
+	c := NewCollectorForCLI()
+	for _, analyzers := range [][]string{{OSAnalyzers}, {OSAnalyzers, LanguagesAnalyzers}} {
+		_, err := c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: analyzers}, true)
+		assert.ErrorIsf(t, err, ErrRootUnreadable, "analyzers %v", analyzers)
+	}
+}
+
+// TestScanFilesystemRootClosesDuringScan checks that a scan whose root closes
+// before it ends fails, as the packages under the root went missing from its
+// report, the OS scan that follows a timeout included.
+func TestScanFilesystemRootClosesDuringScan(t *testing.T) {
+	root := writeAlpineRoot(t)
+	open := openScanRoot
+	t.Cleanup(func() { openScanRoot = open })
+	for name, opts := range map[string]sbom.ScanOptions{
+		"os":            {Analyzers: []string{OSAnalyzers}},
+		"after timeout": {Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}, AfterTimeout: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opened := false
+			openScanRoot = func(name string) (*os.File, error) {
+				if opened {
+					return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+				}
+				opened = true
+				return open(name)
+			}
+
+			_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, opts, true)
+			assert.ErrorIs(t, err, ErrRootUnreadable)
+			assert.ErrorContains(t, err, "closed during the scan")
+		})
+	}
+}
+
+func TestScanFilesystemRootClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	root := writeAlpineRoot(t)
+	require.NoError(t, os.Chmod(root, 0))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(root, 0o700)) })
+
+	_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// TestScanFilesystemRootUnsearchable checks that the scan of a root the Agent
+// can list but not search fails, as the scan could reach nothing inside.
+func TestScanFilesystemRootUnsearchable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches a directory whatever its mode")
+	}
+	root := writeAlpineRoot(t)
+	require.NoError(t, os.Chmod(root, 0o444))
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(root, 0o700)) })
+
+	_, err := NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	assert.ErrorIs(t, err, ErrRootUnreadable)
+	assert.ErrorIs(t, err, fs.ErrPermission)
+}
+
+// writeAlpineRoot returns a root filesystem with one Alpine package.
+func writeAlpineRoot(t *testing.T) string {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.20.0\n",
+		"lib/apk/db/installed": "P:musl\nV:1.2.5-r0\nA:x86_64\no:musl\n\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	return root
+}
+
+// closeRoot makes the Agent fail to open root, as a container root it cannot
+// trace, whatever user the test runs as.
+func closeRoot(t *testing.T, root string) {
+	open := openScanRoot
+	t.Cleanup(func() { openScanRoot = open })
+	openScanRoot = func(name string) (*os.File, error) {
+		if name == root {
+			return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EACCES}
+		}
+		return open(name)
+	}
+}
+
+// TestScanFilesystemUnreadable scans a root with a directory the scan cannot
+// list, as dd-agent cannot list an Oracle home, and a dpkg database it cannot
+// open in a directory it can list, and checks the log names both.
+func TestScanFilesystemUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	root := t.TempDir()
+	oracle := filepath.Join(root, "opt", "oracle")
+	require.NoError(t, os.MkdirAll(filepath.Join(oracle, "lib"), 0o755))
+	require.NoError(t, os.Chmod(oracle, 0))
+	t.Cleanup(func() { os.Chmod(oracle, 0o755) })
+	status := filepath.Join(root, "var", "lib", "dpkg", "status")
+	require.NoError(t, os.MkdirAll(filepath.Dir(status), 0o755))
+	require.NoError(t, os.WriteFile(status, []byte("Package: example\n"), 0o644))
+	require.NoError(t, os.Chmod(status, 0))
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	c := NewCollectorForCLI()
+	_, err = c.ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 2 paths: %q, %q", root, oracle, status))
+}
+
+// TestScanFilesystemHiddenStaticPath checks that an OS scan logs the directory
+// that hides a static path of the OS analyzers from the Agent.
+func TestScanFilesystemHiddenStaticPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches every directory")
+	}
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.20.0\n",
+		"lib/apk/db/installed": "P:musl\nV:1.2.5-r0\nA:x86_64\no:musl\n\n",
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+	apk := filepath.Join(root, "lib", "apk")
+	require.NoError(t, os.Chmod(apk, 0))
+	t.Cleanup(func() { os.Chmod(apk, 0o755) })
+
+	var out syncBuffer
+	logger, err := log.LoggerFromWriterWithMinLevel(&out, log.InfoLvl)
+	require.NoError(t, err)
+	log.SetupLogger(logger, "info")
+	t.Cleanup(func() { log.SetupLogger(log.Disabled(), "off") })
+
+	_, err = NewCollectorForCLI().ScanFilesystem(t.Context(), root, sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}, true)
+	require.NoError(t, err)
+	log.Flush()
+	assert.Contains(t, out.String(), fmt.Sprintf("SBOM scan of %s could not read 1 path: %q", root, apk))
+}
+
+func TestUnreadablePaths(t *testing.T) {
+	errStop := errors.New("stop the walk")
+	var handled []string
+	var opt artifact.Option
+	opt.WalkerOption.ErrorCallback = func(pathname string, _ error) error {
+		handled = append(handled, pathname)
+		if pathname == "home/oracle" {
+			return errStop
+		}
+		return nil
+	}
+	var u unreadablePaths
+	u.watch(&opt)
+
+	denied := fmt.Errorf("failed to analyze file: %w", &fs.PathError{Op: "open", Path: "b.jar", Err: fs.ErrPermission})
+	for _, p := range []string{"opt/oracle/lib/b.jar", "root", "opt/oracle/lib/b.jar"} {
+		require.NoError(t, opt.WalkerOption.ErrorCallback(p, denied))
+	}
+	require.ErrorIs(t, opt.WalkerOption.ErrorCallback("home/oracle", denied), errStop, "the answer of the error callback of the scan stands")
+	require.NoError(t, opt.WalkerOption.ErrorCallback("proc/1/fd/3", fs.ErrNotExist))
+
+	assert.Len(t, handled, 5, "the error callback of the scan handles every error")
+	assert.Equal(t, `3 paths: "/opt/oracle/lib/b.jar", "/root", "/home/oracle"`, u.summary("/"))
+}
+
+func TestUnreadablePathsOrder(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableNamed {
+		u.add(fmt.Sprintf("etc/private%02d", i))
+	}
+	for _, p := range []string{"root", "usr/share/polkit-1/rules.d", "u01/app/oracle", "usr/local/app/lib", "srv/www", "opt/oracle"} {
+		u.add(p)
+	}
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/oracle", "/srv/www", "/u01/app/oracle", "/usr/local/app/lib", "/root", "/etc/private00", `, maxUnreadableNamed+6)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and 6 more"), msg)
+	assert.NotContains(t, msg, "polkit")
+}
+
+func TestUnreadablePathsQuoted(t *testing.T) {
+	var u unreadablePaths
+	u.add("var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged")
+	assert.Equal(t, `1 path: "/var/crash/x\n2026-12-10 12:00:00 UTC | CORE | ERROR | forged"`, u.summary("/"))
+}
+
+func TestUnreadablePathsBounds(t *testing.T) {
+	var u unreadablePaths
+	for i := range maxUnreadableKept {
+		u.add(fmt.Sprintf("opt/app/lib/%04d.jar", i))
+	}
+	u.add("opt/app/lib/0000.jar")
+	msg := u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`%d paths: "/opt/app/lib/0000.jar", "/opt/app/lib/0001.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, fmt.Sprintf(" and %d more", maxUnreadableKept-maxUnreadableNamed)), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+
+	// A shallow path past the bound comes first all the same.
+	u.add("opt/oracle")
+	msg = u.summary("/")
+	assert.True(t, strings.HasPrefix(msg, fmt.Sprintf(`more than %d paths: "/opt/oracle", "/opt/app/lib/0000.jar", `, maxUnreadableKept)), msg)
+	assert.True(t, strings.HasSuffix(msg, " and others"), msg)
+	assert.Equal(t, maxUnreadableNamed, strings.Count(msg, "/opt/"))
+}
+
+func TestUnreadablePathsWithoutCallback(t *testing.T) {
+	var opt artifact.Option
+	var u unreadablePaths
+	u.watch(&opt)
+	assert.Nil(t, opt.WalkerOption.ErrorCallback)
+	assert.Empty(t, u.summary("/"))
+}
+
 func TestGetDefaultArtifactOption(t *testing.T) {
 	tests := []struct {
 		name      string
 		analyzers []string
+		products  bool
 		want      artifact.Option
 	}{
 		{
@@ -174,10 +454,22 @@ func TestGetDefaultArtifactOption(t *testing.T) {
 			analyzers: []string{OSAnalyzers, LanguagesAnalyzers},
 			want:      ddtrivy.TrivyOptionsAll(1),
 		},
+		{
+			name:      "os and languages with products",
+			analyzers: []string{OSAnalyzers, LanguagesAnalyzers},
+			products:  true,
+			want:      ddtrivy.WithProductAnalyzers(ddtrivy.TrivyOptionsAll(1)),
+		},
+		{
+			name:      "os with products",
+			analyzers: []string{OSAnalyzers},
+			products:  true,
+			want:      ddtrivy.TrivyOptionsOS(1),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := getDefaultArtifactOption(sbom.ScanOptions{Analyzers: tt.analyzers})
+			got := getDefaultArtifactOption(sbom.ScanOptions{Analyzers: tt.analyzers, Products: tt.products})
 			assert.ElementsMatch(t, tt.want.DisabledAnalyzers, got.DisabledAnalyzers)
 			assert.Equal(t, tt.want.AnalyzerTimeout, got.AnalyzerTimeout)
 			assert.Equal(t, tt.want.PostAnalyzerTimeout, got.PostAnalyzerTimeout)
@@ -187,9 +479,11 @@ func TestGetDefaultArtifactOption(t *testing.T) {
 }
 
 func TestScanWithOSFallback(t *testing.T) {
-	osReport := &types.Report{ArtifactName: "os"}
+	osReport := &types.Report{ArtifactName: "os", Metadata: types.Metadata{OS: &ftypes.OS{Family: "debian", Name: "12"}}}
+	noOSReport := &types.Report{ArtifactName: "scratch"}
 	appReport := &types.Report{ArtifactName: "app"}
 	errScan := errors.New("scan failed")
+	errOSScan := errors.New("OS scan failed")
 
 	// Each scan step plays one call to scan.
 	finish := func(report *types.Report) func(context.Context) (*types.Report, error) {
@@ -224,11 +518,12 @@ func TestScanWithOSFallback(t *testing.T) {
 	tests := []struct {
 		name         string
 		analyzers    []string
+		afterTimeout bool          // stand in for an application scan that ran out of time
 		timeout      time.Duration // 0 for no deadline
 		cancel       bool          // cancel the context in the first call
 		scans        []func(context.Context) (*types.Report, error)
 		want         *types.Report
-		wantFallback bool
+		wantFallback fallback
 		wantErr      error
 		wantCalls    []call
 	}{
@@ -246,6 +541,25 @@ func TestScanWithOSFallback(t *testing.T) {
 			scans:     []func(context.Context) (*types.Report, error){finish(osReport)},
 			want:      osReport,
 			wantCalls: []call{{analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){finish(osReport)},
+			want:         osReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "after a timeout, the OS scan fails",
+			analyzers:    app,
+			afterTimeout: true,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errOSScan)},
+			wantErr:      errOSScan,
+			wantCalls:    []call{{left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "no deadline",
@@ -268,7 +582,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -277,7 +591,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      12 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){blockFail, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -289,12 +603,38 @@ func TestScanWithOSFallback(t *testing.T) {
 			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
-			name:      "application scan fails",
+			name:         "application scan fails",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){fail(errScan), finish(osReport)},
+			want:         osReport,
+			wantFallback: errorFallback,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan fails on a target without an OS",
 			analyzers: app,
 			timeout:   12 * time.Minute,
-			scans:     []func(context.Context) (*types.Report, error){fail(errScan)},
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), finish(noOSReport)},
 			wantErr:   errScan,
-			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}},
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:         "application scan runs out of time on a target without an OS",
+			analyzers:    app,
+			timeout:      12 * time.Minute,
+			scans:        []func(context.Context) (*types.Report, error){block, finish(noOSReport)},
+			want:         noOSReport,
+			wantFallback: timeoutFallback,
+			wantCalls:    []call{{left: 10 * time.Minute, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
+		},
+		{
+			name:      "application scan and OS rescan fail",
+			analyzers: app,
+			timeout:   12 * time.Minute,
+			scans:     []func(context.Context) (*types.Report, error){fail(errScan), fail(errOSScan)},
+			wantErr:   errOSScan,
+			wantCalls: []call{{left: 10 * time.Minute, analyzers: app}, {left: 12 * time.Minute, analyzers: osOnly}},
 		},
 		{
 			name:      "application scan overruns the wall",
@@ -319,7 +659,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2*time.Minute + 10*time.Second,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 10 * time.Second, analyzers: app}, {left: 2 * time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -336,7 +676,7 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      2 * time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: time.Minute, analyzers: app}, {left: time.Minute, analyzers: osOnly}},
 		},
 		{
@@ -353,17 +693,8 @@ func TestScanWithOSFallback(t *testing.T) {
 			timeout:      time.Minute,
 			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
 			want:         osReport,
-			wantFallback: true,
+			wantFallback: timeoutFallback,
 			wantCalls:    []call{{left: 30 * time.Second, analyzers: app}, {left: 30 * time.Second, analyzers: osOnly}},
-		},
-		{
-			name:         "budget of a flare",
-			analyzers:    app,
-			timeout:      10 * time.Second,
-			scans:        []func(context.Context) (*types.Report, error){block, finish(osReport)},
-			want:         osReport,
-			wantFallback: true,
-			wantCalls:    []call{{left: 5 * time.Second, analyzers: app}, {left: 5 * time.Second, analyzers: osOnly}},
 		},
 	}
 	for _, tt := range tests {
@@ -379,7 +710,7 @@ func TestScanWithOSFallback(t *testing.T) {
 
 				var calls []call
 				var options []artifact.Option
-				report, osFallback, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
+				report, fb, err := scanWithOSFallback(ctx, "target", sbom.ScanOptions{Analyzers: tt.analyzers, AfterTimeout: tt.afterTimeout}, func(ctx context.Context, option artifact.Option) (*types.Report, error) {
 					var left time.Duration
 					if deadline, ok := ctx.Deadline(); ok {
 						left = time.Until(deadline)
@@ -396,7 +727,7 @@ func TestScanWithOSFallback(t *testing.T) {
 				})
 
 				assert.Equal(t, tt.want, report)
-				assert.Equal(t, tt.wantFallback, osFallback, "OS fallback")
+				assert.Equal(t, tt.wantFallback, fb, "OS fallback")
 				if tt.wantErr != nil {
 					assert.ErrorIs(t, err, tt.wantErr)
 				} else {
@@ -486,33 +817,190 @@ func TestScanFilesystemAnalyzers(t *testing.T) {
 	}
 }
 
-// TestReportHash checks that the ID of a fallback differs from the ID of a full
-// scan listing the same results, for the sbom check to send the full scan in
-// full after the fallback rather than as a heartbeat.
+// TestScanFilesystemProducts scans a root holding a Splunk forwarder and a
+// WebLogic home. A host scan with the application analyzers lists both, with
+// their supplier and install root, and a container scan or an OS scan lists
+// neither.
+func TestScanFilesystemProducts(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{
+		"etc/os-release":                         "ID=ubuntu\nVERSION_ID=\"22.04\"\n",
+		"opt/splunkforwarder/etc/splunk.version": "VERSION=9.4.14\nBUILD=ef36026efe9c\nPRODUCT=splunk\nPLATFORM=Linux-x86_64\n",
+		"opt/splunkforwarder/splunkforwarder-9.4.14-ef36026efe9c-linux-amd64-manifest": "",
+		"opt/oracle/products/inventory/registry.xml": `<registry xmlns="http://xmlns.oracle.com/cie/gdr/rgy"><distributions>
+<distribution status="installed" name="Infrastructure" version="14.1.2.0.0"><features>
+<feature status="installed" name="wls_coreServerComp" version="14.1.2.0.0"><components>
+<component status="installed" name="oracle.wls.core.app.server" version="14.1.2.0.0"><patches>
+<patch install-date="2026-07-02T10:00:00.000Z" patch-id="38312345" status="installed"/>
+</patches></component></components></feature></features></distribution></distributions></registry>`,
+		"opt/oracle/products/inventory/patches/38312345.xml": `<patch-def patch-id="38312345" description="WLS PATCH SET UPDATE 14.1.2.0.260622" xmlns="http://xmlns.oracle.com/cie/gdr/pch">
+<components><component name="oracle.wls.core.app.server" version="14.1.2.0.0"/></components></patch-def>`,
+	} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	}
+
+	app := []string{OSAnalyzers, LanguagesAnalyzers}
+	products := []string{
+		"pkg:generic/oracle/weblogic-server@14.1.2.0.260622 Oracle Corporation opt/oracle/products",
+		"pkg:generic/splunk/universal-forwarder@9.4.14 Splunk Inc. opt/splunkforwarder",
+	}
+	tests := []struct {
+		name string
+		opts sbom.ScanOptions
+		want []string
+	}{
+		{"host application scan", sbom.ScanOptions{Analyzers: app, Products: true}, products},
+		{"container application scan", sbom.ScanOptions{Analyzers: app}, nil},
+		{"host os scan", sbom.ScanOptions{Analyzers: []string{OSAnalyzers}, Products: true}, nil},
+	}
+	c := NewCollectorForCLI()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, err := c.ScanFilesystem(t.Context(), root, tt.opts, true)
+			require.NoError(t, err)
+
+			var got []string
+			for _, component := range report.ToCycloneDX().GetComponents() {
+				purl := component.GetPurl()
+				if !strings.HasPrefix(purl, "pkg:generic/splunk/") && !strings.HasPrefix(purl, "pkg:generic/oracle/") {
+					continue
+				}
+				var filePath string
+				for _, p := range component.GetProperties() {
+					if p.GetName() == "aquasecurity:trivy:FilePath" {
+						filePath = p.GetValue()
+					}
+				}
+				got = append(got, purl+" "+component.GetSupplier().GetName()+" "+filePath)
+			}
+			slices.Sort(got)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestOSScanUsesStaticPaths fails when the Trivy fork registers an analyzer
+// that an OS-only scan leaves enabled without static paths: every OS-only
+// scan would then walk the whole root.
+func TestOSScanUsesStaticPaths(t *testing.T) {
+	disabled := getDefaultArtifactOption(sbom.ScanOptions{Analyzers: []string{OSAnalyzers}}).DisabledAnalyzers
+	ag, err := analyzer.NewAnalyzerGroup(analyzer.AnalyzerOptions{DisabledAnalyzers: disabled})
+	require.NoError(t, err)
+	_, ok := ag.StaticPaths(disabled)
+	assert.True(t, ok, "an analyzer that OS-only scans enable has no static paths")
+}
+
+// TestReportHash checks that the ID of a filesystem report follows its
+// packages, their grouping into results and their fields, and the fallback
+// marker, for the sbom check to send a changed host SBOM in full rather than
+// as a heartbeat.
 func TestReportHash(t *testing.T) {
-	results := types.Results{{
-		Target:   "root",
-		Class:    types.ClassOSPkg,
-		Packages: []ftypes.Package{{Name: "musl", Version: "1.2.5-r0"}},
-	}}
-	full, err := reportHash(results, false)
+	musl := ftypes.Package{Name: "musl", Version: "1.2.5-r0"}
+	zlib := ftypes.Package{Name: "zlib", Version: "1.3.1-r0"}
+	results := func(root, app []ftypes.Package) types.Results {
+		return types.Results{
+			{Target: "root", Class: types.ClassOSPkg, Packages: root},
+			{Target: "app", Class: types.ClassLangPkg, Packages: app},
+		}
+	}
+	base := results([]ftypes.Package{musl, zlib}, nil)
+
+	full, err := reportHash(base, false)
 	require.NoError(t, err)
-	again, err := reportHash(results, false)
+	again, err := reportHash(base, false)
 	require.NoError(t, err)
-	fallback, err := reportHash(results, true)
+	assert.Equal(t, full, again)
+
+	upgraded := musl
+	upgraded.Version = "1.2.5-r1"
+	relocated := zlib
+	relocated.FilePath = "app/lib/libz.so.1"
+	renamed := results([]ftypes.Package{musl, zlib}, nil)
+	renamed[1].Target = "srv"
+	listed := musl
+	listed.InstalledFiles = []string{"lib/ld-musl-x86_64.so.1"}
+	id, err := reportHash(results([]ftypes.Package{listed, zlib}, nil), false)
+	require.NoError(t, err)
+	assert.Equal(t, full, id, "the installed files stay out of the SBOM and of the ID")
+	for name, tt := range map[string]struct {
+		results  types.Results
+		fallback bool
+	}{
+		"fallback": {base, true},
+		"upgraded": {results([]ftypes.Package{upgraded, zlib}, nil), false},
+		"moved":    {results([]ftypes.Package{musl}, []ftypes.Package{zlib}), false},
+		"path":     {results([]ftypes.Package{musl, relocated}, nil), false},
+		"target":   {renamed, false},
+	} {
+		id, err := reportHash(tt.results, tt.fallback)
+		require.NoError(t, err)
+		assert.NotEqual(t, full, id, name)
+	}
+}
+
+// TestScanFilesystemIDStable checks that two scans of an unchanged root give
+// the same ID, which lets the sbom check send a heartbeat.
+func TestScanFilesystemIDStable(t *testing.T) {
+	root := writeAlpineRoot(t)
+	distInfo := filepath.Join(root, "usr", "lib", "python3", "dist-packages", "example-1.0.0.dist-info")
+	require.NoError(t, os.MkdirAll(distInfo, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(distInfo, "METADATA"), []byte("Metadata-Version: 2.1\nName: example\nVersion: 1.0.0\n"), 0o644))
+
+	c := NewCollectorForCLI()
+	opts := sbom.ScanOptions{Analyzers: []string{OSAnalyzers, LanguagesAnalyzers}}
+	first, err := c.ScanFilesystem(t.Context(), root, opts, true)
+	require.NoError(t, err)
+	second, err := c.ScanFilesystem(t.Context(), root, opts, true)
 	require.NoError(t, err)
 
-	assert.Equal(t, full, again)
-	assert.NotEqual(t, full, fallback)
+	found := false
+	for _, c := range first.ToCycloneDX().GetComponents() {
+		found = found || strings.HasPrefix(c.GetPurl(), "pkg:pypi/example@")
+	}
+	assert.True(t, found, "the scan reads a language package")
+	assert.Equal(t, first.ID(), second.ID())
+}
+
+// recordingWriter keeps each write it gets.
+type recordingWriter struct{ writes []string }
+
+func (w *recordingWriter) Write(p []byte) (int, error) {
+	w.writes = append(w.writes, string(p))
+	return len(p), nil
+}
+
+// TestEncodeResults checks that encodeResults writes each result without its
+// packages, then each package, one value per write, so the heap holds the JSON
+// of one package at a time, and leaves the results as they were.
+func TestEncodeResults(t *testing.T) {
+	results := types.Results{
+		{Target: "root", Packages: []ftypes.Package{{Name: "musl", InstalledFiles: []string{"lib/libc.musl-x86_64.so.1"}}, {Name: "zlib"}}},
+		{Target: "app"},
+	}
+	var w recordingWriter
+	require.NoError(t, encodeResults(&w, results))
+
+	want := []string{`"Target":"root"`, `"Name":"musl"`, `"Name":"zlib"`, `"Target":"app"`}
+	require.Len(t, w.writes, len(want))
+	for i, s := range want {
+		assert.Contains(t, w.writes[i], s)
+		assert.NotContains(t, w.writes[i], `"Packages"`)
+		assert.NotContains(t, w.writes[i], `"InstalledFiles"`)
+	}
+	assert.Len(t, results[0].Packages, 2)
+	assert.Len(t, results[0].Packages[0].InstalledFiles, 1)
 }
 
 // TestReportOSFallback checks that a report built from a fallback tells so,
-// and carries the metadata property for the readers of the SBOM.
+// and why, and carries the metadata property for the readers of the SBOM.
 func TestReportOSFallback(t *testing.T) {
-	for _, osFallback := range []bool{false, true} {
-		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{osFallback: osFallback})
+	for _, fb := range []fallback{noFallback, errorFallback, timeoutFallback} {
+		report, err := newReport("id", &types.Report{ArtifactName: "root", ArtifactType: ftypes.TypeFilesystem}, cyclonedx.NewMarshaler(""), reportOptions{fallback: fb})
 		require.NoError(t, err)
-		assert.Equal(t, osFallback, report.OSFallback())
+		assert.Equal(t, fb != noFallback, report.OSFallback(), "fallback %d", fb)
+		assert.Equal(t, fb == timeoutFallback, report.OSFallbackAfterTimeout(), "fallback %d", fb)
 
 		var values []string
 		for _, property := range report.ToCycloneDX().GetMetadata().GetProperties() {
@@ -520,7 +1008,7 @@ func TestReportOSFallback(t *testing.T) {
 				values = append(values, property.GetValue())
 			}
 		}
-		if osFallback {
+		if fb != noFallback {
 			assert.Equal(t, []string{"true"}, values)
 		} else {
 			assert.Empty(t, values)

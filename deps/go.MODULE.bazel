@@ -4,6 +4,11 @@ go_sdk.from_file(
     go_work = "//:go.work",
 )
 go_sdk.from_file(
+    name = "boringcrypto",
+    experiments = ["boringcrypto"],
+    go_work = "//:go.work",
+)
+go_sdk.from_file(
     name = "go_civisibility_sdk",
     go_work = "//:go.work",
     patches = ["//bazel/patches:go_sdk-civisibility.patch"],
@@ -16,7 +21,7 @@ msgo.from_file(
     go_work = "//:go.work",
     msgo_revision = 1,
 )
-use_repo(msgo, "msgo", "msgo_toolchains")
+use_repo(msgo, "msgo_toolchains")
 
 inject_repo(
     msgo,
@@ -43,9 +48,6 @@ go_deps.gazelle_default_attributes(
         # We don't want to generate code from protos from dependencies, as this most often fails
         # and is different behavior from the default with go tooling
         "gazelle:proto disable",
-        # Map external imports of datadog-agent submodules to in-tree labels: as for any override, last match wins
-        "gazelle:resolve_regexp go ^github[.]com/DataDog/datadog-agent/(.+)$ @@//$1",  # general
-        "gazelle:resolve_regexp go ^github[.]com/DataDog/datadog-agent/(.+/([^/]+)/v[0-9]+)$ @@//$1:$2",  # versioned
     ],
 )
 go_deps.gazelle_override(
@@ -184,7 +186,6 @@ use_repo(
     "com_github_google_go_containerregistry",
     "com_github_google_gofuzz",
     "com_github_google_gopacket",
-    "com_github_google_shlex",
     "com_github_google_uuid",
     "com_github_gorilla_websocket",
     "com_github_gosnmp_gosnmp",
@@ -273,20 +274,29 @@ use_repo(
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_resourceprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_tailsamplingprocessor",
     "com_github_open_telemetry_opentelemetry_collector_contrib_processor_transformprocessor",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_apachereceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_apachesparkreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_dockerstatsreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_filelogreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_fluentforwardreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_haproxyreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_hostmetricsreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_httpcheckreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_iisreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_jaegerreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_k8sclusterreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_k8seventsreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_k8sobjectsreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_kafkametricsreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_kafkareceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_kubeletstatsreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_mysqlreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_nginxreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_podmanreceiver",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_postgresqlreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_prometheusreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_receivercreator",
+    "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_sqlserverreceiver",
     "com_github_open_telemetry_opentelemetry_collector_contrib_receiver_zipkinreceiver",
     "com_github_opencontainers_go_digest",
     "com_github_opencontainers_image_spec",
@@ -329,6 +339,7 @@ use_repo(
     "com_github_richardartoul_molecule",
     "com_github_rickar_props",
     "com_github_robfig_cron_v3",
+    "com_github_rogpeppe_go_internal",
     "com_github_safchain_baloum",
     "com_github_safchain_ethtool",
     "com_github_samber_lo",
@@ -607,6 +618,8 @@ go_deps.module_override(
 )
 
 inject_repo(go_deps, "systemd", "libpcap")
+
+use_repo_rule("//bazel/rules/go_e2e:repo.bzl", "go_e2e")(name = "go_e2e")
 
 use_repo_rule("//bazel/rules/go_fast:repo.bzl", "go_fast")(name = "go_fast")
 

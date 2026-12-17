@@ -24,11 +24,13 @@ import (
 	empty "google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	ipc "github.com/DataDog/datadog-agent/comp/core/ipc/def"
 	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	workloadfilter "github.com/DataDog/datadog-agent/comp/core/workloadfilter/def"
 	compression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/def"
 	sbomapi "github.com/DataDog/datadog-agent/pkg/proto/pbgo/sbom"
+	sbompkg "github.com/DataDog/datadog-agent/pkg/sbom"
 	"github.com/DataDog/datadog-agent/pkg/security/common"
 	"github.com/DataDog/datadog-agent/pkg/security/config"
 	"github.com/DataDog/datadog-agent/pkg/security/events"
@@ -204,9 +206,18 @@ func mergeJSON(j1, j2 []byte) ([]byte, error) {
 type SBOMAPIServer struct {
 	sbomapi.UnimplementedSBOMCollectorServer
 
-	sboms    *sbomQueue
+	sboms    *sbomStreams
+	replayer sbomReplayer // the SBOM resolver of the probe, if any
 	probe    *sprobe.Probe
 	stopChan chan struct{}
+}
+
+// sbomReplayer hands a stream that opens the current report of every SBOM,
+// pushing each report and then flushing it to the stream, as the SBOM
+// resolver does. The reports are current once Ready closes.
+type sbomReplayer interface {
+	Replay(push func(*sbompkg.ScanResult), flush func() error) error
+	Ready() <-chan struct{}
 }
 
 // APIServer represents a gRPC server in charge of receiving events sent by
@@ -914,7 +925,7 @@ func getEnvAsTags(cfg *config.RuntimeSecurityConfig) []string {
 }
 
 // NewAPIServer returns a new gRPC event server
-func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSender MsgSender[api.SecurityEventMessage], client statsd.ClientInterface, selfTester *selftests.SelfTester, compression compression.Component, hostname string, stopChan chan struct{}, secretsComp secrets.Component, filterStore workloadfilter.Component) (*APIServer, error) {
+func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSender MsgSender[api.SecurityEventMessage], client statsd.ClientInterface, selfTester *selftests.SelfTester, compression compression.Component, hostname string, stopChan chan struct{}, secretsComp secrets.Component, filterStore workloadfilter.Component, ipcComp ipc.Component) (*APIServer, error) {
 	stopper := startstop.NewSerialStopper()
 
 	var containerFilter workloadfilter.FilterBundle
@@ -947,7 +958,7 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 	if !cfg.SendPayloadsFromSystemProbe && (cfg.EventGRPCServer == "security-agent" || cfg.EventGRPCServer == "system-probe") {
 		seclog.Infof("setting up runtime security agent api client")
 
-		securityAgentAPIClient, err := NewSecurityAgentAPIClient(cfg)
+		securityAgentAPIClient, err := NewSecurityAgentAPIClient(cfg, ipcComp)
 		if err != nil {
 			return nil, err
 		}
@@ -993,10 +1004,10 @@ func NewAPIServer(cfg *config.RuntimeSecurityConfig, probe *sprobe.Probe, msgSen
 func NewSBOMAPIServer(probe *sprobe.Probe, stopChan chan struct{}) *SBOMAPIServer {
 	as := &SBOMAPIServer{
 		probe:    probe,
-		sboms:    newSBOMQueue(100),
+		sboms:    newSBOMStreams(100),
 		stopChan: stopChan,
 	}
 
-	as.collectSBOMS()
+	as.replayer = as.collectSBOMS()
 	return as
 }

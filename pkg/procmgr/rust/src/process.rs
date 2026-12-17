@@ -3,18 +3,20 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+use crate::clock::Clock;
 use crate::config::{ProcessConfig, RestartPolicy};
+use crate::config_gate::{GateOutcome, Stall};
 use crate::env::expand_env_vars;
 use crate::handle::ProcessHandle;
 use crate::platform;
 use crate::spawn::SpawnProfile;
 use crate::state::ProcessState;
 use anyhow::{Result, bail};
-use log::{info, warn};
+use log::{debug, info, warn};
 use std::collections::VecDeque;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tokio::time::{self, Duration, Instant};
+use tokio::time::{Duration, Instant};
 
 pub(crate) struct ExitEvent {
     pub name: String,
@@ -120,6 +122,13 @@ enum HoldLog {
     Silent,
 }
 
+/// Which gate evaluation a reload recovery pass runs on a candidate row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReloadGateEval {
+    StartPass,
+    Respawn,
+}
+
 /// What it takes to force-kill a child, held apart from [`ManagedProcess`] so a
 /// stop can escalate after the manager has released it.
 struct ProcessKiller {
@@ -169,71 +178,91 @@ impl ProcessKiller {
 pub(crate) struct StopWait {
     name: String,
     handle: JoinHandle<()>,
-    /// How long to let the child exit on its own. `None` means it was never
-    /// asked to, so there is nothing for a full `stop_timeout` to wait for.
-    timeout: Option<Duration>,
+    started: Instant,
+    /// False when the graceful stop is known not to have reached the child.
+    delivered: bool,
+    stop_timeout: Duration,
     killer: ProcessKiller,
     #[cfg(windows)]
     helper: Option<platform::SignalingHelper>,
+    clock: Clock,
+}
+
+async fn finished_within(clock: &Clock, duration: Duration, handle: &mut JoinHandle<()>) -> bool {
+    tokio::select! {
+        biased;
+        _ = handle => true,
+        () = clock.sleep(duration) => false,
+    }
 }
 
 impl StopWait {
     pub(crate) async fn run(self) {
         let StopWait {
             name,
-            handle,
-            timeout,
+            mut handle,
+            started,
+            delivered,
+            stop_timeout,
             mut killer,
             #[cfg(windows)]
             helper,
+            clock,
         } = self;
-        tokio::pin!(handle);
-        let started = Instant::now();
+        let elapsed = || clock.now().duration_since(started);
 
         // On Linux, request_stop() already knows whether SIGTERM was sent.
         // On Windows, creating the helper does not establish that CTRL_BREAK
         // was generated; we must read the helper's report to find out.
+        let grace = if delivered {
+            stop_timeout
+        } else {
+            stop_timeout.min(ManagedProcess::UNDELIVERED_STOP_GRACE)
+        };
         #[cfg(windows)]
-        let timeout = if let Some(mut helper) = helper {
-            let delivered = tokio::select! {
+        let (grace, delivered) = if let Some(mut helper) = helper {
+            let remaining = grace.saturating_sub(elapsed());
+            let delivery = tokio::select! {
                 // If both branches are ready, prefer the completed watcher:
                 // once the child has exited, the delivery report is irrelevant.
                 biased;
                 _ = &mut handle => return,
-                delivered = platform::wait_for_graceful_stop(
-                    &mut helper, &name, timeout.unwrap_or(ManagedProcess::UNDELIVERED_STOP_GRACE),
-                ) => delivered,
+                delivery = platform::wait_for_graceful_stop(&mut helper, &name, remaining, &clock) => delivery,
             };
-            // Confirmed generation gets the configured graceful-exit allowance.
-            // Failure or an unconfirmed report gets the short allowance below.
-            if delivered { timeout } else { None }
+            match delivery {
+                // Unreported may still have reached the child.
+                platform::Delivery::Generated | platform::Delivery::Unreported => {
+                    (grace, delivered)
+                }
+                platform::Delivery::Failed => {
+                    (grace.min(ManagedProcess::UNDELIVERED_STOP_GRACE), false)
+                }
+            }
         } else {
-            timeout
+            (grace, delivered)
         };
 
-        // Even when signaling fails, allow 2 seconds for an already-exited
-        // child's watcher to finish before attempting force termination.
-        let grace = timeout.unwrap_or(ManagedProcess::UNDELIVERED_STOP_GRACE);
-        if time::timeout(grace.saturating_sub(started.elapsed()), &mut handle)
-            .await
-            .is_ok()
-        {
+        let remaining = grace.saturating_sub(elapsed());
+        if finished_within(&clock, remaining, &mut handle).await {
             return;
         }
 
-        match timeout {
-            None => warn!("[{name}] graceful stop was not delivered, force-killing"),
-            Some(stop) => warn!(
-                "[{name}] stop timeout ({}s) reached, force-killing",
-                stop.as_secs()
-            ),
+        // Lets a watcher on this worker finish before the pid is signaled.
+        if !delivered && remaining.is_zero() {
+            tokio::task::yield_now().await;
+            if handle.is_finished() {
+                return;
+            }
+        }
+
+        if delivered {
+            warn!("[{name}] stop timeout ({grace:?}) reached, force-killing");
+        } else {
+            warn!("[{name}] graceful stop was not delivered, force-killing");
         }
 
         killer.force_kill(&name);
-        if time::timeout(ManagedProcess::FORCE_KILL_TIMEOUT, &mut handle)
-            .await
-            .is_err()
-        {
+        if !finished_within(&clock, ManagedProcess::FORCE_KILL_TIMEOUT, &mut handle).await {
             warn!("[{name}] still running after force-kill, giving up");
         }
     }
@@ -275,15 +304,8 @@ pub struct ManagedProcess {
 impl ManagedProcess {
     pub(crate) const FORCE_KILL_TIMEOUT: Duration = Duration::from_secs(10);
 
-    /// How long to give the exit watcher when the graceful stop never reached
-    /// the child.
-    ///
-    /// Sending it fails both when the child cannot hear us and when it has
-    /// already exited, and the two are indistinguishable from here: on Unix a
-    /// child that is gone answers the signal with ESRCH. Waiting briefly settles
-    /// that case without force-killing a pid that has already been reaped, and
-    /// which by then may belong to something else, while still costing a child
-    /// that genuinely cannot hear us almost nothing against a 90s stop_timeout.
+    /// Allowance when the graceful stop never reached the child, capped by `stop_timeout`.
+    /// A missing child and a deaf one both fail the send, so wait briefly before killing.
     pub(crate) const UNDELIVERED_STOP_GRACE: Duration = Duration::from_secs(2);
 
     pub fn new_config(name: String, uuid: String, config: ProcessConfig) -> Self {
@@ -296,7 +318,10 @@ impl ManagedProcess {
 
     fn new_inner(name: String, uuid: String, config: ProcessConfig, origin: ProcessOrigin) -> Self {
         let restarts = RestartTracker::new(config.restart_delay());
-        let profile = SpawnProfile::profile_for(&name);
+        let profile = match origin {
+            ProcessOrigin::Runtime => SpawnProfile::Agent,
+            ProcessOrigin::Config => SpawnProfile::profile_for(&name),
+        };
         #[cfg(windows)]
         let (user, agent_credential) = platform::initial_spawn_identity(&name, profile);
         #[cfg(not(windows))]
@@ -436,19 +461,6 @@ impl ManagedProcess {
         self.transition_to(ProcessState::Running);
     }
 
-    /// Conditions only, deliberately ignoring `auto_start`: a process that was
-    /// started once should keep its restart policy even though `auto_start`
-    /// only governs boot.
-    ///
-    /// For a path that declines a respawn, use `evaluate_respawn` instead and
-    /// record what it returns: the labels then describe the same evaluation
-    /// that refused the spawn.
-    #[must_use]
-    pub(crate) fn may_respawn(&self) -> bool {
-        self.collect_condition_skip_reasons(HoldLog::Emit)
-            .is_empty()
-    }
-
     /// Whether any start condition is declared. Reload re-evaluates conditions
     /// only for such processes: one with no conditions that is still `Created`
     /// was never attempted rather than blocked, and starting it on an unrelated
@@ -462,7 +474,7 @@ impl ManagedProcess {
 
     /// Whether a respawn this process was otherwise due was skipped because a
     /// start condition was closed. Reload restarts exactly these, so it must
-    /// only ever be set right after a `may_respawn()` check fails.
+    /// only ever be set right after `evaluate_respawn()` returns holds.
     #[must_use]
     pub(crate) fn restart_blocked_by_conditions(&self) -> bool {
         self.restart_block != RestartBlock::None
@@ -521,39 +533,92 @@ impl ManagedProcess {
 
     /// Runtime start-hold labels (`path_missing`, `config_gate`, `config_veto`).
     /// `auto_start` is not included: it only governs the boot / reload start
-    /// pass, and `may_respawn` ignores it.
+    /// pass, and `evaluate_respawn` ignores it.
     #[must_use]
     fn collect_condition_skip_reasons(&self, log: HoldLog) -> Vec<String> {
         let mut reasons = Vec::new();
         if let Some(raw) = &self.config.condition_path_exists {
             let path = expand_env_vars(raw);
-            if !std::path::Path::new(&path).exists() {
-                if log == HoldLog::Emit {
-                    info!("[{}] condition_path_exists not met: {path}", self.name);
-                }
-                reasons.push(Self::SKIP_REASON_PATH_MISSING.to_string());
-            }
+            self.push_condition_outcome(
+                &mut reasons,
+                crate::config_gate::path_exists_outcome(&path),
+                (
+                    "condition_path_exists",
+                    "not met",
+                    Self::SKIP_REASON_PATH_MISSING,
+                ),
+                || path,
+                log,
+            );
         }
-        if !crate::config_gate::condition_config_any_met(&self.config.condition_config_any) {
-            if log == HoldLog::Emit {
-                info!(
-                    "[{}] condition_config_any not met: {}",
-                    self.name,
-                    crate::config_gate::condition_config_summary(&self.config.condition_config_any)
-                );
-            }
-            reasons.push(Self::SKIP_REASON_CONFIG_GATE.to_string());
+        // Once a stop is requested, later reads would only be interrupted and the labels
+        // would be wrong. The caller drops this result in that case.
+        if crate::stop::is_requested() {
+            return reasons;
         }
-        if !crate::config_gate::condition_config_none_met(&self.config.condition_config_none) {
-            if log == HoldLog::Emit {
-                let vetoed = crate::config_gate::condition_config_summary(
-                    &self.config.condition_config_none,
-                );
-                info!("[{}] condition_config_none vetoed: {vetoed}", self.name);
-            }
-            reasons.push(Self::SKIP_REASON_CONFIG_VETO.to_string());
+        let any = &self.config.condition_config_any;
+        self.push_condition_outcome(
+            &mut reasons,
+            crate::config_gate::condition_config_any_outcome(any),
+            (
+                "condition_config_any",
+                "not met",
+                Self::SKIP_REASON_CONFIG_GATE,
+            ),
+            || crate::config_gate::condition_config_summary(any),
+            log,
+        );
+        if crate::stop::is_requested() {
+            return reasons;
         }
+        let none = &self.config.condition_config_none;
+        self.push_condition_outcome(
+            &mut reasons,
+            crate::config_gate::condition_config_none_outcome(none),
+            (
+                "condition_config_none",
+                "vetoed",
+                Self::SKIP_REASON_CONFIG_VETO,
+            ),
+            || crate::config_gate::condition_config_summary(none),
+            log,
+        );
         reasons
+    }
+
+    /// Records the skip reason of a condition that is not open, logging it when `log` is
+    /// `HoldLog::Emit`. The tuple is `(condition name, verb for a closed gate, skip reason)`. A stop
+    /// that cut a read short logs at debug.
+    fn push_condition_outcome(
+        &self,
+        reasons: &mut Vec<String>,
+        outcome: GateOutcome,
+        (condition, closed, reason): (&str, &str, &str),
+        summary: impl FnOnce() -> String,
+        log: HoldLog,
+    ) {
+        match outcome {
+            GateOutcome::Open => return,
+            GateOutcome::Closed if log == HoldLog::Emit => {
+                info!("[{}] {condition} {closed}: {}", self.name, summary());
+            }
+            GateOutcome::Stalled(stall) if log == HoldLog::Emit => {
+                let Stall { path, kind, detail } = stall;
+                if kind == std::io::ErrorKind::Interrupted && crate::stop::is_requested() {
+                    debug!(
+                        "[{}] {condition} held, read of {path} interrupted ({detail})",
+                        self.name
+                    );
+                } else {
+                    warn!(
+                        "[{}] {condition} held: {path} did not answer ({detail}). Holding until a later reload can read the path. An explicit start bypasses the hold",
+                        self.name
+                    );
+                }
+            }
+            GateOutcome::Closed | GateOutcome::Stalled(_) => {}
+        }
+        reasons.push(reason.to_string());
     }
 
     #[must_use]
@@ -595,13 +660,6 @@ impl ManagedProcess {
         self.collect_condition_skip_reasons(HoldLog::Emit)
     }
 
-    /// Whether the boot / reload start pass would spawn this row, ignoring
-    /// dependency-cycle exclusion (`ordering`).
-    #[must_use]
-    pub(crate) fn start_pass_would_spawn(&self) -> bool {
-        self.collect_skip_reasons().is_empty()
-    }
-
     /// Record the holds that denied a spawn, plus any `extra` label the caller
     /// owns (`ordering`). `reasons` must come from the evaluation that made the
     /// decision, so the row cannot rest without the reason that stopped it.
@@ -629,10 +687,36 @@ impl ManagedProcess {
             ProcessState::Created | ProcessState::Skipped => self.collect_skip_reasons(),
             _ => self.collect_condition_skip_reasons(HoldLog::Silent),
         };
+        // A stop during the reads makes the reasons interruptions, not closed gates. Keep the
+        // labels the row already has.
+        if crate::stop::is_requested() {
+            return;
+        }
         self.record_start_hold(reasons, extra);
     }
 
-    pub(crate) fn spawn(&mut self, exit_tx: mpsc::Sender<ExitEvent>) -> Result<()> {
+    /// How a reload recovery pass re-evaluates this row's start gate, or `None` if the row is
+    /// not a reload recovery candidate.
+    #[must_use]
+    pub(crate) fn reload_gate_eval(&self) -> Option<ReloadGateEval> {
+        match self.state {
+            ProcessState::Created if self.has_start_conditions() => Some(ReloadGateEval::StartPass),
+            ProcessState::Skipped => Some(ReloadGateEval::StartPass),
+            ProcessState::Exited
+            | ProcessState::Crashed
+            | ProcessState::Failed
+            | ProcessState::Stopped
+                if self.restart_blocked_by_conditions() =>
+            {
+                Some(ReloadGateEval::Respawn)
+            }
+            _ => None,
+        }
+    }
+
+    /// Start the child and return its PID, so the manager can record the child's process group.
+    /// The PID is read before the exit watcher starts, so a child that exits at once still has it.
+    pub(crate) fn spawn(&mut self, exit_tx: mpsc::Sender<ExitEvent>) -> Result<Option<u32>> {
         if !self.state.can_transition_to(ProcessState::Starting) {
             bail!("[{}] cannot spawn: invalid state {}", self.name, self.state);
         }
@@ -645,8 +729,9 @@ impl ManagedProcess {
         self.transition_to(ProcessState::Starting);
         match self.try_spawn() {
             Ok(handle) => {
+                let pid = self.pid;
                 self.start_exit_watcher(handle, exit_tx);
-                Ok(())
+                Ok(pid)
             }
             Err(e) => {
                 #[cfg(windows)]
@@ -739,6 +824,16 @@ impl ManagedProcess {
 
     pub fn request_stop(&mut self) {
         if !self.mark_stop_requested() {
+            return;
+        }
+        // The child is reaped, so the stored pid may name another group. Skip the
+        // signal. `finish_stop` still records the stop. On Unix, group survivors stay
+        // unsignaled. On Windows, closing the job kills them.
+        if self
+            .watcher_handle
+            .as_ref()
+            .is_some_and(JoinHandle::is_finished)
+        {
             return;
         }
         info!("[{}] sending graceful stop (stop requested)", self.name);
@@ -840,9 +935,9 @@ impl ManagedProcess {
         Some(StopWait {
             name: self.name.clone(),
             handle,
-            // A stop that never reached the child leaves nothing to wait for:
-            // the timeout would pass with the process untouched.
-            timeout: (!self.graceful_stop_failed).then(|| self.stop_timeout()),
+            started: Instant::now(),
+            delivered: !self.graceful_stop_failed,
+            stop_timeout: self.stop_timeout(),
             killer: ProcessKiller {
                 #[cfg(not(windows))]
                 pid: self.pid,
@@ -853,6 +948,7 @@ impl ManagedProcess {
             },
             #[cfg(windows)]
             helper: self.signal_helper.take(),
+            clock: Clock::Real,
         })
     }
 
@@ -914,9 +1010,19 @@ impl ManagedProcess {
             return None;
         }
 
+        if crate::stop::is_requested() {
+            debug!("[{}] stop requested, not restarting", self.name);
+            return None;
+        }
+
         // Checked before the burst limit so a closed gate neither consumes
         // burst budget nor advances the backoff.
         let holds = self.evaluate_respawn();
+        // A stop during the gate read makes `holds` nonempty. That is not a closed gate.
+        if crate::stop::is_requested() {
+            debug!("[{}] stop requested, not restarting", self.name);
+            return None;
+        }
         if !holds.is_empty() {
             info!("[{}] start conditions not met, not restarting", self.name);
             self.restart_block = RestartBlock::AccountingOwed;
@@ -950,10 +1056,13 @@ impl ManagedProcess {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::clock::ManualClock;
     use crate::config::ProcessConfig;
     use crate::test_helpers;
     #[cfg(unix)]
     use nix::sys::signal::Signal;
+    #[cfg(windows)]
+    use tokio::time;
 
     fn spawn_ok(proc: &mut ManagedProcess) -> mpsc::Receiver<ExitEvent> {
         let (tx, rx) = test_exit_channel();
@@ -966,6 +1075,7 @@ pub mod tests {
         job: platform::JobObject,
         outcome: platform::SignalOutcome,
         timeout: Duration,
+        clock: &Clock,
     ) -> StopWait {
         let faults = job.faults.clone();
         let handle = tokio::spawn(async move {
@@ -980,13 +1090,41 @@ pub mod tests {
         StopWait {
             name: "injected-stop".into(),
             handle,
-            timeout: Some(timeout),
+            started: clock.now(),
+            delivered: true,
+            stop_timeout: timeout,
             killer: ProcessKiller {
                 job_object: Some(job),
                 identity: None,
             },
             helper: Some(platform::SignalingHelper::test_report(outcome)),
+            clock: clock.clone(),
         }
+    }
+
+    #[cfg(windows)]
+    async fn assert_force_kill_at(manual: &ManualClock, stop: StopWait, deadline: Duration) {
+        let faults = std::sync::Arc::clone(&stop.killer.job_object.as_ref().unwrap().faults);
+        let run = tokio::spawn(stop.run());
+        manual
+            .advance(deadline.saturating_sub(Duration::from_millis(1)))
+            .await;
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "terminated before the {deadline:?} deadline"
+        );
+        manual.advance(Duration::from_millis(2)).await;
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "not terminated by the {deadline:?} deadline"
+        );
+        run.await.unwrap();
     }
 
     #[cfg(windows)]
@@ -1113,7 +1251,8 @@ pub mod tests {
             "successful creation is not a delivery result"
         );
         let wait = proc.take_stop_wait().unwrap();
-        assert_eq!(wait.timeout, Some(timeout));
+        assert!(wait.delivered);
+        assert_eq!(wait.stop_timeout, timeout);
         assert!(
             proc.signal_helper.is_none(),
             "the waiting stage owns the helper report"
@@ -1160,36 +1299,83 @@ pub mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_wait_generated_report_uses_configured_timeout() {
+    async fn shared_wait_expired_grace_force_kills_without_waiting_again() {
         use std::sync::{Arc, atomic::Ordering};
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
-        let grace = Duration::from_millis(30);
-        let stop = injected_stop(job, platform::SignalOutcome::Generated, grace);
-        // An earlier workload may be awaited first. This wait still receives
-        // its existing relative allowance when its own waiting pass starts.
-        time::sleep(Duration::from_millis(50)).await;
-        let started = Instant::now();
-        stop.run().await;
-        assert!(started.elapsed() >= grace);
+        let grace = Duration::from_secs(2);
+        let stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        manual.advance(Duration::from_millis(2500)).await;
+        // No further clock advance: waiting on it again would hang. The timeout catches that.
+        tokio::time::timeout(Duration::from_secs(5), stop.run())
+            .await
+            .expect("expired grace should force-kill without waiting on the clock");
         assert_eq!(faults.terminate_calls.load(Ordering::SeqCst), 1);
     }
 
     #[cfg(windows)]
     #[tokio::test]
-    async fn shared_wait_delivery_failure_uses_existing_undelivered_allowance() {
-        use std::sync::{Arc, atomic::Ordering};
+    async fn shared_wait_pending_report_does_not_extend_grace() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let job = platform::JobObject::new().unwrap();
+        let grace = Duration::from_secs(3);
+        let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        stop.helper = Some(platform::SignalingHelper::test_unreported());
+        manual.advance(Duration::from_millis(2500)).await;
+        let remaining = grace - clock.now().duration_since(stop.started);
+        assert_force_kill_at(&manual, stop, remaining).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_unreported_keeps_configured_grace() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        // Longer than UNDELIVERED_STOP_GRACE: the kill must still come at the full grace.
+        let grace = Duration::from_secs(3);
+        for helper in [
+            platform::SignalingHelper::test_report(platform::SignalOutcome::Generated),
+            platform::SignalingHelper::test_unreported(),
+            platform::SignalingHelper::test_report_error("report read failed"),
+        ] {
+            let job = platform::JobObject::new().unwrap();
+            let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+            stop.helper = Some(helper);
+            assert_force_kill_at(&manual, stop, grace).await;
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_unreported_short_grace_is_not_extended() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let job = platform::JobObject::new().unwrap();
+        let grace = Duration::from_secs(1);
+        let mut stop = injected_stop(job, platform::SignalOutcome::Generated, grace, &clock);
+        stop.helper = Some(platform::SignalingHelper::test_unreported());
+        assert_force_kill_at(&manual, stop, grace).await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shared_wait_delivery_failure_allowance_is_capped_by_timeout() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         for outcome in [
             platform::SignalOutcome::Failed,
             platform::SignalOutcome::AlreadyExited,
         ] {
             let job = platform::JobObject::new().unwrap();
-            let faults = Arc::clone(&job.faults);
-            let stop = injected_stop(job, outcome, Duration::from_millis(30));
-            let started = Instant::now();
-            stop.run().await;
-            assert!(started.elapsed() >= ManagedProcess::UNDELIVERED_STOP_GRACE);
-            assert_eq!(faults.terminate_calls.load(Ordering::SeqCst), 1);
+            let stop = injected_stop(job, outcome, Duration::from_secs(30), &clock);
+            assert_force_kill_at(&manual, stop, ManagedProcess::UNDELIVERED_STOP_GRACE).await;
+
+            let job = platform::JobObject::new().unwrap();
+            let stop = injected_stop(job, outcome, Duration::from_millis(500), &clock);
+            assert_force_kill_at(&manual, stop, Duration::from_millis(500)).await;
         }
     }
 
@@ -1197,12 +1383,17 @@ pub mod tests {
     #[tokio::test]
     async fn shared_wait_main_exit_does_not_wait_for_helper() {
         use std::sync::{Arc, atomic::Ordering};
+        let manual = ManualClock::new();
+        let clock = manual.clock();
         let job = platform::JobObject::new().unwrap();
         let faults = Arc::clone(&job.faults);
         let stop = StopWait {
             name: "main-exit".into(),
             handle: tokio::spawn(async {}),
-            timeout: Some(Duration::from_secs(90)),
+            started: clock.now(),
+            clock: clock.clone(),
+            delivered: true,
+            stop_timeout: Duration::from_secs(90),
             killer: ProcessKiller {
                 job_object: Some(job),
                 identity: None,
@@ -1518,6 +1709,57 @@ pub mod tests {
             proc.evaluate_start_pass(),
             vec![ManagedProcess::SKIP_REASON_PATH_MISSING]
         );
+    }
+
+    /// A file that does not answer holds each condition family, whatever it would have said.
+    #[test]
+    fn test_start_pass_declines_when_condition_stalls() {
+        type SetCondition = fn(&mut ProcessConfig, String);
+
+        fn process_collection(path: String) -> Vec<crate::config_gate::ConditionConfigFile> {
+            vec![crate::config_gate::ConditionConfigFile {
+                path,
+                keys: vec!["process_config.process_collection.enabled".into()],
+            }]
+        }
+
+        let _env = crate::config_gate::test_env_guard();
+        let cases: [(&str, &str, SetCondition, &str); 3] = [
+            (
+                "ready",
+                "",
+                |cfg, path| cfg.condition_path_exists = Some(path),
+                ManagedProcess::SKIP_REASON_PATH_MISSING,
+            ),
+            (
+                "any.yaml",
+                "process_config:\n  process_collection:\n    enabled: true\n",
+                |cfg, path| cfg.condition_config_any = process_collection(path),
+                ManagedProcess::SKIP_REASON_CONFIG_GATE,
+            ),
+            (
+                "none.yaml",
+                "process_config:\n  process_collection:\n    enabled: false\n",
+                |cfg, path| cfg.condition_config_none = process_collection(path),
+                ManagedProcess::SKIP_REASON_CONFIG_VETO,
+            ),
+        ];
+        for (file, body, set_condition, expected) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file);
+            std::fs::write(&path, body).unwrap();
+            let _stalled = crate::stop::testing::stall(&path);
+            let (cmd, args) = test_helpers::true_cmd();
+            let mut cfg = test_helpers::make_config(cmd, args);
+            set_condition(&mut cfg, path.to_string_lossy().into_owned());
+            let proc = ManagedProcess::new_config("test".into(), test_helpers::test_uuid(), cfg);
+
+            assert_eq!(
+                proc.evaluate_start_pass(),
+                vec![expected],
+                "only the stall can hold {file}"
+            );
+        }
     }
 
     /// A hold that opens after the start pass declined the spawn, but before
@@ -2053,6 +2295,179 @@ runtime_success_sec: 5
         );
     }
 
+    /// An undelivered stop waits at least its `stop_timeout`. The exact cap is on the manual clock.
+    #[tokio::test]
+    async fn test_undelivered_graceful_stop_is_capped_by_stop_timeout() {
+        let mut cfg = test_helpers::sleep_test_config(60);
+        cfg.stop_timeout = Some(1);
+        let mut proc = ManagedProcess::new_config("svc".into(), test_helpers::test_uuid(), cfg);
+        let mut exit_rx = spawn_ok(&mut proc);
+
+        assert!(proc.mark_stop_requested());
+        proc.graceful_stop_failed = true;
+
+        let started = std::time::Instant::now();
+        let wait = proc
+            .take_stop_wait()
+            .expect("a running child has a stop wait");
+        assert!(
+            !wait.delivered,
+            "an undelivered stop has no full grace to wait for"
+        );
+        assert_eq!(wait.stop_timeout, std::time::Duration::from_secs(1));
+
+        wait.run().await;
+        proc.finish_stop();
+        let elapsed = started.elapsed();
+        let _ = exit_rx.try_recv();
+
+        assert_eq!(proc.state(), ProcessState::Stopped);
+        assert!(
+            elapsed >= std::time::Duration::from_secs(1),
+            "an undelivered stop with a 1 s stop_timeout was force-killed before its 1 s allowance (took {elapsed:?})"
+        );
+    }
+
+    /// A stop after the child is reaped must not signal the stored pid.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_request_stop_skips_signal_after_child_is_reaped() {
+        use std::os::unix::process::CommandExt;
+        let (cmd, args) = test_helpers::true_cmd();
+        let mut proc = ManagedProcess::new_config(
+            "svc".into(),
+            test_helpers::test_uuid(),
+            test_helpers::make_config(cmd, args),
+        );
+        let _exit_rx = spawn_ok(&mut proc);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !proc.watcher_handle.as_ref().unwrap().is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the watcher should reap the child");
+        assert_eq!(proc.state(), ProcessState::Running);
+
+        let (sleep, sleep_args) = test_helpers::sleep_cmd(30);
+        let mut unrelated = std::process::Command::new(sleep)
+            .args(sleep_args)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        proc.pid = Some(unrelated.id());
+
+        proc.request_stop();
+        proc.wait_for_stop().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let alive = unrelated.try_wait().unwrap().is_none();
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
+
+        assert!(
+            alive,
+            "a stop must not signal a pid whose child was already reaped"
+        );
+        assert_eq!(proc.state(), ProcessState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn test_undelivered_stop_cap_is_exact_on_manual_clock() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let stop = StopWait {
+            name: "svc".into(),
+            handle: tokio::spawn(std::future::pending::<()>()),
+            started: clock.now(),
+            delivered: false,
+            stop_timeout: Duration::from_secs(1),
+            killer: ProcessKiller {
+                #[cfg(not(windows))]
+                pid: None,
+                #[cfg(windows)]
+                job_object: None,
+                #[cfg(windows)]
+                identity: None,
+            },
+            #[cfg(windows)]
+            helper: None,
+            clock: clock.clone(),
+        };
+
+        let started = clock.now();
+        manual.drive(stop.run()).await;
+        assert_eq!(
+            clock.now().duration_since(started),
+            Duration::from_secs(1) + ManagedProcess::FORCE_KILL_TIMEOUT,
+        );
+    }
+
+    #[tokio::test]
+    async fn test_undelivered_zero_allowance_yields_before_killing() {
+        let manual = ManualClock::new();
+        let clock = manual.clock();
+        let handle = tokio::spawn(async {});
+        // The child leads its own group, so a group kill cannot reach the test runner.
+        #[cfg(not(windows))]
+        let mut child = {
+            use std::os::unix::process::CommandExt;
+            let (sleep, sleep_args) = test_helpers::sleep_cmd(30);
+            std::process::Command::new(sleep)
+                .args(sleep_args)
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        #[cfg(windows)]
+        let job = platform::JobObject::new().unwrap();
+        #[cfg(windows)]
+        let faults = std::sync::Arc::clone(&job.faults);
+        let stop = StopWait {
+            name: "svc".into(),
+            handle,
+            started: clock.now(),
+            delivered: false,
+            stop_timeout: Duration::ZERO,
+            killer: ProcessKiller {
+                #[cfg(not(windows))]
+                pid: Some(child.id()),
+                #[cfg(windows)]
+                job_object: Some(job),
+                #[cfg(windows)]
+                identity: None,
+            },
+            #[cfg(windows)]
+            helper: None,
+            clock: clock.clone(),
+        };
+
+        stop.run().await;
+
+        #[cfg(not(windows))]
+        {
+            // A kill lands asynchronously, so give the child a moment to show up as exited.
+            let mut exited = false;
+            for _ in 0..50 {
+                if child.try_wait().unwrap().is_some() {
+                    exited = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(!exited, "a finished watcher must not lead to a force kill");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            faults
+                .terminate_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a finished watcher must not lead to a force kill"
+        );
+    }
+
     #[tokio::test]
     async fn test_stop_start_then_crash_restarts_on_failure() {
         let mut cfg = test_helpers::sleep_test_config(test_helpers::TEST_SLEEP_SECS);
@@ -2183,7 +2598,7 @@ runtime_success_sec: 5
         // The condition reopens and the process is spawned again, which is the
         // only place the flag is cleared.
         std::fs::write(&gate, b"").unwrap();
-        assert!(proc.may_respawn());
+        assert!(proc.evaluate_respawn().is_empty());
         run_to_exit(&mut proc).await;
         assert!(
             !proc.restart_blocked_by_conditions(),
@@ -2310,5 +2725,52 @@ runtime_success_sec: 5
             ProcessState::Failed,
             "without stop_requested, non-zero exit should be Failed"
         );
+    }
+
+    #[test]
+    fn test_runtime_privileged_names_use_agent_profile() {
+        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+            let runtime = ManagedProcess::new_runtime(
+                name.into(),
+                test_helpers::test_uuid(),
+                ProcessConfig::default(),
+            );
+            assert_eq!(runtime.profile(), SpawnProfile::Agent);
+
+            let config = ManagedProcess::new_config(
+                name.into(),
+                test_helpers::test_uuid(),
+                ProcessConfig::default(),
+            );
+            let expected = if cfg!(windows) {
+                SpawnProfile::Privileged
+            } else {
+                SpawnProfile::Agent
+            };
+            assert_eq!(config.profile(), expected);
+
+            #[cfg(windows)]
+            {
+                assert!(runtime.agent_credential().is_some());
+                assert!(config.agent_credential().is_none());
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_runtime_privileged_names_spawn_and_exit() {
+        for name in ["datadog-agent-process", "datadog-agent-sysprobe"] {
+            let (cmd, args) = test_helpers::true_cmd();
+            let mut proc = ManagedProcess::new_runtime(
+                name.into(),
+                test_helpers::test_uuid(),
+                test_helpers::make_config(cmd, args),
+            );
+            let mut exit_rx = spawn_ok(&mut proc);
+            let status = exit_rx.recv().await.expect("exit event").status;
+            assert!(status.success());
+            proc.set_last_status(status);
+        }
     }
 }

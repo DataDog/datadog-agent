@@ -142,23 +142,47 @@ func (o *Opts) WithTelemetry(telemetry *Telemetry) *Opts {
 }
 
 // passes returns the compilation passes run over the trees of the rules and of
-// the macros.
-func (o *Opts) passes() []pass.Pass {
-	return []pass.Pass{o.resolveIdents()}
+// the macros, the fields being the ones of the model.
+func (o *Opts) passes(model Model) []pass.Pass {
+	return []pass.Pass{o.resolveIdents(), pass.ResolveFields(o.LegacyFields), pass.ResolveMatches(), resolveGlobs(model)}
 }
 
-// fieldOf returns the field a field reference of a tree refers to, once the
-// passes ran. The field is the one compiled for the reference, its subscript
-// dropped and a legacy field renamed.
-func (o *Opts) fieldOf(name string) Field {
-	field, _, _, _, _, err := extractField(name)
-	if err != nil {
-		return name
+// resolveGlobs returns the pass turning the patterns compared with the glob
+// fields of the model into globs, a glob field being a field with an operator
+// override with GlobPatterns. A model that isn't known has no glob fields. A
+// glob is checked with the comparison options of its field, the separators of
+// a Windows path being normalized.
+func resolveGlobs(model Model) pass.Pass {
+	opOverrides := func(field Field) []*OpOverrides {
+		if model == nil {
+			return nil
+		}
+		// a field the model doesn't know has no overrides, its compilation
+		// reports it
+		evaluator, err := model.GetEvaluator(field, "", 0)
+		if err != nil {
+			return nil
+		}
+		switch evaluator := evaluator.(type) {
+		case *StringEvaluator:
+			return evaluator.OpOverrides
+		case *StringArrayEvaluator:
+			return evaluator.OpOverrides
+		default:
+			return nil
+		}
 	}
-	if newField, ok := o.LegacyFields[field]; ok {
-		field = newField
+	isGlob := func(field Field) bool {
+		return globPatterns(opOverrides(field))
 	}
-	return field
+	return pass.ResolveGlobs(isGlob, func(field Field, glob *ast.Literal) error {
+		opts := overridesCmpOpts(opOverrides(field))
+		pattern := ast.StringVal(glob.Value)
+		if _, err := NewGlob(pattern, opts.CaseInsensitive, opts.PathSeparatorNormalize); err != nil {
+			return NewError(glob.Pos, "invalid glob `%s`: %s", pattern, err)
+		}
+		return nil
+	})
 }
 
 // resolveIdents returns the pass replacing the references to the macros and to

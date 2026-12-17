@@ -12,7 +12,7 @@
 // test/new-e2e/tests/*.
 //
 // It therefore exposes all scenarios registered via registry.RegisterScenario
-// (called from init() in test/new-e2e/tests/*/scenario.go files), as well as the
+// (called from init() in scenario.go files under test/new-e2e/tests/), as well as the
 // built-in scenarios from test/e2e-framework/registry.
 //
 // Regenerate scenarios_import_gen.go after adding a new scenario.go:

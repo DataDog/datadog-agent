@@ -26,4 +26,4 @@ class FipsBackend(enum.StrEnum):
     boringcrypto = enum.auto()  # upstream Go's BoringSSL backend
 
     def agent_flavor(self):
-        return AgentFlavor.base if self == FipsBackend.none else AgentFlavor.fips
+        return AgentFlavor.fips if self == FipsBackend.msgo else AgentFlavor.base

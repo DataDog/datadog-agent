@@ -16,6 +16,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/tagger/origindetection"
@@ -431,6 +432,12 @@ type AgentConfig struct {
 	PeerTagsAggregation    bool          // enables/disables stats aggregation for peer entity tags, used by Concentrator and ClientStatsAggregator
 	ComputeStatsBySpanKind bool          // enables/disables the computing of stats based on a span's `span.kind` field
 	PeerTags               []string      // additional tags to use for peer entity stats aggregation
+	// PeerTagsK8sScope enables the peer.k8s.cluster.uid and peer.k8s.namespace peer tags on stats of
+	// peers addressed by a fully qualified in-cluster hostname. It has no effect when PeerTagsAggregation is disabled.
+	PeerTagsK8sScope bool
+	// KubeClusterUID returns the UID of the Kubernetes cluster the Agent runs in, or "" while it is
+	// not known. It must not block. It is nil outside of Kubernetes, which disables PeerTagsK8sScope.
+	KubeClusterUID func() string `json:"-"`
 	// Deprecated/Experimental: only populated when the agent runs in a serverless
 	// context (Datadog AAS extension or cmd/serverless-init). See
 	// ConfiguredSpanDerivedPrimaryTagKeys.
@@ -472,11 +479,14 @@ type AgentConfig struct {
 	MaxConnections          int           // specifies the maximum number of concurrent incoming connections allowed.
 	DecoderTimeout          int           // specifies the maximum time in milliseconds that the decoders will wait for a turn to accept a payload before returning 429
 
+	// OnReceiverServing, if set, is called at the end of the receiver's Start
+	// once at least one listener is serving. It is not called if the receiver
+	// is disabled or no listener could be started. It must not block.
+	OnReceiverServing func() `json:"-"`
+
 	WindowsPipeName        string
 	PipeBufferSize         int
 	PipeSecurityDescriptor string
-
-	GUIPort string // the port of the Datadog Agent GUI (for control access)
 
 	// Writers
 	SynchronousFlushing     bool // Mode where traces are only submitted when FlushAsync is called, used for Serverless Extension
@@ -651,7 +661,10 @@ type AgentConfig struct {
 	IPCTLSServerConfig *tls.Config `json:"-"`
 
 	MRFFailoverAPMDefault bool
-	MRFFailoverAPMRC      *bool // failover_apm set by remoteconfig. `nil` if not configured
+	// MRFFailoverAPMRC is failover_apm set by remote config, `nil` if not configured.
+	// Set it with SetMRFFailoverAPMRC: MRFFailoverAPM reads it on the request and
+	// send paths while remote config updates it.
+	MRFFailoverAPMRC *bool
 
 	// DebugV1Payloads enables debug logging for V1 payloads when they fail to decode
 	DebugV1Payloads bool
@@ -752,7 +765,6 @@ func New() *AgentConfig {
 		},
 		PipeBufferSize:         1_000_000,
 		PipeSecurityDescriptor: "D:AI(A;;GA;;;WD)",
-		GUIPort:                "5002",
 
 		StatsWriter:             new(WriterConfig),
 		TraceWriter:             new(WriterConfig),
@@ -802,6 +814,7 @@ func New() *AgentConfig {
 
 		Features:               make(map[string]struct{}),
 		PeerTagsAggregation:    true,
+		PeerTagsK8sScope:       true,
 		ComputeStatsBySpanKind: true,
 	}
 }
@@ -931,12 +944,29 @@ func (c *AgentConfig) AllFeatures() []string {
 	return feats
 }
 
+// mrfFailoverAPMMu protects AgentConfig.MRFFailoverAPMRC. It is a package-level
+// lock, not a field, because AgentConfig is copied by value (for example to
+// publish a scrubbed copy of the config).
+var mrfFailoverAPMMu sync.RWMutex
+
 // MRFFailoverAPM determines whether APM data should be failed over to the secondary (MRF) DC.
 func (c *AgentConfig) MRFFailoverAPM() bool {
-	if c.MRFFailoverAPMRC != nil {
-		return *c.MRFFailoverAPMRC
+	mrfFailoverAPMMu.RLock()
+	rc := c.MRFFailoverAPMRC
+	mrfFailoverAPMMu.RUnlock()
+	if rc != nil {
+		return *rc
 	}
 	return c.MRFFailoverAPMDefault
+}
+
+// SetMRFFailoverAPMRC sets the failover_apm value received through remote config.
+// nil means that remote config does not set it. It is safe to call while
+// MRFFailoverAPM runs on other goroutines.
+func (c *AgentConfig) SetMRFFailoverAPMRC(v *bool) {
+	mrfFailoverAPMMu.Lock()
+	c.MRFFailoverAPMRC = v
+	mrfFailoverAPMMu.Unlock()
 }
 
 // ConfiguredPeerTags returns the set of peer tags that should be used

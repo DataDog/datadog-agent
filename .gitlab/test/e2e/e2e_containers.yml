@@ -3,7 +3,14 @@
 # Owned by: container-integrations, agent-devx
 
 .on_container_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/containers/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - comp/core/tagger/**/*
@@ -30,7 +37,6 @@
         - pkg/util/kubernetes/**/*
         - pkg/util/cgroups/**/*
         - pkg/util/trivy/**/*
-        - test/new-e2e/tests/containers/**/*
         - test/new-e2e/go.mod
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
@@ -83,7 +89,7 @@ new-e2e-containers-k8s-latest:
     TARGETS: ./tests/containers
     TEAM: container-integrations
     ON_NIGHTLY_FIPS: "true"
-    EXTRA_PARAMS: "--run TestKindSuite -c ddinfra:kubernetesVersion=v1.37.2@sha256:edb002ec217b92d889e45d1a18db51b107e6bb0d3829206854a765b14d6c69d8"
+    EXTRA_PARAMS: "--run TestKindSuite -c ddinfra:kubernetesVersion=v1.37.3@sha256:6d9db54eb3dd4c539ec7fa6791c1b31e1b2a043a29127a4ab0ca46baed57c214"
 
 new-e2e-containers-k8s-rc-latest:
   extends:
@@ -104,7 +110,6 @@ new-e2e-containers-eks-init:
   extends: .new_e2e_template
   timeout: 1h 05m
   needs:
-    - go_e2e_deps
     - !reference [.needs_fakeintake_publish]
   rules:
     - !reference [.on_container_or_e2e_changes]
@@ -140,14 +145,16 @@ new-e2e-containers-openshift-init:
   stage: e2e_init
   extends: .new_e2e_template
   needs:
-    - go_e2e_deps
     - !reference [.needs_fakeintake_publish]
   rules:
-    - !reference [.on_e2e_main_release_or_rc]
+    - !reference [.except_e2e_disabled]
+    - !reference [.on_e2e_infra_changes]
     - changes:
         paths:
           - test/new-e2e/tests/containers/**/*
         compare_to: $COMPARE_TO_BRANCH
+      when: on_success
+    - !reference [.on_e2e_default]
     - !reference [.manual]
   before_script:
     # We need to also fetch the OpenShift CRC pull secret and write it to a temp file, so we reference the new_e2e_template before_script first
@@ -168,11 +175,14 @@ new-e2e-containers-openshift-init:
 new-e2e-containers-openshift:
   extends: .new_e2e_template_needs_container_deploy_linux
   rules:
-    - !reference [.on_e2e_main_release_or_rc]
+    - !reference [.except_e2e_disabled]
+    - !reference [.on_e2e_infra_changes]
     - changes:
         paths:
           - test/new-e2e/tests/containers/**/*
         compare_to: $COMPARE_TO_BRANCH
+      when: on_success
+    - !reference [.on_e2e_default]
     - !reference [.manual]
   needs:
     - !reference [.new_e2e_template_needs_container_deploy_linux, needs]
@@ -187,5 +197,4 @@ new-e2e-containers-openshift:
     EXTRA_PARAMS: "--run TestOpenShiftVMSuite -c ddinfra:gcp/openshift/pullSecretPath=/tmp/crc-pull-secret.json"
     E2E_PRE_INITIALIZED: "true"
     ON_NIGHTLY_FIPS: "true"
-  allow_failure: true
   retry: !reference [.retry_only_infra_failure, retry]

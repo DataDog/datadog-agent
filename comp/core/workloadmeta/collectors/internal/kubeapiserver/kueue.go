@@ -87,7 +87,7 @@ func newKueueQueueStore(wlmetaStore workloadmeta.Component, client dynamic.Inter
 	return reflector, store, nil
 }
 
-func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource) (*cache.Reflector, *reflectorStore, error) {
+func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource, gpuTopology bool) (*cache.Reflector, *reflectorStore, error) {
 	listerWatcher := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, options)
@@ -108,7 +108,7 @@ func newKueueResourceFlavorStore(wlmetaStore workloadmeta.Component, client dyna
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKueueResourceFlavorParser(),
+		parser:      kubernetesresourceparsers.NewKueueResourceFlavorParser(gpuTopology),
 		filter:      nil,
 	}
 	reflector := cache.NewNamedReflector(
@@ -142,7 +142,7 @@ func newKueueWorkloadStore(wlmetaStore workloadmeta.Component, client dynamic.In
 	store := &reflectorStore{
 		wlmetaStore: wlmetaStore,
 		seen:        make(map[string]workloadmeta.EntityID),
-		parser:      kubernetesresourceparsers.NewKueueWorkloadParser(cfg.GetBool("cluster_agent.kueue.pod_template_tags")),
+		parser:      kubernetesresourceparsers.NewKueueWorkloadParser(cfg.GetBool("cluster_agent.kueue.pod_template_tags"), cfg.GetBool("cluster_agent.kueue.events.enabled")),
 		filter:      nil,
 	}
 	reflector := cache.NewNamedReflector(
@@ -153,4 +153,37 @@ func newKueueWorkloadStore(wlmetaStore workloadmeta.Component, client dynamic.In
 		noResync,
 	)
 	return reflector, store, nil
+}
+
+func newKueueTopologyStore(wlmetaStore workloadmeta.Component, client dynamic.Interface, gvr schema.GroupVersionResource) (*cache.Reflector, *reflectorStore) {
+	listerWatcher := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
+			obj, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("listing Kueue %s: %w", gvr.Resource, err)
+			}
+			return obj, nil
+		},
+		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+			watcher, err := client.Resource(gvr).Namespace(metav1.NamespaceAll).Watch(ctx, options)
+			if err != nil {
+				return nil, fmt.Errorf("watching Kueue %s: %w", gvr.Resource, err)
+			}
+			return watcher, nil
+		},
+	}
+
+	store := &reflectorStore{
+		wlmetaStore: wlmetaStore,
+		seen:        make(map[string]workloadmeta.EntityID),
+		parser:      kubernetesresourceparsers.NewKueueTopologyParser(),
+	}
+	reflector := cache.NewNamedReflector(
+		componentName,
+		listerWatcher,
+		&unstructured.Unstructured{},
+		store,
+		noResync,
+	)
+	return reflector, store
 }

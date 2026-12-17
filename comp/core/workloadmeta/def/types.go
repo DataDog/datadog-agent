@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	tracermetadata "github.com/DataDog/datadog-agent/pkg/discovery/tracermetadata/model"
 	"github.com/DataDog/datadog-agent/pkg/languagedetection/languagemodels"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	pkgcontainersimage "github.com/DataDog/datadog-agent/pkg/util/containers/image"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes"
 )
@@ -54,7 +55,9 @@ const (
 	KindKubernetesKueueQueue          Kind = "kubernetes_kueue_queue"
 	KindKubernetesKueueResourceFlavor Kind = "kubernetes_kueue_resource_flavor"
 	KindKubernetesKueueWorkload       Kind = "kubernetes_kueue_workload"
+	KindKubernetesKueueTopology       Kind = "kubernetes_kueue_topology"
 	KindKubernetesKAIPodGroup         Kind = "kubernetes_kai_pod_group"
+	KindKubernetesKAITopology         Kind = "kubernetes_kai_topology"
 	KindKubernetesAutoscaler          Kind = "kubernetes_autoscaler"
 	KindECSTask                       Kind = "ecs_task"
 	KindContainerImageMetadata        Kind = "container_image_metadata"
@@ -153,6 +156,7 @@ type ContainerRuntimeFlavor string
 const (
 	ContainerRuntimeFlavorDefault ContainerRuntimeFlavor = ""
 	ContainerRuntimeFlavorKata    ContainerRuntimeFlavor = "kata"
+	ContainerRuntimeFlavorGVisor  ContainerRuntimeFlavor = "gvisor"
 )
 
 // ContainerStatus is the status of the container
@@ -500,6 +504,13 @@ type ContainerResources struct {
 	// gpu) but also custom resources.
 	RawRequests map[string]string `proto:"ignore"`
 	RawLimits   map[string]string `proto:"ignore"`
+
+	// GPURequests is the request of each GPU device plugin resource (see
+	// gpu.CountedGPUKubernetesResources), keyed by resource name, with the
+	// limit used when the request is missing. Nil when the container requests
+	// no GPU. Only set by the Cluster Agent when gpu_topology and
+	// leader_election are enabled.
+	GPURequests map[string]int64 `proto:"ignore"`
 }
 
 // String returns a string representation of ContainerPort.
@@ -516,6 +527,9 @@ func (cr ContainerResources) String(bool) string {
 	}
 	if cr.MemoryLimit != nil {
 		_, _ = fmt.Fprintln(&sb, "TargetMemoryLimit:", *cr.MemoryLimit)
+	}
+	if len(cr.GPURequests) > 0 {
+		_, _ = fmt.Fprintln(&sb, "GPURequests:", cr.GPURequests)
 	}
 	if cr.GPUVendorList != nil {
 		_, _ = fmt.Fprintln(&sb, "GPUVendor:", cr.GPUVendorList)
@@ -573,11 +587,12 @@ func (c ContainerAllocatedResource) String() string {
 // OrchestratorContainer is a reference to a Container with
 // orchestrator-specific data attached to it.
 type OrchestratorContainer struct {
-	ID           string
-	Name         string
-	Image        ContainerImage
-	Resources    ContainerResources    `proto:"ignore"`
-	ResizePolicy ContainerResizePolicy `proto:"ignore"`
+	ID            string
+	Name          string
+	Image         ContainerImage
+	Resources     ContainerResources    `proto:"ignore"`
+	ResizePolicy  ContainerResizePolicy `proto:"ignore"`
+	RestartPolicy string                `proto:"ignore"`
 }
 
 // String returns a string representation of OrchestratorContainer.
@@ -587,6 +602,9 @@ func (o OrchestratorContainer) String(verbose bool) string {
 	_, _ = fmt.Fprintln(&sb, "ID:", o.ID)
 	if verbose {
 		_, _ = fmt.Fprintln(&sb, "Image:", o.Image.Name)
+		if o.RestartPolicy != "" {
+			_, _ = fmt.Fprintln(&sb, "RestartPolicy:", o.RestartPolicy)
+		}
 		_, _ = fmt.Fprintln(&sb, "----------- Resources -----------")
 		_, _ = fmt.Fprint(&sb, o.Resources.String(true))
 		_, _ = fmt.Fprint(&sb, o.ResizePolicy.String())
@@ -693,6 +711,13 @@ type Container struct {
 	// KAI Scheduler GPU fractions. A GPU without an entry is not shared that
 	// way.
 	GPUShares map[string]GPUShare `proto:"ignore"`
+	// GPUDeviceReplicas holds, keyed by the base device UUID, the number
+	// of shared NVIDIA device replicas (time-slicing or MPS) allocated to
+	// this container. The kubelet PodResources API reports each replica
+	// allocation as a device ID with a replica suffix,
+	// "<base-device-id>::<replica>"; a container can hold several
+	// replicas of the same base device.
+	GPUDeviceReplicas map[string]int `proto:"ignore"`
 	// CgroupPath is a path to the cgroup of the container.
 	// It can be relative to the cgroup parent.
 	// Linux only.
@@ -793,11 +818,16 @@ func (c Container) String(verbose bool) string {
 		}
 	}
 
-	if len(c.GPUDeviceIDs) > 0 {
+	if len(c.GPUDeviceIDs) > 0 || len(c.GPUShares) > 0 || len(c.GPUDeviceReplicas) > 0 {
 		_, _ = fmt.Fprintln(&sb, "----------- GPU Info -----------")
-		_, _ = fmt.Fprintln(&sb, "GPU Device IDs:", c.GPUDeviceIDs)
+		if len(c.GPUDeviceIDs) > 0 {
+			_, _ = fmt.Fprintln(&sb, "GPU Device IDs:", c.GPUDeviceIDs)
+		}
 		if len(c.GPUShares) > 0 {
 			_, _ = fmt.Fprintln(&sb, "GPU Shares:", c.GPUShares)
+		}
+		if len(c.GPUDeviceReplicas) > 0 {
+			_, _ = fmt.Fprintln(&sb, "GPU Device Replicas:", c.GPUDeviceReplicas)
 		}
 	}
 
@@ -862,7 +892,7 @@ type KubernetesPod struct {
 	Owners                     []KubernetesPodOwner
 	PersistentVolumeClaimNames []string
 	InitContainers             []OrchestratorContainer
-	Containers                 []OrchestratorContainer // Pod spec order; runtime IDs can be empty during startup.
+	Containers                 []OrchestratorContainer // Pod spec order. Containers that have not started have an empty ID and no Container entity.
 	EphemeralContainers        []OrchestratorContainer
 	Ready                      bool
 	Phase                      string
@@ -1304,6 +1334,30 @@ type KubernetesNode struct {
 	Conditions []KubernetesNodeCondition
 	// Unschedulable mirrors node.Spec.Unschedulable (set by `kubectl cordon`).
 	Unschedulable bool
+	// Taints are the node's spec.taints.
+	Taints []KubernetesNodeTaint
+	// GPUCapacity and GPUAllocatable are the node's status.capacity and
+	// status.allocatable of each GPU device plugin resource (see
+	// gpu.CountedGPUKubernetesResources: nvidia.com/gpu, nvidia.com/gpu.shared,
+	// amd.com/gpu, gpu.intel.com/i915, gpu.intel.com/xe), keyed by resource
+	// name. A resource present in the node's capacity or allocatable is in both
+	// maps, even with a count of 0, so a node whose
+	// device plugin reports no healthy GPU stays visible. MIG resources are in
+	// MIGCapacity instead.
+	GPUCapacity    map[string]int64
+	GPUAllocatable map[string]int64
+	// MIGCapacity is the capacity of each NVIDIA MIG resource
+	// (nvidia.com/mig-*), keyed by resource name, even with a count of 0. MIG
+	// is active when any value is positive: the keys can stay at 0 after MIG is
+	// disabled.
+	MIGCapacity map[string]int64
+}
+
+// KubernetesNodeTaint is a taint of a Kubernetes node.
+type KubernetesNodeTaint struct {
+	Key    string
+	Value  string
+	Effect string
 }
 
 // GetID implements Entity#GetID.
@@ -1343,6 +1397,16 @@ func (n KubernetesNode) String(verbose bool) string {
 		_, _ = fmt.Fprintln(&sb, "Architecture:", n.Status.Architecture)
 		_, _ = fmt.Fprintln(&sb, "OperatingSystem:", n.Status.OperatingSystem)
 		_, _ = fmt.Fprintln(&sb, "Unschedulable:", n.Unschedulable)
+		for _, taint := range n.Taints {
+			_, _ = fmt.Fprintf(&sb, "Taint: %s=%s:%s\n", taint.Key, taint.Value, taint.Effect)
+		}
+		if len(n.GPUCapacity) > 0 {
+			_, _ = fmt.Fprintln(&sb, "GPU Capacity:", n.GPUCapacity)
+			_, _ = fmt.Fprintln(&sb, "GPU Allocatable:", n.GPUAllocatable)
+		}
+		if len(n.MIGCapacity) > 0 {
+			_, _ = fmt.Fprintln(&sb, "MIG Capacity:", n.MIGCapacity)
+		}
 		for _, c := range n.Conditions {
 			_, _ = fmt.Fprintf(&sb, "Condition: %s=%s\n", c.Type, c.Status)
 		}
@@ -1652,6 +1716,15 @@ type KubernetesKueueResourceFlavor struct {
 	EntityID
 	EntityMeta
 	NodeAffinityLabels map[string]string
+	// TopologyName is spec.topologyName: the Kueue Topology used for
+	// topology-aware scheduling on this flavor's nodes. Empty when unset. Only
+	// set in the Cluster Agent: the kube metadata stream doesn't send it to node
+	// agents.
+	TopologyName string
+	// Tolerations are spec.tolerations: the taints of this flavor's nodes that
+	// workloads admitted on it tolerate. Only set in the Cluster Agent, like
+	// TopologyName.
+	Tolerations []KubernetesPodToleration
 }
 
 // GetID implements Entity#GetID.
@@ -1684,10 +1757,119 @@ func (rf KubernetesKueueResourceFlavor) String(verbose bool) string {
 	_, _ = fmt.Fprint(&sb, rf.EntityMeta.String(verbose))
 	_, _ = fmt.Fprintln(&sb, "----------- Kueue Resource Flavor -----------")
 	_, _ = fmt.Fprintln(&sb, "Node Affinity Labels:", rf.NodeAffinityLabels)
+	if rf.TopologyName != "" {
+		_, _ = fmt.Fprintln(&sb, "Topology:", rf.TopologyName)
+	}
+	for _, toleration := range rf.Tolerations {
+		_, _ = fmt.Fprint(&sb, toleration.String(verbose))
+	}
 	return sb.String()
 }
 
 var _ Entity = &KubernetesKueueResourceFlavor{}
+
+// GenerateKueueTopologyEntityID returns the workloadmeta entity ID for a Kueue Topology.
+func GenerateKueueTopologyEntityID(name string) string {
+	return name
+}
+
+// KubernetesKueueTopology is an Entity representing a cluster-scoped Kueue
+// Topology, used by topology-aware scheduling. Only the Cluster Agent collects
+// it.
+type KubernetesKueueTopology struct {
+	EntityID
+	EntityMeta
+	// Levels are the node label keys of spec.levels, from the coarsest level
+	// (e.g. block) to the finest (e.g. host).
+	Levels []string
+}
+
+// GetID implements Entity#GetID.
+func (t *KubernetesKueueTopology) GetID() EntityID {
+	return t.EntityID
+}
+
+// Merge implements Entity#Merge.
+func (t *KubernetesKueueTopology) Merge(e Entity) error {
+	tt, ok := e.(*KubernetesKueueTopology)
+	if !ok {
+		return fmt.Errorf("cannot merge KubernetesKueueTopology with different kind %T", e)
+	}
+
+	return merge(t, tt)
+}
+
+// DeepCopy implements Entity#DeepCopy.
+func (t KubernetesKueueTopology) DeepCopy() Entity {
+	ct := deepcopy.Copy(t).(KubernetesKueueTopology)
+	return &ct
+}
+
+// String implements Entity#String.
+func (t KubernetesKueueTopology) String(verbose bool) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintln(&sb, "----------- Entity ID -----------")
+	_, _ = fmt.Fprintln(&sb, t.EntityID.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Entity Meta -----------")
+	_, _ = fmt.Fprint(&sb, t.EntityMeta.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Kueue Topology -----------")
+	_, _ = fmt.Fprintln(&sb, "Levels:", t.Levels)
+	return sb.String()
+}
+
+var _ Entity = &KubernetesKueueTopology{}
+
+// GenerateKAITopologyEntityID returns the workloadmeta entity ID for a KAI
+// Scheduler Topology.
+func GenerateKAITopologyEntityID(name string) string {
+	return name
+}
+
+// KubernetesKAITopology is an Entity representing a cluster-scoped KAI
+// Scheduler Topology (kai.scheduler/v1alpha1), used by topology-aware
+// scheduling. Only the Cluster Agent collects it.
+type KubernetesKAITopology struct {
+	EntityID
+	EntityMeta
+	// Levels are the node label keys of spec.levels, from the coarsest level
+	// (e.g. block) to the finest (e.g. host).
+	Levels []string
+}
+
+// GetID implements Entity#GetID.
+func (t *KubernetesKAITopology) GetID() EntityID {
+	return t.EntityID
+}
+
+// Merge implements Entity#Merge.
+func (t *KubernetesKAITopology) Merge(e Entity) error {
+	tt, ok := e.(*KubernetesKAITopology)
+	if !ok {
+		return fmt.Errorf("cannot merge KubernetesKAITopology with different kind %T", e)
+	}
+
+	return merge(t, tt)
+}
+
+// DeepCopy implements Entity#DeepCopy.
+func (t KubernetesKAITopology) DeepCopy() Entity {
+	ct := deepcopy.Copy(t).(KubernetesKAITopology)
+	return &ct
+}
+
+// String implements Entity#String.
+func (t KubernetesKAITopology) String(verbose bool) string {
+	var sb strings.Builder
+	_, _ = fmt.Fprintln(&sb, "----------- Entity ID -----------")
+	_, _ = fmt.Fprintln(&sb, t.EntityID.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- Entity Meta -----------")
+	_, _ = fmt.Fprint(&sb, t.EntityMeta.String(verbose))
+	_, _ = fmt.Fprintln(&sb, "----------- KAI Topology -----------")
+	_, _ = fmt.Fprintln(&sb, "Levels:", t.Levels)
+	return sb.String()
+}
+
+var _ Entity = &KubernetesKAITopology{}
 
 // GenerateKueueWorkloadEntityID returns the workloadmeta entity ID for a Kueue Workload.
 func GenerateKueueWorkloadEntityID(namespace, name string) string {
@@ -1709,6 +1891,11 @@ type KubernetesKueueWorkload struct {
 	PodSetAssignments      []KueuePodSetAssignment
 	PodTemplateLabels      map[string]string
 	PodTemplateAnnotations map[string]string
+
+	// SchedulerEvents holds what the Cluster Agent needs to emit Workload
+	// events, and is nil for any other consumer. It is an interface so that the
+	// type that carries the data stays out of the Agents that never emit them.
+	SchedulerEvents any
 }
 
 // GetID implements Entity#GetID.
@@ -1760,6 +1947,11 @@ type KubernetesKAIPodGroup struct {
 	EntityID
 	EntityMeta
 	QueueName string
+
+	// SchedulerEvents holds what the Cluster Agent needs to emit PodGroup
+	// events, and is nil for any other consumer. It is an interface so that the
+	// type that carries the data stays out of the Agents that never emit them.
+	SchedulerEvents any
 }
 
 // GetID implements Entity#GetID.
@@ -2032,10 +2224,14 @@ type SBOM struct {
 	CycloneDXBOM       *cyclonedx_v1_4.Bom
 	GenerationTime     time.Time
 	GenerationDuration time.Duration
-	GenerationMethod   string // method used to generate the SBOM. Can be one of tarball, filesystem or overlayfs. This is reported by the collector for the used container runtime (docker, containerd ir cri-o) and converted to the `scan_method` tag.
+	GenerationMethod   string // method used to generate the SBOM, converted to the `scan_method` tag: tarball or overlayfs for an image, as reported by the collector of its container runtime (docker, containerd or cri-o), and filesystem for a container scanned through procfs.
 	Status             SBOMStatus
 	Error              string // needs to be stored as a string otherwise the merge() will favor the nil value
-	OSFallback         bool   // the SBOM lists the OS packages alone because its scan with application analyzers ran out of time, until a retry replaces it
+	OSFallback         bool   // the SBOM lists the OS packages alone because its scan with application analyzers failed or ran out of time, until a later scan replaces it
+
+	// UsageIndex maps the files of CycloneDXBOM to its components, for the
+	// runtime usage enrichment of the core agent. It is immutable.
+	UsageIndex *usage.Index `json:"-"`
 }
 
 // CompressedSBOM represents a compressed version of the Software Bill Of Materials (SBOM) of a container
@@ -2047,6 +2243,10 @@ type CompressedSBOM struct {
 	Status             SBOMStatus
 	Error              string
 	OSFallback         bool `proto:"ignore"` // read in the core Agent alone
+
+	// UsageIndex maps the files of the BOM to its components, for the
+	// runtime usage enrichment of the core agent. It is immutable.
+	UsageIndex *usage.Index `proto:"ignore" json:"-"`
 }
 
 // GetID implements Entity#GetID.
@@ -2123,7 +2323,7 @@ func (i ContainerImageMetadata) String(verbose bool) string {
 			case Success:
 				_, _ = fmt.Fprintf(&sb, "Generated in: %.2f seconds\n", i.SBOM.GenerationDuration.Seconds())
 				if i.SBOM.OSFallback {
-					_, _ = fmt.Fprintln(&sb, "OS packages alone: the scan with application analyzers ran out of time")
+					_, _ = fmt.Fprintln(&sb, "OS packages alone: the scan with application analyzers failed or ran out of time")
 				}
 			case Failed:
 				_, _ = fmt.Fprintf(&sb, "Error: %s\n", i.SBOM.Error)
@@ -2518,7 +2718,17 @@ const (
 	GPUSharingModeNone GPUSharingMode = "none"
 	// GPUSharingModeKAIFraction means that KAI Scheduler shares the GPU
 	// between workloads that each request a fraction of it.
-	GPUSharingModeKAIFraction GPUSharingMode = "kai_fraction"
+	GPUSharingModeKAIFraction GPUSharingMode = "kai-fraction"
+	// GPUSharingModeTimeSlicing means that the NVIDIA device plugin shares the
+	// GPU between workloads as time-sliced replicas of it.
+	GPUSharingModeTimeSlicing GPUSharingMode = "time-slicing"
+	// GPUSharingModeMPS means that the NVIDIA device plugin shares the GPU
+	// between workloads as replicas served by Multi-Process Service.
+	GPUSharingModeMPS GPUSharingMode = "mps"
+	// GPUSharingModeUnknown means that the GPU is shared between workloads by
+	// a replication mechanism the node does not describe: a shared-replica
+	// allocation was detected, but the node carries no sharing-strategy label.
+	GPUSharingModeUnknown GPUSharingMode = "unknown"
 )
 
 // GPUShare is the share of a GPU assigned to a container that shares the GPU
@@ -2573,7 +2783,7 @@ type GPU struct {
 	// Index is the index of the GPU in the host system. This is useful as sometimes
 	// GPUs will be identified by their index instead of their UUID. Note that the index
 	// is not guaranteed to be stable across reboots, nor is necessarily the same inside
-	// of containers.
+	// of containers. It is the index nvidia-smi or amd-smi reports, -1 when unknown.
 	Index int
 
 	// Architecture contains the architecture of the GPU (e.g., Pascal, Volta, etc.). Optional, can be empty.
@@ -2650,6 +2860,10 @@ type GPU struct {
 	// ChildrenGPUUUIDs is the UUIDs of the child GPU devices. Empty slice if the device does not have children.
 	ChildrenGPUUUIDs []string
 
+	// MIGModeEnabled is true when MIG mode is enabled on a physical GPU, even
+	// if no MIG devices have been created on it yet.
+	MIGModeEnabled bool
+
 	// MIGProfile is the canonical MIG profile name of the device (e.g. "1g.35gb"),
 	// as reported by the driver for the device's GPU instance. Empty for physical
 	// devices and for MIG devices on drivers that do not expose the profile name.
@@ -2659,6 +2873,11 @@ type GPU struct {
 	// workloads. Empty when the collector does not detect sharing mechanisms,
 	// which means the same as GPUSharingModeNone.
 	SharingMode GPUSharingMode
+	// SharingReplicas is the number of device replicas the device plugin
+	// registered of this device when it is shared by replication (time-slicing
+	// or MPS), 0 when the device is not shared that way or the count is
+	// unknown.
+	SharingReplicas int
 }
 
 var _ Entity = &GPU{}
@@ -2724,6 +2943,10 @@ func (g GPU) String(verbose bool) string {
 		_, _ = fmt.Fprintln(&sb, "Sharing Mode:", g.SharingMode)
 	}
 
+	if g.MIGModeEnabled {
+		_, _ = fmt.Fprintln(&sb, "MIG Mode Enabled: true")
+	}
+
 	// Do not show "physical" device type as it's the default and redundant information
 	if g.DeviceType == GPUDeviceTypeMIG {
 		_, _ = fmt.Fprintln(&sb, "Device Type: MIG")
@@ -2732,10 +2955,13 @@ func (g GPU) String(verbose bool) string {
 	return sb.String()
 }
 
+// SlicingMode returns the value of the gpu_slicing_mode tag: "mig" for a MIG
+// device, "mig-parent" for a physical GPU with MIG mode enabled (whether or not
+// it has MIG devices yet) and "none" otherwise.
 func (g GPU) SlicingMode() string {
 	if g.DeviceType == GPUDeviceTypeMIG {
 		return "mig"
-	} else if len(g.ChildrenGPUUUIDs) > 0 {
+	} else if g.MIGModeEnabled || len(g.ChildrenGPUUUIDs) > 0 {
 		return "mig-parent"
 	}
 	return "none"

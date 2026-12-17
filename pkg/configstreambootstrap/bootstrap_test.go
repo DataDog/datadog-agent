@@ -20,7 +20,7 @@ func TestSeedGlobalBuilderResolvesIPCArtifactsNextToDatadogYaml(t *testing.T) {
 	yamlPath := filepath.Join(dir, "datadog.yaml")
 	pkgconfigsetup.InitConfigObjects()
 	SeedGlobalBuilder(Settings{CmdHost: "localhost", CmdPort: 5001}, yamlPath)
-	require.Equal(t, filepath.Join(dir, "auth_token"), AuthTokenFilepath())
+	require.Equal(t, filepath.Join(dir, "auth_token"), pkgconfigsetup.Datadog().GetString("auth_token_file_path"))
 }
 
 func envVarSettings(t *testing.T, cfg pkgconfigmodel.Reader) map[string][]string {

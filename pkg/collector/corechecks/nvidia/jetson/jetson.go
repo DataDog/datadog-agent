@@ -9,17 +9,21 @@ package nvidia
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/integration"
+	"github.com/DataDog/datadog-agent/comp/core/autodiscovery/providers/names"
 	"github.com/DataDog/datadog-agent/pkg/aggregator/sender"
 	"github.com/DataDog/datadog-agent/pkg/collector/check"
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
@@ -34,6 +38,10 @@ const (
 
 	// The interval to run tegrastats at, in seconds
 	tegraStatsInterval = 500 * time.Millisecond
+	// The grace period for sudo to clean up after the sampling deadline.
+	tegraStatsWaitDelay = time.Second
+	// The bound for the privileged `tegrastats --stop` fallback.
+	tegraStatsStopTimeout = time.Second
 
 	kb = 1024
 	mb = kb * 1024
@@ -145,36 +153,89 @@ func (c *JetsonCheck) processTegraStatsOutput(tegraStatsOuptut string) error {
 	return nil
 }
 
+func sudoTegraStatsCommand(ctx context.Context, sudoPath, binary string, args []string) *exec.Cmd {
+	// Do not prompt for a password. Run sudo directly, without a shell.
+	cmd := exec.CommandContext(ctx, sudoPath, append([]string{"-n", binary}, args...)...)
+	// Older sudo versions can suppress signals from sudo's original process group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Killing sudo outright can leave tegrastats running with the output pipe open.
+	// Let sudo forward SIGTERM to the privileged command instead.
+	cmd.Cancel = func() error {
+		return stopTegraStats(
+			func() error { return cmd.Process.Signal(syscall.SIGTERM) },
+			func() error { return runSudoTegraStatsStop(sudoPath, binary) },
+		)
+	}
+	// Bound the wait on inherited output pipes if sudo exits or can be killed.
+	cmd.WaitDelay = tegraStatsWaitDelay
+	return cmd
+}
+
+// stopTegraStats signals sudo to stop tegrastats. When sudo execs tegrastats directly
+// (use_pty, pam_session and pam_setcred all disabled), the process is root-owned and
+// the signal is not permitted, so fall back to a privileged `tegrastats --stop`.
+func stopTegraStats(signal, privilegedStop func() error) error {
+	err := signal()
+	if !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+	if stopErr := privilegedStop(); stopErr != nil {
+		log.Debugf("tegrastats could not be stopped: %v, %v", err, stopErr)
+		return err
+	}
+	return nil
+}
+
+// sudoTegraStatsStopCommand stops running tegrastats instances as root. A sudoers rule
+// for the tegrastats binary without arguments allows --stop as well.
+func sudoTegraStatsStopCommand(ctx context.Context, sudoPath, binary string) *exec.Cmd {
+	return exec.CommandContext(ctx, sudoPath, "-n", binary, "--stop")
+}
+
+func runSudoTegraStatsStop(sudoPath, binary string) error {
+	// The sampling context is already done when this runs, so use a fresh bound.
+	ctx, cancel := context.WithTimeout(context.Background(), tegraStatsStopTimeout)
+	defer cancel()
+	return sudoTegraStatsStopCommand(ctx, sudoPath, binary).Run()
+}
+
 // runCommand executes the tegrastats command, optionally with sudo.
 func runCommand(ctx context.Context, binary string, args []string, useSudo bool) ([]byte, error) {
-	var cmd *exec.Cmd
 	if useSudo {
-		// -n, non-interactive mode, no prompts are used
-		cmd = exec.CommandContext(ctx, "sudo", append([]string{binary}, args...)...)
-	} else {
-		cmd = exec.CommandContext(ctx, binary, args...)
+		return sudoTegraStatsCommand(ctx, "sudo", binary, args).Output()
 	}
-	return cmd.Output()
+	return exec.CommandContext(ctx, binary, args...).Output()
+}
+
+// checkTegraStatsResult accepts partial output from expected sampling termination.
+func checkTegraStatsResult(output []byte, err error) error {
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if len(output) == 0 {
+			return fmt.Errorf("tegrastats did not produce any output: %w. Stderr: %s", err, exitErr.Stderr)
+		}
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay) {
+		if len(output) == 0 {
+			return fmt.Errorf("tegrastats did not produce any output: %w", err)
+		}
+		return nil
+	}
+	return err
 }
 
 // Run executes the check
 func (c *JetsonCheck) Run() error {
-	// Kill tegrastats if it runs for twice as long as the interval we specified, to avoid blocking
-	// the check forever
+	// Allow two tegrastats intervals to collect a sample before requesting termination.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*tegraStatsInterval)
 	defer cancel()
 	tegrastatsOutput, err := runCommand(ctx, c.tegraStatsPath, c.commandOpts, c.useSudo)
-	if err != nil {
-		switch err := err.(type) {
-		case *exec.ExitError:
-			if len(tegrastatsOutput) <= 0 {
-				return fmt.Errorf("tegrastats did not produce any output: %s. Stderr: %s", err, string(err.Stderr))
-			}
-			// We kill the process, so ExitError is expected - as long as
-			// we got our output.
-		default:
-			return err
-		}
+	if err := checkTegraStatsResult(tegrastatsOutput, err); err != nil {
+		return err
 	}
 	log.Debugf("tegrastats output = %s\n", tegrastatsOutput)
 	if err := c.processTegraStatsOutput(string(tegrastatsOutput)); err != nil {
@@ -186,6 +247,15 @@ func (c *JetsonCheck) Run() error {
 
 // Configure the GPU check
 func (c *JetsonCheck) Configure(senderManager sender.SenderManager, _ uint64, data integration.Data, initConfig integration.Data, source string, provider string) error {
+	// Jetson runs a host binary and uses a singleton check id, so a tenant-controlled
+	// Autodiscovery config could choose that binary, stop a file-configured instance,
+	// or mutate its shared sender. Only a local configuration file is accepted. This
+	// gate runs before CommonConfigure so a rejected config cannot touch the sender
+	// keyed by the singleton "jetson" id.
+	if provider != names.File {
+		return fmt.Errorf("the jetson check only accepts configuration from local files, got provider %q", provider)
+	}
+
 	err := c.CommonConfigure(senderManager, initConfig, data, source, provider)
 	if err != nil {
 		return err

@@ -55,6 +55,13 @@ func NewEBPFLessResolver(_ *config.Config, statsdClient statsd.ClientInterface, 
 	return p, nil
 }
 
+// ResolveECSTaskID sets the ECS task ID of a process running in a container from its cgroup
+func (p *EBPFLessResolver) ResolveECSTaskID(entry *model.ProcessCacheEntry) {
+	if p.opts.ecsTaskIDResolutionEnabled && entry.ContainerContext.ContainerID != "" {
+		entry.ContainerContext.ECSTaskID = containerutils.FindECSTaskID(entry.CGroup.CGroupID)
+	}
+}
+
 func (p *EBPFLessResolver) deleteEntry(key CacheResolverKey, exitTime time.Time) {
 	delete(p.processStartTimes, key)
 	entry, ok := p.entryCache[key]
@@ -111,6 +118,7 @@ func (p *EBPFLessResolver) AddForkEntry(key CacheResolverKey, ppid uint32, ts ui
 
 	entry := model.NewProcessCacheEntry()
 	entry.PIDContext.Pid = key.Pid
+	entry.PIDContext.NSID = key.NSID
 	entry.PPid = ppid
 	entry.ForkTime = time.Unix(0, int64(ts))
 	entry.Source = model.ProcessCacheEntryFromEvent
@@ -129,6 +137,7 @@ func (p *EBPFLessResolver) NewEntry(key CacheResolverKey, ppid uint32, file stri
 
 	entry := model.NewProcessCacheEntry()
 	entry.PIDContext.Pid = key.Pid
+	entry.PIDContext.NSID = key.NSID
 	entry.PPid = ppid
 	entry.Source = source
 
@@ -160,6 +169,7 @@ func (p *EBPFLessResolver) NewEntry(key CacheResolverKey, ppid uint32, file stri
 	}
 	entry.Process.ContainerContext.ContainerID = containerutils.ContainerID(ctrID)
 	entry.Process.CGroup.CGroupID = cgroupID
+	p.ResolveECSTaskID(entry)
 
 	entry.ExecTime = time.Unix(0, int64(ts))
 
@@ -286,6 +296,7 @@ func (p *EBPFLessResolver) insertExecEntry(key CacheResolverKey, entry *model.Pr
 		// namespace, and invent neither a fork timestamp nor a fork event.
 		prev = model.NewProcessCacheEntry()
 		prev.Pid = key.Pid
+		prev.NSID = key.NSID
 		prev.PPid = entry.PPid
 		prev.Source = model.ProcessCacheEntryFromPlaceholder
 		if parent := p.entryCache[CacheResolverKey{Pid: entry.PPid, NSID: key.NSID}]; parent != nil {

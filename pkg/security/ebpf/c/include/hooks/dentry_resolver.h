@@ -27,15 +27,6 @@ static __always_inline void apply_dentry_resolution_outcome(struct syscall_cache
             syscall->state = DISCARDED;
             monitor_discarded(event_type);
         }
-        return;
-    }
-
-    if (syscall->resolver.flags & RESOLVER_FLAG_BASENAME_APPROVED) {
-        syscall->resolver.flags &= ~RESOLVER_FLAG_SAVED_BY_ACTIVITY_DUMP;
-        if (syscall->state != ACCEPTED) {
-            syscall->state = APPROVED;
-        }
-        monitor_event_approved(event_type, BASENAME_APPROVER_TYPE);
     }
 }
 
@@ -46,9 +37,6 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
     struct dentry *dentry = input->dentry;
     struct dentry *d_parent = NULL;
     unsigned long ino_parent = 0;
-    struct basename_t basename = {
-        .type = PARENT_BASENAME,
-    };
 
     u32 zero = 0;
     struct is_discarded_by_inode_t *params = bpf_map_lookup_elem(&is_discarded_by_inode_gen, &zero);
@@ -80,6 +68,9 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
         ino_parent = get_dentry_ino_at(d_parent, dentry_d_inode_offset, inode_ino_offset);
         if (dentry != d_parent) {
             next_key.ino = ino_parent;
+            if (i == 0) {
+                next_key.path_id &= ~PATH_ID_LOW_MASK;
+            }
         } else {
             next_key.ino = 0;
             next_key.mount_id = 0;
@@ -112,6 +103,8 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
             next_key.mount_id = 0;
         }
 
+        map_value.key = key;
+        map_value.key_tag = path_key_tag(key);
         map_value.parent = next_key;
 
         int update = 1;
@@ -128,15 +121,6 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
             bpf_map_update_elem(&pathnames, &key, &map_value, BPF_ANY);
         }
 
-        // check parent basename approver: at i == 1 map_value.name holds the leaf's parent name,
-        // and iteration == 1 keeps the lookup to the first tail call so we only check it once.
-        if (input->iteration == 1 && i == 1 && input->event_type) {
-            bpf_probe_read_str(basename.value, sizeof(basename.value), map_value.name);
-            if (is_basename_in_map(&basename, input->event_type)) {
-                input->flags |= RESOLVER_FLAG_BASENAME_APPROVED;
-            }
-        }
-
         dentry = d_parent;
         if (next_key.ino == 0) {
             // mark the path resolution as complete which will stop the tail calls
@@ -146,7 +130,10 @@ static __always_inline int resolve_dentry_tail_call(void *ctx, struct dentry_res
     }
 
     if (input->iteration == DR_MAX_TAIL_CALL) {
+        map_value.key = next_key;
+        map_value.key_tag = path_key_tag(next_key);
         map_value.name[0] = 0;
+        map_value.len = 1;
         map_value.parent.mount_id = 0;
         map_value.parent.ino = 0;
         bpf_map_update_elem(&pathnames, &next_key, &map_value, BPF_ANY);
@@ -229,6 +216,14 @@ TAIL_CALL_FNC(dentry_resolver_kern_no_syscall, ctx_t *ctx) {
     return 0;
 }
 
+static __always_inline int path_leaf_matches_key(const struct path_leaf_t *leaf, const struct path_key_t *key, u32 expected_tag) {
+    u64 diff = (*(volatile u64 *)&leaf->key.ino ^ key->ino) |
+               (u64)(*(volatile u32 *)&leaf->key.mount_id ^ key->mount_id) |
+               (u64)(*(volatile u32 *)&leaf->key.path_id ^ key->path_id) |
+               (u64)(*(volatile u32 *)&leaf->key_tag ^ expected_tag);
+    return diff == 0;
+}
+
 static __always_inline int dentry_resolver_erpc_write_user(void *ctx, enum TAIL_CALL_PROG_TYPE prog_type) {
     u32 key = 0;
     u32 resolution_err = 0;
@@ -253,42 +248,51 @@ static __always_inline int dentry_resolver_erpc_write_user(void *ctx, enum TAIL_
             goto exit;
         }
 
-        // make sure we do not write outside of the provided buffer
-        if (state->cursor + sizeof(state->key) >= state->buffer_size) {
+        // BPF_MAP_TYPE_LRU_HASH reuses evicted slots in-place without waiting for an RCU grace period.
+        // Snapshot len/parent and copy name first, then verify the embedded head key + tail tag
+        // before stamping state->challenge so userspace rejects any concurrently recycled slot.
+        // Note: asm volatile("" ::: "memory") below is a compiler barrier only (portable smp_rmb() is
+        // unavailable on older eBPF kernels), so mid-copy tear detection relies on x86 TSO and is
+        // best-effort on weakly ordered architectures such as arm64.
+        u16 len = *(volatile u16 *)&map_value->len;
+        struct path_key_t parent = {};
+        parent.ino = *(volatile u64 *)&map_value->parent.ino;
+        parent.mount_id = *(volatile u32 *)&map_value->parent.mount_id;
+        parent.path_id = *(volatile u32 *)&map_value->parent.path_id;
+        if (len > DR_MAX_SEGMENT_LENGTH + 1) {
+            resolution_err = DR_ERPC_KEY_MISMATCH;
+            goto exit;
+        }
+
+        // make sure the fixed (DR_MAX_SEGMENT_LENGTH + 1)-byte name copy stays within buffer_size
+        u32 name_cursor = state->cursor + sizeof(state->key);
+        if (name_cursor >= state->buffer_size || name_cursor + DR_MAX_SEGMENT_LENGTH + 1 > state->buffer_size) {
             resolution_err = DR_ERPC_BUFFER_SIZE;
             goto exit;
         }
 
-        state->ret = bpf_probe_write_user((void *)state->userspace_buffer + state->cursor, &state->key, sizeof(state->key));
-        if (state->ret < 0) {
-            resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
-            goto exit;
-        }
-        state->ret = bpf_probe_write_user((void *)state->userspace_buffer + state->cursor + offsetof(struct path_key_t, path_id), &state->challenge, sizeof(state->challenge));
+        state->ret = bpf_probe_write_user((void *)state->userspace_buffer + name_cursor, map_value->name, DR_MAX_SEGMENT_LENGTH + 1);
         if (state->ret < 0) {
             resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
             goto exit;
         }
 
-        state->cursor += sizeof(state->key);
-
-        // make sure we do not write outside of the provided buffer
-        if (state->cursor + map_value->len >= state->buffer_size) {
-            resolution_err = DR_ERPC_BUFFER_SIZE;
+        asm volatile("" ::: "memory");
+        if (!path_leaf_matches_key(map_value, &iteration_key, path_key_tag(iteration_key))) {
+            resolution_err = DR_ERPC_KEY_MISMATCH;
             goto exit;
         }
 
-        state->ret = bpf_probe_write_user((void *)state->userspace_buffer + state->cursor, map_value->name, DR_MAX_SEGMENT_LENGTH + 1);
+        iteration_key.path_id = state->challenge;
+        state->ret = bpf_probe_write_user((void *)state->userspace_buffer + state->cursor, &iteration_key, sizeof(iteration_key));
         if (state->ret < 0) {
             resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
             goto exit;
         }
 
-        state->cursor += map_value->len;
+        state->cursor = name_cursor + len;
 
-        state->key.ino = map_value->parent.ino;
-        state->key.path_id = map_value->parent.path_id;
-        state->key.mount_id = map_value->parent.mount_id;
+        state->key = parent;
         if (state->key.ino == 0) {
             goto exit;
         }
@@ -337,43 +341,51 @@ static __always_inline int dentry_resolver_erpc_mmap(void *ctx, enum TAIL_CALL_P
             goto exit;
         }
 
-        // make sure we do not write outside of the provided buffer
-        if (state->cursor + sizeof(state->key) >= state->buffer_size) {
+        // BPF_MAP_TYPE_LRU_HASH reuses evicted slots in-place without waiting for an RCU grace period.
+        // Snapshot len/parent and copy name first, then verify the embedded head key + tail tag
+        // before stamping state->challenge so userspace rejects any concurrently recycled slot.
+        // Note: asm volatile("" ::: "memory") below is a compiler barrier only (portable smp_rmb() is
+        // unavailable on older eBPF kernels), so mid-copy tear detection relies on x86 TSO and is
+        // best-effort on weakly ordered architectures such as arm64.
+        u16 len = *(volatile u16 *)&map_value->len;
+        struct path_key_t parent = {};
+        parent.ino = *(volatile u64 *)&map_value->parent.ino;
+        parent.mount_id = *(volatile u32 *)&map_value->parent.mount_id;
+        parent.path_id = *(volatile u32 *)&map_value->parent.path_id;
+        if (len > DR_MAX_SEGMENT_LENGTH + 1) {
+            resolution_err = DR_ERPC_KEY_MISMATCH;
+            goto exit;
+        }
+
+        // make sure the fixed (DR_MAX_SEGMENT_LENGTH + 1)-byte name copy stays within buffer_size
+        u32 name_cursor = state->cursor + sizeof(state->key);
+        if (name_cursor >= state->buffer_size || name_cursor + DR_MAX_SEGMENT_LENGTH + 1 > state->buffer_size) {
             resolution_err = DR_ERPC_BUFFER_SIZE;
             goto exit;
         }
 
-        state->ret = bpf_probe_read((void *)mmapped_userspace_buffer + (state->cursor & 0x7FFF), sizeof(state->key), &state->key);
+        state->ret = bpf_probe_read((void *)mmapped_userspace_buffer + (name_cursor & 0x7FFF), DR_MAX_SEGMENT_LENGTH + 1, map_value->name);
         if (state->ret < 0) {
             resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
             goto exit;
         }
 
-        state->ret = bpf_probe_read((void *)mmapped_userspace_buffer + ((state->cursor + offsetof(struct path_key_t, path_id)) & 0x7FFF), sizeof(state->challenge), &state->challenge);
+        asm volatile("" ::: "memory");
+        if (!path_leaf_matches_key(map_value, &iteration_key, path_key_tag(iteration_key))) {
+            resolution_err = DR_ERPC_KEY_MISMATCH;
+            goto exit;
+        }
+
+        iteration_key.path_id = state->challenge;
+        state->ret = bpf_probe_read((void *)mmapped_userspace_buffer + (state->cursor & 0x7FFF), sizeof(iteration_key), &iteration_key);
         if (state->ret < 0) {
             resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
             goto exit;
         }
 
-        state->cursor += sizeof(state->key);
+        state->cursor = name_cursor + len;
 
-        // make sure we do not write outside of the provided buffer
-        if (state->cursor + map_value->len >= state->buffer_size) {
-            resolution_err = DR_ERPC_BUFFER_SIZE;
-            goto exit;
-        }
-
-        state->ret = bpf_probe_read((void *)mmapped_userspace_buffer + (state->cursor & 0x7FFF), DR_MAX_SEGMENT_LENGTH + 1, map_value->name);
-        if (state->ret < 0) {
-            resolution_err = state->ret == -14 ? DR_ERPC_WRITE_PAGE_FAULT : DR_ERPC_UNKNOWN_ERROR;
-            goto exit;
-        }
-
-        state->cursor += map_value->len;
-
-        state->key.ino = map_value->parent.ino;
-        state->key.path_id = map_value->parent.path_id;
-        state->key.mount_id = map_value->parent.mount_id;
+        state->key = parent;
         if (state->key.ino == 0) {
             goto exit;
         }

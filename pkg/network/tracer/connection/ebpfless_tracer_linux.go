@@ -8,7 +8,10 @@
 package connection
 
 import (
+	"errors"
 	"fmt"
+
+	"github.com/google/gopacket/afpacket"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
@@ -24,6 +27,9 @@ const (
 	// the segment length to read on Linux
 	// mac header (with vlan) + ip header + tcp header
 	segmentLen = 18 + 60 + 60
+	// captureHoldsTLSHello is whether captured segments are long enough to hold a TLS hello. The TPACKET_V3 ring
+	// copies each packet whole, up to its block size: segmentLen only sizes its frames.
+	captureHoldsTLSHello = true
 )
 
 // createPacketSource creates a Linux-specific AFPacket packet source
@@ -35,4 +41,12 @@ func createPacketSource(_ *config.Config) (filter.PacketSource, error) {
 		return nil, fmt.Errorf("error creating AFPacket source: %w", err)
 	}
 	return packetSrc, nil
+}
+
+// isPlatformFatalPacketSourceError reports whether err is a fatal AF_PACKET error.
+// afpacket.ErrPoll means poll reported POLLERR, POLLHUP or POLLNVAL on the packet socket
+// or on the source's exit pipe. Nothing reads the socket's pending error, so a POLLERR
+// stays set, and POLLNVAL or POLLHUP means a descriptor is closed: retrying cannot recover.
+func isPlatformFatalPacketSourceError(err error) bool {
+	return errors.Is(err, afpacket.ErrPoll)
 }

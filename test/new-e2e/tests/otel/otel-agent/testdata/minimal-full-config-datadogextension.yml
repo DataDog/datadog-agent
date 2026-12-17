@@ -56,19 +56,14 @@ exporters:
     sending_queue:
       batch:
         flush_timeout: 200000000
-        max_size: 0
         min_size: 8192
         partition:
           cache_size: 10000
           idle_timeout: 90000000000
-          metadata_keys:
         sizer: {}
-      block_on_overflow: false
       num_consumers: 10
       queue_size: 1000
       sizer: {}
-      storage: null
-      wait_for_result: false
     timeout: 15000000000
     traces:
       compute_stats_by_span_kind: true
@@ -138,7 +133,7 @@ extensions:
     transport: tcp
     write_timeout: 30000000000
 processors:
-  cumulativetodelta/dd-autoconfigured:
+  cumulative_to_delta/dd-autoconfigured:
     exclude:
       match_type: ""
       metric_types: null
@@ -293,7 +288,7 @@ service:
         - datadog
       processors:
         - infraattributes/dd-autoconfigured
-        - cumulativetodelta/dd-autoconfigured
+        - cumulative_to_delta/dd-autoconfigured
       receivers:
         - otlp
         - datadog/connector
@@ -302,7 +297,7 @@ service:
         - datadog
       processors:
         - filter/drop-prometheus-internal-metrics/dd-autoconfigured
-        - cumulativetodelta/dd-autoconfigured
+        - cumulative_to_delta/dd-autoconfigured
       receivers:
         - prometheus/dd-autoconfigured
     traces:

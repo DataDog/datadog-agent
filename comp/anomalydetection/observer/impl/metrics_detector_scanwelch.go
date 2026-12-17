@@ -62,11 +62,10 @@ type ScanWelchDetector struct {
 	// scanBuf is shared by this single-writer detector instead of being retained
 	// once per live series and aggregation.
 	scanBuf   []observer.Point
-	workspace scanDetectorWorkspace
+	workspace stableDetectorWorkspace
 
 	// Cache the discovered series list across Detect calls.
-	cachedRefs []observer.SeriesRef
-	cachedGen  uint64
+	selection detectorSeriesSelection
 }
 
 // DefaultScanWelchConfig returns the default statistical parameters.
@@ -97,6 +96,14 @@ func NewScanWelchDetector(cfg ScanWelchConfig) *ScanWelchDetector {
 	if cfg.MaxPoints < cfg.MinPoints {
 		logging.Warnf("ScanWelch max_points=%d is below min_points=%d; using %d", cfg.MaxPoints, cfg.MinPoints, cfg.MinPoints)
 		cfg.MaxPoints = cfg.MinPoints
+	}
+	if cfg.MinSegment > cfg.MaxPoints/2 {
+		fallback := defaults.MinSegment
+		if fallback > cfg.MaxPoints/2 {
+			fallback = max(1, cfg.MaxPoints/2)
+		}
+		logging.Warnf("ScanWelch min_segment=%d exceeds half of max_points=%d; using %d", cfg.MinSegment, cfg.MaxPoints, fallback)
+		cfg.MinSegment = fallback
 	}
 	if cfg.MinTStatistic <= 0 {
 		cfg.MinTStatistic = defaults.MinTStatistic
@@ -131,8 +138,7 @@ func (d *ScanWelchDetector) DetectorPointWindow() observer.DetectorPointWindow {
 // Reset clears all per-series state for replay/reanalysis.
 func (d *ScanWelchDetector) Reset() {
 	d.series = make(map[scanwelchStateKey]*scanwelchSeriesState)
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 	d.ready = false
 }
 
@@ -146,29 +152,27 @@ func (d *ScanWelchDetector) RemoveSeries(refs []observer.SeriesRef) {
 			delete(d.series, scanwelchStateKey{ref: ref, agg: agg})
 		}
 	}
-	d.cachedRefs = nil
-	d.cachedGen = 0
+	d.selection = detectorSeriesSelection{}
 }
 
 // Detect implements Detector. Same iteration pattern as ScanMW and BOCPD —
 // consider dedup if more scan-based detectors are added.
 func (d *ScanWelchDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
-	aggregations, numAggregations := detectorAggregations(filter.Aggregations)
-	gen := storage.SeriesGeneration()
-	if d.cachedRefs == nil || gen != d.cachedGen {
-		d.cachedRefs = listSeriesRefs(storage, detectorSeriesFilter(filter), d.cachedRefs)
-		d.cachedGen = gen
-	}
+	aggregations, numAggregations := detectorAggregationCandidates(filter)
+	d.selection.refresh(storage, filter)
 
 	// Bulk-fetch visible point counts for series activation.
-	bulkStatus := bulkSeriesStatus(storage, d.cachedRefs, dataTime)
+	bulkStatus := bulkSeriesStatus(storage, d.selection.refs, dataTime)
 
 	var allAnomalies []observer.Anomaly
 
-	for i, ref := range d.cachedRefs {
+	for i, ref := range d.selection.refs {
 		status := bulkStatus[i]
 
 		for _, agg := range aggregations[:numAggregations] {
+			if !d.selection.allows(i, agg) {
+				continue
+			}
 			if !supportsSeriesAggregate(storage, ref, agg) {
 				continue
 			}
@@ -239,7 +243,7 @@ func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.
 	// A valid split requires MinSegment points on each side. MinPoints is
 	// independently configurable, so a newly activated series may legitimately
 	// reach this method before a candidate split exists.
-	if n < 2*minSeg {
+	if minSeg <= 0 || minSeg > n/2 {
 		return observer.Anomaly{}, 0, false
 	}
 
@@ -357,6 +361,24 @@ func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.
 		return observer.Anomaly{}, 0, false
 	}
 
+	// Refine the changepoint boundary with capped CUSUM.
+	departureThresh := math.Min(d.config.MinDeviationMAD*denom, 0.5*math.Abs(postMedian-preMedian))
+	minPost := min(3, minSeg)
+	if refinedK := localizeChangepointCUSUM(values, minSeg, minPost, preMedian, postMedian, departureThresh); refinedK != bestK {
+		bestK = refinedK
+		preVals = values[:bestK]
+		postVals = values[bestK:]
+		preMedian = d.workspace.median(preVals)
+		postMedian = d.workspace.median(postVals)
+		preMAD = d.workspace.mad(preVals, preMedian)
+
+		denom = preMAD
+		if denom < 1e-10 {
+			denom = math.Max(math.Abs(preMedian)*0.01, 1e-6)
+		}
+		deviation = math.Abs(postMedian-preMedian) / denom
+	}
+
 	changePtTime := points[bestK].Timestamp
 	score := -math.Log10(pValue)
 	if math.IsInf(score, 1) {
@@ -370,6 +392,10 @@ func (d *ScanWelchDetector) scanWelch(points []observer.Point, series *observer.
 		Timestamp:           changePtTime,
 		Score:               &score,
 		SamplingIntervalSec: d.workspace.medianPointInterval(points),
+		LevelChange: &observer.LevelChangeEvidence{
+			BeforeMedian: preMedian,
+			AfterMedian:  postMedian,
+		},
 		DebugInfo: &observer.AnomalyDebugInfo{
 			BaselineMedian: preMedian,
 			BaselineMAD:    preMAD,

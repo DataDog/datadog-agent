@@ -11,6 +11,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/obfuscate"
 	pb "github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace"
+	"github.com/DataDog/datadog-agent/pkg/proto/pbgo/trace/idx"
 	"github.com/DataDog/datadog-agent/pkg/trace/log"
 	"github.com/DataDog/datadog-agent/pkg/trace/transform"
 )
@@ -201,8 +202,7 @@ func obfuscateValkeySpan(o *obfuscate.Obfuscator, span obfuscateSpan, removeAllA
 	span.SetStringAttribute(tagValkeyRawCommand, o.ObfuscateRedisString(v))
 }
 
-func (a *Agent) obfuscateSpanInternal(span obfuscateSpan) {
-	o := a.lazyInitObfuscator()
+func (a *Agent) obfuscateSpanInternal(o *obfuscate.Obfuscator, span obfuscateSpan) {
 	if a.conf.Obfuscation != nil && a.conf.Obfuscation.CreditCards.Enabled {
 		span.MapFilteredAttributes(o.ShouldObfuscateCCKey, func(k, v string) string {
 			newV := o.ObfuscateCreditCardNumber(v)
@@ -271,11 +271,11 @@ func (a *Agent) obfuscateSpanInternal(span obfuscateSpan) {
 }
 
 func (a *Agent) ObfuscateSpan(span *pb.Span) {
-	a.lazyInitObfuscator()
+	o := a.lazyInitObfuscator()
 	for _, spanEvent := range span.SpanEvents {
 		a.obfuscateSpanEvent(spanEvent)
 	}
-	a.obfuscateSpanInternal(&obfuscateSpanV0{span: span})
+	a.obfuscateSpanInternal(o, &obfuscateSpanV0{span: span})
 }
 
 // obfuscateSpanEvent uses the pre-configured agent obfuscator to do limited obfuscation of span events
@@ -335,6 +335,102 @@ func (a *Agent) ccObfuscateAttributeArray(v *pb.AttributeAnyValue) {
 	}
 }
 
+// obfuscateSpanV1 is the V1 counterpart of ObfuscateSpan: it credit-card
+// obfuscates the span events, then obfuscates the span itself.
+func (a *Agent) obfuscateSpanV1(span *idx.InternalSpan) {
+	o := a.lazyInitObfuscator()
+	if a.conf.Obfuscation != nil && a.conf.Obfuscation.CreditCards.Enabled {
+		for _, spanEvent := range span.Events() {
+			ccObfuscateSpanEventV1(o, spanEvent)
+		}
+	}
+	a.obfuscateSpanInternal(o, span)
+}
+
+// ccObfuscateSpanEventV1 credit-card obfuscates the attributes of a V1 span
+// event: strings, bytes, and numbers are checked in their string form, an
+// obfuscated value becomes the string "?", booleans are skipped, and arrays and
+// key-value lists are obfuscated recursively using copy-on-write so shared
+// values are never mutated in place.
+func ccObfuscateSpanEventV1(o *obfuscate.Obfuscator, spanEvent *idx.InternalSpanEvent) {
+	attrs := spanEvent.Attributes()
+	for k, v := range attrs {
+		if v == nil || !o.ShouldObfuscateCCKey(spanEvent.Strings.Get(k)) {
+			continue
+		}
+		if newV := ccObfuscateAnyValueV1(o, v, spanEvent.Strings); newV != nil {
+			attrs[k] = newV
+		}
+	}
+}
+
+// ccObfuscateAnyValueV1 returns the obfuscated replacement for a value that
+// contains a credit card number, or nil to keep it unchanged. Values and
+// containers are replaced via copy-on-write rather than mutated, since they may
+// be shared.
+func ccObfuscateAnyValueV1(o *obfuscate.Obfuscator, v *idx.AnyValue, strTable *idx.StringTable) *idx.AnyValue {
+	if v == nil {
+		return nil
+	}
+	var strValue string
+	switch val := v.Value.(type) {
+	case *idx.AnyValue_StringValueRef:
+		strValue = strTable.Get(val.StringValueRef)
+	case *idx.AnyValue_DoubleValue:
+		strValue = strconv.FormatFloat(val.DoubleValue, 'f', -1, 64)
+	case *idx.AnyValue_IntValue:
+		strValue = strconv.FormatInt(val.IntValue, 10)
+	case *idx.AnyValue_BytesValue:
+		strValue = string(val.BytesValue)
+	case *idx.AnyValue_ArrayValue:
+		if val.ArrayValue == nil {
+			return nil
+		}
+		var cloned []*idx.AnyValue
+		for i, elem := range val.ArrayValue.Values {
+			if newElem := ccObfuscateAnyValueV1(o, elem, strTable); newElem != nil {
+				if cloned == nil {
+					cloned = make([]*idx.AnyValue, len(val.ArrayValue.Values))
+					copy(cloned, val.ArrayValue.Values)
+				}
+				cloned[i] = newElem
+			}
+		}
+		if cloned == nil {
+			return nil
+		}
+		return &idx.AnyValue{Value: &idx.AnyValue_ArrayValue{ArrayValue: &idx.ArrayValue{Values: cloned}}}
+	case *idx.AnyValue_KeyValueList:
+		if val.KeyValueList == nil {
+			return nil
+		}
+		var cloned []*idx.KeyValue
+		for i, kv := range val.KeyValueList.KeyValues {
+			if kv == nil || !o.ShouldObfuscateCCKey(strTable.Get(kv.Key)) {
+				continue
+			}
+			if newVal := ccObfuscateAnyValueV1(o, kv.Value, strTable); newVal != nil {
+				if cloned == nil {
+					cloned = make([]*idx.KeyValue, len(val.KeyValueList.KeyValues))
+					copy(cloned, val.KeyValueList.KeyValues)
+				}
+				cloned[i] = &idx.KeyValue{Key: kv.Key, Value: newVal}
+			}
+		}
+		if cloned == nil {
+			return nil
+		}
+		return &idx.AnyValue{Value: &idx.AnyValue_KeyValueList{KeyValueList: &idx.KeyValueList{KeyValues: cloned}}}
+	default:
+		return nil // Booleans can't be credit cards
+	}
+	newVal := o.ObfuscateCreditCardNumber(strValue)
+	if newVal == strValue {
+		return nil
+	}
+	return &idx.AnyValue{Value: &idx.AnyValue_StringValueRef{StringValueRef: strTable.Add(newVal)}}
+}
+
 func (a *Agent) obfuscateStatsGroup(b *pb.ClientGroupedStats) {
 	o := a.lazyInitObfuscator()
 
@@ -342,7 +438,7 @@ func (a *Agent) obfuscateStatsGroup(b *pb.ClientGroupedStats) {
 	case "sql", "cassandra":
 		oq, err := o.ObfuscateSQLStringForDBMS(b.Resource, b.DBType)
 		if err != nil {
-			log.Errorf("Error obfuscating stats group resource %q: %v", b.Resource, err)
+			log.Debugf("Error obfuscating stats group resource: %v", err)
 			b.Resource = textNonParsable
 		} else {
 			b.Resource = oq.Query

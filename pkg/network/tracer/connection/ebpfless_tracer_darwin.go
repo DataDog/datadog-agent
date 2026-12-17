@@ -24,6 +24,9 @@ func nowNanoseconds() (int64, error) {
 const (
 	// the segment length to read on Darwin
 	segmentLen = 142
+	// captureHoldsTLSHello is whether captured segments are long enough to hold a TLS hello. libpcap truncates each
+	// packet to segmentLen.
+	captureHoldsTLSHello = false
 )
 
 // createPacketSource creates a Darwin-specific libpcap packet source
@@ -34,4 +37,11 @@ func createPacketSource(_ *config.Config) (filter.PacketSource, error) {
 		return nil, fmt.Errorf("error creating libpcap source: %w", err)
 	}
 	return packetSrc, nil
+}
+
+// isPlatformFatalPacketSourceError reports whether err is a fatal libpcap source error.
+// The libpcap source stops reading an interface on its own when it fails, and never
+// returns such errors from VisitPackets.
+func isPlatformFatalPacketSourceError(_ error) bool {
+	return false
 }

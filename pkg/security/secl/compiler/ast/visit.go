@@ -49,6 +49,60 @@ func Any(n Node, cond func(Node) bool) bool {
 	return do(n)
 }
 
+// MaxDepth is the depth of the deepest tree the compiler accepts. The passes
+// and the compilation walk a tree recursively, its depth bounding the stack they
+// use. A chain of operators, `a || b || c`, is as deep as it is long.
+const MaxDepth = 10000
+
+// TooDeep returns a node of the tree rooted at n deeper than maxDepth, the root
+// being at depth 1, and whether there is one. It doesn't recurse, it walks trees
+// too deep to be walked recursively.
+func TooDeep(n Node, maxDepth int) (Node, bool) {
+	// next is the index of the next part of an interpolation to visit
+	type entry struct {
+		node  Node
+		depth int
+		next  int
+	}
+	var (
+		stack      []entry
+		childDepth int
+	)
+	push := func(x Node) bool {
+		if x != nil {
+			stack = append(stack, entry{x, childDepth, 0})
+		}
+		return false
+	}
+	childDepth = 1
+	push(n)
+	// keep the stack proportional to the depth: an array or an interpolation
+	// can have as many members or parts as the policy has room for
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.depth > maxDepth {
+			return top.node, true
+		}
+		childDepth = top.depth + 1
+		switch node := top.node.(type) {
+		case *Array:
+			// its members are leaves
+			if len(node.Members) > 0 && childDepth > maxDepth {
+				return node.Members[0], true
+			}
+		case *Interpolation:
+			if top.next < len(node.Parts) {
+				stack = append(stack, entry{node, top.depth, top.next + 1})
+				push(node.Parts[top.next])
+			}
+		default:
+			DoChildren(top.node, push)
+		}
+	}
+	return nil, false
+}
+
 // Copy returns a shallow copy of n: the copy shares the children of n.
 func Copy[N Node](n N) N {
 	return n.copy().(N)
@@ -133,6 +187,22 @@ func (n *Ident) copy() Node                      { c := *n; return &c }
 func (n *Ident) editChildren(func(Node) Node)    {}
 func (n *Ident) doChildren(func(Node) bool) bool { return false }
 
+func (n *Selector) copy() Node { c := *n; return &c }
+func (n *Selector) editChildren(edit func(Node) Node) {
+	n.Base = edit(n.Base)
+}
+func (n *Selector) doChildren(do func(Node) bool) bool {
+	return do(n.Base)
+}
+
+func (n *Index) copy() Node { c := *n; return &c }
+func (n *Index) editChildren(edit func(Node) Node) {
+	n.Base, n.Subscript = edit(n.Base), edit(n.Subscript)
+}
+func (n *Index) doChildren(do func(Node) bool) bool {
+	return do(n.Base) || do(n.Subscript)
+}
+
 func (n *Literal) copy() Node                      { c := *n; return &c }
 func (n *Literal) editChildren(func(Node) Node)    {}
 func (n *Literal) doChildren(func(Node) bool) bool { return false }
@@ -163,6 +233,30 @@ func (n *Array) doChildren(do func(Node) bool) bool {
 	return false
 }
 
-func (n *IdentArray) copy() Node                      { c := *n; c.Names = slices.Clone(n.Names); return &c }
+// The copy of an interpolation owns its slice of parts.
+
+func (n *Interpolation) copy() Node { c := *n; c.Parts = slices.Clone(n.Parts); return &c }
+func (n *Interpolation) editChildren(edit func(Node) Node) {
+	for i, part := range n.Parts {
+		n.Parts[i] = edit(part)
+	}
+}
+func (n *Interpolation) doChildren(do func(Node) bool) bool {
+	return slices.ContainsFunc(n.Parts, do)
+}
+
+// The members of an array of identifiers aren't its children: they are names
+// of constants, resolved together by ResolveIdents, never alone. The copy of
+// the array owns copies of its members.
+
+func (n *IdentArray) copy() Node {
+	c := *n
+	c.Members = make([]*Ident, len(n.Members))
+	for i, member := range n.Members {
+		m := *member
+		c.Members[i] = &m
+	}
+	return &c
+}
 func (n *IdentArray) editChildren(func(Node) Node)    {}
 func (n *IdentArray) doChildren(func(Node) bool) bool { return false }

@@ -2,6 +2,8 @@
 
 This page documents keywords supported by the Agent configuration schema. Keywords are grouped into two sections: standard JSON Schema keywords and Datadog Agent extensions.
 
+`schema.lint` rejects any other keyword, so a misspelled one (`visiblity: public`) can't be silently ignored. Every keyword of [JSON Schema draft 2020-12](https://json-schema.org/draft/2020-12) is accepted, not only the ones documented here. The schema of a setting's value (under `items`, `properties`, ...) only accepts JSON Schema keywords: the Agent extensions go on the setting itself.
+
 ---
 
 ## Standard JSON Schema keywords
@@ -16,7 +18,7 @@ This reference covers the JSON Schema keywords most commonly used by the Agent.
 
 The data type of a setting node's value.
 
-- **Mandatory:** yes, for all setting nodes. Not valid on section nodes.
+- **Mandatory:** yes, for all nodes. A setting uses the type of its value, and a section must be `type: object`: it's an object of settings in the configuration file.
 
 Supported types:
 
@@ -47,7 +49,7 @@ The default value for a setting node.
 
 - **Mandatory:** yes, for all setting nodes. Mutually exclusive with `platform_default` (one or the other must be specified).
 
-The value must match the `type` of the setting.
+The value must be a valid value of the setting (its `type`, `pattern`, `enum`, ...), as checked by the schema unit tests.
 
 ```yaml
 check_runners:
@@ -55,6 +57,10 @@ check_runners:
   type: number
   default: 4
 ```
+
+/// note
+The JSON Schema published for external tools (`dda inv schema.produce-jsonschema`) declares no `default`, like most published schemas. Declared defaults make IDEs insert every default when completing a section, and a default depending on the platform can't be expressed in a schema serving every platform. Instead, the default of each **public** setting is added at the end of its `description`, where IDEs show it on hover, e.g. `Default: 4.` (in plain text: IDEs don't render descriptions as Markdown). Settings that aren't public get nothing added. The schema embedded in the Agent keeps `default`.
+///
 
 #### Relative defaults
 
@@ -110,10 +116,14 @@ confd_path:
 
 Human-readable documentation for a node.
 
-- **Mandatory:** yes, for any node with `visibility: public`. Optional otherwise, but every setting should eventually have one — a developer should not need to read source code to understand what a setting does.
+- **Mandatory:** yes, for any node with `visibility: public`. Optional otherwise, but every setting should eventually have a `description` or a [`comment`](#comment): a developer should not need to read source code to understand what a setting does. Use `description` for text meant for users, and `comment` for notes meant for Agent developers.
 - **Available on:** setting and section nodes.
 
 Used to generate the `datadog.yaml.example` file shipped with the Agent.
+
+A public description must not link to internal tools users can't open: `schema.lint` rejects links to Jira and Confluence (`atlassian.net`), Slack, GitLab (`gitlab.ddbuild.io`), Google Docs, the staging site (`datad0g.com`) and the private `ddoghq` GitHub organization. Put internal references in `comment`.
+
+A number setting holding a duration (its name ends with `_timeout`, `_interval`, `_period`, ...) must give its unit, in its name (`_seconds`, `_ms`, ...), its description or its comment.
 
 Use the YAML `|` block scalar for multi-line descriptions:
 
@@ -133,15 +143,15 @@ api_key:
 
 ### `title`
 
-A short heading used to generate section banners in `datadog.yaml.example`.
+A short, human-readable label for a section. IDEs and other JSON Schema tools show it when hovering or completing the section, and the config example generator also renders it as the section's banner in `datadog.yaml.example`.
 
-- **Available on:** section nodes only.
+- **Available on:** section nodes only. Settings must use [`banner`](#banner) to start a banner: `schema.lint` rejects a `title` on a setting.
 
 /// note
-The Agent schema's use of `title` differs from the JSON Schema standard, where `title` is a concise human-readable summary of a schema. Here, `title` is specifically a banner label applied only to section nodes that begin a new conceptual group in the generated config file.
+In JSON Schema, `title` labels the value of the node it's on. On a setting that starts a group of settings, the group's name would become that one setting's label in IDEs: hovering `api_key` would show "Basic Configuration". A section's `title` names the section itself, so it's a correct label and a correct banner.
 ///
 
-When a section has a `title`, the config example generator produces a banner like this:
+When a section has a `title` (and no `banner`), the config example generator produces a banner like this:
 
 ```
 ####################################
@@ -211,6 +221,8 @@ These keywords describe the structure of complex types and are required by code 
 
 Specify the type for that every element of an `array` must satisfy. Mandatory for all `array` setting nodes.
 
+An array of objects must declare the schema of its objects, like an object setting (see [`properties`](#properties)).
+
 ```yaml
 tags:
   node_type: setting
@@ -240,9 +252,77 @@ cel_workload_exclude:
           type: string
 ```
 
+An object setting must declare its keys in `properties` (or `patternProperties`), or the schema of its values in `additionalProperties`: otherwise none of its values is validated.
+
 /// note
 `properties` on a **section** node defines its child settings (Agent schema nodes), not value sub-schemas. The two uses look identical in YAML but have different meanings depending on `node_type`.
 ///
+
+---
+
+### `format`
+
+Marks a `string` setting whose values follow an Agent-specific syntax: `format: duration` or `format: url`.
+
+/// warning
+These are **custom Agent formats, not JSON Schema formats**. JSON Schema has no `url` format, and its `duration` means something else (see below). In the generated schemas, each format is **replaced by a regular expression**: the schema embedded in the Agent and the JSON Schema published for external tools (`dda inv schema.produce-jsonschema`) both turn `format: <name>` into `$ref: '#/$defs/<name>'`, a definition holding the regexp (`pattern`), written once per schema. The Agent, IDEs and any other validator therefore check these values the same way, with the same regexp.
+///
+
+In the published JSON Schema, each definition also carries an error message (`patternErrorMessage`): VS Code and its YAML extension show it instead of the regexp when a value doesn't match, e.g. for a duration *Expected a duration: a number with a unit (ns, us, ms, s, m, h), such as 30s, 1m30s or 1.5h.* Other tools ignore this editor keyword and show their own message.
+
+- **Valid values:** `duration` or `url`, on a `string` setting only. `schema.lint` rejects any other format: it wouldn't be replaced, and most tools would silently not validate it.
+- **Why a format instead of a `pattern`:** the regexp of each format is written once, in `AGENT_FORMATS` (`tasks/schema/produce_byproduct.py`), and once in each generated schema, so settings sharing a format never copy it.
+
+**Adding a format:**
+
+1. Write its regexp in `tasks/schema/produce_byproduct.py` and register it in `AGENT_FORMATS`, with the error message IDEs show for a value that doesn't match: what's expected, and examples of valid values. Keep it linear-time (no nested repetition): IDEs use backtracking regex engines, and a regexp that backtracks catastrophically freezes them on invalid input. The schema tests check every registered regexp for this.
+2. Use `format: <name>` on string settings.
+3. Document it below.
+
+#### `format: duration`
+
+Marks a `string` setting holding a time duration, read by the Agent as a Go `time.Duration`.
+
+- **When to use:** on every `string` setting the Agent reads as a duration, so its default is generated as a `time.Duration` and external tools can validate its values. `schema.lint` requires it on a string setting whose name ends with `_timeout`, `_interval`, `_period`, ... or whose default is a duration.
+- **Valid values:** any value Go's [`time.ParseDuration`](https://pkg.go.dev/time#ParseDuration) accepts: an optional sign, then one or more `<number><unit>` pairs, or a bare `0`. The number can be fractional and the units are `ns`, `us` (or `µs`), `ms`, `s`, `m` and `h`.
+- **Code generation:** the `default` is rendered as a Go `time.Duration` expression (`15s` becomes `15*time.Second`).
+
+| Value | Duration |
+| --- | --- |
+| `15s` | 15 seconds |
+| `1m0s` | 1 minute |
+| `2h30m21s` | 2 hours, 30 minutes and 21 seconds |
+| `1.5h` | 1 hour and 30 minutes |
+| `500ms` | 500 milliseconds |
+
+Units Go doesn't know are invalid: `30min` must be written `30m`, and `1d` must be written `24h`. A number without a unit, such as `30`, is invalid too (only `0` is accepted as-is).
+
+```yaml
+eval_interval:
+  node_type: setting
+  type: string
+  default: 15s
+  format: duration
+```
+
+/// note
+JSON Schema also defines a `format: duration`, but as an [ISO 8601 duration](https://en.wikipedia.org/wiki/ISO_8601#Durations) (`PT15S`), which isn't what the Agent reads: validators checking formats (IDEs, `ajv-formats`, ...) would reject every valid Agent value like `15s`. The generated schemas replace it with a regexp matching exactly what `time.ParseDuration` accepts (`GO_DURATION_PATTERN` in `tasks/schema/produce_byproduct.py`), so the Agent and external tools validate durations the same way.
+///
+
+#### `format: url`
+
+Marks a `string` setting holding the URL of an endpoint the Agent sends data to (`dd_url`, `logs_config.logs_dd_url`, ...).
+
+- **Valid values:** a host, or an `http://` or `https://` URL, e.g. `intake.datadoghq.com`, `https://app.datadoghq.com`, `https://proxy.example.com:443/logs`, `https://[::1]:8443` or `http://user:password@proxy:3128`. The host can be a name or a bracketed IPv6 address, followed by an optional port, path, query string and fragment. An empty string is valid and means "unset": the Agent then builds the endpoint from `site`. Spaces and other schemes (`ftp://`, ...) are invalid. The check is deliberately lax: rejecting a working URL is worse than accepting a bad one.
+- **Validation:** the generated schemas replace `format: url` with its regexp (`URL_PATTERN` in `tasks/schema/produce_byproduct.py`).
+
+```yaml
+dd_url:
+  node_type: setting
+  type: string
+  default: https://app.datadoghq.com
+  format: url
+```
 
 ---
 
@@ -307,11 +387,13 @@ Sets per-platform default value overrides. Mutually exclusive with `default` (On
 
 - **Available on:** setting nodes only.
 - **Mandatory:** yes, unless `default` is specified. `platform_default` must cover every platform — either by listing `linux`, `windows`, `darwin`, and `aix` explicitly, or by including an `other` catch-all.
-- **Validation:** values must match the `type` of the setting.
+- **Validation:** every value must be a valid value of the setting (its `type`, `pattern`, `enum`, ...), as checked by the schema unit tests.
 
 Supported platform keys: `linux`, `windows`, `darwin`, `aix`, `container`, `fargate`, `other`.
 
 As much as possible, avoid assuming all platforms are known, and don't use `other` for a value which is specific to a given OS just because the other OSes have been set explicitly.
+
+Every entry must change the default somewhere: `schema.lint` rejects an entry the Agent would resolve the same value without, like `darwin: false` next to `other: false`.
 
 **Container fallback logic:** because container environments currently share many defaults with Linux, `container`/`fargate` is optional. When resolving the default for a setting, the Agent applies the following fallback chain:
 
@@ -346,6 +428,14 @@ gui_port:
 [Relative Path](keywords.md#relative-defaults) is also available for `platform_default`.
 ///
 
+In the JSON Schema published for external tools, the per-platform values of a **public** setting are added at the end of its `description` (see the note in [`default`](#default)), for example:
+
+```
+Default: 5002 on Windows and macOS, -1 elsewhere.
+```
+
+Settings that aren't public get nothing added.
+
 ---
 
 ### `sensitive`
@@ -358,6 +448,8 @@ Marks a setting as containing sensitive data.
 - **Accepted values:** `true`, `false`.
 
 When `true`, the config's `IsSensitive(key)` reports the setting. Fleet Automation treats the setting as a secret — it will not expose the raw value in its UI or API responses. Other services that consume the schema may use this flag in the future to apply additional protection.
+
+A setting whose name matches a key the flare scrubber masks (`password`, `*_token`, `*_secret`, `api_key`, ...) must be `sensitive: true`. The patterns are listed in `tasks/schema/sensitive_keys.yaml`, kept in sync with the scrubber by a test.
 
 ```yaml
 api_key:
@@ -401,6 +493,68 @@ the configuration examples are generated following the schema order. Where you a
 
 ---
 
+### `banner`
+
+The text of a banner rendered in `datadog.yaml.example` just before the node, to start a new group of settings.
+
+- **Available on:** all nodes (setting and section). On a setting, it's the only way to get a banner.
+- **Mandatory:** no.
+
+Most top-level settings aren't in a section, so a group of them is started by putting a `banner` on its first setting. Every following setting belongs to the group until the next banner:
+
+```yaml
+api_key:
+  node_type: setting
+  banner: Basic Configuration
+  type: string
+  default: ""
+  visibility: public
+  description: The Datadog API key used by your Agent to submit metrics and events to Datadog.
+```
+
+renders as:
+
+```
+#########################
+## Basic Configuration ##
+#########################
+
+## @param api_key - string - required
+## @env DD_API_KEY - string - required
+## The Datadog API key used by your Agent to submit metrics and events to Datadog.
+```
+
+A section uses its [`title`](#title) as its banner, so it rarely needs a `banner`. If it has both, the `banner` is rendered and the `title` stays the section's label for IDEs.
+
+`banner` is only used to generate the config examples: it's removed from the schema embedded in the Agent and from the JSON Schema published for external tools.
+
+/// note
+Don't use `title` on a setting to get a banner. `title` is the standard JSON Schema label of a value, which IDEs show for that setting: `api_key` would be labelled "Basic Configuration". `schema.lint` rejects a `title` on a setting.
+///
+
+---
+
+### `example`
+
+The value shown for the setting in `datadog.yaml.example`, written as YAML text, instead of its default.
+
+- **Available on:** setting nodes only.
+- **Mandatory:** no.
+
+Use it when the default doesn't show what a value looks like, like an empty list or a placeholder:
+
+```yaml
+dd_url:
+  node_type: setting
+  type: string
+  default: ""
+  example: <ENDPOINT>:<PORT>
+```
+
+`schema.lint` rejects it on a boolean setting: the config example shows its default, and the only other value is obvious.
+
+---
+
 ### `env_vars`
 
 The list of environment variables that can override this setting node's value.
@@ -411,6 +565,8 @@ The list of environment variables that can override this setting node's value.
 **If omitted**, the Agent uses a default env var derived from the setting's full dotted path: `DD_` + the path in upper case with dots replaced by underscores. For example, `logs_config.enabled` defaults to `DD_LOGS_CONFIG_ENABLED`.
 
 When multiple env vars are listed, they are checked in order and the first match wins.
+
+An env var must configure a single setting: `schema.lint` rejects an `env_vars` entry another setting reads too, through its own `env_vars` or as its default env var. Only `DD_API_KEY`, `DD_APP_KEY`, `DD_ENV`, `DD_SITE`, `DD_URL` and `DD_DD_URL` can be shared, on purpose.
 
 ```yaml
 api_key:
@@ -437,7 +593,7 @@ Defines how the env var value is parsed into the setting's type. This is only re
 | `space_separated` | Splits on spaces |
 | `json` | Parses the entire env var value as a JSON payload matching the setting's type |
 
-Legacy parsers, **do not use for new settings**:
+Legacy parsers, **do not use for new settings** (`schema.lint` rejects them, except on the settings already using them):
 
 | Value | Behaviour |
 | --- | --- |
@@ -541,7 +697,7 @@ Existing tags:
     - `golang_type:map[string]float64`: will used a `map[string]float64{}`.
     - `golang_type:map[string]interface{}`: will used a `golang_type:map[string]interface{}{}`.
 
-- `no-env`: mark the settings as not configurable through en vars (should not be used by new settings).
+- `no-env`: mark the settings as not configurable through en vars. `schema.lint` rejects it, except on the settings already using it.
 - `generate_const:<name>`: generate a Go constant from this setting's default value.
 
     Adding `generate_const:<name>` to a setting tells the code generator to emit a Go constant named `<name>` in the `pkg/config/setup/constants` package (in `constants/generated.go`) whose value is this setting's default. Reference that constant from your Go code instead of hardcoding the value, so the constant and the setting default can never drift apart — the schema stays the single source of truth.

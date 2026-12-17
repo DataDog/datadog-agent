@@ -41,6 +41,7 @@ type logDataView struct {
 var _ observerdef.LogView = (*logDataView)(nil)
 
 func (v *logDataView) GetSource() string            { return "" }
+func (v *logDataView) GetService() string           { return v.data.Service }
 func (v *logDataView) GetContent() string           { return string(v.data.Content) }
 func (v *logDataView) GetStatus() string            { return v.data.Status }
 func (v *logDataView) GetHostname() string          { return v.data.Hostname }
@@ -123,6 +124,10 @@ type Config struct {
 	// IncludeDetectorAnomalies retains every detector return value before downstream
 	// filtering so headless output can compare detector behavior directly.
 	IncludeDetectorAnomalies bool
+
+	// TrackScorerHistory retains the original-run scorer timeline for the
+	// interactive UI. Leave it off for headless and production runs.
+	TrackScorerHistory bool
 }
 
 // ScenarioInfo describes an available scenario.
@@ -741,7 +746,7 @@ func (m parquetMetricView) GetMetricType() metrics.MetricType { return m.metricT
 // no point-retention or inactivity-eviction window (pre-loaded data stays in memory) and full
 // anomaly and correlation history accumulation enabled (disabled in live mode
 // because production reporters consume advance-local events directly).
-func unboundedStorageCfg(includeDetectorAnomalies bool) observerimpl.StorageConfig {
+func unboundedStorageCfg(includeDetectorAnomalies, trackScorerHistory bool) observerimpl.StorageConfig {
 	cfg := observerimpl.DefaultStorageConfig()
 	cfg.PointRetentionSecs = 0
 	cfg.InactiveSeriesTTLSeconds = 0
@@ -750,6 +755,7 @@ func unboundedStorageCfg(includeDetectorAnomalies bool) observerimpl.StorageConf
 	cfg.TrackCorrelationHistory = true // accumulate history for replay UI / output
 	cfg.TrackAnomalyHistory = true     // retain raw detector output for replay UI / output
 	cfg.TrackDetectorOutputHistory = includeDetectorAnomalies
+	cfg.TrackScorerHistory = trackScorerHistory
 	return cfg
 }
 
@@ -774,7 +780,7 @@ func (tb *Bench) resetAllState() error {
 	tb.baselineWindowEndSec = 0
 	tb.baselineMutedSeries = nil
 	tb.baselineMu.Unlock()
-	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies)
+	storageCfg := unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)
 	if tb.config.StreamParquet {
 		cfg, err := streamingStorageCfg(tb.settings, tb.config.IncludeDetectorAnomalies)
 		if err != nil {
@@ -875,7 +881,7 @@ func (tb *Bench) GetStatus() StatusResponse {
 			AnalyzedThroughSec: status.AnalyzedThroughSec,
 			AllComplete:        status.AllComplete,
 			MutedCount:         status.MutedCount,
-			Active:             status.Started && !status.AllComplete && !frozen,
+			Active:             baselineWindowActive(status, frozen),
 			WindowEndSec:       windowEndSec,
 			MutedSeries:        mutedSeries,
 			Detectors:          status.Detectors,
@@ -892,10 +898,14 @@ func (tb *Bench) GetStatus() StatusResponse {
 		} else {
 			periods := []scoring.Period{}
 			for _, corr := range tb.correlationsLocked(sv) {
-				periods = append(periods, scoring.Period{Pattern: corr.Pattern, Start: float64(corr.FirstSeen), End: float64(corr.LastUpdated)})
+				start := corr.HistoricalFirstSeen
+				if start == 0 {
+					start = corr.FirstSeen
+				}
+				periods = append(periods, scoring.Period{Pattern: corr.Pattern, Start: float64(start), End: float64(corr.LastUpdated)})
 			}
 			var err error
-			noFaultEvaluation, err = scoring.ScoreNoFaults(periods, tb.episodeInfo.HealthyEpisode)
+			noFaultEvaluation, err = scoring.ScoreNoFaults(periods, tb.episodeInfo.HealthyEpisode, "historical")
 			if err != nil {
 				evaluationError = err.Error()
 			}
@@ -923,6 +933,29 @@ func (tb *Bench) GetStatus() StatusResponse {
 	}
 }
 
+// baselineWindowActive reports whether a qualification window is currently
+// running. Dormant detectors that have not become ready do not hold the status
+// open once another route has completed, but any detector that later becomes
+// ready reactivates the window until its own qualification finishes.
+func baselineWindowActive(status observerimpl.BaselineDebugStatus, frozen bool) bool {
+	if !status.Started {
+		return false
+	}
+	if len(status.Detectors) == 0 {
+		return !status.AllComplete && !frozen
+	}
+	anyCompleted := false
+	for _, detector := range status.Detectors {
+		if detector.Ready && !detector.Completed {
+			return true
+		}
+		if detector.Completed {
+			anyCompleted = true
+		}
+	}
+	return !anyCompleted && !frozen
+}
+
 // isComponentEnabled returns whether the named component is currently enabled.
 // Caller must hold tb.mu (at least read lock).
 func (tb *Bench) isComponentEnabled(name string) bool {
@@ -942,7 +975,7 @@ func (tb *Bench) isComponentEnabled(name string) bool {
 // Caller must hold lock.
 func (tb *Bench) rerunDetectorsLocked() error {
 	// Reset engine with current settings (clears all storage).
-	if err := tb.debug.Reset(tb.settings, unboundedStorageCfg(tb.config.IncludeDetectorAnomalies)); err != nil {
+	if err := tb.debug.Reset(tb.settings, unboundedStorageCfg(tb.config.IncludeDetectorAnomalies, tb.config.TrackScorerHistory)); err != nil {
 		return err
 	}
 

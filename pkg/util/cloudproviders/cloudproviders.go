@@ -14,7 +14,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	configsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
-	"github.com/DataDog/datadog-agent/pkg/util/ddot"
+	"github.com/DataDog/datadog-agent/pkg/util/cache"
 	"github.com/DataDog/datadog-agent/pkg/util/hostname/validate"
 	"github.com/DataDog/datadog-agent/pkg/util/kubelet"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -74,24 +74,47 @@ func DetectCloudProviderDMI() string {
 	}
 }
 
+var cloudProviderCacheKey = cache.BuildAgentKey("cloudproviders", "DetectCloudProvider")
+
 // DetectCloudProvider detects the cloud provider where the agent is running in order. It first
 // tries DetectCloudProviderDMI, which is network-free and therefore much faster; only when DMI
 // can't tell us the cloud provider do we fall back to the network-based detectors.
+// A detected cloud provider is cached, the account ID is fetched on every call that requests it.
 func DetectCloudProvider(ctx context.Context, collectAccountID bool) (string, string) {
+	name := detectCloudProvider(ctx)
+	if name == "" {
+		log.Info("No cloud provider detected")
+		return "", ""
+	}
+	return name, detectCloudProviderAccountID(ctx, name, collectAccountID, cloudProviderDetectors[name].accountIDCallback)
+}
+
+// detectCloudProvider returns the name of the cloud provider where the agent is running, or an empty string if
+// it couldn't be detected. A detected cloud provider is cached as it doesn't change during the agent lifetime.
+// A failed detection is not cached since it can be caused by a transient error, such as a metadata endpoint timing out.
+func detectCloudProvider(ctx context.Context) string {
+	if cachedName, found := cache.Cache.Get(cloudProviderCacheKey); found {
+		if name, ok := cachedName.(string); ok {
+			log.Infof("Cloud provider %s retrieved from cache", name)
+			return name
+		}
+	}
+
 	if name := DetectCloudProviderDMI(); name != "" {
 		log.Infof("Cloud provider %s detected via DMI", name)
-		return name, detectCloudProviderAccountID(ctx, name, collectAccountID, cloudProviderDetectors[name].accountIDCallback)
+		cache.Cache.Set(cloudProviderCacheKey, name, cache.NoExpiration)
+		return name
 	}
 
 	for _, name := range cloudProviderDetectorResolutionOrder {
 		cloudDetector := cloudProviderDetectors[name]
 		if cloudDetector.callback(ctx) {
 			log.Infof("Cloud provider %s detected", cloudDetector.name)
-			return cloudDetector.name, detectCloudProviderAccountID(ctx, cloudDetector.name, collectAccountID, cloudDetector.accountIDCallback)
+			cache.Cache.Set(cloudProviderCacheKey, cloudDetector.name, cache.NoExpiration)
+			return cloudDetector.name
 		}
 	}
-	log.Info("No cloud provider detected")
-	return "", ""
+	return ""
 }
 
 // detectCloudProviderAccountID fetches the account ID for the given cloud provider, if requested
@@ -176,12 +199,6 @@ type cloudProviderAliasesDetector struct {
 	// DaemonSets, so they are never colocated with a node's kubelet and can
 	// never reach it; these detectors are skipped entirely on CCRs.
 	requiresKubelet bool
-	// nodeNameFromEnv marks requiresKubelet detectors that still work when the
-	// agent's configuration leaves it without kubelet access (otel-agent in
-	// DDOT standalone mode with the nodefilter collector), as they then read the
-	// local node's name from the environment. The other requiresKubelet
-	// detectors are skipped there.
-	nodeNameFromEnv bool
 	callback        func(context.Context) ([]string, error)
 }
 
@@ -206,7 +223,7 @@ var hostAliasesDetectors = map[string]cloudProviderAliasesDetector{
 	azure.CloudProviderName:        {name: azure.CloudProviderName, isCloudEnv: true, dmiDetectable: true, callback: azure.GetHostAliases},
 	gce.CloudProviderName:          {name: gce.CloudProviderName, isCloudEnv: true, dmiDetectable: true, callback: gce.GetHostAliases},
 	cloudfoundry.CloudProviderName: {name: cloudfoundry.CloudProviderName, isCloudEnv: true, callback: cloudfoundry.GetHostAliases},
-	"kubelet":                      {name: "kubelet", requiresKubelet: true, nodeNameFromEnv: true, callback: kubelet.GetHostAliases},
+	"kubelet":                      {name: "kubelet", requiresKubelet: true, callback: kubelet.GetHostAliases},
 	tencent.CloudProviderName:      {name: tencent.CloudProviderName, isCloudEnv: true, dmiDetectable: true, callback: tencent.GetHostAliases},
 	oracle.CloudProviderName:       {name: oracle.CloudProviderName, isCloudEnv: true, dmiDetectable: true, callback: oracle.GetHostAliases},
 	ibm.CloudProviderName:          {name: ibm.CloudProviderName, isCloudEnv: true, dmiDetectable: true, callback: ibm.GetHostAliases},
@@ -222,7 +239,7 @@ var (
 // results. Cloud providers endpoints can take a few seconds to answer, so we're using a WaitGroup
 // to call all of them concurrently since GetHostAliases is called during the agent startup and is
 // blocking.
-func runHostAliasesDetectors(ctx context.Context, detectors map[string]cloudProviderAliasesDetector, isCLCRunner, kubeletDisabled bool) ([]string, string) {
+func runHostAliasesDetectors(ctx context.Context, detectors map[string]cloudProviderAliasesDetector, isCLCRunner bool) ([]string, string) {
 	aliases := []string{}
 	cloudprovider := ""
 
@@ -234,12 +251,6 @@ func runHostAliasesDetectors(ctx context.Context, detectors map[string]cloudProv
 			// CCR and would otherwise trigger its exponential-backoff retrier and
 			// its "Impossible to reach Kubelet" warning for no benefit.
 			log.Debugf("Skipping %s Host Alias: Agent is a Cluster Checks Runner and has no reachable local Kubelet", hostAliasesDetector.name)
-			continue
-		}
-		if kubeletDisabled && hostAliasesDetector.requiresKubelet && !hostAliasesDetector.nodeNameFromEnv {
-			// Same for an agent configured without kubelet access, where the
-			// detector could only fail.
-			log.Debugf("Skipping %s Host Alias: Agent is configured without kubelet access", hostAliasesDetector.name)
 			continue
 		}
 
@@ -278,7 +289,6 @@ func runHostAliasesDetectors(ctx context.Context, detectors map[string]cloudProv
 // information.
 func GetHostAliases(ctx context.Context) ([]string, string) {
 	isCLCRunner := helper.IsCLCRunner(configsetup.Datadog())
-	kubeletDisabled := ddot.KubeletDisabled(configsetup.Datadog())
 
 	if provider := DetectCloudProviderDMI(); provider != "" {
 		scoped := make(map[string]cloudProviderAliasesDetector, len(hostAliasesDetectors))
@@ -288,14 +298,14 @@ func GetHostAliases(ctx context.Context) ([]string, string) {
 			}
 		}
 
-		aliases, cloudprovider := runHostAliasesDetectors(ctx, scoped, isCLCRunner, kubeletDisabled)
+		aliases, cloudprovider := runHostAliasesDetectors(ctx, scoped, isCLCRunner)
 		if cloudprovider == "" {
 			log.Debugf("GetHostAliases: could not retrieve host aliases from DMI-detected provider %s", provider)
 		}
 		return aliases, cloudprovider
 	}
 
-	return runHostAliasesDetectors(ctx, hostAliasesDetectors, isCLCRunner, kubeletDisabled)
+	return runHostAliasesDetectors(ctx, hostAliasesDetectors, isCLCRunner)
 }
 
 type cloudProviderCCRIDDetector func(context.Context) (string, error)

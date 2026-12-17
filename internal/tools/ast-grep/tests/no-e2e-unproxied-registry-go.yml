@@ -1,0 +1,34 @@
+id: no-e2e-unproxied-registry-go
+valid:
+  - |
+    package sample
+
+    // Comment mentioning public.ecr.aws/docker/library/busybox and mirror.gcr.io is ignored.
+    const img = "ghcr.io/datadog/apps-dogstatsd:v0.0.10"
+  - |
+    package sample
+
+    func imageRef(reg string) string {
+        return reg + "/ecr-public/ubuntu/ubuntu:22.04_stable"
+    }
+  - |
+    package sample
+
+    const unrelated = "not-public.ecr.aws/foo/bar:1"
+invalid:
+  - |
+    package sample
+
+    const img = "public.ecr.aws/docker/library/busybox:1.37.0"
+  - |
+    package sample
+
+    const img = "mirror.gcr.io/library/alpine:3.20.3"
+  - |
+    package sample
+
+    const compose = `
+    services:
+      app:
+        image: public.ecr.aws/ubuntu/ubuntu:22.04_stable
+    `

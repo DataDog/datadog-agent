@@ -30,6 +30,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.ConnectionProtocolMap},
 		{Name: probes.ClassificationProgsMap},
 		{Name: probes.EnhancedTLSTagsMap},
+		{Name: probes.TLSHelloContinuationMap},
 		{Name: probes.ConnectionTupleToSocketSKBConnMap},
 		{Name: probes.TCPFailureTelemetry},
 		// SSL cert maps
@@ -37,6 +38,7 @@ func initManager(mgr *ddebpf.Manager) {
 		{Name: probes.SSLCertsI2DX509ArgsMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertScratchMap},
 	}
 
 	for funcName := range programs {
@@ -49,8 +51,9 @@ func initManager(mgr *ddebpf.Manager) {
 		mgr.Probes = append(mgr.Probes, p)
 	}
 
-	// Add the raw tracepoint probe with its special TracepointName/Category
+	// Add the net_dev_queue probes; the raw tracepoint needs its special TracepointName/Category
 	mgr.Probes = append(mgr.Probes,
+		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: netDevQueueTPBTF, UID: probeUID}},
 		&manager.Probe{ProbeIdentificationPair: manager.ProbeIdentificationPair{EBPFFuncName: netDevQueueRawTracepoint, UID: probeUID}, TracepointName: "net_dev_queue", TracepointCategory: "net"},
 	)
 }

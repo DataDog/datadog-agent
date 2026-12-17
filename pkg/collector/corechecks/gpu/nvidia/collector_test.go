@@ -22,6 +22,7 @@ import (
 	taggertypes "github.com/DataDog/datadog-agent/comp/core/tagger/types"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/gpu/model"
 	gpuconfig "github.com/DataDog/datadog-agent/pkg/gpu/config"
+	"github.com/DataDog/datadog-agent/pkg/gpu/prm"
 	ddnvml "github.com/DataDog/datadog-agent/pkg/gpu/safenvml"
 	nvmltestutil "github.com/DataDog/datadog-agent/pkg/gpu/safenvml/testutil"
 	"github.com/DataDog/datadog-agent/pkg/gpu/testutil"
@@ -311,6 +312,7 @@ func TestAllCollectorsWork(t *testing.T) {
 	prmCache := &PRMCache{}
 	deps := &CollectorDependencies{
 		DeviceEventsGatherer: eventsGatherer,
+		StateChangesGatherer: NewStateChangesGatherer(nil, nil), // not started: Collect only takes events
 		SystemProbeCache:     spCache,
 		PRMCache:             prmCache,
 		Workloadmeta:         workloadMetaMockWithGPUShares(t, devices),
@@ -330,7 +332,8 @@ func TestAllCollectorsWork(t *testing.T) {
 	for _, collector := range collectors {
 		result, err := collector.Collect()
 		require.NoError(t, err, "collector %s failed to collect", collector.Name())
-		if collector.Name() != deviceEvents {
+		// Event-only collectors return nothing until something happens.
+		if collector.Name() != deviceEvents && collector.Name() != stateChanges {
 			require.NotEmpty(t, result, "collector %s returned empty result", collector.Name())
 		}
 		seenCollectors[collector.Name()] = struct{}{}
@@ -348,6 +351,11 @@ func removeFromList(list []string, items ...string) []string {
 	return slices.DeleteFunc(list, func(item string) bool {
 		return slices.Contains(items, item)
 	})
+}
+
+func TestIsCollectorName(t *testing.T) {
+	require.True(t, IsCollectorName("gpm"))
+	require.False(t, IsCollectorName("non_existent"))
 }
 
 func TestDisabledCollectors(t *testing.T) {
@@ -431,6 +439,7 @@ func TestDisabledCollectors(t *testing.T) {
 			prmCache := &PRMCache{}
 			deps := &CollectorDependencies{
 				DeviceEventsGatherer: eventsGatherer,
+				StateChangesGatherer: NewStateChangesGatherer(nil, nil),
 				SystemProbeCache:     spCache,
 				PRMCache:             prmCache,
 				Workloadmeta:         testutil.GetWorkloadMetaMockWithDefaultGPUs(t),
@@ -641,7 +650,8 @@ func seedPRMCacheForDevices(t *testing.T, cache *PRMCache, devices []ddnvml.Devi
 		ports, err := getSupportedNvlinkPorts(device, portIsAlwaysSupported)
 		require.NoError(t, err)
 		for _, port := range ports {
-			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, makeCounters(uint64(port*100)))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupPLR, makeCounters(uint64(port*100)))
+			cache.SetCountersForTest(device.GetDeviceInfo().UUID, port, prm.PPCNTGroupRecovery, recoveryCounters(10, 2000))
 		}
 	}
 }
@@ -985,4 +995,11 @@ func TestConfiguredMetricPriority(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSlicingModeTag(t *testing.T) {
+	require.Equal(t, "none", slicingModeTag(&ddnvml.PhysicalDevice{}))
+	require.Equal(t, "mig-parent", slicingModeTag(&ddnvml.PhysicalDevice{HasMIGFeatureEnabled: true}))
+	require.Equal(t, "mig-parent", slicingModeTag(&ddnvml.PhysicalDevice{MIGChildren: []*ddnvml.MIGDevice{{}}}))
+	require.Equal(t, "mig", slicingModeTag(&ddnvml.MIGDevice{}))
 }

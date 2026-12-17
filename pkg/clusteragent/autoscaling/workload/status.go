@@ -102,7 +102,7 @@ const maxStatusErrorLen = 512
 func formatLastError(joined string) string {
 	seen := make(map[string]struct{})
 	distinct := make([]string, 0, 1)
-	for _, part := range strings.Split(joined, "\n") {
+	for part := range strings.SplitSeq(joined, "\n") {
 		if part == "" {
 			continue
 		}

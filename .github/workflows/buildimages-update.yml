@@ -33,40 +33,25 @@ on:
 jobs:
   open-go-update-pr:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write # This is required for getting the required OIDC token from GitHub
 
     steps:
-      - name: Checkout branch
+      # Always start from the base branch (main or a release branch), even if `inputs.branch`
+      # already exists (e.g. a previous run crashed after pushing it). Changes are computed
+      # against the base, and create-pull-request resets an existing branch to base + one commit.
+      - name: Checkout base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # credentials are needed to create the PR at the end of the workflow
           persist-credentials: true
 
-      - name: Fetch branch
-        env:
-          TARGET_BRANCH: ${{ inputs.branch }}
-        # this step needs the github repository to be already cloned locally
-        id: branch_fetch
-        run: |
-          if git fetch origin "refs/heads/$TARGET_BRANCH"; then
-            echo "RESULT=true" >> $GITHUB_OUTPUT
-          else
-            echo "RESULT=false" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Checkout branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ steps.branch_fetch.outputs.RESULT == 'true' }}
-        with:
-          ref: ${{ inputs.branch }}
-          persist-credentials: false
-
       - name: Bazel cache
         uses: ./.github/actions/bazel-cache
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           # use the go version from the input, not from the .go-version file
           # in case it's a Go update PR
@@ -130,7 +115,7 @@ jobs:
           scope: ${{ github.repository }}
           policy: self.buildimages-update.create-pr
 
-      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         name: Create pull request
         with:
           token: ${{ steps.octo-sts.outputs.token }}

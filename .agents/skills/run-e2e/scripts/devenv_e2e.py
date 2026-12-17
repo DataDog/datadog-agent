@@ -2,10 +2,9 @@
 """Prepare a `dda env dev` Linux container for running new-e2e tests, or tear one down.
 
 A fresh dev env cannot run `dda inv -- new-e2e-tests.run` as-is: the container has no
-E2E config, and Pulumi's plugins and backend selection live under `$HOME`, which is
-not a persistent volume. `up` closes both gaps and is idempotent, so a reused
-environment pays the cost once. It prints the exact command prefix to run tests with,
-because the container needs `E2E_*` overrides that only this script knows.
+E2E config. `up` closes that gap and is idempotent, so a reused environment pays the
+cost once. It prints the exact command prefix to run tests with, because the container
+needs `E2E_*` overrides that only this script knows.
 
 Run `up` from a datadog-agent clone on the host. See /.agents/skills/run-e2e/references/devenv.md.
 """
@@ -452,41 +451,6 @@ def install_config(instance: str) -> None:
         fail(ERROR, f"Could not install the E2E config in `{instance}`.")
 
 
-def ensure_pulumi_backend(instance: str) -> None:
-    """Select Pulumi's local backend and install its plugins inside the container.
-
-    The binary already comes from the base image, but $HOME is not a persistent volume,
-    so ~/.pulumi has to be re-established for each container.
-    """
-    if run(env_command(instance, "run", "--", "pulumi", "whoami")).returncode == 0:
-        print("Pulumi backend already configured.", file=sys.stderr)
-        return
-
-    print("Configuring Pulumi backend and plugins in the dev env...", file=sys.stderr)
-    # --no-interactive keeps this to Pulumi only. The interactive path would run as the
-    # container user `dd` and mint a second AWS keypair, which then makes every later
-    # fresh container fail; see /.agents/skills/run-e2e/references/setup.md.
-    command = env_command(
-        instance,
-        "run",
-        "--",
-        "env",
-        # Otherwise a newer upstream Pulumi is treated as "not installed" and re-downloaded
-        # into the ephemeral home, where the image's copy shadows it anyway.
-        "PULUMI_SKIP_UPDATE_CHECK=true",
-        "dda",
-        "inv",
-        "--",
-        "e2e.setup",
-        "--no-interactive",
-    )
-    if run(command, capture=False).returncode != 0:
-        fail(
-            ERROR,
-            "Failed to configure Pulumi in the dev env. See /.agents/skills/run-e2e/references/troubleshooting.md.",
-        )
-
-
 def check_aws(instance: str) -> None:
     """Confirm the container can assume the sandbox role before a test run depends on it.
 
@@ -527,7 +491,21 @@ def check_aws(instance: str) -> None:
 def live_stacks(instance: str) -> list[str] | None:
     """Stacks the container still knows about, or None if they could not be listed."""
     result = run(
-        env_command(instance, "run", "--", "pulumi", "stack", "ls", "--all", "--project", PULUMI_PROJECT, "--json")
+        env_command(
+            instance,
+            "run",
+            "--",
+            "bazel",
+            "run",
+            "@pulumi",
+            "--",
+            "stack",
+            "ls",
+            "--all",
+            "--project",
+            PULUMI_PROJECT,
+            "--json",
+        )
     )
     if result.returncode != 0:
         return None
@@ -570,7 +548,6 @@ def command_up(args: argparse.Namespace) -> None:
     ensure_started(args.id, root, mounts)
     check_repo_revision(args.id, root)
     install_config(args.id)
-    ensure_pulumi_backend(args.id)
     if args.no_aws_check:
         # A locally-provisioned target needs no AWS *session*, and the check below costs an
         # interactive SSO acceptance, so this lets someone whose session has lapsed still run one.

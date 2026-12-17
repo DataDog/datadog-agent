@@ -19,13 +19,13 @@ const (
 	defaultLogCountRetentionSeconds = int64(600)
 )
 
-// LogCountBucketConfig controls materialization of fixed-width log count
+// LogCountBucketConfig controls fixed-width logical log count
 // buckets. It applies only to count metrics emitted by log extractors.
 type LogCountBucketConfig struct {
-	Enabled          bool
-	BucketSeconds    int64
-	IdleTTLSeconds   int64
-	RetentionSeconds int64
+	Enabled          bool  `json:"enabled"`
+	BucketSeconds    int64 `json:"bucket_seconds"`
+	IdleTTLSeconds   int64 `json:"idle_ttl_seconds"`
+	RetentionSeconds int64 `json:"retention_seconds"`
 }
 
 // DefaultLogCountBucketConfig returns the evaluated five-second cadence. The
@@ -54,19 +54,23 @@ type logCountBucketSeries struct {
 	anchor     int64
 	// lastObserved is the latest real log timestamp. Synthetic zero buckets do
 	// not advance it, so storage can evict genuinely idle series first.
-	lastObserved int64
-	storageRef   observerdef.SeriesRef
-	values       map[int64]float64
-	intervals    []logCountBucketInterval
+	lastObserved  int64
+	storageRef    observerdef.SeriesRef
+	metricNameIdx int
+	values        map[int64]float64
+	intervals     []logCountBucketInterval
 }
 
 // materializedLogCountBucketizer incrementally turns sparse log occurrences
-// into one stored count per completed bucket. Empty buckets are written as
-// zero only after the series has been discovered and only through its idle TTL.
+// into one logical count per completed bucket. Storage retains nonzero values
+// and compact completed intervals, reconstructing zeros on reads only after
+// discovery and through the idle TTL.
 // It is confined to the engine's single dispatch goroutine.
 type materializedLogCountBucketizer struct {
 	config         LogCountBucketConfig
 	series         map[uint64]*logCountBucketSeries
+	byMetricName   map[seriesMetricKey][]*logCountBucketSeries
+	byStorageRef   map[observerdef.SeriesRef]uint64
 	flushedThrough int64
 }
 
@@ -82,8 +86,10 @@ func newMaterializedLogCountBucketizer(config LogCountBucketConfig) *materialize
 		config.RetentionSeconds = defaults.RetentionSeconds
 	}
 	return &materializedLogCountBucketizer{
-		config: config,
-		series: make(map[uint64]*logCountBucketSeries),
+		config:       config,
+		series:       make(map[uint64]*logCountBucketSeries),
+		byMetricName: make(map[seriesMetricKey][]*logCountBucketSeries),
+		byStorageRef: make(map[observerdef.SeriesRef]uint64),
 	}
 }
 
@@ -106,6 +112,10 @@ func (b *materializedLogCountBucketizer) observe(
 		return false
 	}
 	anchor := timestamp
+	if namespace == LogErrorCountExtractorName {
+		// Use fixed boundaries across gaps without filling those gaps.
+		anchor -= anchor % b.config.BucketSeconds
+	}
 	if state != nil {
 		anchor = state.anchor
 	}
@@ -123,12 +133,16 @@ func (b *materializedLogCountBucketizer) observe(
 			seriesKey:    seriesKey,
 			context:      metric.Context,
 			hasContext:   metric.HasContext,
-			anchor:       timestamp,
+			anchor:       anchor,
 			lastObserved: timestamp,
 			storageRef:   -1,
 			values:       make(map[int64]float64),
 		}
 		b.series[seriesKey] = state
+		mk := seriesMetricKey{namespace: namespace, name: metric.Name}
+		bucket := b.byMetricName[mk]
+		state.metricNameIdx = len(bucket)
+		b.byMetricName[mk] = append(bucket, state)
 	} else {
 		state.lastObserved = max(state.lastObserved, timestamp)
 		if metric.HasContext {
@@ -164,7 +178,7 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 		for _, interval := range state.intervals {
 			nextEnd := interval.firstEnd
 			for nextEnd <= interval.lastEnd && nextEnd <= upTo {
-				result := storage.AddWithKeyAndHostComposite(
+				result := storage.addWithKeyAndHost(
 					state.namespace,
 					state.name,
 					state.host,
@@ -173,6 +187,8 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 					state.tags,
 					state.seriesKey,
 					pkgmetrics.CountType,
+					b.config.BucketSeconds,
+					false,
 				)
 				// Delete evicted schedules before the map iterator can visit them.
 				// Otherwise a synthetic zero can resurrect a series and evict
@@ -183,8 +199,14 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 					storage.SetContext(result.Ref, state.context)
 				}
 				if result.Ref >= 0 {
-					state.storageRef = result.Ref
-					storage.SetSupportedAggregations(result.Ref, observerdef.AggregateAverage)
+					if state.storageRef != result.Ref {
+						if state.storageRef >= 0 && b.byStorageRef[state.storageRef] == state.seriesKey {
+							delete(b.byStorageRef, state.storageRef)
+						}
+						state.storageRef = result.Ref
+						b.byStorageRef[result.Ref] = state.seriesKey
+					}
+					storage.SetSupportedAggregations(result.Ref, observerdef.AggregateAverage, observerdef.AggregateSum)
 					storage.SetSeriesRetention(result.Ref, b.config.RetentionSeconds)
 					storage.SetSeriesActivityTimestamp(result.Ref, state.lastObserved)
 				}
@@ -198,44 +220,69 @@ func (b *materializedLogCountBucketizer) flush(storage *timeSeriesStorage, upTo 
 		}
 		state.intervals = remaining
 		if len(state.intervals) == 0 && len(state.values) == 0 {
-			delete(b.series, key)
+			b.deleteSeries(key)
 		}
 	}
 	b.flushedThrough = upTo
 	return capacityEvictedRefs
 }
 
-func (b *materializedLogCountBucketizer) removeMetricName(namespace, name string) {
-	for key, state := range b.series {
-		if state.namespace == namespace && state.name == name {
-			delete(b.series, key)
+func (b *materializedLogCountBucketizer) deleteSeries(key uint64) {
+	state, ok := b.series[key]
+	if !ok {
+		return
+	}
+	delete(b.series, key)
+	if state.storageRef >= 0 && b.byStorageRef[state.storageRef] == key {
+		delete(b.byStorageRef, state.storageRef)
+	}
+	mk := seriesMetricKey{namespace: state.namespace, name: state.name}
+	if bucket := b.byMetricName[mk]; len(bucket) > 0 {
+		idx := state.metricNameIdx
+		if idx >= 0 && idx < len(bucket) && bucket[idx] == state {
+			last := len(bucket) - 1
+			if idx != last {
+				moved := bucket[last]
+				bucket[idx] = moved
+				moved.metricNameIdx = idx
+			}
+			bucket[last] = nil
+			bucket = bucket[:last]
+			if len(bucket) == 0 {
+				delete(b.byMetricName, mk)
+			} else {
+				b.byMetricName[mk] = bucket
+			}
 		}
+	}
+	state.metricNameIdx = -1
+}
+
+func (b *materializedLogCountBucketizer) removeMetricName(namespace, name string) {
+	mk := seriesMetricKey{namespace: namespace, name: name}
+	for bucket := b.byMetricName[mk]; len(bucket) > 0; bucket = b.byMetricName[mk] {
+		b.deleteSeries(bucket[len(bucket)-1].seriesKey)
 	}
 }
 
 func (b *materializedLogCountBucketizer) removeSeriesByHashes(hashes map[uint64]struct{}) {
 	for hash := range hashes {
-		delete(b.series, hash)
+		b.deleteSeries(hash)
 	}
 }
 
 func (b *materializedLogCountBucketizer) removeSeriesByRefs(refs []observerdef.SeriesRef) {
-	if len(refs) == 0 {
-		return
-	}
-	removed := make(map[observerdef.SeriesRef]struct{}, len(refs))
 	for _, ref := range refs {
-		removed[ref] = struct{}{}
-	}
-	for key, state := range b.series {
-		if _, ok := removed[state.storageRef]; ok {
-			delete(b.series, key)
+		if key, ok := b.byStorageRef[ref]; ok {
+			b.deleteSeries(key)
 		}
 	}
 }
 
 func (b *materializedLogCountBucketizer) reset() {
 	clear(b.series)
+	clear(b.byMetricName)
+	clear(b.byStorageRef)
 	b.flushedThrough = 0
 }
 

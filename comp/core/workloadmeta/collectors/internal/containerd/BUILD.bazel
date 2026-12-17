@@ -27,19 +27,15 @@ go_library(
         "//pkg/errors",
         "//pkg/sbom",
         "//pkg/sbom/collectors",
-        "//pkg/sbom/collectors/containerd",
         "//pkg/sbom/scanner",
         "//pkg/status/health",
-        "//pkg/util/containerd",
         "//pkg/util/containers",
         "//pkg/util/log",
         "//pkg/util/pointer",
         "@com_github_containerd_containerd_api//events",
-        "@com_github_containerd_containerd_v2//client",
         "@com_github_containerd_containerd_v2//core/content",
         "@com_github_containerd_containerd_v2//core/events",
         "@com_github_containerd_containerd_v2//core/images",
-        "@com_github_containerd_containerd_v2//core/runtime/restart",
         "@com_github_containerd_containerd_v2//pkg/namespaces",
         "@com_github_containerd_errdefs//:errdefs",
         "@com_github_opencontainers_image_spec//specs-go/v1:specs-go",
@@ -55,7 +51,15 @@ go_library(
             "//pkg/util/system",
         ],
         "//conditions:default": [],
-    }),
+    }) + select({
+        "@platforms//os:aix": [],
+        "//conditions:default": [
+            "//pkg/sbom/collectors/containerd",
+            "//pkg/util/containerd",
+            "@com_github_containerd_containerd_v2//client",
+            "@com_github_containerd_containerd_v2//core/runtime/restart",
+        ],
+    }),  # keep: containerd doesn't build for AIX
 )
 
 dd_agent_go_test(
@@ -64,14 +68,22 @@ dd_agent_go_test(
         "container_builder_test.go",
         "containerd_test.go",
         "event_builder_test.go",
+        "image_sbom_trivy_test.go",
         "image_test.go",
         "network_linux_test.go",
     ],
     embed = [":containerd"],
-    gotags_sets = [[
-        "cel",
-        "containerd",
-    ]],
+    gotags_sets = [
+        [
+            "cel",
+            "containerd",
+        ],
+        [
+            "cel",
+            "containerd",
+            "trivy",
+        ],
+    ],
     include_default = False,
     deps = [
         "//comp/core/config",
@@ -83,8 +95,10 @@ dd_agent_go_test(
         "//comp/core/workloadmeta/fx-mock",
         "//comp/core/workloadmeta/mock",
         "//pkg/config/mock",
+        "//pkg/sbom",
         "//pkg/util/containerd/fake",
         "//pkg/util/fxutil",
+        "//pkg/util/log",
         "//pkg/util/pointer",
         "@com_github_containerd_containerd_api//events",
         "@com_github_containerd_containerd_v2//client",
@@ -94,6 +108,7 @@ dd_agent_go_test(
         "@com_github_containerd_containerd_v2//core/images",
         "@com_github_containerd_containerd_v2//pkg/cio",
         "@com_github_containerd_containerd_v2//pkg/oci",
+        "@com_github_containerd_errdefs//:errdefs",
         "@com_github_datadog_agent_payload_v5//cyclonedx_v1_4",
         "@com_github_gogo_protobuf//types",
         "@com_github_opencontainers_go_digest//:go-digest",

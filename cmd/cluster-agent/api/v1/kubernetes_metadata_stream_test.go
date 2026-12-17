@@ -9,6 +9,8 @@ package v1
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -707,7 +709,7 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		},
 	})
 
-	snapshot := srv.buildKueueWorkloadsSnapshot()
+	snapshot := srv.kueueWorkloads
 	entry := snapshot["team-a/job-sample"]
 	assert.Equal(t, "team-a", entry.namespace)
 	assert.Equal(t, "job-sample", entry.name)
@@ -742,7 +744,7 @@ func TestProcessKueueWorkloadEvents(t *testing.T) {
 		},
 	})
 
-	assert.Empty(t, srv.buildKueueWorkloadsSnapshot())
+	assert.Empty(t, srv.kueueWorkloads)
 }
 
 func TestComputeKueueWorkloadDiff(t *testing.T) {
@@ -852,14 +854,14 @@ func TestProcessKAIPodGroupEvents(t *testing.T) {
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "pg")})
 	assertNotified(t, "node1", node1)
 	assertNotNotified(t, "node2", node2)
-	assert.Empty(t, srv.buildKAIPodGroupsSnapshot("node1"), "the PodGroup is not known yet")
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kaiPodGroups, "the PodGroup is not known yet")
 
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "pg", "queue-a")})
 	assertNotified(t, "node1", node1)
 	assertNotNotified(t, "node2", node2)
 	assert.Equal(t, map[string]kaiPodGroupEntry{
 		"team-a/pg": {namespace: "team-a", name: "pg", queueName: "queue-a", uid: "uid-pg"},
-	}, srv.buildKAIPodGroupsSnapshot("node1"))
+	}, srv.buildNodeMetadataState("node1").kaiPodGroups)
 
 	// An unchanged PodGroup does not wake its node.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "pg", "queue-a")})
@@ -867,11 +869,11 @@ func TestProcessKAIPodGroupEvents(t *testing.T) {
 
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "pg", "queue-b")})
 	assertNotified(t, "node1", node1)
-	assert.Equal(t, "queue-b", srv.buildKAIPodGroupsSnapshot("node1")["team-a/pg"].queueName)
+	assert.Equal(t, "queue-b", srv.buildNodeMetadataState("node1").kaiPodGroups["team-a/pg"].queueName)
 
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeUnset, "team-a", "pg", "queue-b")})
 	assertNotified(t, "node1", node1)
-	assert.Empty(t, srv.buildKAIPodGroupsSnapshot("node1"))
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kaiPodGroups)
 
 	// PodGroups never go through the shared history.
 	_, version := srv.buildMetadataSnapshotWithVersion()
@@ -906,9 +908,9 @@ func TestKAIPodGroupsPerNode(t *testing.T) {
 	assertNotified(t, "node1", node1)
 	assertNotified(t, "node2", node2)
 	assertNotified(t, "node3", node3)
-	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node1")))
-	assert.ElementsMatch(t, []string{"team-a/gang", "team-a/single"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node2")))
-	assert.ElementsMatch(t, []string{"team-b/gang"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node3")))
+	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node1").kaiPodGroups))
+	assert.ElementsMatch(t, []string{"team-a/gang", "team-a/single"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node2").kaiPodGroups))
+	assert.ElementsMatch(t, []string{"team-b/gang"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node3").kaiPodGroups))
 
 	// A changed PodGroup only wakes the nodes running its pods.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "single", "queue-c")})
@@ -919,20 +921,20 @@ func TestKAIPodGroupsPerNode(t *testing.T) {
 	// The PodGroup stays on node1 while one of its pods runs there.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeUnset, "gang-0", "team-a", "node1", "gang")})
 	assertNotified(t, "node1", node1)
-	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node1")))
+	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node1").kaiPodGroups))
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeUnset, "gang-1", "team-a", "node1", "gang")})
 	assertNotified(t, "node1", node1)
-	assert.Empty(t, srv.buildKAIPodGroupsSnapshot("node1"))
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kaiPodGroups)
 
 	// A pod scheduled later adds its PodGroup to its node.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeSet, "pending", "team-a", "node3", "single")})
 	assertNotified(t, "node3", node3)
-	assert.ElementsMatch(t, []string{"team-a/single", "team-b/gang"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node3")))
+	assert.ElementsMatch(t, []string{"team-a/single", "team-b/gang"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node3").kaiPodGroups))
 
 	// A pod that loses its annotation no longer pins its PodGroup to its node.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeSet, "single", "team-a", "node2", "")})
 	assertNotified(t, "node2", node2)
-	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node2")))
+	assert.ElementsMatch(t, []string{"team-a/gang"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node2").kaiPodGroups))
 
 	// A pod update that changes neither its node nor its PodGroup wakes no one.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeSet, "gang-2", "team-a", "node2", "gang")})
@@ -946,9 +948,9 @@ func TestKAIPodGroupsPerNode(t *testing.T) {
 		testKAIPodEvent(workloadmeta.EventTypeUnset, "pending", "team-a", "", ""),
 		testKAIPodEvent(workloadmeta.EventTypeUnset, "plain", "team-a", "", ""),
 	})
-	assert.Empty(t, srv.kaiPods)
-	assert.Empty(t, srv.kaiNodePodGroups)
-	assert.Empty(t, srv.kaiPodGroupNodes)
+	assert.Empty(t, srv.pods)
+	assert.Empty(t, srv.kaiPodGroupIndex.nodeKeys)
+	assert.Empty(t, srv.kaiPodGroupIndex.keyNodes)
 }
 
 func TestKAIMixedBundle(t *testing.T) {
@@ -968,27 +970,129 @@ func TestKAIMixedBundle(t *testing.T) {
 	require.Len(t, updates, 1)
 	assert.Len(t, updates[0].NamespaceMetadata, 1)
 	assert.Empty(t, updates[0].KaiPodGroups)
-	assert.ElementsMatch(t, []string{"ns1/pg"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node1")))
+	assert.ElementsMatch(t, []string{"ns1/pg"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node1").kaiPodGroups))
 
 	// A pod moving to another node in one update wakes both nodes.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodEvent(workloadmeta.EventTypeSet, "p1", "ns1", "node2", "pg")})
 	assertNotified(t, "node1", node1)
 	assertNotified(t, "node2", node2)
-	assert.Empty(t, srv.buildKAIPodGroupsSnapshot("node1"))
-	assert.ElementsMatch(t, []string{"ns1/pg"}, kaiPodGroupKeys(srv.buildKAIPodGroupsSnapshot("node2")))
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kaiPodGroups)
+	assert.ElementsMatch(t, []string{"ns1/pg"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node2").kaiPodGroups))
 }
 
 func TestKubeMetadataStreamFilter(t *testing.T) {
 	pod := &workloadmeta.KubernetesPod{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "p1"}}
 	podGroup := &workloadmeta.KubernetesKAIPodGroup{EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKAIPodGroup, ID: "ns/pg"}}
 
-	disabled := kubeMetadataStreamFilter(false)
+	disabled := kubeMetadataStreamFilter(false, false, false)
 	assert.False(t, disabled.MatchEntity(pod))
 	assert.False(t, disabled.MatchEntity(podGroup))
 
-	enabled := kubeMetadataStreamFilter(true)
+	enabled := kubeMetadataStreamFilter(true, false, false)
 	assert.True(t, enabled.MatchEntity(pod))
 	assert.True(t, enabled.MatchEntity(podGroup))
+
+	kueueOnly := kubeMetadataStreamFilter(false, true, false)
+	assert.True(t, kueueOnly.MatchEntity(pod))
+	assert.False(t, kueueOnly.MatchEntity(podGroup))
+
+	autoscalersOnly := kubeMetadataStreamFilter(false, false, true)
+	assert.True(t, autoscalersOnly.MatchEntity(pod))
+	assert.False(t, autoscalersOnly.MatchEntity(podGroup))
+}
+
+func testNamedKueueWorkloadEvent(eventType workloadmeta.EventType, namespace, name, queue string) workloadmeta.Event {
+	return workloadmeta.Event{
+		Type: eventType,
+		Entity: &workloadmeta.KubernetesKueueWorkload{
+			EntityID: workloadmeta.EntityID{
+				Kind: workloadmeta.KindKubernetesKueueWorkload,
+				ID:   workloadmeta.GenerateKueueWorkloadEntityID(namespace, name),
+			},
+			EntityMeta: workloadmeta.EntityMeta{Namespace: namespace, Name: name},
+			QueueName:  queue,
+		},
+	}
+}
+
+// testKueuePodEvent returns a pod event whose Workload comes from the Kueue
+// annotation, or from the plain-Pod group label if podGroupLabel is set.
+func testKueuePodEvent(eventType workloadmeta.EventType, uid, namespace, nodeName, workloadName string, podGroupLabel bool) workloadmeta.Event {
+	pod := &workloadmeta.KubernetesPod{
+		EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:        "pod-" + uid,
+			Namespace:   namespace,
+			Annotations: map[string]string{},
+			Labels:      map[string]string{},
+		},
+		NodeName: nodeName,
+	}
+	if podGroupLabel {
+		pod.Labels[kubernetes.KueuePodGroupNameLabelKey] = workloadName
+	} else {
+		pod.Annotations[kubernetes.KueueWorkloadAnnotationKey] = workloadName
+	}
+	return workloadmeta.Event{Type: eventType, Entity: pod}
+}
+
+func kueueWorkloadKeys(snapshot map[string]kueueWorkloadEntry) []string {
+	keys := make([]string, 0, len(snapshot))
+	for key := range snapshot {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func TestKueueWorkloadsScopedToNodeOfPods(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(nil, nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job-a", "queue"),
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "pods-b", "queue"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "a-0", "team-a", "node1", "job-a", false),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "a-1", "team-a", "node2", "job-a", false),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "b-0", "team-a", "node2", "pods-b", true),
+	})
+
+	assert.ElementsMatch(t, []string{"team-a/job-a"}, kueueWorkloadKeys(srv.buildNodeMetadataState("node1").kueueWorkloads))
+	assert.ElementsMatch(t, []string{"team-a/job-a", "team-a/pods-b"}, kueueWorkloadKeys(srv.buildNodeMetadataState("node2").kueueWorkloads))
+	assert.Empty(t, srv.buildNodeMetadataState("node3").kueueWorkloads, "a node without pods of a Workload does not get it")
+
+	// Workloads never go through the shared history.
+	updates, version, ok := srv.metadataUpdatesSince(0)
+	require.True(t, ok)
+	assert.Empty(t, updates)
+	assert.Zero(t, version)
+
+	// A pod moving to another node in one update wakes both nodes.
+	node1 := srv.subscribeToNamespaceEvents("node1")
+	node4 := srv.subscribeToNamespaceEvents("node4")
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "a-0", "team-a", "node4", "job-a", false)})
+	assertNotified(t, "node1", node1)
+	assertNotified(t, "node4", node4)
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kueueWorkloads)
+	assert.ElementsMatch(t, []string{"team-a/job-a"}, kueueWorkloadKeys(srv.buildNodeMetadataState("node4").kueueWorkloads))
+
+	// A pod in both a KAI PodGroup and a Kueue Workload keeps the one it still has.
+	both := testKueuePodEvent(workloadmeta.EventTypeSet, "both", "team-a", "node4", "pods-b", false)
+	both.Entity.(*workloadmeta.KubernetesPod).Annotations[kubernetes.KAIPodGroupAnnotationKey] = "pg"
+	srv.processWmetaEvents([]workloadmeta.Event{both, testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "pg", "queue")})
+	assert.ElementsMatch(t, []string{"team-a/pg"}, kaiPodGroupKeys(srv.buildNodeMetadataState("node4").kaiPodGroups))
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "both", "team-a", "node4", "pods-b", false)})
+	assert.Empty(t, srv.buildNodeMetadataState("node4").kaiPodGroups)
+	assert.ElementsMatch(t, []string{"team-a/job-a", "team-a/pods-b"}, kueueWorkloadKeys(srv.buildNodeMetadataState("node4").kueueWorkloads))
+
+	// Removing every pod leaves no index entries behind.
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testKueuePodEvent(workloadmeta.EventTypeUnset, "a-0", "team-a", "", "", false),
+		testKueuePodEvent(workloadmeta.EventTypeUnset, "a-1", "team-a", "", "", false),
+		testKueuePodEvent(workloadmeta.EventTypeUnset, "b-0", "team-a", "", "", false),
+		testKueuePodEvent(workloadmeta.EventTypeUnset, "both", "team-a", "", "", false),
+	})
+	assert.Empty(t, srv.pods)
+	assert.Empty(t, srv.kueueWorkloadIndex.nodeKeys)
+	assert.Empty(t, srv.kueueWorkloadIndex.keyNodes)
 }
 
 func TestComputeKAIPodGroupsDiff(t *testing.T) {
@@ -1039,6 +1143,12 @@ func TestStreamKubeMetadata_KAIPodGroupsPerNode(t *testing.T) {
 
 func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 	srv := newKAIStreamTestServer()
+	// The node also receives only the Kueue Workloads of its pods.
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local-job", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "j1", "team-a", "node1", "local-job", false),
+	})
 	blocked := make(chan struct{})
 	unblock := make(chan struct{})
 	next := startTestStream(t, srv, "node1", func(send int) {
@@ -1052,7 +1162,7 @@ func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 
 	require.True(t, next().IsFullState)
 
-	srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent("0", workloadmeta.EventTypeSet)})
+	srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent("0", workloadmeta.EventTypeSet)})
 	select {
 	case <-blocked:
 	case <-time.After(5 * time.Second):
@@ -1060,7 +1170,7 @@ func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 	}
 	// Overflow the history while the stream is blocked sending version 1.
 	for i := 1; i <= metadataHistorySize+1; i++ {
-		srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent(strconv.Itoa(i), workloadmeta.EventTypeSet)})
+		srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent(strconv.Itoa(i), workloadmeta.EventTypeSet)})
 	}
 	// The PodGroup changes while the stream is behind.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-b")})
@@ -1072,6 +1182,8 @@ func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 	require.Len(t, resync.KaiPodGroups, 1, "the resync only has the node's PodGroups")
 	assert.Equal(t, "local", resync.KaiPodGroups[0].Name)
 	assert.Equal(t, "queue-b", resync.KaiPodGroups[0].Queue)
+	require.Len(t, resync.KueueWorkloads, 1, "the resync only has the node's Workloads")
+	assert.Equal(t, "local-job", resync.KueueWorkloads[0].Name)
 
 	// The resync is the new baseline: the next change is incremental.
 	srv.processWmetaEvents([]workloadmeta.Event{testKAIPodGroupEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-c")})
@@ -1079,6 +1191,128 @@ func TestStreamKubeMetadata_KAIPodGroupsOnHistoryResync(t *testing.T) {
 	assert.False(t, update.IsFullState)
 	require.Len(t, update.KaiPodGroups, 1)
 	assert.Equal(t, "queue-c", update.KaiPodGroups[0].Queue)
+}
+
+func TestStreamKubeMetadata_KueueWorkloadsScopedToNode(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-a"),
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "remote", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "local", false),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p2", "team-a", "node2", "remote", false),
+	})
+	next := startTestStream(t, srv, "node1", nil)
+
+	initial := next()
+	assert.True(t, initial.IsFullState)
+	require.Len(t, initial.KueueWorkloads, 1, "the full state only has the node's Workloads")
+	assert.Equal(t, "local", initial.KueueWorkloads[0].Name)
+
+	// Another node's Workload is not sent: the next response only has the
+	// node's own.
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "remote", "queue-b")})
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-b")})
+	update := next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "local", update.KueueWorkloads[0].Name)
+	assert.Equal(t, "queue-b", update.KueueWorkloads[0].Queue)
+
+	// A Workload is sent once a pod of the node references it.
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p3", "team-a", "node1", "remote", false)})
+	update = next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "remote", update.KueueWorkloads[0].Name)
+
+	// Deleting a Workload reaches the node as an UNSET.
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeUnset, "team-a", "local", "")})
+	update = next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "local", update.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_UNSET, update.KueueWorkloads[0].Type)
+}
+
+func TestStreamKubeMetadata_KueueDisabledSendsNoWorkloads(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	require.False(t, srv.kueueEnabled)
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "local", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "local", false),
+	})
+	assert.Empty(t, srv.buildNodeMetadataState("node1").kueueWorkloads)
+	assert.Empty(t, srv.pods, "pods are not indexed when Kueue is disabled")
+
+	next := startTestStream(t, srv, "node1", nil)
+	initial := next()
+	assert.True(t, initial.IsFullState)
+	assert.Empty(t, initial.KueueWorkloads)
+}
+
+func TestStreamKubeMetadata_KueueNodeConnectsBeforeItsPodsAreIndexed(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a")})
+
+	next := startTestStream(t, srv, "node1", nil)
+	initial := next()
+	assert.True(t, initial.IsFullState)
+	assert.Empty(t, initial.KueueWorkloads, "the node has no indexed pods yet")
+
+	// Once its pods are indexed, the node converges to the full set.
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false)})
+	update := next()
+	assert.False(t, update.IsFullState)
+	require.Len(t, update.KueueWorkloads, 1)
+	assert.Equal(t, "job", update.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_SET, update.KueueWorkloads[0].Type)
+}
+
+func TestStreamKubeMetadata_KueuePodMoveUpdatesBothNodes(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false),
+	})
+	nextNode1 := startTestStream(t, srv, "node1", nil)
+	nextNode2 := startTestStream(t, srv, "node2", nil)
+	initial := nextNode1()
+	require.Len(t, initial.KueueWorkloads, 1)
+	assert.Empty(t, nextNode2().KueueWorkloads)
+
+	srv.processWmetaEvents([]workloadmeta.Event{testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node2", "job", false)})
+
+	removed := nextNode1()
+	assert.False(t, removed.IsFullState)
+	require.Len(t, removed.KueueWorkloads, 1)
+	assert.Equal(t, "job", removed.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_UNSET, removed.KueueWorkloads[0].Type)
+
+	added := nextNode2()
+	assert.False(t, added.IsFullState)
+	require.Len(t, added.KueueWorkloads, 1)
+	assert.Equal(t, "job", added.KueueWorkloads[0].Name)
+	assert.Equal(t, pb.KubeMetadataEventType_SET, added.KueueWorkloads[0].Type)
+}
+
+func TestKueueIdenticalWorkloadUpdateDoesNotBumpNodeState(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(nil, nil)
+	srv.kueueEnabled = true
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a"),
+		testKueuePodEvent(workloadmeta.EventTypeSet, "p1", "team-a", "node1", "job", false),
+	})
+	srv.subscribeToNamespaceEvents("node1")
+	version := srv.nodeStateVersions["node1"]
+
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-a")})
+	assert.Equal(t, version, srv.nodeStateVersions["node1"], "an identical Workload does not change the node state")
+
+	srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "job", "queue-b")})
+	assert.Greater(t, srv.nodeStateVersions["node1"], version, "a changed Workload does")
 }
 
 // TestStartAutoscalers checks that the workloadmeta subscription includes
@@ -1220,7 +1454,8 @@ func TestFullStateResponse(t *testing.T) {
 		name:               "a100",
 		nodeAffinityLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-A100-SXM4-40GB"},
 	}
-	metadata.kueueWorkloads["team-a/job-sample"] = kueueWorkloadEntry{
+	kueueWorkloads := map[string]kueueWorkloadEntry{}
+	kueueWorkloads["team-a/job-sample"] = kueueWorkloadEntry{
 		namespace:        "team-a",
 		name:             "job-sample",
 		queueName:        "gpu",
@@ -1245,7 +1480,7 @@ func TestFullStateResponse(t *testing.T) {
 		targetName:     "app-a",
 	}
 
-	resp := fullStateResponse(pods, metadata, kaiPodGroups)
+	resp := fullStateResponse(pods, metadata, nodeMetadataState{kaiPodGroups: kaiPodGroups, kueueWorkloads: kueueWorkloads})
 
 	expected := &pb.KubeMetadataStreamResponse{
 		IsFullState: true,
@@ -1311,20 +1546,19 @@ func TestFullStateResponse(t *testing.T) {
 func TestMetadataUpdatesSince(t *testing.T) {
 	srv := NewKubeMetadataStreamServer(nil, nil)
 	ch := srv.subscribeToNamespaceEvents("node1")
-	events := append(testNamespaceSetEvents(), testKueueWorkloadEvent("first", workloadmeta.EventTypeSet))
+	events := []workloadmeta.Event{testSharedMetadataEvent("first", workloadmeta.EventTypeSet)}
 	srv.processWmetaEvents(events)
 	assertNotified(t, "node1", ch)
 
 	initial, version := srv.buildMetadataSnapshotWithVersion()
 	assert.Equal(t, uint64(1), version)
-	assert.Equal(t, "first", initial.kueueWorkloads["ns1/job"].uid)
+	assert.Equal(t, "first", initial.namespaces["ns-shared"].labels["version"])
 	updates, version, ok := srv.metadataUpdatesSince(0)
 	require.True(t, ok)
 	require.Len(t, updates, 1)
 	assert.Equal(t, uint64(1), version)
 	assert.False(t, updates[0].IsFullState)
 	assert.Len(t, updates[0].NamespaceMetadata, 1)
-	require.Len(t, updates[0].KueueWorkloads, 1)
 	first := updates[0]
 
 	// Identical state neither advances the journal nor wakes subscribers.
@@ -1335,7 +1569,7 @@ func TestMetadataUpdatesSince(t *testing.T) {
 	assert.Equal(t, uint64(1), version)
 	assertNotNotified(t, "node1", ch)
 
-	srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent("second", workloadmeta.EventTypeSet)})
+	srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent("second", workloadmeta.EventTypeSet)})
 	fastUpdates, fastVersion, ok := srv.metadataUpdatesSince(version)
 	require.True(t, ok)
 	require.Len(t, fastUpdates, 1)
@@ -1343,17 +1577,17 @@ func TestMetadataUpdatesSince(t *testing.T) {
 
 	// A slow client coalesces notifications, but must still see the deletion
 	// followed by recreation. A fast client's cursor is independent.
-	srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent("second", workloadmeta.EventTypeUnset)})
-	srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent("third", workloadmeta.EventTypeSet)})
+	srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent("second", workloadmeta.EventTypeUnset)})
+	srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent("third", workloadmeta.EventTypeSet)})
 	slowUpdates, slowVersion, ok := srv.metadataUpdatesSince(version)
 	require.True(t, ok)
 	require.Len(t, slowUpdates, 3)
 	assert.Equal(t, uint64(4), slowVersion)
 	assert.Same(t, fastUpdates[0], slowUpdates[0], "clients share the same precomputed response")
-	assert.Equal(t, "second", slowUpdates[0].KueueWorkloads[0].Uid)
-	assert.Equal(t, pb.KubeMetadataEventType_UNSET, slowUpdates[1].KueueWorkloads[0].Type)
-	assert.Equal(t, "third", slowUpdates[2].KueueWorkloads[0].Uid)
-	assert.Equal(t, "first", first.KueueWorkloads[0].Uid, "published responses remain immutable")
+	assert.Equal(t, "second", slowUpdates[0].NamespaceMetadata[0].Labels["version"])
+	assert.Equal(t, pb.KubeMetadataEventType_UNSET, slowUpdates[1].NamespaceMetadata[0].Type)
+	assert.Equal(t, "third", slowUpdates[2].NamespaceMetadata[0].Labels["version"])
+	assert.Equal(t, "first", first.NamespaceMetadata[0].Labels["version"], "published responses remain immutable")
 
 	fastUpdates, fastVersion, ok = srv.metadataUpdatesSince(fastVersion)
 	require.True(t, ok)
@@ -1366,7 +1600,7 @@ func TestMetadataUpdatesSince(t *testing.T) {
 func TestMetadataUpdatesSinceHistoryOverflow(t *testing.T) {
 	srv := NewKubeMetadataStreamServer(nil, nil)
 	for i := 1; i <= metadataHistorySize; i++ {
-		srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent(strconv.Itoa(i), workloadmeta.EventTypeSet)})
+		srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent(strconv.Itoa(i), workloadmeta.EventTypeSet)})
 	}
 	updates, version, ok := srv.metadataUpdatesSince(0)
 	require.True(t, ok, "the oldest retained cursor is still valid")
@@ -1374,28 +1608,232 @@ func TestMetadataUpdatesSinceHistoryOverflow(t *testing.T) {
 	assert.Equal(t, uint64(metadataHistorySize), version)
 	first := updates[0]
 
-	srv.processWmetaEvents([]workloadmeta.Event{testKueueWorkloadEvent("latest", workloadmeta.EventTypeSet)})
+	srv.processWmetaEvents([]workloadmeta.Event{testSharedMetadataEvent("latest", workloadmeta.EventTypeSet)})
 	_, _, ok = srv.metadataUpdatesSince(0)
 	assert.False(t, ok, "an overwritten cursor must request a full state")
 	updates, version, ok = srv.metadataUpdatesSince(1)
 	require.True(t, ok)
 	require.Len(t, updates, metadataHistorySize)
 	assert.Equal(t, uint64(metadataHistorySize+1), version)
-	assert.Equal(t, "2", updates[0].KueueWorkloads[0].Uid)
-	assert.Equal(t, "latest", updates[len(updates)-1].KueueWorkloads[0].Uid)
-	assert.Equal(t, "1", first.KueueWorkloads[0].Uid, "overwriting history cannot mutate in-flight responses")
+	assert.Equal(t, "2", updates[0].NamespaceMetadata[0].Labels["version"])
+	assert.Equal(t, "latest", updates[len(updates)-1].NamespaceMetadata[0].Labels["version"])
+	assert.Equal(t, "1", first.NamespaceMetadata[0].Labels["version"], "overwriting history cannot mutate in-flight responses")
 }
 
-func testKueueWorkloadEvent(uid string, eventType workloadmeta.EventType) workloadmeta.Event {
+func TestNodeAutoscalers(t *testing.T) {
+	srv := NewKubeMetadataStreamServer(nil, nil)
+	srv.autoscalersPerNodeEnabled = true
+
+	// web runs on node1 and db on node2.
+	srv.processWmetaEvents([]workloadmeta.Event{
+		testDeploymentPodEvent(workloadmeta.EventTypeSet, "web-0", "node1", "web"),
+		testDeploymentPodEvent(workloadmeta.EventTypeSet, "db-0", "node2", "db"),
+	})
+
+	node1Ch := srv.subscribeToNamespaceEvents("node1")
+	node2Ch := srv.subscribeToNamespaceEvents("node2")
+	node1 := srv.buildNodeMetadataState("node1")
+	node2 := srv.buildNodeMetadataState("node2")
+	_, version := srv.buildMetadataSnapshotWithVersion()
+	// updates returns the autoscaler changes sent to the node since last, and
+	// moves last forward.
+	updates := func(nodeName string, last *nodeMetadataState) map[string]pb.KubeMetadataEventType {
+		t.Helper()
+		current := srv.nodeMetadataStateSince(nodeName, *last)
+		diff := current.diffResponse(*last)
+		*last = current
+		if diff == nil {
+			return nil
+		}
+		return autoscalerEvents(diff.KubernetesAutoscalers)
+	}
+
+	// my-hpa is created for web: only node1 gets it, and the shared diffs
+	// don't have it.
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: newTestAutoscaler("web")}})
+	assertNotified(t, "node1", node1Ch)
+	assertNotNotified(t, "node2", node2Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_SET},
+		updates("node1", &node1),
+	)
+	shared, _, ok := srv.metadataUpdatesSince(version)
+	require.True(t, ok)
+	assert.Empty(t, shared)
+
+	// my-hpa is set again, unchanged: node1 doesn't wake up.
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: newTestAutoscaler("web")}})
+	assertNotNotified(t, "node1", node1Ch)
+	assert.Nil(t, updates("node1", &node1))
+
+	// web-vpa also targets web, and is then deleted: node1 gets it and loses
+	// it, and keeps my-hpa.
+	webVPA := &workloadmeta.KubernetesAutoscaler{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesAutoscaler,
+			ID:   "verticalpodautoscaler/ns1/web-vpa",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:      "web-vpa",
+			Namespace: "ns1",
+		},
+		AutoscalerKind: workloadmeta.AutoscalerKindVPA,
+		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
+		TargetName:     "web",
+	}
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: webVPA}})
+	assertNotified(t, "node1", node1Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"web-vpa": pb.KubeMetadataEventType_SET},
+		updates("node1", &node1),
+	)
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeUnset, Entity: webVPA}})
+	assertNotified(t, "node1", node1Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"web-vpa": pb.KubeMetadataEventType_UNSET},
+		updates("node1", &node1),
+	)
+	assert.Equal(t, []string{"horizontalpodautoscaler/ns1/my-hpa"}, slices.Collect(maps.Keys(node1.autoscalers)))
+
+	// my-hpa is retargeted to db: node1 loses it and node2 gets it.
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: newTestAutoscaler("db")}})
+	assertNotified(t, "node1", node1Ch)
+	assertNotified(t, "node2", node2Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_UNSET},
+		updates("node1", &node1),
+	)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_SET},
+		updates("node2", &node2),
+	)
+
+	// A db pod lands on node1: node1 gets my-hpa.
+	srv.processWmetaEvents([]workloadmeta.Event{testDeploymentPodEvent(workloadmeta.EventTypeSet, "db-1", "node1", "db")})
+	assertNotified(t, "node1", node1Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_SET},
+		updates("node1", &node1),
+	)
+
+	// The db pod leaves node1: node1 loses my-hpa.
+	srv.processWmetaEvents([]workloadmeta.Event{testDeploymentPodEvent(workloadmeta.EventTypeUnset, "db-1", "node1", "db")})
+	assertNotified(t, "node1", node1Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_UNSET},
+		updates("node1", &node1),
+	)
+
+	// A pod of cache, which has no autoscaler, lands on node1: node1 wakes up
+	// but has nothing to update.
+	srv.processWmetaEvents([]workloadmeta.Event{testDeploymentPodEvent(workloadmeta.EventTypeSet, "cache-0", "node1", "cache")})
+	assertNotified(t, "node1", node1Ch)
+	assert.Nil(t, updates("node1", &node1))
+
+	// my-hpa is deleted: only node2 had it, and nothing is left in the index.
+	srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeUnset, Entity: newTestAutoscaler("db")}})
+	assertNotNotified(t, "node1", node1Ch)
+	assertNotified(t, "node2", node2Ch)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"my-hpa": pb.KubeMetadataEventType_UNSET},
+		updates("node2", &node2),
+	)
+	assert.Empty(t, srv.autoscalersByWorkload)
+}
+
+func TestStreamKubeMetadata_AutoscalersPerNode(t *testing.T) {
+	wmetaMock, store := newTestWmetaAndStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := NewKubeMetadataStreamServer(store, wmetaMock)
+	srv.autoscalersPerNodeEnabled = true
+	srv.Start(ctx)
+
+	// web-hpa targets the web deployment, and db-hpa the db deployment.
+	wmetaMock.Set(&workloadmeta.KubernetesAutoscaler{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesAutoscaler,
+			ID:   "horizontalpodautoscaler/ns1/web-hpa",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:      "web-hpa",
+			Namespace: "ns1",
+		},
+		AutoscalerKind: workloadmeta.AutoscalerKindHPA,
+		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
+		TargetName:     "web",
+	})
+	wmetaMock.Set(&workloadmeta.KubernetesAutoscaler{
+		EntityID: workloadmeta.EntityID{
+			Kind: workloadmeta.KindKubernetesAutoscaler,
+			ID:   "horizontalpodautoscaler/ns1/db-hpa",
+		},
+		EntityMeta: workloadmeta.EntityMeta{
+			Name:      "db-hpa",
+			Namespace: "ns1",
+		},
+		AutoscalerKind: workloadmeta.AutoscalerKindHPA,
+		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
+		TargetName:     "db",
+	})
+
+	// node1 connects before any pod is known: its full state has no autoscalers.
+	next := startTestStream(t, srv, "node1", nil)
+	resp := next()
+	assert.True(t, resp.IsFullState)
+	assert.Empty(t, resp.KubernetesAutoscalers)
+
+	// web runs on node1 and db on node2: node1 only gets web-hpa, in a diff.
+	wmetaMock.Notify([]workloadmeta.CollectorEvent{
+		testDeploymentPodCollectorEvent("web-0", "node1", "web"),
+		testDeploymentPodCollectorEvent("db-0", "node2", "db"),
+	})
+	resp = next()
+	assert.False(t, resp.IsFullState)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"web-hpa": pb.KubeMetadataEventType_SET},
+		autoscalerEvents(resp.KubernetesAutoscalers),
+	)
+
+	// node2 connects once the pods are known: its full state only has db-hpa.
+	resp = startTestStream(t, srv, "node2", nil)()
+	assert.True(t, resp.IsFullState)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"db-hpa": pb.KubeMetadataEventType_SET},
+		autoscalerEvents(resp.KubernetesAutoscalers),
+	)
+
+	// A db pod lands on node1: node1 gets db-hpa, in a diff.
+	wmetaMock.Notify([]workloadmeta.CollectorEvent{testDeploymentPodCollectorEvent("db-1", "node1", "db")})
+	resp = next()
+	assert.False(t, resp.IsFullState)
+	assert.Equal(
+		t,
+		map[string]pb.KubeMetadataEventType{"db-hpa": pb.KubeMetadataEventType_SET},
+		autoscalerEvents(resp.KubernetesAutoscalers),
+	)
+}
+
+// testSharedMetadataEvent returns an event for a namespace whose labels carry
+// version, to drive the shared history.
+func testSharedMetadataEvent(version string, eventType workloadmeta.EventType) workloadmeta.Event {
 	return workloadmeta.Event{
 		Type: eventType,
-		Entity: &workloadmeta.KubernetesKueueWorkload{
-			EntityID: workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesKueueWorkload, ID: "ns1/job"},
+		Entity: &workloadmeta.KubernetesMetadata{
 			EntityMeta: workloadmeta.EntityMeta{
-				Namespace: "ns1",
-				Name:      "job",
-				UID:       uid,
-				Labels:    map[string]string{"team": "example"},
+				Name:   "ns-shared",
+				Labels: map[string]string{"version": version},
 			},
 		},
 	}
@@ -1429,6 +1867,49 @@ func newTestAutoscaler(targetName string) *workloadmeta.KubernetesAutoscaler {
 		TargetKind:     workloadmeta.AutoscalerTargetDeployment,
 		TargetName:     targetName,
 	}
+}
+
+func testDeploymentPodEvent(eventType workloadmeta.EventType, uid, nodeName, deployment string) workloadmeta.Event {
+	return workloadmeta.Event{
+		Type: eventType,
+		Entity: &workloadmeta.KubernetesPod{
+			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
+			EntityMeta: workloadmeta.EntityMeta{Name: uid, Namespace: "ns1"},
+			Owners: []workloadmeta.KubernetesPodOwner{
+				{
+					Kind: kubernetes.ReplicaSetKind,
+					Name: deployment + "-6d4b5c7f9",
+				},
+			},
+			NodeName: nodeName,
+		},
+	}
+}
+
+func testDeploymentPodCollectorEvent(uid, nodeName, deployment string) workloadmeta.CollectorEvent {
+	return workloadmeta.CollectorEvent{
+		Type:   workloadmeta.EventTypeSet,
+		Source: workloadmeta.SourceKubeAPIServer,
+		Entity: &workloadmeta.KubernetesPod{
+			EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: uid},
+			EntityMeta: workloadmeta.EntityMeta{Name: uid, Namespace: "ns1"},
+			Owners: []workloadmeta.KubernetesPodOwner{
+				{
+					Kind: kubernetes.ReplicaSetKind,
+					Name: deployment + "-6d4b5c7f9",
+				},
+			},
+			NodeName: nodeName,
+		},
+	}
+}
+
+func autoscalerEvents(autoscalers []*pb.KubernetesAutoscaler) map[string]pb.KubeMetadataEventType {
+	events := make(map[string]pb.KubeMetadataEventType, len(autoscalers))
+	for _, autoscaler := range autoscalers {
+		events[autoscaler.Name] = autoscaler.Type
+	}
+	return events
 }
 
 func assertNotified(t *testing.T, name string, ch <-chan struct{}) {
@@ -1525,5 +2006,128 @@ func startTestStream(t *testing.T, srv *KubeMetadataStreamServer, nodeName strin
 			t.Fatal("timed out waiting for a stream response")
 			return nil
 		}
+	}
+}
+
+func TestStreamKueueWorkloadsScopedToNodeByPodUID(t *testing.T) {
+	for _, workloadFirst := range []bool{false, true} {
+		t.Run("workloadFirst="+strconv.FormatBool(workloadFirst), func(t *testing.T) {
+			wmeta := fxutil.Test[workloadmetamock.Mock](t, fx.Options(
+				core.MockBundle(),
+				workloadmetafxmock.MockModule(workloadmeta.NewParams()),
+			))
+			srv := NewKubeMetadataStreamServer(controllers.GetGlobalMetaBundleStore(), wmeta)
+			srv.kueueEnabled = true
+			process := func(kind workloadmeta.EventType, entity workloadmeta.Entity) {
+				t.Helper()
+				// Subscribers see the store updated before their event arrives.
+				if kind == workloadmeta.EventTypeSet {
+					wmeta.Set(entity)
+				} else {
+					wmeta.Unset(entity)
+				}
+				srv.processWmetaEvents([]workloadmeta.Event{{Type: kind, Entity: entity}})
+			}
+			pod := testKueuePodEvent(workloadmeta.EventTypeSet, "pod-uid", "team-a", "node1", "", false).Entity.(*workloadmeta.KubernetesPod)
+			pod.Labels[kubernetes.KueueManagedLabelKey] = "true"
+			workload := testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "plain-pod", "queue").Entity.(*workloadmeta.KubernetesKueueWorkload)
+			workload.Labels = map[string]string{kubernetes.KueueJobUIDLabelKey: pod.ID}
+			// An identical UID claim in another namespace must not be sent.
+			foreign := workload.DeepCopy().(*workloadmeta.KubernetesKueueWorkload)
+			foreign.ID, foreign.Name, foreign.Namespace = "team-b/foreign", "foreign", "team-b"
+			process(workloadmeta.EventTypeSet, foreign)
+
+			if workloadFirst {
+				process(workloadmeta.EventTypeSet, workload)
+			}
+			process(workloadmeta.EventTypeSet, pod)
+			next := startTestStream(t, srv, "node1", nil)
+			initial := next()
+			require.True(t, initial.IsFullState)
+			checkWorkload := func(response *pb.KubeMetadataStreamResponse, kind pb.KubeMetadataEventType) {
+				t.Helper()
+				require.Len(t, response.KueueWorkloads, 1)
+				assert.Equal(t, workload.Name, response.KueueWorkloads[0].Name)
+				assert.Equal(t, kind, response.KueueWorkloads[0].Type)
+				if kind == pb.KubeMetadataEventType_SET {
+					assert.Equal(t, pod.ID, response.KueueWorkloads[0].Labels[kubernetes.KueueJobUIDLabelKey])
+				}
+			}
+			if workloadFirst {
+				checkWorkload(initial, pb.KubeMetadataEventType_SET)
+			} else {
+				require.Empty(t, initial.KueueWorkloads)
+				process(workloadmeta.EventTypeSet, workload)
+				checkWorkload(next(), pb.KubeMetadataEventType_SET)
+			}
+			assert.Empty(t, srv.buildNodeMetadataState("unrelated-node").kueueWorkloads)
+
+			// An ambiguous UID removes the streamed Workload; deleting the
+			// duplicate restores it without another pod event.
+			duplicate := workload.DeepCopy().(*workloadmeta.KubernetesKueueWorkload)
+			duplicate.ID, duplicate.Name = "team-a/duplicate", "duplicate"
+			process(workloadmeta.EventTypeSet, duplicate)
+			checkWorkload(next(), pb.KubeMetadataEventType_UNSET)
+			process(workloadmeta.EventTypeUnset, &workloadmeta.KubernetesKueueWorkload{EntityID: duplicate.EntityID})
+			checkWorkload(next(), pb.KubeMetadataEventType_SET)
+
+			// Workload removal also accepts an ID-only event, and recreation
+			// restores routing through the UID already stored on the pod.
+			process(workloadmeta.EventTypeUnset, &workloadmeta.KubernetesKueueWorkload{EntityID: workload.EntityID})
+			checkWorkload(next(), pb.KubeMetadataEventType_UNSET)
+			assert.Empty(t, srv.kueueWorkloadIndex.nodeKeys)
+			assert.Empty(t, srv.kueueWorkloadIndex.keyNodes)
+			process(workloadmeta.EventTypeSet, workload)
+			checkWorkload(next(), pb.KubeMetadataEventType_SET)
+
+			// Moving the pod removes the old node's Workload and exposes it
+			// only to the new node. Unmanaged and recreated pods cannot claim it.
+			moved := pod.DeepCopy().(*workloadmeta.KubernetesPod)
+			moved.NodeName = "node2"
+			process(workloadmeta.EventTypeSet, moved)
+			checkWorkload(next(), pb.KubeMetadataEventType_UNSET)
+			assert.ElementsMatch(t, []string{workload.ID}, kueueWorkloadKeys(srv.buildNodeMetadataState("node2").kueueWorkloads))
+			unmanaged := moved.DeepCopy().(*workloadmeta.KubernetesPod)
+			delete(unmanaged.Labels, kubernetes.KueueManagedLabelKey)
+			process(workloadmeta.EventTypeSet, unmanaged)
+			assert.Empty(t, srv.buildNodeMetadataState("node2").kueueWorkloads)
+			process(workloadmeta.EventTypeUnset, &workloadmeta.KubernetesPod{EntityID: moved.EntityID})
+			recreated := pod.DeepCopy().(*workloadmeta.KubernetesPod)
+			recreated.ID = "new-pod-uid"
+			process(workloadmeta.EventTypeSet, recreated)
+			assert.Empty(t, srv.buildNodeMetadataState("node1").kueueWorkloads)
+			assert.Empty(t, srv.pods)
+			assert.Empty(t, srv.kueueWorkloadIndex.nodeKeys)
+			assert.Empty(t, srv.kueueWorkloadIndex.keyNodes)
+		})
+	}
+}
+
+func TestKueueWorkloadsScopedToNodeByExplicitReferences(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		labels      map[string]string
+		annotations map[string]string
+	}{
+		{name: "admission annotation", annotations: map[string]string{kubernetes.KueueWorkloadAnnotationKey: "workload"}},
+		{name: "prebuilt label", labels: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "workload"}},
+		{name: "prebuilt annotation", annotations: map[string]string{kubernetes.KueuePrebuiltWorkloadNameKey: "workload"}},
+		{name: "pod-group label", labels: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "workload"}},
+		{name: "pod-group annotation", annotations: map[string]string{kubernetes.KueuePodGroupNameLabelKey: "workload"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := NewKubeMetadataStreamServer(nil, nil)
+			srv.kueueEnabled = true
+			// Index an explicit name even before the Workload is collected.
+			pod := &workloadmeta.KubernetesPod{
+				EntityID:   workloadmeta.EntityID{Kind: workloadmeta.KindKubernetesPod, ID: "pod"},
+				EntityMeta: workloadmeta.EntityMeta{Namespace: "team-a", Labels: tt.labels, Annotations: tt.annotations},
+				NodeName:   "node1",
+			}
+			srv.processWmetaEvents([]workloadmeta.Event{{Type: workloadmeta.EventTypeSet, Entity: pod}})
+			srv.processWmetaEvents([]workloadmeta.Event{testNamedKueueWorkloadEvent(workloadmeta.EventTypeSet, "team-a", "workload", "queue")})
+			assert.ElementsMatch(t, []string{"team-a/workload"}, kueueWorkloadKeys(srv.buildNodeMetadataState("node1").kueueWorkloads))
+			assert.Empty(t, srv.buildNodeMetadataState("node2").kueueWorkloads)
+		})
 	}
 }

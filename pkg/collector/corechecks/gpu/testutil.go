@@ -62,6 +62,11 @@ func GetEmittedGPUMetrics(mockSender *mocksender.MockSender) map[string][]gpuspe
 			metricType = "gauge"
 		case "CountWithTimestamp":
 			metricType = "counter"
+		case "Gauge":
+			// Host-level metrics without a timestamp, such as GPUDirect Storage.
+			metricType = "gauge"
+		case "MonotonicCount":
+			metricType = "count"
 		case "HistogramBucket":
 			metricType = "histogram"
 		default:
@@ -159,7 +164,7 @@ func SetupWorkloadmetaGPUs(t *testing.T, wmetaMock workloadmetamock.Mock, fakeTa
 	wmetaGpus := wmetaMock.ListGPUs()
 
 	if validateDeviceCount {
-		if mode == gpuspec.DeviceModeMIG {
+		if mode == gpuspec.DeviceModeMIG || mode == gpuspec.DeviceModeMIGParent {
 			require.Len(t, wmetaGpus, 2, "expected 2 GPUs in MIG mode (parent + child)")
 		} else {
 			require.Len(t, wmetaGpus, 1, "expected 1 GPU in non-MIG mode")

@@ -17,14 +17,18 @@ import (
 )
 
 var mainProbes = []probes.ProbeFuncName{
+	probes.NetDevQueueTPBTF, // CO-RE only
 	probes.NetDevQueueTracepoint,
 	probes.DevQueueXmitNitKprobe, // kprobe fallback for net_dev_queue on kernels < 4.15
 	probes.ProtocolClassifierEntrySocketFilter,
 	probes.ProtocolClassifierTLSClientSocketFilter,
 	probes.ProtocolClassifierTLSServerSocketFilter,
+	probes.ProtocolClassifierTLSHelloContinuationSocketFilter,
+	probes.ProtocolClassifierTLSServerHelloContinuationSocketFilter,
 	probes.ProtocolClassifierQueuesSocketFilter,
 	probes.ProtocolClassifierDBsSocketFilter,
 	probes.ProtocolClassifierGRPCSocketFilter,
+	probes.ProtocolClassifierQUICSocketFilter,
 	probes.TCPSendMsg,
 	probes.TCPSendMsgReturn,
 	probes.TCPSendPage,
@@ -35,6 +39,7 @@ var mainProbes = []probes.ProbeFuncName{
 	probes.TCPReadSockReturn,
 	probes.TCPClose,
 	probes.TCPDone,
+	probes.TCPDisconnect,
 	probes.TCPCloseCleanProtocolsReturn,
 	probes.TCPConnect,
 	probes.TCPFinishConnect,
@@ -82,6 +87,7 @@ func initManager(mgr *ddebpf.Manager, runtimeTracer bool) error {
 		{Name: probes.SSLCertsI2DX509ArgsMap},
 		{Name: probes.SSLHandshakeStateMap},
 		{Name: probes.SSLCertInfoMap},
+		{Name: probes.SSLCertScratchMap},
 	}
 
 	var funcNameToProbe = func(funcName probes.ProbeFuncName) *manager.Probe {

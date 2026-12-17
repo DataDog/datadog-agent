@@ -54,11 +54,8 @@ func (n *NoopHealthPlatform) GetIssue(_ string) *healthplatformpayload.Issue {
 }
 
 // ResolveIssue does nothing when the health platform is disabled.
-func (n *NoopHealthPlatform) ResolveIssue(_ string) {
-}
-
-// ResolveAllIssues does nothing when the health platform is disabled.
-func (n *NoopHealthPlatform) ResolveAllIssues() {
+func (n *NoopHealthPlatform) ResolveIssue(_ string) error {
+	return nil
 }
 
 // GetActiveIssueIDsByIssueName returns nil when the health platform is disabled.
