@@ -319,6 +319,9 @@ class InventoryTest(unittest.TestCase):
 class SuspectConjunctionTest(unittest.TestCase):
     def test_suspect(self):
         self.assertTrue(inventory.is_suspect_conjunction("MIT AND GPL-2.0-only"))
+        self.assertTrue(inventory.is_suspect_conjunction("(MIT AND GPL-2.0-only)"))
+        self.assertTrue(inventory.is_suspect_conjunction("((MIT AND GPL-2.0-only))"))
+        self.assertTrue(inventory.is_suspect_conjunction("BSD-3-Clause AND (MIT AND GPL-2.0-only)"))
         self.assertTrue(inventory.is_suspect_conjunction("(MIT OR Apache-2.0) AND LGPL-2.1-or-later"))
         # GPL is only one choice of its part, so nothing forces it.
         self.assertFalse(inventory.is_suspect_conjunction("(MIT OR GPL-2.0-or-later) AND BSD-3-Clause"))

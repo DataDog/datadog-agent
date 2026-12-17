@@ -241,8 +241,17 @@ def conjuncts(expr):
 
     '(MIT OR GPL-2.0-only) AND BSD-3-Clause' -> [['MIT', 'GPL-2.0-only'], ['BSD-3-Clause']].
     """
+    return [expression_ids(" ".join(p)) for p in _and_parts(re.findall(r"\(|\)|[^\s()]+", expr))]
+
+
+def _and_parts(tokens):
+    """Split tokens on top-level AND, unwrapping parentheses around a whole part first.
+
+    '(MIT AND GPL-2.0-only)' splits like 'MIT AND GPL-2.0-only'.
+    """
+    while tokens and tokens[0] == "(" and _closing(tokens, 0) == len(tokens) - 1:
+        tokens = tokens[1:-1]
     parts, depth, start = [], 0, 0
-    tokens = re.findall(r"\(|\)|[^\s()]+", expr)
     for i, tok in enumerate(tokens):
         if tok == "(":
             depth += 1
@@ -252,7 +261,22 @@ def conjuncts(expr):
             parts.append(tokens[start:i])
             start = i + 1
     parts.append(tokens[start:])
-    return [expression_ids(" ".join(p)) for p in parts if p]
+    parts = [p for p in parts if p]
+    if len(parts) == 1:
+        return parts
+    return [q for p in parts for q in _and_parts(p)]
+
+
+def _closing(tokens, open_at):
+    depth = 0
+    for i in range(open_at, len(tokens)):
+        if tokens[i] == "(":
+            depth += 1
+        elif tokens[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
 
 
 def _granted(norm, start):

@@ -160,6 +160,8 @@ class ConjunctionTest(unittest.TestCase):
             licenses.conjuncts("(MIT OR GPL-2.0-only) AND BSD-3-Clause"), [["MIT", "GPL-2.0-only"], ["BSD-3-Clause"]]
         )
         self.assertEqual(licenses.conjuncts("MIT"), [["MIT"]])
+        self.assertEqual(licenses.conjuncts("(MIT AND GPL-2.0-only)"), [["MIT"], ["GPL-2.0-only"]])
+        self.assertEqual(licenses.conjuncts("(MIT OR GPL-2.0-only)"), [["MIT", "GPL-2.0-only"]])
 
     def test_scan_file(self):
         path = os.path.join(tempfile.mkdtemp(), "a.c")
