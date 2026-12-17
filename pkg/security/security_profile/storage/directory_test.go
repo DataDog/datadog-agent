@@ -336,12 +336,12 @@ func TestDirectoryDeletedTelemetry(t *testing.T) {
 	}
 
 	recorder := &countRecorder{counts: map[string]int64{}}
-	d.SendDeletedTelemetry(recorder)
+	d.SendDeletedTelemetry(recorder, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
 	assert.Equal(t, map[string]int64{
-		metrics.MetricActivityDumpLocalStorageDeleted + "|profile_image_name:image1,profile_image_tag:tag1,reason:max_profiles": 1,
+		metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted + "|profile_image_name:image1,profile_image_tag:tag1,reason:max_profiles": 1,
 	}, recorder.counts)
 
 	recorder.counts = map[string]int64{}
-	d.SendDeletedTelemetry(recorder)
+	d.SendDeletedTelemetry(recorder, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
 	assert.Empty(t, recorder.counts, "a deletion is sent once")
 }
