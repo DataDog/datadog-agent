@@ -120,7 +120,7 @@ func AllProbes(fentry bool, cgroup2MountPoint string) []*manager.Probe {
 	allProbes = append(allProbes, getBindProbes(fentry)...)
 	allProbes = append(allProbes, getAcceptProbes()...)
 	allProbes = append(allProbes, getConnectProbes(fentry)...)
-	allProbes = append(allProbes, getSyscallMonitorProbes()...)
+	allProbes = append(allProbes, getSyscallMonitorProbes(fentry)...)
 	allProbes = append(allProbes, getChdirProbes(fentry)...)
 	allProbes = append(allProbes, GetOnDemandProbes()...)
 	allProbes = append(allProbes, GetPerfEventProbes()...)

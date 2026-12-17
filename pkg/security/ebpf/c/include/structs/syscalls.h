@@ -30,6 +30,13 @@ struct syscall_usage_t {
 
 _Static_assert(sizeof(struct syscall_usage_t) == 264, "syscall_usage_t must stay 264 bytes");
 
+// seccomp_filter_syscall_t is the syscall checked by the seccomp filters of a thread, from the entry to
+// the return of __seccomp_filter, on kernels without fexit
+struct seccomp_filter_syscall_t {
+    u32 tid;
+    u32 syscall_id;
+};
+
 struct syscall_monitor_entry_t {
     char syscalls[SYSCALL_ENCODING_TABLE_SIZE];
     u64 last_sent;
