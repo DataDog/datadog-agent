@@ -266,9 +266,16 @@ func runFakeDataPlane() int {
 	signal.Notify(sigs, syscall.SIGINT)
 
 	if mode == modeIgnoreStopSignal {
-		// Deliberately never returns: the component must escalate to a kill.
-		time.Sleep(2 * time.Minute)
-		return 0
+		// Swallows every stop signal, so the component must escalate to a kill. The timer only
+		// bounds how long the stand-in can outlive a test that failed to kill it.
+		giveUp := time.After(2 * time.Minute)
+		for {
+			select {
+			case <-sigs:
+			case <-giveUp:
+				return 0
+			}
+		}
 	}
 
 	<-sigs
