@@ -529,6 +529,14 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 		assert.Equal(t, uint32(16384), cfg.CertCollectionMaxTrackedCerts)
 	})
 
+	t.Run("unset, scaled past the cap for explicit values", func(t *testing.T) {
+		mockSystemProbe := mock.NewSystemProbe(t)
+		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 4194304)
+		cfg := New()
+
+		assert.Equal(t, uint32(131072), cfg.CertCollectionMaxTrackedCerts)
+	})
+
 	t.Run("set below max_tracked_connections/32", func(t *testing.T) {
 		mockSystemProbe := mock.NewSystemProbe(t)
 		mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", 524288)

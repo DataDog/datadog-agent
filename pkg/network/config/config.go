@@ -470,9 +470,10 @@ func New() *Config {
 	}
 
 	// the cert map used to be sized from max_tracked_connections, so keep that size when it's larger
-	// and the cert setting is left unset
+	// and the cert setting is left unset. The cap only bounds explicit values, so an upgrade never
+	// shrinks the map.
 	if !cfg.IsConfigured(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")) {
-		c.CertCollectionMaxTrackedCerts = min(max(c.CertCollectionMaxTrackedCerts, c.MaxTrackedConnections/32), maxCertCollectionMaxTrackedCerts)
+		c.CertCollectionMaxTrackedCerts = max(c.CertCollectionMaxTrackedCerts, c.MaxTrackedConnections/32)
 	}
 
 	return c
@@ -513,9 +514,10 @@ func (c *Config) FailedConnectionsSupported() bool {
 
 const (
 	defaultCertCollectionMaxTrackedCerts = 4096
-	// each tracked cert preallocates about 1.6 KB of kernel memory: its cert item, two handshake
-	// states, and two last-seen entries. This caps that at about 100 MB, which matters because the
-	// maps load with the tracer, so failing to create them stops it.
+	// each tracked cert preallocates about 1.6 KB of kernel memory, counting each map entry's
+	// header: its cert item, two handshake states, and two last-seen entries. This caps an explicit
+	// value at about 100 MB, which matters because the maps load with the tracer, so failing to
+	// create them stops it.
 	maxCertCollectionMaxTrackedCerts = 1 << 16
 )
 
