@@ -113,7 +113,7 @@ func TestRestrictedServiceOperations(t *testing.T) {
 			fs := &builtins.FlagSet{}
 			handler := makeFlags(fs)
 			require.NoError(t, fs.Parse(tc.args))
-			result := handler(context.Background(), call, fs.Args())
+			result := handler(t.Context(), call, fs.Args())
 			require.Equal(t, tc.wantCode, result.Code, stderr.String())
 			require.Equal(t, tc.wantCalls, fake.calls)
 			require.Equal(t, tc.wantNoWait, fake.noWait)
@@ -144,7 +144,7 @@ func TestStartModeNames(t *testing.T) {
 			fs := &builtins.FlagSet{}
 			handler := makeFlags(fs)
 			require.NoError(t, fs.Parse([]string{"config", "Svc", "start=", arg}))
-			result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
+			result := handler(t.Context(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
 			require.Zero(t, result.Code, stderr.String())
 			require.Equal(t, want, fake.mode)
 		})
@@ -157,7 +157,7 @@ func runText(t *testing.T, fake *fakeServices, remediation bool, args ...string)
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse(args))
-	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: remediation}, fs.Args())
+	result := handler(t.Context(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: remediation}, fs.Args())
 	require.Zero(t, result.Code, stderr.String())
 	require.Empty(t, stderr.String())
 	return out.String()
@@ -275,7 +275,7 @@ func TestStatusFailureAfterMutationIsWarning(t *testing.T) {
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc"}))
 	fake := &fakeServices{status: &builtins.WindowsServiceStatus{Name: "Other"}}
-	result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
+	result := handler(t.Context(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: fake, RemediationMode: true}, fs.Args())
 	require.Zero(t, result.Code)
 	require.Contains(t, stderr.String(), "stop completed, but its status could not be read")
 	require.Empty(t, out.String())
@@ -286,7 +286,7 @@ func TestHelpDescribesCommand(t *testing.T) {
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"--help"}))
-	require.Zero(t, handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr}, fs.Args()).Code)
+	require.Zero(t, handler(t.Context(), &builtins.CallContext{Stdout: &out, Stderr: &stderr}, fs.Args()).Code)
 	require.Contains(t, out.String(), "Usage: sc ")
 	require.Contains(t, out.String(), "Inspect and manage local Windows services and drivers")
 	require.Empty(t, stderr.String())
@@ -298,7 +298,7 @@ func TestJSONInspection(t *testing.T) {
 		fs := &builtins.FlagSet{}
 		handler := makeFlags(fs)
 		require.NoError(t, fs.Parse(args))
-		result := handler(context.Background(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: &fakeServices{}}, fs.Args())
+		result := handler(t.Context(), &builtins.CallContext{Stdout: &out, Stderr: &stderr, WindowsSCM: &fakeServices{}}, fs.Args())
 		require.Zero(t, result.Code, stderr.String())
 		var payload map[string]any
 		require.NoError(t, json.Unmarshal(out.Bytes(), &payload))
@@ -318,7 +318,7 @@ func TestTargetOnlyRefusesRelatedServiceBeforeEffects(t *testing.T) {
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc", "--target-only"}))
-	require.Equal(t, uint8(1), handler(context.Background(), call, fs.Args()).Code)
+	require.Equal(t, uint8(1), handler(t.Context(), call, fs.Args()).Code)
 	require.Equal(t, []string{"plan"}, fake.calls)
 	require.Contains(t, stderr.String(), "--target-only refuses")
 }
@@ -330,7 +330,7 @@ func TestPlanRejectsWrongActionBeforeEffects(t *testing.T) {
 	fs := &builtins.FlagSet{}
 	handler := makeFlags(fs)
 	require.NoError(t, fs.Parse([]string{"stop", "Svc"}))
-	require.Equal(t, uint8(1), handler(context.Background(), call, fs.Args()).Code)
+	require.Equal(t, uint8(1), handler(t.Context(), call, fs.Args()).Code)
 	require.Equal(t, []string{"plan"}, fake.calls)
 }
 
