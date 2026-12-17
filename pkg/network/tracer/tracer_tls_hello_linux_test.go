@@ -199,12 +199,13 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			return portOf(t, addr)
 		}
 	}
-	// afterHandshake sends a TLS 1.3 ServerHello with an X25519 key share and then each of payloads, each in its own
-	// segment, on one connection. Once the server has read them all, so the socket filter has seen them, it checks that
-	// the connection's TLS tags entry still holds the handshake's version, cipher suite and key exchange group. The connection's reported tags
-	// keep the first value of each field whatever later hellos do, so only this entry tells whether a later hello
-	// replaced them.
-	afterHandshake := func(payloads ...[]byte) func(t *testing.T) uint16 {
+	// afterHandshakeOutcome sends a TLS 1.3 ServerHello with an X25519 key share and then each of payloads, each in its
+	// own segment, on one connection. Once the server has read them all, so the socket filter has seen them, it checks
+	// that the connection's TLS tags entry still holds the handshake's version, cipher suite and key exchange group. The
+	// connection's reported tags keep the first value of each field whatever later hellos do, so only this entry tells
+	// whether a later hello replaced them. If outcome is set, it is the only hello outcome counter that grows after the
+	// first ServerHello, which also counts as parsed.
+	afterHandshakeOutcome := func(outcome *tlsTelemetryCounter, payloads ...[]byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
 			baseline := serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)), serverKeyShare(tls.X25519, 32))
 			recs := []tlsTestRecord{{data: baseline}}
@@ -218,11 +219,24 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			require.NoError(t, err)
 			defer tracertestutil.GracefulCloseTCP(conn)
 			tracertestutil.SetTestDeadline(conn)
-			require.NoError(t, runExchangeSide(conn, recs, false))
+			// The server acknowledges each record once read, so the socket filter has seen the first ServerHello.
+			require.NoError(t, runExchangeSide(conn, recs[:1], false))
+			before := readTracerTelemetry(t, tr)
+			require.NoError(t, runExchangeSide(conn, recs[1:], false))
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):
 				require.FailNow(t, "the server didn't read every payload")
+			}
+			after := readTracerTelemetry(t, tr)
+			if outcome != nil {
+				for _, counter := range []tlsTelemetryCounter{helloParsedCounter, helloTruncatedCounter, helloExtLimitCounter, helloMalformedCounter} {
+					if counter.name == outcome.name {
+						require.Greater(t, counter.get(after), counter.get(before), "the later hello didn't count as %s", counter.name)
+					} else {
+						require.Equal(t, counter.get(before), counter.get(after), "the later hello counted as %s", counter.name)
+					}
+				}
 			}
 
 			tagsMap, err := tr.GetMap(probes.EnhancedTLSTagsMap)
@@ -235,6 +249,9 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			require.Equal(t, uint16(tls.X25519), view.Info.Key_exchange_group)
 			return portOf(t, addr)
 		}
+	}
+	afterHandshake := func(payloads ...[]byte) func(t *testing.T) uint16 {
+		return afterHandshakeOutcome(nil, payloads...)
 	}
 	rawClientHello := func(payload []byte) func(t *testing.T) uint16 {
 		return func(t *testing.T) uint16 {
@@ -860,6 +877,16 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
+			// As in the next case, with the retransmit merged with the next segment, so the copy starts before where the
+			// parse has reached and ends past it, inside the supported_versions header: the hello still continues.
+			name: "ServerHello-First-Segment-Retransmitted-With-Next-Segment",
+			run: func(t *testing.T) uint16 {
+				return retransmittedServerHelloSegments(t, tr, tls13ServerHello, tls13ServerHelloExtensionsLength, tls13ServerHelloExtensionsLength+4)
+			},
+			validate: expectTLS([]string{tls13CipherTag}, nil, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter},
+		},
+		{
 			// The server retransmits the first segment after the parse moved past it (simulated by moving the pending
 			// hello's expected sequence number forward). The retransmit must leave the pending hello as it was, including
 			// that it publishes, instead of restarting it as a later ServerHello of the handshake.
@@ -892,7 +919,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// A later ServerHello that continues in the next segment, with a different group, publishes nothing from
 			// either segment.
 			name:     "Continued-ServerHello-After-Handshake",
-			run:      afterHandshake(p256ServerHello[:p256Split], p256ServerHello[p256Split:]),
+			run:      afterHandshakeOutcome(&helloParsedCounter, p256ServerHello[:p256Split], p256ServerHello[p256Split:]),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
@@ -900,7 +927,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			// The same with the group read in the second segment, and the parse giving up after
 			// TLS_HELLO_MAX_CONTINUATION_SEGMENTS segments: the carried group isn't published either.
 			name: "Continued-ServerHello-After-Handshake-Over-Too-Many-Segments",
-			run: afterHandshake(p256ServerHello[:p256KeyShareStart], p256ServerHello[p256KeyShareStart:p256Split],
+			run: afterHandshakeOutcome(&helloTruncatedCounter, p256ServerHello[:p256KeyShareStart], p256ServerHello[p256KeyShareStart:p256Split],
 				p256ServerHello[p256Split:p256Split+12], p256ServerHello[p256Split+12:p256Split+32], p256ServerHello[p256Split+32:]),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloTruncatedCounter},
@@ -3242,6 +3269,13 @@ func rawServerHelloContinuationAfterOtherHandshake(t *testing.T, tr *Tracer, hel
 // had parsed one, and sends hello[:split] again, as the server's retransmit of the first segment would arrive then. The
 // pending hello must be left as it was, still publishing. It returns the server's port.
 func retransmittedServerHelloFirstSegment(t *testing.T, tr *Tracer, hello []byte, split int) uint16 {
+	return retransmittedServerHelloSegments(t, tr, hello, split, split)
+}
+
+// retransmittedServerHelloSegments is retransmittedServerHelloFirstSegment with a copy of hello[:copyEnd], which ends
+// past the moved expected sequence number if copyEnd > split+1, as a retransmit merged with the next segment would. That
+// copy must replace the pending hello, still publishing.
+func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, split, copyEnd int) uint16 {
 	// tls_hello_continuation_t: expected_seq at 0, and resume (at 8) has publish at 23
 	const (
 		continuationSize  = 36
@@ -3265,19 +3299,24 @@ func retransmittedServerHelloFirstSegment(t *testing.T, tr *Tracer, hello []byte
 		require.NoError(ct, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])))
 	}, 3*time.Second, 100*time.Millisecond, "the ServerHello doesn't continue")
 	require.Equal(t, uint8(1), pending[publishOffset], "the first ServerHello of the handshake doesn't publish")
-	moved := binary.NativeEndian.Uint32(pending[expectedSeqOffset:]) + uint32(split) + 1
+	copyStart := binary.NativeEndian.Uint32(pending[expectedSeqOffset:])
+	moved := copyStart + uint32(split) + 1
 	binary.NativeEndian.PutUint32(pending[expectedSeqOffset:], moved)
 	require.NoError(t, continuationMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])))
 
 	before := readTracerTelemetry(t, tr)
-	_, err = conn.Write(hello[:split])
+	_, err = conn.Write(hello[:copyEnd])
 	require.NoError(t, err)
 	// Each view of the copy, on loopback, is parsed as a hello that continues.
 	require.EventuallyWithT(t, func(ct *assert.CollectT) {
 		require.GreaterOrEqual(ct, readTracerTelemetry(t, tr).Tls_hello_continued, before.Tls_hello_continued+2)
 	}, 3*time.Second, 100*time.Millisecond, "the copy of the first segment wasn't parsed")
 	require.NoError(t, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])))
-	require.Equal(t, moved, binary.NativeEndian.Uint32(pending[expectedSeqOffset:]), "the copy replaced the pending hello")
+	if copyEnd > split+1 {
+		require.Equal(t, copyStart+uint32(copyEnd), binary.NativeEndian.Uint32(pending[expectedSeqOffset:]), "the copy didn't replace the pending hello")
+	} else {
+		require.Equal(t, moved, binary.NativeEndian.Uint32(pending[expectedSeqOffset:]), "the copy replaced the pending hello")
+	}
 	require.Equal(t, uint8(1), pending[publishOffset], "the copy made the pending hello a later ServerHello")
 	return portOf(t, addr)
 }
