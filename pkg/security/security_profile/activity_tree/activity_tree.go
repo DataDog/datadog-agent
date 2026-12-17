@@ -981,7 +981,7 @@ func (at *ActivityTree) insertBranch(parent ProcessNodeParent, branchToInsert []
 	i := len(branchToInsert) - 1
 
 	for i >= 0 {
-		matchingNode, branchIncrement, newNodeFromRebase = at.findBranch(parent, branchToInsert[:i+1], dryRun, generationType, r)
+		matchingNode, branchIncrement, newNodeFromRebase = at.findBranch(parent, branchToInsert[:i+1], imageTagID, timestamp, dryRun, generationType, r)
 		if newNodeFromRebase {
 			newNode = true
 			if dryRun {
@@ -1063,8 +1063,9 @@ func (at *ActivityTree) forgetEvictedProcessNodes() {
 }
 
 // findBranch looks for the provided branch in the list of children. Returns the node that matches the
-// first node of the branch and true if a new entry was inserted.
-func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
+// first node of the branch and true if a new entry was inserted. The nodes a rebase inserts are seen for imageTagID
+// at timestamp, as the rest of the branch.
+func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, dryRun bool, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) (*ProcessNode, int, bool) {
 	for i, branchCursor := range slices.Backward(branch) {
 		// look for branchCursor in the children
 		matchingNode, treeNodeToRebaseIndex := at.findProcessCacheEntryInTree(*parent.GetChildren(), branchCursor, nil)
@@ -1088,7 +1089,7 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 			//   parent -> treeNodeToRebase -> [...] -> matchingNode
 			// here is what we want:
 			//   parent -> { result of branch[i+1:].insert(treeNodeToRebase) } -> matchingNode
-			at.rebaseTree(parent, treeNodeToRebaseIndex, parent, branch[i:], generationType, resolvers)
+			at.rebaseTree(parent, treeNodeToRebaseIndex, parent, branch[i:], imageTagID, timestamp, generationType, resolvers)
 
 			return matchingNode, len(branch) - i, true
 		}
@@ -1116,7 +1117,7 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 				//   parent of parent -> treeNodeToRebase -> [...] -> matchingNode
 				// here is what we want:
 				//   parent -> { result of branch[i+1:].insert(treeNodeToRebase) } -> matchingNode
-				at.rebaseTree(parent.GetParent(), treeNodeToRebaseIndex, parent, branch[i:], generationType, resolvers)
+				at.rebaseTree(parent.GetParent(), treeNodeToRebaseIndex, parent, branch[i:], imageTagID, timestamp, generationType, resolvers)
 
 				return matchingNode, len(branch) - i, i < len(branch)-1
 			}
@@ -1139,8 +1140,9 @@ func (at *ActivityTree) findBranch(parent ProcessNodeParent, branch []*model.Pro
 
 // rebaseTree rebases the node identified by "nodeIndexToRebase" in the input "tree" onto a newly created branch made of
 // "branchToInsert" and appended to "treeToRebaseOnto". New nodes will be tagged with the input "generationType".
-// This function returns the top level node, owner of the newly inserted branch that lead to the rebased node
-func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase int, newParent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) *ProcessNode {
+// This function returns the top level node, owner of the newly inserted branch that lead to the rebased node. The
+// nodes of the branch inserted on top of a merged node are seen for imageTagID at timestamp.
+func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase int, newParent ProcessNodeParent, branchToInsert []*model.ProcessCacheEntry, imageTagID uint64, timestamp time.Time, generationType NodeGenerationType, resolvers *resolvers.EBPFResolvers) *ProcessNode {
 	childToRebase := (*parent.GetChildren())[childIndexToRebase]
 	if ProcessNodeParent(childToRebase) == newParent {
 		// rebasing a node below itself would make a cycle: keep the tree as it is
@@ -1156,9 +1158,9 @@ func (at *ActivityTree) rebaseTree(parent ProcessNodeParent, childIndexToRebase 
 			if childToRebase.Matches(&topLevelNode.Process, at.differentiateArgs, true) {
 				// ChildNodeToRebase and topLevelNode match and need to be merged, rebase the one in the profile, and insert
 				// the remaining nodes of the branch on top of it
-				newRebasedChild := at.rebaseTree(parent, childIndexToRebase, newParent, nil, generationType, resolvers)
+				newRebasedChild := at.rebaseTree(parent, childIndexToRebase, newParent, nil, imageTagID, timestamp, generationType, resolvers)
 				at.cacheProcessNode(topLevelNode, newRebasedChild)
-				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], 0, time.Time{}, generationType, false, resolvers)
+				output, _, _ := at.insertBranch(newRebasedChild, branchToInsert[:len(branchToInsert)-1], imageTagID, timestamp, generationType, false, resolvers)
 
 				if output == nil {
 					return newRebasedChild
