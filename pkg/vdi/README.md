@@ -117,3 +117,52 @@ To inspect installed counter instances from PowerShell on the session host:
 Get-Counter -ListSet 'RemoteFX*', 'User Input Delay*', 'Terminal Services*' |
     Select-Object CounterSetName, PathsWithInstances
 ```
+
+## WorkSpaces Personal session enrichment
+
+[WINA-3061](https://datadoghq.atlassian.net/browse/WINA-3061) replaces the privileged
+collector from [#55010](https://github.com/DataDog/datadog-agent/pull/55010) on
+top of the shared Windows session inventory and service startup path from
+[#60717](https://github.com/DataDog/datadog-agent/pull/60717).
+
+On a WorkSpaces Personal host, install the matching Agent and system-probe
+builds. Configure `provider: aws_workspaces` and `aws_workspaces.product: personal`
+in the check. Enable both settings in `datadog.yaml`.
+
+```yaml
+vdi:
+  enabled: true
+  dcv_enrichment_enabled: true
+```
+
+The check still collects DCV performance counters through Windows PDH. The
+separate, read-only WorkSpaces endpoint in system-probe runs the installed
+Amazon DCV CLI for inventory. It accepts no executable path or command
+arguments. The runner uses the documented `NICE\DCV\Server\bin\dcv.exe` path
+under the Windows Program Files known folder. It checks ownership and write
+permissions along the install path and throughout the CLI directory, rejects
+reparse points and nonlocal drives, and uses a Windows system directory as
+the working directory with a fixed environment. The two allowed commands
+are `list-sessions` and `list-connections <session-id> --json`. Collection is
+serialized and rate limited, with a five-second command budget and one MiB
+of stdout per invocation. CLI stderr is discarded.
+
+For a single DCV console session, the shared WTS collector must confirm
+the same Windows session ID, user and logon time before and after DCV
+collection. Session and imaging metrics can then carry the Windows user.
+Connection and channel metrics use the authenticated user for the exact
+DCV connection. Aggregate counters retain host scope. Failed, stale, or
+partial snapshots suppress enrichment and coverage gauges while PDH metrics
+continue. `collect_user_tags: false` suppresses both user tags.
+
+On the reference WorkSpace, verify the installed CLI path, Amazon publisher,
+and permissions. Run under the installed system-probe service and record
+where the process loads DLLs and reads configuration. Confirm those paths
+are administrator-controlled. Check the scheduled Agent's session and
+connection tags across reconnect and logoff, and verify failure and recovery
+while base counters are available. Initial support covers the documented
+install location on WorkSpaces Personal and relies on an administrator-managed,
+patched Amazon DCV installation.
+
+- [Amazon DCV command line and default Windows installation path](https://docs.aws.amazon.com/dcv/latest/adminguide/managing-sessions-cli.html)
+- [Microsoft DLL search guidance](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security)

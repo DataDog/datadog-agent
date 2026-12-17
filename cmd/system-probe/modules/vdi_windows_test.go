@@ -8,12 +8,16 @@
 package modules
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/DataDog/datadog-agent/pkg/system-probe/api/module"
 	"github.com/DataDog/datadog-agent/pkg/vdi/model"
 )
 
@@ -49,4 +53,45 @@ func TestVDIInventoryReportsWTSFailure(t *testing.T) {
 	require.Equal(t, "WTS unavailable", result.Windows.Error)
 	require.Equal(t, model.StatusError, result.Providers[model.ProviderAzureVirtualDesktop].Status)
 	require.Empty(t, result.Providers[model.ProviderAzureVirtualDesktop].Sessions)
+}
+
+type countingDCVRunner struct{ calls int }
+
+func (r *countingDCVRunner) Run(context.Context, ...string) ([]byte, error) {
+	r.calls++
+	return nil, nil
+}
+
+func TestVDIDCVEndpointRequiresOptIn(t *testing.T) {
+	m := newVDIModule(func() ([]model.WindowsSession, error) { return nil, nil })
+	mux := http.NewServeMux()
+	require.NoError(t, m.Register(module.NewRouter("vdi", mux)))
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
+	require.Equal(t, http.StatusNotFound, response.Code)
+}
+
+func TestVDIDCVEndpointIsSeparateAndRateLimited(t *testing.T) {
+	m := newVDIModule(func() ([]model.WindowsSession, error) { return nil, nil })
+	runner := &countingDCVRunner{}
+	m.dcv = runner
+	mux := http.NewServeMux()
+	require.NoError(t, m.Register(module.NewRouter("vdi", mux)))
+
+	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/vdi/check", nil))
+	require.Zero(t, runner.calls)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/vdi"+model.DCVInventoryEndpoint, nil))
+	require.Equal(t, http.StatusMethodNotAllowed, response.Code)
+	require.Zero(t, runner.calls)
+
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, 1, runner.calls)
+
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
+	require.Equal(t, http.StatusTooManyRequests, response.Code)
+	require.Equal(t, 1, runner.calls)
 }

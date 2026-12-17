@@ -54,3 +54,37 @@ func TestTotalHasNoIdentityTags(t *testing.T) {
 		"workspaces_product:personal",
 	}, tags)
 }
+
+func TestDCVEnrichmentUsesExactSessionAndConnection(t *testing.T) {
+	check := testCheck()
+	enrichment := &dcvEnrichment{
+		session:     &model.Session{ID: "console:1", User: "desktop-user"},
+		connections: map[string]model.DesktopConnection{"7": {ConnectionID: "7", AuthenticatedUser: "dcv-user", Transport: "quic"}},
+		observed:    make(map[string]bool),
+	}
+
+	tags := func(object, instance string) []string {
+		return check.enrichedDCVTags(object, instance, check.tagsForInstance(object, instance), enrichment)
+	}
+	connection := tags("DCV Server Connections", "console:1:7")
+	require.Contains(t, connection, "vdi_user:dcv-user")
+	require.Contains(t, connection, "dcv_transport:quic")
+	channel := tags("DCV Server Channels", "console:1:7:client:8:video")
+	require.Contains(t, channel, "dcv_connection_id:7")
+	require.Contains(t, channel, "dcv_channel:client:8:video")
+	require.Contains(t, channel, "vdi_user:dcv-user")
+	require.NotContains(t, tags("DCV Server Connections", "other:1:7"), "vdi_user:dcv-user")
+	require.NotContains(t, tags("DCV Server Connections", "_Total"), "vdi_user:dcv-user")
+	require.Equal(t, map[string]bool{"console:1:7": true, "other:1:7": false}, enrichment.observed)
+
+	imaging := tags("DCV Server Imaging", "console:1:nvenc")
+	require.Contains(t, imaging, "dcv_session_id:console:1")
+	require.Contains(t, imaging, "dcv_encoder:nvenc")
+	require.Contains(t, imaging, "vdi_session_user:desktop-user")
+	require.NotContains(t, imaging, "vdi_user:dcv-user")
+
+	disabled := false
+	check.config.CollectUserTags = &disabled
+	require.NotContains(t, tags("DCV Server Connections", "console:1:7"), "vdi_user:dcv-user")
+	require.NotContains(t, tags("DCV Server Sessions", "console:1"), "vdi_session_user:desktop-user")
+}

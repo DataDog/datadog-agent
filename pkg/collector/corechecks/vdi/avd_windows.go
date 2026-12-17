@@ -91,16 +91,22 @@ type inventoryClient interface {
 	Get() (model.InventoryResponse, error)
 }
 
-type systemProbeInventoryClient struct{ client *sysprobeclient.CheckClient }
+type systemProbeInventoryClient struct {
+	client   *sysprobeclient.CheckClient
+	endpoint string
+}
 
-func newSystemProbeInventoryClient() *systemProbeInventoryClient {
-	return &systemProbeInventoryClient{client: sysprobeclient.GetCheckClient(
-		sysprobeclient.WithSocketPath(pkgconfigsetup.SystemProbe().GetString("system_probe_config.sysprobe_socket")),
-	)}
+func newSystemProbeInventoryClient(endpoint string) *systemProbeInventoryClient {
+	return &systemProbeInventoryClient{
+		endpoint: endpoint,
+		client: sysprobeclient.GetCheckClient(
+			sysprobeclient.WithSocketPath(pkgconfigsetup.SystemProbe().GetString("system_probe_config.sysprobe_socket")),
+		),
+	}
 }
 
 func (c *systemProbeInventoryClient) Get() (model.InventoryResponse, error) {
-	return sysprobeclient.GetCheck[model.InventoryResponse](c.client, sysconfig.VDIModule)
+	return sysprobeclient.GetEndpoint[model.InventoryResponse](c.client, c.endpoint, sysconfig.VDIModule)
 }
 
 func (c *checkImpl) collectUserTags() bool {
