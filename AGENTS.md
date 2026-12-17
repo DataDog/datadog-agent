@@ -259,7 +259,6 @@ Go build tags control feature inclusion, some examples are:
 Bazel/Gazelle build-tag handling is documented in `bazel/AGENTS.md` ("Go build tags and flavors").
 
 ## Important Files
-- `.agents/skills/investigating-smp-jobs/SKILL.md` - Start here for SMP or Agent performance questions. It links to the experiment writing and execution skills.
 - `datadog.yaml` - Main agent configuration
 - `modules.yml` - Go module definitions
 - `release.json` - Release version information
