@@ -115,9 +115,6 @@
   Quota Enforcement
   =================
     Last update: {{ .LastSync }}
-    {{- if .HostTags }}
-    Host tags for logs from {{ if .Hostname }}{{ .Hostname }}{{ else }}this host{{ end }}: {{ .HostTags }}
-    {{- end }}
   {{- range .Configs }}
 
     - {{ .Path }}
@@ -133,9 +130,6 @@
         State: {{ .State }}
         Error: {{ .Error }}
         {{- else }}
-        {{- if .HostTags }}
-        From host tags: {{ .HostTags }}
-        {{- end }}
         State: {{ .State }}  Expires: {{ .ExpiresAt }}
         Dropped: {{ .DroppedEvents }} events, {{ .DroppedBytes }} bytes{{ if .LastDrop }} (last {{ .LastDrop }}){{ end }}
         {{- end }}

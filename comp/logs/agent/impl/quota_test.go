@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,24 +24,31 @@ import (
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
 	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
-	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
-	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/logs/sources"
 	logsStatus "github.com/DataDog/datadog-agent/pkg/logs/status"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
+// fakeHostTags stands in for the host tag cache; storing nil makes it miss.
+type fakeHostTags struct{ tags atomic.Pointer[[]string] }
+
+func (f *fakeHostTags) set(tags ...string) { f.tags.Store(&tags) }
+
+func (f *fakeHostTags) get() ([]string, bool) {
+	if p := f.tags.Load(); p != nil {
+		return *p, true
+	}
+	return nil, false
+}
+
 // newTestQuotaManager must be called inside synctest.Test so cleanup can drain the clocks in virtual time.
-func newTestQuotaManager(t *testing.T) *quotaManager {
+func newTestQuotaManager(t *testing.T) (*quotaManager, *fakeHostTags) {
 	t.Helper()
 	hostname, _ := hostnamemock.NewMock("my-host")
-	// sampleHostTags reads env, tags and extra_tags, so the test runner's values must not leak into them.
-	for _, name := range []string{"DD_ENV", "DD_TAGS", "DD_EXTRA_TAGS"} {
-		t.Setenv(name, "")
-	}
-	cfg := configmock.New(t)
-	m := &quotaManager{log: logmock.New(t), cfg: cfg, hostname: hostname, enforcer: quota.NewEnforcer(), stopCh: make(chan struct{})}
+	tags := &fakeHostTags{}
+	tags.set()
+	m := &quotaManager{log: logmock.New(t), hostname: hostname, enforcer: quota.NewEnforcer(), hostTags: tags.get, stopCh: make(chan struct{})}
 	t.Cleanup(func() {
 		require.NoError(t, m.stop(context.Background()))
 		m.enforcer.Update(nil)
@@ -48,7 +56,7 @@ func newTestQuotaManager(t *testing.T) *quotaManager {
 		<-time.After(2 * time.Minute)
 		synctest.Wait()
 	})
-	return m
+	return m, tags
 }
 
 func quotaConfig(scope string) map[string]state.RawConfig {
@@ -60,7 +68,7 @@ func noopApply(string, state.ApplyStatus) {}
 
 func TestQuotaRCApplyState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
+		m, _ := newTestQuotaManager(t)
 		got := map[string]state.ApplyStatus{}
 		updates := quotaConfig("team:a")
 		updates["datadog/2/AGENT_QUOTAS_LOGS/q2/config"] = state.RawConfig{Config: []byte(`{"hello":"world"}`)}
@@ -72,45 +80,47 @@ func TestQuotaRCApplyState(t *testing.T) {
 	})
 }
 
-func TestQuotaHostTagsFromConfig(t *testing.T) {
-	for _, c := range []struct {
-		name, yaml, ddTags string
-		want               []string
-		scope              string
-		drop               bool
-	}{
-		{"DD_TAGS overrides tags", "tags: [team:yaml]\nextra_tags: [extra:x]\nenv: Prod\n", "team:env-var",
-			[]string{"env:Prod", "extra:x", "team:env-var"}, "extra:x", true},
-		{"env included", "env: prod\ntags: [team:0]\n", "", []string{"env:prod", "team:0"}, "env:prod", true},
-		{"split separator", "tags: ['team:a,b', plain]\nenv: 'prod|qa'\ntag_value_split_separator: {team: ',', env: '|'}\n", "",
-			[]string{"env:prod", "env:qa", "plain", "team:a", "team:b"}, "team:b", true},
-		{"missing split value", "tags: ['team:a,b']\ntag_value_split_separator: {team: ','}\n", "",
-			[]string{"team:a", "team:b"}, "team:a AND team:c", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				m := newTestQuotaManager(t)
-				t.Setenv("DD_TAGS", c.ddTags)
-				m.cfg = configmock.NewFromYAML(t, c.yaml)
-				m.onRCUpdate(quotaConfig(c.scope), noopApply)
+func TestQuotaHostTagsFromCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, tags := newTestQuotaManager(t)
+		tags.set("kube_cluster_name:a", "env:prod")
+		m.onRCUpdate(quotaConfig("kube_cluster_name:a AND env:prod"), noopApply)
 
-				hostname, tags := m.enforcer.HostTags()
-				assert.Equal(t, "my-host", hostname)
-				assert.Equal(t, c.want, tags)
-				assert.Equal(t, c.drop, m.enforcer.Check(newLocalMsg()))
-			})
-		})
-	}
+		hostname, got := m.enforcer.HostTags()
+		assert.Equal(t, "my-host", hostname)
+		assert.Equal(t, []string{"env:prod", "kube_cluster_name:a"}, got)
+		assert.True(t, m.enforcer.Check(newLocalMsg()))
+	})
+}
+
+func TestQuotaHostTagsUncachedWaitForPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, tags := newTestQuotaManager(t)
+		tags.tags.Store(nil)
+		m.onRCUpdate(quotaConfig("env:prod"), noopApply)
+		assert.False(t, m.enforcer.Check(newLocalMsg()), "no host tags before they are collected")
+		synctest.Wait()
+
+		tags.set("env:prod")
+		<-time.After(hostTagsPollEvery)
+		synctest.Wait()
+		assert.True(t, m.enforcer.Check(newLocalMsg()), "the next poll picks them up")
+
+		tags.tags.Store(nil)
+		<-time.After(hostTagsPollEvery)
+		synctest.Wait()
+		assert.True(t, m.enforcer.Check(newLocalMsg()), "a miss keeps the last host tags")
+	})
 }
 
 func TestQuotaHostTagsRefreshedBeforeRCUpdate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
-		m.cfg.(model.Config).SetInTest("tags", []string{"team:a"})
+		m, tags := newTestQuotaManager(t)
+		tags.set("team:a")
 		m.onRCUpdate(quotaConfig(`team:a`), noopApply)
 		assert.True(t, m.enforcer.Check(newLocalMsg()))
 
-		m.cfg.(model.Config).SetInTest("tags", []string{"team:b"})
+		tags.set("team:b")
 		m.onRCUpdate(quotaConfig(`team:b`), noopApply)
 		assert.True(t, m.enforcer.Check(newLocalMsg()), "new quotas use the tags sampled with them")
 	})
@@ -118,18 +128,17 @@ func TestQuotaHostTagsRefreshedBeforeRCUpdate(t *testing.T) {
 
 func TestQuotaHostTagsPolled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
-		cfg := m.cfg.(model.Config)
+		m, tags := newTestQuotaManager(t)
 		m.onRCUpdate(quotaConfig(`team:a`), noopApply)
 		require.False(t, m.enforcer.Check(newLocalMsg()))
 		synctest.Wait()
 
-		cfg.SetInTest("tags", []string{"team:a"})
+		tags.set("team:a")
 		<-time.After(hostTagsPollEvery)
 		synctest.Wait()
 		assert.True(t, m.enforcer.Check(newLocalMsg()))
 
-		cfg.SetInTest("tags", []string{})
+		tags.set()
 		<-time.After(hostTagsPollEvery)
 		synctest.Wait()
 		assert.False(t, m.enforcer.Check(newLocalMsg()))
@@ -143,21 +152,21 @@ func TestQuotaHostTagsPolled(t *testing.T) {
 
 func TestQuotaStopEndsPolling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
+		m, _ := newTestQuotaManager(t)
 		require.NoError(t, m.stop(context.Background()))
 		m.onRCUpdate(quotaConfig(`team:a`), noopApply)
 		m.mu.Lock()
 		assert.False(t, m.polling, "an update after stop doesn't poll")
 		m.mu.Unlock()
 
-		m = newTestQuotaManager(t)
+		m, tags := newTestQuotaManager(t)
 		m.onRCUpdate(quotaConfig(`team:a`), noopApply)
 		synctest.Wait()
 
 		require.NoError(t, m.stop(context.Background()))
 		require.NoError(t, m.stop(context.Background()))
 
-		m.cfg.(model.Config).SetInTest("tags", []string{"team:a"})
+		tags.set("team:a")
 		<-time.After(5 * hostTagsPollEvery)
 		synctest.Wait()
 		assert.False(t, m.enforcer.Check(newLocalMsg()), "no refresh after stop")
@@ -166,8 +175,7 @@ func TestQuotaStopEndsPolling(t *testing.T) {
 
 func TestQuotaConcurrentPollAndRCUpdate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
-		cfg := m.cfg.(model.Config)
+		m, tags := newTestQuotaManager(t)
 		m.onRCUpdate(quotaConfig(`team:x`), noopApply)
 		var wg sync.WaitGroup
 		wg.Add(1)
@@ -178,7 +186,7 @@ func TestQuotaConcurrentPollAndRCUpdate(t *testing.T) {
 			}
 		}()
 		for i := range 100 {
-			cfg.SetInTest("tags", []string{fmt.Sprintf("team:%d", i)})
+			tags.set(fmt.Sprintf("team:%d", i))
 			m.onRCUpdate(quotaConfig(`team:x`), noopApply)
 			_, tags := m.enforcer.HostTags()
 			require.Equal(t, []string{fmt.Sprintf("team:%d", i)}, tags)
@@ -196,7 +204,7 @@ func (f fakeHostname) Get(ctx context.Context) (string, error) { return f.get(ct
 
 func TestQuotaHostnameErrorKeepsLastHostname(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
+		m, _ := newTestQuotaManager(t)
 		var fail bool
 		m.hostname = fakeHostname{get: func(context.Context) (string, error) {
 			if fail {
@@ -215,7 +223,7 @@ func TestQuotaHostnameErrorKeepsLastHostname(t *testing.T) {
 
 func TestQuotaHostnameLookupBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newTestQuotaManager(t)
+		m, _ := newTestQuotaManager(t)
 		m.hostname = fakeHostname{get: func(ctx context.Context) (string, error) {
 			_, ok := ctx.Deadline()
 			assert.True(t, ok, "hostname lookup has a deadline")
@@ -249,8 +257,9 @@ func TestQuotaStatusText(t *testing.T) {
 
 		var b bytes.Buffer
 		require.NoError(t, StatusProvider{}.Text(false, &b))
-		assert.Contains(t, b.String(), "Host tags for logs from web-1: env:prod,team:payments")
-		assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        From host tags: env:prod\n")
+		assert.NotContains(t, b.String(), "Host tags")
+		assert.NotContains(t, b.String(), "From host tags")
+		assert.Contains(t, b.String(), "ID: q0\n        Scope: env:prod AND service:checkout\n        State: enforcing")
 		assert.Contains(t, b.String(), "ID: q1\n        Scope: team:a AND team:b\n        State: enforcing")
 		assert.Contains(t, b.String(), "ID: q2\n        Scope: team:c OR\n        State: rejected\n        Error: quotas[2]: \"team:c OR\": unsupported_operator")
 		t.Log(b.String())

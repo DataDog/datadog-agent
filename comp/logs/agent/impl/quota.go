@@ -7,17 +7,16 @@ package agentimpl
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/DataDog/datadog-agent/comp/core/hostname"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	"github.com/DataDog/datadog-agent/comp/logs-library/quota"
+	"github.com/DataDog/datadog-agent/comp/metadata/host/impl/hosttags"
 	rctypes "github.com/DataDog/datadog-agent/comp/remote-config/rcclient/types"
-	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/config/remote/data"
-	configUtils "github.com/DataDog/datadog-agent/pkg/config/utils"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
 )
 
@@ -30,13 +29,14 @@ const (
 
 type quotaManager struct {
 	log      log.Component
-	cfg      model.Reader
 	hostname hostname.Component
 	enforcer *quota.Enforcer
+	hostTags func() ([]string, bool)
 
 	// refreshMu serializes host tag refreshes so an older sample never lands last.
 	refreshMu    sync.Mutex
 	lastHostname string
+	lastTags     []string
 
 	mu      sync.Mutex
 	polling bool
@@ -44,16 +44,23 @@ type quotaManager struct {
 	stopCh  chan struct{}
 }
 
-func newQuotaManager(logger log.Component, cfg model.Reader, hostnameComp hostname.Component) *quotaManager {
-	m := &quotaManager{
+func newQuotaManager(logger log.Component, hostnameComp hostname.Component) *quotaManager {
+	return &quotaManager{
 		log:      logger,
-		cfg:      cfg,
 		hostname: hostnameComp,
 		enforcer: quota.Default(),
+		hostTags: cachedHostTags,
 		stopCh:   make(chan struct{}),
 	}
-	m.refreshHostTags()
-	return m
+}
+
+// cachedHostTags returns the host tags last collected for host metadata or Remote Config, without collecting them.
+func cachedHostTags() ([]string, bool) {
+	t, ok := hosttags.GetCached(false)
+	if !ok {
+		return nil, false
+	}
+	return slices.Concat(t.System, t.GoogleCloudPlatform), true
 }
 
 func (m *quotaManager) refreshHostTags() {
@@ -62,14 +69,14 @@ func (m *quotaManager) refreshHostTags() {
 	m.enforcer.SetHostTags(m.sampleHostTags())
 }
 
-// sampleHostTags returns the locally configured host tags and hostname, keeping the last hostname if lookup fails.
+// sampleHostTags returns the cached host tags and the hostname, keeping the last of either while it is unavailable.
 // m.refreshMu must be held.
 func (m *quotaManager) sampleHostTags() ([]string, string) {
-	tags := configUtils.GetConfiguredTags(m.cfg, false)
-	if env := m.cfg.GetString("env"); env != "" {
-		tags = append(tags, "env:"+env)
+	if tags, ok := m.hostTags(); ok {
+		m.lastTags = tags
+	} else {
+		m.log.Debugf("Logs quota enforcement: host tags not collected yet, keeping the last ones")
 	}
-	tags = splitTagValues(tags, m.cfg.GetStringMapString("tag_value_split_separator"))
 	ctx, cancel := context.WithTimeout(context.Background(), hostnameTimeout)
 	defer cancel()
 	if name, err := m.hostname.Get(ctx); err == nil {
@@ -77,27 +84,7 @@ func (m *quotaManager) sampleHostTags() ([]string, string) {
 	} else {
 		m.log.Debugf("Logs quota enforcement: hostname lookup failed, keeping %q: %v", m.lastHostname, err)
 	}
-	return tags, m.lastHostname
-}
-
-// splitTagValues splits tag values by tag_value_split_separator, as host metadata does.
-func splitTagValues(tags []string, splits map[string]string) []string {
-	if len(splits) == 0 {
-		return tags
-	}
-	out := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		name, value, ok := strings.Cut(tag, ":")
-		sep, split := splits[name]
-		if !ok || !split {
-			out = append(out, tag)
-			continue
-		}
-		for elt := range strings.SplitSeq(value, sep) {
-			out = append(out, name+":"+elt)
-		}
-	}
-	return out
+	return m.lastTags, m.lastHostname
 }
 
 func (m *quotaManager) startPolling() {
