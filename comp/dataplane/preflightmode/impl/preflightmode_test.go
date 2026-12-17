@@ -359,6 +359,9 @@ func newHarness(t *testing.T, mode string, tweak func(pkgconfigmodel.Config)) *h
 	// The real window is 90s; every lifecycle test would pay that in wall clock.
 	setPreflightModeDuration(t, cfg, 3*time.Second)
 	cfg.Set("run_path", shortTempDir(t), pkgconfigmodel.SourceAgentRuntime)
+	// No fallback by default, so a test that breaks run_path sees that failure rather than a run
+	// in the host's real temporary directory. The fallback tests set their own.
+	useFallbackWorkDirParents(t)
 	cfg.Set("api_key", "0123456789abcdef0123456789abcdef", pkgconfigmodel.SourceFile)
 	cfg.Set(DataPlaneStopTimeout, 2, pkgconfigmodel.SourceAgentRuntime)
 	if tweak != nil {
@@ -964,7 +967,8 @@ func TestPreflightModeReportsUnusableBinary(t *testing.T) {
 
 // TestPreflightModeUnbindableSocketPath covers a run_path long enough that the socket cannot be
 // bound. Without the up-front check this surfaces from ADP as a bare "invalid argument",
-// which is not diagnosable from telemetry alone.
+// which is not diagnosable from telemetry alone. The harness configures no fallback, so the
+// failure is reported; TestPrepareWorkDirFallsBackFromALongSocketPath covers the fallback.
 func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 	base := shortTempDir(t)
 	// Nest until run_path alone is past the limit.
@@ -982,7 +986,9 @@ func TestPreflightModeUnbindableSocketPath(t *testing.T) {
 }
 
 // TestPreflightModeUncreatableWorkDir covers a run_path the Agent cannot create the working
-// directory under, as on a read-only filesystem, and checks the error class is reported.
+// directory under for a reason other than a read-only filesystem or denied access, with no
+// fallback, and checks the error class is reported. Those two reasons are a skip instead; see
+// TestPreflightModeSkippedWithoutWritableDirectory.
 func TestPreflightModeUncreatableWorkDir(t *testing.T) {
 	// A regular file where run_path should be a directory: creating anything under it fails
 	// with ENOTDIR whatever user the test runs as, which a read-only mode would not.
