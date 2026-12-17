@@ -91,8 +91,8 @@ static __always_inline void exit_state_machine(const char *probe) {
     void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
     if (ssl_ctx_mapval) {
         void *ssl_ctx = *ssl_ctx_mapval;
+        // the peer hook adds SSL_publish_cert_side(ssl_ctx, CERT_SIDE_PEER) here
         SSL_publish_cert_side(ssl_ctx, CERT_SIDE_LOCAL);
-        SSL_publish_cert_side(ssl_ctx, CERT_SIDE_PEER);
     }
     bpf_map_delete_elem(&ssl_certs_statem_args, &pid_tgid);
 }

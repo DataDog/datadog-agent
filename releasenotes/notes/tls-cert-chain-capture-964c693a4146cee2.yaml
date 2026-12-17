@@ -17,10 +17,14 @@ enhancements:
     setting. When it is unset, the map is the larger of 4096 and
     ``system_probe_config.max_tracked_connections`` divided by 32, the previous
     size, so it never shrinks on upgrade. A set value is capped at the larger of
-    65536 and that previous size. Each tracked connection takes 8 more bytes of kernel
-    memory, for a slot reserved for the certificate the process receives, which
-    nothing fills yet.
+    65536 and that previous size.
 upgrade:
+  - |
+    Each connection tracked by Cloud Network Monitoring takes 8 more bytes of
+    kernel memory (about 512 KB at the default
+    ``system_probe_config.max_tracked_connections``), whether or not TLS
+    certificate collection is enabled. The bytes hold a slot reserved for the
+    certificate the process receives, which nothing fills yet.
   - |
     With TLS certificate collection enabled in Cloud Network Monitoring, its
     kernel maps grow from about 1.2 MB to about 6.7 MB at the default settings,

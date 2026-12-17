@@ -296,7 +296,7 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 	}, func(now int64, key netebpf.SSLHandshakeKey, val netebpf.SSLHandshakeState) bool {
 		passNow = now
 		if handshakeStateExpired(now, val, handshakeStateTTL) {
-			expired = append(expired, expiredHandshakeState{key: key, state: val})
+			expired = append(expired, expiredHandshakeState{key: key, version: versionOf(val)})
 		}
 		return false
 	})
@@ -304,9 +304,27 @@ func (p *SSLCertsProgram) setupHandshakeStateMapCleaner(cfg *config.Config) erro
 	return nil
 }
 
+// expiredHandshakeState is a state the cleaner saw expire, keeping only what tells whether it
+// changed since, so a pass doesn't buffer whole states
 type expiredHandshakeState struct {
-	key   netebpf.SSLHandshakeKey
-	state netebpf.SSLHandshakeState
+	key     netebpf.SSLHandshakeKey
+	version handshakeStateVersion
+}
+
+// handshakeStateVersion holds the fields that change whenever the uprobes change a state: they
+// refresh the timestamp on every change, and a new flight at the same key has a new one too
+type handshakeStateVersion struct {
+	timestamp, id       uint64
+	reported, published uint8
+}
+
+func versionOf(state netebpf.SSLHandshakeState) handshakeStateVersion {
+	return handshakeStateVersion{
+		timestamp: state.Item.Timestamp,
+		id:        state.Id,
+		reported:  state.Reported,
+		published: state.Published,
+	}
 }
 
 // stateMap is the part of *ebpf.Map that cleaning a handshake state uses
@@ -315,19 +333,12 @@ type stateMap interface {
 	Delete(key any) error
 }
 
-// sameHandshakeState reports whether cur is still the state the cleaner saw: the uprobes refresh
-// the timestamp on every change, and a new flight at the same key has a new one too
-func sameHandshakeState(cur, seen netebpf.SSLHandshakeState) bool {
-	return cur.Item.Timestamp == seen.Item.Timestamp && cur.Id == seen.Id &&
-		cur.Reported == seen.Reported && cur.Published == seen.Published
-}
-
 // cleanExpiredHandshakeState publishes and deletes an expired handshake state, unless the uprobes
 // changed or removed it since the cleaner saw it. The check and the delete aren't atomic, so a
 // change between them is still lost, but no longer one made at any point in the pass.
 func cleanExpiredHandshakeState(now int64, e expiredHandshakeState, states stateMap, certInfoMap, lastSeenMap mapUpdater) {
 	var cur netebpf.SSLHandshakeState
-	if err := states.Lookup(&e.key, &cur); err != nil || !sameHandshakeState(cur, e.state) {
+	if err := states.Lookup(&e.key, &cur); err != nil || versionOf(cur) != e.version {
 		return
 	}
 	if err := publishExpiredHandshakeState(now, &cur, certInfoMap, lastSeenMap); err != nil {

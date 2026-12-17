@@ -238,7 +238,7 @@ func TestCleanExpiredHandshakeState(t *testing.T) {
 				states[key] = *cur
 			}
 			certInfo, lastSeen := &countingUpdater{}, &countingUpdater{}
-			cleanExpiredHandshakeState(100, expiredHandshakeState{key: key, state: seen}, states, certInfo, lastSeen)
+			cleanExpiredHandshakeState(100, expiredHandshakeState{key: key, version: versionOf(seen)}, states, certInfo, lastSeen)
 
 			_, kept := states[key]
 			if tt.wantCleaned {
@@ -334,4 +334,23 @@ func TestSnapshotLastSeen(t *testing.T) {
 
 	errIter := errors.New("iteration failed")
 	assert.ErrorIs(t, snapshotLastSeen(&fakeLastSeenIterator{keys: []uint64{3}, values: []uint64{30}, err: errIter}, snapshot), errIter)
+}
+
+func TestHandshakeStateVersion(t *testing.T) {
+	var seen netebpf.SSLHandshakeState
+	seen.Id, seen.Item.Timestamp = 7, 1
+	same := seen
+	same.Item.Chain_depth = 2 // a field the cleaner doesn't compare
+	assert.Equal(t, versionOf(seen), versionOf(same))
+
+	for name, change := range map[string]func(*netebpf.SSLHandshakeState){
+		"timestamp": func(s *netebpf.SSLHandshakeState) { s.Item.Timestamp = 2 },
+		"id":        func(s *netebpf.SSLHandshakeState) { s.Id = 8 },
+		"reported":  func(s *netebpf.SSLHandshakeState) { s.Reported = 1 },
+		"published": func(s *netebpf.SSLHandshakeState) { s.Published = 1 },
+	} {
+		cur := seen
+		change(&cur)
+		assert.NotEqual(t, versionOf(seen), versionOf(cur), name)
+	}
 }

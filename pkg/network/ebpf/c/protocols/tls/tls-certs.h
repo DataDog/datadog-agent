@@ -75,8 +75,9 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats, __u32 conn_p
     }
     void *ssl_ctx = *ssl_ctx_mapval;
 
+    // nothing captures peer certificates yet, so the peer side's lookup would always miss; the
+    // peer hook adds SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_PEER) here
     SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_LOCAL);
-    SSL_report_cert_side(stats, ssl_ctx, CERT_SIDE_PEER);
 }
 
 
