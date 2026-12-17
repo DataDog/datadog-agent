@@ -248,13 +248,14 @@ func TestDCVAttributionIsNeutral(t *testing.T) {
 			require.Equal(t, &lifecycleevents.User{Name: logon.Account.Name, Domain: logon.Account.Domain, Verified: true}, session.User)
 			state := tracker.state
 			legacy, err := json.Marshal(struct {
-				Incarnation string              `json:"incarnation"`
-				BootTimes   []int64             `json:"boot_times"`
-				LastRecord  uint64              `json:"last_record"`
-				Open        map[uint32]lifetime `json:"open"`
-				Closed      map[uint32]lifetime `json:"closed"`
-				Seen        []string            `json:"seen"`
-			}{state.Incarnation, state.BootTimes, state.LastRecord, state.Open, state.Closed, state.Seen})
+				Incarnation    string              `json:"incarnation"`
+				BootTimes      []int64             `json:"boot_times"`
+				LastRecord     uint64              `json:"last_record"`
+				LastRecordTime int64               `json:"last_record_time,omitempty"`
+				Open           map[uint32]lifetime `json:"open"`
+				Closed         map[uint32]lifetime `json:"closed"`
+				Seen           []string            `json:"seen"`
+			}{state.Incarnation, state.BootTimes, state.LastRecord, state.LastRecordTime, state.Open, state.Closed, state.Seen})
 			require.NoError(t, err)
 			cached := snapshot(t, tracker)
 			require.Equal(t, string(legacy), cached)
