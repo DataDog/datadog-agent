@@ -213,7 +213,7 @@ func NewComponent(reqs Requires) (Provides, error) {
 	}
 
 	enabled, shadow := consumerModes(reqs.Params.CLIConfigPath)
-	if !enabled {
+	if !enabled || reqs.Params.ShadowOnly {
 		if !shadow {
 			return Provides{Comp: noopConsumer{}}, nil
 		}
