@@ -20,7 +20,7 @@ openssl x509 -req -in ecdsa-leaf.csr -CA ecdsa-ca.crt -CAkey ecdsa-ca.key -sha38
 cat ecdsa-leaf.crt ecdsa-ca.crt > ecdsa-chain.crt
 rm ecdsa-ca.key ecdsa-ca.crt ecdsa-leaf.csr ecdsa-leaf.ext ecdsa-leaf.crt
 
-# issue <name> <subject> <keyopts> <issuer name or "self"> <digest options> <serial> <extensions>
+# issue <name> <subject> <keyopts> <issuer name or "self"> <digest options> <serial> <extensions> [days]
 # writes <name>.crt and <name>.key, signed by <issuer>.crt/<issuer>.key
 issue() {
   printf "%b" "$7" > "$1.ext"
@@ -32,7 +32,7 @@ issue() {
     signer="-CA $4.crt -CAkey $4.key"
   fi
   # shellcheck disable=SC2086
-  openssl x509 -req -in "$1.csr" $signer $5 -days 3650 -set_serial "$6" -extfile "$1.ext" -out "$1.crt"
+  openssl x509 -req -in "$1.csr" $signer $5 -days "${8:-3650}" -set_serial "$6" -extfile "$1.ext" -out "$1.crt"
   rm "$1.csr" "$1.ext"
 }
 CA_EXT="basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
@@ -79,23 +79,30 @@ mv noaki-leaf.key noaki-chain.key
 cat noaki-leaf.crt noaki-int.crt noaki-root.crt > noaki-chain.crt
 rm noaki-root.* noaki-int.* noaki-leaf.crt
 
-# leaf, an intermediate the parser rejects (its notAfter is a GeneralizedTime), and a root
-issue gtint-root "/CN=Example GenTime Int Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1101 "$CA_EXT"
-issue gtint-int "/CN=Example GenTime Int" "ec -pkeyopt ec_paramgen_curve:P-256" gtint-root \
-  "-sha384 -not_after 20510101000000Z" 0x1102 "$CA_EXT"
-issue gtint-leaf "/CN=gtint.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" gtint-int -sha256 0x1103 "$(leaf_ext gtint.example.com)"
-mv gtint-leaf.key gentime-int-chain.key
-cat gtint-leaf.crt gtint-int.crt gtint-root.crt > gentime-int-chain.crt
-rm gtint-root.* gtint-int.* gtint-leaf.crt
+# leaf, an intermediate the parser rejects (its serial is 21 octets, past RFC 5280's 20), and a root
+LONG_SERIAL=0x0102030405060708090a0b0c0d0e0f1011121314
+issue lsint-root "/CN=Example Long Serial Int Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1101 "$CA_EXT"
+issue lsint-int "/CN=Example Long Serial Int" "ec -pkeyopt ec_paramgen_curve:P-256" lsint-root -sha384 "${LONG_SERIAL}15" "$CA_EXT"
+issue lsint-leaf "/CN=lsint.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" lsint-int -sha256 0x1103 "$(leaf_ext lsint.example.com)"
+mv lsint-leaf.key longserial-int-chain.key
+cat lsint-leaf.crt lsint-int.crt lsint-root.crt > longserial-int-chain.crt
+rm lsint-root.* lsint-int.* lsint-leaf.crt
 
-# a leaf the parser rejects, then its intermediate and root
-issue gtleaf-root "/CN=Example GenTime Leaf Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1201 "$CA_EXT"
-issue gtleaf-int "/CN=Example GenTime Leaf Int" "ec -pkeyopt ec_paramgen_curve:P-256" gtleaf-root -sha384 0x1202 "$CA_EXT"
-issue gtleaf-leaf "/CN=gtleaf.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" gtleaf-int \
-  "-sha256 -not_after 20510101000000Z" 0x1203 "$(leaf_ext gtleaf.example.com)"
-mv gtleaf-leaf.key gentime-leaf-chain.key
-cat gtleaf-leaf.crt gtleaf-int.crt gtleaf-root.crt > gentime-leaf-chain.crt
-rm gtleaf-root.* gtleaf-int.* gtleaf-leaf.crt
+# a leaf the parser rejects (its serial is 21 octets), then its intermediate and root
+issue lsleaf-root "/CN=Example Long Serial Leaf Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1201 "$CA_EXT"
+issue lsleaf-int "/CN=Example Long Serial Leaf Int" "ec -pkeyopt ec_paramgen_curve:P-256" lsleaf-root -sha384 0x1202 "$CA_EXT"
+issue lsleaf-leaf "/CN=lsleaf.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" lsleaf-int -sha256 "${LONG_SERIAL}16" "$(leaf_ext lsleaf.example.com)"
+mv lsleaf-leaf.key longserial-leaf-chain.key
+cat lsleaf-leaf.crt lsleaf-int.crt lsleaf-root.crt > longserial-leaf-chain.crt
+rm lsleaf-root.* lsleaf-int.* lsleaf-leaf.crt
+
+# leaf, intermediate, and root valid past 2049, so their notAfter is a GeneralizedTime
+issue gt-root "/CN=Example GenTime Root" "ec -pkeyopt ec_paramgen_curve:P-384" self -sha384 0x1501 "$CA_EXT" 10000
+issue gt-int "/CN=Example GenTime Int" "ec -pkeyopt ec_paramgen_curve:P-256" gt-root -sha384 0x1502 "$CA_EXT" 10000
+issue gt-leaf "/CN=gentime.example.com" "ec -pkeyopt ec_paramgen_curve:P-256" gt-int -sha256 0x1503 "$(leaf_ext gentime.example.com)" 10000
+mv gt-leaf.key gentime-chain.key
+cat gt-leaf.crt gt-int.crt gt-root.crt > gentime-chain.crt
+rm gt-root.* gt-int.* gt-leaf.crt
 
 # two leaves, both CA:FALSE, then their intermediate: the second leaf is sent in the first one's
 # chain, so it is reported as a chain entry, not as the leaf
@@ -126,15 +133,15 @@ rm chain-*.crt chain-*.key
 rm noroot-root.* noroot-int*.* noroot-leaf.crt long-root.* long-int*.* long-leaf.crt
 
 # certificates the server serializes after its own: late-v1.der is the v1 certificate of the
-# parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-gentime.der
-# has a GeneralizedTime notAfter, which the parser rejects, late-again-leaf.der is the leaf of
+# parser tests (pkg/network/ebpf/c/protocols/tls/tls-certs-tests/v1.der), late-longserial.der
+# has a 21-octet serial, which the parser rejects, late-again-leaf.der is the leaf of
 # again-chain.crt, and late-chain-leaf.der and late-chain-int.der are the second leaf and the
 # intermediate of two-leaf-chain.crt, which no case uses as its server's leaf, and late-p256.der is
 # the P-256 certificate of the parser tests, which no other case uses
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout late.key -subj "/CN=late.example" -out late.csr
 printf "subjectKeyIdentifier=none\nauthorityKeyIdentifier=none\n" > late.ext
-openssl x509 -req -in late.csr -key late.key -set_serial 0x1010 -sha256 -not_before 20260101000000Z \
-  -not_after 20510101000000Z -extfile late.ext -outform DER -out late-gentime.der
+openssl x509 -req -in late.csr -key late.key -set_serial 0x0102030405060708090a0b0c0d0e0f101112131410 -sha256 \
+  -days 3650 -extfile late.ext -outform DER -out late-longserial.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/v1.der late-v1.der
 cp ../../ebpf/c/protocols/tls/tls-certs-tests/p256.der late-p256.der
 openssl x509 -in again-chain.crt -outform DER -out late-again-leaf.der

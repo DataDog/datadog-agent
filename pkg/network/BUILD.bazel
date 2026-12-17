@@ -178,6 +178,7 @@ dd_agent_go_test(
         "resolver_test.go",
         "route_cache_test.go",
         "ssl_algorithms_test.go",
+        "ssl_linux_test.go",
         "state_intrahost_test.go",
         "state_linux_test.go",
         "state_tcp_failure_replay_windows_test.go",
@@ -206,6 +207,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:android": [
             "//pkg/config/setup",
+            "//pkg/network/ebpf",
             "//pkg/network/netlink/testutil",
             "//pkg/network/protocols",
             "//pkg/network/protocols/http",
@@ -239,6 +241,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/config/setup",
+            "//pkg/network/ebpf",
             "//pkg/network/netlink/testutil",
             "//pkg/network/protocols",
             "//pkg/network/protocols/http",

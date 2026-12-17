@@ -158,7 +158,7 @@ type CertItem struct {
 	Top_aki     CertKeyID
 	Ca_algs     [3]CertAlgs
 	Chain_depth uint8
-	Pad_cgo_0   [7]byte
+	Pad_cgo_0   [3]byte
 }
 type CertSerial struct {
 	Len  uint8
@@ -169,8 +169,8 @@ type CertDomain struct {
 	Data [64]uint8
 }
 type CertValidity struct {
-	Before [12]uint8
-	After  [12]uint8
+	Before [14]uint8
+	After  [14]uint8
 }
 type CertOID struct {
 	Len  uint8

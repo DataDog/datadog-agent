@@ -5560,14 +5560,14 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 		// the top AKI, since its AKI is unknown, and the root, which has none, doesn't set it
 		"unparseable intermediate": {
 			serverAddr: "127.0.0.1:8012",
-			certFile:   "gentime-int-chain.crt",
-			keyFile:    "gentime-int-chain.key",
+			certFile:   "longserial-int-chain.crt",
+			keyFile:    "longserial-int-chain.key",
 			expected: network.CertInfo{
 				SerialNumber: "1103",
-				Domain:       "gtint.example.com",
-				Validity:     leafValidity(t, "gentime-int-chain.crt"),
+				Domain:       "lsint.example.com",
+				Validity:     leafValidity(t, "longserial-int-chain.crt"),
 				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
-				IssuerAKI:    "8f58049021207cb7e42200df7b964bf035137867",
+				IssuerAKI:    "39c6d62fbba7402feaecd376e20b5263d550e730",
 				ChainDepth:   2,
 				Chain: [network.MaxChainCAs]network.CertAlgorithms{
 					{},
@@ -5580,11 +5580,39 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_cert_signature_algorithm:ecdsa-sha256",
 			},
 		},
+		// leaf, intermediate, and root valid past 2049: their notAfter is a GeneralizedTime, which
+		// RFC 5280 requires from 2050, so every entry parses and the intermediate sets the top AKI
+		"valid past 2049": {
+			serverAddr: "127.0.0.1:8029",
+			certFile:   "gentime-chain.crt",
+			keyFile:    "gentime-chain.key",
+			expected: network.CertInfo{
+				SerialNumber: "1503",
+				Domain:       "gentime.example.com",
+				Validity:     leafValidity(t, "gentime-chain.crt"),
+				Algorithms:   network.CertAlgorithms{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha256"},
+				IssuerAKI:    "79abac349897b3bcfcf7a7ab5f4d6f5f4b039115",
+				ChainTopAKI:  "cdb4ecbf48aeac4f9186ca4a08c63db337b8c65e",
+				ChainDepth:   2,
+				Chain: [network.MaxChainCAs]network.CertAlgorithms{
+					{KeyAlgorithm: "ecdsa", Curve: "p256", SignatureAlgorithm: "ecdsa-sha384"},
+					{KeyAlgorithm: "ecdsa", Curve: "p384", SignatureAlgorithm: "ecdsa-sha384"},
+				},
+			},
+			tags: []string{
+				"tls_cert_key_algorithm:ecdsa",
+				"tls_cert_curve:p256",
+				"tls_cert_signature_algorithm:ecdsa-sha256",
+				"tls_ca_key_algorithm:ecdsa",
+				"tls_ca_curve:p256",
+				"tls_ca_signature_algorithm:ecdsa-sha384",
+			},
+		},
 		// the leaf can't be parsed: its chain must not be taken for the server's certificate
 		"unparseable leaf": {
 			serverAddr:   "127.0.0.1:8013",
-			certFile:     "gentime-leaf-chain.crt",
-			keyFile:      "gentime-leaf-chain.key",
+			certFile:     "longserial-leaf-chain.crt",
+			keyFile:      "longserial-leaf-chain.key",
 			expectNoCert: true,
 		},
 		// the leaf can't be parsed, then the server serializes a parseable certificate in the same
@@ -5592,8 +5620,8 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 		// flight must not change
 		"unparseable leaf, then another flight": {
 			serverAddr:     "127.0.0.1:8020",
-			certFile:       "gentime-leaf-chain.crt",
-			keyFile:        "gentime-leaf-chain.key",
+			certFile:       "longserial-leaf-chain.crt",
+			keyFile:        "longserial-leaf-chain.key",
 			lateCertFiles:  []string{"late-p256.der"},
 			lateCertSerial: "1003",
 			expectNoCert:   true,
@@ -5605,7 +5633,7 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			serverAddr:    "127.0.0.1:8022",
 			certFile:      "example.com.crt",
 			keyFile:       "example.com.key",
-			idleCertFiles: []string{"late-gentime.der"},
+			idleCertFiles: []string{"late-longserial.der"},
 			expected: network.CertInfo{
 				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
 				Domain:       "example.com",
@@ -5701,13 +5729,13 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 				"tls_cert_signature_algorithm:sha256-rsa",
 			},
 		},
-		// after sending its certificate, the server serializes one the parser rejects (its notAfter
-		// is a GeneralizedTime) in the same handshake call: it must not join the reported flight
+		// after sending its certificate, the server serializes one the parser rejects (its serial is
+		// 21 octets) in the same handshake call: it must not join the reported flight
 		"unparseable certificate after the flight": {
 			serverAddr:    "127.0.0.1:8011",
 			certFile:      "example.com.crt",
 			keyFile:       "example.com.key",
-			lateCertFiles: []string{"late-gentime.der"},
+			lateCertFiles: []string{"late-longserial.der"},
 			expected: network.CertInfo{
 				SerialNumber: "4dcfeb0a16bcfddba47a1fae9d28b4bd0b9212e7",
 				Domain:       "example.com",

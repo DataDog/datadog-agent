@@ -32,14 +32,15 @@ typedef __u64 cert_id_t;
 // technically alt names can be longer than this, but common names are limited to 64
 #define DOMAIN_LEN 64
 
-// UTC time length including Z for zulu:
-// YYMMDDhhmmssZ
-#define UTC_ZONE_LEN 13
-// UTC time without the Z at the end
-#define UTC_ZONELESS_LEN 12
+// UTCTime length: YYMMDDhhmmssZ
+#define UTC_TIME_LEN 13
+// GeneralizedTime length: YYYYMMDDhhmmssZ
+#define GENERALIZED_TIME_LEN 15
+// a stored date: YYYYMMDDhhmmss, or all zeroes when the cert's date couldn't be read
+#define CERT_DATE_LEN 14
 typedef struct {
-    __u8 not_before[UTC_ZONELESS_LEN];
-    __u8 not_after[UTC_ZONELESS_LEN];
+    __u8 not_before[CERT_DATE_LEN];
+    __u8 not_after[CERT_DATE_LEN];
 } cert_validity_t;
 
 typedef struct {

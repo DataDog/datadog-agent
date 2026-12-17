@@ -60,7 +60,8 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
 // the handshake" pins this). Likewise, since the TCP probes build the tuple's pid from the current
 // task, a probe running in softirq on behalf of another socket (tcp_read_sock for kTLS RX,
 // strparser, or sockmap) while an SSL call is on the CPU could take the report; connection setup,
-// the common softirq case, is excluded by the caller.
+// the common softirq case, is excluded by the caller. The cert reported is whatever uretprobe/i2d_X509
+// recorded for the SSL, which can be the peer's leaf (see there).
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // Runs on every TCP send and receive; without the cert uprobes the map below is always empty.
     __u64 cert_collection_enabled = 0;
@@ -229,6 +230,10 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__i2d_X509) {
         }
     }
 
+    // Any i2d_X509 inside an SSL call counts as this side's own certificate, whoever calls it. Code
+    // that serializes the peer's certificate during the handshake, such as OpenSSL's certificate
+    // transparency check (SCT_CTX_set1_cert) or a pinning verify callback, records the peer's leaf as
+    // ours. Telling them apart needs a call-site check.
     data_t data = { out_deref, out_deref + data_len };
     SSL_add_cert(*ssl_ctx_mapval, CERT_SIDE_LOCAL, data);
 

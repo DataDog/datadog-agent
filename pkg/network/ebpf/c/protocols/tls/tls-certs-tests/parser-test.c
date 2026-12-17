@@ -66,13 +66,13 @@ bool memcmp_len(char *a_buf, size_t a_size, char *b_buf, size_t b_size) {
     int cmp = memcmp(a_buf, b_buf, a_size);
     return cmp == 0;
 }
-bool matches_utc(char *test_name, char *kind, char *expected, char *actual) {
-    bool matches = !memcmp(expected, actual, UTC_ZONELESS_LEN);
+bool matches_date(char *test_name, char *kind, char *expected, char *actual) {
+    bool matches = !memcmp(expected, actual, CERT_DATE_LEN);
     if (!matches) {
         printf("[%s] mismatched %s, expected:\n", test_name, kind);
-        printf("    %.*s\n", UTC_ZONELESS_LEN, expected);
+        printf("    %.*s\n", CERT_DATE_LEN, expected);
         printf("actual:\n");
-        printf("    %.*s\n", UTC_ZONELESS_LEN, actual);
+        printf("    %.*s\n", CERT_DATE_LEN, actual);
     }
 
     return matches;
@@ -131,10 +131,10 @@ bool check_memcmp_len(char *test_name, cert_t expected, cert_t actual) {
         printf("  actual: '%.*s'\n", actual.domain.len, actual.domain.data);
     }
 
-    if (!matches_utc(test_name, "not_before", (char *)expected.validity.not_before, (char *)actual.validity.not_before)) {
+    if (!matches_date(test_name, "not_before", (char *)expected.validity.not_before, (char *)actual.validity.not_before)) {
         passed = false;
     }
-    if (!matches_utc(test_name, "not_after", (char *)expected.validity.not_after, (char *)actual.validity.not_after)) {
+    if (!matches_date(test_name, "not_after", (char *)expected.validity.not_after, (char *)actual.validity.not_after)) {
         passed = false;
     }
 
@@ -225,15 +225,15 @@ void set_domain(cert_t *cert, const char *domain) {
 }
 
 void set_validity(cert_t *cert, const char *not_before, const char *not_after) {
-    memcpy(cert->validity.not_before, not_before, UTC_ZONELESS_LEN);
-    memcpy(cert->validity.not_after, not_after, UTC_ZONELESS_LEN);
+    memcpy(cert->validity.not_before, not_before, CERT_DATE_LEN);
+    memcpy(cert->validity.not_after, not_after, CERT_DATE_LEN);
 }
 
 bool test_datadoghq() {
     cert_t expected = {0};
     __u8 serial[] = {0x07, 0x7C, 0x68, 0xDF, 0xBA, 0x21, 0x15, 0x28, 0xFA, 0xB6, 0x4E, 0x47, 0xC5, 0x1C, 0x7E, 0xB7};
     set_serial(&expected, serial, sizeof(serial));
-    set_validity(&expected, "250702000000", "260702235959");
+    set_validity(&expected, "20250702000000", "20260702235959");
     set_domain(&expected, "*.datadoghq.com");
     set_aki(&expected, "748580C066C7DF37DECFBD2937AA031DBEEDCD17");
     expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
@@ -248,7 +248,7 @@ bool test_digicert_ca() {
     set_aki(&expected, "4E2254201895E6E36EE60FFAFAB912ED06178F39");
     __u8 serial[] = {0x0C, 0xF5, 0xBD, 0x06, 0x2B, 0x56, 0x02, 0xF4, 0x7A, 0xB8, 0x50, 0x2C, 0x23, 0xCC, 0xF0, 0x66};
     set_serial(&expected, serial, sizeof(serial));
-    set_validity(&expected, "210330000000", "310329235959");
+    set_validity(&expected, "20210330000000", "20310329235959");
     expected.algs.key_algorithm = OID_RSA_ENCRYPTION;
     expected.algs.signature_algorithm = OID_SHA256_RSA;
     expected.algs.key_bits = 2048;
@@ -267,7 +267,7 @@ bool test_generated(char *name, __u16 serial, const char *aki, cert_algs_t algs)
     cert_t expected = {0};
     __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
     set_serial(&expected, serial_bytes, sizeof(serial_bytes));
-    set_validity(&expected, "260101000000", "270101000000");
+    set_validity(&expected, "20260101000000", "20270101000000");
 
     char domain[DOMAIN_LEN];
     snprintf(domain, sizeof(domain), "%s.example", name);
@@ -293,7 +293,7 @@ bool test_without_extensions(char *name) {
     cert_t expected = {0};
     __u8 serial[] = {0x10, 0x07};
     set_serial(&expected, serial, sizeof(serial));
-    set_validity(&expected, "260101000000", "270101000000");
+    set_validity(&expected, "20260101000000", "20270101000000");
     expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
 
     char path[64];
@@ -312,7 +312,7 @@ bool test_from_request(char *name, __u16 serial, cert_algs_t algs) {
     cert_t expected = {0};
     __u8 serial_bytes[] = {serial >> 8, serial & 0xff};
     set_serial(&expected, serial_bytes, sizeof(serial_bytes));
-    set_validity(&expected, "260101000000", "270101000000");
+    set_validity(&expected, "20260101000000", "20270101000000");
     expected.algs = algs;
 
     char path[64];
@@ -329,7 +329,7 @@ bool test_from_request(char *name, __u16 serial, cert_algs_t algs) {
 bool test_edge_case(char *name, __u8 *serial, size_t serial_len, __u8 aki_uncaptured, cert_algs_t algs) {
     cert_t expected = {0};
     set_serial(&expected, serial, serial_len);
-    set_validity(&expected, "260101000000", "270101000000");
+    set_validity(&expected, "20260101000000", "20270101000000");
     expected.aki_uncaptured = aki_uncaptured;
     expected.algs = algs;
 
@@ -348,9 +348,27 @@ bool test_unique_ids(char *name) {
     cert_t expected = {0};
     __u8 serial[] = {0x10, 0x17};
     set_serial(&expected, serial, sizeof(serial));
-    set_validity(&expected, "260101000000", "270101000000");
+    set_validity(&expected, "20260101000000", "20270101000000");
     set_domain(&expected, "uid.example.com");
     set_aki(&expected, "0102030405060708090A0B0C0D0E0F1011121314");
+    expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
+}
+
+/*
+ * Dates, signed like the edge cases but with -startdate 600101000000Z -enddate 20510101000000Z:
+ * gentime.der has a UTCTime notBefore in 1960, which RFC 5280 reads as 19YY for YY of 50 or more,
+ * and a GeneralizedTime notAfter, which it requires from 2050. baddate.der is gentime.der with the
+ * notAfter tag patched to PrintableString (13): the parser keeps the cert and leaves that date empty.
+ */
+bool test_dates(char *name, const char *not_before, const char *not_after) {
+    cert_t expected = {0};
+    __u8 serial[] = {0x10, 0x18};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, not_before, not_after);
     expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
 
     char path[64];
@@ -452,6 +470,11 @@ int main(int argc, char **argv) {
     // the cert is rejected: parse_signature's size guard is defensive, keeping the pointer from
     // moving past the end, and the later length and bounds checks reject it without the guard too.
     fails += !rejected("emptysig", "emptysig.bad");
+    // serial 0x0102...15: 21 octets without a leading zero, past RFC 5280's 20. The KMT fixtures use
+    // such serials for certificates the parser must reject.
+    fails += !rejected("longserial", "longserial.bad");
+    fails += !test_dates("gentime", "19600101000000", "20510101000000");
+    fails += !test_dates("baddate", "19600101000000", "\0\0\0\0\0\0\0\0\0\0\0\0\0");
     // the unique IDs as primitive tags (81 02 00 AA, 82 02 00 BB)
     fails += !test_unique_ids("uniqueids");
     // and as constructed tags holding a BIT STRING (A1 04 03 02 00 99, A2 04 03 02 00 88)

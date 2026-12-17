@@ -57,3 +57,8 @@ fixes:
   - |
     Cloud Network Monitoring no longer merges connections with different TLS
     certificates when it rolls up connections by port.
+  - |
+    TLS certificate collection in Cloud Network Monitoring now reads
+    certificates valid past 2049, whose dates RFC 5280 encodes as
+    GeneralizedTime, instead of dropping them, and reads UTCTime dates from
+    1950 to 1968 as such rather than as 2050 to 2068.

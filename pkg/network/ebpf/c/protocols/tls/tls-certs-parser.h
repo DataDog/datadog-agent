@@ -134,6 +134,7 @@ static __always_inline __s32 read_elem_size(data_t *data) {
 #define OCTET_STR_TYPE 0x04
 #define OBJECT_ID_TYPE 0x06
 #define UTC_DATE_TYPE 0x17
+#define GENERALIZED_DATE_TYPE 0x18
 #define SEQ_TYPE 0x30
 #define CONTEXT_SPECIFIC_TYPE 0xa0
 
@@ -250,22 +251,38 @@ static __always_inline bool parse_cert_serial(data_t *data, cert_t *cert) {
     return false;
 }
 
-static __always_inline bool parse_cert_date(data_t *data, __u8 (*dst)[UTC_ZONELESS_LEN]) {
-    data_t utc_data = expect_der_elem(data, UTC_DATE_TYPE);
-    if (!utc_data.buf) {
+// Reads a UTCTime or a GeneralizedTime into dst as YYYYMMDDhhmmss. Any other encoding leaves dst
+// empty rather than failing the cert: chain entries don't use validity, and a leaf's other fields
+// are still worth keeping.
+static __always_inline bool parse_cert_date(data_t *data, __u8 (*dst)[CERT_DATE_LEN]) {
+    __u8 type = 0;
+    if (data_peek(&type, data, 1)) {
+        log_bail();
+        return true;
+    }
+    data_t date = expect_der_elem(data, type);
+    if (!date.buf) {
         log_bail();
         return true;
     }
 
-    if (data_size(utc_data) != UTC_ZONE_LEN) {
-        log_bail();
-        return true;
-    }
-
-    // read all of it except for the Z at the end
-    if (data_read(dst, &utc_data, UTC_ZONELESS_LEN)) {
-        log_bail();
-        return true;
+    __u32 size = data_size(date);
+    if (type == UTC_DATE_TYPE && size == UTC_TIME_LEN) {
+        // YYMMDDhhmmssZ; RFC 5280 reads YY of 50 or more as 19YY, else 20YY
+        __u8 (*tail)[CERT_DATE_LEN - 2] = (void *)&(*dst)[2];
+        if (data_read(tail, &date, CERT_DATE_LEN - 2)) {
+            log_bail();
+            return true;
+        }
+        bool past = (*dst)[2] >= '5';
+        (*dst)[0] = past ? '1' : '2';
+        (*dst)[1] = past ? '9' : '0';
+    } else if (type == GENERALIZED_DATE_TYPE && size == GENERALIZED_TIME_LEN) {
+        // YYYYMMDDhhmmssZ, required for dates in 2050 or later
+        if (data_read(dst, &date, CERT_DATE_LEN)) {
+            log_bail();
+            return true;
+        }
     }
 
     return false;

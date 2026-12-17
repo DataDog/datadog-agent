@@ -42,10 +42,12 @@ func fromCertAlgs(algs *netebpf.CertAlgs) CertAlgorithms {
 	return certAlgorithmsFromOIDs(oidBytes(&algs.Key_algorithm), oidBytes(&algs.Key_params), oidBytes(&algs.Signature_algorithm), oidBytes(&algs.Signature_hash), algs.Key_bits)
 }
 
-const derDateFormat = "060102150405"
+// certDateFormat is how the parser stores UTCTime and GeneralizedTime dates: YYYYMMDDhhmmss
+const certDateFormat = "20060102150405"
 
-// FromCertValidity converts the ebpf CertValidity struct into go CertValidity
+// FromCertValidity converts the ebpf CertValidity struct into go CertValidity. A date the parser
+// couldn't read is empty and stays the zero time.
 func (cv *CertValidity) FromCertValidity(validity *netebpf.CertValidity) {
-	cv.NotBefore, _ = time.Parse(derDateFormat, string(validity.Before[:]))
-	cv.NotAfter, _ = time.Parse(derDateFormat, string(validity.After[:]))
+	cv.NotBefore, _ = time.Parse(certDateFormat, string(validity.Before[:]))
+	cv.NotAfter, _ = time.Parse(certDateFormat, string(validity.After[:]))
 }
