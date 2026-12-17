@@ -9,6 +9,7 @@ package tracer
 
 import (
 	"fmt"
+	"time"
 
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network"
