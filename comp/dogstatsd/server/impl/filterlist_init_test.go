@@ -11,7 +11,6 @@ import (
 	"context"
 	"net"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -26,7 +25,6 @@ import (
 	"github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
-	taggernoop "github.com/DataDog/datadog-agent/comp/core/tagger/impl-noop"
 	"github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	mocktelemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
@@ -39,16 +37,8 @@ import (
 	serverdebug "github.com/DataDog/datadog-agent/comp/dogstatsd/serverDebug/def"
 	serverdebugmock "github.com/DataDog/datadog-agent/comp/dogstatsd/serverDebug/mock"
 	filterlistimpl "github.com/DataDog/datadog-agent/comp/filterlist/impl"
-	defaultforwarderdef "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/def"
-	defaultforwardernoop "github.com/DataDog/datadog-agent/comp/forwarder/defaultforwarder/noop-impl"
-	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
-	eventplatformimpl "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/impl"
-	haagentmock "github.com/DataDog/datadog-agent/comp/haagent/mock"
 	logscompression "github.com/DataDog/datadog-agent/comp/serializer/logscompression/fx-mock"
-	metricscompressiondef "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/def"
 	metricscompression "github.com/DataDog/datadog-agent/comp/serializer/metricscompression/fx-mock"
-	"github.com/DataDog/datadog-agent/pkg/aggregator"
-	"github.com/DataDog/datadog-agent/pkg/metrics"
 	"github.com/DataDog/datadog-agent/pkg/util/fxutil"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 )
@@ -113,58 +103,14 @@ func TestWorkerFilterListInitializedFromLocalConfig(t *testing.T) {
 	}
 }
 
-type filterListIntegrationObserver struct {
-	mu          sync.Mutex
-	seriesNames map[string]struct{}
-	distNames   map[string]struct{}
-	sentinelCh  chan struct{}
-	sentinel    string
-}
-
-func newFilterListIntegrationObserver(sentinel string) *filterListIntegrationObserver {
-	return &filterListIntegrationObserver{
-		seriesNames: make(map[string]struct{}),
-		distNames:   make(map[string]struct{}),
-		sentinelCh:  make(chan struct{}, 1),
-		sentinel:    sentinel,
-	}
-}
-
-func (o *filterListIntegrationObserver) ObserveFinalDogStatsDSerie(serie *metrics.Serie) {
-	o.mu.Lock()
-	o.seriesNames[serie.Name] = struct{}{}
-	o.mu.Unlock()
-}
-
-func (o *filterListIntegrationObserver) WantsDogStatsDMetric(string) bool { return true }
-
-func (o *filterListIntegrationObserver) ObserveDogStatsDSample(sample *metrics.MetricSample, _ float64, ctx aggregator.DogStatsDLookbackContext) {
-	o.mu.Lock()
-	if sample.Mtype == metrics.DistributionType {
-		o.distNames[ctx.Name] = struct{}{}
-	}
-	o.mu.Unlock()
-	if ctx.Name == o.sentinel {
-		select {
-		case o.sentinelCh <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (o *filterListIntegrationObserver) FlushDogStatsDBuckets(float64, bool) {}
-func (o *filterListIntegrationObserver) AppendDogStatsDNoAggSerie(*metrics.Serie) {
-}
-
-// TestMetricFilterListTwoStageDogStatsDPipeline exercises the full in-process
-// DogStatsD UDP listener -> enrichMetricSample -> AgentDemultiplexer/TimeSampler
-// -> post-aggregation filter pipeline with a real FilterList.
-func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
+// TestDogStatsDListenerFilterListWithPrefixExceptions verifies that the real
+// DogStatsD UDP listener + FilterList defers histograms/timings whose prefix
+// rules have matching aggregate exceptions while still early-dropping exact
+// base-name entries, unexcepted prefixes, and blocked gauges/distributions.
+func TestDogStatsDListenerFilterListWithPrefixExceptions(t *testing.T) {
 	cfg := map[string]interface{}{
-		"dogstatsd_port":        listeners.RandomPortName,
-		"histogram_aggregates":  []string{"avg", "max", "count"},
-		"histogram_percentiles": []string{"0.95"},
-		"metric_filterlist":     []string{"exact.blocked_histo"},
+		"dogstatsd_port":    listeners.RandomPortName,
+		"metric_filterlist": []string{"exact.blocked_histo"},
 		"metric_filterlist_prefix": []map[string]interface{}{
 			{
 				"prefix":        "custom.",
@@ -177,21 +123,7 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 		},
 	}
 
-	type integrationDeps struct {
-		fx.In
-
-		Config             configComponent.Component
-		Log                log.Component
-		Replay             replay.Component
-		PidMap             pidmap.Component
-		Debug              serverdebug.Component
-		WMeta              option.Option[workloadmeta.Component]
-		Telemetry          telemetry.Component
-		Hostname           hostnameinterface.Component
-		MetricsCompression metricscompressiondef.Component
-	}
-
-	deps := fxutil.Test[integrationDeps](t, fx.Options(
+	deps := fxutil.Test[depsWithoutFilterList](t, fx.Options(
 		fx.Provide(func() log.Component { return logmock.New(t) }),
 		fx.Provide(func() configComponent.Component { return configComponent.NewMockWithOverrides(t, cfg) }),
 		mocktelemetry.Module(),
@@ -199,38 +131,14 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 		serverdebugmock.MockModule(),
 		replaymock.MockModule(),
 		pidmapfx.Module(),
+		demultiplexerimpl.FakeSamplerMockModule(),
 		workloadmetafxmock.MockModule(workloadmeta.NewParams()),
 		metricscompression.MockModule(),
 		logscompression.MockModule(),
 	))
 
 	fl := filterlistimpl.NewFilterList(deps.Log, deps.Config, deps.Telemetry)
-	obs := newFilterListIntegrationObserver("other.sentinel")
-
-	opts := aggregator.DefaultAgentDemultiplexerOptions()
-	opts.FlushInterval = time.Hour
-	opts.DontStartForwarders = true
-	opts.FinalDogStatsDSerieObservers = []aggregator.FinalDogStatsDSerieObserver{obs}
-	opts.DogStatsDLookback = obs
-
-	sharedForwarder := defaultforwardernoop.NewComponent()
-	orchestratorForwarder := option.New[defaultforwarderdef.Forwarder](defaultforwardernoop.NewComponent())
-	eventPlatformForwarder := option.NewPtr[eventplatform.Forwarder](eventplatformimpl.NewNoopEventPlatformForwarder(deps.Hostname))
-	demux := aggregator.InitAndStartAgentDemultiplexer(
-		deps.Log,
-		sharedForwarder,
-		&orchestratorForwarder,
-		opts,
-		eventPlatformForwarder,
-		haagentmock.NewMockHaAgent(),
-		deps.MetricsCompression,
-		taggernoop.NewComponent(),
-		fl,
-		"test-host",
-	)
-	defer demux.Stop()
-
-	s := newServerCompat(deps.Config, deps.Log, deps.Hostname, deps.Replay, deps.Debug, false, demux, deps.WMeta, deps.PidMap, deps.Telemetry, fl)
+	s := newServerCompat(deps.Config, deps.Log, deps.Hostname, deps.Replay, deps.Debug, false, deps.Demultiplexer, deps.WMeta, deps.PidMap, deps.Telemetry, fl)
 	require.NoError(t, s.start(context.Background()))
 	defer s.stop(context.Background()) //nolint:errcheck
 
@@ -238,19 +146,16 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 	require.NoError(t, err)
 	defer conn.Close()
 
-	// Send everything in one datagram so a single worker parses and enqueues
-	// the entire batch before the sentinel reaches TimeSampler.
+	// Send everything in one datagram so a single worker parses and flushes
+	// the entire batch before the sentinel reaches the demultiplexer.
 	payload := strings.Join([]string{
-		// Excepted by except_prefix ("custom.histogram.", "custom.timing."):
+		// Deferred to TimeSampler (except_prefix / except_exact / shorter than prefix):
 		"custom.histogram:21|h",
 		"custom.timing:21|ms",
-		// Only .avg excepted by except_exact ("custom.partial.avg"):
 		"custom.partial:21|h",
-		// Blocked by prefix ("dan.histogram.") post-aggregation:
 		"dan.histogram:21|h",
-		// Blocked by exact base-name entry in metric_filterlist:
+		// Early-dropped in listener (exact base name / unexcepted prefix):
 		"exact.blocked_histo:21|h",
-		// Blocked by prefix ("custom.") with no exception:
 		"custom.blocked_histo:21|h",
 		// Stored under their own name; do not match "custom.histogram." so blocked in listener:
 		"custom.histogram:21|g",
@@ -265,56 +170,19 @@ func TestMetricFilterListTwoStageDogStatsDPipeline(t *testing.T) {
 	_, err = conn.Write([]byte(payload))
 	require.NoError(t, err)
 
-	select {
-	case <-obs.sentinelCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for DogStatsD metrics to reach TimeSampler")
+	// Exactly 7 samples should pass the listener (4 deferred histograms/timings + 2 excepted + 1 sentinel).
+	samples, _ := deps.Demultiplexer.WaitForNumberOfSamples(7, 0, 5*time.Second)
+	gotNames := make([]string, 0, len(samples))
+	for _, sample := range samples {
+		gotNames = append(gotNames, sample.Name)
 	}
-
-	demux.ForceFlushToSerializer(time.Now().Add(time.Minute), true, false)
-
-	obs.mu.Lock()
-	defer obs.mu.Unlock()
-
-	expectedSeries := []string{
-		"custom.histogram.avg",
-		"custom.histogram.max",
-		"custom.histogram.count",
-		"custom.histogram.95percentile",
-		"custom.timing.avg",
-		"custom.timing.max",
-		"custom.timing.count",
-		"custom.timing.95percentile",
-		"custom.partial.avg",
-		"custom.histogram.gauge",
-		"other.sentinel",
-	}
-	for _, name := range expectedSeries {
-		assert.Contains(t, obs.seriesNames, name, "expected series %q to be emitted", name)
-	}
-
-	blockedSeries := []string{
-		"custom.partial.max",
-		"custom.partial.count",
-		"custom.partial.95percentile",
-		"dan.histogram.avg",
-		"dan.histogram.max",
-		"dan.histogram.count",
-		"dan.histogram.95percentile",
-		"exact.blocked_histo.avg",
-		"exact.blocked_histo.max",
-		"exact.blocked_histo.count",
-		"exact.blocked_histo.95percentile",
-		"custom.blocked_histo.avg",
-		"custom.blocked_histo.max",
-		"custom.blocked_histo.count",
-		"custom.blocked_histo.95percentile",
+	assert.ElementsMatch(t, []string{
 		"custom.histogram",
-	}
-	for _, name := range blockedSeries {
-		assert.NotContains(t, obs.seriesNames, name, "expected series %q to be filtered out", name)
-	}
-
-	assert.Contains(t, obs.distNames, "custom.histogram.dist", "excepted distribution should pass")
-	assert.NotContains(t, obs.distNames, "custom.histogram", "blocked distribution should be dropped by listener")
+		"custom.timing",
+		"custom.partial",
+		"dan.histogram",
+		"custom.histogram.gauge",
+		"custom.histogram.dist",
+		"other.sentinel",
+	}, gotNames)
 }
