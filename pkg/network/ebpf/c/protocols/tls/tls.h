@@ -853,6 +853,10 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
         __u16 extensions_length;
         status = tls_read(skb, offset, &extensions_length, EXTENSION_LENGTH_FIELD, hello_end, data_end);
         if (status != TLS_READ_OK) {
+            // The packet ends at or inside extensions_length: the walk resumes after it, up to the end of the hello.
+            if (status == TLS_READ_TRUNCATED && offset + EXTENSION_LENGTH_FIELD > data_end) {
+                tls_hello_resume_extensions(skb, offset + EXTENSION_LENGTH_FIELD, hello_end, data_end, resume);
+            }
             return tls_read_stop(status);
         }
         offset += EXTENSION_LENGTH_FIELD;
@@ -950,7 +954,7 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     // A ServerHello after the one that ends the handshake's retries, with the same cipher suite, is of the same
     // handshake. One with another cipher suite is the first of its handshake, even one whose ClientHello the tuple did
     // not see (see below). The accepted limitation is that such a ServerHello with the previous handshake's cipher suite
-    // counts as a later one, and publishes nothing from a segment that ends before its version.
+    // counts as a later one: split, it publishes nothing from any segment, even the one that holds its version.
     const bool first_server_hello = !(wrapper->server_hello_seen & TLS_SERVER_HELLO_SEEN_FINAL) || tags->cipher_suite != cipher_suite;
     if (resume->mode != TLS_HELLO_RESUME_NONE) {
         resume->cipher_suite = cipher_suite;

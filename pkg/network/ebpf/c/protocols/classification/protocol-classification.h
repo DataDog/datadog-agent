@@ -424,17 +424,16 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
     // ClientHello, so a ClientHello still pending when the ServerHello continues lost its next segments (they didn't
     // reach the continuation program): it ends as truncated, and the ServerHello takes the entry. A ClientHello never
     // replaces the peer's pending ServerHello, and ends as truncated instead. A pending hello from the same sender is
-    // replaced, as by a retransmit of its first segment. A copy of that segment, a retransmit or the second view of a
-    // loopback packet, keeps whether the hello publishes: the first copy marked the ServerHello as seen, which would
-    // otherwise make it a later one.
+    // replaced by a new one. A segment from the same sender that ends where the pending hello's parse has reached or
+    // before is a copy of data it already had, a retransmit or the second view of a loopback packet, and leaves it
+    // alone: the first copy marked the ServerHello as seen, so the copy would be parsed as a later one.
     tls_hello_continuation_t *existing = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
     if (existing) {
         // Copied before any helper call, which older verifiers mishandle with a map value pointer held across it
         __u16 existing_sport = existing->sport;
         __u32 existing_seq = existing->expected_seq;
-        __u8 existing_publish = existing->resume.publish;
-        if (existing_sport == sport && existing_seq == pending.expected_seq) {
-            pending.resume.publish = existing_publish;
+        if (existing_sport == sport && (__s32)(pending.expected_seq - existing_seq) <= 0) {
+            return;
         }
         if (existing_sport != sport) {
             increment_telemetry_count(tls_hello_truncated);
