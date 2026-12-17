@@ -14,12 +14,30 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/DataDog/datadog-agent/pkg/security/resolvers/dentry"
 	"github.com/DataDog/datadog-agent/pkg/security/resolvers/mount"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type stubDentryResolver struct {
+	resolveFn   func(pathKey model.PathKey, cache bool, caller dentry.Caller) (string, error)
+	invalidated []uint32
+}
+
+func (s *stubDentryResolver) ResolveName(_ model.PathKey, _ bool, _ dentry.Caller) string {
+	return ""
+}
+
+func (s *stubDentryResolver) Resolve(pathKey model.PathKey, cache bool, caller dentry.Caller) (string, error) {
+	return s.resolveFn(pathKey, cache, caller)
+}
+
+func (s *stubDentryResolver) DelCacheEntriesForMountID(mountID uint32) {
+	s.invalidated = append(s.invalidated, mountID)
+}
 
 func TestTrimMountRoot(t *testing.T) {
 	assert.Equal(t, "/foo/bar", trimMountRoot("/foo/bar", "/"))
@@ -273,4 +291,170 @@ func TestResolveFullFilePathNoThrashingAndStaleHealing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/mnt/renamed/file.txt", fullPath)
 	assert.Equal(t, "/mnt/renamed", mountPath)
+}
+
+func TestResolveFullFilePathUncachedDentryRetryRecoversStaleCacheWithoutSync(t *testing.T) {
+	mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: false})
+	require.NoError(t, err)
+
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       1,
+		Device:        (259 << 20) | 1,
+		FSType:        "ext4",
+		MountPointStr: "/",
+		Path:          "/",
+		RootStr:       "/",
+		Origin:        model.MountOriginProcfs,
+	}))
+	require.NoError(t, mr.Insert(model.Mount{
+		MountID:       50,
+		ParentPathKey: model.PathKey{MountID: 1},
+		Device:        (259 << 20) | 1,
+		FSType:        "ext4",
+		MountPointStr: "/mnt/bind",
+		Path:          "/mnt/bind",
+		RootStr:       "/bind",
+		Origin:        model.MountOriginProcfs,
+	}))
+
+	dr := &stubDentryResolver{
+		resolveFn: func(_ model.PathKey, cache bool, _ dentry.Caller) (string, error) {
+			if cache {
+				return "/stale/moved.txt", nil
+			}
+			return "/bind/current.txt", nil
+		},
+	}
+	r := &Resolver{dentryResolver: dr, mountResolver: mr}
+
+	fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
+		&model.FileFields{PathKey: model.PathKey{MountID: 50, Inode: 42}, Device: (259 << 20) | 1},
+		&model.PIDContext{Pid: 99999},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "/mnt/bind/current.txt", fullPath)
+	assert.Equal(t, "/mnt/bind", mountPath)
+	assert.Equal(t, []uint32{50}, dr.invalidated)
+}
+
+func TestResolveFullFilePathMountReplacementRejectsFailedDentryRefresh(t *testing.T) {
+	const (
+		hostNs  = uint32(4026531840)
+		livePid = uint32(302)
+	)
+
+	fakeProc := t.TempDir()
+	origProcFSRoot := kernel.ProcFSRoot
+	kernel.ProcFSRoot = func() string { return fakeProc }
+	t.Cleanup(func() {
+		kernel.ProcFSRoot = origProcFSRoot
+	})
+
+	pidDir := filepath.Join(fakeProc, strconv.FormatUint(uint64(livePid), 10))
+	require.NoError(t, os.MkdirAll(filepath.Join(pidDir, "ns"), 0o755))
+	require.NoError(t, os.Symlink(fmt.Sprintf("mnt:[%d]", hostNs), filepath.Join(pidDir, "ns", "mnt")))
+	miPath := filepath.Join(pidDir, "mountinfo")
+	require.NoError(t, os.WriteFile(miPath, []byte(
+		"1 0 259:1 / / rw,relatime - ext4 /dev/nvme0n1p1 rw\n"+
+			"76 1 0:60 / /tmp/recycled rw,relatime - tmpfs tmpfs rw\n",
+	), 0o644))
+
+	newSeededMountResolver := func(t *testing.T) *mount.Resolver {
+		t.Helper()
+		mr, err := mount.NewResolver(nil, nil, mount.ResolverOpts{UseProcFS: true})
+		require.NoError(t, err)
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        1,
+			NamespaceInode: hostNs,
+			Device:         (259 << 20) | 1,
+			FSType:         "ext4",
+			MountPointStr:  "/",
+			Path:           "/",
+			RootStr:        "/",
+			Origin:         model.MountOriginProcfs,
+		}))
+		require.NoError(t, mr.Insert(model.Mount{
+			MountID:        76,
+			ParentPathKey:  model.PathKey{MountID: 1},
+			NamespaceInode: hostNs,
+			Device:         55,
+			FSType:         "tmpfs",
+			MountPointStr:  "/data/credentials",
+			Path:           "/data/credentials",
+			RootStr:        "/",
+			Origin:         model.MountOriginEvent,
+		}))
+		return mr
+	}
+
+	t.Run("error_after_replacement", func(t *testing.T) {
+		calls := 0
+		dr := &stubDentryResolver{
+			resolveFn: func(_ model.PathKey, _ bool, _ dentry.Caller) (string, error) {
+				calls++
+				if calls == 1 {
+					return "/secret_token", nil
+				}
+				return "", dentry.ErrEntryNotFound
+			},
+		}
+		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
+		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
+			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.PIDContext{Pid: livePid},
+		)
+		var pathErr *ErrPathResolution
+		require.ErrorAs(t, err, &pathErr)
+		assert.Empty(t, fullPath)
+		assert.Empty(t, mountPath)
+		assert.Equal(t, []uint32{76}, dr.invalidated)
+	})
+
+	t.Run("empty_path_after_replacement", func(t *testing.T) {
+		calls := 0
+		dr := &stubDentryResolver{
+			resolveFn: func(_ model.PathKey, _ bool, _ dentry.Caller) (string, error) {
+				calls++
+				if calls == 1 {
+					return "/secret_token", nil
+				}
+				return "", nil
+			},
+		}
+		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
+		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
+			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.PIDContext{Pid: livePid},
+		)
+		var pathErr *ErrPathResolution
+		require.ErrorAs(t, err, &pathErr)
+		assert.Empty(t, fullPath)
+		assert.Empty(t, mountPath)
+		assert.Equal(t, []uint32{76}, dr.invalidated)
+	})
+
+	t.Run("fresh_dentry_after_replacement", func(t *testing.T) {
+		calls := 0
+		var secondCacheArg bool
+		dr := &stubDentryResolver{
+			resolveFn: func(_ model.PathKey, cache bool, _ dentry.Caller) (string, error) {
+				calls++
+				if calls == 1 {
+					return "/secret_token", nil
+				}
+				secondCacheArg = cache
+				return "/real_file", nil
+			},
+		}
+		r := &Resolver{dentryResolver: dr, mountResolver: newSeededMountResolver(t)}
+		fullPath, mountPath, _, _, err := r.ResolveFullFilePath(
+			&model.FileFields{PathKey: model.PathKey{MountID: 76, Inode: 3}, Device: 60},
+			&model.PIDContext{Pid: livePid},
+		)
+		require.NoError(t, err)
+		assert.True(t, secondCacheArg)
+		assert.Equal(t, "/tmp/recycled/real_file", fullPath)
+		assert.Equal(t, "/tmp/recycled", mountPath)
+		assert.Equal(t, []uint32{76}, dr.invalidated)
+	})
 }

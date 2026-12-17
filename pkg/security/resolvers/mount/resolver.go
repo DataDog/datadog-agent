@@ -681,9 +681,15 @@ func preserveBtrfsBindRoot(existing, sm *model.Mount) {
 	sm.RootStr = existing.RootStr
 }
 
-// sameMountInstance reports whether a and b describe the same kernel mount.
-// Zero or empty fields mean "unknown" (e.g. MountIDUnique == 0 on procfs or pre-6.8 kernels)
-// and are skipped so the comparison falls back to the remaining populated attributes.
+// SameMountInstance reports whether a and b describe the same kernel mount,
+// treating zero or empty fields (e.g. MountIDUnique == 0 on procfs or pre-6.8 kernels) as unknown.
+func SameMountInstance(a, b *model.Mount) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameMountInstance(a, b)
+}
+
 func sameMountInstance(a, b *model.Mount) bool {
 	if a.MountIDUnique != 0 && b.MountIDUnique != 0 {
 		return a.MountIDUnique == b.MountIDUnique

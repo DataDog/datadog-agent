@@ -18,15 +18,25 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 )
 
+type dentryResolver interface {
+	ResolveName(pathKey model.PathKey, cache bool, caller dentry.Caller) string
+	Resolve(pathKey model.PathKey, cache bool, caller dentry.Caller) (string, error)
+	DelCacheEntriesForMountID(mountID uint32)
+}
+
 // Resolver describes a resolvers for path and file names
 type Resolver struct {
-	dentryResolver *dentry.Resolver
+	dentryResolver dentryResolver
 	mountResolver  mount.ResolverInterface
 }
 
 // NewResolver returns a new path resolver
 func NewResolver(dentryResolver *dentry.Resolver, mountResolver mount.ResolverInterface) *Resolver {
-	return &Resolver{dentryResolver: dentryResolver, mountResolver: mountResolver}
+	r := &Resolver{mountResolver: mountResolver}
+	if dentryResolver != nil {
+		r.dentryResolver = dentryResolver
+	}
+	return r
 }
 
 // fileCaller returns the dentry resolution caller of a file, files with hard links bypass the dentry cache
@@ -105,8 +115,19 @@ func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFi
 		return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
 	}
 
-	mnt, _, _, _ := r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
-	staleReason := staleMountReason(e, mnt, pathStr, rootPath)
+	prevMnt, _, _, _ := r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
+	staleReason := staleMountReason(e, prevMnt, pathStr, rootPath)
+	dentryRetried := false
+	if staleReason == mount.StaleMountReasonRootMismatch && r.dentryResolver != nil && !e.HasHardLinks() {
+		dentryRetried = true
+		if freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, false, fileCaller(e)); dentryErr == nil && len(freshPath) > 0 {
+			if freshPath != pathStr {
+				r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
+				pathStr = freshPath
+				staleReason = staleMountReason(e, prevMnt, pathStr, rootPath)
+			}
+		}
+	}
 	if staleReason != "" {
 		replaced, syncErr := r.mountResolver.SyncMountIfStale(e.MountID, pidCtx.Pid, staleReason)
 		if replaced && r.dentryResolver != nil {
@@ -114,14 +135,6 @@ func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFi
 		}
 		if syncErr != nil {
 			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount re-resolution failed for dentry %q (mount_id=%d, pid=%d, reason=%s): %w", pathStr, e.MountID, pidCtx.Pid, staleReason, syncErr)}
-		}
-		if r.dentryResolver != nil {
-			if freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, replaced && !e.HasHardLinks(), fileCaller(e)); dentryErr == nil && len(freshPath) > 0 {
-				if !replaced && freshPath != pathStr {
-					r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
-				}
-				pathStr = freshPath
-			}
 		}
 		mountPath, source, origin, err = r.mountResolver.ResolveMountPath(e.MountID, pidCtx.Pid)
 		if err != nil {
@@ -131,7 +144,25 @@ func (r *Resolver) resolveFullFilePathWithDentry(pathStr string, e *model.FileFi
 		if err != nil {
 			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("mount root re-resolution failed for dentry %q on mount %q (mount_id=%d, pid=%d): %w", pathStr, mountPath, e.MountID, pidCtx.Pid, err)}
 		}
-		mnt, _, _, _ = r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
+		mnt, _, _, _ := r.mountResolver.ResolveMount(e.MountID, pidCtx.Pid)
+		mountReplaced := replaced || (prevMnt != nil && (mnt == nil || !mount.SameMountInstance(prevMnt, mnt)))
+		if mountReplaced && !replaced && r.dentryResolver != nil {
+			r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
+		}
+		if r.dentryResolver != nil && (mountReplaced || !dentryRetried) {
+			freshPath, dentryErr := r.dentryResolver.Resolve(e.PathKey, mountReplaced && !e.HasHardLinks(), fileCaller(e))
+			if dentryErr == nil && len(freshPath) > 0 {
+				if !mountReplaced && freshPath != pathStr {
+					r.dentryResolver.DelCacheEntriesForMountID(e.MountID)
+				}
+				pathStr = freshPath
+			} else if mountReplaced {
+				if dentryErr != nil {
+					return "", "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry re-resolution failed after mount replacement (mount_id=%d, pid=%d): %w", e.MountID, pidCtx.Pid, dentryErr)}
+				}
+				return "", "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry re-resolution returned empty path after mount replacement (mount_id=%d, pid=%d)", e.MountID, pidCtx.Pid)}
+			}
+		}
 		if postSyncReason := staleMountReason(e, mnt, pathStr, rootPath); postSyncReason != "" {
 			return pathStr, "", source, origin, &ErrPathResolution{Err: fmt.Errorf("dentry %q is inconsistent with mount %q (root=%q, mount_id=%d, pid=%d, reason=%s)", pathStr, mountPath, rootPath, e.MountID, pidCtx.Pid, postSyncReason)}
 		}
