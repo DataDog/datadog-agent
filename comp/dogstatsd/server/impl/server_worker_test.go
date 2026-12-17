@@ -601,8 +601,6 @@ func numberedLines(format string, n int) []byte {
 	return buf.Bytes()
 }
 
-const samplingNotice = "Dogstatsd: too many invalid messages, further parsing errors are logged at most once every 10s"
-
 func TestParseErrorLogsAreRateLimited(t *testing.T) {
 	deps := fulfillDepsWithConfigOverride(t, map[string]interface{}{"dogstatsd_port": listeners.RandomPortName})
 	s := deps.Server.(*dsdServer)
@@ -613,12 +611,10 @@ func TestParseErrorLogsAreRateLimited(t *testing.T) {
 	first := append(numberedLines("first_invalid_%03d", 60), "valid.first:1|c"...)
 	s.parsePackets(&b, parser, genTestPackets(first), metrics.MetricSampleBatch{}, nil)
 	assert.Equal(t, 60, strings.Count(logs.String(), "[ERROR] Dogstatsd: error parsing metric message"))
-	assert.NotContains(t, logs.String(), samplingNotice)
 
 	second := append(numberedLines("second_invalid_%03d", 90), "valid.second:2|c"...)
 	s.parsePackets(&b, parser, genTestPackets(second), metrics.MetricSampleBatch{}, nil)
 	assert.Equal(t, inputLogBurst, strings.Count(logs.String(), "[ERROR] Dogstatsd: error parsing metric message"))
-	assert.Equal(t, 1, strings.Count(logs.String(), "[WARN] "+samplingNotice))
 
 	require.Len(t, b.samples, 2)
 	assert.Equal(t, "valid.first", b.samples[0].Name)
@@ -638,9 +634,7 @@ func TestParseErrorLogsRateLimitedWhenVerboseLogsDisabled(t *testing.T) {
 	s.parsePackets(&b, parser, genTestPackets(numberedLines("invalid_%03d", 150)), metrics.MetricSampleBatch{}, nil)
 
 	assert.Equal(t, inputLogBurst, strings.Count(logs.String(), "[DEBUG] Dogstatsd: error parsing metric message"))
-	assert.Equal(t, 1, strings.Count(logs.String(), "[DEBUG] "+samplingNotice))
 	assert.NotContains(t, logs.String(), "[ERROR] Dogstatsd: error parsing")
-	assert.NotContains(t, logs.String(), "[WARN] "+samplingNotice)
 }
 
 func TestInputLogLimitSharedAcrossWorkers(t *testing.T) {
@@ -664,7 +658,6 @@ func TestInputLogLimitSharedAcrossWorkers(t *testing.T) {
 	assert.Equal(t, 40, metricErrors)
 	assert.Equal(t, 40, eventWarnings)
 	assert.Equal(t, inputLogBurst-80, serviceCheckWarnings)
-	assert.Equal(t, 1, strings.Count(out, samplingNotice))
 
 	assert.Len(t, b.events, 40)
 	assert.Len(t, b.serviceChecks, 40)
@@ -686,7 +679,6 @@ func TestOriginFieldLogsAreRateLimited(t *testing.T) {
 	out := logs.String()
 	assert.Equal(t, 70, strings.Count(out, "failed to parse c: field"))
 	assert.Equal(t, inputLogBurst-70, strings.Count(out, "failed to parse e: field"))
-	assert.Equal(t, 1, strings.Count(out, samplingNotice))
 	require.Len(t, b.samples, 1)
 	assert.Equal(t, "valid.metric", b.samples[0].Name)
 }

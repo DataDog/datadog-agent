@@ -42,6 +42,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/metrics/metricname"
 	"github.com/DataDog/datadog-agent/pkg/metrics/servicecheck"
 	"github.com/DataDog/datadog-agent/pkg/status/health"
+	pkglog "github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/option"
 	"github.com/DataDog/datadog-agent/pkg/util/sort"
 	statutil "github.com/DataDog/datadog-agent/pkg/util/stat"
@@ -154,7 +155,7 @@ type dsdServer struct {
 	eolTerminationNamedPipe bool
 	// disableVerboseLogs sends parsing errors to the Debug level instead of Error.
 	disableVerboseLogs bool
-	inputLogLimit      *inputLogLimiter
+	inputLogLimit      *pkglog.Limit
 
 	// cachedTlmLock must be held when accessing cachedOriginCounters and cachedOrder
 	cachedTlmLock sync.Mutex
@@ -308,7 +309,7 @@ func newServerCompat(cfg model.ReaderWriter, log log.Component, hostname hostnam
 		eolTerminationUDS:       eolTerminationUDS,
 		eolTerminationNamedPipe: eolTerminationNamedPipe,
 		disableVerboseLogs:      cfg.GetBool("dogstatsd_disable_verbose_logs"),
-		inputLogLimit:           newInputLogLimiter(cfg.GetBool("dogstatsd_disable_verbose_logs")),
+		inputLogLimit:           newInputLogLimit(),
 		Debug:                   debug,
 		originTelemetry: cfg.GetBool("telemetry.enabled") &&
 			cfg.GetBool("telemetry.dogstatsd_origin"),
@@ -687,7 +688,7 @@ func (s *dsdServer) eolEnabled(sourceType packets.SourceType) bool {
 }
 
 func (s *dsdServer) errLog(format string, params ...interface{}) {
-	if !s.inputLogLimit.shouldLog() {
+	if !s.inputLogLimit.ShouldLog() {
 		return
 	}
 	if s.disableVerboseLogs {

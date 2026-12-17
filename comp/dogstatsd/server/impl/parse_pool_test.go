@@ -46,7 +46,7 @@ func TestParseMetricSamplePoolErrors(t *testing.T) {
 			gets := pool.tlmFloat64ListPoolGet.WithValues()
 			puts := pool.tlmFloat64ListPoolPut.WithValues()
 			usage := pool.tlmFloat64ListPool.WithValues()
-			p := newParser(cfg, pool, 1, option.None[workloadmeta.Component](), newSiTelemetry(false, tel), newInputLogLimiter(false))
+			p := newParser(cfg, pool, 1, option.None[workloadmeta.Component](), newSiTelemetry(false, tel), newInputLogLimit())
 
 			sample, err := p.parseMetricSample([]byte(tc.message))
 			if tc.wantError {
