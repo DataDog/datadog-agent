@@ -505,10 +505,14 @@ func TestWorkloadProfile_SocketKeys(t *testing.T) {
 	//	└─ * redis-server
 	//	   ├─ & AF_INET
 	//	   │  ├─ > 0.0.0.0:6379 tcp        t1 and t2 (the bind of t3 failed: not kept)
+	//	   │  ├─ > 127.0.0.1:6379 tcp      t11, another address
+	//	   │  ├─ > 0.0.0.0:26379 tcp       t12, another port
+	//	   │  ├─ > 0.0.0.0:6379 udp        t13, another protocol
 	//	   │  ├─ < 10.0.1.8:6379 tcp       t4 and t7
+	//	   │  ├─ < 10.0.1.8:26379 tcp      t14, another port
 	//	   │  ├─ < 10.0.2.4:6379 tcp       t5, in progress (the connect of t6 was refused: not kept)
 	//	   │  ├─ < 10.0.4.4:6379 tcp       t8, EAGAIN
-	//	   │  └─ < 10.0.1.8:6379 udp       t9
+	//	   │  └─ < 10.0.1.8:6379 udp       t9, another protocol
 	//	   └─ & AF_INET6
 	//	      └─ > [::]:6379 tcp           t10
 
@@ -528,6 +532,12 @@ func TestWorkloadProfile_SocketKeys(t *testing.T) {
 	v6 := wpBind(wpAt(10), "::", 6379, 0, wpEntrypoint, wpRedis)
 	v6.Bind.AddrFamily = unix.AF_INET6
 	wpInsert(t, tree, wpTag1, v6)
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(11), "127.0.0.1", 6379, 0, wpEntrypoint, wpRedis))
+	wpInsert(t, tree, wpTag1, wpBind(wpAt(12), "0.0.0.0", 26379, 0, wpEntrypoint, wpRedis))
+	udpBind := wpBind(wpAt(13), "0.0.0.0", 6379, 0, wpEntrypoint, wpRedis)
+	udpBind.Bind.Protocol = unix.IPPROTO_UDP
+	wpInsert(t, tree, wpTag1, udpBind)
+	wpInsert(t, tree, wpTag1, wpConnect(wpAt(14), "10.0.1.8", 26379, 0, wpEntrypoint, wpRedis))
 
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
@@ -545,19 +555,27 @@ func TestWorkloadProfile_SocketKeys(t *testing.T) {
 	assert.Equal(t, model.AddressFamily(unix.AF_INET6).String(), sock6.Family)
 	require.Len(t, sock6.Bind, 1)
 	assert.Equal(t, model.AddressFamily(unix.AF_INET).String(), sock.Family)
-	require.Len(t, sock.Bind, 1, "the failed bind isn't kept")
-	assert.Equal(t, uint16(6379), sock.Bind[0].Port)
-	require.Len(t, sock.Connect, 4, "the refused connect isn't kept, the TCP and UDP connects to 10.0.1.8 are two nodes")
-	var connects []string
-	for _, connect := range sock.Connect {
-		connects = append(connects, fmt.Sprintf("%s/%d", connect.IP, connect.Protocol))
+	var binds []string
+	for _, bind := range sock.Bind {
+		binds = append(binds, fmt.Sprintf("%s:%d/%d", bind.IP, bind.Port, bind.Protocol))
 	}
 	assert.ElementsMatch(t, []string{
-		fmt.Sprintf("10.0.1.8/%d", unix.IPPROTO_TCP),
-		fmt.Sprintf("10.0.1.8/%d", unix.IPPROTO_UDP),
-		fmt.Sprintf("10.0.2.4/%d", unix.IPPROTO_TCP),
-		fmt.Sprintf("10.0.4.4/%d", unix.IPPROTO_TCP),
-	}, connects)
+		fmt.Sprintf("0.0.0.0:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("127.0.0.1:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("0.0.0.0:26379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("0.0.0.0:6379/%d", unix.IPPROTO_UDP),
+	}, binds, "the failed bind isn't kept, each address, port and protocol is a node")
+	var connects []string
+	for _, connect := range sock.Connect {
+		connects = append(connects, fmt.Sprintf("%s:%d/%d", connect.IP, connect.Port, connect.Protocol))
+	}
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("10.0.1.8:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.1.8:26379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.1.8:6379/%d", unix.IPPROTO_UDP),
+		fmt.Sprintf("10.0.2.4:6379/%d", unix.IPPROTO_TCP),
+		fmt.Sprintf("10.0.4.4:6379/%d", unix.IPPROTO_TCP),
+	}, connects, "the refused connect isn't kept, each address, port and protocol is a node")
 }
 
 // A syscall node is keyed by its nr, a capability node by (cap, used, attempted_host_userns, used_host_userns).
@@ -569,7 +587,9 @@ func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
 	//	   ├─ ^ CAP_NET_BIND_SERVICE used                     t3 and t4
 	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted                t5
 	//	   ├─ ^ CAP_NET_BIND_SERVICE attempted, host userns   t6
-	//	   └─ ^ CAP_NET_BIND_SERVICE used, host userns        t7
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used, host userns        t7
+	//	   ├─ ^ CAP_NET_BIND_SERVICE used, attempted on the host userns, not used there   t8
+	//	   └─ ^ CAP_SYS_ADMIN used                            t9, another capability
 
 	tree := newWPTree()
 	wpInsert(t, tree, wpTag1, wpSyscalls(wpAt(1), []model.Syscall{model.SysOpenat, model.SysWrite}, wpEntrypoint, wpRedis))
@@ -584,11 +604,26 @@ func TestWorkloadProfile_SyscallAndCapabilityKeys(t *testing.T) {
 	usedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
 	usedHost.CapabilitiesUsage.UsedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
 	wpInsert(t, tree, wpTag1, usedHost)
+	usedAttemptedHost := wpCapability(wpAt(8), unix.CAP_NET_BIND_SERVICE, true, wpEntrypoint, wpRedis)
+	usedAttemptedHost.CapabilitiesUsage.AttemptedHostUserNS = 1 << unix.CAP_NET_BIND_SERVICE
+	wpInsert(t, tree, wpTag1, usedAttemptedHost)
+	wpInsert(t, tree, wpTag1, wpCapability(wpAt(9), unix.CAP_SYS_ADMIN, true, wpEntrypoint, wpRedis))
 
 	redis := wpFindProcess(tree.ProcessNodes, wpRedis.FileEvent.PathnameStr)
 	require.NotNil(t, redis)
 	assert.Len(t, redis.Syscalls, 2)
-	assert.Len(t, redis.Capabilities, 4, "used, attempted, attempted on the host userns and used on the host userns are four nodes")
+	var capabilities []string
+	for _, c := range redis.Capabilities {
+		capabilities = append(capabilities, fmt.Sprintf("%d used=%t attempted_host=%t used_host=%t", c.Capability, c.Capable, c.AttemptedHostUserNS, c.CapableHostUserNS))
+	}
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("%d used=true attempted_host=false used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=false attempted_host=false used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=false attempted_host=true used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=true used_host=true", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=true used_host=false", unix.CAP_NET_BIND_SERVICE),
+		fmt.Sprintf("%d used=true attempted_host=false used_host=false", unix.CAP_SYS_ADMIN),
+	}, capabilities, "each capability and each value of used, attempted on the host userns and used on the host userns is a node")
 }
 
 // A mount node is keyed by (mountpoint, fstype, flags, base mnt_namespace): the mount root isn't part of the key.
