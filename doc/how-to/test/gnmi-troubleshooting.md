@@ -9,7 +9,7 @@ the check in production.
 
 1. Build the Agent (see the root `AGENTS.md` workflow).
 2. Create a check instance at `conf.d/gnmi.d/conf.yaml` (copy from
-   `conf.d/gnmi.d/conf.yaml.default`).
+   `conf.d/gnmi.d/conf.yaml.example`).
 
 The troubleshooting commands do **not** require the check to be scheduled, but
 they reuse the same profiles under `conf.d/gnmi.d/profiles/`.
@@ -265,5 +265,5 @@ the parent `conf.d` directory is inferred automatically for profile loading.
 
 - Package layout and extension points:
   `pkg/collector/corechecks/network-devices/gnmi/AGENTS.md`
-- Instance configuration template: `cmd/agent/dist/conf.d/gnmi.d/conf.yaml.default`
+- Instance configuration template: `cmd/agent/dist/conf.d/gnmi.d/conf.yaml.example`
 - Built-in help: `./bin/agent/agent gnmi --help`
