@@ -5903,11 +5903,13 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 	require.Equal(t, 200, code)
 
 	server := netip.MustParseAddrPort(tc.serverAddr)
+	side := newSideConnections(tc)
 	if tc.expectNoCert {
 		// the handshake, and any report, is over by the time the request returns
 		require.EventuallyWithT(t, func(collect *assert.CollectT) {
 			conns, cleanup := getConnections(collect, tr)
 			defer cleanup()
+			side.observe(conns)
 			c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
 				return server.Addr() == c.Source.Addr && server.Port() == c.SPort && matcher(&c)
 			})
@@ -5917,6 +5919,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 			}
 		}, time.Second*5, time.Millisecond*200)
 		assertLateFlight(t, tr, tc)
+		side.assertNoCert(t, tr)
 		return
 	}
 
@@ -5924,6 +5927,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		conns, cleanup := getConnections(collect, tr)
 		defer cleanup()
+		side.observe(conns)
 		c := network.FirstConnection(conns, func(c network.ConnectionStats) bool {
 			addrMatches := server.Addr() == c.Source.Addr && server.Port() == c.SPort
 			return addrMatches && c.HasCertInfo() && matcher(&c)
@@ -5936,7 +5940,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 
 	assert.Equal(t, tc.expected, cert)
 	assertLateFlight(t, tr, tc)
-	assertSideConnectionsHaveNoCert(t, tr, tc)
+	side.assertNoCert(t, tr)
 
 	tags := cert.GetDynamicTags()
 	for _, tag := range tc.tags {
@@ -5949,26 +5953,50 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 	}
 }
 
-// assertSideConnectionsHaveNoCert checks that the connections the server opened during its
-// handshakes, if the case has them, are seen and carry no cert
-func assertSideConnectionsHaveNoCert(t *testing.T, tr *Tracer, tc tlsCertTestCase) {
+// sideConnections records the connections the server opened during its handshakes, across every
+// fetch a case makes: such a connection carries no data, so it is reported only once
+type sideConnections struct {
+	port     uint16
+	seen     int
+	withCert []network.ConnectionStats
+}
+
+func newSideConnections(tc tlsCertTestCase) *sideConnections {
 	if tc.sideConnectAddr == "" {
+		return nil
+	}
+	return &sideConnections{port: netip.MustParseAddrPort(tc.sideConnectAddr).Port()}
+}
+
+func (s *sideConnections) observe(conns *network.Connections) {
+	if s == nil {
 		return
 	}
-	side := netip.MustParseAddrPort(tc.sideConnectAddr)
-	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		conns, cleanup := getConnections(collect, tr)
-		defer cleanup()
-		found := 0
-		for _, c := range conns.Conns {
-			if c.Type != network.TCP || (c.DPort != side.Port() && c.SPort != side.Port()) {
-				continue
-			}
-			found++
-			assert.False(collect, c.HasCertInfo(), "a side connection took the cert: %+v", c)
+	for _, c := range conns.Conns {
+		if c.Type != network.TCP || (c.DPort != s.port && c.SPort != s.port) {
+			continue
 		}
-		assert.NotZero(collect, found, "no side connection seen")
+		s.seen++
+		if c.HasCertInfo() {
+			s.withCert = append(s.withCert, c)
+		}
+	}
+}
+
+// assertNoCert checks that side connections were seen and none carries a cert
+func (s *sideConnections) assertNoCert(t *testing.T, tr *Tracer) {
+	if s == nil {
+		return
+	}
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		if s.seen == 0 {
+			conns, cleanup := getConnections(collect, tr)
+			defer cleanup()
+			s.observe(conns)
+		}
+		assert.NotZero(collect, s.seen, "no side connection seen")
 	}, time.Second*5, time.Millisecond*200)
+	assert.Empty(t, s.withCert, "a side connection took the cert")
 }
 
 // assertLateFlight checks that the case's late certificate, if it has one, was seen as a flight of
