@@ -83,6 +83,10 @@ func SetupEmr(s *common.Setup) error {
 		s.Out.WriteString("Enabling Datadog Java Tracer DEBUG logs on DD_TRACE_DEBUG=true\n")
 		tracerConfigEmr.TraceDebug = config.BoolToPtr(true)
 	}
+	if enabled, err := strconv.ParseBool(os.Getenv("DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED")); err == nil {
+		s.Out.WriteString(fmt.Sprintf("Propagating variable DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED=%t to tracer configuration\n", enabled))
+		tracerConfigEmr.DataJobsSparkSpanLinksEnabled = config.BoolToPtr(enabled)
+	}
 	setupOpenLineage(s)
 	s.Config.ApplicationMonitoringYAML = &config.ApplicationMonitoringConfig{
 		Default: tracerConfigEmr,

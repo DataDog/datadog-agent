@@ -43,6 +43,10 @@ const (
 	k8sKubeconfigsDir = "/etc/kubernetes"
 )
 
+// redacted stands in for the static pod URL of the kubelet and its HTTP
+// headers, which can hold credentials.
+const redacted = "<redacted>"
+
 type procsLoader func(ctx context.Context) []proc
 type proc struct {
 	name  string
@@ -149,6 +153,11 @@ func (l *loader) load(ctx context.Context, loadProcesses procsLoader) (types.Res
 		case "kube-scheduler":
 			node.Components.KubeScheduler = l.newK8sKubeSchedulerConfig(proc.flags)
 		case "kubelet":
+			for _, f := range []string{"--manifest-url", "--manifest-url-header"} {
+				if _, ok := proc.flags[f]; ok {
+					proc.flags[f] = redacted
+				}
+			}
 			node.Components.Kubelet = l.newK8sKubeletConfig(proc.flags)
 			node.ManagedEnvironment = l.detectManagedEnvironment(proc.flags, node.Components.Kubelet)
 		case "kube-proxy":
@@ -691,6 +700,12 @@ func (l *loader) loadKubeletConfigFileMeta(name, dropinDir string) *K8sConfigFil
 	if dropinDir != "" {
 		for _, dropin := range l.loadKubeletDropins(dropinDir) {
 			mergeConfig(content, dropin)
+		}
+	}
+	// The kubelet matches the keys of its drop-ins case-insensitively.
+	for k := range content {
+		if strings.EqualFold(k, "staticPodURL") || strings.EqualFold(k, "staticPodURLHeader") {
+			content[k] = redacted
 		}
 	}
 	// specifically parse key/cert files path to load their associated meta info.
