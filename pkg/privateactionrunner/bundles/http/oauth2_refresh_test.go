@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -116,6 +117,7 @@ func newRefreshTask(apiURL string, withSink bool) *types.Task {
 
 func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 	success := `{"access_token":"` + testNewAccessToken + `","refresh_token":"` + testNewRefresh + `","expires_in":300}`
+	oversized := `{"access_token":"` + testNewAccessToken + `","pad":"` + strings.Repeat("a", maxOAuth2TokenResponseBytes) + `"}`
 	for _, test := range []struct {
 		name            string
 		idpStatus       int
@@ -123,7 +125,7 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 		apiStatus       int
 		sealedHeader    bool
 		noSink          bool
-		expired         bool
+		notAfterIn      time.Duration // zero means a minute from now
 		wantIdPCall     bool
 		wantAPIAuth     string // empty means the API must not be called
 		wantSealed      bool
@@ -154,8 +156,15 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 		{name: "access token missing", idpStatus: 200, idpBody: `{"token":"` + testNewAccessToken + `"}`, sealedHeader: true,
 			wantIdPCall: true, wantSealed: true, wantErrCode: aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR,
 			wantDisplayErr: "OAuth2 token refresh failed"},
-		{name: "after not_after", expired: true, apiStatus: 200, sealedHeader: true, wantAPIAuth: testSealedBearer},
-		{name: "after not_after without a sealed token", expired: true,
+		{name: "IdP 201 is not a success", idpStatus: 201, idpBody: success, sealedHeader: true,
+			wantIdPCall: true, wantSealed: true, wantErrCode: aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR,
+			wantDisplayErr: "OAuth2 token refresh failed"},
+		{name: "token response over the cap", idpStatus: 200, idpBody: oversized, sealedHeader: true,
+			wantIdPCall: true, wantErrCode: aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR,
+			wantDisplayErr: "OAuth2 token refresh failed"},
+		{name: "after not_after", notAfterIn: -time.Second, apiStatus: 200, sealedHeader: true, wantAPIAuth: testSealedBearer},
+		{name: "not_after within the refresh timeout", notAfterIn: oauth2RefreshTimeout / 2, apiStatus: 200, sealedHeader: true, wantAPIAuth: testSealedBearer},
+		{name: "after not_after without a sealed token", notAfterIn: -time.Second,
 			wantErrCode: aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, wantDisplayErr: "OAuth2 token refresh failed"},
 		{name: "runner cannot return tokens", noSink: true, apiStatus: 200, sealedHeader: true, wantAPIAuth: testSealedBearer},
 	} {
@@ -164,8 +173,8 @@ func TestRequestRefreshesOAuth2AccessToken(t *testing.T) {
 			api := newRecordingServer(t, respondWith(test.apiStatus, `{"ok":true}`))
 			privateKey, resultKey := newResultKey(t)
 			notAfter := time.Now().Add(time.Minute)
-			if test.expired {
-				notAfter = time.Now().Add(-time.Second)
+			if test.notAfterIn != 0 {
+				notAfter = time.Now().Add(test.notAfterIn)
 			}
 			credential := &privateconnection.PrivateCredentials{
 				Type: privateconnection.TokenAuthType,
