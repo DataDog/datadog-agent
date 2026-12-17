@@ -30,6 +30,13 @@ import (
 	corev1Client "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
+// No Kubernetes API serves the Cluster, so it uses the virtual API group, as the backend does for the
+// cluster metadata.
+const (
+	clusterKind       = "Cluster"
+	clusterAPIVersion = "virtual.datadoghq.com/v1"
+)
+
 var (
 	extendedResourcesBlacklist = map[corev1.ResourceName]struct{}{
 		corev1.ResourceCPU:    {},
@@ -195,7 +202,9 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 					Version:         "v1",
 					// when manifest get buffered, they share a common CollectorManifest - collector-specific tags
 					// should be added to the Manifest only
-					Tags: pctx.GetCollectorTags(),
+					Tags:       pctx.GetCollectorTags(),
+					Kind:       clusterKind,
+					ApiVersion: clusterAPIVersion,
 				},
 			},
 			Tags:            pctx.Cfg.ExtraTags,
