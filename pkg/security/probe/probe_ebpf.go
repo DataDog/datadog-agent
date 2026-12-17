@@ -184,7 +184,6 @@ type EBPFProbe struct {
 	useRingBuffers        bool
 	useMmapableMaps       bool
 	useSyscallTaskStorage bool
-	tcxUnsupported        bool
 	cgroup2MountPath      string
 
 	// On demand1
@@ -462,9 +461,7 @@ func (p *EBPFProbe) sanityChecks() error {
 		p.config.Probe.NetworkFlowMonitorEnabled = false
 	}
 
-	p.tcxUnsupported = selectTCAttachMode(p.config.Probe, p.kernelVersion.HasTCX)
-	if p.tcxUnsupported {
-		// VerifyEnvironment warns when TCX is requested explicitly
+	if tcxUnsupported := selectTCAttachMode(p.config.Probe, p.kernelVersion.HasTCX); tcxUnsupported {
 		seclog.Infof("TCX isn't supported on this kernel, the network classifiers of CWS are attached as legacy tc filters")
 	}
 
@@ -587,11 +584,6 @@ func (p *EBPFProbe) VerifyEnvironment() *multierror.Error {
 				}
 			}
 		}
-	}
-
-	// once TCX is the default, kernels without it shouldn't all warn
-	if p.tcxUnsupported && p.config.Probe.NetworkTCXConfigured {
-		err = multierror.Append(err, errors.New("event_monitoring_config.network.tcx.enabled is set but this kernel doesn't support TCX, the network classifiers are attached as legacy tc filters"))
 	}
 
 	return err
@@ -3971,7 +3963,7 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	}
 
 	// Create the process killer with the CGroupResolver for container scope support
-	pkos := NewProcessKillerOS(func(sig, pid uint32) error {
+	pkos := NewProcessKillerOS(func(pid, sig uint32) error {
 		if p.supportsBPFSendSignal {
 			err := p.killListMap.Put(uint32(pid), uint32(sig))
 			if err != nil {

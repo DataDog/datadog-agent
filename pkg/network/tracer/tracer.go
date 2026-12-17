@@ -114,6 +114,8 @@ type Tracer struct {
 
 	// set while the connection tracer shares the eBPF conntracker's map
 	closedNATTranslations *deferredTranslationDeletes
+
+	evictedHandshakes *evictedHandshakes
 }
 
 // NewTracer creates a Tracer
@@ -173,6 +175,10 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		}
 	}()
 
+	if tr.evictedHandshakes, err = newEvictedHandshakesForConfig(cfg); err != nil {
+		return nil, fmt.Errorf("error creating the evicted handshakes set: %w", err)
+	}
+
 	// the conntracker comes first so the connection tracer can share the eBPF conntracker's map
 	tr.conntracker, err = newConntracker(cfg, telemetryComponent)
 	if err != nil {
@@ -195,6 +201,9 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		tr.closedNATTranslations = newDeferredTranslationDeletes(int(cfg.MaxTrackedConnections))
 	}
 	telemetryComponent.RegisterCollector(tr.ebpfTracer)
+	if tr.evictedHandshakes != nil {
+		tr.evictedHandshakes.tcpStats = newTCPStatsLookup(tr.ebpfTracer)
+	}
 
 	if cfg.EnableGatewayLookup {
 		tr.gwLookup = network.NewGatewayLookup(cfg.GetRootNetNs, cfg.MaxTrackedConnections, telemetryComponent)
@@ -209,13 +218,16 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 	// Set up the connection_protocol map cleaner if protocol classification is enabled
 	if cfg.ProtocolClassificationEnabled || usmconfig.IsUSMSupportedAndEnabled(cfg) {
 		connectionProtocolMap, err := tr.ebpfTracer.GetMap(probes.ConnectionProtocolMap)
-		if err == nil {
+		switch {
+		case err != nil:
+			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
+		case connectionProtocolMap == nil:
+			// the eBPF-less tracer classifies connections without eBPF maps
+		default:
 			tr.connectionProtocolMapCleaner, err = setupConnectionProtocolMapCleaner(connectionProtocolMap, probes.ConnectionProtocolMap)
 			if err != nil {
 				log.Warnf("could not set up connection protocol map cleaner: %s", err)
 			}
-		} else {
-			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
 		}
 	}
 
@@ -435,6 +447,7 @@ func newReverseDNS(c *config.Config, telemetrycomp telemetryComponent.Component)
 // matching failed connections to closed connections
 func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	cs.IsClosed = true
+	t.evictedHandshakes.closed(cs)
 	if t.shouldSkipConnection(cs) {
 		tracerTelemetry.skippedConns.IncWithTags(cs.Type.Tags())
 		return
@@ -701,6 +714,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 	var expired []network.ConnectionStats
 	err = t.ebpfTracer.GetConnections(activeBuffer, func(c *network.ConnectionStats) bool {
 		if t.connectionExpired(c, uint64(latestTime), cachedConntrack) {
+			t.evictedHandshakes.evicted(c)
 			expired = append(expired, *c)
 			if c.Type == network.TCP {
 				tracerTelemetry.expiredTCPConns.Inc()
@@ -729,7 +743,9 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 		// endpoint)
 		t.connVia(&activeConnections[i])
 		t.addProcessInfo(&activeConnections[i])
+		t.evictedHandshakes.mark(&activeConnections[i])
 	}
+	t.evictedHandshakes.markSharedSockets(activeConnections)
 
 	// get rid of stale process entries in the cache
 	t.processCache.Trim()
@@ -744,6 +760,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 
 	// Remove expired entries
 	t.removeEntries(expired)
+	t.evictedHandshakes.prune()
 	t.deleteClosedNATTranslations(activeConnections)
 
 	// check for expired clients in the state
