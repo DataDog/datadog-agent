@@ -1250,11 +1250,6 @@
           "importpath": "google.golang.org/genproto/googleapis/bytestream",
           "sum": "h1:1rCb7UcLgaXHxOmqxuvVtMlfaN0JVCJjBNLBgcd5054=",
           "version": "v0.0.0-20261118221215-c8830f628b3f"
-        },
-        {
-          "importpath": "github.com/ldez/usetesting",
-          "sum": "h1:QR0HCphHq3+xHOC4OAjENktRLsONLr3jcKgtKBKNJ3A=",
-          "version": "v0.5.1"
         }
       ],
       "required_mod_files_v1": [
