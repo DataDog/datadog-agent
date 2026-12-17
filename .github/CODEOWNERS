@@ -1215,7 +1215,12 @@
 /test/new-e2e/tests/autoscaling                                 @DataDog/container-autoscaling
 /test/new-e2e/tests/containers                                  @DataDog/container-integrations @DataDog/container-platform
 /test/new-e2e/tests/containers/cluster_agent_sgc_binary_test.go @DataDog/fleet-automation
+/test/new-e2e/tests/containers/config_discovery_linux_test.go   @DataDog/container-platform
 /test/new-e2e/tests/containers/ecs_test.go                      @DataDog/ecs-experiences
+/test/new-e2e/tests/containers/fixtures/docker-compose.fake-haproxy.yaml.tmpl @DataDog/container-platform
+/test/new-e2e/tests/containers/fixtures/docker-compose.fake-krakend-conflict.yaml.tmpl @DataDog/container-platform
+/test/new-e2e/tests/containers/fixtures/docker-compose.fake-krakend.yaml.tmpl @DataDog/container-platform
+/test/new-e2e/tests/containers/fixtures/fake-integrations-server.py @DataDog/container-platform
 /test/new-e2e/tests/cspm                                        @DataDog/agent-cspm @DataDog/agent-security
 /test/new-e2e/tests/ddi                                         @DataDog/container-platform
 /test/new-e2e/tests/discovery                                   @DataDog/agent-discovery
