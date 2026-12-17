@@ -104,7 +104,7 @@ func TestResourceCollectorMetadata(t *testing.T) {
 	manifestOnlyUnstable := func(m *collectors.CollectorMetadata) { m.IsMetadataProducer, m.IsStable = false, false }
 
 	expected := []collectors.CollectorMetadata{
-		builtin(orchestrator.K8sCluster, "Cluster", utilTypes.ClusterGroup, utilTypes.ClusterVersion, utilTypes.ClusterName, func(m *collectors.CollectorMetadata) {
+		builtin(orchestrator.K8sCluster, "Cluster", utilTypes.DatadogVirtualGroup, utilTypes.ClusterVersion, utilTypes.ClusterName, func(m *collectors.CollectorMetadata) {
 			m.SupportsTerminatedResourceCollection = false
 		}),
 		builtin(orchestrator.K8sCRD, kubernetes.CustomResourceDefinitionKind, utilTypes.CrdGroup, utilTypes.CrdVersion, utilTypes.CrdName, func(m *collectors.CollectorMetadata) {
@@ -879,7 +879,7 @@ func TestClusterCollector(t *testing.T) {
 		},
 		AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 			// The cluster aggregates the nodes that the collector watches, and its manifest has the kind and API version
-			// of the registry entry.
+			// of the registry entry. The virtual API version adds no kube_api_version tag.
 			type aggregate struct {
 				NodeCount         int32
 				Nodes             []string
@@ -890,8 +890,11 @@ func TestClusterCollector(t *testing.T) {
 				CreationTimestamp int64
 				Kind              string
 				APIVersion        string
+				MetadataTags      []string
+				ManifestTags      []string
 			}
-			cluster := result.Result.MetadataMessages[0].(*model.CollectorCluster).Cluster
+			metadata := result.Result.MetadataMessages[0].(*model.CollectorCluster)
+			cluster := metadata.Cluster
 			manifest := result.Result.ManifestMessages[0].(*model.CollectorManifest).Manifests[0]
 			actual := aggregate{
 				NodeCount:         cluster.NodeCount,
@@ -902,6 +905,8 @@ func TestClusterCollector(t *testing.T) {
 				CreationTimestamp: cluster.CreationTimestamp,
 				Kind:              manifest.Kind,
 				APIVersion:        manifest.ApiVersion,
+				MetadataTags:      metadata.Tags,
+				ManifestTags:      manifest.Tags,
 			}
 			for _, node := range cluster.NodesInfo {
 				actual.Nodes = append(actual.Nodes, node.Name)
@@ -916,8 +921,10 @@ func TestClusterCollector(t *testing.T) {
 				CreationTimestamp: creationTime.Unix(),
 				Kind:              "Cluster",
 				APIVersion:        "virtual.datadoghq.com/v1",
+				MetadataTags:      []string{},
+				ManifestTags:      []string{},
 			}
-			if diff := cmp.Diff(expected, actual, cmpopts.SortSlices(func(a, b string) bool { return a < b })); diff != "" {
+			if diff := cmp.Diff(expected, actual, cmpopts.SortSlices(func(a, b string) bool { return a < b }), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("cluster mismatch (-want +got):\n%s", diff)
 			}
 		},

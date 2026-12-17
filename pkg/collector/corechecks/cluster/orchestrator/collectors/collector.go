@@ -17,6 +17,7 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	pkgorchestratormodel "github.com/DataDog/datadog-agent/pkg/orchestrator/model"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
@@ -63,8 +64,9 @@ type CollectorMetadata struct {
 func (cm CollectorMetadata) CollectorTags() []string {
 	// This is only set for Kubernetes collectors that rely on a dedicated resource API.
 	// This is not applicable to certain collectors like ECS Task collector or Kubernetes cluster collector.
+	// The backend leaves the virtual API version out of this tag, so the virtual group sets none.
 	gv := cm.GroupVersion()
-	if gv == "" {
+	if gv == "" || cm.Group == utilTypes.DatadogVirtualGroup {
 		return nil
 	}
 	return []string{"kube_api_version:" + gv}
