@@ -1,0 +1,28 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl",
+    srcs = [
+        "keys.go",
+        "rcsecrets.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/remote-config/rcsecrets/impl",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/log/def",
+        "//comp/remote-config/rcsecrets/def",
+        "@com_github_datadog_libdd_rc_ffi_hosts_go//rcproto/magic_tunnel/remote_config/rc_secrets",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl_test",
+    srcs = ["keys_test.go"],
+    embed = [":impl"],
+    deps = [
+        "//comp/core/log/def",
+        "//comp/core/log/mock",
+        "@com_github_stretchr_testify//require",
+    ],
+)
