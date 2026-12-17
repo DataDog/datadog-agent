@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/hashicorp/golang-lru/v2/simplelru"
-	"go.uber.org/atomic"
 
 	"github.com/DataDog/datadog-go/v5/statsd"
 
@@ -52,8 +51,38 @@ type Directory struct {
 	// profiles is a LRU cache that keeps track of profiles stored by the directory. Profiles are indexed by their name.
 	profiles *simplelru.LRU[string, *profileEntry]
 
-	// stats
-	deletedCount *atomic.Uint64
+	// deleteReason is the reason of the next deletion of a profile: max_profiles for the LRU, unless a caller removes
+	// an entry itself. Read and written under the write lock of profilesLock.
+	deleteReason string
+	// deleted counts the deleted profiles per workload and reason since the last telemetry, under the write lock of
+	// profilesLock
+	deleted map[deletedProfileKey]uint64
+}
+
+// the reasons a profile is deleted from the local storage
+const (
+	// deleteReasonMaxProfiles: the LRU evicted the profile, the directory holding its maximum number of profiles
+	deleteReasonMaxProfiles = "max_profiles"
+	// deleteReasonIncompatibleFormat: the profile was loaded and didn't match the current format
+	deleteReasonIncompatibleFormat = "incompatible_format"
+)
+
+// deletedProfileKey is the workload and the reason of the deleted profiles of the local storage
+type deletedProfileKey struct {
+	selector   cgroupModel.WorkloadSelector
+	shortImage string
+	reason     string
+}
+
+// onEvict removes the files of an entry leaving the LRU, and counts it. It is called with the write lock of
+// profilesLock held.
+func (d *Directory) onEvict(name string, entry *profileEntry) {
+	for _, filePath := range entry.filePaths {
+		if err := os.Remove(filePath); err != nil {
+			seclog.Errorf("failed to remove file [%s] for profile %s: %v", filePath, name, err)
+		}
+	}
+	d.deleted[deletedProfileKey{selector: entry.selector, shortImage: entry.shortImage, reason: d.deleteReason}]++
 }
 
 func createDir(dir string) error {
@@ -127,17 +156,13 @@ type profileFile struct {
 
 // NewDirectory creates a new Directory instance, loading the existing profiles from the provided directory path
 func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
-	deletedCount := atomic.NewUint64(0)
-	profiles, err := simplelru.NewLRU[string, *profileEntry](maxProfiles, func(deletedName string, entry *profileEntry) {
-		// This callback is expected to be called with profilesLock write-lock held
-		for _, filePath := range entry.filePaths {
-			if err := os.Remove(filePath); err != nil {
-				seclog.Errorf("failed to remove file [%s] for profile %s: %v", deletedName, filePath, err)
-			}
-		}
-
-		deletedCount.Inc()
-	})
+	d := &Directory{
+		directoryPath: directoryPath,
+		maxProfiles:   maxProfiles,
+		deleteReason:  deleteReasonMaxProfiles,
+		deleted:       make(map[deletedProfileKey]uint64),
+	}
+	profiles, err := simplelru.NewLRU[string, *profileEntry](maxProfiles, d.onEvict)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LRU cache: %w", err)
 	}
@@ -213,12 +238,8 @@ func NewDirectory(directoryPath string, maxProfiles int) (*Directory, error) {
 		})
 	}
 
-	return &Directory{
-		directoryPath: directoryPath,
-		maxProfiles:   maxProfiles,
-		profiles:      profiles,
-		deletedCount:  deletedCount,
-	}, nil
+	d.profiles = profiles
+	return d, nil
 }
 
 // Persist persists the provided profile to the directory
@@ -322,7 +343,9 @@ func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) 
 		if errors.Is(err, profile.ErrIncompatibleProfile) {
 			// the validation runs before the decoding, so p is left untouched
 			seclog.Infof("removing the profile %s of the local storage, it is of an older format and is learned again: %v", name, err)
+			d.deleteReason = deleteReasonIncompatibleFormat
 			d.profiles.Remove(name)
+			d.deleteReason = deleteReasonMaxProfiles
 			continue
 		}
 		if err != nil {
@@ -417,9 +440,26 @@ func (d *Directory) SendTelemetry(sender statsd.ClientInterface) {
 	}
 	d.profilesLock.RUnlock()
 
-	// send the count of recently deleted dumps
-	if count := d.deletedCount.Swap(0); count > 0 {
-		_ = sender.Count(metrics.MetricActivityDumpLocalStorageDeleted, int64(count), nil, 1.0)
+	d.SendDeletedTelemetry(sender)
+}
+
+// SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
+// workload and reason.
+func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
+	d.profilesLock.Lock()
+	deleted := d.deleted
+	d.deleted = make(map[deletedProfileKey]uint64)
+	d.profilesLock.Unlock()
+
+	for key, count := range deleted {
+		tags := []string{"reason:" + key.reason}
+		if key.selector.IsReady() {
+			tags = metrics.WithProfileShortImage(append(tags,
+				"profile_image_name:"+key.selector.Image,
+				"profile_image_tag:"+key.selector.Tag,
+			), key.shortImage)
+		}
+		_ = sender.Count(metrics.MetricActivityDumpLocalStorageDeleted, int64(count), tags, 1.0)
 	}
 }
 

@@ -368,7 +368,7 @@ var (
 	MetricActivityDumpLocalStorageCount = newAgentMetric(".activity_dump.local_storage.count")
 	// MetricActivityDumpLocalStorageDeleted is the name of the metric used to track the deletion of workload entries in
 	// the local storage.
-	// Tags: -
+	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
 	MetricActivityDumpLocalStorageDeleted = newAgentMetric(".activity_dump.local_storage.deleted")
 
 	// SBOM resolver metrics
