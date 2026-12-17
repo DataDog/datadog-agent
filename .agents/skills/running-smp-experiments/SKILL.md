@@ -54,6 +54,17 @@ For container-based Agent jobs, select the SMP client with `--team-name agent`.
 This client name is separate from a CODEOWNERS team passed with `--involved-team`.
 Other test lanes can use a different client. Read their current workflow before choosing one.
 
+## Start with the CI settings
+
+Read [the CI submission workflow](../../../.gitlab/childs/smp-regression-child-pipeline.yml) at the relevant revision before choosing settings.
+Check its `SMP_VERSION` against `smp --version`. Use the matching CLI version when reproducing a CI result.
+Reuse that revision's experiment and shared configuration, including the Lading version, resources, profiling counts, optimization goal, and bounds.
+
+CI inherits measurement counts, sample counts, warmup, and statistical settings from the SMP client unless it passes overrides.
+Start with the same settings, subject to the run limits below. Do not substitute the shorter local-run defaults.
+For PR reproduction, use the actual CI images and SHAs, plus the same selection manifest, labels, and involved teams.
+Explain any difference from CI before submission. Keep one-off overrides in a separate configuration copy.
+
 ## Confirm execution scope
 
 Start with 10 measurement replicates per variant per experiment unless the user requests another count within the limits below.
