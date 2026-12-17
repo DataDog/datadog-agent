@@ -88,7 +88,8 @@ func NewResolver(config *config.Config, manager *manager.Manager, statsdClient s
 		config:     config,
 		manager:    manager,
 		tcResolver: tcResolver,
-		tcRequests: make(chan TcClassifierRequest, 16),
+		// absorbs the device bursts of node boots and pod churn, which slow TCX attaches drain late
+		tcRequests: make(chan TcClassifierRequest, 1024),
 		ctx:        context.Background(),
 
 		netnsHandleRequests: make(chan networkNamespaceHandleRequest, 1024),
