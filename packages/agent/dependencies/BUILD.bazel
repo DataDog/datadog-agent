@@ -8,6 +8,7 @@ load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_filegroup")
 load("//bazel/rules/dd_packaging:dd_collect_dependencies.bzl", "dd_collect_dependencies")
 load("//compliance:package_licenses.bzl", "package_licenses")
+load("//packages/rules:project_license.bzl", "project_license")
 
 package(default_visibility = ["//packages:__subpackages__"])
 
@@ -128,11 +129,25 @@ package_licenses(
     src = ":_collected_libs",
 )
 
+# The project LICENSE file, for the omnibus bridge below (the bazel packages
+# declare their own; see packages/agent/linux).
+project_license(
+    name = "project_license",
+    project = "agent",
+)
+
 # Temporary during migration, to call from omnibus build.
+# Ships the license payloads alongside the files: the per-dependency license
+# files (:license_files), the project LICENSE (:project_license) and the
+# standard THIRD-PARTY-* texts, replacing what omnibus' Licensing machinery
+# used to install (see skip_licensing in omnibus/config/projects/agent.rb).
 pkg_install(
     name = "install",
     srcs = [
         ":all_files",
+        ":license_files",
+        ":project_license",
+        "//packages:third_party_license_texts",
     ],
     destdir_flag = "//:install_dir",
 )

@@ -232,10 +232,18 @@ spdx(
 )
 
 # Temporary: only used by the omnibus heroku build to stage files into
-# {install_dir}. Goes away once the package is built with bazel.
+# {install_dir}. Goes away once the package is built with bazel. The license
+# payloads (per-dependency files, project LICENSE, THIRD-PARTY-* texts)
+# replace what omnibus' Licensing machinery used to install (see
+# skip_licensing in omnibus/config/projects/agent.rb).
 pkg_install(
     name = "install_dependencies",
-    srcs = [":dependencies"],
+    srcs = [
+        ":collected_libs_licenses",
+        ":dependencies",
+        ":project_license",
+        "//packages:third_party_license_texts",
+    ],
     destdir_flag = "//:install_dir",
 )
 
