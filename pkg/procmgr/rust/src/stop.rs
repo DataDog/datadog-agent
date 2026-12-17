@@ -166,7 +166,7 @@ impl Drop for Release {
 
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     let owned = path.to_path_buf();
-    bounded(path, move || std::fs::read_to_string(owned)).and_then(|result| result)
+    bounded(path, move || std::fs::read_to_string(owned))?
 }
 
 pub(crate) fn io_kinds(err: &anyhow::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
