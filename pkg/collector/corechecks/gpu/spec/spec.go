@@ -15,6 +15,7 @@ import (
 	"slices"
 
 	"regexp"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -712,6 +713,9 @@ func LoadSpecs() (*Specs, error) {
 	if err := validateClusterMetrics(metrics, clusterMetrics, tags, aggregations); err != nil {
 		return nil, err
 	}
+	if err := validateDescriptionLengths(metrics, clusterMetrics); err != nil {
+		return nil, err
+	}
 
 	for metricName, metricSpec := range metrics.Metrics {
 		if err := validateConfigRequirements(metricName, metricSpec.ConfigRequired); err != nil {
@@ -735,6 +739,30 @@ func LoadSpecs() (*Specs, error) {
 		Architectures:  architectures,
 		Aggregations:   aggregations,
 	}, nil
+}
+
+// MaxMetadataDescriptionLength is the longest metric description that the
+// integrations-core metadata.csv validation (`ddev validate metadata`)
+// accepts, in characters. The metadata generator copies the descriptions
+// as-is, so a longer one would produce a failing row.
+const MaxMetadataDescriptionLength = 400
+
+// validateDescriptionLengths checks that no metric description of the
+// specs is longer than MaxMetadataDescriptionLength.
+func validateDescriptionLengths(specs ...*MetricsSpec) error {
+	var errs []error
+	for _, s := range specs {
+		for _, metricName := range slices.Sorted(maps.Keys(s.Metrics)) {
+			metadata := s.Metrics[metricName].Metadata
+			if metadata == nil {
+				continue
+			}
+			if n := utf8.RuneCountInString(metadata.Description); n > MaxMetadataDescriptionLength {
+				errs = append(errs, fmt.Errorf("metric %q: description has %d characters, more than the %d metadata.csv accepts", metricName, n, MaxMetadataDescriptionLength))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // validateClusterMetrics checks that the cluster metrics share the device

@@ -150,6 +150,11 @@ metrics:
       - gpu_topology_level
     custom_tags:
       - pod_gpus
+  # Not in the description (metadata.csv limits it to 400 characters):
+  # unsupported MIG and shared-GPU nodes also carry gpu_slicing_mode or
+  # gpu_sharing_mode, and when KAI Topologies with different level labels
+  # share a node pool, each one counts the GPU nodes labelled for the other as
+  # missing_labels.
   scheduling.topology.nodes:
     metadata:
       metric_type: gauge
@@ -157,14 +162,9 @@ metrics:
       description: >-
         Number of GPU nodes of the Kueue ResourceFlavor or KAI node pool by node_state
         (in_topology, unavailable, tainted, no_gpu_allocatable, missing_labels,
-        unsupported), sent at 0 too. Unsupported MIG and shared-GPU nodes also
-        carry gpu_slicing_mode or gpu_sharing_mode. A Kueue flavor without GPU
-        nodes keeps sending 0 with gpu_resource:none; a (KAI Topology, node
-        pool) pair is only sent while a GPU node of the pool has the
-        Topology's coarsest level label, so it disappears when the pool is
-        scaled to 0. When KAI Topologies with different level labels share a
-        node pool, each one counts the GPU nodes labelled for the other as
-        missing_labels.
+        unsupported), sent at 0 too. A Kueue flavor without GPU nodes sends 0
+        with gpu_resource:none. A KAI (Topology, node pool) pair is sent only
+        while a GPU node of the pool has the Topology's coarsest level label.
       aggregation: absolute_usage
     tagsets:
       - gpu_topology
