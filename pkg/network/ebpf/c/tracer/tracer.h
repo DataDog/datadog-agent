@@ -126,6 +126,8 @@ typedef struct {
     __u16 sport;
     __u16 segments;
     tls_hello_resume_t resume;
+    // Sequence number of the hello's first segment: with expected_seq, the bytes a copy of its segments falls in
+    __u32 start_seq;
 } tls_hello_continuation_t;
 
 // How many QUIC long-header datagrams each side of a UDP flow has had copied to userspace. Counting the sides apart
