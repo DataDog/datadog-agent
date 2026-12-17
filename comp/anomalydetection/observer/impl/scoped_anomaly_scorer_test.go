@@ -727,7 +727,7 @@ func TestScopedAnomalyScorerUnwatchDuringPausedAdvance(t *testing.T) {
 	paused := make(chan struct{})
 	resume := make(chan struct{})
 	var once sync.Once
-	router.beforeAdvanceDeliver = func() {
+	router.testHooks.beforeAdvanceDeliver = func() {
 		once.Do(func() {
 			close(paused)
 			<-resume
@@ -1126,7 +1126,7 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 		advPaused := make(chan struct{})
 		advResume := make(chan struct{})
 		var advOnce sync.Once
-		router.beforeAdvanceDeliver = func() {
+		router.testHooks.beforeAdvanceDeliver = func() {
 			advOnce.Do(func() {
 				close(advPaused)
 				<-advResume

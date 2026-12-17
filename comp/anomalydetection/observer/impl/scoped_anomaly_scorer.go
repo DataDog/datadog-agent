@@ -162,8 +162,7 @@ type scopedAnomalyScorer struct {
 	ignoredAnomalies  atomic.Uint64
 	unscopedAnomalies atomic.Uint64
 
-	// beforeAdvanceDeliver is an optional test hook invoked after snapshotting dispatchers and before feeding them.
-	beforeAdvanceDeliver func()
+	testHooks scopedScorerTestHooks
 }
 
 var (
@@ -609,9 +608,7 @@ func (router *scopedAnomalyScorer) Advance(dataTime int64) {
 	}
 	router.mu.Unlock()
 
-	if router.beforeAdvanceDeliver != nil {
-		router.beforeAdvanceDeliver()
-	}
+	router.testHooks.runBeforeAdvanceDeliver()
 
 	for _, item := range snapshot {
 		if len(item.states) == 0 || len(item.dispatchers) == 0 {
