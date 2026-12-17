@@ -1727,12 +1727,59 @@ func TestWorkloadProfile_RebaseBelowItselfKeepsTree(t *testing.T) {
 	envEntry := newCookieTestEntry(21, "/usr/bin/env", shEntry)
 	envEntry.IsExecExec = true
 	branch := []*model.ProcessCacheEntry{envEntry, newCookieTestEntry(22, "/bin/sh", foo)}
-	got := tree.rebaseTree(fooNode, 0, sh, branch, Runtime, nil)
+	got := tree.rebaseTree(fooNode, 0, sh, branch, 0, time.Time{}, Runtime, nil)
 
 	assert.Same(t, sh, got)
 	assert.Empty(t, sh.Children, "no branch should be inserted below the node")
 	assert.Equal(t, processNodes, tree.Stats.ProcessNodes)
 	assert.Same(t, sh, fooNode.Children[0])
+}
+
+// When the top of the branch of a rebase matches the process to rebase, the two are merged: the process is moved,
+// and the rest of the branch is inserted on top of it. That part of the branch is seen for the image tag of the
+// event, at its time, as the rest of the branch: its ancestors get the image tag right away, and its time once the
+// tree is synced.
+//
+//	before                               after
+//	* /bin/foo                           * /bin/foo
+//	├─ * /bin/a          7.2      →      └─ * /bin/a                7.2 7.4[at]
+//	└─ * /bin/b          7.4                └─ * /bin/b             7.4[at]   merged with the top of the branch
+//	   └─ * /bin/t       7.4                   └─ * /bin/t          7.4[at]
+func TestWorkloadProfile_RebaseMergeSeesTheBranch(t *testing.T) {
+	tree := newWPTree()
+	foo := newCookieTestEntry(10, "/bin/foo", newCookieTestShim())
+	_, _, err := tree.CreateProcessNode(newCookieTestEntry(11, "/bin/a", foo), wpTag1, Runtime, false, nil)
+	require.NoError(t, err)
+	b := newCookieTestEntry(12, "/bin/b", foo)
+	execed := newCookieTestEntry(12, "/bin/t", b)
+	execed.IsExecExec = true
+	_, _, err = tree.CreateProcessNode(execed, wpTag2, Runtime, false, nil)
+	require.NoError(t, err)
+	require.Len(t, tree.ProcessNodes, 1)
+	fooNode := tree.ProcessNodes[0]
+	require.Len(t, fooNode.Children, 2)
+	aNode, bNode := fooNode.Children[0], fooNode.Children[1]
+	require.Equal(t, "/bin/b", bNode.Process.FileEvent.PathnameStr)
+
+	// later than the insertions above, which are seen now
+	at := time.Now().Add(time.Hour)
+	branch := []*model.ProcessCacheEntry{execed, newCookieTestEntry(13, "/bin/b", nil)}
+	tree.rebaseTree(fooNode, 1, aNode, branch, tree.GetImageTagID(wpTag2), at, Runtime, nil)
+
+	require.Len(t, aNode.Children, 1)
+	require.Same(t, bNode, aNode.Children[0], "/bin/b is merged with the top of the branch")
+	require.Len(t, bNode.Children, 1)
+	tNode := bNode.Children[0]
+	_, lastSeen := wpSeen(t, tree, &tNode.NodeBase, wpTag2)
+	assert.Equal(t, at.UnixNano(), lastSeen, "/bin/t is seen for 7.4 at the time of the event")
+	requireWPTagInvariant(t, tree)
+
+	// its ancestors follow once the tree is synced
+	tree.SyncLastSeen()
+	for label, node := range map[string]*NodeBase{"/bin/b": &bNode.NodeBase, "/bin/a": &aNode.NodeBase} {
+		_, lastSeen := wpSeen(t, tree, node, wpTag2)
+		assert.Equal(t, at.UnixNano(), lastSeen, "%s is seen for 7.4 at the time of the event once synced", label)
+	}
 }
 
 // A rebase inserts the processes of an exec chain above a process of the profile, or moves a process below another
