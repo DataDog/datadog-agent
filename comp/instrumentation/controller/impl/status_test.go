@@ -298,6 +298,18 @@ func TestUpdateStatusConditionsSkipsWhenAlreadyWritten(t *testing.T) {
 		assert.Equal(t, int64(3), got[0].ObservedGeneration)
 	})
 
+	t.Run("live CR was recreated", func(t *testing.T) {
+		live := newTestCR("ddi", "default", 1, nil)
+		live.UID = "replacement"
+		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, live))
+		cached := newTestCR("ddi", "default", 5, nil)
+		cached.UID = "original"
+
+		require.NoError(t, updateStatusConditions(t.Context(), client, cached, statuses))
+		assert.Zero(t, statusUpdates(client), "the replacement CR's own reconcile writes its status")
+		assert.Empty(t, liveConditions(t, client, live))
+	})
+
 	t.Run("live CR has a newer generation", func(t *testing.T) {
 		live := newTestCR("ddi", "default", 3, nil)
 		client := dynamicfake.NewSimpleDynamicClient(fakeScheme(), unstructuredCR(t, live))

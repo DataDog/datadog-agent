@@ -43,6 +43,8 @@ func conditionFromHandlerStatus(status instrumentation.HandlerStatus, generation
 //   - If the cached cr already has a status for this generation, nothing is sent.
 //   - Otherwise the CR is fetched from the API server and checked again, because the informer
 //     cache can lag behind another replica's write.
+//   - The write is skipped if the fetched CR was recreated (different UID) or has a newer
+//     generation; its own reconcile writes that status.
 //   - The write carries the fetched resourceVersion. If another replica wrote in between, it
 //     fails with a conflict, and the retry fetches again and sees the conditions already there.
 func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *datadoghq.DatadogInstrumentation, statuses []instrumentation.HandlerStatus) error {
@@ -69,8 +71,8 @@ func updateStatusConditions(ctx context.Context, client dynamic.Interface, cr *d
 			return err
 		}
 
-		// A newer spec is queued for reconciliation; its reconcile writes the status for it.
-		if latest.Generation > generation {
+		// A recreated CR or newer spec must be reconciled before its status is written.
+		if latest.UID != cr.UID || latest.Generation > generation {
 			return nil
 		}
 		if statusWritten(latest, generation) {
