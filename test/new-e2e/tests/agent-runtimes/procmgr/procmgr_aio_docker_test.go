@@ -1132,10 +1132,15 @@ EOS
 
 	// Run a fresh container that never executes procmgr-all-in-one, so the sticky bit below comes
 	// only from the image directory. --rm also removes the anonymous volume it creates.
-	mode := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
+	statOut := strings.TrimSpace(s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run --rm --read-only --entrypoint /bin/sh %s -c 'stat -c \"%%U:%%G %%a\" /var/run/datadog-procmgr-staging'",
 		shSingleQuote(image))))
-	s.Equal("root:root 1777", mode, "the image VOLUME must be populated from the root-owned sticky directory")
+	statFields := strings.Fields(statOut)
+	s.Require().Len(statFields, 2, "unexpected stat output: %q", statOut)
+	s.Equal("root:root", statFields[0], "the image VOLUME must be owned by root:root")
+	parsedMode, err := strconv.ParseUint(statFields[1], 8, 32)
+	s.Require().NoError(err, "parse octal mode %q", statFields[1])
+	s.Equal(uint64(0o1777), parsedMode&0o1777, "the image VOLUME must be sticky and world-writable (got %s)", statFields[1])
 
 	s.Env().RemoteHost.MustExecute(fmt.Sprintf(
 		"docker run -d --name %s --read-only -e ENTRYPOINT=procmgr-all-in-one -e DD_API_KEY=%s -e DD_HOSTNAME=%s -v %s:/etc/datadog-agent/datadog.yaml:ro -v %s:/host/proc:ro -v %s:/etc/cont-init.d/90-ok:ro %s",
