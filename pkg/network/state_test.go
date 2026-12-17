@@ -2804,3 +2804,83 @@ func TestResetEmptyStartInvariant(t *testing.T) {
 	assert.Equal(t, newEmptyConn, client.closed.conns[2], "Empty connection should be moved to index 2")
 	assert.Equal(t, 2, client.closed.emptyStart, "emptyStart should be 2 after storing two non-empty connections")
 }
+
+func TestClosedConnectionRetryBeforeLocalResolution(t *testing.T) {
+	// rollups and process events on, so GetDelta resolves local destination containers
+	ns := NewState(nil, 2*time.Minute, 50000, 75000, 75000, 7500, 7500, 7500, 7500, true, true, []int{53}).(*networkState)
+
+	clientCID := intern.GetByString("client")
+	var retried []uint32
+	ns.SetClosedConnectionRetry(func(c *ConnectionStats) {
+		retried = append(retried, c.Pid)
+		if c.Pid == 1 {
+			c.ContainerID.Source = clientCID
+		}
+	})
+	ns.RegisterClient("foo")
+
+	// the client's socket closed before its process was known
+	ns.StoreClosedConnection(&ConnectionStats{
+		ConnectionTuple: ConnectionTuple{
+			Source:    util.AddressFromString("10.0.0.1"),
+			Dest:      util.AddressFromString("10.0.0.2"),
+			SPort:     40000,
+			DPort:     8080,
+			Pid:       1,
+			Type:      TCP,
+			Family:    AFINET,
+			Direction: OUTGOING,
+		},
+		Monotonic: StatCounters{SentBytes: 1},
+		Cookie:    1,
+		IsClosed:  true,
+	})
+	// a closed connection that already has a container is not retried
+	ns.StoreClosedConnection(&ConnectionStats{
+		ConnectionTuple: ConnectionTuple{
+			Source:    util.AddressFromString("10.0.0.3"),
+			Dest:      util.AddressFromString("10.0.0.4"),
+			SPort:     40001,
+			DPort:     8080,
+			Pid:       2,
+			Type:      TCP,
+			Family:    AFINET,
+			Direction: OUTGOING,
+		},
+		ContainerID: struct{ Source, Dest *intern.Value }{Source: intern.GetByString("other")},
+		Monotonic:   StatCounters{SentBytes: 1},
+		Cookie:      2,
+		IsClosed:    true,
+	})
+	server := ConnectionStats{
+		ConnectionTuple: ConnectionTuple{
+			Source:    util.AddressFromString("10.0.0.2"),
+			Dest:      util.AddressFromString("10.0.0.1"),
+			SPort:     8080,
+			DPort:     40000,
+			Pid:       3,
+			Type:      TCP,
+			Family:    AFINET,
+			Direction: INCOMING,
+		},
+		ContainerID: struct{ Source, Dest *intern.Value }{Source: intern.GetByString("server")},
+		Monotonic:   StatCounters{RecvBytes: 1},
+		Cookie:      3,
+	}
+
+	delta := ns.GetDelta("foo", latestEpochTime(), []ConnectionStats{server}, nil, nil)
+
+	assert.Equal(t, []uint32{1}, retried)
+	var found bool
+	for _, c := range delta.Conns {
+		switch c.Pid {
+		case 1:
+			assert.Equal(t, clientCID, c.ContainerID.Source)
+		case 3:
+			found = true
+			// local resolution saw the container the retry set on the client's connection
+			assert.Equal(t, clientCID, c.ContainerID.Dest)
+		}
+	}
+	assert.True(t, found, "server connection missing from the delta")
+}
