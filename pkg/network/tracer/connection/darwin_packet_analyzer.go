@@ -826,8 +826,8 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 	}
 	tags := tlstags.Tags{CipherSuite: binary.BigEndian.Uint16(field)}
 	offset += len(field)
-	// The extensions are optional. Like the socket filter, only a TLS 1.2 legacy version can have its version in them.
-	if offset == helloEnd || legacyVersion != tls.VersionTLS12 {
+	// The extensions are optional.
+	if offset == helloEnd {
 		tags.ChosenVersion = legacyVersion
 		return tags
 	}
@@ -847,7 +847,8 @@ func (r *darwinHelloReader) parseServerHello(offset, helloEnd int) tlstags.Tags 
 			tags.KeyExchangeGroup = binary.BigEndian.Uint16(group)
 		}
 	}
-	if supportedVersions.found() {
+	// Like the socket filter, only a TLS 1.2 legacy version can have its version in supported_versions.
+	if supportedVersions.found() && legacyVersion == tls.VersionTLS12 {
 		if supportedVersions.end != supportedVersions.start+2 {
 			return tlstags.Tags{}
 		}

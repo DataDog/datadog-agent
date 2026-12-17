@@ -1106,14 +1106,37 @@ func TestClassifyDarwinTLSServerHelloInvalidVersions(t *testing.T) {
 	}
 }
 
-// Like the socket filter, a ServerHello reports a legacy version other than TLS 1.2 without reading its extensions.
-func TestClassifyDarwinTLSServerHelloLegacyVersionIgnoresExtensions(t *testing.T) {
-	record := testDarwinServerHelloWithExtensions(testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, 0x5c36)))
-	binary.BigEndian.PutUint16(record[9:], tls.VersionTLS11)
-	stack, tags := classifyDarwinPrefix(record)
-	require.Equal(t, protocols.TLS, stack.Encryption)
-	require.Equal(t, uint16(tls.VersionTLS11), tags.ChosenVersion)
-	require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), tags.CipherSuite)
+// TestClassifyDarwinTLSServerHelloLegacyVersion checks that a ServerHello with a legacy version other than TLS 1.2
+// reports that version and ignores supported_versions, like the socket filter, but is still rejected when its
+// extensions don't parse.
+func TestClassifyDarwinTLSServerHelloLegacyVersion(t *testing.T) {
+	withLegacyVersion := func(record []byte, version uint16) []byte {
+		binary.BigEndian.PutUint16(record[9:], version)
+		return record
+	}
+	garbageSelected := testDarwinExtension(tlsSupportedVersion, binary.BigEndian.AppendUint16(nil, 0x5c36))
+
+	for _, version := range []uint16{tlstags.VersionSSL30, tls.VersionTLS10, tls.VersionTLS11} {
+		t.Run(fmt.Sprintf("Well-Formed-0x%04x", version), func(t *testing.T) {
+			stack, tags := classifyDarwinPrefix(withLegacyVersion(testDarwinServerHelloWithExtensions(garbageSelected), version))
+			require.Equal(t, protocols.TLS, stack.Encryption)
+			require.Equal(t, version, tags.ChosenVersion)
+			require.Equal(t, uint16(tls.TLS_AES_128_GCM_SHA256), tags.CipherSuite)
+		})
+		for _, tt := range []struct {
+			name   string
+			record []byte
+		}{
+			{"Extension-Overruns-Extensions", testDarwinServerHelloWithExtensions(garbageSelected, []byte{0x00, 0x10, 0x00, 0xff})},
+			{"Bytes-After-Last-Extension", testDarwinServerHelloWithExtensions(garbageSelected, []byte{0x00, 0x00})},
+		} {
+			t.Run(fmt.Sprintf("%s-0x%04x", tt.name, version), func(t *testing.T) {
+				stack, tags := classifyDarwinPrefix(withLegacyVersion(tt.record, version))
+				require.Equal(t, protocols.TLS, stack.Encryption)
+				require.True(t, tags.IsEmpty(), "tags: %+v", tags)
+			})
+		}
+	}
 }
 
 // TestClassifyDarwinTLSTruncatedClientHello checks that a ClientHello cut before the end of its supported_versions is

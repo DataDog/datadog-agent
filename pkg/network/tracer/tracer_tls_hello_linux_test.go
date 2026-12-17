@@ -942,7 +942,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run: func(t *testing.T) uint16 {
 				return retransmittedServerHelloSegments(t, tr, p256ServerHello, p256Split, retransmitCase{startDelta: 1, copyEnd: p256Split, outcome: retransmitReplaces})
 			},
-			validate: expectTLS([]string{tls13CipherTag, p256GroupTag}, nil, cipherPresent),
+			validate: expectTLS([]string{tls13CipherTag, p256GroupTag}, []string{chosenTLS13}, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter},
 		},
 		{
@@ -3325,7 +3325,7 @@ type retransmitCase struct {
 	copyEnd  int
 	// What the copy does to the pending hello
 	outcome retransmitOutcome
-	// Whether the copy keeps the pending hello's publish bit (when it replaces it as a copy)
+	// Whether the copy replaces the pending hello as a copy, keeping its publish bit, or as a new hello with its own
 	keepsPublish bool
 }
 
@@ -3415,6 +3415,9 @@ func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, sp
 		require.Equal(t, p+uint32(c.copyEnd), seqAt(expectedSeqOffset), "the copy didn't replace the pending hello")
 		if c.keepsPublish {
 			require.Equal(t, uint8(1), pending[publishOffset], "the copy made the pending hello a later ServerHello")
+		} else {
+			// A new hello, not a copy, is parsed as a later ServerHello of the handshake.
+			require.Equal(t, uint8(0), pending[publishOffset], "the new hello kept the pending hello's publish bit")
 		}
 		rest = hello[c.copyEnd:]
 	}
