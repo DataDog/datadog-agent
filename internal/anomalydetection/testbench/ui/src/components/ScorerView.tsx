@@ -304,11 +304,17 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
     }
     let cancelled = false;
     setScopedLoading(true);
-    api.getScoresConfig().then((cfg) => {
-      const config = { ...cfg };
+    api.getScores().then(async (original) => {
+      const baseConfig =
+        original?.available && original.config
+          ? { ...original.config, cooldown_secs: original.cooldown_secs ?? original.config.cooldown_secs }
+          : await api.getScoresConfig();
+      const config = { ...baseConfig };
+      config.scoring_algorithm = scoringAlgorithm ?? config.scoring_algorithm ?? 'max_weight_saturation';
       if (timeMode === 'reordered') {
-        config.anomaly_reordering_window_secs = reorderWindow ?? 600;
-        config.late_anomaly_behavior = lateBehavior ?? 'clamp';
+        config.anomaly_reordering_window_secs =
+          reorderWindow ?? config.anomaly_reordering_window_secs ?? 600;
+        config.late_anomaly_behavior = lateBehavior ?? config.late_anomaly_behavior ?? 'clamp';
       }
       return api.getScopedTimeline(config, timeMode);
     }).then((res) => {
@@ -319,7 +325,7 @@ export function ScorerView({ state, actions, sidebarWidth, phaseMarkers, timeRan
       if (!cancelled) setScopedLoading(false);
     });
     return () => { cancelled = true; };
-  }, [state.scenarioDataVersion, timeMode, reorderWindow, lateBehavior]);
+  }, [state.scenarioDataVersion, timeMode, scoringAlgorithm, reorderWindow, lateBehavior]);
 
   const metricAnomalies = useMemo(() => {
     if (scoreState?.inputs) {

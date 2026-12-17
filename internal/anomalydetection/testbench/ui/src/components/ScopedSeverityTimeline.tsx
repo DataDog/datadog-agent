@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ScopedTimelineResponse, ScopedTimelineRow } from '../api/client';
 import type { PhaseMarker, TimeRange } from './ChartWithAnomalyDetails';
 
@@ -32,7 +32,7 @@ export function ScopedSeverityTimeline({
   phaseMarkers?: PhaseMarker[];
   timeRange?: TimeRange | null;
 }) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
   const [totalW, setTotalW] = useState(800);
   const [hoverInfo, setHoverInfo] = useState<{
     row: ScopedTimelineRow;
@@ -45,15 +45,14 @@ export function ScopedSeverityTimeline({
   } | null>(null);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!containerEl) return;
     const ro = new ResizeObserver(() => {
-      if (el.clientWidth > 0) setTotalW(el.clientWidth);
+      if (containerEl.clientWidth > 0) setTotalW(containerEl.clientWidth);
     });
-    ro.observe(el);
-    if (el.clientWidth > 0) setTotalW(el.clientWidth);
+    ro.observe(containerEl);
+    if (containerEl.clientWidth > 0) setTotalW(containerEl.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [containerEl]);
 
   const chartW = Math.max(200, totalW - LABEL_COL_W);
   const tStart = timeRange ? timeRange.start : data?.timeline_start ?? 0;
@@ -109,7 +108,7 @@ export function ScopedSeverityTimeline({
       </div>
 
       {data?.available && rows.length > 0 && (
-        <div ref={containerRef} className="relative select-none overflow-x-hidden">
+        <div ref={setContainerEl} className="relative select-none overflow-x-hidden">
           {hoverInfo && (
             <div
               className="pointer-events-none absolute z-20 bg-slate-900/95 border border-slate-600 rounded px-2 py-1 text-[11px] text-slate-200 shadow-lg"
