@@ -1449,6 +1449,60 @@ func TestResolveOpenOfContainerFile(t *testing.T) {
 	}
 }
 
+// TestResolveSkipsPlaceholder checks that the run or the open of a package file
+// records usage for a resolved process alone. The placeholder of a process the
+// probe could not resolve carries zero credentials, which read as root.
+func TestResolveSkipsPlaceholder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		container bool
+		open      bool
+	}{
+		{name: "host run"},
+		{name: "host open", open: true},
+		{name: "container run", container: true},
+		{name: "container open", container: true, open: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, source := range []uint64{model.ProcessCacheEntryFromPlaceholder, model.ProcessCacheEntryFromEvent} {
+				r := newHostSBOMResolver(t)
+				r.hostRoot = t.TempDir()
+				sbom := r.hostSBOM
+				pc, file := hostAccess()
+				pc.Source = source
+				if tc.container {
+					sbom = NewSBOM("container-id", nil, "image:tag")
+					sbom.setReport([]sbomtypes.PackageWithInstalledFiles{{
+						Package:        sbomtypes.Package{Name: "util-linux", Version: "2.40.4"},
+						InstalledFiles: []string{"/usr/bin/su"},
+					}})
+					sbom.state.Store(computedState)
+					t.Cleanup(sbom.stop)
+					sboms, err := simplelru.NewLRU[containerutils.ContainerID, *SBOM](1, nil)
+					if err != nil {
+						t.Fatalf("NewLRU: %v", err)
+					}
+					sboms.Add(sbom.ContainerID, sbom)
+					r.sboms = sboms
+					pc.ContainerContext.ContainerID = sbom.ContainerID
+					file.Inode = 1
+				}
+
+				if tc.open {
+					r.ResolveOpen(pc, file)
+				} else {
+					r.ResolvePackage(pc, file)
+				}
+
+				recorded := !sbom.data.packages[0].LastAccess.IsZero() || len(r.opened) > 0
+				if want := source != model.ProcessCacheEntryFromPlaceholder; recorded != want {
+					t.Errorf("%s from source %s: usage recorded = %v, want %v", tc.name, model.ProcessSourceToString(source), recorded, want)
+				}
+			}
+		})
+	}
+}
+
 // elfHeader starts the executables the tests create.
 const elfHeader = "\x7fELF"
 
@@ -1505,6 +1559,25 @@ func TestHoldsCode(t *testing.T) {
 		file.Mode = syscall.S_IFREG | tc.perm
 		if got := holdsCode(file); got != tc.want {
 			t.Errorf("holdsCode(%s, %o) = %v, want %v", tc.path, tc.perm, got, tc.want)
+		}
+	}
+
+	// Only a regular file holds code, and a mode of unknown kind passes.
+	for _, tc := range []struct {
+		mode uint16
+		want bool
+	}{
+		{syscall.S_IFIFO | 0755, false},
+		{syscall.S_IFCHR | 0755, false},
+		{syscall.S_IFSOCK | 0755, false},
+		{syscall.S_IFDIR | 0755, false},
+		{0755, true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/usr/bin/tool")
+		file.Mode = tc.mode
+		if got := holdsCode(file); got != tc.want {
+			t.Errorf("holdsCode(%o) = %v, want %v", tc.mode, got, tc.want)
 		}
 	}
 }
@@ -3234,4 +3307,49 @@ func TestTriggerScanRetriesOnFullChan(t *testing.T) {
 			t.Fatalf("the workload was not queued again")
 		}
 	})
+}
+
+// TestHoldsHostCode checks which host files hold code, and that a FIFO that a
+// writer holds open answers at once by its mode, while a read of it would wait
+// for data.
+func TestHoldsHostCode(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{"tool": "\x7fELF\x02\x01", "script": "#!/bin/sh\n", "data": "plain text"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fifo := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writer.Close() })
+
+	r := &Resolver{hostRoot: root}
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{"tool", true},
+		{"script", true},
+		{"data", false},
+		{"pipe", true},
+	} {
+		file := &model.FileEvent{}
+		file.SetPathnameStr("/" + tc.name)
+		done := make(chan bool, 1)
+		go func() { done <- r.holdsHostCode(file) }()
+		select {
+		case got := <-done:
+			if got != tc.want {
+				t.Errorf("holdsHostCode(%s) = %t, want %t", tc.name, got, tc.want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("holdsHostCode(%s) waited for data", tc.name)
+		}
+	}
 }

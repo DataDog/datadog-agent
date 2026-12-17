@@ -3954,7 +3954,7 @@ func NewEBPFProbe(probe *Probe, config *config.Config, hostname string, opts Opt
 	}
 
 	// Create the process killer with the CGroupResolver for container scope support
-	pkos := NewProcessKillerOS(func(sig, pid uint32) error {
+	pkos := NewProcessKillerOS(func(pid, sig uint32) error {
 		if p.supportsBPFSendSignal {
 			err := p.killListMap.Put(uint32(pid), uint32(sig))
 			if err != nil {
