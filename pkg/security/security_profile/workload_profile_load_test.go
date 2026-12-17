@@ -90,6 +90,15 @@ func TestWorkloadProfile_LoadKeepsTheCurrentFormat(t *testing.T) {
 	assert.Len(t, reloaded.GetMounts(), 1)
 }
 
+// The header of a version that saw no event yet is unset: it is loaded, since no node holds its image tag.
+func TestWorkloadProfile_LoadKeepsAnUnsetHeaderWithoutNode(t *testing.T) {
+	persisted := wpPersistedProfile(t)
+	persisted.ProfileContexts["7.9"] = &adprotov1.ProfileContext{}
+	loaded, err := wpLoad(t, persisted)
+	require.NoError(t, err)
+	assert.Contains(t, loaded.GetVersions(), "7.9")
+}
+
 // A workload profile that misses an element of the current format, or holds an invalid one, is not loaded: the
 // profile is learned again from scratch.
 func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
@@ -137,6 +146,20 @@ func TestWorkloadProfile_LoadDropsAnOlderFormat(t *testing.T) {
 		},
 		"monotonic last seen in a header": func(sp *adprotov1.SecurityProfile) {
 			sp.ProfileContexts[wpTag1].LastSeen = uint64(5 * time.Hour)
+		},
+		"header with only its first seen set": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag1].LastSeen = 0
+		},
+		"header with only its last seen set": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag1].FirstSeen = 0
+		},
+		"header with a first seen after its last seen": func(sp *adprotov1.SecurityProfile) {
+			header := sp.ProfileContexts[wpTag1]
+			header.FirstSeen = header.LastSeen + 1
+		},
+		"unset header of an image tag held by nodes": func(sp *adprotov1.SecurityProfile) {
+			sp.ProfileContexts[wpTag1].FirstSeen = 0
+			sp.ProfileContexts[wpTag1].LastSeen = 0
 		},
 		"syscall missing from its header": func(sp *adprotov1.SecurityProfile) {
 			sp.ProfileContexts[wpTag2].Syscalls = nil
