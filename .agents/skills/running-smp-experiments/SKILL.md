@@ -30,7 +30,8 @@ dogbrew install smp
 ```
 
 If Dogbrew is unavailable, explain the prerequisite instead of substituting an unverified download.
-Read `smp --help` and the selected command's help to verify syntax for the installed version.
+Verify command syntax with the installed CLI's help before recommending or executing commands.
+If help is unavailable, use the documented templates and state that you could not verify the syntax.
 For local execution, read [the SMP local-run guide](https://github.com/ddoghq/single-machine-performance/blob/main/docs/guides/local-run.md).
 For other CLI workflows and access requirements, read [the SMP documentation](https://github.com/ddoghq/single-machine-performance/tree/main/docs).
 
@@ -79,11 +80,14 @@ More replicates can expose uncommon behavior, but they increase run time and com
 For 51 to 100, explain that tradeoff and get explicit confirmation for the larger run.
 
 The hard limit is 100 measurement replicates per variant per experiment.
-Do not submit above this limit. Direct the developer to `#single-machine-performance` to discuss a larger run.
+Larger runs are outside this skill's supported submission workflow. A request for more does not approve an exception.
+Stop without submitting and direct the developer to `#single-machine-performance` to discuss a larger run.
 Do not split work across jobs to avoid the limit.
 
 Before submission, show the images, experiments, resources, counts, and question the job will answer.
 Report profiling replicates separately, then show the total planned executions across all variants and experiments.
+Report job and experiment counts separately. One job can contain multiple experiments.
+
 For example, 10 measurements plus two profiling replicates per variant gives 24 planned executions for a two-variant experiment.
 The measurement limits exclude profiling. Retries can increase actual executions beyond the planned count.
 

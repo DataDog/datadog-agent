@@ -62,6 +62,7 @@ For a PR quality-gate failure, check whether the same gate also fails in the mos
 If the branch is behind main, use the most recent nightly built from an ancestor of the PR.
 Compare the same gate and bound.
 The failure can come from main already exceeding its performance bounds.
+An earlier nightly failure does not rule out another regression in the PR.
 
 Check `#single-machine-performance` for incident announcements before attributing the failure to the PR.
 Report the existing failure and its relevance to the PR. Leave diagnosis of nightly regressions to the SMP team.
