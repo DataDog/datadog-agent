@@ -1107,8 +1107,8 @@ func TestClassifyDarwinTLSServerHelloInvalidVersions(t *testing.T) {
 }
 
 // TestClassifyDarwinTLSServerHelloLegacyVersion checks that a ServerHello with a legacy version other than TLS 1.2
-// reports that version and ignores supported_versions and key_share, like the socket filter, but is still rejected when its
-// extensions don't parse.
+// reports that version and ignores supported_versions and key_share, like the socket filter. Unlike the socket filter,
+// which doesn't walk the extensions for such a version, it is still rejected when its extensions don't parse.
 func TestClassifyDarwinTLSServerHelloLegacyVersion(t *testing.T) {
 	withLegacyVersion := func(record []byte, version uint16) []byte {
 		binary.BigEndian.PutUint16(record[9:], version)
