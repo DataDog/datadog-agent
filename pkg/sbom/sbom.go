@@ -110,12 +110,12 @@ func HostUsage() <-chan *cyclonedx_v1_4.Bom {
 	return hostUsage
 }
 
-// ErrScanNotSupported reports that a scan can never succeed for the given image
-// and must not be retried. Exporting an image on a remote snapshotter such as
-// nydus to a tarball is such a case. Its layers live in the snapshotter rather
-// than the content store, so the export cannot read them however often the scan
-// is retried.
-var ErrScanNotSupported = errors.New("sbom scan not supported for this image")
+// ErrScanNotSupported reports that a scan can never succeed for the given
+// target and must not be retried. Exporting an image on a remote snapshotter
+// such as nydus to a tarball is such a case. Its layers live in the snapshotter
+// rather than the content store, so the export cannot read them however often
+// the scan is retried. A scan root the Agent cannot read is another.
+var ErrScanNotSupported = errors.New("sbom scan not supported")
 
 // Report defines the report interface
 type Report interface {
@@ -126,8 +126,8 @@ type Report interface {
 // OSFallbackTimeout is the time a scan with application analyzers holds in
 // reserve past its Timeout. When the application scan runs out of time, the
 // reserve goes to a scan of the OS packages alone, so the target still gets
-// its OS packages. A scan with this much time left or less, as in a flare,
-// gives half of it to each.
+// its OS packages. A scan with this much time left or less gives half of it
+// to each.
 const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of

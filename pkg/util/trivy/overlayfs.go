@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -97,36 +96,48 @@ func (c *fakeContainer) Layers() []ftypes.LayerPath {
 // is missing or closed to the Agent.
 func checkLayers(layers []string) error {
 	for _, layer := range layers {
-		f, err := os.Open(layer)
-		if err == nil {
-			_, err = f.ReadDir(1)
-			f.Close()
-		}
-		if err == nil || err == io.EOF {
-			continue
-		}
+		err := listDir(os.Open, layer)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("%w: %w", ErrLayerUnreadable, err)
 		}
-		return fmt.Errorf("unable to read image layer: %w", err)
+		if err != nil {
+			return fmt.Errorf("unable to read image layer: %w", err)
+		}
 	}
 	return nil
 }
 
-func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions) (*Report, error) {
+// scanOverlayFS scans the image of ctr, whose layer directories are layers,
+// the bottom one first. opaque reads the directories that each layer marks
+// opaque. The scan uses those it read, even when it could not read them all.
+func (c *Collector) scanOverlayFS(ctx context.Context, layers []string, ctr ftypes.Container, imgMeta *workloadmeta.ContainerImageMetadata, scanOptions sbom.ScanOptions, opaque opaqueDirsFunc) (*Report, error) {
 	log.Debugf("Generating SBOM for image %s using overlayfs %+v", imgMeta.ID, layers)
 
 	if err := checkLayers(layers); err != nil {
 		return nil, err
 	}
 
+	dirs, err := opaque(ctx, ctr.Layers())
+	if err != nil {
+		log.Debugf("Unable to read the opaque directories of image %s: %v", imgMeta.ID, err)
+		warn := &c.warnOpaqueDirs
+		if errors.Is(err, errOpaqueNeedsSysAdmin) {
+			warn = &c.warnOpaqueSysAdmin
+		}
+		if ctx.Err() == nil {
+			warn.Do(func() {
+				log.Warnf("SBOMs of images scanned in place can list packages from directories that a later image layer replaced: %v", err)
+			})
+		}
+	}
+
 	start := time.Now()
 	trivyReport, fb, err := scanWithOSFallback(ctx, imgMeta.ID, scanOptions, func(ctx context.Context, artifactOption artifact.Option) (*types.Report, error) {
-		return ddtrivy.ScanOverlays(ctx, artifactOption, trivycache.NewMemoryCache(), ctr)
+		return ddtrivy.ScanOverlays(ctx, artifactOption, opaqueCache{Cache: trivycache.NewMemoryCache(), dirs: dirs}, ctr)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("unable to scan overlayfs image, err: %w", err)
 	}
 
-	return c.buildReport(trivyReport, imgMeta.ID, fb, start)
+	return c.buildReport(trivyReport, imgMeta.ID, fb, start, layersMergeSbin(layers))
 }

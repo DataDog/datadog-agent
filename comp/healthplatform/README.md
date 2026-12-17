@@ -51,7 +51,7 @@ The enum also retains three deprecated values for wire compatibility with older 
 
 The state machine in the store (`store/impl/store.go`):
 - Any `ReportIssue` call sets or keeps the issue `ACTIVE` and updates `LastSeen`.
-- `ResolveIssue` / `ResolveAllIssues` transitions to `RESOLVED` and sets `ResolvedAt`.
+- `ResolveIssue` transitions to `RESOLVED` and sets `ResolvedAt`.
 - A resolved issue that is reported again resets to `ACTIVE` with a fresh `FirstSeen`.
 
 These calls never block their caller, since the store cannot know which callers are on a critical
@@ -190,6 +190,7 @@ COAT excludes zero-valued metrics, so resolved types with an active count of zer
 | `docker` | `docker-socket-permissions:<digest>` | `Docker Socket Permission` | `docker_socket_permission` | `"Docker socket permission denied at '<socketPaths>'"` | per host + affected-socket set |
 | `docker` | `docker-socket-unavailable:<digest>` | `Docker Socket Unavailable` | `docker_socket_unavailable` | `"Docker socket unavailable at '<socketPaths>'"` | per host + affected-socket set |
 | `missedbytes` | `log-data-lost-after-rotation:<digest>` | `Log Data Lost After Rotation` | `log_data_lost_after_rotation` | `"Lost <bytes> of logs from <N> sources in the last 24 hours"`, or `"from source <name>"` when one source and service account for all of it | per-host (host-local failure) |
+| `missingclcrunners` | `missing-cluster-check-runners:<cluster_id>` | `Missing Cluster Check Runners` | `missing_cluster_check_runners` | `"Missing Cluster Check Runners"` | per cluster (`ResourceID`), identical across Cluster Agent replicas |
 
 ## Adding a new issue module
 

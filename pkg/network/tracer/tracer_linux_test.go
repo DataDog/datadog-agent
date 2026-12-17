@@ -3663,7 +3663,7 @@ func TestConntrackerFallback(t *testing.T) {
 func testConfig() *config.Config {
 	cfg := config.New()
 	if ebpftest.GetBuildMode() == ebpftest.Ebpfless {
-		// protocol classification not yet supported on fargate
+		// eBPF-less mode classifies only TLS, so the classification tests can't run in it
 		cfg.ProtocolClassificationEnabled = false
 	}
 	if ebpftest.GetBuildMode() == ebpftest.SK {
@@ -4821,6 +4821,8 @@ const classifierEntryMaxSize = 19 * 1024
 func (s *TracerSuite) TestProtocolClassifierEntrySize() {
 	t := s.T()
 	cfg := testConfig()
+	// the QUIC branch is dead code the verifier drops unless the flag is on
+	cfg.EnableQUICTLSTags = true
 
 	if !kprobe.ClassificationSupported(cfg) {
 		t.Skip("protocol classification not supported")

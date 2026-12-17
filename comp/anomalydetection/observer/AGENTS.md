@@ -119,6 +119,7 @@ anomaly_detection:
     window: 30s
     anomaly_reordering_window: 0s
     late_anomaly_behavior: clamp # or ignore
+    scoring_algorithm: max_weight_saturation # or mean_saturation
     low_threshold: 0.030
     high_threshold: 0.060
     output:
@@ -275,21 +276,29 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
 (`enabled: false` by default; testbench params use `linear`). When enabled,
-`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
-(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
-overrides (`warmup_points`, `residual_window`).
+`LINEAR` series route by default to a `LinearPipeline` wrapping slope
+`ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
+with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
+overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
+(`warmup_points`, `residual_window`) selects `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
-the same type-to-aggregation policy for `GaugeType` (average) and `CountType`,
-`CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
+the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
+`CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
 submissions rather than event values. Other types remain unrouted.
 Each route starts baseline qualification when its own detector becomes ready;
 one route's readiness does not qualify another or wait for an absent kind.
+When `MetricPipeline` is active without legacy or custom metric detectors,
+ingestion automatically drops unrouted metric types before `metricsCh` and
+storage, intersecting with `anomaly_detection.metrics.allowed_types` if set.
 
-With the pipeline enabled, storage converts `MonotonicCount` to increments before
-bucketing. First readings and resets seed a baseline without a point; unchanged
-totals emit zero. Conversion state belongs to the series, survives analysis resets,
-and is removed on eviction. Older readings cannot rewind it. Unequal reporting
-intervals and DogStatsD sampling probabilities are not corrected.
+With the pipeline enabled, storage converts `MonotonicCount` to increments and
+`Rate` to per-second rates (`(value - prev) / dt` in whole seconds) before
+bucketing. First readings, resets, and same-second `Rate` readings (`dt == 0`)
+seed or update the reference without a point; unchanged totals emit zero.
+Conversion state belongs to the series, survives analysis resets, and is removed
+on eviction. Older readings cannot rewind it. Unequal reporting intervals for
+non-`Rate` counters and DogStatsD sampling probabilities are not corrected.
 
 The stable registration runs a `StablePipeline` plus a relative-change
 gate (`anomaly_detection.metric_pipeline.stable.min_relative_change`, default
@@ -326,6 +335,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 `metricDropHandle` so external metrics are dropped at the edge. `ObserveLog`
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
+
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
 
 ### Tag ownership and host identity
 

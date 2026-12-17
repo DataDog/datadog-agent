@@ -1,0 +1,16 @@
+---
+enhancements:
+  - |
+    On Linux, ``dd-procmgrd`` now writes its logs to ``dd-procmgr.log`` in the Agent's
+    default log directory, rotated by ``log_file_max_size`` and ``log_file_max_rolls``.
+    The file is included in flares when the Agent logs to that directory. If the file
+    cannot be used (a symbolic link, a non-regular file, or a file with several hard
+    links), the daemon logs to stdout instead. Set ``disable_file_logging: true`` to turn
+    the file off.
+  - |
+    On Linux, ``dd-procmgrd`` now honors ``log_to_console`` (or ``DD_LOG_TO_CONSOLE``).
+    ``false`` keeps logs off stdout while the log file is in use, and stdout remains the
+    fallback when the file cannot be written. Environment variables override
+    ``datadog.yaml``, so Upstart jobs that set ``DD_LOG_TO_CONSOLE=false`` now log to
+    ``dd-procmgr.log``. On SysV init hosts, where stdout was discarded, the logs are now
+    written to ``dd-procmgr.log``.

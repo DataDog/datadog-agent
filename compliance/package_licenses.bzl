@@ -6,7 +6,7 @@ load("//compliance:license_csv.bzl", "license_csv")
 
 visibility("public")
 
-def package_licenses(name = None, src = None, visibility = None, **kwargs):
+def package_licenses(name = None, src = None, licenses_dir = "LICENSES", visibility = None, **kwargs):
     """Collects all the licenses for a source target and makes them available for packaging.
 
     This result of this rule is a pkg_filegroup suitable for use in pkg_* rules.
@@ -19,6 +19,7 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         name: name
         src: target to search. This is typically a filegroup of the top level
              elements that will be bundled into a distribution artifact.
+        licenses_dir: name of the directory the license files are shipped in.
         visibility: visisibility
         **kwargs: other args
     """
@@ -77,10 +78,10 @@ def package_licenses(name = None, src = None, visibility = None, **kwargs):
         }),
         renames = select({
             "@platforms//os:windows": {
-                ":%s_copied_license_dir_" % name: "LICENSES",
+                ":%s_copied_license_dir_" % name: licenses_dir,
             },
             "//conditions:default": {
-                ":%s_copied_license_dir_" % name: "LICENSES",
+                ":%s_copied_license_dir_" % name: licenses_dir,
                 ":%s_copied_offer_dir_" % name: "sources",
             },
         }),

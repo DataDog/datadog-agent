@@ -50,7 +50,7 @@ class ToolSpec:
 TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("//bazel/buildifier:test", (), "buildifier_test.sh"),
     ToolSpec("//:gazelle", ("-mode=diff",), "gazelle_diff.sh"),
-    ToolSpec("//:go_mod_tidy_all", ("-diff",), "go_mod_tidy_all.sh"),
+    ToolSpec("//:go_work_tidy", ("-diff",), "go_work_tidy.sh"),
     ToolSpec("//tasks:write_go_tag_manifest", (), "write_go_tag_manifest.sh"),
 )
 
@@ -444,8 +444,8 @@ def run_buildifier_test(ctx: CheckContext, log_file: TextIO) -> int:
     return run_launcher(ctx, "//bazel/buildifier:test", log_file)
 
 
-def run_go_mod_tidy(ctx: CheckContext, log_file: TextIO) -> int:
-    return run_launcher(ctx, "//:go_mod_tidy_all", log_file)
+def run_go_work_tidy(ctx: CheckContext, log_file: TextIO) -> int:
+    return run_launcher(ctx, "//:go_work_tidy", log_file)
 
 
 def run_gazelle_diff(ctx: CheckContext, log_file: TextIO) -> int:
@@ -530,9 +530,9 @@ CHECK_DEFS: tuple[Check, ...] = (
         scoped_diff_paths=("bazel/go_tags/closure_tags.bzl",),
     ),
     Check(
-        name="bazel:run-go-mod-tidy",
-        run=run_go_mod_tidy,
-        remediation="bazel run //:go_mod_tidy_all",
+        name="bazel:run-go-work-tidy",
+        run=run_go_work_tidy,
+        remediation="bazel run //:go_work_tidy",
     ),
 )
 CHECKS: dict[str, Check] = {check.name: check for check in CHECK_DEFS}
@@ -765,11 +765,11 @@ def run_all_checks(
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_buildifier: Future[CheckResult] = pool.submit(_run_buildifier)
         f_gazelle: Future[_StepRun] = pool.submit(_run_gazelle_detached)
-        f_go_mod_tidy: Future[CheckResult] = pool.submit(_run_named, "bazel:run-go-mod-tidy")
+        f_go_work_tidy: Future[CheckResult] = pool.submit(_run_named, "bazel:run-go-work-tidy")
         f_bazel_lane: Future[tuple[dict[str, CheckResult], _StepRun]] = pool.submit(_run_bazel_server_lane)
 
         results_by_name["bazel:run-buildifier-test"] = f_buildifier.result()
-        results_by_name["bazel:run-go-mod-tidy"] = f_go_mod_tidy.result()
+        results_by_name["bazel:run-go-work-tidy"] = f_go_work_tidy.result()
         gazelle_step = f_gazelle.result()
         lane_results, tag_manifest_step = f_bazel_lane.result()
         results_by_name.update(lane_results)

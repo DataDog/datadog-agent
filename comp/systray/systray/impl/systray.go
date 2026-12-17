@@ -144,11 +144,11 @@ func NewComponent(reqs Requires) (Provides, error) {
 func (s *systrayImpl) start(_ context.Context) error {
 	var err error
 
-	s.log.Debugf("launch-gui is %v, launch-elev is %v, launch-cmd is %v", s.params.LaunchGuiFlag, s.params.LaunchElevatedFlag, s.params.LaunchCommand)
+	s.log.Debugf("launch-gui is %v, launch-gui-source is %q, launch-elev is %v, launch-cmd is %v", s.params.LaunchGuiFlag, s.params.LaunchGuiSource, s.params.LaunchElevatedFlag, s.params.LaunchCommand)
 
 	if s.params.LaunchGuiFlag {
 		s.log.Debug("Preparing to launch configuration interface...")
-		go onConfigure(s)
+		go launchGUI(s, s.params.LaunchGuiSource)
 	}
 
 	s.singletonEventHandle, err = acquireProcessSingleton(eventname)

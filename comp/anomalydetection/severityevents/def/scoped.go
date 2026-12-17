@@ -10,6 +10,32 @@ package severityevents
 // ScopeKey is a 64-bit hash identifying a scoring scope (0 is reserved for empty).
 type ScopeKey uint64
 
+// ScopeKind identifies which scorer produced a ScopedSeverityEvent.
+type ScopeKind uint8
+
+const (
+	// ScopeKindService identifies a service-scoped child scorer (default zero value).
+	ScopeKindService ScopeKind = 0
+	// ScopeKindHost identifies the shared host-level unscoped scorer.
+	ScopeKindHost ScopeKind = 1
+	// ScopeKindWorkload identifies the untagged workload scorer.
+	ScopeKindWorkload ScopeKind = 2
+)
+
+// String returns a stable label for the ScopeKind.
+func (k ScopeKind) String() string {
+	switch k {
+	case ScopeKindService:
+		return "service"
+	case ScopeKindHost:
+		return "host"
+	case ScopeKindWorkload:
+		return "workload"
+	default:
+		return "unknown"
+	}
+}
+
 // ScopeKeyForService hashes service with FNV-1a without allocating (0 if empty, raw 0 -> 1).
 func ScopeKeyForService(service string) ScopeKey {
 	if service == "" {
@@ -32,8 +58,9 @@ func ScopeKeyForService(service string) ScopeKey {
 
 // ScopedSeverityEvent pairs a severity state-machine transition with its ScopeKey.
 type ScopedSeverityEvent struct {
-	ScopeKey ScopeKey      `json:"scope_key"`
-	Event    SeverityEvent `json:"event"`
+	ScopeKind ScopeKind     `json:"scope_kind,omitempty"`
+	ScopeKey  ScopeKey      `json:"scope_key"`
+	Event     SeverityEvent `json:"event"`
 }
 
 // ScopedSeverityEventListener receives severity transitions across active scopes.

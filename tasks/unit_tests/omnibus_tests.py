@@ -261,10 +261,11 @@ class TestOmnibusRunTask(unittest.TestCase):
 
 class TestOmnibusEnvPassthrough(unittest.TestCase):
     def test_omnibus_base_dir_is_not_forwarded_to_regular_builds(self):
-        with mock.patch('tasks.omnibus.warnings.warn'):
+        with mock.patch('tasks.omnibus.warnings.warn') as mock_warn:
             env = omnibus._passthrough_env_for_os({'OMNIBUS_BASE_DIR': '/var/cache/dd/omnibus'}, 'linux')
 
         self.assertNotIn('OMNIBUS_BASE_DIR', env)
+        mock_warn.assert_not_called()
 
 
 class TestInstallDirForProject(unittest.TestCase):
