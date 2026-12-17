@@ -4,7 +4,7 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 load("//packages/rules:package_naming.bzl", "make_version")
 
-def _project_license_impl(name, project, third_party_licenses, visibility):
+def _project_license_impl(name, project, out, third_party_licenses, visibility):
     srcs = ["//:LICENSE"]
     args = [
         "--name",
@@ -19,7 +19,7 @@ def _project_license_impl(name, project, third_party_licenses, visibility):
         "--license-text",
         "$(execpath //:LICENSE)",
         "--out",
-        "$(execpath LICENSE)",
+        "$(execpath {})".format(out),
     ]
     if third_party_licenses:
         srcs.append(third_party_licenses)
@@ -31,7 +31,7 @@ def _project_license_impl(name, project, third_party_licenses, visibility):
     run_binary(
         name = name + "_gen",
         srcs = srcs,
-        outs = ["LICENSE"],
+        outs = [out],
         args = args,
         tool = "//compliance:project_license",
         tags = ["manual"],
@@ -49,6 +49,11 @@ project_license = macro(
         "project": attr.string(
             doc = "The omnibus project name to put in the header.",
             mandatory = True,
+            configurable = False,
+        ),
+        "out": attr.string(
+            doc = "Name of the generated license file.",
+            default = "LICENSE",
             configurable = False,
         ),
         "third_party_licenses": attr.string(

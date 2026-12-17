@@ -4300,6 +4300,45 @@ mod tests {
             assert!(procs[0].skip_reasons().is_empty());
             Ok(())
         }
+
+        /// A stop that lands during the gate read of a queued restart makes the
+        /// read come back interrupted. That is not a closed gate, so the row must
+        /// not be marked blocked by a condition.
+        #[tokio::test]
+        async fn test_complete_restart_stop_during_gate_read_is_not_a_closed_gate()
+        -> anyhow::Result<()> {
+            let (_env, dir) = gate_env();
+            let yaml = write_agent_yaml(dir.path(), true);
+            let gate = dir.path().join("gate");
+            std::fs::write(&gate, b"").unwrap();
+            let mut def = gated_on_failure_sleep_def("crasher", &yaml);
+            def.config.condition_path_exists = Some(gate.to_string_lossy().into_owned());
+            let mgr = ProcessManager::new(loader(vec![def]), uuid_gen());
+            let (exit_tx, _exit_rx) = mpsc::channel::<ExitEvent>(256);
+            let (restart_tx, _restart_rx) = mpsc::channel::<String>(8);
+
+            mgr.start(&exit_tx).await;
+            crash(&mgr, "crasher", &restart_tx).await;
+
+            // The first check passes, and the stop lands on the gate read.
+            let _stop = crate::stop::testing::stop_after(1);
+            let before = crate::stop::testing::reads_of(&gate);
+            mgr.complete_restart("crasher", &exit_tx).await;
+            assert_eq!(
+                crate::stop::testing::reads_of(&gate) - before,
+                1,
+                "the stop must land on the gate read"
+            );
+
+            let procs = mgr.processes().await;
+            assert!(!procs[0].is_running());
+            assert!(
+                !procs[0].restart_blocked_by_conditions(),
+                "a read interrupted by a stop must not block the queued restart"
+            );
+            assert!(procs[0].skip_reasons().is_empty());
+            Ok(())
+        }
     }
 
     /// A child's exit drops its group from the ledger when the exit is handled, not at the next

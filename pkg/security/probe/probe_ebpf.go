@@ -2101,7 +2101,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 				seclog.Tracef("failed to decode DNS request: %s (offset %d, len %d, data %s)", err, offset, len(data), string(data[offset:]))
 				return false
 			}
-			seclog.Warnf("failed to decode DNS request: %s", err)
+			seclog.Debugf("failed to decode DNS request: %s", err)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2122,7 +2122,7 @@ func (p *EBPFProbe) handleRegularEvent(event *model.Event, offset int, dataLen u
 			offset += read
 
 			if err := p.dnsLayer.DecodeFromBytes(data[offset:], gopacket.NilDecodeFeedback); err != nil {
-				seclog.Warnf("failed to decode the full DNS response: %s", err)
+				seclog.Debugf("failed to decode the full DNS response: %s", err)
 				event.Error = model.ErrFailedDNSPacketDecoding
 				event.FailedDNS = model.FailedDNSEvent{
 					Payload: trimRightZeros(data[offset:]),
@@ -2463,7 +2463,7 @@ func (p *EBPFProbe) handleEarlyReturnEvents(event *model.Event, offset int, data
 				return false
 			}
 
-			seclog.Warnf("failed to decode the short DNS response: %s", decodeErr)
+			seclog.Debugf("failed to decode the short DNS response: %s", decodeErr)
 			event.Error = model.ErrFailedDNSPacketDecoding
 			event.FailedDNS = model.FailedDNSEvent{
 				Payload: trimRightZeros(data[offset:]),
@@ -2799,11 +2799,7 @@ func (p *EBPFProbe) updateProbes(ruleSetEventTypes []eval.EventType, needRawSysc
 	}
 
 	// extract probe to activate per the event types
-	selectorsPerEventType := probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing())
-	// The CWS file, mount and credential hooks are only needed when path resolution is enabled (CWS or
-	// SBOM usage). Taking them out first leaves only event types (and "*") for requestedEventTypes.
-	activatedProbes = append(activatedProbes, probes.TakePathResolutionSelectors(selectorsPerEventType, p.probe.Opts.PathResolutionEnabled, p.config.Probe.EnableAllProbes)...)
-	for eventType, selectors := range selectorsPerEventType {
+	for eventType, selectors := range probes.GetSelectorsPerEventType(p.useFentry, p.kernelVersion.HaveIOURing()) {
 		if (eventType == "*" || slices.Contains(requestedEventTypes, eventType) ||
 			p.isNeededForActivityDump(eventType) ||
 			p.isNeededForSecurityProfile(eventType) ||
