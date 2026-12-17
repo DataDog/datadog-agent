@@ -22,6 +22,7 @@ import (
 	adprotov1 "github.com/DataDog/agent-payload/v5/cws/dumpsv1"
 
 	"github.com/DataDog/datadog-agent/pkg/security/config"
+	"github.com/DataDog/datadog-agent/pkg/security/metrics"
 	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/profile"
 	"github.com/DataDog/datadog-agent/pkg/security/security_profile/storage"
@@ -164,6 +165,12 @@ func TestWorkloadProfile_LoadRemovesAnOlderFormatFromTheDisk(t *testing.T) {
 	p := wpInsert(t, m, wpEvent(model.FileOpenEventType, wpTag1, time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)))
 	assert.NoFileExists(t, oldFile, "the file of the older format is removed")
 	assert.NotEqual(t, old.GetMetadata().GetName(), p.Metadata.Name, "the profile is learned again")
+
+	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
+	m.localStorage.SendDeletedTelemetry(recorder)
+	require.Len(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted], 1)
+	assert.Contains(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0], "reason:incompatible_format", "the deletion carries its reason")
+	assert.Contains(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0], "profile_image_name:"+p.GetWorkloadSelector().Image)
 
 	require.NoError(t, m.persistProfile(p))
 	files, err := os.ReadDir(dir)
