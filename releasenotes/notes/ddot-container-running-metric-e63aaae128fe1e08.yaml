@@ -1,0 +1,18 @@
+# Each section from every release note are combined when the
+# CHANGELOG.rst is rendered. So the text needs to be worded so that
+# it does not depend on any information only available in another
+# section. This may mean repeating some details, but each section
+# must be readable independently of the other.
+#
+# Each section note must be formatted as reStructuredText.
+---
+enhancements:
+  - |
+    When otel-agent runs standalone (``DD_OTEL_STANDALONE=true``), it now emits
+    ``otel.ddot_collector.metrics.running.container`` for each container it receives
+    host-based metrics from. Like ``otel.datadog_exporter.metrics.running.container``,
+    the series is tagged with ``host`` and the container's identity from the payload's
+    resource attributes: ``container_id`` from ``container.id``, and ``pod_uid`` and
+    ``kube_container_name`` from ``k8s.pod.uid`` and ``k8s.container.name``. It isn't
+    emitted when otel-agent is connected to an Agent, or for the Agent's OTLP ingest.
+    ``otel.ddot_collector.metrics.running`` is unchanged.
