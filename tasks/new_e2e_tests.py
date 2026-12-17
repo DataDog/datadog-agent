@@ -672,7 +672,7 @@ def clean(ctx, locks=True, stacks=False, output=False, skip_destroy=False):
     By default removes only lock files.
     """
     if not (_get_pulumi_backend_url() or "").startswith("file://"):
-        print("Cleanup supported for local state only, run `bazel run @pulumi -- login --local` to switch to it")
+        print("Cleanup supported for local state only, run `bazel run @pulumi logout` to switch to it")
         return
 
     if locks:

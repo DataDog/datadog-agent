@@ -106,9 +106,10 @@ typedef struct {
     // ServerHello: its first segment published its cipher suite, so the continuation publishes its group and version.
     // Clear for a later ServerHello of the handshake, which can't replace the tags of an accepted one.
     __u8 publish;
-    // ServerHello: the key_share group read in a continued segment, published when the parse ends
+    // ServerHello: the key_share group, read in the first or a continued segment, published when the parse ends
     __u16 key_exchange_group;
-    __u8 _pad2[2];
+    // ServerHello: the cipher suite, which tells when the parse ends whether the tags entry still holds this handshake's
+    __u16 cipher_suite;
 } tls_hello_resume_t;
 
 // A hello whose parse continues in a later segment, keyed by the normalized tuple

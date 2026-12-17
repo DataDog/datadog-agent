@@ -255,7 +255,7 @@ entries:
 - file: test/new-e2e/tests/sbom/eks_test.go
   function: TestSBOMEKSSuite
   status: debt
-  reason: Deploys the upstream Argo Rollouts chart without image overrides; mirror its images internally before removing this exception.
+  reason: Restricted EKS workers fail to join. Retain access until the restricted bootstrap works.
 - file: test/new-e2e/tests/cws/kind_test.go
   function: TestKindSuite
   status: justified

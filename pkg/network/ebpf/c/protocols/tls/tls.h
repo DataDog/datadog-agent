@@ -829,11 +829,10 @@ static __always_inline tls_hello_status_t parse_client_hello(struct __sk_buff *s
     return hello_status;
 }
 
-// parse_server_hello_version publishes the version a ServerHello chose, and its key exchange group once the version
-// is known. offset points at the extensions_length field, or at hello_end when the hello has no extensions. resume is
-// filled if the extensions continue in the next segment before supported_versions has been read, and the parse can
-// resume there. publish_continued is set when such a hello publishes its group right away.
-static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, __u16 server_version, tls_info_t *tags, tls_hello_resume_t *resume, bool publish_continued) {
+// parse_server_hello_version reads the version a ServerHello chose, and its key exchange group, into hello. offset
+// points at the extensions_length field, or at hello_end when the hello has no extensions. resume is filled if the
+// extensions continue in the next segment before supported_versions has been read, and the parse can resume there.
+static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk_buff *skb, __u32 offset, __u32 hello_end, __u32 data_end, __u16 server_version, tls_info_t *hello, tls_hello_resume_t *resume) {
     tls_read_status_t status;
 
     // TLS 1.3 sets legacy_version to TLS 1.2 (RFC 8446 Section 4.1.3), so a ServerHello with TLS 1.3 there is not
@@ -842,7 +841,7 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
         return TLS_HELLO_MALFORMED;
     }
     if (server_version != TLS_VERSION12) {
-        tags->chosen_version = server_version;
+        hello->chosen_version = server_version;
         return TLS_HELLO_PARSED;
     }
 
@@ -868,18 +867,15 @@ static __always_inline tls_hello_status_t parse_server_hello_version(struct __sk
         if (hello_status == TLS_HELLO_PARSED && supported_versions_found && found.chosen_version != TLS_VERSION13) {
             return TLS_HELLO_MALFORMED;
         }
-        // The group is published with the version, or right away by a hello that continues in the next segment (see
-        // parse_server_hello). A HelloRetryRequest and the ServerHello that follows it carry the same group.
-        bool publish = hello_status == TLS_HELLO_PARSED || (publish_continued && resume->mode != TLS_HELLO_RESUME_NONE);
-        if (publish && found.key_exchange_group != 0) {
-            tags->key_exchange_group = found.key_exchange_group;
-        }
+        // The group goes into hello once read, even if the version is only read in the next segment;
+        // parse_server_hello decides what is published.
+        hello->key_exchange_group = found.key_exchange_group;
         if (hello_status != TLS_HELLO_PARSED) {
             return hello_status;
         }
     }
 
-    tags->chosen_version = supported_versions_found ? found.chosen_version : server_version;
+    hello->chosen_version = supported_versions_found ? found.chosen_version : server_version;
     return TLS_HELLO_PARSED;
 }
 
@@ -937,7 +933,16 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     }
     offset += COMPRESSION_METHODS_LENGTH;
 
-    tls_hello_status_t hello_status = parse_server_hello_version(skb, offset, hello_end, data_end, server_version, tags, resume, publish_continued);
+    tls_info_t hello = {0};
+    tls_hello_status_t hello_status = parse_server_hello_version(skb, offset, hello_end, data_end, server_version, &hello, resume);
+    if (hello_status == TLS_HELLO_MALFORMED) {
+        return hello_status;
+    }
+    cipher_suite = bpf_ntohs(cipher_suite);
+    if (resume->mode != TLS_HELLO_RESUME_NONE) {
+        resume->cipher_suite = cipher_suite;
+        resume->key_exchange_group = hello.key_exchange_group;
+    }
     // The cipher suite is published with the version, so data that merely starts like a hello publishes nothing. The
     // exception is the first ServerHello of a handshake that continues in the next segment: it publishes its cipher
     // suite, and its group if key_share is in this segment, right away, so that a handshake whose next segment never
@@ -946,8 +951,27 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     // too late, as the next packet copies them to the connection stats (take_tls_tags), whose merge only fills fields
     // that are not set. A later ServerHello of the handshake publishes nothing from a segment that ends before its
     // version, so data that starts like one can't replace an accepted ServerHello's cipher suite.
-    if (hello_status == TLS_HELLO_PARSED || (publish_continued && resume->mode != TLS_HELLO_RESUME_NONE)) {
-        tags->cipher_suite = bpf_ntohs(cipher_suite);
+    if (hello_status != TLS_HELLO_PARSED && !(publish_continued && resume->mode != TLS_HELLO_RESUME_NONE)) {
+        return hello_status;
+    }
+    // A ServerHello whose cipher suite differs from the one in tags is from another handshake, whose ClientHello did
+    // not clear them: a tuple can see a server's packets but not its client's, for example where load balancing
+    // rewrites the client's packets after the socket filter saw them. Its tags then replace the others together, as a
+    // TLS 1.2 ServerHello has no key_share and must not keep a TLS 1.3 handshake's group, and no alert comes before a
+    // ServerHello of the same handshake. A HelloRetryRequest and the ServerHello that follows it have the same cipher
+    // suite (RFC 8446 Section 4.1.4), so the second only adds what it has, such as a version the first one gave when
+    // the second never completes. A continued ServerHello does the same in its first segment, and the continuation
+    // checks the cipher suite again when it publishes (see resume_tls_hello).
+    const bool same_handshake = tags->cipher_suite == cipher_suite;
+    tags->cipher_suite = cipher_suite;
+    if (hello.chosen_version != 0 || !same_handshake) {
+        tags->chosen_version = hello.chosen_version;
+    }
+    if (hello.key_exchange_group != 0 || !same_handshake) {
+        tags->key_exchange_group = hello.key_exchange_group;
+    }
+    if (!same_handshake) {
+        tags->alert_description = 0;
     }
     return hello_status;
 }
@@ -974,10 +998,10 @@ static __always_inline void count_tls_hello_status(tls_hello_status_t status) {
 // is_tls has already accepted, populates the tags in wrapper, and counts the outcome.
 // A ClientHello with a new random starts a new handshake, so it clears the tags of the previous one, which a new
 // connection on a reused tuple would otherwise inherit. A retransmitted ClientHello, or the one that answers a
-// HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello overwrites the version,
-// cipher suite and key exchange group, and marks the handshake as past its ServerHello. resume is filled if the hello
-// continues in the next segment and its parse can resume there; the outcome is then counted once that segment is
-// parsed.
+// HelloRetryRequest, has the same random (RFC 8446 Section 4.1.2) and keeps them. A ServerHello publishes its version,
+// cipher suite and key exchange group (see parse_server_hello), and marks the handshake as past its ServerHello.
+// resume is filled if the hello continues in the next segment and its parse can resume there; the outcome is then
+// counted once that segment is parsed.
 static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_offset, __u32 data_end, tls_info_wrapper_t *wrapper, bool is_client_hello, tls_hello_resume_t *resume) {
     tls_record_header_t record_header;
     if (bpf_skb_load_bytes(skb, record_offset, &record_header, sizeof(record_header)) < 0) {

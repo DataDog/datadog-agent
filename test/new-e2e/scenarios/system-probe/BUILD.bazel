@@ -60,6 +60,7 @@ go_binary(
     name = "system-probe",
     data = ["@pulumi//:home"],
     embed = [":system-probe_lib"],
+    tags = ["go_link:enormous"],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
