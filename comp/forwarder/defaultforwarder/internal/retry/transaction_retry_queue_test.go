@@ -310,3 +310,24 @@ func newOnDiskRetryQueueTest(t *testing.T, a *assert.Assertions) *onDiskRetryQue
 	a.NoError(err)
 	return q
 }
+
+func TestBuildTransactionRetryQueueTelemetryUsesResolverDomain(t *testing.T) {
+	const vectorURL = "http://vector.example.test:8080"
+	infra, err := resolver.NewSingleDomainResolver("https://app.datadoghq.com", []utils.APIKeys{utils.NewAPIKeys("path", "api-key-1")})
+	require.NoError(t, err)
+	disk := diskUsageRetrieverMock{diskUsage: &filesystem.DiskUsage{Available: 10000, Total: 10000}}
+
+	q := BuildTransactionRetryQueue(
+		logmock.New(t),
+		100,
+		0.5,
+		t.TempDir(),
+		NewDiskUsageLimit("", disk, 1000, 1),
+		infra.DivertMetricsTo(vectorURL),
+		NewPointCountTelemetryMock())
+
+	assert.Equal(t, vectorURL, q.telemetry.domainName)
+	storage, ok := q.optionalStorage.(*onDiskRetryQueue)
+	require.True(t, ok)
+	assert.Equal(t, vectorURL, storage.telemetry.domainName)
+}

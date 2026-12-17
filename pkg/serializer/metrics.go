@@ -214,6 +214,9 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter
 			Resolver: resolver,
 			Endpoint: metricsEndpointFor(kind, useV3),
 		}
+		if !resolver.Handles(dest.Endpoint) {
+			continue
+		}
 
 		switch {
 		case resolver.IsLocal():
@@ -244,7 +247,7 @@ func (s *Serializer) buildPipelinesWithMRF(kind metricsKind, rng prng, mrfFilter
 				}
 				filter = endpointFilter
 			}
-			shadowV3 := !useV3 && metricsShadowAllowed(resolver, kind, shadowSites) && shadowRate > 0 && rng.Float64() < shadowRate
+			shadowV3 := !useV3 && resolver.Handles(v3BetaShadowEndpoint(s.config, kind)) && metricsShadowAllowed(resolver, kind, shadowSites) && shadowRate > 0 && rng.Float64() < shadowRate
 			if shadowV3 {
 				dest.ValidationBatchID = s.genUUID()
 			}
