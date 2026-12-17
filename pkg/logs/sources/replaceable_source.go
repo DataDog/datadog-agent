@@ -6,7 +6,6 @@
 package sources
 
 import (
-	"slices"
 	"sync"
 
 	"github.com/DataDog/datadog-agent/comp/logs/agent/config"
@@ -18,8 +17,7 @@ import (
 // helps ensure there is not any unsafe access to the many underlying properties in a LogSource.
 type ReplaceableSource struct {
 	sync.RWMutex
-	source    *LogSource
-	onReplace []func(*LogSource)
+	source *LogSource
 }
 
 // NewReplaceableSource returns a new ReplaceableSource
@@ -29,25 +27,11 @@ func NewReplaceableSource(source *LogSource) *ReplaceableSource {
 	}
 }
 
-// OnReplace registers a callback invoked when Replace swaps the underlying source.
-func (r *ReplaceableSource) OnReplace(fn func(*LogSource)) {
-	if fn == nil {
-		return
-	}
-	r.Lock()
-	defer r.Unlock()
-	r.onReplace = append(r.onReplace, fn)
-}
-
 // Replace replaces the source with a new one
 func (r *ReplaceableSource) Replace(source *LogSource) {
 	r.Lock()
+	defer r.Unlock()
 	r.source = source
-	callbacks := slices.Clone(r.onReplace)
-	r.Unlock()
-	for _, fn := range callbacks {
-		fn(source)
-	}
 }
 
 // Status gets the underlying status

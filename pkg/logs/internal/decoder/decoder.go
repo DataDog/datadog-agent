@@ -694,81 +694,6 @@ func resolveAdaptiveSamplerFilters(rules []*config.AdaptiveSamplingRule, tok *pr
 	return filters
 }
 
-func isSourceOptedInForSmartSeverity(sourceCfg *config.LogsConfig) bool {
-	if sourceCfg == nil {
-		return false
-	}
-	var sourceOverrides *config.SourceSmartSeverityProfilesOptions
-	if sourceCfg.ExperimentalAdaptiveSampling != nil {
-		sourceOverrides = sourceCfg.ExperimentalAdaptiveSampling.SmartSeverityProfiles
-	}
-	if sourceOverrides != nil && sourceOverrides.Enabled != nil {
-		return *sourceOverrides.Enabled
-	}
-	return isServiceInConfigList(smartSeverityProfilesAllowServicesConfigKey, sourceCfg.Service)
-}
-
-type optInScopeLease struct {
-	mu      sync.Mutex
-	source  *sources.ReplaceableSource
-	active  bool
-	key     severityeventsdef.ScopeKey
-	release func()
-}
-
-func optInScopeKeyForConfig(sourceCfg *config.LogsConfig) severityeventsdef.ScopeKey {
-	if !isSourceOptedInForSmartSeverity(sourceCfg) {
-		return 0
-	}
-	return severityeventsdef.ScopeKeyForService(sourceCfg.Service)
-}
-
-func (l *optInScopeLease) setKeyLocked(newKey severityeventsdef.ScopeKey) {
-	if newKey == l.key {
-		return
-	}
-	if l.release != nil {
-		l.release()
-		l.release = nil
-	}
-	l.key = newKey
-	if newKey != 0 {
-		l.release = severityprovider.AcquireScope(newKey)
-	}
-}
-
-func (l *optInScopeLease) start() func() {
-	l.mu.Lock()
-	l.active = true
-	var cfg *config.LogsConfig
-	if l.source != nil {
-		cfg = l.source.Config()
-	}
-	l.setKeyLocked(optInScopeKeyForConfig(cfg))
-	l.mu.Unlock()
-	return l.stop
-}
-
-func (l *optInScopeLease) onReplace(newSource *sources.LogSource) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.active {
-		return
-	}
-	var cfg *config.LogsConfig
-	if newSource != nil {
-		cfg = newSource.Config
-	}
-	l.setKeyLocked(optInScopeKeyForConfig(cfg))
-}
-
-func (l *optInScopeLease) stop() {
-	l.mu.Lock()
-	l.active = false
-	l.setKeyLocked(0)
-	l.mu.Unlock()
-}
-
 func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, source *sources.ReplaceableSource) func() func() {
 	if !cfg.SmartSeverityProfilesEnabled {
 		return nil
@@ -782,9 +707,9 @@ func configureAdaptiveSamplerSeverity(cfg *preprocessor.AdaptiveSamplerConfig, s
 			return nil
 		}
 		cfg.SeverityProvider = buildSeverityProvider(source)
-		lease := &optInScopeLease{source: source}
-		source.OnReplace(lease.onReplace)
-		return lease.start
+		return func() func() {
+			return severityprovider.AcquireScope(key)
+		}
 	}
 	cfg.SeverityProvider = buildSeverityProvider(source)
 	return nil
