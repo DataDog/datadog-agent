@@ -36,7 +36,7 @@ func TestPathValidationUsesShellWorkDir(t *testing.T) {
 		PortableErr: func(err error) string { return err.Error() },
 	}
 
-	result := runQueryFile(context.Background(), callCtx, options{path: `logs\copy.evtx`})
+	result := runQueryFile(t.Context(), callCtx, options{path: `logs\copy.evtx`})
 	if result.Code != 1 {
 		t.Errorf("runQueryFile code = %d, want 1", result.Code)
 	}
@@ -74,7 +74,7 @@ func TestPathIdentityMismatchAbortsBeforeWritingEvents(t *testing.T) {
 		PortableErr: func(err error) string { return err.Error() },
 	}
 
-	result := runQueryFile(context.Background(), callCtx, options{
+	result := runQueryFile(t.Context(), callCtx, options{
 		path:      path,
 		output:    "tsv",
 		maxEvents: 1,
@@ -160,7 +160,7 @@ func TestPathThroughLinkedRootReadsPinnedFile(t *testing.T) {
 		PortableErr: func(err error) string { return err.Error() },
 	}
 
-	result := runQueryFile(context.Background(), callCtx, options{
+	result := runQueryFile(t.Context(), callCtx, options{
 		path:      filepath.Join(link, "root", "x.evtx"),
 		output:    "jsonl",
 		maxEvents: 1,
