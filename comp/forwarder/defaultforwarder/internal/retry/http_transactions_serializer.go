@@ -217,20 +217,19 @@ func (s *HTTPTransactionsSerializer) Deserialize(bytes []byte) ([]transaction.Tr
 // extractPlaceholderIndex finds the first \xfeAPI_KEY\xfeN\xfe token in str and returns
 // the integer index N. Returns (0, false) when no token is present.
 func extractPlaceholderIndex(str string) (int, bool) {
-	_, after, ok := strings.Cut(str, placeHolderPrefix)
+	_, rest, ok := strings.Cut(str, placeHolderPrefix)
 	if !ok {
 		return 0, false
 	}
-	rest := after
-	before0, _, ok0 := strings.Cut(rest, squareChar)
-	if !ok0 {
+	n, _, ok := strings.Cut(rest, squareChar)
+	if !ok {
 		return 0, false
 	}
-	n, err := strconv.Atoi(before0)
+	index, err := strconv.Atoi(n)
 	if err != nil {
 		return 0, false
 	}
-	return n, true
+	return index, true
 }
 
 // stripPlaceholders removes all \xfeAPI_KEY\xfeN\xfe tokens from str.

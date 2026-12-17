@@ -698,14 +698,10 @@ func tryURI(s string) (Token, int) {
 }
 
 func parseAuthority(s string) Token {
-	userInfo := ""
-	hasUser := false
-	before, after, ok := strings.Cut(s, "@")
-	host := s
-	if ok {
-		userInfo = before
-		hasUser = true
-		host = after
+	userInfo, host, hasUser := strings.Cut(s, "@")
+	if !hasUser {
+		userInfo = ""
+		host = s
 	}
 
 	portVal := 0

@@ -118,11 +118,10 @@ func (r *TagGroupByKeyRegistry) reset() {
 func extractTagGroupByKey(tags []string) TagGroupByKey {
 	var group TagGroupByKey
 	for _, tag := range tags {
-		before, after, ok := strings.Cut(tag, ":")
+		k, v, ok := strings.Cut(tag, ":")
 		if !ok {
 			continue
 		}
-		k, v := before, after
 		switch k {
 		case "source":
 			group.Source = v

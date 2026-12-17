@@ -212,15 +212,15 @@ func sanitizeDisplayName(name string) string {
 
 // parseAddrRange parses a "<start>-<end>" hex address range.
 func parseAddrRange(s string) (start, end uint64, ok bool) {
-	before, after, ok := strings.Cut(s, "-")
+	startHex, endHex, ok := strings.Cut(s, "-")
 	if !ok {
 		return 0, 0, false
 	}
-	start, err := strconv.ParseUint(before, 16, 64)
+	start, err := strconv.ParseUint(startHex, 16, 64)
 	if err != nil {
 		return 0, 0, false
 	}
-	end, err = strconv.ParseUint(after, 16, 64)
+	end, err = strconv.ParseUint(endHex, 16, 64)
 	if err != nil {
 		return 0, 0, false
 	}

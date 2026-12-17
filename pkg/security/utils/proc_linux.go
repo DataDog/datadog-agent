@@ -566,8 +566,7 @@ func ScanKernelModulePaths() map[string]string {
 // ModuleNameFromFilename returns the normalized kernel module name from a module file basename.
 func ModuleNameFromFilename(filename string) string {
 	for _, suffix := range []string{".ko.zst", ".ko.xz", ".ko.gz", ".ko"} {
-		if before, ok := strings.CutSuffix(filename, suffix); ok {
-			name := before
+		if name, ok := strings.CutSuffix(filename, suffix); ok {
 			return strings.ReplaceAll(name, "-", "_")
 		}
 	}

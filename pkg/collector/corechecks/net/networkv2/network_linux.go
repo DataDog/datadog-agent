@@ -502,8 +502,7 @@ func getEthtoolMetrics(driverName string, statsMap map[string]uint64, collectBas
 			//   tx_prio0_pause_duration -> (prio:0, tx_pause_duration)
 			// The literal "global" infix the kernel uses for link-level pause does not
 			// contain "_prio", so those stats correctly fall through to the global case.
-			if before, after, ok := strings.Cut(statName, "_prio"); ok {
-				rest := after
+			if before, rest, ok := strings.Cut(statName, "_prio"); ok {
 				// the priority digits run up to the next separator
 				if j := strings.IndexByte(rest, '_'); j > 0 {
 					num, err := strconv.Atoi(rest[:j])

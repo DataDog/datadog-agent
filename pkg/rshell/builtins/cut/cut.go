@@ -255,7 +255,7 @@ func parseList(s string) ([][2]int, error) {
 		if part == "" {
 			return nil, invalidRange(s)
 		}
-		before, after, ok := strings.Cut(part, "-")
+		left, right, ok := strings.Cut(part, "-")
 		if !ok {
 			// Single number: N
 			n, err := strconv.Atoi(part)
@@ -264,8 +264,6 @@ func parseList(s string) ([][2]int, error) {
 			}
 			ranges = append(ranges, [2]int{n, n})
 		} else {
-			left := before
-			right := after
 			// A bare "-" (both sides empty) is invalid.
 			if left == "" && right == "" {
 				return nil, invalidRange(part)

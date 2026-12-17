@@ -955,12 +955,10 @@ func parseAllowedCommands(names []string) (map[string]bool, error) {
 		if n == "" {
 			return nil, errors.New("AllowedCommands: empty command name")
 		}
-		before, after, ok := strings.Cut(n, ":")
+		ns, cmd, ok := strings.Cut(n, ":")
 		if !ok {
 			return nil, fmt.Errorf("AllowedCommands: %q missing namespace prefix (expected \"rshell:<command>\")", n)
 		}
-		ns := before
-		cmd := after
 		if strings.Contains(cmd, ":") {
 			return nil, fmt.Errorf("AllowedCommands: %q contains multiple colons; expected format \"rshell:<command>\"", n)
 		}
