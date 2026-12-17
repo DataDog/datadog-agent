@@ -144,7 +144,7 @@ func configureMapSizes(options *manager.Options, cfg *config.Config) {
 		EditorFlag: manager.EditMaxEntries,
 	}
 	// a state lasts until the call that sent its flight returns, or up to handshakeStateTTL plus a
-	// cleaner interval after its report when that call blocks, so size it from the certs tracked
+	// cleaner interval after its report when that call blocks, so it holds handshakes in flight
 	options.MapSpecEditors[probes.SSLHandshakeStateMap] = manager.MapSpecEditor{
 		MaxEntries: handshakeStateMapSize(cfg),
 		EditorFlag: manager.EditMaxEntries,
@@ -174,9 +174,14 @@ func ShrinkMaps(options *manager.Options) {
 	}
 }
 
-// handshakeStateMapSize is the number of handshakes the state map holds at once
+// minHandshakeStates is the handshake state map's size at the default max_tracked_connections:
+// about 500 handshakes a second per side that each hold their state for the full TTL
+const minHandshakeStates = 8192
+
+// handshakeStateMapSize is the number of handshakes the state map holds at once. It holds
+// handshakes in flight, not tracked certs, so it doesn't grow with the cert setting.
 func handshakeStateMapSize(cfg *config.Config) uint32 {
-	return max(cfg.MaxTrackedConnections/32, 2*cfg.CertCollectionMaxTrackedCerts)
+	return max(cfg.MaxTrackedConnections/32, minHandshakeStates)
 }
 
 // SSLCertsProgram handles attaching SSL uprobes

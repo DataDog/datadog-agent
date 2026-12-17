@@ -265,7 +265,17 @@ func TestConfigureMapSizes(t *testing.T) {
 		{
 			"max_tracked_connections scales the unset cert setting",
 			map[string]any{"system_probe_config.max_tracked_connections": 524288},
-			32768, 16384, 32768,
+			16384, 16384, 32768,
+		},
+		{
+			"the cert setting doesn't size the handshake state map",
+			map[string]any{"network_config.cert_collection_max_tracked_certs": 65536},
+			8192, 65536, 131072,
+		},
+		{
+			"large max_tracked_connections",
+			map[string]any{"system_probe_config.max_tracked_connections": 4194304},
+			131072, 131072, 262144,
 		},
 		{
 			"explicit cert setting",

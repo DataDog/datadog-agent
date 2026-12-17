@@ -5968,7 +5968,8 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 }
 
 // sideConnections records the connections the server opened during its handshakes, across every
-// fetch a case makes: such a connection carries no data, so it is reported only once
+// fetch a case makes: such a connection carries at most one byte, sent as it opens, so it is
+// reported only once
 type sideConnections struct {
 	port     uint16
 	takeCert bool

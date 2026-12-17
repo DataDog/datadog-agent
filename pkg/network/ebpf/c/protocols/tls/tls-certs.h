@@ -53,10 +53,14 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     }
 }
 
-// Gives the connection the cert of the SSL call the current thread is inside. The TCP probes build
-// the tuple's pid from the current task, so a probe running in softirq on behalf of another socket
-// (tcp_read_sock for kTLS RX, strparser, or sockmap) while an SSL call is on the CPU could still
-// take that call's report; connection setup, the common softirq case, is excluded by the caller.
+// Gives the connection the cert of the SSL call the current thread is inside. The report isn't bound
+// to the SSL's socket: it goes to the first TCP send or receive by the current thread inside the SSL
+// call after the leaf is serialized, whatever the socket, so a callback doing TCP I/O on another
+// socket during the handshake gives that socket the cert (the KMT case "connection written to during
+// the handshake" pins this). Likewise, since the TCP probes build the tuple's pid from the current
+// task, a probe running in softirq on behalf of another socket (tcp_read_sock for kTLS RX,
+// strparser, or sockmap) while an SSL call is on the CPU could take the report; connection setup,
+// the common softirq case, is excluded by the caller.
 static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // Runs on every TCP send and receive; without the cert uprobes the map below is always empty.
     __u64 cert_collection_enabled = 0;

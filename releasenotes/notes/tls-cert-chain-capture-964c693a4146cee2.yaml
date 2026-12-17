@@ -31,9 +31,14 @@ upgrade:
     counting each entry's header:
     4096 certificate entries instead of 2048, 8192 handshake states, and 8192
     last-seen entries. Each certificate counted by
-    ``network_config.cert_collection_max_tracked_certs`` adds about 1.6 KB, and
-    the handshake state map holds twice that setting, or
+    ``network_config.cert_collection_max_tracked_certs`` adds about 0.6 KB, and
+    the handshake state map holds 8192 states, about 4.2 MB, or
     ``system_probe_config.max_tracked_connections`` divided by 32 if larger.
+    Both grow with ``system_probe_config.max_tracked_connections``: at 4194304
+    tracked connections the maps take about 148 MB instead of about 74 MB.
+    To keep the previous footprint there, set
+    ``network_config.cert_collection_max_tracked_certs`` to 4096, which gives
+    about 70 MB.
   - |
     Some TLS certificate tag values in Cloud Network Monitoring change.
     RSA-PSS signatures include their hash, for example ``sha256-rsa-pss``

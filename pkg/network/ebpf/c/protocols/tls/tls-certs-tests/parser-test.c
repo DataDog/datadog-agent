@@ -448,7 +448,9 @@ int main(int argc, char **argv) {
     // psssalt.der with the parameters' [2] tag patched to OCTET STRING: the hash is unknown, not SHA-1
     fails += !test_edge_case("pssbadtag", serial_psssalt, sizeof(serial_psssalt), 0, ALGS(OID_RSA_ENCRYPTION, NO_OID, OID_RSASSA_PSS, 2048));
     // p256.der with its signature replaced by an empty BIT STRING (03 00). Fixtures the parser must
-    // reject are .bad, since the fuzz replay requires every .der fixture to parse
+    // reject are .bad, since the fuzz replay requires every .der fixture to parse. This only shows
+    // the cert is rejected: parse_signature's size guard is defensive, keeping the pointer from
+    // moving past the end, and the later length and bounds checks reject it without the guard too.
     fails += !rejected("emptysig", "emptysig.bad");
     // the unique IDs as primitive tags (81 02 00 AA, 82 02 00 BB)
     fails += !test_unique_ids("uniqueids");

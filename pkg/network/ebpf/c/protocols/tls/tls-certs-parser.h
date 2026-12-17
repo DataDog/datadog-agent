@@ -819,7 +819,8 @@ static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
         log_bail();
         return true;
     }
-    // skip the first byte, which says how many bits are missing; an empty BIT STRING has none
+    // skip the first byte, which says how many bits are missing; an empty BIT STRING has none.
+    // Defensive: the checks below reject a short signature too, but only after the pointer moves.
     if (data_size(sig_bitstr) < 1 + sizeof(__u64)) {
         log_bail();
         return true;
