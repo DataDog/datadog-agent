@@ -17,6 +17,7 @@ go_library(
             "//pkg/network",
             "//pkg/network/config",
             "//pkg/network/ebpf",
+            "//pkg/network/ebpf/probes",
             "//pkg/process/util",
             "//pkg/util/kernel",
             "//pkg/util/log",
@@ -30,6 +31,7 @@ go_library(
             "//pkg/network",
             "//pkg/network/config",
             "//pkg/network/ebpf",
+            "//pkg/network/ebpf/probes",
             "//pkg/process/util",
             "//pkg/util/kernel",
             "//pkg/util/log",
@@ -54,6 +56,7 @@ dd_agent_go_test(
     deps = select({
         "@rules_go//go/platform:android": [
             "//pkg/network/config",
+            "//pkg/network/ebpf/probes",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//asm",
             "@com_github_cilium_ebpf//features",
@@ -63,6 +66,7 @@ dd_agent_go_test(
         ],
         "@rules_go//go/platform:linux": [
             "//pkg/network/config",
+            "//pkg/network/ebpf/probes",
             "@com_github_cilium_ebpf//:ebpf",
             "@com_github_cilium_ebpf//asm",
             "@com_github_cilium_ebpf//features",

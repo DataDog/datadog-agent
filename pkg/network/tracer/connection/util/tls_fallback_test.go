@@ -9,18 +9,21 @@ package util
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 )
 
 func TestLoadFallingBackWithoutTLSServerKeyExchange(t *testing.T) {
 	rejected := &ebpf.VerifierError{Cause: errors.New("socket__classifier_tls_server_flight: too many instructions")}
-	unavailable := errors.New("tracer unavailable")
+	unrelated := errors.New("map creation failed")
 
 	// load records the walk setting of each attempt and fails while fail says so.
 	type attempts struct{ walk []bool }
@@ -63,7 +66,7 @@ func TestLoadFallingBackWithoutTLSServerKeyExchange(t *testing.T) {
 	t.Run("Failing-Without-The-Walk-Too", func(t *testing.T) {
 		c := &config.Config{EnableTLSServerKeyExchange: true}
 		var a attempts
-		other := errors.New("map creation failed")
+		other := errors.New("perf buffer creation failed")
 		_, closeFn, err := LoadFallingBackWithoutTLSServerKeyExchange(c, "test", loader(c, &a, func(walk bool) error {
 			if walk {
 				return rejected
@@ -78,11 +81,26 @@ func TestLoadFallingBackWithoutTLSServerKeyExchange(t *testing.T) {
 		assert.True(t, c.EnableTLSServerKeyExchange, "turned back on for the next tracer type")
 	})
 
-	t.Run("Unavailable-Is-Not-Retried", func(t *testing.T) {
+	t.Run("Error-Naming-The-Walk-Program-Retries", func(t *testing.T) {
 		c := &config.Config{EnableTLSServerKeyExchange: true}
 		var a attempts
-		_, _, err := LoadFallingBackWithoutTLSServerKeyExchange(c, "test", loader(c, &a, func(bool) error { return unavailable }), unavailable)
-		require.ErrorIs(t, err, unavailable)
+		named := fmt.Errorf("loading program %s: %w", probes.ProtocolClassifierTLSServerFlightSocketFilter, unix.E2BIG)
+		_, _, err := LoadFallingBackWithoutTLSServerKeyExchange(c, "test", loader(c, &a, func(walk bool) error {
+			if walk {
+				return named
+			}
+			return nil
+		}))
+		require.NoError(t, err)
+		assert.Equal(t, []bool{true, false}, a.walk)
+		assert.False(t, c.EnableTLSServerKeyExchange)
+	})
+
+	t.Run("Unrelated-Error-Is-Not-Retried", func(t *testing.T) {
+		c := &config.Config{EnableTLSServerKeyExchange: true}
+		var a attempts
+		_, _, err := LoadFallingBackWithoutTLSServerKeyExchange(c, "test", loader(c, &a, func(bool) error { return unrelated }))
+		require.ErrorIs(t, err, unrelated)
 		assert.Equal(t, []bool{true}, a.walk)
 		assert.True(t, c.EnableTLSServerKeyExchange)
 	})

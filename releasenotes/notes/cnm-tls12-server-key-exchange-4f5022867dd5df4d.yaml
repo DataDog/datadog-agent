@@ -8,9 +8,3 @@ enhancements:
     server's prime: 8 times its length in bytes, rounded down to a multiple of 64, such as
     ``tls.dhe_prime_bits:1024``. Set ``network_config.enable_tls_server_key_exchange`` to
     ``false`` to turn this off; it is on by default.
-  - |
-    On macOS, ``tls.dhe_prime_bits`` is now computed as on Linux, from the prime's length in
-    bytes rounded down to a multiple of 64 bits, instead of its exact bit length. A prime
-    under 64 bits or over 16,320 bits is no longer tagged. An explicit ECDHE curve is now
-    tagged ``tls.key_exchange_group:0xFF01`` (prime) or ``0xFF02`` (characteristic 2), as on
-    Linux. macOS still reads the ServerKeyExchange of TLS 1.2 handshakes only.

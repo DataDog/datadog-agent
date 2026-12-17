@@ -239,7 +239,7 @@ func loadFentryOrKprobeTracer(config *config.Config, mgrOptions manager.Options,
 		return quic.LoadFallingBack(config, "fentry", func() (*ddebpf.Manager, func(), error) {
 			return util.LoadFallingBackWithoutTLSServerKeyExchange(config, "fentry", func() (*ddebpf.Manager, func(), error) {
 				return fentryTracerLoader(config, o, connCloseEventHandler)
-			}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
+			})
 		}, fentry.ErrorDisabled, fentry.ErrorUnsupported)
 	})
 	if err == nil {

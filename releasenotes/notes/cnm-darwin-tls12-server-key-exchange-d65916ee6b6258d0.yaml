@@ -3,7 +3,9 @@ features:
   - |
     Cloud Network Monitoring on macOS now reads the ServerKeyExchange of TLS 1.2 connections
     that use a DHE or ECDHE cipher suite. For ECDHE, the named curve is reported in the
-    ``tls.key_exchange_group`` tag, such as ``tls.key_exchange_group:0x0017`` for P-256. For
-    DHE, the size of the server's prime is reported as ``tls.dhe_prime_bits``, such as
-    ``tls.dhe_prime_bits:2048``. The message is read only when it falls within the first 8 KB
-    the server sends.
+    ``tls.key_exchange_group`` tag, such as ``tls.key_exchange_group:0x0017`` for P-256, and an
+    explicit curve as ``0xFF01`` (prime) or ``0xFF02`` (characteristic 2). For DHE, the size of
+    the server's prime is reported as ``tls.dhe_prime_bits``, as on Linux: 8 times its length
+    in bytes, rounded down to a multiple of 64, such as ``tls.dhe_prime_bits:2048``. A prime
+    under 64 bits or over 16,320 bits isn't tagged. The message is read only when it falls
+    within the first 8 KB the server sends.

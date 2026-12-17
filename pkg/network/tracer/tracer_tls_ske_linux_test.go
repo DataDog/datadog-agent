@@ -190,6 +190,66 @@ func (s *TracerSuite) TestTLSServerKeyExchangeWalkDisabled() {
 	assert.False(t, pending, "walk pending")
 }
 
+// TestTLSServerFlightContinuationDeletedOnClose checks that closing a real connection whose server flight walk waits
+// for its next segment deletes the walk's continuation entry, which tcp_close deletes only when the protocol stack
+// has a continuation.
+func (s *TracerSuite) TestTLSServerFlightContinuationDeletedOnClose() {
+	t := s.T()
+	cfg := testConfig()
+	if !kprobe.ClassificationSupported(cfg) {
+		t.Skip("protocol classification not supported")
+	}
+	tr := setupTracer(t, cfg)
+	if !cfg.ProtocolClassificationEnabled {
+		t.Skip("protocol classification is disabled for this tracer")
+	}
+
+	hello := tls12ServerHello(uint16(tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256))
+	flight := recordPerMessage(hello, certificateMessage(2000), ecdheServerKeyExchange(tlsECCurveTypeNamedCurve, uint16(tls.CurveP256)), handshakeMessage(tlsHandshakeServerHelloDone, nil))
+	// The ServerHello and part of the Certificate, so the walk waits for the rest
+	partial := flight[:len(recordPerMessage(hello))+1000]
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { ln.Close() })
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			close(accepted)
+			return
+		}
+		accepted <- c
+	}()
+	client, err := net.Dial("tcp", ln.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { client.Close() })
+	server, ok := <-accepted
+	require.True(t, ok, "accept failed")
+	t.Cleanup(func() { server.Close() })
+
+	serverPort := uint16(server.LocalAddr().(*net.TCPAddr).Port)
+	clientPort := uint16(client.LocalAddr().(*net.TCPAddr).Port)
+	_, err = server.Write(partial)
+	require.NoError(t, err)
+	_, err = io.ReadFull(client, make([]byte, len(partial)))
+	require.NoError(t, err)
+
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		pending, found := skeWalkPending(t, tr, serverPort, clientPort)
+		assert.True(ct, found, "no pending walk for the connection")
+		// TLS_CONTINUATION_SERVER_FLIGHT
+		assert.Equal(ct, uint8(1), pending.Kind, "pending continuation kind")
+	}, 5*time.Second, 100*time.Millisecond)
+
+	require.NoError(t, client.Close())
+	require.NoError(t, server.Close())
+	require.EventuallyWithT(t, func(ct *assert.CollectT) {
+		_, found := skeWalkPending(t, tr, serverPort, clientPort)
+		assert.False(ct, found, "the walk's continuation entry outlived the connection")
+	}, 5*time.Second, 100*time.Millisecond)
+}
+
 // skeWalkTest is a server flight that TestTLSServerKeyExchangeWalk sends, and what the walk must make of it.
 type skeWalkTest struct {
 	name   string
