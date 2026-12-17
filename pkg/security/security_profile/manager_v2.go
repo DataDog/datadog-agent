@@ -794,7 +794,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 	var errs error
 	// when the backend is configured, the profile is sent once one of its dumps reached it, whatever the local storage
 	remoteConfigured, localPersisted := false, false
-	var remoteSentVersions []string
+	var remoteSentVersions []profile.VersionRef
 	encoded := make(map[config.StorageFormat]*bytes.Buffer)
 	for format, requests := range m.configuredStorageRequests {
 		for _, request := range requests {
@@ -861,7 +861,7 @@ func (m *ManagerV2) persistProfileWithOptions(p *profile.Profile, localOnly bool
 // persistence doesn't send an image tag whose nodes didn't change since its last periodic dump reached the backend;
 // an on-demand flush sends every image tag, and doesn't count as their last dump. The security profile itself isn't
 // changed. Returns the image tags whose dump was sent.
-func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]string, error) {
+func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request config.StorageRequest, periodic bool) ([]profile.VersionRef, error) {
 	// without a handler, the backend isn't configured: say so before encoding the dumps, even when there is none to send
 	if !m.remoteStorage.HasHandler() {
 		return nil, storage.ErrNoActivityDumpHandler
@@ -872,7 +872,7 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 		seclog.Errorf("couldn't encode the image tags of profile [%s] to %s format: %v", p.GetSelectorStr(), request.Format, errs)
 	}
 
-	var sent []string
+	var sent []profile.VersionRef
 	for _, dump := range dumps {
 		if err := m.remoteStorage.PersistImageTag(request, p, dump); err != nil {
 			if errors.Is(err, storage.ErrNoActivityDumpHandler) {
@@ -884,9 +884,9 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 		}
 		m.sendPersistenceMetrics(request, dump.Data.Len())
 		if periodic {
-			p.MarkImageTagDumpSent(dump.ImageTag, dump.EditSeq)
+			p.MarkImageTagDumpSent(dump)
 		}
-		sent = append(sent, dump.ImageTag)
+		sent = append(sent, dump.Version)
 	}
 	return sent, errs
 }

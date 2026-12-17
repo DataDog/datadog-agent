@@ -216,24 +216,55 @@ func (p *Profile) SetHasAlreadyBeenSent() {
 	p.hasAlreadyBeenSent.Store(true)
 }
 
-// SeenVersionsLocked returns the image tags of the versions that saw an event, which a send of the profile carries.
-// The caller must hold p.Lock().
-func (p *Profile) SeenVersionsLocked() []string {
-	var tags []string
-	for tag, ctx := range p.versionContexts {
-		if ctx.FirstSeenNano != 0 {
-			tags = append(tags, tag)
-		}
-	}
-	return tags
+// VersionRef designates one version of the profile: its image tag, and the version context it had when the reference
+// was taken. A version evicted and created again for the same image tag is another version, which the reference
+// doesn't designate.
+type VersionRef struct {
+	ImageTag string
+	version  *VersionContext
 }
 
-// MarkVersionsSent records that a send of the profile carried the versions of these image tags.
-func (p *Profile) MarkVersionsSent(imageTags []string) {
+// SeenVersionsLocked returns the versions that saw an event, which a send of the profile carries.
+// The caller must hold p.Lock().
+func (p *Profile) SeenVersionsLocked() []VersionRef {
+	var versions []VersionRef
+	for tag, ctx := range p.versionContexts {
+		if ctx.FirstSeenNano != 0 {
+			versions = append(versions, VersionRef{ImageTag: tag, version: ctx})
+		}
+	}
+	return versions
+}
+
+// VersionRefs returns the current versions of these image tags, skipping the image tags without a version.
+func (p *Profile) VersionRefs(imageTags ...string) []VersionRef {
 	p.Lock()
 	defer p.Unlock()
+	versions := make([]VersionRef, 0, len(imageTags))
 	for _, tag := range imageTags {
 		if ctx, ok := p.versionContexts[tag]; ok {
+			versions = append(versions, VersionRef{ImageTag: tag, version: ctx})
+		}
+	}
+	return versions
+}
+
+// versionLocked returns the version context the reference designates, or nil when it isn't the current version of
+// its image tag anymore. The caller must hold p.Lock().
+func (p *Profile) versionLocked(ref VersionRef) *VersionContext {
+	if ctx, ok := p.versionContexts[ref.ImageTag]; ok && ctx == ref.version {
+		return ctx
+	}
+	return nil
+}
+
+// MarkVersionsSent records that a send of the profile carried these versions. A version evicted since the send
+// isn't marked, nor the version created again for its image tag.
+func (p *Profile) MarkVersionsSent(versions []VersionRef) {
+	p.Lock()
+	defer p.Unlock()
+	for _, ref := range versions {
+		if ctx := p.versionLocked(ref); ctx != nil {
 			ctx.sent = true
 		}
 	}
@@ -401,6 +432,8 @@ type ImageTagDump struct {
 	Data     *bytes.Buffer
 	// EditSeq is the change of the version the dump was encoded at, see MarkImageTagDumpSent
 	EditSeq uint64
+	// Version is the version the dump was encoded from
+	Version VersionRef
 }
 
 // EncodeImageTagDumps encodes, in the given format, the activity dump of each image tag of the profile for which a
@@ -416,6 +449,11 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 
 	p.Lock()
 	defer p.Unlock()
+
+	// a profile disabled after the caller checked it has an emptied tree: it has no dump to send
+	if !p.isEnabled {
+		return nil, nil
+	}
 
 	imageTags := make([]string, 0, len(p.versionContexts))
 	for imageTag, ctx := range p.versionContexts {
@@ -453,19 +491,27 @@ func (p *Profile) EncodeImageTagDumps(format config.StorageFormat, onlyEdited bo
 			errs = errors.Join(errs, fmt.Errorf("couldn't encode the image tag %s of [%s] to %s format: %w", imageTag, p.getSelectorStr(), format, err))
 			continue
 		}
-		dumps = append(dumps, ImageTagDump{ImageTag: imageTag, Header: p.dumpHeaderForImageTagLocked(imageTag), Data: data, EditSeq: p.versionContexts[imageTag].editSeq})
+		version := p.versionContexts[imageTag]
+		dumps = append(dumps, ImageTagDump{
+			ImageTag: imageTag,
+			Header:   p.dumpHeaderForImageTagLocked(imageTag),
+			Data:     data,
+			EditSeq:  version.editSeq,
+			Version:  VersionRef{ImageTag: imageTag, version: version},
+		})
 	}
 	return dumps, errs
 }
 
-// MarkImageTagDumpSent records that the dump of the version, encoded at its change editSeq, reached the backend:
-// the version isn't sent again until its dump changes.
-func (p *Profile) MarkImageTagDumpSent(imageTag string, editSeq uint64) {
+// MarkImageTagDumpSent records that the dump, encoded at the change EditSeq of its version, reached the backend: the
+// version isn't sent again until its dump changes. A version evicted since the encoding isn't marked, nor the version
+// created again for its image tag, whose nodes the dump doesn't carry.
+func (p *Profile) MarkImageTagDumpSent(dump ImageTagDump) {
 	p.Lock()
 	defer p.Unlock()
 
-	if ctx, ok := p.versionContexts[imageTag]; ok {
-		ctx.lastSentEditSeq = max(ctx.lastSentEditSeq, editSeq)
+	if ctx := p.versionLocked(dump.Version); ctx != nil {
+		ctx.lastSentEditSeq = max(ctx.lastSentEditSeq, dump.EditSeq)
 		ctx.dumpSent = true
 	}
 }
