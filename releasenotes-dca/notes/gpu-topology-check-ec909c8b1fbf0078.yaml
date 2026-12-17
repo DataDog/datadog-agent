@@ -8,7 +8,10 @@ features:
     are free, partially occupied, fully occupied or unusable, the free and
     allocated GPUs by the state of their domain, the largest number of free
     GPUs and of pods of 1, 2, 4 or 8 GPUs that fit in one domain, per-domain
-    GPU counts, and the GPU nodes by state. Enable it with
+    GPU counts, and the GPU nodes by state. A ResourceFlavor with a
+    ``topologyName`` but no GPU nodes still sends
+    ``gpu.scheduling.topology.nodes`` at 0, tagged ``gpu_resource:none``.
+    Enable it with
     ``gpu_topology.enabled``, which requires ``cluster_agent.kueue.enabled`` or
     ``cluster_agent.kai_scheduler.enabled``, and ``leader_election``: only the
     leader sends the metrics, once its pods, nodes, ResourceFlavors and
