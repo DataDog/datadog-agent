@@ -97,6 +97,19 @@ func (a *PrefixAssembler) Add(seq uint32, payload []byte) bool {
 }
 
 // Bytes returns the contiguous bytes that start at the earliest segment
+// DropBefore forgets the segments that end at or before seq, so the bytes kept from seq on aren't cut off by a gap
+// before it
+func (a *PrefixAssembler) DropBefore(seq uint32) {
+	kept := a.segments[:0]
+	for _, segment := range a.segments {
+		if IsSeqBefore(seq, segment.seq+uint32(len(segment.data))) {
+			kept = append(kept, segment)
+		}
+	}
+	clear(a.segments[len(kept):])
+	a.segments = kept
+}
+
 // SegmentAt returns the segment stored at seq, if any
 func (a *PrefixAssembler) SegmentAt(seq uint32) ([]byte, bool) {
 	for _, segment := range a.segments {

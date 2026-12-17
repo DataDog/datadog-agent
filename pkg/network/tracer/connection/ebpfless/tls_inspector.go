@@ -227,6 +227,8 @@ func (i *tlsInspector) skipPlaintext(s *tlsStream, payload []byte, timestampNs u
 		return false
 	}
 	s.start += uint32(len(payload))
+	// plaintext before start isn't stored, so the stored segments that end before it would leave a gap
+	s.prefix.DropBefore(s.start)
 	return true
 }
 

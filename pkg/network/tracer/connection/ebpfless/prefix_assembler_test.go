@@ -34,6 +34,25 @@ func TestPrefixAssemblerBytesFromWaitsForStart(t *testing.T) {
 	require.Equal(t, "helloworld", string(assembler.BytesFrom(100)))
 }
 
+func TestPrefixAssemblerDropBefore(t *testing.T) {
+	var assembler PrefixAssembler
+	assembler.Add(105, []byte("world"))
+	assembler.Add(115, []byte("again"))
+	// 110-114 never arrives: the segment before the gap hides the one after it
+	require.Nil(t, assembler.BytesFrom(115))
+
+	assembler.DropBefore(110)
+	require.Equal(t, "again", string(assembler.BytesFrom(115)))
+	_, ok := assembler.SegmentAt(105)
+	require.False(t, ok)
+
+	// a segment that reaches past seq stays
+	assembler.Add(120, []byte("!"))
+	assembler.DropBefore(118)
+	require.Equal(t, "in!", string(assembler.BytesFrom(118)))
+	require.Equal(t, "again!", string(assembler.BytesFrom(115)))
+}
+
 func TestPrefixAssemblerBytesFromAcrossSeqWrap(t *testing.T) {
 	var assembler PrefixAssembler
 	assembler.Add(0xfffffffe, []byte("ab"))

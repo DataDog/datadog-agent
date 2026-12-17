@@ -630,6 +630,29 @@ func TestTLSInspectorReorderedPreamble(t *testing.T) {
 	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
 }
 
+// TestTLSInspectorReorderedPreambleThreeSegments delivers a three-segment preamble as P2, P1, P3, then the hello: P3
+// isn't stored, so the stored P2 must not leave a gap before the hello.
+func TestTLSInspectorReorderedPreambleThreeSegments(t *testing.T) {
+	client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+	preamble := [][]byte{
+		[]byte("CONNECT example.com:443 HTTP/1.1\r\n"),
+		[]byte("Host: example.com:443\r\n"),
+		[]byte("User-Agent: test\r\n\r\n"),
+	}
+	f := newTLSTestFlow(t, config.New())
+	f.handshake()
+	f.sendAt(true, uint32(len(preamble[0])), preamble[1])
+	f.send(true, preamble[0])
+	f.clientSeq += uint32(len(preamble[1]))
+	f.send(true, preamble[2])
+	f.send(false, []byte("HTTP/1.1 200 Connection established\r\n\r\n"))
+	f.send(true, client)
+	f.send(false, server)
+	require.Equal(t, tls.VersionTLS13, int(f.conn.TLSTags.ChosenVersion))
+	require.Equal(t, tlstags.OfferedTLSVersion12|tlstags.OfferedTLSVersion13, f.conn.TLSTags.OfferedVersions)
+	require.False(t, f.inspecting())
+}
+
 // TestTLSInspectorRetransmittedPreamble retransmits the first segment of a two-segment preamble, which lies wholly
 // before the stream's start: it is ignored.
 func TestTLSInspectorRetransmittedPreamble(t *testing.T) {
