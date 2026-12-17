@@ -20,9 +20,23 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/pointer"
 )
 
+// tagEncoding is the image tags of an encoding of an activity tree.
+type tagEncoding struct {
+	// tagName returns the image tag of an image tag ID, or "" when the encoding doesn't carry it.
+	tagName func(id uint64) string
+	// perImageTag is set when the encoding only holds the nodes of its image tag. The encoding of the whole tree keeps
+	// every node, whatever its seen elements.
+	perImageTag bool
+}
+
+// allTagsEncoding returns the encoding of the whole tree, with every image tag.
+func (at *ActivityTree) allTagsEncoding() tagEncoding {
+	return tagEncoding{tagName: at.GetTagFromID}
+}
+
 // ToProto encodes an activity tree to its protobuf representation
 func ToProto(at *ActivityTree) []*adproto.ProcessActivityNode {
-	return toProto(at, at.GetTagFromID)
+	return toProto(at, at.allTagsEncoding())
 }
 
 // ToProtoForImageTag encodes the profile of one image tag of an activity tree to its protobuf representation: the
@@ -31,34 +45,38 @@ func ToProtoForImageTag(at *ActivityTree, imageTag string) []*adproto.ProcessAct
 	return toProto(at, at.imageTagEncoder(imageTag))
 }
 
-// imageTagEncoder returns the image tag of the encoding of a single image tag: the image tag itself for its ID,
-// nothing for the others.
-func (at *ActivityTree) imageTagEncoder(imageTag string) func(id uint64) string {
+// imageTagEncoder returns the encoding of a single image tag: its nodes only, each with the image tag itself for its
+// ID and nothing for the others.
+func (at *ActivityTree) imageTagEncoder(imageTag string) tagEncoding {
 	imageTagID := at.GetImageTagID(imageTag)
-	return func(id uint64) string {
+	return tagEncoding{perImageTag: true, tagName: func(id uint64) string {
 		if id != 0 && id == imageTagID {
 			return imageTag
 		}
 		return ""
-	}
+	}}
 }
 
-// keepNode reports whether a node is part of an encoding: it holds one of the image tags of the encoding.
-func keepNode(nb *NodeBase, tagIDToImageTag func(id uint64) string) bool {
+// keepNode reports whether a node is part of an encoding: every node for the whole tree, the nodes holding the image
+// tag of the encoding otherwise.
+func keepNode(nb *NodeBase, enc tagEncoding) bool {
+	if !enc.perImageTag {
+		return true
+	}
 	for _, entry := range nb.seen {
-		if tagIDToImageTag(entry.id) != "" {
+		if enc.tagName(entry.id) != "" {
 			return true
 		}
 	}
 	return false
 }
 
-func toProto(at *ActivityTree, tagIDToImageTag func(id uint64) string) []*adproto.ProcessActivityNode {
+func toProto(at *ActivityTree, enc tagEncoding) []*adproto.ProcessActivityNode {
 	out := make([]*adproto.ProcessActivityNode, 0, len(at.ProcessNodes))
 
 	for _, node := range at.ProcessNodes {
-		if keepNode(&node.NodeBase, tagIDToImageTag) {
-			out = append(out, processActivityNodeToProto(node, tagIDToImageTag))
+		if keepNode(&node.NodeBase, enc) {
+			out = append(out, processActivityNodeToProto(node, enc))
 		}
 	}
 	return out
@@ -69,7 +87,7 @@ func UnattributedActivityToProto(at *ActivityTree) *adproto.UnattributedActivity
 	if at == nil {
 		return nil
 	}
-	return unattributedActivityToProto(at, at.GetTagFromID)
+	return unattributedActivityToProto(at, at.allTagsEncoding())
 }
 
 // UnattributedActivityToProtoForImageTag encodes the unattributed activity of one image tag of an activity tree to
@@ -81,13 +99,13 @@ func UnattributedActivityToProtoForImageTag(at *ActivityTree, imageTag string) *
 	return unattributedActivityToProto(at, at.imageTagEncoder(imageTag))
 }
 
-func unattributedActivityToProto(at *ActivityTree, tagIDToImageTag func(id uint64) string) *adproto.UnattributedActivity {
-	if at.UnattributedActivity == nil || !keepNode(&at.UnattributedActivity.NodeBase, tagIDToImageTag) {
+func unattributedActivityToProto(at *ActivityTree, enc tagEncoding) *adproto.UnattributedActivity {
+	if at.UnattributedActivity == nil || !keepNode(&at.UnattributedActivity.NodeBase, enc) {
 		return nil
 	}
 
 	// pan isn't returned to the pool: its activity nodes now belong to the output
-	pan := processActivityNodeToProto(at.UnattributedActivity, tagIDToImageTag)
+	pan := processActivityNodeToProto(at.UnattributedActivity, enc)
 	return &adproto.UnattributedActivity{
 		NodeBase:        pan.NodeBase,
 		Files:           pan.Files,
@@ -102,7 +120,7 @@ func unattributedActivityToProto(at *ActivityTree, tagIDToImageTag func(id uint6
 
 // MountsToProto encodes the workload's deduplicated mount table to its protobuf representation
 func MountsToProto(at *ActivityTree) []*adproto.MountNode {
-	return mountsToProto(at, at.GetTagFromID)
+	return mountsToProto(at, at.allTagsEncoding())
 }
 
 // MountsToProtoForImageTag encodes the mounts of one image tag of an activity tree to its protobuf representation
@@ -110,18 +128,18 @@ func MountsToProtoForImageTag(at *ActivityTree, imageTag string) []*adproto.Moun
 	return mountsToProto(at, at.imageTagEncoder(imageTag))
 }
 
-func mountsToProto(at *ActivityTree, tagIDToImageTag func(id uint64) string) []*adproto.MountNode {
+func mountsToProto(at *ActivityTree, enc tagEncoding) []*adproto.MountNode {
 	if len(at.Mounts) == 0 {
 		return nil
 	}
 
 	out := make([]*adproto.MountNode, 0, len(at.Mounts))
 	for _, mn := range at.Mounts {
-		if !keepNode(&mn.NodeBase, tagIDToImageTag) {
+		if !keepNode(&mn.NodeBase, enc) {
 			continue
 		}
 		out = append(out, &adproto.MountNode{
-			NodeBase:      nodeBaseToProto(&mn.NodeBase, tagIDToImageTag),
+			NodeBase:      nodeBaseToProto(&mn.NodeBase, enc),
 			MountPoint:    mn.MountPoint,
 			MountRoot:     mn.MountRoot,
 			Filesystem:    mn.Filesystem,
@@ -132,7 +150,7 @@ func mountsToProto(at *ActivityTree, tagIDToImageTag func(id uint64) string) []*
 	return out
 }
 
-func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64) string) *adproto.ProcessActivityNode {
+func processActivityNodeToProto(pan *ProcessNode, enc tagEncoding) *adproto.ProcessActivityNode {
 	if pan == nil {
 		return nil
 	}
@@ -147,7 +165,7 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 		DnsNames:        make([]*adproto.DNSNode, 0, len(pan.DNSNames)),
 		ImdsEvents:      make([]*adproto.IMDSNode, 0, len(pan.IMDSEvents)),
 		Sockets:         make([]*adproto.SocketNode, 0, len(pan.Sockets)),
-		NodeBase:        nodeBaseToProto(&pan.NodeBase, tagIDToImageTag),
+		NodeBase:        nodeBaseToProto(&pan.NodeBase, enc),
 		SyscallNodes:    make([]*adproto.SyscallNode, 0, len(pan.Syscalls)),
 		NetworkDevices:  make([]*adproto.NetworkDeviceNode, 0, len(pan.NetworkDevices)),
 		CapabilityNodes: make([]*adproto.CapabilityNode, 0, len(pan.Capabilities)),
@@ -158,32 +176,32 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 	}
 
 	for _, child := range pan.Children {
-		if keepNode(&child.NodeBase, tagIDToImageTag) {
-			ppan.Children = append(ppan.Children, processActivityNodeToProto(child, tagIDToImageTag))
+		if keepNode(&child.NodeBase, enc) {
+			ppan.Children = append(ppan.Children, processActivityNodeToProto(child, enc))
 		}
 	}
 
 	for _, fan := range pan.Files {
-		if keepNode(&fan.NodeBase, tagIDToImageTag) {
-			ppan.Files = append(ppan.Files, fileActivityNodeToProto(fan, tagIDToImageTag))
+		if keepNode(&fan.NodeBase, enc) {
+			ppan.Files = append(ppan.Files, fileActivityNodeToProto(fan, enc))
 		}
 	}
 
 	for _, dns := range pan.DNSNames {
 		// a DNS node only groups its requests: it's kept when one of them is of the image tag
-		if pdn := dnsNodeToProto(dns, tagIDToImageTag); len(pdn.Requests) > 0 {
+		if pdn := dnsNodeToProto(dns, enc); len(pdn.Requests) > 0 {
 			ppan.DnsNames = append(ppan.DnsNames, pdn)
 		}
 	}
 
 	for _, imds := range pan.IMDSEvents {
-		if keepNode(&imds.NodeBase, tagIDToImageTag) {
-			ppan.ImdsEvents = append(ppan.ImdsEvents, imdsNodeToProto(imds, tagIDToImageTag))
+		if keepNode(&imds.NodeBase, enc) {
+			ppan.ImdsEvents = append(ppan.ImdsEvents, imdsNodeToProto(imds, enc))
 		}
 	}
 
 	for _, socket := range pan.Sockets {
-		if psn := socketNodeToProto(socket, tagIDToImageTag); len(psn.Bind) > 0 || len(psn.Connect) > 0 {
+		if psn := socketNodeToProto(socket, enc); len(psn.Bind) > 0 || len(psn.Connect) > 0 {
 			ppan.Sockets = append(ppan.Sockets, psn)
 		}
 	}
@@ -194,28 +212,28 @@ func processActivityNodeToProto(pan *ProcessNode, tagIDToImageTag func(id uint64
 	}
 	slices.Sort(syscallIDs)
 	for _, id := range syscallIDs {
-		if keepNode(&pan.Syscalls[id].NodeBase, tagIDToImageTag) {
-			ppan.SyscallNodes = append(ppan.SyscallNodes, syscallNodeToProto(pan.Syscalls[id], tagIDToImageTag))
+		if keepNode(&pan.Syscalls[id].NodeBase, enc) {
+			ppan.SyscallNodes = append(ppan.SyscallNodes, syscallNodeToProto(pan.Syscalls[id], enc))
 		}
 	}
 
 	// a network device without any flow of the image tag carries no activity of it, as a socket without bind or connect
 	for _, networkDevice := range pan.NetworkDevices {
-		if pnd := networkDeviceToProto(networkDevice, tagIDToImageTag); len(pnd.FlowNodes) > 0 {
+		if pnd := networkDeviceToProto(networkDevice, enc); len(pnd.FlowNodes) > 0 {
 			ppan.NetworkDevices = append(ppan.NetworkDevices, pnd)
 		}
 	}
 
 	for _, capNode := range pan.Capabilities {
-		if keepNode(&capNode.NodeBase, tagIDToImageTag) {
-			ppan.CapabilityNodes = append(ppan.CapabilityNodes, capabilityNodeToProto(capNode, tagIDToImageTag))
+		if keepNode(&capNode.NodeBase, enc) {
+			ppan.CapabilityNodes = append(ppan.CapabilityNodes, capabilityNodeToProto(capNode, enc))
 		}
 	}
 
 	return ppan
 }
 
-func networkDeviceToProto(device *NetworkDeviceNode, tagIDToImageTag func(id uint64) string) *adproto.NetworkDeviceNode {
+func networkDeviceToProto(device *NetworkDeviceNode, enc tagEncoding) *adproto.NetworkDeviceNode {
 	if device == nil {
 		return nil
 	}
@@ -233,17 +251,17 @@ func networkDeviceToProto(device *NetworkDeviceNode, tagIDToImageTag func(id uin
 	}
 
 	for _, flowNode := range device.FlowNodes {
-		if keepNode(&flowNode.NodeBase, tagIDToImageTag) {
-			ndn.FlowNodes = append(ndn.FlowNodes, flowNodeToProto(flowNode.Flow, &flowNode.NodeBase, tagIDToImageTag))
+		if keepNode(&flowNode.NodeBase, enc) {
+			ndn.FlowNodes = append(ndn.FlowNodes, flowNodeToProto(flowNode.Flow, &flowNode.NodeBase, enc))
 		}
 	}
 
 	return ndn
 }
 
-func flowNodeToProto(flow model.Flow, nodeBase *NodeBase, tagIDToImageTag func(id uint64) string) *adproto.FlowNode {
+func flowNodeToProto(flow model.Flow, nodeBase *NodeBase, enc tagEncoding) *adproto.FlowNode {
 	return &adproto.FlowNode{
-		NodeBase:    nodeBaseToProto(nodeBase, tagIDToImageTag),
+		NodeBase:    nodeBaseToProto(nodeBase, enc),
 		L3Protocol:  uint32(flow.L3Protocol),
 		L4Protocol:  uint32(flow.L4Protocol),
 		Source:      ipPortContextToProto(&flow.Source),
@@ -273,13 +291,13 @@ func networkStatsToProto(stats *model.NetworkStats) *adproto.NetworkStats {
 	}
 }
 
-func syscallNodeToProto(sysc *SyscallNode, tagIDToImageTag func(id uint64) string) *adproto.SyscallNode {
+func syscallNodeToProto(sysc *SyscallNode, enc tagEncoding) *adproto.SyscallNode {
 	if sysc == nil {
 		return nil
 	}
 
 	return &adproto.SyscallNode{
-		NodeBase: nodeBaseToProto(&sysc.NodeBase, tagIDToImageTag),
+		NodeBase: nodeBaseToProto(&sysc.NodeBase, enc),
 		Syscall:  int32(sysc.Syscall),
 	}
 }
@@ -389,7 +407,7 @@ func fileEventToProto(fe *model.FileEvent) *adproto.FileInfo {
 	return fileInfoToProto(newFileInfo(fe))
 }
 
-func fileActivityNodeToProto(fan *FileNode, tagIDToImageTag func(id uint64) string) *adproto.FileActivityNode {
+func fileActivityNodeToProto(fan *FileNode, enc tagEncoding) *adproto.FileActivityNode {
 	if fan == nil {
 		return nil
 	}
@@ -403,7 +421,7 @@ func fileActivityNodeToProto(fan *FileNode, tagIDToImageTag func(id uint64) stri
 		GenerationType: adproto.GenerationType(fan.GenerationType),
 		Open:           openNodeToProto(fan.Open),
 		Children:       make([]*adproto.FileActivityNode, 0, len(fan.Children)),
-		NodeBase:       nodeBaseToProto(&fan.NodeBase, tagIDToImageTag),
+		NodeBase:       nodeBaseToProto(&fan.NodeBase, enc),
 	}
 
 	for _, rule := range fan.MatchedRules {
@@ -411,8 +429,8 @@ func fileActivityNodeToProto(fan *FileNode, tagIDToImageTag func(id uint64) stri
 	}
 
 	for _, child := range fan.Children {
-		if keepNode(&child.NodeBase, tagIDToImageTag) {
-			pfan.Children = append(pfan.Children, fileActivityNodeToProto(child, tagIDToImageTag))
+		if keepNode(&child.NodeBase, enc) {
+			pfan.Children = append(pfan.Children, fileActivityNodeToProto(child, enc))
 		}
 	}
 
@@ -433,7 +451,7 @@ func openNodeToProto(openNode *OpenNode) *adproto.OpenNode {
 	return pon
 }
 
-func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adproto.DNSNode {
+func dnsNodeToProto(dn *DNSNode, enc tagEncoding) *adproto.DNSNode {
 	if dn == nil {
 		return nil
 	}
@@ -448,15 +466,15 @@ func dnsNodeToProto(dn *DNSNode, tagIDToImageTag func(id uint64) string) *adprot
 	}
 
 	for _, req := range dn.Requests {
-		if keepNode(&req.NodeBase, tagIDToImageTag) {
-			pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, tagIDToImageTag))
+		if keepNode(&req.NodeBase, enc) {
+			pdn.Requests = append(pdn.Requests, dnsRequestNodeToProto(req, enc))
 		}
 	}
 
 	return pdn
 }
 
-func dnsRequestNodeToProto(req *DNSRequestNode, tagIDToImageTag func(id uint64) string) *adproto.DNSInfo {
+func dnsRequestNodeToProto(req *DNSRequestNode, enc tagEncoding) *adproto.DNSInfo {
 	if req == nil {
 		return nil
 	}
@@ -468,7 +486,7 @@ func dnsRequestNodeToProto(req *DNSRequestNode, tagIDToImageTag func(id uint64) 
 		Size:     uint32(req.Question.Size),
 		Count:    uint32(req.Question.Count),
 		Response: dnsResponseToProto(req.Response),
-		NodeBase: nodeBaseToProto(&req.NodeBase, tagIDToImageTag),
+		NodeBase: nodeBaseToProto(&req.NodeBase, enc),
 	}
 }
 
@@ -495,14 +513,14 @@ func dnsResponseToProto(resp *DNSResponseAggregate) *adproto.DNSResponseInfo {
 	return presp
 }
 
-func imdsNodeToProto(in *IMDSNode, tagIDToImageTag func(id uint64) string) *adproto.IMDSNode {
+func imdsNodeToProto(in *IMDSNode, enc tagEncoding) *adproto.IMDSNode {
 	if in == nil {
 		return nil
 	}
 
 	pin := &adproto.IMDSNode{
 		MatchedRules: make([]*adproto.MatchedRule, 0, len(in.MatchedRules)),
-		NodeBase:     nodeBaseToProto(&in.NodeBase, tagIDToImageTag),
+		NodeBase:     nodeBaseToProto(&in.NodeBase, enc),
 		Event:        imdsEventToProto(in.Event),
 	}
 
@@ -537,7 +555,7 @@ func awsIMDSEventToProto(event IMDSInfo) *adproto.AWSIMDSEvent {
 	}
 }
 
-func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *adproto.SocketNode {
+func socketNodeToProto(sn *SocketNode, enc tagEncoding) *adproto.SocketNode {
 	if sn == nil {
 		return nil
 	}
@@ -549,7 +567,7 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 	}
 
 	for _, bn := range sn.Bind {
-		if !keepNode(&bn.NodeBase, tagIDToImageTag) {
+		if !keepNode(&bn.NodeBase, enc) {
 			continue
 		}
 		pbn := &adproto.BindNode{
@@ -557,7 +575,7 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 			Port:         uint32(bn.Port),
 			Ip:           bn.IP,
 			Protocol:     uint32(bn.Protocol),
-			NodeBase:     nodeBaseToProto(&bn.NodeBase, tagIDToImageTag),
+			NodeBase:     nodeBaseToProto(&bn.NodeBase, enc),
 		}
 
 		for _, rule := range bn.MatchedRules {
@@ -568,7 +586,7 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 	}
 
 	for _, cn := range sn.Connect {
-		if !keepNode(&cn.NodeBase, tagIDToImageTag) {
+		if !keepNode(&cn.NodeBase, enc) {
 			continue
 		}
 		pcn := &adproto.ConnectNode{
@@ -576,7 +594,7 @@ func socketNodeToProto(sn *SocketNode, tagIDToImageTag func(id uint64) string) *
 			Port:         uint32(cn.Port),
 			Ip:           cn.IP,
 			Protocol:     uint32(cn.Protocol),
-			NodeBase:     nodeBaseToProto(&cn.NodeBase, tagIDToImageTag),
+			NodeBase:     nodeBaseToProto(&cn.NodeBase, enc),
 		}
 
 		for _, rule := range cn.MatchedRules {
@@ -627,7 +645,7 @@ func escape(in string) string {
 	return transformer.String(in)
 }
 
-func nodeBaseToProto(nb *NodeBase, tagIDToImageTag func(id uint64) string) *adproto.NodeBase {
+func nodeBaseToProto(nb *NodeBase, enc tagEncoding) *adproto.NodeBase {
 	if nb == nil {
 		return nil
 	}
@@ -640,7 +658,7 @@ func nodeBaseToProto(nb *NodeBase, tagIDToImageTag func(id uint64) string) *adpr
 	}
 
 	for _, entry := range nb.seen {
-		tag := tagIDToImageTag(entry.id)
+		tag := enc.tagName(entry.id)
 		if tag == "" {
 			// ID is stale (slot was freed before this node was evicted), or not part of the encoding of a
 			// single image tag; skip to avoid writing an empty key into the proto map.
@@ -659,13 +677,13 @@ func nodeBaseToProto(nb *NodeBase, tagIDToImageTag func(id uint64) string) *adpr
 	return pnb
 }
 
-func capabilityNodeToProto(cap *CapabilityNode, tagIDToImageTag func(id uint64) string) *adproto.CapabilityNode {
+func capabilityNodeToProto(cap *CapabilityNode, enc tagEncoding) *adproto.CapabilityNode {
 	if cap == nil {
 		return nil
 	}
 
 	return &adproto.CapabilityNode{
-		NodeBase:              nodeBaseToProto(&cap.NodeBase, tagIDToImageTag),
+		NodeBase:              nodeBaseToProto(&cap.NodeBase, enc),
 		Capability:            cap.Capability,
 		IsCapable:             cap.Capable,
 		IsAttemptedHostUserns: cap.AttemptedHostUserNS,

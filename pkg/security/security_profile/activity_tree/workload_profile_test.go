@@ -930,7 +930,7 @@ func TestWorkloadProfile_BaseNodeLastAnomalySentEncoding(t *testing.T) {
 	node.RecordWithTimestamps(2, wpAt(3), wpAt(4))
 	node.RecordAnomalySentForImageTag(1, wpAt(5))
 
-	encoded := nodeBaseToProto(&node, func(id uint64) string { return tags[id] })
+	encoded := nodeBaseToProto(&node, tagEncoding{tagName: func(id uint64) string { return tags[id] }})
 	assert.Equal(t, uint64(wpNs(5)), encoded.GetSeen()[wpTag1].GetLastAnomalySent())
 	assert.Zero(t, encoded.GetSeen()[wpTag2].GetLastAnomalySent())
 	assert.Equal(t, uint64(wpNs(5)), encoded.GetLastAnomalySent(), "the node holds the most recent one of its tags")
@@ -2721,4 +2721,25 @@ func TestWorkloadProfile_DumpSkipsNetworkDeviceWithoutFlow(t *testing.T) {
 	}
 	walk(ToProtoForImageTag(tree, wpTag1))
 	assert.Zero(t, devices, "the dump of %s should hold no network device without flow", wpTag1)
+}
+
+// The encoding of the whole tree keeps every node, even one without any seen element, as in an activity dump that
+// doesn't track image tags. Only the encoding of an image tag drops the nodes that don't hold it.
+//
+//	tree
+//	└─ * /bin/app             no seen element
+//	   └─ / etc / hosts       no seen element
+func TestWorkloadProfile_WholeTreeEncodingKeepsNodesWithoutSeen(t *testing.T) {
+	tree := NewActivityTree(activityTreeInsertTestValidator{}, nil, "security_profile")
+	file := &FileNode{NodeBase: NewNodeBase(), Name: "hosts"}
+	dir := &FileNode{NodeBase: NewNodeBase(), Name: "etc", Children: map[string]*FileNode{"hosts": file}}
+	pn := &ProcessNode{NodeBase: NewNodeBase(), Files: map[string]*FileNode{"etc": dir}}
+	pn.Process.FileEvent.PathnameStr = "/bin/app"
+	tree.ProcessNodes = append(tree.ProcessNodes, pn)
+	tree.GetOrInsertImageTag("v1")
+
+	whole := ToProto(tree)
+	require.Len(t, whole, 1, "the process is kept")
+	require.Len(t, whole[0].GetFiles(), 1, "its files are kept")
+	assert.Empty(t, ToProtoForImageTag(tree, "v1"), "the encoding of v1 drops the nodes that don't hold v1")
 }
