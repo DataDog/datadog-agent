@@ -177,6 +177,7 @@ new-e2e-sbom-host:
     matrix:
       - EXTRA_PARAMS: --run "TestSBOMHostInstallUsageSuite"
       - EXTRA_PARAMS: --run "TestSBOMHostApplicationsSuite"
+      - EXTRA_PARAMS: --run "TestSBOMHostProductsSuite"
 
 # EKS clusters are costly and scarce: on pull requests, the SBOM EKS jobs run
 # automatically when the files of their suite change, and otherwise as
