@@ -472,6 +472,17 @@ properties:
         default: 400
         tags:
         - golang_type:int64
+      oom_score_adj:
+        node_type: setting
+        type: integer
+        default: 0
+        minimum: -1000
+        maximum: 1000
+        description: |-
+          OOM score adjustment that system-probe applies to itself at startup, from -1000 to 1000.
+          system-probe only changes its score when this setting is defined.
+        comment: |-
+          The default is never applied: the code checks IsConfigured, so 0 only takes effect when set explicitly.
       process_config:
         node_type: section
         type: object
@@ -512,17 +523,6 @@ properties:
         default: /var/tmp/datadog-agent/system-probe/build
         env_vars:
         - DD_RUNTIME_COMPILER_OUTPUT_DIR
-      set_oom_score_adj:
-        node_type: setting
-        type: integer
-        default: 0
-        minimum: -1000
-        maximum: 1000
-        description: |-
-          OOM score adjustment that system-probe applies to itself at startup, from -1000 to 1000.
-          system-probe only changes its score when this setting is defined.
-        comment: |-
-          The default is never applied: the code checks IsConfigured, so 0 only takes effect when set explicitly.
       source_excludes:
         node_type: setting
         type: object

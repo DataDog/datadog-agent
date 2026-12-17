@@ -477,7 +477,7 @@ func isValidPort(port int) bool {
 	return port > 0 && port < 65536
 }
 
-const oomScoreAdjKey = "system_probe_config.set_oom_score_adj"
+const oomScoreAdjKey = "system_probe_config.oom_score_adj"
 
 func setOOMScoreAdj(target int, log log.Component) {
 	current, err := utils.GetOOMScoreAdj()
