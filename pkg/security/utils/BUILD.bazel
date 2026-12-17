@@ -34,6 +34,7 @@ go_library(
     srcs = [
         "arch.go",
         "cgroup.go",
+        "cgroup_testing.go",
         "cidr.go",
         "dev.go",
         "endpoint.go",
@@ -101,6 +102,7 @@ go_library(
 dd_agent_go_test(
     name = "utils_test",
     srcs = [
+        "cgroup_membership_test.go",
         "cgroup_test.go",
         "cidr_test.go",
         "endpoint_test.go",

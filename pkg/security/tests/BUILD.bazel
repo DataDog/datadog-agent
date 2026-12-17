@@ -159,6 +159,7 @@ dd_agent_go_test(
         "capabilities_test.go",
         "capture_all_syscall_errors_test.go",
         "capture_test.go",
+        "cgroup_mount_test.go",
         "cgroup_test.go",
         "chdir_test.go",
         "chmod_test.go",
