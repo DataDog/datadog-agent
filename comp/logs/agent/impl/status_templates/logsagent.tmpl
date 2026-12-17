@@ -116,9 +116,7 @@
   =================
     Last update: {{ .LastSync }}
   {{- range .Configs }}
-
-    - {{ .Path }}
-      {{- if .Error }}
+{{ if .Error }}
       Error: {{ .Error }}
       {{- else if not .Quotas }}
       No quotas
