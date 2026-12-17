@@ -209,13 +209,16 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 	// Set up the connection_protocol map cleaner if protocol classification is enabled
 	if cfg.ProtocolClassificationEnabled || usmconfig.IsUSMSupportedAndEnabled(cfg) {
 		connectionProtocolMap, err := tr.ebpfTracer.GetMap(probes.ConnectionProtocolMap)
-		if err == nil {
+		switch {
+		case err != nil:
+			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
+		case connectionProtocolMap == nil:
+			// the eBPF-less tracer classifies connections without eBPF maps
+		default:
 			tr.connectionProtocolMapCleaner, err = setupConnectionProtocolMapCleaner(connectionProtocolMap, probes.ConnectionProtocolMap)
 			if err != nil {
 				log.Warnf("could not set up connection protocol map cleaner: %s", err)
 			}
-		} else {
-			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
 		}
 	}
 

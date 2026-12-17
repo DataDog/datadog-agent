@@ -7,9 +7,7 @@ skip_transitive_dependency_licensing true
 
 build do
   destdir = ENV["OMNIBUS_BASE_DIR"] || "/"
-  output_config_dir = ENV["OUTPUT_CONFIG_DIR"] || ""
   if linux_target?
-    etc_dir = "#{output_config_dir}/etc/datadog-agent"
     mkdir "/etc/init"
     if debian_target?
       # building into / is not acceptable. We'll continue to to that for now,
