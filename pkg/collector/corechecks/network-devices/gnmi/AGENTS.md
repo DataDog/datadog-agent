@@ -36,7 +36,7 @@ cmd/agent/dist/conf.d/gnmi.d/  # Shipped config templates and profiles
 | `conf.d/gnmi.d/conf.yaml` | Per-device instances (address, credentials, profile) |
 | `conf.d/gnmi.d/profiles/*.yaml` | Metric paths, metadata mappings, topology paths |
 
-Instance fields are documented in `cmd/agent/dist/conf.d/gnmi.d/conf.yaml.default`.
+Instance fields are documented in `cmd/agent/dist/conf.d/gnmi.d/conf.yaml.example`.
 
 Profiles support `extends` for shared metadata and topology fragments (for example
 `_openconfig-metadata.yaml`, `_openconfig-lldp.yaml`).
