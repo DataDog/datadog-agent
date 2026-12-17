@@ -3,6 +3,12 @@
   image: registry.ddbuild.io/ci/datadog-agent-buildimages/gitlab_agent_deploy$CI_IMAGE_GITLAB_AGENT_DEPLOY_SUFFIX:$CI_IMAGE_GITLAB_AGENT_DEPLOY
   tags: ["arch:amd64", "specific:true"]
   stage: deploy_packages
+  id_tokens:
+    # A job's own id_tokens replace the default ones: keep the CI identities token.
+    CI_IDENTITIES_GITLAB_ID_TOKEN:
+      aud: ci-identities
+    DDSIGN_ID_TOKEN:
+      aud: image-integrity
   rules:
     - !reference [.on_deploy]
     - !reference [.on_deploy_installer]
@@ -15,14 +21,20 @@
     - !reference [.retrieve_linux_go_tools_deps]
     - VERSION="$(dda inv agent.version --url-safe)-1" || exit $?
     - VERSION_NO_PIPELINE="$(dda inv agent.version --url-safe | sed -E 's/\.pipeline(.*)//')-1" || exit $?
-    - datadog-package push registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:${VERSION} ${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar
-    # This is used for E2E tests. Doesn't cost more than an additional tag to the registry.
-    - datadog-package push registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} ${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar
-    # Used for e2e tests
-    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${VERSION}
-    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${VERSION_NO_PIPELINE}
-    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${CI_COMMIT_SHA}
-    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} pipeline-${CI_PIPELINE_ID}
+    - |
+      OCI_REPO="registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}"
+      OCI_TAR="${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar"
+      PUSH_OUTPUT="$(datadog-package push "${OCI_REPO}:${VERSION}" "${OCI_TAR}")"
+      printf '%s\n' "${PUSH_OUTPUT}"
+      INDEX_DIGEST="$(printf '%s\n' "${PUSH_OUTPUT}" | sed -n 's/^image digest: //p' | tail -n 1)"
+      tools/ci/signing/sign_oci_package.sh "${OCI_REPO}" "${OCI_TAR}" "${INDEX_DIGEST}"
+      # This is used for E2E tests. Doesn't cost more than an additional tag to the registry.
+      datadog-package push "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" "${OCI_TAR}"
+      # Used for e2e tests
+      datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${VERSION}"
+      datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${VERSION_NO_PIPELINE}"
+      datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${CI_COMMIT_SHA}"
+      datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "pipeline-${CI_PIPELINE_ID}"
 
 deploy_agent_oci:
   extends: ".deploy_packages_oci"
@@ -44,3 +56,4 @@ deploy_ddot_oci:
   variables:
     OCI_PRODUCT: "datadog-agent-ddot"
     S3_PACKAGE: "ddot-package"
+
