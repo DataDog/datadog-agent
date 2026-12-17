@@ -54,9 +54,6 @@ jobs:
       - name: Update mocks
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'dependencies-go-tools') }}
         run: dda inv -- -e security-agent.gen-mocks
-      - name: Refresh fakeintake VERSION
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'dependencies-go-tools') }}
-        run: bazel run //test/fakeintake/version:write_version
       - uses: ./.github/actions/deps-tidy-push
         with:
           token: ${{ steps.setup.outputs.token }}
@@ -119,8 +116,6 @@ jobs:
         env:
           BRANCH: ${{ github.event.pull_request.base.ref }}
         run: dda inv -- renovate.refresh-archive-hashes --base-ref=origin/${BRANCH}
-      - name: Refresh fakeintake VERSION
-        run: bazel run //test/fakeintake/version:write_version
       - uses: ./.github/actions/deps-tidy-push
         with:
           token: ${{ steps.setup.outputs.token }}
@@ -149,8 +144,6 @@ jobs:
           bazel run @maven2//:pin
           bazel run //deps:py_agent_integrations_tool_requirements.update
           bazel run //deps:py_dev_requirements.update
-      - name: Refresh fakeintake VERSION
-        run: bazel run //test/fakeintake/version:write_version
       - uses: ./.github/actions/deps-tidy-push
         with:
           token: ${{ steps.setup.outputs.token }}
