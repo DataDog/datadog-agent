@@ -236,7 +236,7 @@ func (s *preflightModeSuite) TestProbeMetricReachesIntake() {
 // the test.
 //
 // TODO: require only "clean" once datadog-agent#61179 (the ADP 1.8.1 standalone-mode warning
-// target in expectedRecords) has merged and the bundled ADP includes saluki#3391
+// target in expectedWarnings) has merged and the bundled ADP includes saluki#3391
 // (dogstatsd_metrics_stats_enable treated as fully supported, 1.8.x) or later. Until then, ADP
 // 1.8.1 logs two warnings on every pre-flight run that the pre-flight does not yet recognize as
 // its own, so a healthy run reports warnings_in_log.
@@ -267,7 +267,11 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 
 	switch result {
 	case "clean":
-		assert.Empty(s.T(), findings, "a clean run should report no findings")
+		// An advisory never becomes the result, so a clean run may still report config_advisory
+		// findings. Anything else alongside a clean result is a bug.
+		for _, f := range findings {
+			assert.Equalf(s.T(), "config_advisory", f.Tags["finding"], "a clean run reported a finding: %v", f.Tags)
+		}
 	case "warnings_in_log":
 		// Show which warnings fired, so a run can tell the known false positives from a new one.
 		for _, f := range findings {
@@ -283,9 +287,11 @@ func (s *preflightModeSuite) TestOutcomeInAgentTelemetry() {
 // dogstatsd_telemetry_enabled_listener_id is an unsupported key in ADP's schema overlay, at medium
 // severity and not planned, so ADP's configuration compatibility check logs a warning for it when
 // it is set, with the key in config_key. true is not the default, so it warns even in ADP versions
-// that skip keys set to their default value, and the pre-flight does not expect it
-// (expectedRecords in comp/dataplane/preflightmode/impl/capture.go). This guarantees at least one
-// warnings_in_log finding even once the pre-flight's own false positives are fixed. Healthy runs
+// that skip keys set to their default value. It is in neither expectedWarnings nor
+// expectedAdvisories in comp/dataplane/preflightmode/impl/capture.go, so it is a warnings_in_log
+// finding: the advisory for forwarder_low_prio_buffer_size matches the same message, but only
+// for that key. This guarantees at least one warnings_in_log finding even once the pre-flight's
+// own false positives are fixed. Healthy runs
 // can report other such findings (see acceptableHealthyResults), so this test checks the finding
 // tag set end to end, and that this warning is one of the findings. The Core Agent itself only
 // adds a listener_id tag to its own DogStatsD telemetry, which does not affect what it sends to

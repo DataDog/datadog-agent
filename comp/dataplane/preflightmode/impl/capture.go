@@ -114,7 +114,7 @@ type logRecord struct {
 	// configuration key from one site, and every child that fails to initialize from another.
 	// Each is only kept for records from the targets in subjectTargets, and is empty for any
 	// other record. See normalizeSubject. ConfigKey also tells apart the compatibility-check
-	// records in expectedRecords.
+	// records in expectedAdvisories.
 	ConfigKey  subjectField `json:"key"`
 	WorkerName subjectField `json:"worker_name"`
 }
@@ -499,60 +499,111 @@ func truncate(s string, max int) string {
 	return s
 }
 
-// expectedRecord is one log record that does not make a finding, matched on level, target and a
-// message substring, plus the config key for a record from the compatibility check.
-type expectedRecord struct {
+// expectedWarnings are warnings preflight mode provokes by construction, matched on target plus
+// a message substring. Without this, findingWarningsInLog would fire on every single run.
+//
+// The target is the Rust module path of the log site, so it changes when ADP moves code, even
+// when the message stays the same. Each entry names one exact target rather than a target
+// suffix or the message alone: a loose match would let an unrelated component's warning that
+// happens to share the wording slip through, and a missed warning costs more than a stale
+// entry. The cost is that a module move in ADP needs a new entry here. Keep the entries for
+// older ADP versions as long as an Agent might bundle them.
+var expectedWarnings = []struct{ target, contains string }{
+	// "Running in standalone mode. ...", logged because preflight mode sets
+	// data_plane.standalone_mode. ADP 1.8.0 moved it into the shared datadog-agent-runtime crate.
+	{target: "agent_data_plane::internal::env", contains: "Running in standalone mode"}, // ADP 1.7.x and earlier
+	{target: "datadog_agent_runtime::env", contains: "Running in standalone mode"},      // ADP 1.8.0 and later
+}
+
+// isUnexpectedError reports whether the record is an error that is not an advisory. An advisory is
+// reported as findingConfigAdvisory instead.
+func isUnexpectedError(r logRecord) bool {
+	return r.Level == levelError && !isAdvisory(r)
+}
+
+// isUnexpectedWarning reports whether the record is a warning preflight mode did not provoke.
+// An advisory is not one: it is reported as findingConfigAdvisory instead.
+func isUnexpectedWarning(r logRecord) bool {
+	return r.Level == levelWarn && !isExpectedWarning(r) && !isAdvisory(r)
+}
+
+// hasUnexpectedErrors reports whether any record was an error that is not an advisory.
+func hasUnexpectedErrors(records []logRecord) bool {
+	return slices.ContainsFunc(records, isUnexpectedError)
+}
+
+// hasUnexpectedWarnings reports whether any record was a warning preflight mode did not provoke.
+//
+// Warnings matter because ADP reports some hard blockers at WARN — a rejected API key among
+// them — so treating them as noise would miss what the pre-flight exists to catch.
+func hasUnexpectedWarnings(records []logRecord) bool {
+	return slices.ContainsFunc(records, isUnexpectedWarning)
+}
+
+func isExpectedWarning(r logRecord) bool {
+	for _, e := range expectedWarnings {
+		if r.Target == e.target && strings.Contains(r.Signature, e.contains) {
+			return true
+		}
+	}
+	return false
+}
+
+// advisory is one record listed in expectedAdvisories. It is matched on level, target and a
+// message substring, plus the config key for a record from the configuration compatibility check.
+type advisory struct {
 	level    string
 	target   string
 	contains string
 	// configKey, when set, must equal the record's ConfigKey. The compatibility check logs every
-	// key from one log site with one message, so without the key an entry would hide every key.
+	// key from one log site with one message, so without the key an entry would match every key.
 	configKey string
 }
 
-// matches reports whether r is the expected record.
-func (e expectedRecord) matches(r logRecord) bool {
-	return r.Level == e.level &&
-		r.Target == e.target &&
-		strings.Contains(r.Signature, e.contains) &&
-		(e.configKey == "" || string(r.ConfigKey) == e.configKey)
+// matches reports whether r is the advisory's record.
+func (a advisory) matches(r logRecord) bool {
+	return r.Level == a.level &&
+		r.Target == a.target &&
+		strings.Contains(r.Signature, a.contains) &&
+		(a.configKey == "" || string(r.ConfigKey) == a.configKey)
 }
 
-// expectedRecords are the warnings and errors that do not make a finding. There are two kinds:
+// expectedAdvisories are records that report an operator configuration choice or problem which
+// the Core Agent handles the same way, or which ADP handles in a way that is safe. They say
+// nothing about whether ADP can replace the Core Agent. A match is reported as
+// findingConfigAdvisory instead of findingWarningsInLog or findingErrorsInLog.
 //
-//   - Records that preflight mode provokes by construction. Without these, a finding would fire on
-//     every single run.
-//   - Records that ADP logs when it handles a deliberate customer setting the same way as the
-//     Agent, or in a way that is safe. The setting is the customer's choice, not a problem with
-//     ADP's readiness, and the Agent would run the same configuration without complaint.
-//
-// The target is the Rust module path of the log site, so it changes when ADP moves code, even
-// when the message stays the same. Each entry names one exact target rather than a target
-// suffix or the message alone: a loose match would let an unrelated component's record that
-// happens to share the wording slip through, and a missed record costs more than a stale entry.
-// The cost is that a module move in ADP needs a new entry here. Keep the entries for older ADP
-// versions as long as an Agent might bundle them.
-//
+// Entries are matched on target plus a message substring, like expectedWarnings, because the line
+// numbers move between ADP releases, and for the same reasons each entry names one exact target.
 // The substring is matched against the record's signature, so it must not contain anything the
-// scrubbers rewrite, such as a number or a path.
-var expectedRecords = []expectedRecord{
-	// "Running in standalone mode. ...", logged because preflight mode sets
-	// data_plane.standalone_mode. ADP 1.8.0 moved it into the shared datadog-agent-runtime crate.
-	{level: levelWarn, target: "agent_data_plane::internal::env", contains: "Running in standalone mode"}, // ADP 1.7.x and earlier
-	{level: levelWarn, target: "datadog_agent_runtime::env", contains: "Running in standalone mode"},      // ADP 1.8.0 and later
+// scrubbers rewrite, such as a number or a path. Keep the entries for older ADP versions as long
+// as an Agent might bundle them.
+var expectedAdvisories = []advisory{
+	// Multi-Region Failover is enabled, but the failover API key or site is missing. The Core
+	// Agent does not start without a failover site or dd_url, so on a running Agent this means an
+	// empty multi_region_failover.api_key. The Core Agent then sends failover traffic with an
+	// empty key, so failover does not work there either. ADP 1.6.4 and later log this at startup,
+	// with the same text. The fragment names the missing settings, so that a different MRF
+	// warning from the same target still counts toward warnings_in_log.
+	{
+		level:  levelWarn,
+		target: "agent_data_plane::cli::run",
+		contains: "Multi-Region Failover is enabled, but multi_region_failover.api_key and one of " +
+			"multi_region_failover.dd_url or multi_region_failover.site are required",
+	},
 
-	// skip_ssl_validation is enabled. ADP honors it, as the Agent does, and says so. The FIPS
-	// build logs a different message.
+	// skip_ssl_validation is enabled. ADP honors it, as the Core Agent does, and says so. The
+	// FIPS build logs a different message.
 	{level: levelWarn, target: "saluki_components::common::datadog::io", contains: "TLS certificate validation is disabled for Datadog intake forwarding"},
 	{level: levelWarn, target: "saluki_components::common::datadog::io", contains: "Disabling TLS certificate validation in a FIPS build"},
 
-	// dogstatsd_mapper_profiles is invalid. Like the Agent, ADP keeps running and does not map
-	// metrics.
+	// dogstatsd_mapper_profiles is invalid. Like the Core Agent, ADP keeps running and does not
+	// map metrics.
 	{level: levelWarn, target: "saluki_components::transforms::dogstatsd_mapper", contains: "Could not create metric mapper"},
 
 	// histogram_aggregates or histogram_percentiles has an entry that ADP does not know. Like the
-	// Agent, ADP skips the entry. ADP logs these at ERROR. The log site moved into the
-	// saluki-transform-kernels crate after ADP 1.9.
+	// Core Agent, ADP skips the entry. ADP logs these at ERROR. After ADP 1.9, the log site is in
+	// the saluki-transform-kernels crate.
 	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "in 'histogram_aggregates' is not implemented, skipping"},
 	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "from 'histogram_percentiles' (skipping)"},
 	{level: levelError, target: "saluki_components::transforms::aggregate::config", contains: "'histogram_percentiles' must be between"},
@@ -560,43 +611,26 @@ var expectedRecords = []expectedRecord{
 	{level: levelError, target: "saluki_transform_kernels::histogram", contains: "from 'histogram_percentiles' (skipping)"},
 	{level: levelError, target: "saluki_transform_kernels::histogram", contains: "'histogram_percentiles' must be between"},
 
-	// min_tls_version is set. ADP applies it to Datadog intake forwarding, and uses TLS 1.2 when
-	// the setting asks for an older version, which rustls does not support.
+	// min_tls_version is set. ADP applies it to Datadog intake forwarding. When it asks for TLS
+	// 1.0 or 1.1, which rustls does not support, ADP uses TLS 1.2 and logs a second warning, so
+	// one setting produces two records.
 	{level: levelWarn, target: "agent_data_plane_config_system::compatibility", contains: "Partially supported configuration key", configKey: "min_tls_version"},
 	{level: levelWarn, target: "saluki_components::common::datadog::config", contains: "Configured TLS minimum version is lower than rustls supports"},
 
-	// forwarder_low_prio_buffer_size is set. ADP does not implement it: it bounds the
-	// low-priority retries by payload size instead of by count.
+	// forwarder_low_prio_buffer_size is set. ADP does not implement it, but that is harmless: ADP
+	// bounds the low-priority retries by payload size instead of by count. Only this key is
+	// matched: the compatibility check logs every unsupported key with the same message.
 	{level: levelWarn, target: "agent_data_plane_config_system::compatibility", contains: "Unsupported configuration key", configKey: "forwarder_low_prio_buffer_size"},
 }
 
-// isExpected reports whether the record is one of expectedRecords.
-func isExpected(r logRecord) bool {
-	return slices.ContainsFunc(expectedRecords, func(e expectedRecord) bool { return e.matches(r) })
+// isAdvisory reports whether the record is listed in expectedAdvisories.
+func isAdvisory(r logRecord) bool {
+	return slices.ContainsFunc(expectedAdvisories, func(a advisory) bool { return a.matches(r) })
 }
 
-// isUnexpectedError reports whether the record is an error that is not one of expectedRecords.
-func isUnexpectedError(r logRecord) bool {
-	return r.Level == levelError && !isExpected(r)
-}
-
-// isUnexpectedWarning reports whether the record is a warning that is not one of expectedRecords.
-func isUnexpectedWarning(r logRecord) bool {
-	return r.Level == levelWarn && !isExpected(r)
-}
-
-// hasUnexpectedErrors reports whether any record was an error that is not one of expectedRecords.
-func hasUnexpectedErrors(records []logRecord) bool {
-	return slices.ContainsFunc(records, isUnexpectedError)
-}
-
-// hasUnexpectedWarnings reports whether any record was a warning that is not one of
-// expectedRecords.
-//
-// Warnings matter because ADP reports some hard blockers at WARN — a rejected API key among
-// them — so treating them as noise would miss what the pre-flight exists to catch.
-func hasUnexpectedWarnings(records []logRecord) bool {
-	return slices.ContainsFunc(records, isUnexpectedWarning)
+// hasAdvisories reports whether any record was an advisory.
+func hasAdvisories(records []logRecord) bool {
+	return slices.ContainsFunc(records, isAdvisory)
 }
 
 // locationsOf returns the distinct log sites of the records matching keep, in first-seen order.

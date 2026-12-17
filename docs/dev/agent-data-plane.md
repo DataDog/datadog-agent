@@ -186,8 +186,8 @@ profile:
 
 | Metric | Meaning |
 |---|---|
-| `data_plane.preflight_mode_result{result}` | One value per run: `clean`, or the first finding. |
-| `data_plane.preflight_mode_finding{finding,source_file,source_line,config_key,worker_name,spawn_stage,spawn_error}` | One increment per distinct finding, and for the two findings that come from ADP's log, one per distinct log site and config key or worker name it was reported from. |
+| `data_plane.preflight_mode_result{result}` | One value per run: `clean`, or the first finding that is not `config_advisory`. |
+| `data_plane.preflight_mode_finding{finding,source_file,source_line,config_key,worker_name,spawn_stage,spawn_error}` | One increment per distinct finding, and for the findings that come from ADP's log, one per distinct log site and config key or worker name it was reported from. |
 | `data_plane.preflight_mode_duration_seconds` | Wall-clock length of the run. |
 
 The profile's schedule is **recurring**, not one-shot, so that changing the run window cannot
@@ -196,7 +196,7 @@ be no later collection. Safe because counters are delta-converted — the increm
 whichever flush first observes it, and later flushes send zero, which `zero_metric` drops.
 
 Findings: `spawn_failed`, `probe_failed`, `exited_early`, `stop_timeout`, `errors_in_log`,
-`warnings_in_log`, `output_dropped`, `interrupted`.
+`warnings_in_log`, `output_dropped`, `interrupted`, `config_advisory`.
 
 Every finding carries all six tags after `finding`, and a tag that does not apply is empty.
 `spawn_failed` is the only finding with `spawn_stage` and `spawn_error`: the step that failed,
@@ -205,7 +205,7 @@ such as `workdir` or `start`, and the class of its error, such as `read_only` or
 `comp/dataplane/preflightmode/impl/spawnfailure.go`, never from error text. `spawn_failed` has no
 log site, so it is always one point and the location cap below never applies to it.
 
-`errors_in_log` and `warnings_in_log` are additionally tagged with the ADP source location
+`errors_in_log`, `warnings_in_log`, and `config_advisory` are additionally tagged with the ADP source location
 that logged the record — `source_file:lib/saluki-components/src/common/datadog/validation.rs`,
 `source_line:286` — so the same failure can be counted across the fleet by the log site that
 produced it. Those values come from ADP's own `file!()`/`line!()`, making them compile-time
@@ -244,7 +244,7 @@ in `deps/agent_data_plane/agent_data_plane.MODULE.bazel`), and agent telemetry a
 payload with the Agent version as the `DD-Telemetry-Product-Version` header — so the correlation is
 already available without paying for another label on every timeseries. A monitor grouped on
 `source_line` will still churn across Agent releases, which is worth knowing when writing one.
-`expectedRecords` deliberately matches on target plus a message substring rather than a location,
+`expectedWarnings` deliberately matches on target plus a message substring rather than a location,
 so that this churn cannot silently un-suppress it.
 
 Note that this makes the finding counter count *locations*, not runs: a run that logged errors
@@ -302,22 +302,33 @@ reports some hard blockers at WARN rather than ERROR — a rejected API key amon
 A scan that only looked at ERROR would report a completely clean run on a host whose API
 key does not work, which is close to the worst possible failure for a pre-flight.
 
-Some records are excluded from both log findings. The list is `expectedRecords` in
-`capture.go`, and it has two kinds of entries:
+Warnings that preflight mode provokes itself are excluded, or the finding would fire on every
+run and drown the ones that matter. Today that is just the `standalone mode` warning caused
+by `data_plane.standalone_mode`; the list is `expectedWarnings` in `capture.go`, matched on
+target plus a message substring so that an unrelated component cannot suppress a real
+warning by wording.
 
-- Warnings that preflight mode provokes itself, or the finding would fire on every run and
-  drown the ones that matter. Today that is just the `standalone mode` warning caused by
-  `data_plane.standalone_mode`.
-- Warnings and errors that ADP logs when it handles a deliberate customer setting the same way
-  as the Agent, or in a way that is safe: `skip_ssl_validation` enabled, invalid
-  `dogstatsd_mapper_profiles`, unknown `histogram_aggregates` or `histogram_percentiles` entries
-  (logged at ERROR), `min_tls_version`, and `forwarder_low_prio_buffer_size`. These are the
-  customer's choice, not a problem with ADP's readiness.
+Some warnings and errors report an operator configuration choice or problem that the Core Agent
+handles the same way, or that ADP handles safely, so they say nothing about whether ADP can
+replace the Core Agent. These are reported as `config_advisory`, with their log site, instead of
+`warnings_in_log` or `errors_in_log`, and an advisory never becomes the run's result: a run whose
+only finding is an advisory reports `clean`. The list is `expectedAdvisories` in `capture.go`.
+Each entry matches on level, target, and a message substring, like `expectedWarnings`. An entry
+for the configuration compatibility check also matches on the config key, because the check logs
+every key from one site with one message. Today the list holds:
 
-Each entry matches on level, target, and a message substring, so that an unrelated component
-cannot suppress a real record by wording. An entry for the configuration compatibility check
-also matches on the config key, because the check logs every key from one site with one
-message.
+- Multi-Region Failover enabled without `multi_region_failover.api_key`, or without a failover
+  site or `dd_url`. The Core Agent does not start without a failover site or `dd_url`, and with an
+  empty failover API key it sends failover traffic with an empty key, so failover is broken on
+  both.
+- `skip_ssl_validation` enabled. ADP honors it, as the Core Agent does.
+- Invalid `dogstatsd_mapper_profiles`. Like the Core Agent, ADP keeps running without mapping.
+- Unknown `histogram_aggregates` or `histogram_percentiles` entries, which ADP logs at ERROR. Like
+  the Core Agent, ADP skips them.
+- `min_tls_version`. ADP applies it, and uses TLS 1.2 when it asks for an older version, which
+  logs a second warning.
+- `forwarder_low_prio_buffer_size`. ADP does not implement it, but bounds low-priority retries by
+  payload size instead.
 
 > When choosing a fake API key for testing, avoid one character repeated 32 times
 > (`00000000...`). ADP treats those as placeholders and skips validation entirely, so no
