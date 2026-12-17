@@ -1,0 +1,35 @@
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_package_metadata = [":package_metadata"])
+
+package_metadata(
+    name = "package_metadata",
+    attributes = [":license"],
+    purl = purl.builder()
+        .type("golang")
+        .namespace("github.com/gobwas")
+        .name("glob")
+        .version("v0.2.3")
+        .build(),
+    visibility = [":__subpackages__"],
+)
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:MIT",
+    text = "LICENSE",
+)
+
+go_library(
+    name = "legacyglob",
+    srcs = ["glob.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata/internal/third_party/legacyglob",
+    visibility = ["//comp/core/tagger/k8s_metadata:__subpackages__"],
+    deps = [
+        "//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/compiler",
+        "//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/syntax",
+    ],
+)

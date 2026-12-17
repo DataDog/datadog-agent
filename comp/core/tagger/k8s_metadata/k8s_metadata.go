@@ -9,26 +9,30 @@ package k8smetadata
 import (
 	"strings"
 
+	legacyglob "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata/internal/third_party/legacyglob"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/taglist"
 	"github.com/DataDog/datadog-agent/comp/core/tagger/tags"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 	"github.com/DataDog/datadog-agent/pkg/util/tmplvar"
-
-	"github.com/gobwas/glob"
 )
+
+// Glob matches a string against a compiled metadata pattern.
+type Glob interface {
+	Match(string) bool
+}
 
 // InitMetadataAsTags prepares labels and annotations as tags
 // - It lower-case all the keys in metadataAsTags
-// - It compiles all the patterns and stores them in a map of glob.Glob objects
-func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, map[string]glob.Glob) {
+// - It compiles all the patterns and stores them in a map of Glob objects
+func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, map[string]Glob) {
 	// We lower-case the values collected by viper as well as the ones from inspecting the pod labels/annotations.
-	globMap := map[string]glob.Glob{}
+	globMap := map[string]Glob{}
 	for metadataKey, value := range metadataAsTags {
 		delete(metadataAsTags, metadataKey)
 		pattern := strings.ToLower(metadataKey)
 		metadataAsTags[pattern] = value
 		if strings.Contains(pattern, "*") {
-			g, err := glob.Compile(pattern)
+			g, err := legacyglob.Compile(pattern)
 			if err != nil {
 				log.Errorf("Failed to compile glob for [%s]: %v", pattern, err)
 				continue
@@ -40,7 +44,7 @@ func InitMetadataAsTags(metadataAsTags map[string]string) (map[string]string, ma
 }
 
 // AddMetadataAsTags converts name and value into tags based on the metadata as tags configuration and patterns
-func AddMetadataAsTags(name, value string, metadataAsTags map[string]string, glob map[string]glob.Glob, tagList *taglist.TagList) {
+func AddMetadataAsTags(name, value string, metadataAsTags map[string]string, glob map[string]Glob, tagList *taglist.TagList) {
 	n := strings.ToLower(name)
 	for pattern, tmplStr := range metadataAsTags {
 		if g, ok := glob[pattern]; ok {

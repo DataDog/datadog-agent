@@ -1,0 +1,10 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_package_metadata = ["//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob:package_metadata"])
+
+go_library(
+    name = "runes",
+    srcs = ["runes.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/util/runes",
+    visibility = ["//comp/core/tagger/k8s_metadata:__subpackages__"],
+)

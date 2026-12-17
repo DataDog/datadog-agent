@@ -1,0 +1,36 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+package(default_package_metadata = ["//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob:package_metadata"])
+
+go_library(
+    name = "match",
+    srcs = [
+        "any.go",
+        "any_of.go",
+        "btree.go",
+        "contains.go",
+        "every_of.go",
+        "list.go",
+        "match.go",
+        "max.go",
+        "min.go",
+        "nothing.go",
+        "prefix.go",
+        "prefix_any.go",
+        "prefix_suffix.go",
+        "range.go",
+        "row.go",
+        "segments.go",
+        "single.go",
+        "suffix.go",
+        "suffix_any.go",
+        "super.go",
+        "text.go",
+    ],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/match",
+    visibility = ["//comp/core/tagger/k8s_metadata:__subpackages__"],
+    deps = [
+        "//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/util/runes",
+        "//comp/core/tagger/k8s_metadata/internal/third_party/legacyglob/util/strings",
+    ],
+)

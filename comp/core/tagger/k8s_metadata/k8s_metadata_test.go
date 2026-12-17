@@ -81,6 +81,19 @@ func TestMetadataAsTags(t *testing.T) {
 			want:           []string{"baz:bar"},
 		},
 		{
+			name:           "legacy wildcard allows overlapping prefix and suffix",
+			k:              "example.com/app",
+			v:              "frontend",
+			metadataAsTags: map[string]string{"example.com/app*app": "application"},
+			want:           []string{"application:frontend"},
+		},
+		{
+			name:           "legacy wildcard skips the subdomain alternative",
+			k:              "global.example.com/is-production",
+			v:              "true",
+			metadataAsTags: map[string]string{"{*.example.com,example.com}/*prod*": "production"},
+		},
+		{
 			name:           "match all labels",
 			k:              "foo",
 			v:              "bar",
