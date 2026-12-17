@@ -53,9 +53,11 @@ static __always_inline void SSL_report_cert_side(conn_stats_ts_t *stats, void *s
     }
 }
 
-// conn_pid is the connection's process. Only a probe running in that process's context can be
-// inside its SSL call; any other one (a softirq landing on the CPU, for instance) is skipped.
-static __always_inline void SSL_report_cert(conn_stats_ts_t *stats, __u32 conn_pid) {
+// Gives the connection the cert of the SSL call the current thread is inside. The TCP probes build
+// the tuple's pid from the current task, so a probe running in softirq on behalf of another socket
+// (tcp_read_sock for kTLS RX, strparser, or sockmap) while an SSL call is on the CPU could still
+// take that call's report; connection setup, the common softirq case, is excluded by the caller.
+static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // Runs on every TCP send and receive; without the cert uprobes the map below is always empty.
     __u64 cert_collection_enabled = 0;
     LOAD_CONSTANT("cert_collection_enabled", cert_collection_enabled);
@@ -64,10 +66,6 @@ static __always_inline void SSL_report_cert(conn_stats_ts_t *stats, __u32 conn_p
     }
 
     __u64 pid_tgid = bpf_get_current_pid_tgid();
-    if (GET_USER_MODE_PID(pid_tgid) != conn_pid) {
-        return;
-    }
-
     void **ssl_ctx_mapval = bpf_map_lookup_elem(&ssl_certs_statem_args, &pid_tgid);
     // we are not inside the SSL state machine, skip
     if (ssl_ctx_mapval == NULL) {
@@ -250,9 +248,7 @@ int raw_tracepoint__sched_process_exit_ssl_cert(void *ctx) {
 
 #else //COMPILE_PREBUILT
 
-// conn_pid is the connection's process. Only a probe running in that process's context can be
-// inside its SSL call; any other one (a softirq landing on the CPU, for instance) is skipped.
-static __always_inline void SSL_report_cert(conn_stats_ts_t *stats, __u32 conn_pid) {
+static __always_inline void SSL_report_cert(conn_stats_ts_t *stats) {
     // not supported on prebuilt
 }
 
