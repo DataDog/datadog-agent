@@ -1438,18 +1438,18 @@
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/config",
-          "sha256": "ad152dd751373ed9d21c44e69c4ca77fef9ae8c0d30ce95cadecdbbcbd215ff1",
-          "version": "v1.33.28"
+          "sha256": "19ed39e36fab3eb37c56486ac27d456d6c1725d4817bcfc3da1ecdb19e75a608",
+          "version": "v1.33.30"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/credentials",
-          "sha256": "36ce321a878970ae7190d8043729b76297db4687d24103e35538492e61ee7b00",
-          "version": "v1.21.9"
+          "sha256": "4d9f1804d3d3e04c1ff408054f49c2466272cabfde637c7e85e5291823cbbe25",
+          "version": "v1.21.11"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ec2",
           "sha256": "e7f43ee138c0b5980c1f2ebd97298a800e11d3ca832a8fb2289f257ba53b490d",
-          "version": "v1.352.1"
+          "version": "v1.354.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/rds",
@@ -1459,17 +1459,17 @@
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/secretsmanager",
           "sha256": "264088b7747dfdccb37488ec9c85833a6b2cbada1a72335644901fad4c2a4a7d",
-          "version": "v1.51.4"
+          "version": "v1.52.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ssm",
           "sha256": "979ab389a4e02b5f65490920f8d6356684aec71c7b03cb61fe79e9d1ac5124a8",
-          "version": "v1.84.4"
+          "version": "v1.85.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sts",
           "sha256": "b3ef106ba27b907986d10a2d32fa6ca0df859efbdd25ae2a95722f6817eb9f9f",
-          "version": "v1.55.1"
+          "version": "v1.56.1"
         },
         {
           "importpath": "github.com/aws/karpenter-provider-aws",
@@ -3114,17 +3114,17 @@
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ecr",
           "sha256": "5ebcb18185a7c8c90654e5a353885711ec4cf3692fce214e484f4753a7173af8",
-          "version": "v1.70.2"
+          "version": "v1.71.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ecs",
           "sha256": "829c3c320101b96caa5e45ace9d26d708e16af144629c0201a21596cbf5f98d4",
-          "version": "v1.106.4"
+          "version": "v1.107.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/eks",
           "sha256": "a399ef95221ecf646f1deddc09c8fb2abd7d972663d367a84e2f19895fa4d828",
-          "version": "v1.106.1"
+          "version": "v1.107.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/elasticache",
@@ -3159,17 +3159,17 @@
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/signin",
           "sha256": "55d2c3902e7bdb0e9ed8a3c86e16c2e1133e8f139591e31818452be8a7e2ffb4",
-          "version": "v1.14.4"
+          "version": "v1.15.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/sso",
           "sha256": "adfef639f62eee9102e6a9b176badcd4ed366518ad97ffdc8106c4e390d9eaf1",
-          "version": "v1.39.9"
+          "version": "v1.40.0"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/ssooidc",
           "sha256": "981f49efedbc4e51ffc5d78d2626c7f848bf2349e830b8191b2fb7323853deda",
-          "version": "v1.44.9"
+          "version": "v1.45.0"
         },
         {
           "importpath": "github.com/aws/smithy-go",
@@ -6784,12 +6784,12 @@
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs",
           "sha256": "b34e5a374bdf88fc56173625fe1d23e01219ee6a626c28e2e424babfb6a701e0",
-          "version": "v1.92.6"
+          "version": "v1.93.1"
         },
         {
           "importpath": "github.com/aws/aws-sdk-go-v2/service/s3",
           "sha256": "982f8e2c85ffb7c6eb77fbcde3f070bd853fcac776f209983ca623eb4ee3625b",
-          "version": "v1.117.2"
+          "version": "v1.118.1"
         },
         {
           "importpath": "github.com/aws/session-manager-plugin",
