@@ -9,7 +9,6 @@ package serverimpl
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 	"testing"
 
@@ -125,7 +124,7 @@ func TestNoMappingsConfig(t *testing.T) {
 
 	assert.Nil(t, s.mapper)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	samples, err := s.parseMetricMessage(samples, parser, []byte("test.metric:666|g"), "", 0, "", false, nil)
 	assert.NoError(t, err)
 	assert.Len(t, samples, 1)
@@ -172,14 +171,15 @@ func TestNewServerExtraTags(t *testing.T) {
 	)
 }
 
-func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
+func TestContainerIDParsing(t *testing.T) {
+	cfg := make(map[string]interface{})
 	cfg["dogstatsd_port"] = listeners.RandomPortName
 	deps := fulfillDepsWithConfigOverride(t, cfg)
 	s := deps.Server.(*dsdServer)
 	assert := assert.New(t)
 	requireStart(t, s)
 
-	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+	parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 	parser.dsdOriginEnabled = true
 
 	// Metric
@@ -201,18 +201,6 @@ func testContainerIDParsing(t *testing.T, cfg map[string]interface{}) {
 	assert.Equal("service-check-container", serviceCheck.OriginInfo.LocalData.ContainerID)
 }
 
-func TestContainerIDParsing(t *testing.T) {
-	cfg := make(map[string]interface{})
-
-	for _, enabled := range []bool{true, false} {
-
-		cfg["dogstatsd_origin_optout_enabled"] = enabled
-		t.Run(fmt.Sprintf("optout_enabled=%v", enabled), func(t *testing.T) {
-			testContainerIDParsing(t, cfg)
-		})
-	}
-}
-
 func TestOrigin(t *testing.T) {
 	cfg := make(map[string]interface{})
 	cfg["dogstatsd_port"] = listeners.RandomPortName
@@ -223,7 +211,7 @@ func TestOrigin(t *testing.T) {
 
 		requireStart(t, s)
 
-		parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry)
+		parser := newParser(deps.Config, s.sharedFloat64List, 1, deps.WMeta, s.stringInternerTelemetry, s.inputLogLimit)
 		parser.dsdOriginEnabled = true
 
 		// Metric

@@ -23,6 +23,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
 	app "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/constants"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/runnerkey"
+	"github.com/DataDog/datadog-agent/pkg/version"
 )
 
 // registerEncryptionKeyPath is authenticated only by a WIF workload token: OPMS does
@@ -83,15 +84,15 @@ func RegistrationProof(identityKey *ecdsa.PrivateKey, runnerID string, keyID str
 // so only runners enrolled through WIF can register a key, and by a proof signed with
 // the identity key (see RegistrationProof). It is idempotent: registering the same key
 // again changes nothing.
-func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg *config.Config, key *runnerkey.Key, workloadToken string) error {
-	return NewClient(coreCfg, cfg).(*client).registerEncryptionKey(ctx, key, workloadToken)
+func RegisterEncryptionKey(ctx context.Context, coreCfg model.Reader, cfg config.Config, orgID int64, runnerID string, privateKey *ecdsa.PrivateKey, key *runnerkey.Key, workloadToken string) error {
+	return NewClient(coreCfg, cfg, orgID, runnerID, privateKey).(*client).registerEncryptionKey(ctx, key, workloadToken)
 }
 
 func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key, workloadToken string) error {
 	if workloadToken == "" {
 		return errors.New("workload token is required")
 	}
-	proof, err := RegistrationProof(c.config.PrivateKey, c.config.RunnerId, key.ID(), workloadToken, time.Now())
+	proof, err := RegistrationProof(c.privateKey, c.runnerID, key.ID(), workloadToken, time.Now())
 	if err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key, 
 		Type: "encryption_key",
 		ID:   key.ID(),
 		Attributes: RegisterEncryptionKeyAttributes{
-			RunnerID:  c.config.RunnerId,
+			RunnerID:  c.runnerID,
 			KeyType:   runnerkey.KeyType,
 			PublicKey: key.EncodedPublicKey(),
 			Proof:     proof,
@@ -109,14 +110,18 @@ func (c *client) registerEncryptionKey(ctx context.Context, key *runnerkey.Key, 
 		return fmt.Errorf("failed to marshal encryption key registration: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpointURL(registerEncryptionKeyPath), bytes.NewReader(body))
+	endpoint, err := c.endpointURL(registerEncryptionKeyPath)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("error creating HTTP request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(app.VersionHeaderName, c.config.Version)
-	for k, v := range c.config.OpmsExtraHeaders {
+	req.Header.Set(app.VersionHeaderName, version.AgentVersion)
+	for k, v := range c.config.OPMSExtraHeaders() {
 		req.Header.Set(k, v)
 	}
 	// Set after the extra headers, which cannot replace the workload credential.

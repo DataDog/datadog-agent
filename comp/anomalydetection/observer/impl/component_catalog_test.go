@@ -99,23 +99,34 @@ func TestDetectorWorkflowSelection(t *testing.T) {
 	}
 }
 
-func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
+func TestMetricPipelineOwnsDefaultLinear(t *testing.T) {
 	settings, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"scanmw":        json.RawMessage(`{"enabled":false,"min_points":10,"max_points":40}`),
 		"holt_residual": json.RawMessage(`{"enabled":false,"alpha":0.9,"warmup_points":6,"residual_window":18}`),
 	})
 	require.NoError(t, err)
 	settings.UseMetricPipeline = true
+	linearCfg := DefaultLinearPipelineConfig()
+	linearCfg.Enabled = true
+	settings.LinearPipeline = &linearCfg
 
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	pipeline := detectors[0].detector.(*MetricPipeline)
 	require.Len(t, pipeline.registrations, 2)
 	registration := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]]
-	holt, ok := registration.detector.(*HoltResidualDetector)
+	linear, ok := registration.detector.(*LinearPipeline)
 	require.True(t, ok)
-	require.Equal(t, DefaultHoltResidualConfig(), holt.config,
+	require.Equal(t, "linear_pipeline:scanmw", linear.Name())
+	require.NotNil(t, linear.gate)
+	require.InDelta(t, 0.25, linear.gate.minChange, 1e-12)
+	scanmw, ok := linear.detector.(*ScanMWDetector)
+	require.True(t, ok)
+	require.True(t, scanmw.slopeMode)
+	require.Equal(t, DefaultScanMWConfig(), scanmw.config,
 		"legacy enablement and testbench overrides must not configure the linear route")
 	require.Equal(t, map[metrics.MetricType]observerdef.Aggregate{
 		metrics.GaugeType:          observerdef.AggregateAverage,
+		metrics.RateType:           observerdef.AggregateAverage,
 		metrics.CountType:          observerdef.AggregateSum,
 		metrics.CounterType:        observerdef.AggregateSum,
 		metrics.MonotonicCountType: observerdef.AggregateSum,
@@ -123,7 +134,8 @@ func TestMetricPipelineOwnsDefaultHolt(t *testing.T) {
 
 	other, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	otherPipeline := other[0].detector.(*MetricPipeline)
-	require.NotSame(t, holt, otherPipeline.registrations[otherPipeline.byKind[observerdef.LINEAR]].detector,
+	otherLinear := otherPipeline.registrations[otherPipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.NotSame(t, scanmw, otherLinear.detector,
 		"each composition owns its detector state")
 }
 
@@ -152,14 +164,201 @@ anomaly_detection:
 	require.NoError(t, err)
 	require.True(t, settings.UseMetricPipeline)
 	require.Nil(t, settings.StablePipeline, "absent setting must select defaults")
+	require.Nil(t, settings.LinearPipeline, "absent linear setting must select defaults")
 	require.Nil(t, settings.MetricPipelineAnomalyCutoff)
 	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
 	require.Equal(t, []string{"stable_pipeline:scanmw"}, detectorNames(detectors))
 	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 1, "linear route must be disabled by default")
 	stable := pipeline.registrations[0].detector.(*StablePipeline)
-	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 24, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 120}, pipeline.DetectorPointWindow())
 	require.NotNil(t, stable.gate, "absent stable config selects the default gate")
 	require.True(t, pipeline.anomalyCutoff)
+}
+
+func TestSettingsFromAgentConfigLinearPipeline(t *testing.T) {
+	// Default detector when enabled is slope ScanMW with a 25% slope gate.
+	cfg := configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: true
+`)
+	settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	require.NotNil(t, settings.LinearPipeline)
+	require.True(t, settings.LinearPipeline.Enabled)
+	require.InDelta(t, 0.25, settings.LinearPipeline.MinRelativeChange, 1e-12)
+
+	detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+	pipeline := detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 2)
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 30, MaxPoints: 121}, pipeline.DetectorPointWindow())
+	linear := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.Equal(t, "linear_pipeline:scanmw", linear.Name())
+	scanmw := linear.detector.(*ScanMWDetector)
+	require.True(t, scanmw.slopeMode)
+	require.Equal(t, DefaultScanMWConfig(), scanmw.config)
+
+	// Explicit scanmw overrides + disabled relative gate.
+	cfg = configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: true
+      min_relative_change: 0
+      scanmw:
+        min_points: 24
+        max_points: 96
+        min_segment: 10
+`)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), settings)
+	pipeline = detectors[0].detector.(*MetricPipeline)
+	linear = pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.Equal(t, "linear_pipeline:scanmw", linear.Name())
+	require.Nil(t, linear.gate)
+	scanmw = linear.detector.(*ScanMWDetector)
+	require.Equal(t, 24, scanmw.config.MinPoints)
+	require.Equal(t, 96, scanmw.config.MaxPoints)
+	require.Equal(t, 10, scanmw.config.MinSegment)
+
+	// Explicit holt_residual opt-in.
+	cfg = configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: true
+      holt_residual:
+        warmup_points: 15
+        residual_window: 25
+`)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), settings)
+	pipeline = detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 2)
+	require.Equal(t, observerdef.DetectorPointWindow{MinPoints: 15, MaxPoints: 120}, pipeline.DetectorPointWindow())
+	linear = pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+	require.Equal(t, "linear_pipeline:holt_residual", linear.Name())
+	holt := linear.detector.(*HoltResidualDetector)
+	require.Equal(t, 15, holt.config.WarmupPoints)
+	require.Equal(t, 25, holt.config.ResidualWindow)
+
+	// Explicitly disabled linear block must keep LINEAR unrouted.
+	cfg = configmock.NewFromYAML(t, `
+anomaly_detection:
+  metric_pipeline:
+    enabled: true
+    linear:
+      enabled: false
+      scanmw:
+        min_points: 24
+`)
+	settings, err = settingsFromAgentConfig(defaultCatalog(), cfg)
+	require.NoError(t, err)
+	detectors, _, _, _, _ = instantiateForTest(t, defaultCatalog(), settings)
+	pipeline = detectors[0].detector.(*MetricPipeline)
+	require.Len(t, pipeline.registrations, 1)
+}
+
+func TestSettingsFromAgentConfigLinearPipelineFallbackWarnings(t *testing.T) {
+	level, err := pkglog.GetLogLevelSpec()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, "warn")
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
+	tests := []struct {
+		name        string
+		yaml        string
+		want        string
+		wantEnabled bool
+	}{
+		{
+			name: "unknown top setting",
+			yaml: "      bogus: true\n",
+			want: `unknown linear pipeline setting "bogus"`,
+		},
+		{
+			name: "negative min_relative_change",
+			yaml: "      min_relative_change: -0.1\n",
+			want: "linear pipeline min_relative_change must be a non-negative finite number, got -0.1",
+		},
+		{
+			name:        "both detectors with enabled true keeps linear active",
+			yaml:        "      enabled: true\n      scanmw:\n        min_points: 24\n      holt_residual:\n        warmup_points: 15\n",
+			want:        "linear pipeline accepts at most one detector block",
+			wantEnabled: true,
+		},
+		{
+			name: "unknown scanmw setting",
+			yaml: "      scanmw:\n        bogus: 1\n",
+			want: `unknown linear detector setting "bogus"`,
+		},
+		{
+			name: "zero scanmw min_points",
+			yaml: "      scanmw:\n        min_points: 0\n",
+			want: "linear scanmw min_points must be > 0, got 0",
+		},
+		{
+			name: "zero scanmw max_points",
+			yaml: "      scanmw:\n        max_points: 0\n",
+			want: "linear scanmw max_points must be > 0, got 0",
+		},
+		{
+			name: "zero scanmw min_segment",
+			yaml: "      scanmw:\n        min_segment: 0\n",
+			want: "linear scanmw min_segment must be > 0, got 0",
+		},
+		{
+			name: "unknown holt setting",
+			yaml: "      holt_residual:\n        alpha: 0.1\n",
+			want: `unknown linear detector setting "alpha"`,
+		},
+		{
+			name: "zero warmup_points",
+			yaml: "      holt_residual:\n        warmup_points: 0\n",
+			want: "linear holt_residual warmup_points must be > 0, got 0",
+		},
+		{
+			name: "zero residual_window",
+			yaml: "      holt_residual:\n        residual_window: 0\n",
+			want: "linear holt_residual residual_window must be > 0, got 0",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			output.Reset()
+			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    linear:\n"+tc.yaml)
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			require.NotNil(t, settings.LinearPipeline)
+			require.Equal(t, tc.wantEnabled, settings.LinearPipeline.Enabled)
+			require.Nil(t, settings.LinearPipeline.ScanMW)
+			require.Nil(t, settings.LinearPipeline.HoltResidual)
+			require.InDelta(t, defaultLinearMinRelativeChange, settings.LinearPipeline.MinRelativeChange, 1e-12)
+
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			if tc.wantEnabled {
+				require.Len(t, pipeline.registrations, 2)
+				linear := pipeline.registrations[pipeline.byKind[observerdef.LINEAR]].detector.(*LinearPipeline)
+				require.Equal(t, "linear_pipeline:scanmw", linear.Name())
+			} else {
+				require.Len(t, pipeline.registrations, 1)
+			}
+
+			pkglog.Flush()
+			require.Contains(t, output.String(), tc.want)
+		})
+	}
 }
 
 func TestSettingsFromAgentConfigStablePipeline(t *testing.T) {
@@ -304,7 +503,15 @@ anomaly_detection:
 	}
 }
 
-func TestSettingsFromAgentConfigStableDetectorErrors(t *testing.T) {
+func TestSettingsFromAgentConfigStableDetectorFallbackWarnings(t *testing.T) {
+	level, err := pkglog.GetLogLevelSpec()
+	require.NoError(t, err)
+	var output bytes.Buffer
+	logger, err := pkglog.LoggerFromWriterWithMinLevelAndMsgFormat(&output, pkglog.WarnLvl)
+	require.NoError(t, err)
+	pkglog.SetupLogger(logger, "warn")
+	t.Cleanup(func() { pkglog.SetupLogger(pkglog.Default(), level) })
+
 	tests := []struct {
 		name string
 		yaml string
@@ -340,9 +547,19 @@ func TestSettingsFromAgentConfigStableDetectorErrors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			output.Reset()
 			cfg := configmock.NewFromYAML(t, "anomaly_detection:\n  metric_pipeline:\n    enabled: true\n    stable:\n"+test.yaml)
-			_, err := settingsFromAgentConfig(defaultCatalog(), cfg)
-			require.EqualError(t, err, test.want)
+			settings, err := settingsFromAgentConfig(defaultCatalog(), cfg)
+			require.NoError(t, err)
+			require.Nil(t, settings.StablePipeline)
+			detectors, _, _, _, _ := instantiateForTest(t, defaultCatalog(), settings)
+			require.Len(t, detectors, 1)
+			pipeline := detectors[0].detector.(*MetricPipeline)
+			stable := pipeline.registrations[0].detector.(*StablePipeline)
+			require.IsType(t, &ScanMWDetector{}, stable.detector)
+
+			pkglog.Flush()
+			require.Contains(t, output.String(), test.want)
 		})
 	}
 }
@@ -508,6 +725,8 @@ func TestApplyTestbenchDefaults(t *testing.T) {
 	require.Equal(t, DefaultAnomalyScorerConfig().CooldownSecs, scorer.CooldownSecs)
 	require.NotNil(t, settings.StablePipeline)
 	require.InDelta(t, defaultStableMinRelativeChange, settings.StablePipeline.MinRelativeChange, 1e-12)
+	require.NotNil(t, settings.LinearPipeline)
+	require.False(t, settings.LinearPipeline.Enabled)
 }
 
 func TestApplyTestbenchDefaults_PreservesExplicitConfig(t *testing.T) {
@@ -620,10 +839,17 @@ func TestTestbenchScorerReorderProfileAndValidation(t *testing.T) {
 		json.RawMessage(`{"anomaly_reordering_window_secs":3601}`),
 		json.RawMessage(`{"anomaly_reordering_window_secs":-1}`),
 		json.RawMessage(`{"late_anomaly_behavior":"backfill"}`),
+		json.RawMessage(`{"scoring_algorithm":"invalid_algo"}`),
 	} {
 		_, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{"anomaly_scorer": raw})
 		require.Error(t, err)
 	}
+
+	algoParsed, err := ParseTestbenchSettingsFromJSON(map[string]json.RawMessage{
+		"anomaly_scorer": json.RawMessage(`{"scoring_algorithm":"mean_saturation"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, ScoringAlgorithmMeanSaturation, algoParsed.configs["anomaly_scorer"].(AnomalyScorerConfig).ScoringAlgorithm)
 }
 
 func instantiateForTest(t testing.TB, catalog *componentCatalog, settings ComponentSettings) (
