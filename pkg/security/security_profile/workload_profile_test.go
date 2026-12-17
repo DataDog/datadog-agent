@@ -787,6 +787,64 @@ func TestWorkloadProfile_DumpSentOnceEdited(t *testing.T) {
 	assert.Equal(t, []string{"/tmp/b", "/tmp/c"}, wpDumpFiles(handler.dumps[3].dump))
 }
 
+// A send marks the versions it carried, not the version created again for the same image tag after an eviction: the
+// new version holds nodes that the send didn't carry.
+func TestWorkloadProfile_SentMarksTheVersionItCarried(t *testing.T) {
+	//	* /usr/bin/proc
+	//	└─ / tmp
+	//	   ├─ / a       7.2 (first version, sent)
+	//	   └─ / b       7.2 (version created again after the eviction of 7.2: not sent)
+
+	evictAndRecreate := func(t *testing.T, m *ManagerV2, p *profile.Profile, at time.Time) {
+		t.Helper()
+		require.Equal(t, []string{wpTag1}, p.EnsureVersion(wpTag2, nil, 1), "7.4 evicts 7.2")
+		wpInsert(t, m, wpOpen(wpTag1, at, "/tmp/b"))
+	}
+
+	t.Run("the dump of the version", func(t *testing.T) {
+		m, _, _ := newWPDumpManager(t)
+		now := time.Now()
+		p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
+		dumps, err := p.EncodeImageTagDumps(config.Protobuf, true)
+		require.NoError(t, err)
+		require.Len(t, dumps, 1)
+
+		evictAndRecreate(t, m, p, now.Add(time.Minute))
+		p.MarkImageTagDumpSent(dumps[0])
+
+		dumps, err = p.EncodeImageTagDumps(config.Protobuf, true)
+		require.NoError(t, err)
+		var imageTags []string
+		for _, dump := range dumps {
+			imageTags = append(imageTags, dump.ImageTag)
+		}
+		assert.Contains(t, imageTags, wpTag1, "the new version of 7.2 was never sent")
+	})
+
+	t.Run("the waiting period of the version", func(t *testing.T) {
+		m, _, _ := newWPDumpManager(t)
+		now := time.Now()
+		p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
+		sent := p.VersionRefs(wpTag1)
+
+		evictAndRecreate(t, m, p, now.Add(time.Minute))
+		p.MarkVersionsSent(sent)
+		assert.False(t, p.HasVersionBeenSent(wpTag1), "the new version of 7.2 is still in its waiting period")
+	})
+}
+
+// A profile disabled between the check of the persistence and the encoding of its dumps has no dump to send: its tree
+// is emptied, and its versions are kept.
+func TestWorkloadProfile_DisabledProfileHasNoDump(t *testing.T) {
+	m, _, _ := newWPDumpManager(t)
+	p := wpInsert(t, m, wpOpen(wpTag1, time.Now(), "/tmp/a"))
+	p.Disable()
+
+	dumps, err := p.EncodeImageTagDumps(config.Protobuf, false)
+	require.NoError(t, err)
+	assert.Empty(t, dumps, "no empty dump is sent for a disabled profile")
+}
+
 // A change of a profile is sent whatever its time: an event delivered late, with a time older than the last dump, and
 // an anomaly sent for a node, whose last anomaly sent is part of the dump.
 func TestWorkloadProfile_DumpSentOnceEditedWhateverTheTime(t *testing.T) {

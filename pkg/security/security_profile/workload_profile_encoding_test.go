@@ -44,6 +44,7 @@ import (
 //	   └─ ~ /cache                         7.4
 func wpEncodingProfile(t testing.TB) (*profile.Profile, time.Time) {
 	t.Helper()
+	model.SECLConstants() // the names of the address families of the socket nodes
 	m, _ := newWPManager(t)
 	base := time.Now().Add(-time.Minute)
 	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
@@ -129,7 +130,7 @@ func TestWorkloadProfile_SecDumpRoundTrip(t *testing.T) {
   ? replica.redis.local 7.2[t3-t3] 7.4[t4-t4]
     A 7.2[t3-t3]
     AAAA 7.4[t4-t4]
-  &  7.2[t7-t7] 7.4[t8-t8]
+  & AF_INET 7.2[t7-t7] 7.4[t8-t8]
     > 0.0.0.0:6379 7.2[t7-t7]
     < 10.0.1.8:6379 7.4[t8-t8]
   # openat 7.2[t5-t5]
