@@ -777,10 +777,11 @@ func TestResponsePairingLateWriteDoesNotFlip(t *testing.T) {
 	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionTX, 10, base+2*ms, rpReq)) // X's, takes X
 	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+3*ms, rpReq)) // Y's, takes Y
 
+	late := base + 10*ms + responsePairWindowNs + 500*us
 	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
-	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+11*ms+500*us, rpResp))
-	dec.HandleEvent(leg1Response(leg1Y, 10, base+11*ms+520*us, rpResp, false))
-	dec.HandleEvent(leg1Response(leg1X, 10, base+11*ms+540*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, late, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, late+20*us, rpResp, false))
+	dec.HandleEvent(leg1Response(leg1X, 10, late+40*us, rpResp, false))
 
 	src := sourcesByDest(dec.Drain(base + 60*ms))
 	assert.Equal(t, leg1SrcX, src[rpDestA], "A (X's) moved to Y")
@@ -803,9 +804,9 @@ func TestResponsePairingSwapRespectsAnsweredCandidate(t *testing.T) {
 	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionTX, 10, base+4*ms, rpReq)) // Z's, takes Y
 
 	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+10*ms, rpResp))
-	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+11*ms+200*us, rpResp, false)) // just past the window
-	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+15*ms, rpResp))
-	dec.HandleEvent(leg1Response(leg1Y, 10, base+15*ms+200*us, rpResp, false))
+	dec.HandleEvent(leg1Response(rpLeg1Z, 10, base+10*ms+responsePairWindowNs+200*us, rpResp, false)) // just past the window
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms+responsePairWindowNs+3*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+10*ms+responsePairWindowNs+3*ms+200*us, rpResp, false))
 
 	dec.HandleEvent(wpEvent(rpLeg2D, mesh.DirectionTX, 10, base+40*ms, rpReq)) // X's, cold pool
 
@@ -1237,4 +1238,41 @@ func TestResponsePairingLostWriteSwapAfterEmit(t *testing.T) {
 	src := sourcesByDest(dec.Drain(base + 300*ms))
 	assert.Equal(t, leg1SrcY, src[rpDestA])
 	assert.Equal(t, leg1SrcX, src[rpDestC])
+}
+
+// Under load the downstream write can trail the upstream read by a few milliseconds.
+// A unique match 1.5 ms and 6 ms after its read still corrects both swapped pairs.
+func TestResponsePairingWriteDelayedUnderLoad(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+11*ms+500*us, rpResp, false))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+30*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1X, 10, base+36*ms, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 80*ms))
+	assert.Equal(t, leg1SrcY, src[rpDestA])
+	assert.Equal(t, leg1SrcX, src[rpDestB])
+	st := dec.Stats()
+	assert.Equal(t, uint64(2), st.FallbackPairsCorrected)
+	assert.Zero(t, st.FallbackPairsUnconfirmed)
+}
+
+// A delayed write still counts only when it is the only match: with a second
+// same-status read in the window, it is ambiguous and the picks stay.
+func TestResponsePairingDelayedWriteWithSecondReadAmbiguous(t *testing.T) {
+	dec := New(DefaultConfig())
+	base := rpBaseTsNs
+	leg1OutOfOrder(dec)
+
+	dec.HandleEvent(wpEvent(rpLeg2A, mesh.DirectionRX, 10, base+10*ms, rpResp))
+	dec.HandleEvent(wpEvent(rpLeg2B, mesh.DirectionRX, 10, base+14*ms, rpResp))
+	dec.HandleEvent(leg1Response(leg1Y, 10, base+15*ms, rpResp, false))
+
+	src := sourcesByDest(dec.Drain(base + 80*ms))
+	assert.Equal(t, leg1SrcX, src[rpDestA])
+	assert.Equal(t, leg1SrcY, src[rpDestB])
+	assert.Zero(t, dec.Stats().FallbackPairsCorrected)
 }

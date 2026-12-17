@@ -36,10 +36,10 @@ import (
 const (
 	// responsePairWindowNs bounds the gap between the upstream response read and the
 	// downstream response write.
-	responsePairWindowNs = uint64(time.Millisecond)
+	responsePairWindowNs = uint64(8 * time.Millisecond)
 	// responsePairHoldNs is how long after its response read a fallback-paired record
 	// is held for the downstream write before it is emitted unconfirmed.
-	responsePairHoldNs = uint64(10 * time.Millisecond)
+	responsePairHoldNs = uint64(15 * time.Millisecond)
 	// maxFallbackPairs bounds the fallback-paired records tracked at once, and the
 	// workers with pending reads.
 	maxFallbackPairs = 16384
