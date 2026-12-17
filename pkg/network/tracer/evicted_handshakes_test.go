@@ -234,6 +234,39 @@ func TestMarkSharedSockets(t *testing.T) {
 		e.markSharedSockets(got)
 		assert.True(t, got[5].HandshakeObserved, "plain TCP can be TLS through USM")
 	})
+
+	// many long-lived connections that predate the tracer, all candidates without classification, and one shared
+	// socket: the map holds the observed side, so the work does not grow with the pre-existing connections
+	t.Run("classification off with many pre-existing connections", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		e.classified = false
+		got := []network.ConnectionStats{sharer(plain), plain}
+		for port := uint16(51000); port < 52000; port++ {
+			c := evictionTestConn(port, 0, tls.Tags{})
+			c.ProtocolStack = protocols.Stack{}
+			got = append(got, c)
+		}
+		e.markSharedSockets(got)
+		assert.True(t, got[0].HandshakeObserved, "second process")
+		for i := 2; i < len(got); i++ {
+			require.False(t, got[i].HandshakeObserved, "pre-existing connection %d", i)
+		}
+
+		allocs := testing.AllocsPerRun(10, func() { e.markSharedSockets(got) })
+		assert.LessOrEqual(t, allocs, 4.0)
+	})
+
+	// the converse with classification, where the map holds the candidates: many observed connections and one
+	// TLS candidate
+	t.Run("classified with many observed connections", func(t *testing.T) {
+		e, _ := newTestEvictedHandshakes(t, 16)
+		got := []network.ConnectionStats{sharer(first), first}
+		for port := uint16(51000); port < 52000; port++ {
+			got = append(got, evictionTestConn(port, 1, tls.Tags{}))
+		}
+		e.markSharedSockets(got)
+		assert.True(t, got[0].HandshakeObserved, "second process")
+	})
 }
 
 func TestNewEvictedHandshakesForConfig(t *testing.T) {

@@ -167,35 +167,79 @@ func handshakeObserved(c *network.ConnectionStats) bool {
 // markSharedSockets flags the stats of a TCP connection without TCPEstablished when the stats of another process
 // using the same socket show its handshake. Each process has its own stats, and only one of them records the
 // state transition.
+//
+// The map is local to the call, which can run concurrently, and holds the smaller side: the unobserved candidates,
+// few when classification marks TLS connections, or the observed stats, fewer when every TCP connection is a
+// candidate and long-lived ones predate the tracer.
 func (e *evictedHandshakes) markSharedSockets(conns []network.ConnectionStats) {
 	if e == nil {
 		return
 	}
-	// local to the call, which can run concurrently, and usually small: only candidates go in
-	var unobserved map[network.ConnectionTuple][]int
+	var unobserved, observed int
 	for i := range conns {
-		c := &conns[i]
-		if c.Type != network.TCP || handshakeObserved(c) || !e.candidate(c) {
-			continue
+		switch sharedSocketSide(e, &conns[i]) {
+		case sideUnobserved:
+			unobserved++
+		case sideObserved:
+			observed++
 		}
-		if unobserved == nil {
-			unobserved = make(map[network.ConnectionTuple][]int)
-		}
-		key := handshakeKey(c)
-		unobserved[key] = append(unobserved[key], i)
 	}
-	if len(unobserved) == 0 {
+	if unobserved == 0 || observed == 0 {
 		return
 	}
+	if observed <= unobserved {
+		seen := make(map[network.ConnectionTuple]struct{}, observed)
+		for i := range conns {
+			if sharedSocketSide(e, &conns[i]) == sideObserved {
+				seen[handshakeKey(&conns[i])] = struct{}{}
+			}
+		}
+		for i := range conns {
+			c := &conns[i]
+			if sharedSocketSide(e, c) != sideUnobserved {
+				continue
+			}
+			if _, ok := seen[handshakeKey(c)]; ok {
+				c.HandshakeObserved = true
+			}
+		}
+		return
+	}
+	waiting := make(map[network.ConnectionTuple][]int, unobserved)
 	for i := range conns {
-		c := &conns[i]
-		if c.Type != network.TCP || !handshakeObserved(c) {
+		if sharedSocketSide(e, &conns[i]) == sideUnobserved {
+			key := handshakeKey(&conns[i])
+			waiting[key] = append(waiting[key], i)
+		}
+	}
+	for i := range conns {
+		if sharedSocketSide(e, &conns[i]) != sideObserved {
 			continue
 		}
-		for _, j := range unobserved[handshakeKey(c)] {
+		for _, j := range waiting[handshakeKey(&conns[i])] {
 			conns[j].HandshakeObserved = true
 		}
 	}
+}
+
+const (
+	sideNone = iota
+	sideUnobserved
+	sideObserved
+)
+
+// sharedSocketSide classifies c for markSharedSockets
+func sharedSocketSide(e *evictedHandshakes, c *network.ConnectionStats) int {
+	if c.Type != network.TCP {
+		return sideNone
+	}
+	if handshakeObserved(c) {
+		return sideObserved
+	}
+	if e.candidate(c) {
+		return sideUnobserved
+	}
+	return sideNone
 }
 
 // newTCPStatsLookup returns a reader of the tcp_stats map, or nil when the connection tracer has none, as the
