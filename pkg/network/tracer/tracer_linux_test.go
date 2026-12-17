@@ -6076,7 +6076,9 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 	reset(first)
 
 	// wait for the server to close its end, which removes the entry, then put it back as if its
-	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows
+	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows.
+	// Its peer slot points at another cert there, which nothing replaces (no hook fills peer
+	// slots yet), so it shows the connection reads the peer slot into PeerCertInfo.
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
 		var v netebpf.ConnStats
 		assert.Error(collect, connMap.Lookup(&key, &v))
@@ -6092,7 +6094,13 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 	stale.Serial.Len = 2
 	stale.Serial.Data[0], stale.Serial.Data[1] = 0xde, 0xad
 	require.NoError(t, certInfoMap.Put(&staleID, &stale))
+	peerID := uint64(0xbeef)
+	peer := netebpf.CertItem{Timestamp: uint64(now)}
+	peer.Serial.Len = 2
+	peer.Serial.Data[0], peer.Serial.Data[1] = 0xbe, 0xef
+	require.NoError(t, certInfoMap.Put(&peerID, &peer))
 	stats.Cert_id = staleID
+	stats.Peer_cert_id = peerID
 	require.NoError(t, connMap.Put(&key, &stats))
 
 	second := request()
@@ -6105,6 +6113,9 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 			return server.Addr() == c.Source.Addr && server.Port() == c.SPort && int(c.DPort) == clientPort && !c.IsClosed
 		})
 		require.NotNil(collect, c)
+		if assert.True(collect, c.HasPeerCertInfo(), "the peer slot wasn't read") {
+			assert.Equal(collect, "beef", c.PeerCertInfo.Value().SerialNumber)
+		}
 		if tc.expectNoCert {
 			assert.False(collect, c.HasCertInfo(), "the connection kept the stale cert ID")
 			return

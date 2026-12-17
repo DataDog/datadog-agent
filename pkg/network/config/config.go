@@ -388,7 +388,6 @@ func New() *Config {
 
 		EnableCertCollection:             cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_cert_collection")),
 		CertCollectionMapCleanerInterval: cfg.GetDuration(sysconfig.FullKeyPath(netNS, "cert_collection_map_cleaner_interval")),
-		CertCollectionMaxTrackedCerts:    certCollectionMaxTrackedCerts(cfg.GetInt64(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs"))),
 		EnableQUICTLSTags:                cfg.GetBool(sysconfig.FullKeyPath(netNS, "enable_quic_tls_tags")),
 
 		DirectSend: cfg.GetBool(sysconfig.FullKeyPath(netNS, "direct_send")),
@@ -469,12 +468,8 @@ func New() *Config {
 		log.Info("network process event monitoring disabled")
 	}
 
-	// the cert map used to be sized from max_tracked_connections, so keep that size when it's larger
-	// and the cert setting is left unset. The cap only bounds explicit values, so an upgrade never
-	// shrinks the map.
-	if !cfg.IsConfigured(sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")) {
-		c.CertCollectionMaxTrackedCerts = max(c.CertCollectionMaxTrackedCerts, c.MaxTrackedConnections/32)
-	}
+	certsKey := sysconfig.FullKeyPath(netNS, "cert_collection_max_tracked_certs")
+	c.CertCollectionMaxTrackedCerts = certCollectionMaxTrackedCerts(cfg.IsConfigured(certsKey), cfg.GetInt64(certsKey), c.MaxTrackedConnections)
 
 	return c
 }
@@ -515,21 +510,30 @@ func (c *Config) FailedConnectionsSupported() bool {
 const (
 	defaultCertCollectionMaxTrackedCerts = 4096
 	// each tracked cert preallocates about 1.6 KB of kernel memory, counting each map entry's
-	// header: its cert item, two handshake states, and two last-seen entries. This caps an explicit
-	// value at about 100 MB, which matters because the maps load with the tracer, so failing to
-	// create them stops it.
+	// header: its cert item, two handshake states, and two last-seen entries. The maps load with
+	// the tracer, so failing to create them stops it. Explicit values are capped at this, about
+	// 100 MB, or at the size max_tracked_connections gives, whichever is larger.
 	maxCertCollectionMaxTrackedCerts = 1 << 16
 )
 
-// certCollectionMaxTrackedCerts bounds the cert map size, since a map with no entries fails to load
-func certCollectionMaxTrackedCerts(value int64) uint32 {
-	if value <= 0 {
-		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", defaultCertCollectionMaxTrackedCerts)
-		return defaultCertCollectionMaxTrackedCerts
+// certCollectionMaxTrackedCerts sizes the cert map. The map used to be sized from
+// max_tracked_connections, which an unset or invalid value keeps when it's larger than the default,
+// so an upgrade never shrinks it (about 215 MB of cert maps at 4M tracked connections); an explicit
+// value is capped so it never gives less than that size.
+func certCollectionMaxTrackedCerts(configured bool, value int64, maxTrackedConnections uint32) uint32 {
+	scaled := maxTrackedConnections / 32
+	unset := max(uint32(defaultCertCollectionMaxTrackedCerts), scaled)
+	if !configured {
+		return unset
 	}
-	if value > maxCertCollectionMaxTrackedCerts {
-		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", maxCertCollectionMaxTrackedCerts)
-		return maxCertCollectionMaxTrackedCerts
+	if value <= 0 {
+		log.Warnf("network_config.cert_collection_max_tracked_certs must be positive, using %d", unset)
+		return unset
+	}
+	limit := max(uint32(maxCertCollectionMaxTrackedCerts), scaled)
+	if value > int64(limit) {
+		log.Warnf("network_config.cert_collection_max_tracked_certs is capped at %d", limit)
+		return limit
 	}
 	return uint32(value)
 }

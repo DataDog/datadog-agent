@@ -14,9 +14,10 @@ enhancements:
     version 1 certificates, and certificates with more than 24 extensions, and
     names SHA-1, MD5, DSA, secp256k1, and Brainpool algorithms. The certificate
     map is now sized by the new ``network_config.cert_collection_max_tracked_certs``
-    setting, which takes values up to 65536. When it is unset, the map is the
-    larger of 4096 and ``system_probe_config.max_tracked_connections`` divided
-    by 32, the previous size, with no maximum, so it never shrinks on upgrade. Each tracked connection takes 8 more bytes of kernel
+    setting. When it is unset, the map is the larger of 4096 and
+    ``system_probe_config.max_tracked_connections`` divided by 32, the previous
+    size, so it never shrinks on upgrade. A set value is capped at the larger of
+    65536 and that previous size. Each tracked connection takes 8 more bytes of kernel
     memory, for a slot reserved for the certificate the process receives, which
     nothing fills yet.
 upgrade:

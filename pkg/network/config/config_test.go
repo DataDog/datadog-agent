@@ -563,16 +563,25 @@ func TestCertCollectionMaxTrackedCerts(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		value    int
-		expected uint32
+		value      int
+		maxTracked int
+		expected   uint32
 	}{
-		{0, 4096},
-		{-1, 4096},
-		{1 << 30, 1 << 16},
+		{0, 0, 4096},
+		{-1, 0, 4096},
+		{1 << 30, 0, 1 << 16},
+		// with many tracked connections, out of range values never give less than leaving it unset
+		{0, 4194304, 131072},
+		{200000, 4194304, 131072},
+		{1 << 30, 4194304, 131072},
+		{100000, 4194304, 100000},
 	} {
-		t.Run(fmt.Sprintf("out of range %d", tc.value), func(t *testing.T) {
+		t.Run(fmt.Sprintf("value %d with %d connections", tc.value, tc.maxTracked), func(t *testing.T) {
 			mockSystemProbe := mock.NewSystemProbe(t)
 			mockSystemProbe.SetInTest("network_config.cert_collection_max_tracked_certs", tc.value)
+			if tc.maxTracked != 0 {
+				mockSystemProbe.SetInTest("system_probe_config.max_tracked_connections", tc.maxTracked)
+			}
 			cfg := New()
 
 			assert.Equal(t, tc.expected, cfg.CertCollectionMaxTrackedCerts)

@@ -338,6 +338,26 @@ bool test_edge_case(char *name, __u8 *serial, size_t serial_len, __u8 aki_uncapt
     return run_test(name, path, expected);
 }
 
+/*
+ * A certificate signed like the edge cases, with subjectAltName=DNS:uid.example.com and
+ * 2.5.29.35=DER:301680140102030405060708090A0B0C0D0E0F1011121314, then issuerUniqueID [1] and
+ * subjectUniqueID [2] inserted before the extensions and the TBS and certificate lengths fixed:
+ * the parser skips them and still reads the domain and AKI
+ */
+bool test_unique_ids(char *name) {
+    cert_t expected = {0};
+    __u8 serial[] = {0x10, 0x17};
+    set_serial(&expected, serial, sizeof(serial));
+    set_validity(&expected, "260101000000", "270101000000");
+    set_domain(&expected, "uid.example.com");
+    set_aki(&expected, "0102030405060708090A0B0C0D0E0F1011121314");
+    expected.algs = ALGS(OID_EC_PUBLIC_KEY, OID_P256, OID_ECDSA_SHA256, 0);
+
+    char path[64];
+    snprintf(path, sizeof(path), "%s.der", name);
+    return run_test(name, path, expected);
+}
+
 // rejected checks that the parser refuses a certificate
 bool rejected(char *test_name, char *path) {
     char *buffer;
@@ -430,6 +450,10 @@ int main(int argc, char **argv) {
     // p256.der with its signature replaced by an empty BIT STRING (03 00). Fixtures the parser must
     // reject are .bad, since the fuzz replay requires every .der fixture to parse
     fails += !rejected("emptysig", "emptysig.bad");
+    // the unique IDs as primitive tags (81 02 00 AA, 82 02 00 BB)
+    fails += !test_unique_ids("uniqueids");
+    // and as constructed tags holding a BIT STRING (A1 04 03 02 00 99, A2 04 03 02 00 88)
+    fails += !test_unique_ids("uniqueidscons");
     fails += !test_without_extensions("noext");
     fails += !test_without_extensions("v1");
 

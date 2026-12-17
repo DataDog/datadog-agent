@@ -492,10 +492,11 @@ func newEbpfTracer(config *config.Config, _ telemetryComponent.Component, opts o
 
 type lookupCertCb = func(certID uint64, refreshTimestamp bool) unique.Handle[network.CertInfo]
 
-func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) (*perf.EventHandler, error) {
+// closedConnHandler decodes a closed connection event and looks up its certs
+func closedConnHandler(lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) func([]byte) {
 	connHasher := newCookieHasher()
 
-	handler := func(buf []byte) {
+	return func(buf []byte) {
 		if len(buf) == 0 {
 			closedCallback(nil)
 			return
@@ -516,6 +517,10 @@ func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, 
 		connHasher.Hash(c)
 		closedCallback(c)
 	}
+}
+
+func initClosedConnEventHandler(config *config.Config, lookupCert lookupCertCb, closedCallback func(*network.ConnectionStats), pool ddsync.Pool[network.ConnectionStats]) (*perf.EventHandler, error) {
+	handler := closedConnHandler(lookupCert, closedCallback, pool)
 
 	perfMode := perf.WakeupEvents(config.ClosedBufferWakeupCount)
 	chanSize := config.ClosedChannelSize * config.ClosedBufferWakeupCount
@@ -741,7 +746,7 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 
 	var tcp4, tcp6, udp4, udp6 float64
 	entries := t.conns.IterateWithBatchSize(1000)
-	refreshedCertIDs := make(map[uint64]struct{})
+	certsSeen := make(map[uint64]unique.Handle[network.CertInfo])
 
 	for entries.Next(key, stats) {
 		if cookie, exists := connsByTuple[*key]; exists && cookie == stats.Cookie {
@@ -785,8 +790,8 @@ func (t *ebpfTracer) getConnectionsHashmap(buffer *network.ConnectionBuffer, fil
 			conn.FromTCPEventStats(&tcpEvents)
 		}
 
-		conn.CertInfo = t.getSSLCertInfoOnce(stats.Cert_id, refreshedCertIDs)
-		conn.PeerCertInfo = t.getSSLCertInfoOnce(stats.Peer_cert_id, refreshedCertIDs)
+		conn.CertInfo = t.getSSLCertInfoOnce(stats.Cert_id, certsSeen)
+		conn.PeerCertInfo = t.getSSLCertInfoOnce(stats.Peer_cert_id, certsSeen)
 
 		*buffer.Next() = *conn
 	}
@@ -1139,10 +1144,10 @@ func (t *ebpfTracer) getTCPRetransmits(tuple *netebpf.ConnTuple, seen map[netebp
 // the last-seen map is full
 var certRefreshLogLimiter = log.NewLogLimit(10, 10*time.Minute)
 
-// getSSLCertInfoOnce looks up a cert, refreshing its timestamp only the first time it is seen in
-// a connections check
-func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, refreshed map[uint64]struct{}) unique.Handle[network.CertInfo] {
-	return lookupCertOnce(certID, refreshed, t.getSSLCertInfo)
+// getSSLCertInfoOnce looks up and refreshes a cert the first time it is seen in a connections
+// check, and reuses that result for the rest of the check
+func (t *ebpfTracer) getSSLCertInfoOnce(certID uint64, seen map[uint64]unique.Handle[network.CertInfo]) unique.Handle[network.CertInfo] {
+	return lookupCertOnce(certID, seen, t.getSSLCertInfo)
 }
 
 // hasCert reports whether a connection's cert slot points at a certificate
@@ -1150,17 +1155,19 @@ func hasCert(certID uint64) bool {
 	return certID != 0 && certID != netebpf.CertIDNone
 }
 
-// lookupCertOnce calls lookup for a nonzero cert ID, asking it to refresh the cert only the first
-// time the ID is in refreshed
-func lookupCertOnce(certID uint64, refreshed map[uint64]struct{}, lookup lookupCertCb) unique.Handle[network.CertInfo] {
+// lookupCertOnce calls lookup, asking it to refresh the cert, the first time a cert ID is seen,
+// and returns the cached result after that, so each cert is decoded once per check. A missing
+// cert is cached too.
+func lookupCertOnce(certID uint64, seen map[uint64]unique.Handle[network.CertInfo], lookup lookupCertCb) unique.Handle[network.CertInfo] {
 	if !hasCert(certID) {
 		return unique.Handle[network.CertInfo]{}
 	}
-	_, seen := refreshed[certID]
-	if !seen {
-		refreshed[certID] = struct{}{}
+	if cert, ok := seen[certID]; ok {
+		return cert
 	}
-	return lookup(certID, !seen)
+	cert := lookup(certID, true)
+	seen[certID] = cert
+	return cert
 }
 
 func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error) {
