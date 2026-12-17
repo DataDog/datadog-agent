@@ -93,9 +93,6 @@ def dd_agent_go_test(
         **kwargs: Remaining attrs forwarded to each go_test (srcs, embed, deps, …).
     """
     user_tags = tags or []
-    if "go_link:enormous" in user_tags:  # `GoLink` peaks at 6.1 GiB RSS when dragging most of the pulumi-kubernetes SDK
-        # A tag, unlike `exec_properties`, doesn't become a remote execution platform property that no worker advertises.
-        user_tags = user_tags + ["resources:memory:6144"]
     user_tcw = [] if target_compatible_with == None else target_compatible_with
     kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + selects.with_or({
         (
@@ -119,6 +116,7 @@ def dd_agent_go_test(
             # Strip despite --strip=never: thousands of CI jobs download these binaries, and DWARF and the symbol table
             # make up about a third of their size, while stack traces only need .gopclntab.
             kwargs["gc_linkopts"] = kwargs.get("gc_linkopts", []) + ["-s", "-w"]
+            kwargs["data"] = (kwargs.get("data") or []) + ["@pulumi//:home"]
     visibility = [
         "//bazel/kmt:__subpackages__",
         "//test/new-e2e/tests:__subpackages__",

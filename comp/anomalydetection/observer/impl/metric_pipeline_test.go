@@ -8,6 +8,7 @@ package observerimpl
 import (
 	"fmt"
 	"maps"
+	"sync"
 	"testing"
 
 	observer "github.com/DataDog/datadog-agent/comp/anomalydetection/observer/def"
@@ -309,10 +310,32 @@ func TestScanMWMetricPipelineRouting(t *testing.T) {
 		scanmwStateKey{ref: count, agg: observer.AggregateAverage})
 }
 
-func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, true)
+func enabledLinearPipelineConfig() *LinearPipelineConfig {
+	cfg := DefaultLinearPipelineConfig()
+	cfg.Enabled = true
+	return &cfg
+}
+
+func linearPipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
+	return p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline).detector.(*ScanMWDetector)
+}
+
+func TestDefaultMetricPipelineLinearDisabledByDefault(t *testing.T) {
+	p, err := newDefaultMetricPipeline(nil, nil, true)
 	require.NoError(t, err)
-	holt := p.registrations[p.byKind[observer.LINEAR]].detector.(*HoltResidualDetector)
+	require.Len(t, p.registrations, 1)
+	_, hasStable := p.byKind[observer.STABLE]
+	_, hasLinear := p.byKind[observer.LINEAR]
+	require.True(t, hasStable)
+	require.False(t, hasLinear, "linear route must be disabled by default")
+}
+
+func TestDefaultMetricPipelineLinearRoutingAndCleanup(t *testing.T) {
+	p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
+	require.NoError(t, err)
+	linear := p.registrations[p.byKind[observer.LINEAR]].detector.(*LinearPipeline)
+	scanmw := linearPipelineInnerScanMW(p)
+	require.True(t, scanmw.slopeMode)
 	s := newTimeSeriesStorage()
 	series := []struct {
 		kind       observer.MetricKind
@@ -321,21 +344,22 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 		ref        observer.SeriesRef
 	}{
 		{kind: observer.LINEAR, metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
+		{kind: observer.LINEAR, metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
 		{kind: observer.LINEAR, metricType: metrics.CountType, wantAgg: observer.AggregateSum},
 		{kind: observer.LINEAR, metricType: metrics.CounterType, wantAgg: observer.AggregateSum},
 		{kind: observer.LINEAR, metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
 		{kind: observer.STABLE, metricType: metrics.GaugeType},
 		{kind: observer.UNKNOWN, metricType: metrics.GaugeType},
-		{kind: observer.LINEAR, metricType: metrics.RateType},
+		{kind: observer.LINEAR, metricType: metrics.HistogramType},
 	}
 	emittedByRef := make(map[observer.SeriesRef][]observer.Anomaly)
+	value := 100.0
 	for ts := int64(1); ts <= 240; ts++ {
-		value := 100 + 0.1*float64(ts) + 0.5*float64(2*(ts%2)-1)
+		slope := 1.0
 		if ts >= 160 {
-			// A large step clears Holt's unchanged native gates. Detection
-			// sensitivity to smaller changes belongs to a separate change.
-			value += 1000
+			slope = 5.0
 		}
+		value += slope
 		for i := range series {
 			key := uint64(i + 1)
 			series[i].ref = s.AddWithKeyAndHostComposite("work", fmt.Sprintf("metric_%d", key), "", value, ts,
@@ -345,37 +369,37 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 			}
 		}
 		for _, anomaly := range p.Detect(s, ts-1, observer.DetectionFilter{}).Anomalies {
-			if anomaly.DetectorName == holt.Name() {
+			if anomaly.DetectorName == linear.Name() {
 				require.NotNil(t, anomaly.SourceRef)
 				emittedByRef[anomaly.SourceRef.Ref] = append(emittedByRef[anomaly.SourceRef.Ref], anomaly)
 			}
 		}
 	}
-	require.Len(t, holt.series, 4, "Holt must retain only routable linear series with their configured aggregate")
+	require.Len(t, scanmw.series, 5, "slope ScanMW must retain only routable linear series with their configured aggregate")
 	for _, entry := range series {
 		if entry.wantAgg == observer.AggregateNone {
 			require.Empty(t, emittedByRef[entry.ref])
 			continue
 		}
-		require.NotEmpty(t, emittedByRef[entry.ref], "expected Holt anomaly for %v", entry.metricType)
+		require.NotEmpty(t, emittedByRef[entry.ref], "expected linear slope ScanMW anomaly for %v", entry.metricType)
 		for _, anomaly := range emittedByRef[entry.ref] {
 			require.Equal(t, entry.wantAgg, anomaly.SourceRef.Aggregate)
 			require.Equal(t, observer.LINEAR, anomaly.MetricKind)
 		}
-		require.Contains(t, holt.series, holtStateKey{ref: entry.ref, agg: entry.wantAgg})
+		require.Contains(t, scanmw.series, scanmwStateKey{ref: entry.ref, agg: entry.wantAgg})
 	}
-	require.True(t, holt.Ready())
+	require.True(t, scanmw.Ready())
 
-	// Exercise the real Holt cleanup path when committed linear kinds change.
+	// Exercise the real linear cleanup path when committed linear kinds change.
 	gaugePoints := s.PointCountUpTo(series[0].ref, 240)
 	countPoints := s.PointCountUpTo(series[1].ref, 240)
 	p.matcher = newScriptedPipelineMatcher(3, 3, 1, observer.STABLE)
 	p.advanceKinds(s, 240)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 5; i++ {
 		kind, _ := s.SeriesKind(series[i].ref)
 		require.Equal(t, observer.STABLE, kind)
 	}
-	require.Empty(t, holt.series)
+	require.Empty(t, scanmw.series)
 	require.Equal(t, gaugePoints, s.PointCountUpTo(series[0].ref, 240), "transition must preserve stored observations")
 	require.Equal(t, countPoints, s.PointCountUpTo(series[1].ref, 240), "transition must preserve stored observations")
 
@@ -383,12 +407,12 @@ func TestDefaultMetricPipelineHoltRoutingAndCleanup(t *testing.T) {
 	s.SetSeriesKind(series[0].ref, observer.LINEAR)
 	s.SetSeriesKind(series[1].ref, observer.LINEAR)
 	p.Detect(s, 240, observer.DetectionFilter{})
-	require.Len(t, holt.series, 2)
+	require.Len(t, scanmw.series, 2)
 	p.RemoveSeries([]observer.SeriesRef{series[0].ref, series[1].ref})
-	require.Empty(t, holt.series)
+	require.Empty(t, scanmw.series)
 	p.Reset()
-	require.False(t, holt.Ready())
-	require.Equal(t, DefaultHoltResidualConfig(), holt.config)
+	require.False(t, scanmw.Ready())
+	require.Equal(t, DefaultScanMWConfig(), scanmw.config)
 }
 
 func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
@@ -398,25 +422,28 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 		wantAgg    observer.Aggregate
 	}{
 		{name: "gauge", metricType: metrics.GaugeType, wantAgg: observer.AggregateAverage},
+		{name: "rate", metricType: metrics.RateType, wantAgg: observer.AggregateAverage},
 		{name: "monotonic_count", metricType: metrics.MonotonicCountType, wantAgg: observer.AggregateSum},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, err := newDefaultMetricPipeline(nil, true)
+			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
 			require.NoError(t, err)
 			s := newTimeSeriesStorage()
 			e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
 			total := 1e6
-			if tc.metricType == metrics.MonotonicCountType {
+			if tc.metricType == metrics.MonotonicCountType || tc.metricType == metrics.RateType {
 				ingestCounter(e, tc.metricType, 1, total, 1)
 			}
 			var emitted []observer.Anomaly
+			value := 100.0
 			for ts := int64(2); ts <= 210; ts++ {
-				value := 100 + 0.1*float64(ts) + 0.05*float64(2*(ts%2)-1)
+				slope := 0.5
 				if ts >= 170 {
-					value += 1000
+					slope = 3.0
 				}
-				if tc.metricType == metrics.MonotonicCountType {
+				value += slope
+				if tc.metricType == metrics.MonotonicCountType || tc.metricType == metrics.RateType {
 					total += value
 					ingestCounter(e, tc.metricType, 1, total, ts)
 				} else {
@@ -433,13 +460,44 @@ func TestEngineMetricPipelineClassifiesAndDetectsLinearMetrics(t *testing.T) {
 				}
 			}
 			require.NotEmpty(t, emitted)
-			require.Equal(t, "holt_residual", emitted[0].DetectorName)
+			require.Equal(t, "linear_pipeline:scanmw", emitted[0].DetectorName)
 			require.Equal(t, observer.LINEAR, emitted[0].MetricKind)
 			require.NotNil(t, emitted[0].SourceRef)
 			require.Equal(t, tc.wantAgg, emitted[0].SourceRef.Aggregate)
 			e.Reset()
-			require.Empty(t, p.registrations[p.byKind[observer.LINEAR]].detector.(*HoltResidualDetector).series)
+			require.Empty(t, linearPipelineInnerScanMW(p).series)
 		})
+	}
+}
+
+func TestEngineMetricPipelineDetectsStableRateWithVariableDt(t *testing.T) {
+	p, err := newDefaultMetricPipeline(nil, nil, true)
+	require.NoError(t, err)
+	s := newDetectorTestStorage()
+	e := mustNewEngine(engineConfig{storage: s, detectors: []detectorRegistration{{detector: p}}})
+	total := 1000.0
+	ts := int64(10)
+	ingestCounter(e, metrics.RateType, 1, total, ts)
+	var anomalies []observer.Anomaly
+	for step := 1; step <= 160; step++ {
+		dt := int64(10)
+		if step%2 == 0 {
+			dt = 15
+		}
+		rate := 100.0 + float64(step%3)
+		if step > 100 {
+			rate += 100.0
+		}
+		total += rate * float64(dt)
+		ts += dt
+		ingestCounter(e, metrics.RateType, 1, total, ts)
+		anomalies = append(anomalies, e.Advance(ts-1).anomalies...)
+	}
+	anomalies = append(anomalies, e.Advance(ts).anomalies...)
+	require.NotEmpty(t, anomalies)
+	for _, anomaly := range anomalies {
+		require.Equal(t, observer.STABLE, anomaly.MetricKind)
+		require.Equal(t, observer.AggregateAverage, anomaly.SourceRef.Aggregate)
 	}
 }
 
@@ -1156,7 +1214,7 @@ func BenchmarkDefaultMetricPipelineLinear(b *testing.B) {
 	for _, numSeries := range []int{5, 200, 2000} {
 		b.Run(fmt.Sprintf("series=%d", numSeries), func(b *testing.B) {
 			s := newTimeSeriesStorage()
-			p, err := newDefaultMetricPipeline(nil, true)
+			p, err := newDefaultMetricPipeline(nil, enabledLinearPipelineConfig(), true)
 			require.NoError(b, err)
 			add := func(ts int64) {
 				for series := 1; series <= numSeries; series++ {
@@ -1169,9 +1227,9 @@ func BenchmarkDefaultMetricPipelineLinear(b *testing.B) {
 				p.Detect(s, ts, observer.DetectionFilter{})
 				p.advanceKinds(s, ts)
 			}
-			holt := p.registrations[p.byKind[observer.LINEAR]].detector.(*HoltResidualDetector)
-			require.Len(b, holt.series, numSeries)
-			require.True(b, holt.Ready())
+			scanmw := linearPipelineInnerScanMW(p)
+			require.Len(b, scanmw.series, numSeries)
+			require.True(b, scanmw.Ready())
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
@@ -1221,7 +1279,7 @@ func stablePipelineInnerScanMW(p *MetricPipeline) *ScanMWDetector {
 }
 
 func TestMetricPipelineReusesEmptySelections(t *testing.T) {
-	p, err := newDefaultMetricPipeline(nil, true)
+	p, err := newDefaultMetricPipeline(nil, nil, true)
 	require.NoError(t, err)
 	s := &filterTestStorage{timeSeriesStorage: newDetectorTestStorage()}
 	addPipelinePoints(s.timeSeriesStorage, 1, 1, 40, metrics.GaugeType)
@@ -1238,4 +1296,77 @@ func TestMetricPipelineReusesEmptySelections(t *testing.T) {
 	calls = s.listCalls
 	p.Detect(s, 40, observer.DetectionFilter{})
 	require.Equal(t, calls, s.listCalls)
+}
+
+func TestMetricPipelineAutoTypeFilterAndSetDetectors(t *testing.T) {
+	pipeline, err := newDefaultMetricPipeline(nil, nil, true)
+	require.NoError(t, err)
+	filter, err := newDefaultMetricsFilterRules()
+	require.NoError(t, err)
+	storage := newTimeSeriesStorageWith(StorageConfig{MaxSeries: 1})
+
+	eng, err := newEngine(engineConfig{
+		storage: storage,
+		detectors: []detectorRegistration{
+			{detector: pipeline},
+			{detector: NewLogFailureDetector()},
+		},
+		metricFilter: filter,
+	})
+	require.NoError(t, err)
+
+	h := &handle{metricsCh: make(chan observation, 4), source: "dogstatsd", filter: filter}
+	h.ObserveMetric(&metricObs{name: "cpu.user", value: 10, metricType: metrics.GaugeType, timestamp: 100}, 1)
+	h.ObserveMetric(&metricObs{name: "req.latency", value: 99, metricType: metrics.HistogramType, timestamp: 100}, 2)
+	require.Len(t, h.metricsCh, 1)
+
+	eng.IngestMetric("dogstatsd", &metricObs{name: "cpu.user", value: 10, metricType: metrics.GaugeType, timestamp: 100, storageKey: 1})
+	eng.IngestMetric("dogstatsd", &metricObs{name: "req.latency", value: 99, metricType: metrics.HistogramType, timestamp: 100, storageKey: 2})
+	series := storage.ListSeries(observer.SeriesFilter{})
+	require.Len(t, series, 1)
+	require.Equal(t, "cpu.user", series[0].Name, "dropped metric types must not evict valid series")
+	require.True(t, eng.isMetricTypeAllowed(metrics.CountType), "LogFailureDetector keeps CountType allowed")
+
+	// Gauge-only pipeline plus LogFailureDetector exercises hasLogFailure adding CountType.
+	gaugeReg, _ := newPipelineStub(observer.STABLE, "scanmw")
+	gaugeReg.metricAggregations = map[metrics.MetricType]observer.Aggregate{metrics.GaugeType: observer.AggregateAverage}
+	gaugePipeline, err := newMetricPipeline([]pipelineRegistration{gaugeReg}, NewMetricKindMatcher(DefaultMetricKindMatcherConfig()))
+	require.NoError(t, err)
+	eng.SetDetectors([]detectorRegistration{
+		{detector: gaugePipeline},
+		{detector: NewLogFailureDetector()},
+	})
+	require.True(t, eng.isMetricTypeAllowed(metrics.GaugeType))
+	require.True(t, eng.isMetricTypeAllowed(metrics.CountType))
+	require.False(t, eng.isMetricTypeAllowed(metrics.CounterType))
+	require.False(t, eng.isMetricTypeAllowed(metrics.HistogramType))
+
+	// Switching to a legacy detector clears the pipeline allowlist.
+	eng.SetDetectors([]detectorRegistration{{detector: &pipelineStubDetector{name: "legacy"}}})
+	require.True(t, eng.isMetricTypeAllowed(metrics.HistogramType))
+	require.True(t, eng.isMetricTypeAllowed(observer.UnknownType))
+	h.ObserveMetric(&metricObs{name: "req.latency", value: 99, metricType: metrics.HistogramType, timestamp: 101}, 2)
+	require.Len(t, h.metricsCh, 2)
+
+	// Verify concurrent SetDetectors and handle checks are race-free.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			if i%2 == 0 {
+				eng.SetDetectors([]detectorRegistration{{detector: pipeline}})
+			} else {
+				eng.SetDetectors([]detectorRegistration{{detector: &pipelineStubDetector{name: "legacy"}}})
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			_ = filter.isMetricTypeAllowed(metrics.HistogramType)
+			_ = eng.isMetricTypeAllowed(metrics.GaugeType)
+		}
+	}()
+	wg.Wait()
 }

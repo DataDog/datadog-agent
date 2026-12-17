@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "builder.go",
         "hgx_h100.go",
+        "mutators.go",
         "nvml.go",
         "platform.go",
         "registry.go",
@@ -43,6 +44,7 @@ go_library(
 dd_agent_go_test(
     name = "platformtest_test",
     srcs = [
+        "mutators_test.go",
         "platformtest_test.go",
         "snapshot_test.go",
     ],

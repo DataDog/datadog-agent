@@ -192,17 +192,8 @@ def get_omnibus_env(
 
 
 def _passthrough_env_for_os(starting_env: dict[str, str], platform: str) -> dict[str, str]:
-    expected_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
-
-    missing_env = expected_env - set(starting_env)
-    if missing_env:
-        warnings.warn(
-            f'Missing expected environment variables for Omnibus build: {missing_env}',
-            stacklevel=1,
-        )
-    passthrough_env = {k: v for k, v in starting_env.items() if k in expected_env}
-
-    return passthrough_env
+    allowed_env = set(ENV_PASSHTROUGH) | set(OS_SPECIFIC_ENV_PASSTHROUGH[platform])
+    return {k: v for k, v in starting_env.items() if k in allowed_env}
 
 
 # hardened-runtime needs to be set to False to build on MacOS < 10.13.6, as the -o runtime option is not supported.

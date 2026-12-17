@@ -11,9 +11,9 @@ load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
 load("@dd_release_json//:release_json.bzl", "release_json")
 load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle", "gazelle_binary")
 load("@llvm//toolchain:selects.bzl", "platform_llvm_binary")
+load("@package_metadata//licenses/rules:license.bzl", "license")
 load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_license//rules:license.bzl", "license")
 load("//bazel/rules/go_shim:defs.bzl", "go_shim")
 load("//compliance/rules:purl.bzl", "purl_for_generic")
 load("//tasks:build_tags.bzl", "GAZELLE_BUILD_TAGS")
@@ -37,8 +37,8 @@ package_metadata(
 
 license(
     name = "license",
-    license_kinds = ["@rules_license//licenses/spdx:Apache-2.0"],
-    license_text = "LICENSE",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = "LICENSE",
     visibility = ["//visibility:public"],
 )
 
@@ -52,6 +52,7 @@ exports_files(glob(
 
 exports_files([
     "go.mod",
+    "LICENSE",
     "LICENSE-3rdparty.csv",
 ])
 
@@ -75,17 +76,6 @@ cc_library(
 )
 
 # TODO(ABLD-519): remove below `gazelle:exclude` directives
-# rc_tester_v1 imports gopkg.in/DataDog/dd-trace-go.v1, which is not part of the
-# Bazel go_deps graph (progs is a separate module outside go.work). Keep this
-# binary out of Bazel, consistent with testprogs binaries relying on the
-# ninja-built Go toolchain matrix (see PR #50629).
-# gazelle:exclude pkg/dyninst/testprogs/progs/busyloop
-# gazelle:exclude pkg/dyninst/testprogs/progs/drop_tester
-# gazelle:exclude pkg/dyninst/testprogs/progs/fault
-# gazelle:exclude pkg/dyninst/testprogs/progs/panic_recover
-# gazelle:exclude pkg/dyninst/testprogs/progs/rc_tester
-# gazelle:exclude pkg/dyninst/testprogs/progs/rc_tester_v1
-# gazelle:exclude pkg/dyninst/testprogs/progs/simple
 # gazelle:exclude pkg/ebpf/_obj
 # It is a generated via genrule src that shouldn't be added to the runtime
 # library.
@@ -97,6 +87,7 @@ cc_library(
 # ======= END TESTDATA EXCLUDES =======
 
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/genresources //pkg/proto/pbgo/genresources
+# gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/healthprovider //pkg/proto/pbgo/healthprovider
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/actionsclient //pkg/proto/pbgo/privateactionrunner/actionsclient
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/errorcode //pkg/proto/pbgo/privateactionrunner/errorcode
 # gazelle:resolve go github.com/DataDog/datadog-agent/pkg/proto/pbgo/privateactionrunner/executor //pkg/proto/pbgo/privateactionrunner/executor
@@ -145,10 +136,16 @@ go_shim(
     tool = "@multitool//tools/buildozer",
 )
 
+# bazel run //:crane -- ...
+go_shim(
+    name = "crane",
+    tool = "@com_github_google_go_containerregistry//cmd/crane",
+)
+
 # bazel run //:go -- ...
 alias(
     name = "go",
-    actual = "@go_fast",  #TODO(agent-build): move back to "@rules_go//go" when golang/go#77889 is addressed
+    actual = "@rules_go//go",
 )
 
 # bazel run //:llvm -- <tool> ...
@@ -157,10 +154,11 @@ alias(
     actual = platform_llvm_binary("llvm"),
 )
 
-# bazel run //:go_mod_tidy_all -- -x
+# bazel run //:go_work_tidy -- -x
 go_shim(
-    name = "go_mod_tidy_all",
-    tool = "//bazel/rules/go_mod_tidy_all",
+    name = "go_work_tidy",
+    go = "@go_fast",  #TODO(agent-build): drop when golang/go#77889 is addressed
+    tool = "//bazel/rules/go_work_tidy",
 )
 
 run_binary(
@@ -315,17 +313,57 @@ config_setting(
     },
 )
 
-# bazel run //:write_all regenerates all protobuf-generated Go files in the repo.
+# Release channel for OCI image repository routing (e.g. -nightly, -release).
+string_flag(
+    name = "release_channel",
+    build_setting_default = "default",
+    values = [
+        "default",
+        "nightly",
+        "release",
+    ],
+)
+
+config_setting(
+    name = "is_release_channel_nightly",
+    flag_values = {
+        "//:release_channel": "nightly",
+    },
+)
+
+config_setting(
+    name = "is_release_channel_release",
+    flag_values = {
+        "//:release_channel": "release",
+    },
+)
+
+# `bazel run //:write_all` regenerates the mockgen, msgp, protobuf, and stringer outputs in the repo.
 write_source_files(
     name = "write_all",
     additional_update_targets = [
         "//comp/forwarder/defaultforwarder/internal/retry:write_pb_go",
         "//pkg/discovery/tracermetadata/model:tracer_metadata_gen",
+        "//pkg/dyninst/actuator:processstate_string",
+        "//pkg/dyninst/actuator:programstate_string",
+        "//pkg/dyninst/compiler:opcode_string",
+        "//pkg/dyninst/ir:cmp_kind_string",
+        "//pkg/dyninst/ir:cmp_op_string",
+        "//pkg/dyninst/ir:event_kind_string",
+        "//pkg/dyninst/ir:issuekind_string",
+        "//pkg/dyninst/ir:metric_kind_string",
+        "//pkg/dyninst/ir:probe_kind_string",
+        "//pkg/dyninst/rcjson:type_string",
+        "//pkg/gpu/probe/cuda:cubin_string",
+        "//pkg/gpu/probe/cuda:fatbin_string",
+        "//pkg/gpu/probe/ebpf:kprobe_types_string_linux",
+        "//pkg/network:event_common_string",
         "//pkg/proto/msgpgo:key_gen",
         "//pkg/proto/pbgo/core:remoteconfig_gen",
         "//pkg/proto/pbgo/core:write_pb_go",
         "//pkg/proto/pbgo/dogstatsdhttp:write_pb_go",
         "//pkg/proto/pbgo/genresources:write_pb_go",
+        "//pkg/proto/pbgo/healthprovider:write_pb_go",
         "//pkg/proto/pbgo/languagedetection:write_pb_go",
         "//pkg/proto/pbgo/mocks/core:api_mockgen",
         "//pkg/proto/pbgo/privateactionrunner/actionsclient:write_pb_go",
@@ -344,6 +382,9 @@ write_source_files(
         "//pkg/proto/pbgo/trace:tracer_payload_gen",
         "//pkg/proto/pbgo/trace:write_pb_go",
         "//pkg/rshell/privilegedhelper:write_pb_go",
+        "//pkg/security/config:enum_string",
         "//pkg/security/proto/api:write_pb_go",
+        "//pkg/security/secl/model:model_string",
+        "//pkg/security/secl/model:syscall_table",
     ],
 )

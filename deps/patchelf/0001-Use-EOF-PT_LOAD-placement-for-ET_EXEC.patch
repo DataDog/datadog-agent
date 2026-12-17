@@ -1,0 +1,43 @@
+From: Alex Lopez <alex.lopez@datadoghq.com>
+Subject: [PATCH] rewriteSections: use EOF PT_LOAD placement for ET_EXEC
+
+Route ET_EXEC binaries through rewriteSectionsLibrary() instead of
+rewriteSectionsExecutable(). This appends a new RW PT_LOAD at EOF rather
+than shifting the header LOAD downward, which avoids:
+- lowering PT_LOAD p_vaddr below the original base / vm.mmap_min_addr or
+  to vaddr 0 (NixOS/patchelf#404, #622, #685),
+- moving .dynamic into a read-only segment or creating W+X text segments
+  (NixOS/patchelf#146, #446),
+- spuriously relocating SHT_NOBITS sections like Go's .tbss at offset 0,
+- crashing on repeated rewrites when the replaced section is last at EOF.
+
+Refuse to relocate the Program Header Table (relocatePht) on ET_EXEC so
+patched executables remain loadable on Linux kernels < 5.18 (e.g. CentOS 7).
+---
+--- a/src/patchelf.cc	2026-12-15 11:07:11
++++ b/src/patchelf.cc	2026-12-15 11:07:11
+@@ -905,6 +905,9 @@
+         }
+     }
+ 
++    if (relocatePht && rdi(hdr()->e_type) == ET_EXEC)
++        error("refusing to relocate program header table in ET_EXEC (incompatible with Linux kernels < 5.18)");
++
+     if (!relocatePht) {
+         for (unsigned int i = 1; i < rdi(hdr()->e_shnum); i++) {
+             off_t shOff = rdi(shdrs.at(i).sh_offset);
+@@ -1326,12 +1329,9 @@
+         debug("replacing section '%s' with size %d\n",
+             i.first.c_str(), i.second.size());
+ 
+-    if (rdi(hdr()->e_type) == ET_DYN) {
+-        debug("this is a dynamic library\n");
++    if (rdi(hdr()->e_type) == ET_DYN || rdi(hdr()->e_type) == ET_EXEC) {
++        debug("rewriting sections at end of file\n");
+         rewriteSectionsLibrary();
+-    } else if (rdi(hdr()->e_type) == ET_EXEC) {
+-        debug("this is an executable\n");
+-        rewriteSectionsExecutable();
+     } else error("unknown ELF type");
+ }
+ 
