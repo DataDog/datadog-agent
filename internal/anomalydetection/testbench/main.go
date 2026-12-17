@@ -111,7 +111,7 @@ func main() {
 			DurationSec:      int64(dur.Seconds()),
 			MuteNoisyMetrics: *muteNoisyMetrics,
 		}
-	} else {
+	} else if !componentSettings.BaselineConfigured {
 		componentSettings.Baseline = observerimpl.BaselineConfig{
 			Enabled:          true,
 			DurationSec:      120,

@@ -597,6 +597,7 @@ func NewComponent(deps Requires) (Provides, error) {
 		scopedScorer:    scopedScorer,
 		scheduler:       &currentBehaviorPolicy{},
 		baseline:        settings.Baseline,
+		chronicMute:     settings.ChronicMute,
 		logCountBuckets: logCountBucketConfigFromAgent(cfg),
 	})
 	if err != nil {
@@ -1322,6 +1323,9 @@ func (o *observerImpl) Reset(settings ComponentSettings, storageCfg StorageConfi
 	defer o.replayMu.Unlock()
 	o.metricFilter.muted.Store(nil)
 	if err := o.engine.ResetForReplay(detectors, correlators, scorer, extractors, storageCfg, settings.Baseline); err != nil {
+		return err
+	}
+	if err := o.engine.SetChronicMute(settings.ChronicMute); err != nil {
 		return err
 	}
 	if settings.LogCountBuckets != nil {

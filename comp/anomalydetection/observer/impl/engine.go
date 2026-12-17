@@ -276,6 +276,9 @@ type engine struct {
 	// baseline is accessed only from the engine run goroutine.
 	baseline *baselineController
 
+	// chronicMute is accessed only from the engine run goroutine.
+	chronicMute *chronicMuteController
+
 	// metricFilter provides package-wide metric-type filtering for both external
 	// and log-derived metrics.
 	metricFilter *metricsFilterRules
@@ -315,6 +318,7 @@ type engineConfig struct {
 	// Only used in tests and testbench replay; live production engines leave this false.
 	trackCorrelationHistory bool
 	baseline                BaselineConfig
+	chronicMute             ChronicMuteConfig
 	logCountBuckets         LogCountBucketConfig
 }
 
@@ -369,6 +373,13 @@ func newEngine(cfg engineConfig) (*engine, error) {
 	}
 	if cfg.baseline.Enabled {
 		e.baseline = newBaselineController(cfg.baseline, detectorNames(cfg.detectors))
+	}
+	if cfg.chronicMute.Enabled {
+		cm, err := newChronicMuteController(cfg.chronicMute)
+		if err != nil {
+			return nil, err
+		}
+		e.chronicMute = cm
 	}
 
 	// Cache log observers from detectors.
@@ -945,12 +956,27 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 					continue
 				}
 			}
-			if !e.acceptAnomaly(anomaly) {
-				continue // duplicate
-			}
 			detectorName := anomaly.DetectorName
 			if detectorName == "" {
 				detectorName = detector.Name()
+			}
+			if e.chronicMute != nil {
+				eventSec := anomaly.Timestamp
+				if eventSec <= 0 {
+					eventSec = upTo
+				}
+				var seriesDisplay func() string
+				if e.chronicMute.config.Verbose {
+					seriesDisplay = func() string {
+						return seriesKeyComposite(anomaly.Source.Namespace, anomaly.Source.Name, anomaly.Source.Host, anomaly.Source.Tags)
+					}
+				}
+				if e.chronicMute.observe(detectorName, e.anomalyStorageKey(anomaly), eventSec, seriesDisplay) {
+					continue
+				}
+			}
+			if !e.acceptAnomaly(anomaly) {
+				continue // duplicate
 			}
 			e.recordEmission(detectorName, anomaly.MetricKind.String(), anomalySeverityLabel(anomalyLevel(anomaly, severityConfig)))
 			e.processAnomaly(anomaly)
@@ -963,6 +989,10 @@ func (e *engine) runDetectorsAndCorrelatorsSnapshot(upTo int64, detectors []dete
 				},
 			})
 		}
+	}
+
+	if e.chronicMute != nil {
+		e.chronicMute.advance(upTo)
 	}
 
 	// Advance correlators and collect pending events.
@@ -1381,6 +1411,9 @@ func (e *engine) Reset() {
 	if e.baseline != nil {
 		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
 	}
+	if e.chronicMute != nil {
+		e.chronicMute.reset()
+	}
 }
 
 // resetRawAnomalies clears the raw anomaly tracking state.
@@ -1471,6 +1504,9 @@ func (e *engine) resetAnalysisState() error {
 	if e.baseline != nil {
 		e.baseline = newBaselineController(e.baseline.config, detectorNames(e.detectors))
 	}
+	if e.chronicMute != nil {
+		e.chronicMute.reset()
+	}
 	e.resetPipelineKinds()
 
 	if err := e.resetRawAnomalies(); err != nil {
@@ -1530,6 +1566,21 @@ func (e *engine) ResetForReplay(detectors []detectorRegistration, correlators []
 	} else {
 		e.baseline = nil
 	}
+	return nil
+}
+
+// SetChronicMute configures or disables the engine's always-on chronic mute
+// controller. Used by replay/test callers without altering ResetForReplay.
+func (e *engine) SetChronicMute(cfg ChronicMuteConfig) error {
+	if !cfg.Enabled {
+		e.chronicMute = nil
+		return nil
+	}
+	cm, err := newChronicMuteController(cfg)
+	if err != nil {
+		return err
+	}
+	e.chronicMute = cm
 	return nil
 }
 

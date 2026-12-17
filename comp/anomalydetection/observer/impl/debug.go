@@ -108,6 +108,9 @@ type StateView interface {
 
 	// GetSeriesAll returns all points for a series.
 	GetSeriesAll(ref observerdef.SeriesRef, agg observerdef.Aggregate) *observerdef.Series
+
+	// ChronicMuteStats returns a snapshot of chronic mute state, or nil when disabled.
+	ChronicMuteStats() *ChronicMuteStats
 }
 
 // ComponentStateInfo describes a component currently active in the engine.

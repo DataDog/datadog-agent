@@ -37,8 +37,9 @@ type ObserverMetadata struct {
 	// TotalDetectorAnomalies is present when detector output recording was requested.
 	TotalDetectorAnomalies *int `json:"total_detector_anomalies,omitempty"`
 	// ComponentConfigs holds the active configuration of every component.
-	ComponentConfigs map[string]map[string]any `json:"component_configs,omitempty"`
-	Stats            *ReplayStats              `json:"stats,omitempty"`
+	ComponentConfigs map[string]map[string]any      `json:"component_configs,omitempty"`
+	Stats            *ReplayStats                   `json:"stats,omitempty"`
+	ChronicMute      *observerimpl.ChronicMuteStats `json:"chronic_mute,omitempty"`
 }
 
 // DetectorOutputAnomaly is a detector return value captured before baseline
@@ -127,6 +128,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 	}
 
 	replayStats := tb.replayStats
+	chronicMuteStats := sv.ChronicMuteStats()
 	var detectorAnomalies []DetectorOutputAnomaly
 	if tb.config.IncludeDetectorAnomalies {
 		detectorAnomalies = make([]DetectorOutputAnomaly, 0)
@@ -206,6 +208,7 @@ func (tb *Bench) WriteObserverOutput(path string, verbose bool) error {
 		TotalAnomalyPeriods: len(outCorrelations),
 		ComponentConfigs:    componentConfigs,
 		Stats:               replayStats,
+		ChronicMute:         chronicMuteStats,
 	}
 	output := ObserverOutput{
 		Metadata:       metadata,

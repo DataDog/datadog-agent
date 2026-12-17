@@ -40,8 +40,15 @@ type TestbenchParamsFile struct {
 	UseMetricPipeline bool                       `json:"use_metric_pipeline"`
 	AnomalyCutoff     *bool                      `json:"anomaly_cutoff"`
 	Stable            json.RawMessage            `json:"stable,omitempty"`
+	Baseline          json.RawMessage            `json:"baseline,omitempty"`
 	Components        map[string]json.RawMessage `json:"components"`
 	LogTimeBuckets    json.RawMessage            `json:"log_time_buckets,omitempty"`
+}
+
+type testbenchBaselineParams struct {
+	Enabled          *bool  `json:"enabled"`
+	DurationSec      *int64 `json:"duration_sec"`
+	MuteNoisyMetrics *bool  `json:"mute_noisy_metrics"`
 }
 
 // LoadTestbenchParams reads a params JSON file and returns ComponentSettings
@@ -80,6 +87,28 @@ func LoadTestbenchParams(path string) (observerimpl.ComponentSettings, error) {
 	} else if file.UseMetricPipeline && settings.StablePipeline == nil {
 		stable := observerimpl.DefaultStablePipelineConfig()
 		settings.StablePipeline = &stable
+	}
+	if len(file.Baseline) > 0 && string(file.Baseline) != "null" {
+		var bp testbenchBaselineParams
+		if err := json.Unmarshal(file.Baseline, &bp); err != nil {
+			return settings, fmt.Errorf("parsing baseline: %w", err)
+		}
+		cfg := observerimpl.BaselineConfig{
+			Enabled:          true,
+			DurationSec:      120,
+			MuteNoisyMetrics: true,
+		}
+		if bp.Enabled != nil {
+			cfg.Enabled = *bp.Enabled
+		}
+		if bp.DurationSec != nil {
+			cfg.DurationSec = *bp.DurationSec
+		}
+		if bp.MuteNoisyMetrics != nil {
+			cfg.MuteNoisyMetrics = *bp.MuteNoisyMetrics
+		}
+		settings.Baseline = cfg
+		settings.BaselineConfigured = true
 	}
 	if len(file.LogTimeBuckets) > 0 && string(file.LogTimeBuckets) != "null" {
 		buckets := observerimpl.DefaultLogCountBucketConfig()

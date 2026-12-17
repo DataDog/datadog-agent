@@ -79,6 +79,18 @@ func (sv *stateView) TotalAnomalyCount() int {
 	return sv.engine.TotalAnomalyCount()
 }
 
+// ChronicMuteStats returns a snapshot of chronic mute state, or nil when disabled.
+func (sv *stateView) ChronicMuteStats() *ChronicMuteStats {
+	sv.engine.mu.RLock()
+	cm := sv.engine.chronicMute
+	sv.engine.mu.RUnlock()
+	if cm == nil {
+		return nil
+	}
+	stats := cm.stats()
+	return &stats
+}
+
 // UniqueAnomalySourceCount returns the number of unique metric sources that had anomalies.
 func (sv *stateView) UniqueAnomalySourceCount() int {
 	return sv.engine.UniqueAnomalySourceCount()

@@ -47,6 +47,15 @@ func (m *adSourceManager) AddSource(src *sources.LogSource) {
 	if isContainerSource(src) && m.sp.isExcludedByLogsAnnotationID(src.Config.Identifier) {
 		return
 	}
+
+	// Disable adaptive sampling to avoid dropping logs and duplicating telemetry
+	// for the observer pipeline.
+	if src.Config != nil {
+		falseValue := false
+		src.Config.ExperimentalAdaptiveSampling = &logsconfig.SourceAdaptiveSamplingOptions{Enabled: &falseValue}
+		src.Config.ExperimentalNoisyLogDetection = &falseValue
+	}
+
 	m.logSources.AddSource(src)
 	if isContainerSource(src) {
 		m.sp.suppressIdentifier(src.Config.Identifier)

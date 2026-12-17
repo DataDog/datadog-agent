@@ -93,6 +93,13 @@ type ComponentSettings struct {
 	// Baseline controls the baseline analysis window.
 	Baseline BaselineConfig
 
+	// BaselineConfigured reports whether Baseline was explicitly set by the caller
+	// (e.g. via testbench --config JSON) so CLI defaults do not overwrite it.
+	BaselineConfigured bool
+
+	// ChronicMute controls always-on chronic noisy-series muting with auto-unmute.
+	ChronicMute ChronicMuteConfig
+
 	// LogCountBuckets optionally overrides log time buckets for replay. Nil
 	// preserves the current setting across DebugView resets.
 	LogCountBuckets *LogCountBucketConfig
@@ -623,6 +630,24 @@ func parseSettingsFromJSON(overrides map[string]json.RawMessage, settings Compon
 			if wrapper.Enabled != nil {
 				settings.Enabled[name] = *wrapper.Enabled
 			}
+			continue
+		}
+		if name == "chronic_mute" {
+			cfg := DefaultChronicMuteConfig()
+			if settings.ChronicMute.WindowSec > 0 {
+				cfg = settings.ChronicMute
+			}
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&cfg); err != nil {
+				return ComponentSettings{}, fmt.Errorf("parsing config for %q: %w", name, err)
+			}
+			if cfg.Enabled {
+				if err := cfg.validate(); err != nil {
+					return ComponentSettings{}, err
+				}
+			}
+			settings.ChronicMute = cfg
 			continue
 		}
 
