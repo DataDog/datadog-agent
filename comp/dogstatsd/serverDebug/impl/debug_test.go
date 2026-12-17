@@ -9,8 +9,10 @@ package serverdebugimpl
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/benbjohnson/clock"
@@ -41,62 +43,69 @@ func fulfillDeps(t testing.TB, overrides map[string]interface{}) serverdebug.Com
 }
 
 func TestDebugStatsSpike(t *testing.T) {
-	cfg := make(map[string]interface{})
-	cfg["dogstatsd_logging_enabled"] = false
-	debug := fulfillDeps(t, cfg)
-	d := debug.(*serverDebugImpl)
+	synctest.Test(t, func(t *testing.T) {
 
-	assert := assert.New(t)
+		cfg := make(map[string]interface{})
+		cfg["dogstatsd_logging_enabled"] = false
+		debug := fulfillDeps(t, cfg)
+		d := debug.(*serverDebugImpl)
 
-	clk := clock.NewMock()
-	d.clock = clk
+		assert := assert.New(t)
 
-	d.SetMetricStatsEnabled(true)
-	sample := metrics.MetricSample{Name: "some.metric1", Tags: make([]string, 0)}
+		clk := clock.NewMock()
+		d.clock = clk
 
-	send := func(count int) {
-		for i := 0; i < count; i++ {
-			d.StoreMetricStats(sample)
+		// A failed assertion must not leave the debug loop goroutine alive:
+		// it would keep the synctest bubble from exiting.
+		t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
+
+		d.SetMetricStatsEnabled(true)
+		sample := metrics.MetricSample{Name: "some.metric1", Tags: make([]string, 0)}
+
+		send := func(count int) {
+			for i := 0; i < count; i++ {
+				d.StoreMetricStats(sample)
+			}
 		}
-	}
 
-	send(10)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(10)
+		clk.Add(1050 * time.Millisecond)
+		send(10)
 
-	clk.Add(1050 * time.Millisecond)
-	send(500)
+		clk.Add(1050 * time.Millisecond)
+		send(500)
 
-	// stop the debug loop to avoid data race
-	d.SetMetricStatsEnabled(false)
-	time.Sleep(500 * time.Millisecond)
+		// stop the debug loop to avoid data race
+		d.SetMetricStatsEnabled(false)
+		time.Sleep(500 * time.Millisecond)
 
-	assert.True(d.hasSpike())
+		assert.True(d.hasSpike())
 
-	d.SetMetricStatsEnabled(true)
-	// This sleep is necessary as we need to wait for the goroutine function within 'EnableMetricsStats' to start.
-	// If we remove the sleep, the debug loop ticker will not be triggered by the clk.Add() call and the 500 samples
-	// added with 'send(500)' will be considered as if they had been added in the same second as the previous 500 samples.
-	// This will lead to a spike because we have 1000 samples in 1 second instead of having 500 and 500 in 2 different seconds.
-	time.Sleep(1050 * time.Millisecond)
+		d.SetMetricStatsEnabled(true)
+		// This sleep is necessary as we need to wait for the goroutine function within 'EnableMetricsStats' to start.
+		// If we remove the sleep, the debug loop ticker will not be triggered by the clk.Add() call and the 500 samples
+		// added with 'send(500)' will be considered as if they had been added in the same second as the previous 500 samples.
+		// This will lead to a spike because we have 1000 samples in 1 second instead of having 500 and 500 in 2 different seconds.
+		time.Sleep(1050 * time.Millisecond)
 
-	clk.Add(1050 * time.Millisecond)
-	send(500)
+		clk.Add(1050 * time.Millisecond)
+		send(500)
 
-	// stop the debug loop to avoid data race
-	d.SetMetricStatsEnabled(false)
-	time.Sleep(500 * time.Millisecond)
+		// stop the debug loop to avoid data race
+		d.SetMetricStatsEnabled(false)
+		time.Sleep(500 * time.Millisecond)
 
-	// it is no more considered a spike because we had another second with 500 metrics
-	assert.False(d.hasSpike())
+		// it is no more considered a spike because we had another second with 500 metrics
+		assert.False(d.hasSpike())
 
+	})
 }
 
 func TestDebugStats(t *testing.T) {
@@ -173,6 +182,57 @@ func TestDebugStats(t *testing.T) {
 	require.Equal(t, metric5.Tags, "c b")
 	require.Equal(t, hash4, hash5)
 
+}
+
+func TestDebugStatsDisableClears(t *testing.T) {
+	d := fulfillDeps(t, map[string]interface{}{"dogstatsd_logging_enabled": false}).(*serverDebugImpl)
+	d.clock = clock.NewMock()
+	d.SetMetricStatsEnabled(true)
+	t.Cleanup(func() { d.SetMetricStatsEnabled(false) })
+
+	for i := 0; i < 1000; i++ {
+		d.StoreMetricStats(metrics.MetricSample{Name: fmt.Sprintf("metric.%d", i), Tags: []string{"a"}})
+	}
+	require.Len(t, d.Stats, 1000)
+
+	d.SetMetricStatsEnabled(false)
+	data, err := d.GetJSONDebugStats()
+	require.NoError(t, err)
+	assert.JSONEq(t, "{}", string(data))
+	assert.Nil(t, d.tagsAccumulator)
+
+	d.SetMetricStatsEnabled(true)
+	d.StoreMetricStats(metrics.MetricSample{Name: "metric.extra"})
+	require.Len(t, d.Stats, 1)
+	for _, ms := range d.Stats {
+		assert.Equal(t, "metric.extra", ms.Name)
+		assert.Equal(t, uint64(1), ms.Count)
+	}
+}
+
+func TestDebugStatsCountsAddedOnTick(t *testing.T) {
+	d := fulfillDeps(t, map[string]interface{}{"dogstatsd_logging_enabled": false}).(*serverDebugImpl)
+	clk := clock.NewMock()
+	d.clock = clk
+	d.SetMetricStatsEnabled(true)
+
+	sample := metrics.MetricSample{Name: "some.metric"}
+	for i := 0; i < 10; i++ {
+		d.StoreMetricStats(sample)
+	}
+	// the first tick adds the 10 samples to the current bucket and starts a new second
+	require.Eventually(t, func() bool {
+		clk.Add(100 * time.Millisecond)
+		return d.metricsCounts.pending.Load() == 0
+	}, 5*time.Second, 10*time.Millisecond)
+
+	for i := 0; i < 20; i++ {
+		d.StoreMetricStats(sample)
+	}
+	d.SetMetricStatsEnabled(false)
+
+	assert.Equal(t, uint64(20), d.metricsCounts.counts[d.metricsCounts.bucketIdx])
+	assert.Zero(t, d.metricsCounts.pending.Load())
 }
 
 func TestFormatDebugStats(t *testing.T) {

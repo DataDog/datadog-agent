@@ -74,8 +74,8 @@ func (r *runner) Run(source string, fn runnerdef.HealthCheckFunc) (issueIDs []st
 			if !errors.Is(reportErr, storedef.ErrQueueFull) {
 				continue
 			}
-			// Dropped on a full queue, but the issue is still present: keep its
-			// ID so the scheduler does not resolve it.
+			// Dropped, but the issue is still present: keep its ID so the
+			// scheduler does not resolve it.
 		}
 		issueIDs = append(issueIDs, report.IssueID)
 	}

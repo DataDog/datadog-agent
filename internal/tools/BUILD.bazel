@@ -95,3 +95,16 @@ pkg_install(
     srcs = [":gotestsum_linux_x86_64_exe"],
     tags = ["manual"],
 )
+
+pkg_files(
+    name = "pigz_exe",
+    srcs = ["@pigz"],
+    attributes = pkg_attributes(mode = "0755"),
+    tags = ["manual"],
+)
+
+pkg_install(
+    name = "install_pigz",
+    srcs = [":pigz_exe"],
+    tags = ["manual"],
+)

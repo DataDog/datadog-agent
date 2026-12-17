@@ -60,6 +60,12 @@ func cut(s, sep string, caseInsensitive bool) (string, bool) {
 
 func cutPrefix(s, prefix string, caseInsensitive bool) (string, bool) {
 	if caseInsensitive {
+		// strcase.CutPrefix (v0.0.6) reports a match when s is shorter than
+		// prefix and is itself a prefix of it, e.g. CutPrefix("ab", "abcd")
+		// returns ("", true). Check the full prefix with HasPrefix first.
+		if !strcase.HasPrefix(s, prefix) {
+			return s, false
+		}
 		return strcase.CutPrefix(s, prefix)
 	}
 	return strings.CutPrefix(s, prefix)

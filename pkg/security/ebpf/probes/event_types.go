@@ -185,6 +185,36 @@ func GetNetworkSelectors(hasFentry, hasCgroupSocket, haveIOURing bool) []manager
 	return selectors
 }
 
+// PathResolutionSelectorsKey is the GetSelectorsPerEventType key for the hooks that keep CWS's file,
+// mount and credential state current. They're only needed when path resolution is enabled (CWS, or
+// SBOM usage enrichment). Consumers that only use process lifecycle events (CNM, USM, GPU) don't need
+// them. It isn't an event type: use TakePathResolutionSelectors to remove it from the map before
+// treating the remaining keys as event types.
+//
+// Without path resolution:
+//   - The open, rename, unlink, link, rmdir, mount, umount, selinux, setuid, setgid and capset event
+//     types get no hooks, because their hooks live only under this key. chmod, chown and utimes
+//     lose the security_inode_setattr hook they share. A consumer that requests one of them gets
+//     no events (or incomplete ones), and no error is reported.
+//   - The userspace process cache keeps the credentials (uid, gid, capabilities, session) a process
+//     had at exec time, because the set*uid/setgid/capset/setsid hooks are what report changes.
+//     The kernel still tracks credential changes through commit_creds.
+//
+// Non-CWS consumers subscribe only to process lifecycle events and don't read those credentials.
+const PathResolutionSelectorsKey = "path_resolution"
+
+// TakePathResolutionSelectors removes the PathResolutionSelectorsKey entry from selectorsPerEventType, so
+// that every remaining key is "*" or an event type. It returns that entry's selectors if they should be
+// attached (path resolution enabled, or all probes forced on), and nil otherwise.
+func TakePathResolutionSelectors(selectorsPerEventType map[eval.EventType][]manager.ProbesSelector, pathResolutionEnabled, enableAllProbes bool) []manager.ProbesSelector {
+	selectors := selectorsPerEventType[PathResolutionSelectorsKey]
+	delete(selectorsPerEventType, PathResolutionSelectorsKey)
+	if pathResolutionEnabled || enableAllProbes {
+		return selectors
+	}
+	return nil
+}
+
 // GetSelectorsPerEventType returns the list of probes that should be activated for each event
 func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]manager.ProbesSelector {
 	linkIOUringProbes := []manager.ProbesSelector{}
@@ -298,7 +328,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 				hookFunc("hook_mprotect_fixup"),
 				hookFunc("hook_exit_itimers"),
 				hookFunc("hook_do_dentry_open"),
-				hookFunc("hook_vfs_open"),
 				hookFunc("hook_commit_creds"),
 				hookFunc("hook_switch_task_namespaces"),
 				&manager.OneOf{Selectors: []manager.ProbesSelector{
@@ -341,6 +370,15 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execve", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "execveat", hasFentry, EntryAndExit)},
+
+			// ioctl probes. security_file_ioctl is also the kernel entry point for eRPC requests from
+			// userspace, which are needed without CWS (e.g. the ring buffer usage stats).
+			&manager.AllOf{Selectors: []manager.ProbesSelector{
+				hookFunc("hook_security_file_ioctl"),
+			}},
+		},
+		// The following probes are only activated when path resolution is enabled (CWS or SBOM usage)
+		PathResolutionSelectorsKey: {
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setuid16", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "setgid", hasFentry, EntryAndExit)},
@@ -387,6 +425,8 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			&manager.OneOf{Selectors: []manager.ProbesSelector{
 				hookFunc("hook_terminate_walk"),
 			}},
+			// vfs_open only acts on an open started by one of the open syscall probes above
+			hookFunc("hook_vfs_open"),
 
 			// iouring
 			&manager.BestEffort{Selectors: []manager.ProbesSelector{
@@ -476,11 +516,6 @@ func GetSelectorsPerEventType(hasFentry, haveIOURing bool) map[eval.EventType][]
 			}},
 			&manager.OneOf{Selectors: ExpandSyscallProbesSelector(SecurityAgentUID, "unlink", hasFentry, EntryAndExit)},
 			&manager.BestEffort{Selectors: unlinkIOUringProbes},
-
-			// ioctl probes
-			&manager.AllOf{Selectors: []manager.ProbesSelector{
-				hookFunc("hook_security_file_ioctl"),
-			}},
 
 			// Link
 			&manager.AllOf{Selectors: []manager.ProbesSelector{

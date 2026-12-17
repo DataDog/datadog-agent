@@ -13,7 +13,6 @@ import re
 import shlex
 import shutil
 import sys
-import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -286,7 +285,7 @@ def _compute_go_test_timeout(explicit: str | None, now: datetime.datetime | None
         "osdescriptors": "Restrict the run to these OS descriptors, comma-separated (e.g. 'ubuntu:22.04')",
         "agent_image": 'Full image path for the agent image (e.g. "repository:tag") to run the e2e tests with',
         "cluster_agent_image": 'Full image path for the cluster agent image (e.g. "repository:tag") to run the e2e tests with',
-        "local_package": "Directory holding a locally built Agent package to install instead of a published one; build one with `dda inv omnibus.build-repackaged-agent`",
+        "local_package": "Directory holding a locally built Agent package (under pkg/) to install instead of a published one; build one with `bazel build //packages/agent/linux:debian`, see doc/how-to/test/e2e/running.md",
         "flavor": 'Agent package flavor to install (e.g. "datadog-agent")',
         "stack_name_suffix": "Suffix to add to the stack name, it can be useful when your stack is stuck in a weird state and you need to run the tests again",
         "max_retries": "Maximum number of retries for failed tests (except Go test timeouts), only in e2e CI jobs where the job after_script cleans up the stacks",
@@ -495,8 +494,6 @@ def run(
     # TODO: remove once Bazel is used to build the Agent
     schema_codegen(ctx)
 
-    tool.install_pulumi()
-
     # Strings can come with extra double-quotes which can break the command, remove them
     clean_run = []
     clean_skip = []
@@ -674,8 +671,8 @@ def clean(ctx, locks=True, stacks=False, output=False, skip_destroy=False):
     Clean any environment created with invoke tasks or e2e tests
     By default removes only lock files.
     """
-    if not _is_local_state(_get_pulumi_about()):
-        print("Cleanup supported for local state only, run `bazel run @pulumi -- login --local` to switch to it")
+    if not (_get_pulumi_backend_url() or "").startswith("file://"):
+        print("Cleanup supported for local state only, run `bazel run @pulumi logout` to switch to it")
         return
 
     if locks:
@@ -1271,12 +1268,10 @@ def _get_existing_stacks() -> list[str]:
 
 
 def _destroy_stack(stack: str):
-    # running in temp dir as this is where datadog-agent test
-    # stacks are stored. It is expected to fail on stacks existing locally
+    # It is expected to fail on stacks existing locally
     # with resources removed by agent-sandbox clean up job
 
     destroy_env = {"PULUMI_K8S_DELETE_UNREACHABLE": "true"}
-    tmp_dir = tempfile.gettempdir()
 
     ret = tool.run_pulumi(
         "destroy",
@@ -1285,7 +1280,7 @@ def _destroy_stack(stack: str):
         "--yes",
         "--remove",
         "--skip-preview",
-        project_dir=tmp_dir,
+        project_dir=False,
         env=destroy_env,
         capture_output=True,
         capture_stderr=True,
@@ -1309,7 +1304,7 @@ def _destroy_stack(stack: str):
             "--yes",
             "--remove",
             "--skip-preview",
-            project_dir=tmp_dir,
+            project_dir=False,
             env=destroy_env,
             capture_output=True,
             capture_stderr=True,
@@ -1336,26 +1331,6 @@ def _remove_stack(stack: str):
             print(f"Stack {stack} was already removed")
             return
         print(color_message(f"⚠️  Failed to remove stack {stack} locally: {ret.stderr}", Color.ORANGE))
-
-
-def _get_pulumi_about() -> dict:
-    return tool.pulumi_json("about", "--json", project_dir=False)
-
-
-def _is_local_state(pulumi_about: dict) -> bool:
-    # check output contains
-    # Backend
-    # Name           xxxxxxxxxx
-    # URL            file://xxx
-    # User           xxxxx.xxxxx
-    # Organizations
-    backend_group = pulumi_about.get("backend")
-    if backend_group is None or not isinstance(backend_group, dict):
-        return False
-    url = backend_group.get("url")
-    if url is None or not isinstance(url, str):
-        return False
-    return url.startswith("file://")
 
 
 DEFAULT_DOCKER_HOST = "unix:///var/run/docker.sock"

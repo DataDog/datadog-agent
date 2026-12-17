@@ -7,9 +7,11 @@ import json
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from installer import install
 from installer.destinations import SchemeDictionaryDestination
+from installer.records import RecordEntry
 from installer.sources import WheelFile
 
 
@@ -36,10 +38,45 @@ class SkipTestsWheelFile(WheelFile):
                 yield record, stream, is_executable
 
 
+class RecordingDestination(SchemeDictionaryDestination):
+    """Destination keeping track of the path of every file it writes, `RECORD` files included."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.written: list[Path] = []
+
+    def write_to_fs(self, scheme: str, path: str, stream: BinaryIO, is_executable: bool) -> RecordEntry:
+        entry = super().write_to_fs(scheme, path, stream, is_executable)
+        self.written.append(Path(self.scheme_dict[scheme]) / path)
+        return entry
+
+
+def write_manifest(output: Path, written: list[Path], runtime_dir: Path, site_packages: Path) -> None:
+    """Write the sorted list of `written` files under `site_packages`, and of their parent directories.
+
+    Paths are relative to `runtime_dir`, one per line. `site_packages` itself is not listed.
+    """
+    entries = set()
+    for path in written:
+        if path.is_relative_to(site_packages):
+            rel = path.relative_to(site_packages)
+            entries.add(rel)
+            entries.update(rel.parents[:-1])
+    base = site_packages.relative_to(runtime_dir)
+    lines = sorted((base / rel).as_posix() for rel in entries)
+    output.write_text("".join(f"{line}\n" for line in lines))
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(fromfile_prefix_chars="@")
     parser.add_argument("--runtime-output", required=True, type=Path)
     parser.add_argument("--bin-output", required=True, type=Path)
+    parser.add_argument(
+        "--manifest-output",
+        required=True,
+        type=Path,
+        help="File listing the installed site-packages paths, relative to the runtime output.",
+    )
     parser.add_argument("--python-version", required=True)
     parser.add_argument(
         "--interpreter",
@@ -110,7 +147,7 @@ def main():
         "data": str(args.runtime_output),
     }
 
-    destination = SchemeDictionaryDestination(
+    destination = RecordingDestination(
         scheme_dict=scheme,
         interpreter=args.interpreter,
         script_kind=script_kind,
@@ -128,6 +165,8 @@ def main():
 
     if args.duplicates:
         remove_duplicates(args.runtime_output, args.duplicates)
+
+    write_manifest(args.manifest_output, destination.written, args.runtime_output, site_packages)
 
     # Move the scripts directory to the requested location
     if bin_path.exists():

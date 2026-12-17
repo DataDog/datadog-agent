@@ -1,0 +1,5 @@
+load(":toolchains_test.bzl", "toolchains_test_suite")
+
+package(default_visibility = ["//pkg/dyninst/testprogs/progs:__pkg__"])
+
+toolchains_test_suite(name = "toolchains_test")

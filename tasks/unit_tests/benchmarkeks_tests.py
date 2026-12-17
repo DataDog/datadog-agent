@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import ANY, MagicMock, patch
 from invoke import MockContext, Result
 from invoke.exceptions import Exit
 
+from tasks.libs.common.utils import join_command
 from tasks.libs.testing.benchmarkeks import (
     COMMENT_TITLE,
     FAILED_BUTTON,
@@ -166,7 +168,7 @@ class TestBenchmarkeksBaselineTask(unittest.TestCase):
         }
 
     def context(self, start, results):
-        return MockContext(
+        ctx = MockContext(
             run={
                 f"git rev-list --first-parent --timestamp --max-count=1000 {start}": Result(self.rev_list),
                 "crane ls registry.ddbuild.io/ci/datadog-agent/cluster-agent": Result(
@@ -176,6 +178,14 @@ class TestBenchmarkeksBaselineTask(unittest.TestCase):
                 **results,
             }
         )
+
+        def bazel(run, target, *args, ignore_errors=False, **_):
+            self.assertEqual((run, target, ignore_errors), ("run", "//:crane", True))
+            result = ctx.run(join_command(["crane", *args]), warn=True)
+            return subprocess.CompletedProcess(args, result.exited, result.stdout, result.stderr)
+
+        self.enterContext(patch("tasks.libs.testing.benchmarkeks.bazel", side_effect=bazel))
+        return ctx
 
     def read_output(self):
         with open(self.output_file) as f:
@@ -250,7 +260,9 @@ class TestBenchmarkeksBaselineTask(unittest.TestCase):
                 )
             },
         )
-        with self.assertRaisesRegex(Exit, "(?s)Could not list the tags of .*Forbidden"):
+        with self.assertRaisesRegex(
+            Exit, "Could not list the tags of registry.ddbuild.io/ci/datadog-agent/cluster-agent"
+        ):
             benchmarkeks_baseline(ctx, output_file=self.output_file)
         self.assertFalse(os.path.exists(self.output_file))
 
@@ -334,6 +346,15 @@ class TestDoneComment(unittest.TestCase):
             comment,
             f"{REGRESSION_BUTTON.markdown(JOB_URL)}\n\n"
             f"Results of the benchmark of commit `a6c0b31b`, in [its pipeline]({PIPELINE_URL}).\n\nReport\n",
+        )
+
+    def test_dashboard(self):
+        report_ = {**report("unchanged"), "dashboard_url": "https://dddev.datadoghq.com/dashboard/abc"}
+        comment = done_comment(JOB_URL, PIPELINE_URL, "a6c0b31b", report_, "Report\n")
+        self.assertIn(
+            f"in [its pipeline]({PIPELINE_URL}). Graphs and profiles of the run: "
+            "[dashboard](https://dddev.datadoghq.com/dashboard/abc).\n\nReport\n",
+            comment,
         )
 
     def test_failed(self):

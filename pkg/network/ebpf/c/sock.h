@@ -174,6 +174,15 @@ static __always_inline void read_daddr_v6(struct sock *skp, u64 *addr_h, u64 *ad
     copy_in6_addr_from_stack(addr_h, addr_l, &in6);
 }
 
+// prebuilt reads IPv6 addresses through a guessed offset, which may be missing when IPv6 collection is off
+static __always_inline bool can_read_v6_addrs() {
+#ifdef COMPILE_PREBUILT
+    return is_ipv6_addr_offset_known();
+#else
+    return true;
+#endif
+}
+
 static __always_inline u16 _sk_family(struct sock *skp) {
     u16 family = 0;
 #ifdef COMPILE_PREBUILT
@@ -271,7 +280,9 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             err = 1;
         }
     } else if (family == AF_INET6) {
-        if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
+        // with IPv6 collection off, UDP drops AF_INET6 sockets here as before, while TCP
+        // reads them, when it can, so that IPv4-mapped tuples are kept below
+        if (!is_tcpv6_enabled() && !is_udpv6_enabled() && (!(type & CONN_TYPE_TCP) || !can_read_v6_addrs())) {
             return 0;
         }
 
@@ -304,6 +315,10 @@ static __always_inline int __read_conn_tuple_partial(conn_tuple_t* t, struct soc
             t->saddr_l = (__u32)(t->saddr_l >> 32);
             t->daddr_l = (__u32)(t->daddr_l >> 32);
         } else {
+            // only real IPv6 tuples depend on IPv6 collection; IPv4-mapped ones are handled above
+            if (!is_tcpv6_enabled() && !is_udpv6_enabled()) {
+                return 0;
+            }
             t->metadata |= CONN_V6;
         }
     } else {

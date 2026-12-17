@@ -79,6 +79,22 @@ func (s *kubeletConfigDirTestSuite) TestConfigDir() {
 	}
 }
 
+// TestKubeProxyConfig checks that the node configuration reads the
+// kube-proxy --config file, which the kube-proxy DaemonSet of kubeadm mounts
+// from a ConfigMap at a path that exists only in its container.
+func (s *kubeletConfigDirTestSuite) TestKubeProxyConfig() {
+	pod := nodeAgentPod(s.T(), s.Env(), s.workerNode())
+	_, out := loadNodeConfig(s.T(), s.Env(), pod)
+
+	var node nodeConfig
+	require.NoError(s.T(), json.Unmarshal([]byte(out), &node), out)
+	proxy := node.Components.KubeProxy
+	require.NotNil(s.T(), proxy, "kube-proxy missing from the node configuration")
+	require.NotNil(s.T(), proxy.Config, "config missing from the kube-proxy configuration")
+	assert.Equal(s.T(), "/var/lib/kube-proxy/config.conf", proxy.Config.Path)
+	assert.Equal(s.T(), "KubeProxyConfiguration", proxy.Config.Content["kind"])
+}
+
 // workerNode returns the name of the kind worker.
 func (s *kubeletConfigDirTestSuite) workerNode() string {
 	nodes, err := s.Env().KubernetesCluster.Client().CoreV1().Nodes().List(context.Background(), metav1.ListOptions{
