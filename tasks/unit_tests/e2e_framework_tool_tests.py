@@ -35,8 +35,8 @@ class TestRunPulumi(unittest.TestCase):
         )
 
     def test_project_dir_false_omits_the_flag(self):
-        tool.run_pulumi("login", "--local", project_dir=False)
-        self.assertEqual(_pulumi_args(self.bazel, "@pulumi"), ["login", "--local"])
+        tool.run_pulumi("whoami", "--json", project_dir=False)
+        self.assertEqual(_pulumi_args(self.bazel, "@pulumi"), ["whoami", "--json"])
 
     def test_args_are_passed_verbatim(self):
         tool.run_pulumi("up", "-c", 'ddagent:extraEnvVars=A="1 2"', project_dir=False)

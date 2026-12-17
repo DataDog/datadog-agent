@@ -1,0 +1,4 @@
+---
+enhancements:
+  - |
+    Set ``container_lifecycle.extended_set`` to ``true`` by default to enable the collection of lifecycle events in addition to pod/container/task termination.
