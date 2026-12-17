@@ -1,0 +1,14 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "fx-hostprofiler",
+    srcs = ["fx.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/remoteagent/fx-hostprofiler",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/remoteagent/def",
+        "//comp/core/remoteagent/impl-hostprofiler",
+        "//pkg/util/fxutil",
+        "@org_uber_go_fx//:fx",
+    ],
+)
