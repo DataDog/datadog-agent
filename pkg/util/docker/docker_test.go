@@ -166,3 +166,18 @@ func TestResolveImageNameFromContainerError(t *testing.T) {
 	assert.Equal(imageSha, result, "test failed; expected %s but got %s", imageSha, result)
 	assert.NotNil(err, "test failed; expected an error but got %s", err)
 }
+
+func TestForgetImageNames(t *testing.T) {
+	d := &DockerUtil{imageNameBySha: map[string]string{
+		"sha256:1111": "alpine:3.20",
+		"sha256:2222": "redis",
+		// ResolveImageName caches a missing image under its own reference.
+		"sha256:3333": "sha256:3333",
+	}}
+
+	d.ForgetImageName("sha256:1111")
+	assert.Equal(t, map[string]string{"sha256:2222": "redis", "sha256:3333": "sha256:3333"}, d.imageNameBySha)
+
+	d.ForgetMissingImageNames()
+	assert.Equal(t, map[string]string{"sha256:2222": "redis"}, d.imageNameBySha)
+}

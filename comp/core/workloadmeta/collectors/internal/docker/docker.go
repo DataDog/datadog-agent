@@ -544,6 +544,11 @@ func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEve
 	c.handleImagesMut.Lock()
 	defer c.handleImagesMut.Unlock()
 
+	if event.Action == events.ActionPull || event.Action == events.ActionLoad {
+		// A pull or a load can bring back an image that was missing.
+		c.dockerUtil.ForgetMissingImageNames()
+	}
+
 	switch event.Action {
 	case events.ActionPull, events.ActionTag, events.ActionUnTag, events.ActionLoad, imageEventActionSbom:
 		imgMetadata, err := c.getImageMetadata(ctx, event.ImageID, bom)
@@ -559,6 +564,9 @@ func (c *collector) handleImageEvent(ctx context.Context, event *docker.ImageEve
 
 		c.store.Notify([]workloadmeta.CollectorEvent{workloadmetaEvent})
 	case events.ActionDelete:
+		// getImageMetadata caches the names of images, so drop the name here,
+		// after its last write.
+		c.dockerUtil.ForgetImageName(event.ImageID)
 		workloadmetaEvent := workloadmeta.CollectorEvent{
 			Source: workloadmeta.SourceRuntime,
 			Type:   workloadmeta.EventTypeUnset,
