@@ -296,6 +296,7 @@ fn classify_dir(dir: &Path) -> std::io::Result<DirKind> {
             // A link repointed since the first check can make `dir` exist now.
             Ok(_) => match std::fs::metadata(&dir) {
                 Ok(meta) => Ok(kind_of(&meta)),
+                Err(err) if err.kind() == NotADirectory => Ok(DirKind::NotDir),
                 Err(err) if err.kind() == NotFound => Ok(DirKind::Missing),
                 Err(err) => Err(err),
             },
@@ -1884,7 +1885,7 @@ stderr: inherit
     }
 
     #[test]
-    fn a_read_that_finds_nothing_refuses_a_reload_unless_the_entry_is_a_link() {
+    fn a_read_that_finds_nothing_refuses_a_reload_unless_the_entry_is_a_dangling_link() {
         let dir = tempfile::tempdir().unwrap();
         let not_found = || {
             anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
@@ -1935,5 +1936,30 @@ stderr: inherit
             crate::stop::is_stop_refusal(&err),
             "stop error must remain detectable as a stop refusal: {err:#}"
         );
+    }
+
+    #[test]
+    fn a_vanished_entry_during_strict_scan_refuses_the_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let removed = dir.path().join("removed.yaml");
+
+        let err = load_configs_from_entries(
+            dir.path(),
+            [Ok(removed.clone())].into_iter(),
+            parse_config,
+            true,
+        )
+        .err()
+        .expect("a strict scan must refuse when a listed entry vanishes before it is read");
+        assert!(
+            format!("{err:#}").contains("was removed or replaced while the reload read it"),
+            "error must report the vanished entry: {err:#}"
+        );
+
+        let lenient =
+            load_configs_from_entries(dir.path(), [Ok(removed)].into_iter(), parse_config, false)
+                .expect("startup scan must keep a vanished entry as invalid");
+        assert_eq!(lenient.invalid.len(), 1);
+        assert_eq!(lenient.invalid[0].name, "removed");
     }
 }

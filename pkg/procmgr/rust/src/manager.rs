@@ -862,7 +862,7 @@ impl ProcessManager {
             // shutdown.
             if crate::stop::is_requested() {
                 info!(
-                    "config reload refused during shutdown, keeping the current catalog: stop requested"
+                    "config reload stopped by shutdown, keeping the current processes: stop requested"
                 );
                 return Err(Status::unavailable("daemon is shutting down"));
             }
