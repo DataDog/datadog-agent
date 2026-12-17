@@ -9,7 +9,8 @@ features:
     list length that doesn't match the extension) is skipped, and the rest of the ClientHello is
     still reported, but a supported_groups extension whose length runs past the end of the
     extensions makes the whole ClientHello malformed. Only the first 16 entries of the list are
-    read. On Linux, a supported_groups list that a TCP segment boundary splits is not reported.
+    read. On Linux, a supported_groups list is not reported when a TCP segment boundary falls
+    within its first 16 entries.
     QUIC connections and Windows do not report them yet.
 other:
   - |

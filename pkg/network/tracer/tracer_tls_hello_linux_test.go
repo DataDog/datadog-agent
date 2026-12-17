@@ -1604,6 +1604,8 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 		outcome *tlsTelemetryCounter
 		// continued requires tls_hello_continued to grow.
 		continued bool
+		// unchanged, when set, is a counter that must not grow.
+		unchanged *tlsTelemetryCounter
 	}{
 		{
 			// The client is post-quantum capable even though the server chose a classical group.
@@ -1886,6 +1888,13 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			continued: true,
 		},
 		{
+			// A supported_versions list shorter than its extension is malformed, as on macOS.
+			name:     "Supported-Versions-List-Shorter-Than-Extension",
+			run:      raw(clientHelloWithEncodedExtensions(tlsExtension(tlsExtSupportedVersions, []byte{2, 0x03, 0x04, 0x03, 0x03}), supportedGroups(x25519MLKEM768))),
+			validate: expectOffered(nil, 0, false),
+			outcome:  &helloMalformedCounter,
+		},
+		{
 			// A supported_versions list shorter than its extension is malformed: the bytes after it, which here look
 			// like a supported_groups extension, would otherwise be walked as extensions once the split list is read.
 			name: "Split-Supported-Versions-List-Shorter-Than-Extension",
@@ -1943,6 +1952,21 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			outcome:   &helloParsedCounter,
 			continued: true,
 		},
+		{
+			// supported_groups is in the first segment, and the supported_versions list is split over the next two: the
+			// hello ends once the list is read, in the third, which ends inside the header of the next extension.
+			name: "Supported-Groups-Seen-Before-Supported-Versions-Split-Twice",
+			run: rawSegments(clientHelloWithEncodedExtensions(supportedGroups(x25519MLKEM768, x25519), supportedVersions, tlsExtension(tlsExtPadding, make([]byte, 64)), tlsExtension(0xfe00, make([]byte, 3))), func(record []byte) []int {
+				versions, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedVersions)
+				padding := versions + len(supportedVersions)
+				// After the list length and the first byte of each version
+				return []int{versions + 4 + 1 + 1, versions + 4 + 1 + 3, padding + 2, padding + 16, padding + 24}
+			}),
+			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true),
+			outcome:   &helloParsedCounter,
+			unchanged: &helloTruncatedCounter,
+			continued: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -1961,6 +1985,9 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			require.NoError(t, tr.Pause(), "disable probes - after traffic")
 			if tt.outcome != nil {
 				assert.Greater(t, tt.outcome.get(after), tt.outcome.get(before), "telemetry counter %s did not grow", tt.outcome.name)
+			}
+			if tt.unchanged != nil {
+				assert.Equal(t, tt.unchanged.get(before), tt.unchanged.get(after), "telemetry counter %s grew", tt.unchanged.name)
 			}
 			if tt.continued {
 				assert.Greater(t, helloContinuedCounter.get(after), helloContinuedCounter.get(before), "telemetry counter %s did not grow", helloContinuedCounter.name)
