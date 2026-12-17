@@ -143,7 +143,7 @@ func (o *outcome) reportedLocations(f finding) []sourceLocation {
 	var locations []sourceLocation
 	switch f {
 	case findingErrorsInLog:
-		locations = locationsOf(o.records, isError)
+		locations = locationsOf(o.records, isUnexpectedError)
 	case findingWarningsInLog:
 		locations = locationsOf(o.records, isUnexpectedWarning)
 	default:

@@ -244,7 +244,7 @@ in `deps/agent_data_plane/agent_data_plane.MODULE.bazel`), and agent telemetry a
 payload with the Agent version as the `DD-Telemetry-Product-Version` header — so the correlation is
 already available without paying for another label on every timeseries. A monitor grouped on
 `source_line` will still churn across Agent releases, which is worth knowing when writing one.
-`expectedWarnings` deliberately matches on target plus a message substring rather than a location,
+`expectedRecords` deliberately matches on target plus a message substring rather than a location,
 so that this churn cannot silently un-suppress it.
 
 Note that this makes the finding counter count *locations*, not runs: a run that logged errors
@@ -302,11 +302,22 @@ reports some hard blockers at WARN rather than ERROR — a rejected API key amon
 A scan that only looked at ERROR would report a completely clean run on a host whose API
 key does not work, which is close to the worst possible failure for a pre-flight.
 
-Warnings that preflight mode provokes itself are excluded, or the finding would fire on every
-run and drown the ones that matter. Today that is just the `standalone mode` warning caused
-by `data_plane.standalone_mode`; the list is `expectedWarnings` in `capture.go`, matched on
-target plus a message substring so that an unrelated component cannot suppress a real
-warning by wording.
+Some records are excluded from both log findings. The list is `expectedRecords` in
+`capture.go`, and it has two kinds of entries:
+
+- Warnings that preflight mode provokes itself, or the finding would fire on every run and
+  drown the ones that matter. Today that is just the `standalone mode` warning caused by
+  `data_plane.standalone_mode`.
+- Warnings and errors that ADP logs when it handles a deliberate customer setting the same way
+  as the Agent, or in a way that is safe: `skip_ssl_validation` enabled, invalid
+  `dogstatsd_mapper_profiles`, unknown `histogram_aggregates` or `histogram_percentiles` entries
+  (logged at ERROR), `min_tls_version`, and `forwarder_low_prio_buffer_size`. These are the
+  customer's choice, not a problem with ADP's readiness.
+
+Each entry matches on level, target, and a message substring, so that an unrelated component
+cannot suppress a real record by wording. An entry for the configuration compatibility check
+also matches on the config key, because the check logs every key from one site with one
+message.
 
 > When choosing a fake API key for testing, avoid one character repeated 32 times
 > (`00000000...`). ADP treats those as placeholders and skips validation entirely, so no

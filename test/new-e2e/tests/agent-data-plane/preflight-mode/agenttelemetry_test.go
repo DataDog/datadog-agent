@@ -115,7 +115,7 @@ func TestAssertFindingTagSet(t *testing.T) {
 		tags map[string]string
 		want bool
 	}{
-		{"log finding", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "config_key": "min_tls_version"}, true},
+		{"log finding", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "config_key": preflightModeWarningKey}, true},
 		{"spawn_failed", map[string]string{"emitter": "agent", "finding": "spawn_failed", "spawn_stage": "workdir", "spawn_error": "read_only"}, true},
 		{"finding without location", map[string]string{"emitter": "agent", "finding": "probe_failed"}, true},
 		{"empty value", map[string]string{"emitter": "agent", "finding": "warnings_in_log", "source_file": "src/config.rs", "source_line": "42", "spawn_stage": ""}, false},
