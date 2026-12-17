@@ -3145,10 +3145,13 @@ func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
 		return got
 	}
 
-	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
+	first := newTestEventV2(model.ExecEventType, "v1", "known")
+	first.ProcessCacheEntry.ContainerContext.Tags = append(first.ProcessCacheEntry.ContainerContext.Tags, "short_image:app")
+	p, inserted, _ := m.insertEventIntoProfile(first)
 	require.True(t, inserted)
 	require.NotNil(t, p)
 	assert.Equal(t, []string{"v1/runtime"}, created(), "the first event of v1 creates its workload profile")
+	assert.Contains(t, recorder.tags[metric][0], "profile_short_image:app", "the short image of the first event is known when its workload profile is created")
 
 	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
 	assert.Equal(t, []string{"v1/runtime"}, created(), "a workload profile already tracked isn't counted again")
