@@ -8,6 +8,7 @@
 package ssluprobes
 
 import (
+	"errors"
 	"testing"
 	"time"
 	"unsafe"
@@ -288,4 +289,49 @@ func TestConfigureMapSizes(t *testing.T) {
 			assert.Equal(t, tt.lastSeen, options.MapSpecEditors[probes.SSLCertLastSeenMap].MaxEntries, "last seen")
 		})
 	}
+}
+
+func TestShrinkMaps(t *testing.T) {
+	sp := mock.NewSystemProbe(t)
+	sp.SetInTest("network_config.enable_cert_collection", true)
+	options := &manager.Options{MapSpecEditors: map[string]manager.MapSpecEditor{}}
+	configureMapSizes(options, config.New())
+	ShrinkMaps(options)
+
+	for _, name := range []string{
+		probes.SSLCertsStatemArgsMap,
+		probes.SSLCertsI2DX509ArgsMap,
+		probes.SSLHandshakeStateMap,
+		probes.SSLCertInfoMap,
+		probes.SSLCertLastSeenMap,
+	} {
+		assert.Equal(t, uint32(1), options.MapSpecEditors[name].MaxEntries, name)
+	}
+}
+
+// fakeLastSeenIterator yields its entries, then err
+type fakeLastSeenIterator struct {
+	keys, values []uint64
+	err          error
+}
+
+func (it *fakeLastSeenIterator) Next(key, value *uint64) bool {
+	if len(it.keys) == 0 {
+		return false
+	}
+	*key, *value = it.keys[0], it.values[0]
+	it.keys, it.values = it.keys[1:], it.values[1:]
+	return true
+}
+
+func (it *fakeLastSeenIterator) Err() error { return it.err }
+
+func TestSnapshotLastSeen(t *testing.T) {
+	snapshot := map[uint64]uint64{7: 70}
+	require.NoError(t, snapshotLastSeen(&fakeLastSeenIterator{keys: []uint64{1, 2}, values: []uint64{10, 20}}, snapshot))
+	// the previous pass's entries are gone
+	assert.Equal(t, map[uint64]uint64{1: 10, 2: 20}, snapshot)
+
+	errIter := errors.New("iteration failed")
+	assert.ErrorIs(t, snapshotLastSeen(&fakeLastSeenIterator{keys: []uint64{3}, values: []uint64{30}, err: errIter}, snapshot), errIter)
 }

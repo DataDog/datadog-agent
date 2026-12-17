@@ -6056,6 +6056,23 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 		require.NoError(t, c.Close())
 	}
 
+	// serverSockets counts the server's socket descriptors, so the test can tell when it has
+	// closed a connection: its tcp_close removes the conn_stats entry, which must happen before
+	// the entry is restored
+	serverSockets := func() int {
+		dir := fmt.Sprintf("/proc/%d/fd", cmd.Process.Pid)
+		fds, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		n := 0
+		for _, fd := range fds {
+			if target, err := os.Readlink(dir + "/" + fd.Name()); err == nil && strings.HasPrefix(target, "socket:") {
+				n++
+			}
+		}
+		return n
+	}
+	idleSockets := serverSockets()
+
 	connMap, err := tr.ebpfTracer.GetMap(probes.ConnMap)
 	require.NoError(t, err)
 	var key netebpf.ConnTuple
@@ -6075,9 +6092,12 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 	}, 5*time.Second, 100*time.Millisecond)
 	reset(first)
 
-	// wait for the server to close its end, which removes the entry, then put it back as if its
-	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows
+	// wait for the server to close its socket, which removes the entry, then put it back as if its
+	// removal had been missed, pointing at a cert that is in ssl_cert_info, so a kept slot shows.
+	// Its peer slot points at another cert there, which nothing replaces (no hook fills peer
+	// slots yet), so it shows the connection reads the peer slot into PeerCertInfo.
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		assert.Equal(collect, idleSockets, serverSockets(), "the server hasn't closed the first connection")
 		var v netebpf.ConnStats
 		assert.Error(collect, connMap.Lookup(&key, &v))
 	}, 5*time.Second, 100*time.Millisecond)
@@ -6092,37 +6112,23 @@ func testTLSCertReusedTuple(t *testing.T, serverAddr string, tc tlsCertTestCase)
 	stale.Serial.Len = 2
 	stale.Serial.Data[0], stale.Serial.Data[1] = 0xde, 0xad
 	require.NoError(t, certInfoMap.Put(&staleID, &stale))
-	stats.Cert_id = staleID
-	require.NoError(t, connMap.Put(&key, &stats))
-
-	second := request()
-	t.Cleanup(func() { reset(second) })
-
-	// point the peer slot of the entries the second connection uses at another cert in
-	// ssl_cert_info, which nothing replaces (no hook fills peer slots yet), so the connection shows
-	// it reads the peer slot into PeerCertInfo. This is set before the connection is first read.
 	peerID := uint64(0xbeef)
 	peer := netebpf.CertItem{Timestamp: uint64(now)}
 	peer.Serial.Len = 2
 	peer.Serial.Data[0], peer.Serial.Data[1] = 0xbe, 0xef
 	require.NoError(t, certInfoMap.Put(&peerID, &peer))
-	var serverKeys []netebpf.ConnTuple
-	var k netebpf.ConnTuple
-	var v netebpf.ConnStats
-	it := connMap.Iterate()
-	for it.Next(&k, &v) {
-		if k.Sport == server.Port() && int(k.Dport) == clientPort {
-			serverKeys = append(serverKeys, k)
-		}
-	}
-	require.NoError(t, it.Err())
-	require.NotEmpty(t, serverKeys, "no server-side conn_stats entry for the second connection")
-	for _, sk := range serverKeys {
-		if connMap.Lookup(&sk, &v) == nil {
-			v.Peer_cert_id = peerID
-			require.NoError(t, connMap.Put(&sk, &v))
-		}
-	}
+	stats.Cert_id = staleID
+	stats.Peer_cert_id = peerID
+	require.NoError(t, connMap.Put(&key, &stats))
+
+	second := request()
+	t.Cleanup(func() { reset(second) })
+
+	// the second connection must have used the restored entry: an existing entry keeps its cookie,
+	// while a new one gets the new socket's
+	var reused netebpf.ConnStats
+	require.NoError(t, connMap.Lookup(&key, &reused), "the restored conn_stats entry is gone")
+	require.Equal(t, stats.Cookie, reused.Cookie, "the second connection didn't use the restored conn_stats entry")
 
 	// an idle connection is reported once, so keep the first sighting and check it afterwards
 	var c network.ConnectionStats

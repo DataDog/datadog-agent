@@ -826,7 +826,11 @@ static __always_inline bool parse_signature(data_t *data, cert_t *cert) {
     }
     sig_bitstr.buf++;
 
-    // the signature is a source of random bits, so fold its start into a unique-enough ID
+    // the signature is a source of random bits, so fold its start into a unique-enough ID.
+    // Nothing verifies the signature, so a local process that serializes a certificate copying
+    // another's signature bytes gets the same ID and can replace or occupy that cert's entry.
+    // Comparing other fields wouldn't help, since those can be copied too: cert data is only as
+    // trustworthy as the processes on the host.
     __u64 chunks[SIG_CHUNKS] = {0};
 
     __u32 to_copy_bytes = data_size(sig_bitstr);

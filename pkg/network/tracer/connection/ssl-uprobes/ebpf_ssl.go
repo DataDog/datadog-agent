@@ -22,6 +22,7 @@ import (
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	ddebpf "github.com/DataDog/datadog-agent/pkg/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/kernelbugs"
+	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/ebpf/uprobes"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
 	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
@@ -154,6 +155,19 @@ func configureMapSizes(options *manager.Options, cfg *config.Config) {
 	options.MapSpecEditors[probes.SSLCertLastSeenMap] = manager.MapSpecEditor{
 		MaxEntries: 2 * cfg.CertCollectionMaxTrackedCerts,
 		EditorFlag: manager.EditMaxEntries,
+	}
+}
+
+// ShrinkMaps sizes the cert collection maps to one entry, for tracers that don't collect certs
+func ShrinkMaps(options *manager.Options) {
+	for _, name := range []string{
+		probes.SSLCertsStatemArgsMap,
+		probes.SSLCertsI2DX509ArgsMap,
+		probes.SSLHandshakeStateMap,
+		probes.SSLCertInfoMap,
+		probes.SSLCertLastSeenMap,
+	} {
+		options.MapSpecEditors[name] = manager.MapSpecEditor{MaxEntries: 1, EditorFlag: manager.EditMaxEntries}
 	}
 }
 
@@ -373,13 +387,20 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to create cleaner: %w", err)
 	}
-	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, nil, nil, certInfoExpired(func(certID uint64) uint64 {
-		var lastSeen uint64
-		if err := lastSeenObj.Lookup(&certID, &lastSeen); err != nil {
-			return 0
+	lastSeenMap, err := maps.Map[uint64, uint64](lastSeenObj)
+	if err != nil {
+		return fmt.Errorf("setupSSLCertInfoMapCleaner failed to wrap last seen map: %w", err)
+	}
+	// read the last-seen times once per pass rather than once per cert
+	lastSeen := make(map[uint64]uint64)
+	p.sslCertInfoMapCleaner.Start(cfg.CertCollectionMapCleanerInterval, func() bool {
+		if err := snapshotLastSeen(lastSeenMap.IterateWithBatchSize(defaultMapCleanerBatchSize), lastSeen); err != nil {
+			// without last-seen times, certs still in use would expire, so skip this pass
+			log.Warnf("skipping %s cleanup: failed to read %s: %v", probes.SSLCertInfoMap, probes.SSLCertLastSeenMap, err)
+			return false
 		}
-		return lastSeen
-	}))
+		return true
+	}, nil, certInfoExpired(func(certID uint64) uint64 { return lastSeen[certID] }))
 
 	// entries whose cert is gone, for instance refreshed just as the cert expired
 	p.certLastSeenMapCleaner, err = ddebpf.NewMapCleaner[uint64, uint64](lastSeenObj, defaultMapCleanerBatchSize, probes.SSLCertLastSeenMap, CNMModuleName)
@@ -391,6 +412,16 @@ func (p *SSLCertsProgram) setupSSLCertInfoMapCleaner(cfg *config.Config) error {
 	})
 
 	return nil
+}
+
+// snapshotLastSeen replaces the contents of into with the entries from it
+func snapshotLastSeen(it maps.GenericMapIterator[uint64, uint64], into map[uint64]uint64) error {
+	clear(into)
+	var certID, lastSeen uint64
+	for it.Next(&certID, &lastSeen) {
+		into[certID] = lastSeen
+	}
+	return it.Err()
 }
 
 // certInfoExpired returns the ssl_cert_info cleaner's predicate, which keeps a cert while either
