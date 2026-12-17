@@ -740,6 +740,9 @@ type StorageReader interface {
 	// ListSeries returns metadata for all series matching the filter.
 	ListSeries(filter SeriesFilter) []SeriesMeta
 
+	// ListSeriesInto is like ListSeries but appends matching series to dst and returns it.
+	ListSeriesInto(filter SeriesFilter, dst []SeriesMeta) []SeriesMeta
+
 	// GetSeriesMeta returns metadata for one series ref, or nil if the series
 	// has been evicted.
 	GetSeriesMeta(ref SeriesRef) *SeriesMeta

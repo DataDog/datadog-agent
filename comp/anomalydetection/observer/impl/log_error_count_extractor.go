@@ -156,22 +156,22 @@ func isDigits(s string) bool {
 // declaredErrorStatus raises a below-minimum log to its declared application
 // level when that level is ERROR or higher. Other logs keep their transport
 // status, so non-error output stays subject to the configured minimum.
-func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, bucket logsfilter.PriorityBucket) (string, logsfilter.PriorityBucket) {
+func (h *handle) declaredErrorStatus(msg observerdef.LogView, status string, bucket logsfilter.PriorityBucket) (string, logsfilter.PriorityBucket, string, bool, bool) {
 	if h.logFilter == nil || !h.logFilter.admitDeclaredErrors {
-		return status, bucket
+		return status, bucket, "", false, false
 	}
 	content := msg.GetContent()
 	if len(content) > 16384 || !mayDeclareErrorLevel(content) {
-		return status, bucket
+		return status, bucket, "", false, false
 	}
 	level, ok := applicationLogSeverity(msg)
 	if !ok {
-		return status, bucket
+		return status, bucket, "", false, true
 	}
 	if declared := logsfilter.BucketForStatus(level); declared >= logsfilter.ErrorPriority && declared > bucket {
-		return level, declared
+		return level, declared, level, true, true
 	}
-	return status, bucket
+	return status, bucket, level, true, true
 }
 
 // hasErrorCountCapacity bounds pending state even if ingestion does not advance
@@ -216,6 +216,10 @@ var klogLevels = map[string]string{"I": "info", "W": "warn", "E": "error", "F": 
 var pinoLevels = map[int]string{10: "trace", 20: "debug", 30: "info", 40: "warn", 50: "error", 60: "fatal"}
 
 func applicationLogSeverity(log observerdef.LogView) (string, bool) {
+	if obs, ok := log.(*logObs); ok && obs.appSeverityComputed {
+		return obs.appSeverity, obs.appSeverityKnown
+	}
+
 	content := strings.TrimSpace(log.GetContent())
 	if len(content) > 16384 {
 		return "", false

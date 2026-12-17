@@ -188,7 +188,7 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 		selection := detectorSeriesFilter(filter)
 		selection.Namespace = LogErrorCountExtractorName
 		selection.NamePattern = logErrorCountMetric
-		d.cachedSeries = storage.ListSeries(selection)
+		d.cachedSeries = storage.ListSeriesInto(selection, d.cachedSeries[:0])
 		d.cachedGen = storage.SeriesGeneration()
 	}
 	// Completed buckets are flushed before detectors run, so buckets after the

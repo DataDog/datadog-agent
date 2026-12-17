@@ -1444,15 +1444,14 @@ func (s *timeSeriesStorage) EvictDefault() []observer.SeriesRef {
 
 // ListSeries returns metadata for all series matching the filter.
 func (s *timeSeriesStorage) ListSeries(filter observer.SeriesFilter) []observer.SeriesMeta {
+	return s.ListSeriesInto(filter, make([]observer.SeriesMeta, 0, len(s.series)))
+}
+
+func (s *timeSeriesStorage) ListSeriesInto(filter observer.SeriesFilter, dst []observer.SeriesMeta) []observer.SeriesMeta {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	// Preallocate to len(s.series): an upper bound under the lock that lets
-	// us avoid repeated growslice in the common case where the filter matches
-	// most series. Detectors and the adapter call this on every advance, so
-	// even after the cache-by-gen optimisations the worst-case cost matters
-	// when seriesGen does churn (e.g. cardinality blow-ups in extractors).
-	result := make([]observer.SeriesMeta, 0, len(s.series))
+	result := dst
 	for _, stats := range s.seriesIDStats {
 		if stats == nil {
 			continue

@@ -143,6 +143,12 @@ func (c *callHasher) mixSeriesSelection(filter observerdef.SeriesFilter) {
 	}
 }
 
+func (s *instrumentedStorage) ListSeriesInto(filter observerdef.SeriesFilter, dst []observerdef.SeriesMeta) []observerdef.SeriesMeta {
+	// Use ListSeries for hashing to avoid duplicate logic
+	res := s.ListSeries(filter)
+	return append(dst, res...)
+}
+
 func (s *instrumentedStorage) ListSeries(filter observerdef.SeriesFilter) []observerdef.SeriesMeta {
 	s.readCount++
 	result := s.inner.ListSeries(filter)
