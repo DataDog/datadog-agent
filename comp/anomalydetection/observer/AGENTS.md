@@ -276,9 +276,12 @@ not gated. Engine resets clear kinds, and series eviction clears pipeline state.
 The default pipeline routes `STABLE` series to the configured stable pipeline.
 `LINEAR` routing is configured under `anomaly_detection.metric_pipeline.linear`
 (`enabled: false` by default; testbench params use `linear`). When enabled,
-`LINEAR` series route to a `LinearPipeline` wrapping `HoltResidualDetector`
-(`linear_pipeline:holt_residual`) with optional `linear.holt_residual` window
-overrides (`warmup_points`, `residual_window`).
+`LINEAR` series route by default to a `LinearPipeline` wrapping slope
+`ScanMWDetector` (`linear_pipeline:scanmw`, running ScanMW on per-second slopes
+with a 25% `min_relative_change` slope gate and optional `linear.scanmw` window
+overrides `min_points`, `max_points`, `min_segment`). `linear.holt_residual`
+(`warmup_points`, `residual_window`) selects `HoltResidualDetector`
+(`linear_pipeline:holt_residual`) as an explicit alternative.
 Each kind has one registration sharing
 the same type-to-aggregation policy for `GaugeType` and `RateType` (average) and
 `CountType`, `CounterType`, and `MonotonicCountType` (sum); `AggregateCount` counts
@@ -332,6 +335,13 @@ When `anomaly_detection.metrics.enabled=false`, handles wrap with
 `metricDropHandle` so external metrics are dropped at the edge. `ObserveLog`
 still passes through; log-derived virtual metrics produced inside the engine
 are unaffected.
+
+### Hot-path telemetry
+
+Never call Prometheus `CounterVec`/`GaugeVec` methods (`Add`, `Inc`, `Set`) on
+per-observation hot paths. Batch through `telemetryBatcher` in `impl/telemetry.go`
+with lazy `WithValues(...)` resolution, keep `engineBatch` (under `replayMu`)
+separate from `run()`'s `batch`, and use `*Direct` helpers in sync replay methods.
 
 ### Tag ownership and host identity
 

@@ -96,6 +96,7 @@ func TestBulkCompressionMatchesStreaming(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/max=%d", f, maxConns), func(t *testing.T) {
 				d, fc, _ := f.setup(t, maxConns)
 				base := decorate(fc)
+				sortConnections(base.Conns)
 
 				want := collectPayloads(d.batchesReference(cloneConns(base), 1))
 				again := collectPayloads(d.batchesReference(cloneConns(base), 1))

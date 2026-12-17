@@ -43,7 +43,7 @@ func (s *testDDOTExtensionMSI) TestInstallAndUninstallDDOTExtension() {
 		WithMSILogFile("install-ddot-extension.log"),
 		WithMSIArg("APIKEY="+packages.APIKey()),
 		WithMSIArg("SITE=datadoghq.com"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	))
 
@@ -80,7 +80,7 @@ func (s *testDDOTExtensionMSI) TestUpgradeEnablesDDOTExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-enable-ddot.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 		WithMSIArg("DD_OTELCOLLECTOR_ENABLED=true"),
 	))
 
@@ -147,7 +147,7 @@ func (s *testDDOTExtensionMSIUpgrade) TestUpgradePreservesDDOTExtension() {
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-to-current.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 	))
 
 	// Assert: DDOT extension persists through the upgrade

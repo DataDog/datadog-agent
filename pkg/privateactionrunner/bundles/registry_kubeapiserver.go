@@ -9,7 +9,10 @@
 package privatebundles
 
 import (
+	"fmt"
+
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/config"
+	com_datadoghq_authoredscripts "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/authoredscripts"
 	com_datadoghq_gitlab_branches "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/branches"
 	com_datadoghq_gitlab_commits "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/commits"
 	com_datadoghq_gitlab_customattributes "github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundles/gitlab/customattributes"
@@ -55,14 +58,16 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/types"
 )
 
-type Registry struct {
-	Bundles map[string]types.Bundle
-}
-
 // NewRegistry constructs the action bundles supported by this build.
 func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, error) {
+	authoredScripts, err := com_datadoghq_authoredscripts.NewAuthoredScripts(deps.RCClient, deps.HTTPClient)
+	if err != nil {
+		return nil, fmt.Errorf("could not create authored-script bundle: %w", err)
+	}
+
 	return &Registry{
 		Bundles: map[string]types.Bundle{
+			"com.datadoghq.authoredscripts":                   authoredScripts,
 			"com.datadoghq.gitlab.branches":                   com_datadoghq_gitlab_branches.NewGitlabBranches(),
 			"com.datadoghq.gitlab.commits":                    com_datadoghq_gitlab_commits.NewGitlabCommits(),
 			"com.datadoghq.gitlab.customattributes":           com_datadoghq_gitlab_customattributes.NewGitlabCustomAttributes(),
@@ -108,8 +113,4 @@ func NewRegistry(configuration config.Config, deps RegistryDeps) (*Registry, err
 			"com.datadoghq.temporal":                             com_datadoghq_temporal.NewTemporal(),
 		},
 	}, nil
-}
-
-func (r *Registry) GetBundle(fqn string) types.Bundle {
-	return r.Bundles[fqn]
 }

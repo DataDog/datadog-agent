@@ -207,6 +207,23 @@ func seriesID(a observerdef.Anomaly) string {
 	return a.Source.Key()
 }
 
+// scoringSeriesID returns the windowMap key for a. When dedupByMetric is true,
+// per-tag series (such as CPU cores or disks) collapse to Namespace|Name:Aggregate.
+func scoringSeriesID(a observerdef.Anomaly, dedupByMetric bool) string {
+	if dedupByMetric && a.Source.Name != "" {
+		agg := observerdef.AggregateString(a.Source.Aggregate)
+		var b strings.Builder
+		b.Grow(len(a.Source.Namespace) + 1 + len(a.Source.Name) + 1 + len(agg))
+		b.WriteString(a.Source.Namespace)
+		b.WriteByte('|')
+		b.WriteString(a.Source.Name)
+		b.WriteByte(':')
+		b.WriteString(agg)
+		return b.String()
+	}
+	return seriesID(a)
+}
+
 // windowEntry tracks the last second at which each anomaly level (0–4) was
 // observed for a series within the active window. Index = level, value = last
 // second observed (0 = never seen or already evicted). Storing per-level
@@ -678,8 +695,9 @@ type anomalyScorer struct {
 	dispatchers []*severityeventsimpl.Dispatcher
 
 	// Internal watcher fields (gauges may be nil when replay only needs episodes).
-	gauges   scorerGauges // optional per-scorer EWMA/severity gauges
-	gaugeTag string       // tag value passed to gauges (scorer name or service)
+	gauges                  scorerGauges // optional per-scorer EWMA/severity gauges
+	gaugeTag                string       // tag value passed to gauges (scorer name or service)
+	deduplicateByMetricName bool         // collapse per-tag series by Namespace|Name:Aggregate
 
 	// Episode tracking (guarded by mu; only active when correlationEvents is true).
 	// openEpisode is the currently open configured-threshold severity period.
@@ -1234,7 +1252,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 	if len(anomalies) > 0 {
 		inputs = make([]scoringInput, len(anomalies))
 		for i, a := range anomalies {
-			inputs[i] = scoringEvidence(a, cfg)
+			inputs[i] = scoringEvidence(a, cfg, s.deduplicateByMetricName)
 		}
 	}
 	if cfg.ReorderingWindowSecs > 0 && s.replay == nil {
@@ -1430,8 +1448,8 @@ type scoringInput struct {
 	failureWeight   float64
 }
 
-func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) scoringInput {
-	input := scoringInput{series: seriesID(a), level: anomalyLevel(a, cfg)}
+func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) scoringInput {
+	input := scoringInput{series: scoringSeriesID(a, dedupByMetric), level: anomalyLevel(a, cfg)}
 	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
 		input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
 	}
@@ -1563,7 +1581,7 @@ func (s *anomalyScorer) replayLateInputs(
 	h.ensureJournal()
 	for _, a := range late {
 		sec := max(a.Timestamp, oldest)
-		h.journal[sec] = append(h.journal[sec], scoringEvidence(a, cfg))
+		h.journal[sec] = append(h.journal[sec], scoringEvidence(a, cfg, s.deduplicateByMetricName))
 		s.recordAnomaly(a, sec)
 		// Forward scoring already expired the contributor buffer through dataTime.
 		if s.topAnomalies != nil && sec > dataTime-topAnomalyWindowSecs {
