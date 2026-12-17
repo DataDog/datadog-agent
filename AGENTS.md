@@ -87,7 +87,7 @@ Run these checks on the final tree before each push, and commit the files that t
 
 1. `bazel run //:gazelle -- <dir>` for each package with changed `.go` files or imports.
 2. `dda inv tidy` after any new import, test files included. A package in its own Go module (see
-   `modules.yml`) can need a new `require` in its `go.mod`. The `bazel:run-go-mod-tidy` CI job fails
+   `modules.yml`) can need a new `require` in its `go.mod`. The `bazel:lint` CI job fails
    when tidy changes a file.
 3. `bazel run //bazel/buildifier:test` when the change touches Bazel files (see [Linting](#linting)).
 4. `dda inv test --targets=<package>` and `dda inv linter.go` for each changed package or module.
@@ -132,16 +132,18 @@ eBPF programs, runtime-compilation bundles, and cgo godefs are built with Bazel 
 
 Put each assertion in the cheapest test category that still catches the failure it exists for:
 a unit test, then an integration test (real components wired with fx, a local fakeintake),
-and E2E only when the installed Agent or its real environment is part of the behavior.
-A kernel-specific failure is an integration test run on the kernel matrix, and an assertion that
-needs only the built binaries on one machine stays E2E until binary tests have an agreed home.
+then a binary test (built binaries running locally under `rules_itest` with a local fakeintake),
+and E2E only when the installed Agent or its real environment is part of the behavior (or
+temporarily during binary-test rollout when the harness does not yet support the required binaries, platform, build flavor, or runtime capabilities; see
+`doc/guidelines/testing/test-categories.md#rollout`).
+A kernel-specific failure is an integration test run on the kernel matrix.
 The criteria are in `doc/guidelines/testing/test-categories.md`: read it before choosing where a
 test goes. To choose the level and write the test, use the `/write-test` skill.
 
 ### Unit Tests
 Go tests run via `dda inv test --targets=<package>` (see the `dda inv` table above) or `bazel test //pkg/... //comp/...`; Python checks use pytest.
 Both go through Bazel, so a new package has no test target until `bazel run //:gazelle -- <dir>` generates its `BUILD.bazel`.
-Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:run-gazelle` CI job fails.
+Run the same command after adding, removing, or renaming a `.go` file (tests included) or changing imports in an existing package, and commit the `BUILD.bazel` diff with it; otherwise the `bazel:lint` CI job fails.
 After adding a package or changing imports or build constraints, also run `dda inv go.write-tag-manifest` and commit the generated `bazel/go_tags/closure_tags.bzl` diff. A stale manifest can drop required build tags and cause duplicate-package linker errors; see `bazel/AGENTS.md` for details.
 
 ### System-probe and eBPF Tests
@@ -156,6 +158,10 @@ Kernel code needs a Linux kernel to test, and results hold only for the build mo
 - Use `/write-e2e` skill or read those docs directly to write new E2E tests
 - Run locally: `dda inv new-e2e-tests.run --targets=./tests/<area>/...`, or use the `/run-e2e`
   skill, which runs the test in a `dda env dev` sandbox and triages setup failures
+- Run in CI on a PR: E2E and KMT jobs that are manual on the PR pipeline (all of them once
+  pre-merge tests are disabled) are started on the PR's existing pipeline with
+  `dda test trigger --changed` (or `--job`, `--team`, `--group`); `--json` and the exit codes are
+  meant for agents. See `doc/how-to/test/ci-trigger.md`
 
 #### When to run an E2E test locally
 
@@ -213,6 +219,10 @@ derives the keypair name from the container username; use the host instead.
 - Python: various linters via `dda inv linter.python`
 - YAML: yamllint
 - Shell: shellcheck
+- Core check config specs: `dda inv checks.spec-sync` — the `conf.yaml.default` / `conf.yaml.example`
+  files in `cmd/agent/dist/conf.d/` are rendered from `cmd/agent/dist/assets/<check>/spec.yaml` with
+  datadog-checks-dev (as in integrations-core's `ddev validate config`); regenerate with `--write`.
+  Free-form banner comments that the spec cannot express live in `conf_preamble.txt` next to the spec.
 - Bazel: when the change touches `BUILD`, `BUILD.bazel`, `*.bzl`, `MODULE.bazel`, or `*.bazelrc`,
   run `bazel run //bazel/buildifier:test`. If it fails, `bazel run //bazel/buildifier` and re-run
   the test.

@@ -477,7 +477,7 @@ func (ra *remoteAgentRegistry) scrapeAndObserve(agentFilter func(remoteagentregi
 		return telemetryScrape{identity: remoteAgentIdentity(details), parsed: parsed, ok: true}
 	}
 
-	scrapes := callAgentsForServiceFiltered(ra.ctx, ra, TelemetryServiceName, agentFilter, client, processor)
+	scrapes := callAgentsForServiceFiltered(ra.ctx, ra, TelemetryServiceName, agentFilter, ra.conf.GetDuration("remote_agent.registry.query_timeout"), client, processor)
 
 	now := time.Now()
 	scraped := make(map[string]struct{})

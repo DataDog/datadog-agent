@@ -3,13 +3,19 @@
 # Owned by: accelerator-telemetry, agent-devx
 
 .on_gpu_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/gpu/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - pkg/gpu/**/*
         - pkg/ebpf/**/*
         - pkg/util/kernel/**/*
-        - test/new-e2e/tests/gpu/**/*
         - pkg/collector/corechecks/gpu/**/*
         - comp/core/workloadmeta/collectors/internal/nvml/**/*
         - comp/core/autodiscovery/listeners/staticconfig.go
@@ -38,8 +44,12 @@ new-e2e-gpu:
 
 # GPU suites on CPU-only kind clusters, with GPUs simulated by Mokka (no CUDA/eBPF).
 # TODO: run them automatically once the CI has validated them. The charts are pulled by Pulumi on the
-# CI runner, through the egress gateway: ghcr.io is allowed, registry.k8s.io (Kueue chart) needs
-# ddoghq/dd-source#197311. E2E_GPU_CHART_MIRROR can point to a registry that mirrors them instead.
+# CI runner, through the egress gateway: ghcr.io (Mokka and KAI charts) is allowed for the
+# datadog-agent CI (ddoghq/dd-source#189252, #191879). registry.k8s.io (Kueue chart) is allowed
+# (ddoghq/dd-source#197311) but redirects the chart download to us-east4-docker.pkg.dev, which the
+# gateway still blocks, so TestGPUMokkaKueueSuite is left out of the matrix: add it back
+# (EXTRA_PARAMS: "--run TestGPUMokkaKueueSuite") once that host is allowed, or once
+# E2E_GPU_CHART_MIRROR points the job to a registry that mirrors registry.k8s.io.
 # The GPU Operator chart comes from nvidia.github.io, like in the TestGPUK8sSuiteUbuntu2204 suite.
 new-e2e-gpu-mokka:
   extends: .new_e2e_template_needs_container_deploy_linux

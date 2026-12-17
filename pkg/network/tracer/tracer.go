@@ -114,6 +114,8 @@ type Tracer struct {
 
 	// set while the connection tracer shares the eBPF conntracker's map
 	closedNATTranslations *deferredTranslationDeletes
+
+	evictedHandshakes *evictedHandshakes
 }
 
 // NewTracer creates a Tracer
@@ -173,6 +175,10 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		}
 	}()
 
+	if tr.evictedHandshakes, err = newEvictedHandshakesForConfig(cfg); err != nil {
+		return nil, fmt.Errorf("error creating the evicted handshakes set: %w", err)
+	}
+
 	// the conntracker comes first so the connection tracer can share the eBPF conntracker's map
 	tr.conntracker, err = newConntracker(cfg, telemetryComponent)
 	if err != nil {
@@ -195,6 +201,9 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		tr.closedNATTranslations = newDeferredTranslationDeletes(int(cfg.MaxTrackedConnections))
 	}
 	telemetryComponent.RegisterCollector(tr.ebpfTracer)
+	if tr.evictedHandshakes != nil {
+		tr.evictedHandshakes.tcpStats = newTCPStatsLookup(tr.ebpfTracer)
+	}
 
 	if cfg.EnableGatewayLookup {
 		tr.gwLookup = network.NewGatewayLookup(cfg.GetRootNetNs, cfg.MaxTrackedConnections, telemetryComponent)
@@ -209,13 +218,16 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 	// Set up the connection_protocol map cleaner if protocol classification is enabled
 	if cfg.ProtocolClassificationEnabled || usmconfig.IsUSMSupportedAndEnabled(cfg) {
 		connectionProtocolMap, err := tr.ebpfTracer.GetMap(probes.ConnectionProtocolMap)
-		if err == nil {
+		switch {
+		case err != nil:
+			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
+		case connectionProtocolMap == nil:
+			// the eBPF-less tracer classifies connections without eBPF maps
+		default:
 			tr.connectionProtocolMapCleaner, err = setupConnectionProtocolMapCleaner(connectionProtocolMap, probes.ConnectionProtocolMap)
 			if err != nil {
 				log.Warnf("could not set up connection protocol map cleaner: %s", err)
 			}
-		} else {
-			log.Warnf("couldn't get %q map, will not be able to expire connection protocol data: %s", probes.ConnectionProtocolMap, err)
 		}
 	}
 
@@ -338,18 +350,54 @@ func sharedConntrackNATMap(cfg *config.Config, c netlink.Conntracker, classifica
 	return ebpfCtk.ctMap.Map()
 }
 
+// Results of the eBPF conntracker init, used as the result tag of its
+// init_total counter.
+const (
+	// conntrackerInitResultOK is used when the eBPF conntracker initialized
+	conntrackerInitResultOK = "ok"
+	// conntrackerInitResultTimeoutEbpf is used when the eBPF conntracker's
+	// initial conntrack dump timed out and the netlink conntracker was used
+	conntrackerInitResultTimeoutEbpf = "timeout-ebpf"
+	// conntrackerInitResultFallbackNetlink is used when the eBPF conntracker
+	// failed to initialize for another reason and the netlink conntracker was
+	// used
+	conntrackerInitResultFallbackNetlink = "fallback-netlink"
+	// conntrackerInitResultFatal is used when no conntracker could be
+	// initialized, so the tracer either runs without conntrack or fails to start
+	conntrackerInitResultFatal = "fatal"
+)
+
 func newConntracker(cfg *config.Config, telemetryComponent telemetryComponent.Component) (netlink.Conntracker, error) {
 	if !cfg.EnableConntrack {
 		return netlink.NewNoOpConntracker(), nil
 	}
+
+	// report the init outcome once, on return, covering the whole init: the
+	// eBPF conntracker's own failures (before and during its initial dump) and
+	// the netlink fallback's. Only counted when the eBPF conntracker was
+	// actually attempted: not when it's disabled by config or in eBPF-less
+	// mode, where the netlink conntracker is the intended one.
+	reportInit := cfg.EnableEbpfConntracker && !cfg.EnableEbpfless
+	initOutcome := ""
+	defer func() {
+		if reportInit && initOutcome != "" {
+			conntrackerTelemetry.initTotal.Inc(initOutcome)
+		}
+	}()
 
 	var clb netlink.Conntracker
 	var c netlink.Conntracker
 	var err error
 	if !cfg.EnableEbpfless {
 		if c, err = loadEbpfConntracker(cfg, telemetryComponent); err != nil {
-			log.Warnf("error initializing ebpf conntracker: %s", err)
-			log.Info("falling back to netlink conntracker")
+			log.Warnf("error initializing ebpf conntracker: %s, falling back to netlink conntracker", err)
+			if errors.Is(err, context.DeadlineExceeded) {
+				initOutcome = conntrackerInitResultTimeoutEbpf
+			} else {
+				initOutcome = conntrackerInitResultFallbackNetlink
+			}
+		} else if c != nil {
+			initOutcome = conntrackerInitResultOK
 		}
 
 		if clb, err = newCiliumLoadBalancerConntracker(cfg); err != nil {
@@ -359,6 +407,7 @@ func newConntracker(cfg *config.Config, telemetryComponent telemetryComponent.Co
 
 	if c == nil {
 		if c, err = netlink.NewConntracker(cfg, telemetryComponent); err != nil {
+			initOutcome = conntrackerInitResultFatal
 			if errors.Is(err, netlink.ErrNotPermitted) || cfg.IgnoreConntrackInitFailure {
 				log.Warnf("could not initialize netlink conntracker: %s", err)
 			} else {
@@ -398,6 +447,7 @@ func newReverseDNS(c *config.Config, telemetrycomp telemetryComponent.Component)
 // matching failed connections to closed connections
 func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	cs.IsClosed = true
+	t.evictedHandshakes.closed(cs)
 	if t.shouldSkipConnection(cs) {
 		tracerTelemetry.skippedConns.IncWithTags(cs.Type.Tags())
 		return
@@ -664,6 +714,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 	var expired []network.ConnectionStats
 	err = t.ebpfTracer.GetConnections(activeBuffer, func(c *network.ConnectionStats) bool {
 		if t.connectionExpired(c, uint64(latestTime), cachedConntrack) {
+			t.evictedHandshakes.evicted(c)
 			expired = append(expired, *c)
 			if c.Type == network.TCP {
 				tracerTelemetry.expiredTCPConns.Inc()
@@ -692,7 +743,9 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 		// endpoint)
 		t.connVia(&activeConnections[i])
 		t.addProcessInfo(&activeConnections[i])
+		t.evictedHandshakes.mark(&activeConnections[i])
 	}
+	t.evictedHandshakes.markSharedSockets(activeConnections)
 
 	// get rid of stale process entries in the cache
 	t.processCache.Trim()
@@ -707,6 +760,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 
 	// Remove expired entries
 	t.removeEntries(expired)
+	t.evictedHandshakes.prune()
 	t.deleteClosedNATTranslations(activeConnections)
 
 	// check for expired clients in the state

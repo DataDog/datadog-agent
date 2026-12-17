@@ -1,0 +1,11 @@
+load("//bazel/rules/go_shim:defs.bzl", "go_shim")
+
+go_shim(
+    name = "fakeintakectl",
+    tool = "//test/fakeintake/cmd/client",
+)
+
+go_shim(
+    name = "fakeintake",
+    tool = "//test/fakeintake/cmd/server",
+)

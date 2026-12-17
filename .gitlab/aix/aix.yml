@@ -55,6 +55,7 @@ package_aix-ppc64:
       AIX_SHELL_FLAGS="-eux"
       set "\$AIX_SHELL_FLAGS"
       cd $AIX_AGENT_SRC
+      python3.12 packaging/aix/tests/test_xcoff_imports.py -v
       env AGENT_BUILD=1 sh $AIX_AGENT_SRC/packaging/aix/build.sh
       EOF
     # Retrieve the built .bff from the AIX host and expose it as a job artifact.

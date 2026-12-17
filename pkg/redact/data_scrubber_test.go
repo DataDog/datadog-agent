@@ -56,6 +56,32 @@ func TestKnownSafeEnvVars(t *testing.T) {
 	assert.True(t, scrubber.ContainsSensitiveWord("AUTH_TOKEN_FILE_PATH"))
 }
 
+func TestIsSensitiveEnvVarName(t *testing.T) {
+	scrubber := NewDefaultDataScrubber()
+	for _, name := range []string{
+		"DB_PASSWORD",
+		"AWS_SECRET_ACCESS_KEY",
+		"AWS_ACCESS_KEY_ID",
+		"AWS_SESSION_TOKEN",
+		"GITHUB_TOKEN",
+		"GH_TOKEN",
+		"NPM_TOKEN",
+		"TOKEN",
+		"SSH_PRIVATE_KEY",
+		"GPG_PRIVATE_KEY",
+	} {
+		assert.True(t, scrubber.IsSensitiveEnvVarName(name), name)
+	}
+	for _, name := range []string{
+		"APP_VERSION",
+		"MAX_TOKENS",
+		"PIP_INDEX_URL",
+		"DD_AUTH_TOKEN_FILE_PATH",
+	} {
+		assert.False(t, scrubber.IsSensitiveEnvVarName(name), name)
+	}
+}
+
 func TestMatchSimpleCommandScrubRegex(t *testing.T) {
 	cases := setupCmdlinesWithWildCards()
 	customSensitiveWords := []string{"passwd"}

@@ -25,7 +25,6 @@ func NewPersistentVolumeClaimHandlers(tagger tagger.Component) *PersistentVolume
 		Extract: k8sTransformers.ExtractPersistentVolumeClaim,
 		Tags:    func(m *model.PersistentVolumeClaim) *[]string { return &m.Tags },
 		YAML:    func(m *model.PersistentVolumeClaim) *[]byte { return &m.Yaml },
-		Entity:  common.MetadataEntity[*corev1.PersistentVolumeClaim],
 		Message: func(h common.MessageHeader, models []*model.PersistentVolumeClaim) model.MessageBody {
 			return &model.CollectorPersistentVolumeClaim{
 				ClusterName:            h.ClusterName,

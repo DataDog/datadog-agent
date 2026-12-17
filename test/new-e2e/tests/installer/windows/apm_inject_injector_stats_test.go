@@ -21,7 +21,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/testutil/flake"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	winawshost "github.com/DataDog/datadog-agent/test/e2e-framework/testing/provisioners/aws/host/windows"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/consts"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 	windowsAgent "github.com/DataDog/datadog-agent/test/new-e2e/tests/windows/common/agent"
 )
 
@@ -59,8 +59,8 @@ func TestInjectorStats(t *testing.T) {
 }
 
 func (s *testInjectorStats) AfterTest(suiteName, testName string) {
-	s.Installer().Purge()
 	s.baseAPMInjectSuite.AfterTest(suiteName, testName)
+	s.Installer().Purge()
 }
 
 // TestQueryStatsViaSystemProbe tests querying injector stats through system-probe HTTP endpoint
@@ -223,7 +223,7 @@ func (s *testInjectorStats) TestDefaultSkipListCounter() {
 	s.installCurrentAgentVersionWithAPMInject(
 		WithExtraEnvVars(map[string]string{
 			"DD_APM_INSTRUMENTATION_ENABLED":                      "host",
-			"DD_INSTALLER_REGISTRY_URL":                           consts.StableS3OCIRegistry,
+			"DD_INSTALLER_REGISTRY_URL":                           packages.StableRegistry,
 			"DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_APM_INJECT": ddInjectorV3CountersTestVersion,
 			"DD_APM_INSTRUMENTATION_LIBRARIES":                    "dotnet:3",
 		}),

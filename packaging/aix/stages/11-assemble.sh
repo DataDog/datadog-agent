@@ -7,11 +7,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/../lib/env.sh"
 
 STAGE_NAME="11-assemble"
-LOG="$BUILD_DIR/logs/$STAGE_NAME.log"
-
-# Redirect all output to log file (follow with: tail -f "$LOG")
-mkdir -p "$BUILD_DIR/logs"
-exec > "$LOG" 2>&1
 
 log "=== Stage: $STAGE_NAME ==="
 
@@ -46,6 +41,16 @@ if [ ! -f "$AGENT_BIN" ]; then
     exit 1
 fi
 log "Pre-flight: agent binary found at $AGENT_BIN"
+
+# ─── Step 1b: Check load-time dependencies of shipped libraries ───────────────
+#
+# Every library and Python extension must load on a host with only base AIX
+# plus the package: no import by stored path (e.g. /opt/freeware/lib, which
+# bypasses LIBPATH), and no import of a library the package does not ship.
+
+log "Checking XCOFF imports of shipped libraries"
+sh "$SCRIPT_DIR/../lib/check-xcoff-imports.sh" "$STAGING/opt/datadog-agent" \
+    "$EMBEDDED_DESTDIR" "$STAGING/opt/datadog-agent/rtloader"
 
 # ─── Step 2: Copy main config example ─────────────────────────────────────────
 #

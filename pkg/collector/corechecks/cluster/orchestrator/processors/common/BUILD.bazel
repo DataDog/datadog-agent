@@ -11,8 +11,10 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/tagger/common",
         "//comp/core/tagger/def",
         "//comp/core/tagger/types",
+        "//comp/core/tagger/utils",
         "//comp/core/workloadmeta/collectors/util",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
@@ -42,7 +44,6 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//comp/core/tagger/types",
-        "//comp/core/workloadmeta/collectors/util",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/processorstest",
         "//pkg/orchestrator/config",
@@ -52,7 +53,6 @@ dd_agent_go_test(
         "@com_github_stretchr_testify//require",
         "@io_k8s_api//apps/v1:apps",
         "@io_k8s_api//core/v1:core",
-        "@io_k8s_api//rbac/v1:rbac",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:meta",
         "@io_k8s_apimachinery//pkg/apis/meta/v1/unstructured",
         "@io_k8s_apimachinery//pkg/types",

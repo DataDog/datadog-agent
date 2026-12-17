@@ -1374,6 +1374,12 @@ func (api *BenchAPI) handleScoresReplay(w http.ResponseWriter, r *http.Request) 
 		api.writeError(w, http.StatusBadRequest, "invalid config: "+err.Error())
 		return
 	}
+	if req.ScoringAlgorithm == "" {
+		req.ScoringAlgorithm = defaults.ScoringAlgorithm
+	} else if !observerimpl.ValidScoringAlgorithm(req.ScoringAlgorithm) {
+		api.writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid scoring_algorithm: %q", req.ScoringAlgorithm))
+		return
+	}
 	// Replay always keeps all buckets so the UI can render the full time range.
 	// math.MaxInt64 signals "unlimited" to the trim logic (which defaults to WindowSecs when 0).
 	req.AnomalyScorerConfig.MaxBuckets = math.MaxInt64

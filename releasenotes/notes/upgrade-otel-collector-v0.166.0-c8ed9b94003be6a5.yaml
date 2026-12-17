@@ -1,0 +1,12 @@
+---
+enhancements:
+  - |
+    Upgrade OpenTelemetry Collector dependencies from v0.165.0 to v0.166.0
+    (contrib v0.165.1 to v0.166.0, k8sattributesprocessor v1.4.1 to v1.5.0).
+
+    See the full upstream changelogs:
+
+    - collector-contrib
+      `v0.166.0 <https://github.com/open-telemetry/opentelemetry-collector-contrib/releases/tag/v0.166.0>`__
+    - collector core
+      `v0.166.0 <https://github.com/open-telemetry/opentelemetry-collector/releases/tag/v0.166.0>`__

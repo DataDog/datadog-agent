@@ -24,7 +24,6 @@ func NewLimitRangeHandlers(tagger tagger.Component) *LimitRangeHandlers {
 	return common.NewModelHandlers(tagger, common.ModelSpec[*corev1.LimitRange, *model.LimitRange]{
 		Extract: k8sTransformers.ExtractLimitRange,
 		Tags:    func(m *model.LimitRange) *[]string { return &m.Tags },
-		Entity:  common.MetadataEntity[*corev1.LimitRange],
 		Message: func(h common.MessageHeader, models []*model.LimitRange) model.MessageBody {
 			return &model.CollectorLimitRange{
 				ClusterName:  h.ClusterName,

@@ -1,23 +1,50 @@
+## All options defined here are available to all instances.
+#
 init_config:
 
-  ## @param device_exclude_re - string - optional
-  ## By default, stats for all block devices (listed in /proc/diskstats on Linux)
-  ## are collected. You might want to ignore sub-devices and transient devices
-  ## for more accurate accounting, by providing a regex pattern acting as an
-  ## exclusion list.
-  ##
-  ## This example regexp excludes LVM logical volumes: "^dm-[0-9]+"
-  #
-  # device_exclude_re: <REGEX>
+    ## @param device_exclude_re - string - optional
+    ## By default, stats for all block devices (listed in /proc/diskstats on Linux)
+    ## are collected. You might want to ignore sub-devices and transient devices
+    ## for more accurate accounting, by providing a Go regular expression pattern
+    ## acting as an exclusion list.
+    ##
+    ## This example regexp excludes LVM logical volumes: "^dm-[0-9]+"
+    #
+    # device_exclude_re: ^dm-[0-9]+
 
-  ## @param lowercase_device_tag - boolean - optional - default: false
-  ## Windows only. By default, on Windows, the value of the `device` tag sent by
-  ## the io check can have uppercase characters (example: `device:C:`), which is
-  ## inconsistent with the `device` tag sent by the `disk` check.
-  ##
-  ## Set this to `true` to send a lowercased `device` tag value.
-  #
-  # lowercase_device_tag: false
+    ## @param lowercase_device_tag - boolean - optional - default: false
+    ## Windows only. By default, on Windows, the value of the `device` tag sent by
+    ## the io check can have uppercase characters (example: `device:C:`), which is
+    ## inconsistent with the `device` tag sent by the `disk` check.
+    ##
+    ## Set this to `true` to send a lowercased `device` tag value.
+    ## This option has no effect on non-Windows platforms.
+    #
+    # lowercase_device_tag: false
 
+## Every instance is scheduled independently of the others.
+#
 instances:
-- {}
+
+  -
+    ## @param tags - list of strings - optional
+    ## A list of tags to attach to every metric, event, and service check emitted by this instance.
+    ##
+    ## Learn more about tagging at https://docs.datadoghq.com/tagging/
+    #
+    # tags:
+    #   - <KEY_1>:<VALUE_1>
+    #   - <KEY_2>:<VALUE_2>
+
+    ## @param min_collection_interval - number - optional - default: 15
+    ## This changes the collection interval of the check. For more information, see:
+    ## https://docs.datadoghq.com/developers/write_agent_check/#collection-interval
+    #
+    # min_collection_interval: 15
+
+    ## @param empty_default_hostname - boolean - optional - default: false
+    ## This forces the check to send metrics with no hostname.
+    ##
+    ## This is useful for cluster-level checks.
+    #
+    # empty_default_hostname: false
