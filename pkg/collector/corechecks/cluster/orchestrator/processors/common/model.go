@@ -14,7 +14,6 @@ import (
 	tagger "github.com/DataDog/datadog-agent/comp/core/tagger/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 )
 
 // ModelSpec describes how to build the structured metadata of a typed resource.
@@ -25,8 +24,6 @@ type ModelSpec[P TypedObject[P], M any] struct {
 	Tags func(m M) *[]string
 	// YAML returns the YAML field of a model. Nil when the model does not carry the YAML.
 	YAML func(m M) *[]byte
-	// Scrub redacts the resource before marshalling when scrubbing is enabled. Nil scrubs nothing.
-	Scrub func(resource P, scrubber *redact.DataScrubber)
 	// Message builds the payload of a group of models.
 	Message func(header MessageHeader, models []M) model.MessageBody
 }
@@ -86,13 +83,10 @@ func (h *ModelHandlers[P, M]) GetMetadataTags(_ processors.ProcessorContext, res
 	return *h.spec.Tags(m)
 }
 
-// ScrubBeforeMarshalling redacts the resource before it is marshalled when scrubbing is enabled.
+// ScrubBeforeMarshalling redacts the spec of the resource before it is marshalled when scrubbing is enabled.
 func (h *ModelHandlers[P, M]) ScrubBeforeMarshalling(ctx processors.ProcessorContext, resource interface{}) {
-	if h.spec.Scrub == nil {
-		return
-	}
-	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
-		h.spec.Scrub(resource.(P), pctx.Cfg.Scrubber)
+	if pctx, ok := ctx.(*processors.K8sProcessorContext); ok && pctx.Cfg.IsScrubbingEnabled {
+		RedactSpec(resource, pctx.Cfg.Scrubber)
 	}
 }
 

@@ -15,7 +15,6 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/common"
-	"github.com/DataDog/datadog-agent/pkg/redact"
 )
 
 // CRHandlers implements the Handlers interface for Kubernetes custom resources and generic resources.
@@ -53,17 +52,11 @@ func (cr *CRHandlers) BuildMessageBody(ctx processors.ProcessorContext, resource
 
 //nolint:revive // TODO(CAPP) Fix revive linter
 func (cr *CRHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, resourceManifests []interface{}, groupSize int) model.MessageBody {
-	pctx := ctx.(*processors.K8sProcessorContext)
-	cm := common.ExtractModelManifests(ctx, resourceManifests, groupSize)
 	if cr.IsGenericResource {
-		return cm
+		return common.ExtractModelManifests(ctx, resourceManifests, groupSize)
 	}
-
-	return &model.CollectorManifestCR{
-		Manifest: cm,
-		// CRs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
-		Tags: pctx.Cfg.ExtraTags,
-	}
+	// CRs are manifests, CollectorTags should be added to the inner Manifests, not the outer (embedded) CollectorManifests
+	return common.ExtractCRManifests(ctx, resourceManifests, groupSize)
 }
 
 // ExtractResource returns the resource itself for manifest tag extraction.
@@ -97,6 +90,6 @@ func (cr *CRHandlers) GetMetadataTags(ctx processors.ProcessorContext, resourceM
 func (cr *CRHandlers) ScrubBeforeExtraction(ctx processors.ProcessorContext, resource interface{}) {
 	cr.TypedHandlers.ScrubBeforeExtraction(ctx, resource)
 	if pctx := ctx.(*processors.K8sProcessorContext); pctx.Cfg.IsScrubbingEnabled {
-		redact.ScrubCRManifest(resource.(*unstructured.Unstructured), pctx.Cfg.Scrubber)
+		common.RedactSpec(resource, pctx.Cfg.Scrubber)
 	}
 }
