@@ -7,17 +7,18 @@ features:
     classical group. The groups are read from the supported_groups extension of the ClientHello,
     and at most four are reported per connection. A malformed group list (an odd length, or a
     list length that doesn't match the extension) is skipped, and the rest of the ClientHello is
-    still reported, but a supported_groups extension whose length runs past the end of the
-    extensions makes the whole ClientHello malformed. Only the first 16 entries of the list are
-    read. With the eBPF tracer on Linux, a supported_groups list is not reported when a TCP segment boundary falls
-    between the start of its length field and the end of its first 16 entries.
-    QUIC connections and Windows do not report them yet.
+    still reported. With the eBPF tracer on Linux and on macOS, a supported_groups extension
+    whose length runs past the end of the extensions makes the whole ClientHello malformed. Only
+    the first 16 entries of the list are read. With the eBPF tracer on Linux, a supported_groups
+    list is not reported when a TCP segment boundary falls between the start of its length field
+    and the end of its first 16 entries. QUIC connections and Windows do not report them yet.
 other:
   - |
-    On Linux and macOS, Cloud Network Monitoring no longer reports the offered TLS versions of a
-    ClientHello with a malformed extension after supported_versions, such as one whose length
-    runs past the end of the extensions, like other malformed hellos, when the malformed
-    extension is in the same packet as supported_versions. A malformed extension in a later
-    packet, or with the eBPF tracer on Linux past the extensions the parser walks, still leaves the versions reported.
-    With the eBPF tracer on Linux, a ClientHello whose supported_versions list is shorter than its extension is now
-    treated as malformed and reports no offered versions, as on macOS.
+    With the eBPF tracer on Linux and on macOS, Cloud Network Monitoring no longer reports the
+    offered TLS versions of a ClientHello with a malformed extension after supported_versions,
+    such as one whose length runs past the end of the extensions, like other malformed hellos,
+    when the malformed extension is in the same packet as supported_versions. A malformed
+    extension in a later packet, or with the eBPF tracer past the extensions the parser walks,
+    still leaves the versions reported. With the eBPF tracer, a ClientHello whose
+    supported_versions list is shorter than its extension is now treated as malformed and
+    reports no offered versions, as on macOS.
