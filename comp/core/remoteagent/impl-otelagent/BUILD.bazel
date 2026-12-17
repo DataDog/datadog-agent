@@ -1,0 +1,34 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
+
+go_library(
+    name = "impl-otelagent",
+    srcs = ["remoteagent.go"],
+    importpath = "github.com/DataDog/datadog-agent/comp/core/remoteagent/impl-otelagent",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/ipc/def",
+        "//comp/core/log/def",
+        "//comp/core/remoteagent/def",
+        "//comp/core/remoteagent/helper",
+        "//comp/core/telemetry/def",
+        "//comp/def",
+        "//pkg/proto/pbgo/core",
+        "//pkg/util/flavor",
+    ],
+)
+
+dd_agent_go_test(
+    name = "impl-otelagent_test",
+    srcs = ["remoteagent_test.go"],
+    embed = [":impl-otelagent"],
+    deps = [
+        "//comp/core/config",
+        "//comp/core/ipc/mock",
+        "//comp/core/log/mock",
+        "//comp/core/telemetry/mock",
+        "//comp/def",
+        "@com_github_stretchr_testify//require",
+    ],
+)
