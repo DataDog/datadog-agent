@@ -1934,6 +1934,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			}),
 			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
+			unchanged: &helloTruncatedCounter,
 			continued: true,
 		},
 		{
@@ -1950,6 +1951,7 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			}),
 			validate:  expectOffered(nil, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
+			unchanged: &helloTruncatedCounter,
 			continued: true,
 		},
 		{
@@ -2005,6 +2007,20 @@ func (s *TracerSuite) TestTLSClientOfferedGroups() {
 			}),
 			validate:  expectOffered(nil, 0, true, noTLS12),
 			outcome:   &helloParsedCounter,
+			continued: true,
+		},
+		{
+			// supported_groups opens the second segment of a walk for supported_groups only, and the boundary after it
+			// splits the header of the last extension: the groups end the walk, and the hello counts as parsed.
+			name: "Groups-Only-Walk-Finds-Groups-Before-Split-Extension",
+			run: rawSegments(clientHelloWithEncodedExtensions(supportedVersions13, tlsExtension(tlsExtPadding, make([]byte, 8)), supportedGroups(x25519MLKEM768, x25519), tlsExtension(tlsExtPadding, make([]byte, 64))), func(record []byte) []int {
+				groups, _ := findHelloExtension(record, tlsHandshakeClientHello, tlsExtSupportedGroups)
+				padding := groups + 4 + 2 + 2*2
+				return []int{groups, padding + 2}
+			}),
+			validate:  expectOffered([]uint16{x25519MLKEM768}, 0, true, noTLS12),
+			outcome:   &helloParsedCounter,
+			unchanged: &helloTruncatedCounter,
 			continued: true,
 		},
 	}
