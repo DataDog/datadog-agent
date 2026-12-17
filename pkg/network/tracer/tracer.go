@@ -72,12 +72,14 @@ var tracerTelemetry = struct {
 	closedConns          *telemetryComponent.StatCounterWrapper
 	connStatsMapSize     telemetryComponent.Gauge
 	payloadSizePerClient telemetryComponent.Gauge
+	lateProcessMatches   telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "skipped_conns", []string{"ip_proto"}, "Counter measuring skipped connections"),
 	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "expired_tcp_conns", []string{}, "Counter measuring expired TCP connections"),
 	telemetryComponent.NewStatCounterWrapper(telemetryimpl.GetCompatComponent(), tracerModuleName, "closed_conns", []string{"ip_proto"}, "Counter measuring closed TCP connections"),
 	telemetryimpl.GetCompatComponent().NewGauge(tracerModuleName, "conn_stats_map_size", []string{}, "Gauge measuring the size of the active connections map"),
 	telemetryimpl.GetCompatComponent().NewGauge(tracerModuleName, "payload_conn_count", []string{"client_id", "ip_proto"}, "Gauge measuring the number of connections in the system-probe payload"),
+	telemetryimpl.GetCompatComponent().NewCounter(tracerModuleName, "late_process_matches", []string{"ip_proto"}, "Counter measuring closed connections matched to a process only at check time"),
 }
 
 // Tracer implements the functionality of the network tracer
@@ -456,9 +458,10 @@ func (t *Tracer) storeClosedConnection(cs *network.ConnectionStats) {
 	t.state.StoreClosedConnection(cs)
 }
 
-func (t *Tracer) addProcessInfo(c *network.ConnectionStats) {
+// addProcessInfo sets the connection's container ID and process tags, reporting whether it set a container ID.
+func (t *Tracer) addProcessInfo(c *network.ConnectionStats) bool {
 	if t.processCache == nil {
-		return
+		return false
 	}
 
 	c.ContainerID.Source, c.ContainerID.Dest = nil, nil
@@ -467,7 +470,7 @@ func (t *Tracer) addProcessInfo(c *network.ConnectionStats) {
 	ts := t.timeResolver.ResolveMonotonicTimestamp(c.LastUpdateEpoch)
 	p, ok := t.processCache.Get(c.Pid, ts.UnixNano())
 	if !ok {
-		return
+		return false
 	}
 
 	if log.ShouldLog(log.TraceLvl) {
@@ -491,6 +494,7 @@ func (t *Tracer) addProcessInfo(c *network.ConnectionStats) {
 			c.Tags = nil
 		}
 	}
+	return c.ContainerID.Source != nil
 }
 
 // EnableNetNSContainerAttribution attributes sockets that an allowlisted proxy creates inside another
@@ -593,6 +597,11 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 	var udpConns, tcpConns int
 	for i := range delta.Conns {
 		conn := &delta.Conns[i]
+		// A closed connection is looked up in the process cache when it closes. A short-lived process can
+		// close a socket before its exec event reaches the cache, so look it up again now.
+		if conn.IsClosed && conn.ContainerID.Source == nil && t.addProcessInfo(conn) {
+			tracerTelemetry.lateProcessMatches.IncWithTags(conn.Type.Tags())
+		}
 		ips[conn.Source] = struct{}{}
 		ips[conn.Dest] = struct{}{}
 		switch conn.Type {
