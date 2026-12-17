@@ -193,23 +193,30 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		return m, recorder
 	}
 
-	t.Run("counts enabled and disabled profiles per image", func(t *testing.T) {
+	t.Run("counts one workload profile per image tag", func(t *testing.T) {
 		m, recorder := newManager()
 		enabled := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}))
+		enabled.EnsureVersion("7.2", nil, 10)
+		enabled.EnsureVersion("7.4", nil, 10)
 		disabled := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}))
+		disabled.EnsureVersion("1.0", nil, 10)
 		disabled.Disable()
+		// a security profile without any version holds no workload profile
+		empty := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "gcr.io/org/empty", Tag: "*"}))
 		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}] = enabled
 		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}] = disabled
+		m.profiles[cgroupModel.WorkloadSelector{Image: "gcr.io/org/empty", Tag: "*"}] = empty
 
 		require.NoError(t, m.SendStats())
 
 		got := map[string]float64{}
-		for i, tags := range recorder.tags[metrics.MetricSecurityProfileProfiles] {
-			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
+		for i, tags := range recorder.tags[metrics.MetricWorkloadProfileProfiles] {
+			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricWorkloadProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:enabled":     1,
-			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:disabled": 1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:7.2,status:enabled":     1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:7.4,status:enabled":     1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:1.0,status:disabled": 1,
 		}, got, "the short image tag is left off when the profile has not learned it")
 	})
 
@@ -247,17 +254,19 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 
 		// a profile that never saw a short_image tag has none
 		orphanSelector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/worker", Tag: "*"}
-		m.profiles[orphanSelector] = profile.New(profile.WithWorkloadSelector(orphanSelector))
+		orphan := profile.New(profile.WithWorkloadSelector(orphanSelector))
+		orphan.EnsureVersion("v1", nil, 10)
+		m.profiles[orphanSelector] = orphan
 
 		require.NoError(t, m.SendStats())
 
 		got := map[string]float64{}
-		for i, tags := range recorder.tags[metrics.MetricSecurityProfileProfiles] {
-			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricSecurityProfileProfiles][i]
+		for i, tags := range recorder.tags[metrics.MetricWorkloadProfileProfiles] {
+			got[strings.Join(tags, ",")] = recorder.values[metrics.MetricWorkloadProfileProfiles][i]
 		}
 		assert.Equal(t, map[string]float64{
-			"profile_image_name:gcr.io/org/app,profile_image_tag:*,status:disabled,profile_short_image:app": 1,
-			"profile_image_name:gcr.io/org/worker,profile_image_tag:*,status:enabled":                       1,
+			"profile_image_name:gcr.io/org/app,profile_image_tag:v1,status:disabled,profile_short_image:app": 1,
+			"profile_image_name:gcr.io/org/worker,profile_image_tag:v1,status:enabled":                       1,
 		}, got)
 
 		gotSize := map[string]struct{}{}
@@ -290,13 +299,15 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		}}, recorder.tags[metrics.MetricSecurityProfileV2ProfileSize])
 	})
 
-	t.Run("reports zero when no profile is tracked", func(t *testing.T) {
+	t.Run("reports zero when no workload profile is tracked", func(t *testing.T) {
 		m, recorder := newManager()
+		// a tracked security profile without any version still counts as zero workload profile
+		m.profiles[testSelector] = profile.New(profile.WithWorkloadSelector(testSelector))
 
 		require.NoError(t, m.SendStats())
 
-		assert.Equal(t, []float64{0}, recorder.values[metrics.MetricSecurityProfileProfiles])
-		assert.Equal(t, [][]string{{}}, recorder.tags[metrics.MetricSecurityProfileProfiles])
+		assert.Equal(t, []float64{0}, recorder.values[metrics.MetricWorkloadProfileProfiles])
+		assert.Equal(t, [][]string{{}}, recorder.tags[metrics.MetricWorkloadProfileProfiles])
 	})
 }
 
@@ -1472,6 +1483,8 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			m.statsdClient = recorder
 
 			p := profile.New(profile.WithWorkloadSelector(testSelector))
+			p.EnsureVersion("v1", nil, 10)
+			p.EnsureVersion("v2", nil, 10)
 			if tt.hasInstance {
 				p.Instances = append(p.Instances, newInstance())
 			}
@@ -1484,15 +1497,22 @@ func TestManagerV2_cleanupPendingProfiles(t *testing.T) {
 			assert.Equal(t, !tt.expectRemoved, present)
 			if tt.expectRemoved {
 				assert.NotContains(t, m.pendingProfileRemovals, testSelector)
-				// One removal, tagged with the selector and status of the removed profile (enabled: profile.New default).
-				assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
-				assert.Equal(t, [][]string{{
+				// One removal per workload profile, tagged with its image tag and the status of the removed profile
+				// (enabled: profile.New default).
+				assert.Equal(t, []float64{1, 1}, recorder.values[metrics.MetricWorkloadProfileRemoved])
+				assert.ElementsMatch(t, [][]string{{
 					"profile_image_name:" + testSelector.Image,
-					"profile_image_tag:" + testSelector.Tag,
+					"profile_image_tag:v1",
+					"reason:cleanup",
 					"status:enabled",
-				}}, recorder.tags[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+				}, {
+					"profile_image_name:" + testSelector.Image,
+					"profile_image_tag:v2",
+					"reason:cleanup",
+					"status:enabled",
+				}}, recorder.tags[metrics.MetricWorkloadProfileRemoved])
 			} else {
-				assert.Empty(t, recorder.values[metrics.MetricSecurityProfileV2CleanupProfilesRemoved])
+				assert.Empty(t, recorder.values[metrics.MetricWorkloadProfileRemoved])
 			}
 		})
 	}
@@ -2865,7 +2885,7 @@ func wpEventImageTag(event *model.Event) string {
 	return imageTag
 }
 
-func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
+func TestManagerV2_WorkloadProfileNodesEvicted(t *testing.T) {
 	// A process node holding the given image tags, last seen at the given time.
 	addNode := func(p *profile.Profile, seen time.Time, imageTags ...string) {
 		pn := &activity_tree.ProcessNode{NodeBase: activity_tree.NewNodeBase()}
@@ -2885,18 +2905,22 @@ func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
 
 		selector := cgroupModel.WorkloadSelector{Image: "gcr.io/org/app", Tag: "*"}
 		p := profile.New(profile.WithWorkloadSelector(selector))
-		// one node holding two image tags, both last seen two hours ago: two entries
+		// one node holding two image tags, both last seen two hours ago: one entry per workload profile
 		addNode(p, time.Now().Add(-2*time.Hour), "v1", "v2")
 		m.profiles[selector] = p
 
 		m.evictUnusedNodes()
 
-		assert.Equal(t, []float64{2}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
-		assert.Equal(t, [][]string{{
+		assert.Equal(t, []float64{1, 1}, recorder.values[metrics.MetricWorkloadProfileNodesEvicted])
+		assert.ElementsMatch(t, [][]string{{
 			"profile_image_name:gcr.io/org/app",
-			"profile_image_tag:*",
+			"profile_image_tag:v1",
 			"reason:timeout",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		}, {
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v2",
+			"reason:timeout",
+		}}, recorder.tags[metrics.MetricWorkloadProfileNodesEvicted])
 	})
 
 	t.Run("too_many_tags counts evicted tag entries", func(t *testing.T) {
@@ -2914,12 +2938,29 @@ func TestManagerV2_EvictionNodesEvictedPerProfile(t *testing.T) {
 
 		m.ensureVersionContext(p, selector, "v3", nil)
 
-		assert.Equal(t, []float64{1}, recorder.values[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		assert.Equal(t, []float64{1}, recorder.values[metrics.MetricWorkloadProfileNodesEvicted])
 		assert.Equal(t, [][]string{{
 			"profile_image_name:gcr.io/org/app",
-			"profile_image_tag:*",
+			"profile_image_tag:v1",
 			"reason:too_many_tags",
-		}}, recorder.tags[metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile])
+		}}, recorder.tags[metrics.MetricWorkloadProfileNodesEvicted])
+		// the workload profile of v1 leaves, the one of v3 arrives
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v1",
+			"reason:max_image_tags",
+			"status:enabled",
+		}}, recorder.tags[metrics.MetricWorkloadProfileRemoved])
+		assert.Equal(t, [][]string{{
+			"profile_image_name:gcr.io/org/app",
+			"profile_image_tag:v3",
+			"source:runtime",
+			"status:enabled",
+		}}, recorder.tags[metrics.MetricWorkloadProfileCreated])
+
+		recorder.tags = map[string][][]string{}
+		m.ensureVersionContext(p, selector, "v3", nil)
+		assert.Empty(t, recorder.tags, "a version already tracked is neither created nor evicting again")
 	})
 }
 
@@ -3017,43 +3058,51 @@ func TestManagerV2_SendStats_eventsReceivedResolution(t *testing.T) {
 	}, got)
 }
 
-// A profile the manager didn't track yet is counted once in created_profiles, with source:runtime when it starts empty
-// and source:disk when it is reloaded from the local storage. A profile already tracked isn't counted.
-func TestManagerV2_createdProfilesMetric(t *testing.T) {
+// The workload profile of an image tag is counted once in workload_profile.created when its version is created:
+// source:runtime when the first event of the image tag creates it, source:disk for each version of a security profile
+// reloaded from the local storage. A version already tracked isn't counted again.
+func TestManagerV2_createdWorkloadProfilesMetric(t *testing.T) {
 	m, _ := newInsertionTestManagerV2(t)
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
 	m.statsdClient = recorder
-	metric := metrics.MetricSecurityProfileV2CreatedProfiles
-	sourceTags := func() []string {
-		var sources []string
+	metric := metrics.MetricWorkloadProfileCreated
+	created := func() []string {
+		var got []string
 		for _, tags := range recorder.tags[metric] {
+			var imageTag, source string
 			for _, tag := range tags {
-				if strings.HasPrefix(tag, "source:") {
-					sources = append(sources, tag)
+				if v, ok := strings.CutPrefix(tag, "profile_image_tag:"); ok {
+					imageTag = v
+				}
+				if v, ok := strings.CutPrefix(tag, "source:"); ok {
+					source = v
 				}
 			}
+			assert.Contains(t, tags, "profile_image_name:"+testImageName)
+			got = append(got, imageTag+"/"+source)
 		}
-		return sources
+		return got
 	}
 
 	p, inserted, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 	require.True(t, inserted)
 	require.NotNil(t, p)
-	assert.Equal(t, []string{"source:runtime"}, sourceTags(), "a profile started empty should be counted as runtime")
-	assert.Equal(t, []float64{1}, recorder.values[metric])
-	assert.Contains(t, recorder.tags[metric][0], "profile_image_name:"+testImageName)
-	assert.Contains(t, recorder.tags[metric][0], "profile_image_tag:"+testSelector.Tag)
+	assert.Equal(t, []string{"v1/runtime"}, created(), "the first event of v1 creates its workload profile")
 
 	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "new"))
-	assert.Equal(t, []string{"source:runtime"}, sourceTags(), "a profile already tracked shouldn't be counted again")
+	assert.Equal(t, []string{"v1/runtime"}, created(), "a workload profile already tracked isn't counted again")
+
+	_, _, _ = m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v2", "known"))
+	assert.Equal(t, []string{"v1/runtime", "v2/runtime"}, created(), "a new image tag of the same image is a new workload profile")
 
 	encoded, err := p.Encode(config.Profile)
 	require.NoError(t, err)
 	require.NoError(t, m.localStorage.Persist(config.StorageRequest{Format: config.Profile}, p, encoded))
 	delete(m.profiles, testSelector)
+	recorder.tags = map[string][][]string{}
 
 	reloaded, _, _ := m.insertEventIntoProfile(newTestEventV2(model.ExecEventType, "v1", "known"))
 	require.NotNil(t, reloaded)
 	require.NotSame(t, p, reloaded)
-	assert.Equal(t, []string{"source:runtime", "source:disk"}, sourceTags(), "a profile reloaded from the local storage should be counted as disk")
+	assert.ElementsMatch(t, []string{"v1/disk", "v2/disk"}, created(), "each version reloaded from the local storage is counted as disk")
 }

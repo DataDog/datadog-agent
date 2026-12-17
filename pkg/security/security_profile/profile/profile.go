@@ -1072,20 +1072,27 @@ func (p *Profile) PrepareNewVersion(imageTag string, tags []string, maxImageTags
 	}
 	ctx.LastSeenNano = nowTimestamp
 	ctx.LastEditNano = nowTimestamp
-	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+	var evictedVersions []string
+	evictedNodes := 0
+	for version, nodes := range p.evictSurplusVersionsLocked(imageTag, maxImageTags) {
+		evictedVersions = append(evictedVersions, version)
+		evictedNodes += nodes
+	}
+	return evictedVersions, evictedNodes
 }
 
 // EnsureVersion creates the version context of the image tag if it doesn't exist yet, and adds to it the tags it
 // doesn't hold yet. It evicts the least recently seen versions to enforce maxImageTags, retaining at least one
 // version and never evicting the version being observed. Unlike PrepareNewVersion, it doesn't move the first and
-// last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen. It returns the
-// evicted versions and the number of (node, image tag) entries they held (see ActivityTree.NodeEntries).
-func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int) ([]string, int) {
+// last seen of the version: they follow the nodes seen for the version, see RecordVersionSeen. It returns whether
+// the version was created, and the evicted versions with the number of (node, image tag) entries each of them held
+// (see ActivityTree.NodeEntries).
+func (p *Profile) EnsureVersion(imageTag string, tags []string, maxImageTags int) (bool, map[string]int) {
 	p.Lock()
 	defer p.Unlock()
 
-	p.ensureVersionLocked(imageTag, tags)
-	return p.evictSurplusVersionsLocked(imageTag, maxImageTags)
+	_, created := p.ensureVersionLocked(imageTag, tags)
+	return created, p.evictSurplusVersionsLocked(imageTag, maxImageTags)
 }
 
 // ensureVersionLocked returns the version context of the image tag, created if it didn't exist yet, with the tags
@@ -1105,17 +1112,18 @@ func (p *Profile) ensureVersionLocked(imageTag string, tags []string) (*VersionC
 
 // evictSurplusVersionsLocked evicts the least recently seen versions other than the retained one, until the
 // profile holds at most maxImageTags versions. It also trims profiles loaded from disk with more versions than the
-// current limit. It returns the evicted versions and the number of (node, image tag) entries they held (see
-// ActivityTree.NodeEntries).
-func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTags int) ([]string, int) {
-	var evictedVersions []string
-	evictedNodes := 0
+// current limit. It returns the evicted versions with the number of (node, image tag) entries each of them held
+// (see ActivityTree.NodeEntries).
+func (p *Profile) evictSurplusVersionsLocked(retainedImageTag string, maxImageTags int) map[string]int {
+	var evicted map[string]int
 	for len(p.versionContexts) > max(1, maxImageTags) {
 		evictedVersion, nodes := p.evictProfileVersion(retainedImageTag)
-		evictedVersions = append(evictedVersions, evictedVersion)
-		evictedNodes += nodes
+		if evicted == nil {
+			evicted = make(map[string]int)
+		}
+		evicted[evictedVersion] = nodes
 	}
-	return evictedVersions, evictedNodes
+	return evicted
 }
 
 // RecordVersionSeen records that nodes of the version were seen at the given time: the first seen of the version
@@ -1181,9 +1189,9 @@ func (p *Profile) recordVersionSyscallsLocked(imageTag string, syscalls []model.
 }
 
 // EvictUnusedNodesLocked runs the eviction tick on the tree of the profile, and records the versions the process
-// cache kept alive as seen now. Returns the number of (node, image tag) entries evicted (see
+// cache kept alive as seen now. Returns the number of (node, image tag) entries evicted per image tag (see
 // ActivityTree.NodeEntries). Callers must hold p's lock.
-func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) int {
+func (p *Profile) EvictUnusedNodesLocked(before time.Time, filepathsInProcessCache map[activity_tree.ImageProcessKey]bool, profileImageName string) map[string]int {
 	now := time.Now()
 	_, evictedEntries, refreshed := p.ActivityTree.EvictUnusedNodesAt(before, now, filepathsInProcessCache, profileImageName)
 	for _, imageTag := range refreshed {

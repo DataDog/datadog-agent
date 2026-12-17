@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -725,31 +726,52 @@ func (m *ManagerV2) cleanupPendingProfiles() {
 
 	for i := range removed {
 		r := &removed[i]
-		r.shortImage = r.prof.ShortImage()
-		r.enabled = r.prof.IsEnabled()
-		m.sendCleanupProfileRemoved(*r)
+		shortImage, enabled := r.prof.ShortImage(), r.prof.IsEnabled()
+		// the workload profiles of every image tag leave with their security profile
+		for _, imageTag := range r.prof.GetVersions() {
+			m.sendWorkloadProfileRemoved(r.selector.Image, imageTag, shortImage, enabled, removalReasonCleanup)
+		}
 	}
 }
 
-// removedProfile is the state of a profile as it leaves m.profiles. selector and prof are
-// collected under profilesLock; shortImage and enabled are read after profilesLock is released
-// because ShortImage and IsEnabled acquire the profile's own lock.
+// removedProfile is a profile leaving m.profiles, collected under profilesLock. Its short image, status and
+// versions are read after profilesLock is released, since they take the profile's own lock.
 type removedProfile struct {
-	selector   cgroupModel.WorkloadSelector
-	prof       *profile.Profile
-	shortImage string
-	enabled    bool
+	selector cgroupModel.WorkloadSelector
+	prof     *profile.Profile
 }
 
-// sendCleanupProfileRemoved emits one cleanup.profiles_removed count from a snapshot taken outside profilesLock.
-func (m *ManagerV2) sendCleanupProfileRemoved(removed removedProfile) {
-	tags := metrics.WithProfileShortImage([]string{
-		"profile_image_name:" + removed.selector.Image,
-		"profile_image_tag:" + removed.selector.Tag,
-		profileStatusTag(removed.enabled),
-	}, removed.shortImage)
-	if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2CleanupProfilesRemoved, 1, tags, 1.0); err != nil {
-		seclog.Debugf("failed to send %s: %v", metrics.MetricSecurityProfileV2CleanupProfilesRemoved, err)
+// Reasons of the workload_profile.removed metric.
+const (
+	// removalReasonCleanup: the security profile was removed after the cleanup delay, with every workload profile.
+	removalReasonCleanup = "cleanup"
+	// removalReasonMaxImageTags: the least recently seen workload profile was removed to honor
+	// SecurityProfileMaxImageTags.
+	removalReasonMaxImageTags = "max_image_tags"
+)
+
+// workloadProfileTags returns the tags of the workload profile of an image tag: the image name of its security
+// profile, the image tag, the extra tags, and the short image when known.
+func workloadProfileTags(imageName, imageTag, shortImage string, extra ...string) []string {
+	return metrics.WithProfileShortImage(append([]string{
+		"profile_image_name:" + imageName,
+		"profile_image_tag:" + imageTag,
+	}, extra...), shortImage)
+}
+
+// sendWorkloadProfileCreated emits one workload_profile.created count for the workload profile of an image tag.
+func (m *ManagerV2) sendWorkloadProfileCreated(imageName, imageTag, shortImage string, enabled bool, source string) {
+	tags := workloadProfileTags(imageName, imageTag, shortImage, "source:"+source, profileStatusTag(enabled))
+	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileCreated, 1, tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileCreated, err)
+	}
+}
+
+// sendWorkloadProfileRemoved emits one workload_profile.removed count for the workload profile of an image tag.
+func (m *ManagerV2) sendWorkloadProfileRemoved(imageName, imageTag, shortImage string, enabled bool, reason string) {
+	tags := workloadProfileTags(imageName, imageTag, shortImage, "reason:"+reason, profileStatusTag(enabled))
+	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileRemoved, 1, tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileRemoved, err)
 	}
 }
 
@@ -895,6 +917,7 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 	}
 
 	var sent []profile.VersionRef
+	shortImage := p.ShortImage()
 	for _, dump := range dumps {
 		if err := m.remoteStorage.PersistImageTag(request, p, dump); err != nil {
 			if errors.Is(err, storage.ErrNoActivityDumpHandler) {
@@ -905,12 +928,22 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 			continue
 		}
 		m.sendPersistenceMetrics(request, dump.Data.Len())
+		m.sendWorkloadProfileDumpSent(p.GetWorkloadSelector().Image, dump.ImageTag, shortImage, request.Format)
 		if periodic {
 			p.MarkImageTagDumpSent(dump)
 		}
 		sent = append(sent, dump.Version)
 	}
 	return sent, errs
+}
+
+// sendWorkloadProfileDumpSent emits one workload_profile.dumps_sent count for the dump of an image tag that reached
+// the backend.
+func (m *ManagerV2) sendWorkloadProfileDumpSent(imageName, imageTag, shortImage string, format config.StorageFormat) {
+	tags := workloadProfileTags(imageName, imageTag, shortImage, "format:"+format.String())
+	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileDumpsSent, 1, tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileDumpsSent, err)
+	}
 }
 
 // persistProfileToStorage persists profile data to a specific storage backend
@@ -1527,8 +1560,8 @@ func (m *ManagerV2) SendStats() error {
 		return err
 	}
 
-	// V2 tracks one profile per image name, shared by all its image tags.
-	// The gauge is 1 per profile, enabled or disabled.
+	// V2 tracks one security profile per image name, shared by all its image tags: the workload profile of an image
+	// tag is a version of it. The gauge is 1 per workload profile, enabled or disabled with its security profile.
 	type trackedProfile struct {
 		selector   cgroupModel.WorkloadSelector
 		prof       *profile.Profile
@@ -1543,22 +1576,21 @@ func (m *ManagerV2) SendStats() error {
 	}
 	m.profilesLock.Unlock()
 
-	if len(tracked) == 0 {
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, 0, []string{}, 1.0); err != nil {
-			return err
-		}
-	}
-
-	// Read the short images and status outside profilesLock: both take the profile lock.
+	// Read the short images, status and versions outside profilesLock: they take the profile lock.
+	workloadProfiles := 0
 	for i := range tracked {
 		tp := &tracked[i]
 		tp.shortImage = tp.prof.ShortImage()
 		tp.enabled = tp.prof.IsEnabled()
-		if err := m.statsdClient.Gauge(metrics.MetricSecurityProfileProfiles, 1, metrics.WithProfileShortImage([]string{
-			"profile_image_name:" + tp.selector.Image,
-			"profile_image_tag:" + tp.selector.Tag,
-			profileStatusTag(tp.enabled),
-		}, tp.shortImage), 1.0); err != nil {
+		for _, imageTag := range tp.prof.GetVersions() {
+			workloadProfiles++
+			if err := m.statsdClient.Gauge(metrics.MetricWorkloadProfileProfiles, 1, workloadProfileTags(tp.selector.Image, imageTag, tp.shortImage, profileStatusTag(tp.enabled)), 1.0); err != nil {
+				return err
+			}
+		}
+	}
+	if workloadProfiles == 0 {
+		if err := m.statsdClient.Gauge(metrics.MetricWorkloadProfileProfiles, 0, []string{}, 1.0); err != nil {
 			return err
 		}
 	}
@@ -2133,12 +2165,16 @@ func (m *ManagerV2) getOrCreateProfile(selector cgroupModel.WorkloadSelector, ev
 	if err != nil {
 		return nil, err
 	}
-	// Emitted outside profilesLock: ShortImage and IsEnabled take the per-profile lock.
-	if creation.source != "" {
-		m.sendProfileCreated(selector, secprof, creation.source)
-	}
-	if creation.evictedOnLoad > 0 {
-		m.sendNodesEvicted(selector, secprof.ShortImage(), evictionReasonTimeoutAfterLoad, creation.evictedOnLoad)
+	// Emitted outside profilesLock: ShortImage, IsEnabled and GetVersions take the per-profile lock. A profile created
+	// empty has no workload profile yet: its first one is counted when the version of the event is created.
+	if creation.source == profileSourceDisk {
+		shortImage, enabled := secprof.ShortImage(), secprof.IsEnabled()
+		for _, imageTag := range secprof.GetVersions() {
+			m.sendWorkloadProfileCreated(selector.Image, imageTag, shortImage, enabled, profileSourceDisk)
+		}
+		for imageTag, nodes := range creation.evictedOnLoad {
+			m.sendNodesEvicted(selector.Image, imageTag, shortImage, evictionReasonTimeoutAfterLoad, nodes)
+		}
 	}
 	if linked {
 		m.resolveAndSaveSecurityContext(secprof, workload.GCroupCacheEntry.GetContainerID())
@@ -2157,21 +2193,9 @@ const (
 type profileCreation struct {
 	// source is profileSourceDisk or profileSourceRuntime when the profile was created, and empty when it was tracked
 	source string
-	// evictedOnLoad is the number of nodes evicted from the profile when it was reloaded from the local storage
-	evictedOnLoad int
-}
-
-// sendProfileCreated emits one created_profiles count for a profile that the manager didn't track yet
-func (m *ManagerV2) sendProfileCreated(selector cgroupModel.WorkloadSelector, secprof *profile.Profile, source string) {
-	tags := metrics.WithProfileShortImage([]string{
-		"profile_image_name:" + selector.Image,
-		"profile_image_tag:" + selector.Tag,
-		"source:" + source,
-		profileStatusTag(secprof.IsEnabled()),
-	}, secprof.ShortImage())
-	if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2CreatedProfiles, 1, tags, 1.0); err != nil {
-		seclog.Debugf("failed to send %s: %v", metrics.MetricSecurityProfileV2CreatedProfiles, err)
-	}
+	// evictedOnLoad is the number of (node, image tag) entries evicted per image tag from the profile when it was
+	// reloaded from the local storage
+	evictedOnLoad map[string]int
 }
 
 // getOrCreateProfileLocked returns the profile of selector, and how it was created when the manager didn't track it yet.
@@ -2247,7 +2271,7 @@ func (m *ManagerV2) pathPatternConfig() activity_tree.PathPatternConfig {
 // loadProfileFromStorage attempts to load a profile from local storage.
 // Returns the loaded profile and true if successful, otherwise nil and false. It also returns the number of
 // nodes evicted right after the load, when the node eviction timeout is set.
-func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, int) {
+func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector, event *model.Event) (*profile.Profile, bool, map[string]int) {
 	// Create a base profile with the required options
 	secprof := profile.New(
 		profile.WithPathsReducer(m.pathsReducer),
@@ -2264,10 +2288,10 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	ok, err := m.localStorage.Load(&selector, secprof)
 	if err != nil {
 		seclog.Warnf("couldn't load profile from local storage: %v", err)
-		return nil, false, 0
+		return nil, false, nil
 	}
 	if !ok {
-		return nil, false, 0
+		return nil, false, nil
 	}
 
 	// Profile was loaded successfully; recompute stats so SizeBytes reflects the loaded tree.
@@ -2281,7 +2305,7 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 	m.resolveAndSaveSecurityContext(secprof, event.ProcessContext.Process.ContainerContext.ContainerID)
 
 	// Apply eviction right away if configured
-	evictedOnLoad := 0
+	var evictedOnLoad map[string]int
 	if m.config.RuntimeSecurity.SecurityProfileNodeEvictionTimeout > 0 {
 		workloadID := getWorkloadIDFromEvent(event)
 		containersOnly := !m.config.RuntimeSecurity.ActivityDumpTraceSystemdCgroups
@@ -2295,8 +2319,8 @@ func (m *ManagerV2) loadProfileFromStorage(selector cgroupModel.WorkloadSelector
 		)
 		secprof.Unlock()
 		evictedOnLoad = evicted
-		if evicted > 0 {
-			seclog.Debugf("evicted %d unused nodes from loaded profile [%s]", evicted, selector.String())
+		if len(evicted) > 0 {
+			seclog.Debugf("evicted unused (node, image tag) entries from loaded profile [%s]: %v", selector.String(), evicted)
 			if purged := m.purgeOrphanedCookies(); purged > 0 {
 				seclog.Debugf("purged %d orphaned sample cookies after loading profile [%s]", purged, selector.String())
 			}
@@ -2372,12 +2396,20 @@ func (m *ManagerV2) resolveAndSaveSecurityContext(secprof *profile.Profile, id c
 // ensureVersionContext creates a version context if needed and evicts surplus versions.
 // The tags of the workload that the version context doesn't hold yet are added to it.
 func (m *ManagerV2) ensureVersionContext(secprof *profile.Profile, selector cgroupModel.WorkloadSelector, tag string, workloadTags []string) {
-	evictedVersions, evictedNodes := secprof.EnsureVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags)
-	if len(evictedVersions) > 0 {
-		m.purgeCookiesForProfile(secprof, evictedVersions...)
+	created, evicted := secprof.EnsureVersion(tag, workloadTags, m.config.RuntimeSecurity.SecurityProfileMaxImageTags)
+	if len(evicted) > 0 {
+		m.purgeCookiesForProfile(secprof, slices.Collect(maps.Keys(evicted))...)
 	}
-	if evictedNodes > 0 {
-		m.sendNodesEvicted(selector, secprof.ShortImage(), evictionReasonTooManyTags, evictedNodes)
+	if !created && len(evicted) == 0 {
+		return
+	}
+	shortImage, enabled := secprof.ShortImage(), secprof.IsEnabled()
+	if created {
+		m.sendWorkloadProfileCreated(selector.Image, tag, shortImage, enabled, profileSourceRuntime)
+	}
+	for imageTag, nodes := range evicted {
+		m.sendWorkloadProfileRemoved(selector.Image, imageTag, shortImage, enabled, removalReasonMaxImageTags)
+		m.sendNodesEvicted(selector.Image, imageTag, shortImage, evictionReasonTooManyTags, nodes)
 	}
 }
 
@@ -2452,10 +2484,9 @@ func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 
 	// prof and evicted are set while profilesLock is held, shortImage once it is released.
 	type evictedProfile struct {
-		selector   cgroupModel.WorkloadSelector
-		prof       *profile.Profile
-		evicted    int
-		shortImage string
+		selector cgroupModel.WorkloadSelector
+		prof     *profile.Profile
+		evicted  map[string]int
 	}
 	var evictedProfiles []evictedProfile
 
@@ -2473,9 +2504,11 @@ func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 		evicted := profile.EvictUnusedNodesLocked(evictionTime, filepathsInProcessCache, selector.Image)
 		profile.Unlock()
 
-		if evicted > 0 {
-			totalEvicted += evicted
-			seclog.Debugf("evicted %d (node, image tag) entries from profile [%s]", evicted, selector.String())
+		if len(evicted) > 0 {
+			for _, entries := range evicted {
+				totalEvicted += entries
+			}
+			seclog.Debugf("evicted (node, image tag) entries from profile [%s]: %v", selector.String(), evicted)
 			evictedProfiles = append(evictedProfiles, evictedProfile{selector: selector, prof: profile, evicted: evicted})
 		}
 	}
@@ -2490,14 +2523,15 @@ func (m *ManagerV2) evictUnusedNodesBefore(evictionTime time.Time) {
 	m.profilesLock.Unlock()
 
 	// Emitted outside profilesLock: ShortImage takes the per-profile lock.
-	for i := range evictedProfiles {
-		e := &evictedProfiles[i]
-		e.shortImage = e.prof.ShortImage()
-		m.sendNodesEvicted(e.selector, e.shortImage, evictionReasonTimeout, e.evicted)
+	for _, e := range evictedProfiles {
+		shortImage := e.prof.ShortImage()
+		for imageTag, entries := range e.evicted {
+			m.sendNodesEvicted(e.selector.Image, imageTag, shortImage, evictionReasonTimeout, entries)
+		}
 	}
 }
 
-// Reasons of the nodes_evicted_per_profile metric.
+// Reasons of the workload_profile.eviction.nodes_evicted metric.
 const (
 	// evictionReasonTimeout: the node was not seen since SecurityProfileNodeEvictionTimeout, in the periodic eviction.
 	evictionReasonTimeout = "timeout"
@@ -2507,16 +2541,16 @@ const (
 	evictionReasonTooManyTags = "too_many_tags"
 )
 
-// sendNodesEvicted emits the nodes evicted from one profile for the given reason. shortImage must be read
-// by the caller outside profilesLock, since ShortImage takes the per-profile lock.
-func (m *ManagerV2) sendNodesEvicted(selector cgroupModel.WorkloadSelector, shortImage string, reason string, evicted int) {
-	tags := metrics.WithProfileShortImage([]string{
-		"profile_image_name:" + selector.Image,
-		"profile_image_tag:" + selector.Tag,
-		"reason:" + reason,
-	}, shortImage)
-	if err := m.statsdClient.Count(metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile, int64(evicted), tags, 1.0); err != nil {
-		seclog.Debugf("failed to send %s: %v", metrics.MetricSecurityProfileV2EvictionNodesEvictedPerProfile, err)
+// sendNodesEvicted emits the (node, image tag) entries evicted from the workload profile of an image tag for the
+// given reason. shortImage must be read by the caller outside profilesLock, since ShortImage takes the per-profile
+// lock.
+func (m *ManagerV2) sendNodesEvicted(imageName, imageTag, shortImage, reason string, evicted int) {
+	if evicted <= 0 {
+		return
+	}
+	tags := workloadProfileTags(imageName, imageTag, shortImage, "reason:"+reason)
+	if err := m.statsdClient.Count(metrics.MetricWorkloadProfileNodesEvicted, int64(evicted), tags, 1.0); err != nil {
+		seclog.Debugf("failed to send %s: %v", metrics.MetricWorkloadProfileNodesEvicted, err)
 	}
 }
 

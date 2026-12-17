@@ -1685,7 +1685,7 @@ func TestNodeEntriesCountDNSRequestsAndSockets(t *testing.T) {
 	assert.Equal(t, 3, tree.NodeEntries(), "the process and the two requests of the DNS node")
 
 	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
-	assert.Equal(t, 1, evicted, "the AAAA request is evicted")
+	assert.Equal(t, map[string]int{"v1": 1}, evicted, "the AAAA request is evicted")
 
 	bind := &BindNode{NodeBase: NewNodeBase(), IP: "0.0.0.0", Port: 6379}
 	bind.AppendImageTagID(tree.GetImageTagID("v1"), now)
@@ -1711,5 +1711,5 @@ func TestEvictUnusedNodesCountsOnlyTheEvictedEntries(t *testing.T) {
 	tree.ProcessNodes[0].NodeBase.EvictImageTag(tree.GetImageTagID("v2"))
 
 	_, evicted, _ := tree.EvictUnusedNodesAt(now.Add(-time.Minute), now, nil, "test-image")
-	assert.Equal(t, 2, evicted, "/tmp and /tmp/old")
+	assert.Equal(t, map[string]int{"v1": 2}, evicted, "/tmp and /tmp/old, both under v1")
 }
