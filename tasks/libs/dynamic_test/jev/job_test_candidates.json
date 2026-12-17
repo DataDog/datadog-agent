@@ -1045,6 +1045,9 @@
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionMSIUpgrade$/TestUpgradePreservesDDOTExtension$\"]": [
     "TestDDOTExtensionMSIUpgrade"
   ],
+  "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionUpgradeFromSCMService$/TestUpgradeMovesDDOTUnderProcmgr$\"]": [
+    "TestDDOTExtensionUpgradeFromSCMService"
+  ],
   "new-e2e-windows-ddot-package-a7-x86_64: [--run \"TestDDOTExtensionViaInstallScript$/TestInstallAndPurgeDDOTExtension$\"]": [
     "TestDDOTExtensionViaInstallScript"
   ],
