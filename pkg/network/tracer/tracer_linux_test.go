@@ -3420,6 +3420,57 @@ func BenchmarkAddProcessInfo(b *testing.B) {
 	}
 }
 
+func (s *TracerSuite) TestClosedConnProcessInfoRetriedAtCheck() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableProcessEventMonitoring = true
+	tr := setupTracer(t, cfg)
+	require.NotNil(t, tr.processCache)
+	initTracerState(t, tr)
+
+	// a pid no real process uses, so only the entry added below can match it
+	const pid = 0x7ffffff0
+	ts, err := ddebpf.NowNanoseconds()
+	require.NoError(t, err)
+	conn := network.ConnectionStats{
+		ConnectionTuple: network.ConnectionTuple{
+			Source:    util.AddressFromString("10.250.0.1"),
+			Dest:      util.AddressFromString("10.250.0.2"),
+			Pid:       pid,
+			SPort:     40000,
+			DPort:     53,
+			Type:      network.UDP,
+			Family:    network.AFINET,
+			Direction: network.OUTGOING,
+		},
+		Monotonic:       network.StatCounters{SentBytes: 60, RecvBytes: 100, SentPackets: 1, RecvPackets: 1},
+		Cookie:          1,
+		LastUpdateEpoch: uint64(ts),
+	}
+
+	// the socket closes before the process's exec event reaches the cache
+	tr.storeClosedConnection(&conn)
+	start := tr.timeResolver.ResolveMonotonicTimestamp(uint64(ts)).Add(-time.Millisecond)
+	tr.processCache.add(&events.Process{
+		Pid:         pid,
+		ContainerID: intern.GetByString("late-container"),
+		StartTime:   start.UnixNano(),
+		Expiry:      time.Now().Add(time.Minute).Unix(),
+	})
+
+	conns, cleanup := getConnections(t, tr)
+	defer cleanup()
+	var found *network.ConnectionStats
+	for i := range conns.Conns {
+		if conns.Conns[i].Pid == pid {
+			found = &conns.Conns[i]
+		}
+	}
+	require.NotNil(t, found, "closed connection missing from the payload")
+	require.NotNil(t, found.ContainerID.Source)
+	assert.Equal(t, "late-container", found.ContainerID.Source.Get().(string))
+}
+
 func (s *TracerSuite) TestConnectionDuration() {
 	t := s.T()
 	cfg := testConfig()
