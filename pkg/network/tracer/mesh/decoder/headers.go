@@ -386,3 +386,18 @@ func findNextHTTP1Response(buf []byte) int {
 	}
 	return -1
 }
+
+// http1StatusCode parses the status code of an HTTP/1.x status line at the start of b.
+func http1StatusCode(b []byte) (int, bool) {
+	if len(b) < 12 || !bytes.HasPrefix(b, []byte("HTTP/1.")) || b[8] != ' ' {
+		return 0, false
+	}
+	code := 0
+	for _, c := range b[9:12] {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		code = code*10 + int(c-'0')
+	}
+	return code, true
+}

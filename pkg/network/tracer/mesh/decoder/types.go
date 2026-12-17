@@ -59,6 +59,12 @@ type Config struct {
 	MaxStreamBufBytes   int           // default 256 KiB
 	IdleStreamTTL       time.Duration // default 5m
 	EnableInnerL7       bool          // default true: inspect HTTP/1.1 & HTTP/2 inside Envoy HBONE DATA frames
+
+	// PairingDebug counts why fallback pairs were emitted unconfirmed and, when
+	// PairingDebugLog is set, reports each unconfirmed or corrected pair to it. The
+	// callback runs with the decoder locked, so it must not call back into it.
+	PairingDebug    bool
+	PairingDebugLog func(PairingDebugEvent)
 }
 
 func (c *Config) setDefaults() {
@@ -174,8 +180,31 @@ type Stats struct {
 	HTTP1ResponsesMatched uint64 `json:"http1_responses_matched"`
 	WaypointL4Pairs       uint64 `json:"waypoint_l4_pairs"`
 	WaypointL7Pairs       uint64 `json:"waypoint_l7_pairs"`
-	OpaqueTCPBypassed     uint64 `json:"opaque_tcp_bypassed"`
-	ActiveStreams         int    `json:"active_streams"`
-	ActiveTunnels         int    `json:"active_tunnels"`
-	PendingBindHandles    int    `json:"pending_bind_handles"`
+	// WaypointAmbiguousPicks counts fallback (tuple or fingerprint) pairs chosen among
+	// candidates from more than one distinct source.
+	WaypointAmbiguousPicks uint64 `json:"waypoint_ambiguous_picks"`
+	// Leg1ResponsesSeen counts plaintext Leg 1 response events; Leg1RequestsRetired
+	// counts the Leg 1 requests those responses retired.
+	Leg1ResponsesSeen   uint64 `json:"leg1_responses_seen"`
+	Leg1RequestsRetired uint64 `json:"leg1_requests_retired"`
+	// FallbackPairs{Confirmed,Corrected,Unconfirmed} count tuple-fallback pairs that
+	// response-path pairing confirmed, corrected, or could not check before emitting.
+	FallbackPairsConfirmed   uint64 `json:"fallback_pairs_confirmed"`
+	FallbackPairsCorrected   uint64 `json:"fallback_pairs_corrected"`
+	FallbackPairsUnconfirmed uint64 `json:"fallback_pairs_unconfirmed"`
+	// FallbackUnconfirmed* split FallbackPairsUnconfirmed by reason (only with
+	// Config.PairingDebug): no response read; read, but no write for one of its
+	// candidate requests matched or listed it; a write for a candidate matched no read; its only
+	// match was a write past responsePairWindowNs; a single write matched it and others;
+	// several ambiguous writes matched it and neither elimination nor read order settled it.
+	FallbackUnconfirmedNoRead         uint64 `json:"fallback_unconfirmed_no_read"`
+	FallbackUnconfirmedNoWrite        uint64 `json:"fallback_unconfirmed_no_write"`
+	FallbackUnconfirmedWriteNoMatch   uint64 `json:"fallback_unconfirmed_write_no_match"`
+	FallbackUnconfirmedWriteLate      uint64 `json:"fallback_unconfirmed_write_late"`
+	FallbackUnconfirmedWriteAmbiguous uint64 `json:"fallback_unconfirmed_write_ambiguous"`
+	FallbackUnconfirmedUnsettled      uint64 `json:"fallback_unconfirmed_unsettled"`
+	OpaqueTCPBypassed                 uint64 `json:"opaque_tcp_bypassed"`
+	ActiveStreams                     int    `json:"active_streams"`
+	ActiveTunnels                     int    `json:"active_tunnels"`
+	PendingBindHandles                int    `json:"pending_bind_handles"`
 }

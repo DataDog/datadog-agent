@@ -58,6 +58,9 @@ type bufferedEvent struct {
 type http1ParserState struct {
 	buf           []byte
 	bodyRemaining int64 // > 0 when skipping remaining fixed Content-Length body across chunks
+	// headNoted: the response being parsed was noted for response-path pairing when
+	// its head arrived, before its chunked body completed.
+	headNoted bool
 }
 
 type streamState struct {
@@ -67,7 +70,22 @@ type streamState struct {
 	h2         *h2Stream
 	http1      http1ParserState
 	probeBytes int // bytes seen before deciding opaque TCP
+
+	// Sidecar Leg 1 pairing state (plaintext RX streams only).
+	leg1L4Recorded bool                 // the first fingerprintable chunk was indexed
+	leg1Reqs       []leg1Request        // outstanding HTTP/1.1 requests, oldest first
+	leg1H2Reqs     map[uint32]*L7Record // outstanding HTTP/2 requests by stream ID
+	leg1RespH2     *h2Stream            // parser for Envoy's HTTP/2 responses on this connection
 }
+
+type leg1Request struct {
+	rec    *L7Record
+	readNs uint64 // timestamp of the read that carried the request
+}
+
+// maxLeg1H2Outstanding bounds leg1H2Reqs per connection; past it the map is reset and
+// the dropped entries fall back to the age bound.
+const maxLeg1H2Outstanding = 1024
 
 type tunnelState struct {
 	rec           TunnelRecord
@@ -118,6 +136,19 @@ type Decoder struct {
 	// Completed Envoy L7 attribution records (sidecar mTLS + waypoint inner-HBONE L7).
 	l7Records []L7Record
 
+	// Response-path pairing state; see response_pairing.go.
+	fallbackPairs map[*L7Record]*fallbackPair
+	// fallbackByOutID indexes fallback-paired records by outbound x-request-id, so a
+	// retry's confirmation also settles the earlier attempts.
+	fallbackByOutID map[l7IDKey][]*L7Record
+	respReads       map[pidTid][]*responseRead
+	ambWrites       map[pidTid][]*ambiguousWrite
+	unconfirmed     map[*L7Record]*emittedPair
+	debugWrites     map[pidTid][]PairingDebugWrite // pairing debug: recent downstream writes per worker
+	l7Evicted       uint64                         // records evicted from the front of l7Records since the last Drain
+	held            []heldRecord
+	nowNs           uint64 // timestamp of the event being handled
+
 	stats Stats
 }
 
@@ -125,14 +156,20 @@ type Decoder struct {
 func New(cfg Config) *Decoder {
 	cfg.setDefaults()
 	return &Decoder{
-		cfg:           cfg,
-		pending:       make(map[handleKey][]bufferedEvent),
-		streams:       make(map[streamKey]*streamState),
-		tunnels:       make(map[tunnelKey]*tunnelState),
-		http1InFlight: make(map[http1QueueKey][]*L7Record),
-		h2L7InFlight:  make(map[h2L7Key]*L7Record),
-		waypointL4:    newWaypointL4Correlator(),
-		waypointL7:    newWaypointL7Correlator(),
+		cfg:             cfg,
+		pending:         make(map[handleKey][]bufferedEvent),
+		streams:         make(map[streamKey]*streamState),
+		tunnels:         make(map[tunnelKey]*tunnelState),
+		http1InFlight:   make(map[http1QueueKey][]*L7Record),
+		h2L7InFlight:    make(map[h2L7Key]*L7Record),
+		waypointL4:      newWaypointL4Correlator(),
+		waypointL7:      newWaypointL7Correlator(),
+		fallbackPairs:   make(map[*L7Record]*fallbackPair),
+		fallbackByOutID: make(map[l7IDKey][]*L7Record),
+		respReads:       make(map[pidTid][]*responseRead),
+		ambWrites:       make(map[pidTid][]*ambiguousWrite),
+		unconfirmed:     make(map[*L7Record]*emittedPair),
+		debugWrites:     make(map[pidTid][]PairingDebugWrite),
 	}
 }
 
@@ -143,6 +180,10 @@ func (d *Decoder) HandleEvent(ev mesh.Event) {
 
 	d.stats.EventsReceived++
 	d.stats.BytesProcessed += uint64(len(ev.Payload))
+	if ev.Header.TsNs > d.nowNs {
+		d.nowNs = ev.Header.TsNs
+	}
+	d.expireHeldLocked(d.nowNs)
 
 	switch ev.Header.EventType {
 	case mesh.EventTypeBind:
@@ -186,6 +227,9 @@ func (d *Decoder) handleCloseLocked(hdr mesh.EventHeader) {
 		reason = CloseReasonCloseNotify
 	}
 
+	// The connection is gone, so requests that arrived on it cannot be forwarded.
+	d.waypointL4.retireConn(ck)
+	d.waypointL7.retireConn(ck)
 	d.closeConnTunnelsLocked(ck, hdr.TsNs, reason)
 	d.flushConnInFlightL7Locked(ck)
 
@@ -337,6 +381,10 @@ func connDstHostPort(ck mesh.ConnKey) string {
 }
 
 func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
+	if hdr.ProxyType == mesh.ProxyTypeEnvoy && (hdr.Flags&mesh.FlagPlaintextResponse) != 0 {
+		d.processEnvoyPlaintextLeg1ResponseLocked(ck, hdr, payload)
+		return
+	}
 	st := d.getOrCreateStreamLocked(ck, hdr)
 	isPlaintextLeg1 := hdr.ProxyType == mesh.ProxyTypeEnvoy && (hdr.Flags&mesh.FlagPlaintext) != 0
 
@@ -371,6 +419,7 @@ func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 				d.onOuterH2DataLocked(ck, hdr, streamID, data, endStream)
 			},
 			onRSTStream: func(streamID uint32) {
+				d.retireTunnelLocked(tunnelKey{conn: ck, streamID: streamID})
 				d.closeTunnelLocked(ck, streamID, hdr.TsNs, CloseReasonRSTStream)
 				d.completeH2L7Locked(h2L7Key{conn: ck, outerStreamID: 0, streamID: streamID})
 			},
@@ -383,7 +432,7 @@ func (d *Decoder) processBoundDataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 		d.feedHTTP1RequestsLocked(&st.http1, ck, hdr, payload, 0, nil)
 
 	case ProtocolHTTP1Response:
-		d.feedHTTP1ResponsesLocked(&st.http1, ck, payload, 0)
+		d.feedHTTP1ResponsesLocked(&st.http1, ck, hdr, payload, 0)
 	}
 }
 
@@ -487,7 +536,9 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 				XRequestID:  req.xRequestID,
 				TsNs:        hdr.TsNs,
 			}
-			d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+			d.retireEarlierLeg1ReadsLocked(st, hdr.TsNs)
+			st.leg1Reqs = append(st.leg1Reqs, leg1Request{rec: rec, readNs: hdr.TsNs})
+			d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc, waypointCorrFallbackMaxAgeNs)
 		}
 
 	case ProtocolHTTP2:
@@ -495,7 +546,10 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 			st.h2 = newH2Stream(d.cfg.MaxStreamBufBytes)
 		}
 		st.h2.feed(payload, &d.stats, h2Callbacks{
-			onHeaders: func(_ uint32, fields []hpack.HeaderField, _ bool) {
+			onRSTStream: func(streamID uint32) {
+				d.retireLeg1H2Locked(st, streamID, false)
+			},
+			onHeaders: func(streamID uint32, fields []hpack.HeaderField, _ bool) {
 				var method, authority, path, traceparent, xReqID string
 				for _, hf := range fields {
 					switch hf.Name {
@@ -524,15 +578,115 @@ func (d *Decoder) processEnvoyPlaintextLeg1Locked(st *streamState, ck mesh.ConnK
 					XRequestID:  xReqID,
 					TsNs:        hdr.TsNs,
 				}
-				d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc)
+				if st.leg1H2Reqs == nil || len(st.leg1H2Reqs) >= maxLeg1H2Outstanding {
+					st.leg1H2Reqs = make(map[uint32]*L7Record)
+				}
+				st.leg1H2Reqs[streamID] = rec
+				d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, origSrc, waypointCorrFallbackMaxAgeNs)
 			},
 		})
 
 	case ProtocolOpaqueTCP:
+		// Only the first chunk of a Leg 1 connection is fingerprinted: Leg 2 pairs on its
+		// first write, and later chunks (keepalives, pings) would linger in the FIFO for
+		// another connection's Leg 2 to take.
+		if st.leg1L4Recorded {
+			return
+		}
 		// Wildcard dstPort=0 distinguishes sidecar Leg 1 L4 from waypoint HBONE L4 (dstPort > 0).
-		d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, tunnelKey{conn: ck, streamID: 0}, &TunnelRecord{
-			OriginalSource: origSrc,
-		}, payload)
+		st.leg1L4Recorded = d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, 0, hdr.TsNs, leg1L4FallbackMaxAgeNs,
+			tunnelKey{conn: ck, streamID: 0}, &TunnelRecord{OriginalSource: origSrc}, payload)
+	}
+}
+
+// retireEarlierLeg1ReadsLocked retires outstanding Leg 1 HTTP/1.1 requests that
+// arrived in an earlier read on this connection. Envoy stops reading an HTTP/1.1
+// downstream connection while a request is in progress, so a later read means the
+// earlier requests were answered. This covers a response event that was lost;
+// requests that arrived together in one read share a timestamp and stay indexed.
+func (d *Decoder) retireEarlierLeg1ReadsLocked(st *streamState, tsNs uint64) {
+	kept := st.leg1Reqs[:0]
+	for _, r := range st.leg1Reqs {
+		if r.readNs == tsNs {
+			kept = append(kept, r)
+			continue
+		}
+		d.waypointL7.retire(r.rec)
+	}
+	clear(st.leg1Reqs[len(kept):])
+	st.leg1Reqs = kept
+	if len(st.leg1Reqs) >= maxHTTP1PendingPerConn {
+		d.waypointL7.retire(st.leg1Reqs[0].rec)
+		st.leg1Reqs[0] = leg1Request{}
+		st.leg1Reqs = st.leg1Reqs[1:]
+	}
+}
+
+// processEnvoyPlaintextLeg1ResponseLocked retires the Leg 1 request a plaintext
+// response answers. Envoy writes it back on the sidecar capture listener, also for
+// local replies that never reach Leg 2. Events carry only the head of each write.
+func (d *Decoder) processEnvoyPlaintextLeg1ResponseLocked(ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte) {
+	d.stats.Leg1ResponsesSeen++
+	st := d.streams[streamKey{conn: ck, proxyType: mesh.ProxyTypeEnvoy, dir: mesh.DirectionRX}]
+	if st == nil {
+		return
+	}
+	switch st.proto {
+	case ProtocolHTTP1:
+		// Envoy answers HTTP/1.1 requests in order and starts each response in a new
+		// write, so a final status line at the start of a write answers the oldest one.
+		code, ok := http1StatusCode(payload)
+		if !ok || code < 200 || len(st.leg1Reqs) == 0 {
+			return
+		}
+		r := st.leg1Reqs[0]
+		st.leg1Reqs[0] = leg1Request{}
+		st.leg1Reqs = st.leg1Reqs[1:]
+		d.confirmResponseWriteLocked(hdr, r.rec, code, http1ContentLength(payload))
+		if d.waypointL7.retire(r.rec) {
+			d.stats.Leg1RequestsRetired++
+		}
+
+	case ProtocolHTTP2:
+		if st.leg1RespH2 == nil {
+			st.leg1RespH2 = newH2Stream(d.cfg.MaxStreamBufBytes)
+		}
+		st.leg1RespH2.feed(payload, &d.stats, h2Callbacks{
+			onHeaders: func(streamID uint32, fields []hpack.HeaderField, _ bool) {
+				for _, hf := range fields {
+					if hf.Name == ":status" {
+						if !strings.HasPrefix(hf.Value, "1") {
+							d.confirmResponseWriteLocked(hdr, st.leg1H2Reqs[streamID], h2StatusCode(hf.Value), h2ContentLength(fields))
+							d.retireLeg1H2Locked(st, streamID, true)
+						}
+						return
+					}
+				}
+			},
+			onRSTStream: func(streamID uint32) {
+				d.retireLeg1H2Locked(st, streamID, true)
+			},
+		})
+		if hdr.Flags&mesh.FlagTruncated != 0 {
+			// The rest of the write was not captured; drop the partial frame so the next
+			// write parses from its first frame. A response HEADERS block in it went
+			// unseen, so the read it answered must not match a later write.
+			if len(st.leg1RespH2.buf) > 0 {
+				d.dropResponseReadsLocked(hdr)
+			}
+			st.leg1RespH2.buf = st.leg1RespH2.buf[:0]
+		}
+	}
+}
+
+func (d *Decoder) retireLeg1H2Locked(st *streamState, streamID uint32, fromResponse bool) {
+	rec, ok := st.leg1H2Reqs[streamID]
+	if !ok {
+		return
+	}
+	delete(st.leg1H2Reqs, streamID)
+	if d.waypointL7.retire(rec) && fromResponse {
+		d.stats.Leg1RequestsRetired++
 	}
 }
 
@@ -664,10 +818,13 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 			RequestBytes:  reqBytes,
 		}
 		if hdr.Dir == mesh.DirectionTX {
-			if origSrc, _, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-				rec.OriginalSource = origSrc
+			if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = m.entry.originalSource
 				rec.TunnelDestination = connDstHostPort(ck)
 				d.stats.WaypointL7Pairs++
+				if m.fallback {
+					d.markFallbackPairLocked(rec, hdr.Pid, m)
+				}
 			}
 		}
 		d.startH2L7Locked(k, rec)
@@ -676,6 +833,9 @@ func (d *Decoder) onOuterH2HeadersLocked(ck mesh.ConnKey, hdr mesh.EventHeader, 
 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
+			if !strings.HasPrefix(status, "1") {
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status), h2ContentLength(fields))
+			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
 				d.completeH2L7Locked(k)
@@ -699,6 +859,13 @@ func (d *Decoder) onOuterH2DataLocked(ck mesh.ConnKey, hdr mesh.EventHeader, str
 		// Waypoint inner-HBONE L7 inspection & L4 payload fingerprinting (Envoy HBONE tunnels only).
 		if d.cfg.EnableInnerL7 && hdr.ProxyType == mesh.ProxyTypeEnvoy && len(data) > 0 {
 			d.feedInnerHBONEL7Locked(ts, tk, ck, hdr, streamID, data)
+		}
+
+		// Envoy ending its downstream half of an inbound tunnel means it is done with
+		// the tunnel's requests. The client ending its half (RX) does not: a one-shot
+		// client sends its payload and END_STREAM together, before Envoy forwards it.
+		if endStream && ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionTX {
+			d.retireTunnelLocked(tk)
 		}
 	} else if hdr.ProxyType == mesh.ProxyTypeEnvoy {
 		// Non-HBONE Envoy HTTP/2 DATA frame (e.g., SB1 sidecar gRPC on port 8079).
@@ -766,7 +933,7 @@ func (d *Decoder) feedInnerHBONEL7Locked(ts *tunnelState, tk tunnelKey, ck mesh.
 		// Outbound HBONE client->server DATA leaves when ts.rec.Dir == TX && hdr.Dir == TX.
 		dstPort := extractPort(ts.rec.TunnelDestination)
 		if ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionRX && ts.rec.PeerStreamID == 0 && ts.rec.OriginalSource != "" {
-			d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, tk, &ts.rec, data)
+			d.waypointL4.recordInbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, waypointCorrFallbackMaxAgeNs, tk, &ts.rec, data)
 		} else if ts.rec.Dir == mesh.DirectionTX && hdr.Dir == mesh.DirectionTX && ts.rec.OriginalSource == "" {
 			if matched, ok := d.waypointL4.matchOutbound(hdr.Pid, hdr.Tid, dstPort, hdr.TsNs, data); ok {
 				ts.rec.OriginalSource = matched.originalSource
@@ -787,7 +954,7 @@ func (d *Decoder) feedInnerHBONEL7Locked(ts *tunnelState, tk tunnelKey, ck mesh.
 		d.feedHTTP1RequestsLocked(&in.http1, ck, hdr, data, outerStreamID, ts)
 
 	case ProtocolHTTP1Response:
-		d.feedHTTP1ResponsesLocked(&in.http1, ck, data, outerStreamID)
+		d.feedHTTP1ResponsesLocked(&in.http1, ck, hdr, data, outerStreamID)
 
 	case ProtocolHTTP2:
 		in.h2.feed(data, &d.stats, h2Callbacks{
@@ -809,7 +976,11 @@ func (d *Decoder) feedInnerHBONEL7Locked(ts *tunnelState, tk tunnelKey, ck mesh.
 				}
 			},
 			onRSTStream: func(innerSID uint32) {
-				d.completeH2L7Locked(h2L7Key{conn: ck, outerStreamID: outerStreamID, streamID: innerSID})
+				k := h2L7Key{conn: ck, outerStreamID: outerStreamID, streamID: innerSID}
+				if rec, ok := d.h2L7InFlight[k]; ok {
+					d.waypointL7.retire(rec)
+				}
+				d.completeH2L7Locked(k)
 			},
 		})
 	}
@@ -867,6 +1038,12 @@ func (d *Decoder) onInnerH2HeadersLocked(ts *tunnelState, ck mesh.ConnKey, hdr m
 
 	if status != "" {
 		if rec, ok := d.h2L7InFlight[k]; ok {
+			// The final response HEADERS on the inbound inner stream mean Envoy answered
+			// this request downstream; 1xx informational headers do not.
+			if !strings.HasPrefix(status, "1") {
+				d.waypointL7.retire(rec)
+				d.noteResponseLocked(hdr, rec, h2StatusCode(status), h2ContentLength(fields))
+			}
 			rec.ResponseBytes += computeH2InnerHeaderBytes(fields, true)
 			if endStream {
 				d.completeH2L7Locked(k)
@@ -880,12 +1057,15 @@ func (d *Decoder) correlateWaypointL7Locked(ts *tunnelState, hdr mesh.EventHeade
 		return
 	}
 	if ts.rec.Dir == mesh.DirectionRX && hdr.Dir == mesh.DirectionRX && ts.rec.OriginalSource != "" {
-		d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, ts.rec.OriginalSource)
+		d.waypointL7.recordInbound(hdr.Pid, hdr.Tid, rec, ts.rec.OriginalSource, waypointCorrFallbackMaxAgeNs)
 	} else if ts.rec.Dir == mesh.DirectionTX && hdr.Dir == mesh.DirectionTX && rec.OriginalSource == "" {
-		if origSrc, peerOuterSID, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-			rec.OriginalSource = origSrc
-			rec.PeerOuterStreamID = peerOuterSID
+		if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+			rec.OriginalSource = m.entry.originalSource
+			rec.PeerOuterStreamID = m.entry.peerOuterStreamID
 			d.stats.WaypointL7Pairs++
+			if m.fallback {
+				d.markFallbackPairLocked(rec, hdr.Pid, m)
+			}
 		}
 	}
 }
@@ -910,7 +1090,24 @@ func (d *Decoder) completeH2L7Locked(k h2L7Key) {
 		return
 	}
 	delete(d.h2L7InFlight, k)
-	d.appendL7RecordLocked(*rec)
+	d.emitL7Locked(rec)
+}
+
+// noteResponseLocked handles Envoy reading or writing the final response to rec.
+// Reading the response to an outbound request is noted for response-path pairing;
+// writing the response to a waypoint inbound request confirms that pairing.
+// status is the response status code.
+func (d *Decoder) noteResponseLocked(hdr mesh.EventHeader, rec *L7Record, status int, length int64) {
+	if hdr.ProxyType != mesh.ProxyTypeEnvoy || rec.Dir == hdr.Dir {
+		return
+	}
+	if rec.Dir == mesh.DirectionTX {
+		d.noteResponseReadLocked(hdr, rec, status, length)
+		return
+	}
+	if rec.OuterStreamID != 0 {
+		d.confirmResponseWriteLocked(hdr, rec, status, length)
+	}
 }
 
 func (d *Decoder) feedHTTP1RequestsLocked(ps *http1ParserState, ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte, outerStreamID uint32, ts *tunnelState) {
@@ -998,10 +1195,13 @@ func (d *Decoder) feedHTTP1RequestsLocked(ps *http1ParserState, ck mesh.ConnKey,
 			rec.TunnelDestination = ts.rec.TunnelDestination
 			d.correlateWaypointL7Locked(ts, hdr, rec)
 		} else if hdr.ProxyType == mesh.ProxyTypeEnvoy && hdr.Dir == mesh.DirectionTX {
-			if origSrc, _, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
-				rec.OriginalSource = origSrc
+			if m, ok := d.waypointL7.matchOutbound(hdr.Pid, hdr.Tid, rec); ok {
+				rec.OriginalSource = m.entry.originalSource
 				rec.TunnelDestination = connDstHostPort(ck)
 				d.stats.WaypointL7Pairs++
+				if m.fallback {
+					d.markFallbackPairLocked(rec, hdr.Pid, m)
+				}
 			}
 		}
 
@@ -1016,10 +1216,11 @@ func (d *Decoder) feedHTTP1RequestsLocked(ps *http1ParserState, ck mesh.ConnKey,
 	}
 }
 
-func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey, payload []byte, outerStreamID uint32) {
+func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey, hdr mesh.EventHeader, payload []byte, outerStreamID uint32) {
 	if len(ps.buf)+len(payload) > d.cfg.MaxStreamBufBytes {
 		ps.buf = ps.buf[:0]
 		ps.bodyRemaining = 0
+		ps.headNoted = false
 	}
 	ps.buf = append(ps.buf, payload...)
 
@@ -1039,6 +1240,9 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			return
 		}
 		if invalid {
+			// The response being parsed is abandoned, so a noted head no longer
+			// belongs to the next one.
+			ps.headNoted = false
 			next := findNextHTTP1Response(ps.buf)
 			if next < 0 {
 				ps.buf = keepTail(ps.buf, 16)
@@ -1048,12 +1252,18 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			continue
 		}
 
+		statusCode, _ := http1StatusCode(ps.buf)
 		var bodyBytes uint64
 		totalConsumed := hdrConsumed
 		if resp.chunked {
 			wireBody, decodedBody, bodyNeedMore, bodyInvalid := parseChunkedBody(ps.buf[hdrConsumed:])
 			if bodyNeedMore {
 				if len(ps.buf) < maxPendingBodyWaitBytes {
+					// Envoy relays the head before the body completes, so note it now.
+					if q := d.http1InFlight[http1QueueKey{conn: ck, outerStreamID: outerStreamID}]; len(q) > 0 && !ps.headNoted {
+						d.noteResponseLocked(hdr, q[0], statusCode, -1)
+						ps.headNoted = true
+					}
 					return
 				}
 			} else if !bodyInvalid {
@@ -1073,6 +1283,8 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 
 		ps.buf = append(ps.buf[:0], ps.buf[totalConsumed:]...)
 		respBytes := resp.innerHeaderBytes + bodyBytes
+		headNoted := ps.headNoted
+		ps.headNoted = false
 
 		qk := http1QueueKey{conn: ck, outerStreamID: outerStreamID}
 		if q := d.http1InFlight[qk]; len(q) > 0 {
@@ -1082,9 +1294,14 @@ func (d *Decoder) feedHTTP1ResponsesLocked(ps *http1ParserState, ck mesh.ConnKey
 			} else {
 				d.http1InFlight[qk] = q[1:]
 			}
+			// For an inbound waypoint request this is Envoy answering it downstream.
+			d.waypointL7.retire(req)
+			if !headNoted {
+				d.noteResponseLocked(hdr, req, statusCode, resp.contentLength)
+			}
 			req.ResponseBytes = respBytes
 			d.stats.HTTP1ResponsesMatched++
-			d.appendL7RecordLocked(*req)
+			d.emitL7Locked(req)
 		}
 	}
 }
@@ -1124,6 +1341,12 @@ func (d *Decoder) openTunnelLocked(rec TunnelRecord) {
 		}
 		d.tunnelOrder = kept
 	}
+}
+
+// retireTunnelLocked retires the correlator entries recorded from an inbound tunnel.
+func (d *Decoder) retireTunnelLocked(tk tunnelKey) {
+	d.waypointL4.retire(tk)
+	d.waypointL7.retireTunnel(tk)
 }
 
 func (d *Decoder) evictOldestTunnelLocked() bool {
@@ -1177,6 +1400,7 @@ func (d *Decoder) closeConnTunnelsLocked(ck mesh.ConnKey, tsNs uint64, reason Cl
 func (d *Decoder) appendL7RecordLocked(rec L7Record) {
 	if len(d.l7Records) >= d.cfg.MaxTrackedL7Records {
 		d.l7Records = d.l7Records[1:]
+		d.l7Evicted++
 		d.stats.L7RecordsEvicted++
 	}
 	d.l7Records = append(d.l7Records, rec)
@@ -1202,7 +1426,9 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 	tunnels = append(tunnels, d.closedTunnels...)
 	d.closedTunnels = d.closedTunnels[:0]
 
-	// Flush remaining in-flight HTTP/1.1 & HTTP/2 L7 records so request-only or slow streams are reported.
+	// Emit held records, then flush remaining in-flight HTTP/1.1 & HTTP/2 L7 records so
+	// request-only or slow streams are reported.
+	d.flushHeldLocked()
 	for qk, q := range d.http1InFlight {
 		for _, rec := range q {
 			d.appendL7RecordLocked(*rec)
@@ -1213,10 +1439,15 @@ func (d *Decoder) Drain(nowNs uint64) DrainResult {
 		d.appendL7RecordLocked(*rec)
 		delete(d.h2L7InFlight, k)
 	}
+	// Fallback pairs still tracked belong to records just flushed or already gone.
+	d.resetFallbackPairsLocked()
+	d.pruneResponsePairingLocked(nowNs)
 
 	l7 := make([]L7Record, len(d.l7Records))
 	copy(l7, d.l7Records)
 	d.l7Records = d.l7Records[:0]
+	d.l7Evicted = 0
+	d.unconfirmed = make(map[*L7Record]*emittedPair)
 
 	// Evict idle stream reassembly buffers.
 	if nowNs > 0 && d.cfg.IdleStreamTTL > 0 {
@@ -1257,6 +1488,11 @@ func (d *Decoder) Snapshot() DrainResult {
 	for _, rec := range d.h2L7InFlight {
 		l7 = append(l7, *rec)
 	}
+	for _, h := range d.held {
+		if fp, ok := d.fallbackPairs[h.rec]; ok && fp.held {
+			l7 = append(l7, *h.rec)
+		}
+	}
 
 	return DrainResult{
 		Tunnels:   tunnels,
@@ -1272,5 +1508,38 @@ func (d *Decoder) Stats() Stats {
 	s.ActiveStreams = len(d.streams)
 	s.ActiveTunnels = len(d.tunnels)
 	s.PendingBindHandles = len(d.pending)
+	s.WaypointAmbiguousPicks = d.waypointL4.ambiguousPicks + d.waypointL7.ambiguousPicks
 	return s
+}
+
+// h2StatusCode parses an HTTP/2 :status value, or returns 0.
+func h2StatusCode(v string) int {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// h2ContentLength returns the content-length header in fields, or -1.
+func h2ContentLength(fields []hpack.HeaderField) int64 {
+	for _, hf := range fields {
+		if hf.Name == "content-length" {
+			if n, err := strconv.ParseInt(hf.Value, 10, 64); err == nil && n >= 0 {
+				return n
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+// http1ContentLength returns the Content-Length of the HTTP/1.x response head at the
+// start of b, or -1 if it is absent or the head is incomplete.
+func http1ContentLength(b []byte) int64 {
+	resp, _, needMore, invalid := parseHTTP1Response(b)
+	if needMore || invalid {
+		return -1
+	}
+	return resp.contentLength
 }

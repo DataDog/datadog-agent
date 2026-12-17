@@ -226,6 +226,50 @@ static __always_inline bool mesh_is_envoy_capture_port(__u16 sport) {
     return sport == (__u16)port;
 }
 
+static __always_inline void mesh_emit_envoy_plaintext_response(
+    struct sock *sk, struct msghdr *msg, size_t size, __u64 pid_tgid, __u32 tgid
+) {
+    conn_tuple_t tuple = {};
+    if (!read_conn_tuple(&tuple, sk, pid_tgid, CONN_TYPE_TCP)) {
+        return;
+    }
+    if (!mesh_is_envoy_capture_port(tuple.sport)) {
+        return;
+    }
+
+    __u64 b0, l0, b1, l1;
+    if (!mesh_extract_iov_spans(msg, &b0, &l0, &b1, &l1)) {
+        return;
+    }
+    __u64 n = l0;
+    if (n > size) {
+        n = size;
+    }
+    __u8 flags = MESH_FLAG_TUPLE_BOUND | MESH_FLAG_PLAINTEXT_RESPONSE;
+    if (n < size) {
+        flags |= MESH_FLAG_TRUNCATED;
+    }
+    if (n > MESH_PLAINTEXT_RESPONSE_CAP) {
+        n = MESH_PLAINTEXT_RESPONSE_CAP;
+        flags |= MESH_FLAG_TRUNCATED;
+    }
+    if (n == 0 || b0 == 0) {
+        return;
+    }
+
+    mesh_event_hdr_t hdr = {};
+    hdr.ts_ns = bpf_ktime_get_ns();
+    hdr.tuple = tuple;
+    hdr.pid = tgid;
+    hdr.tid = (__u32)pid_tgid;
+    hdr.len = (__u32)n;
+    hdr.event_type = MESH_EVENT_DATA;
+    hdr.proxy_type = MESH_PROXY_ENVOY;
+    hdr.dir = MESH_DIR_TX;
+    hdr.flags = flags;
+    mesh_emit_data_event(&hdr, (const void *)b0, (__u32)n);
+}
+
 SEC("kprobe/tcp_sendmsg")
 int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_sendmsg, struct sock *sk, struct msghdr *msg, size_t size) {
     __u64 pid_tgid = bpf_get_current_pid_tgid();
@@ -236,7 +280,15 @@ int BPF_BYPASSABLE_KPROBE(kprobe__mesh_tcp_sendmsg, struct sock *sk, struct msgh
     }
 
     if (ptype == MESH_PROXY_ENVOY) {
-        mesh_bind_envoy_sock(sk, pid_tgid, tgid);
+        // Inside an active SSL_* call: bind SSL* -> conn_tuple_t via synchronous BIO.
+        if (bpf_map_lookup_elem(&mesh_envoy_calls, &pid_tgid) != NULL) {
+            mesh_bind_envoy_sock(sk, pid_tgid, tgid);
+            return 0;
+        }
+        // Outside SSL_* calls: capture the head of plaintext Leg 1 responses Envoy writes
+        // back on its sidecar capture listener, so userspace can retire the Leg 1 request
+        // they answer (including local replies that never reach Leg 2).
+        mesh_emit_envoy_plaintext_response(sk, msg, size, pid_tgid, tgid);
         return 0;
     }
 
