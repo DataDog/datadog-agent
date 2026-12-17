@@ -51,6 +51,7 @@ const (
 )
 
 type dcvState struct {
+	Incarnation string                   `json:"incarnation,omitempty"`
 	File        string                   `json:"file"`
 	Offset      int64                    `json:"offset"`
 	Seq         uint64                   `json:"seq"`
@@ -73,6 +74,7 @@ type dcvConnection struct {
 
 func (s *dcvState) valid() bool {
 	return s.File != "" && len(s.File) <= maxDCVFileID && s.Offset >= 0 &&
+		(s.Incarnation == "" || len(s.Incarnation) == 32) &&
 		len(s.Bindings) <= maxSessions && len(s.Connections) <= maxDCVConnections
 }
 
@@ -146,7 +148,7 @@ func (t *Tracker) startDCV(log DCVLog) error {
 	if err != nil || !validDCVChunk(head, 0) {
 		return ErrDCVRead
 	}
-	st := &dcvState{File: head.File, Offset: head.Size, Untrusted: t.dcvStartUntrusted}
+	st := &dcvState{Incarnation: t.state.Incarnation, File: head.File, Offset: head.Size, Untrusted: t.dcvStartUntrusted}
 	if head.Size > 0 {
 		last, err := log.ReadFrom(head.Size-1, 1, true)
 		if err != nil || !validDCVChunk(last, 1) || last.File != head.File || last.Size < head.Size ||
@@ -212,7 +214,7 @@ func (s *dcvState) bind(rec DCVRecord) (evicted bool) {
 
 func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycleevents.Event, bool) {
 	connectionID := strconv.FormatUint(rec.ConnectionID, 10)
-	connectionUID := uid("con_", t.state.Incarnation, t.bootUID, rec.DCVSessionID, connectionID, rec.ConnectionSuffix)
+	connectionUID := uid("con_", st.Incarnation, t.bootUID, rec.DCVSessionID, connectionID, rec.ConnectionSuffix)
 	connected := rec.Kind == DCVConnected
 	c, known := st.Connections[connectionUID]
 	if known && (connected || !c.Connected) {
@@ -249,7 +251,7 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 		eventType, action = "connection.connected", lifecycleevents.ActionClientConnected
 	}
 	return lifecycleevents.Event{
-		EventUID:    uid("evt_", t.state.Incarnation, t.bootUID, connectionUID, eventType),
+		EventUID:    uid("evt_", st.Incarnation, t.bootUID, connectionUID, eventType),
 		EventType:   eventType,
 		Source:      "dcv_server_log",
 		ObservedAt:  t.now().UnixMilli(),
@@ -267,7 +269,7 @@ func (t *Tracker) dcvEvent(st *dcvState, rec DCVRecord, poll *DCVPoll) (lifecycl
 // dcvLifetime names the open Windows lifetime and its verified user for a DCV session, or a neutral session.
 // A gap, a repeated or ambiguous binding, or a reused Windows session ID keeps the event neutral.
 func (t *Tracker) dcvLifetime(st *dcvState, dcvSession string) (string, *lifecycleevents.User) {
-	neutral := uid("ses_", t.state.Incarnation, t.bootUID, "dcv", dcvSession)
+	neutral := uid("ses_", st.Incarnation, t.bootUID, "dcv", dcvSession)
 	var id uint32
 	found := false
 	for windowsID, b := range st.Bindings {

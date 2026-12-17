@@ -380,6 +380,48 @@ func TestDCVDuplicatesRestartAndReplay(t *testing.T) {
 	}
 }
 
+func TestDCVContinuesAcrossEventLogReset(t *testing.T) {
+	tracker := newTracker(t, "", fixtureBoot)
+	log := &fixtureDCVLog{file: "fixture-log"}
+	var events []lifecycleevents.Event
+	enqueue := func(ev lifecycleevents.Event) error {
+		events = append(events, ev)
+		return nil
+	}
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	logon := fixtures(t)[0]
+	_, err := tracker.Process(logon, enqueue)
+	require.NoError(t, err)
+	log.add(dcvBindingLine, dcvOldConnect)
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, events, 2)
+	started, connected := events[0], events[1]
+	require.Equal(t, started.SessionUID, connected.SessionUID)
+	require.NotNil(t, connected.User)
+
+	// A checkpoint written before DCV had its own incarnation uses the Event Log one.
+	tracker.state.DCV.Incarnation = ""
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	tracker.MarkGap()
+	tracker.ResetStream()
+	tracker = newTracker(t, snapshot(t, tracker), fixtureBoot)
+	_, err = tracker.Process(logon, enqueue)
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+	require.NotEqual(t, started.SessionUID, events[2].SessionUID)
+	log.add(dcvOldConnect, dcvOldDisconnect, dcvNewConnect)
+	require.Empty(t, pollFixtureDCV(t, tracker, log, enqueue))
+	require.Len(t, events, 5, "resume at the saved cursor without replaying the connect")
+	disconnected, next := events[3], events[4]
+	require.Equal(t, "connection.disconnected", disconnected.EventType)
+	require.Equal(t, connected.ConnectionUID, disconnected.ConnectionUID)
+	require.Equal(t, connected.SessionUID, disconnected.SessionUID)
+	require.Nil(t, disconnected.User)
+	require.Equal(t, "connection.connected", next.EventType)
+	require.NotEqual(t, events[2].SessionUID, next.SessionUID)
+	require.Nil(t, next.User)
+}
+
 func TestDCVGapsRotationAndBounds(t *testing.T) {
 	t.Run("read failure, partial line, rotation and truncation", func(t *testing.T) {
 		tracker := newTracker(t, "", fixtureBoot)

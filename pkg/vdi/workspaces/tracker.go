@@ -23,11 +23,12 @@ type Tracker struct {
 	dcvStartUntrusted bool
 }
 
-// MarkGap marks open lifetimes partial and clears accounts because a gap can hide session ID reuse.
+// MarkGap clears cached connection state and accounts because a gap can hide transitions or session ID reuse.
 // It also stops DCV user attribution for this boot.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
+		s.State = "unknown"
 		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
 	}
@@ -40,6 +41,29 @@ func (t *Tracker) markDCVUntrusted() {
 		return
 	}
 	t.state.DCV.Untrusted = true
+}
+
+// LastRecord returns the watermark ID and occurrence time for the current Event Log stream.
+func (t *Tracker) LastRecord() (uint64, int64) {
+	return t.state.LastRecord, t.state.LastRecordTime
+}
+
+// ResetStream rotates identity after a confirmed Event Log reset without inferring any logoff.
+func (t *Tracker) ResetStream() {
+	previous := t.state
+	t.state = checkpoint{
+		Incarnation: newIncarnation(),
+		BootTimes:   t.state.BootTimes,
+		Open:        make(map[uint32]lifetime),
+		Closed:      make(map[uint32]lifetime),
+	}
+	if previous.DCV != nil {
+		// Copy before marking untrusted so the caller can roll back a failed save.
+		dcv := *previous.DCV
+		t.state.DCV = &dcv
+		t.state.Seen = previous.Seen
+	}
+	t.markDCVUntrusted()
 }
 
 // Process applies an observation and attempts to enqueue its event, if any.
@@ -69,15 +93,29 @@ func (t *Tracker) remember(eventUID string) {
 }
 
 func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
-	if o.OccurredAt < t.state.BootTimes[0] || o.RecordID <= t.state.LastRecord {
+	if o.RecordID <= t.state.LastRecord {
 		return lifecycleevents.Event{}, false
 	}
-	t.state.LastRecord = o.RecordID
 	id := o.WindowsSessionID
 	s, open := t.state.Open[id]
-	closed, ended := t.state.Closed[id]
-	if (open && o.OccurredAt < s.LastTime) || (ended && o.OccurredAt <= closed.LastTime) {
+	// Only an already-open lifetime can accept a transition dated before boot.
+	if o.OccurredAt < t.state.BootTimes[0] && (!open || o.Kind == Logon) {
 		return lifecycleevents.Event{}, false
+	}
+	t.state.LastRecord, t.state.LastRecordTime = o.RecordID, o.OccurredAt
+	if o.Kind == Logon && open && o.OccurredAt < s.LastTime {
+		return lifecycleevents.Event{}, false
+	}
+	closed, ended := t.state.Closed[id]
+	if !open && ended {
+		if o.Kind == Logon && closed.EndClockRewound {
+			// A new logon can still have an earlier timestamp after a clock change.
+			if closed.StartedAt != nil && o.OccurredAt == *closed.StartedAt {
+				return lifecycleevents.Event{}, false
+			}
+		} else if o.OccurredAt <= closed.LastTime {
+			return lifecycleevents.Event{}, false
+		}
 	}
 
 	var eventType, action, key string
@@ -107,7 +145,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 			fields.ConnectionState, action = "connected", lifecycleevents.ActionReconnected
 		}
 		if s.State == fields.ConnectionState {
-			s.LastTime, s.Record = o.OccurredAt, o.RecordID
+			s.LastTime, s.Record = max(s.LastTime, o.OccurredAt), o.RecordID
 			t.state.Open[id] = s
 			return lifecycleevents.Event{}, false
 		}
@@ -123,6 +161,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 				UserDomain: o.Account.Domain,
 			}
 		}
+		s.EndClockRewound = o.OccurredAt < s.LastTime
 		fields.EndedAt = &o.OccurredAt
 		fields.EndSource = "eventlog"
 		eventType, action = "session.ended", lifecycleevents.ActionSignedOut
@@ -134,7 +173,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if s.UserName != "" {
 		user = &lifecycleevents.User{Name: s.UserName, Domain: s.UserDomain, Verified: true}
 	}
-	s.LastTime = o.OccurredAt
+	s.LastTime = max(s.LastTime, o.OccurredAt)
 	s.Record = o.RecordID
 	if o.Kind == Logoff {
 		delete(t.state.Open, id)

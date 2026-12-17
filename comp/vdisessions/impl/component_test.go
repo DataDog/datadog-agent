@@ -9,9 +9,11 @@ package vdisessionsimpl
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,6 +30,7 @@ import (
 	configmock "github.com/DataDog/datadog-agent/pkg/config/mock"
 	"github.com/DataDog/datadog-agent/pkg/logs/message"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
+	evtapi "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/api"
 	eventlogtest "github.com/DataDog/datadog-agent/pkg/util/winutil/eventlog/test"
 	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
@@ -125,12 +128,12 @@ func testComponentCheckpointAndDrop(t *testing.T, newAccount string, accountErr 
 	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 	const serviceAccount = `.\ddagentuser`
 	// Record the account even though the initial event cannot be enqueued.
-	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func()) {
+	run(t.Context(), reqs, boot, func() (string, error) { return serviceAccount, nil }, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1)))
 	}, nil, fwd)
 
 	processed := make(chan error, 1)
-	source := func(ctx context.Context, visit func([]byte) error, _ func()) {
+	source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 		processed <- visit(record(23, 2))
 		<-ctx.Done()
 	}
@@ -189,7 +192,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 </System><UserData><EventXML><User>%s</User><SessionID>7</SessionID></EventXML></UserData></Event>`, kind, seq, seq, name))
 	}
 
-	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func()) {
+	run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, gap func(), _ streamProgress) {
 		require.NoError(t, visit(record(21, 1, `EXAMPLE\alice`)))
 		require.Len(t, fwd.Purge()[eventplatform.EventTypeEventManagement], 1)
 		before, err := persistentcache.Read(stateKey)
@@ -202,7 +205,7 @@ func TestSourceGapPersistsCheckpointBeforeRestart(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "fixture-bookmark", savedBookmark)
 		// Restore before the original source returns and its shutdown save can run.
-		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func()) {
+		run(t.Context(), reqs, boot, account, func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			require.NoError(t, visit(record(24, 4, "")))
 		}, nil, fwd)
 	}, nil, fwd)
@@ -235,7 +238,7 @@ func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
 		boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
 		account := func() (string, error) { return ".\\ddagentuser", nil }
 		visited := make(chan error, 1)
-		source := func(ctx context.Context, visit func([]byte) error, _ func()) {
+		source := func(ctx context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
 			visited <- visit([]byte(`<Event><System>
 <Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/>
 <EventID>21</EventID><EventRecordID>1</EventRecordID>
@@ -273,6 +276,249 @@ func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
 	})
 }
 
+const (
+	recoveryChannel   = "fixture-lsm"
+	recoveryStartTime = "2026-01-15T08:00:01Z"
+	recoveryLaterTime = "2026-01-15T08:00:02Z"
+)
+
+type recoveryLog struct {
+	evtapi.API
+	stamp string
+}
+
+func (l recoveryLog) EvtSubscribe(session evtapi.EventSessionHandle, signal evtapi.WaitEventHandle, channel, query string, bookmark evtapi.EventBookmarkHandle, flags uint) (evtapi.EventResultSetHandle, error) {
+	result, err := l.API.EvtSubscribe(session, signal, channel, query, bookmark, flags)
+	if err != nil {
+		return 0, err
+	}
+	// The fake signals only on append, not when subscribing to history.
+	if err := windows.SetEvent(windows.Handle(signal)); err != nil {
+		evtapi.EvtCloseResultSet(l.API, result)
+		return 0, err
+	}
+	return result, nil
+}
+
+func (l recoveryLog) EvtQuery(session evtapi.EventSessionHandle, channel, query string, flags uint) (evtapi.EventResultSetHandle, error) {
+	if query == "*[System[EventRecordID >= 1]]" {
+		query = "*" // All records in this fixture have IDs >= 1.
+	}
+	return l.API.EvtQuery(session, channel, query, flags)
+}
+
+func (l recoveryLog) EvtRenderEventXml(handle evtapi.EventRecordHandle) ([]uint16, error) {
+	raw, err := l.API.EvtRenderEventXml(handle)
+	if err != nil || l.stamp == "" {
+		return raw, err
+	}
+	xml := windows.UTF16ToString(raw)
+	stamp := recoveryLaterTime
+	if strings.Contains(xml, "<EventRecordID>1</EventRecordID>") {
+		stamp = l.stamp
+	}
+	return windows.UTF16FromString(addSessionFixtureXML(xml, stamp))
+}
+
+func addSessionFixtureXML(raw, stamp string) string {
+	raw = strings.Replace(raw, "</System>", `<Provider Name="Microsoft-Windows-TerminalServices-LocalSessionManager"/><TimeCreated SystemTime="`+stamp+`"/></System>`, 1)
+	return strings.Replace(raw, "</Event>", `<UserData><EventXML><User>EXAMPLE\alice</User><SessionID>7</SessionID></EventXML></UserData></Event>`, 1)
+}
+
+type recoveryState struct {
+	Incarnation string `json:"incarnation"`
+	Open        map[string]struct {
+		UID string `json:"uid"`
+	} `json:"open"`
+}
+
+func readRecoveryState(t *testing.T) recoveryState {
+	t.Helper()
+	data, err := persistentcache.Read(stateKey)
+	require.NoError(t, err)
+	var state recoveryState
+	require.NoError(t, json.Unmarshal([]byte(data), &state))
+	return state
+}
+
+func newBookmarkRecoveryFixture(t *testing.T) (evtapi.API, func(uint), func(context.Context, observationSource), eventplatform.Forwarder) {
+	t.Helper()
+	configmock.New(t).SetInTest("run_path", t.TempDir())
+	ti := eventlogtest.GetAPITesterByName(eventlogtest.FakeAPIName, t)
+	const provider = "fixture-provider"
+	require.NoError(t, ti.InstallChannel(recoveryChannel))
+	require.NoError(t, ti.InstallSource(recoveryChannel, provider))
+	api := ti.API()
+	handle, err := api.RegisterEventSource(provider)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, api.DeregisterEventSource(handle)) })
+	report := func(kind uint) {
+		t.Helper()
+		require.NoError(t, api.ReportEvent(handle, windows.EVENTLOG_INFORMATION_TYPE, 0, kind, nil, nil, nil))
+	}
+	fwd := eventplatformimpl.NewNoopEventPlatformForwarder(nil)
+	reqs := Requires{Hostname: testHostname{}, Log: &testLog{}}
+	boot := func() (uint64, error) { return uint64(time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC).Unix()), nil }
+	account := func() (string, error) { return `.\ddagentuser`, nil }
+	collect := func(ctx context.Context, source observationSource) { run(ctx, reqs, boot, account, source, nil, fwd) }
+	collect(t.Context(), func(_ context.Context, visit func([]byte) error, _ func(), _ streamProgress) {
+		xml := addSessionFixtureXML("<Event><System><EventID>21</EventID><EventRecordID>1</EventRecordID></System></Event>", recoveryStartTime)
+		require.NoError(t, visit([]byte(xml)))
+	})
+	require.Len(t, fwd.Purge()[eventplatform.EventTypeEventManagement], 1)
+	require.False(t, persistentcache.Exists(bookmarkKey))
+	return api, report, collect, fwd
+}
+
+func TestMissingBookmarkAfterLogCaughtUp(t *testing.T) {
+	for _, tc := range []struct {
+		name, stamp string
+		reset       bool
+	}{
+		{"same watermark", recoveryStartTime, false},
+		{"reused watermark", recoveryLaterTime, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, report, collect, fwd := newBookmarkRecoveryFixture(t)
+			before := readRecoveryState(t).Incarnation
+			report(21)
+			report(24)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var atVisit string
+			source := eventLogSource(recoveryLog{API: api, stamp: tc.stamp}, recoveryChannel, "*")
+			collect(ctx, func(ctx context.Context, visit func([]byte) error, gap func(), progress streamProgress) {
+				source(ctx, func(raw []byte) error {
+					atVisit = readRecoveryState(t).Incarnation
+					defer cancel()
+					return visit(raw)
+				}, gap, progress)
+			})
+			require.NotEmpty(t, atVisit)
+			msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+			if tc.reset {
+				require.NotEqual(t, before, atVisit, "persist the new stream identity before replay")
+				require.Len(t, msgs, 1)
+				require.Contains(t, string(msgs[0].GetContent()), `"event_type":"session.started"`)
+			} else {
+				require.Equal(t, before, atVisit)
+				require.Empty(t, msgs)
+			}
+		})
+	}
+}
+
+func TestBookmarkRecoveryAfterClearWithoutRewind(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		empty bool
+	}{
+		{"higher records already present", false},
+		{"retry until a record appears", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, report, collect, fwd := newBookmarkRecoveryFixture(t)
+			before := readRecoveryState(t)
+			require.NotEmpty(t, before.Open["7"].UID)
+			report(21)
+			require.NoError(t, api.EvtClearLog(recoveryChannel))
+			appendTransitions := func() {
+				report(24)
+				report(25)
+				report(23)
+			}
+			if !tc.empty {
+				appendTransitions()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			gaps, visits := 0, 0
+			source := eventLogSource(recoveryLog{API: api, stamp: recoveryLaterTime}, recoveryChannel, "*")
+			collect(ctx, func(ctx context.Context, visit func([]byte) error, gap func(), progress streamProgress) {
+				source(ctx, func(raw []byte) error {
+					visits++
+					if visits == 3 {
+						defer cancel()
+					}
+					return visit(raw)
+				}, func() {
+					gap()
+					gaps++
+					if tc.empty && gaps == 2 {
+						require.Zero(t, visits)
+						require.Equal(t, before, readRecoveryState(t))
+						require.Empty(t, fwd.Purge()[eventplatform.EventTypeEventManagement])
+						appendTransitions()
+					}
+				}, progress)
+			})
+			if tc.empty {
+				require.Equal(t, 2, gaps, "empty channel must cause one retry")
+			} else {
+				require.Equal(t, 1, gaps)
+			}
+			require.Equal(t, 3, visits)
+			after := readRecoveryState(t)
+			require.Equal(t, before.Incarnation, after.Incarnation)
+			require.Empty(t, after.Open)
+			msgs := fwd.Purge()[eventplatform.EventTypeEventManagement]
+			require.Len(t, msgs, 3)
+			for i, marker := range []string{`"connection_state":"disconnected"`, `"connection_state":"connected"`, `"event_type":"session.ended"`} {
+				body := string(msgs[i].GetContent())
+				require.Contains(t, body, marker)
+				require.Contains(t, body, `"session_uid":"`+before.Open["7"].UID+`"`)
+			}
+		})
+	}
+}
+
+func TestMissingBookmarkRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		lastRecord uint64
+		gaps       int
+		resets     int
+	}{
+		{name: "first run"},
+		{name: "ordinary replay", lastRecord: 2, gaps: 1},
+		{name: "confirmed reset", lastRecord: 3, gaps: 1, resets: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configmock.New(t).SetInTest("run_path", t.TempDir())
+			ti := eventlogtest.GetAPITesterByName(eventlogtest.FakeAPIName, t)
+			const channel, provider = "fixture-lsm", "fixture-provider"
+			require.NoError(t, ti.InstallChannel(channel))
+			require.NoError(t, ti.InstallSource(channel, provider))
+			api := ti.API()
+			handle, err := api.RegisterEventSource(provider)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, api.DeregisterEventSource(handle)) })
+			for range 2 {
+				require.NoError(t, api.ReportEvent(handle, windows.EVENTLOG_INFORMATION_TYPE, 0, 1000, nil, nil, nil))
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var gaps, resets int
+			var visited bool
+			progress := streamProgress{
+				lastRecord: func() (uint64, int64) { return tc.lastRecord, 0 },
+				reset: func() error {
+					resets++
+					return nil
+				},
+			}
+			eventLogSource(recoveryLog{API: api}, channel, "*")(ctx, func(raw []byte) error {
+				visited = len(raw) != 0
+				require.Equal(t, tc.gaps, gaps, "gap must precede replay")
+				require.Equal(t, tc.resets, resets, "reset must precede replay")
+				cancel()
+				return nil
+			}, func() { gaps++ }, progress)
+			require.True(t, visited)
+		})
+	}
+}
+
 func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	if !slices.Contains(eventlogtest.GetEnabledAPITesters(), "Windows") {
 		t.Skip("requires opt-in Windows Event Log tester")
@@ -298,12 +544,13 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 	var readErr error
 	var firstRunGaps int
 	query := fmt.Sprintf("*[System[Provider[@Name='%s'] and EventID=1000]]", provider)
+	emptyProgress := streamProgress{lastRecord: func() (uint64, int64) { return 0, 0 }}
 	eventLogSource(api, channel, query)(ctx, func(raw []byte) error {
 		rendered = len(raw) != 0
 		before, readErr = persistentcache.Read(bookmarkKey)
 		cancel()
 		return nil
-	}, func() { firstRunGaps++ })
+	}, func() { firstRunGaps++ }, emptyProgress)
 	require.True(t, rendered, "oldest matching test event must be rendered")
 	require.Zero(t, firstRunGaps, "the first run has no saved bookmark to lose")
 	require.NoError(t, readErr)
@@ -323,7 +570,7 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 		gapsBeforeVisit = gaps
 		cancelRecovery()
 		return nil
-	}, func() { gaps++ })
+	}, func() { gaps++ }, emptyProgress)
 	require.True(t, recovered, "the subscription must resume without the expired bookmark")
 	require.Equal(t, 1, gapsBeforeVisit, "the gap must be marked before the recovered event")
 	resumed, err := persistentcache.Read(bookmarkKey)
@@ -348,7 +595,7 @@ func TestWindowsSubscriptionSavesBookmarkAfterVisit(t *testing.T) {
 				gapsAtVisit = gapCount
 				cancel()
 				return nil
-			}, func() { gapCount++ })
+			}, func() { gapCount++ }, emptyProgress)
 			require.True(t, visited, "the subscription must replay after an invalid bookmark")
 			require.Equal(t, 1, gapsAtVisit, "the gap must be marked before replay")
 			saved, err := persistentcache.Read(bookmarkKey)

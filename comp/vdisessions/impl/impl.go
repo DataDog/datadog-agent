@@ -51,7 +51,12 @@ type Provides struct {
 	Comp vdisessions.Component
 }
 
-type observationSource func(ctx context.Context, visit func([]byte) error, gap func())
+type streamProgress struct {
+	lastRecord func() (uint64, int64)
+	reset      func() error
+}
+
+type observationSource func(ctx context.Context, visit func([]byte) error, gap func(), progress streamProgress)
 
 type dcvSource func(context.Context) workspaces.DCVLog
 
@@ -202,7 +207,21 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		if err := save(); err != nil && checkpointWarnings.Allow() {
 			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint after Event Log gap")
 		}
-	})
+	}, streamProgress{lastRecord: func() (uint64, int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		return tracker.LastRecord()
+	}, reset: func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		previous := *tracker
+		tracker.ResetStream()
+		if err := save(); err != nil {
+			*tracker = previous
+			return err
+		}
+		return nil
+	}})
 	if stopDCV != nil {
 		stopDCV()
 		pollers.Wait()
