@@ -19,7 +19,14 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/util/dmi"
 )
 
+// metadataURLDefault is set by the test build's init (see test_offline.go);
+// it stays empty in untagged builds, where reset() leaves metadataURL alone.
+var metadataURLDefault string
+
 func reset() {
+	if metadataURLDefault != "" {
+		metadataURL = metadataURLDefault
+	}
 	hostnameFetcher.Reset()
 	nameFetcher.Reset()
 	clusterNameFetcher.Reset()
@@ -232,6 +239,7 @@ func TestGetNTPHosts(t *testing.T) {
 	defer ts.Close()
 
 	mockConfig := configmock.New(t)
+	defer reset()
 	metadataURL = ts.URL
 	mockConfig.SetInTest("cloud_provider_metadata", []string{"gcp"})
 	actualHosts := GetNTPHosts(ctx)
