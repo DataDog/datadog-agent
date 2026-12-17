@@ -1,0 +1,7 @@
+---
+security:
+  - |
+    On Windows, Workload Protection now hides the value of ``/p`` and
+    ``/rp`` when the argument before the option matches a sensitive word,
+    as the user name does in ``tasklist /s host /u svc_secret /p <password>``.
+    It showed that value.

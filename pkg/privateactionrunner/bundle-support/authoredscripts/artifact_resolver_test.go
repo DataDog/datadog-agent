@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	rcmock "github.com/DataDog/datadog-agent/pkg/config/remote/client/mock"
 	fleetcatalog "github.com/DataDog/datadog-agent/pkg/fleet/catalog"
 	"github.com/DataDog/datadog-agent/pkg/remoteconfig/state"
+	"github.com/DataDog/datadog-agent/pkg/util/flavor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,6 +85,10 @@ func TestNewArtifactResolver(t *testing.T) {
 }
 
 func TestArtifactResolverResolveReusesValidArtifact(t *testing.T) {
+	if runtime.GOOS == "aix" {
+		t.Skip("gofrs/flock's fcntl backend on AIX allows only one lock per process per file, so multiple shared locks cannot be taken on the same artifact")
+	}
+
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
 	cacheRoot := filepath.Join(t.TempDir(), "cache")
 	resolver, err := NewArtifactResolver(cacheRoot, materializer)
@@ -174,6 +180,10 @@ func TestArtifactResolverFollowsRemoteCatalogSelection(t *testing.T) {
 }
 
 func TestArtifactResolverResolveTreatsFQNCaseInsensitively(t *testing.T) {
+	if runtime.GOOS == "aix" {
+		t.Skip("gofrs/flock's fcntl backend on AIX allows only one lock per process per file, so multiple shared locks cannot be taken on the same artifact")
+	}
+
 	materializer := &testPackageMaterializer{materializationID: "test-linux-amd64"}
 	resolver, err := NewArtifactResolver(filepath.Join(t.TempDir(), "cache"), materializer)
 	require.NoError(t, err)
@@ -235,6 +245,29 @@ func TestArtifactResolverEvictsLeastRecentlyUsedAfterDownload(t *testing.T) {
 	_, err = os.Stat(second.Directory)
 	require.NoError(t, err)
 	assert.Equal(t, 2, materializer.materializationCount())
+}
+
+func TestDefaultArtifactStoreRootOnClusterAgent(t *testing.T) {
+	flavor.SetTestFlavor(t, flavor.ClusterAgent)
+
+	t.Run("falls back to temp dir when HOME and XDG_CACHE_HOME are unset", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", "")
+		t.Setenv("HOME", "")
+
+		root, err := defaultArtifactStoreRoot()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(os.TempDir(), datadogAgentCacheDirectory, authoredScriptCacheDirectory), root)
+	})
+
+	t.Run("honors explicit XDG_CACHE_HOME override", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		t.Setenv("XDG_CACHE_HOME", cacheDir)
+		t.Setenv("HOME", "")
+
+		root, err := defaultArtifactStoreRoot()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(cacheDir, datadogAgentCacheDirectory, authoredScriptCacheDirectory), root)
+	})
 }
 
 func secondArtifactDescriptor() Descriptor {

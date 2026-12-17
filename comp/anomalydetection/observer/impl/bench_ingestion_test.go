@@ -189,6 +189,7 @@ func BenchmarkHandleObserveMetricV1RulesParallelRejectedMetric(b *testing.B) {
 		filter:    newV1MetricFilter(b),
 		telemetry: newObserverTelemetry(telemetryComp),
 	}
+	h.initTelemetryHandles()
 	sample := highLoadMetric("kubernetes.pod.count")
 	contextKey := testContextKeyFor(sample)
 	if h.observeMetricAndReportDrop(sample, contextKey) {
@@ -248,6 +249,7 @@ func BenchmarkHandleObserveMetricRejectedTelemetry(b *testing.B) {
 			}
 			if withTelemetry {
 				h.telemetry = newObserverTelemetry(telemetryComp)
+				h.initTelemetryHandles()
 			}
 			checkSample := highLoadMetric("kubernetes.pod.count")
 			agentSample := highLoadMetric("datadog.agent.running")
@@ -611,5 +613,35 @@ func BenchmarkServiceAllowlist_ObserveMetric(b *testing.B) {
 		b.ReportMetric(float64(h.dropCount.Load())/float64(b.N), "drops/op")
 		close(metricsCh)
 		<-done
+	})
+}
+
+func BenchmarkAcceptedMetricTelemetry(b *testing.B) {
+	b.Run("direct_inc", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		tel.recordMetricAcceptedDirect("dogstatsd")
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tel.recordMetricAcceptedDirect("dogstatsd")
+		}
+	})
+
+	b.Run("batched_1024", func(b *testing.B) {
+		tel := newObserverTelemetry(telemetryimpl.NewMock(b))
+		var pending pendingAcceptedMetrics
+		pending.add("dogstatsd")
+		pending.flush(tel)
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			pending.add("dogstatsd")
+			if i&1023 == 1023 {
+				pending.flush(tel)
+			}
+		}
+		pending.flush(tel)
 	})
 }

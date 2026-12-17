@@ -96,7 +96,7 @@ type healthPlatformImpl struct {
 	issuesByName map[string][]string     // IssueName → active IssueIDs
 	issuesMux    sync.RWMutex
 
-	// Pending changes: ReportIssue/ResolveIssue/ResolveAllIssues record them
+	// Pending changes: ReportIssue/ResolveIssue record them
 	// here and return; the worker applies them. See pendingState.
 	pendingMu    sync.Mutex
 	pendingState pendingState
@@ -181,7 +181,7 @@ func issueStateFromString(s string) IssueState {
 //
 // IssueType (this struct) is a legacy name for the issue's IssueName, kept as-is
 // for on-disk compatibility — it is not the proto Issue.IssueType field. ProtoIssueType
-// carries that proto field so resolved tombstones (ResolveIssue, ResolveAllIssues,
+// carries that proto field so resolved tombstones (ResolveIssue,
 // restorePersistedState) can forward it same as they already do for IssueName.
 type PersistedIssue struct {
 	IssueID        string     `json:"issue_id"`
@@ -790,57 +790,6 @@ func (h *healthPlatformImpl) recordResolution(persisted *PersistedIssue) {
 	h.metrics.issuesResolved.Inc(metricIssueType(persisted.ProtoIssueType))
 }
 
-// ResolveAllIssues records that every active issue is to be marked resolved, without
-// waiting for the worker to apply it. It counts as a resolution in telemetry,
-// so do not call it on Agent shutdown.
-func (h *healthPlatformImpl) ResolveAllIssues() {
-	if !h.admitResolveAll() {
-		h.countDropped("resolve_all_issues", "the store is stopping")
-	}
-}
-
-// resolveAllIssues marks every active issue as resolved. Runs on the worker.
-func (h *healthPlatformImpl) resolveAllIssues() {
-	h.issuesMux.Lock()
-
-	now := time.Now().Format(time.RFC3339)
-	var resolved []*healthplatform.Issue
-	resolvedAt := make(map[string]time.Time)
-
-	for _, persisted := range h.persistedIssues {
-		if persisted != nil && persisted.State != IssueStateResolved {
-			before, wasActive := activeKeyOf(persisted)
-			persisted.State = IssueStateResolved
-			persisted.ResolvedAt = now
-			h.recordResolution(persisted)
-			resolvedAt[persisted.IssueID] = parseResolvedAt(persisted)
-			h.updateActive(before, wasActive, persisted)
-			resolved = append(resolved, &healthplatform.Issue{
-				Id:             persisted.IssueID,
-				IssueName:      persisted.IssueType,
-				IssueType:      persisted.ProtoIssueType,
-				Category:       persisted.Category,
-				PersistedIssue: persistedIssueToProto(persisted),
-			})
-		}
-	}
-
-	h.issues = make(map[string]*storedIssue)
-	h.issuesByName = make(map[string][]string)
-	h.log.Info("Cleared all issues")
-
-	h.issuesMux.Unlock()
-
-	if len(resolved) > 0 {
-		h.unsavedChanges.Store(true)
-	}
-
-	h.noteResolved(resolvedAt)
-	for _, t := range resolved {
-		h.notifyResolved(t)
-	}
-}
-
 // GetActiveIssueIDsByIssueName returns the IDs of all currently active issues
 // with the given IssueName. Used by bundle.go to compute the initial set of
 // issue IDs for the scheduler after an agent restart.
@@ -946,9 +895,12 @@ func (h *healthPlatformImpl) storeIssue(issueType string, issue *healthplatform.
 	now := time.Now().Format(time.RFC3339)
 	issue.DetectedAt = now
 
-	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
-
 	existing := h.persistedIssues[issueID]
+	if existing != nil && existing.State == IssueStateActive && existing.IssueType != issueType {
+		// An active issue reported under another IssueName leaves its old name's index.
+		h.issuesByName[existing.IssueType] = removeID(h.issuesByName[existing.IssueType], issueID)
+	}
+	h.issuesByName[issueType] = appendUnique(h.issuesByName[issueType], issueID)
 	severity := issue.Severity.String()
 	before, wasActive := activeKeyOf(existing)
 	if existing == nil {

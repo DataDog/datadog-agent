@@ -898,7 +898,7 @@ dependencies = [
 [[package]]
 name = "datadog-agent-commons"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "backon",
  "bytes",
@@ -925,7 +925,7 @@ dependencies = [
 [[package]]
 name = "datadog-protos"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "bytes",
  "piecemeal",
@@ -949,7 +949,7 @@ dependencies = [
  "dd-sensitive-data-scanner",
  "libc",
  "mysql_async",
- "mysql_common",
+ "mysql_common 0.38.2",
  "openssl",
  "postgres",
  "postgres-openssl",
@@ -966,6 +966,7 @@ dependencies = [
 name = "dd-agent-log"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "log",
  "regex",
  "tempfile",
@@ -1020,9 +1021,9 @@ dependencies = [
 
 [[package]]
 name = "dd-sensitive-data-scanner"
-version = "0.1.0-20261207-4d188dee24c9"
+version = "0.1.0-20261211-9c53d289bb36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba2c425b6ccb6276bd28a3a57c245b05aad2cec876dfa51fab4f62e3797cce9f"
+checksum = "d8c8c20b4e5836f49d7db92352c4ff77801c34065a78a0e739eb0131ac193166"
 dependencies = [
  "ahash",
  "base62",
@@ -1061,7 +1062,7 @@ dependencies = [
 [[package]]
 name = "ddsketch"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "datadog-protos",
  "float-cmp",
@@ -1120,7 +1121,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "248c4c8c68170f1eb97d2dd60e0909ef81805478fc863790d37eb95258f5c3d1"
 dependencies = [
  "log",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -1231,7 +1232,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1555,9 +1556,9 @@ dependencies = [
 
 [[package]]
 name = "h2"
-version = "0.4.14"
+version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "171fefbc92fe4a4de27e0698d6a5b392d6a0e333506bc49133760b3bcf948733"
+checksum = "b634322c4924093fe6a6e05ecbe5717cd3c6014934455f4ae8e5cf14ba3264a8"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1626,7 +1627,7 @@ dependencies = [
  "http",
  "httpdate",
  "mime",
- "sha1",
+ "sha1 0.10.7",
 ]
 
 [[package]]
@@ -1779,9 +1780,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1849,9 +1850,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.21"
+version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1866,6 +1867,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "socket2",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -2153,7 +2155,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -2496,7 +2498,7 @@ dependencies = [
  "futures-util",
  "keyed_priority_queue",
  "lru 0.18.5",
- "mysql_common",
+ "mysql_common 0.37.3",
  "native-tls",
  "pem",
  "percent-encoding",
@@ -2525,14 +2527,41 @@ dependencies = [
  "crc32fast",
  "flate2",
  "getrandom 0.3.4",
- "num-bigint",
+ "num-bigint 0.4.8",
  "num-traits",
  "regex",
  "saturating",
  "serde",
  "serde_json",
- "sha1",
+ "sha1 0.10.7",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "mysql_common"
+version = "0.38.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d11189bb0e285f58b71744ee23aa8b943bd5120ef0877555813d2107374d3970"
+dependencies = [
+ "base64 0.22.1",
+ "bitflags",
+ "btoi",
+ "byteorder",
+ "bytes",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.2",
+ "hex",
+ "num-bigint 0.5.1",
+ "num-traits",
+ "regex",
+ "saturating",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.0",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -2618,6 +2647,16 @@ name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
+name = "num-bigint"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
  "num-integer",
  "num-traits",
@@ -3149,7 +3188,7 @@ dependencies = [
 [[package]]
 name = "process-memory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "libc",
  "mach2",
@@ -3160,7 +3199,7 @@ dependencies = [
 [[package]]
 name = "prometheus-exposition"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 
 [[package]]
 name = "prost"
@@ -3675,7 +3714,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3756,7 +3795,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3792,12 +3831,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "saluki-antithesis"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 
 [[package]]
 name = "saluki-api"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "axum",
  "axum-extra",
@@ -3808,7 +3847,7 @@ dependencies = [
 [[package]]
 name = "saluki-common"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "arc-swap",
  "bytes",
@@ -3838,7 +3877,7 @@ dependencies = [
 [[package]]
 name = "saluki-core"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "anymap3",
  "async-trait",
@@ -3877,7 +3916,7 @@ dependencies = [
 [[package]]
 name = "saluki-error"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "anyhow",
 ]
@@ -3885,7 +3924,7 @@ dependencies = [
 [[package]]
 name = "saluki-io"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "async-compression",
  "async-trait",
@@ -3936,7 +3975,7 @@ dependencies = [
 [[package]]
 name = "saluki-metadata"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "serde",
 ]
@@ -3944,7 +3983,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "metrics",
  "papaya",
@@ -3954,7 +3993,7 @@ dependencies = [
 [[package]]
 name = "saluki-metrics-macros"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3964,7 +4003,7 @@ dependencies = [
 [[package]]
 name = "saluki-tls"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "rustls",
  "rustls-cng-crypto",
@@ -4113,7 +4152,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4124,9 +4163,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -4144,18 +4183,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4263,6 +4302,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.0",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -4462,7 +4512,7 @@ dependencies = [
 [[package]]
 name = "stringtheory"
 version = "0.1.0"
-source = "git+https://github.com/DataDog/saluki?tag=1.9.3#92f58552341e6d0a5a369f00733969983142915d"
+source = "git+https://github.com/DataDog/saluki?tag=1.9.5#e50651ef67f6d5a21b393ec1c9a21c1a24ec545c"
 dependencies = [
  "foldhash 0.2.0",
  "protobuf",
@@ -4581,7 +4631,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uzers",
- "walkdir",
+ "walkdir 3.1.1",
  "xml-rs",
  "yaml-rust2",
  "zip",
@@ -4612,7 +4662,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5207,6 +5257,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "walkdir"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5412,7 +5474,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

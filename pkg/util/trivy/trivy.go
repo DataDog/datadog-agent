@@ -71,6 +71,14 @@ type Collector struct {
 	// warnDockerExport logs, once, that the direct scan exports the Docker
 	// images whose layers the Agent cannot read.
 	warnDockerExport sync.Once
+
+	// warnOpaqueDirs logs, once, that the direct scan cannot read the
+	// directories that the layers of an image mark opaque.
+	warnOpaqueDirs sync.Once
+
+	// warnOpaqueSysAdmin logs, once, that the direct scan of containerd
+	// images lacks the capability to read their opaque directories.
+	warnOpaqueSysAdmin sync.Once
 }
 
 var globalCollector *Collector
@@ -86,6 +94,9 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 		artifactOption = ddtrivy.TrivyOptionsOS(parallel)
 	} else {
 		artifactOption = ddtrivy.TrivyOptionsAll(parallel)
+		if scanOptions.Products {
+			artifactOption = ddtrivy.WithProductAnalyzers(artifactOption)
+		}
 	}
 
 	// agent specific config, needed so that we don't download the Java DB at runtime
@@ -101,10 +112,10 @@ func getDefaultArtifactOption(scanOptions sbom.ScanOptions) artifact.Option {
 // analyzers then leaves the last sbom.OSFallbackTimeout before the deadline in
 // reserve. When it fails or runs out of its own time, scanWithOSFallback runs
 // scan again with the OS analyzers alone until the deadline, so target still
-// gets its OS packages. With the reserve or less left, as in a flare, the
-// application scan and the OS scan get half of that time each. With
-// scanOptions.AfterTimeout, it scans the OS packages alone and reports them
-// as the fallback of a timeout.
+// gets its OS packages. With the reserve or less left, the application scan
+// and the OS scan get half of that time each. With scanOptions.AfterTimeout,
+// it scans the OS packages alone and reports them as the fallback of a
+// timeout.
 func scanWithOSFallback(ctx context.Context, target string, scanOptions sbom.ScanOptions, scan func(context.Context, artifact.Option) (*types.Report, error)) (report *types.Report, fb fallback, err error) {
 	if scanOptions.AfterTimeout && !scanOptions.OSOnly() {
 		osOptions := scanOptions
@@ -397,7 +408,9 @@ func listDir(open func(string) (*os.File, error), dir string) error {
 }
 
 // ScanFilesystem scans the directory path. It fails with an error wrapping
-// ErrRootUnreadable, before any scan, when the Agent cannot list path.
+// ErrRootUnreadable when the Agent cannot list path, before the scan or once
+// it ends: the scan passes over what it cannot read, so a root that closed
+// during it, as before the OS scan that follows a timeout, leaves packages out.
 func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions sbom.ScanOptions, removeLayers bool) (*Report, error) {
 	start := time.Now()
 	if err := checkRoot(path); err != nil {
@@ -405,7 +418,10 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 	}
 	trivyReport, fb, err := c.scanFSTrivyReport(ctx, path, scanOptions, removeLayers)
 	if err != nil {
-		return nil, fmt.Errorf("unable to marshal report to sbom format, err: %w", err)
+		return nil, err
+	}
+	if err := checkRoot(path); err != nil {
+		return nil, fmt.Errorf("scan root closed during the scan: %w", err)
 	}
 
 	hash, err := reportHash(trivyReport.Results, fb != noFallback)
@@ -422,13 +438,34 @@ func (c *Collector) ScanFilesystem(ctx context.Context, path string, scanOptions
 // replace the fallback.
 func reportHash(results types.Results, osFallback bool) (string, error) {
 	hasher := sha256.New()
-	if err := json.NewEncoder(hasher).Encode(results); err != nil {
+	if err := encodeResults(hasher, results); err != nil {
 		return "", fmt.Errorf("unable to compute hash for report: err: %w", err)
 	}
 	if osFallback {
 		hasher.Write([]byte(sbom.OSFallbackProperty))
 	}
 	return "sha256:" + base64.StdEncoding.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// encodeResults writes results to w as JSON, each result without its
+// packages, then each package without its installed files, which the SBOM
+// leaves out, so the heap holds the JSON of one package at a time.
+func encodeResults(w io.Writer, results types.Results) error {
+	enc := json.NewEncoder(w)
+	for _, r := range results {
+		packages := r.Packages
+		r.Packages = nil
+		if err := enc.Encode(&r); err != nil {
+			return err
+		}
+		for _, pkg := range packages {
+			pkg.InstalledFiles = nil
+			if err := enc.Encode(&pkg); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Collector) scan(ctx context.Context, artifact artifact.Artifact, applier applier.Applier) (*types.Report, error) {

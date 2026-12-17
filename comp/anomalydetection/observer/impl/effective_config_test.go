@@ -137,7 +137,8 @@ anomaly_detection:
 		require.Equal(t, &StableScanMWConfig{MinPoints: 30, MaxPoints: 120, MinSegment: 12}, eff.StablePipeline.ScanMW)
 		require.Nil(t, eff.StablePipeline.ScanWelch)
 		require.Nil(t, eff.StablePipeline.BOCPD)
-		require.Equal(t, &LinearPipelineConfig{Enabled: false}, eff.LinearPipeline)
+		defaultLinear := DefaultLinearPipelineConfig()
+		require.Equal(t, &defaultLinear, eff.LinearPipeline)
 
 		// Legacy metric detectors are omitted in metric pipeline mode, while log_failure stays.
 		for _, legacy := range []string{"bocpd", "scanmw", "scanwelch", "holt_residual", "tukey_biweight"} {
@@ -175,7 +176,26 @@ anomaly_detection:
 		require.Zero(t, eff.StablePipeline.MinRelativeChange)
 		require.Nil(t, eff.StablePipeline.ScanMW)
 		require.Equal(t, &StableBOCPDConfig{WarmupPoints: 25, MaxRunLength: 25}, eff.StablePipeline.BOCPD)
-		require.Equal(t, &LinearPipelineConfig{Enabled: false}, eff.LinearPipeline)
+		defaultLinear := DefaultLinearPipelineConfig()
+		require.Equal(t, &defaultLinear, eff.LinearPipeline)
+	})
+
+	t.Run("explicit linear slope scanmw enabled", func(t *testing.T) {
+		linearCfg := DefaultLinearPipelineConfig()
+		linearCfg.Enabled = true
+		linearCfg.ScanMW = &LinearScanMWConfig{MinPoints: 36, MaxPoints: 0, MinSegment: 10}
+		settings := ApplyTestbenchDefaults(ComponentSettings{
+			UseMetricPipeline: true,
+			LinearPipeline:    &linearCfg,
+		})
+		require.NoError(t, obs.Reset(settings, DefaultStorageConfig()))
+
+		eff := mustEffectiveConfig(t, obs)
+		require.Equal(t, &LinearPipelineConfig{
+			Enabled:           true,
+			MinRelativeChange: defaultLinearMinRelativeChange,
+			ScanMW:            &LinearScanMWConfig{MinPoints: 36, MaxPoints: 120, MinSegment: 10},
+		}, eff.LinearPipeline)
 	})
 
 	t.Run("explicit linear holt_residual enabled", func(t *testing.T) {
@@ -274,6 +294,7 @@ var effectiveConfigExcludedFields = map[string][]string{
 var effectiveConfigStringValues = map[string]string{
 	"CorrelationEventThreshold": "medium",
 	"LateAnomalyBehavior":       lateAnomalyIgnore,
+	"ScoringAlgorithm":          ScoringAlgorithmMeanSaturation,
 }
 
 // TestCatalogEffectiveConfigRoundTrips checks that every tunable catalog
@@ -424,7 +445,11 @@ func TestStablePipelineEffectiveConfigRoundTrip(t *testing.T) {
 }
 
 func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
+	scanMW := perturbConfig(t, LinearScanMWConfig{MinPoints: 40, MaxPoints: 90, MinSegment: 8}, nil).(LinearScanMWConfig)
 	holt := perturbConfig(t, LinearHoltResidualConfig{WarmupPoints: 18, ResidualWindow: 45}, nil).(LinearHoltResidualConfig)
+
+	defaultEnabled := DefaultLinearPipelineConfig()
+	defaultEnabled.Enabled = true
 
 	cases := []struct {
 		name        string
@@ -432,7 +457,9 @@ func TestLinearPipelineEffectiveConfigRoundTrip(t *testing.T) {
 		cfg         LinearPipelineConfig
 		expectExact bool
 	}{
-		{name: "enabled default holt_residual", cfg: LinearPipelineConfig{Enabled: true}},
+		{name: "enabled default slope scanmw", cfg: defaultEnabled},
+		{name: "enabled custom slope scanmw", field: "ScanMW", cfg: LinearPipelineConfig{Enabled: true, MinRelativeChange: 0.4, ScanMW: &scanMW}, expectExact: true},
+		{name: "enabled slope scanmw gate disabled", cfg: LinearPipelineConfig{Enabled: true, MinRelativeChange: 0, ScanMW: &scanMW}, expectExact: true},
 		{name: "enabled custom holt_residual", field: "HoltResidual", cfg: LinearPipelineConfig{Enabled: true, HoltResidual: &holt}, expectExact: true},
 	}
 

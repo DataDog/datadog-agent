@@ -78,9 +78,9 @@ The agent ships on Linux, Windows, and macOS. Platform-specific code paths (via
 `runtime.GOOS`, build tags, OS-specific file paths) are a frequent source of
 bugs — typically the "other" platform is untested. The same applies to
 packaging: Windows MSI and Linux deb/rpm have independent logic that can
-silently diverge. Verifying the other platform is cheap — see "Typechecking code
-for another platform" in `AGENTS.md` — so ask for it rather than assuming CI
-will catch it.
+silently diverge. Verifying the other platform is cheap — prefix the linter with
+`GOOS`/`GOARCH` to typecheck it locally (`GOOS=windows GOARCH=amd64 dda inv linter.go
+--module=<module path>`) — so ask for it rather than assuming CI will catch it.
 
 ### Concurrency and component lifecycle
 The agent runs many concurrent goroutines with explicit `Start()`/`Stop()`
@@ -97,6 +97,15 @@ dependency is unavailable, not propagate errors or panic.
 If a PR changes behavior but doesn't update the corresponding docs, comments,
 or doc strings, flag it. Stale docs lead to bugs: contributors build on
 incorrect assumptions.
+
+### Generated files are refreshed by release automation
+Never edit or commit the schema-generated `pkg/config/example/<build-type>_<os>.yaml.example`
+files, nor the generated settings code in `pkg/config/setup/generatedsettings/`: release
+automation refreshes them after each release. A PR changes `pkg/config/schema/yaml/` instead;
+in-repo builds use `pkg/config/setup/generatedsettings_local/`, whose generated files are
+gitignored and rebuilt from the schema by every `dda inv` task, so the change takes effect
+immediately. When a PR changes the schema and these committed copies keep the old value, that
+is correct: do not flag it as a bug and do not ask the author to regenerate and commit them.
 
 ### Linters, allowlists, and suppressions
 Flag changes that weaken mechanical checks:
