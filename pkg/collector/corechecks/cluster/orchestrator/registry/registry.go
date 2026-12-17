@@ -40,6 +40,8 @@ type Resource struct {
 	Resource string
 	// Kind is the resource kind. Discovery sets the kind of custom resources.
 	Kind string
+	// ClusterScoped reports whether a custom resource is cluster-scoped. Discovery sets it.
+	ClusterScoped bool
 	// NodeType is the payload type. Custom resources use orchestrator.K8sCR.
 	NodeType pkgorchestratormodel.NodeType
 
@@ -127,7 +129,7 @@ func (r Resource) NewInformer(f *collectors.OrchestratorInformerFactory, gvr sch
 	case r.Watch.Informer != nil:
 		return r.Watch.Informer(f, gvr)
 	case r.NewProcessor == nil:
-		return dynamicInformer(f, gvr)
+		return dynamicInformer(f, gvr, r.ClusterScoped)
 	default:
 		return typedInformer(f, gvr)
 	}

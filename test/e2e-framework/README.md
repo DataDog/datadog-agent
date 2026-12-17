@@ -98,12 +98,10 @@ When performing operations on a `Stack`, Pulumi will need to store a state somew
 Normally the state should be stored in a durable storage (e.g. S3-like), but for testing purposes
 local filesystem could be used.
 
-To choose a default storage provider, use `bazel run @pulumi login` (should be only done once per workspace):
+By default, the stack state is stored in `~/.pulumi`.
+To store it in a bucket instead, log in to it from the workspace you run tests from:
 
 ```
-# Using local filesystem (state will be stored in ~/.pulumi)
-bazel run @pulumi -- login --local
-
 # Using storage on Cloud Storage (GCP)
 # You need to create the bucket on sandbox.
 # You also need to have sandbox as your current tenant in gcloud CLI.

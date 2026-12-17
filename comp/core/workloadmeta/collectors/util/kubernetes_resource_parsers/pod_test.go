@@ -192,6 +192,158 @@ func TestPodParser_ParseInitContainers(t *testing.T) {
 	assert.Empty(t, parsed.InitContainers[1].RestartPolicy)
 }
 
+func gpuTopologyTestPod() *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "trainer", UID: "uid-trainer"},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{
+				{
+					Name: "warmup",
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")},
+						Limits:   corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")},
+					},
+				},
+				{Name: "no-gpu"},
+			},
+			Containers: []corev1.Container{
+				{
+					Name: "main",
+					// Only a limit: Kubernetes defaults the request to it
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+						Limits:   corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("4")},
+					},
+				},
+				{
+					Name: "amd",
+					Resources: corev1.ResourceRequirements{
+						Requests: corev1.ResourceList{"amd.com/gpu": resource.MustParse("1")},
+					},
+				},
+				{
+					Name: "mig",
+					Resources: corev1.ResourceRequirements{
+						Limits: corev1.ResourceList{"nvidia.com/mig-1g.5gb": resource.MustParse("1")},
+					},
+				},
+				{Name: "sidecar"},
+			},
+		},
+	}
+}
+
+func gpuRequestsByContainer(containers []workloadmeta.OrchestratorContainer) map[string]map[string]int64 {
+	result := make(map[string]map[string]int64, len(containers))
+	for _, c := range containers {
+		result[c.Name] = c.Resources.GPURequests
+	}
+	return result
+}
+
+func TestPodParserGPURequests(t *testing.T) {
+	parser, err := NewPodParserWithOptions(nil, PodParserOptions{GPUTopology: true})
+	require.NoError(t, err)
+
+	parsed := parser.Parse(gpuTopologyTestPod()).(*workloadmeta.KubernetesPod)
+
+	assert.Equal(t, map[string]map[string]int64{
+		"warmup": {"nvidia.com/gpu": 2},
+		"no-gpu": nil,
+	}, gpuRequestsByContainer(parsed.InitContainers))
+	assert.Equal(t, map[string]map[string]int64{
+		"main": {"nvidia.com/gpu": 4},
+		"amd":  {"amd.com/gpu": 1},
+		// MIG slices aren't counted GPU resources
+		"mig":     nil,
+		"sidecar": nil,
+	}, gpuRequestsByContainer(parsed.Containers))
+	// The other container fields are unchanged
+	assert.NotNil(t, parsed.Containers[0].Resources.CPURequest)
+}
+
+// Without the GPUTopology option, the pod entity is the same as before the
+// option existed
+func TestPodParserWithoutGPUTopology(t *testing.T) {
+	withoutOption, err := NewPodParser(nil)
+	require.NoError(t, err)
+	parsed := withoutOption.Parse(gpuTopologyTestPod()).(*workloadmeta.KubernetesPod)
+
+	for _, container := range append(parsed.InitContainers, parsed.Containers...) {
+		assert.Nil(t, container.Resources.GPURequests, container.Name)
+	}
+
+	withOption, err := NewPodParserWithOptions(nil, PodParserOptions{GPUTopology: true})
+	require.NoError(t, err)
+	parsedWithOption := withOption.Parse(gpuTopologyTestPod()).(*workloadmeta.KubernetesPod)
+
+	// Removing what the option adds gives the pod parsed without it
+	for _, containers := range [][]workloadmeta.OrchestratorContainer{parsedWithOption.InitContainers, parsedWithOption.Containers} {
+		for i := range containers {
+			containers[i].Resources.GPURequests = nil
+		}
+	}
+	assert.Equal(t, parsed, parsedWithOption)
+}
+
+func TestContainerGPURequests(t *testing.T) {
+	tests := []struct {
+		name      string
+		resources corev1.ResourceRequirements
+		expected  map[string]int64
+	}{
+		{
+			name:      "no resources",
+			resources: corev1.ResourceRequirements{},
+		},
+		{
+			name: "request wins over limit",
+			resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")},
+				Limits:   corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("8")},
+			},
+			expected: map[string]int64{"nvidia.com/gpu": 1},
+		},
+		{
+			name: "zero request",
+			resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("0")},
+			},
+		},
+		{
+			name: "two GPU resources are kept apart",
+			resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")},
+				Limits: corev1.ResourceList{
+					"nvidia.com/gpu": resource.MustParse("1"),
+					"amd.com/gpu":    resource.MustParse("2"),
+				},
+			},
+			expected: map[string]int64{"nvidia.com/gpu": 1, "amd.com/gpu": 2},
+		},
+		{
+			name: "shared GPU replicas",
+			resources: corev1.ResourceRequirements{
+				Limits: corev1.ResourceList{"nvidia.com/gpu.shared": resource.MustParse("1")},
+			},
+			expected: map[string]int64{"nvidia.com/gpu.shared": 1},
+		},
+		{
+			name: "CPU and MIG only",
+			resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+				Limits:   corev1.ResourceList{"nvidia.com/mig-1g.5gb": resource.MustParse("1")},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expected, ContainerGPURequests(test.resources))
+		})
+	}
+}
+
 func TestResizeConditionsFromPodConditions(t *testing.T) {
 	transition := metav1.NewTime(time.Date(2026, 10, 19, 19, 28, 50, 0, time.UTC))
 
