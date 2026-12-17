@@ -147,11 +147,14 @@ __maybe_unused static __always_inline void protocol_classifier_entrypoint(struct
         // the server's packets but not the client's, where load balancing rewrites the client's packets after the
         // socket filter saw them. Only TCP segments have flags. This branch ends here and normalizes its own copy of
         // the tuple: a flag kept live through the rest of the program doubles the states the verifier explores, which
-        // took kernel 4.19 past its limits. A SYN with data (TCP Fast Open) is left out.
+        // took kernel 4.19 past its limits. A SYN with data (TCP Fast Open) is left out. Looked up first, as nearly
+        // every SYN finds no entry: a lookup takes no lock, while a delete takes the bucket lock even when it misses.
         if (skb_info.tcp_flags & TCPHDR_SYN) {
             conn_tuple_t syn_tup = skb_tup;
             normalize_tuple(&syn_tup);
-            bpf_map_delete_elem(&connection_protocol, &syn_tup);
+            if (bpf_map_lookup_elem(&connection_protocol, &syn_tup)) {
+                bpf_map_delete_elem(&connection_protocol, &syn_tup);
+            }
         }
         return;
     }
