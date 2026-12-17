@@ -1400,7 +1400,14 @@ workflow:
     when: on_success
 
 .on_windows_vdi_or_e2e_changes:
-  - !reference [.on_e2e_main_release_or_rc]
+  - !reference [.except_e2e_disabled]
+  - !reference [.on_e2e_infra_changes]
+  - changes:
+      paths:
+        - test/new-e2e/tests/windows/vdi/**/*
+      compare_to: $COMPARE_TO_BRANCH
+    when: on_success
+  - !reference [.on_e2e_default]
   - changes:
       paths:
         - pkg/vdi/**/*
@@ -1410,7 +1417,6 @@ workflow:
         - cmd/system-probe/modules/vdi_windows.go
         - pkg/system-probe/config/config.go
         - pkg/system-probe/config/types/config.go
-        - test/new-e2e/tests/windows/vdi/**/*
       compare_to: $COMPARE_TO_BRANCH
     when: on_success
 
