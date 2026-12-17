@@ -2489,6 +2489,8 @@ func (m *ManagerV2) HandleSampleRefresh(cookie uint64) {
 
 	imageTagID := entry.profile.ActivityTree.GetImageTagID(entry.imageTag)
 	if imageTagID == 0 {
+		// the image tag left the tree (version evicted, or profile disabled): release the cookie
+		m.sampleCookieMap.Remove(cookie)
 		return
 	}
 

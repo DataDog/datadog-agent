@@ -549,6 +549,25 @@ func TestManagerV2_HandleSampleRefresh(t *testing.T) {
 		assert.False(t, cookieMap.Contains(uint64(2)))
 	})
 
+	// the image tag of the cookie left the tree (version evicted, or profile disabled), while its process node still
+	// holds another image tag
+	t.Run("image_tag_gone_from_tree_removes_cookie", func(t *testing.T) {
+		m, cookieMap := newTestManagerV2(t)
+		prof := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: "img", Tag: "v1"}))
+		processNode := &activity_tree.ProcessNode{}
+		processNode.NodeBase = activity_tree.NewNodeBase()
+		processNode.AppendImageTagID(prof.ActivityTree.GetOrInsertImageTag("v2"), time.Now())
+
+		cookieMap.Add(uint64(4), sampleCookieEntry{
+			profile:     prof,
+			processNode: processNode,
+			imageTag:    "v1",
+		})
+
+		m.HandleSampleRefresh(4)
+		assert.False(t, cookieMap.Contains(uint64(4)), "the cookie of an image tag gone from the tree is released")
+	})
+
 	t.Run("empty_seen_map_removes_cookie", func(t *testing.T) {
 		m, cookieMap := newTestManagerV2(t)
 		prof := profile.New()
