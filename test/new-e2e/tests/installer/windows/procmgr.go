@@ -106,6 +106,22 @@ func (s *BaseSuite) assertNoProcmgrConfig(processName string) {
 		"%s should not have a processes.d config", processName)
 }
 
+// assertRemovedFromProcmgr verifies processes.d has no config for processName and that a live
+// dd-procmgrd instance no longer lists processName.
+func (s *BaseSuite) assertRemovedFromProcmgr(processName string) {
+	s.T().Helper()
+	s.assertNoProcmgrConfig(processName)
+	s.Require().EventuallyWithT(func(c *assert.CollectT) {
+		processes, err := procmgr.List(s.Env().RemoteHost)
+		if !assert.NoError(c, err, "should be able to list processes from dd-procmgrd") {
+			return
+		}
+		for _, p := range processes {
+			assert.NotEqual(c, processName, p.Name, "%s should no longer be registered with dd-procmgrd (state %s, pid %d)", processName, p.State, p.PID)
+		}
+	}, 1*time.Minute, 5*time.Second, "%s should be absent from dd-procmgrd", processName)
+}
+
 func (s *BaseSuite) procmgrInstallRoot() string {
 	s.T().Helper()
 	installRoot, err := windowsagent.GetInstallPathFromRegistry(s.Env().RemoteHost)
