@@ -316,6 +316,35 @@ func TestRawPacketRateLimitPerRule(t *testing.T) {
 		assertTriggeredRule(t, rule, "test_rule_raw_packet_narrow")
 		assertFieldEqual(t, event, "packet.destination.port", narrowPort)
 	}, "test_rule_raw_packet_narrow")
+
+	p, ok := test.probe.PlatformProbe.(*probe.EBPFProbe)
+	if !ok {
+		t.Fatal("expected *probe.EBPFProbe")
+	}
+	limiters, found, err := p.Manager.Get().GetMap("raw_packet_filter_rate_limiters")
+	if err != nil || !found {
+		t.Fatalf("raw_packet_filter_rate_limiters not found: %v", err)
+	}
+	usedSlots := func() int {
+		used := 0
+		for slot := range limiters.MaxEntries() {
+			var data uint64
+			if err := limiters.Lookup(slot, &data); err != nil {
+				t.Fatal(err)
+			}
+			if data != 0 {
+				used++
+			}
+		}
+		return used
+	}
+	assert.NotZero(t, usedSlots(), "no rate limiter slot used")
+
+	// a reload can give a rule the slot of another rule
+	if err := test.reloadPolicies(); err != nil {
+		t.Fatal(err)
+	}
+	assert.Zero(t, usedSlots(), "rate limiter slots kept across a reload")
 }
 
 var _ = declare(TestRawPacketRouterSelFlipOnRulesetReload, testOpts{networkRawPacketEnabled: true})

@@ -973,7 +973,21 @@ func (p *EBPFProbe) applyAllowFiltersToBothRouterBuffers(allowFilters []rawpacke
 	if err := p.applyAllowFiltersOnRouterBuffer(allowFilters, true); err != nil {
 		return err
 	}
-	return p.applyAllowFiltersOnRouterBuffer(allowFilters, false)
+	if err := p.applyAllowFiltersOnRouterBuffer(allowFilters, false); err != nil {
+		return err
+	}
+
+	// slots are numbered per load, so a rule could otherwise inherit the budget that another rule spent
+	rateLimitersMap, err := managerhelper.Map(p.Manager.Get(), "raw_packet_filter_rate_limiters")
+	if err != nil {
+		return err
+	}
+	for slot := range rateLimitersMap.MaxEntries() {
+		if err := rateLimitersMap.Put(slot, uint64(0)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *EBPFProbe) setupRawPacketFiltersOnNewRuleset(rs *rules.RuleSet) error {
