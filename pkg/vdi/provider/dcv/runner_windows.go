@@ -50,12 +50,16 @@ func (CommandRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 		return nil, fmt.Errorf("verify DCV installation: %w", err)
 	}
 	executable := filepath.Join(bin, "dcv.exe")
-	// Hold the checked executable open without sharing write or delete access.
-	handle, err := openProtectedPath(executable, false, pathMutationRights)
+	// Request file data access so Windows enforces the sharing restrictions
+	// while this handle is open. Windows treats metadata-only handles differently.
+	handle, err := openInstallPath(executable, windows.FILE_READ_DATA)
 	if err != nil {
-		return nil, fmt.Errorf("verify DCV executable: %w", err)
+		return nil, fmt.Errorf("open DCV executable: %w", err)
 	}
 	defer windows.CloseHandle(handle) //nolint:errcheck
+	if err := verifyPathHandle(handle, false, pathMutationRights); err != nil {
+		return nil, fmt.Errorf("verify DCV executable: %w", err)
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, CollectionTimeout)
 	defer cancel()
@@ -150,28 +154,21 @@ func verifyInstallDirectory(ctx context.Context, bin string) error {
 }
 
 func verifyProtectedPath(path string, directory bool, rights uint32) error {
-	handle, err := openProtectedPath(path, directory, rights)
+	handle, err := openInstallPath(path, 0)
 	if err != nil {
 		return err
 	}
-	return windows.CloseHandle(handle)
+	defer windows.CloseHandle(handle) //nolint:errcheck
+	return verifyPathHandle(handle, directory, rights)
 }
 
-func openProtectedPath(path string, directory bool, rights uint32) (windows.Handle, error) {
+func openInstallPath(path string, access uint32) (windows.Handle, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, err
 	}
-	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ,
+	return windows.CreateFile(name, access|windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ,
 		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-	if err != nil {
-		return 0, err
-	}
-	if err := verifyPathHandle(handle, directory, rights); err != nil {
-		_ = windows.CloseHandle(handle)
-		return 0, err
-	}
-	return handle, nil
 }
 
 func verifyPathHandle(handle windows.Handle, directory bool, rights uint32) error {

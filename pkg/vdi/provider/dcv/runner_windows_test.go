@@ -10,6 +10,8 @@ package dcv
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -51,4 +53,28 @@ func TestCommandOutputBoundWhileCopying(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, ctx.Err(), context.Canceled)
 	require.LessOrEqual(t, output.buffer.Len(), maxOutputBytes)
+}
+
+func TestExecutableHandleAllowsReadAndDeniesWriteAndDelete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fixture")
+	require.NoError(t, os.WriteFile(path, []byte("test"), 0600))
+
+	handle, err := openInstallPath(path, windows.FILE_READ_DATA)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, windows.CloseHandle(handle)) })
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "test", string(data))
+
+	name, err := windows.UTF16PtrFromString(path)
+	require.NoError(t, err)
+	for _, access := range []uint32{windows.FILE_WRITE_DATA, windows.DELETE} {
+		other, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+			nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err == nil {
+			require.NoError(t, windows.CloseHandle(other))
+		}
+		require.ErrorIs(t, err, windows.ERROR_SHARING_VIOLATION)
+	}
 }
