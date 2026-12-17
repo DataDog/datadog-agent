@@ -19,6 +19,7 @@ http_archive(
     name = "xz",
     build_file = "//deps/xz:xz.BUILD.bazel",
     files = {
+        "config.lzma-aix-ppc64.h": "//deps/xz:config.lzma-aix-ppc64.h",
         "config.lzma-linux-arm64.h": "//deps/xz:config.lzma-linux-arm64.h",
         "config.lzma-linux-x86_64.h": "//deps/xz:config.lzma-linux-x86_64.h",
         "config.lzma-osx-arm64.h": "//deps/xz:config.lzma-osx-arm64.h",

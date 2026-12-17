@@ -1,0 +1,14 @@
+---
+enhancements:
+  - |
+    Private Action Runner: Datadog-authored script packages can set
+    ``outputFormat: json`` in their manifest. The runner then parses the
+    script's stdout as a single JSON object and returns it as the action
+    output, as for other actions, instead of ``exitCode``, ``stdout``,
+    ``stderr`` and ``durationMillis``. Output that is not a single JSON
+    object fails the task without including the script output in the error.
+fixes:
+  - |
+    Private Action Runner: Datadog-authored script packages whose manifest
+    declares an ``outputSchema`` no longer fail to load with
+    "could not decode authored-script manifest".

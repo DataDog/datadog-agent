@@ -207,6 +207,23 @@ func seriesID(a observerdef.Anomaly) string {
 	return a.Source.Key()
 }
 
+// scoringSeriesID returns the windowMap key for a. When dedupByMetric is true,
+// per-tag series (such as CPU cores or disks) collapse to Namespace|Name:Aggregate.
+func scoringSeriesID(a observerdef.Anomaly, dedupByMetric bool) string {
+	if dedupByMetric && a.Source.Name != "" {
+		agg := observerdef.AggregateString(a.Source.Aggregate)
+		var b strings.Builder
+		b.Grow(len(a.Source.Namespace) + 1 + len(a.Source.Name) + 1 + len(agg))
+		b.WriteString(a.Source.Namespace)
+		b.WriteByte('|')
+		b.WriteString(a.Source.Name)
+		b.WriteByte(':')
+		b.WriteString(agg)
+		return b.String()
+	}
+	return seriesID(a)
+}
+
 // windowEntry tracks the last second at which each anomaly level (0–4) was
 // observed for a series within the active window. Index = level, value = last
 // second observed (0 = never seen or already evicted). Storing per-level
@@ -467,6 +484,7 @@ func DefaultAnomalyScorerConfig() AnomalyScorerConfig {
 			SaturationK:         5.0,
 			WindowSecs:          window,
 			LateAnomalyBehavior: lateAnomalyClamp,
+			ScoringAlgorithm:    ScoringAlgorithmMaxWeightSaturation,
 			LowThreshold:        0.15,
 			HighThreshold:       0.40,
 			MarginPct:           0.20,
@@ -537,6 +555,13 @@ func readAnomalyScorerConfig(r ConfigReader, prefix string) AnomalyScorerConfig 
 		ewma.LateAnomalyBehavior = behavior
 	} else if behavior != "" {
 		logging.Warnf("anomaly scorer: %s must be ignore or clamp, got %q; using %q", key, behavior, defaults.LateAnomalyBehavior)
+	}
+
+	key = prefix + "scoring_algorithm"
+	if algorithm := r.GetString(key); ValidScoringAlgorithm(algorithm) {
+		ewma.ScoringAlgorithm = algorithm
+	} else if algorithm != "" {
+		logging.Warnf("anomaly scorer: %s is invalid (%q); using %q", key, algorithm, defaults.ScoringAlgorithm)
 	}
 
 	ewma.LowThreshold = r.GetFloat64(prefix + "low_threshold")
@@ -630,6 +655,8 @@ type anomalyScorer struct {
 	dispatchersMu sync.RWMutex
 
 	config AnomalyScorerConfig
+	// algorithm caches the parsed ScoringAlgorithm enum for the per-second hot path.
+	algorithm scoringAlgorithm
 
 	// history is populated only for interactive replay introspection.
 	history *scorerHistory
@@ -668,8 +695,9 @@ type anomalyScorer struct {
 	dispatchers []*severityeventsimpl.Dispatcher
 
 	// Internal watcher fields (gauges may be nil when replay only needs episodes).
-	gauges   scorerGauges // optional per-scorer EWMA/severity gauges
-	gaugeTag string       // tag value passed to gauges (scorer name or service)
+	gauges                  scorerGauges // optional per-scorer EWMA/severity gauges
+	gaugeTag                string       // tag value passed to gauges (scorer name or service)
+	deduplicateByMetricName bool         // collapse per-tag series by Namespace|Name:Aggregate
 
 	// Episode tracking (guarded by mu; only active when correlationEvents is true).
 	// openEpisode is the currently open configured-threshold severity period.
@@ -716,6 +744,9 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	if !validLateAnomalyBehavior(cfg.LateAnomalyBehavior) {
 		cfg.LateAnomalyBehavior = defaults.LateAnomalyBehavior
 	}
+	if !ValidScoringAlgorithm(cfg.ScoringAlgorithm) {
+		cfg.ScoringAlgorithm = defaults.ScoringAlgorithm
+	}
 	if cfg.Alpha <= 0 || cfg.Alpha >= 1 {
 		cfg.Alpha = defaults.Alpha
 	}
@@ -735,6 +766,7 @@ func newAnomalyScorerBase(cfg AnomalyScorerConfig) *anomalyScorer {
 	}
 	scorer := &anomalyScorer{
 		config:        cfg,
+		algorithm:     parseScoringAlgorithm(cfg.ScoringAlgorithm),
 		pending:       make(map[int64][]observerdef.Anomaly),
 		windowMap:     make(map[string]windowEntry),
 		failureFloors: make(map[string]failureFloor),
@@ -1220,7 +1252,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 	if len(anomalies) > 0 {
 		inputs = make([]scoringInput, len(anomalies))
 		for i, a := range anomalies {
-			inputs[i] = scoringEvidence(a, cfg)
+			inputs[i] = scoringEvidence(a, cfg, s.deduplicateByMetricName)
 		}
 	}
 	if cfg.ReorderingWindowSecs > 0 && s.replay == nil {
@@ -1228,7 +1260,7 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 		s.replay.firstSecond = sec
 		s.replay.saveCheckpoint(sec-1, s.score, true)
 	}
-	bucket, next := scoreSecond(sec, inputs, cfg, s.windowMap, s.failureFloors, s.score)
+	bucket, next := scoreSecond(sec, inputs, cfg, s.algorithm, s.windowMap, s.failureFloors, s.score)
 	var discovery severityDiscovery
 	if next.level > s.score.level {
 		discovery = severityDiscovery{level: next.level, crossing: sec}
@@ -1271,7 +1303,7 @@ func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]wind
 
 // scoreSecond updates the evidence window in place and computes the next score
 // and raw severity from the previous second.
-func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
+func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorerConfig, algorithm scoringAlgorithm, window map[string]windowEntry, floors map[string]failureFloor, previous scoringState) (observerdef.AnomalyScoreBucket, scoringState) {
 	mergeScoringInputs(sec, inputs, window, floors)
 
 	// A newer, weaker anomaly must not extend the lifetime of an older peak.
@@ -1311,8 +1343,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 
 	var input float64
 	if count > 0 {
-		meanWeight := weightSum / float64(count)
-		input = meanWeight * (1 - math.Exp(-float64(count)/cfg.SaturationK))
+		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, algorithm)
 	}
 
 	// Fresh failure evidence sets a floor rather than adding to the input, so
@@ -1349,14 +1380,59 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	}, scoringState{ewma: ewma, level: level, initialized: true}
 }
 
+type scoringAlgorithm uint8
+
+const (
+	scoringAlgoMaxWeightSaturation scoringAlgorithm = iota
+	scoringAlgoMeanSaturation
+)
+
 const (
 	maxAnomalyReorderingWindowSecs = 60 * 60
 	lateAnomalyIgnore              = "ignore"
 	lateAnomalyClamp               = "clamp"
+
+	ScoringAlgorithmMeanSaturation      = "mean_saturation"
+	ScoringAlgorithmMaxWeightSaturation = "max_weight_saturation"
 )
 
 func validLateAnomalyBehavior(behavior string) bool {
 	return behavior == lateAnomalyIgnore || behavior == lateAnomalyClamp
+}
+
+// ValidScoringAlgorithm reports whether algorithm is a supported scorer input formula.
+func ValidScoringAlgorithm(algorithm string) bool {
+	return algorithm == ScoringAlgorithmMeanSaturation || algorithm == ScoringAlgorithmMaxWeightSaturation
+}
+
+func parseScoringAlgorithm(algorithm string) scoringAlgorithm {
+	if algorithm == ScoringAlgorithmMeanSaturation {
+		return scoringAlgoMeanSaturation
+	}
+	return scoringAlgoMaxWeightSaturation
+}
+
+func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm scoringAlgorithm) float64 {
+	if count <= 0 || saturationK <= 0 {
+		return 0
+	}
+	switch algorithm {
+	case scoringAlgoMaxWeightSaturation:
+		maxWeight := 0.0
+		for level := len(bins) - 1; level >= 0; level-- {
+			if bins[level] > 0 {
+				maxWeight = levelWeights[level]
+				break
+			}
+		}
+		if maxWeight <= 0 {
+			return 0
+		}
+		return maxWeight * (1 - math.Exp(-weightSum/(maxWeight*saturationK)))
+	default:
+		meanWeight := weightSum / float64(count)
+		return meanWeight * (1 - math.Exp(-float64(count)/saturationK))
+	}
 }
 
 func validReorderingWindow(seconds int64) bool {
@@ -1372,8 +1448,8 @@ type scoringInput struct {
 	failureWeight   float64
 }
 
-func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) scoringInput {
-	input := scoringInput{series: seriesID(a), level: anomalyLevel(a, cfg)}
+func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) scoringInput {
+	input := scoringInput{series: scoringSeriesID(a, dedupByMetric), level: anomalyLevel(a, cfg)}
 	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
 		input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
 	}
@@ -1505,7 +1581,7 @@ func (s *anomalyScorer) replayLateInputs(
 	h.ensureJournal()
 	for _, a := range late {
 		sec := max(a.Timestamp, oldest)
-		h.journal[sec] = append(h.journal[sec], scoringEvidence(a, cfg))
+		h.journal[sec] = append(h.journal[sec], scoringEvidence(a, cfg, s.deduplicateByMetricName))
 		s.recordAnomaly(a, sec)
 		// Forward scoring already expired the contributor buffer through dataTime.
 		if s.topAnomalies != nil && sec > dataTime-topAnomalyWindowSecs {
@@ -1553,11 +1629,21 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 	for level := severityeventsdef.SeverityMedium; level <= severityeventsdef.SeverityHigh; level++ {
 		periods[level].known = previous.level == level
 	}
+	var openTarget int64
+	var openPeriod replayPeriod
+	openLevel := correlationEventSeverity(s.config.CorrelationEventThreshold)
+	if s.openEpisode != nil {
+		openTarget = s.openEpisode.HistoricalFirstSeen
+		if openTarget == 0 {
+			openTarget = s.openEpisode.FirstSeen
+		}
+		openPeriod.known = previous.level >= openLevel
+	}
 	var missed severityDiscovery
 	sawHighDiscovery := false
 	forwardStart := forward[0].sec
 	for sec := start; sec <= s.lastAdvancedSec; sec++ {
-		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.windowMap, s.failureFloors, previous)
+		bucket, next := scoreSecond(sec, h.journal[sec], cfg, s.algorithm, s.windowMap, s.failureFloors, previous)
 		var ordinary severityDiscovery
 		if sec >= forwardStart {
 			st := &forward[sec-forwardStart]
@@ -1604,6 +1690,25 @@ func (s *anomalyScorer) replayScoredSeconds(start int64, forward []secState) sev
 				}
 				period.start = 0
 				period.known = false
+			}
+		}
+		if s.openEpisode != nil {
+			if next.level >= openLevel {
+				if openPeriod.start == 0 && previous.level < openLevel {
+					openPeriod.start = sec
+					openPeriod.known = false
+				}
+				// If replay extends the currently open episode backward through
+				// previously unrecognized seconds, pull its historical onset back
+				// without emitting a duplicate escalation event.
+				if openPeriod.start > 0 && openPeriod.start < openTarget &&
+					!openPeriod.known && sec == openTarget {
+					s.openEpisode.HistoricalFirstSeen = openPeriod.start
+					openTarget = openPeriod.start
+				}
+				openPeriod.known = openPeriod.known || h.recognizedAt(sec, openLevel)
+			} else if openPeriod.start != 0 {
+				openPeriod = replayPeriod{}
 			}
 		}
 		h.saveCheckpoint(sec, next, true)

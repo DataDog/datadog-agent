@@ -140,7 +140,8 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	// These use separate tag groups, so each creates one active pattern even
 	// though neither has reached the metric-emission threshold yet.
@@ -155,9 +156,11 @@ func TestLogPatternExtractorTelemetryTracksActivePatterns(t *testing.T) {
 		tags:    []string{"service:worker"},
 	})
 
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 
 	e.Reset()
+	tel.flush()
 	assert.Equal(t, 0.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue())
 }
 
@@ -205,7 +208,8 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	telComp := telemetryimpl.NewMock(t)
 
 	e := NewLogPatternExtractor(DefaultLogPatternExtractorConfig())
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 	e.config.MinClusterSizeBeforeEmit = 1
 	e.config.ClusterTimeToLiveSec = 10
 	// GC scheduling uses wall-clock seconds; 0 means the next ProcessLog can run
@@ -247,6 +251,7 @@ func TestLogPatternExtractor_GarbageCollectRemovesStaleClusterAndContext(t *test
 	// Only cluster B should remain in the tagged clusterer.
 	remaining := e.taggedClusterer.GetAllClusters()
 	require.Len(t, remaining, 1, "stale cluster should be removed from tagged clusterer")
+	tel.flush()
 	assert.Equal(t, 1.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should remove the stale cluster before counting its replacement")
 }
@@ -357,7 +362,8 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	cfg.MaxPatternsPerGroup = 2
 	cfg.MaxTagGroups = -1 // disable group cap so we test only per-group LRU
 	e := NewLogPatternExtractor(cfg)
-	e.SetObserverTelemetry(newObserverTelemetry(telComp))
+	tel := newObserverTelemetry(telComp)
+	e.SetObserverTelemetry(tel)
 
 	tags := []string{"service:api"}
 	// Three distinct shapes (different token counts → different signatures →
@@ -394,6 +400,7 @@ func TestLogPatternExtractor_LRUCapEvictsAndDropsContext(t *testing.T) {
 	require.Len(t, e.taggedClusterer.GetAllClusters(), 2, "cap holds at MaxPatternsPerGroup=2")
 	require.Len(t, e.taggedClusterer.patternEntries, 2)
 	require.Len(t, e.taggedClusterer.patternTouches, 2)
+	tel.flush()
 	assert.Equal(t, 2.0, observerMetric(t, telComp, telemetryLogPatternExtractorPatternCount, nil).GetGauge().GetValue(),
 		"active-pattern telemetry should track the LRU-bounded resident set")
 }

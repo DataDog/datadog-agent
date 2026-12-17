@@ -21,10 +21,14 @@ type Group struct {
 
 // CacheConfig bounds both retained state and the work of a pattern lookup.
 // Callers must supply positive limits and a threshold in (0, 1].
+// MinEmitCount optionally suppresses eviction notifications for patterns whose
+// hit count never reached the caller's emission threshold (<= 1 notifies for
+// every evicted pattern).
 type CacheConfig struct {
 	MaxEvalBytes, MaxPatterns, MaxPatternsPerGroup, MaxGroups int
 	IdleTTLSeconds                                            int64
 	MatchThreshold                                            float64
+	MinEmitCount                                              uint64
 }
 
 // Pattern is a fixed, owned representative of one fuzzy-matched population.
@@ -32,7 +36,7 @@ type CacheConfig struct {
 // prevents cleanup of one group from deleting another group's metric series.
 type Pattern struct {
 	SeriesName string
-	Signature  string
+	signature  string
 	tokens     []tokenizer.Token
 	count      uint64
 	lastSeen   int64
@@ -40,6 +44,18 @@ type Pattern struct {
 	group      *patternGroup
 	globalLRU  *list.Element
 	groupLRU   *list.Element
+}
+
+// Count returns the total number of logs matched to this pattern.
+func (p *Pattern) Count() uint64 { return p.count }
+
+// SignatureString returns the human-readable token signature, computing and
+// caching it on first access so unemitted singleton patterns do not allocate.
+func (p *Pattern) SignatureString() string {
+	if p.signature == "" && len(p.tokens) > 0 {
+		p.signature = tokenizer.TokensToString(p.tokens)
+	}
+	return p.signature
 }
 
 type patternGroup struct {
@@ -139,7 +155,6 @@ func (c *Cache) Match(group Group, content string, timestamp int64) (*Pattern, [
 	c.nextID++
 	p := &Pattern{
 		SeriesName: "log.pattern." + strconv.FormatUint(c.nextID, 16) + ".count",
-		Signature:  tokenizer.TokensToString(tokens),
 		tokens:     slices.Clone(tokens), // Borrowed tokens expire at the next call.
 		count:      1,
 		lastSeen:   c.watermark,
@@ -155,7 +170,9 @@ func (c *Cache) Match(group Group, content string, timestamp int64) (*Pattern, [
 
 func (c *Cache) remove(p *Pattern, evicted *[]string) {
 	g := p.group
-	*evicted = append(*evicted, p.SeriesName)
+	if c.config.MinEmitCount <= 1 || p.count >= c.config.MinEmitCount {
+		*evicted = append(*evicted, p.SeriesName)
+	}
 	c.patterns.Remove(p.globalLRU)
 	g.lru.Remove(p.groupLRU)
 	copy(g.patterns[p.index:], g.patterns[p.index+1:])

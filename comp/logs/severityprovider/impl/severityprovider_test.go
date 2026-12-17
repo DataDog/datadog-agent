@@ -176,19 +176,28 @@ func TestLifecycleRegistersAndUnsubscribesReader(t *testing.T) {
 func newScopedComponent(t *testing.T, enabled bool, cooldown time.Duration, observer option.Option[observerdef.Component]) (*component, *compdef.TestLifecycle) {
 	t.Helper()
 	lifecycle := compdef.NewTestLifecycle(t)
-	provides, err := newComponentWithScoped(Requires{
+	provides, err := NewComponent(Requires{
 		Lifecycle: lifecycle,
 		Config: config.NewMockWithOverrides(t, map[string]interface{}{
 			anomalydetectionconfig.SmartSeverityProfilesEnabledConfigKey: enabled,
+			anomalydetectionconfig.AnomalyScorerScopedEnabledConfigKey:   true,
 			smartSeverityProfilesCooldownConfigKey:                       cooldown,
 		}),
 		Observer: observer,
 		Log:      noopLogComponent{},
-	}, true)
+	})
 	require.NoError(t, err)
 	return provides.Comp.(*component), lifecycle
 }
 
+func TestNewComponentUsesGlobalWhenScopedDisabled(t *testing.T) {
+	obs := &fakeObserverComponent{}
+	comp, lifecycle := newComponent(t, true, 0, option.New[observerdef.Component](obs))
+	require.NoError(t, lifecycle.Start(context.Background()))
+	assert.NotNil(t, obs.dispatcher)
+	assert.Nil(t, obs.scopedListener)
+	assert.Nil(t, comp.scoped.Load())
+}
 func TestLifecycleReaderHonorsSmartSeverityProfilesCooldown(t *testing.T) {
 	observer := &fakeObserverComponent{}
 	comp, lifecycle := newComponent(t, true, 10*time.Second, option.New[observerdef.Component](observer))
@@ -414,4 +423,177 @@ func BenchmarkCurrentForScopeActive(b *testing.B) {
 	for b.Loop() {
 		_, _ = comp.CurrentForScope(getScope)
 	}
+}
+
+func TestScopedSeverityProvider_HostAndWorkloadCombination(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      enabled: true
+      host_scoring:
+        max_severity: medium
+`)
+	obs := &fakeObserverComponent{
+		scopedInitial: []severityeventsdef.ScopedSeverityEvent{
+			{
+				ScopeKind: severityeventsdef.ScopeKindHost,
+				Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityHigh},
+			},
+		},
+	}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+	require.NoError(t, lc.Start(context.Background()))
+
+	// Untagged logs (getScope == nil or key == 0) see uncapped host High.
+	sev, ok := comp.CurrentForScope(nil)
+	assert.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
+	sev, ok = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return 0 })
+	assert.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
+
+	// Tagged service is capped at host_max_severity=medium.
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	sev, ok = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkoutKey })
+	assert.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityMedium, sev)
+
+	// Service High overrides host cap.
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKindService,
+		ScopeKey:  checkoutKey,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityHigh},
+	})
+	sev, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkoutKey })
+	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
+
+	// Host drops to Low, workload rises to Medium: untagged logs see Medium, service stays High.
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKindHost,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityLow},
+	})
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKindWorkload,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityMedium},
+	})
+	sev, _ = comp.CurrentForScope(nil)
+	assert.Equal(t, severityeventsdef.SeverityMedium, sev)
+	sev, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkoutKey })
+	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
+
+	// Unknown ScopeKind and out-of-range severity clamping do not corrupt state.
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKind(99),
+		ScopeKey:  0,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityHigh},
+	})
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKindWorkload,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityLevel(-1)},
+	})
+	sev, _ = comp.CurrentForScope(nil)
+	assert.Equal(t, severityeventsdef.SeverityLow, sev)
+}
+
+func TestScopedSeverityProvider_InvalidHostMaxSeverityFallback(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      enabled: true
+      host_scoring:
+        max_severity: invalid
+`)
+	obs := &fakeObserverComponent{}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+	require.NoError(t, lc.Start(context.Background()))
+
+	obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+		ScopeKind: severityeventsdef.ScopeKindHost,
+		Event:     severityeventsdef.SeverityEvent{ToLevel: severityeventsdef.SeverityHigh},
+	})
+	checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
+	sev, ok := comp.CurrentForScope(func() severityeventsdef.ScopeKey { return checkoutKey })
+	assert.True(t, ok)
+	assert.Equal(t, severityeventsdef.SeverityHigh, sev)
+}
+
+func TestScopedSeverityProvider_ConcurrentHostWorkloadAndServiceUpdates(t *testing.T) {
+	cfg := config.NewMockFromYAML(t, `
+logs_config:
+  experimental_adaptive_sampling:
+    smart_severity_profiles:
+      enabled: true
+anomaly_detection:
+  anomaly_scorer:
+    scoped:
+      enabled: true
+`)
+	obs := &fakeObserverComponent{}
+	lc := compdef.NewTestLifecycle(t)
+	provides, err := NewComponent(Requires{
+		Lifecycle: lc,
+		Config:    cfg,
+		Observer:  option.New[observerdef.Component](obs),
+		Log:       noopLogComponent{},
+	})
+	require.NoError(t, err)
+	comp := provides.Comp.(*component)
+	require.NoError(t, lc.Start(context.Background()))
+
+	serviceKey := severityeventsdef.ScopeKeyForService("checkout")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 300 {
+				_, _ = comp.CurrentForScope(nil)
+				_, _ = comp.CurrentForScope(func() severityeventsdef.ScopeKey { return serviceKey })
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		kinds := []severityeventsdef.ScopeKind{
+			severityeventsdef.ScopeKindService,
+			severityeventsdef.ScopeKindHost,
+			severityeventsdef.ScopeKindWorkload,
+		}
+		for iter := range 200 {
+			lvl := severityeventsdef.SeverityLevel(iter % int(severityeventsdef.NumSeverityLevels))
+			obs.scopedListener.OnScopedSeverityTransition(severityeventsdef.ScopedSeverityEvent{
+				ScopeKind: kinds[iter%len(kinds)],
+				ScopeKey:  serviceKey,
+				Event:     severityeventsdef.SeverityEvent{ToLevel: lvl},
+			})
+		}
+	}()
+	wg.Wait()
 }
