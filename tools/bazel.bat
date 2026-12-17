@@ -103,9 +103,14 @@ if defined args if defined extra_args call :insert_extra_args
 "%BAZEL_REAL%" !startup_options! !args!
 :: Capture immediately: each later Bazel invocation overwrites the diagnostics.
 set "_bazel_exit_code=!errorlevel!"
+:: Either target can be the first to need the CPython build (python_win), depending on Omnibus caching.
 if /i "!BAZEL_CAPTURE_RTLOADER_DIAGNOSTICS!"=="true" (
-  set "_rtloader_target=!args:*//rtloader:install --destdir=!"
-  if not "!_rtloader_target!"=="!args!" call :collect_rtloader_diagnostics
+  set "_capture_name="
+  set "_rest=!args:*//rtloader:install --destdir=!"
+  if not "!_rest!"=="!args!" set "_capture_name=rtloader"
+  set "_rest=!args:*@cpython//:install --destdir=!"
+  if not "!_rest!"=="!args!" set "_capture_name=cpython"
+  if defined _capture_name call :collect_rtloader_diagnostics
 )
 exit /b !_bazel_exit_code!
 
@@ -128,7 +133,7 @@ if not exist "C:\mnt" (
   >&2 echo 🟡 Skipping Bazel diagnostics collection: C:\mnt is not mounted
   exit /b 0
 )
-powershell -NoProfile -NonInteractive -File "%~dp0ci\collect-bazel-diagnostics.ps1" -WorkspaceRoot "%~dp0.." -WorkingDirectory "%CD%" -Destination "C:\mnt\bazel-diagnostics\pipeline-%CI_PIPELINE_ID%\job-%CI_JOB_ID%"
+powershell -NoProfile -NonInteractive -File "%~dp0ci\collect-bazel-diagnostics.ps1" -WorkspaceRoot "%~dp0.." -WorkingDirectory "%CD%" -Destination "C:\mnt\bazel-diagnostics\pipeline-%CI_PIPELINE_ID%\job-%CI_JOB_ID%" -Name "!_capture_name!"
 if errorlevel 1 >&2 echo 🟡 Failed to collect Bazel diagnostics; preserving Bazel exit code
 exit /b 0
 

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string] $WorkingDirectory,
     [Parameter(Mandatory = $true)]
-    [string] $Destination
+    [string] $Destination,
+    [string] $Name = 'rtloader'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,7 +36,7 @@ try {
     }
 
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $captureDirectory = Join-Path $Destination ('rtloader-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))
+    $captureDirectory = Join-Path $Destination ($Name + '-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))
     New-Item -ItemType Directory -Path $captureDirectory -Force | Out-Null
     foreach ($file in $files) {
         Copy-Item -LiteralPath $file.Path -Destination (Join-Path $captureDirectory $file.Name) -Force
