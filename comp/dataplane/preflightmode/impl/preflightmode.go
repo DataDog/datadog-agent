@@ -247,7 +247,7 @@ func (d *preflightModeComponent) stop(context.Context) error {
 //
 // Capped so a pathological configuration cannot stall Agent shutdown indefinitely. The cap is
 // 30s, which is well inside the default systemd TimeoutStopSec of 90s and the 5 minute fx stop
-// timeout (see fxutil.TemporaryAppTimeouts), so the pre-flight does not use up the time the
+// timeout (see TemporaryAppTimeouts), so the pre-flight does not use up the time the
 // Agent's other components need to stop. Only a data_plane.stop_timeout above 20s reaches the
 // cap. In that case stop returns before the run has unwound and removes the working directory
 // itself, and on Linux the kernel kills ADP when the Agent exits (see preflightProcAttr).
