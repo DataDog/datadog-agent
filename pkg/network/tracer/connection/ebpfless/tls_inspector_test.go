@@ -911,6 +911,25 @@ func TestTLSInspectorLimits(t *testing.T) {
 		require.False(t, flows[2].inspecting(), "the connection past the limit should not be inspected")
 	})
 
+	t.Run("max-inspections-retried-on-syn-retransmit", func(t *testing.T) {
+		client, server := handshakeBytes(t, &tls.Config{}, &tls.Config{MinVersion: tls.VersionTLS13})
+		f := newTLSTestFlow(t, config.New())
+		f.tcp.maxTLSInspections = 1
+		f.handshake()
+		other := f.otherFlow(defaultLocalPort + 1)
+		other.packet(true, other.clientSeq, 0, SYN, nil, 0)
+		require.False(t, other.inspecting(), "the map is full")
+		// f's handshake ends its inspection, which frees the slot
+		f.send(true, client)
+		f.send(false, server)
+		require.False(t, f.inspecting())
+		other.handshake()
+		require.True(t, other.inspecting(), "the retransmitted SYN should start the inspection")
+		other.send(true, client)
+		other.send(false, server)
+		require.Equal(t, tls.VersionTLS13, int(other.conn.TLSTags.ChosenVersion))
+	})
+
 	t.Run("max-inspections-sweeps-expired", func(t *testing.T) {
 		f := newTLSTestFlow(t, config.New())
 		f.tcp.maxTLSInspections = 1

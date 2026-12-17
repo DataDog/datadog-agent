@@ -275,15 +275,17 @@ func (t *TCPProcessor) inspectTLS(res *tlsResult, tuple PCAPTuple, pktType uint8
 				return
 			}
 			// a new connection on the tuple: forget what an earlier one found
-			*res = tlsResult{synSeq: tcp.Seq, synPktType: pktType, synSeen: true}
+			*res = tlsResult{}
 			inspector = &tlsInspector{createdNs: timestampNs}
 			if len(t.tlsInspectors) >= t.maxTLSInspections && timestampNs >= t.tlsCleanupNs+tlsCleanupIntervalNs {
 				t.cleanupTLSInspectors(timestampNs)
 			}
 			if !WriteMapWithSizeLimit(t.tlsInspectors, tuple, inspector, t.maxTLSInspections) {
+				// a retransmission of this SYN can try again
 				tlsTelemetry.droppedInspections.Inc()
 				return
 			}
+			res.synSeq, res.synPktType, res.synSeen = tcp.Seq, pktType, true
 		}
 		s := inspector.stream(pktType)
 		if !s.started {
