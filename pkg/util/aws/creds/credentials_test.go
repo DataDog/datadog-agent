@@ -35,8 +35,8 @@ func TestGetIAMRole(t *testing.T) {
 	}))
 	defer ts.Close()
 	originalMetadataURL := ec2internal.MetadataURL
+	t.Cleanup(func() { ec2internal.MetadataURL = originalMetadataURL })
 	ec2internal.MetadataURL = ts.URL
-	defer func() { ec2internal.MetadataURL = originalMetadataURL }()
 
 	val, err := getIAMRole(ctx)
 	require.NoError(t, err)
@@ -60,8 +60,8 @@ func TestGetSecurityCredentials(t *testing.T) {
 	}))
 	defer ts.Close()
 	originalMetadataURL := ec2internal.MetadataURL
+	t.Cleanup(func() { ec2internal.MetadataURL = originalMetadataURL })
 	ec2internal.MetadataURL = ts.URL
-	defer func() { ec2internal.MetadataURL = originalMetadataURL }()
 
 	cred, err := GetSecurityCredentials(ctx)
 	require.NoError(t, err)
