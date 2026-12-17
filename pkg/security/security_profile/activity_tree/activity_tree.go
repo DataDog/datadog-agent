@@ -1544,6 +1544,17 @@ func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
 
 // NodeEntries returns the number of (node, image tag) entries of the tree. Each entry is a node
 // that holds an image tag: removing a tag from a node removes one entry, as adding a tag adds one.
+// nodeEntriesByImageTagID returns the number of (node, image tag) entries of the tree per image tag ID.
+func (at *ActivityTree) nodeEntriesByImageTagID() map[uint64]int {
+	entries := make(map[uint64]int)
+	at.forEachNodeBase(func(b *NodeBase) {
+		for _, entry := range b.seen {
+			entries[entry.id]++
+		}
+	})
+	return entries
+}
+
 func (at *ActivityTree) NodeEntries() int {
 	count := 0
 	at.forEachNodeBase(func(b *NodeBase) {
@@ -1767,10 +1778,10 @@ func (at *ActivityTree) EvictUnusedNodes(before time.Time, filepathsInProcessCac
 
 // EvictUnusedNodesAt runs the eviction tick at now: once the tree is synced, the process cache refreshes the lineage of
 // the processes it still runs, as seen now, then every node evicts the image tags it last saw before the given
-// timestamp. Returns the number of process nodes evicted, the number of (node, image tag) entries evicted (see
-// NodeEntries), and the image tags the process cache refreshed. The image tags that lose a seen element are recorded
-// as edited (Stats.TakeEditedImageTagIDs).
-func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, int, []string) {
+// timestamp. Returns the number of process nodes evicted, the number of (node, image tag) entries evicted per image
+// tag (see NodeEntries), and the image tags the process cache refreshed. The image tags that lose a seen element are
+// recorded as edited (Stats.TakeEditedImageTagIDs).
+func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInProcessCache map[ImageProcessKey]bool, profileImageName string) (int, map[string]int, []string) {
 	// the eviction removes a subtree with its root: the last seen of a node must cover its children's first. The
 	// process cache is looked up once the tree is synced, for the image tags that would really expire.
 	at.SyncLastSeen()
@@ -1794,7 +1805,7 @@ func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInPro
 		}
 	}
 	// count the entries once the sync and the refresh added theirs, so that only the evicted ones are counted
-	entriesBefore := at.NodeEntries()
+	entriesBefore := at.nodeEntriesByImageTagID()
 
 	// the image tags that lose a seen element, here or below a removed node: their dumps change
 	recordExpired := func(b *NodeBase) {
@@ -1839,5 +1850,12 @@ func (at *ActivityTree) EvictUnusedNodesAt(before, now time.Time, filepathsInPro
 	// (maps/slices on ProcessNode, SocketNode, etc.) cannot accumulate a negative drift.
 	at.recomputeSizeBytes()
 
-	return totalEvicted, entriesBefore - at.NodeEntries(), refreshedImageTags
+	evictedEntries := make(map[string]int)
+	entriesAfter := at.nodeEntriesByImageTagID()
+	for imageTagID, before := range entriesBefore {
+		if evicted := before - entriesAfter[imageTagID]; evicted > 0 {
+			evictedEntries[at.GetTagFromID(imageTagID)] += evicted
+		}
+	}
+	return totalEvicted, evictedEntries, refreshedImageTags
 }
