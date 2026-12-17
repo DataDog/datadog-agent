@@ -11,17 +11,6 @@ docker_build_fakeintake:
     DDSIGN_ID_TOKEN:
       aud: image-integrity
   script:
-    # Push via rules_img and sign both the immutable index digest and each runnable
-    # per-arch child manifest (required by artifact-gateway multi-arch provenance).
-    - |
-      set -euo pipefail
-      ref="$(bazel run //test/fakeintake:push -- --tag="v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}" --print=manifest)"
-      [[ "${ref}" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]] || { echo "invalid pushed digest ref: ${ref}" >&2; exit 1; }
-      repo="${ref%@*}"
-      ddsign sign "${ref}"
-      children="$(bazel run //:crane -- manifest "${ref}" | jq -er '[.manifests[] | select((.platform.architecture // "") != "unknown") | .digest] | if length == 0 then error("no child manifests") else .[] end')"
-      while IFS= read -r child; do
-        [[ "${child}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "invalid child digest: ${child}" >&2; exit 1; }
-        ddsign sign "${repo}@${child}"
-      done <<< "${children}"
+    - ref=$(bazel run //test/fakeintake:push -- --tag=v$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA --print=manifest)
+    - tools/ci/signing/sign_image.sh "$ref"
   retry: 2
