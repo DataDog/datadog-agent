@@ -323,7 +323,9 @@ func loadPrebuiltTracer(config *config.Config, mgrOpts manager.Options, connClos
 	}
 
 	// the prebuilt tracer doesn't collect certs, so don't preallocate their maps
-	mgrOpts.MapSpecEditors = maps.Clone(mgrOpts.MapSpecEditors)
+	editors := make(map[string]manager.MapSpecEditor, len(mgrOpts.MapSpecEditors))
+	maps.Copy(editors, mgrOpts.MapSpecEditors)
+	mgrOpts.MapSpecEditors = editors
 	ssluprobes.ShrinkMaps(&mgrOpts)
 
 	return tracerLoaderFromAsset(buf, false, false, config, mgrOpts, connCloseEventHandler)
