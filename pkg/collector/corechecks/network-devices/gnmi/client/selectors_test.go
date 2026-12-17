@@ -247,3 +247,63 @@ func TestOpenConfigEquivalentUpdatesShareIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationAppliesDeletesBeforeUpdates(t *testing.T) {
+	c := &Client{cache: newCache(), opt: options{clock: clock.NewMock()}}
+	keys := map[string]string{"name": "eth1"}
+	iface := &gnmipb.Path{Elem: []*gnmipb.PathElem{{Name: "interfaces"}, {Name: "interface", Key: keys}}}
+	leaf := func(name string) *gnmipb.Path {
+		return &gnmipb.Path{Elem: []*gnmipb.PathElem{{Name: "state"}, {Name: name}}}
+	}
+	uintVal := func(v uint64) *gnmipb.TypedValue {
+		return &gnmipb.TypedValue{Value: &gnmipb.TypedValue_UintVal{UintVal: v}}
+	}
+
+	c.applyNotification(c.cache, &gnmipb.Notification{Prefix: iface, Update: []*gnmipb.Update{
+		{Path: leaf("mtu"), Val: uintVal(1500)},
+		{Path: leaf("old-leaf"), Val: uintVal(1)},
+	}})
+	require.Len(t, c.Snapshot(), 2)
+
+	// A replacement: delete the subtree, then send its new contents.
+	c.applyNotification(c.cache, &gnmipb.Notification{
+		Prefix: iface,
+		Delete: []*gnmipb.Path{{}},
+		Update: []*gnmipb.Update{{Path: leaf("mtu"), Val: uintVal(9000)}},
+	})
+	entry, ok := c.Get("/interfaces/interface/state/mtu", keys)
+	require.True(t, ok, "the delete must not remove updates from the same notification")
+	require.EqualValues(t, 9000, entry.Value)
+	_, ok = c.Get("/interfaces/interface/state/old-leaf", keys)
+	require.False(t, ok)
+}
+
+func TestAtomicNotificationReplacesPrefixState(t *testing.T) {
+	c := &Client{cache: newCache(), opt: options{clock: clock.NewMock()}}
+	uintVal := func(v uint64) *gnmipb.TypedValue {
+		return &gnmipb.TypedValue{Value: &gnmipb.TypedValue_UintVal{UintVal: v}}
+	}
+	neighbors := &gnmipb.Path{Elem: []*gnmipb.PathElem{{Name: "lldp"}, {Name: "neighbors"}}}
+	neighbor := func(id string) *gnmipb.Path {
+		return &gnmipb.Path{Elem: []*gnmipb.PathElem{{Name: "neighbor", Key: map[string]string{"id": id}}, {Name: "ttl"}}}
+	}
+	other := &gnmipb.Path{Elem: []*gnmipb.PathElem{{Name: "system"}, {Name: "uptime"}}}
+
+	c.applyNotification(c.cache, &gnmipb.Notification{Update: []*gnmipb.Update{{Path: other, Val: uintVal(7)}}})
+	c.applyNotification(c.cache, &gnmipb.Notification{Prefix: neighbors, Atomic: true, Update: []*gnmipb.Update{
+		{Path: neighbor("a"), Val: uintVal(1)},
+		{Path: neighbor("b"), Val: uintVal(2)},
+	}})
+	require.Len(t, c.Snapshot(), 3)
+
+	c.applyNotification(c.cache, &gnmipb.Notification{Prefix: neighbors, Atomic: true, Update: []*gnmipb.Update{
+		{Path: neighbor("b"), Val: uintVal(3)},
+	}})
+	_, ok := c.Get("/lldp/neighbors/neighbor/ttl", map[string]string{"id": "a"})
+	require.False(t, ok, "an entry omitted from an atomic notification is invalidated")
+	entry, ok := c.Get("/lldp/neighbors/neighbor/ttl", map[string]string{"id": "b"})
+	require.True(t, ok)
+	require.EqualValues(t, 3, entry.Value)
+	_, ok = c.Get("/system/uptime", nil)
+	require.True(t, ok, "an atomic notification leaves other prefixes alone")
+}
