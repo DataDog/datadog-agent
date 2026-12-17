@@ -4,23 +4,36 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "install",
     srcs = [
+        "agent.go",
         "linux.go",
+        "macos.go",
         "windows.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install",
     visibility = ["//visibility:public"],
     deps = [
+        "//cmd/agent/macos",
+        "//test/e2e-framework/components/datadog/fakeintake",
         "//test/e2e-framework/components/os",
         "//test/e2e-framework/testing/components",
+        "//test/e2e-framework/testing/environments",
         "//test/e2e-framework/testing/utils/e2e/client",
+        "//test/new-e2e/tests/fleet/framework/packages",
         "//test/new-e2e/tests/windows/common",
+        "//test/new-e2e/tests/windows/common/agent",
+        "//test/new-e2e/tests/windows/common/pipeline",
         "@com_github_cenkalti_backoff_v7//:backoff",
+        "@com_github_stretchr_testify//require",
+        "@org_golang_x_crypto//ssh",
     ],
 )
 
 dd_agent_go_test(
     name = "install_test",
-    srcs = ["linux_test.go"],
+    srcs = [
+        "agent_test.go",
+        "linux_test.go",
+    ],
     embed = [":install"],
     deps = [
         "//test/e2e-framework/components/os",

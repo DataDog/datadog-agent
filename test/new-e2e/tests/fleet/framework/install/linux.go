@@ -8,16 +8,19 @@ package install
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
+	"github.com/stretchr/testify/require"
 
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/components"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/utils/e2e/client"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/packages"
 )
 
 // ScriptURL is the published Agent 7 install script.
@@ -36,8 +39,7 @@ var transientScriptErrorMarkers = []string{
 	"curl: (56)",
 }
 
-// Script runs the Linux install script at scriptURL with env, retrying the run when it fails on a
-// transient network or package repository error.
+// Script runs the Linux install script at scriptURL with env, retrying on transient network errors.
 func Script(t *testing.T, host *components.RemoteHost, scriptURL string, env map[string]string) error {
 	// https://major.io/p/systemd-in-fedora-22-failed-to-restart-service-access-denied/
 	if host.OSFlavor == e2eos.CentOS && host.OSVersion == e2eos.CentOS7.Version {
@@ -64,21 +66,66 @@ func Script(t *testing.T, host *components.RemoteHost, scriptURL string, env map
 	return err
 }
 
-// Purge removes every Datadog package and the Agent configuration from a Linux host, best effort.
+// Purge removes every Datadog package and the Agent configuration from a Linux host. Each step is
+// best effort, but a host that cannot run commands fails the test.
 func Purge(t *testing.T, host *components.RemoteHost) {
 	resetFailedUnits(t, host)
+	purgeStep := func(command string) {
+		_, err := commandSucceeded(host.Execute(command))
+		require.NoError(t, err)
+	}
 	// The datadog-installer symlink is not guaranteed to exist.
 	for _, installer := range []string{
 		"datadog-installer",
 		"/opt/datadog-packages/datadog-installer/stable/bin/installer/installer",
 		"/opt/datadog-packages/datadog-agent/stable/embedded/bin/installer",
 	} {
-		_, _ = host.Execute("sudo " + installer + " purge")
+		purgeStep("sudo " + installer + " purge")
 	}
 	for _, pkg := range []string{"datadog-installer", "datadog-agent", "datadog-fips-agent", "datadog-apm-inject", "datadog-apm-library-python"} {
-		_, _ = host.Execute("sudo apt-get remove -y --purge " + pkg + " || sudo yum remove -y " + pkg + " || sudo zypper remove -y " + pkg)
+		purgeStep("sudo apt-get remove -y --purge " + pkg + " || sudo yum remove -y " + pkg + " || sudo zypper remove -y " + pkg)
 	}
-	_, _ = host.Execute("sudo rm -rf /etc/datadog-agent")
+	purgeStep("sudo rm -rf /etc/datadog-agent")
+}
+
+func uninstallLinux(t *testing.T, host *components.RemoteHost) error {
+	Purge(t, host)
+	var leftovers []string
+	nativePackageInstalled, err := commandSucceeded(host.Execute(`dpkg-query -W -f='${Status}' datadog-agent 2>/dev/null | grep -q 'ok installed' || rpm -q datadog-agent >/dev/null 2>&1`))
+	if err != nil {
+		return err
+	}
+	if nativePackageInstalled {
+		leftovers = append(leftovers, "the datadog-agent native package")
+	}
+	ociPackageInstalled, err := commandSucceeded(host.Execute("test -e /opt/datadog-packages/datadog-agent"))
+	if err != nil {
+		return err
+	}
+	if ociPackageInstalled {
+		leftovers = append(leftovers, "/opt/datadog-packages/datadog-agent")
+	}
+	if len(leftovers) > 0 {
+		return fmt.Errorf("the Agent is still installed after purge: %s", strings.Join(leftovers, ", "))
+	}
+	return nil
+}
+
+func agentLinux(t *testing.T, host *components.RemoteHost, p *params) error {
+	env := p.env()
+	if p.pipelinePackages() {
+		maps.Copy(env, packages.PipelineEnv(p.pipelineID, host.Architecture))
+		// The install script passes only the global registry to the package manager, whose postinst
+		// installs the extensions requested at install time.
+		env["DD_INSTALLER_REGISTRY_URL"] = packages.PipelineRegistry
+	} else if p.stagingPackages != "" {
+		env["DD_REPO_URL"] = "datad0g.com"
+		env["DD_AGENT_MAJOR_VERSION"] = "7"
+		env["DD_AGENT_MINOR_VERSION"] = strings.TrimPrefix(p.stagingPackages, "7.")
+		env["DD_AGENT_DIST_CHANNEL"] = "beta"
+	}
+	maps.Copy(env, p.pinnedStableEnvironment())
+	return Script(t, host, ScriptURL, env)
 }
 
 // resetFailedUnits relies on reset-failed expanding the glob against the loaded units, which systemd 219

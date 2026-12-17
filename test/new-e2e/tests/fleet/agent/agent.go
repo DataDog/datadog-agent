@@ -54,6 +54,38 @@ func (a *Agent) PackageVersion() (string, error) {
 	return status.AgentMetadata.PackageVersion, nil
 }
 
+// NativePackageVersion returns the installed package version with its revision. Use it before a
+// Fleet upgrade: the Linux package manager keeps the original version after an OCI promotion.
+func (a *Agent) NativePackageVersion() (string, error) {
+	switch a.host.RemoteHost.OSFamily {
+	case e2eos.WindowsFamily:
+		return a.PackageVersion()
+	case e2eos.LinuxFamily:
+		debian := a.host.RemoteHost.OSFlavor == e2eos.Debian || a.host.RemoteHost.OSFlavor == e2eos.Ubuntu
+		command := `rpm -q --qf '%{VERSION}-%{RELEASE}' datadog-agent`
+		if debian {
+			command = `dpkg-query -W -f='${Version}' datadog-agent`
+		}
+		output, err := a.host.RemoteHost.Execute(command)
+		if err != nil {
+			return "", fmt.Errorf("querying installed Agent package: %w", err)
+		}
+		return normalizeNativePackageVersion(output, debian), nil
+	default:
+		return "", fmt.Errorf("unsupported OS family: %v", a.host.RemoteHost.OSFamily)
+	}
+}
+
+func normalizeNativePackageVersion(version string, debian bool) string {
+	version = strings.TrimSpace(version)
+	if debian {
+		if _, withoutEpoch, found := strings.Cut(version, ":"); found {
+			return withoutEpoch
+		}
+	}
+	return version
+}
+
 // Status returns the status of the agent.
 func (a *Agent) Status() (Status, error) {
 	rawStatus, err := a.runCommand("status", "--json")

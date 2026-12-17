@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/test/fakeintake/client"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	fleethost "github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/host"
 )
 
@@ -86,14 +87,10 @@ func TestFleetConfigMacOS(t *testing.T) {
 // SetupSuite provisions the suite's helpers, installs the Agent, and unlocks Remote Config task
 // delivery once.
 //
-// The provisioner brings up a bare host (ec2.WithoutAgent()) and installation happens here,
-// through agent.Agent.Install's macOS path (installMacOSPipeline,
-// test/new-e2e/tests/fleet/agent/install.go): the plain .dmg install a customer runs, plus the two
-// pieces of configuration the provisioner's agentparams-driven install would otherwise have
-// supplied -- remote_updates, without which the installer daemon exits immediately, and the
-// remote_configuration block pointing both the Agent and the daemon at this suite's fakeintake.
+// The provisioner brings up a bare host (ec2.WithoutAgent()) and install.Agent installs the .dmg
+// here, with the remote_updates and remote_configuration settings the provisioner would have set.
 //
-// Set agent.MacOSLocalDMGEnvVar to install a .dmg built from the working tree instead of a pipeline
+// Set E2E_MACOS_LOCAL_DMG to install a .dmg built from the working tree instead of a pipeline
 // build; the assertion below is the reason to bother, since what it checks ships inside the .dmg.
 func (s *configMacOSSuite) SetupSuite() {
 	s.BaseSuite.SetupSuite()
@@ -102,7 +99,7 @@ func (s *configMacOSSuite) SetupSuite() {
 	s.Agent = agent.New(s.T, s.Env())
 	s.Host = fleethost.New(s.Env())
 
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithRemoteConfig())
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithRemoteConfig())
 
 	// Asserts the shipped .dmg gave the Agent its package entry, which the whole suite depends on:
 	// InstallConfigExperiment reads the package's repository unconditionally, and
@@ -1860,7 +1857,7 @@ func (s *configMacOSSuite) TestUpgradeMidExperimentClearsDeadlineMacOS() {
 	// this the start_experiment_config task above is redelivered and deploys the experiment again.
 	s.clearPendingUpdaterTasks()
 
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithRemoteConfig())
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithRemoteConfig())
 	s.waitForDaemon()
 
 	_, err = s.Env().RemoteHost.Execute("sudo test ! -e " + experimentDeadlinePath)

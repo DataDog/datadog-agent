@@ -17,9 +17,9 @@ import (
 	e2eos "github.com/DataDog/datadog-agent/test/e2e-framework/components/os"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/e2e"
 	"github.com/DataDog/datadog-agent/test/e2e-framework/testing/environments"
-	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/agent"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/backend"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/daemon"
+	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/framework/install"
 	"github.com/DataDog/datadog-agent/test/new-e2e/tests/fleet/suite"
 )
 
@@ -146,8 +146,8 @@ func TestFleetIntegrationPreservation(t *testing.T) {
 // production upgrade path customers follow. The existing TestIntegrationPreservationOCIToOCI
 // inverts that direction by promoting the pipeline build to stable first.
 func (s *integrationPreservationSuite) TestIntegrationPreservationStableToOCIExperiment() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "StableToOCIExperiment: after MustInstall (released OCI stable)")
 
 	err := s.Agent.InstallIntegration(thirdPartyIntegration)
@@ -223,8 +223,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationStableToOCIExp
 // so both the save (preStartExperiment) and restore (postStartExperiment) sides exercise
 // the new run-dir storage and pre.py's fallback logic.
 func (s *integrationPreservationSuite) TestIntegrationPreservationSurvivesTmpReaping() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "TmpReaping: after MustInstall (released OCI stable)")
 
 	// Reach an OCI stable running the pipeline build (which writes the baseline to the
@@ -302,8 +302,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationSurvivesTmpRea
 // preStartExperiment must not destructively touch the stable's site-packages when only
 // saving for the experiment.
 func (s *integrationPreservationSuite) TestIntegrationPreservationOnExperimentRollback() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "Rollback: after MustInstall (released OCI stable)")
 
 	err := s.Agent.InstallIntegration(thirdPartyIntegration)
@@ -361,8 +361,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationOnExperimentRo
 // against the right baseline. A broken refresh would either drop the integration from
 // the diff (silent loss) or carry stale entries that the new agent can't reinstall.
 func (s *integrationPreservationSuite) TestIntegrationPreservationMultiHop() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 
 	snapshotIntegrationState(s.T(), s.Env(), "MultiHop: after MustInstall (released OCI stable)")
 
@@ -432,8 +432,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMultiHop() {
 // create_diff_installed_packages_file: a single .diff_python_installed_packages.txt
 // containing multiple entries, all of which must be reinstalled by post.py.
 func (s *integrationPreservationSuite) TestIntegrationPreservationMixedCustomization() {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), "MixedCustomization: after MustInstall (released OCI stable)")
 
 	err := s.Agent.InstallIntegration(thirdPartyIntegration)
@@ -490,8 +490,8 @@ func (s *integrationPreservationSuite) TestIntegrationPreservationMixedCustomiza
 // and asserts that the restored integration files are owned by dd-agent in both the
 // experiment and stable locations.
 func (s *integrationPreservationSuite) runIntegrationOwnershipTest(installUser, label string) {
-	s.Agent.MustInstall(agent.WithRemoteUpdates(), agent.WithStablePackages())
-	defer s.Agent.MustUninstall()
+	install.Agent(s.T(), s.Env(), install.WithRemoteUpdates(), install.WithStablePackages())
+	defer install.Uninstall(s.T(), s.Env())
 	snapshotIntegrationState(s.T(), s.Env(), label+": after MustInstall (released OCI stable)")
 
 	err := s.Agent.InstallIntegrationAs(installUser, thirdPartyIntegration)
