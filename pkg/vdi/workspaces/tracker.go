@@ -17,14 +17,12 @@ import (
 // Tracker owns one ordered LocalSessionManager stream and its checkpoint.
 // Its methods must not be called concurrently.
 type Tracker struct {
-	state             checkpoint
-	bootUID           string
-	now               func() time.Time
-	dcvStartUntrusted bool
+	state   checkpoint
+	bootUID string
+	now     func() time.Time
 }
 
 // MarkGap clears cached connection state and accounts because a gap can hide transitions or session ID reuse.
-// It also stops DCV user attribution for this boot.
 func (t *Tracker) MarkGap() {
 	for id, s := range t.state.Open {
 		s.Partial = true
@@ -32,15 +30,6 @@ func (t *Tracker) MarkGap() {
 		s.UserName, s.UserDomain = "", ""
 		t.state.Open[id] = s
 	}
-	t.markDCVUntrusted()
-}
-
-func (t *Tracker) markDCVUntrusted() {
-	if t.state.DCV == nil {
-		t.dcvStartUntrusted = true
-		return
-	}
-	t.state.DCV.Untrusted = true
 }
 
 // LastRecord returns the watermark ID and occurrence time for the current Event Log stream.
@@ -58,12 +47,9 @@ func (t *Tracker) ResetStream() {
 		Closed:      make(map[uint32]lifetime),
 	}
 	if previous.DCV != nil {
-		// Copy before marking untrusted so the caller can roll back a failed save.
-		dcv := *previous.DCV
-		t.state.DCV = &dcv
+		t.state.DCV = previous.DCV
 		t.state.Seen = previous.Seen
 	}
-	t.markDCVUntrusted()
 }
 
 // Process applies an observation and attempts to enqueue its event, if any.
@@ -106,8 +92,7 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	if o.Kind == Logon && open && o.OccurredAt < s.LastTime {
 		return lifecycleevents.Event{}, false
 	}
-	closed, ended := t.state.Closed[id]
-	if !open && ended {
+	if closed, ended := t.state.Closed[id]; !open && ended {
 		if o.Kind == Logon && closed.EndClockRewound {
 			// A new logon can still have an earlier timestamp after a clock change.
 			if closed.StartedAt != nil && o.OccurredAt == *closed.StartedAt {
@@ -128,9 +113,6 @@ func (t *Tracker) apply(o Observation) (lifecycleevents.Event, bool) {
 	case Logon:
 		if open && *s.StartedAt == o.OccurredAt {
 			return lifecycleevents.Event{}, false
-		}
-		if open || ended {
-			t.markDCVUntrusted()
 		}
 		delete(t.state.Closed, id)
 		s = lifetime{UID: t.sessionUID(o), StartedAt: &o.OccurredAt, State: "unknown"}

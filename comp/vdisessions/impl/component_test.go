@@ -272,7 +272,7 @@ func testDCVPollerCheckpoint(t *testing.T, enabled bool) {
 		require.Len(t, msgs, 2)
 		body := string(msgs[1].GetContent())
 		require.Contains(t, body, `"event_type":"connection.connected"`)
-		require.Contains(t, body, `"user":{"name":"fixture-user","domain":"EXAMPLE"}`)
+		require.NotContains(t, body, `"user"`)
 	})
 }
 

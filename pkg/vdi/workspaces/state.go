@@ -100,8 +100,6 @@ func Restore(raw string, boot time.Time, serviceAccount string, now func() time.
 		state:   state,
 		bootUID: uid("boot_", millisKey(state.BootTimes[0])),
 		now:     now,
-		// An LSM-only checkpoint cannot rule out an earlier gap or session ID reuse.
-		dcvStartUntrusted: sameBoot && state.DCV == nil,
 	}, nil
 }
 

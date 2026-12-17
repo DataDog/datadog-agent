@@ -79,7 +79,7 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	enqueue := func(ev lifecycleevents.Event) error {
 		data, err := lifecycleevents.BuildPayload("fixture-host", ev)
 		require.NoError(t, err)
-		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "fixture-reason", "1000:2000", "3001", "125000", "server.log"} {
+		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "fixture-reason", "1000:2000", "pid: 3001", ",125000", `"pid"`, `"Time"`, "server.log"} {
 			require.NotContains(t, string(data), marker)
 		}
 		types = append(types, ev.EventType)
@@ -123,8 +123,11 @@ func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
 	input.log += fixtureDCVConnection(7, true) + fixtureDCVConnection(7, false)
 	require.Empty(t, poll())
 	require.Len(t, events, 5)
-	require.Equal(t, events[0].User, events[3].User)
-	require.Equal(t, events[0].SessionUID, events[4].SessionUID)
+	require.NotNil(t, events[0].User)
+	require.Nil(t, events[3].User)
+	require.Nil(t, events[4].User)
+	require.NotEqual(t, events[0].SessionUID, events[4].SessionUID)
+	require.Equal(t, events[1].SessionUID, events[4].SessionUID)
 	require.Equal(t, "unknown", events[3].TimeQuality)
 	apply(workspaces.Logoff, 7, 2)
 	require.Equal(t, []string{"session.started", "connection.connected", "connection.disconnected", "connection.connected", "connection.disconnected", "session.ended"}, types)
