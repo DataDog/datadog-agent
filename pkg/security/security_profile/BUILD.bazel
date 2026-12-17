@@ -106,6 +106,7 @@ dd_agent_go_test(
         "grpc_test.go",
         "image_excluder_test.go",
         "manager_v2_test.go",
+        "workload_profile_encoding_test.go",
         "workload_profile_load_test.go",
         "workload_profile_test.go",
     ],

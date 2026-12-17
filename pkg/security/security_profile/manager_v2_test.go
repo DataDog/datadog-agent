@@ -768,7 +768,7 @@ func (f *fakeContainerTagger) GlobalTags(_ types.TagCardinality) ([]string, erro
 // newInsertionTestManagerV2 builds a ManagerV2 able to insert events in profiles: profiles and anomaly
 // detection are enabled, and anomalies are sent as soon as a profile starts. The returned slice collects the
 // events sent as anomalies.
-func newInsertionTestManagerV2(t *testing.T) (*ManagerV2, *[]*model.Event) {
+func newInsertionTestManagerV2(t testing.TB) (*ManagerV2, *[]*model.Event) {
 	t.Helper()
 
 	cgr, err := cgroup.NewResolver(&statsd.NoOpClient{}, nil, nil)

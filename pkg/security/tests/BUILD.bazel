@@ -153,7 +153,6 @@ dd_agent_go_test(
     srcs = [
         "accept_test.go",
         "action_test.go",
-        "activity_dumps_encoding_test.go",
         "bind_test.go",
         "bpf_test.go",
         "capabilities_test.go",
@@ -250,17 +249,7 @@ dd_agent_go_test(
         "workload_profile_test.go",
         "xattr_test.go",
     ],
-    data = glob(["testdata/**"]),
     embed = [":tests"],
-    embedsrcs = select({
-        "@rules_go//go/platform:android": [
-            "testdata/adv1.protobuf",
-        ],
-        "@rules_go//go/platform:linux": [
-            "testdata/adv1.protobuf",
-        ],
-        "//conditions:default": [],
-    }),
     gotags_sets = [[
         "bpf",
         "functionaltests",
@@ -277,7 +266,6 @@ dd_agent_go_test(
             "//pkg/discovery/tracermetadata/model",
             "//pkg/eventmonitor/examples",
             "//pkg/sbom",
-            "//pkg/security/config",
             "//pkg/security/ebpf/probes",
             "//pkg/security/ebpf/probes/rawpacket",
             "//pkg/security/events",
@@ -334,7 +322,6 @@ dd_agent_go_test(
             "//pkg/discovery/tracermetadata/model",
             "//pkg/eventmonitor/examples",
             "//pkg/sbom",
-            "//pkg/security/config",
             "//pkg/security/ebpf/probes",
             "//pkg/security/ebpf/probes/rawpacket",
             "//pkg/security/events",
@@ -547,7 +534,6 @@ go_test(
     embed = [":tests"],
     embedsrcs = [
         ":syscall_tester_bin",
-        "testdata/adv1.protobuf",
     ],
     gotags = [
         "bpf",
