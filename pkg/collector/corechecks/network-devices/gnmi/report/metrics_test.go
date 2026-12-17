@@ -518,3 +518,23 @@ func TestReportMetricsOriginSelectors(t *testing.T) {
 		})
 	}
 }
+
+func TestCountMetricValuesUsesReportingSelectors(t *testing.T) {
+	metrics := []config.MetricConfig{
+		{Path: "/openconfig/interfaces/interface/state/counters/in-octets"},
+		{Path: "/interfaces/interface[name=eth1]/state/counters/out-octets"},
+	}
+	value := func(path string, keys map[string]string) client.CachedValue {
+		return client.CachedValue{Key: client.CacheKey{Path: path, Keys: keys}, Entry: client.CacheEntry{Value: uint64(1)}}
+	}
+	snapshot := []client.CachedValue{
+		// A canonical origin-qualified spelling of the bundled profile path.
+		value("openconfig:/interfaces/interface/state/counters/in-octets", map[string]string{"name": "eth1"}),
+		value("openconfig:/interfaces/interface/state/counters/in-octets", map[string]string{"name": "eth2"}),
+		// Only eth1 matches the keyed predicate.
+		value("/interfaces/interface/state/counters/out-octets", map[string]string{"name": "eth1"}),
+		value("/interfaces/interface/state/counters/out-octets", map[string]string{"name": "eth2"}),
+	}
+	assert.Equal(t, 3, CountMetricValues(metrics, snapshot))
+	assert.Zero(t, CountMetricValues(nil, snapshot))
+}

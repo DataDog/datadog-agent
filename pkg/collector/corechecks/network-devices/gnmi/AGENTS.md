@@ -24,7 +24,7 @@ cmd/agent/dist/conf.d/gnmi.d/  # Shipped config templates and profiles
 
 ### Data flow
 
-1. `Configure` registers the device with `comp/networkdevices/gnmi`, which owns the long-lived `client.Client`.
+1. `Configure` builds the device config. The first `Run` registers it with `comp/networkdevices/gnmi`, which owns the long-lived `client.Client`, so checks that are configured but never run do not open a session. A check that stops running (for example on an HA standby Agent) releases its device after three intervals.
 2. `Run` snapshots the device cache and reads its derived status on each collection interval.
 3. `report` translates cached values into Datadog metrics and metadata events.
 4. The client maintains a background gNMI subscribe stream between runs.
@@ -44,8 +44,6 @@ Profiles support `extends` for shared metadata and topology fragments (for examp
 ## Troubleshooting CLI
 
 Implementation: `cmd/agent/subcommands/gnmi/`.
-
-User-facing guide: `doc/how-to/test/gnmi-troubleshooting.md`.
 
 | Command | Purpose |
 |---------|---------|

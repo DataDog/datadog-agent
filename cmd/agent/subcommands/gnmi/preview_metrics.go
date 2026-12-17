@@ -21,6 +21,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/cmd/agent/command"
 	"github.com/DataDog/datadog-agent/comp/core/config"
+	secrets "github.com/DataDog/datadog-agent/comp/core/secrets/def"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/client"
 	gnmicfg "github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/config"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/network-devices/gnmi/report"
@@ -60,7 +61,7 @@ The password is never accepted as a flag, so that it does not show up in the
 process list or shell history. It is read from the instance configuration
 (--instance) or, if set, from the ` + "`" + passwordEnvVar + "`" + ` environment variable.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			baseParams.useTLSSet = cmd.Flags().Changed("use-tls")
+			baseParams.recordChangedFlags(cmd)
 			return runOneShot(globalParams, runPreviewMetrics, params)
 		},
 	}
@@ -76,12 +77,12 @@ process list or shell history. It is read from the instance configuration
 	return cmd
 }
 
-func runPreviewMetrics(params *previewMetricsParams, config config.Component) error {
+func runPreviewMetrics(params *previewMetricsParams, config config.Component, secretResolver secrets.Component) error {
 	if err := validatePreviewMetricsParams(params); err != nil {
 		return err
 	}
 
-	instance, profile, err := resolveSubscribeTarget(config, params.cliParams)
+	instance, profile, err := resolveSubscribeTarget(config, secretResolver, params.cliParams)
 	if err != nil {
 		return err
 	}
@@ -106,9 +107,8 @@ func runPreviewMetrics(params *previewMetricsParams, config config.Component) er
 		CollectTopology:    instance.CollectTopology,
 		UseTLS:             instance.UseTLS,
 		InsecureSkipVerify: instance.InsecureSkipVerify,
-		// Match the check's request; 0 (ad-hoc target) selects the client default.
-		SampleInterval: time.Duration(instance.MinCollectionInterval) * time.Second,
-		Encoding:       encoding,
+		SampleInterval:     time.Duration(instance.MinCollectionInterval) * time.Second,
+		Encoding:           encoding,
 	}
 
 	opts := []client.Option{}
@@ -143,6 +143,8 @@ func runPreviewMetrics(params *previewMetricsParams, config config.Component) er
 	defer gnmiClient.Close() //nolint:errcheck
 
 	capture := report.NewCaptureSender()
+	// The check's sender appends the instance tags to every metric.
+	capture.SetCustomTags(instance.Tags)
 	bandwidthState := report.NewBandwidthState()
 	previewOpts := report.PreviewOptions{
 		IncludeHealth:          params.includeHealth,
@@ -154,15 +156,18 @@ func runPreviewMetrics(params *previewMetricsParams, config config.Component) er
 	ticker := time.NewTicker(params.interval)
 	defer ticker.Stop()
 
-	deadline := time.Now().Add(params.timeout)
+	// With --once, wake up at the deadline even if it falls between print ticks.
+	var deadline <-chan time.Time
+	if params.once {
+		timer := time.NewTimer(params.timeout)
+		defer timer.Stop()
+		deadline = timer.C
+	}
 	for {
 		now := time.Now()
 		if params.waitSync && !gnmiClient.Synchronized() {
 			printPreviewStatus(gnmiClient, 0, 0)
 			fmt.Println("(waiting for stream synchronization)")
-			if params.once && now.After(deadline) {
-				return syncWaitTimeoutError(gnmiClient, params.timeout)
-			}
 		} else {
 			lastMetadataReport, err = report.PreviewCollection(
 				capture,
@@ -188,6 +193,8 @@ func runPreviewMetrics(params *previewMetricsParams, config config.Component) er
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-deadline:
+			return syncWaitTimeoutError(gnmiClient, params.timeout)
 		case <-ticker.C:
 		}
 	}

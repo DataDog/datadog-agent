@@ -31,6 +31,12 @@ import (
 const (
 	// CheckName is the name of the check.
 	CheckName = "gnmi"
+
+	// idleReleaseRuns is the number of check intervals without a Run after
+	// which the check releases its device. The collector skips Run without
+	// calling Cancel when an HA Agent becomes standby; releasing the device
+	// closes its stream so that only the active Agent keeps a session.
+	idleReleaseRuns = 3
 )
 
 // Check collects gNMI telemetry and reports snmp.* metrics.
@@ -42,6 +48,7 @@ type Check struct {
 	interval                time.Duration
 	deviceConfig            *gnmidef.DeviceConfig
 	device                  gnmidef.Device
+	idleTimer               *time.Timer
 	lastMetadataReport      time.Time
 	interfaceBandwidthState report.BandwidthState
 	devices                 gnmidef.Component
@@ -120,6 +127,7 @@ func (c *Check) Configure(senderManager sender.SenderManager, integrationConfigD
 
 	// Configuring again replaces any registration; the next Run registers the
 	// new configuration.
+	c.stopIdleTimerLocked()
 	if c.device != nil {
 		c.devices.Unregister(c.device)
 		c.device = nil
@@ -152,6 +160,7 @@ func (c *Check) Run() error {
 		c.device = device
 	}
 	device := c.device
+	c.armIdleTimerLocked(device)
 	c.mu.Unlock()
 
 	s, err := c.GetSender()
@@ -179,9 +188,40 @@ func (c *Check) Run() error {
 	return nil
 }
 
+// armIdleTimerLocked restarts the timer that releases device when Run stops
+// being called, for example on an HA standby Agent.
+func (c *Check) armIdleTimerLocked(device gnmidef.Device) {
+	c.stopIdleTimerLocked()
+	c.idleTimer = time.AfterFunc(idleReleaseRuns*c.interval, func() { c.releaseIdle(device) })
+}
+
+func (c *Check) stopIdleTimerLocked() {
+	if c.idleTimer != nil {
+		c.idleTimer.Stop()
+		c.idleTimer = nil
+	}
+}
+
+// releaseIdle unregisters device if it is still the current registration. The
+// next Run registers it again.
+func (c *Check) releaseIdle(device gnmidef.Device) {
+	c.mu.Lock()
+	if c.device != device {
+		c.mu.Unlock()
+		return
+	}
+	c.device = nil
+	c.idleTimer = nil
+	c.mu.Unlock()
+
+	log.Infof("gNMI check %s has not run for %d intervals, releasing its device session", c.ID(), idleReleaseRuns)
+	c.devices.Unregister(device)
+}
+
 // Cancel unregisters the device, which stops its client.
 func (c *Check) Cancel() {
 	c.mu.Lock()
+	c.stopIdleTimerLocked()
 	device := c.device
 	c.device = nil
 	c.config = nil
