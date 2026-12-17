@@ -2136,6 +2136,7 @@ CLOSURE_TAGS = {
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows": ["datadog.no_waf", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/remote-host-assertions": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/installer/windows/suite-assertions": ["grpcnotrace", "test"],
+    "github.com/DataDog/datadog-agent/test/new-e2e/tests/ndm/gnmi/compose/fakeserver": ["grpcnotrace"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/ndm/snmp": ["grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/npm": ["datadog.no_waf", "grpcnotrace", "test"],
     "github.com/DataDog/datadog-agent/test/new-e2e/tests/otel/utils": ["grpcnotrace", "test"],
