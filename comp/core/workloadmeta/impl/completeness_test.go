@@ -221,3 +221,16 @@ func TestIsComplete(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoveSource(t *testing.T) {
+	env.SetFeatures(t, env.Kubernetes, env.Containerd)
+
+	tracker := newCompletenessTracker(wmdef.NodeAgent, configmock.New(t))
+	kubeletOnly := []wmdef.Source{wmdef.SourceNodeOrchestrator}
+	assert.False(t, tracker.isComplete(wmdef.KindKubernetesPod, kubeletOnly))
+
+	assert.Equal(t, []wmdef.Kind{wmdef.KindKubernetesPod}, tracker.removeSource(wmdef.SourceClusterOrchestrator))
+	assert.True(t, tracker.isComplete(wmdef.KindKubernetesPod, kubeletOnly))
+	assert.False(t, tracker.isComplete(wmdef.KindContainer, kubeletOnly))
+	assert.Empty(t, tracker.removeSource(wmdef.SourceClusterOrchestrator))
+}

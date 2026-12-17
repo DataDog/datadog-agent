@@ -8,7 +8,6 @@ go_library(
         "chunking.go",
         "signal_nowindows.go",
         "signal_windows.go",
-        "ss_bytes.go",
         "util.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/pkg/process/util",

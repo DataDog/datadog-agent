@@ -89,10 +89,14 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
         args.add(resolved_rpath)
         args.add(output.path)
         ctx.actions.run(
+            mnemonic = "DdRewriteRpathTree" if target.is_directory else "DdRewriteRpath",
             inputs = [target],
             outputs = [output],
             arguments = [args],
             executable = tool,
+            # Large patched binaries are cheap to rebuild locally and saturate
+            # remote cache uploads; local --disk_cache still caches them.
+            execution_requirements = {"no-remote-cache": ""},
             toolchain = _RPATH_REWRITER_TOOLCHAIN,
         )
         outputs.append(output)
@@ -100,6 +104,9 @@ def rewrite_rpaths(ctx, inputs, rpath, relative = False):
     return outputs
 
 def _rewrite_rpath_impl(ctx):
+    if not ctx.attr.enabled:
+        return DefaultInfo(files = depset(ctx.files.inputs))
+
     install_dir = ctx.attr._install_dir[BuildSettingInfo].value
     rpath = ctx.attr.rpath.format(install_dir = install_dir)
     destination = ctx.attr.destination.format(install_dir = install_dir)
@@ -136,6 +143,10 @@ rewrite_rpath = rule(
             doc = """Directory where the inputs will be installed.
             Supports '{install_dir}' variable and is used only when relative rpaths are enabled.""",
             default = EMBEDDED_LIB_DIR,
+        ),
+        "enabled": attr.bool(
+            doc = "Whether to rewrite rpaths; when False, inputs are forwarded unchanged.",
+            default = True,
         ),
         "use_relative_rpaths": attr.bool(
             doc = "Whether rpaths should be relative.",

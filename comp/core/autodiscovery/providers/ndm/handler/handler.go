@@ -29,6 +29,13 @@ type Renderer interface {
 	Render(path string, raw json.RawMessage, siblings map[string]json.RawMessage) ([]integration.Config, error)
 }
 
+// DeviceReporter is a Renderer whose configs each poll one network device.
+type DeviceReporter interface {
+	// Device returns the namespace and IP address of the device polled by a
+	// config this handler rendered.
+	Device(config integration.Config) (namespace string, ip string, found bool)
+}
+
 // Snapshotter applies a document key to a component that owns its own
 // scheduling, such as discovery.
 type Snapshotter interface {

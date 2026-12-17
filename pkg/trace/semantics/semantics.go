@@ -36,21 +36,34 @@ type Concept string
 
 // Peer Tags (used for stats aggregation)
 const (
-	ConceptPeerService              Concept = "peer.service"
-	ConceptPeerHostname             Concept = "peer.hostname"
-	ConceptPeerDBName               Concept = "peer.db.name"
-	ConceptPeerDBSystem             Concept = "peer.db.system"
-	ConceptPeerCassandraContactPts  Concept = "peer.cassandra.contact.points"
-	ConceptPeerCouchbaseSeedNodes   Concept = "peer.couchbase.seed.nodes"
-	ConceptPeerMessagingDestination Concept = "peer.messaging.destination"
-	ConceptPeerMessagingSystem      Concept = "peer.messaging.system"
-	ConceptPeerKafkaBootstrapSrvs   Concept = "peer.kafka.bootstrap.servers"
-	ConceptPeerRPCService           Concept = "peer.rpc.service"
-	ConceptPeerRPCSystem            Concept = "peer.rpc.system"
-	ConceptPeerAWSS3Bucket          Concept = "peer.aws.s3.bucket"
-	ConceptPeerAWSSQSQueue          Concept = "peer.aws.sqs.queue"
-	ConceptPeerAWSDynamoDBTable     Concept = "peer.aws.dynamodb.table"
-	ConceptPeerAWSKinesisStream     Concept = "peer.aws.kinesis.stream"
+	ConceptPeerService                   Concept = "peer.service"
+	ConceptPeerHostname                  Concept = "peer.hostname"
+	ConceptPeerDBName                    Concept = "peer.db.name"
+	ConceptPeerDBSystem                  Concept = "peer.db.system"
+	ConceptPeerCassandraContactPts       Concept = "peer.cassandra.contact.points"
+	ConceptPeerCouchbaseSeedNodes        Concept = "peer.couchbase.seed.nodes"
+	ConceptPeerMessagingDestination      Concept = "peer.messaging.destination"
+	ConceptPeerMessagingSystem           Concept = "peer.messaging.system"
+	ConceptPeerKafkaBootstrapSrvs        Concept = "peer.kafka.bootstrap.servers"
+	ConceptPeerRPCService                Concept = "peer.rpc.service"
+	ConceptPeerRPCSystem                 Concept = "peer.rpc.system"
+	ConceptPeerAWSS3Bucket               Concept = "peer.aws.s3.bucket"
+	ConceptPeerAWSSQSQueue               Concept = "peer.aws.sqs.queue"
+	ConceptPeerAWSDynamoDBTable          Concept = "peer.aws.dynamodb.table"
+	ConceptPeerAWSKinesisStream          Concept = "peer.aws.kinesis.stream"
+	ConceptPeerAWSARN                    Concept = "peer.aws.arn"
+	ConceptPeerAWSSQSQueueURL            Concept = "peer.aws.sqs.queue_url"
+	ConceptPeerGCPProjectID              Concept = "peer.gcp.project_id"
+	ConceptPeerKafkaClusterID            Concept = "peer.kafka.cluster.id"
+	ConceptPeerGCPPubSubTopicName        Concept = "peer.gcp.pubsub.topic.name"
+	ConceptPeerGCPPubSubSubscriptionName Concept = "peer.gcp.pubsub.subscription.name"
+)
+
+// Peer Tags computed by the Agent for stats aggregation. They have no source
+// attributes in mappings.json: spans never carry them.
+const (
+	ConceptPeerK8sClusterUID Concept = "peer.k8s.cluster.uid"
+	ConceptPeerK8sNamespace  Concept = "peer.k8s.namespace"
 )
 
 // Stats Aggregation

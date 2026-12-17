@@ -117,7 +117,7 @@ func (c *DatadogMetricController) Run(ctx context.Context, numWorkers int) {
 		return
 	}
 
-	for i := 0; i < numWorkers; i++ {
+	for i := range numWorkers {
 		go c.worker(i)
 	}
 

@@ -258,10 +258,12 @@ func TestApplicationMonitoring(t *testing.T) {
 	config := Config{
 		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
 			Default: APMConfigurationDefault{
-				TraceDebug:             BoolToPtr(true),
-				DataJobsEnabled:        BoolToPtr(true),
-				IntegrationsEnabled:    BoolToPtr(false),
-				DataJobsCommandPattern: "I am a string",
+				TraceDebug:                    BoolToPtr(true),
+				DataJobsEnabled:               BoolToPtr(true),
+				IntegrationsEnabled:           BoolToPtr(false),
+				DataJobsCommandPattern:        "I am a string",
+				DataJobsSparkSpanLinksEnabled: BoolToPtr(true),
+				DataJobsDatabricksIdleTimeout: "120",
 			},
 		},
 	}
@@ -274,11 +276,31 @@ func TestApplicationMonitoring(t *testing.T) {
 	assert.FileExists(t, configPath)
 	configYAML, err := os.ReadFile(configPath)
 	assert.NoError(t, err)
+	assert.Contains(t, string(configYAML), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: true")
+	assert.Contains(t, string(configYAML), `DD_DATA_JOBS_SPARK_DATABRICKS_TASK_IDLE_TIMEOUT_SECONDS: "120"`)
 	cfgres := ApplicationMonitoringConfig{}
 	err = yaml.Unmarshal(configYAML, &cfgres)
 	assert.NoError(t, err)
 
 	assert.Equal(t, *config.ApplicationMonitoringYAML, cfgres)
+}
+
+func TestApplicationMonitoringKeepsExplicitFalse(t *testing.T) {
+	tempDir := t.TempDir()
+	config := Config{
+		ApplicationMonitoringYAML: &ApplicationMonitoringConfig{
+			Default: APMConfigurationDefault{
+				DataJobsSparkSpanLinksEnabled: BoolToPtr(false),
+			},
+		},
+	}
+
+	err := WriteConfigs(config, tempDir)
+	assert.NoError(t, err)
+
+	configYAML, err := os.ReadFile(filepath.Join(tempDir, "application_monitoring.yaml"))
+	assert.NoError(t, err)
+	assert.Contains(t, string(configYAML), "DD_DATA_JOBS_SPARK_SPAN_LINKS_ENABLED: false")
 }
 
 func TestRemoteUpdatesTrue(t *testing.T) {
@@ -817,4 +839,28 @@ network_config:
 			"enabled":              true,              // newly added
 		},
 	}, systemProbe)
+}
+
+func TestAPMTraceWriterConfig(t *testing.T) {
+	tempDir := t.TempDir()
+	writeInitialDatadogConfig(t, tempDir, `apm_config:
+  enabled: true
+`)
+
+	cfg := Config{}
+	cfg.DatadogYAML.APMConfig.TraceWriter = &TraceWriterConfig{FlushPeriodSeconds: 1}
+	require.NoError(t, WriteConfigs(cfg, tempDir))
+
+	// The trace writer setting is merged into the existing apm_config section
+	assert.Equal(t, map[string]interface{}{
+		"apm_config": map[string]interface{}{
+			"enabled":      true,
+			"trace_writer": map[string]interface{}{"flush_period_seconds": 1},
+		},
+	}, readDatadogYAML(t, tempDir))
+
+	// Without a trace writer config, no apm_config.trace_writer key is written
+	out, err := yaml.Marshal(DatadogConfig{APMConfig: DatadogAPMConfig{ObfuscationConfig: &ObfuscationConfig{}}})
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "trace_writer")
 }

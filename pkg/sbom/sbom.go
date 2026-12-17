@@ -16,6 +16,7 @@ import (
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
 	"github.com/DataDog/datadog-agent/pkg/config/model"
 	"github.com/DataDog/datadog-agent/pkg/sbom/types"
+	"github.com/DataDog/datadog-agent/pkg/sbom/usage"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
 )
 
@@ -109,12 +110,12 @@ func HostUsage() <-chan *cyclonedx_v1_4.Bom {
 	return hostUsage
 }
 
-// ErrScanNotSupported reports that a scan can never succeed for the given image
-// and must not be retried. Exporting an image on a remote snapshotter such as
-// nydus to a tarball is such a case. Its layers live in the snapshotter rather
-// than the content store, so the export cannot read them however often the scan
-// is retried.
-var ErrScanNotSupported = errors.New("sbom scan not supported for this image")
+// ErrScanNotSupported reports that a scan can never succeed for the given
+// target and must not be retried. Exporting an image on a remote snapshotter
+// such as nydus to a tarball is such a case. Its layers live in the snapshotter
+// rather than the content store, so the export cannot read them however often
+// the scan is retried. A scan root the Agent cannot read is another.
+var ErrScanNotSupported = errors.New("sbom scan not supported")
 
 // Report defines the report interface
 type Report interface {
@@ -125,23 +126,41 @@ type Report interface {
 // OSFallbackTimeout is the time a scan with application analyzers holds in
 // reserve past its Timeout. When the application scan runs out of time, the
 // reserve goes to a scan of the OS packages alone, so the target still gets
-// its OS packages. A scan with this much time left or less, as in a flare,
-// gives half of it to each.
+// its OS packages. A scan with this much time left or less gives half of it
+// to each.
 const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of
 // an SBOM that lists the OS packages alone because its scan with application
-// analyzers ran out of time. It tells readers of the SBOM outside the Agent
-// that the SBOM is partial: application packages missing from it may still be
-// installed.
+// analyzers failed or ran out of time. It tells readers of the SBOM outside
+// the Agent that the SBOM is partial: application packages missing from it may
+// still be installed.
 const OSFallbackProperty = "datadog:scan:OSFallback"
 
 // IsOSFallback reports whether report lists the OS packages alone because its
-// scan with application analyzers ran out of time, which a report tells with
-// an OSFallback method.
+// scan with application analyzers failed or ran out of time, which a report
+// tells with an OSFallback method.
 func IsOSFallback(report Report) bool {
 	r, ok := report.(interface{ OSFallback() bool })
 	return ok && r.OSFallback()
+}
+
+// IsOSFallbackAfterTimeout reports whether report lists the OS packages alone
+// because its scan with application analyzers ran out of time, which a report
+// tells with an OSFallbackAfterTimeout method.
+func IsOSFallbackAfterTimeout(report Report) bool {
+	r, ok := report.(interface{ OSFallbackAfterTimeout() bool })
+	return ok && r.OSFallbackAfterTimeout()
+}
+
+// UsageIndexOf returns the usage index of the SBOM of report, which a report
+// gives with a UsageIndex method, nil for a report without one.
+func UsageIndexOf(report Report) *usage.Index {
+	r, ok := report.(interface{ UsageIndex() *usage.Index })
+	if !ok {
+		return nil
+	}
+	return r.UsageIndex()
 }
 
 // ScanOptionsFromConfigForContainers loads the scanning options from the configuration
@@ -186,6 +205,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 	status := workloadmeta.Success
 	reportedError := ""
 	var report *cyclonedx_v1_4.Bom
+	var index *usage.Index
 
 	if result.Error != nil {
 		// Unsupported images (e.g. nydus) are expected; the scanner already
@@ -197,6 +217,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		reportedError = result.Error.Error()
 	} else {
 		report = result.Report.ToCycloneDX()
+		index = UsageIndexOf(result.Report)
 	}
 
 	sbom := &workloadmeta.SBOM{
@@ -207,6 +228,7 @@ func (result *ScanResult) ConvertScanResultToSBOM() *workloadmeta.SBOM {
 		Status:             status,
 		Error:              reportedError,
 		OSFallback:         result.Error == nil && IsOSFallback(result.Report),
+		UsageIndex:         index,
 	}
 
 	return sbom
