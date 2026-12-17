@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 
+	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	telemetry "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
@@ -27,10 +28,11 @@ import (
 
 // Requires defines the controller's dependencies.
 type Requires struct {
-	Lifecycle compdef.Lifecycle
-	Config    config.Component
-	Telemetry telemetry.Component
-	Handlers  []instrumentation.Handler `group:"instrumentation_handlers"`
+	Lifecycle     compdef.Lifecycle
+	Config        config.Component
+	Telemetry     telemetry.Component
+	Autodiscovery autodiscovery.Component
+	Handlers      []instrumentation.Handler `group:"instrumentation_handlers"`
 }
 
 // Provides exposes the controller component.

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/fx"
 
+	autodiscovery "github.com/DataDog/datadog-agent/comp/core/autodiscovery/def"
 	"github.com/DataDog/datadog-agent/comp/core/config"
 	telemetrymock "github.com/DataDog/datadog-agent/comp/core/telemetry/mock"
 	"github.com/DataDog/datadog-agent/comp/instrumentation/common"
@@ -20,11 +21,11 @@ import (
 )
 
 func TestBundleDependencies(t *testing.T) {
-	fxutil.TestBundle(t, Bundle(), telemetrymock.Module(), fx.Provide(func() config.Component { return config.NewMock(t) }))
+	fxutil.TestBundle(t, Bundle(), telemetrymock.Module(), fx.Provide(func() config.Component { return config.NewMock(t) }), fx.Provide(func() autodiscovery.Component { return nil }))
 }
 
 func TestBundleRegistersHandlersInGroup(t *testing.T) {
-	handlers := fxutil.Test[common.Handlers](t, Bundle(), telemetrymock.Module(), fx.Provide(func() config.Component { return config.NewMock(t) }))
+	handlers := fxutil.Test[common.Handlers](t, Bundle(), telemetrymock.Module(), fx.Provide(func() config.Component { return config.NewMock(t) }), fx.Provide(func() autodiscovery.Component { return nil }))
 
 	names := make([]string, 0, len(handlers))
 	for _, h := range handlers {

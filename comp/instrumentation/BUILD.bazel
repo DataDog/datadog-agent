@@ -31,6 +31,7 @@ dd_agent_go_test(
     ]],
     include_default = False,
     deps = [
+        "//comp/core/autodiscovery/def",
         "//comp/core/config",
         "//comp/core/telemetry/mock",
         "//comp/instrumentation/common",

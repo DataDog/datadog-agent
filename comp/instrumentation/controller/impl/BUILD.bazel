@@ -14,6 +14,7 @@ go_library(
     importpath = "github.com/DataDog/datadog-agent/comp/instrumentation/controller/impl",
     visibility = ["//visibility:public"],
     deps = [
+        "//comp/core/autodiscovery/def",
         "//comp/core/config",
         "//comp/core/telemetry/def",
         "//comp/def",
