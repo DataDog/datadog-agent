@@ -1277,6 +1277,9 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			require.Equal(ct, want(serverBit), sides)
 		}
 	}
+	// stateCheckedInRun is the validate of cases that send no alert and check the eBPF state in run instead: their tags
+	// would only show what another connection that reused the port left.
+	stateCheckedInRun := func(*testing.T, uint16) {}
 	fromClient := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec} }
 	fromServer := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec, fromServer: true} }
 	alertRecord := func(level, description byte) []byte {
@@ -1543,21 +1546,21 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			name: "Encrypted-Sides-Hint-After-TLS12-ChangeCipherSpec",
 			run: exchangeCheckingState(fromClient(tls12Hello), fromServer(tls12ServerHello),
 				fromServer(changeCipherSpec))(expectHint(func(serverBit uint8) uint8 { return serverBit })),
-			validate: expectAlert(0),
+			validate: stateCheckedInRun,
 		},
 		{
 			// A TLS 1.3 ChangeCipherSpec encrypts nothing, so it leaves the hint alone.
 			name: "Encrypted-Sides-Hint-After-TLS13-ChangeCipherSpec",
 			run: exchangeCheckingState(fromClient(tls13Hello), fromServer(serverHelloRecord(false)),
 				fromServer(changeCipherSpec))(expectHint(func(uint8) uint8 { return 0 })),
-			validate: expectAlert(0),
+			validate: stateCheckedInRun,
 		},
 		{
 			// A ClientHello with a new random clears the hint, which the earlier handshake's ChangeCipherSpec set.
 			name: "Encrypted-Sides-Hint-Cleared-By-New-Handshake",
 			run: exchangeCheckingState(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
 				fromClient(helloB))(expectHint(func(uint8) uint8 { return 0 })),
-			validate: expectAlert(0),
+			validate: stateCheckedInRun,
 		},
 		{
 			// The new handshake's ChangeCipherSpec reaches the server program again, and closes its alert window.
