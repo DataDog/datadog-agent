@@ -5745,8 +5745,8 @@
         },
         {
           "importpath": "golang.org/x/perf",
-          "sha256": "2559dd79e36b3da8bc6155910cfd4796ddf7471faa0943ed020524a887bee541",
-          "version": "v0.0.0-20250909190841-7e13e04d9366"
+          "sha256": "5fbdfc4a609fb0953927d39f5aa9c9218cfaf01e5c7906631826630e9a57bf3d",
+          "version": "v0.0.0-20261209194708-331cfee220ce"
         },
         {
           "importpath": "google.golang.org/grpc/cmd/protoc-gen-go-grpc",
