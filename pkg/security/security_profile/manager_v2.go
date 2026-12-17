@@ -880,7 +880,7 @@ func (m *ManagerV2) persistImageTagsToRemoteStorage(p *profile.Profile, request 
 		}
 		m.sendPersistenceMetrics(request, dump.Data.Len())
 		if periodic {
-			p.MarkImageTagDumpSent(dump.ImageTag, dump.EditNano)
+			p.MarkImageTagDumpSent(dump.ImageTag, dump.EditSeq)
 		}
 		sent = append(sent, dump.ImageTag)
 	}
@@ -1270,6 +1270,8 @@ func (m *ManagerV2) claimAnomalyEmission(p *profile.Profile, imageTag string, ev
 	for _, node := range live {
 		node.RecordAnomalySentForImageTag(imageTagID, now)
 	}
+	// the last anomaly sent is part of the dump of the version
+	p.RecordVersionEditedLocked(imageTag)
 	m.scheduleCooldownExpiry(eventType, imageTag, imageTagID, live, now)
 	return true
 }
