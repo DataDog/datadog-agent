@@ -16,6 +16,7 @@ go_library(
         "run_shell_script.go",
         "run_shell_script_experimental.go",
         "run_shell_script_experimental_windows.go",
+        "shell_escape.go",
         "test_connection.go",
         "test_connection_windows.go",
         "validate_parameters.go",
@@ -99,6 +100,8 @@ go_test(
     name = "script_test",
     srcs = [
         "limited_writer_test.go",
+        "run_predefined_script_test.go",
+        "shell_escape_test.go",
         "transform_inline_script_test.go",
     ],
     embed = [":script"],

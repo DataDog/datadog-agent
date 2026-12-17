@@ -114,6 +114,16 @@ func evaluateScriptWithParameters(scriptConfig RunPredefinedScriptConfig, parame
 		}
 	}
 	templateContext := map[string]interface{}{"parameters": parameters}
+	// Task parameters are authored by the workflow author, who is less
+	// privileged than the operator who authors the connection command, so a
+	// parameter value must never be able to alter the syntax of the command it
+	// is interpolated into.  When the command invokes a shell with a command
+	// string (e.g. ["/bin/sh", "-c", "echo '{{ parameters.message }}'"]),
+	// the shell parses that element as code: render its {{ parameters.X }}
+	// expressions as shell-safe literals instead of raw values (VULN-21287).
+	// Every other element is a plain argv position where values stay data and
+	// must keep rendering unescaped.
+	shellScriptIndex := shellCommandStringIndex(scriptConfig.Command)
 	evaluatedCommand := make([]string, len(scriptConfig.Command))
 	for i, arg := range scriptConfig.Command {
 		template, err := tmpl.Parse(arg)
@@ -121,7 +131,12 @@ func evaluateScriptWithParameters(scriptConfig RunPredefinedScriptConfig, parame
 			return nil, fmt.Errorf("failed to parse template '%s': %w", arg, err)
 		}
 
-		rendered, err := template.Render(templateContext)
+		var rendered string
+		if i == shellScriptIndex {
+			rendered, err = renderShellScriptElement(template, templateContext, parameters)
+		} else {
+			rendered, err = template.Render(templateContext)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to render template '%s': %w", arg, err)
 		}

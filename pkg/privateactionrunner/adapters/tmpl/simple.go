@@ -341,6 +341,33 @@ func ParseAndRender(tmpl string, input interface{}, opts ...Option) (string, err
 	return template.Render(input)
 }
 
+// Fragment is one parsed piece of a template: either a literal text run or a
+// {{ path }} expression.
+type Fragment struct {
+	// Text is the literal text when IsExpression is false.
+	Text string
+	// Path is the expression path when IsExpression is true.
+	Path []string
+	// IsExpression reports whether this fragment is a {{ … }} expression.
+	IsExpression bool
+}
+
+// Fragments returns the template's fragments in order of appearance, letting
+// a caller render while inspecting the literal text surrounding each
+// expression (RenderWith only exposes the expressions).
+func (t *Template) Fragments() []Fragment {
+	fragments := make([]Fragment, 0, len(t.fragments))
+	for _, f := range t.fragments {
+		switch f := f.(type) {
+		case stringFragment:
+			fragments = append(fragments, Fragment{Text: f.text})
+		case expressionFragment:
+			fragments = append(fragments, Fragment{Path: f.path, IsExpression: true})
+		}
+	}
+	return fragments
+}
+
 // Expressions returns the path segments of every expression fragment in the template,
 // in order of appearance. String literal fragments are not included.
 func (t *Template) Expressions() [][]string {
