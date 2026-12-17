@@ -1102,6 +1102,5 @@ func TestLogsConfigFieldCoverage_detectsMissingField(t *testing.T) {
 	}
 
 	require.NotEmpty(t, missing, "Expected to detect missing fields")
-	found := slices.Contains(missing, "Encoding")
-	require.True(t, found, fmt.Sprintf("Expected 'Encoding' in missing fields, got: %v", missing))
+	require.Contains(t, missing, "Encoding")
 }
