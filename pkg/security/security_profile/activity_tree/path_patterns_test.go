@@ -1391,8 +1391,12 @@ func newTestEvent(path string) *model.Event {
 
 // reloadFileNode round-trips fn through the profile protobuf encoding.
 func reloadFileNode(fn *FileNode) *FileNode {
-	encoded := fileActivityNodeToProto(fn, func(uint64) string { return "" })
-	return protoDecodeFileActivityNode(encoded, func(string) uint64 { return 0 })
+	// round-trip the image tag IDs, as the encoding of the whole tree
+	encoded := fileActivityNodeToProto(fn, tagEncoding{tagName: func(id uint64) string { return strconv.FormatUint(id, 10) }})
+	return protoDecodeFileActivityNode(encoded, func(tag string) uint64 {
+		id, _ := strconv.ParseUint(tag, 10, 64)
+		return id
+	})
 }
 
 func newTestDirOpen(path string) *model.Event {

@@ -366,9 +366,9 @@ var (
 	// MetricActivityDumpLocalStorageCount is the name of the metric used to count the number of dumps stored locally
 	// Tags: -
 	MetricActivityDumpLocalStorageCount = newAgentMetric(".activity_dump.local_storage.count")
-	// MetricActivityDumpLocalStorageDeleted is the name of the metric used to track the deletion of workload entries in
-	// the local storage.
-	// Tags: -
+	// MetricActivityDumpLocalStorageDeleted is the name of the metric used by the v1 manager to track the deletion of
+	// workload entries in the local storage.
+	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
 	MetricActivityDumpLocalStorageDeleted = newAgentMetric(".activity_dump.local_storage.deleted")
 
 	// SBOM resolver metrics
@@ -449,12 +449,6 @@ var (
 
 	// Security Profile metrics
 
-	// MetricSecurityProfileProfiles is the gauge of security profiles currently tracked by the
-	// Security Profile V2 manager on this host, enabled or disabled. V2 keeps one profile per
-	// image name, so each series is emitted with a value of 1. A profile disabled after reaching
-	// the max dump size stays tracked until it is removed.
-	// Tags: profile_image_name, profile_short_image (omitted when the short image is unknown)
-	MetricSecurityProfileProfiles = newRuntimeMetric(".security_profile.profiles")
 	// MetricSecurityProfileCacheLen is the name of the metric used to report the size of the Security Profile cache
 	// Tags: -
 	MetricSecurityProfileCacheLen = newRuntimeMetric(".security_profile.cache.len")
@@ -630,12 +624,8 @@ var (
 	// Event Processing metrics
 
 	// MetricSecurityProfileV2EventsReceived is the name of the metric used to report events received by ProcessEvent (after filters)
-	// Tags: source (runtime, replay or related), event_type
+	// Tags: source (runtime, replay or related), event_type, resolution (immediate or delayed)
 	MetricSecurityProfileV2EventsReceived = newRuntimeMetric(".security_profile_v2.events.received")
-
-	// MetricSecurityProfileV2EventsImmediate is the name of the metric used to report events processed immediately (tags already resolved)
-	// Tags: source (runtime, replay or related), event_type
-	MetricSecurityProfileV2EventsImmediate = newRuntimeMetric(".security_profile_v2.events.immediate")
 
 	// MetricSecurityProfileV2InsertionErrors is the name of the metric used to report events that carry
 	// an error and activity-tree insertion failures that are not routine filtering rejections
@@ -659,8 +649,10 @@ var (
 	// Tags: - (Gauge)
 	MetricSecurityProfileV2TagResolutionCgroupsResolved = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_resolved")
 
-	// MetricSecurityProfileV2TagResolutionEventsDropped is the name of the metric used to report events dropped due to 10s stale timeout
-	// Tags: source (runtime or replay)
+	// MetricSecurityProfileV2TagResolutionEventsDropped is the name of the metric used to report events dropped because their container tags did not resolve in time
+	// Tags: reason (cgroup_expired: cgroup purged after 60s without resolving tags, its queued events, no source;
+	// stale_timeout: the queue of a cgroup is older than 10s, so the event received then and every event received
+	// after it for that cgroup are dropped, with source and event_type)
 	MetricSecurityProfileV2TagResolutionEventsDropped = newRuntimeMetric(".security_profile_v2.tag_resolution.events_dropped")
 
 	// MetricSecurityProfileV2TagResolutionEventsCapped is the name of the metric used to report events not queued because the tag resolution queue is full
@@ -672,14 +664,8 @@ var (
 	MetricSecurityProfileV2TagResolutionCgroupsExpired = newRuntimeMetric(".security_profile_v2.tag_resolution.cgroups_expired")
 
 	// MetricSecurityProfileV2TagResolutionLatency is the name of the metric used to report the time between first event and successful tag resolution
-	// Tags: -
-	MetricSecurityProfileV2TagResolutionLatency = newRuntimeMetric(".security_profile_v2.tag_resolution.latency")
-
-	// Event Processing metrics
-
-	// MetricSecurityProfileV2DisabledProfiles is the name of the metric used to report the amount of disabled profiles in this host
-	// Tags: profile_image_name, profile_image_tag, profile_short_image (omitted when the short image is unknown)
-	MetricSecurityProfileV2DisabledProfiles = newRuntimeMetric(".security_profile_v2.disabled_profiles")
+	// Tags: - (Gauge, in seconds; renamed from tag_resolution.latency, which was a distribution). One sample per resolved cgroup. Dogstatsd keeps the last value in a flush, so avg and max are across agents.
+	MetricSecurityProfileV2TagResolutionLatency = newRuntimeMetric(".security_profile_v2.tag_resolution.latency_seconds")
 
 	// Persistence metrics
 
@@ -697,15 +683,41 @@ var (
 	// Tags: -
 	MetricSecurityProfileV2EvictionRuns = newRuntimeMetric(".security_profile_v2.eviction.runs")
 
-	// MetricSecurityProfileV2EvictionNodesEvictedPerProfile is the name of the metric used to report nodes evicted from a specific profile
-	// Tags: -
-	MetricSecurityProfileV2EvictionNodesEvictedPerProfile = newRuntimeMetric(".security_profile_v2.eviction.nodes_evicted_per_profile")
-
 	// Profile cleanup metrics
 
-	// MetricSecurityProfileV2CleanupProfilesRemoved is the name of the metric used to report profiles removed after cleanup delay
-	// Tags: -
-	MetricSecurityProfileV2CleanupProfilesRemoved = newRuntimeMetric(".security_profile_v2.cleanup.profiles_removed")
+	// MetricSecurityProfileV2LocalStorageProfilesDeleted is the name of the metric used to count the profiles deleted
+	// from the local storage
+	// Tags: reason (max_profiles, incompatible_format), profile_image_name, profile_image_tag, profile_short_image
+	// (omitted when unknown)
+	MetricSecurityProfileV2LocalStorageProfilesDeleted = newRuntimeMetric(".security_profile_v2.local_storage.profiles_deleted")
+
+	// Workload profile metrics: a workload profile is the profile of an image tag of an image, a version of the
+	// security profile of the image. These metrics count workload profiles, while the security_profile_v2 metrics
+	// measure the security profiles, the structure the agent keeps per image.
+
+	// MetricWorkloadProfileProfiles is the gauge of the workload profiles currently tracked: 1 per image tag of each
+	// security profile, enabled or disabled with it
+	// Tags: profile_image_name, profile_image_tag, status (enabled|disabled), profile_short_image (omitted when unknown)
+	MetricWorkloadProfileProfiles = newRuntimeMetric(".workload_profile.profiles")
+	// MetricWorkloadProfileCreated is the name of the metric used to count the workload profiles created: loaded with
+	// their security profile from the local storage, or created when an image tag is seen for the first time
+	// Tags: profile_image_name, profile_image_tag, source (disk|runtime), status (enabled|disabled), profile_short_image
+	// (omitted when unknown)
+	MetricWorkloadProfileCreated = newRuntimeMetric(".workload_profile.created")
+	// MetricWorkloadProfileRemoved is the name of the metric used to count the workload profiles removed: with their
+	// security profile after the cleanup delay, or alone to honor the maximum number of image tags
+	// Tags: profile_image_name, profile_image_tag, reason (cleanup|max_image_tags), status (enabled|disabled),
+	// profile_short_image (omitted when unknown)
+	MetricWorkloadProfileRemoved = newRuntimeMetric(".workload_profile.removed")
+	// MetricWorkloadProfileNodesEvicted is the name of the metric used to count the nodes evicted from a workload
+	// profile, as (node, image tag) entries of its image tag
+	// Tags: profile_image_name, profile_image_tag, reason (timeout|timeout_after_load|too_many_tags),
+	// profile_short_image (omitted when unknown)
+	MetricWorkloadProfileNodesEvicted = newRuntimeMetric(".workload_profile.eviction.nodes_evicted")
+	// MetricWorkloadProfileDumpsSent is the name of the metric used to count the activity dumps of workload profiles
+	// that reached the backend
+	// Tags: profile_image_name, profile_image_tag, format, profile_short_image (omitted when unknown)
+	MetricWorkloadProfileDumpsSent = newRuntimeMetric(".workload_profile.dumps_sent")
 
 	// Sample refresh metrics (cookie-based dedup refresh)
 
@@ -735,8 +747,10 @@ var (
 	// Tags: tree_type, profile_short_image (omitted when the short image is unknown)
 	MetricSecurityProfileV2PathPatternsLookupHits = newRuntimeMetric(".security_profile_v2.path_patterns.lookup_hits")
 
-	// MetricSecurityProfileV2ProfileSize is the unified size metric for active security profiles.
+	// MetricSecurityProfileV2ProfileSize is the unified size metric for security profiles (Gauge).
 	// Tags: profile_image_name, profile_image_tag, storage (ram|disk), profile_short_image (omitted when unknown).
+	// The storage:ram series carries status (enabled|disabled) on every tracked profile. A disabled profile has an
+	// emptied activity tree, so its RAM series is near zero.
 	// Note: profile_image_* and profile_short_image are used instead of image_* and short_image to avoid
 	// collision with Datadog's container auto-tagging (the submitting agent's own image tags get stamped on metrics).
 	MetricSecurityProfileV2ProfileSize = newRuntimeMetric(".security_profile_v2.profile_size")
