@@ -98,8 +98,13 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
         context.load_verify_locations(cafile=sys.argv[2])
     late_certs = load_certs(sys.argv[3]) if len(sys.argv) >= 4 and sys.argv[3] else []
     side_addr = sys.argv[6] if len(sys.argv) >= 7 and sys.argv[6] else None
+    side_send = len(sys.argv) >= 8 and sys.argv[7].lower() in YES
+    close_certs = load_certs(sys.argv[8]) if len(sys.argv) >= 9 and sys.argv[8] else []
     side_conns = []
-    def on_handshake_message(conn, direction, version, content_type, msg_type, data):
+    def on_message(conn, direction, version, content_type, msg_type, data):
+        # an alert read is the client's close_notify, inside the SSL_read that waits for a request
+        if close_certs and direction == 'read' and int(content_type) == 21:
+            serialize_certs(close_certs)
         if int(content_type) != 22:
             return
         # handshake message 20 is Finished
@@ -109,9 +114,12 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
         if side_addr and direction == 'write' and int(msg_type) == 11:
             import socket
             host, port = side_addr.rsplit(':', 1)
-            side_conns.append(socket.create_connection((host, int(port))))
-    if late_certs or side_addr:
-        context._msg_callback = on_handshake_message
+            side = socket.create_connection((host, int(port)))
+            if side_send:
+                side.sendall(b'x')
+            side_conns.append(side)
+    if late_certs or side_addr or close_certs:
+        context._msg_callback = on_message
     # with the handshake left to the first read, it completes inside SSL_read
     handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=handshake_on_accept)
@@ -141,7 +149,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath, options.SideConnectAddr)
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath, options.SideConnectAddr, strconv.FormatBool(options.SideConnectSend), options.CloseCertPath)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

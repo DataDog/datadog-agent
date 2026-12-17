@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -5391,6 +5392,10 @@ type tlsCertTestCase struct {
 	// Certificate message, inside the handshake call before the flight is sent; that connection
 	// must not take the cert
 	sideConnectAddr string
+	// sideConnectSend makes the server also send a byte on that connection. The report goes to the
+	// first TCP send or receive on the thread inside the SSL call, whatever the socket, so that
+	// connection takes the cert, which must be tc.expected, and the TLS connection gets none.
+	sideConnectSend bool
 	// expectNoCert means the connection must have no certificate
 	expectNoCert bool
 	expected     network.CertInfo
@@ -5812,6 +5817,14 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 	sideConnect.serverAddr = "127.0.0.1:8023"
 	sideConnect.sideConnectAddr = "127.0.0.1:8024"
 	cases["connection opened during the handshake"] = sideConnect
+	// a known limit: the report isn't bound to the SSL's own socket, so a callback that writes to
+	// another socket inside the handshake call, before the flight is sent, gives that socket the cert
+	sideSend := cases["rsa"]
+	sideSend.serverAddr = "127.0.0.1:8025"
+	sideSend.sideConnectAddr = "127.0.0.1:8026"
+	sideSend.sideConnectSend = true
+	sideSend.expectNoCert = true
+	cases["connection written to during the handshake"] = sideSend
 	return cases
 }
 
@@ -5867,6 +5880,7 @@ func startTLSCertServer(t *testing.T, tc tlsCertTestCase) {
 			}
 		})
 		opts.SideConnectAddr = tc.sideConnectAddr
+		opts.SideConnectSend = tc.sideConnectSend
 	}
 	if len(tc.lateCertFiles) > 0 || tc.sideConnectAddr != "" {
 		// the server serializes the certificate from SSLContext._msg_callback, new in Python 3.8
@@ -5919,7 +5933,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 			}
 		}, time.Second*5, time.Millisecond*200)
 		assertLateFlight(t, tr, tc)
-		side.assertNoCert(t, tr)
+		side.assertCerts(t, tr)
 		return
 	}
 
@@ -5940,7 +5954,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 
 	assert.Equal(t, tc.expected, cert)
 	assertLateFlight(t, tr, tc)
-	side.assertNoCert(t, tr)
+	side.assertCerts(t, tr)
 
 	tags := cert.GetDynamicTags()
 	for _, tag := range tc.tags {
@@ -5957,15 +5971,21 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 // fetch a case makes: such a connection carries no data, so it is reported only once
 type sideConnections struct {
 	port     uint16
+	takeCert bool
+	expected network.CertInfo
 	seen     int
-	withCert []network.ConnectionStats
+	withCert []network.CertInfo
 }
 
 func newSideConnections(tc tlsCertTestCase) *sideConnections {
 	if tc.sideConnectAddr == "" {
 		return nil
 	}
-	return &sideConnections{port: netip.MustParseAddrPort(tc.sideConnectAddr).Port()}
+	return &sideConnections{
+		port:     netip.MustParseAddrPort(tc.sideConnectAddr).Port(),
+		takeCert: tc.sideConnectSend,
+		expected: tc.expected,
+	}
 }
 
 func (s *sideConnections) observe(conns *network.Connections) {
@@ -5978,25 +5998,35 @@ func (s *sideConnections) observe(conns *network.Connections) {
 		}
 		s.seen++
 		if c.HasCertInfo() {
-			s.withCert = append(s.withCert, c)
+			s.withCert = append(s.withCert, c.CertInfo.Value())
 		}
 	}
 }
 
-// assertNoCert checks that side connections were seen and none carries a cert
-func (s *sideConnections) assertNoCert(t *testing.T, tr *Tracer) {
+// assertCerts checks that side connections were seen, and that none carries a cert or, when the
+// server wrote to them, that one took the TLS connection's cert
+func (s *sideConnections) assertCerts(t *testing.T, tr *Tracer) {
 	if s == nil {
 		return
 	}
 	require.EventuallyWithT(t, func(collect *assert.CollectT) {
-		if s.seen == 0 {
+		if s.seen == 0 || (s.takeCert && len(s.withCert) == 0) {
 			conns, cleanup := getConnections(collect, tr)
 			defer cleanup()
 			s.observe(conns)
 		}
 		assert.NotZero(collect, s.seen, "no side connection seen")
+		if s.takeCert {
+			assert.NotEmpty(collect, s.withCert, "no side connection took the cert")
+		}
 	}, time.Second*5, time.Millisecond*200)
-	assert.Empty(t, s.withCert, "a side connection took the cert")
+	if !s.takeCert {
+		assert.Empty(t, s.withCert, "a side connection took the cert")
+		return
+	}
+	for _, cert := range s.withCert {
+		assert.Equal(t, s.expected, cert)
+	}
 }
 
 // assertLateFlight checks that the case's late certificate, if it has one, was seen as a flight of
@@ -6028,7 +6058,6 @@ func tlsCertClientConfig(t *testing.T, tc tlsCertTestCase) *tls.Config {
 		cert, err := tls.LoadX509KeyPair(certTestdataPath(t, "mtls-client.crt"), certTestdataPath(t, "mtls-client.key"))
 		require.NoError(t, err)
 		cfg.Certificates = []tls.Certificate{cert}
-		cfg.ClientSessionCache = tls.NewLRUClientSessionCache(1)
 	}
 	return cfg
 }
@@ -6272,6 +6301,172 @@ func (s *TracerSuite) TestTLSCertHandshakeInRead() {
 	t.Run("chained leaf", func(t *testing.T) {
 		testTLSCertHandshakeInRead(t, tr, "127.0.0.1:8021", cases["three certificate chain"])
 	})
+}
+
+// TestTLSCertSessionLifecycle covers handshake state across an SSL's life: a state that is never
+// reported goes when its SSL is freed, and a resumed session, which sends no certificate, gets none
+func (s *TracerSuite) TestTLSCertSessionLifecycle() {
+	t := s.T()
+	cfg := testConfig()
+	cfg.EnableCertCollection = true
+	if isPrebuilt(cfg) {
+		t.Skip("tls certs not supported on prebuilt")
+	}
+	if err := ssluprobes.ValidateSupported(); err != nil {
+		t.Skipf("skipping because tls certs kernel features are not supported on this kernel: %s", err)
+	}
+	skipOnEbpflessNotSupported(t, cfg)
+	if ebpftest.GetBuildMode() == ebpftest.SK {
+		t.Skip("certs not supported on SK tracer yet")
+	}
+
+	tr := setupTracer(t, cfg)
+	tc := tlsCertTestCases(t)["rsa"]
+	t.Run("state of a freed SSL", func(t *testing.T) {
+		testTLSCertFreedSSLState(t, tr, "127.0.0.1:8027", tc)
+	})
+	t.Run("resumed session", func(t *testing.T) {
+		testTLSCertResumedSession(t, tr, "127.0.0.1:8028", tc)
+	})
+}
+
+// tlsCertGet sends a keep-alive GET on conn and reads the response
+func tlsCertGet(t *testing.T, conn *tls.Conn) {
+	_, err := conn.Write([]byte("GET /status/200 HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, 200, resp.StatusCode)
+}
+
+// testTLSCertFreedSSLState has the server serialize a certificate when it reads the client's
+// close_notify, inside an SSL_read that sends and receives nothing after it, so the flight is
+// published on return but never reported. The server then frees that SSL, which must remove the
+// state; otherwise it would last until the cleaner's TTL, and a new SSL at the same address that
+// sends no certificate could take it.
+func testTLSCertFreedSSLState(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
+	if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
+		t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
+	}
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS:     true,
+		CertPath:      certTestdataPath(t, tc.certFile),
+		KeyPath:       certTestdataPath(t, tc.keyFile),
+		CloseCertPath: certTestdataPath(t, "late-p256.der"),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	conn, err := tls.Dial("tcp", serverAddr, &tls.Config{InsecureSkipVerify: true})
+	require.NoError(t, err)
+	tlsCertGet(t, conn)
+	// sends close_notify, which the server reads in the SSL_read waiting for the next request
+	require.NoError(t, conn.Close())
+
+	// the certificate serialized on close_notify was published, so the state existed
+	certInfoMap, err := tr.ebpfTracer.GetMap(probes.SSLCertInfoMap)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var id uint64
+		var item netebpf.CertItem
+		found := false
+		it := certInfoMap.Iterate()
+		for it.Next(&id, &item) {
+			var ci network.CertInfo
+			ci.FromCertItem(&item)
+			found = found || ci.SerialNumber == "1003"
+		}
+		require.NoError(collect, it.Err())
+		assert.True(collect, found, "the certificate serialized on close_notify wasn't published")
+	}, 5*time.Second, 100*time.Millisecond)
+
+	// well within the state's TTL (10 s), so only SSL_free can have removed it
+	statesMap, err := tr.ebpfTracer.GetMap(probes.SSLHandshakeStateMap)
+	require.NoError(t, err)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		var key netebpf.SSLHandshakeKey
+		var state netebpf.SSLHandshakeState
+		left := 0
+		it := statesMap.Iterate()
+		for it.Next(&key, &state) {
+			if int(key.Tgid) == cmd.Process.Pid {
+				left++
+			}
+		}
+		require.NoError(collect, it.Err())
+		assert.Zero(collect, left, "the freed SSL's handshake state is still there")
+	}, 3*time.Second, 100*time.Millisecond)
+}
+
+// tlsResumeClient connects twice to the server at argv[1]:argv[2], the second time with the first
+// connection's session, and prints both local ports and whether the second resumed. It is Python
+// because the server, OpenSSL through Python, doesn't resume Go's crypto/tls sessions.
+const tlsResumeClient = `import json, socket, ssl, sys
+addr = (sys.argv[1], int(sys.argv[2]))
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE
+def get(s):
+    s.sendall(b"GET /status/200 HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert s.recv(1000).startswith(b"HTTP/1.1 200")
+first = ctx.wrap_socket(socket.create_connection(addr))
+# reading the response also reads the session tickets the server sends after the handshake
+get(first)
+session = first.session
+first_port = first.getsockname()[1]
+first.close()
+second = ctx.wrap_socket(socket.create_connection(addr), session=session)
+get(second)
+print(json.dumps({"first": first_port, "second": second.getsockname()[1], "resumed": second.session_reused}))
+second.close()
+`
+
+// testTLSCertResumedSession resumes the first connection's session on a second connection. The
+// resumed handshake sends no certificate, so that connection gets no cert.
+func testTLSCertResumedSession(t *testing.T, tr *Tracer, serverAddr string, tc tlsCertTestCase) {
+	cmd := usmtestutil.HTTPPythonServer(t, serverAddr, usmtestutil.Options{
+		EnableTLS: true,
+		CertPath:  certTestdataPath(t, tc.certFile),
+		KeyPath:   certTestdataPath(t, tc.keyFile),
+	})
+	usmutils.WaitForLibrariesToBeTraced(t, ssluprobes.CNMModuleName, ssluprobes.CNMTLSAttacherName, cmd.Process.Pid,
+		[]string{"libssl.so", "libcrypto.so"}, usmutils.ManualTracingFallbackEnabled)
+
+	server := netip.MustParseAddrPort(serverAddr)
+	out, err := exec.Command("python3", "-c", tlsResumeClient, server.Addr().String(), strconv.Itoa(int(server.Port()))).Output()
+	require.NoError(t, err)
+	var ports struct {
+		First, Second int
+		Resumed       bool
+	}
+	require.NoError(t, json.Unmarshal(out, &ports), "client output %q", out)
+	require.True(t, ports.Resumed, "the second connection didn't resume the session")
+
+	var firstCert *network.CertInfo
+	secondSeen := false
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		for _, c := range conns.Conns {
+			if server.Addr() != c.Source.Addr || server.Port() != c.SPort {
+				continue
+			}
+			switch int(c.DPort) {
+			case ports.First:
+				if c.HasCertInfo() {
+					cert := c.CertInfo.Value()
+					firstCert = &cert
+				}
+			case ports.Second:
+				secondSeen = true
+				assert.False(t, c.HasCertInfo(), "the resumed connection has a cert")
+			}
+		}
+		assert.NotNil(collect, firstCert, "the first connection has no cert")
+		assert.True(collect, secondSeen, "the resumed connection wasn't seen")
+	}, 5*time.Second, 200*time.Millisecond)
+	assert.Equal(t, tc.expected, *firstCert)
 }
 
 // testTLSCertHandshakeInRead runs the handshake inside the server's SSL_read, which then blocks
