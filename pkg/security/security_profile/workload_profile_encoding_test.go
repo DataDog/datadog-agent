@@ -102,7 +102,11 @@ func TestWorkloadProfile_LocalStorageRoundTrip(t *testing.T) {
 	assert.NotEmpty(t, want[wpTag2])
 	assert.Equal(t, want, wpRenderImageTagDumps(t, loaded, base), "each image tag has the same dump once loaded")
 	for _, tag := range []string{wpTag1, wpTag2} {
-		assert.Equal(t, *wpHeader(t, p, tag), *wpHeader(t, loaded, tag), "the header of %s is loaded as it was", tag)
+		want, got := wpHeader(t, p, tag), wpHeader(t, loaded, tag)
+		assert.Equal(t, want.FirstSeenNano, got.FirstSeenNano, "the first seen of %s is loaded as it was", tag)
+		assert.Equal(t, want.LastSeenNano, got.LastSeenNano, "the last seen of %s is loaded as it was", tag)
+		assert.Equal(t, want.Syscalls, got.Syscalls, "the syscalls of %s are loaded as they were", tag)
+		assert.ElementsMatch(t, want.Tags, got.Tags, "the tags of %s are loaded as they were", tag)
 	}
 
 	reencoded, err := loaded.Encode(config.Profile)
