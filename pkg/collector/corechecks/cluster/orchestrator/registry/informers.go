@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/redact"
 	"github.com/DataDog/datadog-agent/pkg/util/log"
@@ -37,7 +38,10 @@ func typedInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVe
 
 // dynamicInformer returns the informer of a resource from the dynamic informer factory, which stores unstructured
 // objects.
-func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
+func dynamicInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource, clusterScoped bool) (cache.SharedIndexInformer, error) {
+	if clusterScoped && f.ClusterDynamicInformerFactory != nil {
+		return f.ClusterDynamicInformerFactory.ForResource(gvr).Informer(), nil
+	}
 	return f.DynamicInformerFactory.ForResource(gvr).Informer(), nil
 }
 
@@ -53,6 +57,12 @@ func vpaInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVers
 // unassignedPodInformer watches the pods that are not scheduled yet.
 func unassignedPodInformer(f *collectors.OrchestratorInformerFactory, gvr schema.GroupVersionResource) (cache.SharedIndexInformer, error) {
 	return informerIn(typedInformers(f.UnassignedPodInformerFactory), gvr)
+}
+
+// podDeletionSource reports the deleted pods without storing the pods, because an informer would store every pod of
+// the cluster.
+func podDeletionSource(rcfg *collectors.CollectorRunConfig) sources.EventSource {
+	return sources.NewPodDeletionSource(rcfg.APIClient.Cl, rcfg.Namespace)
 }
 
 // genericInformer is the informer of a resource that a typed informer factory returns.

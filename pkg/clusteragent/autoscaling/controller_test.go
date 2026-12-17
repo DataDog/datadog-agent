@@ -10,6 +10,7 @@ package autoscaling
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -42,9 +43,7 @@ func (p *testProcessor) snapshot() map[string]int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make(map[string]int, len(p.calls))
-	for k, v := range p.calls {
-		out[k] = v
-	}
+	maps.Copy(out, p.calls)
 	return out
 }
 

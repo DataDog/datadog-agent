@@ -3,6 +3,8 @@
 // This product includes software developed at Datadog (https://www.datadoghq.com/).
 // Copyright 2026-present Datadog, Inc.
 
+#[cfg(unix)]
+use crate::helpers::{ProcessExpect, ReloadExpect};
 use crate::helpers::{StatusProcessesCount, TestEnv, pid_is_alive, wait_for_pid_gone};
 use dd_procmgrd::test_helpers;
 use std::time::Duration;
@@ -73,6 +75,11 @@ fn log_level_off_silences_the_daemon() {
         "output at log_level off: {:?}",
         env.daemon().captured_logs()
     );
+    #[cfg(not(windows))]
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "the log file exists although log_level is off"
+    );
 }
 
 /// `DD_LOG_LEVEL=debug` has the daemon log at debug, which the harness's `info` pin hides.
@@ -111,6 +118,133 @@ fn log_level_debug_from_datadog_yaml_shows_debug_lines() {
     assert!(
         env.daemon().wait_for_log_default("| DEBUG |"),
         "no debug line with log_level: debug in datadog.yaml: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_daemon_writes_no_log_file_even_with_dd_pm_log_file_set() {
+    let env = TestEnv::new().start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "macOS daemon should not create a log file even when DD_PM_LOG_FILE is set"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_logs_to_its_file_and_to_stdout_by_default() {
+    let env = TestEnv::new().start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        env.daemon()
+            .wait_for_file_containing(&env.daemon().isolated_log_file(), "dd-procmgrd starting")
+            .is_some(),
+        "no start line in the log file"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn log_to_console_false_logs_only_to_the_file() {
+    let mut env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_TO_CONSOLE", "false")])
+        .start();
+    let log_file = env.daemon().isolated_log_file();
+
+    assert!(
+        env.daemon()
+            .wait_for_file_containing(&log_file, "dd-procmgrd starting")
+            .is_some(),
+        "no start line in the log file: {:?}",
+        env.daemon().captured_logs()
+    );
+    env.stop_daemon_and_drain_output();
+
+    assert_eq!(
+        env.daemon().count_log_matches("| PROCMGR |"),
+        0,
+        "stdout lines with the console off: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn disable_file_logging_writes_no_log_file() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_DISABLE_FILE_LOGGING", "true")])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "no start line on stdout: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        !env.daemon().isolated_log_file().exists(),
+        "the log file exists although file logging is disabled"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_unopenable_log_file_falls_back_to_stdout_even_with_the_console_off() {
+    let env = TestEnv::new();
+    let blocker = env.env_root().join("blocker");
+    std::fs::write(&blocker, "").expect("failed to write blocker");
+    let log_file = blocker
+        .join("dd-procmgr.log")
+        .to_str()
+        .expect("temp dir is not UTF-8")
+        .to_owned();
+    let env = env
+        .with_daemon_env(&[
+            ("DD_PM_LOG_FILE", &log_file),
+            ("DD_LOG_TO_CONSOLE", "false"),
+        ])
+        .start();
+
+    assert!(
+        env.daemon().wait_for_log_default("could not open log file"),
+        "the open failure was not reported: {:?}",
+        env.daemon().captured_logs()
+    );
+    assert!(
+        env.daemon().wait_for_log_default("dd-procmgrd starting"),
+        "the logs were lost with the console off and no file: {:?}",
+        env.daemon().captured_logs()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_log_file_rolls_over_at_log_file_max_size() {
+    let env = TestEnv::new()
+        .with_daemon_env(&[("DD_LOG_FILE_MAX_SIZE", "200")])
+        .start();
+    let mut rolled = env.daemon().isolated_log_file().into_os_string();
+    rolled.push(".1");
+
+    let content = env
+        .daemon()
+        .wait_for_file_containing(std::path::Path::new(&rolled), "| PROCMGR |");
+
+    assert!(
+        content.is_some(),
+        "the log file did not roll at 200 bytes: {:?}",
         env.daemon().captured_logs()
     );
 }
@@ -306,15 +440,16 @@ mod startup_stop {
     }
 
     /// Sends SIGTERM while startup is blocked on `fifo`, and returns the daemon's exit status. The
-    /// FIFO is released only after the watcher logs the signal, so the start pass sees the stop
-    /// first.
+    /// FIFO is released only after the daemon exits, so the stop must end the run while the gate
+    /// read is still blocked.
     fn stop_during_startup(daemon: &mut DaemonHandle, fifo: &mut BlockedFifo) -> ExitStatus {
         daemon.send_signal(Signal::SIGTERM);
         assert_logged(daemon, "received SIGTERM");
-        fifo.release();
-        daemon
+        let status = daemon
             .wait_for_exit(TIMEOUT)
-            .expect("daemon did not exit after SIGTERM")
+            .expect("daemon did not exit after SIGTERM while the gate read was blocked");
+        fifo.release();
+        status
     }
 
     /// Asserts a daemon that exited with `code` logged its stop once and its final line.
@@ -366,7 +501,7 @@ mod startup_stop {
         // Disarm once the child is gone, so a failed assertion cannot signal a reused PID.
         kill_earlier.disarm();
         assert_stopped_with(&daemon, status, 0);
-        // The gate opened, so "gated" would have started without the check after the gate read.
+        // The gate read was still blocked when the daemon exited, so "gated" must not have started.
         assert_eq!(
             daemon.count_log_matches("[gated] spawned"),
             0,
@@ -487,15 +622,7 @@ fn make_staging_dir(env: &TestEnv) -> std::path::PathBuf {
 /// Wait until the probe has installed its SIGTERM handler, so the stop exercises the handler.
 #[cfg(unix)]
 fn wait_for_probe_ready(env: &TestEnv) {
-    let ready = env.env_root().join("staging-probe-ready");
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    while !ready.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "staging_probe never reported ready"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    wait_for_file(&env.env_root().join("staging-probe-ready"));
 }
 
 /// What the probe saw when it was told to stop, written before it exited.
@@ -505,6 +632,233 @@ fn read_probe_record(env: &TestEnv) -> String {
         .expect("the probe should record its view on graceful stop")
         .trim()
         .to_string()
+}
+
+/// Wait until `path` exists. Fixtures publish files with a rename, so an existing file is complete.
+#[cfg(unix)]
+fn wait_for_file(path: &std::path::Path) {
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    while !path.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "{} never appeared",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The daemon logs this once it starts waiting for the member's process group. The test releases
+/// the member only after this line, so the member always checks while the daemon is waiting.
+#[cfg(unix)]
+const WAITING_FOR_GROUPS: &str = "staging cleanup waiting for 1 process group";
+
+/// Let the member check the directory and exit.
+#[cfg(unix)]
+fn release_member(procmgr: &TestEnv) {
+    std::fs::write(procmgr.env_root().join("staging-member-release"), "release")
+        .expect("failed to release the member");
+}
+
+/// Send SIGTERM, release the member once the daemon is waiting for its group, then wait for the
+/// daemon to exit.
+#[cfg(unix)]
+fn stop_while_member_waits(procmgr: &mut TestEnv) -> std::process::ExitStatus {
+    procmgr.send_daemon_sigterm();
+    assert!(
+        procmgr.daemon().wait_for_log_default(WAITING_FOR_GROUPS),
+        "the daemon should wait for the member's process group before cleanup"
+    );
+    release_member(procmgr);
+    procmgr
+        .wait_for_daemon_exit(PROBE_TIMEOUT)
+        .expect("the daemon should exit once the member is released")
+}
+
+/// Check what the member saw. It must have seen the directory while it waited, and the directory
+/// must be gone once the daemon has exited.
+#[cfg(unix)]
+fn assert_member_saw_staging(procmgr: &TestEnv, staging: &std::path::Path) {
+    let record_path = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record_path);
+    let record =
+        std::fs::read_to_string(&record_path).expect("the member's record should be readable");
+    assert_eq!(
+        record.trim(),
+        "present",
+        "the member must still see the staging directory while it runs"
+    );
+    assert!(
+        !staging.exists(),
+        "the opted-in daemon must remove its staging directory once the member has exited"
+    );
+}
+
+/// A member that outlives its leader keeps the staging directory until it exits. The leader exits
+/// before shutdown, so only the group recorded at its launch covers the member.
+#[cfg(unix)]
+#[test]
+fn staging_dir_waits_for_a_member_of_an_exited_leader() {
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[
+            ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
+            ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
+        ])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    let status = stop_while_member_waits(&mut procmgr);
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    assert_member_saw_staging(&procmgr, &staging);
+}
+
+/// A reload that removes the leader's config must not forget the leader's group. The leader has
+/// exited and its member still waits, so shutdown must wait for the member as it would without the
+/// reload.
+#[cfg(unix)]
+#[test]
+fn staging_dir_waits_for_a_member_when_a_reload_removes_its_leader() {
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[
+            ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
+            ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
+        ])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    procmgr.remove_process_yaml("staging_leader");
+    procmgr.assert_reload_matches(ReloadExpect {
+        removed: Some(vec!["staging_leader".into()]),
+        unchanged: Some(vec![]),
+        added: Some(vec![]),
+        modified: Some(vec![]),
+        preserve_running_pids: vec![],
+    });
+
+    let status = stop_while_member_waits(&mut procmgr);
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    assert_member_saw_staging(&procmgr, &staging);
+}
+
+/// A member that outlives the group wait keeps the staging directory, and the daemon logs that it
+/// skipped cleanup. The member is held until the daemon gives up, so the wait runs out its deadline.
+#[cfg(unix)]
+#[test]
+fn staging_dir_is_kept_when_a_member_outlives_the_group_wait() {
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[
+            ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
+            ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
+        ])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    procmgr.send_daemon_sigterm();
+    assert!(
+        procmgr.daemon().wait_for_log_default(WAITING_FOR_GROUPS),
+        "the daemon should wait for the member's process group before cleanup"
+    );
+    let status = procmgr
+        .wait_for_daemon_exit(PROBE_TIMEOUT)
+        .expect("the daemon should exit once its group wait gives up");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    assert!(
+        staging.exists(),
+        "the staging directory must stay while a member of its group still runs"
+    );
+    procmgr.assert_daemon_log_line_contains(&["staging cleanup skipped"]);
+    // Let the member finish before the environment is torn down. It must still see the directory,
+    // so its record is `present`. Waiting for the record keeps teardown from racing the member.
+    release_member(&procmgr);
+    let record = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record);
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("the member's record should be readable")
+            .trim(),
+        "present",
+        "the member should still see the staging directory after the daemon gave up"
+    );
+}
+
+/// A staging directory whose parent other users can write is refused before the group wait starts.
+/// The daemon logs the refusal and does not wait, so the member still sees the directory and the
+/// directory is kept.
+#[cfg(unix)]
+#[test]
+fn staging_dir_in_a_writable_parent_is_refused_before_the_group_wait() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    // Writable by the group and not sticky, so the daemon must refuse the directory.
+    std::fs::set_permissions(env.env_root(), std::fs::Permissions::from_mode(0o775))
+        .expect("failed to make the parent writable by its group");
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[
+            ("DD_PM_CLEANUP_DIR", staging_str.as_str()),
+            ("DD_PM_CLEANUP_TOKEN", STAGING_TOKEN),
+        ])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    procmgr.send_daemon_sigterm();
+    let status = procmgr
+        .wait_for_daemon_exit(PROBE_TIMEOUT)
+        .expect("the daemon should exit once the refused directory is skipped");
+    procmgr.drain_daemon_output();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    procmgr
+        .assert_daemon_log_line_contains(&["staging cleanup skipped", "writable by other users"]);
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "a refused directory must not wait on process groups"
+    );
+    assert!(staging.exists(), "a refused directory must be kept");
+
+    // Let the member finish. It must still see the directory it was started in.
+    release_member(&procmgr);
+    let record = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record);
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("the member's record should be readable")
+            .trim(),
+        "present",
+        "the member should still see the refused staging directory"
+    );
 }
 
 /// With the opt-in, the child sees the staging directory while it stops, and the directory is
@@ -557,13 +911,20 @@ fn staging_dir_is_left_alone_without_the_opt_in() {
         .expect("staging_probe should be running");
     wait_for_probe_ready(&procmgr);
 
-    let status = procmgr.stop_daemon();
+    let status = procmgr.stop_daemon_and_drain_output();
     assert_eq!(
         status.code(),
         Some(0),
         "daemon should exit cleanly: {status:?}"
     );
     assert_eq!(read_probe_record(&procmgr), "at_stop=true after_wait=true");
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "without the opt-in the daemon must not wait on process groups"
+    );
     assert!(
         // The name must match STAGING_TOKEN_FILE in src/platform/staging.rs.
         staging.join(".dd-procmgr-cleanup").is_file(),
@@ -613,5 +974,49 @@ fn staging_dir_is_left_alone_when_only_the_path_is_set() {
             .join("custom")
             .join("run")
             .is_file()
+    );
+}
+
+/// With only `DD_PM_CLEANUP_DIR` set and no token, a surviving process-group member must not delay
+/// shutdown for the group-exit deadline; the daemon logs the missing token and exits at once.
+#[cfg(unix)]
+#[test]
+fn staging_path_without_token_does_not_wait_for_surviving_member() {
+    let env = TestEnv::new().with_process("staging_leader");
+    let staging = make_staging_dir(&env);
+    let staging_str = staging.display().to_string();
+    let mut procmgr = env
+        .with_daemon_env(&[("DD_PM_CLEANUP_DIR", staging_str.as_str())])
+        .start();
+    procmgr.assert_process_state_within("staging_leader", ProcessExpect::Exited);
+    wait_for_file(&procmgr.env_root().join("staging-member-ready"));
+
+    let status = procmgr.stop_daemon_and_drain_output();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "daemon should exit cleanly: {status:?}"
+    );
+    procmgr.assert_daemon_log_line_contains(&["no cleanup token", staging_str.as_str()]);
+    assert_eq!(
+        procmgr
+            .daemon()
+            .count_log_matches("staging cleanup waiting"),
+        0,
+        "missing token must not trigger the group-exit wait"
+    );
+    assert!(
+        staging.exists(),
+        "without DD_PM_CLEANUP_TOKEN the staging directory must stay in place"
+    );
+    release_member(&procmgr);
+    let record = procmgr.env_root().join("staging-member-record");
+    wait_for_file(&record);
+    assert_eq!(
+        std::fs::read_to_string(&record)
+            .expect("the member's record should be readable")
+            .trim(),
+        "present",
+        "the member should still see the staging directory"
     );
 }

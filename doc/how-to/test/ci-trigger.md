@@ -1,6 +1,6 @@
 # Starting E2E and KMT tests on a pull request
 
-On pull request pipelines, E2E and KMT jobs can be manual: when their rules say so, and all of them once pre-merge tests are disabled (`DISABLE_PRE_MERGE_TESTS_AGENT`). They then run after merge on `main` and in nightly pipelines. `dda test trigger` starts the ones a change needs on the pull request's **existing** pipeline, without creating a new one. It also starts the manual jobs they depend on, then waits until the selected jobs have started.
+On pull request pipelines, E2E and KMT jobs can be manual when their rules say so, and all E2E jobs are once pre-merge tests are disabled (`DDCI_DISABLE_PRE_MERGE_TESTS_AGENT`; KMT jobs are not affected). They then run after merge on `main` and in nightly pipelines. `dda test trigger` starts the ones a change needs on the pull request's **existing** pipeline, without creating a new one. It also starts the manual jobs they depend on, then waits until the selected jobs have started.
 
 Run it from a datadog-agent checkout, on the branch of the pull request or with `--pr`:
 

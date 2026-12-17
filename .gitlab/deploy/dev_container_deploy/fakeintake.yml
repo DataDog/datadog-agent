@@ -11,6 +11,7 @@ publish_fakeintake:
   variables:
     IMG_SOURCES: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
     IMG_DESTINATIONS: fakeintake:v${CI_COMMIT_SHORT_SHA}
+    IMG_MERGE_STRATEGY: none # preserve hermetically built digest
     IMG_REGISTRIES: public
     IMG_SIGNING: "false"
 
@@ -28,6 +29,7 @@ publish_fakeintake_latest:
   variables:
     IMG_SOURCES: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
     IMG_DESTINATIONS: fakeintake:latest
+    IMG_MERGE_STRATEGY: none # preserve hermetically built digest
     IMG_REGISTRIES: public
     IMG_SIGNING: "false"
 
@@ -52,5 +54,6 @@ publish_fakeintake_pinned:
     - export IMG_DESTINATIONS="fakeintake:$(cat test/fakeintake/version/VERSION)"
   variables:
     IMG_SOURCES: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
+    IMG_MERGE_STRATEGY: none # preserve hermetically built digest
     IMG_REGISTRIES: public
     IMG_SIGNING: "false"

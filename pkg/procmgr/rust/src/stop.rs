@@ -4,18 +4,17 @@
 // Copyright 2026-present Datadog, Inc.
 
 //! Early stop state and deadline-bounded filesystem calls. The calls run on helper threads so the
-//! caller can observe the deadline and stop flag. Config-gate reads are not bounded here.
+//! caller can observe the deadline and stop flag. Config-gate reads and path conditions use them
+//! too.
 //!
 //! Refusals are keyed by the literal path, so a symlink to the same file is a different path.
 
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -120,32 +119,45 @@ struct Admitted {
     given_up: Option<Instant>,
 }
 
-/// Reads in flight, under one lock, so concurrent admissions see the same total.
+#[cfg_attr(test, derive(Clone))]
+struct Discard {
+    ticket: u64,
+    files: Vec<PathBuf>,
+}
+
+/// Reads and discards in flight, under one lock, so concurrent admissions see the same total.
 struct Blocked {
     /// Reads from admission until the caller takes the result, or, for a read the caller gave up
     /// on, until its helper thread ends.
     reads: Vec<Admitted>,
-    /// Notified after each change to `reads`. Tests wait on it instead of polling. Each table owns
-    /// its condvar, since a condvar must only wait with one mutex.
+    discards: Vec<Discard>,
+    /// Notified after each change to `reads` or `discards`. Tests wait on it instead of polling.
+    /// Each table owns its condvar, since a condvar must only wait with one mutex.
     changed: &'static Condvar,
 }
 
 static CHANGED: Condvar = Condvar::new();
 static BLOCKED: Mutex<Blocked> = Mutex::new(Blocked {
     reads: Vec::new(),
+    discards: Vec::new(),
     changed: &CHANGED,
 });
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(0);
 
-/// Removes the call's entry when its helper thread ends, including a panic in the call, or when
-/// the thread never starts.
+/// Removes the call's entry when its helper thread ends without delivering a result (panic,
+/// caller timeout, or failed spawn). Disarmed on a successful send so the caller keeps the slot
+/// until `stopped_or` frees or converts it.
 struct Release {
     state: &'static Mutex<Blocked>,
     ticket: u64,
+    armed: bool,
 }
 
 impl Drop for Release {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let mut table = lock_blocked(self.state);
         table.reads.retain(|a| a.ticket != self.ticket);
         table.changed.notify_all();
@@ -166,11 +178,17 @@ pub(crate) fn is_stop_refusal(err: &anyhow::Error) -> bool {
 /// Runs `op` for `path` on a helper thread until it returns, [`CALL_DEADLINE`] passes or a stop is
 /// requested. A call that gives up leaves its thread blocked and `path` refused for
 /// [`RETRY_AFTER`]. A refusal or timeout is `TimedOut`, a stop is `Interrupted`, never `NotFound`.
-/// A result that is ready when a stop is seen is discarded. The error does not name the path.
+/// A result that is ready when a stop is seen is closed on a detached thread that counts against
+/// the same limits, or leaked if the limits are full or the thread cannot start. The error does
+/// not name the path.
 pub(crate) fn bounded<T: Send + 'static>(
     path: &Path,
     op: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {
+    // Recorded before any check, so an attempt that a stop refuses still counts. A test can then
+    // see that code tried to read a gate, not only that a read completed.
+    #[cfg(test)]
+    testing::record_read(path);
     if forced_stop() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
@@ -184,7 +202,23 @@ fn lock_blocked(state: &'static Mutex<Blocked>) -> MutexGuard<'static, Blocked> 
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn refusal(reads: &[Admitted], path: &Path, retry_after: Duration) -> Option<&'static str> {
+fn total_full(reads: usize, discards: usize) -> bool {
+    reads + discards >= MAX_BLOCKED_TOTAL
+}
+
+fn discards_for(discards: &[Discard], path: &Path) -> usize {
+    discards
+        .iter()
+        .filter(|discard| discard.files.iter().any(|file| file == path))
+        .count()
+}
+
+fn refusal(
+    reads: &[Admitted],
+    path: &Path,
+    retry_after: Duration,
+    discards: &[Discard],
+) -> Option<&'static str> {
     let mut for_path = 0;
     for entry in reads.iter().filter(|a| a.path == path) {
         if entry
@@ -195,17 +229,19 @@ fn refusal(reads: &[Admitted], path: &Path, retry_after: Duration) -> Option<&'s
         }
         for_path += 1;
     }
-    if for_path >= MAX_BLOCKED_PER_PATH {
-        return Some("earlier reads of this path are still in flight, not starting another");
+    if for_path + discards_for(discards, path) >= MAX_BLOCKED_PER_PATH {
+        return Some(
+            "earlier reads or discards of this path are still in flight, not starting another",
+        );
     }
-    if reads.len() >= MAX_BLOCKED_TOTAL {
-        return Some("too many reads are in flight, not starting another");
+    if total_full(reads.len(), discards.len()) {
+        return Some("too many reads and discards are in flight, not starting another");
     }
     None
 }
 
 /// Admits a read of `path` unless [`refusal`] refuses it. The check and the entry happen under one
-/// lock, so concurrent reads cannot all pass the check and overfill the table.
+/// lock, so concurrent reads and discards cannot all pass the check and overfill the table.
 fn admit(
     state: &'static Mutex<Blocked>,
     path: &Path,
@@ -213,7 +249,7 @@ fn admit(
     ticket: u64,
 ) -> Result<(), &'static str> {
     let mut table = lock_blocked(state);
-    if let Some(reason) = refusal(&table.reads, path, retry_after) {
+    if let Some(reason) = refusal(&table.reads, path, retry_after, &table.discards) {
         return Err(reason);
     }
     table.reads.push(Admitted {
@@ -275,13 +311,17 @@ fn bounded_on<T: Send + 'static>(
         return Err(io::Error::new(io::ErrorKind::TimedOut, reason));
     }
     // Moved into the helper, so a spawn that fails drops it with the job and frees the entry.
-    let release = Release { state, ticket };
+    let release = Release {
+        state,
+        ticket,
+        armed: true,
+    };
 
     let (tx, rx) = mpsc::channel();
     #[cfg(test)]
     let test_path = path.to_path_buf();
     spawn(Box::new(move || {
-        let _release = release;
+        let mut release = release;
         // Declared after the guard, so a panic in `op` drops the sender first.
         let tx = tx;
         #[cfg(test)]
@@ -290,6 +330,9 @@ fn bounded_on<T: Send + 'static>(
         // Held across the send, so a caller giving up cannot mark an entry for a finished call.
         let table = lock_blocked(state);
         let sent = tx.send(result);
+        if sent.is_ok() {
+            release.armed = false;
+        }
         drop(table);
         // Dropped outside the lock, since closing a file can block.
         drop(sent);
@@ -297,9 +340,8 @@ fn bounded_on<T: Send + 'static>(
         testing::park_if_lingering(&test_path);
     }))?;
 
-    // The caller frees its entry as soon as it knows the call ended, rather than when the
-    // helper ends, so the next read sees the slot. Removal is by ticket, so the helper's
-    // `Release` finding nothing to remove is fine.
+    // Frees the entry when the helper disconnects without delivering a result. On `Ok(result)`,
+    // the helper disarmed `Release` and `stopped_or` frees or converts the slot under the lock.
     let free_entry = |table: &mut Blocked| {
         table.reads.retain(|a| a.ticket != ticket);
         table.changed.notify_all();
@@ -308,8 +350,15 @@ fn bounded_on<T: Send + 'static>(
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
             Ok(result) => {
-                free_entry(&mut lock_blocked(state));
-                return stopped_or(result, stop);
+                return stopped_or(
+                    state,
+                    lock_blocked(state),
+                    ticket,
+                    path,
+                    result,
+                    stop,
+                    spawn_named("fs-discard"),
+                );
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 free_entry(&mut lock_blocked(state));
@@ -324,9 +373,15 @@ fn bounded_on<T: Send + 'static>(
                 // A result sent since the last poll wins, and a dead reader is not marked.
                 match rx.try_recv() {
                     Ok(result) => {
-                        free_entry(&mut table);
-                        drop(table);
-                        return stopped_or(result, stop);
+                        return stopped_or(
+                            state,
+                            table,
+                            ticket,
+                            path,
+                            result,
+                            stop,
+                            spawn_named("fs-discard"),
+                        );
                     }
                     Err(mpsc::TryRecvError::Disconnected) => {
                         free_entry(&mut table);
@@ -345,13 +400,14 @@ fn bounded_on<T: Send + 'static>(
                 }
                 let blocked = table.reads.iter().filter(|a| a.given_up.is_some()).count();
                 let running = table.reads.len() - blocked;
+                let discards = table.discards.len();
                 drop(table);
                 return Err(if stopping {
                     debug!("{}: stop requested while reading", path.display());
                     io::Error::new(io::ErrorKind::Interrupted, "stop requested while reading")
                 } else {
                     error!(
-                        "{}: no result within {deadline:?}, leaving the read blocked ({blocked} blocked reads, {running} running)",
+                        "{}: no result within {deadline:?}, leaving the read blocked ({blocked} blocked reads, {running} running, {discards} discards in flight)",
                         path.display()
                     );
                     io::Error::new(
@@ -364,17 +420,121 @@ fn bounded_on<T: Send + 'static>(
     }
 }
 
+fn reserve_discard_locked(table: &mut Blocked, files: &[PathBuf]) -> Result<u64, &'static str> {
+    if total_full(table.reads.len(), table.discards.len()) {
+        return Err("too many reads and discards are in flight");
+    }
+    let path_full = files.iter().any(|file| {
+        let reads = table.reads.iter().filter(|a| a.path == *file).count();
+        reads + discards_for(&table.discards, file) >= MAX_BLOCKED_PER_PATH
+    });
+    if path_full {
+        return Err("earlier reads or discards of this path are still in flight");
+    }
+    let ticket = NEXT_TICKET.fetch_add(1, Ordering::SeqCst);
+    table.discards.push(Discard {
+        ticket,
+        files: files.to_vec(),
+    });
+    table.changed.notify_all();
+    Ok(ticket)
+}
+
+fn release_discard(state: &'static Mutex<Blocked>, ticket: u64) {
+    let mut table = lock_blocked(state);
+    match table.discards.iter().position(|held| held.ticket == ticket) {
+        Some(index) => {
+            table.discards.swap_remove(index);
+        }
+        None => debug_assert!(false, "a discard slot was released twice"),
+    }
+    table.changed.notify_all();
+}
+
+struct DiscardRelease(&'static Mutex<Blocked>, u64);
+
+impl Drop for DiscardRelease {
+    fn drop(&mut self) {
+        release_discard(self.0, self.1);
+    }
+}
+
 type Job = Box<dyn FnOnce() + Send>;
 
-/// A ready result, unless a stop was requested, which discards it.
-fn stopped_or<T>(result: T, stop: &AtomicBool) -> io::Result<T> {
+fn detach_with<T: Send + 'static>(
+    state: &'static Mutex<Blocked>,
+    files: Vec<PathBuf>,
+    value: T,
+    reserved: Result<u64, &'static str>,
+    spawn: impl FnOnce(Job) -> io::Result<()>,
+) {
+    let ticket = match reserved {
+        Ok(ticket) => ticket,
+        Err(reason) => {
+            std::mem::forget(value);
+            let paths: Vec<_> = files
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect();
+            error!(
+                "{reason} ({}), leaking a value instead of closing it here",
+                paths.join(", ")
+            );
+            return;
+        }
+    };
+    let release = DiscardRelease(state, ticket);
+    let slot = Arc::new(Mutex::new(Some(value)));
+    let job_slot = Arc::clone(&slot);
+    let job: Job = Box::new(move || {
+        let _release = release;
+        let value = job_slot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(value);
+    });
+    if let Err(err) = spawn(job) {
+        let value = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(value) = value {
+            std::mem::forget(value);
+            let paths: Vec<_> = files
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect();
+            error!(
+                "could not start a thread to close a value ({}): {err}, leaking it instead",
+                paths.join(", ")
+            );
+        }
+    }
+}
+
+/// Frees the read's entry and returns `result`, unless a stop was requested, which converts the
+/// slot into a discard reservation and closes `result` off this thread.
+fn stopped_or<T: Send + 'static>(
+    state: &'static Mutex<Blocked>,
+    mut table: MutexGuard<'static, Blocked>,
+    ticket: u64,
+    path: &Path,
+    result: T,
+    stop: &AtomicBool,
+    spawn: impl FnOnce(Job) -> io::Result<()>,
+) -> io::Result<T> {
+    table.reads.retain(|a| a.ticket != ticket);
     if stop.load(Ordering::SeqCst) {
-        drop(result);
+        let files = vec![path.to_path_buf()];
+        let reserved = reserve_discard_locked(&mut table, &files);
+        table.changed.notify_all();
+        drop(table);
+        detach_with(state, files, result, reserved, spawn);
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "stop requested, discarding the result",
         ));
     }
+    table.changed.notify_all();
+    drop(table);
     Ok(result)
 }
 
@@ -390,6 +550,7 @@ pub(crate) mod testing {
 
     /// A stalled path and the gate its helper waits on. The gate opens when the [`Stall`] drops.
     static STALLED: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    static READS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static LINGERING: Mutex<Vec<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(Vec::new());
 
     thread_local! {
@@ -450,23 +611,44 @@ pub(crate) mod testing {
 
     /// Stalls reads of `path` until the guard drops. The helper thread of each read that starts
     /// meanwhile waits on the gate, so it ends when the guard drops and frees its table entry.
+    /// The last guard for a path waits up to 10 s for readers of the path to leave the global
+    /// table and panics if any remain.
     #[must_use = "the stall ends when the guard drops"]
     pub(crate) struct Stall {
+        path: PathBuf,
         gate: Arc<Gate>,
     }
 
     impl Drop for Stall {
         fn drop(&mut self) {
-            STALLED
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+            let still_stalled = {
+                let mut stalled = STALLED.lock().unwrap_or_else(PoisonError::into_inner);
+                stalled.retain(|(_, gate)| !Arc::ptr_eq(gate, &self.gate));
+                stalled.iter().any(|(p, _)| *p == self.path)
+            };
             *self
                 .gate
                 .open
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) = true;
             self.gate.opened.notify_all();
+            if still_stalled {
+                return;
+            }
+            let leaked = CHANGED
+                .wait_timeout_while(lock_blocked(&BLOCKED), Duration::from_secs(10), |blocked| {
+                    blocked.reads.iter().any(|a| a.path == self.path)
+                })
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .reads
+                .iter()
+                .any(|a| a.path == self.path);
+            assert!(
+                !leaked || thread::panicking(),
+                "a stalled read of {} did not return within 10 s and is still blocked",
+                self.path.display()
+            );
         }
     }
 
@@ -479,9 +661,31 @@ pub(crate) mod testing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((path.to_path_buf(), Arc::clone(&gate)));
-        Stall { gate }
+        Stall {
+            path: path.to_path_buf(),
+            gate,
+        }
     }
 
+    /// Number of reads of `path` recorded by [`record_read`].
+    pub(crate) fn reads_of(path: &Path) -> usize {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|p| p.as_path() == path)
+            .count()
+    }
+
+    /// Records a read of `path`, on the caller's thread, before the read thread starts.
+    pub(super) fn record_read(path: &Path) {
+        READS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path.to_path_buf());
+    }
+
+    /// Parks the calling thread while `path` is stalled.
     pub(super) fn park_if_stalled(path: &Path) {
         let gate = STALLED
             .lock()
@@ -535,6 +739,24 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reserve_discard(
+        state: &'static Mutex<Blocked>,
+        files: &[PathBuf],
+    ) -> Result<u64, &'static str> {
+        reserve_discard_locked(&mut lock_blocked(state), files)
+    }
+
+    fn detach<T: Send + 'static>(
+        files: &[&Path],
+        value: T,
+        state: &'static Mutex<Blocked>,
+        spawn: impl FnOnce(Job) -> io::Result<()>,
+    ) {
+        let files: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
+        let reserved = reserve_discard(state, &files);
+        detach_with(state, files, value, reserved, spawn);
+    }
 
     /// Gives up on a call that blocks until the returned sender is used or dropped, and then runs
     /// `after_release`. Returns once the call is running.
@@ -598,8 +820,31 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_result_is_counted_against_the_table_it_runs_on() {
+        let state = table(0, MAX_BLOCKED_TOTAL);
+        let closed = Arc::new(AtomicBool::new(false));
+        let err = stopped_or(
+            state,
+            lock_blocked(state),
+            u64::MAX - 1,
+            Path::new("/probe"),
+            Closed(Arc::clone(&closed)),
+            &AtomicBool::new(true),
+            |_job| panic!("a full table must not start a discard thread"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "a refused discard closed the value"
+        );
+        assert_eq!(lock_blocked(state).discards.len(), MAX_BLOCKED_TOTAL);
+    }
+
+    #[test]
     fn a_stop_already_requested_starts_no_call() {
-        let state = table(0);
+        let state = table(0, 0);
         let stop = AtomicBool::new(true);
         let ran = Arc::new(AtomicBool::new(false));
         let ran_in_call = Arc::clone(&ran);
@@ -618,7 +863,7 @@ mod tests {
 
     #[test]
     fn a_stop_interrupts_a_blocked_call() {
-        let state = table(0);
+        let state = table(0, 0);
         let path = Path::new("/unused/interrupt");
         let stop = Arc::new(AtomicBool::new(false));
         let (started_tx, started_rx) = mpsc::channel();
@@ -655,7 +900,7 @@ mod tests {
 
     #[test]
     fn a_result_that_is_ready_when_a_stop_is_seen_is_discarded() {
-        let state = table(0);
+        let state = table(0, 0);
         let stop = Arc::new(AtomicBool::new(false));
         let raised_by_call = Arc::clone(&stop);
         let err = bounded_in(
@@ -668,11 +913,16 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+        wait_until(
+            state,
+            "the stopped read never released its slots".into(),
+            |table| table.reads.is_empty() && table.discards.is_empty(),
+        );
     }
 
     #[test]
     fn a_call_that_panics_clears_its_entry() {
-        let state = table(0);
+        let state = table(0, 0);
         let path = Path::new("/unused/panics");
         let stop = AtomicBool::new(false);
         let release = abandon(state, path, RETRY_AFTER, &stop, || {
@@ -685,7 +935,7 @@ mod tests {
 
     #[test]
     fn a_path_is_refused_while_blocked_and_read_again_once_the_interval_passed() {
-        let state = table(0);
+        let state = table(0, 0);
         let path = Path::new("/unused/retry");
         let stop = AtomicBool::new(false);
         let release = abandon(state, path, RETRY_AFTER, &stop, || ());
@@ -717,10 +967,70 @@ mod tests {
         wait_cleared(state, path);
     }
 
-    /// A table holding `reads` blocked reads in flight. Each test makes its own, so its counts are
-    /// exact while other tests use the process-wide table. The entries use a ticket no real call
-    /// gets, so no [`Release`] removes them.
-    fn table(reads: usize) -> &'static Mutex<Blocked> {
+    #[test]
+    fn discards_count_toward_the_same_total_as_reads() {
+        let blocked = |count: usize| -> Vec<Admitted> {
+            (0..count)
+                .map(|i| Admitted {
+                    path: PathBuf::from(format!("/blocked/{i}")),
+                    ticket: u64::MAX,
+                    given_up: Some(Instant::now()),
+                })
+                .collect()
+        };
+        let one_discard = vec![Discard {
+            ticket: u64::MAX,
+            files: vec![PathBuf::from("/discarded/0")],
+        }];
+        let other = Path::new("/other");
+        assert!(total_full(MAX_BLOCKED_TOTAL - 1, 1));
+        assert!(!total_full(MAX_BLOCKED_TOTAL - 2, 1));
+        assert!(total_full(0, MAX_BLOCKED_TOTAL));
+        assert!(
+            refusal(
+                &blocked(MAX_BLOCKED_TOTAL - 1),
+                other,
+                RETRY_AFTER,
+                &one_discard
+            )
+            .is_some()
+        );
+        assert!(
+            refusal(
+                &blocked(MAX_BLOCKED_TOTAL - 2),
+                other,
+                RETRY_AFTER,
+                &one_discard
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn discards_share_the_per_path_limit_with_reads() {
+        let path = Path::new("/shared");
+        let discard = |files: &[&str]| Discard {
+            ticket: u64::MAX,
+            files: files.iter().map(PathBuf::from).collect(),
+        };
+        let one_read = vec![Admitted {
+            path: path.to_path_buf(),
+            ticket: u64::MAX,
+            given_up: None,
+        }];
+        let one_discard = vec![discard(&["/shared"])];
+        assert!(refusal(&one_read, path, RETRY_AFTER, &one_discard).is_some());
+        assert!(refusal(&[], path, RETRY_AFTER, &one_discard).is_none());
+        let two_files = vec![discard(&["/other", "/shared"])];
+        assert!(refusal(&[], path, RETRY_AFTER, &two_files).is_none());
+        assert!(refusal(&[], Path::new("/other"), RETRY_AFTER, &two_files).is_none());
+        let two_discards = vec![discard(&["/shared"]), discard(&["/shared", "/other"])];
+        assert!(refusal(&[], path, RETRY_AFTER, &two_discards).is_some());
+        assert!(refusal(&[], Path::new("/other"), RETRY_AFTER, &two_discards).is_none());
+    }
+
+    /// A table holding `reads` blocked reads and `discards` discards in flight.
+    fn table(reads: usize, discards: usize) -> &'static Mutex<Blocked> {
         let reads = (0..reads)
             .map(|i| Admitted {
                 path: PathBuf::from(format!("/table/{i}")),
@@ -728,17 +1038,92 @@ mod tests {
                 given_up: Some(Instant::now()),
             })
             .collect();
+        let discards = (0..discards)
+            .map(|i| Discard {
+                ticket: u64::MAX,
+                files: vec![PathBuf::from(format!("/table-discard/{i}"))],
+            })
+            .collect();
         // A condvar must only ever wait with one mutex, so the table gets its own rather than the
         // process-wide one that `BLOCKED` waits on.
         Box::leak(Box::new(Mutex::new(Blocked {
             reads,
+            discards,
             changed: Box::leak(Box::new(Condvar::new())),
         })))
     }
 
+    fn wait_for_reads(state: &'static Mutex<Blocked>, count: usize) {
+        wait_until(
+            state,
+            format!("the table never held {count} reads"),
+            |table| table.reads.len() == count,
+        );
+    }
+
+    #[test]
+    fn a_running_read_holds_its_slot_so_a_discard_cannot_take_it() {
+        let state = table(MAX_BLOCKED_TOTAL - 1, 0);
+        let closed = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(AtomicBool::new(false));
+        let (closed_in_call, started_in_call) = (Arc::clone(&closed), Arc::clone(&started));
+        let (tried_tx, tried_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_reader = Arc::clone(&stop);
+        let reader = thread::spawn(move || {
+            bounded_in(
+                state,
+                Path::new("/unused/held-slot"),
+                Duration::from_secs(30),
+                RETRY_AFTER,
+                &stop_for_reader,
+                move || {
+                    detach(
+                        &[Path::new("/discard")],
+                        Closed(closed_in_call),
+                        state,
+                        |job| {
+                            started_in_call.store(true, Ordering::SeqCst);
+                            job();
+                            Ok(())
+                        },
+                    );
+                    let _ = tried_tx.send(());
+                    let _ = release_rx.recv();
+                },
+            )
+        });
+        tried_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        {
+            let table = lock_blocked(state);
+            assert_eq!(table.reads.len(), MAX_BLOCKED_TOTAL);
+            assert!(
+                table.reads.iter().any(|a| a.given_up.is_none()),
+                "the read was given up before the discard was tried"
+            );
+            assert_eq!(table.discards.len(), 0);
+        }
+        assert!(
+            !started.load(Ordering::SeqCst),
+            "a discard took the slot of a running read"
+        );
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "the refused value was closed"
+        );
+
+        stop.store(true, Ordering::SeqCst);
+        let err = reader.join().unwrap().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+        assert_eq!(lock_blocked(state).reads.len(), MAX_BLOCKED_TOTAL);
+        drop(release_tx);
+        wait_for_reads(state, MAX_BLOCKED_TOTAL - 1);
+    }
+
     #[test]
     fn a_read_whose_helper_cannot_start_frees_its_slot() {
-        let state = table(MAX_BLOCKED_TOTAL - 1);
+        let state = table(MAX_BLOCKED_TOTAL - 1, 0);
         let ran = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&ran);
         let err = bounded_on(
@@ -762,7 +1147,7 @@ mod tests {
 
     #[test]
     fn running_reads_count_toward_the_path_and_total_limits() {
-        let state = table(MAX_BLOCKED_TOTAL - MAX_BLOCKED_PER_PATH);
+        let state = table(MAX_BLOCKED_TOTAL - MAX_BLOCKED_PER_PATH, 0);
         let path = Path::new("/unused/running");
         let (started_tx, started_rx) = mpsc::channel();
         let mut releases = Vec::new();
@@ -824,7 +1209,7 @@ mod tests {
 
     #[test]
     fn a_finished_read_frees_its_slot_before_it_returns() {
-        let state = table(MAX_BLOCKED_TOTAL - 1);
+        let state = table(MAX_BLOCKED_TOTAL - 1, 0);
         let path = Path::new("/unused/lingering");
         // The helper never ends, so only the caller can free the slot.
         testing::linger(path);
@@ -855,6 +1240,341 @@ mod tests {
             .unwrap(),
             8,
             "the next read must fit in the freed slot"
+        );
+    }
+
+    #[test]
+    fn a_read_is_refused_when_reads_and_discards_fill_the_total() {
+        for state in [table(0, MAX_BLOCKED_TOTAL), table(MAX_BLOCKED_TOTAL, 0)] {
+            let ran = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&ran);
+            let err = bounded_in(
+                state,
+                Path::new("/unused/total-wiring"),
+                CALL_DEADLINE,
+                RETRY_AFTER,
+                &AtomicBool::new(false),
+                move || flag.store(true, Ordering::SeqCst),
+            )
+            .unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
+            assert!(err.to_string().contains("too many"), "{err}");
+            assert!(!ran.load(Ordering::SeqCst), "the read ran past the total");
+        }
+    }
+
+    struct Closed(Arc<AtomicBool>);
+
+    impl Drop for Closed {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    struct StalledClose(mpsc::Receiver<()>);
+
+    impl Drop for StalledClose {
+        fn drop(&mut self) {
+            let _ = self.0.recv();
+        }
+    }
+
+    struct PanicOnClose;
+
+    impl Drop for PanicOnClose {
+        fn drop(&mut self) {
+            panic!("close failed");
+        }
+    }
+
+    #[test]
+    fn a_discard_is_refused_once_reads_and_discards_fill_the_total() {
+        let state = table(MAX_BLOCKED_TOTAL - 1, 0);
+        let mut running = Vec::new();
+        let first = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/discard")],
+            Closed(Arc::clone(&first)),
+            state,
+            |job| {
+                running.push(job);
+                Ok(())
+            },
+        );
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            1,
+            "the first discard fits"
+        );
+
+        let second = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/discard")],
+            Closed(Arc::clone(&second)),
+            state,
+            |_job| panic!("no thread may start over the total"),
+        );
+        assert!(
+            !second.load(Ordering::SeqCst),
+            "the second value was closed"
+        );
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            1,
+            "a refused discard took a slot"
+        );
+
+        for job in running {
+            job();
+        }
+        assert!(
+            first.load(Ordering::SeqCst),
+            "the first value was not closed"
+        );
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            0,
+            "the finished discard kept its slot"
+        );
+    }
+
+    #[test]
+    fn repeated_discards_of_one_path_stop_at_the_per_path_limit() {
+        let state = table(0, 0);
+        let mut running = Vec::new();
+        let mut spawns = 0;
+        let closed: Vec<Arc<AtomicBool>> = (0..=MAX_BLOCKED_PER_PATH)
+            .map(|_| Arc::new(AtomicBool::new(false)))
+            .collect();
+        for flag in &closed {
+            detach(
+                &[Path::new("/busy")],
+                Closed(Arc::clone(flag)),
+                state,
+                |job| {
+                    spawns += 1;
+                    running.push(job);
+                    Ok(())
+                },
+            );
+        }
+        assert_eq!(
+            spawns, MAX_BLOCKED_PER_PATH,
+            "a discard past the per-path limit started a thread"
+        );
+        assert!(
+            !closed[MAX_BLOCKED_PER_PATH].load(Ordering::SeqCst),
+            "the refused value was closed"
+        );
+        assert_eq!(lock_blocked(state).discards.len(), MAX_BLOCKED_PER_PATH);
+
+        let held = lock_blocked(state).discards.clone();
+        assert!(refusal(&[], Path::new("/other"), RETRY_AFTER, &held).is_none());
+
+        for job in running {
+            job();
+        }
+        assert!(
+            closed[..MAX_BLOCKED_PER_PATH]
+                .iter()
+                .all(|flag| flag.load(Ordering::SeqCst))
+        );
+        assert!(
+            lock_blocked(state).discards.is_empty(),
+            "the finished discards kept their slots"
+        );
+    }
+
+    #[test]
+    fn a_discard_is_refused_when_reads_of_its_path_fill_the_limit() {
+        let reads = (0..MAX_BLOCKED_PER_PATH)
+            .map(|_| Admitted {
+                path: PathBuf::from("/busy"),
+                ticket: u64::MAX,
+                given_up: Some(Instant::now()),
+            })
+            .collect();
+        let state: &'static Mutex<Blocked> = Box::leak(Box::new(Mutex::new(Blocked {
+            reads,
+            discards: Vec::new(),
+            changed: Box::leak(Box::new(Condvar::new())),
+        })));
+        let closed = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/busy")],
+            Closed(Arc::clone(&closed)),
+            state,
+            |_job| panic!("no thread may start over the per-path limit"),
+        );
+        assert!(!closed.load(Ordering::SeqCst), "the value was closed");
+        assert!(
+            lock_blocked(state).discards.is_empty(),
+            "a refused discard took a slot"
+        );
+    }
+
+    #[test]
+    fn a_discard_over_the_total_leaks_the_value_without_closing_it() {
+        let state = table(0, MAX_BLOCKED_TOTAL);
+        let closed = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/discard")],
+            Closed(Arc::clone(&closed)),
+            state,
+            |_job| panic!("no thread may start over the total"),
+        );
+        assert!(!closed.load(Ordering::SeqCst), "the value was closed");
+        assert_eq!(lock_blocked(state).discards.len(), MAX_BLOCKED_TOTAL);
+    }
+
+    #[test]
+    fn a_stalled_close_over_the_total_does_not_block_the_caller() {
+        let state = table(0, MAX_BLOCKED_TOTAL);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            detach(
+                &[Path::new("/discard")],
+                StalledClose(release_rx),
+                state,
+                |_job| panic!("no thread may start over the total"),
+            );
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the caller waited for a close it should not run");
+        drop(release_tx);
+    }
+
+    #[test]
+    fn a_discard_whose_thread_cannot_start_leaks_the_value_and_releases_the_slot() {
+        let state = table(0, 0);
+        let closed = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/discard")],
+            Closed(Arc::clone(&closed)),
+            state,
+            |_job| Err(io::Error::other("no threads left")),
+        );
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "the caller closed the value"
+        );
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            0,
+            "the failed spawn kept its slot"
+        );
+    }
+
+    #[test]
+    fn a_discard_runs_its_close_and_releases_the_slot_when_the_job_runs() {
+        let state = table(0, 0);
+        let closed = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/discard")],
+            Closed(Arc::clone(&closed)),
+            state,
+            |job| {
+                job();
+                Ok(())
+            },
+        );
+        assert!(closed.load(Ordering::SeqCst), "the value was not closed");
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            0,
+            "the finished discard kept its slot"
+        );
+    }
+
+    #[test]
+    fn a_discard_whose_close_panics_still_releases_its_slot() {
+        let state = table(0, 0);
+        detach(&[Path::new("/discard")], PanicOnClose, state, |job| {
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err(),
+                "closing PanicOnClose did not panic"
+            );
+            Ok(())
+        });
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            0,
+            "a panicking close kept its slot"
+        );
+    }
+
+    #[test]
+    fn a_stopped_stalled_close_runs_off_thread_and_frees_its_slot() {
+        let state = table(MAX_BLOCKED_TOTAL - 1, 0);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_in_call = Arc::clone(&stop);
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let err = bounded_on(
+                state,
+                Path::new("/stalled-close"),
+                Duration::from_secs(30),
+                RETRY_AFTER,
+                &stop,
+                |job| {
+                    job();
+                    Ok(())
+                },
+                move || {
+                    stop_in_call.store(true, Ordering::SeqCst);
+                    StalledClose(release_rx)
+                },
+            )
+            .err()
+            .unwrap();
+            let _ = done_tx.send(err);
+        });
+        let err = done_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the caller waited for a stalled close");
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+        assert_eq!(
+            lock_blocked(state).discards.len(),
+            1,
+            "the stalled close must hold its discard slot"
+        );
+        drop(release_tx);
+        wait_until(
+            state,
+            "the finished discard never released its slot".into(),
+            |table| table.discards.is_empty(),
+        );
+    }
+
+    #[test]
+    fn a_multi_path_discard_is_refused_when_any_path_is_at_the_limit() {
+        let reads = (0..MAX_BLOCKED_PER_PATH)
+            .map(|_| Admitted {
+                path: PathBuf::from("/busy"),
+                ticket: u64::MAX,
+                given_up: Some(Instant::now()),
+            })
+            .collect();
+        let state: &'static Mutex<Blocked> = Box::leak(Box::new(Mutex::new(Blocked {
+            reads,
+            discards: Vec::new(),
+            changed: Box::leak(Box::new(Condvar::new())),
+        })));
+        let closed = Arc::new(AtomicBool::new(false));
+        detach(
+            &[Path::new("/free"), Path::new("/busy")],
+            Closed(Arc::clone(&closed)),
+            state,
+            |_job| panic!("no thread may start when any path is at the limit"),
+        );
+        assert!(!closed.load(Ordering::SeqCst), "the value was closed");
+        assert!(
+            lock_blocked(state).discards.is_empty(),
+            "a refused multi-path discard took a slot"
         );
     }
 }
