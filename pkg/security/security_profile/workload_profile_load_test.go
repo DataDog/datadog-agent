@@ -167,10 +167,10 @@ func TestWorkloadProfile_LoadRemovesAnOlderFormatFromTheDisk(t *testing.T) {
 	assert.NotEqual(t, old.GetMetadata().GetName(), p.Metadata.Name, "the profile is learned again")
 
 	recorder := &gaugeRecorder{values: map[string][]float64{}, tags: map[string][][]string{}}
-	m.localStorage.SendDeletedTelemetry(recorder)
-	require.Len(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted], 1)
-	assert.Contains(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0], "reason:incompatible_format", "the deletion carries its reason")
-	assert.Contains(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0], "profile_image_name:"+p.GetWorkloadSelector().Image)
+	m.localStorage.SendDeletedTelemetry(recorder, metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted)
+	require.Len(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted], 1)
+	assert.Contains(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted][0], "reason:incompatible_format", "the deletion carries its reason")
+	assert.Contains(t, recorder.countTags[metrics.MetricSecurityProfileV2LocalStorageProfilesDeleted][0], "profile_image_name:"+p.GetWorkloadSelector().Image)
 
 	require.NoError(t, m.persistProfile(p))
 	files, err := os.ReadDir(dir)

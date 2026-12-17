@@ -440,12 +440,12 @@ func (d *Directory) SendTelemetry(sender statsd.ClientInterface) {
 	}
 	d.profilesLock.RUnlock()
 
-	d.SendDeletedTelemetry(sender)
+	d.SendDeletedTelemetry(sender, metrics.MetricActivityDumpLocalStorageDeleted)
 }
 
 // SendDeletedTelemetry sends the count of the profiles deleted from the local storage since the last call, per
-// workload and reason.
-func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
+// workload and reason, under the provided metric name.
+func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface, metricName string) {
 	d.profilesLock.Lock()
 	deleted := d.deleted
 	d.deleted = make(map[deletedProfileKey]uint64)
@@ -459,7 +459,7 @@ func (d *Directory) SendDeletedTelemetry(sender statsd.ClientInterface) {
 				"profile_image_tag:"+key.selector.Tag,
 			), key.shortImage)
 		}
-		_ = sender.Count(metrics.MetricActivityDumpLocalStorageDeleted, int64(count), tags, 1.0)
+		_ = sender.Count(metricName, int64(count), tags, 1.0)
 	}
 }
 
