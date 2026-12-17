@@ -164,6 +164,8 @@ impl Drop for Release {
     }
 }
 
+/// Reads `path` as a string under [`bounded`]. It does no file-type check, so a FIFO or device
+/// blocks until the deadline or a stop. Callers that need a regular file must check it themselves.
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     let owned = path.to_path_buf();
     bounded(path, move || std::fs::read_to_string(owned))?
