@@ -174,10 +174,7 @@ func TestDDOTExtensionUpgradeFromSCMService(t *testing.T) {
 	s.CreateStableAgent = func() (*AgentVersionManager, error) {
 		// 7.81.3 is the last release before DDOT moved under dd-procmgr in 7.82.0.
 		const agentVersion, packageVersion = "7.81.3", "7.81.3-1"
-		oci, err := NewPackageConfig(WithName(consts.AgentPackage), WithVersion(packageVersion))
-		if err != nil {
-			return nil, err
-		}
+		oci := packages.Package{Image: packages.AgentImage, Version: packageVersion, Registry: packages.StableRegistry}
 		msi, err := windowsagent.NewPackage(windowsagent.WithVersion(packageVersion))
 		if err != nil {
 			return nil, err
@@ -200,7 +197,7 @@ func (s *testDDOTExtensionUpgradeFromSCMService) TestUpgradeMovesDDOTUnderProcmg
 	s.Require().NoError(s.Installer().Install(
 		WithOption(WithInstallerURL(s.CurrentAgentVersion().MSIPackage().URL)),
 		WithMSILogFile("upgrade-from-scm-ddot.log"),
-		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+consts.PipelineOCIRegistry),
+		WithMSIArg("DD_INSTALLER_REGISTRY_URL="+packages.PipelineRegistry),
 	))
 
 	s.Require().Host(s.Env().RemoteHost).HasDatadogInstaller().Status().
