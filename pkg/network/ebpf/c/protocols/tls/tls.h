@@ -250,13 +250,14 @@ static __always_inline __u32 tls_handshake_length(const tls_hello_prefix_t *pref
     return (prefix->length[0] << 16) | (prefix->length[1] << 8) | prefix->length[2];
 }
 
-// is_valid_tls_hello checks that a handshake record starts with a ClientHello or a ServerHello.
+// is_valid_tls_hello checks that a handshake record starts with a ClientHello or a ServerHello, and sets hello_type to
+// its handshake type.
 // A record can carry several handshake messages (TLS 1.2 servers often send ServerHello, Certificate,
 // ServerKeyExchange and ServerHelloDone in one record), and the record, or a large ClientHello, can span several
 // packets. So the record is not required to fit in the packet. Instead, every byte read here must be in the packet,
 // and the hello must be consistent with the record: a hello handshake type, a message that is long enough to be a
 // hello and fits in the record, a valid hello version, and a session_id of at most 32 bytes that fits in the hello.
-static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 header_offset, __u32 data_end, const tls_record_header_t *hdr) {
+static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 header_offset, __u32 data_end, const tls_record_header_t *hdr, __u8 *hello_type) {
     __u32 handshake_offset = header_offset + sizeof(tls_record_header_t);
     // The hello must hold its fixed fields up to the session_id length in this packet. A real first packet always does.
     __u32 session_id_length_offset = handshake_offset + sizeof(tls_hello_prefix_t) + RANDOM_LENGTH;
@@ -271,6 +272,7 @@ static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 head
     if (prefix.handshake_type != TLS_HANDSHAKE_CLIENT_HELLO && prefix.handshake_type != TLS_HANDSHAKE_SERVER_HELLO) {
         return false;
     }
+    *hello_type = prefix.handshake_type;
 
     __u32 handshake_length = tls_handshake_length(&prefix);
     // The session_id check below also rejects hellos shorter than TLS_MIN_HELLO_LENGTH; checking here first skips a load.
@@ -292,8 +294,9 @@ static __always_inline bool is_valid_tls_hello(struct __sk_buff *skb, __u32 head
 // is_tls checks if the packet is a TLS packet by reading and validating the TLS record header
 // Reference: RFC 5246 Section 6.2.1 (Record Layer), https://tools.ietf.org/html/rfc5246#section-6.2.1
 // Validates that content_type matches known TLS types (Handshake, Application Data, etc.).
-// Handshake records must start with a hello (see is_valid_tls_hello). Other records must fit in the packet.
-static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, __u32 data_end, tls_record_header_t *tls_hdr) {
+// Handshake records must start with a hello (see is_valid_tls_hello), whose handshake type is set in hello_type. Other
+// records must fit in the packet.
+static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, __u32 data_end, tls_record_header_t *tls_hdr, __u8 *hello_type) {
     // Read and validate the TLS record header
     if (!read_tls_record_header(skb, header_offset, data_end, tls_hdr)) {
         return false;
@@ -301,7 +304,7 @@ static __always_inline bool is_tls(struct __sk_buff *skb, __u32 header_offset, _
 
     switch (tls_hdr->content_type) {
     case TLS_HANDSHAKE:
-        return is_valid_tls_hello(skb, header_offset, data_end, tls_hdr);
+        return is_valid_tls_hello(skb, header_offset, data_end, tls_hdr, hello_type);
     case TLS_APPLICATION_DATA:
     case TLS_CHANGE_CIPHER_SPEC:
     case TLS_ALERT:
@@ -1038,9 +1041,20 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
             wrapper->info.alert_description = 0;
             wrapper->encrypted_sides = 0;
             wrapper->info.offered_pq_groups = 0;
+            wrapper->flags = 0;
             wrapper->client_random = client_random;
+        } else if (wrapper->flags & TLS_TAGS_CLIENT_HELLO_PARSED) {
+            // This handshake's ClientHello was already parsed whole: this is a retransmit, a copy seen on another
+            // interface, or the one that answers a HelloRetryRequest, which offers the same versions and groups (RFC
+            // 8446 Section 4.1.2). Parsing it again would only OR the same bits into the tags.
+            count_tls_hello_status(TLS_HELLO_PARSED);
+            return;
         }
         status = parse_client_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
+        // A ClientHello that ends in this packet was read whole: supported_groups is read wherever it is.
+        if (status == TLS_HELLO_PARSED && hello_end <= data_end) {
+            wrapper->flags |= TLS_TAGS_CLIENT_HELLO_PARSED;
+        }
     } else {
         status = parse_server_hello(skb, offset, hello_end, data_end, &wrapper->info, resume);
     }
@@ -1055,28 +1069,6 @@ static __always_inline void parse_tls_hello(struct __sk_buff *skb, __u32 record_
         return;
     }
     count_tls_hello_status(status);
-}
-
-// is_tls_handshake_type checks if the handshake type at the given offset matches the expected type (e.g., ClientHello or ServerHello)
-// References:
-// - RFC 5246 Section 7.4 (Handshake Protocol Overview), https://tools.ietf.org/html/rfc5246#section-7.4
-// The handshake_type is a single byte enumerated value.
-static __always_inline bool is_tls_handshake_type(struct __sk_buff *skb, __u32 offset, __u32 data_end, __u8 expected_handshake_type) {
-    // The handshake type is a single byte enumerated value
-    if (offset + SINGLE_BYTE_LENGTH > data_end) {
-        return false;
-    }
-    __u8 handshake_type;
-    if (bpf_skb_load_bytes(skb, offset, &handshake_type, SINGLE_BYTE_LENGTH) < 0) {
-        return false;
-    }
-
-    return handshake_type == expected_handshake_type;
-}
-
-// is_tls_handshake_client_hello checks if the packet is a TLS ClientHello message
-static __always_inline bool is_tls_handshake_client_hello(struct __sk_buff *skb, __u32 offset, __u32 data_end) {
-    return is_tls_handshake_type(skb, offset, data_end, TLS_HANDSHAKE_CLIENT_HELLO);
 }
 
 #endif // __TLS_H

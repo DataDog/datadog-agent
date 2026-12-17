@@ -1248,6 +1248,35 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 			return portOf(t, addr)
 		}
 	}
+	// exchangeCheckingState runs exchange, and then check, until it passes, before the connection closes.
+	exchangeCheckingState := func(recs ...tlsTestRecord) func(check func(ct *assert.CollectT, client, server *net.TCPAddr)) func(t *testing.T) uint16 {
+		return func(check func(ct *assert.CollectT, client, server *net.TCPAddr)) func(t *testing.T) uint16 {
+			return func(t *testing.T) uint16 {
+				addr, done := startExchangeServer(t, recs)
+				conn, err := tracertestutil.DialTCP("tcp", addr)
+				require.NoError(t, err)
+				defer tracertestutil.GracefulCloseTCP(conn)
+				tracertestutil.SetTestDeadline(conn)
+				require.NoError(t, runExchangeSide(conn, recs, false))
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					require.FailNow(t, "server didn't finish the exchange")
+				}
+				client, server := conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr)
+				require.EventuallyWithT(t, func(ct *assert.CollectT) { check(ct, client, server) }, 3*time.Second, 100*time.Millisecond)
+				return portOf(t, addr)
+			}
+		}
+	}
+	// expectHint checks the entry program's encrypted sides hint, given the TLS_SIDE_* bit of the server's segments.
+	expectHint := func(want func(serverBit uint8) uint8) func(ct *assert.CollectT, client, server *net.TCPAddr) {
+		return func(ct *assert.CollectT, client, server *net.TCPAddr) {
+			sides, serverBit, ok := tlsEncryptedSidesHint(tr, client, server)
+			require.True(ct, ok, "no connection_protocol entry")
+			require.Equal(ct, want(serverBit), sides)
+		}
+	}
 	fromClient := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec} }
 	fromServer := func(rec []byte) tlsTestRecord { return tlsTestRecord{data: rec, fromServer: true} }
 	alertRecord := func(level, description byte) []byte {
@@ -1504,27 +1533,50 @@ func (s *TracerSuite) TestTLSHandshakeAlert() {
 		{
 			// The server's first application data record sets only the server's bit of the entry program's hint.
 			name: "Encrypted-Sides-Hint-After-Server-Application-Data",
-			run: func(t *testing.T) uint16 {
-				recs := []tlsTestRecord{fromClient(tls13Hello), fromServer(serverHelloRecord(false)), fromServer(applicationData)}
-				addr, done := startExchangeServer(t, recs)
-				conn, err := tracertestutil.DialTCP("tcp", addr)
-				require.NoError(t, err)
-				defer tracertestutil.GracefulCloseTCP(conn)
-				tracertestutil.SetTestDeadline(conn)
-				require.NoError(t, runExchangeSide(conn, recs, false))
-				select {
-				case <-done:
-				case <-time.After(5 * time.Second):
-					require.FailNow(t, "server didn't finish the exchange")
-				}
-				client, server := conn.LocalAddr().(*net.TCPAddr), conn.RemoteAddr().(*net.TCPAddr)
-				require.EventuallyWithT(t, func(ct *assert.CollectT) {
-					sides, serverBit, ok := tlsEncryptedSidesHint(tr, client, server)
-					require.True(ct, ok, "no connection_protocol entry")
-					require.Equal(ct, serverBit, sides)
-				}, 3*time.Second, 100*time.Millisecond)
-				return portOf(t, addr)
-			},
+			run: exchangeCheckingState(fromClient(tls13Hello), fromServer(serverHelloRecord(false)),
+				fromServer(applicationData))(expectHint(func(serverBit uint8) uint8 { return serverBit })),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.2 ChangeCipherSpec, once the version is known, sets its sender's bit of the hint, so the entry
+			// program stops sending that side's ChangeCipherSpec and application data records.
+			name: "Encrypted-Sides-Hint-After-TLS12-ChangeCipherSpec",
+			run: exchangeCheckingState(fromClient(tls12Hello), fromServer(tls12ServerHello),
+				fromServer(changeCipherSpec))(expectHint(func(serverBit uint8) uint8 { return serverBit })),
+			validate: expectAlert(0),
+		},
+		{
+			// A TLS 1.3 ChangeCipherSpec encrypts nothing, so it leaves the hint alone.
+			name: "Encrypted-Sides-Hint-After-TLS13-ChangeCipherSpec",
+			run: exchangeCheckingState(fromClient(tls13Hello), fromServer(serverHelloRecord(false)),
+				fromServer(changeCipherSpec))(expectHint(func(uint8) uint8 { return 0 })),
+			validate: expectAlert(0),
+		},
+		{
+			// A ClientHello with a new random clears the hint, which the earlier handshake's ChangeCipherSpec set.
+			name: "Encrypted-Sides-Hint-Cleared-By-New-Handshake",
+			run: exchangeCheckingState(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloB))(expectHint(func(uint8) uint8 { return 0 })),
+			validate: expectAlert(0),
+		},
+		{
+			// The new handshake's ChangeCipherSpec reaches the server program again, and closes its alert window.
+			name: "New-Handshake-ChangeCipherSpec-After-ChangeCipherSpec",
+			run: exchange(fromClient(helloA), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromClient(helloB), fromServer(tls12ServerHello), fromServer(changeCipherSpec),
+				fromServer(fatalAlert(tlsAlertHandshakeFailure))),
+			validate: expectAlert(0),
+		},
+		{
+			// A ClientHello read whole is marked as parsed, and a new random clears the mark until it is read.
+			name: "ClientHello-Parsed-Flag",
+			run: exchangeCheckingState(fromClient(helloA), fromServer(tls12ServerHello), fromClient(helloA),
+				fromClient(helloB))(func(ct *assert.CollectT, client, server *net.TCPAddr) {
+				view, ok := tlsTagsView(tr, client, server)
+				require.True(ct, ok, "no TLS tags entry")
+				require.Equal(ct, uint32(0xb2b2b2b2), view.Client_random)
+				require.Equal(ct, uint8(netebpf.TLSTagsClientHelloParsed), view.Flags&netebpf.TLSTagsClientHelloParsed)
+			}),
 			validate: expectAlert(0),
 		},
 		{
@@ -1654,6 +1706,16 @@ func tlsEncryptedSidesHint(tr *Tracer, client, server *net.TCPAddr) (sides uint8
 		}
 	}
 	return 0, 0, false
+}
+
+// tlsTagsView returns the TLS tags entry of a loopback IPv4 TCP connection. ok is false if there is none.
+func tlsTagsView(tr *Tracer, client, server *net.TCPAddr) (view netebpf.TLSTagsWrapper, ok bool) {
+	m, err := tr.GetMap(probes.EnhancedTLSTagsMap)
+	if err != nil {
+		return view, false
+	}
+	key := normalizedClassificationKey(client, server)
+	return view, m.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&view)) == nil
 }
 
 // TestTLSClientOfferedGroups checks that the socket filter reports the post-quantum groups a client offers in its
