@@ -31,7 +31,7 @@ The bounds are very high, so the checks pass. They report, for each container:
 | Container | Memory | CPU |
 |---|---|---|
 | `agent` | peak and mean working set | peak and mean |
-| `trace-agent` | peak and mean working set | |
+| `trace-agent` | peak working set (idle: the case sends no traces) | |
 | `cluster-agent` | peak and mean working set | peak and mean |
 
 A peak is the highest one-second sample. A mean is the mean of one series over the measurement, and the comment shows the highest mean of all replicates. The KJob metrics notebook has the other containers.

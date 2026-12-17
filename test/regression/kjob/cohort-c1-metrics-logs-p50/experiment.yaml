@@ -60,15 +60,11 @@ checks:
     bounds:
       series: "avg(target.memory.working_set_bytes{container:agent})"
       upper_bound: "10 GiB"
+  # The case sends no traces, so the Trace Agent is idle. Its peak shows its share of the Pod footprint.
   - name: trace_agent_memory_peak
     description: Peak working-set memory of the Trace Agent container.
     bounds:
       series: "target.memory.working_set_bytes{container:trace-agent}"
-      upper_bound: "10 GiB"
-  - name: trace_agent_memory_mean
-    description: Mean working-set memory of the Trace Agent container.
-    bounds:
-      series: "avg(target.memory.working_set_bytes{container:trace-agent})"
       upper_bound: "10 GiB"
   - name: cluster_agent_memory_peak
     description: Peak working-set memory of the Cluster Agent container.
