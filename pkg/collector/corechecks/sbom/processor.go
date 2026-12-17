@@ -173,7 +173,7 @@ func sendBatch(s sender.Sender, hname, env string, entities []*model.SBOMEntity)
 		DdEnv:    &env,
 	})
 	if err != nil {
-		log.Errorf("Unable to encode message: %+v", err)
+		log.Errorf("Unable to encode an SBOM payload: %v, dropping the SBOMs of %s", err, entityNames(entities))
 		return
 	}
 
@@ -195,6 +195,15 @@ func sendBatch(s sender.Sender, hname, env string, entities []*model.SBOMEntity)
 			host.RecordSent(entity.GetCyclonedx(), scanErr)
 		}
 	}
+}
+
+// entityNames lists entities by type and ID, for logs.
+func entityNames(entities []*model.SBOMEntity) string {
+	names := make([]string, len(entities))
+	for i, entity := range entities {
+		names[i] = strings.ToLower(entity.GetType().String()) + " " + entity.GetId()
+	}
+	return strings.Join(names, ", ")
 }
 
 // hostCCRIDFetchTimeout bounds the cloud provider metadata queries needed to
