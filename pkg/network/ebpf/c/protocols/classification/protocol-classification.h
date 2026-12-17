@@ -425,8 +425,9 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
     // replaced by a new one, or dropped if the new one ends in this segment. A segment from the same sender that starts
     // within the pending hello's bytes, before where its parse has reached, is a copy of them, a retransmit or the
     // second view of a loopback packet: the first copy marked the ServerHello as seen, so the copy is parsed as a later
-    // one. One that ends there or before leaves the pending hello alone. One that ends past it, such as a retransmit
-    // merged with the next segment, replaces it and keeps whether it publishes, or drops it if it completes the hello.
+    // one. One that starts after the hello's first byte and ends there or before leaves the pending hello alone. Any
+    // other copy, such as a retransmit merged with the next segment, or one of the hello's start that the sender cut
+    // shorter than the first segment, replaces it and keeps whether it publishes, or drops it if it completes the hello.
     tls_hello_continuation_t *existing = bpf_map_lookup_elem(&tls_hello_continuation, &normalized_tup);
     if (existing) {
         // Copied before any helper call, which older verifiers mishandle with a map value pointer held across it
@@ -436,7 +437,7 @@ __maybe_unused static __always_inline void parse_tls_hello_segment(struct __sk_b
         __u8 existing_publish = existing->resume.publish;
         if (existing_sport == sport) {
             bool copy = (__s32)(skb_info.tcp_seq - existing_start) >= 0 && (__s32)(skb_info.tcp_seq - existing_seq) < 0;
-            if (copy && (__s32)(pending.expected_seq - existing_seq) <= 0) {
+            if (copy && skb_info.tcp_seq != existing_start && (__s32)(pending.expected_seq - existing_seq) <= 0) {
                 return;
             }
             if (pending.resume.mode == TLS_HELLO_RESUME_NONE) {

@@ -318,6 +318,7 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 	p256ServerHello := serverHelloWithExtensions(false, serverKeyShare(tls.CurveP256, 65), tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)))
 	p256KeyShareStart, _ := findHelloExtension(p256ServerHello, tlsHandshakeServerHello, tlsExtKeyShare)
 	p256Split := p256KeyShareStart + 8
+	p256GroupTag := fmt.Sprintf("%s0x%04X", ddtls.TagTLSKeyExchangeGroup, uint16(tls.CurveP256))
 	// A TLS 1.3 ServerHello, and where its extensions_length starts
 	tls13ServerHello := serverHelloWithExtensions(false, tlsExtension(tlsExtSupportedVersions, binary.BigEndian.AppendUint16(nil, tls.VersionTLS13)))
 	tls13ServerHelloExtensionsLength := tlsRecordHeaderLen + tlsHandshakeHeaderLen + 2 + 32 + 1 + 32 + 2 + 1
@@ -906,6 +907,16 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			},
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
 			counters: []tlsTelemetryCounter{helloParsedCounter},
+		},
+		{
+			// The sender re-segments its retransmit: a copy of the hello's start shorter than the first segment, then the
+			// rest. The shorter copy replaces the pending hello, still publishing, and the rest completes it.
+			name: "ServerHello-Start-Retransmitted-Shorter-Then-Rest",
+			run: func(t *testing.T) uint16 {
+				return retransmittedServerHelloSegments(t, tr, p256ServerHello, p256Split, retransmitShorterThenRest)
+			},
+			validate: expectTLS([]string{chosenTLS13, tls13CipherTag, p256GroupTag}, []string{chosenTLS12}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
 		},
 		{
 			// A segment that starts before the pending hello's first byte is not a copy of it, but a new hello, as on a
@@ -3297,6 +3308,9 @@ const (
 	// The first segment's bytes again, starting before the pending hello's first byte, as a new hello on a reused tuple
 	// with an unrelated sequence number would
 	retransmitOutsidePendingHello
+	// A copy of the hello's start shorter than its first segment, then the rest of the hello, as a sender that
+	// re-segments its retransmit sends them
+	retransmitShorterThenRest
 )
 
 // retransmittedServerHelloSegments sends hello[:split], a ServerHello's first segment, whose parse continues in the
@@ -3331,10 +3345,15 @@ func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, sp
 	// The copy is the next data the socket sends, so it starts here.
 	copyStart := binary.NativeEndian.Uint32(pending[expectedSeqOffset:])
 	moved := copyStart + uint32(split) + 1
-	binary.NativeEndian.PutUint32(pending[expectedSeqOffset:], moved)
-	if c == retransmitOutsidePendingHello {
+	switch c {
+	case retransmitOutsidePendingHello:
 		binary.NativeEndian.PutUint32(pending[startSeqOffset:], copyStart+1)
+	case retransmitShorterThenRest:
+		// As if the first segment, hello[:split], had started where the copy does
+		moved = copyStart + uint32(split)
+		binary.NativeEndian.PutUint32(pending[startSeqOffset:], copyStart)
 	}
+	binary.NativeEndian.PutUint32(pending[expectedSeqOffset:], moved)
 	require.NoError(t, continuationMap.Put(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])))
 
 	copyEnd := split
@@ -3343,6 +3362,8 @@ func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, sp
 		copyEnd = split + 4
 	case retransmitWholeHello:
 		copyEnd = len(hello)
+	case retransmitShorterThenRest:
+		copyEnd = split - 8
 	}
 	before := readTracerTelemetry(t, tr)
 	_, err = conn.Write(hello[:copyEnd])
@@ -3373,6 +3394,15 @@ func retransmittedServerHelloSegments(t *testing.T, tr *Tracer, hello []byte, sp
 	case retransmitOutsidePendingHello:
 		require.Equal(t, copyStart+uint32(copyEnd), binary.NativeEndian.Uint32(pending[expectedSeqOffset:]), "the new hello didn't replace the pending one")
 		require.Equal(t, copyStart, binary.NativeEndian.Uint32(pending[startSeqOffset:]), "the new hello didn't replace the pending one")
+	case retransmitShorterThenRest:
+		require.Equal(t, copyStart+uint32(copyEnd), binary.NativeEndian.Uint32(pending[expectedSeqOffset:]), "the shorter copy didn't replace the pending hello")
+		require.Equal(t, uint8(1), pending[publishOffset], "the shorter copy made the pending hello a later ServerHello")
+		// The rest continues the shorter copy, and completes the hello.
+		_, err = conn.Write(hello[copyEnd:])
+		require.NoError(t, err)
+		require.EventuallyWithT(t, func(ct *assert.CollectT) {
+			require.Error(ct, continuationMap.Lookup(unsafe.Pointer(&key), unsafe.Pointer(&pending[0])))
+		}, 3*time.Second, 100*time.Millisecond, "the continuation hasn't ended")
 	}
 	return portOf(t, addr)
 }
