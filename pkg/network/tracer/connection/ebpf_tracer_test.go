@@ -597,6 +597,35 @@ func TestRefreshCertTimestamp(t *testing.T) {
 	require.NoError(t, (&ebpfTracer{}).refreshCertTimestamp(7))
 }
 
+func TestLookupSSLCertItemNoCert(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 8, ValueSize: uint32(unsafe.Sizeof(netebpf.CertItem{})), MaxEntries: 4})
+	require.NoError(t, err)
+	t.Cleanup(func() { m.Close() })
+	certInfoMap, err := ebpfmaps.Map[uint64, netebpf.CertItem](m)
+	require.NoError(t, err)
+	tr := &ebpfTracer{sslCertInfoMap: certInfoMap}
+
+	// entries at the no-cert IDs, so only the ID check keeps the lookup from returning them
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item := netebpf.CertItem{Timestamp: 1}
+		require.NoError(t, certInfoMap.Put(&id, &item))
+	}
+	missed := EbpfTracerTelemetry.sslCertMissed.WithValues()
+	before := missed.Get()
+	for _, id := range []uint64{0, netebpf.CertIDNone} {
+		item, err := tr.lookupSSLCertItem(id)
+		require.NoError(t, err)
+		assert.Nil(t, item, "cert ID %x", id)
+	}
+	assert.Equal(t, before, missed.Get(), "a connection without a cert isn't a missed cert")
+
+	// a cert ID that isn't in the map is a miss
+	item, err := tr.lookupSSLCertItem(5)
+	require.NoError(t, err)
+	assert.Nil(t, item)
+	assert.Equal(t, before+1, missed.Get())
+}
+
 // A kernel whose verifier rejects the QUIC program still gets the tracer, loaded without it.
 func TestQUICRejectionLoadsWithoutQUIC(t *testing.T) {
 	prevFentryLoader := fentryTracerLoader

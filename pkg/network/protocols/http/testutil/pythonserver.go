@@ -96,13 +96,22 @@ if len(sys.argv) >= 2 and sys.argv[1].lower() in YES:
     if len(sys.argv) >= 3 and sys.argv[2]:
         context.verify_mode = ssl.CERT_REQUIRED
         context.load_verify_locations(cafile=sys.argv[2])
-    if len(sys.argv) >= 4 and sys.argv[3]:
-        late_certs = load_certs(sys.argv[3])
-        def serialize_late_cert(conn, direction, version, content_type, msg_type, data):
-            # handshake message 20 is Finished
-            if direction == 'read' and int(content_type) == 22 and int(msg_type) == 20:
-                serialize_certs(late_certs)
-        context._msg_callback = serialize_late_cert
+    late_certs = load_certs(sys.argv[3]) if len(sys.argv) >= 4 and sys.argv[3] else []
+    side_addr = sys.argv[6] if len(sys.argv) >= 7 and sys.argv[6] else None
+    side_conns = []
+    def on_handshake_message(conn, direction, version, content_type, msg_type, data):
+        if int(content_type) != 22:
+            return
+        # handshake message 20 is Finished
+        if late_certs and direction == 'read' and int(msg_type) == 20:
+            serialize_certs(late_certs)
+        # handshake message 11 is Certificate, still buffered when it is written
+        if side_addr and direction == 'write' and int(msg_type) == 11:
+            import socket
+            host, port = side_addr.rsplit(':', 1)
+            side_conns.append(socket.create_connection((host, int(port))))
+    if late_certs or side_addr:
+        context._msg_callback = on_handshake_message
     # with the handshake left to the first read, it completes inside SSL_read
     handshake_on_accept = not (len(sys.argv) >= 5 and sys.argv[4].lower() in YES)
     httpd.socket = context.wrap_socket(httpd.socket, server_side=True, do_handshake_on_connect=handshake_on_accept)
@@ -132,7 +141,7 @@ func HTTPPythonServer(t *testing.T, addr string, options Options) *exec.Cmd {
 	scriptFile, err := writeTempFile("python_openssl_script", pythonSSLServer)
 	require.NoError(t, err)
 
-	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath)
+	cmd := exec.Command("python3", scriptFile.Name(), strconv.FormatBool(options.EnableTLS), options.ClientCAPath, options.LateCertPath, strconv.FormatBool(options.HandshakeInRead), options.IdleCertPath, options.SideConnectAddr)
 	require.NoError(t, cmd.Start())
 
 	// Waiting for the server to be ready

@@ -31,6 +31,9 @@ const (
 	// SSLWriteExRetprobe traces the return of SSL_write_ex
 	SSLWriteExRetprobe ProbeFuncName = "uretprobe__SSL_write_ex"
 
+	// SSLFreeProbe traces SSL_free, to remove the freed SSL's handshake states
+	SSLFreeProbe ProbeFuncName = "uprobe__SSL_free"
+
 	// cert serialization probes -- these catch the actual certificate data
 
 	// I2DX509Probe traces i2d_X509

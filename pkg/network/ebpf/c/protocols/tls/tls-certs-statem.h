@@ -158,6 +158,19 @@ int BPF_BYPASSABLE_URETPROBE(uretprobe__SSL_write_ex) {
     return 0;
 }
 
+// A freed SSL makes no more calls, so its handshake states can't be reported anymore. One that
+// was published but never reported (its flight's write failed, for instance) would otherwise
+// outlive the SSL and give its cert to a new connection whose SSL reuses the address and sends
+// no certificate, such as a resumed session.
+SEC("uprobe/SSL_free")
+int BPF_BYPASSABLE_UPROBE(uprobe__SSL_free, void *ssl_ctx) {
+    ssl_handshake_key_t key = ssl_handshake_key(ssl_ctx, CERT_SIDE_LOCAL);
+    bpf_map_delete_elem(&ssl_handshake_state, &key);
+    key.side = CERT_SIDE_PEER;
+    bpf_map_delete_elem(&ssl_handshake_state, &key);
+    return 0;
+}
+
 #endif //COMPILE_PREBUILT
 
 

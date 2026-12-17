@@ -52,6 +52,9 @@ type Options struct {
 	// IdleCertPath makes the Python TLS server serialize these DER certificates (comma-separated
 	// paths) with i2d_X509 after each request, outside any SSL call
 	IdleCertPath string
+	// SideConnectAddr makes the Python TLS server open a TCP connection to this address, and keep
+	// it open, as it writes its Certificate message, inside the handshake before the flight is sent
+	SideConnectAddr string
 }
 
 func isNetIPV4TCPTimestampEnabled(t *testing.T) bool {

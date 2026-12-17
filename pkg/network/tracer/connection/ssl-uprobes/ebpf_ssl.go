@@ -97,6 +97,9 @@ var openSSLProbes = []manager.ProbesSelector{
 			&manager.ProbeSelector{
 				ProbeIdentificationPair: IDPairFromFuncName(probes.SSLWriteRetprobe),
 			},
+			&manager.ProbeSelector{
+				ProbeIdentificationPair: IDPairFromFuncName(probes.SSLFreeProbe),
+			},
 		},
 	},
 }

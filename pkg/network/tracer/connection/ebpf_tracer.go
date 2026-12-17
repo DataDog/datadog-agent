@@ -1180,7 +1180,7 @@ func (t *ebpfTracer) lookupSSLCertItem(certID uint64) (*netebpf.CertItem, error)
 
 	var certItem netebpf.CertItem
 	if err := t.sslCertInfoMap.Lookup(&certID, &certItem); err != nil {
-		if err == ebpf.ErrKeyNotExist {
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
 			EbpfTracerTelemetry.sslCertMissed.Inc()
 			return nil, nil
 		}

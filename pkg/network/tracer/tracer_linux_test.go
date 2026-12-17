@@ -5387,6 +5387,10 @@ type tlsCertTestCase struct {
 	// idleCertFiles are DER certificates the server serializes after each request, outside any SSL
 	// call, on the thread that runs the next handshake
 	idleCertFiles []string
+	// sideConnectAddr makes the server open a TCP connection to this address as it writes its
+	// Certificate message, inside the handshake call before the flight is sent; that connection
+	// must not take the cert
+	sideConnectAddr string
 	// expectNoCert means the connection must have no certificate
 	expectNoCert bool
 	expected     network.CertInfo
@@ -5394,7 +5398,7 @@ type tlsCertTestCase struct {
 }
 
 func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
-	return map[string]tlsCertTestCase{
+	cases := map[string]tlsCertTestCase{
 		// self-signed RSA-2048 leaf, no CA sent
 		"rsa": {
 			serverAddr: "127.0.0.1:8002",
@@ -5801,6 +5805,14 @@ func tlsCertTestCases(t *testing.T) map[string]tlsCertTestCase {
 			},
 		},
 	}
+	// a connection set up inside the handshake call, before its flight is sent, carries no handshake
+	// data, so its setup (tcp_finish_connect, in softirq on the server's thread over loopback) must
+	// not take the report from the TLS connection
+	sideConnect := cases["rsa"]
+	sideConnect.serverAddr = "127.0.0.1:8023"
+	sideConnect.sideConnectAddr = "127.0.0.1:8024"
+	cases["connection opened during the handshake"] = sideConnect
+	return cases
 }
 
 func certTestdataPath(t *testing.T, name string) string {
@@ -5830,11 +5842,39 @@ func startTLSCertServer(t *testing.T, tc tlsCertTestCase) {
 	if tc.clientCAFile != "" {
 		opts.ClientCAPath = certTestdataPath(t, tc.clientCAFile)
 	}
-	if len(tc.lateCertFiles) > 0 {
+	if tc.sideConnectAddr != "" {
+		ln, err := net.Listen("tcp", tc.sideConnectAddr)
+		require.NoError(t, err)
+		var conns []net.Conn
+		var mu sync.Mutex
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				mu.Lock()
+				conns = append(conns, c)
+				mu.Unlock()
+			}
+		}()
+		t.Cleanup(func() {
+			ln.Close()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, c := range conns {
+				c.Close()
+			}
+		})
+		opts.SideConnectAddr = tc.sideConnectAddr
+	}
+	if len(tc.lateCertFiles) > 0 || tc.sideConnectAddr != "" {
 		// the server serializes the certificate from SSLContext._msg_callback, new in Python 3.8
 		if err := exec.Command("python3", "-c", "import ssl, sys; sys.exit(not hasattr(ssl.SSLContext, '_msg_callback'))").Run(); err != nil {
 			t.Skipf("python3 has no SSLContext._msg_callback: %s", err)
 		}
+	}
+	if len(tc.lateCertFiles) > 0 {
 		var paths []string
 		for _, f := range tc.lateCertFiles {
 			paths = append(paths, certTestdataPath(t, f))
@@ -5896,6 +5936,7 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 
 	assert.Equal(t, tc.expected, cert)
 	assertLateFlight(t, tr, tc)
+	assertSideConnectionsHaveNoCert(t, tr, tc)
 
 	tags := cert.GetDynamicTags()
 	for _, tag := range tc.tags {
@@ -5906,6 +5947,28 @@ func testTLSCertParsing(t *testing.T, tr *Tracer, tc tlsCertTestCase, client *ht
 			assert.Contains(t, tc.tags, tag, "unexpected CA tag")
 		}
 	}
+}
+
+// assertSideConnectionsHaveNoCert checks that the connections the server opened during its
+// handshakes, if the case has them, are seen and carry no cert
+func assertSideConnectionsHaveNoCert(t *testing.T, tr *Tracer, tc tlsCertTestCase) {
+	if tc.sideConnectAddr == "" {
+		return
+	}
+	side := netip.MustParseAddrPort(tc.sideConnectAddr)
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		conns, cleanup := getConnections(collect, tr)
+		defer cleanup()
+		found := 0
+		for _, c := range conns.Conns {
+			if c.Type != network.TCP || (c.DPort != side.Port() && c.SPort != side.Port()) {
+				continue
+			}
+			found++
+			assert.False(collect, c.HasCertInfo(), "a side connection took the cert: %+v", c)
+		}
+		assert.NotZero(collect, found, "no side connection seen")
+	}, time.Second*5, time.Millisecond*200)
 }
 
 // assertLateFlight checks that the case's late certificate, if it has one, was seen as a flight of
