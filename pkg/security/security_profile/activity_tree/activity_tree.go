@@ -1498,8 +1498,6 @@ func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
 	}
 }
 
-// NodeEntries returns the number of (node, image tag) entries of the tree. Each entry is a node
-// that holds an image tag: removing a tag from a node removes one entry, as adding a tag adds one.
 // nodeEntriesByImageTagID returns the number of (node, image tag) entries of the tree per image tag ID.
 func (at *ActivityTree) nodeEntriesByImageTagID() map[uint64]int {
 	entries := make(map[uint64]int)
@@ -1511,6 +1509,8 @@ func (at *ActivityTree) nodeEntriesByImageTagID() map[uint64]int {
 	return entries
 }
 
+// NodeEntries returns the number of (node, image tag) entries of the tree. Each entry is a node
+// that holds an image tag: removing a tag from a node removes one entry, as adding a tag adds one.
 func (at *ActivityTree) NodeEntries() int {
 	count := 0
 	at.forEachNodeBase(func(b *NodeBase) {
