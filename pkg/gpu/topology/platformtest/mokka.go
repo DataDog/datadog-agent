@@ -220,7 +220,30 @@ func MokkaProfile(p *Platform) ([]byte, error) {
 		}
 		profile.NVLink.Switches = append(profile.NVLink.Switches, sw)
 	}
+	if mokkaPCIP2PNotSupported(p) {
+		profile.P2PStatus = &mokkaP2PStatus{PCI: "not_supported"}
+	}
 	return json.MarshalIndent(profile, "", "  ")
+}
+
+// mokkaPCIP2PNotSupported reports whether every recorded pair in p answers
+// P2P_STATUS_NOT_SUPPORTED for P2P_CAPS_INDEX_PCI (as on HGX H100).
+func mokkaPCIP2PNotSupported(p *Platform) bool {
+	if len(p.Pairs) == 0 {
+		return false
+	}
+	seen := false
+	for _, pair := range p.Pairs {
+		ans, ok := pair.P2P[nvml.P2P_CAPS_INDEX_PCI]
+		if !ok {
+			continue
+		}
+		seen = true
+		if ans.Ret != nvml.SUCCESS || ans.Value != nvml.P2P_STATUS_NOT_SUPPORTED {
+			return false
+		}
+	}
+	return seen
 }
 
 // mokkaGeneration returns the one NVLink generation Mokka declares for all
@@ -256,11 +279,16 @@ func mokkaGeneration(p *Platform) (int, uint32, error) {
 // The profile subset MokkaProfile writes; field names are Mokka's
 // (pkg/gpu/mocknvml/engine/config_types.go).
 type mokkaProfile struct {
-	Version        string        `json:"version"`
-	System         mokkaSystem   `json:"system"`
-	DeviceDefaults mokkaDefaults `json:"device_defaults"`
-	Devices        []mokkaDevice `json:"devices"`
-	NVLink         *mokkaNVLink  `json:"nvlink,omitempty"`
+	Version        string          `json:"version"`
+	System         mokkaSystem     `json:"system"`
+	DeviceDefaults mokkaDefaults   `json:"device_defaults"`
+	Devices        []mokkaDevice   `json:"devices"`
+	NVLink         *mokkaNVLink    `json:"nvlink,omitempty"`
+	P2PStatus      *mokkaP2PStatus `json:"p2p_status,omitempty"`
+}
+
+type mokkaP2PStatus struct {
+	PCI string `json:"pci,omitempty"`
 }
 
 type mokkaSystem struct {
