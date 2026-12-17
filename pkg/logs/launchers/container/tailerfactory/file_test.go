@@ -11,12 +11,10 @@ package tailerfactory
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"

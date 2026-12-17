@@ -221,15 +221,15 @@ func extractPlaceholderIndex(str string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	n, _, ok := strings.Cut(rest, squareChar)
+	nstr, _, ok := strings.Cut(rest, squareChar)
 	if !ok {
 		return 0, false
 	}
-	index, err := strconv.Atoi(n)
+	n, err := strconv.Atoi(nstr)
 	if err != nil {
 		return 0, false
 	}
-	return index, true
+	return n, true
 }
 
 // stripPlaceholders removes all \xfeAPI_KEY\xfeN\xfe tokens from str.
