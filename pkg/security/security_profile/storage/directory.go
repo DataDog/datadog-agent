@@ -297,7 +297,9 @@ func (d *Directory) Persist(request config.StorageRequest, p *profile.Profile, r
 	return nil
 }
 
-// Load loads the profile for the provided selector if it exists
+// Load loads the profile for the provided selector if it exists. A profile file of an older format is removed from
+// the disk and from the directory, and the next matching profile, if any, is tried: the profile is learned again,
+// and the new file replaces the old one.
 func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) (bool, error) {
 	if wls == nil {
 		return false, errors.New("no selector was provided")
@@ -307,24 +309,44 @@ func (d *Directory) Load(wls *cgroupModel.WorkloadSelector, p *profile.Profile) 
 		return false, errors.New("no profile was provided")
 	}
 
-	d.profilesLock.RLock()
-	defer d.profilesLock.RUnlock()
+	// write lock: a profile of an older format is removed
+	d.profilesLock.Lock()
+	defer d.profilesLock.Unlock()
 
-	for _, entry := range d.profiles.Values() {
-		if entry.selector.Match(*wls) {
-			for _, file := range entry.filePaths {
-				if !fileHasProfileExtension(file) {
-					continue
-				}
-
-				if err := p.Decode(file); err != nil {
-					return false, fmt.Errorf("failed to decode profile [%s]: %w", file, err)
-				}
-				return true, nil
-			}
+	for _, name := range d.profiles.Keys() {
+		entry, ok := d.profiles.Peek(name)
+		if !ok || !entry.selector.Match(*wls) {
+			continue
+		}
+		loaded, err := loadEntry(entry, p)
+		if errors.Is(err, profile.ErrIncompatibleProfile) {
+			// the validation runs before the decoding, so p is left untouched
+			seclog.Infof("removing the profile %s of the local storage, it is of an older format and is learned again: %v", name, err)
+			d.profiles.Remove(name)
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if loaded {
+			return true, nil
 		}
 	}
 
+	return false, nil
+}
+
+// loadEntry decodes the first profile file of entry into p
+func loadEntry(entry *profileEntry, p *profile.Profile) (bool, error) {
+	for _, file := range entry.filePaths {
+		if !fileHasProfileExtension(file) {
+			continue
+		}
+		if err := p.Decode(file); err != nil {
+			return false, fmt.Errorf("failed to decode profile [%s]: %w", file, err)
+		}
+		return true, nil
+	}
 	return false, nil
 }
 
