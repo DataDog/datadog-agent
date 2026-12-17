@@ -115,11 +115,10 @@ func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnm
 	if c.ctx.Err() != nil {
 		return nil, errors.New("gNMI component is stopped")
 	}
-	if existing, ok := c.devices[key]; ok {
-		if reflect.DeepEqual(existing.cfg, cfg) {
-			existing.refs++
-			return existing, nil
-		}
+	existing, replacing := c.devices[key]
+	if replacing && reflect.DeepEqual(existing.cfg, cfg) {
+		existing.refs++
+		return existing, nil
 	}
 
 	if !cfg.UseTLS {
@@ -133,7 +132,12 @@ func (c *component) Register(ctx context.Context, cfg gnmidef.DeviceConfig) (gnm
 		return nil, fmt.Errorf("start gNMI client failed: %w", err)
 	}
 
-	// The replaced device keeps running until its holders release it.
+	// The replaced device keeps running until its holders release it. This is
+	// expected briefly when a check is reconfigured; if it lasts, two check
+	// instances target the same device with different configurations.
+	if replacing {
+		log.Warnf("gNMI device %s: registered with a different configuration while the previous one is still in use; the device has one session per configuration until the previous holder releases it", key)
+	}
 	dev := &device{cfg: cfg, client: gnmiClient, refs: 1}
 	c.devices[key] = dev
 	c.live[dev] = struct{}{}
@@ -287,7 +291,7 @@ func (d *device) SnapshotAndStatus() (gnmidef.Snapshot, gnmidef.DeviceStatus) {
 		ReconnectCount:      d.client.ReconnectAttempts(),
 		ReceivedSamples:     d.client.ReceivedSamples(),
 		CachedPaths:         len(snapshot),
-		MetricsCollected:    countProfileMetricValues(d.cfg, snapshot),
+		MetricsCollected:    report.CountMetricValues(d.cfg.Profile.Metrics, snapshot),
 		EverConnected:       conn.EverConnected,
 		LastConnectedAt:     conn.LastConnectedAt,
 	}
@@ -318,28 +322,4 @@ func (d *device) SnapshotAndStatus() (gnmidef.Snapshot, gnmidef.DeviceStatus) {
 		st.Paths = append(st.Paths, gnmidef.PathStatus{Path: path, State: gnmidef.PathRejected, Error: conn.RejectedSubscriptions[path]})
 	}
 	return snapshot, st
-}
-
-func countProfileMetricValues(cfg gnmidef.DeviceConfig, snapshot gnmidef.Snapshot) int {
-	if len(cfg.Profile.Metrics) == 0 || len(snapshot) == 0 {
-		return 0
-	}
-
-	byPath := make(map[string]int, len(snapshot))
-	for _, item := range snapshot {
-		byPath[item.Key.Path]++
-	}
-
-	total := 0
-	for _, metric := range cfg.Profile.Metrics {
-		path := metric.Path
-		if path == "" {
-			continue
-		}
-		if path[0] != '/' {
-			path = "/" + path
-		}
-		total += byPath[path]
-	}
-	return total
 }
