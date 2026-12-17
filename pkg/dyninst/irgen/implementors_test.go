@@ -33,11 +33,13 @@ var expectedImplementors = map[string][]string{
 		"*main.contextImpl",
 		"*net.onlyValuesCtx",
 		"*orchestrion.glsContext",
+		"*signal.signalCtx",
 		"context.backgroundCtx",
 		"context.emptyCtx",
 		"context.stopCtx",
 		"context.todoCtx",
 		"context.withoutCancelCtx",
+		"signal.signalCtx",
 	},
 	"net.Conn": {
 		"*net.IPConn",

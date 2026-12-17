@@ -105,7 +105,7 @@
       type: func() lib.Pair[int,string]
   pointer:
     elem: lib.Pair[string,int]
-- offset: "0x0019d778"
+- offset: "0x0019e118"
   size: 8
   kind: struct
   nameEntry: lib.Box[float64] (exported)
@@ -120,7 +120,7 @@
         - name: Value (exported)
           type: float64
           offset: 0
-- offset: "0x0019d4d0"
+- offset: "0x0019de70"
   size: 8
   kind: struct
   nameEntry: lib.Box[int] (exported)
@@ -135,7 +135,7 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x0019d558"
+- offset: "0x0019def8"
   size: 16
   kind: struct
   nameEntry: lib.Box[string] (exported)
@@ -150,7 +150,7 @@
         - name: Value (exported)
           type: string
           offset: 0
-- offset: "0x00179278"
+- offset: "0x00179a18"
   size: 8
   kind: struct
   nameEntry: lib.ImmutableSet[go.shape.string] (exported)
@@ -162,7 +162,7 @@
         - name: items
           type: map[go.shape.string]bool
           offset: 0
-- offset: "0x00179200"
+- offset: "0x001799a0"
   size: 8
   kind: struct
   nameEntry: lib.ImmutableSet[string] (exported)
@@ -174,7 +174,7 @@
         - name: items
           type: map[string]bool
           offset: 0
-- offset: "0x001be000"
+- offset: "0x001bea30"
   size: 24
   kind: struct
   nameEntry: lib.Pair[bool,string] (exported)
@@ -192,7 +192,7 @@
         - name: Second (exported)
           type: string
           offset: 8
-- offset: "0x001be320"
+- offset: "0x001bed50"
   size: 16
   kind: struct
   nameEntry: lib.Pair[float64,float64] (exported)
@@ -210,7 +210,7 @@
         - name: Second (exported)
           type: float64
           offset: 8
-- offset: "0x001be140"
+- offset: "0x001beb70"
   size: 24
   kind: struct
   nameEntry: lib.Pair[int,string] (exported)
@@ -228,7 +228,7 @@
         - name: Second (exported)
           type: string
           offset: 8
-- offset: "0x001bdf60"
+- offset: "0x001be990"
   size: 24
   kind: struct
   nameEntry: lib.Pair[string,bool] (exported)
@@ -246,7 +246,7 @@
         - name: Second (exported)
           type: bool
           offset: 16
-- offset: "0x001be0a0"
+- offset: "0x001bead0"
   size: 24
   kind: struct
   nameEntry: lib.Pair[string,int] (exported)
@@ -286,7 +286,7 @@
       type: func()
   pointer:
     elem: lib_v2.V2Type
-- offset: "0x0019d800"
+- offset: "0x0019e1a0"
   size: 8
   kind: struct
   nameEntry: lib_v2.V2GenericBox[int] (exported)
@@ -301,7 +301,7 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x00157950"
+- offset: "0x00157fb0"
   size: 0
   kind: struct
   nameEntry: lib_v2.V2Type (exported)
@@ -349,7 +349,7 @@
       type: func() string
   pointer:
     elem: lib2.Wrapper[string]
-- offset: "0x001be3c0"
+- offset: "0x001bedf0"
   size: 24
   kind: struct
   nameEntry: lib2.Wrapper[float64] (exported)
@@ -367,7 +367,7 @@
         - name: Inner (exported)
           type: lib.Box[float64]
           offset: 16
-- offset: "0x001be1e0"
+- offset: "0x001bec10"
   size: 24
   kind: struct
   nameEntry: lib2.Wrapper[int] (exported)
@@ -385,7 +385,7 @@
         - name: Inner (exported)
           type: lib.Box[int]
           offset: 16
-- offset: "0x001be280"
+- offset: "0x001becb0"
   size: 32
   kind: struct
   nameEntry: lib2.Wrapper[string] (exported)
@@ -519,7 +519,7 @@
       type: func(string) bool
   pointer:
     elem: main.typeWithGenerics[string]
-- offset: "0x001b0308"
+- offset: "0x001b0d38"
   size: 16
   kind: struct
   nameEntry: main.Pair[int,bool] (exported)
@@ -534,7 +534,7 @@
         - name: Value (exported)
           type: bool
           offset: 8
-- offset: "0x001b0398"
+- offset: "0x001b0dc8"
   size: 24
   kind: struct
   nameEntry: main.Pair[string,int] (exported)
@@ -549,7 +549,7 @@
         - name: Value (exported)
           type: int
           offset: 16
-- offset: "0x0015e6e8"
+- offset: "0x0015eda8"
   size: 16
   kind: interface
   nameEntry: main.behavior
@@ -559,7 +559,7 @@
   interfaceMethods:
     - name: DoSomething (exported)
       type: func() string
-- offset: "0x001bf640"
+- offset: "0x001c0070"
   size: 48
   kind: struct
   nameEntry: main.bigStruct
@@ -577,14 +577,14 @@
         - name: writer
           type: io.Writer
           offset: 32
-- offset: "0x00139f80"
+- offset: "0x0013a598"
   size: 8
   kind: int
   nameEntry: main.celsius
   name: main.celsius
   pkg: main
   ptrToThis: "0x00039d98"
-- offset: "0x001e76c0"
+- offset: "0x001e80f0"
   size: 80
   kind: struct
   nameEntry: main.contextImpl
@@ -608,7 +608,7 @@
         - name: secrets
           type: fmt.Stringer
           offset: 64
-- offset: "0x0016d6f8"
+- offset: "0x0016de20"
   size: 8
   kind: struct
   nameEntry: main.deepMap1
@@ -620,7 +620,7 @@
         - name: a
           type: map[int]*main.deepMap2
           offset: 0
-- offset: "0x0016d680"
+- offset: "0x0016dda8"
   size: 8
   kind: struct
   nameEntry: main.deepMap2
@@ -632,7 +632,7 @@
         - name: a
           type: map[int]*main.deepMap3
           offset: 0
-- offset: "0x0016d608"
+- offset: "0x0016dd30"
   size: 8
   kind: struct
   nameEntry: main.deepMap3
@@ -644,7 +644,7 @@
         - name: a
           type: map[int]*main.deepMap4
           offset: 0
-- offset: "0x0016d590"
+- offset: "0x0016dcb8"
   size: 8
   kind: struct
   nameEntry: main.deepMap4
@@ -656,7 +656,7 @@
         - name: a
           type: map[int]*main.deepMap5
           offset: 0
-- offset: "0x0016d518"
+- offset: "0x0016dc40"
   size: 8
   kind: struct
   nameEntry: main.deepMap5
@@ -668,7 +668,7 @@
         - name: a
           type: map[int]*main.deepMap6
           offset: 0
-- offset: "0x0016d4a0"
+- offset: "0x0016dbc8"
   size: 8
   kind: struct
   nameEntry: main.deepMap6
@@ -680,7 +680,7 @@
         - name: a
           type: map[int]*main.deepMap7
           offset: 0
-- offset: "0x0016d428"
+- offset: "0x0016db50"
   size: 8
   kind: struct
   nameEntry: main.deepMap7
@@ -692,7 +692,7 @@
         - name: a
           type: map[int]*main.deepMap8
           offset: 0
-- offset: "0x0016d3b0"
+- offset: "0x0016dad8"
   size: 8
   kind: struct
   nameEntry: main.deepMap8
@@ -704,7 +704,7 @@
         - name: a
           type: map[int]*main.deepMap9
           offset: 0
-- offset: "0x0016d338"
+- offset: "0x0016da60"
   size: 8
   kind: struct
   nameEntry: main.deepMap9
@@ -716,7 +716,7 @@
         - name: a
           type: map[int]interface {}
           offset: 0
-- offset: "0x0016db30"
+- offset: "0x0016e258"
   size: 8
   kind: struct
   nameEntry: main.deepPtr1
@@ -728,7 +728,7 @@
         - name: a
           type: '*main.deepPtr2'
           offset: 0
-- offset: "0x0016dab8"
+- offset: "0x0016e1e0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr2
@@ -740,7 +740,7 @@
         - name: a
           type: '*main.deepPtr3'
           offset: 0
-- offset: "0x0016da40"
+- offset: "0x0016e168"
   size: 8
   kind: struct
   nameEntry: main.deepPtr3
@@ -752,7 +752,7 @@
         - name: a
           type: '*main.deepPtr4'
           offset: 0
-- offset: "0x0016d9c8"
+- offset: "0x0016e0f0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr4
@@ -764,7 +764,7 @@
         - name: a
           type: '*main.deepPtr5'
           offset: 0
-- offset: "0x0016d950"
+- offset: "0x0016e078"
   size: 8
   kind: struct
   nameEntry: main.deepPtr5
@@ -776,7 +776,7 @@
         - name: a
           type: '*main.deepPtr6'
           offset: 0
-- offset: "0x0016d8d8"
+- offset: "0x0016e000"
   size: 8
   kind: struct
   nameEntry: main.deepPtr6
@@ -788,7 +788,7 @@
         - name: a
           type: '*main.deepPtr7'
           offset: 0
-- offset: "0x0016d860"
+- offset: "0x0016df88"
   size: 8
   kind: struct
   nameEntry: main.deepPtr7
@@ -800,7 +800,7 @@
         - name: a
           type: '*main.deepPtr8'
           offset: 0
-- offset: "0x0016d7e8"
+- offset: "0x0016df10"
   size: 8
   kind: struct
   nameEntry: main.deepPtr8
@@ -812,7 +812,7 @@
         - name: a
           type: '*main.deepPtr9'
           offset: 0
-- offset: "0x0016d770"
+- offset: "0x0016de98"
   size: 16
   kind: struct
   nameEntry: main.deepPtr9
@@ -824,7 +824,7 @@
         - name: a
           type: interface {}
           offset: 0
-- offset: "0x0016df68"
+- offset: "0x0016e690"
   size: 24
   kind: struct
   nameEntry: main.deepSlice1
@@ -836,7 +836,7 @@
         - name: a
           type: '[]*main.deepSlice2'
           offset: 0
-- offset: "0x0016def0"
+- offset: "0x0016e618"
   size: 24
   kind: struct
   nameEntry: main.deepSlice2
@@ -848,7 +848,7 @@
         - name: a
           type: '[]*main.deepSlice3'
           offset: 0
-- offset: "0x0016de78"
+- offset: "0x0016e5a0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice3
@@ -860,7 +860,7 @@
         - name: a
           type: '[]*main.deepSlice4'
           offset: 0
-- offset: "0x0016de00"
+- offset: "0x0016e528"
   size: 24
   kind: struct
   nameEntry: main.deepSlice4
@@ -872,7 +872,7 @@
         - name: a
           type: '[]*main.deepSlice5'
           offset: 0
-- offset: "0x0016dd88"
+- offset: "0x0016e4b0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice5
@@ -884,7 +884,7 @@
         - name: a
           type: '[]*main.deepSlice6'
           offset: 0
-- offset: "0x0016dd10"
+- offset: "0x0016e438"
   size: 24
   kind: struct
   nameEntry: main.deepSlice6
@@ -896,7 +896,7 @@
         - name: a
           type: '[]*main.deepSlice7'
           offset: 0
-- offset: "0x0016dc98"
+- offset: "0x0016e3c0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice7
@@ -908,7 +908,7 @@
         - name: a
           type: '[]*main.deepSlice8'
           offset: 0
-- offset: "0x0016dc20"
+- offset: "0x0016e348"
   size: 24
   kind: struct
   nameEntry: main.deepSlice8
@@ -920,7 +920,7 @@
         - name: a
           type: '[]*main.deepSlice9'
           offset: 0
-- offset: "0x0016dba8"
+- offset: "0x0016e2d0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice9
@@ -932,7 +932,7 @@
         - name: a
           type: '[]interface {}'
           offset: 0
-- offset: "0x001e7798"
+- offset: "0x001e81c8"
   size: 112
   kind: struct
   nameEntry: main.esotericHeap
@@ -956,7 +956,7 @@
         - name: a
           type: atomic.Int32
           offset: 104
-- offset: "0x00200f90"
+- offset: "0x00201ac0"
   size: 64
   kind: struct
   nameEntry: main.esotericStack
@@ -986,7 +986,7 @@
         - name: foo
           type: func()
           offset: 56
-- offset: "0x0019aad8"
+- offset: "0x0019b478"
   size: 16
   kind: struct
   nameEntry: main.firstBehavior
@@ -1001,7 +1001,7 @@
         - name: s
           type: string
           offset: 0
-- offset: "0x00215eb8"
+- offset: "0x002169e8"
   size: 136
   kind: struct
   nameEntry: main.largeGenericType[int]
@@ -1040,7 +1040,7 @@
         - name: Value (exported)
           type: int
           offset: 128
-- offset: "0x00216000"
+- offset: "0x00216b30"
   size: 144
   kind: struct
   nameEntry: main.largeGenericType[string]
@@ -1079,14 +1079,14 @@
         - name: Value (exported)
           type: string
           offset: 128
-- offset: "0x00139fc0"
+- offset: "0x0013a5d8"
   size: 8
   kind: int
   nameEntry: main.namedInt
   name: main.namedInt
   pkg: main
   ptrToThis: "0x0003a5b8"
-- offset: "0x0019f088"
+- offset: "0x0019fa28"
   size: 24
   kind: struct
   nameEntry: main.nestedStruct
@@ -1101,7 +1101,7 @@
         - name: anotherString
           type: string
           offset: 8
-- offset: "0x0019ef68"
+- offset: "0x0019f908"
   size: 16
   kind: struct
   nameEntry: main.node
@@ -1116,7 +1116,7 @@
         - name: b
           type: '*main.node'
           offset: 8
-- offset: "0x0016d158"
+- offset: "0x0016d880"
   size: 16
   kind: struct
   nameEntry: main.otherFirstBehavior
@@ -1128,7 +1128,7 @@
         - name: s
           type: string
           offset: 0
-- offset: "0x0016d1d0"
+- offset: "0x0016d8f8"
   size: 8
   kind: struct
   nameEntry: main.otherSecondBehavior
@@ -1140,14 +1140,14 @@
         - name: i
           type: int
           offset: 0
-- offset: "0x0013a000"
+- offset: "0x0013a618"
   size: 8
   kind: int
   nameEntry: main.score
   name: main.score
   pkg: main
   ptrToThis: "0x0003a6d0"
-- offset: "0x0019ab60"
+- offset: "0x0019b500"
   size: 8
   kind: struct
   nameEntry: main.secondBehavior
@@ -1162,7 +1162,7 @@
         - name: i
           type: int
           offset: 0
-- offset: "0x0019eff8"
+- offset: "0x0019f998"
   size: 16
   kind: struct
   nameEntry: main.smallStruct
@@ -1177,7 +1177,7 @@
         - name: Y (exported)
           type: int
           offset: 8
-- offset: "0x0015e750"
+- offset: "0x0015ee10"
   size: 16
   kind: interface
   nameEntry: main.something
@@ -1187,7 +1187,7 @@
   interfaceMethods:
     - name: Do (exported)
       type: func()
-- offset: "0x00157530"
+- offset: "0x00157b90"
   size: 0
   kind: struct
   nameEntry: main.somethingImpl
@@ -1196,7 +1196,7 @@
   ptrToThis: "0x0003a7d0"
   struct:
     fields: []
-- offset: "0x0016d248"
+- offset: "0x0016d970"
   size: 16
   kind: struct
   nameEntry: main.structWithAny
@@ -1208,7 +1208,7 @@
         - name: a
           type: interface {}
           offset: 0
-- offset: "0x0016d2c0"
+- offset: "0x0016d9e8"
   size: 8
   kind: struct
   nameEntry: main.structWithMap
@@ -1220,7 +1220,7 @@
         - name: m
           type: map[int]int
           offset: 0
-- offset: "0x0016dfe0"
+- offset: "0x0016e708"
   size: 16
   kind: struct
   nameEntry: main.tinyStruct
@@ -1232,7 +1232,7 @@
         - name: Name (exported)
           type: string
           offset: 0
-- offset: "0x0019d5e0"
+- offset: "0x0019df80"
   size: 8
   kind: struct
   nameEntry: main.typeWithGenerics[int]
@@ -1247,7 +1247,7 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x0019d668"
+- offset: "0x0019e008"
   size: 16
   kind: struct
   nameEntry: main.typeWithGenerics[string]

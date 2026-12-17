@@ -1,4 +1,4 @@
-- offset: "0x0010ade0"
+- offset: "0x0010b300"
   size: 8
   kind: ptr
   nameEntry: '*lib.Box[float64] (exported)'
@@ -11,7 +11,7 @@
       type: func(float64)
   pointer:
     elem: lib.Box[float64]
-- offset: "0x0010a9e0"
+- offset: "0x0010af00"
   size: 8
   kind: ptr
   nameEntry: '*lib.Box[int] (exported)'
@@ -24,7 +24,7 @@
       type: func(int)
   pointer:
     elem: lib.Box[int]
-- offset: "0x0010aa60"
+- offset: "0x0010af80"
   size: 8
   kind: ptr
   nameEntry: '*lib.Box[string] (exported)'
@@ -37,7 +37,7 @@
       type: func(string)
   pointer:
     elem: lib.Box[string]
-- offset: "0x0010abe0"
+- offset: "0x0010b100"
   size: 8
   kind: ptr
   nameEntry: '*lib.ImmutableSet[string] (exported)'
@@ -50,7 +50,7 @@
       type: func(string) (*lib.ImmutableSet[string], bool)
   pointer:
     elem: lib.ImmutableSet[string]
-- offset: "0x000e8540"
+- offset: "0x000e89e0"
   size: 8
   kind: ptr
   nameEntry: '*lib.Pair[bool,string] (exported)'
@@ -61,7 +61,7 @@
       type: func() lib.Pair[string,bool]
   pointer:
     elem: lib.Pair[bool,string]
-- offset: "0x000e9020"
+- offset: "0x000e94c0"
   size: 8
   kind: ptr
   nameEntry: '*lib.Pair[float64,float64] (exported)'
@@ -72,7 +72,7 @@
       type: func() lib.Pair[float64,float64]
   pointer:
     elem: lib.Pair[float64,float64]
-- offset: "0x000e8600"
+- offset: "0x000e8aa0"
   size: 8
   kind: ptr
   nameEntry: '*lib.Pair[int,string] (exported)'
@@ -83,7 +83,7 @@
       type: func() lib.Pair[string,int]
   pointer:
     elem: lib.Pair[int,string]
-- offset: "0x000e84e0"
+- offset: "0x000e8980"
   size: 8
   kind: ptr
   nameEntry: '*lib.Pair[string,bool] (exported)'
@@ -94,7 +94,7 @@
       type: func() lib.Pair[bool,string]
   pointer:
     elem: lib.Pair[string,bool]
-- offset: "0x000e85a0"
+- offset: "0x000e8a40"
   size: 8
   kind: ptr
   nameEntry: '*lib.Pair[string,int] (exported)'
@@ -105,13 +105,13 @@
       type: func() lib.Pair[int,string]
   pointer:
     elem: lib.Pair[string,int]
-- offset: "0x00163d20"
+- offset: "0x001645c0"
   size: 8
   kind: struct
   nameEntry: lib.Box[float64] (exported)
   name: lib.Box[float64]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x0010ade0"
+  ptrToThis: "0x0010b300"
   methods:
     - name: Get (exported)
       type: func() float64
@@ -120,13 +120,13 @@
         - name: Value (exported)
           type: float64
           offset: 0
-- offset: "0x001633c0"
+- offset: "0x00163c60"
   size: 8
   kind: struct
   nameEntry: lib.Box[int] (exported)
   name: lib.Box[int]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x0010a9e0"
+  ptrToThis: "0x0010af00"
   methods:
     - name: Get (exported)
       type: func() int
@@ -135,13 +135,13 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x00163460"
+- offset: "0x00163d00"
   size: 16
   kind: struct
   nameEntry: lib.Box[string] (exported)
   name: lib.Box[string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x0010aa60"
+  ptrToThis: "0x0010af80"
   methods:
     - name: Get (exported)
       type: func() string
@@ -150,37 +150,37 @@
         - name: Value (exported)
           type: string
           offset: 0
-- offset: "0x001369c0"
+- offset: "0x00137060"
   size: 8
   kind: struct
   nameEntry: lib.ImmutableSet[go.shape.string] (exported)
   name: lib.ImmutableSet[go.shape.string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x00074fe0"
+  ptrToThis: "0x000751c0"
   struct:
     fields:
         - name: items
           type: map[go.shape.string]bool
           offset: 0
-- offset: "0x001368c0"
+- offset: "0x00136f60"
   size: 8
   kind: struct
   nameEntry: lib.ImmutableSet[string] (exported)
   name: lib.ImmutableSet[string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x0010abe0"
+  ptrToThis: "0x0010b100"
   struct:
     fields:
         - name: items
           type: map[string]bool
           offset: 0
-- offset: "0x00189ca0"
+- offset: "0x0018a5e0"
   size: 24
   kind: struct
   nameEntry: lib.Pair[bool,string] (exported)
   name: lib.Pair[bool,string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x000e8540"
+  ptrToThis: "0x000e89e0"
   methods:
     - name: Swap (exported)
       type: func() lib.Pair[string,bool]
@@ -192,13 +192,13 @@
         - name: Second (exported)
           type: string
           offset: 8
-- offset: "0x00189fc0"
+- offset: "0x0018a900"
   size: 16
   kind: struct
   nameEntry: lib.Pair[float64,float64] (exported)
   name: lib.Pair[float64,float64]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x000e9020"
+  ptrToThis: "0x000e94c0"
   methods:
     - name: Swap (exported)
       type: func() lib.Pair[float64,float64]
@@ -210,13 +210,13 @@
         - name: Second (exported)
           type: float64
           offset: 8
-- offset: "0x00189de0"
+- offset: "0x0018a720"
   size: 24
   kind: struct
   nameEntry: lib.Pair[int,string] (exported)
   name: lib.Pair[int,string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x000e8600"
+  ptrToThis: "0x000e8aa0"
   methods:
     - name: Swap (exported)
       type: func() lib.Pair[string,int]
@@ -228,13 +228,13 @@
         - name: Second (exported)
           type: string
           offset: 8
-- offset: "0x00189c00"
+- offset: "0x0018a540"
   size: 24
   kind: struct
   nameEntry: lib.Pair[string,bool] (exported)
   name: lib.Pair[string,bool]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x000e84e0"
+  ptrToThis: "0x000e8980"
   methods:
     - name: Swap (exported)
       type: func() lib.Pair[bool,string]
@@ -246,13 +246,13 @@
         - name: Second (exported)
           type: bool
           offset: 16
-- offset: "0x00189d40"
+- offset: "0x0018a680"
   size: 24
   kind: struct
   nameEntry: lib.Pair[string,int] (exported)
   name: lib.Pair[string,int]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib
-  ptrToThis: "0x000e85a0"
+  ptrToThis: "0x000e8a40"
   methods:
     - name: Swap (exported)
       type: func() lib.Pair[int,string]
@@ -264,7 +264,7 @@
         - name: Second (exported)
           type: int
           offset: 16
-- offset: "0x000e9080"
+- offset: "0x000e9520"
   size: 8
   kind: ptr
   nameEntry: '*lib_v2.V2GenericBox[int] (exported)'
@@ -275,7 +275,7 @@
       type: func() int
   pointer:
     elem: lib_v2.V2GenericBox[int]
-- offset: "0x000db760"
+- offset: "0x000dbc00"
   size: 8
   kind: ptr
   nameEntry: '*lib_v2.V2Type (exported)'
@@ -286,13 +286,13 @@
       type: func()
   pointer:
     elem: lib_v2.V2Type
-- offset: "0x00163dc0"
+- offset: "0x00164660"
   size: 8
   kind: struct
   nameEntry: lib_v2.V2GenericBox[int] (exported)
   name: lib_v2.V2GenericBox[int]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2
-  ptrToThis: "0x000e9080"
+  ptrToThis: "0x000e9520"
   methods:
     - name: Get (exported)
       type: func() int
@@ -301,16 +301,16 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x000f1c20"
+- offset: "0x000f20c0"
   size: 0
   kind: struct
   nameEntry: lib_v2.V2Type (exported)
   name: lib_v2.V2Type
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib.v2
-  ptrToThis: "0x000db760"
+  ptrToThis: "0x000dbc00"
   struct:
     fields: []
-- offset: "0x0010ae60"
+- offset: "0x0010b380"
   size: 8
   kind: ptr
   nameEntry: '*lib2.Wrapper[float64] (exported)'
@@ -323,7 +323,7 @@
       type: func() float64
   pointer:
     elem: lib2.Wrapper[float64]
-- offset: "0x0010aae0"
+- offset: "0x0010b000"
   size: 8
   kind: ptr
   nameEntry: '*lib2.Wrapper[int] (exported)'
@@ -336,7 +336,7 @@
       type: func() int
   pointer:
     elem: lib2.Wrapper[int]
-- offset: "0x0010ab60"
+- offset: "0x0010b080"
   size: 8
   kind: ptr
   nameEntry: '*lib2.Wrapper[string] (exported)'
@@ -349,13 +349,13 @@
       type: func() string
   pointer:
     elem: lib2.Wrapper[string]
-- offset: "0x0018a060"
+- offset: "0x0018a9a0"
   size: 24
   kind: struct
   nameEntry: lib2.Wrapper[float64] (exported)
   name: lib2.Wrapper[float64]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2
-  ptrToThis: "0x0010ae60"
+  ptrToThis: "0x0010b380"
   methods:
     - name: Unwrap (exported)
       type: func() float64
@@ -367,13 +367,13 @@
         - name: Inner (exported)
           type: lib.Box[float64]
           offset: 16
-- offset: "0x00189e80"
+- offset: "0x0018a7c0"
   size: 24
   kind: struct
   nameEntry: lib2.Wrapper[int] (exported)
   name: lib2.Wrapper[int]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2
-  ptrToThis: "0x0010aae0"
+  ptrToThis: "0x0010b000"
   methods:
     - name: Unwrap (exported)
       type: func() int
@@ -385,13 +385,13 @@
         - name: Inner (exported)
           type: lib.Box[int]
           offset: 16
-- offset: "0x00189f20"
+- offset: "0x0018a860"
   size: 32
   kind: struct
   nameEntry: lib2.Wrapper[string] (exported)
   name: lib2.Wrapper[string]
   pkg: github.com/DataDog/datadog-agent/pkg/dyninst/testprogs/progs/sample/lib2
-  ptrToThis: "0x0010ab60"
+  ptrToThis: "0x0010b080"
   methods:
     - name: Unwrap (exported)
       type: func() string
@@ -403,7 +403,7 @@
         - name: Inner (exported)
           type: lib.Box[string]
           offset: 16
-- offset: "0x000e8660"
+- offset: "0x000e8b00"
   size: 8
   kind: ptr
   nameEntry: '*main.Pair[int,bool] (exported)'
@@ -414,7 +414,7 @@
       type: func(int, bool)
   pointer:
     elem: main.Pair[int,bool]
-- offset: "0x000e86c0"
+- offset: "0x000e8b60"
   size: 8
   kind: ptr
   nameEntry: '*main.Pair[string,int] (exported)'
@@ -425,7 +425,7 @@
       type: func(string, int)
   pointer:
     elem: main.Pair[string,int]
-- offset: "0x0015a0e0"
+- offset: "0x0015a980"
   size: 8
   kind: ptr
   nameEntry: '*main.contextImpl'
@@ -442,7 +442,7 @@
       type: func(interface {}) interface {}
   pointer:
     elem: main.contextImpl
-- offset: "0x000dada0"
+- offset: "0x000db240"
   size: 8
   kind: ptr
   nameEntry: '*main.firstBehavior'
@@ -453,7 +453,7 @@
       type: func() string
   pointer:
     elem: main.firstBehavior
-- offset: "0x000e8720"
+- offset: "0x000e8bc0"
   size: 8
   kind: ptr
   nameEntry: '*main.largeGenericType[int]'
@@ -464,7 +464,7 @@
       type: func() int
   pointer:
     elem: main.largeGenericType[int]
-- offset: "0x000e8780"
+- offset: "0x000e8c20"
   size: 8
   kind: ptr
   nameEntry: '*main.largeGenericType[string]'
@@ -475,7 +475,7 @@
       type: func() string
   pointer:
     elem: main.largeGenericType[string]
-- offset: "0x000dae00"
+- offset: "0x000db2a0"
   size: 8
   kind: ptr
   nameEntry: '*main.secondBehavior'
@@ -486,7 +486,7 @@
       type: func() string
   pointer:
     elem: main.secondBehavior
-- offset: "0x000dae60"
+- offset: "0x000db300"
   size: 8
   kind: ptr
   nameEntry: '*main.somethingImpl'
@@ -497,7 +497,7 @@
       type: func()
   pointer:
     elem: main.somethingImpl
-- offset: "0x000e87e0"
+- offset: "0x000e8c80"
   size: 8
   kind: ptr
   nameEntry: '*main.typeWithGenerics[int]'
@@ -508,7 +508,7 @@
       type: func(int) bool
   pointer:
     elem: main.typeWithGenerics[int]
-- offset: "0x000e8840"
+- offset: "0x000e8ce0"
   size: 8
   kind: ptr
   nameEntry: '*main.typeWithGenerics[string]'
@@ -519,13 +519,13 @@
       type: func(string) bool
   pointer:
     elem: main.typeWithGenerics[string]
-- offset: "0x00178900"
+- offset: "0x00179240"
   size: 16
   kind: struct
   nameEntry: main.Pair[int,bool] (exported)
   name: main.Pair[int,bool]
   pkg: main
-  ptrToThis: "0x000e8660"
+  ptrToThis: "0x000e8b00"
   struct:
     fields:
         - name: Key (exported)
@@ -534,13 +534,13 @@
         - name: Value (exported)
           type: bool
           offset: 8
-- offset: "0x001789a0"
+- offset: "0x001792e0"
   size: 24
   kind: struct
   nameEntry: main.Pair[string,int] (exported)
   name: main.Pair[string,int]
   pkg: main
-  ptrToThis: "0x000e86c0"
+  ptrToThis: "0x000e8b60"
   struct:
     fields:
         - name: Key (exported)
@@ -549,23 +549,23 @@
         - name: Value (exported)
           type: int
           offset: 16
-- offset: "0x000f9ee0"
+- offset: "0x000fa380"
   size: 16
   kind: interface
   nameEntry: main.behavior
   name: main.behavior
   pkg: main
-  ptrToThis: "0x0005dda0"
+  ptrToThis: "0x0005df00"
   interfaceMethods:
     - name: DoSomething (exported)
       type: func() string
-- offset: "0x0018b240"
+- offset: "0x0018bb80"
   size: 48
   kind: struct
   nameEntry: main.bigStruct
   name: main.bigStruct
   pkg: main
-  ptrToThis: "0x0005de20"
+  ptrToThis: "0x0005df80"
   struct:
     fields:
         - name: x
@@ -577,20 +577,20 @@
         - name: writer
           type: io.Writer
           offset: 32
-- offset: "0x0008e5c0"
+- offset: "0x0008e8c0"
   size: 8
   kind: int
   nameEntry: main.celsius
   name: main.celsius
   pkg: main
-  ptrToThis: "0x0005de60"
-- offset: "0x001c0be0"
+  ptrToThis: "0x0005dfc0"
+- offset: "0x001c15e0"
   size: 80
   kind: struct
   nameEntry: main.contextImpl
   name: main.contextImpl
   pkg: main
-  ptrToThis: "0x0015a0e0"
+  ptrToThis: "0x0015a980"
   struct:
     fields:
         - name: logger
@@ -608,337 +608,337 @@
         - name: secrets
           type: fmt.Stringer
           offset: 64
-- offset: "0x00122640"
+- offset: "0x00122be0"
   size: 8
   kind: struct
   nameEntry: main.deepMap1
   name: main.deepMap1
   pkg: main
-  ptrToThis: "0x0005e260"
+  ptrToThis: "0x0005e3c0"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap2
           offset: 0
-- offset: "0x001225c0"
+- offset: "0x00122b60"
   size: 8
   kind: struct
   nameEntry: main.deepMap2
   name: main.deepMap2
   pkg: main
-  ptrToThis: "0x0005e220"
+  ptrToThis: "0x0005e380"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap3
           offset: 0
-- offset: "0x00122540"
+- offset: "0x00122ae0"
   size: 8
   kind: struct
   nameEntry: main.deepMap3
   name: main.deepMap3
   pkg: main
-  ptrToThis: "0x0005e1e0"
+  ptrToThis: "0x0005e340"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap4
           offset: 0
-- offset: "0x001224c0"
+- offset: "0x00122a60"
   size: 8
   kind: struct
   nameEntry: main.deepMap4
   name: main.deepMap4
   pkg: main
-  ptrToThis: "0x0005e1a0"
+  ptrToThis: "0x0005e300"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap5
           offset: 0
-- offset: "0x00122440"
+- offset: "0x001229e0"
   size: 8
   kind: struct
   nameEntry: main.deepMap5
   name: main.deepMap5
   pkg: main
-  ptrToThis: "0x0005e160"
+  ptrToThis: "0x0005e2c0"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap6
           offset: 0
-- offset: "0x001223c0"
+- offset: "0x00122960"
   size: 8
   kind: struct
   nameEntry: main.deepMap6
   name: main.deepMap6
   pkg: main
-  ptrToThis: "0x0005e120"
+  ptrToThis: "0x0005e280"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap7
           offset: 0
-- offset: "0x00122340"
+- offset: "0x001228e0"
   size: 8
   kind: struct
   nameEntry: main.deepMap7
   name: main.deepMap7
   pkg: main
-  ptrToThis: "0x0005e0e0"
+  ptrToThis: "0x0005e240"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap8
           offset: 0
-- offset: "0x001222c0"
+- offset: "0x00122860"
   size: 8
   kind: struct
   nameEntry: main.deepMap8
   name: main.deepMap8
   pkg: main
-  ptrToThis: "0x0005e0a0"
+  ptrToThis: "0x0005e200"
   struct:
     fields:
         - name: a
           type: map[int]*main.deepMap9
           offset: 0
-- offset: "0x00122240"
+- offset: "0x001227e0"
   size: 8
   kind: struct
   nameEntry: main.deepMap9
   name: main.deepMap9
   pkg: main
-  ptrToThis: "0x0005e060"
+  ptrToThis: "0x0005e1c0"
   struct:
     fields:
         - name: a
           type: map[int]interface {}
           offset: 0
-- offset: "0x00122ac0"
+- offset: "0x00123060"
   size: 8
   kind: struct
   nameEntry: main.deepPtr1
   name: main.deepPtr1
   pkg: main
-  ptrToThis: "0x0005e4a0"
+  ptrToThis: "0x0005e600"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr2'
           offset: 0
-- offset: "0x00122a40"
+- offset: "0x00122fe0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr2
   name: main.deepPtr2
   pkg: main
-  ptrToThis: "0x0005e460"
+  ptrToThis: "0x0005e5c0"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr3'
           offset: 0
-- offset: "0x001229c0"
+- offset: "0x00122f60"
   size: 8
   kind: struct
   nameEntry: main.deepPtr3
   name: main.deepPtr3
   pkg: main
-  ptrToThis: "0x0005e420"
+  ptrToThis: "0x0005e580"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr4'
           offset: 0
-- offset: "0x00122940"
+- offset: "0x00122ee0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr4
   name: main.deepPtr4
   pkg: main
-  ptrToThis: "0x0005e3e0"
+  ptrToThis: "0x0005e540"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr5'
           offset: 0
-- offset: "0x001228c0"
+- offset: "0x00122e60"
   size: 8
   kind: struct
   nameEntry: main.deepPtr5
   name: main.deepPtr5
   pkg: main
-  ptrToThis: "0x0005e3a0"
+  ptrToThis: "0x0005e500"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr6'
           offset: 0
-- offset: "0x00122840"
+- offset: "0x00122de0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr6
   name: main.deepPtr6
   pkg: main
-  ptrToThis: "0x0005e360"
+  ptrToThis: "0x0005e4c0"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr7'
           offset: 0
-- offset: "0x001227c0"
+- offset: "0x00122d60"
   size: 8
   kind: struct
   nameEntry: main.deepPtr7
   name: main.deepPtr7
   pkg: main
-  ptrToThis: "0x0005e320"
+  ptrToThis: "0x0005e480"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr8'
           offset: 0
-- offset: "0x00122740"
+- offset: "0x00122ce0"
   size: 8
   kind: struct
   nameEntry: main.deepPtr8
   name: main.deepPtr8
   pkg: main
-  ptrToThis: "0x0005e2e0"
+  ptrToThis: "0x0005e440"
   struct:
     fields:
         - name: a
           type: '*main.deepPtr9'
           offset: 0
-- offset: "0x001226c0"
+- offset: "0x00122c60"
   size: 16
   kind: struct
   nameEntry: main.deepPtr9
   name: main.deepPtr9
   pkg: main
-  ptrToThis: "0x0005e2a0"
+  ptrToThis: "0x0005e400"
   struct:
     fields:
         - name: a
           type: interface {}
           offset: 0
-- offset: "0x00122f40"
+- offset: "0x001234e0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice1
   name: main.deepSlice1
   pkg: main
-  ptrToThis: "0x0005e6e0"
+  ptrToThis: "0x0005e840"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice2'
           offset: 0
-- offset: "0x00122ec0"
+- offset: "0x00123460"
   size: 24
   kind: struct
   nameEntry: main.deepSlice2
   name: main.deepSlice2
   pkg: main
-  ptrToThis: "0x0005e6a0"
+  ptrToThis: "0x0005e800"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice3'
           offset: 0
-- offset: "0x00122e40"
+- offset: "0x001233e0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice3
   name: main.deepSlice3
   pkg: main
-  ptrToThis: "0x0005e660"
+  ptrToThis: "0x0005e7c0"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice4'
           offset: 0
-- offset: "0x00122dc0"
+- offset: "0x00123360"
   size: 24
   kind: struct
   nameEntry: main.deepSlice4
   name: main.deepSlice4
   pkg: main
-  ptrToThis: "0x0005e620"
+  ptrToThis: "0x0005e780"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice5'
           offset: 0
-- offset: "0x00122d40"
+- offset: "0x001232e0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice5
   name: main.deepSlice5
   pkg: main
-  ptrToThis: "0x0005e5e0"
+  ptrToThis: "0x0005e740"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice6'
           offset: 0
-- offset: "0x00122cc0"
+- offset: "0x00123260"
   size: 24
   kind: struct
   nameEntry: main.deepSlice6
   name: main.deepSlice6
   pkg: main
-  ptrToThis: "0x0005e5a0"
+  ptrToThis: "0x0005e700"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice7'
           offset: 0
-- offset: "0x00122c40"
+- offset: "0x001231e0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice7
   name: main.deepSlice7
   pkg: main
-  ptrToThis: "0x0005e560"
+  ptrToThis: "0x0005e6c0"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice8'
           offset: 0
-- offset: "0x00122bc0"
+- offset: "0x00123160"
   size: 24
   kind: struct
   nameEntry: main.deepSlice8
   name: main.deepSlice8
   pkg: main
-  ptrToThis: "0x0005e520"
+  ptrToThis: "0x0005e680"
   struct:
     fields:
         - name: a
           type: '[]*main.deepSlice9'
           offset: 0
-- offset: "0x00122b40"
+- offset: "0x001230e0"
   size: 24
   kind: struct
   nameEntry: main.deepSlice9
   name: main.deepSlice9
   pkg: main
-  ptrToThis: "0x0005e4e0"
+  ptrToThis: "0x0005e640"
   struct:
     fields:
         - name: a
           type: '[]interface {}'
           offset: 0
-- offset: "0x001c0cc0"
+- offset: "0x001c16c0"
   size: 112
   kind: struct
   nameEntry: main.esotericHeap
   name: main.esotericHeap
   pkg: main
-  ptrToThis: "0x0005e720"
+  ptrToThis: "0x0005e880"
   struct:
     fields:
         - name: esotericStack (embedded)
@@ -956,13 +956,13 @@
         - name: a
           type: atomic.Int32
           offset: 104
-- offset: "0x001e16a0"
+- offset: "0x001e21a0"
   size: 64
   kind: struct
   nameEntry: main.esotericStack
   name: main.esotericStack
   pkg: main
-  ptrToThis: "0x0005dea0"
+  ptrToThis: "0x0005e000"
   struct:
     fields:
         - name: _
@@ -986,13 +986,13 @@
         - name: foo
           type: func()
           offset: 56
-- offset: "0x00159fa0"
+- offset: "0x0015a840"
   size: 16
   kind: struct
   nameEntry: main.firstBehavior
   name: main.firstBehavior
   pkg: main
-  ptrToThis: "0x000dada0"
+  ptrToThis: "0x000db240"
   methods:
     - name: DoSomething (exported)
       type: func() string
@@ -1001,13 +1001,13 @@
         - name: s
           type: string
           offset: 0
-- offset: "0x00202260"
+- offset: "0x00202d60"
   size: 136
   kind: struct
   nameEntry: main.largeGenericType[int]
   name: main.largeGenericType[int]
   pkg: main
-  ptrToThis: "0x000e8720"
+  ptrToThis: "0x000e8bc0"
   methods:
     - name: LargeGet (exported)
       type: func() int
@@ -1040,13 +1040,13 @@
         - name: Value (exported)
           type: int
           offset: 128
-- offset: "0x002023c0"
+- offset: "0x00202ec0"
   size: 144
   kind: struct
   nameEntry: main.largeGenericType[string]
   name: main.largeGenericType[string]
   pkg: main
-  ptrToThis: "0x000e8780"
+  ptrToThis: "0x000e8c20"
   methods:
     - name: LargeGet (exported)
       type: func() string
@@ -1079,20 +1079,20 @@
         - name: Value (exported)
           type: string
           offset: 128
-- offset: "0x0008e600"
+- offset: "0x0008e900"
   size: 8
   kind: int
   nameEntry: main.namedInt
   name: main.namedInt
   pkg: main
-  ptrToThis: "0x0005dee0"
-- offset: "0x001663e0"
+  ptrToThis: "0x0005e040"
+- offset: "0x00166c80"
   size: 24
   kind: struct
   nameEntry: main.nestedStruct
   name: main.nestedStruct
   pkg: main
-  ptrToThis: "0x0005e820"
+  ptrToThis: "0x0005e980"
   struct:
     fields:
         - name: anotherInt
@@ -1101,13 +1101,13 @@
         - name: anotherString
           type: string
           offset: 8
-- offset: "0x001662a0"
+- offset: "0x00166b40"
   size: 16
   kind: struct
   nameEntry: main.node
   name: main.node
   pkg: main
-  ptrToThis: "0x0005e760"
+  ptrToThis: "0x0005e8c0"
   struct:
     fields:
         - name: val
@@ -1116,44 +1116,44 @@
         - name: b
           type: '*main.node'
           offset: 8
-- offset: "0x00122040"
+- offset: "0x001225e0"
   size: 16
   kind: struct
   nameEntry: main.otherFirstBehavior
   name: main.otherFirstBehavior
   pkg: main
-  ptrToThis: "0x0005df20"
+  ptrToThis: "0x0005e080"
   struct:
     fields:
         - name: s
           type: string
           offset: 0
-- offset: "0x001220c0"
+- offset: "0x00122660"
   size: 8
   kind: struct
   nameEntry: main.otherSecondBehavior
   name: main.otherSecondBehavior
   pkg: main
-  ptrToThis: "0x0005df60"
+  ptrToThis: "0x0005e0c0"
   struct:
     fields:
         - name: i
           type: int
           offset: 0
-- offset: "0x0008e640"
+- offset: "0x0008e940"
   size: 8
   kind: int
   nameEntry: main.score
   name: main.score
   pkg: main
-  ptrToThis: "0x0005dfa0"
-- offset: "0x0015a040"
+  ptrToThis: "0x0005e100"
+- offset: "0x0015a8e0"
   size: 8
   kind: struct
   nameEntry: main.secondBehavior
   name: main.secondBehavior
   pkg: main
-  ptrToThis: "0x000dae00"
+  ptrToThis: "0x000db2a0"
   methods:
     - name: DoSomething (exported)
       type: func() string
@@ -1162,13 +1162,13 @@
         - name: i
           type: int
           offset: 0
-- offset: "0x00166340"
+- offset: "0x00166be0"
   size: 16
   kind: struct
   nameEntry: main.smallStruct
   name: main.smallStruct
   pkg: main
-  ptrToThis: "0x0005e7a0"
+  ptrToThis: "0x0005e900"
   struct:
     fields:
         - name: X (exported)
@@ -1177,68 +1177,68 @@
         - name: Y (exported)
           type: int
           offset: 8
-- offset: "0x000f9f60"
+- offset: "0x000fa400"
   size: 16
   kind: interface
   nameEntry: main.something
   name: main.something
   pkg: main
-  ptrToThis: "0x0005dde0"
+  ptrToThis: "0x0005df40"
   interfaceMethods:
     - name: Do (exported)
       type: func()
-- offset: "0x000f1800"
+- offset: "0x000f1ca0"
   size: 0
   kind: struct
   nameEntry: main.somethingImpl
   name: main.somethingImpl
   pkg: main
-  ptrToThis: "0x000dae60"
+  ptrToThis: "0x000db300"
   struct:
     fields: []
-- offset: "0x00122140"
+- offset: "0x001226e0"
   size: 16
   kind: struct
   nameEntry: main.structWithAny
   name: main.structWithAny
   pkg: main
-  ptrToThis: "0x0005dfe0"
+  ptrToThis: "0x0005e140"
   struct:
     fields:
         - name: a
           type: interface {}
           offset: 0
-- offset: "0x001221c0"
+- offset: "0x00122760"
   size: 8
   kind: struct
   nameEntry: main.structWithMap
   name: main.structWithMap
   pkg: main
-  ptrToThis: "0x0005e020"
+  ptrToThis: "0x0005e180"
   struct:
     fields:
         - name: m
           type: map[int]int
           offset: 0
-- offset: "0x00122fc0"
+- offset: "0x00123560"
   size: 16
   kind: struct
   nameEntry: main.tinyStruct
   name: main.tinyStruct
   pkg: main
-  ptrToThis: "0x0005e7e0"
+  ptrToThis: "0x0005e940"
   struct:
     fields:
         - name: Name (exported)
           type: string
           offset: 0
-- offset: "0x00163500"
+- offset: "0x00163da0"
   size: 8
   kind: struct
   nameEntry: main.typeWithGenerics[int]
   name: main.typeWithGenerics[int]
   pkg: main
-  ptrToThis: "0x000e87e0"
+  ptrToThis: "0x000e8c80"
   methods:
     - name: Guess (exported)
       type: func(int) bool
@@ -1247,13 +1247,13 @@
         - name: Value (exported)
           type: int
           offset: 0
-- offset: "0x001635a0"
+- offset: "0x00163e40"
   size: 16
   kind: struct
   nameEntry: main.typeWithGenerics[string]
   name: main.typeWithGenerics[string]
   pkg: main
-  ptrToThis: "0x000e8840"
+  ptrToThis: "0x000e8ce0"
   methods:
     - name: Guess (exported)
       type: func(string) bool
