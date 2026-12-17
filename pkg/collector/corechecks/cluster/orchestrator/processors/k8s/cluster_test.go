@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/benbjohnson/clock"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -26,6 +28,7 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
@@ -109,6 +112,9 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 			ClusterID:        "test-cluster-id",
 			MsgGroupID:       1,
 			ManifestProducer: true,
+			// The registry entry gives the collector the kind and API version of the cluster.
+			Kind:       "Cluster",
+			APIVersion: "virtual.datadoghq.com/v1",
 		},
 		APIClient: apiClient,
 		HostName:  "test-host",
@@ -160,11 +166,20 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 	assert.Equal(t, manifestMsg.OriginCollector, model.OriginCollector_datadogAgent)
 
 	manifest := manifestMsg.Manifests[0]
-	assert.Equal(t, "test-cluster-id", manifest.Uid)
-	assert.Equal(t, cluster.ResourceVersion, manifest.ResourceVersion)
-	assert.Equal(t, int32(5), manifest.Type) // K8sCluster
-	assert.Equal(t, "v1", manifest.Version)
-	assert.Equal(t, "json", manifest.ContentType)
+	expectedManifest := &model.Manifest{
+		Type:            int32(orchestrator.K8sCluster),
+		ResourceVersion: cluster.ResourceVersion,
+		Uid:             "test-cluster-id",
+		ContentType:     "json",
+		Version:         "v1",
+		Tags:            ctx.GetCollectorTags(),
+		Kind:            "Cluster",
+		ApiVersion:      "virtual.datadoghq.com/v1",
+	}
+	// The content is checked against the cluster model below.
+	if diff := cmp.Diff(expectedManifest, manifest, cmpopts.IgnoreFields(model.Manifest{}, "Content")); diff != "" {
+		t.Errorf("unexpected manifest (-want +got):\n%s", diff)
+	}
 
 	// Verify manifest content matches cluster model
 	var clusterFromManifest model.Cluster

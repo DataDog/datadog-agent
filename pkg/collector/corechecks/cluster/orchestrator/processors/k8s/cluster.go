@@ -195,7 +195,9 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 					Version:         "v1",
 					// when manifest get buffered, they share a common CollectorManifest - collector-specific tags
 					// should be added to the Manifest only
-					Tags: pctx.GetCollectorTags(),
+					Tags:       pctx.GetCollectorTags(),
+					Kind:       ctx.GetKind(),
+					ApiVersion: ctx.GetAPIVersion(),
 				},
 			},
 			Tags:            pctx.Cfg.ExtraTags,

@@ -13,6 +13,11 @@ package util
 const (
 	// ClusterName is the resource name for Kubernetes clusters
 	ClusterName = "clusters"
+	// DatadogVirtualGroup is the API group of the resources that Datadog synthesizes, like the cluster, which no
+	// Kubernetes API serves. The backend uses it for them too
+	DatadogVirtualGroup = "virtual.datadoghq.com"
+	// ClusterVersion is the API version for the cluster
+	ClusterVersion = "v1"
 
 	// ConfigMapName is the resource name for Kubernetes ConfigMaps
 	ConfigMapName = "configmaps"

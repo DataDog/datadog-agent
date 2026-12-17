@@ -18,7 +18,7 @@ import (
 func resourceRegistry() []Resource {
 	return []Resource{
 		// Built-in resources
-		resource(orchestrator.K8sCluster, "", utilTypes.ClusterName, "", watching(utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName), withCustomProcessor(k8sProcessors.NewClusterProcessor), withoutDeletions()),
+		resource(orchestrator.K8sCluster, utilTypes.DatadogVirtualGroup, utilTypes.ClusterName, utilTypes.ClusterVersion, watching(utilTypes.NodeGroup, utilTypes.NodeVersion, utilTypes.NodeName), withCustomProcessor(k8sProcessors.NewClusterProcessor), withoutDeletions()),
 		resource(orchestrator.K8sCRD, utilTypes.CrdGroup, utilTypes.CrdName, utilTypes.CrdVersion, withPlainHandlers(k8sProcessors.NewCRDHandlers), withInformer(crdInformer), manifestOnly(), withoutManifestBuffer()),
 		resource(orchestrator.K8sClusterRoleBinding, utilTypes.ClusterRoleBindingGroup, utilTypes.ClusterRoleBindingName, utilTypes.ClusterRoleBindingVersion, withHandlers(k8sProcessors.NewClusterRoleBindingHandlers)),
 		resource(orchestrator.K8sClusterRole, utilTypes.ClusterRoleGroup, utilTypes.ClusterRoleName, utilTypes.ClusterRoleVersion, withHandlers(k8sProcessors.NewClusterRoleHandlers)),
