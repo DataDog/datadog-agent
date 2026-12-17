@@ -1,31 +1,16 @@
 ---
 docker_build_fakeintake:
-  extends: [.bazel:defs:cache:progressive, .docker_build_amd64]
+  extends: [.docker_build_amd64, .bazel:defs:cache:progressive]
   stage: container_build
   rules:
     - !reference [.except_light_pipeline]
     - !reference [.on_fakeintake_changes]
     - !reference [.on_fakeintake_changes_on_main]
     - !reference [.on_fakeintake_changes_on_release_branch]
-  variables:
-    TARGET: registry.ddbuild.io/ci/datadog-agent/fakeintake:v${CI_PIPELINE_ID}-${CI_COMMIT_SHORT_SHA}
-  script:
-    - bazel run //test/fakeintake:push -- --tag="${TARGET##*:}"
-  retry: 2
-
-docker_sign_fakeintake:
-  extends: [.docker_build_amd64, .bazel:defs:cache:progressive]
-  stage: container_build
-  rules: !reference [docker_build_fakeintake, rules]
-  needs: [docker_build_fakeintake]
   id_tokens:
-    # A job's own id_tokens replace the default ones: keep the CI identities token.
-    CI_IDENTITIES_GITLAB_ID_TOKEN:
-      aud: ci-identities
     DDSIGN_ID_TOKEN:
       aud: image-integrity
-  variables:
-    TARGET: !reference [docker_build_fakeintake, variables, TARGET]
   script:
-    - DIGEST=$(bazel run //:crane digest ${TARGET})
-    - ddsign sign ${TARGET}@${DIGEST}
+    - ref=$(bazel run //test/fakeintake:push -- --tag=v$CI_PIPELINE_ID-$CI_COMMIT_SHORT_SHA --print=manifest)
+    - ddsign sign $ref
+  retry: 2
