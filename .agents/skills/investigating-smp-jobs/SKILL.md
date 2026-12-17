@@ -77,3 +77,12 @@ Link the evidence. Separate verified observations from proposed causes, and stat
 Example: For "Why did SMP fail on this PR?", identify the failed experiment.
 Explain whether the cause was a regression, bound, or execution failure.
 If analysis is absent, report that limitation instead of calling the change a regression.
+
+## Report a skill or workflow problem
+
+For incorrect guidance or a failed workflow, contact `#single-machine-performance` or use [SMP issues](https://github.com/ddoghq/single-machine-performance/issues).
+Prepare a short report with the user's goal, skill name and revision, CLI version, expected result, and observed result.
+Use relevant excerpts and access-controlled links. Exclude credentials, sensitive data, and raw conversations or logs.
+
+Submit a report only when the developer asks you to do so. Check for an existing issue before creating one.
+There is no automatic gap recording. State whether submission succeeds, and provide a copyable report if it fails.

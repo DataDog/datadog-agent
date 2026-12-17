@@ -150,3 +150,5 @@ Do not call a local smoke test a statistically supported regression comparison.
 
 Example: For "Compare these two Agent images on the syslog experiment", resolve that experiment and show the full run scope.
 Apply the limits above. Return the job identity and status without claiming a result before analysis completes.
+
+For incorrect guidance or workflow problems, use [the feedback guidance](../investigating-smp-jobs/SKILL.md#report-a-skill-or-workflow-problem).

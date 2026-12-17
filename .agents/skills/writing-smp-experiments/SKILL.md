@@ -86,3 +86,5 @@ A label change alone does not start an SMP job. Do not restart CI or submit a jo
 
 Example: For "Add a syslog load experiment that runs on demand", propose a grouped experiment and a label entry.
 Verify the selected set and report any missing label. Do not put the experiment in `always` without agreement.
+
+For incorrect guidance or workflow problems, use [the feedback guidance](../investigating-smp-jobs/SKILL.md#report-a-skill-or-workflow-problem).
