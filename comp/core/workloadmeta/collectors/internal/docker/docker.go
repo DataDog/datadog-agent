@@ -590,7 +590,7 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 		return nil, err
 	}
 
-	imageHistory, err := c.dockerUtil.ImageHistory(ctx, imageID)
+	imageHistory, err := c.dockerUtil.ImageHistory(ctx, imgInspect.ID)
 	if err != nil {
 		// Not sure if it's possible to get the image history in all the
 		// environments. If it's not, return the rest of metadata instead of an
@@ -622,7 +622,7 @@ func (c *collector) getImageMetadata(ctx context.Context, imageID string, newSBO
 	// of the name that includes a digest. This is just to show names that are
 	// more user-friendly (the digests are already present in other attributes
 	// like ID, and repo digest).
-	existingImg, err := c.store.GetImage(imageID)
+	existingImg, err := c.store.GetImage(imgInspect.ID)
 	if err == nil {
 		if strings.Contains(imageName, "sha256:") && !strings.Contains(existingImg.Name, "sha256:") {
 			imageName = existingImg.Name
