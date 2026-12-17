@@ -126,8 +126,8 @@ type Report interface {
 // OSFallbackTimeout is the time a scan with application analyzers holds in
 // reserve past its Timeout. When the application scan runs out of time, the
 // reserve goes to a scan of the OS packages alone, so the target still gets
-// its OS packages. A scan with this much time left or less, as in a flare,
-// gives half of it to each.
+// its OS packages. A scan with this much time left or less gives half of it
+// to each.
 const OSFallbackTimeout = 2 * time.Minute
 
 // OSFallbackProperty names the CycloneDX metadata property, set to "true", of

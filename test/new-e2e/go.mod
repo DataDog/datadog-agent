@@ -14,6 +14,7 @@ require (
 	github.com/DataDog/datadog-agent/pkg/proto v0.82.1
 	github.com/DataDog/datadog-agent/pkg/remoteconfig/state v0.82.1
 	github.com/DataDog/datadog-agent/pkg/rshell v0.0.0-00010101000000-000000000000
+	github.com/DataDog/datadog-agent/pkg/security/secl v0.0.0-00010101000000-000000000000
 	github.com/DataDog/datadog-agent/pkg/ssi/testutils v0.77.0-devel.0.20260211235139-a5361978c2b6
 	github.com/DataDog/datadog-agent/pkg/trace v0.82.1
 	github.com/DataDog/datadog-agent/pkg/util/flavor v0.0.0-00010101000000-000000000000
@@ -376,20 +377,20 @@ require (
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
-	google.golang.org/grpc v1.85.0 // indirect
+	google.golang.org/grpc v1.85.1 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/tomb.v1 v1.0.0-20141024135613-dd632973f1e7 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	helm.sh/helm/v4 v4.3.3 // indirect
-	k8s.io/apiextensions-apiserver v0.37.3 // indirect
-	k8s.io/apiserver v0.37.3 // indirect
-	k8s.io/cli-runtime v0.37.3 // indirect
+	k8s.io/apiextensions-apiserver v0.37.4 // indirect
+	k8s.io/apiserver v0.37.4 // indirect
+	k8s.io/cli-runtime v0.37.4 // indirect
 	k8s.io/component-base v0.37.4 // indirect
-	k8s.io/component-helpers v0.37.3 // indirect
+	k8s.io/component-helpers v0.37.4 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 	k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098 // indirect
-	k8s.io/kubectl v0.37.3 // indirect
+	k8s.io/kubectl v0.37.4 // indirect
 	k8s.io/streaming v0.37.4 // indirect
 	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3 // indirect
 	lukechampine.com/frand v1.5.1 // indirect

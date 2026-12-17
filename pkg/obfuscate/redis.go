@@ -317,6 +317,8 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 	case "FUNCTION":
 		// Obfuscate the serialized value of the RESTORE sub-command.
 		// • FUNCTION RESTORE serialized-value [FLUSH|APPEND|REPLACE]
+		// The library code of FUNCTION LOAD is kept on purpose, like the EVAL
+		// script: see the EVAL case below.
 		if strings.ToUpper(args[0]) == "RESTORE" {
 			obfuscateRedisArgN(args, 1)
 		}
@@ -445,6 +447,12 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// • EVALSHA_RO sha1 numkeys [key [key ...]] [arg [arg ...]]
 		// • FCALL function numkeys [key [key ...]] [arg [arg ...]]
 		// • FCALL_RO function numkeys [key [key ...]] [arg [arg ...]]
+		//
+		// The script itself is kept on purpose, and so are the script of
+		// SCRIPT LOAD and the library code of FUNCTION LOAD. Scripts are code:
+		// values are meant to be passed as arguments, which are obfuscated here.
+		// Users need the script to tell which one ran, and Redis itself shows
+		// scripts unredacted in SLOWLOG and MONITOR. Don't obfuscate them.
 		if len(args) < 3 {
 			break
 		}
@@ -522,6 +530,9 @@ func obfuscateRedisCmd(out *strings.Builder, cmd string, args ...string) {
 		// Obfuscate every value of the SET and CONFIG SET sub-commands.
 		// • SENTINEL SET master-name option value [option value ...]
 		// • SENTINEL CONFIG SET parameter value [parameter value ...]
+		// SENTINEL DEBUG [parameter value ...] is kept on purpose: Redis only
+		// accepts a fixed set of timer parameters with positive integer values
+		// (milliseconds), so there's nothing sensitive to hide.
 		switch strings.ToUpper(args[0]) {
 		case "SET":
 			obfuscateRedisArgsStep(args, 2, 2)

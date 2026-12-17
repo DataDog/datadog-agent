@@ -141,29 +141,7 @@ func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workload
 	return &processor{
 		cfg: cfg,
 		queue: queue.NewQueue(maxNbItem, maxRetentionTime, func(entities []*model.SBOMEntity) {
-			encoded, err := proto.Marshal(&model.SBOMPayload{
-				Version:  1,
-				Host:     hname,
-				Source:   &sourceAgent,
-				Entities: entities,
-				DdEnv:    &envVarEnv,
-			})
-			if err != nil {
-				log.Errorf("Unable to encode message: %+v", err)
-				return
-			}
-
-			sender.EventPlatformEvent(encoded, eventplatform.EventTypeContainerSBOM)
-			log.Debugf("SBOM event sent with %d entities", len(entities))
-
-			for _, entity := range entities {
-				sbomtelemetry.SBOMEntitiesSent.Inc(
-					strings.ToLower(entity.Type.String()),
-					strings.ToLower(entity.Status.String()),
-					strconv.FormatBool(entity.Heartbeat),
-					strconv.FormatBool(sbom.IsEnriched(entity.GetCyclonedx())),
-				)
-			}
+			sendBatch(sender, hname, envVarEnv, entities)
 		}),
 		workloadmetaStore:     workloadmetaStore,
 		containerFilter:       filterStore.GetContainerSBOMFilters(),
@@ -182,6 +160,46 @@ func newProcessor(workloadmetaStore workloadmeta.Component, filterStore workload
 		heldImages:            make(map[string]time.Time),
 		imagesWaited:          make(map[string]struct{}),
 	}, nil
+}
+
+// sendBatch sends entities in one payload of host hname and environment env,
+// then counts them and records the host entities for flares.
+func sendBatch(s sender.Sender, hname, env string, entities []*model.SBOMEntity) {
+	encoded, err := proto.Marshal(&model.SBOMPayload{
+		Version:  1,
+		Host:     hname,
+		Source:   &sourceAgent,
+		Entities: entities,
+		DdEnv:    &env,
+	})
+	if err != nil {
+		log.Errorf("Unable to encode an SBOM payload: %v, dropping the SBOMs of %s", err, entityNames(entities))
+		return
+	}
+
+	s.EventPlatformEvent(encoded, eventplatform.EventTypeContainerSBOM)
+	log.Debugf("SBOM event sent with %d entities", len(entities))
+
+	for _, entity := range entities {
+		sbomtelemetry.SBOMEntitiesSent.Inc(
+			strings.ToLower(entity.Type.String()),
+			strings.ToLower(entity.Status.String()),
+			strconv.FormatBool(entity.Heartbeat),
+			strconv.FormatBool(sbom.IsEnriched(entity.GetCyclonedx())),
+		)
+		if entity.GetType() == model.SBOMSourceType_HOST_FILE_SYSTEM {
+			host.RecordSent(entity)
+		}
+	}
+}
+
+// entityNames lists entities by type and ID, for logs.
+func entityNames(entities []*model.SBOMEntity) string {
+	names := make([]string, len(entities))
+	for i, entity := range entities {
+		names[i] = strings.ToLower(entity.GetType().String()) + " " + entity.GetId()
+	}
+	return strings.Join(names, ", ")
 }
 
 // hostCCRIDFetchTimeout bounds the cloud provider metadata queries needed to
