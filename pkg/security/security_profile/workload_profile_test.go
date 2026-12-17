@@ -787,6 +787,40 @@ func TestWorkloadProfile_DumpSentOnceEdited(t *testing.T) {
 	assert.Equal(t, []string{"/tmp/b", "/tmp/c"}, wpDumpFiles(handler.dumps[3].dump))
 }
 
+// A change of a profile is sent whatever its time: an event delivered late, with a time older than the last dump, and
+// an anomaly sent for a node, whose last anomaly sent is part of the dump.
+func TestWorkloadProfile_DumpSentOnceEditedWhateverTheTime(t *testing.T) {
+	//	* /usr/bin/proc
+	//	└─ / tmp
+	//	   ├─ / a       7.2[now]
+	//	   └─ / late    7.2[1h ago]     inserted after the dump of 7.2 reached the backend
+
+	m, handler, _ := newWPDumpManager(t)
+	now := time.Now()
+	p := wpInsert(t, m, wpOpen(wpTag1, now, "/tmp/a"))
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 1)
+
+	wpInsert(t, m, wpOpen(wpTag1, now.Add(-time.Hour), "/tmp/late"))
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 2, "an event delivered late changes the profile of 7.2")
+	assert.Equal(t, []string{"/tmp/a", "/tmp/late"}, wpDumpFiles(handler.dumps[1].dump))
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 2, "nothing changed since")
+
+	_, nodes := wpEventNodes(t, p, wpTag1, wpOpen(wpTag1, now, "/tmp/a"))
+	require.True(t, m.claimAnomalyEmission(p, wpTag1, model.FileOpenEventType, true, nodes, now))
+	m.persistAllProfiles()
+	require.Len(t, handler.dumps, 3, "the anomaly sent for /tmp/a changes the profile of 7.2")
+	var lastAnomalySent uint64
+	wpWalkNodeBases(handler.dumps[2].dump, func(label string, base *adproto.NodeBase) {
+		if label == "/usr/bin/proc file /tmp/a" {
+			lastAnomalySent = base.GetSeen()[wpTag1].GetLastAnomalySent()
+		}
+	})
+	assert.Equal(t, uint64(now.UnixNano()), lastAnomalySent, "the dump carries the last anomaly sent")
+}
+
 // The versions are evicted from the least recently seen: an eviction or a merge edits a version, it doesn't make it
 // seen. Only the last edit decides which dumps are sent.
 func TestWorkloadProfile_VersionEvictionIgnoresEdits(t *testing.T) {
