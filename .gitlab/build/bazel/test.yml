@@ -66,9 +66,6 @@ bazel:test:linux-amd64:
 bazel:test:linux-arm64:
   extends: [.bazel:runner:linux-arm64, .bazel:test:linux]
 
-# macOS runners are scarce, and merge queue pipelines would wait tens of minutes for one.
-# The macOS test jobs skip the merge queue: they already run on the PR's commits, and a merge
-# rarely breaks only macOS.
 .bazel:test:macos:rules:
   rules:
     - !reference [.except_mergequeue]
