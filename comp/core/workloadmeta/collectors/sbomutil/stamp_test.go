@@ -42,7 +42,7 @@ func stampBOM(t *testing.T) (*cyclonedx_v1_4.Bom, *usage.Index) {
 		},
 	}
 	var b usage.Builder
-	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS}, "/usr/bin/bash")
+	b.Add(usage.Component{BOMRef: "bash", Class: usage.ClassOS, PURL: "pkg:deb/debian/bash@5.2.21-2"}, "/usr/bin/bash")
 	b.Add(usage.Component{BOMRef: "tzdata", Class: usage.ClassOS}, "/usr/share/zoneinfo/UTC")
 	b.Add(usage.Component{BOMRef: "express", Class: usage.ClassLanguage}, "/app/node_modules/express/package.json")
 	b.Add(usage.Component{BOMRef: "lodash", Class: usage.ClassLanguage}, "/app/node_modules/lodash/package.json")
@@ -91,7 +91,7 @@ func TestStamp(t *testing.T) {
 	got := Stamp(bom, index, ran(map[string]int64{
 		"/usr/bin/bash": 200,
 		"/app/node_modules/express/lib/router/index.js": 300,
-	}, false))
+	}, false), nil)
 
 	seen := func(at string) map[string]string {
 		return map[string]string{LastAccessProperty: at, HasSetSuidBitProperty: "false", RunningAsRootProperty: "true"}
@@ -113,7 +113,7 @@ func TestStamp(t *testing.T) {
 	assert.Same(t, bom.Components[5], got.Components[5], "an untouched component was copied")
 
 	// Stamping the result again gives the same usage.
-	again := Stamp(got, index, ran(map[string]int64{"/usr/bin/bash": 200, "/app/node_modules/express/lib/router/index.js": 300}, false))
+	again := Stamp(got, index, ran(map[string]int64{"/usr/bin/bash": 200, "/app/node_modules/express/lib/router/index.js": 300}, false), nil)
 	assert.Equal(t, usageOf(got), usageOf(again))
 }
 
@@ -121,7 +121,7 @@ func TestStamp(t *testing.T) {
 // misses bare, as one of their files may have run.
 func TestStampTruncated(t *testing.T) {
 	bom, index := stampBOM(t)
-	got := Stamp(bom, index, ran(map[string]int64{"/usr/bin/bash": 200}, true))
+	got := Stamp(bom, index, ran(map[string]int64{"/usr/bin/bash": 200}, true), nil)
 	props := usageOf(got)
 	assert.Equal(t, "200", props["bash"][LastAccessProperty])
 	assert.Empty(t, props["tzdata"])
@@ -131,18 +131,51 @@ func TestStampTruncated(t *testing.T) {
 func TestStampLeavesBOM(t *testing.T) {
 	bom, index := stampBOM(t)
 	report := ran(map[string]int64{"/usr/bin/bash": 200}, false)
-	assert.Same(t, bom, Stamp(bom, nil, report))
-	assert.Same(t, bom, Stamp(bom, index, nil))
-	assert.Nil(t, Stamp(nil, index, report))
+	assert.Same(t, bom, Stamp(bom, nil, report, nil))
+	assert.Same(t, bom, Stamp(bom, index, nil, nil))
+	assert.Nil(t, Stamp(nil, index, report, nil))
 
 	var b usage.Builder
 	other := b.Build("urn:uuid:other", time.Time{}, time.Time{})
-	assert.Same(t, bom, Stamp(bom, other, report), "an index of another BOM stamped it")
+	assert.Same(t, bom, Stamp(bom, other, report, nil), "an index of another BOM stamped it")
 }
 
 func TestStampKeepsOneComponentPerBOMRef(t *testing.T) {
 	bom, index := stampBOM(t)
 	bom.Components = append(bom.Components, bom.Components[0])
-	got := Stamp(bom, index, ran(map[string]int64{"/usr/bin/bash": 200}, false))
+	got := Stamp(bom, index, ran(map[string]int64{"/usr/bin/bash": 200}, false), nil)
 	assert.Len(t, got.Components, 6)
+}
+
+// TestStampRunningReplaced checks that the host component of a file whose
+// replaced build a process still runs names that build, another version of
+// its package, while its own usage describes the installed build, which never
+// ran. A replaced build of the same version, or one of another package,
+// leaves the property out, and the first credits the installed build.
+func TestStampRunningReplaced(t *testing.T) {
+	bom, index := stampBOM(t)
+	bash := usage.Key("/usr/bin/bash")
+	report := &usage.Report{
+		KeyKind:  usage.KeyHost,
+		Replaced: []usage.Replaced{{Key: bash, ReplacedAt: 50, LastSeen: 40, Flags: usage.FlagRoot, StillRunning: true}},
+	}
+
+	got := usageOf(Stamp(bom, index, report, map[uint64][]string{bash: {"pkg:deb/debian/bash@5.2.15-2"}}))
+	assert.Equal(t, map[string]string{
+		LastAccessProperty:      "0",
+		HasSetSuidBitProperty:   "false",
+		RunningAsRootProperty:   "false",
+		RunningReplacedProperty: "pkg:deb/debian/bash@5.2.15-2",
+	}, got["bash"])
+
+	got = usageOf(Stamp(bom, index, report, map[uint64][]string{bash: {"pkg:deb/debian/bash@5.2.21-2"}}))
+	assert.Equal(t, map[string]string{
+		LastAccessProperty:    "40",
+		HasSetSuidBitProperty: "false",
+		RunningAsRootProperty: "true",
+	}, got["bash"], "a build of the same version is the installed one")
+
+	got = usageOf(Stamp(bom, index, report, map[uint64][]string{bash: {"pkg:golang/github.com/spf13/cobra@v1.8.0"}}))
+	assert.NotContains(t, got["bash"], RunningReplacedProperty, "the build of another package named")
+	assert.NotContains(t, usageOf(Stamp(bom, index, report, nil))["bash"], RunningReplacedProperty)
 }

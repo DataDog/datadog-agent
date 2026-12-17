@@ -86,7 +86,7 @@ type Config struct {
 
 // DefaultConfig returns the bounds of the usage records: 16384 keys for a
 // workload of containers, 32768 for the host, 1024 workloads and 262144 keys
-// in all, about 10 MB.
+// in all, about 15 MB with the builds of the host files.
 func DefaultConfig() Config {
 	return Config{
 		ContainerKeys:   16384,
@@ -123,6 +123,11 @@ type workload struct {
 	dirty         bool
 	forwardedAt   time.Time
 	activeAt      time.Time
+
+	// builds and replaced hold, by key, the builds of the host files that
+	// ran, for the host workload alone.
+	builds   map[uint64]*hostBuild
+	replaced map[uint64]*replacedBuild
 }
 
 // pendingKey is a key run on the mount mount, from the upper layer of the
@@ -213,11 +218,23 @@ type Recorder struct {
 	// upperDatabases reports whether a package database lies in the upper
 	// layer of a root at upper, a path of the host.
 	upperDatabases func(upper string) bool
+	// fingerprint digests the package databases under a root.
+	fingerprint func(root string) string
+	// mappedInodes returns the inodes of the files that a process maps, and
+	// processes lists the processes of the host.
+	mappedInodes func(pid uint32) map[uint64]bool
+	processes    func() []uint32
 
 	mu         sync.Mutex
 	containers *simplelru.LRU[string, *container]
 	workloads  map[workloadID]*workload
 	nodeKeys   int
+	// hostDatabases is the fingerprint of the package databases of the host
+	// at its last check.
+	hostDatabases string
+	// checkSoon asks the next tick to read whether processes run the replaced
+	// builds that came since the last check.
+	checkSoon atomic.Bool
 
 	openedMu sync.Mutex
 	opened   []openedFile
@@ -273,6 +290,9 @@ func newRecorder(cfg Config, image imageResolver, send func(*usage.Report) bool,
 		hostRootOverlay: overlay,
 		kernelRelease:   kernel.Release,
 		loadedModules:   LiveModules,
+		fingerprint:     collectorv2.NewOSScanner().Fingerprint,
+		mappedInodes:    readMappedInodes,
+		processes:       listProcesses,
 		containers:      containers,
 		workloads:       make(map[workloadID]*workload),
 		openedAt:        make(map[openedKey]int),
@@ -284,10 +304,18 @@ func newRecorder(cfg Config, image imageResolver, send func(*usage.Report) bool,
 
 // Start records the files of the running kernel on the host, again every
 // kernelInterval, and until ctx is done reports the workloads that change
-// every ForwardInterval. The reads of host files go on a goroutine apart
-// from the reports, as a read can block, as on a hung network mount.
+// every ForwardInterval and checks the builds of the host files every
+// hostCheckInterval. The reads of host files and of the mappings of
+// processes go on a goroutine apart from the reports, as a read can block,
+// as on a hung network mount.
 func (r *Recorder) Start(ctx context.Context) {
 	seclog.Infof("usage recorder started (host: %t)", r.cfg.Host)
+	if r.cfg.Host {
+		databases := r.fingerprint(r.hostRoot)
+		r.mu.Lock()
+		r.hostDatabases = databases
+		r.mu.Unlock()
+	}
 	r.recordKernel()
 
 	go func() {
@@ -309,12 +337,21 @@ func (r *Recorder) Start(ctx context.Context) {
 		defer settle.Stop()
 		kernel := time.NewTicker(kernelInterval)
 		defer kernel.Stop()
+		var checkHost <-chan time.Time
+		if r.cfg.Host {
+			check := time.NewTicker(hostCheckInterval)
+			defer check.Stop()
+			checkHost = check.C
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-settle.C:
 				r.recordSettled(now)
+				r.checkNewReplaced(now)
+			case now := <-checkHost:
+				r.checkHost(now)
 			case <-kernel.C:
 				r.recordKernel()
 			}
@@ -376,7 +413,7 @@ func (r *Recorder) record(pc *model.ProcessContext, file *model.FileEvent, open 
 			r.queueOpen(pc, file, flags)
 			return
 		}
-		r.recordHost(file.PathnameStr, r.now().Unix(), flags)
+		r.recordHost(pc.Pid, file, r.now().Unix(), flags)
 		return
 	}
 
@@ -467,12 +504,35 @@ func (r *Recorder) inUpperLayer(upper, p string) bool {
 	return err == nil
 }
 
-// recordHost records the run of the host file at p. r.mu must not be held.
-func (r *Recorder) recordHost(p string, at int64, flags uint8) {
-	keys := usage.AppendKeys(nil, usage.Clean(strings.TrimSuffix(p, DeletedSuffix)))
+// recordHost records the run of the host file of file by the process pid. A
+// file procfs names as deleted is a build that a package replaced, which the
+// process still runs, and which the file at its path replaced at its change
+// time. r.mu must not be held.
+func (r *Recorder) recordHost(pid uint32, file *model.FileEvent, at int64, flags uint8) {
+	p, deleted := strings.CutSuffix(file.PathnameStr, DeletedSuffix)
+	p = usage.Clean(p)
+	if deleted {
+		replacedAt := at
+		var stat syscall.Stat_t
+		if err := syscall.Lstat(r.hostRoot+p, &stat); err == nil {
+			replacedAt = min(at, stat.Ctim.Sec)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.runReplaced(r.workload(workloadID{kind: usage.KeyHost}), p, file, replacedAt, at, flags, pid)
+		return
+	}
+	keys := usage.AppendKeys(nil, p)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.recordKeys(r.workload(workloadID{kind: usage.KeyHost}), keys, at, flags)
+	w := r.workload(workloadID{kind: usage.KeyHost})
+	if identified(file) {
+		if replacedAt, older := r.runBuild(w, usage.Key(p), p, file, pid); older {
+			r.runReplaced(w, p, file, replacedAt, at, flags, pid)
+			return
+		}
+	}
+	r.recordKeys(w, keys, at, flags)
 }
 
 // queueOpen keeps the open of the host file of an event for settleDelay, one
@@ -517,7 +577,7 @@ func (r *Recorder) recordSettled(now time.Time) {
 		if r.replaced(&o.file) || !r.holdsHostCode(&o.file) {
 			continue
 		}
-		r.recordHost(o.file.PathnameStr, o.at.Unix(), o.flags)
+		r.recordHost(o.pid, &o.file, o.at.Unix(), o.flags)
 	}
 }
 
@@ -684,6 +744,10 @@ func (r *Recorder) workload(id workloadID) *workload {
 		dirty:         true,
 		activeAt:      now,
 	}
+	if id.kind == usage.KeyHost {
+		w.builds = make(map[uint64]*hostBuild)
+		w.replaced = make(map[uint64]*replacedBuild)
+	}
 	r.workloads[id] = w
 	return w
 }
@@ -789,6 +853,9 @@ func (r *Recorder) sendReport(w *workload, now time.Time) {
 		rec.reportedSeen, rec.reportedFlags = report.LastSeen[i], report.Flags[i]
 		w.keys[key] = rec
 	}
+	for _, rb := range w.replaced {
+		rb.reportedRunning = rb.running
+	}
 	w.dirty = false
 	w.forwardedAt = now
 }
@@ -834,6 +901,8 @@ func (r *Recorder) report(w *workload) *usage.Report {
 		report.LastSeen[i], report.Flags[i] = rec.lastSeen, rec.flags
 	}
 	switch w.id.kind {
+	case usage.KeyHost:
+		report.Replaced = replacedReport(w)
 	case usage.KeyImage:
 		report.ImageID = w.id.id
 		for id := range w.containers {
