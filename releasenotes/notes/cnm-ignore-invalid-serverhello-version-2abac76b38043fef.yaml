@@ -23,4 +23,4 @@ fixes:
     ServerHello of a handshake are still reported when its parse continues in
     a later packet, even if that packet then finds it invalid. On Linux, a
     later ServerHello of the same handshake, with the same cipher suite,
-    reports its tags only when it fits in one packet.
+    reports its tags only when its version is in the packet where it starts.
