@@ -5,13 +5,13 @@
 
 //go:build windows
 
-// Package vdisessionsimpl collects Windows session events for VDI sessions; only AWS WorkSpaces Personal is supported.
 package vdisessionsimpl
 
 import (
 	"context"
 	"errors"
 	"os/user"
+	"sync"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/host"
@@ -20,26 +20,30 @@ import (
 	config "github.com/DataDog/datadog-agent/comp/core/config"
 	hostname "github.com/DataDog/datadog-agent/comp/core/hostname/hostnameinterface/def"
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
+	sysprobeconfig "github.com/DataDog/datadog-agent/comp/core/sysprobeconfig/def"
 	compdef "github.com/DataDog/datadog-agent/comp/def"
 	eventplatform "github.com/DataDog/datadog-agent/comp/forwarder/eventplatform/def"
 	vdisessions "github.com/DataDog/datadog-agent/comp/vdisessions/def"
 	"github.com/DataDog/datadog-agent/pkg/persistentcache"
+	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
 	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
 	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
 )
 
 const (
-	enabledKey = "vdi_sessions.enabled"
-	stateKey   = "vdi_sessions:state"
+	enabledKey    = "vdi_sessions.enabled"
+	dcvEnabledKey = "vdi_sessions.dcv.enabled"
+	stateKey      = "vdi_sessions:state"
 )
 
 // Requires defines the component dependencies.
 type Requires struct {
-	Lc            compdef.Lifecycle
-	Config        config.Component
-	Log           log.Component
-	EventPlatform eventplatform.Component
-	Hostname      hostname.Component
+	Lc             compdef.Lifecycle
+	Config         config.Component
+	SysprobeConfig sysprobeconfig.Component
+	Log            log.Component
+	EventPlatform  eventplatform.Component
+	Hostname       hostname.Component
 }
 
 // Provides defines the component result.
@@ -49,11 +53,16 @@ type Provides struct {
 
 type observationSource func(ctx context.Context, visit func([]byte) error, gap func())
 
+type dcvSource func(context.Context) workspaces.DCVLog
+
 type component struct{}
 
 // NewComponent registers the opt-in session collector.
 func NewComponent(reqs Requires) Provides {
-	return newComponent(reqs, host.BootTime, currentAgentAccount, localSessionEventLog())
+	return newComponent(reqs, host.BootTime, currentAgentAccount, localSessionEventLog(), func(ctx context.Context) workspaces.DCVLog {
+		client := sysprobeclient.GetCheckClient(sysprobeclient.WithSocketPath(reqs.SysprobeConfig.GetString("system_probe_config.sysprobe_socket")))
+		return sysprobeDCVLog{ctx: ctx, client: client}
+	})
 }
 
 func currentAgentAccount() (string, error) {
@@ -64,10 +73,13 @@ func currentAgentAccount() (string, error) {
 	return current.Username, nil
 }
 
-func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource) Provides {
+func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, dcv dcvSource) Provides {
 	result := Provides{Comp: &component{}}
 	if !reqs.Config.GetBool(enabledKey) {
 		return result
+	}
+	if !reqs.Config.GetBool(dcvEnabledKey) {
+		dcv = nil
 	}
 	fwd, ok := reqs.EventPlatform.Get()
 	if !ok {
@@ -83,7 +95,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 			ctx, cancel = context.WithCancel(context.Background())
 			go func() {
 				defer close(done)
-				run(ctx, reqs, bootTime, agentAccount, source, fwd)
+				run(ctx, reqs, bootTime, agentAccount, source, dcv, fwd)
 			}()
 			return nil
 		},
@@ -100,7 +112,7 @@ func newComponent(reqs Requires, bootTime func() (uint64, error), agentAccount f
 	return result
 }
 
-func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, fwd eventplatform.Forwarder) {
+func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), agentAccount func() (string, error), source observationSource, dcv dcvSource, fwd eventplatform.Forwarder) {
 	hostname, err := reqs.Hostname.Get(ctx)
 	if err != nil || hostname == "" {
 		reqs.Log.Warn("WorkSpaces lifecycle events: hostname unavailable")
@@ -143,6 +155,8 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		reqs.Log.Warn("WorkSpaces lifecycle events: could not initialize checkpoint")
 		return
 	}
+	var mu sync.Mutex
+	enqueue := func(ev lifecycleevents.Event) error { return lifecycleevents.Submit(fwd, hostname, ev) }
 	checkpointWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
 	sourceWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
 	dropWarnings := rate.NewLimiter(rate.Every(time.Minute), 1)
@@ -154,11 +168,11 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 	}
 	visit := func(raw []byte) error {
 		o, err := workspaces.ParseLocalSessionManagerXML(raw, serviceAccount)
+		mu.Lock()
+		defer mu.Unlock()
 		switch {
 		case err == nil:
-			eventType, err := tracker.Process(o, func(ev lifecycleevents.Event) error {
-				return lifecycleevents.Submit(fwd, hostname, ev)
-			})
+			eventType, err := tracker.Process(o, enqueue)
 			if err != nil && dropWarnings.Allow() {
 				reqs.Log.Warnf("WorkSpaces lifecycle events: could not enqueue %s; event dropped", eventType)
 			}
@@ -172,12 +186,27 @@ func run(ctx context.Context, reqs Requires, bootTime func() (uint64, error), ag
 		}
 		return err
 	}
+	var pollers sync.WaitGroup
+	var stopDCV context.CancelFunc
+	if dcv != nil {
+		var pollCtx context.Context
+		pollCtx, stopDCV = context.WithCancel(ctx)
+		pollers.Go(func() {
+			pollDCV(pollCtx, &mu, tracker, dcv(pollCtx), enqueue, save, func(message string) { reqs.Log.Warn(message) })
+		})
+	}
 	source(ctx, visit, func() {
+		mu.Lock()
+		defer mu.Unlock()
 		gap()
 		if err := save(); err != nil && checkpointWarnings.Allow() {
 			reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint after Event Log gap")
 		}
 	})
+	if stopDCV != nil {
+		stopDCV()
+		pollers.Wait()
+	}
 	if err := save(); err != nil && checkpointWarnings.Allow() {
 		reqs.Log.Warn("WorkSpaces lifecycle events: could not save checkpoint on shutdown")
 	}

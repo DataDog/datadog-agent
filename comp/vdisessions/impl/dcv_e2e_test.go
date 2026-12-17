@@ -1,0 +1,148 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2026-present Datadog, Inc.
+
+package vdisessionsimpl
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	sysprobeclient "github.com/DataDog/datadog-agent/pkg/system-probe/api/client"
+	"github.com/DataDog/datadog-agent/pkg/vdi/lifecycleevents"
+	"github.com/DataDog/datadog-agent/pkg/vdi/workspaces"
+)
+
+const fixtureDCVSession = "00000000-0000-4000-8000-000000000001"
+
+func fixtureDCVConnection(id int, connect bool) string {
+	action := "disconnected from session with ID " + fixtureDCVSession + " with reason fixture-reason"
+	if connect {
+		action = "connected to session with ID " + fixtureDCVSession
+	}
+	return fmt.Sprintf("2026-01-15 08:00:01,125000 [  1000:2000  ] 25352 INFO  session-manager - Client %d (user: RAW-USER-FIXTURE) %s [connection: 'raw-prefix-fixture-00000000-0000-4000-8000-%012x']\n", id, action, id)
+}
+
+func fixtureDCVBinding(id uint32) string {
+	return fmt.Sprintf("2026-01-15 08:00:02,125000 [  1000:2000  ] 25352 INFO  agentlauncher - Agent of session '%s' launched (mode: 'user', user: 'RAW-USER-FIXTURE', windows-session-id: %d, pid: 3001)\n", fixtureDCVSession, id)
+}
+
+type fixtureDCVInput struct {
+	file     string
+	log      string
+	err      error
+	requests int
+}
+
+func (l *fixtureDCVInput) ReadFrom(offset, limit int64, skipLine bool) (workspaces.DCVLogChunk, error) {
+	l.requests++
+	if l.err != nil {
+		return workspaces.DCVLogChunk{}, l.err
+	}
+	return workspaces.ReadDCVChunk(strings.NewReader(l.log), l.file, int64(len(l.log)), workspaces.DCVReadRequest{Offset: offset, Limit: limit, SkipLine: skipLine})
+}
+
+type inProcessDCVTransport struct{ handler http.Handler }
+
+func (tr inProcessDCVTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		defer req.Body.Close()
+	}
+	w := httptest.NewRecorder()
+	tr.handler.ServeHTTP(w, req)
+	return w.Result(), nil
+}
+
+func TestDCVConnectionEventsThroughSystemProbe(t *testing.T) {
+	input := fixtureDCVInput{file: "fixture-log"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/stats", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /vdi_sessions/dcv/read", workspaces.ServeDCVRead(func(req workspaces.DCVReadRequest) (workspaces.DCVLogChunk, error) {
+		return input.ReadFrom(req.Offset, req.Limit, req.SkipLine)
+	}))
+	httpClient := &http.Client{Transport: inProcessDCVTransport{handler: mux}}
+	source := sysprobeDCVLog{ctx: t.Context(), client: sysprobeclient.NewCheckClient(httpClient, httpClient)}
+	boot := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
+	now := func() time.Time { return boot.Add(time.Minute) }
+	tracker, err := workspaces.Restore("", boot, "", now)
+	require.NoError(t, err)
+	var types []string
+	var events []lifecycleevents.Event
+	enqueue := func(ev lifecycleevents.Event) error {
+		data, err := lifecycleevents.BuildPayload("fixture-host", ev)
+		require.NoError(t, err)
+		for _, marker := range []string{"RAW-USER-FIXTURE", "raw-prefix-fixture", "fixture-reason", "1000:2000", "3001", "125000", "server.log"} {
+			require.NotContains(t, string(data), marker)
+		}
+		types = append(types, ev.EventType)
+		events = append(events, ev)
+		return nil
+	}
+	apply := func(kind workspaces.Kind, session uint32, record uint64) {
+		_, err := tracker.Process(workspaces.Observation{
+			Kind: kind, RecordID: record, WindowsSessionID: session,
+			OccurredAt: boot.Add(time.Duration(record) * time.Second).UnixMilli(),
+			Account:    workspaces.Account{Domain: "EXAMPLE", Name: "fixture-user"},
+		}, enqueue)
+		require.NoError(t, err)
+	}
+	poll := func() workspaces.DCVPoll {
+		result, err := tracker.PollDCV(source, enqueue)
+		require.NoError(t, err)
+		return result
+	}
+
+	require.Empty(t, poll())
+	apply(workspaces.Logon, 7, 1)
+	input.log += fixtureDCVConnection(3, true) + fixtureDCVBinding(7) + fixtureDCVConnection(3, false)
+	require.Empty(t, poll())
+	require.Len(t, events, 3)
+	require.Nil(t, events[1].User)
+	require.Equal(t, events[1].SessionUID, events[2].SessionUID)
+
+	checkpoint, err := tracker.Checkpoint()
+	require.NoError(t, err)
+	input.err = errors.New("private server.log failure fixture")
+	result, err := tracker.PollDCV(source, enqueue)
+	require.ErrorIs(t, err, workspaces.ErrDCVRead)
+	require.Empty(t, result)
+	afterFailure, err := tracker.Checkpoint()
+	require.NoError(t, err)
+	require.Equal(t, checkpoint, afterFailure)
+	require.Len(t, events, 3)
+
+	input.err = nil
+	input.log += fixtureDCVConnection(7, true) + fixtureDCVConnection(7, false)
+	require.Empty(t, poll())
+	require.Len(t, events, 5)
+	require.Equal(t, events[0].User, events[3].User)
+	require.Equal(t, events[0].SessionUID, events[4].SessionUID)
+	require.Equal(t, "unknown", events[3].TimeQuality)
+	apply(workspaces.Logoff, 7, 2)
+	require.Equal(t, []string{"session.started", "connection.connected", "connection.disconnected", "connection.connected", "connection.disconnected", "session.ended"}, types)
+
+	checkpoint, err = tracker.Checkpoint()
+	require.NoError(t, err)
+	tracker, err = workspaces.Restore(checkpoint, boot, "", now)
+	require.NoError(t, err)
+	require.Empty(t, poll())
+	require.Len(t, events, 6)
+
+	apply(workspaces.Logon, 8, 3)
+	input.file, input.log = "rotated-fixture-log", fixtureDCVBinding(8)+fixtureDCVConnection(9, true)
+	require.Equal(t, workspaces.DCVPoll{Gap: true}, poll())
+	require.Len(t, events, 7)
+	require.Empty(t, poll())
+	require.Len(t, events, 8)
+	require.Equal(t, "connection.connected", events[7].EventType)
+	require.Nil(t, events[7].User)
+	require.NotEqual(t, events[6].SessionUID, events[7].SessionUID)
+}

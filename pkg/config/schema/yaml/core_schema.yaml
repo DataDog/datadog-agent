@@ -10582,6 +10582,17 @@ properties:
         tags:
         - platform_only:windows
         comment: Enables the VDI session event prototype (WINA-3241). Only AWS WorkSpaces Personal is supported.
+      dcv:
+        node_type: section
+        type: object
+        properties:
+          enabled:
+            node_type: setting
+            type: boolean
+            default: false
+            tags:
+            - platform_only:windows
+            comment: Reads Amazon DCV 2026.0 (r25352) connection records from server.log through system-probe. Requires vdi_sessions.enabled.
   vector:
     node_type: section
     type: object

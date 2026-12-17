@@ -4,16 +4,25 @@ load("//bazel/rules/go:dd_agent_go_test.bzl", "dd_agent_go_test")
 go_library(
     name = "impl",
     srcs = [
+        "dcv_poller.go",
+        "dcv_sysprobe.go",
         "eventlog_windows.go",
         "impl.go",
     ],
     importpath = "github.com/DataDog/datadog-agent/comp/vdisessions/impl",
     visibility = ["//visibility:public"],
-    deps = select({
+    deps = [
+        "//pkg/system-probe/api/client",
+        "//pkg/system-probe/config/types",
+        "//pkg/vdi/lifecycleevents",
+        "//pkg/vdi/workspaces",
+        "@org_golang_x_time//rate",
+    ] + select({
         "@rules_go//go/platform:windows": [
             "//comp/core/config",
             "//comp/core/hostname/hostnameinterface/def",
             "//comp/core/log/def",
+            "//comp/core/sysprobeconfig/def",
             "//comp/def",
             "//comp/forwarder/eventplatform/def",
             "//comp/vdisessions/def",
@@ -22,12 +31,9 @@ go_library(
             "//pkg/util/winutil/eventlog/api/windows",
             "//pkg/util/winutil/eventlog/bookmark",
             "//pkg/util/winutil/eventlog/subscription",
-            "//pkg/vdi/lifecycleevents",
-            "//pkg/vdi/workspaces",
             "@com_github_cenkalti_backoff_v7//:backoff",
             "@com_github_shirou_gopsutil_v4//host",
             "@org_golang_x_sys//windows",
-            "@org_golang_x_time//rate",
         ],
         "//conditions:default": [],
     }),
@@ -35,9 +41,18 @@ go_library(
 
 dd_agent_go_test(
     name = "impl_test",
-    srcs = ["component_test.go"],
+    srcs = [
+        "component_test.go",
+        "dcv_e2e_test.go",
+        "dcv_poller_test.go",
+    ],
     embed = [":impl"],
-    deps = select({
+    deps = [
+        "//pkg/system-probe/api/client",
+        "//pkg/vdi/lifecycleevents",
+        "//pkg/vdi/workspaces",
+        "@com_github_stretchr_testify//require",
+    ] + select({
         "@rules_go//go/platform:windows": [
             "//comp/core/config",
             "//comp/core/hostname/hostnameinterface/def",
@@ -49,7 +64,6 @@ dd_agent_go_test(
             "//pkg/logs/message",
             "//pkg/persistentcache",
             "//pkg/util/winutil/eventlog/test",
-            "@com_github_stretchr_testify//require",
             "@org_golang_x_sys//windows",
         ],
         "//conditions:default": [],
