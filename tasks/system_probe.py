@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import glob
-import itertools
 import json
 import os
 import platform
@@ -10,6 +9,7 @@ import shutil
 import string
 import sys
 import tempfile
+from contextlib import chdir
 from pathlib import Path
 from subprocess import check_output
 
@@ -31,6 +31,7 @@ from tasks.libs.common.utils import (
     get_build_flags,
     get_common_test_args,
     get_embedded_path,
+    get_repo_root,
     join_command,
     parse_kernel_version,
 )
@@ -1435,144 +1436,65 @@ def build_dyninst_test_programs(
     toolchains: str = "",
     programs: str = "",
 ):
-    """Build fixtures, optionally filtering comma-separated toolchains and programs."""
-    nf_path = os.path.join(output_root, "system-probe-dyninst-test-programs.ninja")
-    with open(nf_path, "w") as nf:
-        nw = NinjaWriter(nf)
-        go_parallelism = compute_go_parallelism(debug, ci=ci)
-        nw.pool(name="gobuild", depth=go_parallelism)
-        nw.rule(
-            name="gobin",
-            command="$chdir && $env $go build -o $out $extra_arguments $tags $ldflags $in $tool",
-        )
-        ninja_add_dyninst_test_programs(ctx, nw, output_root, "go", toolchains=toolchains, programs=programs)
+    """Build and stage Bazel fixtures; optionally filter toolchains and programs.
 
-    # TODO: remove once Bazel is used to build the Agent
-    schema_codegen(ctx)
-
-    ctx.run(f"ninja -d explain -v -f {nf_path}")
+    debug and ci are retained for command-line compatibility; Bazel manages the
+    build's logging, parallelism, and cache.
+    """
+    build_dyninst_test_programs_with_bazel(output_root, toolchains=toolchains, programs=programs)
 
 
-def ninja_add_dyninst_test_programs(
-    ctx: Context,
-    nw: NinjaWriter,
-    output_root: Path,
-    go_path: str,
+def build_dyninst_test_programs_with_bazel(
+    output_root: Path | str,
     *,
     toolchains: str = "",
     programs: str = "",
 ):
-    """
-    This function is used to add the dyninst test programs to the ninja file.
-
-    It is used to build the test programs for the dyninst test suite across
-    the relevant architectures and go versions.
-    """
-
-    dd_module = "github.com/DataDog/datadog-agent"
-    testprogs_path = "pkg/dyninst/testprogs"
-    progs_path = f"{testprogs_path}/progs"
-    progs_prefix = f"{dd_module}/{progs_path}/"
-    output_base = f"{output_root}/{testprogs_path}/binaries"
-    build_tags = ["test", "bpf"]
-
-    # Find the dependencies of the test programs.
-    tags_flag = f"-tags \"{','.join(build_tags)}\""
-    list_format = "{{ .ImportPath }} {{ .Name }}: {{ join .Deps \" \" }}"
-    # Run from within the progs directory so that the go list command can find
-    # the go.mod file.
-    with ctx.cd(progs_path):
-        # Disable buildvcs to avoid attempting to invoke git, which can be
-        # slow in VMs and we don't need it for our tests.
-        list_cmd = f"go list -buildvcs=false -mod=readonly -test -f '{list_format}' {tags_flag} ./..."
-        # Disable GOWORK because our testprogs go.mod isn't listed there.
-        env = {"GOWORK": "off"}
-        res = ctx.run(list_cmd, hide=True, env=env)
-    if res.return_code != 0:
-        raise Exit(message=f"Failed to list dependencies: {res.stderr}")
-    pkg_deps = {}
-    for line in res.stdout.splitlines():
-        pkg_main, deps = line.split(": ", 1)
-        pkg, name = pkg_main.split(" ", 1)
-        pkg = pkg.removeprefix(progs_prefix)
-        if name == "main":
-            deps = (d for d in deps.split(" ") if d.startswith(progs_prefix))
-            pkg_deps[pkg] = {d.removeprefix(progs_prefix) for d in deps}
-
-    go_versions = (
-        toolchains.split(",") if toolchains else ["go1.23.11", "go1.24.3", "go1.25.0", "go1.26rc1", "go1.27.3"]
-    )
+    """Build the shared fixture targets and stage them for local tests or KMT."""
+    output_base = Path(output_root).resolve() / "pkg/dyninst/testprogs/binaries"
+    target_prefix = "//pkg/dyninst/testprogs/progs:testprogs_binaries"
     if programs:
-        selected = programs.split(",")
-        unknown = set(selected) - pkg_deps.keys()
-        if unknown:
-            raise Exit(message=f"Unknown dyninst test programs: {sorted(unknown)}")
-        pkg_deps = {pkg: pkg_deps[pkg] for pkg in selected}
-    archs = ["amd64", "arm64"]
+        selected = list(dict.fromkeys(programs.split(",")))
+        if any(not re.fullmatch(r"[a-zA-Z0-9_]+", program) for program in selected):
+            raise Exit("Invalid dyninst test program names")
+        targets = [f"{target_prefix}_{program}" for program in selected]
+    else:
+        targets = [f"{target_prefix}_files"]
+    # Forward explicitly (including the empty default) so inherited environment
+    # cannot silently change KMT's matrix. Only Bazel reads the manifest.
+    flags = [f"--repo_env=DYNINST_GO_TOOLCHAINS={toolchains}"]
+    with chdir(get_repo_root()):
+        # Staging needs local top-level outputs even under --config=rbe, which
+        # otherwise leaves remote build outputs undownloaded.
+        bazel("build", "--remote_download_outputs=toplevel", *targets, *flags)
+        files = bazel("cquery", f"set({' '.join(targets)})", "--output=files", *flags, capture_output=True)
+        execroot = Path(bazel("info", "execution_root", *flags, capture_output=True).strip())
 
-    # Avoiding cgo aids in reproducing the build environment. It's less good in
-    # some ways because it's not likely that other folks build without CGO.
-    # Eventually we're going to want a better story for how to test against a
-    # variety of go binaries.
     outputs = set()
-    for pkg, go_version, arch in itertools.product(
-        pkg_deps.keys(),
-        go_versions,
-        archs,
-    ):
-        direct = glob.glob(f"{progs_path}/{pkg}/*.go")
-        go_files = set(direct)
-        go_files.add(f"{progs_path}/go.mod")
-        for dep in pkg_deps[pkg]:
-            dep_files = glob.glob(f"{progs_path}/{dep}/*.go")
-            dep_files = [p for p in dep_files if not p.endswith("test.go")]
-            go_files.update(os.path.abspath(p) for p in dep_files)
-        config_str = f"arch={arch},toolchain={go_version}"
-        output_path = f"{output_base}/{config_str}/{pkg}"
-        output_path = os.path.abspath(output_path)
-        outputs.add(output_path)
-        pkg_path = os.path.abspath(f"./{progs_path}/{pkg}")
-        nw.build(
-            inputs=[pkg_path],
-            outputs=[output_path],
-            implicit=list(go_files),
-            rule="gobin",
-            pool="gobuild",
-            variables={
-                "go": go_path,
-                "extra_arguments": " ".join(
-                    [
-                        # Trimpath is used so that the binaries have predictable
-                        # source paths.
-                        "-trimpath",
-                        # Disable buildvcs to avoid attempting to invoke git, which can
-                        # be slow in VMs and we don't need it for our tests.
-                        "-buildvcs=false",
-                    ]
-                ),
-                # Run from within the package directory so that the go build
-                # command finds the go.mod file.
-                "chdir": f"cd {pkg_path}",
-                "tags": tags_flag,
-                "ldflags": "-ldflags=\"-extldflags '-static'\"",
-                "env": " ".join(
-                    [
-                        "CGO_ENABLED=0",
-                        f"GOARCH={arch}",
-                        "GOOS=linux",
-                        f"GOTOOLCHAIN={go_version}",
-                        "GOWORK=off",
-                    ]
-                ),
-            },
-        )
+    for path in files.splitlines():
+        # Use execution paths, not bazel-bin: CI disables convenience symlinks.
+        marker = "pkg/dyninst/testprogs/progs/binaries/"
+        if marker not in path:
+            raise Exit(f"Unexpected dyninst fixture output: {path}")
+        destination = output_base / path.split(marker, 1)[1]
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Bazel outputs are read-only. Replace atomically so repeated builds
+        # work and a failed copy cannot destroy an existing fixture.
+        with tempfile.NamedTemporaryFile(prefix=".dyninst-", dir=destination.parent, delete=False) as staged:
+            staged_path = Path(staged.name)
+        try:
+            shutil.copy2(execroot / path, staged_path)
+            staged_path.chmod(0o755)
+            staged_path.replace(destination)
+        finally:
+            staged_path.unlink(missing_ok=True)
+        outputs.add(destination)
+    if not outputs:
+        raise Exit("Bazel returned no dyninst test programs")
 
-    # Filtered builds must not remove fixtures from other configurations.
-    if toolchains or programs:
-        return
-
-    # Remove any previously built binaries that are no longer needed.
-    for path in glob.glob(f"{output_base}/*/*"):
-        path = os.path.abspath(path)
-        if os.path.isfile(path) and path not in outputs:
-            os.remove(path)
+    # Filtered builds preserve other configurations; full builds prune fixtures
+    # removed from the default matrix, just as the previous Ninja builder did.
+    if not toolchains and not programs:
+        for path in output_base.glob("*/*"):
+            if path.is_file() and path not in outputs:
+                path.unlink()
