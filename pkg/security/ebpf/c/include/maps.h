@@ -109,7 +109,6 @@ BPF_LRU_MAP(sock_meta, void *, struct sock_meta_t, 4096);
 BPF_LRU_MAP(dns_responses_sent_to_userspace, u16, struct dns_responses_sent_to_userspace_lru_entry_t, 1024)
 BPF_LRU_MAP(capabilities_usage, struct capabilities_usage_key_t, struct capabilities_usage_entry_t, 1) // max entries will be overridden at runtime
 BPF_LRU_MAP(syscall_usage, u32, struct syscall_usage_t, 1) // max entries will be overridden at runtime
-BPF_LRU_MAP(seccomp_filter_syscalls, u32, u32, 4096) // syscall checked by the seccomp filters of a thread, between the entry and the return of __seccomp_filter
 BPF_LRU_MAP(sock_cookie_pid, u64, u32, 1); // max entries will be overridden at runtime
 BPF_LRU_MAP(memfd_tracking, struct memfd_key_t, u32, 1024)
 
@@ -127,6 +126,7 @@ BPF_SK_MAP(sk_storage_meta, struct sock_meta_t, BPF_F_NO_PREALLOC);
 BPF_SK_MAP(sk_storage_pid, u32, BPF_F_NO_PREALLOC | BPF_F_CLONE);
 
 BPF_PERCPU_ARRAY_MAP(dr_erpc_state, struct dr_erpc_state_t, 1)
+BPF_PERCPU_ARRAY_MAP(seccomp_filter_syscall, struct seccomp_filter_syscall_t, 1)
 BPF_PERCPU_ARRAY_MAP(cgroup_tracing_event_gen, struct cgroup_tracing_event_t, EVENT_GEN_SIZE)
 BPF_PERCPU_ARRAY_MAP(fb_discarder_stats, struct discarder_stats_t, EVENT_LAST_DISCARDER + 1)
 BPF_PERCPU_ARRAY_MAP(bb_discarder_stats, struct discarder_stats_t, EVENT_LAST_DISCARDER + 1)
