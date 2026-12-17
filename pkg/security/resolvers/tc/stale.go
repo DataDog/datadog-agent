@@ -8,11 +8,68 @@
 package tc
 
 import (
+	"errors"
+	"os"
+	"regexp"
+	"strconv"
+	"syscall"
+	"time"
+
 	"github.com/DataDog/datadog-go/v5/statsd"
 	manager "github.com/DataDog/ebpf-manager"
+	"github.com/vishvananda/netlink"
 
 	"github.com/DataDog/datadog-agent/pkg/security/metrics"
+	"github.com/DataDog/datadog-agent/pkg/security/secl/model"
+	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 )
+
+// legacyFilterName matches the filter names of legacy attaches, such as
+// classifier_egress_security_classifier_raw_packet_egress_2_4026531840_1234, and captures the pid of their agent
+var legacyFilterName = regexp.MustCompile(`_security_classifier_(?:raw_packet_)?(?:ingress|egress)_[0-9]+_[0-9]+_([0-9]+)$`)
+
+// removeStaleLegacyFilters removes the filters of every classifier, whatever the config enables, that legacy agents now
+// gone left on a device: unlike legacy attaches, TCX ones leave them.
+func removeStaleLegacyFilters(device model.NetDevice, netnsHandle *os.File, m *manager.Manager) error {
+	ntl, err := m.GetNetlinkSocket(uint64(netnsHandle.Fd()), device.NetNS)
+	if err != nil {
+		return err
+	}
+
+	link := &netlink.Device{LinkAttrs: netlink.LinkAttrs{Index: int(device.IfIndex)}}
+	var errs []error
+	for _, parent := range []uint32{netlink.HANDLE_MIN_INGRESS, netlink.HANDLE_MIN_EGRESS} {
+		filters, err := ntl.Sock.FilterList(link, parent)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, filter := range filters {
+			if bpfFilter, ok := filter.(*netlink.BpfFilter); !ok || !isStaleLegacyFilter(bpfFilter.Name) {
+				continue
+			}
+			if err := ntl.Sock.FilterDel(filter); err != nil && !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ENODEV) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// isStaleLegacyFilter returns true if a filter is named after a classifier, and the agent that attached it is gone
+func isStaleLegacyFilter(name string) bool {
+	match := legacyFilterName.FindStringSubmatch(name)
+	if match == nil {
+		return false
+	}
+	pid, err := strconv.Atoi(match[1])
+	if err != nil {
+		return false
+	}
+	// as legacy attaches do, to avoid a CPU spike when many filters match
+	time.Sleep(80 * time.Microsecond)
+	return !kernel.ProcessExists(pid)
+}
 
 // detachInactiveHook detaches an inactive entry, and counts its TCX link when it was stale. The TCX link of a deleted
 // device reports ifindex 0, so a TCX entry whose link still reports one is stale: its device left the namespace of the
