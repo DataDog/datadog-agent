@@ -27,8 +27,6 @@ type Handler struct {
 	allowIMDSEndpoints bool
 	httpTimeout        time.Duration
 	httpClientProvider httpclient.Provider
-	// allowHTTPOAuth2TokenURL lets tests refresh against a plain-http token endpoint.
-	allowHTTPOAuth2TokenURL bool
 }
 
 func (h *Handler) WithHttpClientProvider(httpClientProvider httpclient.Provider) *Handler {

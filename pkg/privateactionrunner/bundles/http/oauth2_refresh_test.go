@@ -100,9 +100,7 @@ func openOAuth2Tokens(t *testing.T, privateKey hpke.PrivateKey, sealed string) e
 
 func newRefreshHandler(t *testing.T, serverURL string) *Handler {
 	t.Helper()
-	handler := NewHttpRequestAction(newHTTPTestConfig(t, serverURL))
-	handler.allowHTTPOAuth2TokenURL = true
-	return handler
+	return NewHttpRequestAction(newHTTPTestConfig(t, serverURL))
 }
 
 func newRefreshTask(apiURL string, withSink bool) *types.Task {
@@ -318,24 +316,36 @@ func TestOAuth2RefreshDoesNotFollowRedirects(t *testing.T) {
 	assert.Zero(t, api.calls())
 }
 
-func TestOAuth2RefreshRequiresHTTPSTokenURL(t *testing.T) {
+func TestOAuth2RefreshRejectsInvalidTokenURL(t *testing.T) {
 	idp := newRecordingServer(t, respondWith(200, `{"access_token":"`+testNewAccessToken+`"}`))
-	api := newRecordingServer(t, respondWith(200, `{}`))
-	_, resultKey := newResultKey(t)
-	credential := &privateconnection.PrivateCredentials{
-		Type:        privateconnection.TokenAuthType,
-		HttpDetails: privateconnection.HttpDetails{BaseURL: api.URL},
-		OAuth2Refresh: &privateconnection.OAuth2Refresh{
-			TokenURL: idp.URL + "/token", ClientID: "client-1", RefreshToken: testRefreshToken,
-			NotAfter: time.Now().Add(time.Minute), AccessTokenField: "access_token", ResultKey: resultKey,
-		},
+	idpHost := strings.TrimPrefix(idp.URL, "http://")
+	for _, test := range []struct {
+		name     string
+		tokenURL string
+	}{
+		{name: "other scheme", tokenURL: "ftp://" + idpHost + "/token"},
+		{name: "userinfo", tokenURL: "http://user:pass@" + idpHost + "/token"},
+		{name: "no host", tokenURL: "/token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			api := newRecordingServer(t, respondWith(200, `{}`))
+			_, resultKey := newResultKey(t)
+			credential := &privateconnection.PrivateCredentials{
+				Type:        privateconnection.TokenAuthType,
+				HttpDetails: privateconnection.HttpDetails{BaseURL: api.URL},
+				OAuth2Refresh: &privateconnection.OAuth2Refresh{
+					TokenURL: test.tokenURL, ClientID: "client-1", RefreshToken: testRefreshToken,
+					NotAfter: time.Now().Add(time.Minute), AccessTokenField: "access_token", ResultKey: resultKey,
+				},
+			}
+
+			_, err := newRefreshHandler(t, api.URL).Run(context.Background(), newRefreshTask(api.URL, true), credential)
+
+			require.Error(t, err)
+			assert.Zero(t, idp.calls())
+			assert.Zero(t, api.calls())
+		})
 	}
-
-	_, err := NewHttpRequestAction(newHTTPTestConfig(t, api.URL)).Run(context.Background(), newRefreshTask(api.URL, true), credential)
-
-	require.Error(t, err)
-	assert.Zero(t, idp.calls())
-	assert.Zero(t, api.calls())
 }
 
 // A connection template can't read the refresh group: its values are never template variables.
