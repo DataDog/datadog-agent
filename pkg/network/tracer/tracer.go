@@ -267,6 +267,16 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		cfg.EnableProcessEventMonitoring,
 		cfg.DNSMonitoringPortList,
 	)
+	if tr.processCache != nil {
+		// A closed connection is looked up in the process cache when it closes. A short-lived process can
+		// close a socket before its exec event reaches the cache, so the state looks it up again when the
+		// payload is built.
+		tr.state.SetClosedConnectionRetry(func(c *network.ConnectionStats) {
+			if tr.retryProcessInfo(c) {
+				tracerTelemetry.lateProcessMatches.IncWithTags(c.Type.Tags())
+			}
+		})
+	}
 
 	tr.meshStitcher, err = newMeshStitcher(cfg)
 	if err != nil {
@@ -601,11 +611,6 @@ func (t *Tracer) GetActiveConnections(clientID string) (*network.Connections, fu
 	var udpConns, tcpConns int
 	for i := range delta.Conns {
 		conn := &delta.Conns[i]
-		// A closed connection is looked up in the process cache when it closes. A short-lived process can
-		// close a socket before its exec event reaches the cache, so look it up again now.
-		if conn.IsClosed && conn.ContainerID.Source == nil && t.retryProcessInfo(conn) {
-			tracerTelemetry.lateProcessMatches.IncWithTags(conn.Type.Tags())
-		}
 		ips[conn.Source] = struct{}{}
 		ips[conn.Dest] = struct{}{}
 		switch conn.Type {
