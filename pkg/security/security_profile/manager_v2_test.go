@@ -215,6 +215,28 @@ func TestManagerV2_SendStats_reportsProfileCount(t *testing.T) {
 		}, got, "the short image tag is left off when the profile has not learned it")
 	})
 
+	t.Run("sends the profiles deleted from the local storage", func(t *testing.T) {
+		m, recorder := newManager()
+		dir := t.TempDir()
+		localStorage, err := storage.NewDirectory(dir, 1)
+		require.NoError(t, err)
+		m.localStorage = localStorage
+		request := config.NewStorageRequest(config.LocalStorage, config.Profile, false, dir)
+		for _, image := range []string{"gcr.io/org/app", "gcr.io/org/worker"} {
+			p := profile.New(profile.WithWorkloadSelector(cgroupModel.WorkloadSelector{Image: image, Tag: "*"}))
+			p.Metadata.Name = "profile-" + filepath.Base(image)
+			raw, err := p.Encode(config.Profile)
+			require.NoError(t, err)
+			require.NoError(t, localStorage.Persist(request, p, raw))
+		}
+
+		require.NoError(t, m.SendStats())
+
+		require.Len(t, recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted], 1, "the second profile evicts the first one")
+		assert.ElementsMatch(t, []string{"reason:max_profiles", "profile_image_name:gcr.io/org/app", "profile_image_tag:*"},
+			recorder.countTags[metrics.MetricActivityDumpLocalStorageDeleted][0])
+	})
+
 	t.Run("adds the short image stored on the profile", func(t *testing.T) {
 		m, recorder := newManager()
 
@@ -600,13 +622,22 @@ func (fh *monotonicFieldHandlers) ResolveEventTime(ev *model.Event, _ *model.Bas
 // gaugeRecorder records the values and tags sent through Gauge.
 type gaugeRecorder struct {
 	statsd.NoOpClient
-	values map[string][]float64
-	tags   map[string][][]string
+	values    map[string][]float64
+	tags      map[string][][]string
+	countTags map[string][][]string
 }
 
 func (r *gaugeRecorder) Gauge(name string, value float64, tags []string, _ float64) error {
 	r.values[name] = append(r.values[name], value)
 	r.tags[name] = append(r.tags[name], tags)
+	return nil
+}
+
+func (r *gaugeRecorder) Count(name string, _ int64, tags []string, _ float64) error {
+	if r.countTags == nil {
+		r.countTags = map[string][][]string{}
+	}
+	r.countTags[name] = append(r.countTags[name], tags)
 	return nil
 }
 
