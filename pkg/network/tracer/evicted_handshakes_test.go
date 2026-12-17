@@ -16,6 +16,7 @@ import (
 
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols/tls"
 	"github.com/DataDog/datadog-agent/pkg/process/util"
@@ -282,5 +283,43 @@ func TestNewEvictedHandshakesForConfig(t *testing.T) {
 		e, err := newEvictedHandshakesForConfig(cfg)
 		require.NoError(t, err)
 		require.Nil(t, e)
+	})
+}
+
+func TestLoadTCPEstablished(t *testing.T) {
+	lookups := 0
+	lookup := func(*network.ConnectionStats) (netebpf.TCPStats, bool) {
+		lookups++
+		return netebpf.TCPStats{State_transitions: 1 << netebpf.Established}, true
+	}
+	e, _ := newTestEvictedHandshakes(t, 16)
+
+	t.Run("no tracker", func(t *testing.T) {
+		lookups = 0
+		tr := &Tracer{tcpStatsLookup: lookup}
+		c := evictionTestConn(50000, 0, tls.Tags{})
+		tr.loadTCPEstablished(&c)
+		assert.Zero(t, lookups, "looked up without a tracker")
+		assert.Zero(t, c.Monotonic.TCPEstablished)
+	})
+
+	t.Run("expiring TCP connection", func(t *testing.T) {
+		lookups = 0
+		tr := &Tracer{evictedHandshakes: e, tcpStatsLookup: lookup}
+		c := evictionTestConn(50000, 0, tls.Tags{})
+		tr.loadTCPEstablished(&c)
+		assert.Equal(t, 1, lookups)
+		assert.Equal(t, uint16(1), c.Monotonic.TCPEstablished)
+	})
+
+	t.Run("already loaded or UDP", func(t *testing.T) {
+		lookups = 0
+		tr := &Tracer{evictedHandshakes: e, tcpStatsLookup: lookup}
+		established := evictionTestConn(50000, 1, tls.Tags{})
+		tr.loadTCPEstablished(&established)
+		udp := evictionTestConn(50000, 0, tls.Tags{})
+		udp.Type = network.UDP
+		tr.loadTCPEstablished(&udp)
+		assert.Zero(t, lookups)
 	})
 }

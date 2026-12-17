@@ -116,6 +116,8 @@ type Tracer struct {
 	closedNATTranslations *deferredTranslationDeletes
 
 	evictedHandshakes *evictedHandshakes
+	// tcpStatsLookup reads a connection's TCP stats; set only with evictedHandshakes
+	tcpStatsLookup func(*network.ConnectionStats) (netebpf.TCPStats, bool)
 }
 
 // NewTracer creates a Tracer
@@ -201,6 +203,9 @@ func newTracer(cfg *config.Config, telemetryComponent telemetryComponent.Compone
 		tr.closedNATTranslations = newDeferredTranslationDeletes(int(cfg.MaxTrackedConnections))
 	}
 	telemetryComponent.RegisterCollector(tr.ebpfTracer)
+	if tr.evictedHandshakes != nil {
+		tr.tcpStatsLookup = newTCPStatsLookup(tr.ebpfTracer)
+	}
 
 	if cfg.EnableGatewayLookup {
 		tr.gwLookup = network.NewGatewayLookup(cfg.GetRootNetNs, cfg.MaxTrackedConnections, telemetryComponent)
@@ -708,7 +713,7 @@ func (t *Tracer) getConnections(activeBuffer *network.ConnectionBuffer) (latestU
 	var expired []network.ConnectionStats
 	err = t.ebpfTracer.GetConnections(activeBuffer, func(c *network.ConnectionStats) bool {
 		if t.connectionExpired(c, uint64(latestTime), cachedConntrack) {
-			// connection tracers load the TCP stats, and so TCPEstablished, before calling the filter
+			t.loadTCPEstablished(c)
 			t.evictedHandshakes.evicted(c)
 			expired = append(expired, *c)
 			if c.Type == network.TCP {

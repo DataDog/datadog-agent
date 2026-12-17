@@ -12,10 +12,15 @@ import (
 
 	lru "github.com/hashicorp/golang-lru/v2"
 
+	"github.com/DataDog/datadog-agent/pkg/ebpf/maps"
 	"github.com/DataDog/datadog-agent/pkg/network"
 	"github.com/DataDog/datadog-agent/pkg/network/config"
+	netebpf "github.com/DataDog/datadog-agent/pkg/network/ebpf"
+	"github.com/DataDog/datadog-agent/pkg/network/ebpf/probes"
 	"github.com/DataDog/datadog-agent/pkg/network/protocols"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection"
 	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/kprobe"
+	"github.com/DataDog/datadog-agent/pkg/network/tracer/connection/util"
 )
 
 // evictedHandshakeTTL is how long an evicted connection is remembered without being seen again. It bounds how
@@ -190,5 +195,36 @@ func (e *evictedHandshakes) markSharedSockets(conns []network.ConnectionStats) {
 		for _, j := range unobserved[handshakeKey(c)] {
 			conns[j].HandshakeObserved = true
 		}
+	}
+}
+
+// newTCPStatsLookup returns a reader of the tcp_stats map, or nil when the connection tracer has none, as the
+// eBPF-less tracer
+func newTCPStatsLookup(ct connection.Tracer) func(*network.ConnectionStats) (netebpf.TCPStats, bool) {
+	m, err := ct.GetMap(probes.TCPStatsMap)
+	if err != nil || m == nil {
+		return nil
+	}
+	tcpStats, err := maps.Map[netebpf.ConnTuple, netebpf.TCPStats](m)
+	if err != nil {
+		return nil
+	}
+	return func(c *network.ConnectionStats) (netebpf.TCPStats, bool) {
+		var key netebpf.ConnTuple
+		util.ConnTupleToEBPFTuple(&c.ConnectionTuple, &key)
+		var stats netebpf.TCPStats
+		return stats, tcpStats.Lookup(&key, &stats) == nil
+	}
+}
+
+// loadTCPEstablished fills TCPEstablished on an expiring TCP connection for evictedHandshakes: connection tracers
+// load the TCP stats only for the connections they return. Nothing reads it without that set, so the lookup is
+// skipped then.
+func (t *Tracer) loadTCPEstablished(c *network.ConnectionStats) {
+	if t.evictedHandshakes == nil || t.tcpStatsLookup == nil || c.Type != network.TCP || c.Monotonic.TCPEstablished != 0 {
+		return
+	}
+	if stats, ok := t.tcpStatsLookup(c); ok {
+		c.Monotonic.TCPEstablished = stats.State_transitions >> netebpf.Established & 1
 	}
 }
