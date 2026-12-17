@@ -90,6 +90,10 @@ func ParseKubeletPods(pods []*kubelet.Pod, collectEphemeralContainers bool, stor
 			ephemeralContainerStatuses = convertContainerStatuses(pod.Status.EphemeralContainers)
 		}
 
+		// Keep init containers (including native sidecars such as fabric-proxy) that
+		// have no runtime status yet, like regular containers, so that annotation
+		// validation does not flag them as missing.
+		podInitContainers = orderPodContainers(pod.Spec.InitContainers, podInitContainers)
 		podContainers = orderPodContainers(pod.Spec.Containers, podContainers)
 
 		GPUVendors := getGPUVendorsFromContainers(initContainerEvents, containerEvents)
