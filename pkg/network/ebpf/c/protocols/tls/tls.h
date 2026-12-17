@@ -948,8 +948,9 @@ static __always_inline tls_hello_status_t parse_server_hello(struct __sk_buff *s
     }
     cipher_suite = bpf_ntohs(cipher_suite);
     // A ServerHello after the one that ends the handshake's retries, with the same cipher suite, is of the same
-    // handshake. Any other ServerHello is the first of its handshake, even one whose ClientHello the tuple did not see
-    // (see below).
+    // handshake. One with another cipher suite is the first of its handshake, even one whose ClientHello the tuple did
+    // not see (see below). The accepted limitation is that such a ServerHello with the previous handshake's cipher suite
+    // counts as a later one, and publishes nothing from a segment that ends before its version.
     const bool first_server_hello = !(wrapper->server_hello_seen & TLS_SERVER_HELLO_SEEN_FINAL) || tags->cipher_suite != cipher_suite;
     if (resume->mode != TLS_HELLO_RESUME_NONE) {
         resume->cipher_suite = cipher_suite;

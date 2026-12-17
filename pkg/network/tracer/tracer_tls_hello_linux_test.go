@@ -589,6 +589,20 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloTruncatedCounter},
 		},
 		{
+			// The accepted limitation: another handshake's tags with this connection's cipher suite make its split
+			// ServerHello a later one of the same handshake, which publishes nothing before its version, so the entry
+			// keeps the other handshake's group. crypto/tls picks TLS_AES_128_GCM_SHA256 where AES-GCM has hardware support.
+			name: "TLS13-ServerHello-Split-Before-Supported-Versions-After-Same-Cipher-Suite-Handshake",
+			run: func(t *testing.T) uint16 {
+				return serverHelloAfterOtherHandshake(t, tr, tls.VersionTLS13, serverHelloSegmentsTruncatedBeforeSupportedVersions, netebpf.TLSTags{
+					Cipher_suite:       tls.TLS_AES_128_GCM_SHA256,
+					Key_exchange_group: leakedKeyExchangeGroup,
+				})
+			},
+			validate: expectTLS([]string{offeredTLS13, tls13CipherTag, leakedGroupTag}, []string{chosenTLS12, chosenTLS13}, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloTruncatedCounter},
+		},
+		{
 			// This connection's TLS 1.3 ServerHello is split before supported_versions, and another handshake's TLS 1.2
 			// ServerHello tags, with a group and an alert, reach the tuple's entry between its two segments. The
 			// continuation must not add its version to the other handshake's tags.
@@ -860,6 +874,15 @@ func (s *TracerSuite) TestTLSHelloRecordShapes() {
 			run:      afterHandshake(p256ServerHello[:p256Split], p256ServerHello[p256Split:]),
 			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
 			counters: []tlsTelemetryCounter{helloContinuedCounter, helloParsedCounter},
+		},
+		{
+			// The same with the group read in the second segment, and the parse giving up after
+			// TLS_HELLO_MAX_CONTINUATION_SEGMENTS segments: the carried group isn't published either.
+			name: "Continued-ServerHello-After-Handshake-Over-Too-Many-Segments",
+			run: afterHandshake(p256ServerHello[:p256KeyShareStart], p256ServerHello[p256KeyShareStart:p256Split],
+				p256ServerHello[p256Split:p256Split+12], p256ServerHello[p256Split+12:p256Split+32], p256ServerHello[p256Split+32:]),
+			validate: expectTLS([]string{chosenTLS13, tls13CipherTag}, nil, cipherPresent),
+			counters: []tlsTelemetryCounter{helloContinuedCounter, helloTruncatedCounter},
 		},
 		{
 			name:     "Version-0200-ServerHello-After-Handshake",
