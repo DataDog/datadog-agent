@@ -21,6 +21,7 @@ import (
 	telemetryComponent "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	utilcontainers "github.com/DataDog/datadog-agent/pkg/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	netnsutil "github.com/DataDog/datadog-agent/pkg/util/kernel/netns"
@@ -42,6 +43,9 @@ const (
 	// are resolved when the tracer reads them, which can be well after the pod is gone; meanwhile a new pod that
 	// gets the same namespace inode makes the namespace ambiguous rather than taking the old pod's connections.
 	removedContainerGrace = 2 * time.Minute
+	// removedContainerMemory is how long a removed container is remembered as removed, so a connection it left
+	// behind isn't taken for a container workloadmeta hasn't reported yet
+	removedContainerMemory = time.Hour
 )
 
 var netnsAttributionTelemetry = struct {
@@ -52,6 +56,15 @@ var netnsAttributionTelemetry = struct {
 	trackedNetNS   telemetryComponent.Gauge
 	owners         telemetryComponent.Gauge
 	pendingReads   telemetryComponent.Gauge
+
+	streamMatched          telemetryComponent.Counter
+	streamAmbiguous        telemetryComponent.Counter
+	streamNoCandidate      telemetryComponent.Counter
+	streamUnknownContainer telemetryComponent.Counter
+	streamLifetimeExcluded telemetryComponent.Counter
+	// streamMatchedViaTranslation counts the stream_matched streams found by their connection's NAT'd source
+	streamMatchedViaTranslation telemetryComponent.Counter
+	streamDeferredClosed        telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -60,6 +73,14 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "tracked_netns", nil, "Number of network namespaces mapped to containers"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "owner_containers", nil, "Number of tracked containers running an allowlisted owner image; zero means nothing can be reattributed"),
 	telemetryimpl.GetCompatComponent().NewGauge(netnsAttributionModuleName, "pending_netns_reads", nil, "Running containers whose network namespace couldn't be read yet"),
+
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched", nil, "Outbound tunnel streams whose forwarded address names exactly one container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_ambiguous", nil, "Outbound tunnel streams whose forwarded address names connections of several containers"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_no_candidate", nil, "Outbound tunnel streams whose forwarded address names no container's connection"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_unknown_container", nil, "Outbound tunnel streams left empty because their forwarded address only named connections of containers not known yet"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_lifetime_excluded", nil, "Outbound tunnel streams for which a connection with their forwarded address was ruled out because it wasn't open when the stream opened"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched_via_translation", nil, "Outbound tunnel streams in stream_matched whose forwarded address was found as a connection's NAT-remapped source rather than its socket's source"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_deferred_closed", nil, "Outbound tunnel streams that closed in their first cycles with no candidate, held back one cycle to be decided against the next cycle's connections"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket
@@ -82,6 +103,17 @@ type netnsContainerResolver struct {
 	byNetNS    map[uint32]map[*intern.Value]netnsMember
 	// pending holds running containers whose namespace read failed, retried every netnsRetryInterval
 	pending map[*intern.Value]*workloadmeta.Container
+	// removed holds containers that stopped or were deleted within removedContainerMemory, with their removal time
+	removed map[*intern.Value]time.Time
+
+	// streamMtx guards streamDecisions: attributeStreams' decision for each open stream, made in the cycle the
+	// stream first appears and reused until it closes
+	streamMtx       sync.Mutex
+	streamDecisions map[streamKey]*streamDecision
+	// untrackedNetNS caches the namespace of an untracked container's process, also guarded by streamMtx
+	untrackedNetNS map[*intern.Value]untrackedNetNS
+	// deferredStreams are closed streams held back from the last call, also guarded by streamMtx
+	deferredStreams []network.ProxyTunnel
 }
 
 type trackedContainer struct {
@@ -227,6 +259,7 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	type update struct {
 		id        *intern.Value
 		container *workloadmeta.Container
+		unset     bool
 		running   bool
 		read      bool
 		netns     uint32
@@ -243,6 +276,7 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 		u := update{
 			id:        intern.GetByString(container.ID),
 			container: container,
+			unset:     event.Type == workloadmeta.EventTypeUnset,
 			running:   event.Type == workloadmeta.EventTypeSet && container.State.Running && container.PID > 0,
 		}
 		if u.running {
@@ -277,11 +311,20 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	r.mtx.Lock()
 	defer r.mtx.Unlock()
 	for _, u := range updates {
+		_, wasTracked := r.containers[u.id]
+		_, wasPending := r.pending[u.id]
 		r.removeLocked(u.id)
 		delete(r.pending, u.id)
 		if !u.running {
+			if u.unset || ((wasTracked || wasPending) && stopped(u.container)) {
+				if r.removed == nil {
+					r.removed = make(map[*intern.Value]time.Time)
+				}
+				r.removed[u.id] = r.now()
+			}
 			continue
 		}
+		delete(r.removed, u.id)
 		if u.readErr {
 			r.pending[u.id] = u.container
 			continue
@@ -300,6 +343,12 @@ func (r *netnsContainerResolver) process(events []workloadmeta.Event) {
 	netnsAttributionTelemetry.trackedNetNS.Set(float64(len(r.byNetNS)))
 	netnsAttributionTelemetry.owners.Set(float64(owners))
 	netnsAttributionTelemetry.pendingReads.Set(float64(len(r.pending)))
+}
+
+// stopped reports whether a container that isn't running has stopped, rather than not having started yet: a created
+// container (containerd sends it before the task starts) and a running one whose PID isn't known yet haven't.
+func stopped(container *workloadmeta.Container) bool {
+	return !container.State.Running && container.State.Status != workloadmeta.ContainerStatusCreated
 }
 
 func (r *netnsContainerResolver) addLocked(id *intern.Value, container *workloadmeta.Container, netns uint32) {
@@ -359,6 +408,11 @@ func (r *netnsContainerResolver) purgeRemoved() {
 }
 
 func (r *netnsContainerResolver) purgeRemovedLocked(now time.Time) {
+	for id, at := range r.removed {
+		if now.Sub(at) > removedContainerMemory {
+			delete(r.removed, id)
+		}
+	}
 	for netns, members := range r.byNetNS {
 		for id, m := range members {
 			if m.expired(now) {
