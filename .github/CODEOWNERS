@@ -345,7 +345,7 @@
 /cmd/agent/dist/conf.d/postgres.d/                     @DataDog/database-monitoring
 /cmd/agent/dist/conf.d/powershell.d/                   @DataDog/windows-products
 /cmd/agent/dist/conf.d/process_agent.yaml.default     @DataDog/container-experiences
-/cmd/agent/dist/conf.d/sbom.d/                         @DataDog/agent-security @DataDog/container-integrations
+/cmd/agent/dist/conf.d/sbom.d/                         @DataDog/agent-security
 /cmd/agent/dist/conf.d/snmp.d/                         @DataDog/network-device-monitoring-core
 /cmd/agent/dist/conf.d/systemd.d/                      @DataDog/agent-integrations
 /cmd/agent/dist/conf.d/tcp_queue_length.d/             @DataDog/container-integrations
@@ -780,7 +780,7 @@
 /pkg/collector/corechecks/net/                                        @DataDog/agent-runtimes
 /pkg/collector/corechecks/net/wlan/                                   @DataDog/windows-products
 /pkg/collector/corechecks/oracle                                      @DataDog/database-monitoring
-/pkg/collector/corechecks/sbom/                                       @DataDog/agent-security @DataDog/container-integrations
+/pkg/collector/corechecks/sbom/                                       @DataDog/agent-security
 /pkg/collector/corechecks/snmp/                                       @DataDog/network-device-monitoring-core
 /pkg/collector/corechecks/system/                                     @DataDog/agent-runtimes
 /pkg/collector/corechecks/system/**/*_windows*.go                     @DataDog/agent-runtimes @DataDog/windows-products
@@ -823,7 +823,7 @@
 /pkg/config/schema/yaml/process_config.yaml                           @DataDog/container-experiences @DataDog/fleet-automation
 /pkg/config/schema/yaml/remote_configuration.yaml                     @DataDog/remote-config @DataDog/fleet-automation
 /pkg/config/schema/yaml/runtime_security_config.yaml                  @DataDog/agent-security @DataDog/fleet-automation
-/pkg/config/schema/yaml/sbom.yaml                                     @DataDog/agent-security @DataDog/container-integrations @DataDog/fleet-automation
+/pkg/config/schema/yaml/sbom.yaml                                     @DataDog/agent-security @DataDog/fleet-automation
 /pkg/config/schema/yaml/snmp_listener.yaml                            @DataDog/network-device-monitoring-core @DataDog/fleet-automation
 /pkg/config/schema/yaml/system-probe_schema.yaml                      @DataDog/ebpf-platform @DataDog/agent-security @DataDog/fleet-automation
 /pkg/config/schema/yaml/system-probe-cws.yaml                         @DataDog/agent-security @DataDog/fleet-automation
@@ -934,7 +934,7 @@
 /pkg/util/tags/                                                       @DataDog/container-platform
 /pkg/util/telemetry/                                                  @DataDog/fleet-remediation
 /pkg/util/tmplvar/                                                    @DataDog/container-platform
-/pkg/util/trivy/                                                      @DataDog/agent-security @DataDog/container-integrations
+/pkg/util/trivy/                                                      @DataDog/agent-security
 /pkg/util/trivy/pins/                                                 @DataDog/agent-security
 /pkg/util/trivy/pins/trivy_pins.txt                                   # do not notify anyone
 /pkg/util/uuid/                                                       @DataDog/agent-runtimes
@@ -1048,7 +1048,7 @@
 /comp/core/workloadmeta/collectors/util/kube_object_entity*.go        @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/collectors                                          @DataDog/container-platform @DataDog/container-integrations
 /comp/core/tagger/types/entity_id.go                                  @DataDog/container-platform @DataDog/agent-data-plane
-/pkg/sbom/                                                            @DataDog/agent-security @DataDog/container-integrations
+/pkg/sbom/                                                            @DataDog/agent-security
 /pkg/networkpath/                                                     @DataDog/network-path
 /pkg/networkpath/traceroute/                                          @DataDog/windows-products @DataDog/network-path
 /pkg/collector/corechecks/networkpath/                                @DataDog/network-path
