@@ -658,6 +658,12 @@ fn stop_interrupted() -> anyhow::Error {
 /// the entry (or a symlink's target) can leave it briefly missing, and an invalid entry would stop
 /// a running process. A confirmed dangling link is still an invalid entry. A check that fails or
 /// times out propagates its error so the reload is refused with the real cause.
+///
+/// The checks are not one atomic snapshot: the read's `stat`, then this `lstat`, then this `stat`.
+/// Under that order, a single non-atomic save (unlink then recreate of the link or its target)
+/// completing between the calls is refused, not misread as a dangling link. A dangling link that
+/// is unlinked after the `lstat` is still classified as dangling (an invalid entry), because it was
+/// dangling at the read and at the `lstat`. Closing that window would need locking.
 fn entry_vanished(err: &anyhow::Error, path: &Path) -> Result<bool> {
     let not_found = crate::stop::io_kinds(err).any(|k| k == ErrorKind::NotFound);
     if !not_found {
