@@ -49,7 +49,7 @@ func (c *checkImpl) readDCVInventory(s sender.Sender) *dcvEnrichment {
 		return nil
 	}
 
-	enrichment := &dcvEnrichment{collectedAt: now, observed: make(map[string]bool)}
+	enrichment := &dcvEnrichment{collectedAt: inventory.CollectedAt, observed: make(map[string]bool)}
 	if len(provider.Sessions) == 1 {
 		enrichment.session = &provider.Sessions[0]
 		enrichment.connections = make(map[string]model.DesktopConnection, len(enrichment.session.Connections))
@@ -63,16 +63,17 @@ func (c *checkImpl) readDCVInventory(s sender.Sender) *dcvEnrichment {
 
 func (c *checkImpl) dcvMetricTags(counter registeredCounter, instance string, inventory *dcvEnrichment) []string {
 	object := counter.object.object
-	tags := c.tagsForInstance(object, instance)
-	if inventory == nil {
-		return tags
-	}
-	if object == "DCV Server Connections" {
+	if inventory != nil && object == "DCV Server Connections" {
 		inventory.observeConnection(instance)
 	}
-	// The Agent computes counter deltas per tag set. Keep these tags
-	// stable even when inventory or connection metadata changes.
-	if counter.def.kind == monotonicCountMetric {
+	// The Agent computes counter deltas per tag set. On opted-in hosts,
+	// keep ambiguous PDH names intact even when inventory is unavailable.
+	if c.inventoryClient != nil && counter.def.kind == monotonicCountMetric &&
+		(object == "DCV Server Channels" || object == "DCV Server Imaging") && !strings.EqualFold(instance, "_Total") {
+		return deduplicate(append(c.baseTags(), "dcv_instance:"+instance))
+	}
+	tags := c.tagsForInstance(object, instance)
+	if inventory == nil || counter.def.kind == monotonicCountMetric {
 		return tags
 	}
 	return c.enrichedDCVTags(object, instance, tags, inventory)

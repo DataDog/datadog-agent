@@ -55,11 +55,17 @@ func TestVDIInventoryReportsWTSFailure(t *testing.T) {
 	require.Empty(t, result.Providers[model.ProviderAzureVirtualDesktop].Sessions)
 }
 
-type countingDCVRunner struct{ calls int }
+type countingDCVRunner struct {
+	calls         int
+	sessionOutput []byte
+}
 
-func (r *countingDCVRunner) Run(context.Context, ...string) ([]byte, error) {
+func (r *countingDCVRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 	r.calls++
-	return nil, nil
+	if args[0] == "list-sessions" {
+		return r.sessionOutput, nil
+	}
+	return []byte(`[]`), nil
 }
 
 func TestVDIDCVEndpointRequiresOptIn(t *testing.T) {
@@ -104,5 +110,33 @@ func TestVDIDCVEndpointIsSeparateAndSharesRecentInventory(t *testing.T) {
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/vdi"+model.DCVInventoryEndpoint, nil))
 	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, 2, runner.calls)
+}
+
+func TestVDIDCVSharedInventoryRejectsChangedConsoleLogon(t *testing.T) {
+	now := time.Date(2026, time.December, 17, 12, 0, 0, 0, time.UTC)
+	logon := now.Add(-time.Minute)
+	m := newVDIModule(func() ([]model.WindowsSession, error) {
+		collectedLogon := logon
+		return []model.WindowsSession{
+			{WindowsSessionID: 2, Name: "Console", Protocol: "console", User: "test-user", LogonAt: &collectedLogon},
+		}, nil
+	})
+	runner := &countingDCVRunner{sessionOutput: []byte("Session: 'console:1' (owner:SYSTEM type:console)\n")}
+	m.dcv = runner
+	m.now = func() time.Time { return now }
+
+	ctx := context.Background()
+	inventory, err := m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	require.Equal(t, model.StatusOK, inventory.Providers[model.ProviderAWSWorkSpaces].Status)
+	require.Equal(t, 2, runner.calls)
+
+	logon = logon.Add(time.Second)
+	inventory, err = m.getDCVInventory(ctx)
+	require.NoError(t, err)
+	provider := inventory.Providers[model.ProviderAWSWorkSpaces]
+	require.Equal(t, model.StatusPartial, provider.Status)
+	require.Empty(t, provider.Sessions)
 	require.Equal(t, 2, runner.calls)
 }

@@ -100,3 +100,18 @@ func TestDCVCounterTagsStayStableAcrossInventoryFailure(t *testing.T) {
 	require.Equal(t, check.dcvMetricTags(counter, "console:1:7", nil), check.dcvMetricTags(counter, "console:1:7", enrichment))
 	require.Equal(t, map[string]bool{"console:1:7": true}, enrichment.observed)
 }
+
+func TestDCVAmbiguousCounterInstanceTagsStayStable(t *testing.T) {
+	check := testCheck()
+	check.inventoryClient = &systemProbeInventoryClient{}
+	enrichment := &dcvEnrichment{session: &model.Session{ID: "console:1"}}
+	for object, instance := range map[string]string{
+		"DCV Server Imaging":  "console:1:nvenc",
+		"DCV Server Channels": "console:1:7:client:8:video",
+	} {
+		counter := registeredCounter{object: objectDefinition{object: object}, def: counterDefinition{kind: monotonicCountMetric}}
+		tags := check.dcvMetricTags(counter, instance, nil)
+		require.Equal(t, tags, check.dcvMetricTags(counter, instance, enrichment))
+		require.ElementsMatch(t, append(check.baseTags(), "dcv_instance:"+instance), tags)
+	}
+}

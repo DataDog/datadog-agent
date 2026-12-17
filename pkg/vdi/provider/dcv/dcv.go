@@ -93,13 +93,26 @@ func Collect(ctx context.Context, runner Runner, readWindows func() vdimodel.Win
 		session.WindowsSessionID = &after.WindowsSessionID
 		session.State = after.State
 		session.LogonAt = after.LogonAt
-		session.User = after.User
-		if after.Domain != "" {
-			session.User = after.Domain + `\` + after.User
-		}
+		session.User = consoleUser(after)
 	}
 	result.Sessions = []vdimodel.Session{session}
 	return result
+}
+
+// MatchesWindowsConsole checks whether a collected DCV session still belongs
+// to the same Windows console logon.
+func MatchesWindowsConsole(session vdimodel.Session, inventory vdimodel.WindowsInventory) bool {
+	console := consoleSession(inventory)
+	return console != nil && session.WindowsSessionID != nil && session.LogonAt != nil &&
+		*session.WindowsSessionID == console.WindowsSessionID && session.LogonAt.Equal(*console.LogonAt) &&
+		session.User == consoleUser(console)
+}
+
+func consoleUser(console *vdimodel.WindowsSession) string {
+	if console.Domain != "" {
+		return console.Domain + `\` + console.User
+	}
+	return console.User
 }
 
 func consoleSession(inventory vdimodel.WindowsInventory) *vdimodel.WindowsSession {

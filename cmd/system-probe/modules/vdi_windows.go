@@ -37,12 +37,13 @@ var VDI = &module.Factory{
 }
 
 type vdiModule struct {
-	windowsFn  func() ([]vdimodel.WindowsSession, error)
-	now        func() time.Time
-	dcv        dcv.Runner
-	dcvMu      sync.Mutex
-	dcvPending chan struct{}
-	dcvCached  vdimodel.InventoryResponse
+	windowsFn    func() ([]vdimodel.WindowsSession, error)
+	now          func() time.Time
+	dcv          dcv.Runner
+	dcvMu        sync.Mutex
+	dcvPending   chan struct{}
+	dcvCached    vdimodel.InventoryResponse
+	dcvRefreshAt time.Time
 }
 
 func newVDIModule(windowsFn func() ([]vdimodel.WindowsSession, error)) *vdiModule {
@@ -81,14 +82,18 @@ func (m *vdiModule) getDCVInventory(ctx context.Context) (vdimodel.InventoryResp
 		case <-pending:
 		}
 		m.dcvMu.Lock()
-		defer m.dcvMu.Unlock()
-		return m.dcvCached, nil
+		cached := m.dcvCached
+		m.dcvMu.Unlock()
+		return m.revalidateDCVInventory(cached), nil
 	}
-	if m.now().Before(m.dcvCached.CollectedAt.Add(10 * time.Second)) {
-		defer m.dcvMu.Unlock()
-		return m.dcvCached, nil
+	now := m.now()
+	if now.Before(m.dcvRefreshAt) {
+		cached := m.dcvCached
+		m.dcvMu.Unlock()
+		return m.revalidateDCVInventory(cached), nil
 	}
 	m.dcvPending = make(chan struct{})
+	m.dcvRefreshAt = now.Add(10 * time.Second)
 	m.dcvMu.Unlock()
 
 	// Collection enforces its own command deadline. A client disconnect must
@@ -103,11 +108,26 @@ func (m *vdiModule) getDCVInventory(ctx context.Context) (vdimodel.InventoryResp
 	return response, nil
 }
 
+func (m *vdiModule) revalidateDCVInventory(cached vdimodel.InventoryResponse) vdimodel.InventoryResponse {
+	provider := cached.Providers[vdimodel.ProviderAWSWorkSpaces]
+	if provider.Status != vdimodel.StatusOK || len(provider.Sessions) == 0 ||
+		dcv.MatchesWindowsConsole(provider.Sessions[0], m.readWindows()) {
+		return cached
+	}
+	return vdimodel.InventoryResponse{
+		CollectedAt: cached.CollectedAt,
+		Providers: map[string]vdimodel.ProviderInventory{
+			vdimodel.ProviderAWSWorkSpaces: {
+				SourceStatus: vdimodel.SourceStatus{Status: vdimodel.StatusPartial, Error: "Windows console identity changed since DCV collection"},
+			},
+		},
+	}
+}
+
 func (m *vdiModule) dcvInventory(ctx context.Context) vdimodel.InventoryResponse {
-	collectedAt := m.now().UTC()
 	provider := dcv.Collect(ctx, m.dcv, m.readWindows)
 	return vdimodel.InventoryResponse{
-		CollectedAt: collectedAt,
+		CollectedAt: m.now().UTC(),
 		Providers:   map[string]vdimodel.ProviderInventory{vdimodel.ProviderAWSWorkSpaces: provider},
 	}
 }
