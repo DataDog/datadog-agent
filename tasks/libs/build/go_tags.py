@@ -174,7 +174,9 @@ def agent_graph(nodes: dict[str, dict]) -> dict[str, dict]:
         package = label.lstrip("@").removeprefix("//").partition(":")[0]
         return _is_main_repo(label) and package != _FIXTURE_PACKAGE and not package.startswith(_FIXTURE_PACKAGE + "/")
 
-    pending = [label for label in nodes if is_agent_rule(label)]
+    pending = [
+        label for label, node in nodes.items() if is_agent_rule(label) and re.search(GO_RULE_KINDS, node["kind"])
+    ]
     reachable = {}
     while pending:
         label = pending.pop()
