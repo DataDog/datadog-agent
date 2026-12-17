@@ -144,6 +144,7 @@ use_repo(
     "com_github_datadog_go_tuf",
     "com_github_datadog_gohai",
     "com_github_datadog_jsonapi",
+    "com_github_datadog_libdd_rc_ffi_hosts_go",
     "com_github_datadog_sketches_go",
     "com_github_datadog_watermarkpodautoscaler_apis",
     "com_github_datadog_zstd",
@@ -570,6 +571,14 @@ go_deps.module_override(
     patch_strip = 1,
     patches = ["//bazel/rules/go_systemd:sdjournal-cdeps.patch"],
     path = "github.com/coreos/go-systemd/v22",
+)
+
+# libdd-rc's Go module links its native client library (header and Rust static
+# archive), which Bazel builds from the rc-x509-ffi crate (deps/libdd_rc).
+go_deps.module_override(
+    patch_strip = 1,
+    patches = ["//deps/libdd_rc:libddrcffi-cdeps.patch"],
+    path = "github.com/DataDog/libdd-rc/ffi-hosts/go",
 )
 
 # godror vendors the ODPI-C library (odpi/include, odpi/src, odpi/embed) as

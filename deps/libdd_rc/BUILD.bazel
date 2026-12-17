@@ -1,0 +1,66 @@
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
+load("@rules_rust//rust:defs.bzl", "rust_static_library")
+
+# rc-x509-proto's build script imports protobuf's well-known types (e.g.
+# google/protobuf/timestamp.proto). prost-build passes PROTOC_INCLUDE to protoc
+# as an include directory, so collect those files into one, laid out as
+# google/protobuf/*.proto.
+copy_to_directory(
+    name = "protobuf_include",
+    srcs = ["@protobuf//:well_known_type_protos"],
+    include_external_repositories = ["protobuf*"],
+    root_paths = ["src"],
+    visibility = ["//visibility:public"],
+)
+
+# rc-x509-ffi from crates.io, as the static library the Go client links. AWS-LC
+# is built into it.
+rust_static_library(
+    name = "rc_x509_ffi",
+    srcs = ["rc_x509_ffi.rs"],
+    crate_name = "rc_x509_ffi_static",
+    edition = "2024",
+    visibility = ["//visibility:public"],
+    deps = ["@crates//:rc-x509-ffi"],
+)
+
+# The static library that `dda inv agent.build` stages for the Go build, built
+# for the host. The libdd-rc Go module ships the matching header.
+pkg_files(
+    name = "rc_x509_ffi_library_file",
+    srcs = [":rc_x509_ffi"],
+    prefix = "lib",
+    # Installed as librc_x509_ffi.a, which the Go client links by that name.
+    renames = {":rc_x509_ffi": "librc_x509_ffi.a"},
+)
+
+pkg_install(
+    name = "install_rc_x509_ffi_build_files",
+    srcs = [":rc_x509_ffi_library_file"],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "rc_x509_ffi_cc",
+    # On Windows the Rust library needs MinGW's libgcc unwinder, which needs
+    # winpthread, and both would otherwise link as DLLs the Agent doesn't ship.
+    # Link just those statically, as rustc does for a static windows-gnu
+    # binary (-lgcc_eh -l:libpthread.a). They must follow the library, which
+    # linkopts do, so the driver's own -lpthread then has nothing left to
+    # import. -static-libgcc stops g++, which links for this toolchain, from
+    # using the libgcc DLL. Keep tasks/libs/common/utils.py's get_build_flags in
+    # sync.
+    linkopts = select({
+        "@platforms//os:windows": [
+            "-static-libgcc",
+            "-lgcc_eh",
+            "-l:libpthread.a",
+        ],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [":rc_x509_ffi"],
+)
