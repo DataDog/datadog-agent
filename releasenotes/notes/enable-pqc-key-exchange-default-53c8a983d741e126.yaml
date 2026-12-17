@@ -1,11 +1,11 @@
 ---
 upgrade:
   - |
-    The Agent uses hybrid post-quantum TLS key exchange (ML-KEM) by default.
-    The larger TLS ClientHello can span several TCP segments, and some
-    firewalls and intrusion prevention systems block it when a drop or
-    reject rule applies to the first segment before the complete
-    ClientHello is received. On affected networks, the Agent cannot connect
+    The Agent uses hybrid post-quantum TLS key exchange (ML-KEM) by default,
+    except in the Windows FIPS flavor. The larger TLS ClientHello can span
+    several TCP segments, and some firewalls and intrusion prevention
+    systems block it when a drop or reject rule applies to the first segment
+    before the complete ClientHello is received. On affected networks, the Agent cannot connect
     to Datadog. To check whether your network is affected, how to fix it,
     and how to disable post-quantum key exchange with
     ``GODEBUG=tlsmlkem=0``, see
@@ -14,6 +14,8 @@ security:
   - |
     The Agent uses hybrid post-quantum key exchange by default for its TLS
     connections, which protects the data it sends against later decryption
-    by a quantum computer. The FIPS flavors use the NIST-curve hybrids
+    by a quantum computer. The Linux FIPS flavor uses the NIST-curve hybrids
     (SecP384r1MLKEM1024 and SecP256r1MLKEM768), which the OpenSSL FIPS
-    provider computes. The other flavors use X25519MLKEM768.
+    provider computes. The Windows FIPS flavor keeps post-quantum key
+    exchange disabled, because no FIPS-validated Windows cryptographic
+    module includes ML-KEM yet. The other flavors use X25519MLKEM768.

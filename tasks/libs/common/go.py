@@ -77,21 +77,27 @@ def download_go_dependencies(
                 future.result()  # Raises if module failed
 
 
-# FIPS flavors disable X25519 and X25519MLKEM768 (Microsoft Go's ms_tlsx25519 setting): Go computes the X25519 half of
-# X25519MLKEM768 outside the OpenSSL FIPS provider, which only allows X25519 inside its own hybrid. They offer the
-# NIST-curve hybrids (SecP384r1MLKEM1024, SecP256r1MLKEM768) and P-curves instead, which the FIPS provider computes.
-# Keep in sync with _FIPS_X_DEFS in bazel/rules/go/go_binary.bzl.
-FIPS_GODEBUG_DEFAULT = "ms_tlsx25519=0"
+# Linux FIPS flavors disable X25519 and X25519MLKEM768 (Microsoft Go's ms_tlsx25519 setting): Go computes the X25519
+# half of X25519MLKEM768 outside the OpenSSL FIPS provider, which only allows X25519 inside its own hybrid. They offer
+# the NIST-curve hybrids (SecP384r1MLKEM1024, SecP256r1MLKEM768) and P-curves instead, which the FIPS provider computes.
+# Keep in sync with _LINUX_FIPS_X_DEFS in bazel/rules/go/go_binary.bzl.
+LINUX_FIPS_GODEBUG_DEFAULT = "ms_tlsx25519=0"
+
+# Windows FIPS flavors keep post-quantum key exchange disabled. Their FIPS module is CNG, and no FIPS-validated CNG
+# release includes ML-KEM yet. On Windows versions whose CNG lacks ML-KEM, Microsoft Go still offers the hybrids and
+# computes ML-KEM itself. Keep in sync with _WINDOWS_FIPS_X_DEFS in bazel/rules/go/go_binary.bzl.
+WINDOWS_FIPS_GODEBUG_DEFAULT = "tlsmlkem=0"
 
 
-def _with_fips_godebug_default(ldflags: str) -> str:
+def _with_fips_godebug_default(ldflags: str, target_os: str) -> str:
     """
-    Set the default GODEBUG of a FIPS binary.
+    Set the default GODEBUG of a FIPS binary for ``target_os``.
 
     The last ``-X`` for a symbol wins, and `go build` puts the user's ``-ldflags`` after the ``-X`` it adds itself for
     go.work's ``godebug`` directives.
     """
-    flag = f"-X runtime.godebugDefault={FIPS_GODEBUG_DEFAULT}"
+    godebug = WINDOWS_FIPS_GODEBUG_DEFAULT if target_os == "windows" else LINUX_FIPS_GODEBUG_DEFAULT
+    flag = f"-X runtime.godebugDefault={godebug}"
     return f"{ldflags} {flag}" if ldflags else flag
 
 
@@ -205,9 +211,9 @@ def go_build(
         ldflags = _with_msgo_embedded_lib_rpath(ldflags or "", install_path)
 
     if fips_backend == FipsBackend.msgo:
-        # ms_tlsx25519 is a Microsoft Go setting. BoringCrypto builds import crypto/tls/fipsonly (pkg/fips), which
-        # already restricts TLS key exchange to P-256, P-384 and P-521.
-        ldflags = _with_fips_godebug_default(ldflags or "")
+        # These are Microsoft Go defaults. BoringCrypto builds import crypto/tls/fipsonly (pkg/fips), which already
+        # restricts TLS key exchange to P-256, P-384 and P-521.
+        ldflags = _with_fips_godebug_default(ldflags or "", target_os)
 
     args = ["build"]
     if coverage:

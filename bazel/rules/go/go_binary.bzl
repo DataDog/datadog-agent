@@ -40,11 +40,16 @@ _REPO = "github.com/DataDog/datadog-agent"
 _VERSION_PKG = _REPO + "/pkg/version"
 _DEFAULTPATHS_PKG = _REPO + "/pkg/util/defaultpaths"
 
-# FIPS flavors disable X25519 and X25519MLKEM768 (Microsoft Go's ms_tlsx25519 setting): Go computes the X25519 half
-# of X25519MLKEM768 outside the OpenSSL FIPS provider, which only allows X25519 inside its own hybrid. They offer the
-# NIST-curve hybrids (SecP384r1MLKEM1024, SecP256r1MLKEM768) and P-curves instead, which the FIPS provider computes.
-# Keep in sync with FIPS_GODEBUG_DEFAULT in tasks/libs/common/go.py.
-_FIPS_X_DEFS = {"runtime.godebugDefault": "ms_tlsx25519=0"}
+# Linux FIPS flavors disable X25519 and X25519MLKEM768 (Microsoft Go's ms_tlsx25519 setting): Go computes the X25519
+# half of X25519MLKEM768 outside the OpenSSL FIPS provider, which only allows X25519 inside its own hybrid. They offer
+# the NIST-curve hybrids (SecP384r1MLKEM1024, SecP256r1MLKEM768) and P-curves instead, which the FIPS provider computes.
+# Keep in sync with LINUX_FIPS_GODEBUG_DEFAULT in tasks/libs/common/go.py.
+_LINUX_FIPS_X_DEFS = {"runtime.godebugDefault": "ms_tlsx25519=0"}
+
+# Windows FIPS flavors keep post-quantum key exchange disabled. Their FIPS module is CNG, and no FIPS-validated CNG
+# release includes ML-KEM yet. On Windows versions whose CNG lacks ML-KEM, Microsoft Go still offers the hybrids and
+# computes ML-KEM itself. Keep in sync with WINDOWS_FIPS_GODEBUG_DEFAULT in tasks/libs/common/go.py.
+_WINDOWS_FIPS_X_DEFS = {"runtime.godebugDefault": "tlsmlkem=0"}
 
 def dd_agent_go_binary(
         name,
@@ -138,8 +143,8 @@ def dd_agent_go_binary(
             "//bazel/rules/variables",
         ],
         x_defs = select({
-            "//packages/agent:linux_fips": linux_x_defs | _FIPS_X_DEFS,
-            "//packages/agent:windows_x86_64_fips": all_x_defs | _FIPS_X_DEFS,
+            "//packages/agent:linux_fips": linux_x_defs | _LINUX_FIPS_X_DEFS,
+            "//packages/agent:windows_x86_64_fips": all_x_defs | _WINDOWS_FIPS_X_DEFS,
             "@platforms//os:linux": linux_x_defs,
             "//conditions:default": all_x_defs,
         }),

@@ -118,7 +118,7 @@ class TestGoBuild(unittest.TestCase):
             "-C",
             os.getcwd(),
             "build",
-            "-ldflags=-X runtime.godebugDefault=ms_tlsx25519=0",
+            "-ldflags=-X runtime.godebugDefault=tlsmlkem=0",
             "-trimpath",
             "main.go",
             capture_stderr=False,
@@ -236,13 +236,16 @@ class TestWithPDBExtldflag(unittest.TestCase):
 
 class TestWithFipsGodebugDefault(unittest.TestCase):
     def test_no_existing_ldflags(self):
-        self.assertEqual(_with_fips_godebug_default(""), "-X runtime.godebugDefault=ms_tlsx25519=0")
+        self.assertEqual(_with_fips_godebug_default("", "linux"), "-X runtime.godebugDefault=ms_tlsx25519=0")
 
     def test_appended_last(self):
         self.assertEqual(
-            _with_fips_godebug_default("-X main.foo=bar -r /lib"),
+            _with_fips_godebug_default("-X main.foo=bar -r /lib", "linux"),
             "-X main.foo=bar -r /lib -X runtime.godebugDefault=ms_tlsx25519=0",
         )
+
+    def test_windows_keeps_mlkem_disabled(self):
+        self.assertEqual(_with_fips_godebug_default("", "windows"), "-X runtime.godebugDefault=tlsmlkem=0")
 
 
 class TestWithMsgoEmbeddedLibRpath(unittest.TestCase):
