@@ -27,8 +27,9 @@ import (
 
 const (
 	oauth2RefreshTimeout = 15 * time.Second
-	// maxOAuth2TokenResponseBytes caps the token endpoint body the runner reads.
-	maxOAuth2TokenResponseBytes = 64 * 1024
+	// maxOAuth2TokenResponseBytes caps the token endpoint body the runner reads. It
+	// leaves room for JSON escaping and HPKE overhead under maxSealedOAuth2TokensBytes.
+	maxOAuth2TokenResponseBytes = 11 * 1024
 	// maxSealedOAuth2TokensBytes is the largest sealed response Datadog accepts.
 	maxSealedOAuth2TokensBytes = 16 * 1024
 
@@ -54,7 +55,8 @@ var oauth2Refreshes singleflight.Group
 // access token. The token endpoint response is sealed for Datadog as soon as it
 // is read, whatever its status, so a rotated refresh token reaches Datadog.
 func (h *Handler) refreshOAuth2AccessToken(ctx context.Context, task *types.Task, refresh *privateconnection.OAuth2Refresh) (string, error) {
-	if !task.CanReturnOAuth2Tokens() || !time.Now().Before(refresh.NotAfter) {
+	// A refresh still running after not_after could spend a refresh token another task now holds.
+	if !task.CanReturnOAuth2Tokens() || !time.Now().Add(oauth2RefreshTimeout).Before(refresh.NotAfter) {
 		return "", errOAuth2RefreshSkipped
 	}
 	token, err, _ := oauth2Refreshes.Do(task.Data.ID, func() (interface{}, error) {
@@ -137,7 +139,8 @@ func (h *Handler) doOAuth2Refresh(ctx context.Context, task *types.Task, refresh
 	task.SetSealedOAuth2Tokens(sealed)
 
 	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+	// Datadog stores only a 200 response, so any other status must not be used either.
+	case resp.StatusCode == http.StatusOK:
 		return parseOAuth2AccessToken(body, refresh.AccessTokenField)
 	case resp.StatusCode >= 500:
 		return "", errOAuth2RefreshUnavailable
