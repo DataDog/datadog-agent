@@ -856,7 +856,7 @@ profiles:
     start_after: 30
     iterations: 0
     period: 43200 # 12 hours
-# Settings of the remote Agents (trace-agent, process-agent, security-agent, system-probe, private action runner, otel-agent) that config
+# Settings of the remote Agents (trace-agent, process-agent, security-agent, system-probe, private action runner, otel-agent, host profiler) that config
 # streaming ignores or would change, see comp/core/configstreamconsumer. Forwarded by each remote Agent
 # with its `emitter`. `setting` is a config key and `local_source` where the remote Agent's value comes from: no
 # tag carries a value.
