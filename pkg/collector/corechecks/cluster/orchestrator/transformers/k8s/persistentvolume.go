@@ -83,7 +83,7 @@ func ExtractPersistentVolume(ctx processors.ProcessorContext, pv *corev1.Persist
 		message.Spec.Capacity[corev1.ResourceStorage.String()] = st.Value()
 	}
 
-	message.Tags = append(message.Tags, PersistentVolumeTags(pv)...)
+	message.Tags = append(message.Tags, persistentVolumeTags(pv, message.Spec.PersistentVolumeType)...)
 
 	return message
 }
@@ -91,9 +91,15 @@ func ExtractPersistentVolume(ctx processors.ProcessorContext, pv *corev1.Persist
 // PersistentVolumeTags returns the tags that the content of the resource gives: its phase and type tags, unified
 // service tags and team tag.
 func PersistentVolumeTags(pv *corev1.PersistentVolume) []string {
+	return persistentVolumeTags(pv, persistentVolumeType(pv.Spec.PersistentVolumeSource))
+}
+
+// persistentVolumeTags returns the tags of PersistentVolumeTags from the volume type, which ExtractPersistentVolume has
+// already computed.
+func persistentVolumeTags(pv *corev1.PersistentVolume, volumeType string) []string {
 	tags := []string{
 		"pv_phase:" + strings.ToLower(string(pv.Status.Phase)),
-		"pv_type:" + strings.ToLower(persistentVolumeType(pv.Spec.PersistentVolumeSource)),
+		"pv_type:" + strings.ToLower(volumeType),
 	}
 	return append(tags, transformers.RetrieveResourceTags(pv.ObjectMeta.Labels, pv.ObjectMeta.Annotations)...)
 }
@@ -158,24 +164,25 @@ func persistentVolumeType(volume corev1.PersistentVolumeSource) string {
 
 func addVolumeSource(pvModel *model.PersistentVolume, volume corev1.PersistentVolumeSource) {
 	pvModel.Spec.PersistentVolumeType = persistentVolumeType(volume)
-	switch pvModel.Spec.PersistentVolumeType {
-	case "GCEPersistentDisk":
+	// A persistent volume has one source, so the order of the cases does not matter.
+	switch {
+	case volume.GCEPersistentDisk != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			GcePersistentDisk: extractGCEPersistentDiskVolumeSource(volume),
 		}
-	case "AWSElasticBlockStore":
+	case volume.AWSElasticBlockStore != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AwsElasticBlockStore: extractAWSElasticBlockStoreVolumeSource(volume),
 		}
-	case "AzureFile":
+	case volume.AzureFile != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AzureFile: extractAzureFilePersistentVolumeSource(volume),
 		}
-	case "AzureDisk":
+	case volume.AzureDisk != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			AzureDisk: extractAzureDiskVolumeSource(volume),
 		}
-	case "CSI":
+	case volume.CSI != nil:
 		pvModel.Spec.PersistentVolumeSource = &model.PersistentVolumeSource{
 			Csi: extractCSIVolumeSource(volume),
 		}

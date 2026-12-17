@@ -21,8 +21,11 @@ import (
 )
 
 // AppendObjectTags appends the tagger tags of a Kubernetes object of the collector of a context to its tags: the tags of
-// its entity, then the tags of the workload that it autoscales. It appends neither when the tagger fails.
+// its entity, then the tags of the workload that it autoscales. It appends neither without a tagger or when it fails.
 func AppendObjectTags(t tagger.Component, ctx ProcessorContext, obj metav1.Object, tags []string) []string {
+	if t == nil {
+		return tags
+	}
 	entity := taggercommon.BuildTaggerEntityID(wmutil.KubernetesObjectEntityID(ctx.GetCollectorGroup(), ctx.GetKind(),
 		ctx.GetCollectorName(), obj.GetNamespace(), obj.GetName(), string(obj.GetUID())))
 	taggerTags, err := t.Tag(entity, taggertypes.HighCardinality)

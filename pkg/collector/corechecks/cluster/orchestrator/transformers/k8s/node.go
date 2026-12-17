@@ -90,7 +90,7 @@ func ExtractNode(ctx processors.ProcessorContext, n *corev1.Node) *model.Node {
 		})
 	}
 
-	msg.Tags = append(msg.Tags, NodeTags(n)...)
+	msg.Tags = append(msg.Tags, nodeTags(n, msg.Status.Status, roles)...)
 
 	return msg
 }
@@ -98,8 +98,13 @@ func ExtractNode(ctx processors.ProcessorContext, n *corev1.Node) *model.Node {
 // NodeTags returns the tags that the content of the resource gives: its status and role tags, unified service tags and
 // team tag.
 func NodeTags(n *corev1.Node) []string {
-	tags := convertNodeStatusToTags(computeNodeStatus(n))
-	for _, role := range findNodeRoles(n.Labels) {
+	return nodeTags(n, computeNodeStatus(n), findNodeRoles(n.Labels))
+}
+
+// nodeTags returns the tags of NodeTags from the status and roles of a node, which ExtractNode has already computed.
+func nodeTags(n *corev1.Node, status string, roles []string) []string {
+	tags := convertNodeStatusToTags(status)
+	for _, role := range roles {
 		tags = append(tags, fmt.Sprintf("%s:%s", kubernetes.KubeNodeRoleTagName, strings.ToLower(role)))
 	}
 	return append(tags, transformers.RetrieveResourceTags(n.ObjectMeta.Labels, n.ObjectMeta.Annotations)...)
