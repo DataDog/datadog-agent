@@ -27,7 +27,7 @@ require (
 )
 
 require (
-	github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216171856-9a41697d2d3b // indirect
+	github.com/DataDog/agent-payload/v5 v5.0.218-0.20261217132957-7f3a8994aa58 // indirect
 	github.com/DataDog/datadog-agent/comp/api/api/def v0.72.0-rc.1 // indirect
 	github.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def v0.0.0-00010101000000-000000000000 // indirect
 	github.com/DataDog/datadog-agent/comp/core/delegatedauth v0.84.0-devel.0.20261028224924-1c255663adbd // indirect

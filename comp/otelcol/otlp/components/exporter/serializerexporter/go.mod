@@ -3,7 +3,7 @@ module github.com/DataDog/datadog-agent/comp/otelcol/otlp/components/exporter/se
 go 1.26.9
 
 require (
-	github.com/DataDog/agent-payload/v5 v5.0.218-0.20261216171856-9a41697d2d3b
+	github.com/DataDog/agent-payload/v5 v5.0.218-0.20261217132957-7f3a8994aa58
 	github.com/DataDog/datadog-agent/comp/core/config v0.84.0-devel.0.20261030015547-4fcf7d423463
 	github.com/DataDog/datadog-agent/comp/core/delegatedauth v0.84.0-devel.0.20261030015547-4fcf7d423463
 	github.com/DataDog/datadog-agent/comp/core/log/def v0.85.0
