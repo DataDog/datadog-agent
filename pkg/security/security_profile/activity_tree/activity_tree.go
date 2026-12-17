@@ -1485,57 +1485,11 @@ func (at *ActivityTree) finalizePatternsOnFile(fn *FileNode, minGroupSize int) {
 
 // forEachNodeBase calls fn on the NodeBase of every node of the tree that keeps image tag entries.
 func (at *ActivityTree) forEachNodeBase(fn func(b *NodeBase)) {
-	var walkFile func(fb *FileNode)
-	walkFile = func(fb *FileNode) {
-		fn(&fb.NodeBase)
-		for _, child := range fb.Children {
-			walkFile(child)
-		}
-	}
-
-	var walkProcess func(pn *ProcessNode)
-	walkProcess = func(pn *ProcessNode) {
-		fn(&pn.NodeBase)
-		for _, file := range pn.Files {
-			walkFile(file)
-		}
-		for _, dns := range pn.DNSNames {
-			for _, req := range dns.Requests {
-				fn(&req.NodeBase)
-			}
-		}
-		for _, imds := range pn.IMDSEvents {
-			fn(&imds.NodeBase)
-		}
-		for _, device := range pn.NetworkDevices {
-			for _, flow := range device.FlowNodes {
-				fn(&flow.NodeBase)
-			}
-		}
-		for _, sock := range pn.Sockets {
-			for _, bind := range sock.Bind {
-				fn(&bind.NodeBase)
-			}
-			for _, conn := range sock.Connect {
-				fn(&conn.NodeBase)
-			}
-		}
-		for _, scall := range pn.Syscalls {
-			fn(&scall.NodeBase)
-		}
-		for _, capability := range pn.Capabilities {
-			fn(&capability.NodeBase)
-		}
-		for _, child := range pn.Children {
-			walkProcess(child)
-		}
-	}
-
 	for _, pn := range at.ProcessNodes {
-		walkProcess(pn)
+		pn.eachNodeBase(fn)
 	}
 	if at.UnattributedActivity != nil {
-		walkProcess(at.UnattributedActivity)
+		at.UnattributedActivity.eachNodeBase(fn)
 	}
 	for _, mn := range at.Mounts {
 		fn(&mn.NodeBase)
