@@ -1,4 +1,5 @@
 using Datadog.CustomActions;
+using System.Collections.Generic;
 using WixToolset.Dtf.WindowsInstaller;
 
 namespace Datadog.AgentCustomActions
@@ -225,6 +226,40 @@ namespace Datadog.AgentCustomActions
         public static ActionResult WriteInstallInfo(Session session)
         {
             return Datadog.CustomActions.InstallInfoCustomActions.WriteInstallInfo(session);
+        }
+
+        [CustomAction]
+        public static ActionResult MarshalMsiOptions(Session session)
+        {
+            var values = new Dictionary<string, string>();
+            foreach (var name in MsiOptionCatalog.Names)
+            {
+                values[name] = session[name];
+            }
+
+            // Preserve the legacy MSI properties that are not part of the DD_ catalog.
+            foreach (var name in new[] { "APIKEY", "APIKEY_FROM_CONFIG", "SITE", "PROJECTLOCATION", "FLEET_INSTALL" })
+            {
+                values[name] = session[name];
+            }
+
+            foreach (var name in MsiOptionCatalog.Names)
+            {
+                if (!Datadog.CustomActions.InstallOciPackages.IsIgnoredMsiEnvironmentOption(name) ||
+                    !values.TryGetValue(name, out var value))
+                {
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(value))
+                {
+                    session.Log($"Ignoring {name} in the MSI-to-installer setup handoff; use the MSI UI option instead.");
+                }
+                values.Remove(name);
+            }
+
+            session["dd_msi_options"] = Datadog.CustomActions.InstallOciPackages.EncodeMsiOptions(values);
+            return ActionResult.Success;
         }
 
         [CustomAction]

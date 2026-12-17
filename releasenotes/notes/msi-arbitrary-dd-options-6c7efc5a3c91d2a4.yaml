@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    Windows Agent MSI installations now accept supported ``DD_`` setup options
+    as direct MSI properties. Secret values are protected from standard MSI
+    logs while the options are passed to setup.

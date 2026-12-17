@@ -70,6 +70,7 @@ dd_agent_go_test(
         "apm_inject_msi_install_test.go",
         "apm_inject_system_probe_config_test.go",
         "config_root_test.go",
+        "dd_options_msi_install_test.go",
         "ddot_install_test.go",
         "ddot_msi_install_test.go",
         "dotnet_install_no_iis_test.go",

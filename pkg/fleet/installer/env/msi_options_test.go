@@ -1,0 +1,59 @@
+// Unless explicitly stated otherwise all files in this repository are licensed
+// under the Apache License Version 2.0.
+// This product includes software developed at Datadog (https://www.datadoghq.com/).
+// Copyright 2016-present Datadog, Inc.
+
+package env
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestMSIOptionSecretsAreClassified(t *testing.T) {
+	options := AllMSIOptions()
+	for _, name := range []string{
+		envAPIKey, envAppKey, envAgentUserPassword, envRumClientToken,
+		envRegistryAuth, envRegistryUsername, envRegistryPassword,
+		envDDHTTPProxy, envDDHTTPSProxy,
+	} {
+		require.Contains(t, options, MSIOption{Name: name, Secret: true}, "%s must be marked secret", name)
+	}
+}
+
+func TestMSIParamsOptionsStaySeparateFromInstallerOptions(t *testing.T) {
+	msiParamsNames := make([]string, 0, len(MSIParamsOptions))
+	for _, option := range MSIParamsOptions {
+		msiParamsNames = append(msiParamsNames, option.Name)
+	}
+	slices.Sort(msiParamsNames)
+	require.Equal(t, []string{
+		envAgentUserKeepRights,
+		envAgentUserName,
+		envAgentUserPassword,
+		envApplicationDataDirectory,
+		envProjectLocation,
+	}, msiParamsNames)
+}
+
+func TestExpandMSIOptionsExpandsPackageAndImageFamilies(t *testing.T) {
+	options := ExpandMSIOptions(
+		[]string{"datadog-agent", "datadog-apm-library-java"},
+		[]string{"agent-package", "apm-library-java-package"},
+	)
+	for _, name := range []string{
+		"DD_INSTALLER_DEFAULT_PKG_INSTALL_DATADOG_AGENT",
+		"DD_INSTALLER_DEFAULT_PKG_INSTALL_DATADOG_APM_LIBRARY_JAVA",
+		"DD_INSTALLER_DEFAULT_PKG_VERSION_DATADOG_AGENT",
+		"DD_INSTALLER_REGISTRY_URL_AGENT_PACKAGE",
+		"DD_INSTALLER_REGISTRY_AUTH_AGENT_PACKAGE",
+		"DD_INSTALLER_REGISTRY_PASSWORD_AGENT_PACKAGE",
+	} {
+		require.True(t, slices.ContainsFunc(options, func(option MSIOption) bool { return option.Name == name }), "%s must be expanded from the package/image inventory", name)
+	}
+	require.False(t, slices.ContainsFunc(options, func(option MSIOption) bool { return option.Name == "DD_INSTALLER_REGISTRY_URL_DATADOG_AGENT" }), "registry override suffixes use OCI image aliases")
+	require.Contains(t, options, MSIOption{Name: "DD_INSTALLER_REGISTRY_PASSWORD_AGENT_PACKAGE", Secret: true})
+	require.False(t, slices.ContainsFunc(options, func(option MSIOption) bool { return option.Name == "DD_INSTALLER_DEFAULT_PKG_VERSION_AGENT_PACKAGE" }), "package version overrides use package names, not image aliases")
+}

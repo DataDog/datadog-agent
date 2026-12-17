@@ -61,6 +61,7 @@
   <ItemGroup>
     <Compile Include="AgentVersionTests.cs" />
     <Compile Include="ConfigTrustSequenceTests.cs" />
+    <Compile Include="MsiSecretPropertyTests.cs" />
     <Compile Include="ServiceStartupSequenceTests.cs" />
     <Compile Include="SensitiveCustomActionDataTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
@@ -69,6 +70,10 @@
     <None Include="app.config" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AgentCustomActions\AgentCustomActions.csproj">
+      <Project>{1E5B725C-F738-4141-8DAE-A8CB2FB1F10E}</Project>
+      <Name>AgentCustomActions</Name>
+    </ProjectReference>
     <ProjectReference Include="..\WixSetup\WixSetup.csproj">
       <Project>{168321da-c4c0-4361-94c6-105346ec0fc5}</Project>
       <Name>WixSetup</Name>

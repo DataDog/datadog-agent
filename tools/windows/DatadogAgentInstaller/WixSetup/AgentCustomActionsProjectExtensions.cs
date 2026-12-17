@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using WixSetup.Datadog_Agent;
 using WixSharp;
@@ -16,13 +17,31 @@ namespace WixSetup
         /// <returns>The project, for chaining.</returns>
         public static Project SetCustomActions(this Project project, object agentCustomActions)
         {
-            project.Actions = project.Actions.Combine(
-                agentCustomActions.GetType()
-                    .GetProperties()
-                    .Where(p => p.PropertyType.IsAssignableFrom(typeof(ManagedAction)))
-                    .Select(p => (Action)p.GetValue(agentCustomActions, null))
-                    .ToArray()
-            );
+            var actions = agentCustomActions.GetType()
+                .GetProperties()
+                .Where(p => typeof(ManagedAction).IsAssignableFrom(p.PropertyType))
+                .Select(p => p.GetValue(agentCustomActions, null))
+                .OfType<ManagedAction>()
+                .ToArray();
+
+            foreach (var action in actions)
+            {
+                if (action.UsesProperties == null ||
+                    action.UsesProperties.IndexOf("dd_msi_options", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+
+                if (action.Attributes == null ||
+                    !action.Attributes.TryGetValue("HideTarget", out var hideTarget) ||
+                    !string.Equals(hideTarget, "yes", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        "Any custom action whose CustomActionData references dd_msi_options must set HideTarget=yes.");
+                }
+            }
+
+            project.Actions = project.Actions.Combine(actions.Cast<WixSharp.Action>().ToArray());
             return project;
         }
     }
