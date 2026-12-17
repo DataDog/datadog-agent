@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	log "github.com/DataDog/datadog-agent/pkg/privateactionrunner/adapters/logging"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/bundle-support/httpclient"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/encryptioncontext"
 	"github.com/DataDog/datadog-agent/pkg/privateactionrunner/libs/privateconnection"
@@ -32,6 +33,7 @@ const (
 	maxSealedOAuth2TokensBytes = 16 * 1024
 
 	oauth2RefreshRejectedMessage = "The identity provider rejected the refresh token. Sign in to the connection again."
+	oauth2RefreshFailedMessage   = "The OAuth2 access token of this connection could not be refreshed. Check that the runner can reach the connection's token URL, then sign in to the connection again."
 )
 
 // Refresh errors are fixed strings: the token endpoint body and the request carry secrets.
@@ -192,15 +194,19 @@ func (h *Handler) applyOAuth2Refresh(ctx context.Context, task *types.Task, cred
 		return credential, "", nil
 	}
 	token, err := h.refreshOAuth2AccessToken(ctx, task, credential.OAuth2Refresh)
-	switch {
-	case err == nil:
+	if err == nil {
 		return withoutAuthorizationHeader(credential), token, nil
+	}
+	fallBack := (errors.Is(err, errOAuth2RefreshUnavailable) || errors.Is(err, errOAuth2RefreshSkipped)) && hasAuthorizationHeader(credential)
+	// Refresh errors are fixed strings, so they are safe to log.
+	log.FromContext(ctx).Warn("OAuth2 token refresh did not complete", log.ErrorField(err), log.Bool("uses_current_token", fallBack))
+	switch {
 	case errors.Is(err, errOAuth2RefreshRejected):
 		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, err, oauth2RefreshRejectedMessage)
-	case (errors.Is(err, errOAuth2RefreshUnavailable) || errors.Is(err, errOAuth2RefreshSkipped)) && hasAuthorizationHeader(credential):
+	case fallBack:
 		return credential, "", nil
 	default:
-		return nil, "", util.NewPARError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed)
+		return nil, "", util.NewPARErrorWithDisplayError(aperrorpb.ActionPlatformErrorCode_CONNECTION_ERROR, errOAuth2RefreshFailed, oauth2RefreshFailedMessage)
 	}
 }
 
