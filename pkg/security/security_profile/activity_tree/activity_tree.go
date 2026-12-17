@@ -603,6 +603,8 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	newEntry, node, activityNodes, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
 	at.Stats.recordTaggedNodes = false
 	at.newForImageTag = err == nil && (newEntry || at.taggedAnyOf(activityNodes))
+	// clear the pointers before reusing the backing array, so that it doesn't keep evicted nodes alive
+	clear(at.Stats.taggedNodes)
 	at.Stats.taggedNodes = at.Stats.taggedNodes[:0]
 	if newEntry {
 		at.Stats.counts[event.GetEventType()].addedCount[generationType].Inc()
