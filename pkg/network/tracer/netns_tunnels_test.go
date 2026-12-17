@@ -134,7 +134,7 @@ func streamAt(s network.ProxyTunnel, openedAt uint64) network.ProxyTunnel {
 }
 
 type streamCounters struct {
-	matched, ambiguous, noCandidate, lifetimeExcluded, viaTranslation, unknownOnly float64
+	matched, ambiguous, noCandidate, lifetimeExcluded, viaTranslation, unknownOnly, deferred float64
 }
 
 func readStreamCounters() streamCounters {
@@ -145,6 +145,7 @@ func readStreamCounters() streamCounters {
 		lifetimeExcluded: netnsAttributionTelemetry.streamLifetimeExcluded.WithValues().Get(),
 		viaTranslation:   netnsAttributionTelemetry.streamMatchedViaTranslation.WithValues().Get(),
 		unknownOnly:      netnsAttributionTelemetry.streamUnknownContainer.WithValues().Get(),
+		deferred:         netnsAttributionTelemetry.streamDeferredClosed.WithValues().Get(),
 	}
 }
 
@@ -152,7 +153,7 @@ func (c streamCounters) since(before streamCounters) streamCounters {
 	return streamCounters{
 		c.matched - before.matched, c.ambiguous - before.ambiguous, c.noCandidate - before.noCandidate,
 		c.lifetimeExcluded - before.lifetimeExcluded, c.viaTranslation - before.viaTranslation,
-		c.unknownOnly - before.unknownOnly,
+		c.unknownOnly - before.unknownOnly, c.deferred - before.deferred,
 	}
 }
 
@@ -1337,6 +1338,82 @@ func TestAttributeStreamsOnlyStoppedContainersAreRemoved(t *testing.T) {
 		require.Contains(t, r.pending, intern.GetByString("tunnel-pending"))
 		r.process([]workloadmeta.Event{withState("tunnel-pending", 0, workloadmeta.ContainerState{Status: workloadmeta.ContainerStatusCreated})})
 		assert.Equal(t, containerUnknown, pastGrace(r, intern.GetByString("tunnel-pending")))
+	})
+}
+
+// A stream that opens and closes within one cycle, whose app connection opened after that cycle's connections were
+// read, is held back and decided against the next cycle's connections, as the lab showed (+30s).
+func TestAttributeStreamsClosedInOneCycleIsDeferred(t *testing.T) {
+	const port = 41000
+	read := 1030 * sec
+	ms := uint64(time.Millisecond)
+	sock := openSince(hboneSocket(41001, "10.3.0.4"), 900*sec, 1029*sec)
+	closedStream := func(id uint32, fwd string) network.ProxyTunnel {
+		s := streamAt(outboundStream(sock, id, "10.96.0.10:80", fwd), read+80*ms)
+		s.Closed = true
+		return s
+	}
+	// created after the read, lived 200ms: only in the next cycle's connections
+	own := closedAt(appConn(tunnelTestAppA, port, "10.96.0.10", 80), 200*ms, read+250*ms)
+
+	t.Run("matched in the next cycle", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		stream := closedStream(1, "10.1.0.7:41000")
+		out := r.attributeStreams([]network.ConnectionStats{sock}, []network.ProxyTunnel{stream})
+		assert.Empty(t, out, "held back, not reported empty")
+		out = r.attributeStreams([]network.ConnectionStats{own, sock}, nil)
+		require.Len(t, out, 1)
+		assert.Equal(t, uint32(1), out[0].StreamID)
+		assert.Equal(t, "tunnel-app-a", out[0].SourceContainerID)
+		assert.Empty(t, r.streamDecisions)
+		assert.Empty(t, r.deferredStreams)
+		assert.Equal(t, streamCounters{matched: 1, deferred: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("still nothing in the next cycle", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		assert.Empty(t, r.attributeStreams([]network.ConnectionStats{sock}, []network.ProxyTunnel{closedStream(1, "10.1.0.7:41000")}))
+		out := r.attributeStreams([]network.ConnectionStats{sock}, nil)
+		assert.Equal(t, []string{""}, streamContainers(out), "held for one cycle only")
+		assert.Empty(t, r.attributeStreams(nil, nil))
+		assert.Empty(t, r.streamDecisions)
+		assert.Equal(t, streamCounters{noCandidate: 1, deferred: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("a closed stream with a candidate isn't held", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		before := readStreamCounters()
+		out := r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{closedStream(1, "10.1.0.7:41000")})
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(out))
+		assert.Equal(t, streamCounters{matched: 1}, readStreamCounters().since(before))
+	})
+
+	t.Run("reported once if drained again", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		stream := closedStream(1, "10.1.0.7:41000")
+		assert.Empty(t, r.attributeStreams([]network.ConnectionStats{sock}, []network.ProxyTunnel{stream}))
+		out := r.attributeStreams([]network.ConnectionStats{own, sock}, []network.ProxyTunnel{stream})
+		assert.Equal(t, []string{"tunnel-app-a"}, streamContainers(out))
+	})
+
+	t.Run("other streams of the cycle are reported as usual", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		open := streamAt(outboundStream(sock, 3, "10.96.0.10:80", "10.1.0.7:41002"), read)
+		mate := openSince(appConn(tunnelTestAppB, 41002, "10.96.0.10", 80), read-sec, read)
+		out := r.attributeStreams([]network.ConnectionStats{mate, sock}, []network.ProxyTunnel{closedStream(1, "10.1.0.7:41000"), open})
+		assert.Equal(t, []string{"tunnel-app-b"}, streamContainers(out))
+		out = r.attributeStreams([]network.ConnectionStats{own, mate, sock}, []network.ProxyTunnel{open})
+		assert.Equal(t, []string{"tunnel-app-b", "tunnel-app-a"}, streamContainers(out), "this cycle's streams, then the held one")
+	})
+
+	t.Run("an idle sibling isn't taken on the last attempt", func(t *testing.T) {
+		r := newTunnelTestResolver(t)
+		sibling := openSince(tcpConn(tunnelTestPodNS, tunnelTestPodIP, port, tunnelTestPodIP, 9090, network.OUTGOING, tunnelTestAppB), 990*sec, 1059*sec)
+		assert.Empty(t, r.attributeStreams([]network.ConnectionStats{sock}, []network.ProxyTunnel{closedStream(1, "10.1.0.7:41000")}))
+		out := r.attributeStreams([]network.ConnectionStats{sibling, sock}, nil)
+		assert.Equal(t, []string{""}, streamContainers(out))
 	})
 }
 

@@ -21,6 +21,7 @@ import (
 	telemetryComponent "github.com/DataDog/datadog-agent/comp/core/telemetry/def"
 	telemetryimpl "github.com/DataDog/datadog-agent/comp/core/telemetry/impl"
 	workloadmeta "github.com/DataDog/datadog-agent/comp/core/workloadmeta/def"
+	"github.com/DataDog/datadog-agent/pkg/network"
 	utilcontainers "github.com/DataDog/datadog-agent/pkg/util/containers"
 	"github.com/DataDog/datadog-agent/pkg/util/kernel"
 	netnsutil "github.com/DataDog/datadog-agent/pkg/util/kernel/netns"
@@ -63,6 +64,7 @@ var netnsAttributionTelemetry = struct {
 	streamLifetimeExcluded telemetryComponent.Counter
 	// streamMatchedViaTranslation counts the stream_matched streams found by their connection's NAT'd source
 	streamMatchedViaTranslation telemetryComponent.Counter
+	streamDeferredClosed        telemetryComponent.Counter
 }{
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "reattributed", nil, "Connections attributed to the container owning their network namespace"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "unknown_netns", nil, "Owner-allowlisted connections in a network namespace with no known container"),
@@ -78,6 +80,7 @@ var netnsAttributionTelemetry = struct {
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_unknown_container", nil, "Outbound tunnel streams left empty because their forwarded address only named connections of containers not known yet"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_lifetime_excluded", nil, "Outbound tunnel streams for which a connection with their forwarded address was ruled out because it wasn't open when the stream opened"),
 	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_matched_via_translation", nil, "Outbound tunnel streams in stream_matched whose forwarded address was found as a connection's NAT-remapped source rather than its socket's source"),
+	telemetryimpl.GetCompatComponent().NewCounter(netnsAttributionModuleName, "stream_deferred_closed", nil, "Outbound tunnel streams that closed in their first cycles with no candidate, held back one cycle to be decided against the next cycle's connections"),
 }
 
 // netnsContainerResolver maps network namespaces to the containers that live in them, so a socket
@@ -109,6 +112,8 @@ type netnsContainerResolver struct {
 	streamDecisions map[streamKey]*streamDecision
 	// untrackedNetNS caches the namespace of an untracked container's process, also guarded by streamMtx
 	untrackedNetNS map[*intern.Value]untrackedNetNS
+	// deferredStreams are closed streams held back from the last call, also guarded by streamMtx
+	deferredStreams []network.ProxyTunnel
 }
 
 type trackedContainer struct {

@@ -208,14 +208,41 @@ type streamOutcome struct {
 // with several containers one socket can carry all their streams, and some streams' headers aren't decoded, so no
 // one container can stand for the socket; resolve leaves those sockets on the proxy.
 //
-// conns must have been through addProcessInfo; it's called once per check cycle under the tracer's buffer lock.
-func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel) {
+// A stream that closes with no candidate is held back from this call's tunnels and decided once more, finally,
+// against the next call's connections, closed ones included, then returned with them: a stream that opens and closes
+// within one cycle has only that cycle, and the connection it carried, opened after that cycle's connections were
+// read, is only in the next one.
+//
+// conns must have been through addProcessInfo; it's called once per check cycle under the tracer's buffer lock. It
+// returns the tunnels to report, which are tunnels without the streams held back and with those held back last time.
+func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStats, tunnels []network.ProxyTunnel) []network.ProxyTunnel {
 	r.streamMtx.Lock()
 	defer r.streamMtx.Unlock()
 	if r.streamDecisions == nil {
 		r.streamDecisions = make(map[streamKey]*streamDecision)
 	}
 	now := r.now()
+
+	// last call's held streams get their final attempt now, unless the decoder drained them again; they're appended to
+	// a copy, so the caller's tunnels are still updated in place
+	input := tunnels
+	defer func() { copy(input, tunnels) }()
+	secondChance := make(map[streamKey]struct{}, len(r.deferredStreams))
+	if len(r.deferredStreams) > 0 {
+		tunnels = tunnels[:len(tunnels):len(tunnels)]
+		present := make(map[streamKey]struct{}, len(tunnels))
+		for ti := range tunnels {
+			present[streamKeyOf(&tunnels[ti])] = struct{}{}
+		}
+		for _, held := range r.deferredStreams {
+			key := streamKeyOf(&held)
+			secondChance[key] = struct{}{}
+			if _, ok := present[key]; !ok {
+				tunnels = append(tunnels, held)
+			}
+		}
+		r.deferredStreams = nil
+	}
 
 	drained := make(map[streamKey]struct{}, len(tunnels))
 	streamNS := make(map[uint32]struct{})
@@ -243,10 +270,11 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		streamNS[t.NetNS] = struct{}{}
 	}
 
+	var held map[int]struct{}
 	if len(undecided) > 0 {
 		outcomes := r.decideStreams(conns, tunnels, undecided, pending, streamNS)
 		for i, ti := range undecided {
-			d, o := pending[i], outcomes[i]
+			t, d, o := &tunnels[ti], pending[i], outcomes[i]
 			d.containerID, d.last = o.containerID, o
 			switch o.kind {
 			case streamOutcomeMatched:
@@ -257,18 +285,31 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 			default:
 				d.final = o.unparseable
 			}
-			if !d.final && now.Sub(d.firstAttempt) >= streamRetryWindow {
+			_, lastChance := secondChance[streamKeyOf(t)]
+			if !d.final && t.Closed && o.kind == streamOutcomeNoCandidate && !o.unparseable && !lastChance {
+				if held == nil {
+					held = make(map[int]struct{})
+				}
+				held[ti] = struct{}{}
+				netnsAttributionTelemetry.streamDeferredClosed.Inc()
+				continue
+			}
+			if !d.final && (lastChance || now.Sub(d.firstAttempt) >= streamRetryWindow) {
 				d.final = true
 			}
 			if d.final {
 				d.known = nil
 				countStreamOutcome(o)
 			}
-			tunnels[ti].SourceContainerID = d.containerID
+			t.SourceContainerID = d.containerID
 		}
 	}
 
 	for ti := range tunnels {
+		if _, ok := held[ti]; ok {
+			// kept, pending, for its last attempt
+			continue
+		}
 		if t := &tunnels[ti]; t.Closed && isAttributableStream(t) {
 			delete(drained, streamKeyOf(t))
 		}
@@ -283,6 +324,19 @@ func (r *netnsContainerResolver) attributeStreams(conns []network.ConnectionStat
 		}
 		delete(r.streamDecisions, key)
 	}
+
+	if len(held) == 0 {
+		return tunnels
+	}
+	out := make([]network.ProxyTunnel, 0, len(tunnels)-len(held))
+	for ti := range tunnels {
+		if _, ok := held[ti]; ok {
+			r.deferredStreams = append(r.deferredStreams, tunnels[ti])
+			continue
+		}
+		out = append(out, tunnels[ti])
+	}
+	return out
 }
 
 func countStreamOutcome(o streamOutcome) {
