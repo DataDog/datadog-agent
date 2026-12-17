@@ -621,6 +621,11 @@ func (c *Client) handleSubscribeResponse(targetCache *cache, resp *gnmipb.Subscr
 	}
 }
 
+// applyNotification applies one notification as a unit. Following the gNMI
+// specification, deletes are processed before updates, so a delete of a subtree
+// followed by updates of its new contents replaces it. An atomic notification
+// carries the complete state of its prefix, so it first drops everything
+// previously cached under that prefix.
 func (c *Client) applyNotification(targetCache *cache, notification *gnmipb.Notification) {
 	if notification == nil {
 		return
@@ -631,39 +636,53 @@ func (c *Client) applyNotification(targetCache *cache, notification *gnmipb.Noti
 	c.mu.Lock()
 	c.lastUpdate = now
 	c.mu.Unlock()
-	for _, update := range notification.GetUpdate() {
-		c.applyUpdate(targetCache, notification.GetPrefix(), update, timestamp)
+
+	prefix := notification.GetPrefix()
+	var deletes []normalizedPath
+	if notification.GetAtomic() {
+		deletes = append(deletes, normalizedPathFromGNMIPath(joinGNMIPaths(prefix, nil)))
 	}
 	for _, deletedPath := range notification.GetDelete() {
-		c.applyDelete(targetCache, notification.GetPrefix(), deletedPath)
+		if deletedPath == nil {
+			continue
+		}
+		deletes = append(deletes, normalizedPathFromGNMIPath(joinGNMIPaths(prefix, deletedPath)))
 	}
+	var writes []cacheWrite
+	for _, update := range notification.GetUpdate() {
+		writes = append(writes, c.updateWrites(prefix, update, timestamp, now)...)
+	}
+	targetCache.applyBatch(deletes, writes)
 }
 
-func (c *Client) applyUpdate(targetCache *cache, prefix *gnmipb.Path, update *gnmipb.Update, timestamp time.Time) {
+// updateWrites decodes one update into the cache writes for its value and, for
+// JSON values, its flattened leaves.
+func (c *Client) updateWrites(prefix *gnmipb.Path, update *gnmipb.Update, timestamp, receivedAt time.Time) []cacheWrite {
 	if update == nil || update.GetPath() == nil {
-		return
+		return nil
 	}
 
 	value, err := decodeTypedValue(update.GetVal())
 	if err != nil {
-		return
+		return nil
 	}
 
 	path := normalizedPathFromGNMIPath(joinGNMIPaths(prefix, update.GetPath()))
 	key := path.cacheKey()
-	targetCache.set(path, CacheEntry{
+	writes := []cacheWrite{{path: path, entry: CacheEntry{
 		Value:      value,
 		Timestamp:  timestamp,
-		ReceivedAt: c.opt.clock.Now(),
+		ReceivedAt: receivedAt,
 		Keys:       cloneKeys(key.Keys),
-	})
+	}}}
 
 	for _, leaf := range flattenJSONLeaves(key.Path, key.Keys, value, timestamp) {
-		leaf.Entry.ReceivedAt = c.opt.clock.Now()
+		leaf.Entry.ReceivedAt = receivedAt
 		leafPath := path
 		leafPath.elements = append(append([]pathElement{}, path.elements...), leafSuffixElements(key.Path, leaf.Key.Path)...)
-		targetCache.set(leafPath, leaf.Entry)
+		writes = append(writes, cacheWrite{path: leafPath, entry: leaf.Entry})
 	}
+	return writes
 }
 
 // leafSuffixElements returns the path elements added by flattenJSONLeaves beyond
@@ -681,6 +700,10 @@ func leafSuffixElements(basePath, leafPath string) []pathElement {
 		elements = append(elements, pathElement{name: segment})
 	}
 	return elements
+}
+
+func (c *Client) applyUpdate(targetCache *cache, prefix *gnmipb.Path, update *gnmipb.Update, timestamp time.Time) {
+	targetCache.applyBatch(nil, c.updateWrites(prefix, update, timestamp, c.opt.clock.Now()))
 }
 
 func (c *Client) applyDelete(targetCache *cache, prefix, path *gnmipb.Path) {
