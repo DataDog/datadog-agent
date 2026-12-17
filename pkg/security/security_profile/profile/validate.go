@@ -52,13 +52,24 @@ func validateWorkloadProfileProto(input *adprotov1.SecurityProfile) error {
 	return nil
 }
 
-// validateHeaderProto checks that the first and last seen of a header are wall clock times, when they are set.
+// validateHeaderProto checks the first and last seen of a header: both unset (a version that saw no event yet), or
+// both wall clock times, the first seen not after the last seen.
 func validateHeaderProto(imageTag string, header *adprotov1.ProfileContext) error {
-	if firstSeen := header.GetFirstSeen(); firstSeen != 0 && firstSeen < wallClockFloorNano {
+	firstSeen, lastSeen := header.GetFirstSeen(), header.GetLastSeen()
+	if firstSeen == 0 && lastSeen == 0 {
+		return nil
+	}
+	if firstSeen == 0 || lastSeen == 0 {
+		return fmt.Errorf("header of the image tag %q with only one of its first and last seen set", imageTag)
+	}
+	if firstSeen < wallClockFloorNano {
 		return fmt.Errorf("header of the image tag %q with a first seen that isn't a wall clock time", imageTag)
 	}
-	if lastSeen := header.GetLastSeen(); lastSeen != 0 && lastSeen < wallClockFloorNano {
+	if lastSeen < wallClockFloorNano {
 		return fmt.Errorf("header of the image tag %q with a last seen that isn't a wall clock time", imageTag)
+	}
+	if firstSeen > lastSeen {
+		return fmt.Errorf("header of the image tag %q with a first seen after its last seen", imageTag)
 	}
 	return nil
 }
@@ -70,8 +81,13 @@ func validateNodeBaseProto(kind string, nodeBase *adprotov1.NodeBase, headers ma
 		return fmt.Errorf("%s node without seen", kind)
 	}
 	for imageTag := range nodeBase.GetSeen() {
-		if _, ok := headers[imageTag]; !ok {
+		header, ok := headers[imageTag]
+		if !ok {
 			return fmt.Errorf("%s node seen with the image tag %q, which has no header", kind, imageTag)
+		}
+		// a version is seen with its nodes: its header can only be unset while no node holds its image tag
+		if header.GetFirstSeen() == 0 {
+			return fmt.Errorf("%s node seen with the image tag %q, whose header is unset", kind, imageTag)
 		}
 	}
 	return nil
