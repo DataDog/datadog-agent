@@ -23,6 +23,9 @@ type mockDestination struct {
 	isRetrying chan bool
 	stopChan   chan struct{}
 	isMRF      bool
+	// started, when non-nil, is closed by Start so tests can wait for the
+	// destination to be wired up before inspecting its channels.
+	started chan struct{}
 }
 
 func (m *mockDestination) IsMRF() bool {
@@ -42,6 +45,9 @@ func (m *mockDestination) Start(input chan *message.Payload, output chan *messag
 	m.output = output
 	m.isRetrying = isRetrying
 	m.stopChan = make(chan struct{})
+	if m.started != nil {
+		close(m.started)
+	}
 	return m.stopChan
 }
 

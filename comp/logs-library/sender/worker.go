@@ -120,10 +120,15 @@ func (s *worker) run() {
 			sent := false
 			for !sent {
 				for _, destSender := range reliableDestinations {
-					// Drop non-MRF payloads to MRF destinations
+					// Never send non-MRF payloads to MRF destinations. Skipping the
+					// destination must not mark the payload as sent: only a destination
+					// that actually accepts the payload may do that. Otherwise the
+					// worker stops waiting for the main destination while it is
+					// retrying and ends up dropping the payload once its buffer is
+					// full, instead of blocking the pipeline as it would with no MRF
+					// destination configured.
 					if destSender.destination.IsMRF() && !payload.IsMRF() {
-						log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-						sent = true
+						log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 						continue
 					}
 
@@ -165,10 +170,9 @@ func (s *worker) run() {
 			}
 
 			for i, destSender := range reliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
+					log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 					continue
 				}
 				// If an endpoint is stuck in the previous step, try to buffer the payloads if we have room to mitigate
@@ -183,10 +187,9 @@ func (s *worker) run() {
 
 			// Attempt to send to unreliable destinations
 			for i, destSender := range unreliableDestinations {
-				// Drop non-MRF payloads to MRF destinations
+				// Never send non-MRF payloads to MRF destinations
 				if destSender.destination.IsMRF() && !payload.IsMRF() {
-					log.Debugf("Dropping non-MRF payload to MRF destination: %s", destSender.destination.Target())
-					sent = true
+					log.Debugf("Not sending non-MRF payload to MRF destination: %s", destSender.destination.Target())
 					continue
 				}
 				if !destSender.NonBlockingSend(payload) {
