@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -113,14 +112,13 @@ func Commands(globalParams *command.GlobalParams) []*cobra.Command {
 	// all subcommands use the same provided components, with a different oneShot callback
 	runOneShot := func(callback interface{}, opts ...fx.Option) error {
 		return fxutil.OneShot(callback,
-			append([]fx.Option{
-				fx.Supply(cliParams),
-				fx.Supply(core.BundleParams{
-					ConfigParams: config.NewAgentParams(globalParams.ConfFilePath, config.WithExtraConfFiles(globalParams.ExtraConfFilePath), config.WithFleetPoliciesDirPath(globalParams.FleetPoliciesDirPath)),
-					LogParams:    log.ForOneShot(command.LoggerName, cliParams.logLevelDefaultOff.Value(), true),
-				}),
-				core.Bundle(),
-			}, opts...)...,
+			fx.Supply(cliParams),
+			fx.Supply(core.BundleParams{
+				ConfigParams: config.NewAgentParams(globalParams.ConfFilePath, config.WithExtraConfFiles(globalParams.ExtraConfFilePath), config.WithFleetPoliciesDirPath(globalParams.FleetPoliciesDirPath)),
+				LogParams:    log.ForOneShot(command.LoggerName, cliParams.logLevelDefaultOff.Value(), true),
+			}),
+			core.Bundle(),
+			fx.Options(opts...),
 		)
 	}
 
@@ -186,8 +184,7 @@ You must specify a version of the package to install using the syntax: <package>
 	return []*cobra.Command{integrationCmd}
 }
 
-// locateAgent finds the Agent installation that runInstall works on. Tests replace it, since they
-// don't run from one.
+// locateAgent finds the Agent installation. Tests replace it, since they don't run from one.
 var locateAgent = loadPythonInfo
 
 func loadPythonInfo() error {
@@ -294,14 +291,14 @@ func getCommandPython(useSysPython bool) (string, error) {
 
 func validateArgs(args []string, local bool) error {
 	if len(args) > 1 {
-		return withCategory(categoryInvalidArguments, errors.New("Too many arguments"))
+		return withCategory("invalid_arguments", errors.New("Too many arguments"))
 	} else if len(args) == 0 {
-		return withCategory(categoryInvalidArguments, errors.New("Missing package argument"))
+		return withCategory("invalid_arguments", errors.New("Missing package argument"))
 	}
 
 	if !local {
 		if !datadogPkgNameRe.MatchString(args[0]) {
-			return withCategory(categoryNotDatadogPackage, fmt.Errorf("invalid package name - this manager only handles datadog packages. Did you mean `datadog-%s`?", args[0]))
+			return withCategory("not_datadog_package", fmt.Errorf("invalid package name - this manager only handles datadog packages. Did you mean `datadog-%s`?", args[0]))
 		}
 	} else {
 		// Validate the wheel we try to install exists
@@ -309,9 +306,9 @@ func validateArgs(args []string, local bool) error {
 		if _, err = os.Stat(args[0]); err == nil {
 			return nil
 		} else if os.IsNotExist(err) {
-			return withCategory(categoryLocalWheelUnreadable, fmt.Errorf("local wheel %s does not exist", args[0]))
+			return withCategory("local_wheel_unreadable", fmt.Errorf("local wheel %s does not exist", args[0]))
 		}
-		return withCategory(categoryLocalWheelUnreadable, fmt.Errorf("cannot read local wheel %s: %v", args[0], err))
+		return withCategory("local_wheel_unreadable", fmt.Errorf("cannot read local wheel %s: %v", args[0], err))
 	}
 
 	return nil
@@ -373,23 +370,36 @@ func pip(cliParams *cliParams, args []string, stdout io.Writer, stderr io.Writer
 // whatever its outcome.
 func install(cliParams *cliParams, _ log.Component, atel agenttelemetry.Component) error {
 	start := time.Now()
-	ev := newInstallEvent(cliParams)
+	ev := installEvent{SchemaVersion: 1, IntegrationSource: "core", UnsafeDisableVerification: cliParams.unsafeDisableVerification, step: "validate"}
+	if cliParams.localWheel {
+		ev.IntegrationSource = "local"
+	} else if cliParams.thirdParty {
+		ev.IntegrationSource = "extras"
+	}
 	err := runInstall(cliParams, &ev)
-	ev.finish(err, time.Since(start))
-	sendInstallEvent(atel, ev, installEventTimeout)
+	ev.DurationMs = time.Since(start).Milliseconds()
+	ev.Result = "success"
+	if err != nil {
+		ev.Result, ev.FailedStep, ev.ErrorCategory, ev.Severity = "failure", ev.step, "other", "unknown"
+		var categorized *categorizedError
+		if errors.As(err, &categorized) {
+			ev.ErrorCategory, ev.Severity = categorized.category, categorized.severity
+		}
+	}
+	sendInstallEvent(atel, ev)
 	return err
 }
 
 // runInstall installs the requested integration, recording in ev what the event reports. Its
-// errors carry their category with withCategory, and ev.step tracks the step that is running.
+// errors carry their category with withCategory, and ev.step is the step that is running.
 func runInstall(cliParams *cliParams, ev *installEvent) error {
 	if err := locateAgent(); err != nil {
-		return withCategory(categoryEnvironmentError, err)
+		return withCategory("environment_error", err)
 	}
 
 	err := validateUser(cliParams.allowRoot)
 	if err != nil {
-		return withCategory(categoryUserNotAllowed, err)
+		return withCategory("user_not_allowed", err)
 	}
 
 	if err := validateArgs(cliParams.args, cliParams.localWheel); err != nil {
@@ -415,29 +425,31 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 
 		fmt.Println(disclaimer)
 		if ok, err := validateBaseDependency(wheelPath, nil); err != nil {
-			return withCategory(categoryLocalWheelUnreadable, fmt.Errorf("error while reading the wheel %s: %v", wheelPath, err))
+			return withCategory("local_wheel_unreadable", fmt.Errorf("error while reading the wheel %s: %v", wheelPath, err))
 		} else if !ok {
-			return withCategory(categoryNotAgentCheck, fmt.Errorf("the wheel %s is not an agent check, it will not be installed", wheelPath))
+			// A local wheel that isn't a check is the customer's own, unlike a published one.
+			ev.step = "compatibility"
+			return &categorizedError{fmt.Errorf("the wheel %s is not an agent check, it will not be installed", wheelPath), "not_agent_check", "minor"}
 		}
 
 		// Parse the package name from metadata contained within the zip file
 		integration, err := parseWheelPackageName(wheelPath)
 		if err != nil {
-			return withCategory(categoryLocalWheelUnreadable, err)
+			return withCategory("local_wheel_unreadable", err)
 		}
 		integration = normalizePackageName(strings.TrimSpace(integration))
 
 		// Install the wheel
-		ev.step = stepPipInstall
+		ev.step = "pip_install"
 		if err := pip(cliParams, append(pipArgs, wheelPath), os.Stdout, os.Stderr); err != nil {
-			return withCategory(categoryPipFailed, fmt.Errorf("error installing wheel %s: %v", wheelPath, err))
+			return withCategory("pip_failed", fmt.Errorf("error installing wheel %s: %v", wheelPath, err))
 		}
 
 		// Move configuration files
-		ev.step = stepConfigMove
+		ev.step = "config_move"
 		if err := moveConfigurationFilesOf(cliParams, integration); err != nil {
 			fmt.Printf("Installed %s from %s\n", integration, wheelPath)
-			return withCategory(categoryConfigMoveFailed, fmt.Errorf("Some errors prevented moving %s configuration files: %v", integration, err))
+			return withCategory("config_move_failed", fmt.Errorf("Some errors prevented moving %s configuration files: %v", integration, err))
 		}
 
 		fmt.Println(color.GreenString("Successfully completed the installation of " + integration))
@@ -447,27 +459,29 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 
 	// Additional verification for installation
 	if len(strings.Split(cliParams.args[0], "==")) != 2 {
-		return withCategory(categoryInvalidArguments, errors.New("you must specify a version to install with <package>==<version>"))
+		return withCategory("invalid_arguments", errors.New("you must specify a version to install with <package>==<version>"))
 	}
 
 	intVer := strings.Split(cliParams.args[0], "==")
 	integration := normalizePackageName(strings.TrimSpace(intVer[0]))
 	if integration == "datadog-checks-base" {
-		return withCategory(categoryBasePackageRefused, errors.New("this command does not allow installing datadog-checks-base"))
+		return withCategory("base_package_refused", errors.New("this command does not allow installing datadog-checks-base"))
 	}
 	versionToInstall, err := semver.NewVersion(strings.TrimSpace(intVer[1]))
 	if err != nil || versionToInstall == nil {
-		return withCategory(categoryInvalidArguments, fmt.Errorf("unable to get version of %s to install: %v", integration, err))
+		return withCategory("invalid_arguments", fmt.Errorf("unable to get version of %s to install: %v", integration, err))
 	}
-	ev.IntegrationName = reportableName(integration)
-	ev.IntegrationVersion = reportableVersion(versionToInstall)
+	ev.IntegrationName = reportableNameRe.FindString(integration)
+	ev.IntegrationVersion = reportableVersionRe.FindString(semverToPEP440(versionToInstall))
 	currentVersion, found, err := installedVersion(cliParams, integration)
 	if err != nil {
-		return withCategory(categoryEnvironmentError, fmt.Errorf("could not get current version of %s: %v", integration, err))
+		return withCategory("environment_error", fmt.Errorf("could not get current version of %s: %v", integration, err))
 	}
-	ev.InstallType = installTypeFor(versionToInstall, currentVersion, found)
+	ev.InstallType = "new"
 	if found {
-		ev.PreviousIntegrationVersion = reportableVersion(currentVersion)
+		// Compare returns -1, 0 or 1.
+		ev.InstallType = [...]string{"downgrade", "unchanged", "upgrade"}[versionToInstall.Compare(*currentVersion)+1]
+		ev.PreviousIntegrationVersion = reportableVersionRe.FindString(semverToPEP440(currentVersion))
 	}
 	if found && versionToInstall.Equal(*currentVersion) {
 		fmt.Printf("%s %s is already installed. Nothing to do.\n", integration, versionToInstall)
@@ -476,10 +490,10 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 
 	minVersion, found, err := minAllowedVersion(integration)
 	if err != nil {
-		return withCategory(categoryEnvironmentError, fmt.Errorf("unable to get minimal version of %s: %v", integration, err))
+		return withCategory("environment_error", fmt.Errorf("unable to get minimal version of %s: %v", integration, err))
 	}
 	if found && versionToInstall.LessThan(*minVersion) {
-		return withCategory(categoryVersionBelowShipped, fmt.Errorf(
+		return withCategory("version_below_shipped", fmt.Errorf(
 			"this command does not allow installing version %s of %s older than version %s shipped with the agent",
 			versionToInstall, integration, minVersion,
 		))
@@ -491,22 +505,23 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 	}
 
 	// Download the wheel
-	ev.step = stepDownload
+	ev.step = "download"
 	downloadStart := time.Now()
-	wheelPath, result, err := downloadWheel(cliParams, integration, semverToPEP440(versionToInstall), rootLayoutType)
-	ev.recordDownload(result, time.Since(downloadStart))
+	wheelPath, report, err := downloadWheel(cliParams, integration, semverToPEP440(versionToInstall), rootLayoutType)
+	ev.Download = &report.downloadSummary
+	ev.Download.DurationMs = time.Since(downloadStart).Milliseconds()
 	if err != nil {
-		return withCategory(downloadCategory(result), fmt.Errorf("error when downloading the wheel for %s %s: %v", integration, versionToInstall, err))
+		return withCategory(downloadCategory(report), fmt.Errorf("error when downloading the wheel for %s %s: %v", integration, versionToInstall, err))
 	}
 
 	// Verify datadog-checks-base is compatible with the requirements
-	ev.step = stepCompatibility
+	ev.step = "compatibility"
 	shippedBaseVersion, found, err := installedVersion(cliParams, "datadog-checks-base")
 	if err != nil {
-		return withCategory(categoryEnvironmentError, fmt.Errorf("unable to get the version of datadog-checks-base: %v", err))
+		return withCategory("environment_error", fmt.Errorf("unable to get the version of datadog-checks-base: %v", err))
 	}
 	if ok, err := validateBaseDependency(wheelPath, shippedBaseVersion); found && err != nil {
-		return withCategory(categoryWheelUnreadable, fmt.Errorf("unable to validate compatibility of %s with the agent: %v", wheelPath, err))
+		return withCategory("wheel_unreadable", fmt.Errorf("unable to validate compatibility of %s with the agent: %v", wheelPath, err))
 	} else if !ok {
 		return withCategory(baseIncompatibilityCategory(wheelPath), fmt.Errorf(
 			"%s %s is not compatible with datadog-checks-base %s shipped in the agent",
@@ -515,16 +530,16 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 	}
 
 	// Install the wheel
-	ev.step = stepPipInstall
+	ev.step = "pip_install"
 	if err := pip(cliParams, append(pipArgs, wheelPath), os.Stdout, os.Stderr); err != nil {
-		return withCategory(categoryPipFailed, fmt.Errorf("error installing wheel %s: %v", wheelPath, err))
+		return withCategory("pip_failed", fmt.Errorf("error installing wheel %s: %v", wheelPath, err))
 	}
 
 	// Move configuration files
-	ev.step = stepConfigMove
+	ev.step = "config_move"
 	if err := moveConfigurationFilesOf(cliParams, integration); err != nil {
 		fmt.Printf("Installed %s %s", integration, versionToInstall)
-		return withCategory(categoryConfigMoveFailed, fmt.Errorf("Some errors prevented moving %s configuration files: %v", integration, err))
+		return withCategory("config_move_failed", fmt.Errorf("Some errors prevented moving %s configuration files: %v", integration, err))
 	}
 
 	fmt.Println(color.GreenString(fmt.Sprintf(
@@ -533,14 +548,13 @@ func runInstall(cliParams *cliParams, ev *installEvent) error {
 	return nil
 }
 
-// downloadWheel downloads the wheel with the downloader and returns its path, along with the
-// downloader's summary of the download, which is also returned when the download fails, and is nil
-// when the downloader didn't write one.
-func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType string) (string, *downloaderResult, error) {
+// downloadWheel downloads the wheel and returns its path, along with the downloader's report, which
+// is also returned when the download fails.
+func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType string) (string, downloaderReport, error) {
 	// We use python 3 to invoke the downloader regardless of config
 	pyPath, err := getCommandPython(cliParams.useSysPython)
 	if err != nil {
-		return "", nil, err
+		return "", downloaderReport{}, err
 	}
 
 	args := []string{
@@ -557,45 +571,24 @@ func downloadWheel(cliParams *cliParams, integration, version, rootLayoutType st
 		args = append(args, "--unsafe-disable-verification")
 	}
 
-	// Ask the downloader for a summary of the download, for the install telemetry event. Reporting
-	// is best effort: if the file can't be created, the event simply lacks these fields.
-	var resultPath string
+	// Ask the downloader for a report of the download, best effort.
 	if resultFile, err := os.CreateTemp("", "datadog-downloader-result-*.json"); err == nil {
-		resultPath = resultFile.Name()
 		resultFile.Close()
-		defer os.Remove(resultPath)
-	}
-
-	runArgs := args
-	if resultPath != "" {
-		runArgs = append(slices.Clip(args), downloaderResultFileFlag, resultPath)
-	}
-	wheelPath, err := runDownloader(pyPath, runArgs)
-	var result *downloaderResult
-	if resultPath != "" {
-		result = readDownloaderResult(resultPath)
-		// A downloader older than the Agent, possible with --use-sys-python, rejects the option:
-		// argparse exits with code 2 before the file is written. Run it again without the option.
+		defer os.Remove(resultFile.Name())
+		wheelPath, err := runDownloader(pyPath, append(args, "--result-file", resultFile.Name()))
+		report := readDownloaderReport(resultFile.Name())
+		// A downloader older than the Agent, possible with --use-sys-python, rejects the option the
+		// way argparse does: exit code 2 before writing a report.
 		var exitErr *exec.ExitError
-		if info, statErr := os.Stat(resultPath); errors.As(err, &exitErr) && exitErr.ExitCode() == 2 &&
-			statErr == nil && info.Size() == 0 {
-			wheelPath, err = runDownloader(pyPath, args)
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 || report.DownloaderVersion != "" {
+			return wheelPath, report, err
 		}
 	}
-	if err != nil {
-		return "", result, err
-	}
-
-	// Verify the availability of the wheel file
-	if _, err := os.Stat(wheelPath); err != nil {
-		if os.IsNotExist(err) {
-			return "", result, fmt.Errorf("wheel %s does not exist", wheelPath)
-		}
-	}
-	return wheelPath, result, nil
+	wheelPath, err := runDownloader(pyPath, args)
+	return wheelPath, downloaderReport{}, err
 }
 
-// runDownloader runs the downloader with the given arguments and returns the wheel path it prints.
+// runDownloader runs the downloader and returns the path of the wheel that it prints last.
 func runDownloader(pyPath string, args []string) (string, error) {
 	downloaderCmd := exec.Command(pyPath, args...)
 
@@ -650,26 +643,25 @@ func runDownloader(pyPath string, args []string) (string, error) {
 		return "", err
 	}
 	if err := downloaderCmd.Start(); err != nil {
-		return "", fmt.Errorf("error running command: %w", err)
+		return "", fmt.Errorf("error running command: %v", err)
 	}
-	// Buffered so the goroutine can send even if we return early on error.
-	lastLineCh := make(chan string, 1)
-	go func() {
-		var last string
-		in := bufio.NewScanner(stdout)
-		for in.Scan() {
-			last = in.Text()
-			fmt.Println(last)
-		}
-		lastLineCh <- last
-	}()
-
 	// The path to the wheel will be at the last line of the output. Read all of it before Wait,
 	// which closes the pipe and can drop the output not read yet.
-	wheelPath := <-lastLineCh
+	var wheelPath string
+	for in := bufio.NewScanner(stdout); in.Scan(); {
+		wheelPath = in.Text()
+		fmt.Println(wheelPath)
+	}
 
 	if err := downloaderCmd.Wait(); err != nil {
 		return "", fmt.Errorf("error running command: %w", err)
+	}
+
+	// Verify the availability of the wheel file
+	if _, err := os.Stat(wheelPath); err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("wheel %s does not exist", wheelPath)
+		}
 	}
 	return wheelPath, nil
 }
