@@ -741,15 +741,6 @@ func TestSummaryFilteringSuite(t *testing.T) {
 	suite.Run(t, new(FilteringTestSuite))
 }
 
-type summaryRateSender struct {
-	*mocksender.MockSender
-	seeded bool
-}
-
-func (s *summaryRateSender) SeedRate(_ string, _ string, _ []string, _ float64) {
-	s.seeded = true
-}
-
 // TestStaticPodUIDMismatchFallback tests that static pods are correctly handled
 // when kubelet_use_api_server is enabled. In this case, workloadmeta stores pods
 // with canonical UUIDs (from API server) but /stats/summary returns mirror hash UIDs
@@ -825,13 +816,12 @@ func TestStaticPodUIDMismatchFallback(t *testing.T) {
 
 	// Run provider
 	provider.lastScrape = time.Unix(100, 0)
-	rates := &summaryRateSender{MockSender: mockSender}
-	err = provider.Provide(kubeletMock, rates)
+	err = provider.Provide(kubeletMock, mockSender)
 	assert.NoError(t, err)
 
 	// A name match is sufficient for normal rates but cannot prove a zero baseline.
 	mockSender.AssertMetricTaggedWith(t, "Rate", common.KubeletMetricsPrefix+"network.tx_bytes", []string{"app:kube-apiserver"})
-	assert.False(t, rates.seeded)
+	mockSender.AssertNumberOfCalls(t, "SeedRate", 0)
 
 	// Verify metrics were collected for the static pod (fallback worked)
 	// The tags should come from tagger using canonical UUID

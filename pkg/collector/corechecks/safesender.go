@@ -47,7 +47,7 @@ func (ss *safeSender) Gauge(metric string, value float64, hostname string, tags 
 
 // SeedRate preserves tag ownership when seeding a rate on the wrapped sender.
 func (ss *safeSender) SeedRate(metric, hostname string, tags []string, timestamp float64) {
-	sender.SeedRate(ss.Sender, metric, hostname, cloneTags(tags), timestamp)
+	ss.Sender.SeedRate(metric, hostname, cloneTags(tags), timestamp)
 }
 
 // Rate implements sender.Sender#Rate.

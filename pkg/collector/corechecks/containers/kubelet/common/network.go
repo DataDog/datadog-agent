@@ -20,7 +20,7 @@ import (
 func PodNetworkRate(s sender.Sender, pod *workloadmeta.KubernetesPod, previous time.Time, metric string, value float64, tags []string) {
 	if !previous.IsZero() && !pod.HostNetwork && pod.StartTime != nil &&
 		pod.StartTime.After(previous) && !pod.StartTime.After(time.Now()) {
-		sender.SeedRate(s, metric, "", tags, float64(previous.UnixNano())/float64(time.Second))
+		s.SeedRate(metric, "", tags, float64(previous.UnixNano())/float64(time.Second))
 	}
 	s.Rate(metric, value, "", tags)
 }

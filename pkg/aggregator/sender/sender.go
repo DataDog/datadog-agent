@@ -20,6 +20,9 @@ type Sender interface {
 	Commit()
 	Gauge(metric string, value float64, hostname string, tags []string)
 	GaugeNoIndex(metric string, value float64, hostname string, tags []string)
+	// SeedRate supplies a known zero baseline for the next Rate call on the same
+	// metric, host and tags. The timestamp is in fractional Unix seconds.
+	SeedRate(metric, hostname string, tags []string, timestamp float64)
 	Rate(metric string, value float64, hostname string, tags []string)
 	Count(metric string, value float64, hostname string, tags []string)
 	MonotonicCount(metric string, value float64, hostname string, tags []string)
@@ -60,14 +63,4 @@ type SenderManager interface {
 	SetSender(Sender, checkid.ID) error
 	DestroySender(id checkid.ID)
 	GetDefaultSender() (Sender, error)
-}
-
-// SeedRate submits a known zero baseline before the first Rate sample.
-// Senders without timestamp support keep the usual two-sample behavior.
-func SeedRate(s Sender, metric, hostname string, tags []string, timestamp float64) {
-	if seeder, ok := s.(interface {
-		SeedRate(string, string, []string, float64)
-	}); ok {
-		seeder.SeedRate(metric, hostname, tags, timestamp)
-	}
 }

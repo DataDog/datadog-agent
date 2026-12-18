@@ -33,6 +33,7 @@ func (s *noopSender) Gauge(name string, value float64, _ string, _ []string) {
 }
 
 func (*noopSender) GaugeNoIndex(string, float64, string, []string)                                  {}
+func (*noopSender) SeedRate(string, string, []string, float64)                                      {}
 func (*noopSender) Rate(string, float64, string, []string)                                          {}
 func (*noopSender) Count(string, float64, string, []string)                                         {}
 func (*noopSender) MonotonicCount(string, float64, string, []string)                                {}
