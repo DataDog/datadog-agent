@@ -191,6 +191,9 @@ type ActivityTree struct {
 	CookieToProcessNode *simplelru.LRU[cookieSelector, *ProcessNode]
 	ProcessNodes        []*ProcessNode `json:"-"`
 
+	// newForImageTag is set by Insert: see NewForImageTag
+	newForImageTag bool
+
 	// KeepUnattributedActivity enables UnattributedActivity
 	KeepUnattributedActivity bool
 	// UnattributedActivity holds the activity of the processes that can't be placed in the tree. Its process is unset.
@@ -596,7 +599,13 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	freshTag := at.GetImageTagID(imageTag) == 0
 	imageTagID := at.GetOrInsertImageTag(imageTag)
 
+	at.Stats.recordTaggedNodes = true
 	newEntry, node, activityNodes, err := at.insertEvent(event, false /* !dryRun */, insertMissingProcesses, imageTagID, generationType, resolvers)
+	at.Stats.recordTaggedNodes = false
+	at.newForImageTag = err == nil && (newEntry || at.taggedAnyOf(activityNodes))
+	// clear the pointers before reusing the backing array, so that it doesn't keep evicted nodes alive
+	clear(at.Stats.taggedNodes)
+	at.Stats.taggedNodes = at.Stats.taggedNodes[:0]
 	if newEntry {
 		at.Stats.counts[event.GetEventType()].addedCount[generationType].Inc()
 	}
@@ -608,6 +617,23 @@ func (at *ActivityTree) Insert(event *model.Event, insertMissingProcesses bool, 
 	}
 
 	return newEntry, node, activityNodes, err
+}
+
+// taggedAnyOf reports whether one of the activity nodes got its image tag during the current insertion.
+func (at *ActivityTree) taggedAnyOf(activityNodes []*NodeBase) bool {
+	for _, tagged := range at.Stats.taggedNodes {
+		if slices.Contains(activityNodes, tagged) {
+			return true
+		}
+	}
+	return false
+}
+
+// NewForImageTag reports whether the last Insert added its activity to its image tag: the activity is new to the
+// tree, or its node didn't have the image tag yet. An activity that another image tag of the tree already has is
+// new for this image tag. Callers must hold the lock that guards the tree.
+func (at *ActivityTree) NewForImageTag() bool {
+	return at.newForImageTag
 }
 
 // Contains looks up the event in the activity tree.

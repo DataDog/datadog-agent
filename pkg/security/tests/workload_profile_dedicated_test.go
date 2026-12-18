@@ -696,13 +696,29 @@ func TestWorkloadProfileDedicatedMatchedRules(t *testing.T) {
 
 var _ = declareInlineConfig(TestWorkloadProfileDedicatedImageTags)
 
-// TestWorkloadProfileDedicatedImageTags checks, for each event type, that the tags of an image share one profile: what one
-// tag learned is known to the others.
+// TestWorkloadProfileDedicatedImageTags checks, for each event type, that the tags of an image share one profile and
+// that, with anomaly_detection.per_image_tag, each tag has its own new activities: the first time a tag does an
+// activity that another tag learned, it is an anomaly for it, and the next time it is not.
 func TestWorkloadProfileDedicatedImageTags(t *testing.T) {
+	testWorkloadProfileImageTags(t, false)
+}
+
+var _ = declareInlineConfig(TestWorkloadProfileDedicatedImageTagsPerImageName)
+
+// TestWorkloadProfileDedicatedImageTagsPerImageName checks, for each event type, that by default (without
+// anomaly_detection.per_image_tag), what one tag of an image learned is known to the others: it is never an anomaly
+// for them.
+func TestWorkloadProfileDedicatedImageTagsPerImageName(t *testing.T) {
+	testWorkloadProfileImageTags(t, true)
+}
+
+func testWorkloadProfileImageTags(t *testing.T, perImageName bool) {
 	skipIfNoWorkloadProfileEnv(t)
 
 	tagger := NewFakeManualTagger()
-	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(workloadProfileTestOpts(t.TempDir(), tagger)))
+	opts := workloadProfileTestOpts(t.TempDir(), tagger)
+	opts.anomalyDetectionPerImageTag = !perImageName
+	test, err := newTestModule(t, nil, []*rules.RuleDefinition{}, withStaticOpts(opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,13 +741,17 @@ func TestWorkloadProfileDedicatedImageTags(t *testing.T) {
 			}, v1Instance)
 			assert.True(t, et.hasAnomalyFor(anomalies, "known"), "the first %s activity of the image should trigger an anomaly", et.name)
 
-			// a second tag of the same image shares the profile: what the first tag learned is known
+			// a second tag of the same image shares the profile
 			v2Instance, _ := startWorkloadProfileContainer(t, test, tagger, syscallTester, image, "v2")
 			anomalies = collectAnomalies(t, test, func() error {
 				et.trigger(t, v2Instance, "known")
 				return nil
 			}, v2Instance)
-			assert.False(t, et.hasAnomalyFor(anomalies, "known"), "a %s activity learned under another tag shouldn't trigger an anomaly", et.name)
+			if perImageName {
+				assert.False(t, et.hasAnomalyFor(anomalies, "known"), "a %s activity learned under another tag shouldn't trigger an anomaly", et.name)
+			} else {
+				assert.True(t, et.hasAnomalyFor(anomalies, "known"), "a %s activity that only another tag learned is new for the second tag", et.name)
+			}
 
 			p, err := waitForWorkloadProfile(t, test, selector, func(p *profile.Profile) bool {
 				versions := p.GetVersions()
@@ -741,6 +761,14 @@ func TestWorkloadProfileDedicatedImageTags(t *testing.T) {
 				t.Fatal(err)
 			}
 			assert.True(t, et.hasNode(p, "known"), "the %s activity should be in the profile", et.name)
+
+			if !perImageName {
+				anomalies = collectAnomalies(t, test, func() error {
+					et.trigger(t, v2Instance, "known")
+					return nil
+				}, v2Instance)
+				assert.False(t, et.hasAnomalyFor(anomalies, "known"), "the second tag learned the %s activity: no anomaly the next time", et.name)
+			}
 
 			anomalies = collectAnomalies(t, test, func() error {
 				et.trigger(t, v2Instance, "new")

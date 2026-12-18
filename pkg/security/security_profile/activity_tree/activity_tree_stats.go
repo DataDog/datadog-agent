@@ -42,8 +42,21 @@ type Stats struct {
 	// movedNodes maps the NodeBase of every node folded by a merge to the
 	// NodeBase that absorbed it, until drained by TakeMovedNodes.
 	movedNodes map[*NodeBase]*NodeBase
+	// taggedNodes holds the nodes that got an image tag they didn't have, while recordTaggedNodes is set: an
+	// insertion turns it on to tell whether its activity is new for its image tag.
+	taggedNodes       []*NodeBase
+	recordTaggedNodes bool
 
 	counts map[model.EventType]*statsPerEventType
+}
+
+// recordImageTagAdded notes that node got an image tag it didn't have, as reported by AppendImageTagID, while an
+// insertion records the tagged nodes.
+func (stats *Stats) recordImageTagAdded(node *NodeBase, added bool) {
+	if stats == nil || !stats.recordTaggedNodes || !added {
+		return
+	}
+	stats.taggedNodes = append(stats.taggedNodes, node)
 }
 
 func (stats *Stats) recordMovedNode(from, to *NodeBase) {

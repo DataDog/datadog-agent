@@ -384,7 +384,7 @@ func (pn *ProcessNode) InsertSyscalls(e *model.Event, imageTagID uint64, syscall
 		syscallID := int(newSyscall)
 		if existingSyscall, ok := pn.Syscalls[syscallID]; ok {
 			if !dryRun {
-				stats.SizeBytes += existingSyscall.AppendImageTagID(imageTagID, e.ResolveEventTime())
+				existingSyscall.refreshImageTag(imageTagID, e.ResolveEventTime(), stats)
 				nodes = append(nodes, &existingSyscall.NodeBase)
 			}
 			continue
@@ -516,7 +516,8 @@ func (pn *ProcessNode) InsertDNSEvent(evt *model.Event, imageTagID uint64, gener
 				// enrich the known question with the answers of this response. This deliberately still reports
 				// "nothing new": see DNSNode.mergeDNSResponse.
 				sizeBefore := dnsNode.size()
-				req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				_, added := req.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+				stats.recordImageTagAdded(&req.NodeBase, added)
 				dnsNode.mergeDNSResponse(i, evt.DNS.Response)
 				stats.SizeBytes += dnsNode.size() - sizeBefore
 				return false, &req.NodeBase
@@ -547,7 +548,7 @@ func (pn *ProcessNode) InsertIMDSEvent(evt *model.Event, imageTagID uint64, gene
 	if ok {
 		if !dryRun {
 			imdsNode.MatchedRules = model.AppendMatchedRule(imdsNode.MatchedRules, evt.Rules)
-			stats.SizeBytes += imdsNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+			imdsNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
 		}
 		return false
 	}
@@ -650,7 +651,7 @@ nextCapability:
 				existingCapabilityNode.AttemptedHostUserNS == attemptedHostUserNS &&
 				existingCapabilityNode.CapableHostUserNS == capableHostUserNS {
 				if !dryRun {
-					stats.SizeBytes += existingCapabilityNode.AppendImageTagID(imageTagID, evt.ResolveEventTime())
+					existingCapabilityNode.refreshImageTag(imageTagID, evt.ResolveEventTime(), stats)
 					nodes = append(nodes, &existingCapabilityNode.NodeBase)
 				}
 				continue nextCapability

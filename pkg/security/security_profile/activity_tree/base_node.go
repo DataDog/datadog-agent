@@ -16,6 +16,8 @@ type seenEntry struct {
 	id        uint64
 	firstSeen int64
 	lastSeen  int64
+	// lastAnomalySent is the last time an anomaly was sent for this activity and this image tag, 0 if none was sent
+	lastAnomalySent int64
 }
 
 func timeToNanos(t time.Time) int64 {
@@ -27,8 +29,10 @@ func timeToNanos(t time.Time) int64 {
 
 // NodeBase provides the base functionality for all nodes in the activity tree.
 type NodeBase struct {
-	seen            []seenEntry
-	lastAnomalySent int64 // lastAnomalySent is the last time an anomaly was sent for this activity.
+	seen []seenEntry
+	// lastAnomalySent is the last time an anomaly was sent for this activity for every image tag, set by
+	// RecordAnomalySent. The workload profiles track it per image tag, in the seen elements.
+	lastAnomalySent int64
 	// mergedInto is the node that absorbed this one when a merge folded it out of the tree.
 	mergedInto *NodeBase
 }
@@ -41,9 +45,10 @@ func NewNodeBase() NodeBase {
 // refreshImageTag records that the node was seen for the image tag at timestamp, and charges stats with the
 // size of the seen element it may add. A nil stats skips the accounting.
 func (b *NodeBase) refreshImageTag(imageTagID uint64, timestamp time.Time, stats *Stats) {
-	delta := b.AppendImageTagID(imageTagID, timestamp)
+	delta, added := b.AppendImageTagID(imageTagID, timestamp)
 	if stats != nil {
 		stats.SizeBytes += delta
+		stats.recordImageTagAdded(b, added)
 	}
 }
 
@@ -82,25 +87,26 @@ func (b *NodeBase) syncSeenFrom(child *NodeBase) int64 {
 	return seenBytes(*b) - before
 }
 
-// AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID,
-// returning the change in seenBytes(b). ID 0 is the null sentinel and is a no-op.
-func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) int64 {
+// AppendImageTagID adds a new entry in the slice or updates the LastSeen for the given imageTagID. It returns the
+// change in seenBytes(b), and whether the node didn't hold the image tag yet: the size doesn't tell it, as an
+// eviction shortens the slice without releasing its capacity. ID 0 is the null sentinel and is a no-op.
+func (b *NodeBase) AppendImageTagID(imageTagID uint64, timestamp time.Time) (int64, bool) {
 	if imageTagID == 0 {
-		return 0
+		return 0, false
 	}
 	ns := timeToNanos(timestamp)
 	for i, entry := range b.seen {
 		if entry.id == imageTagID {
 			// Events can be delivered out of order: last seen only moves forward.
 			b.seen[i].lastSeen = max(entry.lastSeen, ns)
-			return 0
+			return 0, false
 		}
 	}
 	before := seenBytes(*b)
 	// Three-index slice sets cap == len before append so Go allocates exactly one new slot,
 	// avoiding the default doubling strategy for a structure that stays small (typically ≤5 entries).
 	b.seen = append(b.seen[:len(b.seen):len(b.seen)], seenEntry{id: imageTagID, firstSeen: ns, lastSeen: ns})
-	return seenBytes(*b) - before
+	return seenBytes(*b) - before, true
 }
 
 // RecordWithTimestamps sets both FirstSeen and LastSeen for the given imageTagID with the provided timestamps.
@@ -201,17 +207,61 @@ func (b *NodeBase) GetSeenTimes(imageTagID uint64) (firstSeen, lastSeen int64, f
 	return 0, 0, false
 }
 
-// GetLastAnomalySent returns the time an anomaly was last sent for this node.
+// GetLastAnomalySent returns the time an anomaly was last sent for this node, for any image tag.
 // The boolean is false when no anomaly has been sent yet.
 // This timestamp is independent of the per-tag LastSeen, which advances on every occurrence.
 func (b *NodeBase) GetLastAnomalySent() (time.Time, bool) {
-	if b == nil || b.lastAnomalySent == 0 {
+	if b == nil {
 		return time.Time{}, false
 	}
-	return time.Unix(0, b.lastAnomalySent), true
+	last := b.lastAnomalySent
+	for _, entry := range b.seen {
+		last = max(last, entry.lastAnomalySent)
+	}
+	return nanosToTime(last)
 }
 
-// RecordAnomalySent stores the time an anomaly detection event was sent for this node.
+// GetLastAnomalySentForImageTag returns the time an anomaly was last sent for this node and this image tag. The
+// boolean is false when no anomaly has been sent yet for the image tag.
+func (b *NodeBase) GetLastAnomalySentForImageTag(imageTagID uint64) (time.Time, bool) {
+	if b == nil {
+		return time.Time{}, false
+	}
+	last := b.lastAnomalySent
+	for _, entry := range b.seen {
+		if entry.id == imageTagID {
+			// an image tag has at most one seen entry
+			last = max(last, entry.lastAnomalySent)
+			break
+		}
+	}
+	return nanosToTime(last)
+}
+
+func nanosToTime(ns int64) (time.Time, bool) {
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
+
+// RecordAnomalySentForImageTag stores the time an anomaly detection event was sent for this node and this image
+// tag. It does not touch the FirstSeen or LastSeen timestamps. A node that wasn't seen for the image tag is left
+// untouched.
+func (b *NodeBase) RecordAnomalySentForImageTag(imageTagID uint64, timestamp time.Time) {
+	if b == nil || timestamp.IsZero() {
+		return
+	}
+	for i, entry := range b.seen {
+		if entry.id == imageTagID {
+			// a merge or an event delivered out of order never moves it back
+			b.seen[i].lastAnomalySent = max(entry.lastAnomalySent, timeToNanos(timestamp))
+			return
+		}
+	}
+}
+
+// RecordAnomalySent stores the time an anomaly detection event was sent for this node, for every image tag.
 // It does not touch the per-tag FirstSeen or LastSeen timestamps.
 func (b *NodeBase) RecordAnomalySent(timestamp time.Time) {
 	if b == nil || timestamp.IsZero() {
@@ -263,6 +313,7 @@ func (b *NodeBase) mergeSeen(other *NodeBase) {
 				if entry.lastSeen > cur.lastSeen {
 					b.seen[i].lastSeen = entry.lastSeen
 				}
+				b.seen[i].lastAnomalySent = max(cur.lastAnomalySent, entry.lastAnomalySent)
 				merged = true
 				break
 			}
