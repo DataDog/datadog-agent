@@ -36,7 +36,8 @@ func providerWith(report coat.SupportReport, scrub coat.ScrubOptions) statusProv
 	}
 }
 
-func int32Ptr(v int32) *int32 { return &v }
+//go:fix inline
+func int32Ptr(v int32) *int32 { return new(v) }
 
 // deadlineRecordingReporter captures the budget the provider hands down, so a test can assert on it
 // without spending it.

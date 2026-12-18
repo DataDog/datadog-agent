@@ -27,7 +27,6 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 
 	log "github.com/DataDog/datadog-agent/comp/core/log/def"
 	logmock "github.com/DataDog/datadog-agent/comp/core/log/mock"
@@ -1213,8 +1212,8 @@ func TestRemoveNamespaceToGrant_DeletesWithPreconditions(t *testing.T) {
 
 	require.NoError(t, pattern.RemoveNamespaceToGrant(ctx, "test-ns"))
 	assert.Equal(t, map[string]metav1.Preconditions{
-		referenceGrantName("test-ns"): {UID: ptr.To(types.UID("grant-uid")), ResourceVersion: ptr.To("11")},
-		legacyReferenceGrantName:      {UID: ptr.To(types.UID("legacy-grant-uid")), ResourceVersion: ptr.To("22")},
+		referenceGrantName("test-ns"): {UID: new(types.UID("grant-uid")), ResourceVersion: new("11")},
+		legacyReferenceGrantName:      {UID: new(types.UID("legacy-grant-uid")), ResourceVersion: new("22")},
 	}, preconditions)
 }
 

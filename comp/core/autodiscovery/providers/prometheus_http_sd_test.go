@@ -195,7 +195,7 @@ func TestLabelsToTagsStableOrder(t *testing.T) {
 	}
 
 	// Run multiple times to verify deterministic ordering
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		tags := labelsToTags(labels, nil)
 		assert.Equal(t, []string{"a_label:first", "m_label:middle", "z_label:last"}, tags)
 	}

@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 )
 
 const (
@@ -282,8 +281,8 @@ func (e *envoyGatewayInjectionPattern) newPolicy(namespace string) egv1a1.EnvoyE
 		{
 			BackendObjectReference: gwapiv1.BackendObjectReference{
 				Name:      gwapiv1.ObjectName(e.config.Processor.ServiceName),
-				Namespace: ptr.To(gwapiv1.Namespace(e.config.Processor.Namespace)),
-				Port:      ptr.To(gwapiv1.PortNumber(e.config.Processor.Port)),
+				Namespace: new(gwapiv1.Namespace(e.config.Processor.Namespace)),
+				Port:      new(gwapiv1.PortNumber(e.config.Processor.Port)),
 			},
 		},
 	}
@@ -291,8 +290,8 @@ func (e *envoyGatewayInjectionPattern) newPolicy(namespace string) egv1a1.EnvoyE
 		backendRefs = []egv1a1.BackendRef{
 			{
 				BackendObjectReference: gwapiv1.BackendObjectReference{
-					Group: ptr.To(gwapiv1.Group("gateway.envoyproxy.io")),
-					Kind:  ptr.To(gwapiv1.Kind("Backend")),
+					Group: new(gwapiv1.Group("gateway.envoyproxy.io")),
+					Kind:  new(gwapiv1.Kind("Backend")),
 					Name:  gwapiv1.ObjectName(extProcName),
 				},
 			},
@@ -315,13 +314,13 @@ func (e *envoyGatewayInjectionPattern) newPolicy(namespace string) egv1a1.EnvoyE
 				TargetSelectors: []egv1a1.TargetSelector{
 					{
 						Kind:  "Gateway",
-						Group: ptr.To(gwapiv1.Group("gateway.networking.k8s.io")),
+						Group: new(gwapiv1.Group("gateway.networking.k8s.io")),
 					},
 				},
 			},
 			ExtProc: []egv1a1.ExtProc{
 				{
-					FailOpen: ptr.To(true),
+					FailOpen: new(true),
 					BackendCluster: egv1a1.BackendCluster{
 						BackendRefs: backendRefs,
 					},

@@ -28,8 +28,7 @@ func NormalizeOutcome(o MutationOutcome, err error) (MutationOutcome, string, er
 			return MutationSkipped, string(SkipReasonUnknown), nil
 		}
 
-		var skipped *MutationSkippedReason
-		if errors.As(err, &skipped) {
+		if skipped, ok := errors.AsType[*MutationSkippedReason](err); ok {
 			return MutationSkipped, string(skipped.Reason), nil
 		}
 		return MutationError, "error", err

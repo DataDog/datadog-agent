@@ -245,8 +245,8 @@ func (w *Worker) recordResult(integrationName, result, svcID string) {
 // entityKindFromSvcID extracts the scheme prefix from a service ID of the form
 // "<kind>://<id>" (e.g. "process", "docker", "containerd")
 func entityKindFromSvcID(svcID string) string {
-	if idx := strings.Index(svcID, "://"); idx != -1 {
-		return svcID[:idx]
+	if before, _, ok := strings.Cut(svcID, "://"); ok {
+		return before
 	}
 	return "unknown"
 }

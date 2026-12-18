@@ -9,7 +9,6 @@ package libraryinjection
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 )
 
 // CSI driver constants.
@@ -65,7 +64,7 @@ func (p *CSIProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig) Mutati
 		VolumeSource: corev1.VolumeSource{
 			CSI: &corev1.CSIVolumeSource{
 				Driver:   csiDriverName,
-				ReadOnly: ptr.To(true),
+				ReadOnly: new(true),
 				VolumeAttributes: map[string]string{
 					csiVolumeAttributeType:     csiVolumeTypeLibrary,
 					csiVolumeAttributePackage:  cfg.Package.Name,
@@ -87,7 +86,7 @@ func (p *CSIProvider) InjectInjector(pod *corev1.Pod, cfg InjectorConfig) Mutati
 		VolumeSource: corev1.VolumeSource{
 			CSI: &corev1.CSIVolumeSource{
 				Driver:   csiDriverName,
-				ReadOnly: ptr.To(true),
+				ReadOnly: new(true),
 				VolumeAttributes: map[string]string{
 					csiVolumeAttributeType: csiVolumeTypeInjectorPreload,
 				},
@@ -116,7 +115,7 @@ func (p *CSIProvider) InjectLibrary(pod *corev1.Pod, cfg LibraryConfig) Mutation
 		VolumeSource: corev1.VolumeSource{
 			CSI: &corev1.CSIVolumeSource{
 				Driver:   csiDriverName,
-				ReadOnly: ptr.To(true),
+				ReadOnly: new(true),
 				VolumeAttributes: map[string]string{
 					csiVolumeAttributeType:     csiVolumeTypeLibrary,
 					csiVolumeAttributePackage:  cfg.Package.Name,

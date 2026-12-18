@@ -215,7 +215,7 @@ func wpFile(pn *ProcessNode, path string) *FileNode {
 
 func splitWPPath(path string) []string {
 	var out []string
-	for _, component := range strings.Split(path, "/") {
+	for component := range strings.SplitSeq(path, "/") {
 		if component != "" {
 			out = append(out, component)
 		}

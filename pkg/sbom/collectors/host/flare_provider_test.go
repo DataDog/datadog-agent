@@ -263,7 +263,7 @@ func TestProvideFlare(t *testing.T) {
 				fb.AssertNoFileExists("host-sbom.json")
 			}
 			var lines []string
-			for _, line := range strings.Split(log, "\n") {
+			for line := range strings.SplitSeq(log, "\n") {
 				if strings.HasPrefix(line, "host-sbom.json: ") {
 					lines = append(lines, line)
 				}

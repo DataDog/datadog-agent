@@ -8,6 +8,7 @@
 package autoinstrumentation
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -145,9 +146,7 @@ func TestOTelOperatorVeto(t *testing.T) {
 				require.NoError(t, m.SetRemotePolicies(test.policies))
 			}
 			labels := map[string]string{"app": "web"}
-			for k, v := range test.labels {
-				labels[k] = v
-			}
+			maps.Copy(labels, test.labels)
 			pod := mutatecommon.FakePodSpec{NS: "ns", Labels: labels, Annotations: test.annotations}.Create()
 
 			resolved := m.resolveTarget(pod)
