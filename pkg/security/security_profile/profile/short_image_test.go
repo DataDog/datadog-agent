@@ -54,3 +54,18 @@ func TestShortImageRestoredFromProtobuf(t *testing.T) {
 	require.NoError(t, loaded.DecodeSecurityProfileProtobuf(buf))
 	assert.Equal(t, "nginx", loaded.ShortImage())
 }
+
+func TestPrepareNewVersionExtraTags(t *testing.T) {
+	p := New()
+	p.PrepareNewVersion("v1", []string{"short_image:app"}, 4, 1, "host:h1", "", "host:h1")
+	assert.Equal(t, []string{"short_image:app", "host:h1"}, p.versionContexts["v1"].Tags)
+
+	// steady state: every tag is already held, so nothing is allocated
+	workloadTags := []string{"short_image:app", "image_tag:v1"}
+	p.PrepareNewVersion("v1", workloadTags, 4, 2, "host:h1")
+	hostTag := "host:h1"
+	allocs := testing.AllocsPerRun(100, func() {
+		p.PrepareNewVersion("v1", workloadTags, 4, 3, hostTag)
+	})
+	assert.Zero(t, allocs)
+}
