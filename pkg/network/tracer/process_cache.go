@@ -82,6 +82,9 @@ type processCache struct {
 	procfsAttempts *lru.Cache[uint32, int64]
 	// procfsLimiter caps the procfs lookups across all PIDs
 	procfsLimiter *rate.Limiter
+	// recovered holds the cached entries that came from procfs rather than
+	// from process events
+	recovered map[*events.Process]struct{}
 
 	in      chan *events.Process
 	stopped chan struct{}
@@ -98,6 +101,7 @@ func newProcessCache(maxProcs int) (*processCache, error) {
 		cacheByPid:        map[uint32]processList{},
 		resolveFromProcfs: defaultProcfsResolver,
 		procfsLimiter:     rate.NewLimiter(procfsLookupsPerSecond, procfsLookupBurst),
+		recovered:         map[*events.Process]struct{}{},
 		in:                make(chan *events.Process, maxProcessQueueLen),
 		stopped:           make(chan struct{}),
 	}
@@ -109,6 +113,7 @@ func newProcessCache(maxProcs int) (*processCache, error) {
 
 	pc.cache, err = lru.NewWithEvict(maxProcs, func(_ processCacheKey, p *events.Process) {
 		log.TraceFunc(func() string { return fmt.Sprintf("evicting process %+v", p) })
+		delete(pc.recovered, p)
 		pl := pc.cacheByPid[p.Pid]
 		if pl = pl.remove(p); len(pl) == 0 {
 			delete(pc.cacheByPid, p.Pid)
@@ -213,7 +218,26 @@ func (pc *processCache) add(p *events.Process) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
+	pc.dropRecoveredLocked(p.Pid)
 	pc.addLocked(p)
+}
+
+// dropRecoveredLocked removes the entries recovered from procfs for pid. A
+// process event is authoritative for the PID: a recovered entry is either the
+// same process with less data (no tracer metadata tags), whose start time
+// comes from a different clock and can shadow the event's entry in closest,
+// or an earlier process at the PID.
+func (pc *processCache) dropRecoveredLocked(pid uint32) {
+	var drop []processCacheKey
+	for _, cached := range pc.cacheByPid[pid] {
+		if _, ok := pc.recovered[cached]; ok {
+			drop = append(drop, processCacheKey{pid: cached.Pid, startTime: cached.StartTime})
+		}
+	}
+	for _, k := range drop {
+		// Remove calls the evict callback, which updates cacheByPid and recovered
+		pc.cache.Remove(k)
+	}
 }
 
 func (pc *processCache) addLocked(p *events.Process) {
@@ -317,6 +341,7 @@ func (pc *processCache) recoverFromProcfs(pid uint32, ts int64) (*events.Process
 	// never replace an entry with the same start time
 	if !pc.cache.Contains(processCacheKey{pid: p.Pid, startTime: p.StartTime}) {
 		pc.addLocked(p)
+		pc.recovered[p] = struct{}{}
 	}
 	if p.StartTime > ts {
 		log.TraceFunc(func() string {

@@ -720,3 +720,29 @@ func TestHostProcfsReaderStartTimeStable(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, w1, w2, float64(time.Millisecond))
 }
+
+func TestProcessCacheEventReplacesRecoveredEntry(t *testing.T) {
+	// the procfs start time and the event's start time come from different
+	// clocks: here the recovered entry's is later, so closest would pick it
+	recovered := events.Process{Pid: 1234, StartTime: 11, ContainerID: intern.GetByString("container-from-procfs")}
+	pc, _ := newRecoveringProcessCache(t, 10, map[uint32]events.Process{1234: recovered})
+
+	p, ok := pc.Get(1234, 20)
+	require.True(t, ok)
+	require.Equal(t, intern.GetByString("container-from-procfs"), p.ContainerID)
+
+	event := &events.Process{Pid: 1234, StartTime: 10, ContainerID: intern.GetByString("container-from-event")}
+	pc.add(event)
+
+	p, ok = pc.Get(1234, 20)
+	require.True(t, ok)
+	assert.Same(t, event, p)
+	assert.Len(t, pc.cacheByPid[1234], 1)
+	assert.Empty(t, pc.recovered)
+
+	// entries from events for other PIDs, and other event entries for this
+	// PID, are kept
+	other := &events.Process{Pid: 1234, StartTime: 30, ContainerID: intern.GetByString("container-later")}
+	pc.add(other)
+	assert.Len(t, pc.cacheByPid[1234], 2)
+}
