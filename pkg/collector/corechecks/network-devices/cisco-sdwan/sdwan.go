@@ -333,10 +333,6 @@ func (c *CiscoSdwanCheck) IsHASupported() bool {
 	return true
 }
 
-func boolPointer(b bool) *bool {
-	return new(b)
-}
-
 // Factory creates a new check factory
 func Factory() option.Option[func() check.Check] {
 	return option.New(newCheck)

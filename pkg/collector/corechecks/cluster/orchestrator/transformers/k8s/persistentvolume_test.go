@@ -318,7 +318,3 @@ func newExpectedPV() model.PersistentVolume {
 		},
 	}
 }
-
-func toPt[T any](s T) *T {
-	return new(s)
-}

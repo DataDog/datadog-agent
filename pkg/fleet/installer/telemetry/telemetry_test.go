@@ -87,10 +87,6 @@ func TestStartSpanFromUint64IDs(t *testing.T) {
 	require.Equal(t, span, spanFromCtx)
 }
 
-func strPtr(s string) *string {
-	return new(s)
-}
-
 func TestSpanFromEnv(t *testing.T) {
 	randTraceID := uint64(9)
 	tt := []struct {

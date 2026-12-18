@@ -708,10 +708,6 @@ func TestConvertResourceRequirements(t *testing.T) {
 	}
 }
 
-func boolPointer(b bool) *bool {
-	return new(b)
-}
-
 func TestComputeStatus(t *testing.T) {
 	restartPolicyAlways := v1.ContainerRestartPolicyAlways
 	for nb, tc := range []struct {

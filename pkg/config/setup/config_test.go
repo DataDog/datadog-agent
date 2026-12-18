@@ -2147,7 +2147,3 @@ func TestApplyKubernetesContainerDefaults(t *testing.T) {
 		assert.False(t, config.GetBool("jmx_use_container_support"))
 	})
 }
-
-func boolPtr(b bool) *bool {
-	return new(b)
-}
