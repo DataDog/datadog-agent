@@ -338,15 +338,15 @@ func (s *Launcher) resolveActiveTailers(files []*tailer.File) {
 					continue
 				}
 			} else {
-				didRotate, err = tailered.DidRotate()
+				rotation, err := tailered.DetectRotation()
 
 				if err != nil {
 					log.Debugf("failed to detect log rotation: %v", err)
 					continue
 				}
-				if didRotate {
+				if rotation != tailer.RotationNone {
 					// restart tailer because of file-rotation on file
-					succeeded := s.restartTailerAfterFileRotation(tailered, file)
+					succeeded := s.restartTailerAfterFileRotation(tailered, file, rotation == tailer.RotationTruncatedInPlace)
 					if !succeeded {
 						// the setup failed, let's try to tail this file in the next scan
 						continue
@@ -714,11 +714,14 @@ func (s *Launcher) stopTailer(tailer *tailer.Tailer) {
 func (s *Launcher) rotateTailerWithoutRestart(oldTailer *tailer.Tailer, file *tailer.File) bool {
 	log.Info("Log rotation happened to ", file.Path)
 	if s.sequentialHandoffActive() {
+		// Under the unreliable-mount profile, fingerprinted rotations hand the path
+		// over sequentially rather than opening a replacement alongside oldTailer.
 		oldTailer.StopAfterFileRotationForHandoff()
+	} else if oldTailer.IsSameFileAsPath() {
+		oldTailer.StopImmediatelyAfterFileRotation()
 	} else {
 		oldTailer.StopAfterFileRotation()
 	}
-
 	// Remove the draining tailer from the active map; it will keep draining via rotatedTailers.
 	s.tailers.Remove(oldTailer)
 
@@ -741,10 +744,13 @@ func (s *Launcher) rotateTailerWithoutRestart(oldTailer *tailer.Tailer, file *ta
 
 // restartTailer safely stops tailer and starts a new one
 // returns true if the new tailer is up and running, false if an error occurred
-func (s *Launcher) restartTailerAfterFileRotation(oldTailer *tailer.Tailer, file *tailer.File) bool {
+func (s *Launcher) restartTailerAfterFileRotation(oldTailer *tailer.Tailer, file *tailer.File, inPlace bool) bool {
 	log.Info("Log rotation happened to ", file.Path)
-	oldTailer.StopAfterFileRotation()
-
+	if inPlace {
+		oldTailer.StopImmediatelyAfterFileRotation()
+	} else {
+		oldTailer.StopAfterFileRotation()
+	}
 	// Remove the rotated tailer from the active container so a fresh tailer can
 	// be created for the new file while this one finishes draining the old file.
 	s.tailers.Remove(oldTailer)
