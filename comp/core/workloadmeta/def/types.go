@@ -384,19 +384,37 @@ type ContainerState struct {
 	SBOM       *SBOM `proto:"ignore"`
 }
 
+// StartedAtOrCreatedAt returns StartedAt, or CreatedAt when the runtime did
+// not report a start time (containerd's native API).
+func (s ContainerState) StartedAtOrCreatedAt() time.Time {
+	if s.StartedAt.IsZero() {
+		return s.CreatedAt
+	}
+	return s.StartedAt
+}
+
+// CreatedAtOrStartedAt returns CreatedAt, or StartedAt when the runtime did
+// not report a creation time (the Kubernetes API).
+func (s ContainerState) CreatedAtOrStartedAt() time.Time {
+	if s.CreatedAt.IsZero() {
+		return s.StartedAt
+	}
+	return s.CreatedAt
+}
+
 // String returns a string representation of ContainerState.
-func (c ContainerState) String(verbose bool) string {
+func (s ContainerState) String(verbose bool) string {
 	var sb strings.Builder
-	_, _ = fmt.Fprintln(&sb, "Running:", c.Running)
+	_, _ = fmt.Fprintln(&sb, "Running:", s.Running)
 
 	if verbose {
-		_, _ = fmt.Fprintln(&sb, "Status:", c.Status)
-		_, _ = fmt.Fprintln(&sb, "Health:", c.Health)
-		_, _ = fmt.Fprintln(&sb, "Created At:", c.CreatedAt)
-		_, _ = fmt.Fprintln(&sb, "Started At:", c.StartedAt)
-		_, _ = fmt.Fprintln(&sb, "Finished At:", c.FinishedAt)
-		if c.ExitCode != nil {
-			_, _ = fmt.Fprintln(&sb, "Exit Code:", *c.ExitCode)
+		_, _ = fmt.Fprintln(&sb, "Status:", s.Status)
+		_, _ = fmt.Fprintln(&sb, "Health:", s.Health)
+		_, _ = fmt.Fprintln(&sb, "Created At:", s.CreatedAt)
+		_, _ = fmt.Fprintln(&sb, "Started At:", s.StartedAt)
+		_, _ = fmt.Fprintln(&sb, "Finished At:", s.FinishedAt)
+		if s.ExitCode != nil {
+			_, _ = fmt.Fprintln(&sb, "Exit Code:", *s.ExitCode)
 		}
 	}
 
