@@ -349,7 +349,9 @@ typedef enum {
     TLS_HELLO_TRUNCATED,
     // Walked MAX_EXTENSIONS extensions without finding the extensions sought or reaching the end of the extensions
     TLS_HELLO_EXTENSION_LIMIT,
-    // A length field points past the end of the structure that contains it
+    // A length field points past the end of the structure that contains it, or a
+    // ServerHello's legacy_version or selected supported_versions is one no real
+    // ServerHello carries
     TLS_HELLO_MALFORMED,
 } tls_hello_status_t;
 
