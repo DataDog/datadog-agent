@@ -22,12 +22,12 @@
     - INDEX_DIGEST="$(printf '%s\n' "${PUSH_OUTPUT}" | sed -n 's/^image digest: //p' | tail -n 1)"
     - tools/ci/signing/extract_oci_package_refs.sh "${OCI_REPO}" "${OCI_TAR}" "${INDEX_DIGEST}" "signing/${CI_JOB_NAME}.ref"
     # This is used for E2E tests. Doesn't cost more than an additional tag to the registry.
-    - datadog-package push "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" "${OCI_TAR}"
+    - datadog-package push registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} ${OMNIBUS_PACKAGE_DIR}/${OCI_PRODUCT}-${VERSION}.oci.tar
     # Used for e2e tests
-    - datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${VERSION}"
-    - datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${VERSION_NO_PIPELINE}"
-    - datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "${CI_COMMIT_SHA}"
-    - datadog-package replicate-s3 "${OCI_REPO}:pipeline-${CI_PIPELINE_ID}" us-east-1 "${INSTALLER_TESTING_S3_BUCKET}" "${S3_PACKAGE}" "pipeline-${CI_PIPELINE_ID}"
+    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${VERSION}
+    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${VERSION_NO_PIPELINE}
+    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} ${CI_COMMIT_SHA}
+    - datadog-package replicate-s3 registry.ddbuild.io/ci/remote-updates/${OCI_PRODUCT}:pipeline-${CI_PIPELINE_ID} us-east-1 ${INSTALLER_TESTING_S3_BUCKET} ${S3_PACKAGE} pipeline-${CI_PIPELINE_ID}
   artifacts:
     paths:
       - signing/
