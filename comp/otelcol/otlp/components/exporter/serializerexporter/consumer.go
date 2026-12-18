@@ -685,21 +685,34 @@ func ddotAzureContainerAppsRunningMetric(aca *acaIdentity, timestamp float64, ta
 // Service web app (.azureappservices) or function app (.azurefunctions), tagged
 // with the app name, subscription ID and resource group. Tag keys match the
 // community DD exporter's otel.datadog_exporter.metrics.running.azureappservices
-// and .azurefunctions metrics. It returns nil unless all three are present.
+// and .azurefunctions metrics.
+//
+// Web apps are also tagged with instance (COMPUTERNAME), the instance identity
+// App Service billing uses and serverless-init reports. The community exporter
+// doesn't have it yet only because OTel resource detectors don't emit it
+// (SVLS-9901). Function apps aren't: OTel semantic conventions say faas.instance
+// shouldn't be set for Azure Functions.
+//
+// It returns nil unless every tag for the variant is present.
 func ddotAzureAppServiceRunningMetric(app *azureAppServiceIdentity, timestamp float64, tags []string) *metrics.Serie {
 	if app.name == "" || app.subscriptionID == "" || app.resourceGroup == "" {
 		return nil
 	}
 
-	name := "otel.ddot_collector.metrics.running.azureappservices"
-	if app.isFunction {
-		name = "otel.ddot_collector.metrics.running.azurefunctions"
-	}
-	allTags := append([]string{
+	name := "otel.ddot_collector.metrics.running.azurefunctions"
+	allTags := []string{
 		"name:" + app.name,
 		"subscription_id:" + app.subscriptionID,
 		"resource_group:" + app.resourceGroup,
-	}, tags...)
+	}
+	if !app.isFunction {
+		if app.instance == "" {
+			return nil
+		}
+		name = "otel.ddot_collector.metrics.running.azureappservices"
+		allTags = append(allTags, "instance:"+app.instance)
+	}
+	allTags = append(allTags, tags...)
 
 	return &metrics.Serie{
 		Name:   name,

@@ -49,6 +49,9 @@ const (
 	websiteResourceGroupEnvVar      = "WEBSITE_RESOURCE_GROUP"
 	functionsWorkerRuntimeEnvVar    = "FUNCTIONS_WORKER_RUNTIME"
 	functionsExtensionVersionEnvVar = "FUNCTIONS_EXTENSION_VERSION"
+	// computerNameEnvVar names the App Service instance. serverless-init uses it
+	// for the instance tag of the App Service usage metric.
+	computerNameEnvVar = "COMPUTERNAME"
 )
 
 // Cloud Run env var names, mirroring cmd/serverless-init/cloudservice/cloudrun.go.
@@ -93,12 +96,14 @@ type acaIdentity struct {
 
 // azureAppServiceIdentity holds the Azure App Service identifying attributes
 // read from environment variables. isFunction distinguishes a function app from
-// a web app. name, subscriptionID and resourceGroup are all required.
+// a web app. name, subscriptionID and resourceGroup are required for both;
+// instance is required for web apps only (see ddotAzureAppServiceRunningMetric).
 type azureAppServiceIdentity struct {
 	isFunction     bool
 	name           string
 	subscriptionID string
 	resourceGroup  string
+	instance       string
 }
 
 // gcpServerlessIdentity holds the Cloud Run identifying attributes. serviceName
@@ -211,6 +216,7 @@ type workloadIdentityCache struct {
 
 	mu        sync.Mutex
 	resolved  bool
+	inFlight  bool
 	wi        workloadIdentity
 	nextRetry time.Time
 	failures  int
@@ -223,22 +229,33 @@ func newWorkloadIdentityCache() *workloadIdentityCache {
 // get returns the cached identity, detecting it first if it hasn't been
 // resolved yet and no retry is pending. While unresolved it returns an empty
 // identity, so the host-attributed running metric is used.
+//
+// The lock isn't held during detection, which can block on metadata requests
+// for seconds: one caller claims the lookup by setting inFlight, and concurrent
+// callers return an empty identity instead of waiting for it.
 func (c *workloadIdentityCache) get(ctx context.Context, logger *zap.Logger) workloadIdentity {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if c.resolved {
-		return c.wi
+		wi := c.wi
+		c.mu.Unlock()
+		return wi
 	}
 	now := c.now()
-	if now.Before(c.nextRetry) {
+	if c.inFlight || now.Before(c.nextRetry) {
+		c.mu.Unlock()
 		return workloadIdentity{}
 	}
+	c.inFlight = true
+	c.mu.Unlock()
 
 	wi, err := c.detect(ctx)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.inFlight = false
 	if err != nil {
 		c.failures++
-		c.nextRetry = now.Add(workloadIdentityRetryInterval)
+		c.nextRetry = c.now().Add(workloadIdentityRetryInterval)
 		// Warn on the first failure only: off GCP with K_SERVICE set, every
 		// retry fails, and a warning per minute would be noise.
 		log := logger.Debug
@@ -257,25 +274,20 @@ func (c *workloadIdentityCache) get(ctx context.Context, logger *zap.Logger) wor
 
 // detectAzureAppServiceIdentity reads the App Service identity from the platform
 // env vars. The subscription ID is the part of WEBSITE_OWNER_NAME before the
-// "+", the same derivation pkg/trace/traceutil uses. DD_AZURE_SUBSCRIPTION_ID
-// and DD_AZURE_RESOURCE_GROUP fill in values the platform doesn't set.
+// "+", the same derivation pkg/trace/traceutil uses. Unlike Azure Container
+// Apps, App Service sets all of these itself, so there are no DD_AZURE_*
+// fallbacks.
 func detectAzureAppServiceIdentity() *azureAppServiceIdentity {
 	subscriptionID := ""
 	if owner, _, found := strings.Cut(os.Getenv(websiteOwnerNameEnvVar), "+"); found {
 		subscriptionID = owner
-	}
-	if subscriptionID == "" {
-		subscriptionID = os.Getenv(azureSubscriptionIDEnvVar)
-	}
-	resourceGroup := os.Getenv(websiteResourceGroupEnvVar)
-	if resourceGroup == "" {
-		resourceGroup = os.Getenv(azureResourceGroupEnvVar)
 	}
 	isFunction := os.Getenv(functionsWorkerRuntimeEnvVar) != "" || os.Getenv(functionsExtensionVersionEnvVar) != ""
 	return &azureAppServiceIdentity{
 		isFunction:     isFunction,
 		name:           os.Getenv(websiteSiteNameEnvVar),
 		subscriptionID: subscriptionID,
-		resourceGroup:  resourceGroup,
+		resourceGroup:  os.Getenv(websiteResourceGroupEnvVar),
+		instance:       os.Getenv(computerNameEnvVar),
 	}
 }

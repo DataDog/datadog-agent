@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ func clearWorkloadIdentityEnv(t *testing.T) {
 		websiteResourceGroupEnvVar,
 		functionsWorkerRuntimeEnvVar,
 		functionsExtensionVersionEnvVar,
+		computerNameEnvVar,
 		cloudRunServiceEnvVar,
 		cloudRunFunctionTargetEnvVar,
 	} {
@@ -126,6 +128,7 @@ func TestDetectWorkloadIdentity_AzureAppService(t *testing.T) {
 	t.Setenv(websiteSiteNameEnvVar, "my-site")
 	t.Setenv(websiteOwnerNameEnvVar, "sub-123+my-rg-EastUSwebspace-Linux")
 	t.Setenv(websiteResourceGroupEnvVar, "my-rg")
+	t.Setenv(computerNameEnvVar, "lw0sdlwk000001")
 
 	wi, err := detectWorkloadIdentity(context.Background())
 	require.NoError(t, err)
@@ -137,6 +140,7 @@ func TestDetectWorkloadIdentity_AzureAppService(t *testing.T) {
 		name:           "my-site",
 		subscriptionID: "sub-123",
 		resourceGroup:  "my-rg",
+		instance:       "lw0sdlwk000001",
 	}, *wi.azureAppService)
 }
 
@@ -173,9 +177,9 @@ func TestDetectWorkloadIdentity_AzureFunctionsFlexConsumption(t *testing.T) {
 	assert.True(t, wi.azureAppService.isFunction)
 }
 
-// The platform doesn't always set WEBSITE_OWNER_NAME and WEBSITE_RESOURCE_GROUP,
-// so the DD_AZURE_* env vars fill them in.
-func TestDetectWorkloadIdentity_AzureAppServiceDDEnvFallback(t *testing.T) {
+// App Service always sets WEBSITE_OWNER_NAME and WEBSITE_RESOURCE_GROUP, so the
+// DD_AZURE_* env vars, which only Azure Container Apps needs, aren't read.
+func TestDetectWorkloadIdentity_AzureAppServiceIgnoresDDEnv(t *testing.T) {
 	clearWorkloadIdentityEnv(t)
 
 	t.Setenv(websiteSiteNameEnvVar, "my-site")
@@ -187,8 +191,8 @@ func TestDetectWorkloadIdentity_AzureAppServiceDDEnvFallback(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotNil(t, wi.azureAppService)
-	assert.Equal(t, "dd-sub", wi.azureAppService.subscriptionID)
-	assert.Equal(t, "dd-rg", wi.azureAppService.resourceGroup)
+	assert.Empty(t, wi.azureAppService.subscriptionID)
+	assert.Empty(t, wi.azureAppService.resourceGroup)
 }
 
 // An App Service with no subscription or resource group is still detected as an
@@ -361,4 +365,38 @@ func TestMetadataLookupsUseMetadataHTTPClient(t *testing.T) {
 	_, err = fetchGCPServerlessMetadata(context.Background())
 	require.Error(t, err)
 	assert.Equal(t, 2, recorder.calls, "GCP metadata lookup bypassed metadataHTTPClient")
+}
+
+// blockingWorkloadDetector blocks in detect until release is closed, so a test
+// can call get while a lookup is in flight.
+type blockingWorkloadDetector struct {
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (b *blockingWorkloadDetector) detect(context.Context) (workloadIdentity, error) {
+	b.calls.Add(1)
+	close(b.started)
+	<-b.release
+	return workloadIdentity{fargateTaskARN: "arn"}, nil
+}
+
+// A lookup in flight must not block other callers, and must not be started
+// twice: concurrent callers get an empty identity right away.
+func TestWorkloadIdentityCache_ConcurrentCallerDoesNotWaitForLookup(t *testing.T) {
+	b := &blockingWorkloadDetector{started: make(chan struct{}), release: make(chan struct{})}
+	c := &workloadIdentityCache{detect: b.detect, now: time.Now}
+
+	first := make(chan workloadIdentity)
+	go func() { first <- c.get(context.Background(), zap.NewNop()) }()
+	<-b.started
+
+	// The first lookup is still blocked; this call must return immediately.
+	assert.Empty(t, c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+
+	close(b.release)
+	assert.Equal(t, "arn", (<-first).fargateTaskARN)
+	assert.Equal(t, "arn", c.get(context.Background(), zap.NewNop()).fargateTaskARN)
+	assert.Equal(t, int32(1), b.calls.Load())
 }
