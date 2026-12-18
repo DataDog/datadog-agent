@@ -16,6 +16,25 @@ import (
 	pkgconfigmodel "github.com/DataDog/datadog-agent/pkg/config/model"
 )
 
+// newPreflightConfig returns a mock config in which data_plane.enabled is false and still
+// carries the default source: the only state in which preflight mode runs. data_plane.enabled
+// now defaults to true, so this is what the platform gate in pkg/config/setup leaves behind
+// when the ADP binary is not installed, and what every host had before the default flipped.
+func newPreflightConfig(t *testing.T) pkgconfigmodel.Config {
+	t.Helper()
+	cfg := configmock.New(t)
+	cfg.Set(DataPlaneEnabled, false, pkgconfigmodel.SourceDefault)
+	return cfg
+}
+
+// TestIsEligibleWithDefaultConfig pins that the default-on data_plane.enabled retires preflight
+// mode: ADP runs for real, so a second, throwaway ADP would be redundant.
+func TestIsEligibleWithDefaultConfig(t *testing.T) {
+	eligible, reason := isEligible(configmock.New(t))
+	assert.False(t, eligible)
+	assert.Contains(t, reason, DataPlaneEnabled)
+}
+
 func TestIsEligible(t *testing.T) {
 	tests := []struct {
 		name string
@@ -197,7 +216,7 @@ func TestIsEligible(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			cfg := configmock.New(t)
+			cfg := newPreflightConfig(t)
 			if tt.setup != nil {
 				tt.setup(cfg)
 			}
