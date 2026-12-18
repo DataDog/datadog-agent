@@ -135,6 +135,7 @@ type LogFailureDetector struct {
 	checkedUpTo  int64
 	cachedSeries []observer.SeriesMeta
 	cachedGen    uint64
+	cacheValid   bool
 	ready        bool
 	points       []observer.Point
 	lastRead     map[observer.SeriesRef]seriesStatus
@@ -160,8 +161,10 @@ func (d *LogFailureDetector) RemoveSeries(refs []observer.SeriesRef) {
 	for _, ref := range refs {
 		delete(d.lastRead, ref)
 	}
-	// Do not retain descriptors/tags for evicted scopes until the next Detect.
-	d.cachedSeries = nil
+	// Clear references to evicted descriptors/tags while keeping the slice capacity.
+	clear(d.cachedSeries)
+	d.cachedSeries = d.cachedSeries[:0]
+	d.cacheValid = false
 }
 func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int64, filter observer.DetectionFilter) observer.DetectionResult {
 	var out observer.DetectionResult
@@ -184,12 +187,13 @@ func (d *LogFailureDetector) Detect(storage observer.StorageReader, dataTime int
 	// No model warmup: ready from the first check, so the baseline window
 	// starts with the Observer rather than at the first failure.
 	d.ready = true
-	if d.cachedSeries == nil || d.cachedGen != storage.SeriesGeneration() {
+	if !d.cacheValid || d.cachedGen != storage.SeriesGeneration() {
 		selection := detectorSeriesFilter(filter)
 		selection.Namespace = LogErrorCountExtractorName
 		selection.NamePattern = logErrorCountMetric
 		d.cachedSeries = storage.ListSeriesInto(selection, d.cachedSeries[:0])
 		d.cachedGen = storage.SeriesGeneration()
+		d.cacheValid = true
 	}
 	// Completed buckets are flushed before detectors run, so buckets after the
 	// previous check are exactly the newly visible ones. A first check has no

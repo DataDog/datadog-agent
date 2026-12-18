@@ -1444,14 +1444,27 @@ func (s *timeSeriesStorage) EvictDefault() []observer.SeriesRef {
 
 // ListSeries returns metadata for all series matching the filter.
 func (s *timeSeriesStorage) ListSeries(filter observer.SeriesFilter) []observer.SeriesMeta {
-	return s.ListSeriesInto(filter, make([]observer.SeriesMeta, 0, len(s.series)))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	// Preallocate to len(s.series): an upper bound under the lock that lets
+	// us avoid repeated growslice in the common case where the filter matches
+	// most series.
+	return s.listSeriesLocked(filter, make([]observer.SeriesMeta, 0, len(s.series)))
 }
 
+// ListSeriesInto uses dst as scratch and returns metadata for all series
+// matching the filter. Previous dst contents are discarded. Unlike ListSeries,
+// it does not preallocate to len(s.series), keeping the buffer sized to the
+// matching subset for selective callers such as LogFailureDetector.
 func (s *timeSeriesStorage) ListSeriesInto(filter observer.SeriesFilter, dst []observer.SeriesMeta) []observer.SeriesMeta {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	result := dst
+	return s.listSeriesLocked(filter, dst[:0])
+}
+
+func (s *timeSeriesStorage) listSeriesLocked(filter observer.SeriesFilter, result []observer.SeriesMeta) []observer.SeriesMeta {
 	for _, stats := range s.seriesIDStats {
 		if stats == nil {
 			continue

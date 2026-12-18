@@ -137,6 +137,7 @@ func (v *messageLogView) GetContent() string {
 	}
 	return v.content
 }
+func (v *messageLogView) ContentBytes() []byte         { return v.msg.GetContent() }
 func (v *messageLogView) GetStatus() string            { return v.msg.GetStatus() }
 func (v *messageLogView) Tags() []string               { return v.msg.Tags() }
 func (v *messageLogView) GetHostname() string          { return v.msg.GetHostname() }
