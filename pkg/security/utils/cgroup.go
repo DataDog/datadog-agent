@@ -376,6 +376,11 @@ func (cfs *CGroupFS) GetRootCGroupPath() string {
 	return cfs.rootCGroupPath
 }
 
+// GetRootCGroupRelPath returns the root cgroup path stripped of its host cgroup mountpoint prefix.
+func (cfs *CGroupFS) GetRootCGroupRelPath() string {
+	return cfs.removeMountPointFromCGroupPath(cfs.rootCGroupPath)
+}
+
 // IsPureCGroupV2Available returns whether the host is running on a pure
 // (non-hybrid) cgroup v2 hierarchy.
 func IsPureCGroupV2Available() bool {

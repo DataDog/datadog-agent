@@ -295,7 +295,8 @@ func (w *Worker) Run(ctx context.Context) {
 			// otherwise only do so if the check is in the scheduler
 			if w.shouldAddCheckStatsFunc(check.ID()) {
 				sStats, _ := check.GetSenderStats()
-				expvars.AddCheckStats(check, time.Since(checkStartTime), checkErr, checkWarnings, sStats, w.haAgent)
+				// Checked again under the stats lock, in case the check was unscheduled since
+				expvars.AddCheckStatsIfScheduled(w.shouldAddCheckStatsFunc, check, time.Since(checkStartTime), checkErr, checkWarnings, sStats, w.haAgent)
 			}
 		}
 

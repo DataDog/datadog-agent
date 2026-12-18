@@ -1,0 +1,6 @@
+---
+features:
+  - |
+    The private action runner's ``http.rawRequest`` action can send a request body
+    defined in the connection. The runner fills the body's variables from the
+    connection's tokens and sends it only to the connection's base URL origin.

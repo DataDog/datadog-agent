@@ -68,6 +68,11 @@ func (mr *NoOpResolver) ResolveMount(_ uint32, _ uint32) (*model.Mount, model.Mo
 	return nil, model.MountSourceUnknown, model.MountOriginUnknown, errors.New("not available")
 }
 
+// SyncMountIfStale is a no-op on NoOpResolver
+func (mr *NoOpResolver) SyncMountIfStale(_ uint32, _ uint32, _ string) (bool, error) {
+	return false, nil
+}
+
 // SendStats sends metrics about the current state of the mount resolver
 func (mr *NoOpResolver) SendStats() error {
 	return nil

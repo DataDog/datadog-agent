@@ -166,6 +166,12 @@ func (d *directSender) addTags(builder *model.ConnectionBuilder, nc *network.Con
 		peerCertInfo := nc.PeerCertInfo.Value()
 		dynamicTags = mergeTags(dynamicTags, peerCertInfo.GetPeerDynamicTags())
 	}
+	if nc.IsPreexistingTLS(nc.StaticTags | staticTags) {
+		if dynamicTags == nil {
+			dynamicTags = make(map[string]struct{}, 1)
+		}
+		dynamicTags[tls.TagTLSPreexisting] = struct{}{}
+	}
 
 	// nc points into the shared connections buffer, so the encoder tags are merged locally
 	tagIndexes, tagChecksum := formatTags(nc, nc.StaticTags|staticTags, tagsSet, dynamicTags)

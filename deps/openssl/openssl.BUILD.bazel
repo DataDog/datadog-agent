@@ -104,12 +104,16 @@ configure_make(
         "//conditions:default": ["DESTDIR=$$BUILD_TMPDIR$$/dest"],
     }),
     build_data = select({
+        "@platforms//os:aix": [
+            ":datadog-aix.conf",
+        ],
         "@platforms//os:windows": [
             "@winlibs_mingw64//:windres",
         ],
         "//conditions:default": [],
     }),
     configure_command = select({
+        "@platforms//os:aix": "Configure",
         "@platforms//os:linux": "config",
         "@platforms//os:macos": "Configure",
         "@platforms//os:windows": "Configure",
@@ -131,6 +135,11 @@ configure_make(
             "mingw64",
             "no-zlib",
             "no-uplink",
+        ] + DEFAULT_CONFIG[:-1],
+        "@platforms//os:aix": [
+            "--config=$(execpath :datadog-aix.conf)",
+            "aix64-gcc-binutils",
+            "zlib",
         ] + DEFAULT_CONFIG[:-1],
         "//conditions:default": DEFAULT_CONFIG,
     }) + select({
@@ -156,6 +165,10 @@ configure_make(
     }),
     copts = ["-O2"] + select({
         "@platforms//os:windows": ["-DSIO_UDP_NETRESET=_WSAIOW\\(IOC_VENDOR,15\\)"],
+        "//conditions:default": [],
+    }),
+    dynamic_deps = select({
+        "@platforms//os:aix": ["@zlib//:z_pkg"],
         "//conditions:default": [],
     }),
     env = {
@@ -206,6 +219,10 @@ configure_make(
         "//conditions:default": [],
     }),
     out_shared_libs = select({
+        "@platforms//os:aix": [
+            LINUX_LIBSSL,
+            LINUX_LIBCRYPTO,
+        ],
         "@platforms//os:linux": [
             LINUX_LIBSSL,
             LINUX_LIBCRYPTO,
@@ -401,6 +418,7 @@ filegroup(
     name = "libssl_shared_file",
     srcs = [":openssl"],
     output_group = select({
+        "@platforms//os:aix": LINUX_LIBSSL,
         "@platforms//os:windows": WIN_LIBSSL,
         "@platforms//os:macos": MACOS_LIBSSL,
         "@platforms//os:linux": LINUX_LIBSSL,
@@ -411,6 +429,7 @@ filegroup(
     name = "libcrypto_shared_file",
     srcs = [":openssl"],
     output_group = select({
+        "@platforms//os:aix": LINUX_LIBCRYPTO,
         "@platforms//os:windows": WIN_LIBCRYPTO,
         "@platforms//os:macos": MACOS_LIBCRYPTO,
         "@platforms//os:linux": LINUX_LIBCRYPTO,

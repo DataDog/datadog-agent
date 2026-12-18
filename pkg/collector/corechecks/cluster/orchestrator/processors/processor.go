@@ -368,6 +368,9 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 
 		resourceMetadataModels = append(resourceMetadataModels, resourceMetadataModel)
 
+		// Resources from a metadata-only informer have no spec or data, so consumers must not read them as full objects.
+		_, isMetadata := resource.(*metav1.PartialObjectMetadata)
+
 		// Add resource manifest
 		resourceManifestModels = append(resourceManifestModels, &model.Manifest{
 			Type:            int32(ctx.GetNodeType()),
@@ -382,6 +385,7 @@ func (p *Processor) Process(ctx ProcessorContext, list interface{}) (processResu
 			Kind:         ctx.GetKind(),
 			ApiVersion:   ctx.GetAPIVersion(),
 			NodeName:     p.h.GetNodeName(ctx, resource),
+			IsMetadata:   isMetadata,
 		})
 	}
 

@@ -163,10 +163,11 @@ func shouldResetOracleSession(code int) bool {
 	// 12161: godror partial data received; ODPI-C can report this after a call timeout.
 	case 1013, 3156, 12161:
 		return true
+	// 2396: go-ora omits idle session expiration from its bad-connection codes.
 	// 3106: go-ora fatal two-task communication protocol error; godror.IsBadConn also covers it.
 	// 3146: go-ora/godror invalid buffer length in a TTC protocol packet.
 	// 6413: go-ora/godror connection not open.
-	case 3106, 3146, 6413:
+	case 2396, 3106, 3146, 6413:
 		return true
 	// 1000: go-ora/godror cursor exhaustion; a fresh session restores collection.
 	case 1000:
@@ -234,8 +235,8 @@ func operationError(ctx context.Context, err error) error {
 	return err
 }
 
-func execWithDeadline(c *Check, db *sqlx.DB, statement string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), c.config.QueryTimeoutDuration())
+func execWithDeadline(ctx context.Context, c *Check, db sqlx.ExecerContext, statement string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.config.QueryTimeoutDuration())
 	defer cancel()
 	_, err := db.ExecContext(ctx, statement)
 	return operationError(ctx, err)
