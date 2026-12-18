@@ -76,24 +76,50 @@ var retiredCheckDefaults = map[string][]string{
 	"service_discovery": {"_discovery"},
 }
 
-// isRetiredCheckDefault returns true if the entry is the unmodified shipped default config of a retired check
-func isRetiredCheckDefault(entry configEntry) bool {
+// isRetiredCheckDefault returns true if the entry is the unmodified shipped default config of a retired check.
+// The raw YAML is checked rather than the parsed config: parsing drops unknown keys and zero
+// values, so an edited file (e.g. with cluster_check: false added) would otherwise look unmodified.
+func isRetiredCheckDefault(entry configEntry, absPath string) bool {
 	adIdentifiers, retired := retiredCheckDefaults[entry.name]
-	if !retired || !entry.isDefault {
+	if !retired || !entry.isDefault || !slices.Equal(entry.conf.ADIdentifiers, adIdentifiers) {
 		return false
 	}
-	conf := entry.conf
-	return slices.Equal(conf.ADIdentifiers, adIdentifiers) &&
-		len(conf.Instances) == 1 && strings.TrimSpace(string(conf.Instances[0])) == "{}" &&
-		conf.InitConfig == nil &&
-		conf.MetricConfig == nil &&
-		conf.LogsConfig == nil &&
-		len(conf.AdvancedADIdentifiers) == 0 &&
-		conf.CELSelector.String() == "" &&
-		conf.Discovery == nil &&
-		!conf.ClusterCheck &&
-		!conf.IgnoreAutodiscoveryTags &&
-		conf.CheckTagCardinality == ""
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return false
+	}
+	var doc yaml.MapSlice
+	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc) != 2 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, item := range doc {
+		key, _ := item.Key.(string)
+		switch key {
+		case "ad_identifiers":
+			ids, ok := item.Value.([]interface{})
+			if !ok || len(ids) != len(adIdentifiers) {
+				return false
+			}
+			for i, id := range ids {
+				if s, ok := id.(string); !ok || s != adIdentifiers[i] {
+					return false
+				}
+			}
+		case "instances":
+			instances, ok := item.Value.([]interface{})
+			if !ok || len(instances) != 1 {
+				return false
+			}
+			if instance, ok := instances[0].(yaml.MapSlice); !ok || len(instance) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+		seen[key] = true
+	}
+	return len(seen) == 2
 }
 
 type configEntry struct {
@@ -496,7 +522,7 @@ func collectEntry(file os.DirEntry, path string, integrationName string, withFor
 	}
 
 	// skip the default config of a retired check, left behind by an upgrade
-	if isRetiredCheckDefault(entry) {
+	if isRetiredCheckDefault(entry, absPath) {
 		log.Infof("Skipping %s: it is the unmodified default config of the %q check, which was removed from the Agent; the file is unused and can be deleted", absPath, integrationName)
 		entry.err = fmt.Errorf("default config for retired check %q is skipped", integrationName)
 		return entry, nil
