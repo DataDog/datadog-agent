@@ -38,7 +38,7 @@ func (d *dispatcher) moveConfig(src, dest, digest string) error {
 
 	destNode, destFound := d.store.getNodeStore(dest)
 	sourceNode, srcFound := d.store.getNodeStore(src)
-	config, configFound := d.store.digestToConfig[digest]
+	_, configFound := d.store.digestToConfig[digest]
 	var instanceIDs []string
 	for checkID, checkDigest := range d.store.idToDigest {
 		if checkDigest == digest {
@@ -82,22 +82,7 @@ func (d *dispatcher) moveConfig(src, dest, digest string) error {
 		return firstErr
 	}
 
-	// Reassign the config at the node level.
-	d.store.digestToNode[digest] = dest
-
-	sourceNode.Lock()
-	sourceNode.removeConfig(digest)
-	sourceNode.Unlock()
-
-	destNode.Lock()
-	destNode.addConfig(config)
-	destNode.Unlock()
-
-	// Re-key configsInfo from src to dest.
-	for _, checkID := range instanceIDs {
-		configsInfo.Delete(src, config.Name, checkID, le.JoinLeaderValue)
-		configsInfo.Set(1.0, dest, config.Name, checkID, le.JoinLeaderValue)
-	}
+	d.store.assign(digest, dest)
 
 	log.Debugf("Config %s moved from %s to %s", digest, src, dest)
 	return nil

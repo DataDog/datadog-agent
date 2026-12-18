@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Fix the Cluster Agent's cluster check telemetry drifting from the actual
+    dispatching state. ``cluster_checks.configs_dispatched`` no longer counts a
+    re-scheduled check twice, ``cluster_checks.configs_info`` no longer keeps
+    reporting a check on the node it moved away from, and the per-node series are
+    removed when the Cluster Agent loses leadership. A check that is scheduled
+    again is also no longer kept both on a node and in the dangling list.
