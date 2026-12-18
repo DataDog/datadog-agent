@@ -1509,7 +1509,7 @@ func TestScorerReplayHistoryRetention(t *testing.T) {
 		h.checkpoints[replaySlot(first+2, len(h.checkpoints))])
 	require.Equal(t, scoringCheckpoint{second: latest, state: scorer.score, present: true},
 		h.checkpoints[replaySlot(first+1, len(h.checkpoints))])
-	require.Equal(t, map[int64][]scoringInput{first + 1: {{series: seriesID(a), level: 2}}}, h.journal)
+	require.Equal(t, map[int64][]scoringInput{first + 1: {{key: seriesID(a), level: 2}}}, h.journal)
 	require.Len(t, scorer.ScoreState().Buckets, int(cfg.WindowSecs))
 
 	scorer.Advance(latest + 1)
@@ -2687,11 +2687,75 @@ func TestFailureWeightFloorsInputWhileEvidenceIsFresh(t *testing.T) {
 	require.InDelta(t, 3*medium, boosted[1], 1e-4, "the floor lasts while the evidence is in the window")
 	require.InDelta(t, 0, boosted[2], 1e-4, "the floor ends once the evidence leaves the window")
 
-	require.InDelta(t, medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
-		"zero weight keeps the ordinary Medium contribution")
+	require.InDelta(t, 0, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0)), 1000)[0], 1e-4,
+		"zero weight disables scorer contribution (shadow/telemetry only)")
+	require.InDelta(t, 0.5*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5)), 1000)[0], 1e-4,
+		"sub-1.0 failure_weight lowers the floor instead of being overridden by Medium")
+	require.InDelta(t, medium, inputs(at(
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 2, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 3, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 4, 1000, 1),
+	), 1000)[0], 1e-4,
+		"multiple failing services at weight=1 cannot stack above the floor to reach High")
 	require.InDelta(t, 3*medium, inputs(at(failureAnomaly(LogFailureDetectorName, 1, 1000, 3), failureAnomaly(LogFailureDetectorName, 2, 1000, 3)), 1000)[0], 1e-4,
 		"more failing series cannot raise the floor")
 	require.InDelta(t, medium, inputs(at(makeAnomaly("bocpd", 1000, nil)), 1000)[0], 1e-4, "statistical evidence is not boosted")
+
+	// Failure evidence counts as at most one entry per scorer and combines with
+	// statistical anomalies, without stacking across multiple failing services.
+	statSeries := func(detector string, name string, score *float64) observer.Anomaly {
+		a := makeAnomaly(detector, 1000, score)
+		a.Source.Name = name
+		return a
+	}
+	twoSeries := 1 - math.Exp(-2.0/5)
+	require.InDelta(t, twoSeries, inputs(at(
+		statSeries("bocpd", "m1", nil),
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+	), 1000)[0], 1e-4,
+		"failure evidence combines with a statistical anomaly as one additional entry")
+	require.InDelta(t, twoSeries, inputs(at(
+		statSeries("bocpd", "m1", nil),
+		failureAnomaly(LogFailureDetectorName, 1, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 2, 1000, 1),
+		failureAnomaly(LogFailureDetectorName, 3, 1000, 1),
+	), 1000)[0], 1e-4,
+		"multiple failing services still add only one entry when combined with statistical anomalies")
+
+	// Under mean_saturation, the 3-way max prevents dilution in either direction.
+	fiveXHigh := make([]observer.Anomaly, 0, 6)
+	for i := 0; i < 5; i++ {
+		fiveXHigh = append(fiveXHigh, statSeries("tukey_biweight", fmt.Sprintf("xh_%d", i), scorePtr(40)))
+	}
+	fiveXHigh = append(fiveXHigh, failureAnomaly(LogFailureDetectorName, 1, 1000, 0.5))
+	manyVeryLow := make([]observer.Anomaly, 0, 13)
+	for i := 0; i < 12; i++ {
+		manyVeryLow = append(manyVeryLow, statSeries("tukey_biweight", fmt.Sprintf("vl_%d", i), scorePtr(4)))
+	}
+	manyVeryLow = append(manyVeryLow, failureAnomaly(LogFailureDetectorName, 1, 1000, 3))
+	meanCfg := cfg
+	meanCfg.ScoringAlgorithm = ScoringAlgorithmMeanSaturation
+	meanInput := func(anomalies ...observer.Anomaly) float64 {
+		s := newAnomalyScorerBase(meanCfg)
+		for _, a := range anomalies {
+			s.ProcessAnomaly(a)
+		}
+		s.Advance(1000)
+		return s.buckets[0].Ewma
+	}
+	require.InDelta(t, 3.0*(1-math.Exp(-5.0/5)), meanInput(fiveXHigh...), 1e-4,
+		"mean_saturation: low failure_weight must not dilute stronger statistical anomalies")
+	require.InDelta(t, 3*medium, meanInput(manyVeryLow...), 1e-4,
+		"mean_saturation: weak statistical anomalies must not pull a strong failure weight below its standalone floor")
+
+	// Zero-weight shadow failure evidence is excluded from top contributors; positive weights track FailureWeight.
+	topBuf := newTopAnomalyBuffer(5)
+	topBuf.consider(1000, failureAnomaly(LogFailureDetectorName, 1, 1000, 0), cfg.AnomalyScorerConfig)
+	require.Empty(t, topBuf.entries, "zero-weight shadow failure evidence must not populate top contributors")
+	topBuf.consider(1000, failureAnomaly(LogFailureDetectorName, 2, 1000, 0.5), cfg.AnomalyScorerConfig)
+	require.Len(t, topBuf.entries, 1)
+	require.Equal(t, 0.5, topBuf.entries[0].weight)
 
 	// Each failure detector carries its own weight; the largest fresh one applies.
 	mixed := inputs(map[int64][]observer.Anomaly{
@@ -2727,7 +2791,7 @@ func TestFailureWeightFloorSurvivesLateReplay(t *testing.T) {
 	late.Advance(1004)
 
 	want := scores(chronological)
-	require.InDelta(t, 3*(1-math.Exp(-1.0/5)), want[1003], 1e-4, "the floor is active")
+	require.InDelta(t, 3.0*(1-math.Exp(-4.0/(3.0*5))), want[1003], 1e-4, "failure evidence combines with bocpd as one entry")
 	got := scores(late)
 	for sec := int64(1000); sec <= 1004; sec++ {
 		require.InDelta(t, want[sec], got[sec], 1e-12, "second %d", sec)

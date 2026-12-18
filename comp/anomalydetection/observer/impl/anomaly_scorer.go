@@ -161,8 +161,8 @@ func anomalyLevel(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) in
 // calibrated levelWeights. It is used only to rank retained top anomalies; the
 // scorer's EWMA continues to use the calibrated discrete levelWeights.
 func contributorWeight(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig) float64 {
-	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
-		return math.Max(a.FailureWeight, levelWeights[anomalyLevel(a, cfg)])
+	if a.Evidence == observerdef.EvidenceFailure {
+		return max(a.FailureWeight, 0)
 	}
 	if a.LevelChange != nil {
 		return levelWeights[anomalyLevel(a, cfg)]
@@ -291,10 +291,14 @@ func (b *topAnomalyBuffer) consider(sec int64, anomaly observerdef.Anomaly, cfg 
 	if anomaly.SourceRef == nil {
 		return
 	}
+	weight := contributorWeight(anomaly, cfg)
+	if !(weight > 0) {
+		return
+	}
 	b.insert(topAnomaly{
 		handle:    *anomaly.SourceRef,
 		timestamp: sec,
-		weight:    contributorWeight(anomaly, cfg),
+		weight:    weight,
 	})
 }
 
@@ -1267,9 +1271,11 @@ func (s *anomalyScorer) advanceSecond(sec int64, recognize bool) secState {
 	cfg := s.config.AnomalyScorerConfig
 	var inputs []scoringInput
 	if len(anomalies) > 0 {
-		inputs = make([]scoringInput, len(anomalies))
-		for i, a := range anomalies {
-			inputs[i] = scoringEvidence(a, cfg, s.deduplicateByMetricName)
+		inputs = make([]scoringInput, 0, len(anomalies))
+		for _, a := range anomalies {
+			if input, ok := scoringEvidence(a, cfg, s.deduplicateByMetricName); ok {
+				inputs = append(inputs, input)
+			}
 		}
 	}
 	if cfg.ReorderingWindowSecs > 0 && s.replay == nil {
@@ -1307,14 +1313,18 @@ func (s *anomalyScorer) bucketCap() int64 {
 
 func mergeScoringInputs(sec int64, inputs []scoringInput, window map[string]windowEntry, floors map[string]failureFloor) {
 	for _, input := range inputs {
-		if input.failureWeight > 0 && sec >= floors[input.failureDetector].lastSec {
-			floors[input.failureDetector] = failureFloor{lastSec: sec, weight: input.failureWeight}
+		if input.failureWeight > 0 {
+			prev := floors[input.key]
+			if sec > prev.lastSec || (sec == prev.lastSec && input.failureWeight > prev.weight) {
+				floors[input.key] = failureFloor{lastSec: sec, weight: input.failureWeight}
+			}
+			continue
 		}
-		entry := window[input.series]
+		entry := window[input.key]
 		if sec > entry[input.level] {
 			entry[input.level] = sec
 		}
-		window[input.series] = entry
+		window[input.key] = entry
 	}
 }
 
@@ -1346,6 +1356,7 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 	var bins [5]int
 	var count int
 	var weightSum float64
+	var maxWeight float64
 	for _, entry := range window {
 		for level := 4; level >= 0; level-- {
 			if entry[level] == 0 {
@@ -1354,19 +1365,15 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 			bins[level]++
 			count++
 			weightSum += levelWeights[level]
+			maxWeight = math.Max(maxWeight, levelWeights[level])
 			break
 		}
 	}
 
-	var input float64
-	if count > 0 {
-		input = computeScoreInput(bins, count, weightSum, cfg.SaturationK, algorithm)
-	}
+	input := scoreInput(count, weightSum, maxWeight, cfg.SaturationK, algorithm)
 
-	// Fresh failure evidence sets a floor rather than adding to the input, so
-	// overlapping log-pattern and failure detections are not double counted.
-	// The largest fresh weight applies; more failing series or detectors cannot
-	// raise the floor further.
+	// Fresh failure evidence counts as at most one entry per scorer (max weight)
+	// alongside statistical anomalies. The 3-way max prevents dilution in either direction.
 	var floorWeight float64
 	for name, floor := range floors {
 		if floor.lastSec < windowStart {
@@ -1376,7 +1383,9 @@ func scoreSecond(sec int64, inputs []scoringInput, cfg observerdef.AnomalyScorer
 		floorWeight = math.Max(floorWeight, floor.weight)
 	}
 	if floorWeight > 0 {
-		input = math.Max(input, floorWeight*(1-math.Exp(-1/cfg.SaturationK)))
+		floorAlone := scoreInput(1, floorWeight, floorWeight, cfg.SaturationK, algorithm)
+		withFailure := scoreInput(count+1, weightSum+floorWeight, math.Max(maxWeight, floorWeight), cfg.SaturationK, algorithm)
+		input = math.Max(input, math.Max(floorAlone, withFailure))
 	}
 
 	ewma := cfg.Alpha*input + (1-cfg.Alpha)*previous.ewma
@@ -1430,47 +1439,49 @@ func parseScoringAlgorithm(algorithm string) scoringAlgorithm {
 }
 
 func computeScoreInput(bins [5]int, count int, weightSum float64, saturationK float64, algorithm scoringAlgorithm) float64 {
+	var maxWeight float64
+	for level := len(bins) - 1; level >= 0; level-- {
+		if bins[level] > 0 {
+			maxWeight = levelWeights[level]
+			break
+		}
+	}
+	return scoreInput(count, weightSum, maxWeight, saturationK, algorithm)
+}
+
+func scoreInput(count int, weightSum, maxWeight, saturationK float64, algorithm scoringAlgorithm) float64 {
 	if count <= 0 || saturationK <= 0 {
 		return 0
 	}
-	switch algorithm {
-	case scoringAlgoMaxWeightSaturation:
-		maxWeight := 0.0
-		for level := len(bins) - 1; level >= 0; level-- {
-			if bins[level] > 0 {
-				maxWeight = levelWeights[level]
-				break
-			}
-		}
+	if algorithm == scoringAlgoMaxWeightSaturation {
 		if maxWeight <= 0 {
 			return 0
 		}
 		return maxWeight * (1 - math.Exp(-weightSum/(maxWeight*saturationK)))
-	default:
-		meanWeight := weightSum / float64(count)
-		return meanWeight * (1 - math.Exp(-float64(count)/saturationK))
 	}
+	return (weightSum / float64(count)) * (1 - math.Exp(-float64(count)/saturationK))
 }
 
 func validReorderingWindow(seconds int64) bool {
 	return seconds >= 0 && seconds <= maxAnomalyReorderingWindowSecs
 }
 
-// scoringInput is the evidence needed to score an anomaly. It retains no payload or attribution.
+// scoringInput is the evidence needed to score an anomaly.
+// When failureWeight > 0, key is the failure detector name; otherwise it is the series ID.
 type scoringInput struct {
-	series string
-	level  int
-	// failureDetector and failureWeight carry fresh failure evidence's floor.
-	failureDetector string
-	failureWeight   float64
+	key           string
+	level         int
+	failureWeight float64
 }
 
-func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) scoringInput {
-	input := scoringInput{series: scoringSeriesID(a, dedupByMetric), level: anomalyLevel(a, cfg)}
-	if a.Evidence == observerdef.EvidenceFailure && a.FailureWeight > 0 {
-		input.failureDetector, input.failureWeight = a.DetectorName, a.FailureWeight
+func scoringEvidence(a observerdef.Anomaly, cfg observerdef.AnomalyScorerConfig, dedupByMetric bool) (scoringInput, bool) {
+	if a.Evidence == observerdef.EvidenceFailure {
+		if a.FailureWeight <= 0 {
+			return scoringInput{}, false
+		}
+		return scoringInput{key: a.DetectorName, failureWeight: a.FailureWeight}, true
 	}
-	return input
+	return scoringInput{key: scoringSeriesID(a, dedupByMetric), level: anomalyLevel(a, cfg)}, true
 }
 
 type scoringCheckpoint struct {
@@ -1598,7 +1609,9 @@ func (s *anomalyScorer) replayLateInputs(
 	h.ensureJournal()
 	for _, a := range late {
 		sec := max(a.Timestamp, oldest)
-		h.journal[sec] = append(h.journal[sec], scoringEvidence(a, cfg, s.deduplicateByMetricName))
+		if input, ok := scoringEvidence(a, cfg, s.deduplicateByMetricName); ok {
+			h.journal[sec] = append(h.journal[sec], input)
+		}
 		s.recordAnomaly(a, sec)
 		// Forward scoring already expired the contributor buffer through dataTime.
 		if s.topAnomalies != nil && sec > dataTime-topAnomalyWindowSecs {

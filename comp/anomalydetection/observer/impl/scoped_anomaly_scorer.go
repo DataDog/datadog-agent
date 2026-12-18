@@ -267,6 +267,9 @@ func (router *scopedAnomalyScorer) drainDetailedAnomalyCounts() (scoped, host, w
 
 // ProcessAnomaly implements observerdef.Correlator.
 func (router *scopedAnomalyScorer) ProcessAnomaly(anomaly observerdef.Anomaly) {
+	if anomaly.Evidence == observerdef.EvidenceFailure && anomaly.FailureWeight <= 0 {
+		return
+	}
 	checkWorkloadTags := router.cfg.HostScoringEnabled || router.cfg.WorkloadScoringEnabled
 	kind, service, ignore := classifyAnomalyScope(anomaly, checkWorkloadTags)
 	if ignore {
@@ -489,7 +492,8 @@ func (s *anomalyScorer) isIdleForEviction() bool {
 		s.score.level == severityeventsdef.SeverityLow &&
 		len(s.pending) == 0 &&
 		len(s.late) == 0 &&
-		len(s.windowMap) == 0
+		len(s.windowMap) == 0 &&
+		len(s.failureFloors) == 0
 }
 
 func (router *scopedAnomalyScorer) entryIsIdle(entry *scopedScorerEntry) bool {
