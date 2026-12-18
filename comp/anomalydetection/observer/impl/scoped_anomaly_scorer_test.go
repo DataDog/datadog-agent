@@ -1109,19 +1109,28 @@ func (b *blockingInitialListener) OnScopedSeverityTransition(evt severityeventsd
 func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 	t.Run("subscribe during paused Advance does not deadlock with UnwatchScope", func(t *testing.T) {
 		cfg := fastScopedScorerConfig()
+		cfg.Scorer.SaturationK = 10.0
 		cfg.FilterWatchedScopes = true
 		router := newScopedAnomalyScorer(cfg)
+
+		existingListener := &collectingScopedListener{}
+		existingSub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, existingListener)
+		require.NoError(t, err)
+		t.Cleanup(existingSub.Unsubscribe)
 
 		billingKey := severityeventsdef.ScopeKeyForService("billing")
 		checkoutKey := severityeventsdef.ScopeKeyForService("checkout")
 		router.WatchScope(billingKey)
 		router.WatchScope(checkoutKey)
 		router.Advance(100)
-		// Elevate billing to High while checkout remains at Low.
-		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+		// Elevate billing to High (6 distinct series with SaturationK=10) while checkout stays Low (1 series).
+		for idx := range 6 {
+			router.ProcessAnomaly(makeServiceMetricAnomaly(fmt.Sprintf("b%d", idx), 101, "service:billing"))
+		}
 		router.Advance(101)
+		require.Equal(t, severityeventsdef.SeverityHigh, lastScopedLevel(existingListener.eventsForService("billing")))
 
-		// Trigger a checkout state update and pause Advance before dispatcher delivery.
+		// Trigger a Low-scoring checkout state update and pause Advance before dispatcher delivery.
 		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 102, "service:checkout"))
 		advPaused := make(chan struct{})
 		advResume := make(chan struct{})
@@ -1141,6 +1150,8 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 		<-advPaused
 
 		// Start SubscribeScopedSeverityEvents and hold sub.mu inside DeliverInitial for billing.
+		// Regardless of map iteration order over router.entries, checkout remains Low so its
+		// DeliverInitial does not block and UnwatchScope(checkoutKey) produces no de-escalation.
 		subEntered := make(chan struct{})
 		subRelease := make(chan struct{})
 		var subOnce sync.Once
@@ -1172,6 +1183,61 @@ func TestScopedAnomalyScorerSubscribeAdvanceUnwatchConcurrent(t *testing.T) {
 		sub := <-subDone
 		sub.Unsubscribe()
 		<-advDone
+
+		require.Equal(t, 1, router.ActiveScopeCount())
+		require.Empty(t, existingListener.eventsForService("checkout"))
+	})
+
+	t.Run("unwatching elevated scope while Subscribe holds sub.mu preserves ordering without deadlock", func(t *testing.T) {
+		cfg := fastScopedScorerConfig()
+		cfg.FilterWatchedScopes = true
+		router := newScopedAnomalyScorer(cfg)
+
+		billingKey := severityeventsdef.ScopeKeyForService("billing")
+		router.WatchScope(billingKey)
+		router.Advance(100)
+		router.ProcessAnomaly(makeServiceMetricAnomaly("cpu", 101, "service:billing"))
+		router.Advance(101)
+
+		collector := &collectingScopedListener{}
+		subEntered := make(chan struct{})
+		subRelease := make(chan struct{})
+		var subOnce sync.Once
+		subDone := make(chan severityeventsdef.ScopedSeverityEventsSubscription, 1)
+		go func() {
+			sub, err := router.SubscribeScopedSeverityEvents(severityeventsdef.SeverityEventsConfiguration{}, &callbackScopedListener{
+				fn: func(evt severityeventsdef.ScopedSeverityEvent) {
+					collector.OnScopedSeverityTransition(evt)
+					if evt.Event.FromLevel == severityeventsdef.SeverityLow && evt.Event.ToLevel > severityeventsdef.SeverityLow {
+						subOnce.Do(func() {
+							close(subEntered)
+							<-subRelease
+						})
+					}
+				},
+			})
+			require.NoError(t, err)
+			subDone <- sub
+		}()
+		<-subEntered
+
+		unwatchDone := make(chan struct{})
+		go func() {
+			defer close(unwatchDone)
+			router.UnwatchScope(billingKey)
+		}()
+
+		close(subRelease)
+		<-unwatchDone
+		sub := <-subDone
+		sub.Unsubscribe()
+
+		events := collector.eventsForService("billing")
+		require.Len(t, events, 2)
+		assert.Equal(t, severityeventsdef.SeverityLow, events[0].Event.FromLevel)
+		assert.Equal(t, severityeventsdef.SeverityHigh, events[0].Event.ToLevel)
+		assert.Equal(t, severityeventsdef.SeverityHigh, events[1].Event.FromLevel)
+		assert.Equal(t, severityeventsdef.SeverityLow, events[1].Event.ToLevel)
 	})
 
 	t.Run("concurrent Subscribe, Advance, and Watch/Unwatch", func(t *testing.T) {
