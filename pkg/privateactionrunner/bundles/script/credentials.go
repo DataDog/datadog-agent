@@ -27,6 +27,10 @@ type RunPredefinedScriptConfig struct {
 	Command         []string               `yaml:"command"`
 	ParameterSchema map[string]interface{} `yaml:"parameterSchema,omitempty"`
 	AllowedEnvVars  []string               `yaml:"allowedEnvVars,omitempty"`
+	// Env sets environment variables for the script. Values are templates
+	// rendered with the action parameters, like Command entries, but unlike
+	// Command they are not visible in the process list.
+	Env map[string]string `yaml:"env,omitempty"`
 }
 
 type RunPredefinedPowershellScriptConfig struct {

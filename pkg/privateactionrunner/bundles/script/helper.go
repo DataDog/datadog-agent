@@ -29,8 +29,8 @@ func NewShellScriptCommand(ctx context.Context, scriptFile string, args []string
 	return cmd, nil
 }
 
-func NewPredefinedScriptCommand(ctx context.Context, command []string, envVarNames []string) (*exec.Cmd, error) {
+func NewPredefinedScriptCommand(ctx context.Context, command []string, envVarNames []string, extraEnv []string) (*exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	cmd.Env = buildEnv(envVarNames)
+	cmd.Env = append(buildEnv(envVarNames), extraEnv...)
 	return cmd, nil
 }

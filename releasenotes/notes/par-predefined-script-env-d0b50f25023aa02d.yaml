@@ -1,0 +1,9 @@
+---
+enhancements:
+  - |
+    Private Action Runner: predefined scripts run by the
+    ``com.datadoghq.script.runPredefinedScript`` action accept an ``env`` map in
+    the script configuration. Its values can reference ``{{ parameters.* }}`` like
+    ``command`` entries and are passed to the script as environment variables,
+    so they do not appear in the process list or in ``executedCommand``, unlike
+    values rendered into ``command``.

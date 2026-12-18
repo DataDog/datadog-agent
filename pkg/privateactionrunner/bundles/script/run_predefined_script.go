@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +66,7 @@ func (h *RunPredefinedScriptHandler) Run(
 		return nil, fmt.Errorf("script %s not found", inputs.ScriptName)
 	}
 
-	evaluatedCommand, err := evaluateScriptWithParameters(script, inputs.Parameters)
+	evaluatedCommand, evaluatedEnv, err := evaluateScriptWithParameters(script, inputs.Parameters)
 	if err != nil {
 		return nil, fmt.Errorf("failed to evaluate command templates: %w", err)
 	}
@@ -76,7 +78,7 @@ func (h *RunPredefinedScriptHandler) Run(
 		defer cancel()
 	}
 
-	cmd, err := NewPredefinedScriptCommand(ctx, evaluatedCommand, script.AllowedEnvVars)
+	cmd, err := NewPredefinedScriptCommand(ctx, evaluatedCommand, script.AllowedEnvVars, evaluatedEnv)
 	if err != nil {
 		return nil, fmt.Errorf("invalid command arguments: %w", err)
 	}
@@ -101,13 +103,15 @@ func (h *RunPredefinedScriptHandler) Run(
 	}, nil
 }
 
-func evaluateScriptWithParameters(scriptConfig RunPredefinedScriptConfig, parameters interface{}) ([]string, error) {
+// evaluateScriptWithParameters renders the command and env templates and
+// returns the argument vector and NAME=value environment entries.
+func evaluateScriptWithParameters(scriptConfig RunPredefinedScriptConfig, parameters interface{}) ([]string, []string, error) {
 	if parameters == nil {
 		parameters = map[string]interface{}{}
 	}
 	if scriptConfig.ParameterSchema != nil {
 		if err := workflowjsonschema.ValidateParameters(scriptConfig.ParameterSchema, parameters); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	templateContext := map[string]interface{}{"parameters": parameters}
@@ -115,18 +119,30 @@ func evaluateScriptWithParameters(scriptConfig RunPredefinedScriptConfig, parame
 	for i, arg := range scriptConfig.Command {
 		template, err := tmpl.Parse(arg)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse template '%s': %w", arg, err)
+			return nil, nil, fmt.Errorf("failed to parse template '%s': %w", arg, err)
 		}
 
 		rendered, err := template.Render(templateContext)
 		if err != nil {
-			return nil, fmt.Errorf("failed to render template '%s': %w", arg, err)
+			return nil, nil, fmt.Errorf("failed to render template '%s': %w", arg, err)
 		}
 
 		evaluatedCommand[i] = rendered
 	}
 
-	return evaluatedCommand, nil
+	evaluatedEnv := make([]string, 0, len(scriptConfig.Env))
+	for _, name := range slices.Sorted(maps.Keys(scriptConfig.Env)) {
+		if name == "" || strings.Contains(name, "=") {
+			return nil, nil, fmt.Errorf("invalid env variable name '%s'", name)
+		}
+		value, err := tmpl.ParseAndRender(scriptConfig.Env[name], templateContext)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to render env variable '%s': %w", name, err)
+		}
+		evaluatedEnv = append(evaluatedEnv, name+"="+value)
+	}
+
+	return evaluatedCommand, evaluatedEnv, nil
 }
 
 func formatOutput(output string, noStripTrailingNewline bool) string {
