@@ -9,18 +9,19 @@
 fixes:
   - |
     Cloud Network Monitoring no longer reports a bogus TLS cipher suite on
-    Linux and macOS connections whose data happens to look like a ServerHello.
-    TLS records and hellos with version 0x0200, which no SSL or TLS version
-    uses, are no longer accepted. A ServerHello with legacy version TLS 1.2
-    whose supported_versions selects something other than TLS 1.3, or one
-    that carries TLS 1.3 as its legacy version, reports no TLS version. A
-    ServerHello with an older legacy version reports that version, and its
-    supported_versions is ignored. No TLS version is reported either for a
-    ServerHello whose extensions don't parse, on macOS, or on Linux when its
-    legacy version is TLS 1.2. Such a ServerHello
-    reports no tags at all when the packet that shows this holds the whole
-    ServerHello. The cipher suite and key exchange group of the first
-    ServerHello of a handshake are still reported when its parse continues in
-    a later packet, even if that packet then finds it invalid. On Linux, a
-    later ServerHello of the same handshake, with the same cipher suite,
-    reports its tags only when its version is in the packet where it starts.
+    connections whose data happens to look like a ServerHello, with the eBPF
+    tracer on Linux and on macOS. The eBPF-less tracer on Linux doesn't apply
+    these checks yet. TLS records and hellos with version 0x0200, which no SSL
+    or TLS version uses, are no longer accepted. A ServerHello with legacy
+    version TLS 1.2 whose supported_versions selects something other than TLS
+    1.3, or one that carries TLS 1.3 as its legacy version, reports no TLS
+    version. A ServerHello with an older legacy version reports that version,
+    and its supported_versions is ignored. No TLS version is reported either
+    for a ServerHello whose extensions don't parse, on macOS, or with the eBPF
+    tracer when its legacy version is TLS 1.2. Such a ServerHello reports no
+    tags at all when the packet that shows this holds the whole ServerHello.
+    The cipher suite and key exchange group of the first ServerHello of a
+    handshake are still reported when its parse continues in a later packet,
+    even if that packet then finds it invalid. With the eBPF tracer, a later
+    ServerHello of the same handshake, with the same cipher suite, reports its
+    tags only when its version is in the packet where it starts.
