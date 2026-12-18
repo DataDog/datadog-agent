@@ -116,6 +116,17 @@ returns to 2 seconds after a run of at least 1 second. A process that exits 0 st
 
 `DD_PM_*` variables are not passed to the processes, except `DD_PM_SOCKET_PATH`.
 
+By default, `procmgr-all-in-one` binds `/var/run/datadog-procmgrd/dd-procmgrd.sock`, which is
+a container-private `VOLUME` in the image (writable under `docker run --read-only`, writable on
+Kubernetes `readOnlyRootFilesystem: true` pods when the container runtime honors image `VOLUME`
+declarations such as containerd by default, and isolated from host bind mounts on
+`/opt/datadog-agent/run`). If `/var/run/datadog-procmgrd` is missing or not writable (for
+example on Kubernetes runtimes that ignore image `VOLUME` declarations, such as CRI-O with
+`image_volumes=mkdir` or `ignore`, or when mounted read-only), the entrypoint logs a warning and
+falls back to `/opt/datadog-agent/run/dd-procmgrd.sock`. Mount a private `emptyDir` at
+`/var/run/datadog-procmgrd` on such pods to keep the socket on the default path, or set
+`DD_PM_SOCKET_PATH` to choose a specific path.
+
 ### Shipped down files
 
 A `down` file in a shipped directory under `/etc/services.d/` holds its catalog process

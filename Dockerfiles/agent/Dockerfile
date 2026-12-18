@@ -261,10 +261,10 @@ EXPOSE 8125/udp 8126/tcp
 HEALTHCHECK --interval=30s --timeout=5s --retries=2 \
   CMD ["/probe.sh"]
 
-# Leave following directories RW to allow use of kubernetes readonlyrootfs flag.
+# Leave following directories RW for Docker --read-only and Kubernetes readOnlyRootFilesystem
 # /var/run/datadog-procmgr-staging is root-owned and sticky, so dd-agent cannot rename or remove
 # root's staged entries in it, while non-root containers can still stage there.
-VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/opt/datadog-agent/run", "/var/log/datadog"]
+VOLUME ["/var/run/s6", "/var/run/datadog-procmgr-staging", "/var/run/datadog-procmgrd", "/opt/datadog-agent/run", "/var/log/datadog"]
 
 # Ensure the glibc doesn't try to call syscalls that may not be supported
 COPY --from=artifacts nosys.so /opt/lib/nosys.so

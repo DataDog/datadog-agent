@@ -26,8 +26,8 @@ import (
 
 const (
 	aioAgentContainer = "datadog-agent"
-	// docker exec does not see the entrypoint's socket export, so the CLI gets it explicitly.
-	aioSocket = "/opt/datadog-agent/run/dd-procmgrd.sock"
+	// Pin the CLI to the expected default socket path so a fallback cannot mask a wrong bind path.
+	aioSocket = "/var/run/datadog-procmgrd/dd-procmgrd.sock"
 	// Above the 90s default stop_timeout, so a SIGKILL means a hung shutdown.
 	aioStopTimeoutSec = "120"
 	// Any non-empty value passes 01-check-apikey.sh.
