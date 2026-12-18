@@ -46,6 +46,7 @@ dd_agent_go_test(
         "//comp/core/workloadmeta/mock",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/inventory",
+        "//pkg/collector/corechecks/cluster/orchestrator/processors/manifest",
         "//pkg/collector/corechecks/cluster/orchestrator/processorstest",
         "//pkg/config/mock",
         "//pkg/orchestrator",

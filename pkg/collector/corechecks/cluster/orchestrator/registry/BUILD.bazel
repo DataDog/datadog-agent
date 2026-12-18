@@ -20,6 +20,7 @@ go_library(
         "//pkg/collector/corechecks/cluster/orchestrator/collectors/sources",
         "//pkg/collector/corechecks/cluster/orchestrator/processors",
         "//pkg/collector/corechecks/cluster/orchestrator/processors/k8s",
+        "//pkg/collector/corechecks/cluster/orchestrator/processors/manifest",
         "//pkg/collector/corechecks/cluster/orchestrator/util",
         "//pkg/config/setup",
         "//pkg/orchestrator",
@@ -38,6 +39,7 @@ go_library(
 dd_agent_go_test(
     name = "registry_test",
     srcs = [
+        "handlers_test.go",
         "informers_test.go",
         "registry_test.go",
         "scheme_test.go",
@@ -52,7 +54,11 @@ dd_agent_go_test(
     include_default = False,
     deps = [
         "//pkg/collector/corechecks/cluster/orchestrator/collectors",
+        "//pkg/collector/corechecks/cluster/orchestrator/processors",
+        "//pkg/collector/corechecks/cluster/orchestrator/util",
+        "//pkg/orchestrator/config",
         "@com_github_google_go_cmp//cmp",
+        "@com_github_google_go_cmp//cmp/cmpopts",
         "@com_github_stretchr_testify//require",
         "@io_k8s_apiextensions_apiserver//pkg/client/clientset/clientset/fake",
         "@io_k8s_apiextensions_apiserver//pkg/client/informers/externalversions",

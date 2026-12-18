@@ -37,6 +37,7 @@ import (
 	core "github.com/DataDog/datadog-agent/pkg/collector/corechecks"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifestpipeline"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	"github.com/DataDog/datadog-agent/pkg/config/helper"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -96,6 +97,8 @@ type OrchestratorCheck struct {
 	apiClient                   *apiserver.APIClient
 	orchestratorInformerFactory *collectors.OrchestratorInformerFactory
 	agentVersion                *model.AgentVersion
+	// manifestPipeline is the dedicated manifest pipeline, when it is enabled.
+	manifestPipeline *manifestpipeline.Pipeline
 }
 
 func newOrchestratorCheck(base core.CheckBase, instance *OrchestratorInstance, cfg configcomp.Component, wlmStore workloadmeta.Component, tagger tagger.Component) *OrchestratorCheck {
@@ -215,6 +218,11 @@ func (o *OrchestratorCheck) Configure(senderManager sender.SenderManager, integr
 
 	// Create a new bundle for the check.
 	o.collectorBundle = NewCollectorBundle(o)
+	if o.orchestratorConfig.ManifestPipelineEnabled {
+		log.Infoc("Sending manifests from the dedicated manifest pipeline", orchestrator.ExtraLogContext...)
+		o.manifestPipeline = manifestpipeline.New(o, o.collectorBundle.runCfg, setManifestStats)
+		o.collectorBundle.manifestPipeline = o.manifestPipeline
+	}
 
 	return nil
 }
@@ -224,13 +232,11 @@ func (o *OrchestratorCheck) Run() error {
 	o.refreshInfraTags()
 
 	if ok, err := o.IsLeader(); !ok {
-		// Disable terminated resource bundle if not leader so we don't buffer terminated resources by informer DeleteFunc
-		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+		o.disableDeletions()
 		return err
 	}
 
-	// Enable terminated resource bundle to start buffering terminated resources
-	o.collectorBundle.EnableTerminatedResourceBundle()
+	o.enableDeletions()
 
 	o.collectorBundle.RefreshDiscovery()
 
@@ -243,10 +249,41 @@ func (o *OrchestratorCheck) Run() error {
 		return err
 	}
 
-	// Run all collectors.
-	o.collectorBundle.Run(sender)
+	o.runPipelines(sender)
 
 	return nil
+}
+
+// enableDeletions starts queueing the deleted resources in the pipelines that send them.
+func (o *OrchestratorCheck) enableDeletions() {
+	// Enable terminated resource bundle to start buffering terminated resources
+	if !o.orchestratorConfig.ManifestsOnly {
+		o.collectorBundle.EnableTerminatedResourceBundle()
+	}
+	if o.manifestPipeline != nil {
+		o.manifestPipeline.EnableDeletions()
+	}
+}
+
+// disableDeletions sends the queued deleted resources and stops queueing them, when the check loses its leadership or
+// stops.
+func (o *OrchestratorCheck) disableDeletions() {
+	o.collectorBundle.GetTerminatedResourceBundle().Disable()
+	if o.manifestPipeline != nil {
+		o.manifestPipeline.DisableDeletions()
+	}
+}
+
+// runPipelines runs all collectors: in the existing pipeline unless manifests_only stops the structured payloads, and
+// in the dedicated manifest pipeline.
+func (o *OrchestratorCheck) runPipelines(sender sender.Sender) {
+	o.collectorBundle.warnSkippedCollectors()
+	if !o.orchestratorConfig.ManifestsOnly {
+		o.collectorBundle.Run(sender)
+	}
+	if o.manifestPipeline != nil {
+		o.manifestPipeline.Run(sender, o.collectorBundle.collectors)
+	}
 }
 
 // refreshInfraTags adds the infrastructure mode tags to the payload tags when
@@ -257,6 +294,7 @@ func (o *OrchestratorCheck) Run() error {
 // Other goroutines read the tags in two places: the manifest buffer, which only
 // runs inside a collector bundle run and so never overlaps this call, and the
 // terminated resource flush that Cancel triggers, which the bundle lock covers.
+// The dedicated manifest pipeline has the same flush and its own lock.
 func (o *OrchestratorCheck) refreshInfraTags() {
 	infraTags := o.tagger.GetInfraTags()
 	missing := slices.ContainsFunc(infraTags, func(tag string) bool {
@@ -269,10 +307,14 @@ func (o *OrchestratorCheck) refreshInfraTags() {
 	update := func() {
 		o.orchestratorConfig.ExtraTags = taggerutils.AppendUniqueTags(o.orchestratorConfig.ExtraTags, infraTags...)
 	}
+	locked := update
+	if o.manifestPipeline != nil {
+		locked = func() { o.manifestPipeline.WithLock(update) }
+	}
 	if o.collectorBundle != nil {
-		o.collectorBundle.GetTerminatedResourceBundle().withLock(update)
+		o.collectorBundle.GetTerminatedResourceBundle().withLock(locked)
 	} else {
-		update()
+		locked()
 	}
 	log.Infoc(fmt.Sprintf("Adding infrastructure mode tags %v to orchestrator payloads", infraTags), orchestrator.ExtraLogContext...)
 }
@@ -281,9 +323,9 @@ func (o *OrchestratorCheck) refreshInfraTags() {
 func (o *OrchestratorCheck) Cancel() {
 	log.Infoc(fmt.Sprintf("Shutting down informers used by the check '%s'", o.ID()), orchestrator.ExtraLogContext...)
 	close(o.stopCh)
-	// flush and disable terminated resource bundle
+	// The dedicated manifest pipeline exists only with the collector bundle.
 	if o.collectorBundle != nil {
-		o.collectorBundle.GetTerminatedResourceBundle().Disable()
+		o.disableDeletions()
 	}
 }
 

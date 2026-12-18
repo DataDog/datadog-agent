@@ -33,6 +33,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 
@@ -59,12 +60,13 @@ func (f *fakeK8sCollector) Run(*collectors.CollectorRunConfig) (*collectors.Coll
 func (f *fakeK8sCollector) Process(*collectors.CollectorRunConfig, interface{}) (*collectors.CollectorRunResult, error) {
 	return f.processResult, nil
 }
-func (f *fakeK8sCollector) Source() sources.EventSource { return f.source }
-func (f *fakeK8sCollector) GVR() schema.GroupVersionResource {
-	return schema.GroupVersionResource{}
+func (f *fakeK8sCollector) Source() sources.EventSource      { return f.source }
+func (f *fakeK8sCollector) GVR() schema.GroupVersionResource { return schema.GroupVersionResource{} }
+func (f *fakeK8sCollector) List() ([]interface{}, error)     { return nil, nil }
+func (f *fakeK8sCollector) NewManifestHandlers() manifest.Handlers {
+	return nil
 }
-func (f *fakeK8sCollector) ClusterScoped() bool          { return false }
-func (f *fakeK8sCollector) List() ([]interface{}, error) { return nil, nil }
+func (f *fakeK8sCollector) ClusterScoped() bool { return false }
 
 // TestDisableDoesNotBlockWithStoppedManifestBuffer proves that Disable
 // completes even when the ManifestBuffer goroutine is not running.

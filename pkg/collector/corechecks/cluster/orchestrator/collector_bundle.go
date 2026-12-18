@@ -31,6 +31,7 @@ import (
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/collectors/sources"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/discovery"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/manifestpipeline"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/registry"
 	utilTypes "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	pkgconfigsetup "github.com/DataDog/datadog-agent/pkg/config/setup"
@@ -73,6 +74,8 @@ type CollectorBundle struct {
 	// new wrapper around the same shared informer on each Informer() call.
 	startedInformers         map[cache.Store]struct{}
 	terminatedResourceBundle *TerminatedResourceBundle
+	// manifestPipeline, when set, also receives the deleted resources, for the dedicated manifest pipeline.
+	manifestPipeline *manifestpipeline.Pipeline
 	// crdsChanged is set by the CRD informer when a CRD of a collected group starts serving new versions.
 	crdsChanged atomic.Bool
 }
@@ -525,15 +528,21 @@ func servedCRDVersions(crd *apiextensionsv1.CustomResourceDefinition) []string {
 
 // Run is used to sequentially run all collectors in the bundle.
 func (cb *CollectorBundle) Run(sender sender.Sender) {
+	// With the dedicated manifest pipeline, the bundle sends only the structured metadata.
+	sendsManifests := cb.runCfg.Config.IsManifestCollectionEnabled && !cb.runCfg.Config.ManifestPipelineEnabled
+
 	// Start a thread to buffer manifests and kill it when the check is finished.
-	if cb.runCfg.Config.IsManifestCollectionEnabled && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
+	if sendsManifests && cb.manifestBuffer.Cfg.BufferedManifestEnabled {
 		cb.manifestBuffer.Start(sender)
 		defer cb.manifestBuffer.Stop()
 	}
 
 	for _, collector := range cb.collectors {
 		if collector.Metadata().IsSkipped {
-			_ = cb.check.Warnf("Collector %s is skipped: %s", collector.Metadata().FullName(), collector.Metadata().SkippedReason)
+			continue
+		}
+		// These collectors only send manifests, so only the dedicated manifest pipeline runs them.
+		if cb.runCfg.Config.ManifestPipelineEnabled && !collector.Metadata().IsMetadataProducer {
 			continue
 		}
 
@@ -559,7 +568,7 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 			sender.OrchestratorMetadata(result.Result.MetadataMessages, cb.check.clusterID, int(nt))
 		}
 
-		if cb.runCfg.Config.IsManifestCollectionEnabled {
+		if sendsManifests {
 			if cb.manifestBuffer.Cfg.BufferedManifestEnabled && collector.Metadata().SupportsManifestBuffering {
 				BufferManifestProcessResult(result.Result.ManifestMessages, cb.manifestBuffer)
 			} else {
@@ -569,6 +578,15 @@ func (cb *CollectorBundle) Run(sender sender.Sender) {
 	}
 
 	cb.terminatedResourceBundle.Run()
+}
+
+// warnSkippedCollectors reports the collectors whose informer did not sync, which no pipeline runs, in the check status.
+func (cb *CollectorBundle) warnSkippedCollectors() {
+	for _, collector := range cb.collectors {
+		if collector.Metadata().IsSkipped {
+			_ = cb.check.Warnf("Collector %s is skipped: %s", collector.Metadata().FullName(), collector.Metadata().SkippedReason)
+		}
+	}
 }
 
 // isDiscoveryComplete reports whether resources have been discovered and the discovery did not fail for an API group
@@ -620,7 +638,13 @@ func (cb *CollectorBundle) skipResources(groupVersion, resource string) bool {
 
 func (cb *CollectorBundle) terminatedResourceHandler(collector k8s.Collector) func(obj interface{}) {
 	return func(obj interface{}) {
-		cb.terminatedResourceBundle.Add(collector, obj)
+		// With the dedicated manifest pipeline, only that pipeline handles the deletions of the manifest-only kinds.
+		if cb.manifestPipeline == nil || collector.Metadata().IsMetadataProducer {
+			cb.terminatedResourceBundle.Add(collector, obj)
+		}
+		if cb.manifestPipeline != nil {
+			cb.manifestPipeline.AddDeleted(collector, obj)
+		}
 	}
 }
 

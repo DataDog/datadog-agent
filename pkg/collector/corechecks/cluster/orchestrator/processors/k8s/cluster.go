@@ -17,6 +17,7 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
 	k8sTransformers "github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/transformers/k8s"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/util"
 	"github.com/DataDog/datadog-agent/pkg/orchestrator"
@@ -188,8 +189,9 @@ func (p *ClusterProcessor) Process(ctx processors.ProcessorContext, list interfa
 			AgentVersion: ctx.GetAgentVersion(),
 		},
 	}
-	manifestMessages := []model.MessageBody{
-		clusterManifestMessage(pctx, []*model.Manifest{clusterManifest(pctx, clusterModel, yaml)}),
+	manifestMessages := []model.MessageBody{}
+	if ctx.IsManifestProducer() {
+		manifestMessages = append(manifestMessages, clusterManifestMessage(pctx, []*model.Manifest{clusterManifest(pctx, clusterModel, yaml)}))
 	}
 	processResult = processors.ProcessResult{
 		MetadataMessages: metadataMessages,
@@ -262,4 +264,47 @@ func clusterManifestMessage(pctx *processors.K8sProcessorContext, manifests []*m
 		AgentVersion:    pctx.GetAgentVersion(),
 		OriginCollector: model.OriginCollector_datadogAgent,
 	}
+}
+
+// ClusterManifestHandlers prepare the manifest of the Kubernetes cluster in the dedicated manifest pipeline. The cluster
+// is one resource, which aggregates the nodes.
+type ClusterManifestHandlers struct {
+	nodeHandlers NodeHandlers
+}
+
+var _ manifest.Handlers = (*ClusterManifestHandlers)(nil)
+
+// NewClusterManifestHandlers creates the manifest handlers of the Kubernetes cluster.
+func NewClusterManifestHandlers() *ClusterManifestHandlers {
+	return &ClusterManifestHandlers{}
+}
+
+// ResourceList aggregates a list of nodes into the cluster. It lists nothing when the API server does not give the
+// information of the cluster.
+func (h *ClusterManifestHandlers) ResourceList(ctx processors.ProcessorContext, list interface{}) []interface{} {
+	clusterModel, err := buildCluster(ctx.(*processors.K8sProcessorContext), h.nodeHandlers.ResourceList(ctx, list))
+	if err != nil {
+		log.Warnc(fmt.Sprintf("Failed to build the cluster manifest: %s", err), orchestrator.ExtraLogContext...)
+		return nil
+	}
+	return []interface{}{clusterModel}
+}
+
+// PrepareManifest returns the cluster, identified by the cluster ID, unless the pipeline sent this version.
+func (h *ClusterManifestHandlers) PrepareManifest(ctx processors.ProcessorContext, resource interface{}, sent manifest.Sent) (manifest.Prepared, bool) {
+	clusterModel := resource.(*model.Cluster)
+	uid := types.UID(ctx.(*processors.K8sProcessorContext).ClusterID)
+	if sent(uid, clusterModel.ResourceVersion) {
+		return manifest.Prepared{}, true
+	}
+	return manifest.Prepared{Resource: clusterModel, UID: uid, ResourceVersion: clusterModel.ResourceVersion}, false
+}
+
+// BuildManifestMessageBody builds the payload of the cluster manifest of the existing pipeline.
+func (h *ClusterManifestHandlers) BuildManifestMessageBody(ctx processors.ProcessorContext, manifests []interface{}, _ int) model.MessageBody {
+	clusterManifests := make([]*model.Manifest, 0, len(manifests))
+	for _, m := range manifests {
+		clusterManifests = append(clusterManifests, m.(*model.Manifest))
+	}
+	return clusterManifestMessage(ctx.(*processors.K8sProcessorContext), clusterManifests)
 }

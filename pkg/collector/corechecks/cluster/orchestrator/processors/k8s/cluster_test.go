@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/benbjohnson/clock"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -26,6 +28,8 @@ import (
 
 	model "github.com/DataDog/agent-payload/v5/process"
 	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors"
+	"github.com/DataDog/datadog-agent/pkg/collector/corechecks/cluster/orchestrator/processors/manifest"
+	"github.com/DataDog/datadog-agent/pkg/orchestrator"
 	orchestratorconfig "github.com/DataDog/datadog-agent/pkg/orchestrator/config"
 	"github.com/DataDog/datadog-agent/pkg/util/kubernetes/apiserver"
 )
@@ -181,6 +185,44 @@ func TestClusterProcessor_Process_Success(t *testing.T) {
 		return clusterFromManifest.NodesInfo[i].Name < clusterFromManifest.NodesInfo[j].Name
 	})
 	assert.Equal(t, *cluster, clusterFromManifest)
+}
+
+// TestClusterManifestHandlers checks that the handlers of the dedicated manifest pipeline send the manifest of the
+// existing cluster processor, once while the cluster does not change, with the cache of that pipeline.
+func TestClusterManifestHandlers(t *testing.T) {
+	orchestrator.KubernetesResourceCache.Flush()
+	orchestrator.KubernetesManifestCache().Flush()
+	node := createTestClusterNode("node-1", "v1.20.0", "1000m", "2Gi", "110")
+	client := fake.NewClientset(node, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}})
+	cfg := orchestratorconfig.NewDefaultOrchestratorConfig(nil)
+	cfg.KubeClusterName = "test-cluster"
+	ctx := &processors.K8sProcessorContext{
+		BaseProcessorContext: processors.BaseProcessorContext{
+			Cfg:              cfg,
+			Clock:            clock.New(),
+			ClusterID:        "manifest-cluster-id",
+			MsgGroupID:       1,
+			ManifestProducer: true,
+			CollectorName:    "clusters",
+			Kind:             "Cluster",
+			NodeType:         orchestrator.K8sCluster,
+		},
+		APIClient: &apiserver.APIClient{Cl: client},
+	}
+	list := []*corev1.Node{node}
+
+	existing, _, _, err := NewClusterProcessor().Process(ctx, list)
+	require.NoError(t, err)
+	processor := manifest.NewProcessor(NewClusterManifestHandlers())
+	var got [][]model.MessageBody
+	for range 2 {
+		manifests, err := processor.Process(ctx, list)
+		require.NoError(t, err)
+		got = append(got, processor.Messages(ctx, manifests))
+	}
+	if diff := cmp.Diff([][]model.MessageBody{existing.ManifestMessages, {}}, got, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("unexpected runs of the manifest handlers (-want +got):\n%s", diff)
+	}
 }
 
 func TestClusterProcessor_ExtendedResources(t *testing.T) {
