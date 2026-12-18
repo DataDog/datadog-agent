@@ -178,6 +178,17 @@ func TestInterfaceSubCommands(t *testing.T) {
 		{`{"type":"ip mtu","value":1500}`, "ip mtu 1500"},
 		{`{"type":"service-policy output","policy":"SHAPE-10M"}`, "service-policy output SHAPE-10M"},
 		{`{"type":"service-policy output","policy":"SHAPE-10M","remove":true}`, "no service-policy output SHAPE-10M"},
+		{`{"type":"switchport trunk encapsulation","value":"dot1q"}`, "switchport trunk encapsulation dot1q"},
+		{`{"type":"switchport trunk encapsulation","value":null}`, "no switchport trunk encapsulation"},
+		{`{"type":"spanning-tree portfast edge","value":true}`, "spanning-tree portfast edge"},
+		{`{"type":"spanning-tree portfast edge","value":false}`, "no spanning-tree portfast edge"},
+		{`{"type":"power inline","value":"auto"}`, "power inline auto"},
+		{`{"type":"power inline","value":null}`, "no power inline"},
+		{`{"type":"switchport port-security","value":true}`, "switchport port-security"},
+		{`{"type":"switchport port-security maximum","value":3}`, "switchport port-security maximum 3"},
+		{`{"type":"switchport port-security maximum","value":null}`, "no switchport port-security maximum"},
+		{`{"type":"ip dhcp snooping trust","value":true}`, "ip dhcp snooping trust"},
+		{`{"type":"ip arp inspection trust","value":false}`, "no ip arp inspection trust"},
 	} {
 		t.Run(tc.expected, func(t *testing.T) {
 			doc := `[{"type":"interface","name":"Gi1/0/1","commands":[` + tc.json + `]}]`
@@ -321,4 +332,59 @@ func TestRenderConstructed(t *testing.T) {
 		"hostname device1",
 		"end",
 	}, lines)
+}
+
+func TestP0ShowCommands(t *testing.T) {
+	for _, tc := range []struct {
+		json     string
+		expected string
+	}{
+		{`{"type":"show interfaces","detail":"status","err_disabled":true}`, "show interfaces status err-disabled"},
+		{`{"type":"show access-lists"}`, "show access-lists"},
+		{`{"type":"show access-lists","name":"BLOCK-IN"}`, "show access-lists BLOCK-IN"},
+		{`{"type":"show policy-map interface","interface":"Gi1/0/1"}`, "show policy-map interface Gi1/0/1"},
+		{`{"type":"show vrf"}`, "show vrf"},
+		{`{"type":"show vtp status"}`, "show vtp status"},
+		{`{"type":"show power inline"}`, "show power inline"},
+		{`{"type":"show spanning-tree"}`, "show spanning-tree"},
+		{`{"type":"show spanning-tree","vlan":10}`, "show spanning-tree vlan 10"},
+		{`{"type":"show spanning-tree","interface":"Gi1/0/1"}`, "show spanning-tree interface Gi1/0/1 detail"},
+		{`{"type":"show spanning-tree","inconsistentports":true}`, "show spanning-tree inconsistentports"},
+		{`{"type":"show errdisable recovery"}`, "show errdisable recovery"},
+		{`{"type":"show port-security interface","interface":"Gi1/0/1"}`, "show port-security interface Gi1/0/1"},
+		{`{"type":"show ip dhcp snooping"}`, "show ip dhcp snooping"},
+		{`{"type":"show ip arp inspection statistics"}`, "show ip arp inspection statistics"},
+		{`{"type":"show access-session interface","interface":"Gi1/0/1"}`, "show access-session interface Gi1/0/1 details"},
+		{`{"type":"show etherchannel"}`, "show etherchannel"},
+		{`{"type":"show etherchannel","detail":"load-balance"}`, "show etherchannel load-balance"},
+		{`{"type":"show lacp neighbor","pipe":{"type":"include","pattern":"Gi1"}}`, "show lacp neighbor | include Gi1"},
+	} {
+		t.Run(tc.expected, func(t *testing.T) {
+			lines, err := Generate([]byte("[" + tc.json + "]"))
+			require.NoError(t, err)
+			assert.Equal(t, []string{tc.expected}, lines)
+		})
+	}
+}
+
+func TestP0InvalidCommands(t *testing.T) {
+	for _, doc := range []string{
+		`[{"type":"show interfaces","err_disabled":true}]`,
+		`[{"type":"show interfaces","detail":"trunk","err_disabled":true}]`,
+		`[{"type":"show spanning-tree","vlan":10,"inconsistentports":true}]`,
+		`[{"type":"show policy-map interface"}]`,
+		`[{"type":"show port-security interface","interface":"Gi1; reload"}]`,
+		`[{"type":"show etherchannel","detail":"bogus"}]`,
+		`[{"type":"show access-lists","name":"a b"}]`,
+		`[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"switchport trunk encapsulation","value":"bogus"}]}]`,
+		`[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"power inline","value":"bogus"}]}]`,
+		`[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"switchport port-security maximum","value":0}]}]`,
+		`[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"switchport port-security maximum"}]}]`,
+		`[{"type":"interface","name":"Gi1/0/1","commands":[{"type":"ip dhcp snooping trust"}]}]`,
+	} {
+		t.Run(doc, func(t *testing.T) {
+			_, err := Generate([]byte(doc))
+			assert.Error(t, err)
+		})
+	}
 }

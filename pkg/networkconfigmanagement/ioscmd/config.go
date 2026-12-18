@@ -162,6 +162,10 @@ var subCommandTypes = map[string]func() InterfaceSubCommand{
 	"channel-group":                 func() InterfaceSubCommand { return &ChannelGroupCommand{} },
 	"ip access-group":               func() InterfaceSubCommand { return &IPAccessGroupCommand{} },
 	"service-policy output":         func() InterfaceSubCommand { return &ServicePolicyOutputCommand{} },
+
+	"switchport trunk encapsulation":   func() InterfaceSubCommand { return &TrunkEncapsulationCommand{} },
+	"power inline":                     func() InterfaceSubCommand { return &PowerInlineCommand{} },
+	"switchport port-security maximum": func() InterfaceSubCommand { return &PortSecurityMaximumCommand{} },
 }
 
 // negate prefixes cmd with "no " if remove is true.
@@ -181,6 +185,10 @@ var toggleTypes = map[string]bool{
 	"lldp transmit":                  true,
 	"lldp receive":                   true,
 	"spanning-tree portfast":         true,
+	"spanning-tree portfast edge":    true,
+	"switchport port-security":       true,
+	"ip dhcp snooping trust":         true,
+	"ip arp inspection trust":        true,
 	"spanning-tree bpduguard enable": true,
 	"ip redirects":                   true,
 	"ip proxy-arp":                   true,
@@ -548,4 +556,68 @@ func (c ServicePolicyOutputCommand) render() (string, error) {
 		return "", err
 	}
 	return negate(c.Remove, "service-policy output "+c.Policy), nil
+}
+
+// TrunkEncapsulationCommand is `switchport trunk encapsulation <mode>`, or
+// the `no` form if Value is null.
+type TrunkEncapsulationCommand struct {
+	// Type is always "switchport trunk encapsulation".
+	Type string `json:"type"`
+	// Value is one of "dot1q", "isl", "negotiate".
+	Value Nullable[string] `json:"value"`
+}
+
+func (c TrunkEncapsulationCommand) render() (string, error) {
+	if !c.Value.Set {
+		return "", fmt.Errorf("%s: value is required", c.Type)
+	}
+	if c.Value.Value == nil {
+		return "no switchport trunk encapsulation", nil
+	}
+	if err := checkOneOf("value", *c.Value.Value, "dot1q", "isl", "negotiate"); err != nil {
+		return "", err
+	}
+	return "switchport trunk encapsulation " + *c.Value.Value, nil
+}
+
+// PowerInlineCommand is `power inline <mode>`, or `no power inline` if Value is null.
+type PowerInlineCommand struct {
+	// Type is always "power inline".
+	Type string `json:"type"`
+	// Value is one of "auto", "never", "static".
+	Value Nullable[string] `json:"value"`
+}
+
+func (c PowerInlineCommand) render() (string, error) {
+	if !c.Value.Set {
+		return "", fmt.Errorf("%s: value is required", c.Type)
+	}
+	if c.Value.Value == nil {
+		return "no power inline", nil
+	}
+	if err := checkOneOf("value", *c.Value.Value, "auto", "never", "static"); err != nil {
+		return "", err
+	}
+	return "power inline " + *c.Value.Value, nil
+}
+
+// PortSecurityMaximumCommand is `switchport port-security maximum <n>`, or the
+// `no` form if Value is null.
+type PortSecurityMaximumCommand struct {
+	// Type is always "switchport port-security maximum".
+	Type  string        `json:"type"`
+	Value Nullable[int] `json:"value"`
+}
+
+func (c PortSecurityMaximumCommand) render() (string, error) {
+	if !c.Value.Set {
+		return "", fmt.Errorf("%s: value is required", c.Type)
+	}
+	if c.Value.Value == nil {
+		return "no switchport port-security maximum", nil
+	}
+	if v := *c.Value.Value; v < 1 || v > 8192 {
+		return "", fmt.Errorf("port-security maximum must be between 1 and 8192, got %d", v)
+	}
+	return "switchport port-security maximum " + strconv.Itoa(*c.Value.Value), nil
 }

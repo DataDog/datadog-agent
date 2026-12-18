@@ -97,6 +97,9 @@ type ShowInterfaces struct {
 	Interface string `json:"interface,omitempty"`
 	// Detail is one of "status", "description", "switchport", "trunk".
 	Detail string `json:"detail,omitempty"`
+	// ErrDisabled limits `status` output to err-disabled ports. It requires
+	// Detail "status".
+	ErrDisabled bool `json:"err_disabled,omitempty"`
 }
 
 func (s ShowInterfaces) render() ([]string, error) {
@@ -112,6 +115,12 @@ func (s ShowInterfaces) render() ([]string, error) {
 			return nil, err
 		}
 		parts = append(parts, s.Detail)
+	}
+	if s.ErrDisabled {
+		if s.Detail != "status" {
+			return nil, errors.New(`err_disabled requires detail "status"`)
+		}
+		parts = append(parts, "err-disabled")
 	}
 	return s.finish(parts...)
 }
@@ -295,8 +304,124 @@ type ShowSimple struct {
 
 func (s ShowSimple) render() ([]string, error) {
 	if err := checkOneOf("type", s.Type, "show startup-config", "show version", "show inventory", "show clock",
-		"show logging", "show users", "show boot", "show dhcp lease"); err != nil {
+		"show logging", "show users", "show boot", "show dhcp lease", "show vrf", "show vtp status",
+		"show power inline", "show errdisable recovery", "show ip dhcp snooping",
+		"show ip arp inspection statistics", "show lacp neighbor"); err != nil {
 		return nil, err
 	}
 	return s.finish(s.Type)
+}
+
+// ShowAccessLists is `show access-lists [<name>]`.
+type ShowAccessLists struct {
+	ShowBase
+	Name string `json:"name,omitempty"`
+}
+
+func (s ShowAccessLists) render() ([]string, error) {
+	parts := []string{"show", "access-lists"}
+	if s.Name != "" {
+		if err := checkName("name", s.Name); err != nil {
+			return nil, err
+		}
+		parts = append(parts, s.Name)
+	}
+	return s.finish(parts...)
+}
+
+// ShowPolicyMapInterface is `show policy-map interface <name>`.
+type ShowPolicyMapInterface struct {
+	ShowBase
+	Interface string `json:"interface"`
+}
+
+func (s ShowPolicyMapInterface) render() ([]string, error) {
+	if err := checkInterfaceName("interface", s.Interface); err != nil {
+		return nil, err
+	}
+	return s.finish("show", "policy-map", "interface", s.Interface)
+}
+
+// ShowSpanningTree is `show spanning-tree [vlan <id> | interface <name> detail | inconsistentports]`.
+type ShowSpanningTree struct {
+	ShowBase
+	Vlan              int    `json:"vlan,omitempty"`
+	Interface         string `json:"interface,omitempty"`
+	InconsistentPorts bool   `json:"inconsistentports,omitempty"`
+}
+
+func (s ShowSpanningTree) render() ([]string, error) {
+	parts := []string{"show", "spanning-tree"}
+	n := 0
+	if s.Vlan != 0 {
+		n++
+	}
+	if s.Interface != "" {
+		n++
+	}
+	if s.InconsistentPorts {
+		n++
+	}
+	if n > 1 {
+		return nil, errors.New("vlan, interface and inconsistentports are mutually exclusive")
+	}
+	switch {
+	case s.Vlan != 0:
+		if err := checkVlan("vlan", s.Vlan); err != nil {
+			return nil, err
+		}
+		parts = append(parts, "vlan", strconv.Itoa(s.Vlan))
+	case s.Interface != "":
+		if err := checkInterfaceName("interface", s.Interface); err != nil {
+			return nil, err
+		}
+		parts = append(parts, "interface", s.Interface, "detail")
+	case s.InconsistentPorts:
+		parts = append(parts, "inconsistentports")
+	}
+	return s.finish(parts...)
+}
+
+// ShowPortSecurity is `show port-security interface <name>`.
+type ShowPortSecurity struct {
+	ShowBase
+	Interface string `json:"interface"`
+}
+
+func (s ShowPortSecurity) render() ([]string, error) {
+	if err := checkInterfaceName("interface", s.Interface); err != nil {
+		return nil, err
+	}
+	return s.finish("show", "port-security", "interface", s.Interface)
+}
+
+// ShowAccessSession is `show access-session interface <name> details`.
+type ShowAccessSession struct {
+	ShowBase
+	Interface string `json:"interface"`
+}
+
+func (s ShowAccessSession) render() ([]string, error) {
+	if err := checkInterfaceName("interface", s.Interface); err != nil {
+		return nil, err
+	}
+	return s.finish("show", "access-session", "interface", s.Interface, "details")
+}
+
+// ShowEtherchannel is `show etherchannel [summary | load-balance]`.
+type ShowEtherchannel struct {
+	ShowBase
+	// Detail is one of "summary", "load-balance".
+	Detail string `json:"detail,omitempty"`
+}
+
+func (s ShowEtherchannel) render() ([]string, error) {
+	parts := []string{"show", "etherchannel"}
+	if s.Detail != "" {
+		if err := checkOneOf("detail", s.Detail, "summary", "load-balance"); err != nil {
+			return nil, err
+		}
+		parts = append(parts, s.Detail)
+	}
+	return s.finish(parts...)
 }
