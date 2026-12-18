@@ -485,6 +485,9 @@ func TestInstallEventReportsOnlyOurNamesAndCanonicalVersions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake Python is a shell script")
 	}
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		t.Skip("on macOS, the command only runs as root")
+	}
 	tests := []struct {
 		arg             string
 		expectedName    any
