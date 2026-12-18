@@ -8,6 +8,7 @@
 package profile
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_DefaultProfiles_Running(t *testing.T) {
@@ -103,6 +105,18 @@ func Test_DefaultProfiles_Running(t *testing.T) {
 			expectedExtractedMetadata: &ExtractedMetadata{
 				Timestamp: 1491873902,
 			},
+		},
+		{
+			name:                      "UniFi",
+			profile:                   DefaultProfile(t, ProfileUniFi),
+			fixture:                   loadFixture(ProfileUniFi, "running"),
+			expectedExtractedMetadata: &ExtractedMetadata{},
+		},
+		{
+			name:                      "UniFi OS",
+			profile:                   DefaultProfile(t, ProfileUniFiOS),
+			fixture:                   loadFixture(ProfileUniFiOS, "running"),
+			expectedExtractedMetadata: &ExtractedMetadata{},
 		},
 	}
 	for _, tt := range tests {
@@ -215,6 +229,163 @@ func Test_TMOSCommandReadsCommonAndPartitions(t *testing.T) {
 		assert.Error(t, err)
 		assert.Equal(t, "common\n", out)
 	})
+}
+
+const (
+	sampleUniFiOSVerify = `Device information summary:
+        Subsystem ID: ea15
+              Family: UniFi Dream Machine (UDM)
+               Model: UniFi Dream Machine Pro (UDM-Pro)
+ Default MAC address: 00:11:22:33:44:55
+Default IPv4 address: 127.0.0.1
+            Firmware: 6.0.19 (6.0.19)
+`
+	sampleUniFiUSWVerify = `Model:       USW-24-PoE
+Version:     7.6.11.17272
+MAC Address: 00:11:22:33:44:56
+IP Address:  192.168.1.76
+Hostname:    USW-24-PoE
+Uptime:      2103633 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+	sampleUniFiU7OutdoorVerify = `Model:       U7-Outdoor
+Version:     8.8.16.20189
+MAC Address: 00:11:22:33:44:57
+IP Address:  192.168.1.77
+Hostname:    U7-Outdoor
+Uptime:      450120 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+	sampleUniFiU7ProXGVerify = `Model:       U7-Pro-XG
+Version:     8.8.16.20189
+MAC Address: 00:11:22:33:44:58
+IP Address:  192.168.1.78
+Hostname:    U7-Pro-XG
+Uptime:      450120 seconds
+NTP:         Synchronized
+
+Status:      Connected (http://192.168.1.1:8080/inform)
+`
+)
+
+func Test_UniFiOSValidators(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFiOS)
+	assert.Nil(t, p.Commands.GetStartup)
+	assert.False(t, p.Commands.CanPush())
+
+	t.Run("Verify", func(t *testing.T) {
+		v := p.Commands.Verify.Validator
+		assert.NoError(t, v.Validate(sampleUniFiOSVerify))
+		assert.NoError(t, v.Validate("Device information summary:\n  Model: UniFi Cloud Gateway Ultra\n"))
+		assert.Error(t, v.Validate("sh: ubnt-device-info: not found\n"))
+		assert.Error(t, v.Validate("ash: ubnt-device-info: not found\n"))
+		assert.Error(t, v.Validate("Permission denied\n"))
+		assert.Error(t, v.Validate("Device information summary:\n  Model: EdgeRouter Pro\n"))
+		assert.Error(t, v.Validate(sampleUniFiUSWVerify))
+		assert.Error(t, v.Validate(""))
+	})
+
+	t.Run("GetRunning", func(t *testing.T) {
+		v := p.Commands.GetRunning.Validator
+		fixture := loadFixture(ProfileUniFiOS, "running")
+		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: /data/udapi-config/ubios-udapi-server/ubios-udapi-server.state: Permission denied\n"))
+		assert.Error(t, v.Validate("{}\n"))
+		assert.Error(t, v.Validate(""))
+	})
+}
+
+func Test_UniFiValidators(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFi)
+	assert.Nil(t, p.Commands.GetStartup)
+	assert.False(t, p.Commands.CanPush())
+
+	t.Run("Verify", func(t *testing.T) {
+		v := p.Commands.Verify.Validator
+		assert.NoError(t, v.Validate(sampleUniFiUSWVerify))
+		assert.NoError(t, v.Validate(sampleUniFiU7OutdoorVerify))
+		assert.NoError(t, v.Validate(sampleUniFiU7ProXGVerify))
+		assert.Error(t, v.Validate("sh: info: not found\n"))
+		assert.Error(t, v.Validate("ash: info: not found\n"))
+		assert.Error(t, v.Validate("sh: mca-cli-op: not found\n"))
+		assert.Error(t, v.Validate("Permission denied\n"))
+		assert.Error(t, v.Validate(sampleUniFiOSVerify))
+		assert.Error(t, v.Validate(""))
+	})
+
+	t.Run("GetRunning", func(t *testing.T) {
+		v := p.Commands.GetRunning.Validator
+		fixture := loadFixture(ProfileUniFi, "running")
+		assert.NoError(t, v.Validate(string(fixture.Initial)))
+		assert.Error(t, v.Validate("cat: /tmp/system.cfg: No such file or directory\n"))
+		assert.Error(t, v.Validate("cat: /tmp/system.cfg: Permission denied\n"))
+		assert.Error(t, v.Validate("not a system.cfg\n"))
+		assert.Error(t, v.Validate(""))
+	})
+}
+
+func Test_UniFiVerifyNoCrossProfileCollision(t *testing.T) {
+	samples := map[ProfileName]string{
+		ProfileAOSCX:    "AOS-CX Version : FL.10.10.0001\n",
+		ProfileAOSW:     "ArubaOS (MODEL: 7210), Version 8.10.0.0\nAOS-W\n",
+		ProfileCiscoASA: "Cisco Adaptive Security Appliance Software Version 9.16(3)\n",
+		ProfileCiscoIOS: "Cisco IOS Software, C2960 Software, Version 15.2\n",
+		ProfileDellOS10: "Dell EMC Networking OS10 Enterprise\n",
+		ProfileEOS:      "Arista vEOS-lab\n",
+		ProfileFortiOS:  "Version: FortiGate-91G v7.4.7,build2731\n",
+		ProfileJunos:    "Hostname: router1\nModel: mx240\nJunos: 21.4R3.15\n",
+		ProfileNXOS:     "Cisco Nexus Operating System (NX-OS) Software\n",
+		ProfilePanOS:    "hostname: fw1\nmodel: PA-3420\n",
+		ProfileTMOS:     "#TMSH-VERSION: 17.1.3\nsys global-settings {\n}\n",
+		ProfileUniFi:    sampleUniFiUSWVerify,
+		ProfileUniFiOS:  sampleUniFiOSVerify,
+	}
+
+	// Ensure every built-in profile is represented in samples.
+	assert.Len(t, samples, len(DefaultProfiles))
+
+	for owner, output := range samples {
+		ownerProf := DefaultProfile(t, owner)
+		assert.NoError(t, ownerProf.Commands.Verify.Validator.Validate(output), "profile %s should match its own sample", owner)
+
+		for _, candidate := range []ProfileName{ProfileUniFi, ProfileUniFiOS} {
+			if owner == candidate {
+				continue
+			}
+			candProf := DefaultProfile(t, candidate)
+			assert.Error(t, candProf.Commands.Verify.Validator.Validate(output), "profile %s Verify should not match %s output", candidate, owner)
+		}
+
+		if owner == ProfileUniFi || owner == ProfileUniFiOS {
+			for otherName, otherProf := range DefaultProfiles {
+				if otherName == owner {
+					continue
+				}
+				assert.Error(t, otherProf.Commands.Verify.Validator.Validate(output), "profile %s Verify should not match %s output", otherName, owner)
+			}
+		}
+	}
+}
+
+func Test_UniFiOSRedactionPreservesValidJSON(t *testing.T) {
+	p := DefaultProfile(t, ProfileUniFiOS)
+	fixture := loadFixture(ProfileUniFiOS, "running")
+
+	result, err := p.ProcessConfig(fixture.Initial)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(result.Redacted), "redacted UniFi OS state must remain valid JSON")
+
+	// Verify escaped quotes and compact JSON edge cases.
+	raw := []byte(`{"password":"my\"secret\\pass","publicKey":"pub123","secret":"","token":"tok123"}`)
+	redacted, err := Redact(raw, p.Redactions)
+	require.NoError(t, err)
+	assert.True(t, json.Valid(redacted))
+	assert.Equal(t, `{"password":"<secret hidden>","publicKey":"pub123","secret":"","token":"<secret hidden>"}`, string(redacted))
 }
 
 func Test_DefaultProfiles_Startup(t *testing.T) {
