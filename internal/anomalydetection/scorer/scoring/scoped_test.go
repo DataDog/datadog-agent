@@ -53,6 +53,12 @@ func TestScoreScopedFaults_BlastRadiusAndHostMaxSeverity(t *testing.T) {
 	if res.OnsetService != "svc-01" {
 		t.Fatalf("expected onset svc-01, got %q", res.OnsetService)
 	}
+	if len(res.PerService) != 10 {
+		t.Fatalf("expected 10 per-service summaries, got %d", len(res.PerService))
+	}
+	if res.PerService[0].BaselineFPs != 1 || res.PerService[0].ElevatedSeconds != 60 || res.PerService[1].OnsetTimestamp != 1600 {
+		t.Fatalf("unexpected per-service breakdown: svc-00=%+v svc-01=%+v", res.PerService[0], res.PerService[1])
+	}
 
 	// Host baseline FP with host_max_severity=high elevates all 10 services -> FP = 1.0.
 	hostHighRes, err := ScoreScopedFaults(ScopedInput{
@@ -149,6 +155,9 @@ func TestScoreScopedFaults_ZeroServicesFallbackAndTimeModes(t *testing.T) {
 	if res.ServiceCount != 1 || res.OnsetService != "_host" || res.OnsetTimestamp != 1600 || math.Abs(res.TP-1.0) > 1e-5 {
 		t.Fatalf("unexpected historical result: %+v", res)
 	}
+	if len(res.PerService) != 1 || res.PerService[0].Service != "_host" || res.PerService[0].OnsetTimestamp != 1600 {
+		t.Fatalf("unexpected _host per-service summary: %+v", res.PerService)
+	}
 
 	trigRes, err := ScoreScopedFaults(ScopedInput{
 		Services:        nil,
@@ -165,6 +174,95 @@ func TestScoreScopedFaults_ZeroServicesFallbackAndTimeModes(t *testing.T) {
 	}
 	if trigRes.OnsetTimestamp != 1630 || trigRes.TP >= 1.0 {
 		t.Fatalf("unexpected trigger result: %+v", trigRes)
+	}
+}
+
+func TestScoreScopedFaults_PerServiceSummary(t *testing.T) {
+	baselineStart := int64(1000)
+	disruptionStart := int64(1600)
+	cooldownStart := int64(1900)
+	cooldownEnd := int64(2500)
+	// baselineDuration = 600, recoveryQuietStart = 2200, recoveryQuietDuration = 300, totalQuietDuration = 900.
+	res, err := ScoreScopedFaults(ScopedInput{
+		Services:        []string{"svc-b", "svc-a"},
+		HostMaxSeverity: SeverityHigh,
+		TimelineStart:   800,
+		TimelineEnd:     2600,
+		Transitions: []ScopedTransition{
+			// Warmup start on svc-a filtered, but interval stays open into baseline for 30s.
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 900, HistoricalTimestamp: 900, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1030, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			// Onset on svc-a during disruption, plus a recovery-quiet FP.
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1610, HistoricalTimestamp: 1605, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 1700, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 2250, HistoricalTimestamp: 2250, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindService, Service: "svc-a", Timestamp: 2340, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+			// Untagged workload timeline adds _untagged at the end with 1 baseline FP and 60s elevated.
+			{ScopeKind: ScopeKindWorkload, Timestamp: 1200, HistoricalTimestamp: 1200, FromLevel: SeverityLow, ToLevel: SeverityHigh},
+			{ScopeKind: ScopeKindWorkload, Timestamp: 1260, FromLevel: SeverityHigh, ToLevel: SeverityLow},
+		},
+	}, baselineStart, disruptionStart, cooldownStart, cooldownEnd, 30.0, "historical")
+	if err != nil {
+		t.Fatalf("ScoreScopedFaults: %v", err)
+	}
+
+	if len(res.PerService) != 3 || res.ServiceCount != 3 {
+		t.Fatalf("expected 3 per-service entries, got len=%d ServiceCount=%d", len(res.PerService), res.ServiceCount)
+	}
+	if res.PerService[0].Service != "svc-a" || res.PerService[1].Service != "svc-b" || res.PerService[2].Service != "_untagged" {
+		t.Fatalf("unexpected service order: %+v", res.PerService)
+	}
+
+	svcA := res.PerService[0]
+	if svcA.BaselineFPs != 0 || svcA.RecoveryFPs != 1 || svcA.OnsetTimestamp != 1605 {
+		t.Fatalf("unexpected svc-a counts: %+v", svcA)
+	}
+	if !reflect.DeepEqual(svcA.EpisodeStarts, []int64{1605, 2250}) {
+		t.Fatalf("unexpected svc-a episode starts: %+v", svcA.EpisodeStarts)
+	}
+	if math.Abs(svcA.ElevatedSeconds-120) > 1e-9 ||
+		math.Abs(svcA.BaselineElevatedTimePct-5.0) > 1e-9 ||
+		math.Abs(svcA.RecoveryQuietElevatedTimePct-30.0) > 1e-9 ||
+		math.Abs(svcA.ElevatedTimePct-(120.0/900.0*100.0)) > 1e-9 {
+		t.Fatalf("unexpected svc-a elevated metrics: %+v", svcA)
+	}
+
+	// Quiet svc-b must appear with zeroed stats.
+	svcB := res.PerService[1]
+	if svcB.BaselineFPs != 0 || svcB.RecoveryFPs != 0 || svcB.ElevatedSeconds != 0 ||
+		svcB.ElevatedTimePct != 0 || svcB.OnsetTimestamp != 0 || len(svcB.EpisodeStarts) != 0 {
+		t.Fatalf("expected quiet svc-b to be zeroed, got %+v", svcB)
+	}
+
+	untagged := res.PerService[2]
+	if untagged.BaselineFPs != 1 || untagged.RecoveryFPs != 0 || untagged.OnsetTimestamp != 0 ||
+		!reflect.DeepEqual(untagged.EpisodeStarts, []int64{1200}) ||
+		math.Abs(untagged.ElevatedSeconds-60) > 1e-9 ||
+		math.Abs(untagged.BaselineElevatedTimePct-10.0) > 1e-9 ||
+		math.Abs(untagged.ElevatedTimePct-(60.0/900.0*100.0)) > 1e-9 {
+		t.Fatalf("unexpected _untagged summary: %+v", untagged)
+	}
+
+	// Verify per-service sums match scenario aggregates.
+	var sumBaseFP, sumRecFP int
+	var sumElevatedPct, sumBasePct, sumRecPct float64
+	for _, svc := range res.PerService {
+		sumBaseFP += svc.BaselineFPs
+		sumRecFP += svc.RecoveryFPs
+		sumElevatedPct += svc.ElevatedTimePct
+		sumBasePct += svc.BaselineElevatedTimePct
+		sumRecPct += svc.RecoveryQuietElevatedTimePct
+	}
+	if sumBaseFP != res.BaselineServiceFPs || sumRecFP != res.RecoveryServiceFPs {
+		t.Fatalf("FP sum mismatch: base=%d/%d rec=%d/%d", sumBaseFP, res.BaselineServiceFPs, sumRecFP, res.RecoveryServiceFPs)
+	}
+	n := float64(res.ServiceCount)
+	if math.Abs(sumElevatedPct/n-res.ElevatedServiceTimePct) > 1e-9 ||
+		math.Abs(sumBasePct/n-res.BaselineElevatedServiceTimePct) > 1e-9 ||
+		math.Abs(sumRecPct/n-res.RecoveryQuietElevatedServiceTimePct) > 1e-9 {
+		t.Fatalf("elevated pct average mismatch: avg=(%.6f, %.6f, %.6f) res=(%.6f, %.6f, %.6f)",
+			sumElevatedPct/n, sumBasePct/n, sumRecPct/n,
+			res.ElevatedServiceTimePct, res.BaselineElevatedServiceTimePct, res.RecoveryQuietElevatedServiceTimePct)
 	}
 }
 

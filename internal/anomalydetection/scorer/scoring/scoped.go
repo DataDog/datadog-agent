@@ -69,35 +69,49 @@ type EffectiveServiceTimeline struct {
 
 // ScopedScoreResult contains the scoped Gaussian F1 evaluation for a faulted scenario.
 type ScopedScoreResult struct {
-	ScoringVersion                      string  `json:"scoring_version"`
-	TimeMode                            string  `json:"time_mode"`
-	F1                                  float64 `json:"f1"`
-	Precision                           float64 `json:"precision"`
-	Recall                              float64 `json:"recall"`
-	TP                                  float64 `json:"tp"`
-	FP                                  float64 `json:"fp"`
-	FN                                  float64 `json:"fn"`
-	Alpha                               float64 `json:"alpha"`
-	ServiceCount                        int     `json:"service_count"`
-	BaselineServiceFPs                  int     `json:"baseline_service_fps"`
-	RecoveryServiceFPs                  int     `json:"recovery_service_fps"`
-	AvgBaselineFPPerService             float64 `json:"avg_baseline_fp_per_service"`
-	AvgRecoveryFPPerService             float64 `json:"avg_recovery_fp_per_service"`
-	ElevatedServiceTimePct              float64 `json:"elevated_service_time_pct"`
-	BaselineElevatedServiceTimePct      float64 `json:"baseline_elevated_service_time_pct"`
-	RecoveryQuietElevatedServiceTimePct float64 `json:"recovery_quiet_elevated_service_time_pct"`
-	OnsetService                        string  `json:"onset_service,omitempty"`
-	OnsetTimestamp                      int64   `json:"onset_timestamp,omitempty"`
-	NumFilteredWarmup                   int     `json:"num_filtered_warmup"`
-	NumFilteredCascading                int     `json:"num_filtered_cascading"`
-	NumFilteredRecovery                 int     `json:"num_filtered_recovery"`
-	NumFilteredOutsideScenario          int     `json:"num_filtered_outside_scenario"`
-	RecoveryStart                       int64   `json:"recovery_start"`
-	RecoveryEnd                         int64   `json:"recovery_end"`
-	RecoveryQuietStart                  int64   `json:"recovery_quiet_start"`
-	RecoveryQuietDurationSeconds        int64   `json:"recovery_quiet_duration_seconds"`
-	BaselineDurationSeconds             int64   `json:"baseline_duration_seconds"`
-	Sigma                               float64 `json:"sigma"`
+	ScoringVersion                      string                      `json:"scoring_version"`
+	TimeMode                            string                      `json:"time_mode"`
+	F1                                  float64                     `json:"f1"`
+	Precision                           float64                     `json:"precision"`
+	Recall                              float64                     `json:"recall"`
+	TP                                  float64                     `json:"tp"`
+	FP                                  float64                     `json:"fp"`
+	FN                                  float64                     `json:"fn"`
+	Alpha                               float64                     `json:"alpha"`
+	ServiceCount                        int                         `json:"service_count"`
+	BaselineServiceFPs                  int                         `json:"baseline_service_fps"`
+	RecoveryServiceFPs                  int                         `json:"recovery_service_fps"`
+	AvgBaselineFPPerService             float64                     `json:"avg_baseline_fp_per_service"`
+	AvgRecoveryFPPerService             float64                     `json:"avg_recovery_fp_per_service"`
+	ElevatedServiceTimePct              float64                     `json:"elevated_service_time_pct"`
+	BaselineElevatedServiceTimePct      float64                     `json:"baseline_elevated_service_time_pct"`
+	RecoveryQuietElevatedServiceTimePct float64                     `json:"recovery_quiet_elevated_service_time_pct"`
+	OnsetService                        string                      `json:"onset_service,omitempty"`
+	OnsetTimestamp                      int64                       `json:"onset_timestamp,omitempty"`
+	PerService                          []ScopedFaultServiceSummary `json:"per_service"`
+	NumFilteredWarmup                   int                         `json:"num_filtered_warmup"`
+	NumFilteredCascading                int                         `json:"num_filtered_cascading"`
+	NumFilteredRecovery                 int                         `json:"num_filtered_recovery"`
+	NumFilteredOutsideScenario          int                         `json:"num_filtered_outside_scenario"`
+	RecoveryStart                       int64                       `json:"recovery_start"`
+	RecoveryEnd                         int64                       `json:"recovery_end"`
+	RecoveryQuietStart                  int64                       `json:"recovery_quiet_start"`
+	RecoveryQuietDurationSeconds        int64                       `json:"recovery_quiet_duration_seconds"`
+	BaselineDurationSeconds             int64                       `json:"baseline_duration_seconds"`
+	Sigma                               float64                     `json:"sigma"`
+}
+
+// ScopedFaultServiceSummary summarizes faulted false positives, onset credit, and elevated time for one service.
+type ScopedFaultServiceSummary struct {
+	Service                      string  `json:"service"`
+	BaselineFPs                  int     `json:"baseline_fps"`
+	RecoveryFPs                  int     `json:"recovery_fps"`
+	ElevatedSeconds              float64 `json:"elevated_seconds"`
+	ElevatedTimePct              float64 `json:"elevated_time_pct"`
+	BaselineElevatedTimePct      float64 `json:"baseline_elevated_time_pct"`
+	RecoveryQuietElevatedTimePct float64 `json:"recovery_quiet_elevated_time_pct"`
+	OnsetTimestamp               int64   `json:"onset_timestamp,omitempty"`
+	EpisodeStarts                []int64 `json:"episode_starts,omitempty"`
 }
 
 // ScopedNoFaultServiceSummary summarizes no-fault false positives and elevated time for one service.
@@ -391,14 +405,17 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 	var nonWarmup []candidateStart
 	onsetIdx := -1
 	var onsetTS int64
+	perService := make([]ScopedFaultServiceSummary, n)
 
 	for svcIdx, tl := range timelines {
+		perService[svcIdx].Service = tl.Service
 		for _, ep := range tl.Starts {
 			if baselineStart > 0 && ep.TriggerTimestamp < baselineStart {
 				result.NumFilteredWarmup++
 				continue
 			}
 			ts := selectEpisodeStartTimestamp(ep, mode)
+			perService[svcIdx].EpisodeStarts = append(perService[svcIdx].EpisodeStarts, ts)
 			idx := len(nonWarmup)
 			nonWarmup = append(nonWarmup, candidateStart{svcIdx: svcIdx, start: ts})
 			if ts >= disruptionStart && ts < cooldownStart {
@@ -416,6 +433,7 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 		result.FN = 1.0 - overlap
 		result.OnsetService = timelines[nonWarmup[onsetIdx].svcIdx].Service
 		result.OnsetTimestamp = onsetTS
+		perService[nonWarmup[onsetIdx].svcIdx].OnsetTimestamp = onsetTS
 	} else {
 		result.TP = 0
 		result.FN = 1.0
@@ -430,10 +448,12 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 			result.NumFilteredOutsideScenario++
 		} else if p >= recoveryQuietStart {
 			result.RecoveryServiceFPs++
+			perService[c.svcIdx].RecoveryFPs++
 		} else if p >= cooldownStart {
 			result.NumFilteredRecovery++
 		} else if p < disruptionStart {
 			result.BaselineServiceFPs++
+			perService[c.svcIdx].BaselineFPs++
 		} else {
 			result.NumFilteredCascading++
 		}
@@ -457,20 +477,32 @@ func ScoreScopedFaults(input ScopedInput, baselineStart, disruptionStart, cooldo
 		result.Alpha = result.AvgBaselineFPPerService / float64(baselineDuration)
 	}
 
+	totalQuietDuration := float64(baselineDuration + recoveryQuietDuration)
 	var baselineOverlap, recoveryOverlap float64
-	for _, tl := range timelines {
+	for svcIdx, tl := range timelines {
+		var svcBaseOverlap, svcRecOverlap float64
 		if baselineDuration > 0 {
-			baselineOverlap += clipIntervalsSeconds(tl.Intervals, float64(baselineStart), float64(disruptionStart))
+			svcBaseOverlap = clipIntervalsSeconds(tl.Intervals, float64(baselineStart), float64(disruptionStart))
+			baselineOverlap += svcBaseOverlap
+			perService[svcIdx].BaselineElevatedTimePct = 100 * svcBaseOverlap / float64(baselineDuration)
 		}
-		recoveryOverlap += clipIntervalsSeconds(tl.Intervals, float64(recoveryQuietStart), float64(cooldownEnd))
+		svcRecOverlap = clipIntervalsSeconds(tl.Intervals, float64(recoveryQuietStart), float64(cooldownEnd))
+		recoveryOverlap += svcRecOverlap
+		perService[svcIdx].ElevatedSeconds = svcBaseOverlap + svcRecOverlap
+		if recoveryQuietDuration > 0 {
+			perService[svcIdx].RecoveryQuietElevatedTimePct = 100 * svcRecOverlap / float64(recoveryQuietDuration)
+		}
+		if totalQuietDuration > 0 {
+			perService[svcIdx].ElevatedTimePct = 100 * (svcBaseOverlap + svcRecOverlap) / totalQuietDuration
+		}
 	}
+	result.PerService = perService
 	if baselineDuration > 0 {
 		result.BaselineElevatedServiceTimePct = 100 * baselineOverlap / (nf * float64(baselineDuration))
 	}
 	if recoveryQuietDuration > 0 {
 		result.RecoveryQuietElevatedServiceTimePct = 100 * recoveryOverlap / (nf * float64(recoveryQuietDuration))
 	}
-	totalQuietDuration := float64(baselineDuration + recoveryQuietDuration)
 	if totalQuietDuration > 0 {
 		result.ElevatedServiceTimePct = 100 * (baselineOverlap + recoveryOverlap) / (nf * totalQuietDuration)
 	}
