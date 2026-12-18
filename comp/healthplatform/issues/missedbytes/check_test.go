@@ -113,7 +113,7 @@ func TestCheck_BreakdownKeepsLargestSourcesAndCountsTheRest(t *testing.T) {
 
 	// Named so snapshot order is the reverse of byte order: source-00 loses least.
 	const total = maxBreakdownSources + 2
-	for i := 0; i < total; i++ {
+	for i := range total {
 		logsmetrics.RecordMissedBytes(fmt.Sprintf("source-%02d", i), "svc", int64(i+1)*1000)
 	}
 
@@ -132,7 +132,7 @@ func TestCheck_BreakdownKeepsLargestSourcesAndCountsTheRest(t *testing.T) {
 	assert.Equal(t, "source-02", got[len(got)-1].Source, "the two smallest losses are the ones dropped")
 
 	var want int64
-	for i := 0; i < total; i++ {
+	for i := range total {
 		want += int64(i+1) * 1000
 	}
 	assert.Equal(t, strconv.FormatInt(want, 10), ctx[contextKeyBytes])

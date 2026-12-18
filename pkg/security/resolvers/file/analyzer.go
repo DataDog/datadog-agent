@@ -178,7 +178,7 @@ func isText(header []byte, fileSize int64) bool {
 	// Count non-printable characters
 	nonPrintable := 0
 
-	for i := 0; i < bytesToCheck; i++ {
+	for i := range bytesToCheck {
 		b := header[i]
 		r := rune(b)
 		if !unicode.IsPrint(r) && !unicode.IsSpace(r) {

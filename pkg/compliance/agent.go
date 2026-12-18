@@ -271,46 +271,34 @@ func (a *Agent) Start() error {
 
 	var wg sync.WaitGroup
 
-	wg.Add(1)
-	go func() {
+	wg.Go(func() {
 		a.runTelemetry(ctx)
-		wg.Done()
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
+	wg.Go(func() {
 		a.runRegoBenchmarks(ctx)
-		wg.Done()
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
+	wg.Go(func() {
 		a.runXCCDFBenchmarks(ctx)
-		wg.Done()
-	}()
+	})
 
 	for _, conf := range a.opts.EnabledConfigurationExporters {
 		switch conf {
 		case AptExporter:
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				a.runAptConfigurationExport(ctx)
-				wg.Done()
-			}()
+			})
 
 		case KubernetesExporter:
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				a.runKubernetesConfigurationsExport(ctx)
-				wg.Done()
-			}()
+			})
 
 		case DBExporter:
-			wg.Add(1)
-			go func() {
+			wg.Go(func() {
 				a.runDBConfigurationsExport(ctx)
-				wg.Done()
-			}()
+			})
 		}
 	}
 

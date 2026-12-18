@@ -148,18 +148,9 @@ func TestResourceCollectorMetadata(t *testing.T) {
 		}),
 		builtin(orchestrator.K8sPod, kubernetes.PodKind, utilTypes.PodGroup, utilTypes.PodVersion, utilTypes.TerminatedPodName, nil),
 		builtin(orchestrator.K8sVerticalPodAutoscaler, kubernetes.VerticalPodAutoscalerKind, utilTypes.VpaGroup, utilTypes.VpaVersion, utilTypes.VpaName, nil),
-		builtin(orchestrator.K8sEndpointSlice, "EndpointSlice", "discovery.k8s.io", "v1", "endpointslices", func(m *collectors.CollectorMetadata) {
-			manifestOnly(m)
-			m.IsGenericCollector = true
-		}),
-		builtin(orchestrator.K8sValidatingWebhookConfiguration, "ValidatingWebhookConfiguration", utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationVersion, utilTypes.ValidatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
-			manifestOnlyUnstable(m)
-			m.IsGenericCollector = true
-		}),
-		builtin(orchestrator.K8sMutatingWebhookConfiguration, "MutatingWebhookConfiguration", utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationVersion, utilTypes.MutatingWebhookConfigurationName, func(m *collectors.CollectorMetadata) {
-			manifestOnlyUnstable(m)
-			m.IsGenericCollector = true
-		}),
+		builtin(orchestrator.K8sEndpointSlice, "EndpointSlice", "discovery.k8s.io", "v1", "endpointslices", manifestOnly),
+		builtin(orchestrator.K8sValidatingWebhookConfiguration, "ValidatingWebhookConfiguration", utilTypes.ValidatingWebhookConfigurationGroup, utilTypes.ValidatingWebhookConfigurationVersion, utilTypes.ValidatingWebhookConfigurationName, manifestOnlyUnstable),
+		builtin(orchestrator.K8sMutatingWebhookConfiguration, "MutatingWebhookConfiguration", utilTypes.MutatingWebhookConfigurationGroup, utilTypes.MutatingWebhookConfigurationVersion, utilTypes.MutatingWebhookConfigurationName, manifestOnlyUnstable),
 	}
 
 	var actual []collectors.CollectorMetadata
@@ -638,9 +629,6 @@ func TestResourceCollectors(t *testing.T) {
 			ExpectedResourcesProcessed: 1,
 			ExpectedMetadataMessages:   1,
 			ExpectedManifestMessages:   1,
-			SetupFn: func(rcfg *collectors.CollectorRunConfig) {
-				rcfg.Tagger = tagger
-			},
 			AssertionsFn: func(t *testing.T, _ *collectors.CollectorRunConfig, result *collectors.CollectorRunResult) {
 				if tc.cached != nil {
 					cached := collector.Source().(cache.SharedInformer).GetStore().List()

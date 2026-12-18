@@ -61,7 +61,7 @@ For each thread, track:
 - **File & line** from the root comment
 - **Author** of the root comment
 - **All replies** in chronological order
-- **Resolution status**: resolved if the PR author replied last
+- **Resolution status**: fetch GitHub review threads via `gh api graphql` and use `reviewThreads.nodes[].isResolved`. An author reply or an outdated diff does not establish resolution. Paginate review threads until `pageInfo.hasNextPage` is false.
 
 ### Step 4: Classify comments
 
@@ -93,7 +93,7 @@ Options:
 - "Skip" → Move to next comment
 ```
 
-For already-resolved threads (PR author replied last), present them as a summary group:
+For already-resolved threads (`isResolved: true`), present them as a summary group:
 - Show the comment + your reply, note it's resolved
 - Ask if user wants to revisit any
 

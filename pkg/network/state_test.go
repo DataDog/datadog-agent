@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unique"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2533,6 +2534,70 @@ func TestConnectionRollupTLSTags(t *testing.T) {
 	assert.Equal(t, uint16(0), byTags[tls12].SPort)
 	assert.Equal(t, uint64(100), byTags[tls13ClientHelloOnly].Monotonic.SentBytes)
 	assert.Equal(t, uint16(50004), byTags[tls13ClientHelloOnly].SPort)
+}
+
+func TestConnectionRollupCertInfo(t *testing.T) {
+	certA := unique.Make(CertInfo{SerialNumber: "0a"})
+	certB := unique.Make(CertInfo{SerialNumber: "0b"})
+	peer := unique.Make(CertInfo{SerialNumber: "0c"})
+	otherPeer := unique.Make(CertInfo{SerialNumber: "0d"})
+
+	conn := func(sport uint16, cookie StatCookie, cert, peerCert unique.Handle[CertInfo]) ConnectionStats {
+		return ConnectionStats{
+			ConnectionTuple: ConnectionTuple{
+				Source:    util.AddressFromString("10.0.0.1"),
+				SPort:     sport,
+				Dest:      util.AddressFromString("10.0.0.2"),
+				DPort:     443,
+				Family:    AFINET,
+				Type:      TCP,
+				Direction: OUTGOING,
+			},
+			SPortIsEphemeral: EphemeralTrue,
+			Monotonic:        StatCounters{SentBytes: 100, RecvBytes: 200},
+			CertInfo:         cert,
+			PeerCertInfo:     peerCert,
+			Cookie:           cookie,
+			Duration:         time.Second,
+			IsClosed:         true,
+		}
+	}
+
+	none := unique.Handle[CertInfo]{}
+	conns := []ConnectionStats{
+		// the first connection has no certificate: it takes the ones of the connection merged into it
+		conn(50000, 1, none, none),
+		conn(50001, 2, certA, peer),
+		conn(50002, 3, certB, none),
+		conn(50003, 4, certA, none),
+		// same local certificate, different peer certificate: kept apart
+		conn(50004, 5, certA, otherPeer),
+	}
+
+	ns := newDefaultState()
+	ns.enableConnectionRollup = true
+	ns.RegisterClient("foo")
+	delta := ns.GetDelta("foo", 0, conns, nil, nil)
+
+	type certs struct{ local, peer unique.Handle[CertInfo] }
+	byCerts := make(map[certs]ConnectionStats)
+	for _, c := range delta.Conns {
+		k := certs{c.CertInfo, c.PeerCertInfo}
+		_, dup := byCerts[k]
+		require.False(t, dup, "two aggregated connections with certificates %v", k)
+		byCerts[k] = c
+	}
+	require.Len(t, byCerts, 3, "connections: %v", delta.Conns)
+
+	merged := byCerts[certs{certA, peer}]
+	assert.Equal(t, uint64(300), merged.Monotonic.SentBytes)
+	assert.Equal(t, uint16(0), merged.SPort)
+	alone := byCerts[certs{certB, none}]
+	assert.Equal(t, uint64(100), alone.Monotonic.SentBytes)
+	assert.Equal(t, uint16(50002), alone.SPort)
+	otherPeerConn := byCerts[certs{certA, otherPeer}]
+	assert.Equal(t, uint64(100), otherPeerConn.Monotonic.SentBytes)
+	assert.Equal(t, uint16(50004), otherPeerConn.SPort)
 }
 
 func TestConnectionRollupPreexistingTLS(t *testing.T) {

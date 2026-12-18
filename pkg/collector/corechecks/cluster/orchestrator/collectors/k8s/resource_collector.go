@@ -67,7 +67,6 @@ func NewResourceCollector(resource registry.Resource, version string, d registry
 			IsStable:                             resource.IsEnabled(),
 			IsMetadataProducer:                   processing.IsMetadataProducer,
 			IsManifestProducer:                   true,
-			IsGenericCollector:                   processing.IsGeneric,
 			SupportsManifestBuffering:            !resource.IgnoreManifestBuffer,
 			SupportsTerminatedResourceCollection: !resource.IgnoreDeletions,
 			Group:                                resource.Group,
@@ -206,7 +205,6 @@ func NewProcessorContext(rcfg *collectors.CollectorRunConfig, metadata *collecto
 			MaxMessageBytes:     metadata.MaxMessageBytes,
 		},
 		APIClient: rcfg.APIClient,
-		Tagger:    rcfg.Tagger,
 		HostName:  rcfg.HostName,
 	}
 }
