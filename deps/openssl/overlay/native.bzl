@@ -1,9 +1,9 @@
 """Native OpenSSL libraries, loadable modules and command line tool."""
 
 load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
-load("@bazel_lib//lib:run_binary.bzl", "run_binary")
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@openssl_constants//:constants.bzl", "VERSION")
+load("@rules_cc//cc:action_names.bzl", "C_COMPILE_ACTION_NAME")
 load("@rules_cc//cc:defs.bzl", "CcInfo", "cc_binary", "cc_common", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cc_toolchain")
 load("@rules_cc//cc:use_cc_toolchain.bzl", "use_cc_toolchain")
@@ -160,26 +160,125 @@ def _objects(unit):
 
 _RESOURCES = ["libcrypto", "libssl", "providers/legacy", "apps/openssl"]
 
+def _cc_env(ctx):
+    cc = find_cc_toolchain(ctx)
+    feature_configuration = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    env = cc_common.get_environment_variables(
+        feature_configuration = feature_configuration,
+        action_name = C_COMPILE_ACTION_NAME,
+        variables = cc_common.empty_variables(),
+    )
+    return env, cc
+
+def _win_resource_impl(ctx):
+    tool = ctx.executable._tool
+    args = ctx.actions.args()
+    inputs = [ctx.file.src]
+    tools = [tool]
+    env = {}
+    if tool.basename.endswith(".exe"):
+        env, cc = _cc_env(ctx)
+        # --use-temp-file bypasses popen()/cmd.exe under --incompatible_strict_action_env.
+        args.add("--use-temp-file")
+        args.add("--target=pe-x86-64")
+        args.add("-i", ctx.file.src)
+        args.add("-O", "coff")
+        args.add("-o", ctx.outputs.out)
+        tools = depset(tools, transitive = [cc.all_files])
+    else:
+        args.add("windres")
+        args.add("--preprocessor=" + tool.path)
+        args.add("--preprocessor-arg=clang")
+        args.add("--preprocessor-arg=-target")
+        args.add("--preprocessor-arg=x86_64-w64-mingw32")
+        args.add("--preprocessor-arg=-E")
+        args.add("--preprocessor-arg=-xc")
+        args.add("--preprocessor-arg=-DRC_INVOKED")
+        args.add("--target=pe-x86-64")
+        args.add("--include-dir=" + ctx.attr._headers.label.workspace_root + "/x86_64-w64-mingw32/include")
+        args.add("-i", ctx.file.src)
+        args.add("-o", ctx.outputs.out)
+        inputs = depset(inputs, transitive = [ctx.attr._headers.files])
+    ctx.actions.run(
+        executable = tool,
+        arguments = [args],
+        env = env,
+        inputs = inputs,
+        tools = tools,
+        outputs = [ctx.outputs.out],
+        mnemonic = "OpenSSLWindRes",
+        progress_message = "Compiling Windows resource " + ctx.file.src.short_path,
+    )
+    return [DefaultInfo(files = depset([ctx.outputs.out]))]
+
+_win_resource_rule = rule(
+    implementation = _win_resource_impl,
+    attrs = {
+        "src": attr.label(mandatory = True, allow_single_file = [".rc"]),
+        "out": attr.output(mandatory = True),
+        "_tool": attr.label(default = ":_windres_tool", cfg = "exec", executable = True, allow_files = True),
+        "_headers": attr.label(default = Label("@winlibs_mingw64//:mingw_headers")),
+    },
+    toolchains = use_cc_toolchain(),
+    fragments = ["cpp"],
+)
+
 def _win_resource(unit):
     # File versions used by the installer and Windows inventory tools.
-    headers = Label("@winlibs_mingw64//:mingw_headers")
-    run_binary(
+    _win_resource_rule(
         name = unit + "_resource",
-        srcs = [headers, _prefix("windows_x86_64") + unit + ".rc"],
-        outs = [unit + ".res.o"],
-        tool = "@llvm//tools:llvm-windres",
-        tools = ["@llvm//tools:clang"],
-        args = [
-            "--target=pe-x86-64",
-            "--include-dir=" + headers.workspace_root + "/x86_64-w64-mingw32/include",
-            "-i",
-            "$(location " + _prefix("windows_x86_64") + unit + ".rc)",
-            "-o",
-            "$@",
-        ],
+        src = _prefix("windows_x86_64") + unit + ".rc",
+        out = unit + ".res.o",
         tags = ["manual"],
         target_compatible_with = [_WIN],
     )
+
+def _win_import_lib_impl(ctx):
+    tool = ctx.executable._tool
+    args = ctx.actions.args()
+    tools = [tool]
+    env = {}
+    if tool.basename.endswith(".exe"):
+        env, cc = _cc_env(ctx)
+        # Keep dlltool temp files isolated per output under Windows --strategy=standalone.
+        args.add("--deterministic-libraries")
+        args.add("--as", tool.dirname + "/as.exe")
+        args.add("-t", ctx.outputs.out.dirname + "/" + ctx.outputs.out.basename.removesuffix(".lib") + "_")
+        tools = depset(tools, transitive = [cc.all_files])
+    else:
+        args.add("dlltool")
+    args.add("-m", "i386:x86-64")
+    args.add("-d", ctx.file.src)
+    args.add("-D", ctx.attr.dllname)
+    args.add("-l", ctx.outputs.out)
+    ctx.actions.run(
+        executable = tool,
+        arguments = [args],
+        env = env,
+        inputs = [ctx.file.src],
+        tools = tools,
+        outputs = [ctx.outputs.out],
+        mnemonic = "OpenSSLDllTool",
+        progress_message = "Generating Windows import library " + ctx.outputs.out.short_path,
+    )
+    return [DefaultInfo(files = depset([ctx.outputs.out]))]
+
+_win_import_lib_rule = rule(
+    implementation = _win_import_lib_impl,
+    attrs = {
+        "src": attr.label(mandatory = True, allow_single_file = [".def"]),
+        "dllname": attr.string(mandatory = True),
+        "out": attr.output(mandatory = True),
+        "_tool": attr.label(default = ":_dlltool_tool", cfg = "exec", executable = True, allow_files = True),
+    },
+    toolchains = use_cc_toolchain(),
+    fragments = ["cpp"],
+)
 
 def _binary(unit, os):
     lib = unit in ["libssl", "libcrypto"]
@@ -251,6 +350,23 @@ def native_openssl(name):
     """
     if SOURCE_VERSION != VERSION:
         fail("Regenerate the OpenSSL source lists with deps/openssl/overlay/update.py for " + VERSION)
+    # Exec-configured tool aliases so Windows hosts use WinLibs directly and Unix cross-builds use //:llvm.
+    native.alias(
+        name = "_windres_tool",
+        actual = select({
+            _WIN: "@winlibs_mingw64//:windres",
+            _DEFAULT: "@@//:llvm",
+        }),
+        tags = ["manual"],
+    )
+    native.alias(
+        name = "_dlltool_tool",
+        actual = select({
+            _WIN: "@winlibs_mingw64//:dlltool",
+            _DEFAULT: "@@//:llvm",
+        }),
+        tags = ["manual"],
+    )
     for platform, target in TARGETS.items():
         _generate(platform, target)
     for unit in _RESOURCES:
@@ -316,12 +432,11 @@ def _install(name):
     # MSBuild (the CPython build). These also work when cross-linking with LLD.
     for lib in ["crypto", "ssl"]:
         exports = ":lib" + lib + "_exports"
-        run_binary(
+        _win_import_lib_rule(
             name = lib + "_import",
-            srcs = [exports],
-            tool = "@llvm//tools:llvm-dlltool",
-            args = ["-m", "i386:x86-64", "-d", "$(location " + exports + ")", "-D", "lib" + lib + "-3-x64.dll", "-l", "$@"],
-            outs = ["openssl/lib/lib" + lib + ".lib"],
+            src = exports,
+            dllname = "lib" + lib + "-3-x64.dll",
+            out = "openssl/lib/lib" + lib + ".lib",
             tags = ["manual"],
             target_compatible_with = [_WIN],
         )

@@ -20,6 +20,7 @@ $output = abs_path($output) if defined $output;
 # Perlasm probes the assembler through CC. Preserve argv[0] for clang,
 # which can be a symlink to the LLVM multicall driver.
 $ENV{CC} = defined $compiler ? File::Spec->rel2abs($compiler) : 'cc';
+$ENV{CC} .= ' -target x86_64-w64-windows-gnu' if $windows && $ENV{CC} =~ /clang(?:\.exe)?$/i;
 # Bazel may launch a relocatable Perl with relative module search paths.
 @INC = map { abs_path($_) || $_ } @INC;
 # portable-perl omits Pod::Usage, which configdata.pm loads at compile time for --help.
