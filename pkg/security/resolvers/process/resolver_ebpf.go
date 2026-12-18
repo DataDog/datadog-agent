@@ -2119,6 +2119,19 @@ func (p *EBPFResolver) syncKernelMaps(entry *model.ProcessCacheEntry) {
 	}
 }
 
+// sameExecutableImage reports whether prev and current refer to the same
+// executable image, using currentInode (the inode read from /proc before any
+// sanitization). It supports both regular paths and fileless (memfd) entries.
+func sameExecutableImage(prev, current *model.ProcessCacheEntry, currentInode uint64) bool {
+	if currentInode == 0 || prev.FileEvent.Inode != currentInode {
+		return false
+	}
+	if current.FileEvent.PathnameStr != "" || prev.FileEvent.PathnameStr != "" {
+		return prev.FileEvent.PathnameStr == current.FileEvent.PathnameStr
+	}
+	return current.FileEvent.BasenameStr != "" && prev.FileEvent.BasenameStr == current.FileEvent.BasenameStr
+}
+
 // newEntryFromProcfs creates a new process cache entry by snapshotting /proc for the provided pid
 func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *utils.FilledProcess, inode uint64, source uint64, newEntryCb func(*model.ProcessCacheEntry, error)) *model.ProcessCacheEntry {
 	pid := uint32(proc.Pid)
@@ -2135,13 +2148,39 @@ func (p *EBPFResolver) newEntryFromProcfs(proc *process.Process, filledProc *uti
 	// it may happen if the activity is from a process (same pid) that was replaced since then.
 	if inode != 0 {
 		if entry.FileEvent.Inode != inode {
-			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, entry.FileEvent.Inode, inode)
+			procfsInode := entry.FileEvent.Inode
+			seclog.Debugf("inode mismatch, using inode from pid context %d: %d != %d", pid, procfsInode, inode)
 
 			entry.FileEvent.Inode = inode
 			// The current executable is not the image observed by the event.
 			entry.FileCapabilities = model.FileCapabilities{}
 			entry.IsParentMissing = true
 			p.inodeErrStats[inodeErrTagProcfsMismatch].Inc()
+
+			// If /proc still reports the same executable image as the cached entry
+			// for this PID, the process did not exec; the triggering event carried
+			// a stale or mismatched inode. Return a transient entry linked to prev's
+			// ancestor without overwriting entryCache[pid], linking entry as a
+			// same-PID exec of prev, or emitting a synthetic related exec event.
+			if prev := p.entryCache[pid]; prev != nil && sameExecutableImage(prev, entry, procfsInode) {
+				entry.Source = source
+				if prev.Ancestor != nil {
+					if prev.IsExec {
+						entry.SetExecParent(prev.Ancestor)
+						entry.IsExecExec = prev.IsExecExec
+					} else {
+						entry.SetForkParent(prev.Ancestor)
+					}
+				} else if prev.IsExec {
+					entry.SetAsExec()
+				}
+				entry.CGroup = prev.CGroup
+				entry.Process.ContainerContext = prev.Process.ContainerContext
+				if p.userSessionResolver != nil {
+					p.userSessionResolver.HandleSSHUserSessionFromPCE(entry)
+				}
+				return entry
+			}
 		}
 	}
 
